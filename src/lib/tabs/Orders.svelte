@@ -45,13 +45,14 @@
   import PriceHistory from "../ui/PriceHistory.svelte";
   import ProgressButton from "../ui/ProgressButton.svelte";
   import CopyButton from "../ui/CopyButton.svelte";
-  import { Job, JobError, Jobs } from "../job.svelte";
+  import { Job, JobError } from "../job.svelte";
   import { rivens } from "../rivenStore.svelte";
   import type { MyAuction, RivenAuction } from "../core/rivens";
   import { estimateListed } from "../core/rivenModel";
   import { copiesLeftToSend, markTradeSale, soldAfterUnmarked, soldAnswers, soldQuestion, type SoldListing } from "../core/soldMarks";
   import { soldAnswered, soldStayed, soldWaitOver, withSoldOut, withSoldWaiting } from "../core/soldOut";
   import { SOLD_WAIT, SoldWaits, sendRecorded } from "../soldWait.svelte";
+  import { RowWork, soldOnRow, type RowWords } from "../rowWork.svelte";
   import { SvelteSet } from "svelte/reactivity";
 
   // console: you play on a console or phone, so MyOrbiter can't see what you hold. New listing then
@@ -351,32 +352,16 @@
 
   // ------------------------------------------------------------ each row's own work
   // Save, Remove, Shown, Sold and the like: the row says what it's doing, then that it's done, or
-  // why it failed with Try again, in the row itself. A row that is working ignores more clicks.
-  // A failure stays a while, with its reason and Try again.
-  const rowBusy = new Jobs(undefined, 20_000);
-  let rowWords = $state<Record<string, { working: string; done: string; fail: string }>>({});
-  let retryOf = $state<Record<string, () => void>>({});
+  // why it failed with Try again, in the row itself (rowWork.svelte.ts).
   /** The store's error for a change you made on a row: shown in the row, so not at the top as well. */
   function rowError(): string {
     const why = mkt.error ?? "warframe.market didn't take it";
     mkt.error = null;
     return why;
   }
-  /** Runs a row's change; `f` returns false (or throws) when it didn't go through. */
-  function rowAct(id: string, words: { working: string; done: string; fail: string }, f: () => Promise<boolean | null | void>): Promise<boolean> {
-    const j = rowBusy.get(id);
-    rowWords[id] = words;
-    // `null` from `f`: nothing was done after all, and the row goes back as it was.
-    const go = () =>
-      j.run(async (job) => {
-        job.phase = words.working;
-        const r = await f();
-        if (r === false) throw new Error(rowError());
-        return r === null ? null : words.done;
-      });
-    retryOf[id] = () => void go();
-    return go();
-  }
+  const rowWork = new RowWork(rowError);
+  const rowBusy = rowWork.jobs;
+  const rowAct = (id: string, words: RowWords, f: () => Promise<boolean | null | void>) => rowWork.act(id, words, f);
   /** A row action can be pressed: nothing you asked for is running, and this row isn't working. A timed check doesn't count. */
   const rowFree = (id: string) => !mkt.op && !rowBusy.busy(id);
   function removeRow(o: MyOrder, buy = false) {
@@ -688,7 +673,7 @@
     const left = () => copiesLeftToSend(mkt.orders, id, n, at);
     const send = left();
     if (send < 1) return;
-    await sendSale(o, send, left);
+    await sendSale(o, send, left, true);
   }
   /** Sends told apart in their records (core/soldOut.ts). */
   let soldOuts = 0;
@@ -755,32 +740,14 @@
   let sending = $state<Record<string, MyOrder>>({});
   /** Listings you removed, still saying so on a faded row until it leaves. */
   let removed = $state<Record<string, MyOrder>>({});
-  function sendSale(o: MyOrder, n: number, recount?: () => number) {
+  function sendSale(o: MyOrder, n: number, left: () => number, fromWait: boolean) {
     sending[o.id] = o;
     keptPlans.set(o.id, plans.get(o.id));
     // Only the first try comes from the wait (its record saved first, its copies counted again);
     // Try again sends at once, as it always did, the count that went.
-    let fromWait = !!recount;
-    let count = n;
-    const words = { working: `Sending ${n} sold…`, done: `Sold ${n}`, fail: "Couldn't mark sold" };
-    // Fewer left after the save (a trade marked some): the row says the count that goes.
-    const counted =
-      recount &&
-      (() => {
-        const m = recount();
-        if (m >= 1 && m !== count) {
-          count = m;
-          words.working = `Sending ${m} sold…`;
-          words.done = `Sold ${m}`;
-          rowBusy.get(o.id).phase = words.working;
-        }
-        return m;
-      });
-    return rowAct(o.id, words, async () => {
+    return soldOnRow(rowWork, o.id, n, left, fromWait, async (count, recount) => {
       let why = "";
-      const first = fromWait;
-      fromWait = false;
-      const sale = await soldOut(o, count, (r) => (why = r), false, first ? counted : undefined);
+      const sale = await soldOut(o, count, (r) => (why = r), false, recount);
       // Nothing left to send once the record was saved (a trade from the game marked every copy
       // and logged its sale, or the listing is gone): the row goes back, and nothing is told.
       if (sale === undefined) {
@@ -957,7 +924,7 @@
       <div class="rowst {j.state}" role="status">
         {#if j.state === "working"}<span class="busyword">{j.phase}<i aria-hidden="true"></i></span>
         {:else if j.state === "done"}<span class="tickoff"><Check on drawn size={.95} /></span>{j.note}
-        {:else}<b class="bang" aria-hidden="true">!</b><span>{rowWords[id]?.fail ?? "Failed"}: {j.error}</span>{#if retryOf[id]}<button type="button" class="link" title="Send the same change again" disabled={!!mkt.op} onclick={retryOf[id]}>Try again</button>{/if}{/if}
+        {:else}<b class="bang" aria-hidden="true">!</b><span>{rowWork.words[id]?.fail ?? "Failed"}: {j.error}</span>{#if rowWork.retryOf[id]}<button type="button" class="link" title="Send the same change again" disabled={!!mkt.op} onclick={rowWork.retryOf[id]}>Try again</button>{/if}{/if}
       </div>
     {/if}
   {/snippet}
