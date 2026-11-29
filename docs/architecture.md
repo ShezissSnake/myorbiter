@@ -187,7 +187,8 @@ failure kept is let go, its row showing it; so is one for a listing a later Sold
 many copies marked sold. A quit that joins a leaving still held by a save counts as leaving again.
 A row's own actions (Save, Shown, Remove, Sold) run one at a time per row (`rowWork.svelte.ts`):
 one pressed while the row works, or while a Sold waits out its Undo on it, is refused and changes
-nothing, so the row's words and its Try again are those of the action that ran. A Sold whose wait
+nothing (a Sold answer is the exception on a row whose Sold waits: it replaces the waiting count and
+restarts the wait, never adds to it), so the row's words and its Try again are those of the action that ran. A Sold whose wait
 ends while its row still works on an action started before the click would be sent once that action
 is over (the row hook of `SoldWaits`), its waiting record kept until then; this is a safeguard the
 page cannot reach today: a Sold isn't taken on a row that is working, and a row waiting out its Undo

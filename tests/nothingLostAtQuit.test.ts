@@ -1128,7 +1128,7 @@ function busyRow() {
   };
 }
 
-test("a Sold whose wait ends while its row works stays on disk as waiting, and goes once the row is free, its send's record in the same turn", async () => {
+test("a Sold whose wait ends while its row works stays on disk as waiting, and goes once the row is free, the record then being the send's once the Sold has gone", async () => {
   const { settings, stop, file } = await saved();
   const row = busyRow();
   const { waits, sent, answered } = orders(settings, answers(5), 150, row.row);
