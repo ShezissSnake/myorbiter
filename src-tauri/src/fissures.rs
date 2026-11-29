@@ -7,7 +7,7 @@
 use serde_json::{json, Map, Value};
 use std::fs;
 use std::path::Path;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use crate::tablecache::{fresh, now};
 
 /// The game's worldstate: where the game reads it now, then the older address it was served from.
 /// (content.warframe.com/dynamic answered 404 on 1 Nov 2026.)
@@ -19,23 +19,9 @@ const LANGUAGES: &str = "https://raw.githubusercontent.com/WFCD/warframe-worldst
 const TABLES: &str = "worldstate-tables.json";
 const TABLES_FRESH: u64 = 7 * 24 * 3600;
 
-fn now() -> u64 {
-    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs())
-}
-
-/// Tables saved at `at` still hold at `now`. Saved later than now (the clock ran ahead then, and
-/// was set right since) is old, as relicdata.rs and recipes.rs count it: else they would hold
-/// for the step and a week.
-fn fresh(at: u64, now: u64) -> bool {
-    at <= now && now - at < TABLES_FRESH
-}
-
+/// The tables and the worldstate itself, each given up after 20 s.
 fn get(url: &str) -> Result<Value, String> {
-    crate::request("GET", url)
-        .timeout(Duration::from_secs(20))
-        .call()
-        .map_err(|e| format!("{url}: {e}"))
-        .and_then(|r| crate::json_reply(r).map_err(|e| format!("{url}: {e}")))
+    crate::tablecache::get(url, 20)
 }
 
 /// WFCD's node and mission-type tables, from the cache while it's under a week old.
@@ -50,7 +36,7 @@ fn tables_with(dir: &Path, get: impl Fn(&str) -> Result<Value, String>) -> Resul
     if let Some(c) = &cached {
         // A copy saved without the sortie table or the bounty names (they failed to download, or
         // it's from before bounties were read) is read again next time.
-        if fresh(c["at"].as_u64().unwrap_or(0), now()) && c["sorties"]["bosses"].is_object() && c["jobs"].is_object() {
+        if fresh(c["at"].as_u64().unwrap_or(0), now(), TABLES_FRESH) && c["sorties"]["bosses"].is_object() && c["jobs"].is_object() {
             return Ok(c.clone());
         }
     }

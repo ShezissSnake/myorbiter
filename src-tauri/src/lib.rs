@@ -14,6 +14,7 @@ mod fissures;
 mod noxsframe;
 mod recipes;
 mod relicdata;
+mod tablecache;
 mod updates;
 mod rendering;
 mod timing;
