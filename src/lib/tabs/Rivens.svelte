@@ -10,6 +10,7 @@
   import type { Model } from "../core/model";
   import type { RivenWatch, Settings } from "../backend";
   import { marketUrl, marketWaitLeft } from "../backend";
+  import { WAIT_ASKED } from "../core/marketErrors";
   import { tradesFor, type RivenTrade } from "../core/rivens";
   import { attributeSlug, auctionItemFor, auctionOf, checkedWhen, curseWord, cycleCost, gradeAuction, kuvaSpent, lastCycle, othersLike, parseRiven, priceCheck, rivenTables, rollChoice, cycleKey, searchFor, searchKey, statMarket, unpackListed, unpackPrices, weaponChoices, type MyAuction, type Riven, type RivenAuction, type RivenChange, type RollChoice } from "../core/rivens";
   import { mkt } from "../marketStore.svelte";
@@ -139,7 +140,7 @@
   // it was made. While a riven is checked again, or if that fails, what it had stays shown.
   let checks = $state<Record<string, { loading: boolean; error?: string; auctions?: RivenAuction[]; any?: RivenAuction[]; at?: number; saved?: boolean }>>({});
   // Turned away for going too fast: warframe.market asked to wait (until a time, market.rs).
-  const SLOW = /slow down|asked us to wait/;
+  const SLOW = WAIT_ASKED;
   // The price model's guess for each riven, once it's been price checked (the weapon's cheapest
   // 60 listed are one of the things it reads). See core/rivenModel.ts.
   $effect(() => {
