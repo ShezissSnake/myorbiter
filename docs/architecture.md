@@ -169,10 +169,17 @@ restart send a waiting one first and wait a moment for warframe.market's answer 
 and `beforeUpdating` in `backend.ts`; a Sold or Undo removal clicked while leaving is made at once,
 `madeWhileLeaving`), and a send still unanswered when the window goes, or failed while it goes,
 leaves a record in the settings (`core/soldOut.ts`) that the next start tells in words that say
-no more than is known (`soldFailure`), with when it was sent, sending nothing again. Update and
-restart makes what waits at the click before the install begins, on every system, and what was
-clicked since before the restart; a Sold clicked during the download is not made when the Windows
-installer closes MyOrbiter first, in the last seconds. When the update stops and the window stays
+no more than is known (`soldFailure`), with when it was sent, sending nothing again. A Sold still
+inside its wait is kept in the settings too (`soldWaiting`), saved just after the click and gone
+when it is undone or handed to the send; the send's record is then saved (or tried for at most
+500 ms) before the request goes, and the copies are counted after that save (`sendRecorded` in
+`soldWait.svelte.ts`, `copiesLeftToSend` in `core/soldMarks.ts`: a listing gone by then sends
+nothing and says nothing; Try again and "That sale" send at once):
+a stop that runs no leaving (a crash, a kill, the machine going down) leaves it, and the next start
+tells it as not sent, sending nothing. Update and restart makes what waits at the click before the
+install begins, on every system, and what was clicked since before the restart; a Sold clicked
+during the download is not made when the Windows installer closes MyOrbiter first, in the last
+seconds, and is told at the next start as not sent. When the update stops and the window stays
 (no longer on offer, the save before the install, the install or the restart failed: `stayed`), a
 failure kept is let go, its row showing it; so is one for a listing a later Sold of at least as
 many copies marked sold. A quit that joins a leaving still held by a save counts as leaving again.

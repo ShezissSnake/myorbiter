@@ -17,6 +17,16 @@ export function copiesToSend(n: number, quantityAtClick: number, quantityNow: nu
 }
 
 /**
+ * `copiesToSend` for listing `id` as the listings stand now (Orders' count when a Sold's wait is
+ * up, and again right before its request). 0 when the listing is gone (a trade from the game
+ * closed it, or it was removed): nothing to send and nothing to say.
+ */
+export function copiesLeftToSend(orders: readonly { id: string; quantity: number }[], id: string, n: number, quantityAtClick: number): number {
+  const cur = orders.find((o) => o.id === id);
+  return cur ? copiesToSend(n, quantityAtClick, cur.quantity) : 0;
+}
+
+/**
  * What trades lowered this listing in the last ten minutes (the sales they logged say so in
  * `lowered`): the copies, and the partner of the latest. Null when none did: a Sold click goes
  * ahead. Otherwise it asks first, since the click may be the same sale.

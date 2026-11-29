@@ -130,6 +130,12 @@ export interface MarketSettings {
    * found at load was out when MyOrbiter went: App.svelte tells the player once and clears it.
    */
   soldOut?: SoldOut[];
+  /**
+   * Sold clicks from Orders still waiting out their Undo (core/soldOut.ts, soldWait.svelte.ts),
+   * saved about 50 ms after the click. One found at load was waiting when MyOrbiter stopped without leaving (a
+   * crash, a kill): App.svelte tells the player once that it wasn't sent, and clears it.
+   */
+  soldWaiting?: SoldOut[];
   /** Every trade from the game log, newest first. */
   trades: TradeLogEntry[];
   /** Price alerts: tell me when someone lists one of these at or under my price (Cheap buys). */
@@ -1108,7 +1114,7 @@ export async function loadSettings(): Promise<Settings> {
     // Sell spares' choices: version 2, or the old switches (and the old relic setting) migrated.
     // Save prime parts for sets keeps anything but a real false as on: on, it keeps parts out of
     // what Sell spares offers, so a damaged value never offers more for sale.
-    market: { ...base.market, ...(raw?.market ?? {}), spares: sparesSettingsOf(raw?.market), bulk: undefined, sellable: { veiledRivens: raw?.market?.sellable?.veiledRivens === true, relicsWorthSelling: true, saveForSets: raw?.market?.sellable?.saveForSets !== false }, sales: salesOf(raw?.market?.sales), tradesSeen: Array.isArray(raw?.market?.tradesSeen) ? raw.market.tradesSeen : [], tradesTold: Array.isArray(raw?.market?.tradesTold) ? raw.market.tradesTold.filter((k: unknown): k is string => typeof k === "string") : [], rivenSold: rivenSoldOf(raw?.market?.rivenSold), soldOut: soldOutOf(raw?.market?.soldOut), trades: tradesOf(raw?.market?.trades), buyAlerts: Array.isArray(raw?.market?.buyAlerts) ? raw.market.buyAlerts.filter((a: unknown): a is BuyAlert => !!a && typeof (a as BuyAlert).name === "string" && typeof (a as BuyAlert).maxPrice === "number") : [], rep: raw?.market?.rep && typeof raw.market.rep === "object" ? Object.fromEntries(Object.entries(raw.market.rep).filter(([, v]) => v === "given" || v === "skipped")) : {}, platform: platformOf(raw?.market?.platform), autoCheck: typeof raw?.market?.autoCheck === "boolean" ? raw.market.autoCheck : raw?.market?.auto === true, relicPrices: relicPricesOf(raw?.market?.relicPrices), repText: typeof raw?.market?.repText === "string" && raw.market.repText.trim() && raw.market.repText !== "Smooth trade, thanks!" ? raw.market.repText : ":)", lastCopy: { optIn: raw?.market?.lastCopy?.optIn === true, minutes: hideMinutesOf(raw?.market?.lastCopy?.minutes), hidden: Array.isArray(raw?.market?.lastCopy?.hidden) ? raw.market.lastCopy.hidden.filter((h: unknown): h is HiddenForWhisper => !!h && typeof (h as HiddenForWhisper).id === "string" && typeof (h as HiddenForWhisper).at === "number") : [] } , presenceBack: presenceBackOf(raw?.market?.presenceBack), ordersSort: ordersSortOf(raw?.market?.ordersSort), approved: approvedOf(raw?.market?.approved), ...marketSafetyOf(raw?.market, base.market) },
+    market: { ...base.market, ...(raw?.market ?? {}), spares: sparesSettingsOf(raw?.market), bulk: undefined, sellable: { veiledRivens: raw?.market?.sellable?.veiledRivens === true, relicsWorthSelling: true, saveForSets: raw?.market?.sellable?.saveForSets !== false }, sales: salesOf(raw?.market?.sales), tradesSeen: Array.isArray(raw?.market?.tradesSeen) ? raw.market.tradesSeen : [], tradesTold: Array.isArray(raw?.market?.tradesTold) ? raw.market.tradesTold.filter((k: unknown): k is string => typeof k === "string") : [], rivenSold: rivenSoldOf(raw?.market?.rivenSold), soldOut: soldOutOf(raw?.market?.soldOut), soldWaiting: soldOutOf(raw?.market?.soldWaiting), trades: tradesOf(raw?.market?.trades), buyAlerts: Array.isArray(raw?.market?.buyAlerts) ? raw.market.buyAlerts.filter((a: unknown): a is BuyAlert => !!a && typeof (a as BuyAlert).name === "string" && typeof (a as BuyAlert).maxPrice === "number") : [], rep: raw?.market?.rep && typeof raw.market.rep === "object" ? Object.fromEntries(Object.entries(raw.market.rep).filter(([, v]) => v === "given" || v === "skipped")) : {}, platform: platformOf(raw?.market?.platform), autoCheck: typeof raw?.market?.autoCheck === "boolean" ? raw.market.autoCheck : raw?.market?.auto === true, relicPrices: relicPricesOf(raw?.market?.relicPrices), repText: typeof raw?.market?.repText === "string" && raw.market.repText.trim() && raw.market.repText !== "Smooth trade, thanks!" ? raw.market.repText : ":)", lastCopy: { optIn: raw?.market?.lastCopy?.optIn === true, minutes: hideMinutesOf(raw?.market?.lastCopy?.minutes), hidden: Array.isArray(raw?.market?.lastCopy?.hidden) ? raw.market.lastCopy.hidden.filter((h: unknown): h is HiddenForWhisper => !!h && typeof (h as HiddenForWhisper).id === "string" && typeof (h as HiddenForWhisper).at === "number") : [] } , presenceBack: presenceBackOf(raw?.market?.presenceBack), ordersSort: ordersSortOf(raw?.market?.ordersSort), approved: approvedOf(raw?.market?.approved), ...marketSafetyOf(raw?.market, base.market) },
     advice: adviceOf(raw?.advice, base.advice),
     // `forma` came later: settings saved before it get the default (3p).
     pick: pickOf(raw?.pick, base.pick),
@@ -1242,6 +1248,28 @@ export function saveSettings(s: Settings | (() => Settings)) {
   saveTimer = setTimeout(flushSettings, 300);
 }
 
+/** The latest save handed to the app, once one is (never cleared: a finished one is settled). */
+let writing: Promise<void> | null = null;
+/** The most saveSoon holds what follows it, if a save hangs. */
+export const SAVE_SOON_CAP = 500;
+/**
+ * Saves what's waiting to be saved soon rather than 300 ms after the last change, for a record
+ * that must be on disk before something happens (a Sold waiting out its Undo, or about to be sent:
+ * core/soldOut.ts). Waits `after` ms first, so the page's save effects take the change in (and a
+ * click's row is drawn before the save's work), and resolves once that save is done or failed, or
+ * after `cap` ms however a save hangs. With nothing new to save, it waits instead for the latest
+ * save handed to the app (`writing`), which holds the latest settings; an older one still in
+ * flight isn't waited for (the app skips it once a newer one is written). A save that hangs and is
+ * never followed by a newer one can make every later call wait its full cap. Never rejects: a failed
+ * save is said as any failed save is (onSaveTrouble), and tried again.
+ */
+export async function saveSoon(after = 0, cap = SAVE_SOON_CAP): Promise<void> {
+  await new Promise((r) => setTimeout(r, after));
+  const mine = flushSettings().catch(() => {});
+  const before = writing?.catch(() => {});
+  await heldAtMost(Promise.all([mine, before]).then(() => {}), cap);
+}
+
 /** Saves now what's waiting to be saved (before quitting). */
 export async function flushSettings() {
   clearTimeout(saveTimer);
@@ -1256,7 +1284,7 @@ export async function flushSettings() {
   }
   try {
     const s = get();
-    if (inTauri) await invoke("save_settings", { settings: s, page: savePage, rev: ++saveRev });
+    if (inTauri) await (writing = invoke("save_settings", { settings: s, page: savePage, rev: ++saveRev }).then(() => {}));
     else localStorage.setItem("orbiter-settings", JSON.stringify(s));
     if (saveFailed) {
       saveFailed = false;
