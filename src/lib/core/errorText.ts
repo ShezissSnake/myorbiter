@@ -1,5 +1,6 @@
 // The words of a caught error, as the player or the log reads them: one rule for every place that
-// turns an error into text.
+// takes a leading "Error:" off an error's text. (Some places show an error as it is, without
+// taking anything off; they are left as they are.)
 //
 // What was caught is put as text as it is (`String(e)`: a Rust error comes as its own words, an
 // `Error` as "Error: …" and a subclass as "TypeError: …") and a leading "Error:" is taken off, with
