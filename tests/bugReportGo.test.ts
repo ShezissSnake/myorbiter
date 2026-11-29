@@ -4,12 +4,13 @@
 // reason, in its title, was the mouse's alone; aria-disabled keeps the focus and the focus tip.
 // The dialog is rendered here as the app draws it, with a made-up draft.
 import "./support/runes";
-import { register } from "node:module";
+import { registerHooks } from "node:module";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { componentHooks } from "./support/component-hooks";
 
-register("./support/component-hooks.mjs", import.meta.url);
+registerHooks(componentHooks);
 
 const { render } = await import("svelte/server");
 const { bugReport } = await import("../src/lib/bugReport.svelte");
