@@ -186,11 +186,14 @@ many copies marked sold. A quit that joins a leaving still held by a save counts
 
 A warframe.market error reaches the page as text only (`MarketError`'s words in `market.rs`, sent on
 by `blocking` in `lib.rs`), and the page acts on their words, so those words are a contract between
-the two sides: "Not signed in" and "refused the sign-in" (`isAuthError` in `marketStore.svelte.ts`),
+the two sides. Every pattern that reads them is in `core/marketErrors.ts`, and
+`tests/marketErrorWords.test.ts` reads `market.rs` and fails when one no longer matches the message
+it is for: "Not signed in" and "refused the sign-in" (`isAuthError` in `marketStore.svelte.ts`),
 "asked us to wait until" (`core/marketWait.ts`, read in `backend.ts`'s `invoke`; and "asked us to
-wait" in `App.svelte`, where automatic +rep stops its run, and in `tabs/Rivens.svelte`), and every
-variant's opening words in `core/soldOut.ts` (`soldFailure` and the words of a Sold whose send
-was cut off, including "is unreachable" and "answered with something MyOrbiter couldn't read").
+wait" in `App.svelte`, where automatic +rep stops its run, and in `tabs/Rivens.svelte`), the words
+of a failed +rep (`repFailureWords`), and every variant's opening words in `core/soldOut.ts`
+(`soldFailure` and the words of a Sold whose send was cut off, including "is unreachable" and
+"answered with something MyOrbiter couldn't read").
 
 ### 2.3 Inside the window: settings, model, pages
 

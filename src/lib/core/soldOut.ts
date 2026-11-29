@@ -18,6 +18,7 @@
 // save before the install, the install or the restart failed), a failure kept is let go
 // (`soldStayed`): its row shows it.
 import { deferredUntil } from "./marketWait";
+import { DEFERRED_MS, SOLD_NOT_KEPT, SOLD_NOT_SIGNED_IN, SOLD_REFUSED, SOLD_REJECTED, SOLD_SERVER_ERROR, SOLD_SIGN_IN_REFUSED, SOLD_UNREACHABLE, SOLD_UNREAD, SOLD_WAIT_ASKED } from "./marketErrors";
 
 export interface SoldOut {
   /** Tells this send from another of the same listing (a Try again). */
@@ -57,7 +58,7 @@ export const NO_LONGER_LISTED = "it's no longer listed (already sold or removed)
 
 /**
  * The kind of a failure from its words: the Rust side's MarketError reaches the page as text
- * (src-tauri/src/market.rs, `Display`). Only words known to come from an answer say "refused";
+ * (src-tauri/src/market.rs, `Display`; its patterns in core/marketErrors.ts). Only words known to come from an answer say "refused";
  * anything not known says no more than "unclear".
  */
 export function soldFailure(why: string): SoldFailure {
@@ -65,9 +66,9 @@ export function soldFailure(why: string): SoldFailure {
   if (w === NO_LONGER_LISTED) return "gone";
   // Rejected after an answer carries its HTTP status first; the ones without are MyOrbiter's own checks, before sending.
   // A 4xx is a refusal; a 5xx (a server or gateway error) may come after the change was made.
-  if (/^warframe\.market rejected the request: 5\d\d\b/.test(w)) return "unclear";
-  if (/^warframe\.market rejected the request: 4\d\d\b/.test(w) || /^warframe\.market refused the sign-in\b/.test(w)) return "refused";
-  if (/^warframe\.market rejected the request: /.test(w) || /^warframe\.market asked us to wait until\b/.test(w) || /^Not signed in to warframe\.market\b/.test(w) || /^couldn't keep the warframe\.market sign-in\b/.test(w)) return "unsent";
+  if (SOLD_SERVER_ERROR.test(w)) return "unclear";
+  if (SOLD_REFUSED.test(w) || SOLD_SIGN_IN_REFUSED.test(w)) return "refused";
+  if (SOLD_REJECTED.test(w) || SOLD_WAIT_ASKED.test(w) || SOLD_NOT_SIGNED_IN.test(w) || SOLD_NOT_KEPT.test(w)) return "unsent";
   return "unclear";
 }
 
@@ -174,7 +175,7 @@ export function soldOutNotice(r: SoldOut, now = Date.now()): { title: string; bo
   const log = r.trade ? "The trade from the game logged its sale already." : "No sale was logged.";
   // A wait asked for is said as the clock shows it ("until 14:05"), not as the Rust side's milliseconds.
   const until = r.why ? deferredUntil(r.why) : null;
-  const why = (r.why ?? "").replace(/\b\d{12,14}\b/, (m) => (until != null && Number(m) === until ? new Date(until).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" }) : m)).replace(/[.\s]+$/, "");
+  const why = (r.why ?? "").replace(DEFERRED_MS, (m) => (until != null && Number(m) === until ? new Date(until).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" }) : m)).replace(/[.\s]+$/, "");
   let title: string, body: string;
   if (r.answer === "refused") {
     title = `${name}: not marked sold`;
@@ -191,8 +192,8 @@ export function soldOutNotice(r: SoldOut, now = Date.now()): { title: string; bo
     // Said as it happened: an answer that came is never said not to have come, and a server's
     // error is said without the words of a refusal.
     const w = (r.why ?? "").replace(/^Error:\s*/, "").trim();
-    const server = /^warframe\.market rejected the request: (5\d\d)\b/.exec(w);
-    const unread = /^warframe\.market answered with something MyOrbiter couldn't read\b:?\s*(.*)$/s.exec(w);
+    const server = SOLD_SERVER_ERROR.exec(w);
+    const unread = SOLD_UNREAD.exec(w);
     const detail = unread ? unread[1].replace(/[.\s]+$/, "") : "";
     const how =
       r.answer !== "unclear"
@@ -201,7 +202,7 @@ export function soldOutNotice(r: SoldOut, now = Date.now()): { title: string; bo
           ? `${marking}, and warframe.market answered with a server error (${server[1]}), which doesn't say whether the sale was marked.`
           : unread
             ? `${marking}, and warframe.market answered, but MyOrbiter couldn't read the answer${detail ? ` (${detail})` : ""}.`
-            : /^warframe\.market is unreachable\b/.test(w)
+            : SOLD_UNREACHABLE.test(w)
               ? `${marking}, and warframe.market's answer didn't come through, or not in full (${why}).`
               : `${marking}, and what warframe.market made of it isn't known${why ? ` (${why})` : ""}.`;
     body = `${how} It may or may not have gone through. ${log} Nothing was sent again: look at the listing on Orders before marking it sold again.`;
