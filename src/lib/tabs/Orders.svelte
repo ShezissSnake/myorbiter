@@ -10,7 +10,7 @@
   import { until } from "../core/traders";
   import { onDestroy, untrack } from "svelte";
   import type { Model } from "../core/model";
-  import { leaving, MAX_SAVED_PRICE, whenStaying, type AdviceSettings, type MarketSettings, type OrderSortKey } from "../backend";
+  import { leaving, MAX_SAVED_PRICE, whenStaying, type AdviceSettings, type Sale, type MarketSettings, type OrderSortKey } from "../backend";
   import { heldFor, holdings, isPaused, listingKey, overAsked, overListed, floorTyped, typedFloor, withOwnFloor, wtsLines, type MyOrder, type Plan } from "../core/market";
   import { LISTING_LIMIT, minimumForItem } from "../core/bulk";
   import { KEEP_UNCHECKED_WARNING, keepUnchecked, offersMore } from "../core/listGuard";
@@ -49,9 +49,9 @@
   import { rivens } from "../rivenStore.svelte";
   import type { MyAuction, RivenAuction } from "../core/rivens";
   import { estimateListed } from "../core/rivenModel";
-  import { copiesToSend, markTradeSale, soldAfterUnmarked, soldAnswers, soldQuestion, type SoldListing } from "../core/soldMarks";
-  import { soldAnswered, soldStayed, withSoldOut } from "../core/soldOut";
-  import { SoldWaits } from "../soldWait.svelte";
+  import { copiesLeftToSend, markTradeSale, soldAfterUnmarked, soldAnswers, soldQuestion, type SoldListing } from "../core/soldMarks";
+  import { soldAnswered, soldStayed, soldWaitOver, withSoldOut, withSoldWaiting } from "../core/soldOut";
+  import { SOLD_WAIT, SoldWaits, sendRecorded } from "../soldWait.svelte";
   import { SvelteSet } from "svelte/reactivity";
 
   // console: you play on a console or phone, so MyOrbiter can't see what you hold. New listing then
@@ -363,14 +363,16 @@
     return why;
   }
   /** Runs a row's change; `f` returns false (or throws) when it didn't go through. */
-  function rowAct(id: string, words: { working: string; done: string; fail: string }, f: () => Promise<boolean | void>): Promise<boolean> {
+  function rowAct(id: string, words: { working: string; done: string; fail: string }, f: () => Promise<boolean | null | void>): Promise<boolean> {
     const j = rowBusy.get(id);
     rowWords[id] = words;
+    // `null` from `f`: nothing was done after all, and the row goes back as it was.
     const go = () =>
       j.run(async (job) => {
         job.phase = words.working;
-        if ((await f()) === false) throw new Error(rowError());
-        return words.done;
+        const r = await f();
+        if (r === false) throw new Error(rowError());
+        return r === null ? null : words.done;
       });
     retryOf[id] = () => void go();
     return go();
@@ -633,8 +635,19 @@
   }
   // Sold waits a few seconds, with Undo, before it's sent: marking sold on warframe.market goes on
   // your profile and lowers or closes the listing, which a slip of the mouse shouldn't do. Quitting,
-  // the window's X and Reload the window send what waits first (soldWait.svelte.ts).
-  const soldWaits = new SoldWaits((id, n, from) => commitSale(id, n, from));
+  // the window's X and Reload the window send what waits first (soldWait.svelte.ts). While it
+  // waits it is kept in the settings too, saved just after the click: a stop with no leaving (a
+  // crash, a kill) is told at the next start as not sent (core/soldOut.ts).
+  const soldWaits = new SoldWaits((id, n, from) => commitSale(id, n, from), SOLD_WAIT, {
+    waiting: (id, n, quantity) => {
+      const o = mkt.orders.find((x) => x.id === id);
+      if (!o) return;
+      settings.soldWaiting = withSoldWaiting(settings.soldWaiting ?? [], { key: id, id, item: mkt.item(o.itemId)?.name ?? "A listing", rank: o.rank, quantity: Math.max(1, Math.min(n, quantity)), platinum: o.platinum, at: Date.now() });
+    },
+    over: (id) => {
+      if (settings.soldWaiting?.some((x) => x.id === id)) settings.soldWaiting = soldWaitOver(settings.soldWaiting, id);
+    },
+  });
   /** focusIt, on the one button of a question that is to take the focus. */
   const focusIf = (node: HTMLButtonElement, on: boolean) => {
     if (on) focusIt(node);
@@ -668,10 +681,14 @@
     const o = mkt.orders.find((x) => x.id === id);
     if (!o) return;
     // The game's trade log got there first while Undo was showing: it already marked copies sold
-    // (the listing shrank since you clicked) and recorded the sale. Only what's left is yours.
-    const send = copiesToSend(n, from ?? o.quantity, o.quantity);
+    // (the listing shrank since you clicked) and recorded the sale. Only what's left is yours:
+    // counted now, and again right before the request, after its record's save (sendRecorded).
+    // A listing gone by then (a trade closed it, or it was removed) sends nothing and says nothing.
+    const at = from ?? o.quantity;
+    const left = () => copiesLeftToSend(mkt.orders, id, n, at);
+    const send = left();
     if (send < 1) return;
-    await sendSale(o, send);
+    await sendSale(o, send, left);
   }
   /** Sends told apart in their records (core/soldOut.ts). */
   let soldOuts = 0;
@@ -682,34 +699,51 @@
    * is kept too, with what is known of it (core/soldOut.ts › soldFailure: refused, not sent, the
    * listing already gone, or unclear): the row that would say so goes with the window. Leaving waits a
    * moment for the answer (soldWait.svelte.ts › track). `trade`: "That sale", whose trade logged
-   * the sale already.
+   * the sale already. `recount`: a Sold from its wait (commitSale), whose record is saved before
+   * the request goes and whose copies are counted again after that save (soldWait.svelte.ts ›
+   * sendRecorded): a stop just after it was handed here leaves the disk saying it is out, told as
+   * a maybe. Not when that save failed or was cut off at its cap: the request goes anyway, and a
+   * stop then can leave the disk saying it waits, told as not sent. Resolves to undefined when
+   * nothing is left to send by then (a trade marked every copy, or the listing is gone): nothing
+   * sent. Try again and "That sale" send at once.
    */
   // The window stays after all (an update that stopped: no longer on offer, its install or its restart failed): a
   // failure kept for the next start is on its row, with Try again, and isn't told again.
   onDestroy(whenStaying(() => (settings.soldOut = soldStayed(settings.soldOut ?? []))));
-  function soldOut(o: MyOrder, n: number, failed: (reason: string) => void, trade = false) {
+  function soldOut(o: MyOrder, n: number, failed: (reason: string) => void, trade = false, recount?: () => number): Promise<Sale | null | undefined> {
     const cur = mkt.orders.find((x) => x.id === o.id) ?? o;
     const at = Date.now();
     const key = `${o.id}|${at}|${++soldOuts}`;
-    settings.soldOut = withSoldOut(settings.soldOut ?? [], { key, id: o.id, item: mkt.item(o.itemId)?.name ?? "A listing", rank: cur.rank, quantity: Math.max(1, Math.min(n, cur.quantity)), platinum: cur.platinum, at, ...(trade ? { trade: true as const } : {}) });
     let why = "";
-    const p = mkt
-      .sold(o, n, {
+    const record = () => (settings.soldOut = withSoldOut(settings.soldOut ?? [], { key, id: o.id, item: mkt.item(o.itemId)?.name ?? "A listing", rank: cur.rank, quantity: Math.max(1, Math.min(n, cur.quantity)), platinum: cur.platinum, at, ...(trade ? { trade: true as const } : {}) }));
+    const request = (m: number) => {
+      // Fewer left after the save (a trade marked some): the record says what goes.
+      if (m !== n) settings.soldOut = (settings.soldOut ?? []).map((x) => (x.key === key ? { ...x, quantity: m } : x));
+      return mkt.sold(o, m, {
         failed: (r) => {
           why = r;
           failed(r);
         },
-      })
-      .then(
-        (sale) => {
-          settings.soldOut = soldAnswered(settings.soldOut ?? [], key, { ok: !!sale, why, leaving: leaving() });
-          return sale;
-        },
-        (e: unknown) => {
-          settings.soldOut = soldAnswered(settings.soldOut ?? [], key, { ok: false, why: String(e).replace(/^Error:\s*/, ""), leaving: leaving() });
-          throw e;
-        },
-      );
+      });
+    };
+    let sent: Promise<Sale | null | undefined>;
+    if (recount) sent = sendRecorded(record, recount, request);
+    else {
+      record();
+      sent = request(n);
+    }
+    const p = sent.then(
+      (sale) => {
+        // Nothing left to send (a trade marked them all and logged its sale, or the listing is gone).
+        if (sale === undefined) settings.soldOut = (settings.soldOut ?? []).filter((x) => x.key !== key);
+        else settings.soldOut = soldAnswered(settings.soldOut ?? [], key, { ok: !!sale, why, leaving: leaving() });
+        return sale;
+      },
+      (e: unknown) => {
+        settings.soldOut = soldAnswered(settings.soldOut ?? [], key, { ok: false, why: String(e).replace(/^Error:\s*/, ""), leaving: leaving() });
+        throw e;
+      },
+    );
     soldWaits.track(p);
     return p;
   }
@@ -721,12 +755,39 @@
   let sending = $state<Record<string, MyOrder>>({});
   /** Listings you removed, still saying so on a faded row until it leaves. */
   let removed = $state<Record<string, MyOrder>>({});
-  function sendSale(o: MyOrder, n: number) {
+  function sendSale(o: MyOrder, n: number, recount?: () => number) {
     sending[o.id] = o;
     keptPlans.set(o.id, plans.get(o.id));
-    return rowAct(o.id, { working: `Sending ${n} sold…`, done: `Sold ${n}`, fail: "Couldn't mark sold" }, async () => {
+    // Only the first try comes from the wait (its record saved first, its copies counted again);
+    // Try again sends at once, as it always did, the count that went.
+    let fromWait = !!recount;
+    let count = n;
+    const words = { working: `Sending ${n} sold…`, done: `Sold ${n}`, fail: "Couldn't mark sold" };
+    // Fewer left after the save (a trade marked some): the row says the count that goes.
+    const counted =
+      recount &&
+      (() => {
+        const m = recount();
+        if (m >= 1 && m !== count) {
+          count = m;
+          words.working = `Sending ${m} sold…`;
+          words.done = `Sold ${m}`;
+          rowBusy.get(o.id).phase = words.working;
+        }
+        return m;
+      });
+    return rowAct(o.id, words, async () => {
       let why = "";
-      const sale = await soldOut(o, n, (r) => (why = r));
+      const first = fromWait;
+      fromWait = false;
+      const sale = await soldOut(o, count, (r) => (why = r), false, first ? counted : undefined);
+      // Nothing left to send once the record was saved (a trade from the game marked every copy
+      // and logged its sale, or the listing is gone): the row goes back, and nothing is told.
+      if (sale === undefined) {
+        delete sending[o.id];
+        keptPlans.delete(o.id);
+        return null;
+      }
       if (!sale) throw new Error(why || "warframe.market didn't take it");
       settings.sales = [sale, ...settings.sales].slice(0, 2000);
     });
@@ -750,7 +811,7 @@
         setSales: (sales) => (settings.sales = sales),
         out: thatOut,
         now: Date.now,
-        close: (n, failed) => soldOut(o, n, failed, true),
+        close: (n, failed) => soldOut(o, n, failed, true).then((sale) => sale ?? null),
         phase: (w) => (rowBusy.get(o.id).phase = w),
       }),
     );
