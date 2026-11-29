@@ -11,28 +11,15 @@
 use serde_json::{json, Map, Value};
 use std::fs;
 use std::path::Path;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use crate::tablecache::{fresh, now};
 
 const EXPORT: &str = "https://raw.githubusercontent.com/calamity-inc/warframe-public-export-plus/senpai";
 const FRESH: u64 = 7 * 24 * 3600;
 const FILE: &str = "recipe-data.json";
 
-fn now() -> u64 {
-    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs())
-}
-
-/// A cache checked at `checked` still holds at `now`. A check stamped later than now (the clock
-/// ran ahead then, and was set right since) is old: else it would hold until real time caught up.
-fn fresh(checked: u64, now: u64) -> bool {
-    checked <= now && now - checked < FRESH
-}
-
+/// Each export file, given up after 90 s.
 fn get(url: &str) -> Result<Value, String> {
-    crate::request("GET", url)
-        .timeout(Duration::from_secs(90))
-        .call()
-        .map_err(|e| format!("{url}: {e}"))
-        .and_then(|r| crate::json_reply(r).map_err(|e| format!("{url}: {e}")))
+    crate::tablecache::get(url, 90)
 }
 
 /// Star-chart resources (Ferrite, Orokin Cell, Morphics…) live under MiscItems; the rest (Narmer
@@ -82,7 +69,7 @@ pub fn recipe_data(dir: &Path) -> Result<Value, String> {
     let path = dir.join(FILE);
     let cached: Option<Value> = fs::read(&path).ok().and_then(|b| serde_json::from_slice(&b).ok());
     if let Some(c) = &cached {
-        if fresh(c["checkedAt"].as_u64().unwrap_or(0), now()) {
+        if fresh(c["checkedAt"].as_u64().unwrap_or(0), now(), FRESH) {
             return Ok(c.clone());
         }
     }
@@ -121,11 +108,11 @@ mod tests {
     #[test]
     fn a_check_stamped_in_the_future_is_old() {
         let t = 1_800_000_000;
-        assert!(fresh(t, t) && fresh(t, t + FRESH - 1), "fresh for FRESH after the check");
-        assert!(!fresh(t, t + FRESH), "then old");
+        assert!(fresh(t, t, FRESH) && fresh(t, t + FRESH - 1, FRESH), "fresh for FRESH after the check");
+        assert!(!fresh(t, t + FRESH, FRESH), "then old");
         // Stamped while the clock ran ahead, then set right: old at once, not fresh until real time catches up.
-        assert!(!fresh(t + 1, t), "a second ahead");
-        assert!(!fresh(t + 30 * 24 * 3600, t), "a month ahead");
+        assert!(!fresh(t + 1, t, FRESH), "a second ahead");
+        assert!(!fresh(t + 30 * 24 * 3600, t, FRESH), "a month ahead");
     }
 
     #[test]

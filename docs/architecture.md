@@ -125,9 +125,10 @@ flowchart LR
 ```
 
 Rests on: `crates/myorbiter-data/src/lib.rs`, `ee_log.rs`, `reward_log.rs`; `src-tauri/src/lib.rs`
-(`generate_handler!`), `companion.rs`, `bridge.rs`, `fissures.rs`, `relicdata.rs`, `recipes.rs`;
-`src/lib/backend.ts`; `src/lib/core/live.ts` (a world-state read merged over the last, pruned,
-restored); `src/App.svelte` (`reloadNow`, `pollMissionNow`, `refreshLive`);
+(`generate_handler!`), `companion.rs`, `bridge.rs`, `fissures.rs`, `relicdata.rs`, `recipes.rs`
+(the three share `tablecache.rs`: the clock, the rule for when a saved table still holds, and the
+fetch); `src/lib/backend.ts`; `src/lib/core/live.ts` (a world-state read merged over the last,
+pruned, restored); `src/App.svelte` (`reloadNow`, `pollMissionNow`, `refreshLive`);
 `src/lib/tennoscopeStore.svelte.ts`. The collection comes in two parts: the inventory and prices on
 every reload, the catalogs only when `catalog_rev` changes (`Collection` and `Catalogs` in the data
 crate; `loadBundle` in `backend.ts`).
@@ -342,7 +343,7 @@ hands it. A store test imports
 | warframe.market's riven lists | Kept for the run once read; after a failed read no page asks again for a minute, doubling to 10 minutes while the failures go on (`RivenListsWait`; Rivens' Try now skips it); a riven trade's own tries, three a minute apart (`RivenListsTries`) | `src/lib/rivenStore.svelte.ts`, `core/rivenLists.ts` |
 | Automatic repricing | Per listing: a dead band, at most one change an hour and six a day; never under `AUTO_FLOOR_SHARE` (0.7) of the approved price | `src/lib/core/drift.ts`, `core/approved.ts` |
 | Nox's Frame | `Spacer`, 3 s apart, a 15 min cool-off, a week's cache | `src-tauri/src/noxsframe.rs` |
-| Cached reads | Relic tables 12 h, recipes 7 days, market items 1 day; riven auctions a few minutes per search | `relicdata.rs`, `recipes.rs`, `market.rs`, `src/lib/rivenStore.svelte.ts` |
+| Cached reads | Relic tables 12 h, recipes 7 days, market items 1 day; riven auctions a few minutes per search. A table stamped later than the clock is old (`fresh` in `tablecache.rs`) | `relicdata.rs`, `recipes.rs`, `tablecache.rs`, `market.rs`, `src/lib/rivenStore.svelte.ts` |
 
 ### How a host is asked
 
