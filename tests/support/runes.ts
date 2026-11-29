@@ -1,8 +1,9 @@
 // Import this first in a test that loads a store (`*.svelte.ts`): it registers the hooks that
 // compile runes, and gives the tests Svelte's own flush and effect root.
-import { register } from "node:module";
+import { registerHooks } from "node:module";
+import { runesHooks } from "./runes-hooks";
 
-register("./runes-hooks.mjs", import.meta.url);
+registerHooks(runesHooks);
 
 // @ts-expect-error: Svelte's client internals have no type declarations
 const internal: { flush: () => void; effect_root: (f: () => void) => () => void } = await import("svelte/internal/client");

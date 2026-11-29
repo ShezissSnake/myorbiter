@@ -1,5 +1,5 @@
 // A small stand-in for the browser's DOM, enough for Svelte's client runtime to mount a component
-// compiled by client-component-hooks.mjs (templates built node by node: `fragments: "tree"`), and
+// compiled by client-component-hooks.ts (templates built node by node: `fragments: "tree"`), and
 // for a test to read its text and press its buttons. Import it before Svelte's client internals:
 // they read `window`, `document` and the node classes once, on the first mount. No layout, styles
 // or HTML parsing: a test that needs those runs in the browser (the sweep, the help pictures).
@@ -255,8 +255,22 @@ export class Element extends Node {
   }
   focus() {}
   blur() {}
+  /** A click, as `click()` does in a browser: a disabled form control does nothing, reaches no listener. */
   click() {
+    if (this.disabledControl()) return;
     this.dispatchEvent({ type: "click" });
+  }
+  /**
+   * A button, input, select or textarea that is disabled, as the browser counts it: its own
+   * `disabled`, or that of a fieldset around it, unless it sits in that fieldset's first legend.
+   */
+  private disabledControl(): boolean {
+    if (this.namespaceURI !== "http://www.w3.org/1999/xhtml" || !["button", "input", "select", "textarea"].includes(this.localName)) return false;
+    if (this.hasAttribute("disabled")) return true;
+    for (let inner: Node = this, p = this.parentNode; p; inner = p, p = p.parentNode) {
+      if (p instanceof Element && p.localName === "fieldset" && p.hasAttribute("disabled") && p.children.find((c) => c.localName === "legend") !== inner) return true;
+    }
+    return false;
   }
   protected override shallow() {
     const e = new (this.constructor as typeof Element)(this.localName, this.namespaceURI);
