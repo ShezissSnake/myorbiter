@@ -12,6 +12,7 @@ import { monitorEventLoopDelay } from "node:perf_hooks";
 import { beforeLeaving, beforeUpdating, defaultSettings, leaving, leavingOver, onSaveTrouble, flushSettings, LEAVE_CAP, LEAVE_WAIT, loadSettings, quit, stayed, updater, whenStaying, type Settings, type UpdateCheck } from "../src/lib/backend";
 import { NO_LONGER_LISTED, sentWhen, soldAnswered, soldFailure, soldOutNotice, soldOutOf, soldStayed, soldToTell, soldWaitingNotice, soldWaitOver, withSoldOut, withSoldWaiting, type SoldOut } from "../src/lib/core/soldOut";
 import { clockTime, waitWords } from "../src/lib/core/marketWait";
+import { copiesToSend } from "../src/lib/core/soldMarks";
 import { defaultUpdates, type UpdateSettings } from "../src/lib/core/updates";
 
 const { SoldWaits, sendRecorded } = await import("../src/lib/soldWait.svelte");
@@ -90,10 +91,11 @@ function orders(settings: Settings, close: (id: string, n: number) => Promise<tr
     sent.push([id, n]);
     const p = sendRecorded(
       () => (settings.market.soldOut = withSoldOut(settings.market.soldOut ?? [], { key, id, item: "Example Prime Set", rank: null, quantity: n, platinum: 45, at: Date.now() })),
-      () => close(id, n),
+      () => n,
+      (m) => close(id, m),
     ).then((a) => {
       const ok = a === true;
-      settings.market.soldOut = soldAnswered(settings.market.soldOut ?? [], key, { ok, why: ok ? "" : a, leaving: leaving() });
+      settings.market.soldOut = soldAnswered(settings.market.soldOut ?? [], key, { ok, why: ok ? "" : (a ?? ""), leaving: leaving() });
       answered.n++;
       return ok;
     });
@@ -1152,4 +1154,32 @@ test("a waiting record: one per listing, read back only when whole, its words", 
   // Told oldest first, beside the sends out.
   const out = { ...r, key: "o", id: "o", at: r.at - 1000 };
   assert.deepEqual(soldToTell([out], [r]).map((w) => w.title), [soldOutNotice(out).title, soldWaitingNotice(r).title]);
+});
+
+test("a Sold from its wait counts its copies after its record's save: a trade that marked some meanwhile is taken off, and one that marked all sends nothing", async () => {
+  const { settings, stop, file } = await saved();
+  try {
+    // The listing had 3 when the Sold of 2 was clicked; a trade from the game marks copies while
+    // the record is being saved (after the record is written, before the request).
+    let listed = 3;
+    const asked: number[] = [];
+    const record = () => (settings.market.soldOut = withSoldOut(settings.market.soldOut ?? [], { key: "a|1", id: "a", item: "Example Prime Set", rank: null, quantity: 2, platinum: 45, at: Date.now() }));
+    const count = () => copiesToSend(2, 3, listed);
+    const going = sendRecorded(record, count, async (n) => {
+      asked.push(n);
+      assert.equal(file().market.soldOut?.[0]?.key, "a|1", "the record is on disk at the request");
+      return true as const;
+    });
+    listed = 2;
+    assert.equal(await going, true);
+    assert.deepEqual(asked, [1], "one copy left to mark, not two");
+    // Every copy marked by the trade meanwhile: no request, and nothing to answer.
+    listed = 3;
+    const none = sendRecorded(record, count, async (n) => void asked.push(n));
+    listed = 1;
+    assert.equal(await none, undefined);
+    assert.deepEqual(asked, [1], "nothing sent");
+  } finally {
+    stop();
+  }
 });

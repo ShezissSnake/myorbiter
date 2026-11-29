@@ -11,7 +11,7 @@
 // A stop with no leaving (a crash, a kill, the machine going down) runs no hook: so while a Sold
 // waits it is also kept in the settings (`keep`, core/soldOut.ts › soldWaiting), saved just after
 // the click, and the next start tells the player it wasn't sent. It goes when undone or handed to
-// the send, whose own record is saved before the request goes.
+// the send, whose own record is saved, or tried for at most SAVE_SOON_CAP, before the request goes.
 import { madeWhileLeaving, saveSoon, whenQuitting } from "./backend";
 
 /** How long a Sold waits before it's sent. */
@@ -31,15 +31,23 @@ export interface SoldKeep {
 }
 
 /**
- * A send with its record (core/soldOut.ts): `record()` writes the record in the settings, and the
- * request goes once that is saved (saveSoon, held at most SAVE_SOON_CAP by a save that hangs). A
- * waiting Sold handed to the send loses its own record in the same turn (SoldWaits › commit), so a
- * stop at the request never leaves the disk saying it waits: it is told as a maybe, never as not
- * sent. Never throws on its own; the request's own rejection comes through.
+ * A Sold from its wait, sent with its record (core/soldOut.ts): `record()` writes the record in
+ * the settings, and once that save is over (saveSoon) the copies to send are counted (`count`,
+ * so a trade from the game that marked some while the save ran is taken off) and the request
+ * goes for them; none left, nothing is sent and it resolves to undefined. A waiting Sold handed
+ * to the send loses its own record in the same turn (SoldWaits › commit), so when the save went
+ * through, a stop at the request leaves the disk saying the Sold is out, told as a maybe. The
+ * request goes all the same when the save failed or was still unfinished at SAVE_SOON_CAP: then a
+ * stop before the next good save can leave the click's record saying the Sold waits, and the
+ * next start tells as not sent a Sold that may have gone. Try again and "That sale" have no
+ * waiting record and don't come here. Never throws on its own; the request's rejection comes through.
  */
-export function sendRecorded<T>(record: () => void, request: () => Promise<T>): Promise<T> {
+export function sendRecorded<T>(record: () => void, count: () => number, request: (n: number) => Promise<T>): Promise<T | undefined> {
   record();
-  return saveSoon().then(request);
+  return saveSoon().then(() => {
+    const n = count();
+    return n < 1 ? undefined : request(n);
+  });
 }
 
 export class SoldWaits {

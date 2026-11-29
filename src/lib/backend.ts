@@ -1368,7 +1368,7 @@ export function saveSettings(s: Settings | (() => Settings)) {
   saveTimer = setTimeout(flushSettings, 300);
 }
 
-/** The save being written, if one is (saveSoon waits for it too). */
+/** The latest save handed to the app, once one is (never cleared: a finished one is settled). */
 let writing: Promise<void> | null = null;
 /** The most saveSoon holds what follows it, if a save hangs. */
 export const SAVE_SOON_CAP = 500;
@@ -1376,9 +1376,12 @@ export const SAVE_SOON_CAP = 500;
  * Saves what's waiting to be saved soon rather than 300 ms after the last change, for a record
  * that must be on disk before something happens (a Sold waiting out its Undo, or about to be sent:
  * core/soldOut.ts). Waits `after` ms first, so the page's save effects take the change in (and a
- * click's row is drawn before the save's work), and resolves once that save and any save already
- * being written are done, or failed, or after `cap` ms however a save hangs. Never rejects: a
- * failed save is said as any failed save is (onSaveTrouble), and tried again.
+ * click's row is drawn before the save's work), and resolves once that save is done or failed, or
+ * after `cap` ms however a save hangs. With nothing new to save, it waits instead for the latest
+ * save handed to the app (`writing`), which holds the latest settings; an older one still in
+ * flight isn't waited for (the app skips it once a newer one is written). A save that hangs and is
+ * never followed by a newer one can make every later call wait its full cap. Never rejects: a failed
+ * save is said as any failed save is (onSaveTrouble), and tried again.
  */
 export async function saveSoon(after = 0, cap = SAVE_SOON_CAP): Promise<void> {
   await new Promise((r) => setTimeout(r, after));
