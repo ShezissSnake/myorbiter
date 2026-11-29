@@ -6,7 +6,10 @@ app reads and keeps ([privacy.md](privacy.md)), what each page does ([features.m
 how to run and test it ([development.md](development.md)), why Sell spares works as it does
 ([design/spares-plan.md](design/spares-plan.md)) and what TennoScope's folder is
 ([../tennoscope/ORBITER.md](../tennoscope/ORBITER.md)); this one does not repeat them. "Held by"
-says what makes a rule true: a test, a build file, or only the code.
+says what makes a rule true: a test, a build file, or only the code. This document is held by
+`tests/overview.test.ts`: it fails when a file named here is not in the repository, when the table
+of hosts in section 4 differs from the hosts the code asks, and when the page ids that differ from
+their files, or `lazyPages`, are not as section 4 says.
 
 ## 1. The parts and their borders
 
@@ -61,8 +64,8 @@ it: they read these parts and nothing in the app reads them.
 | Shell | Owns the settings, the collection and the live state; builds the model; polls; hands each page its model. | `src/App.svelte`, `src/main.ts` | Everything in the interface | Rust beyond `backend.ts`. |
 | Pages | One screen each; a page is a component taking the model and the settings it needs as props. | `src/lib/tabs/*.svelte`, listed in `src/lib/pages.ts`; a page's own plain helper sits beside it (`tabs/masteryList.ts`, Mastery's lists and counts) | Stores, `core/`, shared pieces, `backend.ts`, `whatsNew.ts`, small helpers (`motion.ts`, `nox.ts`, `build.ts`) | Each other: no page imports another page (checked by reading imports). |
 | Shared pieces | Cards, tables, dialogs, icons used by several pages. | `src/lib/ui/`, top-level `*.svelte` in `src/lib/` | Stores, `core/`, `help/` (`HelpMark`, `HelpDialog`), `backend.ts`, `pages.ts`, `notices.ts`, `whatsNew.ts`, `timing.ts`, small helpers (`motion.ts`, `nox.ts`, `build.ts`, `ui/trap.ts`, `ui/scrim.ts`), the wordmark picture (`SettingsSheet.svelte` imports `src-tauri/icons/wordmark.svg`) | Pages. |
-| Bundled data | Facts that ship with the app: research and drop rules, riven model, wiki tables, Overframe's list, game icons. | `src/lib/data/*.json`, `public/data/`, `public/game/` | Nothing: data only | `public/data/wiki/` has its own licence (`LICENSE.md` there). |
-| Help | Walkthroughs of each page, their pictures, and the `?` that opens them. | `src/lib/help/*.ts`, `ui/HelpMark.svelte`, `ui/HelpDialog.svelte`, `public/help/` | `pages.ts`, types and a few constants from `core/` | Svelte components at run time: the list and its types are plain TypeScript (types only from `ui/GameIcon.svelte`), so the tests and the picture script read them too. `help.svelte.ts` holds the open state. |
+| Bundled data | Facts that ship with the app: research and drop rules, riven model, wiki tables, Overframe's list, game icons. | `src/lib/data/*.json`, `public/data/`, `public/game/` | Nothing: data only | `public/data/wiki/` has its own licence (`public/data/wiki/LICENSE.md`). |
+| Help | Walkthroughs of each page, their pictures, and the `?` that opens them. | `src/lib/help/*.ts`, `ui/HelpMark.svelte`, `ui/HelpDialog.svelte`, `public/help/` | `pages.ts`, types and a few constants from `core/` | Svelte components at run time: the list and its types are plain TypeScript (types only from `ui/GameIcon.svelte`), so the tests and the picture script read them too. `help/help.svelte.ts` holds the open state. |
 | Scripts | Building the site, icons, pictures, demo data, signing, release notes, the sweep. | `scripts/` | The source files they read | The app does not run them. |
 | Tests | One suite: logic, stores, source-reading checks. Rust tests sit inside the Rust files. | `tests/*.test.ts`, `tests/support/`, `tests/fixtures/` | Everything | Signing in to or writing to warframe.market (CLAUDE.md). |
 | Demo | An invented account that stands in for the player's data in a browser. | `demo/`, `demoData()` in `vite.config.ts`, `core/standIn.ts` | Same file shapes as the real data | Real data: `public/dev-*.json` is the player's own and is git-ignored. |
@@ -331,8 +334,12 @@ or upload needs the maintainer's say first (CLAUDE.md) and a line in `docs/priva
 | `drops.warframestat.us` | `relicdata.rs` |
 | `noxsframe.com` | `noxsframe.rs` |
 | `github.com`, `gitlab.com` | `updates.rs`, through `tauri-plugin-updater` (check and download; where a download is handed on: `docs/privacy.md`) |
-| The Discord webhook the player gives | `lib.rs` (`discord_post`) |
+| `discord.com`, `discordapp.com`, `ptb.discord.com`, `canary.discord.com` (only a webhook the player gives) | `lib.rs` (`discord_post`, `discord_webhook`) |
 | `www-static.warframe.com` | The window itself: `rivenStore.svelte.ts` fetches it, allowed by `connect-src` in `tauri.conf.json`, held by `tests/links.test.ts` |
+
+`tests/overview.test.ts` holds this table to the code both ways: its hosts are those in the
+addresses written in the Rust code outside its tests, in the window's `connect-src` and in the
+updater's endpoints (`tauri.conf.json`).
 
 TennoScope's own hosts are in `docs/privacy.md`. The browser dev mode (not Tauri) also fetches
 `api.warframestat.us`, `api.warframe.market` and item pictures from `warframe.market` and
