@@ -120,7 +120,10 @@ test("a check the app never answers ends as a failure after the page's limit, an
   assert.equal(u.checking, false);
   assert.equal(settings.lastCheck, T0 + CHECK_LIMIT);
   assert.match(u.status(Date.now()), /^The check didn't finish in 20 s \(at \d\d:\d\d, just now\)\.$/);
-  assert.equal(warn.mock.callCount(), 1, "in the log (the console, outside the app)");
+  // Counted by what they say: anything else said on the console meanwhile (a warning Node raises
+  // in the test process, say) is not one of this check's lines.
+  const said = warn.mock.calls.map((c) => String(c.arguments[0]));
+  assert.deepEqual(said.filter((l) => l.startsWith("[updates]")), ["[updates] experimental check: The check didn't finish in 20 s"], "in the log (the console, outside the app), once, and nothing else from the update check");
 });
 
 test("the schedule: a check at start, then when the last is 6 hours old", async (t) => {

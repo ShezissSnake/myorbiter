@@ -13,13 +13,14 @@
 // trade gets the fresh button App.svelte gives it.
 import "./support/dom";
 import { flush, settle } from "./support/runes";
-import { register } from "node:module";
+import { registerHooks } from "node:module";
 import { test, beforeEach, afterEach, mock } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { market, type MarketUser } from "../src/lib/backend";
 import { REP_OFFER_WINDOW, REP_STRIP_WINDOW } from "../src/lib/core/saleNotice";
 import type { Element } from "./support/dom";
+import { clientComponentHooks } from "./support/client-component-hooks";
 
 const app = readFileSync(new URL("../src/App.svelte", import.meta.url), "utf8");
 /** App.svelte's text from `start` to the first `end` after it, `end` included. */
@@ -63,7 +64,7 @@ ${piece("  function repShown(", "\n  }\n")}
 {#if page.direct}<div class="direct"><RepButton partner={page.direct.partner} text=":)" ongiven={page.direct.ongiven} /></div>{/if}
 `;
 const HARNESS = new URL("./repOffers.virtual.svelte", import.meta.url).href;
-register("./support/client-component-hooks.mjs", import.meta.url, { data: { virtual: { [HARNESS]: harness } } });
+registerHooks(clientComponentHooks({ [HARNESS]: harness }));
 
 const { mkt } = await import("../src/lib/marketStore.svelte");
 const { default: Offers, mount, unmount } = (await import(HARNESS)) as { default: unknown; mount: (c: unknown, o: unknown) => object; unmount: (c: object) => void };
