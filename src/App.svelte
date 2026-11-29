@@ -8,6 +8,7 @@
   import { oneAtATime } from "./lib/core/oneAtATime";
   import { REP_STRIP_WINDOW, offerTime, repDeadlines, repOffered, repStripOpen, saleNotice, salesToTell, type SoldLine } from "./lib/core/saleNotice";
   import { soldToTell } from "./lib/core/soldOut";
+  import { WAIT_ASKED } from "./lib/core/marketErrors";
   import { keepRivenSold, RIVEN_READS, rivenDecided, rivenRecent, rivenVerdict, setRivenSold, unreadVerdict, verdictKept, stillToClose, type HeldRivens, type RivenSold } from "./lib/core/rivenSold";
   import { RIVEN_LISTS_GAP_MS, RIVEN_LISTS_TRIES, rivenTradeStep } from "./lib/core/rivenLists";
   import { cutChars, discordMessage } from "./lib/core/untrusted";
@@ -1514,7 +1515,7 @@
           void runAutoRep();
         }, REP_RETRY + 1_000);
         // Asked to slow down or to wait: the rest wait for a later run too, rather than be refused in turn.
-        if (/slow down|asked us to wait/.test(why)) break;
+        if (WAIT_ASKED.test(why)) break;
       }
       // warframe.market asks for some room between requests.
       await new Promise((r) => setTimeout(r, 1500));

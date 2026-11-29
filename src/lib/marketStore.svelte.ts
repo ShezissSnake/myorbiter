@@ -28,6 +28,7 @@ import { aboveCrack, relicCrackFor } from "./core/spares";
 import { KIND_LABEL, LISTING_LIMIT, aboveDucats, bulkPlan, cheapByMedian, ducatWorth, minimumForItem, planSignature, resolve, sellTargets, neverTest, toApply, type BulkAction, type Listed } from "./core/bulk";
 import type { DucatOptions } from "./core/advice";
 import { backoff } from "./core/upkeep";
+import { NOT_SIGNED_IN_WORDS, SIGNED_OUT, repFailureWords } from "./core/marketErrors";
 import { drops } from "./drops.svelte";
 import { MAX_PLAT, MAX_QTY, wholeIn } from "./core/amounts";
 import { ducatRefusal, guardListing, inventoryTrust, listingTag, minimumRefusal, offersMore, spareNow, type GuardContext, type GuardRequest, type SpareNow } from "./core/listGuard";
@@ -598,8 +599,7 @@ class MarketStore {
       if (u) this.users = { ...this.users, [key]: { ...u, reputation: u.reputation + 1 } };
       return "given";
     } catch (e) {
-      const s = String(e);
-      throw new Error(/Unauthorized|401|403/i.test(s) ? "warframe.market refused it: your account may not be allowed to leave reviews yet, or your sign-in expired (sign out on Orders and in again)" : /429|RateLimited/i.test(s) ? "warframe.market asked to slow down: try again in a minute" : s.replace(/^Error:\s*/, ""));
+      throw new Error(repFailureWords(String(e)));
     }
   }
 
@@ -1708,7 +1708,7 @@ class MarketStore {
       if (!this.items.length) throw new Error("Couldn't load warframe.market's item list");
       await this.refresh();
       const me = this.me;
-      if (!me) throw new Error("Not signed in to warframe.market");
+      if (!me) throw new Error(NOT_SIGNED_IN_WORDS);
       // Spares are worked out from your inventory: without a recent, whole read nothing is planned.
       const trust = inventoryTrust(m, Date.now(), this.fullMode);
       if (!trust.ok) throw new Error(`Nothing planned: ${trust.why}`);
@@ -1975,7 +1975,7 @@ class MarketStore {
 }
 
 const clean = (e: unknown) => String(e).replace(/^Error: /, "");
-const isAuthError = (e: unknown) => /refused the sign-in|Not signed in/i.test(String(e));
+const isAuthError = (e: unknown) => SIGNED_OUT.test(String(e));
 
 /**
  * How applying the spares plan went: done (sent, some may have failed), stopped part way (the
