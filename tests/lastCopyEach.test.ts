@@ -5,9 +5,9 @@
 import "./support/runes";
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import { market } from "../src/lib/backend";
 import { hideNow, type HiddenForWhisper } from "../src/lib/core/lastCopy";
+import { LastCopyHiding } from "../src/lib/lastCopyHiding";
 import type { MyOrder } from "../src/lib/core/market";
 
 globalThis.fetch = (() => {
@@ -64,9 +64,48 @@ test("a listing warframe.market refused to hide isn't recorded as hidden", async
   assert.deepEqual(saved.hidden.map((h) => h.id), ["b"]);
 });
 
-test("the whisper's hiding records each listing as it goes, and nothing after the run", () => {
-  const app = readFileSync(new URL("../src/App.svelte", import.meta.url), "utf8");
-  const body = app.slice(app.indexOf("async function hideLastCopies"), app.indexOf("const toldWaiting"));
-  assert.match(body, /mkt\.setShown\(toHide, false, true, \(o\) => \(settings\.market\.lastCopy\.hidden = hideNow\(settings\.market\.lastCopy\.hidden, \[o\], Date\.now\(\)\)\)\)/);
-  assert.equal(body.match(/settings\.market\.lastCopy\.hidden =/g)?.length, 1, "written in the loop only");
+test("the whisper's hiding records each listing as it goes, and nothing after the run", async () => {
+  const orders = [listing("a"), listing("b"), listing("c")];
+  const answers: (() => void)[] = [];
+  const asked: string[] = [];
+  market.update = ((id: string, c: { visible?: boolean }) => {
+    asked.push(`${id} ${c.visible}`);
+    return new Promise<void>((done) => answers.push(done));
+  }) as never;
+  let reads = 0;
+  market.myOrders = (async () => {
+    reads++;
+    return orders.map((o) => ({ ...o, visible: false }));
+  }) as never;
+  mkt.orders = orders;
+  mkt.account = { linked: true, backing: "keyring", profile: { id: "me", ingameName: "Me", platform: "pc", crossplay: true }, error: null } as never;
+  // The saved setting counts its writes: one per listing taken, each the list as it was plus that one.
+  let hidden: HiddenForWhisper[] = [];
+  const writes: string[][] = [];
+  const lastCopy = { optIn: true, minutes: 10 } as { optIn: boolean; minutes: number; hidden: HiddenForWhisper[] };
+  Object.defineProperty(lastCopy, "hidden", {
+    get: () => hidden,
+    set: (v: HiddenForWhisper[]) => {
+      writes.push(v.map((h) => h.id));
+      hidden = v;
+    },
+  });
+  let t = 1_000;
+  const run = new LastCopyHiding(mkt, () => lastCopy, () => t++).hide(["Buyer"]);
+  await flush();
+  assert.deepEqual(asked, ["a false"]);
+  assert.deepEqual(writes, [], "nothing recorded before warframe.market answers");
+  answers[0]();
+  await flush();
+  assert.deepEqual(writes, [["a"]], "recorded in the loop, before the next is asked");
+  assert.deepEqual(asked, ["a false", "b false"]);
+  answers[1]();
+  await flush();
+  answers[2]();
+  await run;
+  assert.deepEqual(writes, [["a"], ["a", "b"], ["a", "b", "c"]], "written in the loop only: once per listing, nothing after the run");
+  assert.deepEqual(hidden.map((h) => `${h.id}@${h.at}`), ["a@1000", "b@1001", "c@1002"], "each with the time warframe.market took it");
+  assert.equal(asked.length, 3, "one request each");
+  assert.equal(reads, 1, "and one read of the listings after them");
+  mkt.orders = [];
 });

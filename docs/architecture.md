@@ -61,7 +61,7 @@ it: they read these parts and nothing in the app reads them.
 | Rust app | Everything that touches the machine or the network: commands, files, processes, sockets, notifications, updates. | `src-tauri/src/*.rs`, `tauri.conf.json`, `capabilities/default.json` | The data crate, the OS, the hosts in section 4. Settings as opaque JSON: the only fields it reads by name are `dataDir` (`settings_data_dir` in `lib.rs`) and `notifyOptions.discord.url`, blanked when moving folders (`datamove.rs`). | Any rule about what to sell, keep or show. `market.rs` paces and forwards; it refuses a price outside 1 to 900,000 or a quantity outside 1 to 9,999 before sending, and when warframe.market refuses a new listing for a missing `perTrade` or missing stars it adds `perTrade` 1 or zero stars and tries again (`fill_required`). Held by the code only. |
 | Bridge | The one place the page calls Rust. A browser path for each call (`inTauri`, `inDemo`: a dev file, `localStorage`, a refusal or a pretended write), and the `Settings` shape. | `src/lib/backend.ts` | `@tauri-apps/api`; `core/` (shapes, defaults and sanitizers for settings), `pages.ts`, `whatsNew.ts`, `timing.ts`, `notices.ts` | Svelte components. Only this file imports `@tauri-apps/api` or calls `invoke`; held by the code only. Every name it passes to `invoke` is a command in `generate_handler!` (`src-tauri/src/lib.rs`), and every command there is invoked; held by `tests/overview.test.ts`. `core/` and `backend.ts` import each other (see Plain logic). |
 | Plain logic | Models, rules, plans, parsing: values in, values out. Tested without a window. | `src/lib/core/*.ts`, `core/builds/` | Other `core/` files, `backend.ts` (types), `notices.ts`, bundled JSON | Svelte, stores, components, help. `core/` imports none of them (checked by reading its imports; no test). Exceptions: `gettingIn.ts` and `tsReport.ts` import values from `backend.ts` (`nothingYet`, `logLine`) and `savedGame.ts` imports `notices.ts`. |
-| State | Shared state with a life of its own: warframe.market, rivens, TennoScope, updates, links, notices. | `src/lib/marketStore.svelte.ts`, `rivenStore.svelte.ts`, `tennoscopeStore.svelte.ts`, `updates.svelte.ts`, `links.svelte.ts`, `pane.svelte.ts`, `progress.svelte.ts`, `persist.svelte.ts` and the other `*.svelte.ts` | `backend.ts`, `core/`, other stores, `notices.ts`, `applog.ts`, `whatsNew.ts`, `motion.ts`, bundled JSON (`rivenStore.svelte.ts` imports `data/riven-model.json`) | Pages and components (the one `ui/soon` import in `updates.svelte.ts` is a timing helper). Checked by reading imports. |
+| State | Shared state with a life of its own: warframe.market, rivens, TennoScope, updates, links, notices. | `src/lib/marketStore.svelte.ts`, `rivenStore.svelte.ts`, `tennoscopeStore.svelte.ts`, `updates.svelte.ts`, `links.svelte.ts`, `pane.svelte.ts`, `progress.svelte.ts`, `persist.svelte.ts` and the other `*.svelte.ts`; `lastCopyHiding.ts` (the last-copy rule's steps, run through `mkt` and the saved setting that `App.svelte` hands it) | `backend.ts`, `core/`, other stores, `notices.ts`, `applog.ts`, `whatsNew.ts`, `motion.ts`, bundled JSON (`rivenStore.svelte.ts` imports `data/riven-model.json`) | Pages and components (the one `ui/soon` import in `updates.svelte.ts` is a timing helper). Checked by reading imports. |
 | Shell | Owns the settings, the collection and the live state; builds the model; polls; hands each page its model. | `src/App.svelte`, `src/main.ts` | Everything in the interface | Rust beyond `backend.ts`. |
 | Pages | One screen each; a page is a component taking the model and the settings it needs as props. | `src/lib/tabs/*.svelte`, listed in `src/lib/pages.ts`; a page's own plain helper sits beside it (`tabs/masteryList.ts`, Mastery's lists and counts) | Stores, `core/`, shared pieces, `backend.ts`, `whatsNew.ts`, small helpers (`motion.ts`, `nox.ts`, `build.ts`) | Each other: no page imports another page (checked by reading imports). |
 | Shared pieces | Cards, tables, dialogs, icons used by several pages. | `src/lib/ui/`, top-level `*.svelte` in `src/lib/` | Stores, `core/`, `help/` (`HelpMark`, `HelpDialog`), `backend.ts`, `pages.ts`, `notices.ts`, `whatsNew.ts`, `timing.ts`, small helpers (`motion.ts`, `nox.ts`, `build.ts`, `ui/trap.ts`, `ui/scrim.ts`), the wordmark picture (`SettingsSheet.svelte` imports `src-tauri/icons/wordmark.svg`) | Pages. |
@@ -298,7 +298,9 @@ more than one page shares and that is not a setting is a store, a class or objec
 `*.svelte.ts` file. Example: `src/lib/marketStore.svelte.ts` (`mkt`). A store may also write
 settings it is handed: `App.svelte` sets `mkt.rules` to `settings.market`, and the market store
 writes `approved`, `approvedFor`, `approvedGone`, `changes`, `lastCheck`, `platform` and
-`relicPrices` there, which `persistSettings` then saves like any change. A store test imports
+`relicPrices` there, which `persistSettings` then saves like any change. In the same way,
+`lastCopyHiding.ts` writes `lastCopy.hidden` in the `settings.market.lastCopy` that `App.svelte`
+hands it. A store test imports
 `tests/support/runes.ts` first and replaces members of the `market` object to fake the backend
 (`tests/stores.test.ts`). A new long log goes in `HEAVY_SETTINGS`.
 
@@ -384,8 +386,9 @@ decides whether copies go up on warframe.market, at what price, and whether a sa
   and `core/sparesRules.ts` (what is spare), with the counts `bulk.ts` decides from, and through it
   the listing guard: `partRows`, `modRows`, `modSpares`, `arcaneRows` and `saveForSets` in
   `core/views.ts`, `spareRows` in `core/spares.ts`; `core/approved.ts`, `core/drift.ts` (repricing limits);
-  `core/lastCopy.ts` (hiding listings); `core/trades.ts`, `core/sameSale.ts`, `core/soldMarks.ts`
-  (marking and logging sales).
+  `core/lastCopy.ts` (hiding listings) and `lastCopyHiding.ts` (its steps: what is hidden and
+  shown, in which order, and what is saved); `core/trades.ts`, `core/sameSale.ts`,
+  `core/soldMarks.ts` (marking and logging sales).
 - The store that sends: `marketStore.svelte.ts` (`allowed` before each listing); only it calls
   `market.create`, `update`, `remove` and `close`. Riven auctions are put up and repriced by
   hand only, in `rivenStore.svelte.ts`, with its own check against a second auction of the same
@@ -396,7 +399,7 @@ decides whether copies go up on warframe.market, at what price, and whether a sa
   closes only one still open and still fitting; anything short of that closes nothing and is told.
 - `src/App.svelte`, which starts and orders them: marking trades (`markTrades`), the riven close
   (`rivenTradeStep`, `closeIfStill`), automatic +rep (`autoRepOnce`) and last-copy hiding
-  (`lastCopies`, `hideNow`).
+  (`lastCopyHiding.hide` on a whisper, `showDue` on its timer).
 - `src-tauri/src/market.rs` (the gate, the sign-in); `bridge.rs`, `companion.rs` (shared files, flags).
 
 The pattern: the rule is pure and in `core/`, the store asks it at one point and sends only on yes,
