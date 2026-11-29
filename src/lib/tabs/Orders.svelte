@@ -10,7 +10,7 @@
   import { until } from "../core/traders";
   import { onDestroy, untrack } from "svelte";
   import type { Model } from "../core/model";
-  import { leaving, MAX_SAVED_PRICE, saveSoon, whenStaying, type AdviceSettings, type MarketSettings, type OrderSortKey } from "../backend";
+  import { leaving, MAX_SAVED_PRICE, whenStaying, type AdviceSettings, type MarketSettings, type OrderSortKey } from "../backend";
   import { heldFor, holdings, isPaused, listingKey, overAsked, overListed, floorTyped, typedFloor, withOwnFloor, wtsLines, type MyOrder, type Plan } from "../core/market";
   import { LISTING_LIMIT, minimumForItem } from "../core/bulk";
   import { KEEP_UNCHECKED_WARNING, keepUnchecked, offersMore } from "../core/listGuard";
@@ -51,7 +51,7 @@
   import { estimateListed } from "../core/rivenModel";
   import { copiesToSend, markTradeSale, soldAfterUnmarked, soldAnswers, soldQuestion, type SoldListing } from "../core/soldMarks";
   import { soldAnswered, soldStayed, soldWaitOver, withSoldOut, withSoldWaiting } from "../core/soldOut";
-  import { SOLD_WAIT, SoldWaits } from "../soldWait.svelte";
+  import { SOLD_WAIT, SoldWaits, sendRecorded } from "../soldWait.svelte";
   import { SvelteSet } from "svelte/reactivity";
 
   // console: you play on a console or phone, so MyOrbiter can't see what you hold. New listing then
@@ -693,9 +693,9 @@
    * is kept too, with what is known of it (core/soldOut.ts › soldFailure: refused, not sent, the
    * listing already gone, or unclear): the row that would say so goes with the window. Leaving waits a
    * moment for the answer (soldWait.svelte.ts › track). `trade`: "That sale", whose trade logged
-   * the sale already. The record is saved before the request goes (saveSoon, held at most
-   * SAVE_SOON_CAP by a save that hangs): a stop just after a waiting Sold was handed here never
-   * leaves the disk saying it waits, so "not sent" is never said of one that went.
+   * the sale already. The record is saved before the request goes (soldWait.svelte.ts ›
+   * sendRecorded): a stop just after a waiting Sold was handed here never leaves the disk saying
+   * it waits, so "not sent" is never said of one that went.
    */
   // The window stays after all (an update that stopped: no longer on offer, its install or its restart failed): a
   // failure kept for the next start is on its row, with Try again, and isn't told again.
@@ -704,27 +704,26 @@
     const cur = mkt.orders.find((x) => x.id === o.id) ?? o;
     const at = Date.now();
     const key = `${o.id}|${at}|${++soldOuts}`;
-    settings.soldOut = withSoldOut(settings.soldOut ?? [], { key, id: o.id, item: mkt.item(o.itemId)?.name ?? "A listing", rank: cur.rank, quantity: Math.max(1, Math.min(n, cur.quantity)), platinum: cur.platinum, at, ...(trade ? { trade: true as const } : {}) });
     let why = "";
-    const p = saveSoon()
-      .then(() =>
+    const p = sendRecorded(
+      () => (settings.soldOut = withSoldOut(settings.soldOut ?? [], { key, id: o.id, item: mkt.item(o.itemId)?.name ?? "A listing", rank: cur.rank, quantity: Math.max(1, Math.min(n, cur.quantity)), platinum: cur.platinum, at, ...(trade ? { trade: true as const } : {}) })),
+      () =>
         mkt.sold(o, n, {
           failed: (r) => {
             why = r;
             failed(r);
           },
         }),
-      )
-      .then(
-        (sale) => {
-          settings.soldOut = soldAnswered(settings.soldOut ?? [], key, { ok: !!sale, why, leaving: leaving() });
-          return sale;
-        },
-        (e: unknown) => {
-          settings.soldOut = soldAnswered(settings.soldOut ?? [], key, { ok: false, why: String(e).replace(/^Error:\s*/, ""), leaving: leaving() });
-          throw e;
-        },
-      );
+    ).then(
+      (sale) => {
+        settings.soldOut = soldAnswered(settings.soldOut ?? [], key, { ok: !!sale, why, leaving: leaving() });
+        return sale;
+      },
+      (e: unknown) => {
+        settings.soldOut = soldAnswered(settings.soldOut ?? [], key, { ok: false, why: String(e).replace(/^Error:\s*/, ""), leaving: leaving() });
+        throw e;
+      },
+    );
     soldWaits.track(p);
     return p;
   }

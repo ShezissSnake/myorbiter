@@ -162,7 +162,7 @@ and `beforeUpdating` in `backend.ts`; a Sold or Undo removal clicked while leavi
 `madeWhileLeaving`), and a send still unanswered when the window goes, or failed while it goes,
 leaves a record in the settings (`core/soldOut.ts`) that the next start tells in words that say
 no more than is known (`soldFailure`), with when it was sent, sending nothing again; that record
-is saved before the request goes (`saveSoon`). A Sold still inside its wait is kept in the settings
+is saved before the request goes (`sendRecorded` in `soldWait.svelte.ts`). A Sold still inside its wait is kept in the settings
 too (`soldWaiting`), saved just after the click and gone when it is undone or handed to the send:
 a stop that runs no leaving (a crash, a kill, the machine going down) leaves it, and the next start
 tells it as not sent, sending nothing. Update and restart makes what waits at the click before the

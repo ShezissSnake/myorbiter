@@ -30,6 +30,18 @@ export interface SoldKeep {
   over(id: string): void;
 }
 
+/**
+ * A send with its record (core/soldOut.ts): `record()` writes the record in the settings, and the
+ * request goes once that is saved (saveSoon, held at most SAVE_SOON_CAP by a save that hangs). A
+ * waiting Sold handed to the send loses its own record in the same turn (SoldWaits › commit), so a
+ * stop at the request never leaves the disk saying it waits: it is told as a maybe, never as not
+ * sent. Never throws on its own; the request's own rejection comes through.
+ */
+export function sendRecorded<T>(record: () => void, request: () => Promise<T>): Promise<T> {
+  record();
+  return saveSoon().then(request);
+}
+
 export class SoldWaits {
   /** How many each listing waits to be marked sold, by listing id, for the row's "Sold n · Undo". */
   pending = $state<Record<string, number>>({});

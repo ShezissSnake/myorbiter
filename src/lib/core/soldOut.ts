@@ -145,7 +145,7 @@ export function sentWhen(at: number, now = Date.now()): string {
 export function soldWaitingNotice(r: SoldOut, now = Date.now()): { title: string; body: string; line: string } {
   const name = `${r.item}${r.rank != null ? ` R${r.rank}` : ""}`;
   const title = `${name}: not marked sold`;
-  const body = `MyOrbiter closed while it was waiting to mark ${r.quantity} sold on warframe.market (${r.platinum}p each), clicked ${sentWhen(r.at, now)}, still inside its Undo: it wasn't sent. No sale was logged. Nothing was sent: if it sold, mark it sold on Orders.`;
+  const body = `MyOrbiter closed while it was waiting to mark ${r.quantity} sold on warframe.market (${r.platinum}p each), clicked ${sentWhen(r.at, now)}, still inside its Undo: it wasn't sent. No sale was logged for this click. Nothing was sent: if it sold, mark it sold on Orders.`;
   return { title, body, line: `${title}: ${body}` };
 }
 
