@@ -38,6 +38,7 @@
   import Kind from "../ui/Kind.svelte";
   import Segments from "../ui/Segments.svelte";
   import RivenSoldBand from "../ui/RivenSoldBand.svelte";
+  import { errorText } from "../core/errorText";
 
   // console: you play on a console or phone, where MyOrbiter can't read your rivens: the finder and
   // alerts only.
@@ -184,7 +185,7 @@
       checks[r.id] = { loading: false, auctions, any: any ?? before?.any, at: Date.now() };
       rivens.remember(settings.market.platform, r.id, searchKey(q.weapon, positive), auctions, q.weapon, any);
     } catch (e) {
-      checks[r.id] = { ...before, loading: false, error: String(e).replace(/^Error: /, "") };
+      checks[r.id] = { ...before, loading: false, error: errorText(e) };
     }
   }
   // Checks kept from the last run, for rivens that still have the roll they were checked with.
@@ -322,7 +323,7 @@
       await rivens.sell(made.item, buyout, starting, "", 0, othersLike(meta, r, mine));
       delete sell[r.id];
     } catch (e) {
-      f.error = String(e).replace(/^Error:\s*/, "");
+      f.error = errorText(e);
     } finally {
       if (sell[r.id]) sell[r.id].busy = false;
     }
@@ -339,7 +340,7 @@
       await rivens.reprice(a, buyout);
       delete reprice[a.id];
     } catch (e) {
-      f.error = String(e).replace(/^Error:\s*/, "");
+      f.error = errorText(e);
       f.busy = false;
     }
   }
@@ -350,7 +351,7 @@
     try {
       await rivens.close(a);
     } catch (e) {
-      closeError[a.id] = String(e).replace(/^Error:\s*/, "");
+      closeError[a.id] = errorText(e);
     } finally {
       closing = null;
     }
@@ -455,7 +456,7 @@
       const any = await rivens.search(w.slug, [], null).catch(() => undefined);
       if (found?.key === key && any) found = { ...found, any };
     } catch (e) {
-      if (found?.key === key) found = { key, weapon: w, loading: false, error: String(e).replace(/^Error: /, "") };
+      if (found?.key === key) found = { key, weapon: w, loading: false, error: errorText(e) };
     }
   }
   let watchNote = $state<string | null>(null);

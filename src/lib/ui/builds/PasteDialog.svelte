@@ -17,6 +17,7 @@
   import { trap } from "../trap";
   import ModGrid from "./ModGrid.svelte";
   import { leaving } from "./leaving";
+  import { errorText } from "../../core/errorText";
 
   let { model, item, kind, onsave, onclose }: { model: Model; item: CatalogItem; kind: GearKind; onsave: (b: Build) => void; onclose: () => void } = $props();
 
@@ -59,7 +60,7 @@
       read = parsePaste(text, item, model.catalogByUnique, { kind, held: (p) => heldCount(model, p) });
       picks = picks.filter((p) => read!.unmatched.some((u) => u.text === p.text));
     } catch (e) {
-      error = String(e).replace(/^Error:\s*/, "");
+      error = errorText(e);
       read = null;
     }
   }
@@ -73,7 +74,7 @@
     } catch (e) {
       if (n !== codeTry) return;
       code = null;
-      error = String(e).replace(/^Error:\s*/, "");
+      error = errorText(e);
     } finally {
       if (n === codeTry) codeBusy = false;
     }

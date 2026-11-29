@@ -8,6 +8,7 @@
   import { NO_WHISPER } from "../../core/whisper";
   import CopyButton from "../CopyButton.svelte";
   import P from "../P.svelte";
+  import { errorText } from "../../core/errorText";
 
   let { name, unique = null, ranked = true }: { name: string; unique?: string | null; ranked?: boolean } = $props();
 
@@ -30,7 +31,7 @@
       seller = cheapestSeller(book, it.name, ranked && it.maxRank != null ? 0 : null, mkt.me, it.subtypes?.[0] ?? null);
       st = seller ? "found" : "none";
     } catch (e) {
-      err = String(e).replace(/^Error:\s*/, "");
+      err = errorText(e);
       st = "failed";
     }
   }

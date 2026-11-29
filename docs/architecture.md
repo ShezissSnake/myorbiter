@@ -193,7 +193,9 @@ it is for: "Not signed in" and "refused the sign-in" (`isAuthError` in `marketSt
 wait" in `App.svelte`, where automatic +rep stops its run, and in `tabs/Rivens.svelte`), the words
 of a failed +rep (`repFailureWords`), and every variant's opening words in `core/soldOut.ts`
 (`soldFailure` and the words of a Sold whose send was cut off, including "is unreachable" and
-"answered with something MyOrbiter couldn't read").
+"answered with something MyOrbiter couldn't read"). Every place that turns a caught error into words
+for the player or the log does it with `errorText` (`core/errorText.ts`), which takes a leading
+"Error:" off and changes nothing else; `tests/errorText.test.ts` holds that no place writes its own.
 
 ### 2.3 Inside the window: settings, model, pages
 

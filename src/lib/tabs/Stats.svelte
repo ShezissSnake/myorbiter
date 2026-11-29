@@ -28,6 +28,7 @@
   import { dropTotals } from "../core/drops";
   import Count from "../ui/Count.svelte";
   import { reveal } from "../motion";
+  import { errorText } from "../core/errorText";
 
   let { model, settings }: { model: Model; settings: Settings } = $props();
   /** Full mode is off and nothing was read: the empty texts say so instead of "press Sync". */
@@ -42,7 +43,7 @@
         exported = `Saved to ${await exportFile("trades", tradesCsv(settings.market.trades))}`;
         return "Saved";
       } catch (e) {
-        exported = `Couldn't save the export (${String(e).replace(/^Error:\s*/, "")})`;
+        exported = `Couldn't save the export (${errorText(e)})`;
         throw e;
       }
     });
