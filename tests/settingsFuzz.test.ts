@@ -23,6 +23,7 @@ import { foundryBuilds } from "../src/lib/core/foundry";
 import { dropTotals, laterClaims, recordRead } from "../src/lib/core/drops";
 import { dealNews } from "../src/lib/core/worldOnce";
 import { splitTarget } from "../src/lib/notices";
+import { keepSeen } from "../src/lib/core/upkeep";
 import type { Settings } from "../src/lib/backend";
 import { forAll, type Rng } from "./support/prop";
 
@@ -74,6 +75,14 @@ function hostile(r: Rng): unknown {
     const p = r.pick(all);
     if (r.bool(0.15)) set(s, p.slice(0, Math.max(1, p.length - 1)), junk(r));
     else set(s, p, junk(r));
+  }
+  // A long list of trades seen or told with a wrong entry far in, where keepSeen reads entries as
+  // text: random junk alone makes lists of a few entries.
+  const market = s.market;
+  if (r.bool(0.2) && market && typeof market === "object" && !Array.isArray(market)) {
+    const keys: unknown[] = Array.from({ length: r.int(280, 420) }, (_, i) => `${r.pick(["1792400000", "1792500000", "?"])}|${i}`);
+    for (let i = r.int(1, 3); i > 0; i--) keys.splice(r.int(Math.min(250, keys.length), keys.length), 0, r.pick([5, null, true, {}, ["1792500000|1"], NaN]));
+    (market as Record<string, unknown>)[r.pick(["tradesSeen", "tradesTold"])] = keys;
   }
   return s;
 }
@@ -187,6 +196,12 @@ test("settings files: loading anything never throws, never turns on automatic re
     assert.ok(m.sales.every((x) => x && fine(x.at) && typeof x.item === "string" && x.item && Number.isInteger(x.quantity) && x.quantity >= 1 && fine(x.platinum) && x.platinum >= 0 && (x.rank === null || Number.isInteger(x.rank)) && (x.median === undefined || fine(x.median))), `sales: ${ctx}`);
     assert.ok(m.trades.every((t) => t && fine(t.at) && typeof t.key === "string" && typeof t.partner === "string" && fine(t.platIn) && fine(t.platOut) && [t.offered, t.received].every((xs) => Array.isArray(xs) && xs.every((x) => x && typeof x.name === "string" && Number.isInteger(x.count) && x.count >= 1))), `trades: ${ctx}`);
     assert.doesNotThrow(() => (salesCsv(m.sales), tradesCsv(m.trades), salesByDay(m.sales, Date.now(), 30), salesChart(m.sales, Date.now(), "7"), salesChart(m.sales, Date.now(), "30"), salesChart(m.sales, Date.now(), "all")), `the logs: ${ctx}`);
+    // The trades seen and told: text only, and trimmed as each read of the game log trims them
+    // (App.svelte's trade effects), past the 300th entry too.
+    for (const k of ["tradesSeen", "tradesTold"] as const) {
+      assert.ok(Array.isArray(m[k]) && m[k].every((x) => typeof x === "string"), `${k}: ${ctx}`);
+      assert.doesNotThrow(() => keepSeen(["1792500000|9999", "?|9999"], m[k], 300, "1792500000"), `${k} trimmed: ${ctx}`);
+    }
     // The saved game state's lists: whole entries only (core/savedGame.ts).
     const g = s.game;
     const objs = (xs: unknown) => Array.isArray(xs) && xs.every((x) => x && typeof x === "object" && !Array.isArray(x));
