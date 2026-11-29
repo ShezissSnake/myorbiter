@@ -401,13 +401,14 @@ test("the last-copy words name Full mode, never Full access, in one sentence", (
   const automation = src("src/lib/core/automation.ts");
   assert.match(automation, /\$\{SYNC_READS_NOW\}, and a listing's Shown switch on Orders shows it at any time/);
   const app = src("src/App.svelte");
-  const still = app.slice(app.indexOf("mkt.note(`Still hidden:"), app.indexOf("\n", app.indexOf("mkt.note(`Still hidden:")));
+  const hiding = src("src/lib/lastCopyHiding.ts");
+  const still = hiding.slice(hiding.indexOf("mkt.note(`Still hidden:"), hiding.indexOf("\n", hiding.indexOf("mkt.note(`Still hidden:")));
   assert.match(still, /\$\{SYNC_READS_NOW\}\./);
   const orders = src("src/lib/tabs/Orders.svelte");
   const tip = orders.slice(orders.indexOf("The last-copy rule (Settings, Trades)"), orders.indexOf("hidden for now</span>"));
   assert.match(tip, /\$\{SYNC_READS_NOW\}\./);
   const words = (s: string) => s.replace(/<!--[\s\S]*?-->|\/\*[\s\S]*?\*\/|^\s*\/\/.*$/gm, "");
-  for (const [f, s] of [["App", app], ["automation", automation], ["Orders", orders]]) assert.doesNotMatch(words(s), /Full access/, f);
+  for (const [f, s] of [["App", app], ["lastCopyHiding", hiding], ["automation", automation], ["Orders", orders]]) assert.doesNotMatch(words(s), /Full access/, f);
 });
 
 test("Settings, Orders' brief and the page hint never say kept at the market price, and say where a raise stops", () => {
