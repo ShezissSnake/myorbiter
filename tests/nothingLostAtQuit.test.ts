@@ -12,7 +12,7 @@ import { monitorEventLoopDelay } from "node:perf_hooks";
 import { beforeLeaving, beforeUpdating, defaultSettings, leaving, leavingOver, onSaveTrouble, flushSettings, LEAVE_CAP, LEAVE_WAIT, loadSettings, quit, stayed, updater, whenStaying, type Settings, type UpdateCheck } from "../src/lib/backend";
 import { NO_LONGER_LISTED, sentWhen, soldAnswered, soldFailure, soldOutNotice, soldOutOf, soldStayed, soldToTell, soldWaitingNotice, soldWaitOver, withSoldOut, withSoldWaiting, type SoldOut } from "../src/lib/core/soldOut";
 import { clockTime, waitWords } from "../src/lib/core/marketWait";
-import { copiesToSend } from "../src/lib/core/soldMarks";
+import { copiesLeftToSend, copiesToSend } from "../src/lib/core/soldMarks";
 import { defaultUpdates, type UpdateSettings } from "../src/lib/core/updates";
 
 const { SoldWaits, sendRecorded } = await import("../src/lib/soldWait.svelte");
@@ -1056,7 +1056,7 @@ test("an Undo, a Sold sent and answered, and an ordinary quit leave nothing the 
   }
 });
 
-test("a waiting Sold handed to the send is on disk as sent before the request goes: a stop then is never told as not sent", async () => {
+test("a waiting Sold handed to the send is on disk as sent before the request goes: when that save went through, a stop then is not told as not sent", async () => {
   const { settings, stop, file } = await saved();
   let atRequest: Settings | null = null;
   const late = unanswered();
@@ -1179,6 +1179,39 @@ test("a Sold from its wait counts its copies after its record's save: a trade th
     listed = 1;
     assert.equal(await none, undefined);
     assert.deepEqual(asked, [1], "nothing sent");
+  } finally {
+    stop();
+  }
+});
+
+test("Orders' own count after the save: a listing a trade closed or that was removed meanwhile sends nothing, and fewer left sends what is left", async () => {
+  const { settings, stop, file } = await saved();
+  try {
+    // The listings as Orders reads them (mkt.orders), counted as commitSale counts them: a Sold of
+    // 2 clicked with 3 listed.
+    let listings = [{ id: "a", quantity: 3 }];
+    const count = () => copiesLeftToSend(listings, "a", 2, 3);
+    const asked: number[] = [];
+    const record = () => (settings.market.soldOut = withSoldOut(settings.market.soldOut ?? [], { key: "a|1", id: "a", item: "Example Prime Set", rank: null, quantity: 2, platinum: 45, at: Date.now() }));
+    const request = async (n: number) => {
+      asked.push(n);
+      return true as const;
+    };
+    // A trade from the game closes the listing while the record is saved: nothing is sent.
+    const closed = sendRecorded(record, count, request);
+    listings = [];
+    assert.equal(await closed, undefined, "nothing to answer, so nothing to tell");
+    assert.deepEqual(asked, [], "nothing sent for a listing that is gone");
+    assert.equal(file().market.soldOut?.[0]?.key, "a|1", "the record was saved first");
+    // A trade marks one copy while it saves: the one left goes.
+    listings = [{ id: "a", quantity: 3 }];
+    const fewer = sendRecorded(record, count, request);
+    listings = [{ id: "a", quantity: 2 }];
+    assert.equal(await fewer, true);
+    assert.deepEqual(asked, [1]);
+    // Another listing makes no difference.
+    assert.equal(copiesLeftToSend([{ id: "b", quantity: 1 }, { id: "a", quantity: 3 }], "a", 2, 3), 2);
+    assert.equal(copiesLeftToSend([{ id: "b", quantity: 1 }], "a", 2, 3), 0);
   } finally {
     stop();
   }

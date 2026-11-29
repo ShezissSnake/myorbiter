@@ -171,7 +171,8 @@ no more than is known (`soldFailure`), with when it was sent, sending nothing ag
 inside its wait is kept in the settings too (`soldWaiting`), saved just after the click and gone
 when it is undone or handed to the send; the send's record is then saved (or tried for at most
 500 ms) before the request goes, and the copies are counted after that save (`sendRecorded` in
-`soldWait.svelte.ts`; Try again and "That sale" send at once):
+`soldWait.svelte.ts`, `copiesLeftToSend` in `core/soldMarks.ts`: a listing gone by then sends
+nothing and says nothing; Try again and "That sale" send at once):
 a stop that runs no leaving (a crash, a kill, the machine going down) leaves it, and the next start
 tells it as not sent, sending nothing. Update and restart makes what waits at the click before the
 install begins, on every system, and what was clicked since before the restart; a Sold clicked

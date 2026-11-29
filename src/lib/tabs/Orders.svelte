@@ -49,7 +49,7 @@
   import { rivens } from "../rivenStore.svelte";
   import type { MyAuction, RivenAuction } from "../core/rivens";
   import { estimateListed } from "../core/rivenModel";
-  import { copiesToSend, markTradeSale, soldAfterUnmarked, soldAnswers, soldQuestion, type SoldListing } from "../core/soldMarks";
+  import { copiesLeftToSend, markTradeSale, soldAfterUnmarked, soldAnswers, soldQuestion, type SoldListing } from "../core/soldMarks";
   import { soldAnswered, soldStayed, soldWaitOver, withSoldOut, withSoldWaiting } from "../core/soldOut";
   import { SOLD_WAIT, SoldWaits, sendRecorded } from "../soldWait.svelte";
   import { SvelteSet } from "svelte/reactivity";
@@ -363,14 +363,16 @@
     return why;
   }
   /** Runs a row's change; `f` returns false (or throws) when it didn't go through. */
-  function rowAct(id: string, words: { working: string; done: string; fail: string }, f: () => Promise<boolean | void>): Promise<boolean> {
+  function rowAct(id: string, words: { working: string; done: string; fail: string }, f: () => Promise<boolean | null | void>): Promise<boolean> {
     const j = rowBusy.get(id);
     rowWords[id] = words;
+    // `null` from `f`: nothing was done after all, and the row goes back as it was.
     const go = () =>
       j.run(async (job) => {
         job.phase = words.working;
-        if ((await f()) === false) throw new Error(rowError());
-        return words.done;
+        const r = await f();
+        if (r === false) throw new Error(rowError());
+        return r === null ? null : words.done;
       });
     retryOf[id] = () => void go();
     return go();
@@ -681,15 +683,12 @@
     // The game's trade log got there first while Undo was showing: it already marked copies sold
     // (the listing shrank since you clicked) and recorded the sale. Only what's left is yours:
     // counted now, and again right before the request, after its record's save (sendRecorded).
+    // A listing gone by then (a trade closed it, or it was removed) sends nothing and says nothing.
     const at = from ?? o.quantity;
-    const left = (fallback: number) => {
-      const cur = mkt.orders.find((x) => x.id === id);
-      // Gone from the listings: sent as it was, and the store says it's no longer listed.
-      return cur ? copiesToSend(n, at, cur.quantity) : fallback;
-    };
-    const send = left(0);
+    const left = () => copiesLeftToSend(mkt.orders, id, n, at);
+    const send = left();
     if (send < 1) return;
-    await sendSale(o, send, () => left(send));
+    await sendSale(o, send, left);
   }
   /** Sends told apart in their records (core/soldOut.ts). */
   let soldOuts = 0;
@@ -704,8 +703,9 @@
    * the request goes and whose copies are counted again after that save (soldWait.svelte.ts ›
    * sendRecorded): a stop just after it was handed here leaves the disk saying it is out, told as
    * a maybe. Not when that save failed or was cut off at its cap: the request goes anyway, and a
-   * stop then can leave the disk saying it waits, told as not sent. Resolves to undefined when a
-   * trade marked every copy meanwhile: nothing sent. Try again and "That sale" send at once.
+   * stop then can leave the disk saying it waits, told as not sent. Resolves to undefined when
+   * nothing is left to send by then (a trade marked every copy, or the listing is gone): nothing
+   * sent. Try again and "That sale" send at once.
    */
   // The window stays after all (an update that stopped: no longer on offer, its install or its restart failed): a
   // failure kept for the next start is on its row, with Try again, and isn't told again.
@@ -734,7 +734,7 @@
     }
     const p = sent.then(
       (sale) => {
-        // Nothing left to send: the trade marked them all and logged its sale.
+        // Nothing left to send (a trade marked them all and logged its sale, or the listing is gone).
         if (sale === undefined) settings.soldOut = (settings.soldOut ?? []).filter((x) => x.key !== key);
         else settings.soldOut = soldAnswered(settings.soldOut ?? [], key, { ok: !!sale, why, leaving: leaving() });
         return sale;
@@ -759,15 +759,35 @@
     sending[o.id] = o;
     keptPlans.set(o.id, plans.get(o.id));
     // Only the first try comes from the wait (its record saved first, its copies counted again);
-    // Try again sends at once, as it always did.
+    // Try again sends at once, as it always did, the count that went.
     let fromWait = !!recount;
-    return rowAct(o.id, { working: `Sending ${n} sold…`, done: `Sold ${n}`, fail: "Couldn't mark sold" }, async () => {
+    let count = n;
+    const words = { working: `Sending ${n} sold…`, done: `Sold ${n}`, fail: "Couldn't mark sold" };
+    // Fewer left after the save (a trade marked some): the row says the count that goes.
+    const counted =
+      recount &&
+      (() => {
+        const m = recount();
+        if (m >= 1 && m !== count) {
+          count = m;
+          words.working = `Sending ${m} sold…`;
+          words.done = `Sold ${m}`;
+          rowBusy.get(o.id).phase = words.working;
+        }
+        return m;
+      });
+    return rowAct(o.id, words, async () => {
       let why = "";
       const first = fromWait;
       fromWait = false;
-      const sale = await soldOut(o, n, (r) => (why = r), false, first ? recount : undefined);
-      // A trade from the game marked every copy while the record was saved, and logged its sale.
-      if (sale === undefined) return;
+      const sale = await soldOut(o, count, (r) => (why = r), false, first ? counted : undefined);
+      // Nothing left to send once the record was saved (a trade from the game marked every copy
+      // and logged its sale, or the listing is gone): the row goes back, and nothing is told.
+      if (sale === undefined) {
+        delete sending[o.id];
+        keptPlans.delete(o.id);
+        return null;
+      }
       if (!sale) throw new Error(why || "warframe.market didn't take it");
       settings.sales = [sale, ...settings.sales].slice(0, 2000);
     });

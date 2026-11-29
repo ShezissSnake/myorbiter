@@ -9,9 +9,10 @@
 //   (`soldFailure`): warframe.market answered with a refusal; it wasn't sent; the listing was
 //   already gone; or the answer didn't come or couldn't be read, which says no more than "maybe".
 // A third kind is kept apart (`soldWaiting`): a Sold still inside its Undo wait
-// (soldWait.svelte.ts), written at the click and saved at once, gone when it is undone or handed to
-// the send (whose record is saved before the request goes). A stop with no leaving (a crash, a
-// kill, the machine going down) leaves it, and it is told as not sent.
+// (soldWait.svelte.ts), written at the click and saved about 50 ms later, gone when it is undone or
+// handed to the send (whose record is saved before the request goes, unless that save fails or
+// runs past its 500 ms cap). A stop with no leaving (a crash, a kill, the machine going down)
+// leaves it, and it is told as not sent.
 // The player is told once at the next start, with when the Sold was sent, and nothing is sent
 // again by itself. If the window stays after all (an update that stopped: no longer on offer, the
 // save before the install, the install or the restart failed), a failure kept is let go

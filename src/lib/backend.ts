@@ -131,7 +131,7 @@ export interface MarketSettings {
   soldOut?: SoldOut[];
   /**
    * Sold clicks from Orders still waiting out their Undo (core/soldOut.ts, soldWait.svelte.ts),
-   * saved at the click. One found at load was waiting when MyOrbiter stopped without leaving (a
+   * saved about 50 ms after the click. One found at load was waiting when MyOrbiter stopped without leaving (a
    * crash, a kill): App.svelte tells the player once that it wasn't sent, and clears it.
    */
   soldWaiting?: SoldOut[];
