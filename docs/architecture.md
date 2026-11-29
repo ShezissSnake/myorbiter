@@ -8,8 +8,9 @@ how to run and test it ([development.md](development.md)), why Sell spares works
 ([../tennoscope/ORBITER.md](../tennoscope/ORBITER.md)); this one does not repeat them. "Held by"
 says what makes a rule true: a test, a build file, or only the code. This document is held by
 `tests/overview.test.ts`: it fails when a file named here is not in the repository, when the table
-of hosts in section 4 differs from the hosts the code asks, and when the page ids that differ from
-their files, or `lazyPages`, are not as section 4 says.
+of hosts in section 4 differs from the hosts the code asks, when the page ids that differ from
+their files, or `lazyPages`, are not as section 4 says, and when the commands `backend.ts` invokes
+and those `lib.rs` registers differ.
 
 ## 1. The parts and their borders
 
@@ -57,8 +58,8 @@ it: they read these parts and nothing in the app reads them.
 | Part | For | Files | May know | May not know |
 | --- | --- | --- | --- | --- |
 | Data crate | Reading TennoScope's folder (inventory, catalogs, prices, its log) and the game's `EE.log`, read-only. Its own types, shipped to the page as JSON. | `crates/myorbiter-data/src/lib.rs`, `ee_log.rs`, `reward_log.rs`, `bin/dump.rs` | std, rusqlite, serde, serde_json, thiserror | Tauri, the network, settings, the page. Held by its `Cargo.toml` dependency list. |
-| Rust app | Everything that touches the machine or the network: commands, files, processes, sockets, notifications, updates. | `src-tauri/src/*.rs`, `tauri.conf.json`, `capabilities/default.json` | The data crate, the OS, the hosts in section 4. Settings as opaque JSON: the only fields it reads by name are `dataDir` (`settings_data_dir` in `lib.rs`) and `notifyOptions.discord.url`, blanked when moving folders (`datamove.rs`). | Any rule about what to sell, keep or show. `market.rs` paces and forwards. Held by the code only. |
-| Bridge | The one place the page calls Rust. A browser path for each call (`inTauri`, `inDemo`: a dev file, `localStorage`, a refusal or a pretended write), and the `Settings` shape. | `src/lib/backend.ts` | `@tauri-apps/api`; `core/` (shapes, defaults and sanitizers for settings), `pages.ts`, `whatsNew.ts`, `timing.ts`, `notices.ts` | Svelte components. Only this file imports `@tauri-apps/api` or calls `invoke`; held by the code only. `core/` and `backend.ts` import each other (see Plain logic). |
+| Rust app | Everything that touches the machine or the network: commands, files, processes, sockets, notifications, updates. | `src-tauri/src/*.rs`, `tauri.conf.json`, `capabilities/default.json` | The data crate, the OS, the hosts in section 4. Settings as opaque JSON: the only fields it reads by name are `dataDir` (`settings_data_dir` in `lib.rs`) and `notifyOptions.discord.url`, blanked when moving folders (`datamove.rs`). | Any rule about what to sell, keep or show. `market.rs` paces and forwards; it refuses a price outside 1 to 900,000 or a quantity outside 1 to 9,999 before sending, and when warframe.market refuses a new listing for a missing `perTrade` or missing stars it adds `perTrade` 1 or zero stars and tries again (`fill_required`). Held by the code only. |
+| Bridge | The one place the page calls Rust. A browser path for each call (`inTauri`, `inDemo`: a dev file, `localStorage`, a refusal or a pretended write), and the `Settings` shape. | `src/lib/backend.ts` | `@tauri-apps/api`; `core/` (shapes, defaults and sanitizers for settings), `pages.ts`, `whatsNew.ts`, `timing.ts`, `notices.ts` | Svelte components. Only this file imports `@tauri-apps/api` or calls `invoke`; held by the code only. Every name it passes to `invoke` is a command in `generate_handler!` (`src-tauri/src/lib.rs`), and every command there is invoked; held by `tests/overview.test.ts`. `core/` and `backend.ts` import each other (see Plain logic). |
 | Plain logic | Models, rules, plans, parsing: values in, values out. Tested without a window. | `src/lib/core/*.ts`, `core/builds/` | Other `core/` files, `backend.ts` (types), `notices.ts`, bundled JSON | Svelte, stores, components, help. `core/` imports none of them (checked by reading its imports; no test). Exceptions: `gettingIn.ts` and `tsReport.ts` import values from `backend.ts` (`nothingYet`, `logLine`) and `savedGame.ts` imports `notices.ts`. |
 | State | Shared state with a life of its own: warframe.market, rivens, TennoScope, updates, links, notices. | `src/lib/marketStore.svelte.ts`, `rivenStore.svelte.ts`, `tennoscopeStore.svelte.ts`, `updates.svelte.ts`, `links.svelte.ts`, `pane.svelte.ts`, `progress.svelte.ts`, `persist.svelte.ts` and the other `*.svelte.ts` | `backend.ts`, `core/`, other stores, `notices.ts`, `applog.ts`, `whatsNew.ts`, `motion.ts`, bundled JSON (`rivenStore.svelte.ts` imports `data/riven-model.json`) | Pages and components (the one `ui/soon` import in `updates.svelte.ts` is a timing helper). Checked by reading imports. |
 | Shell | Owns the settings, the collection and the live state; builds the model; polls; hands each page its model. | `src/App.svelte`, `src/main.ts` | Everything in the interface | Rust beyond `backend.ts`. |
@@ -78,6 +79,8 @@ What the app takes from `tennoscope/`, and the ways it does so:
 - Shared files in the user's runtime folder (`bridge.rs`, `companion.rs`, `presence.rs`): it reads
   `tennoscope-status.json` and `tennoscope-reward-screen.json`; it writes `orbiter-reward-pick.json`,
   `orbiter-overlay.json`, `orbiter-riven-cycle.json`, `orbiter-relics.json` and `orbiter-presence.json`.
+  It also keeps its own `orbiter-tennoscope.pid` there, the TennoScope it started, across a restart
+  of MyOrbiter (`companion.rs`); TennoScope does not read it.
 - Its process (`companion.rs`): started with `--background`, or with no flag to show its window
   (`tennoscope_show`); asked only for `--sync`, `--authorize-capture`, `--access=full` or
   `--access=overlay` (`allowed_ask`). Which program: the bundled one, one the player chose
@@ -172,6 +175,13 @@ installer closes MyOrbiter first, in the last seconds. When the update stops and
 failure kept is let go, its row showing it; so is one for a listing a later Sold of at least as
 many copies marked sold. A quit that joins a leaving still held by a save counts as leaving again.
 
+A warframe.market error reaches the page as text only (`MarketError`'s words in `market.rs`, sent on
+by `blocking` in `lib.rs`), and the page acts on their words, so those words are a contract between
+the two sides: "Not signed in" and "refused the sign-in" (`isAuthError` in `marketStore.svelte.ts`),
+"asked us to wait until" (`core/marketWait.ts`, read in `backend.ts`'s `invoke`), and every
+variant's opening words in `core/soldOut.ts` (`soldFailure` and the words of a Sold whose send
+was cut off, including "is unreachable" and "answered with something MyOrbiter couldn't read").
+
 ### 2.3 Inside the window: settings, model, pages
 
 ```mermaid
@@ -233,6 +243,9 @@ erDiagram
   SETTINGS ||--o{ BUILD : builds
   MARKET_SETTINGS ||--o{ SALE : sales
   MARKET_SETTINGS ||--o{ TRADE_LOG_ENTRY : trades
+  MARKET_SETTINGS ||--o{ APPROVAL : approvedFor
+  MARKET_SETTINGS ||--o{ APPROVAL : approvedGone
+  APPROVAL }o--|| MY_ORDER : orderId
   GAME_STATE ||--o{ VALUE_POINT : valueHistory
   GAME_STATE ||--o{ RELIC_RUN : relicRuns
   MARKET_ITEM ||--o{ MY_ORDER : itemId
@@ -251,6 +264,7 @@ erDiagram
 | `Settings`, `MarketSettings`, `GameState` (and `RelicRun`, `core/relicRuns.ts`) | `src/lib/backend.ts` | What the player chose, plus what MyOrbiter keeps of the account: the sales log, trade log, value history, relic runs, notified keys |
 | `Sale`, `TradeLogEntry`, `ValuePoint` | `src/lib/backend.ts` | A sale of the player's; a trade the game log showed (`key` is `tradeKey`, `core/trades.ts`); one point of inventory value |
 | `MarketItem`, `MyOrder` | `src/lib/core/market.ts` | warframe.market's item and one of the player's listings. A listing is told from the next by `listingKey`, the key of `floors`, `paused`, `approved` and `changes` |
+| `ApprovedFor`, `Approval`, `ApprovedGone` | `src/lib/core/approved.ts` (`WithApprovedFor`) | Approved prices by listing (warframe.market's order id), kept in `settings.market` beside `approved` as `approvedFor`; `approvedGone` keeps those of listings a read no longer had, so a listing read again gets its approval back. Not in `MarketSettings`' type: read through `approvedForOf` and `approvedGoneOf` |
 | `MissionState`, `Trade`, `MissionEntry` | `src/lib/core/types.ts`; Rust twin in `crates/myorbiter-data/src/ee_log.rs` | The squad's relics and the trades the game log showed |
 | `Build` | `src/lib/core/builds/types.ts` | A mod and arcane loadout: pasted, the player's own, or suggested |
 | `Riven`, `RivenAuction`, `MyAuction` | `src/lib/core/rivens.ts`, `core/rivenModel.ts` | A riven, its roll, and the market's auctions for it |
@@ -274,7 +288,10 @@ tests read source to hold a rule across files, for example `tests/links.test.ts`
 Anything the player chose is a field of `Settings` (`src/lib/backend.ts`), owned by `App.svelte`
 and passed to pages as props (`bind:` where a page edits it); `persistSettings` saves it. State that
 more than one page shares and that is not a setting is a store, a class or object in a
-`*.svelte.ts` file. Example: `src/lib/marketStore.svelte.ts` (`mkt`). A store test imports
+`*.svelte.ts` file. Example: `src/lib/marketStore.svelte.ts` (`mkt`). A store may also write
+settings it is handed: `App.svelte` sets `mkt.rules` to `settings.market`, and the market store
+writes `approved`, `approvedFor`, `approvedGone`, `changes`, `lastCheck`, `platform` and
+`relicPrices` there, which `persistSettings` then saves like any change. A store test imports
 `tests/support/runes.ts` first and replaces members of the `market` object to fake the backend
 (`tests/stores.test.ts`). A new long log goes in `HEAVY_SETTINGS`.
 
@@ -357,7 +374,9 @@ CLAUDE.md lists what to ask first. Money: no file lists it; read from headers, i
 decides whether copies go up on warframe.market, at what price, and whether a sale is recorded:
 
 - `core/listGuard.ts`, the last check before a listing, from the inventory as it is now; `core/bulk.ts`
-  and `core/sparesRules.ts` (what is spare); `core/approved.ts`, `core/drift.ts` (repricing limits);
+  and `core/sparesRules.ts` (what is spare), with the counts `bulk.ts` decides from, and through it
+  the listing guard: `partRows`, `modRows`, `modSpares`, `arcaneRows` and `saveForSets` in
+  `core/views.ts`, `spareRows` in `core/spares.ts`; `core/approved.ts`, `core/drift.ts` (repricing limits);
   `core/lastCopy.ts` (hiding listings); `core/trades.ts`, `core/sameSale.ts`, `core/soldMarks.ts`
   (marking and logging sales).
 - The store that sends: `marketStore.svelte.ts` (`allowed` before each listing); only it calls
@@ -368,6 +387,9 @@ decides whether copies go up on warframe.market, at what price, and whether a sa
   fitting auction, the same rank, nothing else held that could be it, a recent trade, once per
   trade, recorded before the close) and `rivenStore.closeIfStill` reads the auctions again and
   closes only one still open and still fitting; anything short of that closes nothing and is told.
+- `src/App.svelte`, which starts and orders them: marking trades (`markTrades`), the riven close
+  (`rivenTradeStep`, `closeIfStill`), automatic +rep (`autoRepOnce`) and last-copy hiding
+  (`lastCopies`, `hideNow`).
 - `src-tauri/src/market.rs` (the gate, the sign-in); `bridge.rs`, `companion.rs` (shared files, flags).
 
 The pattern: the rule is pure and in `core/`, the store asks it at one point and sends only on yes,
@@ -420,9 +442,6 @@ what it holds is in `demo/README.md`. Browser writes to warframe.market are pret
 ## 6. Open: not established from the code
 
 - Which files count as money code. No file lists them; section 4 reads them from headers.
-- Whether every `invoke` name in `backend.ts` matches a command in `generate_handler!`. No test ties
-  them; a spot check found them consistent, except three commands called through nested generics
-  that the check did not match.
 - Which borders hold by test or build file: the request rule, the CSP and capabilities, the links
   lists, the settings token, the data crate's dependencies (`Cargo.toml`). "Only `backend.ts` calls
   Tauri", "`core/` imports no Svelte" and "pages import no other page" hold in the code as read.

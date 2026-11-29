@@ -1,6 +1,6 @@
 // Holds docs/architecture.md (the overview) to the code it describes: every file it names is in
 // the repository, its table of hosts is the hosts the code asks, and a few of its plain claims
-// about pages still hold. Reads files only; asks no host.
+// (pages and their files, the bridge's commands) still hold. Reads files only; asks no host.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
@@ -13,7 +13,7 @@ const lines = text.split(/\r?\n/);
 const read = (path: string) => readFileSync(join(ROOT, path), "utf8");
 
 /** Endings that make a word a file name. Anything else needs a `/` to count as a path. */
-const EXTENSIONS = /\.(ts|svelte|rs|json|md|toml|mjs|js|sh|webp|png|svg|yml|yaml|log|sqlite3|lock|html|css)$/;
+const EXTENSIONS = /\.(ts|svelte|rs|json|md|toml|mjs|js|sh|webp|png|svg|yml|yaml|log|sqlite3|lock|html|css|pid)$/;
 
 /** A name given without its folder is looked for in these, the folders the overview writes from
  *  (`lib.rs` in the data crate or in `src-tauri/src`, `core/drift.ts` from `src/lib`, `bin/dump.rs`
@@ -36,6 +36,7 @@ const NOT_IN_REPOSITORY = new Map<string, string>([
   ["orbiter-riven-cycle.json", "written by MyOrbiter at run time"],
   ["orbiter-relics.json", "written by MyOrbiter at run time"],
   ["orbiter-presence.json", "written by MyOrbiter at run time"],
+  ["orbiter-tennoscope.pid", "written by MyOrbiter at run time: the TennoScope it started"],
   // MyOrbiter's own config and cache folders.
   ["settings.json", "the player's settings, in the config folder"],
   ["worldstate.json", "the world state kept in the cache folder"],
@@ -51,7 +52,7 @@ const NOT_IN_REPOSITORY = new Map<string, string>([
 
 /** Runtime and config names the overview gives, which the code must still use (as a string). */
 const NAMED_IN_CODE = ["tennoscope-status.json", "tennoscope-reward-screen.json", "orbiter-reward-pick.json", "orbiter-overlay.json",
-  "orbiter-riven-cycle.json", "orbiter-relics.json", "orbiter-presence.json", "worldstate.json", "settings.json", "collection-prices.json", "tennoscope.sqlite3"];
+  "orbiter-riven-cycle.json", "orbiter-relics.json", "orbiter-presence.json", "orbiter-tennoscope.pid", "worldstate.json", "settings.json", "collection-prices.json", "tennoscope.sqlite3"];
 
 type Named = { name: string; line: number };
 
@@ -282,4 +283,16 @@ test("page ids and their files differ in the three places the overview names, an
   const warmed = [...block[1].matchAll(/(\w+):/g)].map((m) => m[1]).sort();
   assert.match(text, /`lazyPages` \(the idle warm-up; Rivens and Builds have none\)/);
   assert.deepEqual(warmed, [...pages.keys()].filter((id) => id !== "rivens" && id !== "builds").sort());
+});
+
+test("every command backend.ts invokes is in generate_handler!, and every command there is invoked", () => {
+  // Section 1: the bridge is the one place the page calls Rust.
+  const called = new Set([...read("src/lib/backend.ts").matchAll(/\binvoke\b[^(\n]*\(\s*"(\w+)"/g)].map((m) => m[1]));
+  const list = /generate_handler!\[([^\]]*)\]/.exec(read("src-tauri/src/lib.rs"));
+  assert.ok(list, "lib.rs registers its commands with generate_handler!");
+  const registered = new Set(list[1].replace(/\/\/.*$/gm, "").split(/[\s,]+/).filter(Boolean).map((p) => p.split("::").pop()!));
+  assert.ok(called.size >= 60 && registered.size >= 60, `both lists were found (${called.size}, ${registered.size})`);
+  assert.deepEqual([...called].filter((c) => !registered.has(c)).sort(), [], "invoked, and no such command");
+  assert.deepEqual([...registered].filter((c) => !called.has(c)).sort(), [], "a command the page never invokes");
+  assert.match(text, /Every name it passes to `invoke` is a command in `generate_handler!`/);
 });
