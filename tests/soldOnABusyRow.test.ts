@@ -57,11 +57,11 @@ test("while a Sold waits out its Undo, the row's other actions aren't offered: n
   const waits = { a: 1 } as Record<string, number>;
   const rows = new RowWork(() => "Example refusal", undefined, (id) => !!waits[id]);
   let runs = 0;
-  assert.equal(rows.free("a"), false);
   assert.equal(await rows.act("a", SAVE, async () => void runs++), false);
   assert.equal(runs, 0);
   assert.equal(rows.words.a, undefined, "no words for an action that never ran");
   assert.equal(rows.jobs.get("a").state, "idle");
+  assert.equal(rows.free("a"), false);
   // Another row is free; and once the Sold is undone or sent, this one is too.
   assert.equal(rows.free("b"), true);
   delete waits.a;
@@ -102,14 +102,15 @@ test("a Sold whose wait ends while its row saves is sent once, after the Save, w
   waits.hold("a", 2, 3);
   await later(80);
   assert.deepEqual(sent, [], "not sent while the row works on the Save");
-  assert.deepEqual(waits.queued, { a: 2 }, "the row still says the Sold will go");
+  const queuedThen = { ...waits.queued };
   save.end(true);
   assert.equal(await saving, true);
   // The Save's own "done" shows first, for a turn; then the Sold runs and ends.
   await eventually(() => sent.length === 1 && rows.jobs.get("a").state === "done", "the Sold through");
   assert.deepEqual(sent, [2], "sent once, after the Save");
-  assert.deepEqual(waits.queued, {});
   assert.equal(rows.jobs.get("a").note, "Sold 2");
+  assert.deepEqual(queuedThen, { a: 2 }, "meanwhile the row said the Sold would go");
+  assert.deepEqual(waits.queued, {});
 });
 
 test("a Sold queued behind a Save that fails still goes, and Try again then sends the Sold, not the Save", async () => {

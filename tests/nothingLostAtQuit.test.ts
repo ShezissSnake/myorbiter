@@ -1137,11 +1137,11 @@ test("a Sold whose wait ends while its row works stays on disk as waiting, and g
     await eventually(() => (file().market.soldWaiting ?? []).length === 1, "the waiting Sold on disk");
     // The wait is over while the row still works: nothing sent, and nothing taken off the disk.
     await eventually(() => !("listing-1" in waits.pending), "the wait over");
-    assert.deepEqual(waits.queued, { "listing-1": 2 });
     flush();
     await flushSettings();
     assert.deepEqual(sent, []);
     assert.deepEqual(file().market.soldWaiting?.map((x) => [x.id, x.quantity]), [["listing-1", 2]], "still on disk as waiting");
+    assert.deepEqual(waits.queued, { "listing-1": 2 });
     // The row is free: sent once, and the waiting record gives way to the send's own in one turn.
     row.free();
     await eventually(() => sent.length === 1, "sent once the row is free");
