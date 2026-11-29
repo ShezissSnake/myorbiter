@@ -79,7 +79,7 @@ let unstay: (() => void) | null = null;
  * before the request goes (sendRecorded). `close` stands in for warframe.market: true when it took
  * the sale, or the failure's words.
  */
-function orders(settings: Settings, close: (id: string, n: number) => Promise<true | string>, ms?: number) {
+function orders(settings: Settings, close: (id: string, n: number) => Promise<true | string>, ms?: number, row?: (id: string) => Promise<void> | null) {
   const sent: [string, number][] = [];
   /** How many of the sends were answered (warframe.market's answer, or its failure, taken in). */
   const answered = { n: 0 };
@@ -104,7 +104,7 @@ function orders(settings: Settings, close: (id: string, n: number) => Promise<tr
   }, ms, {
     waiting: (id, n) => (settings.market.soldWaiting = withSoldWaiting(settings.market.soldWaiting ?? [], { key: id, id, item: "Example Prime Set", rank: null, quantity: n, platinum: 45, at: Date.now() })),
     over: (id) => (settings.market.soldWaiting = soldWaitOver(settings.market.soldWaiting ?? [], id)),
-  });
+  }, row);
   return { waits, sent, answered };
 }
 const answers = (ms: number) => () => later(ms).then(() => true as const);
@@ -1114,6 +1114,75 @@ test("a Sold waiting when a quit joins a leaving still held by a save after the 
   }
 });
 
+/** A row working on another action (a Save, Shown) until `free()`: Orders' hook for a Sold whose wait ends then (rowWork.svelte.ts › whenFree). */
+function busyRow() {
+  let busy = true;
+  let free!: () => void;
+  const working = new Promise<void>((r) => (free = r));
+  return {
+    row: () => (busy ? working : null),
+    free: () => {
+      busy = false;
+      free();
+    },
+  };
+}
+
+test("a Sold whose wait ends while its row works stays on disk as waiting, and goes once the row is free, the record then being the send's once the Sold has gone", async () => {
+  const { settings, stop, file } = await saved();
+  const row = busyRow();
+  const { waits, sent, answered } = orders(settings, answers(5), 150, row.row);
+  try {
+    waits.hold("listing-1", 2, 3);
+    await eventually(() => (file().market.soldWaiting ?? []).length === 1, "the waiting Sold on disk");
+    // The wait is over while the row still works: nothing sent, and nothing taken off the disk.
+    await eventually(() => !("listing-1" in waits.pending), "the wait over");
+    flush();
+    await flushSettings();
+    assert.deepEqual(sent, []);
+    assert.deepEqual(file().market.soldWaiting?.map((x) => [x.id, x.quantity]), [["listing-1", 2]], "still on disk as waiting");
+    assert.deepEqual(waits.queued, { "listing-1": 2 });
+    // The row is free: sent once, and the waiting record gives way to the send's own in one turn.
+    row.free();
+    await eventually(() => sent.length === 1, "sent once the row is free");
+    assert.deepEqual(sent, [["listing-1", 2]]);
+    assert.deepEqual(settings.market.soldWaiting, []);
+    assert.equal(settings.market.soldOut?.length, 1, "the send's record in its place");
+    await eventually(() => answered.n === 1, "answered");
+    flush();
+    await flushSettings();
+    assert.deepEqual(file().market.soldWaiting, []);
+    assert.deepEqual(file().market.soldOut, []);
+    assert.deepEqual(waits.queued, {});
+  } finally {
+    row.free();
+    waits.flush();
+    stop();
+  }
+});
+
+test("a Sold not sent because its row was busy when MyOrbiter stopped is told at the next start as not sent, sending nothing", async () => {
+  const { settings, stop, file } = await saved();
+  const row = busyRow();
+  const { waits, sent } = orders(settings, answers(5), 150, row.row);
+  try {
+    waits.hold("listing-1", 1, 1);
+    await eventually(() => !("listing-1" in waits.pending) && (file().market.soldWaiting ?? []).length === 1, "the wait over, the Sold on disk");
+    flush();
+    await flushSettings();
+    // MyOrbiter stops here, with no leaving: the next start.
+    const { told } = await nextStart(settings);
+    assert.equal(told.length, 1);
+    assert.equal(told[0].title, "Example Prime Set: not marked sold");
+    assert.match(told[0].body, /it wasn't sent/);
+    assert.deepEqual(sent, []);
+  } finally {
+    row.free();
+    await waits.leave();
+    stop();
+  }
+});
+
 test("a save that fails at the click stops neither the Sold nor its Undo, and is said as any failed save", async () => {
   const { settings, stop, file } = await saved();
   const { waits, sent, answered } = orders(settings, answers(5), 40);
@@ -1184,7 +1253,7 @@ test("a Sold from its wait counts its copies after its record's save: a trade th
   }
 });
 
-test("Orders' own count after the save: a listing a trade closed or that was removed meanwhile sends nothing, and fewer left sends what is left", async () => {
+test("the count helper Orders uses after the save (copiesLeftToSend, over a stand-in list): a listing a trade closed or that was removed meanwhile sends nothing, and fewer left sends what is left", async () => {
   const { settings, stop, file } = await saved();
   try {
     // The listings as Orders reads them (mkt.orders), counted as commitSale counts them: a Sold of
@@ -1212,6 +1281,27 @@ test("Orders' own count after the save: a listing a trade closed or that was rem
     // Another listing makes no difference.
     assert.equal(copiesLeftToSend([{ id: "b", quantity: 1 }, { id: "a", quantity: 3 }], "a", 2, 3), 2);
     assert.equal(copiesLeftToSend([{ id: "b", quantity: 1 }], "a", 2, 3), 0);
+  } finally {
+    stop();
+  }
+});
+
+test("a Sold with nothing left to send after its record's save takes the record off the disk before it ends: a stop just after tells nothing", async () => {
+  const { settings, stop, file } = await saved();
+  try {
+    const record = () => (settings.market.soldOut = withSoldOut(settings.market.soldOut ?? [], { key: "a|1", id: "a", item: "Example Prime Set", rank: null, quantity: 1, platinum: 45, at: Date.now() }));
+    const unrecord = () => (settings.market.soldOut = (settings.market.soldOut ?? []).filter((x) => x.key !== "a|1"));
+    let seen = false;
+    // A trade from the game marked the copy while the record was saved: nothing left to send.
+    const none = sendRecorded(record, () => {
+      seen = file().market.soldOut?.[0]?.key === "a|1";
+      return 0;
+    }, async () => assert.fail("nothing is sent"), unrecord);
+    assert.equal(await none, undefined);
+    assert.ok(seen, "the record was on disk before the count");
+    // On disk already, not only after the next ordinary save (300 ms later).
+    assert.deepEqual(file().market.soldOut, []);
+    assert.deepEqual((await nextStart(settings)).told, [], "nothing told for a Sold never sent");
   } finally {
     stop();
   }
