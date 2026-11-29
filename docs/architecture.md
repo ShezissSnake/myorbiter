@@ -188,8 +188,9 @@ many copies marked sold. A quit that joins a leaving still held by a save counts
 A row's own actions (Save, Shown, Remove, Sold) run one at a time per row (`rowWork.svelte.ts`):
 one pressed while the row works, or while a Sold waits out its Undo on it, is refused and changes
 nothing, so the row's words and its Try again are those of the action that ran. A Sold whose wait
-ends while its row still works on an action started before the click is sent once that action is
-over (the row hook of `SoldWaits`), its waiting record kept until then.
+ends while its row still works on an action started before the click would be sent once that action
+is over (the row hook of `SoldWaits`), its waiting record kept until then; this is a safeguard the
+page cannot reach today, not a case met today, as a row waiting out its Undo takes no other action.
 
 A warframe.market error reaches the page as text only (`MarketError`'s words in `market.rs`, sent on
 by `blocking` in `lib.rs`), and the page acts on their words, so those words are a contract between
