@@ -8,6 +8,10 @@
 //   so, with Try again, is gone with the window. What is said depends on what is known
 //   (`soldFailure`): warframe.market answered with a refusal; it wasn't sent; the listing was
 //   already gone; or the answer didn't come or couldn't be read, which says no more than "maybe".
+// A third kind is kept apart (`soldWaiting`): a Sold still inside its Undo wait
+// (soldWait.svelte.ts), written at the click and saved at once, gone when it is undone or handed to
+// the send (whose record is saved before the request goes). A stop with no leaving (a crash, a
+// kill, the machine going down) leaves it, and it is told as not sent.
 // The player is told once at the next start, with when the Sold was sent, and nothing is sent
 // again by itself. If the window stays after all (an update that stopped: no longer on offer, the
 // save before the install, the install or the restart failed), a failure kept is let go
@@ -117,11 +121,44 @@ export function soldAnswered(list: SoldOut[], key: string, answer: { ok: boolean
  */
 export const soldStayed = (list: SoldOut[]): SoldOut[] => list.filter((x) => !x.answer);
 
+/**
+ * The list of Sold clicks still waiting out their Undo, with this one (one per listing: clicked
+ * again, the wait restarts with the new count).
+ */
+export const withSoldWaiting = (list: SoldOut[], r: SoldOut): SoldOut[] => [r, ...list.filter((x) => x.id !== r.id)].slice(0, SOLD_OUT_MAX);
+
+/** The list once listing `id`'s Sold no longer waits: undone, or handed to the send. */
+export const soldWaitOver = (list: SoldOut[], id: string): SoldOut[] => list.filter((x) => x.id !== id);
+
 /** When the Sold was sent, for a record told maybe days later: "at 14:05" today, "on Tue 24 Nov at 14:05" another day. */
 export function sentWhen(at: number, now = Date.now()): string {
   const d = new Date(at);
   const time = d.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
   return d.toDateString() === new Date(now).toDateString() ? `at ${time}` : `on ${d.toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "short" })} at ${time}`;
+}
+
+/**
+ * What the player is told at the next start about a Sold that was still waiting out its Undo when
+ * MyOrbiter stopped without leaving (a crash, a kill, the machine going down): it was not sent,
+ * and nothing is sent now. In the words of a Sold whose answer never came (soldOutNotice).
+ */
+export function soldWaitingNotice(r: SoldOut, now = Date.now()): { title: string; body: string; line: string } {
+  const name = `${r.item}${r.rank != null ? ` R${r.rank}` : ""}`;
+  const title = `${name}: not marked sold`;
+  const body = `MyOrbiter closed while it was waiting to mark ${r.quantity} sold on warframe.market (${r.platinum}p each), clicked ${sentWhen(r.at, now)}, still inside its Undo: it wasn't sent. No sale was logged. Nothing was sent: if it sold, mark it sold on Orders.`;
+  return { title, body, line: `${title}: ${body}` };
+}
+
+/**
+ * Everything the next start tells about Sold clicks MyOrbiter didn't see through, oldest first:
+ * the sends out or failed while it left (`out`), and the ones still waiting out their Undo
+ * (`waiting`). The caller clears both lists once told, so each is told once.
+ */
+export function soldToTell(out: SoldOut[], waiting: SoldOut[], now = Date.now()): { title: string; body: string; line: string }[] {
+  // Each list is newest first: told oldest first, a waiting one after a send of the same moment.
+  const all = [...[...out].reverse().map((r) => ({ r, waiting: false })), ...[...waiting].reverse().map((r) => ({ r, waiting: true }))];
+  all.sort((a, b) => a.r.at - b.r.at);
+  return all.map(({ r, waiting }) => (waiting ? soldWaitingNotice(r, now) : soldOutNotice(r, now)));
 }
 
 /**

@@ -7,10 +7,28 @@
 // backend.ts (whenQuitting) that sends what waits at once and hands leaving the sends that are out,
 // which it waits for a moment (beforeLeaving). With nothing waiting and nothing out, no hook is set.
 // A Sold clicked while MyOrbiter is already leaving is sent at once (madeWhileLeaving).
-import { madeWhileLeaving, whenQuitting } from "./backend";
+//
+// A stop with no leaving (a crash, a kill, the machine going down) runs no hook: so while a Sold
+// waits it is also kept in the settings (`keep`, core/soldOut.ts › soldWaiting), saved just after
+// the click, and the next start tells the player it wasn't sent. It goes when undone or handed to
+// the send, whose own record is saved before the request goes.
+import { madeWhileLeaving, saveSoon, whenQuitting } from "./backend";
 
 /** How long a Sold waits before it's sent. */
 export const SOLD_WAIT = 4000;
+/**
+ * How long after a Sold click or an Undo its record is saved: after the row is drawn, so the
+ * save's work doesn't hold the click's answer back, and well inside the wait.
+ */
+export const SOLD_SAVE_AFTER = 50;
+
+/** A Sold waiting kept in the settings (Orders: core/soldOut.ts › withSoldWaiting, soldWaitOver). */
+export interface SoldKeep {
+  /** `n` copies of listing `id`, which had `quantity`, wait to be marked sold. */
+  waiting(id: string, n: number, quantity: number): void;
+  /** Listing `id`'s Sold no longer waits: undone, or handed to the send. */
+  over(id: string): void;
+}
 
 export class SoldWaits {
   /** How many each listing waits to be marked sold, by listing id, for the row's "Sold n · Undo". */
@@ -30,6 +48,7 @@ export class SoldWaits {
   constructor(
     private send: (id: string, n: number, from: number | undefined) => void | Promise<unknown>,
     private ms = SOLD_WAIT,
+    private keep?: SoldKeep,
   ) {}
 
   /** A Sold of `n` copies of listing `id`, which had `quantity` then: sent once the wait is up. Clicked again, the wait restarts. */
@@ -39,14 +58,17 @@ export class SoldWaits {
     this.from.set(id, quantity);
     this.timers.set(id, setTimeout(() => this.commit(id), this.ms));
     this.quitting ??= whenQuitting(() => this.leave());
+    this.kept(() => this.keep?.waiting(id, n, quantity));
     // Clicked while MyOrbiter is already leaving: the wait would outlast the window, so it's sent now.
     if (madeWhileLeaving()) this.commit(id);
   }
 
   /** Undo: nothing is sent. */
   undo(id: string) {
+    const was = id in this.pending;
     this.drop(id);
     this.done();
+    if (was) this.kept(() => {});
   }
 
   /** Sends one now (its wait is up, or MyOrbiter or the page is going away). Once only: a second call finds nothing waiting. */
@@ -91,6 +113,21 @@ export class SoldWaits {
     if (id in this.pending) {
       const { [id]: _, ...rest } = this.pending;
       this.pending = rest;
+      // Handed to the send (commit), whose record replaces this one in the same turn, or undone.
+      this.guard(() => this.keep?.over(id));
+    }
+  }
+  /** Changes the kept record and saves it soon, off the click. A failure there never stops the Sold or its Undo. */
+  private kept(change: () => void) {
+    if (!this.keep) return;
+    this.guard(change);
+    void saveSoon(SOLD_SAVE_AFTER);
+  }
+  private guard(f: () => void) {
+    try {
+      f();
+    } catch (e) {
+      console.error("keeping a waiting Sold in the settings failed", e);
     }
   }
   /** Nothing waits and nothing is out: leaving has nothing to do here. */

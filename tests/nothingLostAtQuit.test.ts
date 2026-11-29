@@ -9,8 +9,8 @@ import { effectRoot, flush } from "./support/runes";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { monitorEventLoopDelay } from "node:perf_hooks";
-import { beforeLeaving, beforeUpdating, defaultSettings, leaving, leavingOver, onSaveTrouble, flushSettings, LEAVE_CAP, LEAVE_WAIT, loadSettings, quit, stayed, updater, whenStaying, type Settings, type UpdateCheck } from "../src/lib/backend";
-import { NO_LONGER_LISTED, sentWhen, soldAnswered, soldFailure, soldOutNotice, soldOutOf, soldStayed, withSoldOut, type SoldOut } from "../src/lib/core/soldOut";
+import { beforeLeaving, beforeUpdating, defaultSettings, leaving, leavingOver, onSaveTrouble, flushSettings, LEAVE_CAP, LEAVE_WAIT, loadSettings, quit, saveSoon, stayed, updater, whenStaying, type Settings, type UpdateCheck } from "../src/lib/backend";
+import { NO_LONGER_LISTED, sentWhen, soldAnswered, soldFailure, soldOutNotice, soldOutOf, soldStayed, soldToTell, soldWaitingNotice, soldWaitOver, withSoldOut, withSoldWaiting, type SoldOut } from "../src/lib/core/soldOut";
 import { clockTime, waitWords } from "../src/lib/core/marketWait";
 import { defaultUpdates, type UpdateSettings } from "../src/lib/core/updates";
 
@@ -73,8 +73,10 @@ let unstay: (() => void) | null = null;
 /**
  * Orders' Sold, step for step: the record goes in as the send goes out and comes away as it is
  * answered, the sale logged with it (Orders.svelte › soldOut, sendSale); a failure kept is let go
- * when the window stays after all (Orders.svelte › whenStaying). `close` stands in for
- * warframe.market: true when it took the sale, or the failure's words.
+ * when the window stays after all (Orders.svelte › whenStaying). While a Sold waits out its Undo
+ * it is kept in the settings (Orders.svelte › soldWaits' keep), and a send's record is saved
+ * before the request goes (saveSoon). `close` stands in for warframe.market: true when it took
+ * the sale, or the failure's words.
  */
 function orders(settings: Settings, close: (id: string, n: number) => Promise<true | string>, ms?: number) {
   const sent: [string, number][] = [];
@@ -87,7 +89,7 @@ function orders(settings: Settings, close: (id: string, n: number) => Promise<tr
     const key = `${id}|${++k}`;
     settings.market.soldOut = withSoldOut(settings.market.soldOut ?? [], { key, id, item: "Example Prime Set", rank: null, quantity: n, platinum: 45, at: Date.now() });
     sent.push([id, n]);
-    const p = close(id, n).then((a) => {
+    const p = saveSoon().then(() => close(id, n)).then((a) => {
       const ok = a === true;
       settings.market.soldOut = soldAnswered(settings.market.soldOut ?? [], key, { ok, why: ok ? "" : a, leaving: leaving() });
       answered.n++;
@@ -95,7 +97,10 @@ function orders(settings: Settings, close: (id: string, n: number) => Promise<tr
     });
     waits.track(p);
     if (await p) settings.market.sales = [{ at: Date.now(), item: "Example Prime Set", rank: null, quantity: n, platinum: 45 }, ...settings.market.sales];
-  }, ms);
+  }, ms, {
+    waiting: (id, n) => (settings.market.soldWaiting = withSoldWaiting(settings.market.soldWaiting ?? [], { key: id, id, item: "Example Prime Set", rank: null, quantity: n, platinum: 45, at: Date.now() })),
+    over: (id) => (settings.market.soldWaiting = soldWaitOver(settings.market.soldWaiting ?? [], id)),
+  });
   return { waits, sent, answered };
 }
 const answers = (ms: number) => () => later(ms).then(() => true as const);
@@ -959,4 +964,182 @@ test("a saved record is read back only when whole", () => {
   // A reason with no known kind, or a kind not known, says no more than "maybe".
   assert.deepEqual(soldOutOf([{ ...r, why: "Example" }]), [{ ...r, answer: "unclear", why: "Example" }]);
   assert.deepEqual(soldOutOf([{ ...r, answer: "sold" }]), [r]);
+});
+
+// ---- a Sold still waiting out its Undo when MyOrbiter stops without leaving (a crash, a kill, the
+// machine going down): no hook runs, so it is kept in the settings from the click and told at the
+// next start as not sent (core/soldOut.ts › soldWaiting).
+
+/** The next start, as App.svelte's tellSoldOut reads it: what is told, then both lists cleared and saved. */
+async function nextStart(settings: Settings) {
+  const next = await loadSettings();
+  const told = soldToTell(next.market.soldOut ?? [], next.market.soldWaiting ?? []);
+  settings.market.soldOut = [];
+  settings.market.soldWaiting = [];
+  flush();
+  await flushSettings();
+  return { next, told };
+}
+
+test("a Sold still waiting when MyOrbiter stops without leaving is saved just after the click, and the next start tells it once as not sent, sending nothing", async () => {
+  const { settings, stop, file } = await saved();
+  // A wait that outlasts the test: MyOrbiter "stops" inside it, no quit and no leaving.
+  const { waits, sent } = orders(settings, answers(5), 60_000);
+  try {
+    const t0 = Date.now();
+    waits.hold("listing-1", 2, 3);
+    assert.deepEqual(waits.pending, { "listing-1": 2 }, "the click's row says Sold 2 at once");
+    await eventually(() => (file().market.soldWaiting ?? []).length === 1, "the waiting Sold on disk");
+    const took = Date.now() - t0;
+    assert.ok(took < 2000, `on disk long before the wait is up (${took} ms)`);
+    const [r] = file().market.soldWaiting ?? [];
+    assert.equal(r.id, "listing-1");
+    assert.equal(r.quantity, 2);
+    assert.equal(r.platinum, 45);
+    // The next start, after a stop that ran nothing.
+    const { next, told } = await nextStart(settings);
+    assert.equal(next.market.soldWaiting?.length, 1, "read back as it was saved");
+    assert.equal(told.length, 1, "told once");
+    const [w] = told;
+    assert.equal(w.title, "Example Prime Set: not marked sold");
+    assert.match(w.body, /^MyOrbiter closed while it was waiting to mark 2 sold on warframe\.market \(45p each\), clicked at /);
+    assert.match(w.body, /still inside its Undo: it wasn't sent\. No sale was logged\. Nothing was sent: if it sold, mark it sold on Orders\.$/);
+    assert.doesNotMatch(w.body, /may or may not|maybe/, "said plainly: not sent");
+    assert.equal(w.line, `${w.title}: ${w.body}`);
+    assert.deepEqual(sent, [], "nothing sent by itself");
+    // Told once: the start after that finds nothing.
+    assert.deepEqual((await nextStart(settings)).told, []);
+  } finally {
+    waits.undo("listing-1");
+    stop();
+  }
+});
+
+test("an Undo, a Sold sent and answered, and an ordinary quit leave nothing the next start would tell", async () => {
+  const { settings, stop, file } = await saved();
+  const { waits, sent, answered } = orders(settings, answers(5), 40);
+  try {
+    // Undo: nothing sent, and the record goes from the disk too.
+    waits.hold("listing-1", 1, 1);
+    await eventually(() => (file().market.soldWaiting ?? []).length === 1, "the waiting Sold on disk");
+    waits.undo("listing-1");
+    await eventually(() => (file().market.soldWaiting ?? []).length === 0, "the undone Sold off the disk");
+    assert.deepEqual(sent, []);
+    // Sent after its wait and answered: neither record is left.
+    waits.hold("listing-2", 1, 1);
+    await eventually(() => answered.n === 1, "sent and answered");
+    flush();
+    await flushSettings();
+    assert.deepEqual(file().market.soldWaiting, []);
+    assert.deepEqual(file().market.soldOut, []);
+    // Clicked again inside its wait: one record, the latest count.
+    waits.hold("listing-3", 1, 2);
+    waits.hold("listing-3", 2, 2);
+    assert.deepEqual(settings.market.soldWaiting?.map((x) => [x.id, x.quantity]), [["listing-3", 2]]);
+    // An ordinary quit inside the wait: sent, answered, and nothing left.
+    await quit();
+    assert.deepEqual(sent, [["listing-2", 1], ["listing-3", 2]]);
+    assert.deepEqual(file().market.soldWaiting, []);
+    assert.deepEqual(file().market.soldOut, []);
+    assert.deepEqual((await nextStart(settings)).told, [], "no notice after a clean day of selling");
+  } finally {
+    waits.flush();
+    stop();
+  }
+});
+
+test("a waiting Sold handed to the send is on disk as sent before the request goes: a stop then is never told as not sent", async () => {
+  const { settings, stop, file } = await saved();
+  let atRequest: Settings | null = null;
+  const late = unanswered();
+  const { waits, sent } = orders(
+    settings,
+    (id, n) => {
+      // What a stop at the moment the request goes would leave.
+      atRequest = file();
+      return late.close();
+    },
+    30,
+  );
+  try {
+    waits.hold("listing-1", 2, 2);
+    await eventually(() => atRequest != null, "the request made");
+    const f = atRequest as unknown as Settings;
+    assert.deepEqual(f.market.soldWaiting, [], "no longer saved as waiting");
+    assert.deepEqual(f.market.soldOut?.map((x) => [x.id, x.quantity]), [["listing-1", 2]], "saved as out");
+    const [w] = soldToTell(f.market.soldOut ?? [], f.market.soldWaiting ?? []);
+    assert.match(w.title, /maybe not marked sold/, "told as a maybe, never as not sent");
+    assert.deepEqual(sent, [["listing-1", 2]]);
+  } finally {
+    await late.end();
+    stop();
+  }
+});
+
+test("a Sold waiting when a quit joins a leaving still held by a save after the window stayed is told at the next start", async () => {
+  const { settings, stop, file } = await saved();
+  const hang = hangingSave();
+  const { waits, sent } = orders(settings, fails(REFUSED, 5), 60_000);
+  const going = beforeLeaving(LEAVE_WAIT, hang.save);
+  try {
+    stayed();
+    // Clicked once the window stayed: it waits for its Undo, and is kept on disk.
+    waits.hold("listing-1", 1, 1);
+    await eventually(() => (file().market.soldWaiting ?? []).length === 1, "the waiting Sold on disk");
+    // Ctrl+Q joins the leaving still held, and goes once the cap is past: the hook that would send
+    // the Sold doesn't run again (backend.ts › beforeLeaving), and MyOrbiter is gone.
+    await beforeLeaving();
+    assert.deepEqual(sent, [], "not sent");
+    const { told } = await nextStart(settings);
+    assert.equal(told.length, 1);
+    assert.equal(told[0].title, "Example Prime Set: not marked sold");
+    assert.match(told[0].body, /it wasn't sent/);
+  } finally {
+    hang.release();
+    await going;
+    waits.undo("listing-1");
+    stop();
+  }
+});
+
+test("a save that fails at the click stops neither the Sold nor its Undo, and is said as any failed save", async () => {
+  const { settings, stop, file } = await saved();
+  const { waits, sent, answered } = orders(settings, answers(5), 40);
+  const storage = (globalThis as { localStorage: { setItem: (k: string, v: string) => void } }).localStorage;
+  const setItem = storage.setItem;
+  storage.setItem = () => {
+    throw new Error("Example disk full");
+  };
+  const trouble: unknown[] = [];
+  onSaveTrouble((t) => void trouble.push(t));
+  try {
+    waits.hold("listing-1", 1, 1);
+    assert.deepEqual(waits.pending, { "listing-1": 1 });
+    await eventually(() => trouble.length > 0, "the failed save said");
+    await eventually(() => answered.n === 1, "sent after its wait all the same");
+    assert.deepEqual(sent, [["listing-1", 1]]);
+    waits.hold("listing-2", 1, 1);
+    waits.undo("listing-2");
+    assert.deepEqual(waits.pending, {}, "Undo still undoes");
+  } finally {
+    storage.setItem = setItem;
+    onSaveTrouble(() => {});
+    flush();
+    await flushSettings();
+    stop();
+  }
+  assert.deepEqual(file().market.soldWaiting, []);
+  assert.deepEqual(file().market.soldOut, []);
+});
+
+test("a waiting record: one per listing, read back only when whole, its words", () => {
+  const r: SoldOut = { key: "a", id: "a", item: "Example Prime Set", rank: 3, quantity: 1, platinum: 20, at: Date.now() };
+  const b = { ...r, key: "b", id: "b" };
+  assert.deepEqual(withSoldWaiting([r], { ...r, quantity: 2 }), [{ ...r, quantity: 2 }]);
+  assert.deepEqual(withSoldWaiting([r], b), [b, r]);
+  assert.deepEqual(soldWaitOver([b, r], "a"), [b]);
+  assert.equal(soldWaitingNotice(r).title, "Example Prime Set R3: not marked sold");
+  // Told oldest first, beside the sends out.
+  const out = { ...r, key: "o", id: "o", at: r.at - 1000 };
+  assert.deepEqual(soldToTell([out], [r]).map((w) => w.title), [soldOutNotice(out).title, soldWaitingNotice(r).title]);
 });

@@ -10,7 +10,7 @@
   import { until } from "../core/traders";
   import { onDestroy, untrack } from "svelte";
   import type { Model } from "../core/model";
-  import { leaving, MAX_SAVED_PRICE, whenStaying, type AdviceSettings, type MarketSettings, type OrderSortKey } from "../backend";
+  import { leaving, MAX_SAVED_PRICE, saveSoon, whenStaying, type AdviceSettings, type MarketSettings, type OrderSortKey } from "../backend";
   import { heldFor, holdings, isPaused, listingKey, overAsked, overListed, floorTyped, typedFloor, withOwnFloor, wtsLines, type MyOrder, type Plan } from "../core/market";
   import { LISTING_LIMIT, minimumForItem } from "../core/bulk";
   import { KEEP_UNCHECKED_WARNING, keepUnchecked, offersMore } from "../core/listGuard";
@@ -50,8 +50,8 @@
   import type { MyAuction, RivenAuction } from "../core/rivens";
   import { estimateListed } from "../core/rivenModel";
   import { copiesToSend, markTradeSale, soldAfterUnmarked, soldAnswers, soldQuestion, type SoldListing } from "../core/soldMarks";
-  import { soldAnswered, soldStayed, withSoldOut } from "../core/soldOut";
-  import { SoldWaits } from "../soldWait.svelte";
+  import { soldAnswered, soldStayed, soldWaitOver, withSoldOut, withSoldWaiting } from "../core/soldOut";
+  import { SOLD_WAIT, SoldWaits } from "../soldWait.svelte";
   import { SvelteSet } from "svelte/reactivity";
 
   // console: you play on a console or phone, so MyOrbiter can't see what you hold. New listing then
@@ -633,8 +633,19 @@
   }
   // Sold waits a few seconds, with Undo, before it's sent: marking sold on warframe.market goes on
   // your profile and lowers or closes the listing, which a slip of the mouse shouldn't do. Quitting,
-  // the window's X and Reload the window send what waits first (soldWait.svelte.ts).
-  const soldWaits = new SoldWaits((id, n, from) => commitSale(id, n, from));
+  // the window's X and Reload the window send what waits first (soldWait.svelte.ts). While it
+  // waits it is kept in the settings too, saved just after the click: a stop with no leaving (a
+  // crash, a kill) is told at the next start as not sent (core/soldOut.ts).
+  const soldWaits = new SoldWaits((id, n, from) => commitSale(id, n, from), SOLD_WAIT, {
+    waiting: (id, n, quantity) => {
+      const o = mkt.orders.find((x) => x.id === id);
+      if (!o) return;
+      settings.soldWaiting = withSoldWaiting(settings.soldWaiting ?? [], { key: id, id, item: mkt.item(o.itemId)?.name ?? "A listing", rank: o.rank, quantity: Math.max(1, Math.min(n, quantity)), platinum: o.platinum, at: Date.now() });
+    },
+    over: (id) => {
+      if (settings.soldWaiting?.some((x) => x.id === id)) settings.soldWaiting = soldWaitOver(settings.soldWaiting, id);
+    },
+  });
   /** focusIt, on the one button of a question that is to take the focus. */
   const focusIf = (node: HTMLButtonElement, on: boolean) => {
     if (on) focusIt(node);
@@ -682,7 +693,9 @@
    * is kept too, with what is known of it (core/soldOut.ts › soldFailure: refused, not sent, the
    * listing already gone, or unclear): the row that would say so goes with the window. Leaving waits a
    * moment for the answer (soldWait.svelte.ts › track). `trade`: "That sale", whose trade logged
-   * the sale already.
+   * the sale already. The record is saved before the request goes (saveSoon, held at most
+   * SAVE_SOON_CAP by a save that hangs): a stop just after a waiting Sold was handed here never
+   * leaves the disk saying it waits, so "not sent" is never said of one that went.
    */
   // The window stays after all (an update that stopped: no longer on offer, its install or its restart failed): a
   // failure kept for the next start is on its row, with Try again, and isn't told again.
@@ -693,13 +706,15 @@
     const key = `${o.id}|${at}|${++soldOuts}`;
     settings.soldOut = withSoldOut(settings.soldOut ?? [], { key, id: o.id, item: mkt.item(o.itemId)?.name ?? "A listing", rank: cur.rank, quantity: Math.max(1, Math.min(n, cur.quantity)), platinum: cur.platinum, at, ...(trade ? { trade: true as const } : {}) });
     let why = "";
-    const p = mkt
-      .sold(o, n, {
-        failed: (r) => {
-          why = r;
-          failed(r);
-        },
-      })
+    const p = saveSoon()
+      .then(() =>
+        mkt.sold(o, n, {
+          failed: (r) => {
+            why = r;
+            failed(r);
+          },
+        }),
+      )
       .then(
         (sale) => {
           settings.soldOut = soldAnswered(settings.soldOut ?? [], key, { ok: !!sale, why, leaving: leaving() });
