@@ -124,7 +124,7 @@ test("unreachable and unreadable answers decide nothing: no verdict, sign-out or
 test("the +rep rewording's other parts are met only by text that happens to hold them", () => {
   // An unreachable error carries the address, with the partner's name; a refusal carries the
   // server's own text. Said as before: these words are kept as they were.
-  const named = message("Unreachable", "https://api.warframe.market/v1/profile/tenno429/review: Network Error: Example");
+  const named = message("Unreachable", "https://api.warframe.market/v1/profile/exampleplayer429/review: Network Error: Example");
   assert.ok(W.REP_RATE_LIMITED.test(named));
   assert.equal(W.repFailureWords(named), "warframe.market asked to slow down: try again in a minute");
   assert.ok(W.WAIT_ASKED.test(W.repFailureWords(named)), "and automatic +rep stops its run on it");
@@ -175,7 +175,7 @@ function everyMessage(): string[] {
   for (const code of [400, 401, 403, 404, 409, 429, 500, 502, 503, 504]) details.Rejected.push(`${code} Example`, `${code} {"error":{"request":["app.example"]}}`, `${code} `);
   details.Rejected.push("403 Unauthorized example", "400 RateLimited example", "4000 Example", "40 Example");
   // A transport error, as ureq writes it: the address first.
-  details.Unreachable.push("Network Error: Example reset", "https://api.warframe.market/v2/orders/item/example: Dns Failed: Example", "https://api.warframe.market/v1/profile/tenno429/review: Connection Failed: Example", "https://api.warframe.market/v1/profile/user401/reviews/: Network Error: Example", "");
+  details.Unreachable.push("Network Error: Example reset", "https://api.warframe.market/v2/orders/item/example: Dns Failed: Example", "https://api.warframe.market/v1/profile/exampleplayer429/review: Connection Failed: Example", "https://api.warframe.market/v1/profile/exampleplayer401/reviews/: Network Error: Example", "");
   details.Unexpected.push("expected value at line 1 column 1", "EOF while parsing", "");
   details.Storage.push("Example keyring error", "");
   details.Deferred.push(String(AT), "1764000000000", "1795744842900", "12", "2:05 PM", "14:05:30", "오후 02:05");
