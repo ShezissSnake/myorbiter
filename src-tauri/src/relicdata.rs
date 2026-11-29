@@ -11,31 +11,13 @@
 use serde_json::{json, Map, Value};
 use std::fs;
 use std::path::Path;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use crate::tablecache::{fresh, get, now};
 
 const DROPS: &str = "https://drops.warframestat.us/data";
 const WFCD_RELICS: &str = "https://raw.githubusercontent.com/WFCD/warframe-items/master/data/json/Relics.json";
 /// How long a check holds: the tables change with updates, a few times a month.
 const FRESH: u64 = 12 * 3600;
 const FILE: &str = "relic-data.json";
-
-fn now() -> u64 {
-    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs())
-}
-
-/// A cache checked at `checked` still holds at `now`. A check stamped later than now (the clock
-/// ran ahead then, and was set right since) is old: else it would hold until real time caught up.
-fn fresh(checked: u64, now: u64) -> bool {
-    checked <= now && now - checked < FRESH
-}
-
-fn get(url: &str, timeout: u64) -> Result<Value, String> {
-    crate::request("GET", url)
-        .timeout(Duration::from_secs(timeout))
-        .call()
-        .map_err(|e| format!("{url}: {e}"))
-        .and_then(|r| crate::json_reply(r).map_err(|e| format!("{url}: {e}")))
-}
 
 /// "ETERNA" → "Eterna"; "A13" stays.
 fn title(code: &str) -> String {
@@ -179,7 +161,7 @@ fn relic_data_with(dir: &Path, force: bool, get: impl Fn(&str, u64) -> Result<Va
     // used if the tables can't be reached.
     let complete = cached.as_ref().is_some_and(|c| c["bounties"].as_array().is_some_and(|b| b.iter().any(|t| t["place"] == "cetus" && t["rotation"].is_string())) && c["sortie"].is_array());
     if let Some(c) = cached.as_ref().filter(|_| complete) {
-        if !force && fresh(c["checkedAt"].as_u64().unwrap_or(0), now()) {
+        if !force && fresh(c["checkedAt"].as_u64().unwrap_or(0), now(), FRESH) {
             return Ok(c.clone());
         }
     }
@@ -228,11 +210,11 @@ mod tests {
     #[test]
     fn a_check_stamped_in_the_future_is_old() {
         let t = 1_800_000_000;
-        assert!(fresh(t, t) && fresh(t, t + FRESH - 1), "fresh for FRESH after the check");
-        assert!(!fresh(t, t + FRESH), "then old");
+        assert!(fresh(t, t, FRESH) && fresh(t, t + FRESH - 1, FRESH), "fresh for FRESH after the check");
+        assert!(!fresh(t, t + FRESH, FRESH), "then old");
         // Stamped while the clock ran ahead, then set right: old at once, not fresh until real time catches up.
-        assert!(!fresh(t + 1, t), "a second ahead");
-        assert!(!fresh(t + 30 * 24 * 3600, t), "a month ahead");
+        assert!(!fresh(t + 1, t, FRESH), "a second ahead");
+        assert!(!fresh(t + 30 * 24 * 3600, t, FRESH), "a month ahead");
     }
 
     /// Stands in for the four downloads. WFCD's relic list fails while `wfcd_down` is set; every
