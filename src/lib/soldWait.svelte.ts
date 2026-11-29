@@ -34,7 +34,9 @@ export interface SoldKeep {
  * A Sold from its wait, sent with its record (core/soldOut.ts): `record()` writes the record in
  * the settings, and once that save is over (saveSoon) the copies to send are counted (`count`,
  * so a trade from the game that marked some while the save ran is taken off) and the request
- * goes for them; none left, nothing is sent and it resolves to undefined. A waiting Sold handed
+ * goes for them; none left, nothing is sent, the record is taken away again (`unrecord`) and saved
+ * at once, so a stop just after doesn't tell a maybe for a Sold never sent, and it resolves to
+ * undefined once that save is over (or SAVE_SOON_CAP has passed). A waiting Sold handed
  * to the send loses its own record in the same turn (SoldWaits › commit), so when the save went
  * through, a stop at the request leaves the disk saying the Sold is out, told as a maybe. The
  * request goes all the same when the save failed or was still unfinished at SAVE_SOON_CAP: then a
@@ -42,17 +44,21 @@ export interface SoldKeep {
  * next start tells as not sent a Sold that may have gone. Try again and "That sale" have no
  * waiting record and don't come here. Never throws on its own; the request's rejection comes through.
  */
-export function sendRecorded<T>(record: () => void, count: () => number, request: (n: number) => Promise<T>): Promise<T | undefined> {
+export function sendRecorded<T>(record: () => void, count: () => number, request: (n: number) => Promise<T>, unrecord: () => void = () => {}): Promise<T | undefined> {
   record();
   return saveSoon().then(() => {
     const n = count();
-    return n < 1 ? undefined : request(n);
+    if (n >= 1) return request(n);
+    unrecord();
+    return saveSoon().then(() => undefined);
   });
 }
 
 export class SoldWaits {
   /** How many each listing waits to be marked sold, by listing id, for the row's "Sold n · Undo". */
   pending = $state<Record<string, number>>({});
+  /** A Sold whose wait is over, waiting for its row to finish another action (`row`): how many, by listing id. */
+  queued = $state<Record<string, number>>({});
   private timers = new Map<string, ReturnType<typeof setTimeout>>();
   /** Each listing's quantity when the Sold was clicked. */
   private from = new Map<string, number>();
@@ -63,12 +69,17 @@ export class SoldWaits {
 
   /**
    * `send(id, n, from)`: marks `n` of listing `id` sold, `from` being its quantity at the click
-   * (the caller sends only what a trade from the game didn't mark meanwhile).
+   * (the caller sends only what a trade from the game didn't mark meanwhile). `row(id)`: while
+   * that listing's row works on another action (a Save, Shown), a promise that resolves when that
+   * action is over; null when the row is free (Orders: rowWork.svelte.ts). A Sold whose wait ends
+   * while its row works is sent once the row is free, never dropped, and its waiting record stays
+   * until then: a stop meanwhile is told at the next start as not sent.
    */
   constructor(
     private send: (id: string, n: number, from: number | undefined) => void | Promise<unknown>,
     private ms = SOLD_WAIT,
     private keep?: SoldKeep,
+    private row?: (id: string) => Promise<void> | null,
   ) {}
 
   /** A Sold of `n` copies of listing `id`, which had `quantity` then: sent once the wait is up. Clicked again, the wait restarts. */
@@ -91,12 +102,30 @@ export class SoldWaits {
     if (was) this.kept(() => {});
   }
 
-  /** Sends one now (its wait is up, or MyOrbiter or the page is going away). Once only: a second call finds nothing waiting. */
+  /**
+   * Sends one now (its wait is up, or MyOrbiter or the page is going away), or, while its row
+   * works on another action, as soon as that is over: leaving waits for it as for a send out.
+   * Once only: a second call finds nothing waiting.
+   */
   commit(id: string) {
     const n = this.pending[id];
     const from = this.from.get(id);
-    this.drop(id);
-    if (n) this.track(this.send(id, n, from));
+    const busy = n ? this.row?.(id) : null;
+    // Its row works: the waiting record stays (it still wasn't sent) until the send's own replaces it.
+    this.drop(id, !!busy);
+    if (n && busy) {
+      this.queued = { ...this.queued, [id]: n };
+      // Looked at again in the turn that sends: an action started meanwhile is waited for too.
+      const go = (): void | Promise<unknown> => {
+        const still = this.row?.(id);
+        if (still) return still.then(go);
+        const { [id]: _, ...rest } = this.queued;
+        this.queued = rest;
+        this.guard(() => this.keep?.over(id));
+        return this.send(id, n, from);
+      };
+      this.track(busy.then(go));
+    } else if (n) this.track(this.send(id, n, from));
     this.done();
   }
 
@@ -126,7 +155,8 @@ export class SoldWaits {
     return Promise.allSettled([...this.out]).then(() => {});
   }
 
-  private drop(id: string) {
+  /** `kept`: its waiting record stays (a Sold waiting for its row, commit). */
+  private drop(id: string, kept = false) {
     clearTimeout(this.timers.get(id));
     this.timers.delete(id);
     this.from.delete(id);
@@ -134,7 +164,7 @@ export class SoldWaits {
       const { [id]: _, ...rest } = this.pending;
       this.pending = rest;
       // Handed to the send (commit), whose record replaces this one in the same turn, or undone.
-      this.guard(() => this.keep?.over(id));
+      if (!kept) this.guard(() => this.keep?.over(id));
     }
   }
   /** Changes the kept record and saves it soon, off the click. A failure there never stops the Sold or its Undo. */

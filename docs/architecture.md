@@ -172,8 +172,10 @@ no more than is known (`soldFailure`), with when it was sent, sending nothing ag
 inside its wait is kept in the settings too (`soldWaiting`), saved just after the click and gone
 when it is undone or handed to the send; the send's record is then saved (or tried for at most
 500 ms) before the request goes, and the copies are counted after that save (`sendRecorded` in
-`soldWait.svelte.ts`, `copiesLeftToSend` in `core/soldMarks.ts`: a listing gone by then sends
-nothing and says nothing; Try again and "That sale" send at once):
+`soldWait.svelte.ts`, `copiesLeftToSend` in `core/soldMarks.ts`: nothing left by then, a listing
+gone or as many copies marked by a trade as were clicked, sends nothing and says nothing, its
+record taken away and saved at once; Try again counts the copies again as it is pressed and sends
+at once, and "That sale" sends at once):
 a stop that runs no leaving (a crash, a kill, the machine going down) leaves it, and the next start
 tells it as not sent, sending nothing. Update and restart makes what waits at the click before the
 install begins, on every system, and what was clicked since before the restart; a Sold clicked
@@ -182,6 +184,11 @@ seconds, and is told at the next start as not sent. When the update stops and th
 (no longer on offer, the save before the install, the install or the restart failed: `stayed`), a
 failure kept is let go, its row showing it; so is one for a listing a later Sold of at least as
 many copies marked sold. A quit that joins a leaving still held by a save counts as leaving again.
+A row's own actions (Save, Shown, Remove, Sold) run one at a time per row (`rowWork.svelte.ts`):
+one pressed while the row works, or while a Sold waits out its Undo on it, is refused and changes
+nothing, so the row's words and its Try again are those of the action that ran. A Sold whose wait
+ends while its row still works on an action started before the click is sent once that action is
+over (the row hook of `SoldWaits`), its waiting record kept until then.
 
 A warframe.market error reaches the page as text only (`MarketError`'s words in `market.rs`, sent on
 by `blocking` in `lib.rs`), and the page acts on their words, so those words are a contract between
