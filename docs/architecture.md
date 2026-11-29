@@ -178,7 +178,8 @@ many copies marked sold. A quit that joins a leaving still held by a save counts
 A warframe.market error reaches the page as text only (`MarketError`'s words in `market.rs`, sent on
 by `blocking` in `lib.rs`), and the page acts on their words, so those words are a contract between
 the two sides: "Not signed in" and "refused the sign-in" (`isAuthError` in `marketStore.svelte.ts`),
-"asked us to wait until" (`core/marketWait.ts`, read in `backend.ts`'s `invoke`), and every
+"asked us to wait until" (`core/marketWait.ts`, read in `backend.ts`'s `invoke`; and "asked us to
+wait" in `App.svelte`, where automatic +rep stops its run, and in `tabs/Rivens.svelte`), and every
 variant's opening words in `core/soldOut.ts` (`soldFailure` and the words of a Sold whose send
 was cut off, including "is unreachable" and "answered with something MyOrbiter couldn't read").
 
@@ -245,7 +246,7 @@ erDiagram
   MARKET_SETTINGS ||--o{ TRADE_LOG_ENTRY : trades
   MARKET_SETTINGS ||--o{ APPROVAL : approvedFor
   MARKET_SETTINGS ||--o{ APPROVAL : approvedGone
-  APPROVAL }o--|| MY_ORDER : orderId
+  APPROVAL }o--o| MY_ORDER : orderId
   GAME_STATE ||--o{ VALUE_POINT : valueHistory
   GAME_STATE ||--o{ RELIC_RUN : relicRuns
   MARKET_ITEM ||--o{ MY_ORDER : itemId
@@ -264,7 +265,7 @@ erDiagram
 | `Settings`, `MarketSettings`, `GameState` (and `RelicRun`, `core/relicRuns.ts`) | `src/lib/backend.ts` | What the player chose, plus what MyOrbiter keeps of the account: the sales log, trade log, value history, relic runs, notified keys |
 | `Sale`, `TradeLogEntry`, `ValuePoint` | `src/lib/backend.ts` | A sale of the player's; a trade the game log showed (`key` is `tradeKey`, `core/trades.ts`); one point of inventory value |
 | `MarketItem`, `MyOrder` | `src/lib/core/market.ts` | warframe.market's item and one of the player's listings. A listing is told from the next by `listingKey`, the key of `floors`, `paused`, `approved` and `changes` |
-| `ApprovedFor`, `Approval`, `ApprovedGone` | `src/lib/core/approved.ts` (`WithApprovedFor`) | Approved prices by listing (warframe.market's order id), kept in `settings.market` beside `approved` as `approvedFor`; `approvedGone` keeps those of listings a read no longer had, so a listing read again gets its approval back. Not in `MarketSettings`' type: read through `approvedForOf` and `approvedGoneOf` |
+| `ApprovedFor`, `Approval`, `ApprovedGone` | `src/lib/core/approved.ts` (`WithApprovedFor`) | Approved prices by listing (warframe.market's order id), kept in `settings.market` beside `approved` as `approvedFor`; `approvedGone` keeps those of listings a read no longer had (an approval there has no current listing), so a listing read again gets its approval back. Not in `MarketSettings`' type: read through `approvedForOf` and `approvedGoneOf` |
 | `MissionState`, `Trade`, `MissionEntry` | `src/lib/core/types.ts`; Rust twin in `crates/myorbiter-data/src/ee_log.rs` | The squad's relics and the trades the game log showed |
 | `Build` | `src/lib/core/builds/types.ts` | A mod and arcane loadout: pasted, the player's own, or suggested |
 | `Riven`, `RivenAuction`, `MyAuction` | `src/lib/core/rivens.ts`, `core/rivenModel.ts` | A riven, its roll, and the market's auctions for it |
@@ -355,8 +356,8 @@ or upload needs the maintainer's say first (CLAUDE.md) and a line in `docs/priva
 | `www-static.warframe.com` | The window itself: `rivenStore.svelte.ts` fetches it, allowed by `connect-src` in `tauri.conf.json`, held by `tests/links.test.ts` |
 
 `tests/overview.test.ts` holds this table to the code both ways: its hosts are those in the
-addresses written in the Rust code outside its tests, in the window's `connect-src` and in the
-updater's endpoints (`tauri.conf.json`).
+addresses written in the Rust code outside its tests, in the window's CSP (every directive; today
+only `connect-src` names an outside host) and in the updater's endpoints (`tauri.conf.json`).
 
 TennoScope's own hosts are in `docs/privacy.md`. The browser dev mode (not Tauri) also fetches
 `api.warframestat.us`, `api.warframe.market` and item pictures from `warframe.market` and

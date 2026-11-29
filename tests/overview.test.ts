@@ -73,7 +73,7 @@ function namedPaths(): { words: Named[]; links: Named[] } {
         for (const word of label.split(/[\s,:()]+/)) if (pathShaped(word)) words.push({ name: word, line });
       return;
     }
-    for (const [, target] of raw.matchAll(/\]\(([^)\s]+)\)/g)) if (!/^[a-z]+:/.test(target) && !target.startsWith("#")) links.push({ name: target, line });
+    for (const [, target] of raw.matchAll(/\]\(([^)\s]+)\)/g)) if (!/^[a-z]+:/.test(target) && !target.startsWith("#")) links.push({ name: target.replace(/#.*$/, ""), line });
     for (const [, inner] of raw.matchAll(/`([^`]+)`/g)) {
       // `<walkthrough id>` and `<page>` stand for any name: read as `*`.
       const word = inner.replace(/<[\w ]+>/g, "*");
@@ -187,6 +187,7 @@ function rustStrings(path: string): string[] {
     }
   }
   assert.equal(depth, 0, `${path}: read to its end with its braces matched`);
+  assert.equal(skip, null, `${path}: a #[cfg(test)] item never ended, so the literals after it would go unread`);
   return found;
 }
 
@@ -195,7 +196,7 @@ const HOST = /^[a-z0-9-]+(\.[a-z0-9-]+)+$/;
 
 /** The hosts the code asks. Three places: the addresses written in the Rust app's and the data
  *  crate's code (each request MyOrbiter makes is built there, `crate::request`), the window's own
- *  `connect-src`, and the updater's endpoints in `tauri.conf.json`. The sites links may open
+ *  CSP (every directive), and the updater's endpoints in `tauri.conf.json`. The sites links may open
  *  (`link.rs`, `core/links.ts`) are another list, held by `tests/links.test.ts`: `link.rs` gives
  *  them as names, not addresses, so it adds nothing here. */
 function codeHosts(): Map<string, string[]> {
