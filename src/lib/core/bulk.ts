@@ -182,7 +182,7 @@ function relicHeld(row: SpareRow): SellTarget {
   };
 }
 /** A spare row's spare copies under these rules. */
-export const rowSpareUnder =(r: SparesRules, row: SpareRow) => Math.max(0, Math.min(row.spare, row.quantity - row.keep - extraKeepOf(r, row)));
+export const rowSpareUnder = (r: SparesRules, row: SpareRow) => Math.max(0, Math.min(row.spare, row.quantity - row.keep - extraKeepOf(r, row)));
 
 /** Unranked copies of an arcane beyond what the maxed ones kept (and any listed) take. */
 export const arcaneUnrankedSpare = (a: ArcaneRow, keepMaxed: number) => Math.min(a.unranked, Math.max(0, a.copies - Math.max(keepMaxed, a.maxedCopies) * a.needed));
