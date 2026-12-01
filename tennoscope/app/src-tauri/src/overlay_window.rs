@@ -95,13 +95,8 @@ fn overlay_geometry(
         }))
 }
 
-/// The kiosk overlay's rectangle: the game window, all of it.
-///
-/// The reward strip spans only the card block because its columns line up with cards that never
-/// move. The kiosk chips ride a scrolling grid, so they have to move *inside* the overlay window
-/// rather than have the window moved under them, which only works if the window owns the whole
-/// game rect to scroll within.
-pub fn kiosk_overlay_geometry(
+/// The game window's rectangle, all of it: what the riven panel is placed inside.
+fn game_window_geometry(
     screen_width: u32,
     screen_height: u32,
     screen_x: i32,
@@ -115,22 +110,22 @@ pub fn kiosk_overlay_geometry(
     }
 }
 
-fn kiosk_geometry_from_sources(
+fn game_geometry_from_sources(
     game_rect: Option<WindowRect>,
     monitor_rect: Option<WindowRect>,
     require_game_rect: bool,
 ) -> Option<OverlayGeometry> {
     game_rect
-        .map(|rect| kiosk_overlay_geometry(rect.width, rect.height, rect.x, rect.y))
+        .map(|rect| game_window_geometry(rect.width, rect.height, rect.x, rect.y))
         .or_else(|| {
             (!require_game_rect).then(|| {
                 monitor_rect
-                    .map(|rect| kiosk_overlay_geometry(rect.width, rect.height, rect.x, rect.y))
+                    .map(|rect| game_window_geometry(rect.width, rect.height, rect.x, rect.y))
             })?
         })
 }
 
-fn kiosk_geometry(window: &WebviewWindow) -> tauri::Result<Option<OverlayGeometry>> {
+fn game_geometry(window: &WebviewWindow) -> tauri::Result<Option<OverlayGeometry>> {
     let game_rect = warframe_window_rect_with_origin().map(|(rect, _)| rect);
     let monitor = if game_rect.is_none() {
         window
@@ -150,7 +145,7 @@ fn kiosk_geometry(window: &WebviewWindow) -> tauri::Result<Option<OverlayGeometr
     } else {
         None
     };
-    Ok(kiosk_geometry_from_sources(
+    Ok(game_geometry_from_sources(
         game_rect,
         monitor,
         cfg!(target_os = "linux"),
@@ -177,8 +172,8 @@ pub fn riven_overlay_geometry(
 }
 
 fn riven_geometry(window: &WebviewWindow) -> tauri::Result<Option<OverlayGeometry>> {
-    // Where the kiosk would cover: the game window, or failing that (off Linux) the monitor.
-    Ok(kiosk_geometry(window)?.map(|r| riven_overlay_geometry(r.width, r.height, r.x, r.y)))
+    // The game window, or failing that (off Linux) the monitor.
+    Ok(game_geometry(window)?.map(|r| riven_overlay_geometry(r.width, r.height, r.x, r.y)))
 }
 
 /// What to tell the player when the game window could not be located.
@@ -266,25 +261,6 @@ fn preferred_game_rect(
     x11_rect
         .map(|rect| (rect, GameRectOrigin::X11))
         .or_else(|| matched_rect.map(|rect| (rect, GameRectOrigin::MatchedCapture)))
-}
-
-/// Same trio of window styles as the reward strip (click-through, no activation, topmost),
-/// sized to the whole game window instead of a card block. See `configure_reward_overlay` for why
-/// each of the three is load-bearing.
-pub fn configure_kiosk_overlay(window: &WebviewWindow) -> tauri::Result<()> {
-    if let Some(geometry) = kiosk_geometry(window)? {
-        window.set_size(PhysicalSize::new(geometry.width, geometry.height))?;
-        window.set_position(PhysicalPosition::new(geometry.x, geometry.y))?;
-    }
-    window.set_focusable(false)?;
-    window.set_ignore_cursor_events(true)?;
-    window.set_always_on_top(true)?;
-    #[cfg(windows)]
-    make_layered_visible(window);
-    if std::env::var_os("TENNOSCOPE_OPAQUE_OVERLAY").is_some() {
-        window.set_background_color(Some(tauri::window::Color(14, 16, 22, 255)))?;
-    }
-    Ok(())
 }
 
 /// The X11 geometry expressed in the units GTK's `move_` and `resize` take.
@@ -450,35 +426,6 @@ pub fn hide_reward_overlay(app: &tauri::AppHandle) {
     }
 }
 
-pub fn show_kiosk_overlay(app: &tauri::AppHandle) {
-    if !crate::orbiter_bridge::overlay_enabled("kiosk") {
-        trace_overlay("kiosk overlay off in orbiter");
-        return;
-    }
-    if let Some(window) = app.get_webview_window("kiosk-overlay") {
-        let _ = app.run_on_main_thread(move || {
-            trace_overlay("show kiosk");
-            #[cfg(target_os = "linux")]
-            if let Ok(Some(geometry)) = kiosk_geometry(&window)
-                && show_over_game(&window, geometry)
-            {
-                trace_overlay(&format!(
-                    "kiosk shown override-redirect {}x{} at {},{}",
-                    geometry.width, geometry.height, geometry.x, geometry.y
-                ));
-                return;
-            }
-            #[cfg(target_os = "linux")]
-            if kiosk_geometry(&window).ok().flatten().is_none() {
-                trace_overlay("kiosk show deferred until capture locates the game");
-                return;
-            }
-            let _ = configure_kiosk_overlay(&window);
-            let _ = window.show();
-        });
-    }
-}
-
 /// orbiter's riven cycle over the game (see `orbiter_bridge::read_riven`).
 pub fn show_riven_overlay(app: &tauri::AppHandle) {
     if !crate::orbiter_bridge::overlay_enabled("riven") {
@@ -517,34 +464,6 @@ pub fn hide_riven_overlay(app: &tauri::AppHandle) {
     }
 }
 
-fn dispatch_on_main_thread_and_wait<E>(
-    dispatch: impl FnOnce(Box<dyn FnOnce() + Send>) -> Result<(), E>,
-    action: impl FnOnce() + Send + 'static,
-) {
-    let (done, wait) = std::sync::mpsc::sync_channel(0);
-    if dispatch(Box::new(move || {
-        action();
-        let _ = done.send(());
-    }))
-    .is_ok()
-    {
-        let _ = wait.recv();
-    }
-}
-
-pub fn hide_kiosk_overlay(app: &tauri::AppHandle) {
-    if let Some(window) = app.get_webview_window("kiosk-overlay") {
-        let main_thread = app.clone();
-        dispatch_on_main_thread_and_wait(
-            move |action| main_thread.run_on_main_thread(action),
-            move || {
-                trace_overlay("hide kiosk");
-                let _ = window.hide();
-            },
-        );
-    }
-}
-
 #[cfg(test)]
 mod tests {
 
@@ -560,10 +479,9 @@ mod tests {
     }
 
     use super::{
-        GameRectOrigin, OverlayGeometry, WindowRect, kiosk_geometry_from_sources, logical_for_gtk,
-        placement_notice, preferred_game_rect,
+        GameRectOrigin, OverlayGeometry, WindowRect, game_geometry_from_sources,
+        game_window_geometry, logical_for_gtk, placement_notice, preferred_game_rect,
     };
-    use crate::overlay_window::kiosk_overlay_geometry;
     use crate::reward_capture::SessionKind;
 
     /// Current X11 geometry is fresher than the last OCR-matched rectangle after the game moves.
@@ -594,7 +512,7 @@ mod tests {
     }
 
     #[test]
-    fn linux_kiosk_geometry_waits_for_a_located_game_capture() {
+    fn linux_game_geometry_waits_for_a_located_game_capture() {
         let monitor = WindowRect {
             x: 1920,
             y: 0,
@@ -602,10 +520,10 @@ mod tests {
             height: 1080,
         };
 
-        assert_eq!(kiosk_geometry_from_sources(None, Some(monitor), true), None);
+        assert_eq!(game_geometry_from_sources(None, Some(monitor), true), None);
         assert_eq!(
-            kiosk_geometry_from_sources(Some(monitor), None, true),
-            Some(kiosk_overlay_geometry(1920, 1080, 1920, 0))
+            game_geometry_from_sources(Some(monitor), None, true),
+            Some(game_window_geometry(1920, 1080, 1920, 0))
         );
     }
 
@@ -679,31 +597,5 @@ mod tests {
     #[test]
     fn a_missing_window_on_an_x11_session_also_explains_itself() {
         assert!(placement_notice(false, SessionKind::X11).is_some());
-    }
-
-    #[test]
-    fn main_thread_dispatch_waits_until_the_ui_action_finishes() {
-        let (queued_tx, queued_rx) = std::sync::mpsc::channel();
-        let (acted_tx, acted_rx) = std::sync::mpsc::channel();
-
-        let waiter = std::thread::spawn(move || {
-            super::dispatch_on_main_thread_and_wait(
-                |action| queued_tx.send(action).map_err(|_| ()),
-                move || acted_tx.send(()).expect("record action"),
-            );
-        });
-
-        let action = queued_rx
-            .recv_timeout(std::time::Duration::from_secs(1))
-            .expect("UI action queued");
-        assert!(
-            !waiter.is_finished(),
-            "dispatch returned before the UI action ran"
-        );
-        action();
-        acted_rx
-            .recv_timeout(std::time::Duration::from_secs(1))
-            .expect("UI action finished");
-        waiter.join().expect("dispatch waiter");
     }
 }
