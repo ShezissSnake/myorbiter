@@ -1,7 +1,7 @@
 // Builds: the reader that turns a mod's or an arcane's effect text into numbers (stats.ts). Every
 // line of the demo item data's mods and arcanes comes out plain, conditional or not counted, none
-// dropped and none read in part; the first set of conditional effects reads as the builds' numbers
-// will need it; text the reader doesn't know is never a number.
+// dropped and none read in part; the frame and weapon effects a build's switches will start with
+// read as they will need them; text the reader doesn't know is never a number.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -81,8 +81,7 @@ test("a counted line read from its text uses every number in it, and no other", 
 test("every conditional line names what switches it on, and a plain one has nothing that limits it", () => {
   for (const c of upgrades) {
     for (const l of readEffects(c)) {
-      if (l.kind === "conditional") assert.ok(l.trigger || l.chance != null || l.stacks != null || l.seconds != null, `${c.name}: ${l.text}`);
-      if (l.kind === "conditional" && !l.exception && !/ for \d/.test(l.text) && !/Stacks up to/.test(l.text)) assert.ok(l.trigger, `${c.name}: ${l.text}`);
+      if (l.kind === "conditional") assert.ok(l.trigger, `${c.name}: ${l.text}`);
       if (l.kind === "plain") assert.ok(l.trigger == null && l.chance == null && l.stacks == null && l.seconds == null, `${c.name}: ${l.text}`);
     }
   }
@@ -101,6 +100,7 @@ test("text the reader doesn't know is never a number", () => {
     "Reduces the chance an enemy will hear gunfire by 100%.",
     "+30% Ability Strength and +40% Widget Speed", // read whole or not at all
     "x1.3 Damage to Someone",
+    "+30% Damage for 4s", // timed, with nothing that says what switches it on
   ]) {
     const out = of(words);
     assert.equal(out.length, 1, words);
@@ -161,7 +161,7 @@ test("an arcane's always-on lines are plain, its trigger's line conditional, and
   for (const c of upgrades) assert.ok(readEffects(c).every((l) => !l.text.includes("Arcane Revive")), c.name);
 });
 
-// ---------------------------------------------------------------- 4. conditional lines: the maintainer's examples and the first set
+// ---------------------------------------------------------------- 4. conditional lines
 
 test("Molt Augmented: +0.24% strength a kill, 250 stacks, +60% at full stacks", () => {
   const [l] = read("Molt Augmented");
@@ -189,7 +189,7 @@ test("an arcane with stacks: Primary Merciless, +30% damage for 4s up to 12 stac
   assert.equal(fullValue(cond, cond.values[0]), 360);
 });
 
-test("the first set of frame effects", () => {
+test("frame effects: the Molt arcanes, Power Ramp, Growing Power, Concentration, Ice Storm, Crepuscular and the armour arcanes", () => {
   const want: [string, string, number, number?][] = [
     // item, stat, value of one stack, stacks
     ["Molt Efficiency", "abilityDuration", 6, 6],
@@ -220,7 +220,7 @@ test("the first set of frame effects", () => {
   assert.equal(line("Precision Intensify", "4th").kind, "conditional");
 });
 
-test("the first set of weapon effects", () => {
+test("weapon effects: Galvanized mods, Merciless, Deadhead, Dexterity, Berserker Fury, Spectral Serration, faction mods", () => {
   const want: [string, string, number, number?][] = [
     ["Galvanized Diffusion", "multishot", 30, 4],
     ["Galvanized Hell", "multishot", 30, 4],

@@ -285,6 +285,7 @@ function readLine(name: string, header: string | null, line: string): EffectLine
   if (!read) return { kind: "not-counted", text, values: [], note: "Not read as a number." };
   if (trigger) read.trigger = read.trigger ? `${trigger}, ${read.trigger.toLowerCase()}` : trigger;
   const conditional = read.trigger != null || read.chance != null || read.stacks != null || read.seconds != null;
+  if (conditional && !read.trigger) return { kind: "not-counted", text, values: [], note: "Timed or stacking, with nothing that says what switches it on." };
   return { kind: conditional ? "conditional" : "plain", text, ...read };
 }
 
