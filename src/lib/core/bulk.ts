@@ -611,9 +611,11 @@ export const LISTING_LIMIT = 100;
  * Why a one-item form (the listing form, the buy form) sends nothing with no room left: the 100
  * hold sell listings and buy orders together, so both are counted. The form adds what to do.
  */
-export function noRoomWords(listings: number, buys: number): string {
+export function noRoomWords(listings: number, buys: number, notKnown = 0): string {
   const count = (n: number, one: string) => (n === 0 ? `no ${one}s` : `${n} ${one}${n === 1 ? "" : "s"}`);
-  return `warframe.market allows ${LISTING_LIMIT} orders, sell listings and buy orders together, and you have ${count(listings, "sell listing")} and ${count(buys, "buy order")}`;
+  const words = `warframe.market allows ${LISTING_LIMIT} orders, sell listings and buy orders together, and you have ${count(listings, "sell listing")} and ${count(buys, "buy order")}`;
+  // A buy order post with no answer yet may have gone up: it counts as one.
+  return notKnown > 0 ? `${words}, and a buy order whose post got no answer yet` : words;
 }
 export const LIMIT_WHY = `Over warframe.market's ${LISTING_LIMIT}-listing limit: your other listings are worth more`;
 export const LIMIT_WHY_TRADES = `Over warframe.market's ${LISTING_LIMIT}-listing limit: your other listings sell more often`;

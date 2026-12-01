@@ -205,7 +205,7 @@ of a failed +rep (`repFailureWords`), and every variant's opening words in `core
 (`soldFailure` and the words of a Sold whose send was cut off, including "is unreachable" and
 "answered with something MyOrbiter couldn't read"); the buy form's post reads `soldFailure` too
 (`placeBuy` in `marketStore.svelte.ts`): a refusal is told as not posted, and a post that got no
-answer is looked for in the orders, sending no buy order until a read settles it. Every place that takes a leading "Error:" off an
+answer stays not known, sending no buy order, until the next routine read of the orders settles it. Every place that takes a leading "Error:" off an
 error's words, for the player or the log, does it with `errorText` (`core/errorText.ts`), which
 changes nothing else; `tests/errorText.test.ts` holds that no place writes its own.
 

@@ -206,7 +206,7 @@ platform (`Platform`), `Crossplay: true` and `Language: en`, except the item and
   token): your profile (at start and after signing in, and every minute or more while
   warframe.market isn't answering); your orders (every 30 seconds, every 2 minutes while the window
   is hidden, backing off to 10 minutes while warframe.market isn't answering, and after each
-  change, one that got no answer included, to see whether it was made); your riven auctions (while Orders or Rivens is on screen, at most every 5 minutes, at
+  change); your riven auctions (while Orders or Rivens is on screen, at most every 5 minutes, at
   once for another account or platform, a minute after a failed read; before putting one up, if
   the last read is over 30 seconds old; when the game's log shows you gave a riven in a trade,
   whether or not Mark sales sold from the game is on, to see whether one of your auctions is that riven's, and

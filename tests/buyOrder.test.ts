@@ -74,11 +74,30 @@ test("with no room under the 100, counting buy orders, nothing is sent and the f
   assert.equal(mkt.buyBlock, null);
 });
 
+test("after a start, nothing is posted before the orders were read once", async () => {
+  mkt.ordersAt = null;
+  market.create = (async () => {
+    creates++;
+    return posted();
+  }) as never;
+  openForm();
+  assert.match(mkt.buyBlock ?? "", /Reading your orders on warframe\.market first/);
+  assert.equal(await mkt.placeBuy(true), "not posted");
+  assert.equal(creates, 0, "nothing sent");
+  assert.equal(reads, 0, "and no read sent for it");
+  // The routine read: now it may.
+  await mkt.refresh();
+  assert.equal(mkt.buyBlock, null);
+  assert.equal(await mkt.placeBuy(true), "posted");
+  assert.equal(creates, 1);
+});
+
 test("the words for a full account count both kinds", () => {
   assert.equal(LISTING_LIMIT, 100);
   assert.match(noRoomWords(99, 1), /^warframe\.market allows 100 orders, sell listings and buy orders together, and you have 99 sell listings and 1 buy order$/);
   assert.match(noRoomWords(100, 0), /100 sell listings and no buy orders/);
   assert.match(noRoomWords(1, 99), /1 sell listing and 99 buy orders/);
+  assert.match(noRoomWords(99, 0, 1), /99 sell listings and no buy orders, and a buy order whose post got no answer yet$/);
 });
 
 test("a buy order that went up is told as posted when the read after it fails, and is counted", async () => {
@@ -121,7 +140,7 @@ test("a good post with a good read: posted once, the form closes unless kept", a
   assert.deepEqual(mkt.buys.map((o) => o.id), ["new"]);
 });
 
-test("a post with no answer that went up is found in the orders, and isn't sent again", async () => {
+test("a post with no answer sends no read: it is not known, nothing is sent, and the routine read finds it", async () => {
   onSite = () => [order("old", "buy", "relic", { subtype: "intact" })];
   await mkt.refresh();
   reads = 0;
@@ -131,61 +150,80 @@ test("a post with no answer that went up is found in the orders, and isn't sent 
     throw new Error(NO_ANSWER);
   }) as never;
   openForm();
-  assert.equal(await mkt.placeBuy(true), "posted", "found on the orders: posted");
-  assert.equal(creates, 1);
-  assert.equal(reads, 1, "one read to look");
-  assert.equal(mkt.error, null);
-  assert.equal(await mkt.placeBuy(true), "posted");
-  assert.equal(creates, 1, "never posted twice");
-});
-
-test("a post with no answer that didn't go up is told as not posted, and may be sent again", async () => {
-  market.create = (async () => {
-    creates++;
-    throw new Error(NO_ANSWER);
-  }) as never;
-  openForm();
-  assert.equal(await mkt.placeBuy(true), "not posted");
-  assert.equal(creates, 1);
-  assert.equal(reads, 1, "looked for once");
-  assert.equal(mkt.buyPending, null);
-  assert.equal(mkt.buyBlock, null, "known: the form may send it again");
-  assert.match(mkt.error ?? "", /unreachable/);
-});
-
-test("a post with no answer whose look fails is not known: nothing is sent until a read settles it", async () => {
-  market.create = (async () => {
-    creates++;
-    throw new Error(NO_ANSWER);
-  }) as never;
-  market.myOrders = async () => {
-    reads++;
-    throw new Error(NO_ANSWER);
-  };
-  openForm();
   assert.equal(await mkt.placeBuy(true), "not known");
   assert.equal(creates, 1);
+  assert.equal(reads, 0, "no read the timer wouldn't send");
   assert.equal(mkt.buyPending?.state, "unknown");
   assert.match(mkt.buyBlock ?? "", /No answer from warframe\.market/);
   assert.match(mkt.buyBlock ?? "", /Lith A1 Relic/);
+  assert.equal(mkt.error, null, "never told as not posted");
   assert.ok(!mkt.log.some((l) => /not posted/i.test(l.text)), "never told as not posted");
-  // Pressed again, and another form opened meanwhile: nothing is sent.
+  // Pressed again, and another form opened meanwhile: nothing is sent, and still no read.
   assert.equal(await mkt.placeBuy(true), "not known");
-  mkt.buyDraft = { ...mkt.buyDraft!, itemId: "other", name: "Example Part", subtype: null, subtypes: null };
+  const form = mkt.buyDraft!;
+  mkt.buyDraft = { ...form, itemId: "other", name: "Example Part", subtype: null, subtypes: null };
   assert.equal(await mkt.placeBuy(true), "not posted");
   assert.equal(creates, 1, "nothing sent while it isn't known");
-  // The next read that is kept settles it: there it is.
-  openForm();
-  market.myOrders = async () => {
-    reads++;
-    return [posted()];
-  };
+  assert.equal(reads, 0);
+  mkt.buyDraft = form;
+  // The timer's read settles it: there it is.
   await mkt.refresh();
   assert.equal(mkt.buyPending?.state, "posted");
   assert.equal(mkt.buyBlock, null);
   assert.ok(mkt.log.some((l) => /Lith A1 Relic/.test(l.text) && /found on your orders/i.test(l.text)));
   assert.equal(await mkt.placeBuy(true), "posted", "the form that sent it doesn't send it again");
   assert.equal(creates, 1, "never posted twice");
+  assert.equal(reads, 1, "only the routine read");
+});
+
+test("a post with no answer that didn't go up is told as not posted by the routine read, and may be sent again", async () => {
+  market.create = (async () => {
+    creates++;
+    throw new Error(NO_ANSWER);
+  }) as never;
+  openForm();
+  assert.equal(await mkt.placeBuy(true), "not known");
+  assert.equal(creates, 1);
+  assert.equal(reads, 0, "no read the timer wouldn't send");
+  await mkt.refresh();
+  assert.equal(mkt.buyPending?.state, "not posted");
+  assert.equal(mkt.buyBlock, null, "known: the form may send it again");
+  assert.ok(mkt.log.some((l) => /Lith A1 Relic/.test(l.text) && /not posted/i.test(l.text)));
+  market.create = (async () => {
+    creates++;
+    return posted();
+  }) as never;
+  assert.equal(await mkt.placeBuy(true), "posted");
+  assert.equal(creates, 2);
+  assert.equal(mkt.buyPending, null);
+});
+
+test("a routine read that fails leaves a post not known: nothing is sent until a read settles it", async () => {
+  market.create = (async () => {
+    creates++;
+    throw new Error(NO_ANSWER);
+  }) as never;
+  openForm();
+  assert.equal(await mkt.placeBuy(true), "not known");
+  market.myOrders = async () => {
+    reads++;
+    throw new Error(NO_ANSWER);
+  };
+  await mkt.refresh().catch(() => {});
+  assert.equal(mkt.buyPending?.state, "unknown");
+  assert.ok(mkt.buyBlock);
+  assert.equal(await mkt.placeBuy(true), "not known");
+  assert.equal(creates, 1, "nothing sent while it isn't known");
+  // Reload on Orders, or the timer's next read: there it is.
+  market.myOrders = async () => {
+    reads++;
+    return [posted()];
+  };
+  await mkt.refresh();
+  assert.equal(mkt.buyPending?.state, "posted");
+  assert.equal(await mkt.placeBuy(true), "posted");
+  assert.equal(creates, 1, "never posted twice");
+  assert.equal(reads, 2, "only the two routine reads");
 });
 
 test("a read that started before the post can't settle it as not posted", async () => {
@@ -193,13 +231,10 @@ test("a read that started before the post can't settle it as not posted", async 
     creates++;
     throw new Error(NO_ANSWER);
   }) as never;
-  // A read on its way from before the press, answered after the look failed.
+  // A read on its way from before the press, answered after the post.
   let answer!: (o: MyOrder[]) => void;
   market.myOrders = () => new Promise((r) => (answer = r));
   const early = mkt.refresh();
-  market.myOrders = async () => {
-    throw new Error(NO_ANSWER);
-  };
   openForm();
   assert.equal(await mkt.placeBuy(true), "not known");
   answer([]);
@@ -211,6 +246,61 @@ test("a read that started before the post can't settle it as not posted", async 
   await mkt.refresh();
   assert.equal(mkt.buyPending?.state, "not posted");
   assert.equal(mkt.buyBlock, null);
+});
+
+test("found means the same item, rank and variant: another refinement of the relic isn't the post", async () => {
+  market.create = (async () => {
+    creates++;
+    throw new Error(NO_ANSWER);
+  }) as never;
+  openForm();
+  assert.equal(await mkt.placeBuy(true), "not known");
+  // A new buy order of the same relic at another refinement (made on the website meanwhile).
+  onSite = () => [order("web", "buy", "relic", { subtype: "intact" })];
+  await mkt.refresh();
+  assert.equal(mkt.buyPending?.state, "not posted");
+});
+
+test("found: an order that names no variant counts, erring toward posted", async () => {
+  market.create = (async () => {
+    creates++;
+    throw new Error(NO_ANSWER);
+  }) as never;
+  openForm();
+  assert.equal(await mkt.placeBuy(true), "not known");
+  onSite = () => [order("new", "buy", "relic")];
+  await mkt.refresh();
+  assert.equal(mkt.buyPending?.state, "posted");
+});
+
+test("a form that didn't send the post never turns Posted by itself", async () => {
+  market.create = (async () => {
+    creates++;
+    throw new Error(NO_ANSWER);
+  }) as never;
+  openForm();
+  assert.equal(await mkt.placeBuy(true), "not known");
+  assert.equal(mkt.buySettledHere, null);
+  // Closed, and a new form opened on the same relic and refinement.
+  mkt.closeBuy();
+  openForm();
+  onSite = () => [posted()];
+  await mkt.refresh();
+  assert.equal(mkt.buyPending?.state, "posted", "the post is found");
+  assert.equal(mkt.buySettledHere, null, "but this form didn't send it: it says nothing of it");
+  assert.equal(creates, 1);
+});
+
+test("the form that sent it is told when the routine read settles it", async () => {
+  market.create = (async () => {
+    creates++;
+    throw new Error(NO_ANSWER);
+  }) as never;
+  openForm();
+  assert.equal(await mkt.placeBuy(true), "not known");
+  onSite = () => [posted()];
+  await mkt.refresh();
+  assert.equal(mkt.buySettledHere, "posted");
 });
 
 test("a refusal by warframe.market is told as not posted, with no read, and isn't looked for", async () => {
@@ -232,18 +322,22 @@ test("only a read of the account and platform it was posted from settles a post 
     creates++;
     throw new Error(NO_ANSWER);
   }) as never;
-  market.myOrders = async () => {
-    throw new Error(NO_ANSWER);
-  };
   openForm();
   assert.equal(await mkt.placeBuy(true), "not known");
+  assert.equal(reads, 0, "no read the timer wouldn't send");
+  assert.equal(mkt.buyHeld, 1, "it takes a place under the 100 on its platform");
   // Another platform's orders, without it: they say nothing of it.
   mkt.platform = "xbox";
   market.myOrders = async () => [];
   await mkt.refresh();
   assert.equal(mkt.buyPending?.state, "unknown");
-  assert.ok(mkt.buyBlock);
+  assert.equal(mkt.buyHeld, 0, "not under that platform's 100");
+  assert.match(mkt.buyBlock ?? "", /posted on another platform/, "but that platform's forms are held too");
   assert.equal(await mkt.placeBuy(true), "not known");
+  mkt.buyDraft = { ...mkt.buyDraft!, itemId: "other", name: "Example Part", subtype: null, subtypes: null };
+  assert.equal(await mkt.placeBuy(true), "not posted");
+  assert.equal(creates, 1, "nothing sent from the other platform's forms");
+  openForm();
   // Back on the platform it went to, a read settles it.
   mkt.platform = "pc";
   market.myOrders = async () => [posted()];
@@ -257,11 +351,9 @@ test("after a post settled as not posted, a new press says only what it did", as
     creates++;
     throw new Error(NO_ANSWER);
   }) as never;
-  market.myOrders = async () => {
-    throw new Error(NO_ANSWER);
-  };
   openForm();
   assert.equal(await mkt.placeBuy(true), "not known");
+  assert.equal(reads, 0, "no read the timer wouldn't send");
   market.myOrders = async () => [];
   await mkt.refresh();
   assert.equal(mkt.buyPending?.state, "not posted");
@@ -281,11 +373,9 @@ test("signing out forgets a post that isn't known", async () => {
     creates++;
     throw new Error(NO_ANSWER);
   }) as never;
-  market.myOrders = async () => {
-    throw new Error(NO_ANSWER);
-  };
   openForm();
   assert.equal(await mkt.placeBuy(true), "not known");
+  assert.equal(reads, 0, "no read the timer wouldn't send");
   market.signOut = async () => {};
   market.account = async () => ({ linked: false, backing: "keyring", profile: null, error: null });
   await mkt.signOut();

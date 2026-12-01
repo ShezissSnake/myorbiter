@@ -829,6 +829,20 @@ test("buy orders count toward the listing form's limit, and its words count both
   mkt.otherOrders = 0;
 });
 
+test("a buy order post not known takes a place under the listing form's limit", async () => {
+  const sent = await serrationForm(1);
+  mkt.orders = Array.from({ length: 99 }, (_, i) => ({ ...order(`o${i}`), itemId: `x${i}` }));
+  assert.equal(mkt.room, 1);
+  mkt.buyPending = { itemId: "y", rank: null, subtype: null, label: "Example Part", whose: mkt.whose, before: null, after: 0, turn: 0, state: "unknown" };
+  assert.equal(mkt.room, 0, "it may have gone up");
+  await mkt.submitDraft();
+  assert.deepEqual(sent.create, [], "nothing sent");
+  assert.match(mkt.draftError ?? "", /you have 99 sell listings and no buy orders, and a buy order whose post got no answer yet: add to an existing listing/);
+  mkt.buyPending = null;
+  formDone();
+  mkt.orders = [];
+});
+
 test("a listing that timed out but was made isn't an error; one that wasn't made is", async () => {
   await serrationForm(1);
   await mkt.refresh();

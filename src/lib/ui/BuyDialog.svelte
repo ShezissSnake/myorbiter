@@ -41,14 +41,11 @@
   // Whole numbers only: warframe.market takes whole platinum and copies, and an alert at -5p never fires.
   const priceOk = $derived(!!d && wholeIn(d.platinum, 1, MAX_PLAT));
   const badNumber = $derived(d ? amountProblem(d.quantity, d.platinum) : null);
-  // Why nothing may be sent now, said before the click: no room under the 100 orders (listings and
-  // buy orders together), or a post with no answer not looked for yet (mkt.buyBlock).
+  // Why nothing may be sent now, said before the click: a post with no answer not settled yet, the
+  // orders not read yet since the start, or no room under the 100 orders (mkt.buyBlock).
   const block = $derived(mkt.linked ? mkt.buyBlock : null);
-  // A post with no answer, settled by a read while this form is open on that item: it went up, or it didn't.
-  const settled = $derived.by(() => {
-    const p = mkt.buyPending;
-    return d && p && p.state !== "unknown" && p.itemId === d.itemId && p.rank === d.rank && p.subtype === d.subtype ? p.state : null;
-  });
+  // A post with no answer from this form, settled by a later read: it went up, or it didn't.
+  const settled = $derived(mkt.buySettledHere);
   const ready = $derived(!!d && !d.loading && priceOk && wholeIn(d.quantity, 1, MAX_QTY) && !overSeller && !mkt.busy && mkt.linked && !block);
   let dialog = $state<HTMLDivElement | null>(null);
   $effect(() => {
@@ -84,7 +81,7 @@
     });
   }
   // Found on the orders by a later read, after no answer: "Posted", as if the answer had come, then
-  // the form closes. (Found by the look inside the press, the press itself says so.)
+  // the form closes.
   $effect(() => {
     if (settled === "posted" && buyJob.state === "idle") {
       buyJob.finish("Posted");

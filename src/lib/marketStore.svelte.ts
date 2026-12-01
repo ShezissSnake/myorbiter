@@ -545,9 +545,12 @@ class MarketStore {
 
   /** Buy orders (shown apart, on Orders): they count toward warframe.market's 100-order limit with the listings. */
   otherOrders = $state(0);
-  /** Orders warframe.market still has room for: 100 less sell listings and buy orders. */
+  /**
+   * Orders warframe.market still has room for: 100 less sell listings and buy orders, and less a
+   * buy order post not known yet on this account and platform (it may have gone up).
+   */
   get room() {
-    return Math.max(0, LISTING_LIMIT - this.orders.length - this.otherOrders);
+    return Math.max(0, LISTING_LIMIT - this.orders.length - this.otherOrders - this.buyHeld);
   }
 
   item(id: string): MarketItem | undefined {
@@ -1230,7 +1233,7 @@ class MarketStore {
           "ok",
         );
       } else {
-        if (this.room <= 0) throw new Error(`${noRoomWords(this.orders.length, this.otherOrders)}: add to an existing listing, or take a listing or a buy order down first`);
+        if (this.room <= 0) throw new Error(`${noRoomWords(this.orders.length, this.otherOrders, this.buyHeld)}: add to an existing listing, or take a listing or a buy order down first`);
         const before = this.ordersAt != null ? new Set(this.orders.map((o) => o.id)) : null;
         try {
           await market.create({ itemId: d.itemId, platinum: d.platinum!, quantity: d.quantity, rank: d.rank, subtype: d.subtype, visible: true });
@@ -1409,8 +1412,8 @@ class MarketStore {
   /** The buy order form, open on one item. */
   buyDraft = $state<BuyDraft | null>(null);
   buyError = $state<string | null>(null);
-  /** Counts the buy forms opened (startBuy). */
-  private buyTurn = 0;
+  /** Counts the buy forms opened and closed (startBuy, closeBuy): which form sent a post. */
+  private buyTurn = $state(0);
   /**
    * A buy order post that got no answer it could be told by (core/soldOut.ts › soldFailure:
    * "unclear"), until a read of the orders that started after it settles whether it went up. While
@@ -1423,13 +1426,37 @@ class MarketStore {
   private readsStarted = 0;
 
   /**
+   * 1 while a buy order post not known holds this account and platform (or one sent before the
+   * account was known, which holds every one), else 0: it may have gone up, so it takes a place
+   * under the 100.
+   */
+  get buyHeld(): number {
+    const p = this.buyPending;
+    return p?.state === "unknown" && (p.whose == null || p.whose === this.whose) ? 1 : 0;
+  }
+
+  /** How a post with no answer from the form open now was settled by a later read; null for any other form. */
+  get buySettledHere(): "posted" | "not posted" | null {
+    const p = this.buyPending;
+    const d = this.buyDraft;
+    return p && d && p.state !== "unknown" && p.turn === this.buyTurn && p.itemId === d.itemId && p.rank === d.rank && p.subtype === d.subtype ? p.state : null;
+  }
+
+  /**
    * Why the buy form may not send now, in the words it shows before the click: a post not known
-   * yet, or no room left under warframe.market's 100 orders (sell listings and buy orders
-   * together). Null when it may.
+   * yet (on any platform), the orders not read once since the start, or no room left
+   * under warframe.market's 100 orders (sell listings and buy orders together). Null when it may.
    */
   get buyBlock(): string | null {
     const p = this.buyPending;
-    if (p?.state === "unknown") return `No answer from warframe.market about the buy order for ${p.label}: MyOrbiter looks for it in your orders at their next read (Reload on Orders reads them now), and posts no buy order until then.`;
+    // One post not known at a time, whichever platform it went to: a second would take its place.
+    if (p?.state === "unknown") {
+      if (this.buyHeld) return `No answer from warframe.market about the buy order for ${p.label}: checking your orders for it at their next read (Reload on Orders reads them now). No buy order is posted until then.`;
+      return `No answer from warframe.market about the buy order for ${p.label}, posted on another platform: no buy order is posted until a read of that platform's orders shows whether it went up.`;
+    }
+    // After a start (or a sign-in), nothing is posted before the orders were read once: a post
+    // left not known before a restart shows there, and the room is known.
+    if (this.ordersAt == null) return "Reading your orders on warframe.market first: a buy order is posted once they're read.";
     if (this.room <= 0) return `${noRoomWords(this.orders.length, this.otherOrders)}: take one down on Orders first.`;
     return null;
   }
@@ -1453,11 +1480,14 @@ class MarketStore {
     const p = this.buyPending;
     // Only a read of the account and platform it was posted from: another's orders say nothing of it.
     if (!p || p.state !== "unknown" || n <= p.after || !whose || whose !== p.whose) return;
-    const found = buys.some((o) => o.itemId === p.itemId && (p.before == null || !p.before.has(o.id) || o.quantity > p.before.get(o.id)!));
+    // The same item, and the same rank and variant where the order names them.
+    const same = (o: MyOrder) => o.itemId === p.itemId && (o.rank == null || o.rank === p.rank) && (o.subtype == null || o.subtype === p.subtype);
+    const found = buys.some((o) => same(o) && (p.before == null || !p.before.has(o.id) || o.quantity > p.before.get(o.id)!));
     this.buyPending = { ...p, state: found ? "posted" : "not posted" };
     if (found) {
+      // Only the form that sent it counts it as its own (pressed again, it sends nothing).
       const d = this.buyDraft;
-      if (d && d.itemId === p.itemId && d.rank === p.rank && d.subtype === p.subtype) this.buyPostedFor = d;
+      if (d && p.turn === this.buyTurn && d.itemId === p.itemId && d.rank === p.rank && d.subtype === p.subtype) this.buyPostedFor = d;
       this.note(`Buy order for ${p.label}: no answer came when it was posted, and it's found on your orders: it went up`, "ok");
     } else {
       this.note(`Buy order for ${p.label}: no answer came when it was posted, and it isn't on your orders: not posted`, "warn");
@@ -1520,7 +1550,7 @@ class MarketStore {
   /**
    * Posts the buy order in the form, once: "posted" when it went up (a failed read after it
    * changes nothing), "not posted" when it didn't or wasn't sent, "not known" when no answer came
-   * and the orders couldn't be read to look for it (`buyPending`). `keep`: the form stays open (it
+   * (`buyPending`, settled by the next routine read of the orders). `keep`: the form stays open (it
    * says "Posted" first, then closes itself); pressed again, it sends nothing.
    */
   async placeBuy(keep = false): Promise<BuyOutcome> {
@@ -1553,22 +1583,12 @@ class MarketStore {
       } catch (e) {
         // A refusal, or not sent (a wait asked for, signed out): not posted, said as it is.
         if (soldFailure(clean(e)) !== "unclear") throw e;
-        // No answer in time, or one that couldn't be read: it may have gone up. Looked for in the
-        // orders before the form may send it again, as the listing form does; the read settles it.
-        this.buyPending = { itemId: d.itemId, rank: d.rank, subtype: d.subtype, label, whose, before, after: this.readsStarted, state: "unknown" };
-        await this.refresh().catch(() => {});
-        const now = this.buyPending;
-        if (now?.state === "posted") {
-          this.buyPostedFor = d;
-          outcome = "posted";
-          return;
-        }
-        if (now?.state === "not posted") {
-          this.buyPending = null;
-          throw e;
-        }
+        // No answer in time, or one that couldn't be read: it may have gone up. Not known until the
+        // next routine read of the orders (the timer's, or Reload on Orders) settles it: no read is
+        // sent for it, and no buy order is sent from any form meanwhile.
+        this.buyPending = { itemId: d.itemId, rank: d.rank, subtype: d.subtype, label, whose, before, after: this.readsStarted, turn: this.buyTurn, state: "unknown" };
         outcome = "not known";
-        this.note(`Buy order for ${label}: no answer from warframe.market, and your orders couldn't be read to look for it. Nothing more is sent until a read shows whether it went up.`, "warn");
+        this.note(`Buy order for ${label}: no answer from warframe.market. It's looked for in your orders at their next read; no buy order is sent until then.`, "warn");
         return;
       }
       outcome = "posted";
@@ -2140,6 +2160,8 @@ export interface BuyPending {
   before: ReadonlyMap<string, number> | null;
   /** The reads started before it: only a later one settles it. */
   after: number;
+  /** The form that sent it (marketStore › buyTurn): only that one turns "Posted" when it's found. */
+  turn: number;
   state: "unknown" | "posted" | "not posted";
 }
 
