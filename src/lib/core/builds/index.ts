@@ -43,6 +43,7 @@
  *
  *   const file = await loadOverframe();                     // public/data/overframe/popular.json
  *   const { builds } = overframeFor(file, item.uniqueName, { name: item.name });   // ≤ 5, ≤ 2 years
+ *   overframeItemPage(file, item);   // the item's own page on overframe.gg (all its builds), or null
  *
  * Sources: MyOrbiter never fetches Overframe or the wiki. registerSource takes a BuildSource
  * (MyOrbiter's suggestions; a fetcher only with the site's permission, or its terms as checked, on record).
@@ -68,5 +69,5 @@ export { readEffects, effectEntries, fullValue, STAT_NAMES, EFFECT_EXCEPTIONS, t
 export { bonusElement, takesBonusElement, elementOfMod, combineElements, ELEMENT_LABEL, type BonusElement, type BonusChoice, type BaseElement, type CombinedElement, type Element } from "./element";
 export { buildDate, buildAgeDays, withinAge, filterByAge, buildsFor, toggleFavourite, saveBuild, removeBuild } from "./store";
 export { registerSource, unregisterSource, buildSources, sourceBuilds, BLOCKED_HOSTS, TERMS_HOSTS, type BuildSource, type SourceContext, type SourcePermission } from "./source";
-export { overframeFor, overframeWithinAge, overframeBuildUrl, parseOverframeFile, loadOverframe, resetOverframe, matchRate, isBuildPath, updatedAt, OVERFRAME_SITE, OVERFRAME_ORIGIN, OVERFRAME_SOURCE, OVERFRAME_PERMISSION, OVERFRAME_FILE, OVERFRAME_CATEGORIES, OVERFRAME_SHOWN, OVERFRAME_MAX_AGE_DAYS, type OverframeListed, type OverframeFile, type OverframeCategory, type OverframeOptions, type OverframeResult } from "./overframeList";
+export { overframeFor, overframeWithinAge, overframeBuildUrl, overframeItemUrl, overframeItemPage, isItemPath, itemIdOf, OVERFRAME_MAX_ITEM_ID, parseOverframeFile, loadOverframe, resetOverframe, matchRate, isBuildPath, updatedAt, OVERFRAME_SITE, OVERFRAME_ORIGIN, OVERFRAME_SOURCE, OVERFRAME_PERMISSION, OVERFRAME_FILE, OVERFRAME_CATEGORIES, OVERFRAME_SHOWN, OVERFRAME_MAX_AGE_DAYS, type OverframeListed, type OverframeFile, type OverframeCategory, type OverframeOptions, type OverframeResult } from "./overframeList";
 export { makeNox, noxToBuild, cleanNoxListing, cleanNoxPage, isNoxSegment, isNoxBuildUrl, noxBuildUrl, noxListedWithinAge, noxItems, parseNoxCode, looksLikeNoxCode, NOX_SITE, NOX_HOST, NOX_PERMISSION, NOX_SETTING, NOX_MODES, NOX_LISTED, type Nox, type NoxFetcher, type NoxAnswer, type NoxListing, type NoxListed, type NoxListResult, type NoxPage, type NoxMapped, type NoxOpened, type NoxCodeResult } from "./noxsframe";
