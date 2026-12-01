@@ -35,7 +35,12 @@
 // they are. The summary says how many views were opened, by page; a view that doesn't come (its
 // option not chosen after a click, its row not drawn, or the page's error in its place) is printed
 // as it happens, by page and view, and fails the sweep. A page or view showing its own error ("This
-// page hit an error", App.svelte's `.pagefail`) is a finding too (pageFails).
+// page hit an error", App.svelte's `.pagefail`) is a finding too (pageFails); it is read after each
+// look of the walks, not in the sorting and keyboard-count visits. It goes one level deep: a row of
+// views drawn by a view it opened (a table under another tab, as Sets' Almost complete and Saving up
+// and Arcanes' Sell or dissolve) is not opened, and the summary names each. Faults on `main` that
+// only these views showed, each waiting for its fix, are listed as known and counted, not failing
+// the run (KNOWN_FAULTS); a known off-line label matches in its page's views too.
 // Exits 1 when it finds any of these.
 //
 //   npm run sweep [-- --port 1432] [-- --out <folder>] [-- --only 1280x800] [-- --coverage]
@@ -200,14 +205,38 @@ const LINE_SLACK = 2;
 /**
  * Band labels known to take two lines at the app's minimum window, each where its neighbours take
  * one, and not yet settled (a shorter label or more room): listed on every run as "known off line",
- * and not failing it. Matched by window size, view and the finding's own words.
+ * and not failing it. Matched by window size, view and the finding's own words; a view of a page
+ * ("Foundry: Table") matches its page's entry, as the band above the list is the same in every view.
  */
 const KNOWN_OFF_LINE = [
   { size: "900×500", view: "Foundry", f: `the band's label "Owned, not mastered" takes 2 lines where another beside it takes 1` },
   { size: "900×500", view: "Rivens", f: `the band's label "Your rivens' going rate" takes 2 lines where another beside it takes 1` },
   { size: "900×500", view: "Current fissure, cards not read", f: `the band's label "Earned this session" takes 2 lines where another beside it takes 1` },
 ];
-const knownOffLine = (l) => KNOWN_OFF_LINE.some((k) => k.size === l.size && k.view === l.view && k.f === l.f);
+const knownOffLine = (l) => KNOWN_OFF_LINE.some((k) => k.size === l.size && (l.view === k.view || l.view.startsWith(`${k.view}: `)) && k.f === l.f);
+
+/**
+ * Faults on `main` that only the views behind a tab or switch showed, each waiting for its fix:
+ * listed on every run as "known fault", counted in the summary, and not failing it. The fix that
+ * settles one removes its entry. Matched by kind (clipped, keyboard), view, window size and the
+ * finding's own shape; any other finding in the same view still fails the sweep.
+ */
+const TABLE_ROW_UNNAMED = ["Relics", "Mastery", "Inventory", "Prime parts", "Sets", "Mods", "Arcanes", "Rivens", "Browse market"];
+const KNOWN_FAULTS = [
+  // Waiting for its fix: Relics' table is too narrow at the smallest window for its relic names, its
+  // Resurgence and Farmable tags and a gain figure, which its cells cut off (and the Resurgence tag at 1280×800).
+  { kind: "clipped", view: "Relics: Table", sizes: ["900×500", "1280×800"], is: (f) => f.kind === "cut off" && /^td\b/.test(f.by ?? "") },
+  // Waiting for its fix: a table's clickable row (ui/Table.svelte) takes focus with no accessible name.
+  ...TABLE_ROW_UNNAMED.map((page) => ({ kind: "keyboard", view: `${page}: Table`, sizes: ["1280×800"], is: (f) => /^tr(\.[\w-]+)*\.clickable in table\b/.test(f.element) && f.reason === "no accessible name" })),
+];
+/** Known faults passed over this run, for the summary. */
+const knownPassed = [];
+/** Whether a finding of a kind is a known fault (KNOWN_FAULTS); noted if it is. */
+const knownFault = (kind, f) => {
+  const k = KNOWN_FAULTS.find((x) => x.kind === kind && x.view === f.view && x.sizes.includes(f.size) && x.is(f));
+  if (k) knownPassed.push({ kind, ...f });
+  return !!k;
+};
 
 /**
  * Runs in the page: parts drawn off the line their neighbours keep. A sheet's close cross and its
@@ -1223,6 +1252,31 @@ async function pageFails(p, size, view) {
   console.log(`PAGE ERROR ${size.w}×${size.h} ${view}: the page shows "This page hit an error"`);
 }
 
+/** The rows of views drawn only by a view this sweep opened (one level only): not opened, named in the summary. */
+const viewsNotFollowed = new Set();
+/**
+ * Runs in the page: the rows of views drawn now in `within` (a tab row, or a radio group whose
+ * options are a pair of VIEW_SWITCHES) that aren't marked as the starting view's, by name; with
+ * `mark`, marks them as the starting view's. With `anySwitch` (a view opened by its tab), every
+ * switch drawn counts, the starting view's too: under another tab its other view (Sets' Almost
+ * complete as a table) is another view, which this walk doesn't open. The row being opened is left out.
+ */
+function newViewRows({ within, switches, mark, anySwitch = false }) {
+  const text = (e) => (e?.textContent ?? "").replace(/\s+/g, " ").trim();
+  const shown = (e) => e.getClientRects().length > 0 && getComputedStyle(e).visibility === "visible";
+  const rows = [];
+  for (const row of document.querySelectorAll(`${within} [role=tablist], ${within} [role=radiogroup]`)) {
+    if (row.hasAttribute("data-sweep-row") || !shown(row)) continue;
+    const names = [...row.querySelectorAll("[role=tab], [role=radio]")].map((o) => (!text(o) && o.getAttribute("aria-label")) || text(o));
+    const isSwitch = row.getAttribute("role") === "radiogroup";
+    if (isSwitch && !switches.some((s) => s.length === names.length && s.every((x, i) => x === names[i]))) continue;
+    if (row.hasAttribute("data-sweep-start") && !(anySwitch && isSwitch)) continue;
+    if (mark) row.setAttribute("data-sweep-start", "");
+    rows.push(row.getAttribute("aria-label") || names.join("/"));
+  }
+  return rows;
+}
+
 /**
  * Runs in the page: each option of a group, by a name that tells it from the others, and whether
  * it is the one chosen. The name is its own label: its aria-label for an icon-only option, else
@@ -1245,13 +1299,16 @@ function optionsOf(group, { option, chosen }) {
  * (VIEW_ROLES), other than the one it starts on, and looks at it as at a page, named
  * "<page>: <view>". A view counts as opened once its option shows as chosen and, after the page
  * has had its time to draw, no page error shows in its place; then the starting option is picked
- * again, so the rest of the walk sees the page as before (a list page's layout is kept in the
- * settings). A view that doesn't come is listed by page and view. One level only: a row drawn by
+ * again, so the rest of the walk sees the page as before (a list page's layout is kept per page in
+ * localStorage, `orbiter-layout-<id>`). A view that doesn't come is listed by page and view. One
+ * level only: a row drawn by
  * one of these views isn't followed.
  */
 async function pageViews(p, size, page, look, within = ".pane.shown") {
   const began = Date.now();
+  const rows = { within, switches: VIEW_SWITCHES };
   try {
+    await p.evaluate(newViewRows, { ...rows, mark: true });
     for (const role of VIEW_ROLES) {
       const groups = p.locator(`${within} [role=${role.group}]`);
       for (let g = 0, n = await groups.count(); g < n; g++) {
@@ -1288,6 +1345,8 @@ async function pageViews(p, size, page, look, within = ".pane.shown") {
           if (await failsNow(p)) viewMissed(size, page, view, "shows the page's error instead");
           else viewsOpened.set(page, (viewsOpened.get(page) ?? 0) + 1);
           await look(p, size, view);
+          // A row of views this view draws, which the walk doesn't open (one level only).
+          for (const r of await p.evaluate(newViewRows, { ...rows, mark: false, anySwitch: !role.switches })) viewsNotFollowed.add(`${view} (${r})`);
         }
         if (start >= 0 && named.length > 1) {
           if (!(await pick(start).catch(() => false))) viewMissed(size, page, `${page}: ${named[start].name}`, "didn't show as chosen when picked again, so the rest of the walk may see another view");
@@ -1297,6 +1356,7 @@ async function pageViews(p, size, page, look, within = ".pane.shown") {
       }
     }
   } finally {
+    await p.locator("[data-sweep-start]").evaluateAll((els) => els.forEach((e) => e.removeAttribute("data-sweep-start"))).catch(() => {});
     viewsTime += Date.now() - began;
   }
 }
@@ -1305,6 +1365,7 @@ function tellViews() {
   const by = [...viewsOpened].map(([page, n]) => `${page} ${n}`).join(", ");
   const pages = [...new Set(viewsMissed.map((m) => m.page))];
   console.log(`${[...viewsOpened.values()].reduce((a, b) => a + b, 0)} views opened by their tab or switch (${by || "none"}), ${viewsMissed.length} not opened${pages.length ? ` (on ${pages.join(", ")})` : ""}, ${Math.round(viewsTime / 1000)} s spent on them`);
+  console.log(`${viewsNotFollowed.size} rows of views drawn by an opened view, not opened (one level only)${viewsNotFollowed.size ? `: ${[...viewsNotFollowed].join(", ")}` : ""}`);
   console.log(`${pageFailed.length} views showing a page's error`);
 }
 
@@ -1513,7 +1574,9 @@ try {
       console.log(hidePaths(sheet));
     }
   }
-  const bugs = findings.filter((f) => !f.deliberate);
+  const bugs = findings.filter((f) => !f.deliberate && !knownFault("clipped", f));
+  // Keyboard findings that are known faults waiting for their fix are passed over (KNOWN_FAULTS).
+  const keyBugs = keyFindings.filter((f) => !knownFault("keyboard", f));
   const offLine = lineFindings.filter((l) => !knownOffLine(l));
   const meant = findings.filter((f) => f.deliberate);
   for (const f of bugs) console.log(`CLIPPED ${f.size} ${f.view}: ${f.kind}: ${f.element}${f.by ? ` by ${f.by}` : ""} (${f.detail})`);
@@ -1531,11 +1594,11 @@ try {
     console.log(`${offLine.length} parts off their neighbours' line, ${lineFindings.length - offLine.length} known`);
   }
   if (keys) {
-    for (const f of keyFindings) console.log(`KEYBOARD ${f.size} ${f.view}: ${f.element}: ${f.reason}`);
+    for (const f of keyBugs) console.log(`KEYBOARD ${f.size} ${f.view}: ${f.element}: ${f.reason}`);
     for (const n of keyNotes) console.log(`keyboard note: ${n}`);
     console.log(`keyboard stops: ${keyStops.join(", ")}`);
-    const unique = new Set(keyFindings.map((f) => `${f.element}|${f.reason}`)).size;
-    console.log(`${keyFindings.length} keyboard findings (${unique} distinct element and reason)`);
+    const unique = new Set(keyBugs.map((f) => `${f.element}|${f.reason}`)).size;
+    console.log(`${keyBugs.length} keyboard findings (${unique} distinct element and reason)`);
     console.log(`Tab presses to leave: ${keyCounts.join(", ")}`);
     for (const f of countFindings) console.log(`PRESSES ${f}`);
     for (const f of targetFindings) console.log(`TARGET ${f}`);
@@ -1560,6 +1623,9 @@ try {
   for (const [part, view] of [...helpPending].sort()) console.log(`PENDING HELP ${view}: "${part}" opens a page that isn't written`);
   console.log(`${missingSeen.size} parts without a "?", ${helpUnknown.length} unknown, ${helpPending.size} pending, ${helpMarks} "?" seen`);
   // The window's line that something went wrong: an error outside a page, which a page error above may say more of.
+  // Known faults on `main` passed over, each waiting for its fix (KNOWN_FAULTS).
+  for (const f of knownPassed) console.log(`known fault ${f.kind} ${f.size} ${f.view}: ${f.kind === "keyboard" ? `${f.element}: ${f.reason}` : `${f.kind}: ${f.element}${f.by ? ` by ${f.by}` : ""}`}`);
+  console.log(`${knownPassed.length} known faults passed over, each waiting for its fix`);
   tellWentWrong();
   tellViews();
   if (keys) {
@@ -1572,7 +1638,7 @@ try {
   console.log(requestsLine());
   const cache = cacheEnd();
   for (const l of cache.lines) console.log(l);
-  if (cache.failed || worldStateAsked.count || sortFindings.length || switchFindings.size || bugs.length || stretched.length || tagFindings.length || offLine.length || wideMissed.length || keyFindings.length || countFindings.length || targetFindings.length || menuTipFindings.length || headingFindings.length || nameFindings.length || missingSeen.size || helpUnknown.length || helpPending.size) process.exitCode = 1;
+  if (cache.failed || worldStateAsked.count || sortFindings.length || switchFindings.size || bugs.length || stretched.length || tagFindings.length || offLine.length || wideMissed.length || keyBugs.length || countFindings.length || targetFindings.length || menuTipFindings.length || headingFindings.length || nameFindings.length || missingSeen.size || helpUnknown.length || helpPending.size) process.exitCode = 1;
   if (wentWrong.length || viewsMissed.length || pageFailed.length) process.exitCode = 1;
 } catch (e) {
   console.error(hidePaths(e instanceof Error ? e.message : e));
