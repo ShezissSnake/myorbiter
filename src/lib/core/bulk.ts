@@ -4,7 +4,7 @@
 // applyBulk); the page shows each row's numbers (sparesPreview) and the plan.
 import { decide, type DucatOptions } from "./advice";
 import { competitor, findItem, heldFor, marketValue, overAsked, type BookOrder, type FloorRule, type Me, type MarketIndex, type MarketItem, type MyOrder, hasStars, isPaused, ownFloor, referencePrice } from "./market";
-import { aboveCrack, allSetRows, gearSetRows, spareRows, type SellChoices, type SpareRow } from "./spares";
+import { aboveCrack, allSetRows, gearSetRows, RELIC_CHOICE_LABEL, RELIC_GROUPS, spareRows, type RelicGroupTick, type RelicHold, type SellChoices, type SpareRow } from "./spares";
 import type { Model } from "./model";
 import { ANTIVIRUS_MOD, arcaneRows, copiesForRank, inventoryRows, LICH_KEEP_ALL, MOD_KEEP, modRows, modSpares, partRows, REQUIEM_MOD, saveForSets, savedLine, setRows, type ArcaneRow, type ModRow } from "./views";
 import { allOn, CATEGORY_WORD, LICH_FAMILIES, minimumFor, rulesV2, SPARE_CATEGORIES, type MinByCategory, type ModFamily, type PlanRules, type ResourceFamily, type SpareCategory, type SparesRules } from "./sparesRules";
@@ -149,8 +149,40 @@ export function extraKeepOf(r: SparesRules, row: SpareRow): number {
   const { cat } = spareCategoryOf(row);
   return cat === "relics" ? r.relics.keep : cat === "resources" ? r.resources.margin : 0;
 }
+/** A plan line's short words for each rule that keeps every copy of a relic back. */
+export const RELIC_HOLD_TEXT: Record<RelicHold, string> = { newest: "Newest release", vaulted: "Vaulted", needed: "Parts you need", crack: "Worth cracking", noPrice: "No price", noCrack: "Crack unknown", off: "Relics kept" };
+const isGroupTick = (h: RelicHold): h is RelicGroupTick => (RELIC_GROUPS as readonly string[]).includes(h);
+const quoted = (xs: string[]) => (xs.length <= 1 ? xs.map((x) => `"${x}"`).join("") : `${xs.slice(0, -1).map((x) => `"${x}"`).join(", ")} and "${xs.at(-1)}"`);
+/** The choice on Sell spares that would let a held relic go, in its words, for the end of a plan line. */
+export function relicHoldChoice(hold: readonly RelicHold[]): string {
+  const ticks = hold.filter(isGroupTick);
+  if (ticks.length) return ` (Sell spares, Relics: ${quoted(ticks.map((t) => RELIC_CHOICE_LABEL[t]))} ${ticks.length === 1 ? "isn't" : "aren't"} ticked)`;
+  if (hold[0] === "crack" || hold[0] === "noCrack") return ` (Sell spares, Relics: "${RELIC_CHOICE_LABEL.crackToo}" is off)`;
+  return "";
+}
+/**
+ * A relic a relic rule keeps every copy of: a line the plan shows, named by that rule (the groups
+ * whose tick is off, together), never sent. A listing of yours for it is left as you listed it.
+ */
+function relicHeld(row: SpareRow): SellTarget {
+  const hold = row.relicHold ?? [];
+  const ticks = hold.filter(isGroupTick);
+  return {
+    kind: "other",
+    cat: "relics",
+    name: row.name,
+    unique: null,
+    rank: null,
+    subtype: row.subtype,
+    quantity: row.quantity,
+    why: `${row.quantity} held`,
+    hold: { why: `${row.why}${relicHoldChoice(hold)}`, takeDown: false },
+    rule: `relics.${ticks.length ? ticks.join("+") : hold[0]}`,
+    ruleText: ticks.length ? ticks.map((t) => RELIC_HOLD_TEXT[t]).join(", ") : RELIC_HOLD_TEXT[hold[0]],
+  };
+}
 /** A spare row's spare copies under these rules. */
-export const rowSpareUnder = (r: SparesRules, row: SpareRow) => Math.max(0, Math.min(row.spare, row.quantity - row.keep - extraKeepOf(r, row)));
+export const rowSpareUnder =(r: SparesRules, row: SpareRow) => Math.max(0, Math.min(row.spare, row.quantity - row.keep - extraKeepOf(r, row)));
 
 /** Unranked copies of an arcane beyond what the maxed ones kept (and any listed) take. */
 export const arcaneUnrankedSpare = (a: ArcaneRow, keepMaxed: number) => Math.min(a.unranked, Math.max(0, a.copies - Math.max(keepMaxed, a.maxedCopies) * a.needed));
@@ -314,7 +346,7 @@ export function sellTargets(m: Model, rules: PlanRules, advice: DucatOptions, in
 
   const looseGear = r.gear.on && r.gear.sellAs !== "sets";
   if (looseGear || r.relics.on || r.resources.on) {
-    for (const row of spareRows(m, index, sell, rate, advice.squad ?? 1, drops)) {
+    for (const row of spareRows(m, index, sell, rate, advice.squad ?? 1, drops, r.relics)) {
       if (!otherSpare(row)) continue;
       const { cat, family } = spareCategoryOf(row);
       if (cat === "gear" ? !looseGear : cat === "relics" ? !r.relics.on : !r.resources.on || (family !== "veiled" && !r.resources.families[family as ResourceFamily])) continue;
@@ -324,17 +356,23 @@ export function sellTargets(m: Model, rules: PlanRules, advice: DucatOptions, in
       if (spare <= 0) {
         // Every copy waits for a set (a Lato Vandal part): a listing of yours for it comes down.
         if (row.spare <= 0 && row.forSet > 0 && row.keep === row.forSet) out.push({ kind, cat, family, name: row.name, unique: row.unique, rank: null, subtype: row.subtype, quantity: row.forSet, why: `${row.quantity} held`, hold: { why: row.why, takeDown: true }, rule: `${cat}.saving`, ruleText: "Saving for a set" });
+        // A relic a relic rule keeps back: the plan says which, in the words of its choice. A
+        // listing of yours for it is left as you listed it, as before these lines were shown.
+        else if (row.kind === "relic" && row.spare <= 0 && row.relicHold?.length) out.push(relicHeld(row));
         continue;
       }
-      // Relics have no trade count of their own: what they sell for decides, and cracking may beat it.
-      if (row.kind === "relic" ? row.crack != null && row.price != null && row.crack >= row.price : (row.tradesPerDay ?? 0) < 1) continue;
+      // Relics have no trade count of their own: what they sell for decides, and cracking may beat
+      // it (unless relics worth more cracked may go too).
+      if (row.kind === "relic" ? !r.relics.crackToo && row.crack != null && row.price != null && row.crack >= row.price : (row.tradesPerDay ?? 0) < 1) continue;
       // Copies that go out inside a whole set (weapon sets, then parts) aren't listed again on their own.
       const loose = spare - (cat === "gear" && r.gear.sellAs === "setsFirst" ? row.inSets : 0);
       if (loose <= 0) continue;
       const kept = row.keep + extra;
+      // A relic that goes only because relics worth more cracked may go too (or its crack value is unknown).
+      const anyway = row.kind === "relic" && r.relics.crackToo && (row.crack == null || (row.price != null && row.crack >= row.price));
       const builds = cat === "gear" || family === "gems" || family === "other" || family === "lenses";
       const ruleText =
-        cat === "relics" ? (extra ? `Keep ${extra}` : "Beats a crack")
+        cat === "relics" ? (extra ? `Keep ${extra}` : anyway ? "Worth more cracked too" : "Beats a crack")
         : family === "veiled" ? "Veiled riven"
         : extra ? (builds ? `Builds + ${extra}` : `Keep ${extra}`)
         : family === "captura" ? "One kept"
@@ -350,10 +388,11 @@ export function sellTargets(m: Model, rules: PlanRules, advice: DucatOptions, in
         rank: null,
         subtype: row.subtype,
         quantity: loose,
-        crack: row.kind === "relic" ? row.crack : undefined,
+        // No crack value with "worth more cracked too": nothing then holds the price above it.
+        crack: row.kind === "relic" && !r.relics.crackToo ? row.crack : undefined,
         why: kept ? `${row.quantity} held, ${kept} kept: ${row.why}${extra ? ` (${extra} more on Sell spares)` : ""}` : `${row.quantity} held: ${row.why.charAt(0).toLowerCase()}${row.why.slice(1)}`,
         each: row.price,
-        rule: cat === "relics" ? (extra ? "relics.keep" : "relics.crack") : `${cat}.${family ?? "spare"}`,
+        rule: cat === "relics" ? (extra ? "relics.keep" : anyway ? "relics.crackToo" : "relics.crack") : `${cat}.${family ?? "spare"}`,
         ruleText,
       });
     }
@@ -851,7 +890,7 @@ export function bulkPlan(c: BulkContext, rules: PlanRules, targets: SellTarget[]
     const worth = value == null ? price : price == null ? value : Math.min(price, value);
     if (worth != null && t.crack != null && worth <= t.crack) {
       const ref = subtype ?? "intact";
-      const why = `Goes for about ${Math.round(worth * 10) / 10}p, no more than ${/^[aeiou]/.test(ref) ? "an" : "a"} ${ref} crack is worth (about ${t.crack}p): kept to crack`;
+      const why = `Goes for about ${Math.round(worth * 10) / 10}p, no more than ${/^[aeiou]/.test(ref) ? "an" : "a"} ${ref} crack is worth (about ${t.crack}p): kept to crack${relicHoldChoice(["crack"])}`;
       if (existing) leaveListed(t.kind, it, existing, why, { ...where, ...PLAN_RULE.crack });
       else actions.push(skip(why, PLAN_RULE.crack, worth));
       continue;
@@ -1022,7 +1061,7 @@ export function provenSpare(c: SpareContext, kind: BulkKind, it: MarketItem, ran
     return keepN ? { spare: Math.max(0, held - keepN), kept: `${keepN} of the breed`, short: `${keepN} of each breed are kept (Sell spares)`, cap: null } : { spare: held, kept: "nothing", short: "imprints are all spare", cap: null };
   }
   if (kind === "other") {
-    const rows = spareRows(m, c.index, c.sell, c.advice?.platPerDucat ?? 0, c.advice?.squad ?? 1, c.drops).filter(otherSpare);
+    const rows = spareRows(m, c.index, c.sell, c.advice?.platPerDucat ?? 0, c.advice?.squad ?? 1, c.drops, c.rules?.relics).filter(otherSpare);
     const r = rows.find((x) => x.name === it.name && (x.subtype ?? "") === (subtype ?? it.subtypes?.[0] ?? "")) ?? rows.find((x) => x.name === it.name && !x.subtype);
     if (!r) return null;
     const extra = c.rules ? extraKeepOf(c.rules, r) : 0;

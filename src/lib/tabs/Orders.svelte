@@ -502,7 +502,8 @@
   function crackHeld(o: MyOrder, p: Plan): number | null {
     if (p.reason !== "floor") return null;
     const it = mkt.item(o.itemId);
-    if (!it?.tags?.includes("relic")) return null;
+    // No crack floor while Sell spares lets relics worth more cracked go too (marketStore, crackFloor).
+    if (!it?.tags?.includes("relic") || mkt.rules?.spares?.relics?.crackToo) return null;
     const crack = relicCrackFor(model, it.name, o.subtype ?? it.subtypes?.[0] ?? null, mkt.advice?.platPerDucat ?? 0, mkt.advice?.squad ?? 1);
     return crack != null && aboveCrack(crack) === p.floor ? crack : null;
   }
