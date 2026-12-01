@@ -254,6 +254,15 @@ export interface RelicChoices {
   needed: boolean;
 }
 export const defaultRelicChoices = (): RelicChoices => ({ crackToo: false, newest: true, vaulted: true, needed: false });
+/** The choices given, each one missing (or not true or false) read as the usual one. */
+export function relicChoicesOf(r: Partial<RelicChoices> | undefined): RelicChoices {
+  const d = defaultRelicChoices();
+  const pick = (k: keyof RelicChoices) => {
+    const v = r?.[k];
+    return typeof v === "boolean" ? v : d[k];
+  };
+  return { crackToo: pick("crackToo"), newest: pick("newest"), vaulted: pick("vaulted"), needed: pick("needed") };
+}
 /** The three groups, in the panel's order. */
 export type RelicGroupTick = "newest" | "vaulted" | "needed";
 export const RELIC_GROUPS: readonly RelicGroupTick[] = ["newest", "vaulted", "needed"];
@@ -269,8 +278,8 @@ export const RELIC_CHOICE_LABEL: Record<keyof RelicChoices, string> = {
  * crack value known, or relics kept altogether (the old Settings switch).
  */
 export type RelicHold = RelicGroupTick | "crack" | "noPrice" | "noCrack" | "off";
-const relicChoicesKey = (r: RelicChoices | undefined) => {
-  const x = r ?? defaultRelicChoices();
+const relicChoicesKey = (r: Partial<RelicChoices> | undefined) => {
+  const x = relicChoicesOf(r);
   return `${+x.crackToo}${+x.newest}${+x.vaulted}${+x.needed}`;
 };
 
@@ -347,7 +356,7 @@ export const spareRows = perModel(spareRowsFresh, (index = null, sell = undefine
  * `relics`: which relics may go (Sell spares' Relics row); left out, the usual choices, as every
  * page but Sell spares and its last check counts them.
  */
-function spareRowsFresh(m: Model, index: MarketIndex | null = null, sell: SellChoices = defaultSellChoices(), platPerDucat = 0, squad = 1, drops: ReadonlyMap<string, number> = new Map(), relics: RelicChoices = defaultRelicChoices()): SpareRow[] {
+function spareRowsFresh(m: Model, index: MarketIndex | null = null, sell: SellChoices = defaultSellChoices(), platPerDucat = 0, squad = 1, drops: ReadonlyMap<string, number> = new Map(), relicsIn: Partial<RelicChoices> = {}): SpareRow[] {
   const families = unmasteredByFamily(m);
   const needs = needsByUnique(m);
   const display = partNames(m);
@@ -357,6 +366,8 @@ function spareRowsFresh(m: Model, index: MarketIndex | null = null, sell: SellCh
   const modKept = new Map(modList.filter((r) => r.keptFor).map((r) => [r.name, r.keptFor!]));
   const mods = new Map(modList.map((r) => [r.name, new Map(modSpares(r).map((x) => [x.rank, x.count]))]));
   const arcanes = new Map(arcaneRows(m).map((a) => [a.name, a]));
+  // A choice missing (rules made before it existed) reads as the usual one.
+  const relics = relicChoicesOf(relicsIn);
   const relicKeep = relicsYouNeed(m);
   const newest = newestPrimeRelease(m);
   // A crack counts each reward at its price, or its ducats at your rate when that's more.

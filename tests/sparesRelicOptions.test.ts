@@ -10,7 +10,7 @@ import { buildModel, type Model } from "../src/lib/core/model";
 import { bulkPlan, catOfTarget, planSignature, provenSpare, sellTargets, type BulkContext, type SellTarget } from "../src/lib/core/bulk";
 import { guardListing } from "../src/lib/core/listGuard";
 import { indexItems, type MarketItem } from "../src/lib/core/market";
-import { defaultRelicChoices, defaultSellChoices, listNames, newestPrimeRelease, relicsYouNeed, spareRows, type RelicChoices, type SpareRow } from "../src/lib/core/spares";
+import { defaultRelicChoices, defaultSellChoices, listNames, newestPrimeRelease, relicChoicesOf, relicsYouNeed, spareRows, type RelicChoices, type SpareRow } from "../src/lib/core/spares";
 import { defaultSparesRules, isUsual, SPARE_CATEGORIES, sparesSettingsOf, summaryOf, type SparesRules } from "../src/lib/core/sparesRules";
 import type { Bundle, InventoryRow } from "../src/lib/core/types";
 
@@ -281,6 +281,16 @@ test("the repricer's crack floor: none while relics worth more cracked may go, o
   mkt.rules = { ...defaultMarketSettings(), spares: rules((x) => (x.crackToo = true)) };
   assert.equal(mkt.crackFloor(m, "Lith K1 Relic", "intact"), null);
   Object.assign(mkt, before);
+});
+
+test("rules made without the relic choices (by hand, or before they existed) plan as the usual ones", () => {
+  const m = world();
+  const bare = rules();
+  bare.relics = { on: true, keep: 0 } as SparesRules["relics"];
+  assert.deepEqual(relicChoicesOf(bare.relics), defaultRelicChoices());
+  assert.deepEqual(relicChoicesOf({ newest: "yes", needed: true } as never), { ...defaultRelicChoices(), needed: true });
+  assert.deepEqual(rows(m, bare), rows(m));
+  assert.deepEqual(relicTargets(m, bare), relicTargets(m, rules()));
 });
 
 test("the Relics row draws the four choices, each switch bound to its own saved choice", () => {
