@@ -49,7 +49,11 @@ test("what it says of a raise is what a pass does: the 70% mark never holds one 
 });
 
 test("what it says of a listing under its own floor or the minimum is what a pass does: raised at once, whatever the hour or the day's count", async () => {
-  for (const s of both) assert.match(s, /never goes under a listing's own floor \(the one in its row, a relic's crack value, a prime part's ducats\) or your minimum price, and raises a listing that sits under one of them to at least that at once/);
+  for (const s of both) assert.match(s, /never goes under a listing's own floor \(the one in its row, a relic's crack value(?: unless Sell spares sells relics worth more cracked too)?, a prime part's ducats\) or your minimum price, and raises a listing that sits under one of them to at least that at once/);
+  // The crack value is no floor while Sell spares sells relics worth more cracked too (marketStore,
+  // crackFloor; tests/sparesRelicOptions.test.ts): the words say so where Sell spares exists.
+  assert.match(AUTO_LIMITS, /a relic's crack value unless Sell spares sells relics worth more cracked too,/);
+  assert.doesNotMatch(AUTO_LIMITS_CONSOLE, /Sell spares/);
   assert.match(DRIFT_RULES, /a raise up to such a floor waits for neither\)$/);
   // Changed 10 minutes ago, under a 10p minimum: raised now.
   h.mine = [order(5)];
