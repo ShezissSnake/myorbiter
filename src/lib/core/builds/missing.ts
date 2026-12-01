@@ -19,6 +19,7 @@ import { copiesForRank, masteryRow } from "../views";
 import { heldCount, type Model } from "../model";
 import type { GearCopy } from "../notNeeded";
 import type { CatalogItem } from "../types";
+import { availability, type AvailabilityRule } from "./availability";
 import { tierOf, type TierResult } from "./capacity";
 import { slotLayout, usesReactor } from "./gear";
 import type { Build, BuildShard, GearKind, ShardColour } from "./types";
@@ -61,10 +62,23 @@ export const SHARD_PATH: Record<ShardColour, string> = {
 };
 export const shardPath = (s: Pick<BuildShard, "colour" | "tauforged">) => SHARD_PATH[s.colour] + (s.tauforged ? "Mythic" : "");
 
-// ---------------------------------------------------------------- Endo
+// ---------------------------------------------------------------- Endo and credits
+
+// Fusing a mod one rank up from rank r costs a base times 2^r, in Endo and in credits alike, the
+// base by rarity (the official wiki's Fusion page, read 2026-12-01, which says of itself that it may
+// not be completely correct). Arcanes are ranked with copies, so they take neither here.
 
 /** Endo for each rarity's first rank; every rank after doubles it. */
 export const ENDO_BASE: Record<string, number> = { Common: 10, Uncommon: 20, Rare: 30, Legendary: 40 };
+/** Credits for each rarity's first rank, doubling as Endo does: 483 for every 10 Endo. */
+export const CREDIT_BASE: Record<string, number> = { Common: 483, Uncommon: 966, Rare: 1_449, Legendary: 1_932 };
+
+/** A base's cost from one rank to another: base × (2^to − 2^from), the sum of base × 2^r over each step. */
+function rankCost(base: number | undefined, from: number, to: number): number | null {
+  if (base == null) return null;
+  if (to <= from) return 0;
+  return base * (2 ** to - 2 ** Math.max(0, from));
+}
 
 /**
  * Endo to take a mod from one rank to another: base × (2^to − 2^from), base 10 Common, 20
@@ -72,10 +86,29 @@ export const ENDO_BASE: Record<string, number> = { Common: 10, Uncommon: 20, Rar
  * doesn't know.
  */
 export function endoCost(rarity: string | null | undefined, from: number, to: number): number | null {
-  const base = ENDO_BASE[rarity ?? ""];
-  if (base == null) return null;
-  if (to <= from) return 0;
-  return base * (2 ** to - 2 ** Math.max(0, from));
+  return rankCost(ENDO_BASE[rarity ?? ""], from, to);
+}
+
+/**
+ * Credits to take a mod from one rank to another, by the same doubling: base 483 Common, 966
+ * Uncommon, 1,449 Rare, 1,932 Legendary (a Common mod to rank 10 is 494,109). Null for a rarity
+ * MyOrbiter doesn't know.
+ */
+export function creditCost(rarity: string | null | undefined, from: number, to: number): number | null {
+  return rankCost(CREDIT_BASE[rarity ?? ""], from, to);
+}
+
+/** A cost against what the last inventory read holds. */
+export interface Against {
+  need: number;
+  /** Held at the last read; null when nothing was read. */
+  held: number | null;
+  /** How much more is needed than is held: 0 when enough, null when nothing was read. */
+  short: number | null;
+}
+export function against(need: number, held: number | null | undefined): Against {
+  const h = typeof held === "number" && Number.isFinite(held) ? held : null;
+  return { need, held: h, short: h == null ? null : Math.max(0, need - h) };
 }
 
 // ---------------------------------------------------------------- the report
@@ -97,10 +130,11 @@ export interface MissingLine {
   how?: string | null;
   /** warframe.market's daily price for one (unranked), when known. */
   price?: number | null;
-  /** Mods: the rank wanted and the best held (null: none), and the Endo between. */
+  /** Mods: the rank wanted and the best held (null: none), and the Endo and credits between (null: its rarity isn't one the rule covers). */
   wantRank?: number;
   heldRank?: number | null;
   endo?: number | null;
+  credits?: number | null;
   /** Counted things (copies of an arcane, shards, Forma): wanted, held now, blueprints, building. */
   need?: number;
   held?: number;
@@ -117,6 +151,10 @@ export interface MissingReport {
   todo: number;
   /** Endo to rank every mod as wanted. */
   endo: number;
+  /** Credits to rank every mod as wanted. */
+  credits: number;
+  /** Mods to rank whose rarity the rule doesn't cover: not in `endo` or `credits`, which are then partial. */
+  costUnknown: string[];
   /** Your copy the Catalyst, adapters and Forma were checked on (null: none, or not read yet). */
   copy: GearCopy | null;
 }
@@ -129,12 +167,29 @@ export function bestCopy(gear: GearCopy[] | null, path: string): GearCopy | null
   return copies.sort((a, b) => (b.f & 1) - (a.f & 1) || (b.p || 0) - (a.p || 0))[0] ?? null;
 }
 
-/** Where a mod comes from, shortly: its best drop, and its price. */
-function modHow(m: Model, c: CatalogItem): string | null {
+/** The mod families whose words in availability() name where they are got (Primed: "from Baro Ki'Teer"). */
+const FAMILY_WITH_SOURCE: ReadonlySet<AvailabilityRule> = new Set(["primed", "umbral", "galvanized", "corrupted", "augment", "drift", "nightwave", "conclave"]);
+
+/**
+ * Where a mod or arcane is got, as MyOrbiter knows it: its best drop (the item data keeps up to
+ * eight, best chance first); else, for a mod, its family's source (availability.ts); else nothing.
+ * Nothing is guessed: a vendor or a level word is not a source.
+ */
+export function whereFrom(c: CatalogItem): string | null {
   const drop = [...(c.drops ?? [])].sort((a, b) => b.chance - a.chance)[0];
+  if (drop) return `Drops from ${drop.location.replace(/,\s*Rotation [ABC]$/, "")}`;
+  if (c.category !== "Mods") return null;
+  const a = availability(c);
+  return FAMILY_WITH_SOURCE.has(a.rule) && a.why ? a.why[0].toUpperCase() + a.why.slice(1) : null;
+}
+
+/** Where a mod or arcane comes from, shortly, and its price; one with no known source says so. */
+function howToGet(m: Model, c: CatalogItem): string {
+  const where = whereFrom(c);
   const price = m.price(c.name);
-  const parts = [drop ? `Drops from ${drop.location.replace(/,\s*Rotation [ABC]$/, "")}` : "", price != null ? `about ${Math.round(price)} platinum on warframe.market` : ""].filter(Boolean);
-  return parts.length ? `${parts.join("; or ")}.` : null;
+  const priced = price != null ? `about ${Math.round(price)} platinum on warframe.market` : "";
+  if (where) return `${[where, priced].filter(Boolean).join("; or ")}.`;
+  return priced ? `No source known to MyOrbiter; ${priced}.` : "No source known to MyOrbiter.";
 }
 
 /** A thing you use up: in stock, as blueprints, building; and on your copy when given. */
@@ -178,7 +233,9 @@ export function missing(build: Build, m: Model, opts: { tier?: TierResult } = {}
 
   // Mods, at their rank. Mods past the item's mod slots aren't in the build (its reasons say so).
   let endo = 0;
-  const mods = [build.aura, build.stance, ...build.mods.slice(0, slotLayout(build.kind).mods), build.exilus].filter((x): x is NonNullable<typeof x> => !!x);
+  let credits = 0;
+  const costUnknown: string[] = [];
+  const mods =[build.aura, build.stance, ...build.mods.slice(0, slotLayout(build.kind).mods), build.exilus].filter((x): x is NonNullable<typeof x> => !!x);
   for (const x of mods) {
     const c = m.catalogByUnique.get(x.path);
     if (!c) {
@@ -190,10 +247,14 @@ export function missing(build: Build, m: Model, opts: { tier?: TierResult } = {}
     const rows = (m.inventoryByBase.get(x.path) ?? []).filter((r) => r.quantity > 0);
     const heldRank = rows.length ? Math.max(...rows.map((r) => r.rank ?? 0)) : null;
     const cost = endoCost(c.rarity, heldRank ?? 0, want);
+    const creditsCost = creditCost(c.rarity, heldRank ?? 0, want);
     if (cost) endo += cost;
+    if (creditsCost) credits += creditsCost;
+    // A rarity the rule doesn't cover, with a rank still to go: the totals leave it out.
+    if ((cost == null || creditsCost == null) && want > (heldRank ?? 0)) costUnknown.push(c.name);
     const endoText = cost == null ? "Endo unknown for its rarity" : `${plural(cost, "Endo", "Endo")} to rank it`;
-    const base = { kind: "mod" as const, name: c.name, path: x.path, wantRank: want, heldRank, endo: cost, price: m.price(c.name) };
-    if (heldRank == null) lines.push({ ...base, have: "missing", text: `Not held. Wanted at rank ${want}${want ? `: ${endoText} once you have it` : ""}.`, how: modHow(m, c) });
+    const base = { kind: "mod" as const, name: c.name, path: x.path, wantRank: want, heldRank, endo: cost, credits: creditsCost, price: m.price(c.name) };
+    if (heldRank == null) lines.push({ ...base, have: "missing", text: `Not held. Wanted at rank ${want}${want ? `: ${endoText} once you have it` : ""}.`, how: howToGet(m, c) });
     else if (heldRank < want) lines.push({ ...base, have: "short", text: `Held at rank ${heldRank}, wanted at ${want}: ${endoText}.` });
     else lines.push({ ...base, have: "ok", text: heldRank === max ? `Held at max rank (${max}).` : `Held at rank ${heldRank} (wanted ${want}).` });
   }
@@ -208,7 +269,7 @@ export function missing(build: Build, m: Model, opts: { tier?: TierResult } = {}
     const held = rows.reduce((n, r) => n + r.quantity * copiesForRank(r.rank ?? 0), 0);
     const name = c?.name ?? m.nameOf(x.path);
     const base = { kind: "arcane" as const, name, path: x.path, wantRank: want, need, held, price: m.price(name) };
-    lines.push(held >= need ? { ...base, have: "ok", text: `${plural(held, "copy", "copies")} held: enough for rank ${want} (${need}).` } : { ...base, have: held ? "short" : "missing", text: `${held} of ${need} copies for rank ${want}: ${need - held} to go.` });
+    lines.push(held >= need ? { ...base, have: "ok", text: `${plural(held, "copy", "copies")} held: enough for rank ${want} (${need}).` } : { ...base, have: held ? "short" : "missing", text: `${held} of ${need} copies for rank ${want}: ${need - held} to go.`, how: c ? howToGet(m, c) : null });
   }
 
   // Archon Shards, by colour: loose ones only (the ones on a frame aren't read yet).
@@ -283,5 +344,5 @@ export function missing(build: Build, m: Model, opts: { tier?: TierResult } = {}
   if (build.helminth) lines.push({ kind: "helminth", name: build.helminth.ability, have: "unknown", text: `MyOrbiter can't check the Helminth yet: ${build.helminth.ability} replaces ${build.helminth.replaces}.` });
 
   const fallback: TierResult = { tier: "low", capacityTier: "low", limits: [], fits: true, rank: 30, capacity: 30, drain: 0, catalyst: false, forma: 0, umbraForma: 0, formaPlan: [], exilusAdapter: false, arcaneAdapter: false, slots: [], reasons: ["MyOrbiter doesn't know this item."], unknown: [], unsure: false };
-  return { tier: tier ?? fallback, lines, todo: lines.filter((l) => l.have === "short" || l.have === "missing").length, endo, copy };
+  return { tier: tier ?? fallback, lines, todo: lines.filter((l) => l.have === "short" || l.have === "missing").length, endo, credits, costUnknown, copy };
 }

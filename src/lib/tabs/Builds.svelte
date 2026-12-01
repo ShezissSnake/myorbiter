@@ -2,10 +2,12 @@
   // Builds: mod and arcane loadouts for anything that takes them. Pick an item (yours first); its
   // builds come in three tiers by what they take (no Catalyst; a Catalyst; a Catalyst, Forma and
   // adapters), favourites first, then yours, then a site's, then MyOrbiter's own suggestion. Each shows
-  // the Arsenal's slot grid, why it's in its tier, and what you're missing of it, with the cheapest
-  // seller's whisper for a mod or arcane you lack. Modular gear also gets its part recipes; a kitgun
-  // chamber is built as a Secondary or a Primary, picked on its page. Saved builds for an item
-  // MyOrbiter no longer knows are listed on the landing, to read and delete.
+  // the Arsenal's slot grid, why it's in its tier, and what you're missing of it: where a mod or
+  // arcane you lack is got, with the cheapest seller's whisper, and the Endo and credits ranking its
+  // mods takes against what the last inventory read holds (settings.game). Modular gear also gets its
+  // part recipes; a kitgun chamber is built as a Secondary or a Primary, picked on its page. The
+  // landing lists every saved build by item (Your builds, with New build), and those for an item
+  // MyOrbiter no longer knows, to read and delete.
   //
   // Sources: what you paste or make, MyOrbiter's suggestions, and any network source registered with
   // the builds core (source.ts: a site's, only with its permission on record): Nox's Frame, read on
@@ -42,7 +44,7 @@
   import { canSuggest, heldFrom, modIndex, ownedFrom, suggest, toBuild, variantsFor, type RivenContext, type Suggestion } from "../core/builds/suggest";
   import { parseRiven, rivenTables, unpackListed, weaponSlug, type Riven } from "../core/rivens";
   import { rivens } from "../rivenStore.svelte";
-  import { ageLine, arrange, buildableItems, buildKindFor, isOverframe, buildKindOf, kindChoices, kindLabelOf, KIND_LABEL, noxUrl, overframeUrl, PerBuild, recentItems, savedFrom, startingItems, tagsIn, tierWord, TIER_MEANS, TIER_NAME, TIER_TIP, TIERS, UNSURE_TIP, unknownItemBuilds, withTags, type Shown } from "../core/buildsPage";
+  import { ageLine, arrange, buildCount, buildableItems, buildKindFor, isOverframe, buildKindOf, kindChoices, kindLabelOf, KIND_LABEL, noxUrl, overframeUrl, PerBuild, recentItems, savedFrom, startingItems, tagsIn, TIER_MEANS, TIER_NAME, TIER_TIP, TIERS, unknownItemBuilds, withTags, yourBuilds, type Shown, type Wallet } from "../core/buildsPage";
   import { byFamily } from "../ui/builds/tags";
   import { recipeItem } from "../core/recipes";
   import { takeIntent } from "../intent.svelte";
@@ -58,11 +60,11 @@
   import Icon from "../ui/Icon.svelte";
   import UndoSlot from "../ui/UndoSlot.svelte";
   import { kindIcon } from "../ui/GameIcon.svelte";
-  import Segments from "../ui/Segments.svelte";
   import { kindSlot, SLOTS, SLOT_LABEL, type Slot } from "../core/kinds";
   import { buildDate } from "../core/builds/store";
   import ItemPicker from "../ui/builds/ItemPicker.svelte";
   import BuildCard, { type Extras } from "../ui/builds/BuildCard.svelte";
+  import YourBuilds, { type YourBuildGroup, type YourBuildRow } from "../ui/builds/YourBuilds.svelte";
   import PasteDialog from "../ui/builds/PasteDialog.svelte";
   import BuildEditor from "../ui/builds/BuildEditor.svelte";
   import Recipes from "../ui/builds/Recipes.svelte";
@@ -113,17 +115,21 @@
     return startingItems(items, (u) => { const c = bestCopy(model.gear, u); return c ? (c.p ?? 0) + (c.f & 1) : 0; }, 9)
       .map((x) => { const c = bestCopy(model.gear, x.unique); return { unique: x.unique, name: x.name, label: x.label, fig: c?.p ?? 0, unit: "Forma", last: 0 }; });
   }));
-  /** The builds you saved or changed last, each with its tier and what you're missing of it. */
-  const recentBuilds = $derived.by(whileShown("builds", () => {
+  /** The Endo and credits the last inventory read gave, for the cost of ranking a build's mods. */
+  const wallet = $derived<Wallet>({ endo: settings.game.endo, credits: settings.game.credits });
+  /** Every saved build, by item, each with its tier and what you're missing of it (worked out once per build and collection). */
+  const yourRows = new PerBuild<YourBuildRow>();
+  const yours = $derived.by(whileShown("builds", (): YourBuildGroup[] => {
     if (pick) return [];
-    return [...settings.builds].filter((b) => !isOverframe(b)).sort((a, b) => buildDate(b) - buildDate(a)).slice(0, 8).flatMap((b) => {
-      const it = model.catalogByUnique.get(b.item);
-      const k = it ? buildKindFor(b, it) : null;
-      if (!it || !k) return [];
-      const t = tierOf(b, it, model.catalogByUnique, k);
-      const r = missing(b, model, { tier: t });
-      return [{ b, it, label: kindLabelOf(it, k), tier: t, have: r.lines.length - r.todo, of: r.lines.length, todo: r.todo }];
-    });
+    return yourBuilds(settings.builds, model.catalogByUnique).map((g) => ({
+      item: g.item,
+      label: kindLabelOf(g.item, g.builds[0].kind),
+      rows: g.builds.map(({ build: b, kind: k }) => yourRows.get(b, model, () => {
+        const t = tierOf(b, g.item, model.catalogByUnique, k);
+        const r = missing(b, model, { tier: t });
+        return { b, tier: t, ...buildCount(r) };
+      }, k)),
+    }));
   }));
   /** Saved builds for an item MyOrbiter no longer knows (or that takes no build): kept, listed to read and delete. */
   const orphans = $derived.by(whileShown("builds", () => (pick ? [] : unknownItemBuilds(settings.builds, model.catalogByUnique))));
@@ -456,14 +462,15 @@
           {/each}
         </div>
       </div>
-    {:else if !mostBuilt.length && !recentBuilds.length}
+    {:else if !mostBuilt.length && !yours.length}
       <p class="lead dim">Pick anything that takes mods: a warframe or its exalted weapon, any weapon, a companion or its weapon, an archwing, arch-gun or arch-melee, a Necramech, a kitgun chamber, zaw strike or amp prism. Its builds, MyOrbiter's suggestion and what you're missing for each show here.</p>
     {/if}
   </div>
 {/snippet}
 
 <div class="page"><div class="page-inner">
-  <PageHead title="Builds" help={{ hero: "builds.arsenal" }} brief="Mod builds for anything, and what you're missing." blurb="Mod and arcane builds for anything that takes them, in three tiers by what they take, with what you're missing of each against your inventory. Paste a build from anywhere, make your own, or start from MyOrbiter's suggestion." {hero} {action} />
+  <PageHead title="Builds" help={{ hero: "builds.arsenal" }} brief="Mod builds for anything, and what you're missing." blurb="Mod and arcane builds for anything that takes them, in three tiers by what they take, with what you're missing of each against your inventory. Paste a build from anywhere, make your own, or start from MyOrbiter's suggestion." {hero} action={item && kind ? action : undefined} />
+  <!-- New build: at the top right on an item; on the landing it sits in Your builds' head. -->
   {#snippet action()}<button type="button" class="primary newb" title={item ? `Make a build of your own for ${item.name}, slot by slot` : "Make a build of your own: pick what it's for, then fill it slot by slot"} onclick={newBuild}><Icon name="plus" size={12} /> New build</button>{/snippet}
 
   {#if item && kind}
@@ -503,7 +510,7 @@
           <li class:fresh={fresh === s.build.id} data-build={s.build.id} animate:flip out:leave>
             {#if undo.has(s.build.id)}<UndoSlot label="Deleted" what={s.build.title ?? "the build"} onundo={() => undo.undo(s.build.id)} />
             {:else}
-              <BuildCard {model} shown={s} report={reportFor(s.build)} extras={extrasOf(s)} {now}
+              <BuildCard {model} shown={s} report={reportFor(s.build)} {wallet} extras={extrasOf(s)} {now}
                 onfav={() => fav(s)}
                 onedit={() => (editing = { build: s.build, copy: !s.saved || s.build.source === "orbiter" })}
                 onsave={s.saved ? null : () => keep({ ...s.build, importedAt: Date.now() })}
@@ -561,7 +568,7 @@
 
     {#if recipeItem(item.uniqueName)}<Recipes {model} unique={item.uniqueName} />{/if}
   {:else}
-    <!-- Nothing picked: your most built, your recent builds against your inventory, and every kind
+    <!-- Nothing picked: your most built, every build of yours against your inventory, and every kind
          to browse. A wider pane gets more cards and the side plates beside the main ones; a
          narrower one stacks them. -->
     <div class="landing" class:wide={landWide} bind:clientWidth={landW}>
@@ -597,25 +604,7 @@
         </div>
       {/if}
       <div class="row">
-        {#if recentBuilds.length}
-          <section class="plate-box recentb" aria-label="Recent builds">
-            <table>
-              <thead><tr><th>Recent builds</th><th class="c-for">For</th><th class="c-tier">Tier</th><th>Against your inventory</th><th class="right c-when">Changed</th></tr></thead>
-              <tbody>
-                {#each recentBuilds as r (r.b.id)}
-                  <tr>
-                    <td><button type="button" class="link rb" title="Open {r.b.title ?? 'this build'} on {r.it.name}" onclick={() => openBuild(r.b)}>{r.b.title ?? (r.b.source === "mine" ? "Your build" : "Pasted build")}</button></td>
-                    <td class="c-for"><span class="dim"><Kind kind={r.label} label={r.it.name} size={12} /></span></td>
-                    <td class="c-tier"><span class="tag" title={r.tier.unsure ? UNSURE_TIP : null}>{tierWord(r.tier)}</span></td>
-                    <td><span class="inv"><Segments key="build:{r.b.id}:inv" value={r.have} max={Math.max(1, r.of)} fill label="{r.have} of {r.of} things this build takes, against your inventory" /><span class:dim={r.todo > 0}>{r.of && !r.todo ? "Complete" : `${r.todo} missing`}</span></span></td>
-                    <td class="right dim c-when">{ageLine(r.b, Date.now()).replace(/^(added|updated) /, "")}</td>
-                  </tr>
-                {/each}
-              </tbody>
-            </table>
-            <HelpMark part="builds.recent" corner />
-          </section>
-        {/if}
+        <YourBuilds groups={yours} {wallet} onopen={openBuild} onitem={choose} onnew={newBuild} />
         <section class="side plate-box" aria-label="Browse by kind">
           <div class="plate-head"><span class="register">Browse by kind</span><HelpMark part="builds.browse-kinds" /></div>
           <ul class="kinds">
@@ -777,19 +766,6 @@
   .af { display: grid; justify-items: end; gap: 2px; }
   .af b { font-size: 18px; line-height: 1; color: var(--platinum); font-variant-numeric: tabular-nums; }
   .af .register { font-size: 11px; }
-  .recentb { position: relative; }
-  .recentb :is(th, td):last-child { padding-right: 42px; }
-  .recentb table { width: 100%; border-collapse: collapse; background: none; }
-  /* The table's head row is the plate's head bar. */
-  .recentb th { height: 36px; padding: 0 12px; text-align: left; font-family: var(--face-register); font-weight: 500; font-size: 12px; letter-spacing: .14em; text-transform: uppercase; color: var(--platinum-dim); border-bottom: 1px solid var(--rule); background: none; }
-  .recentb td { height: 48px; padding: 0 12px; white-space: nowrap; border-bottom: 1px solid var(--rule); }
-  .recentb tr:last-child td { border-bottom: none; }
-  .recentb .right { text-align: right; }
-  .rb { font-family: var(--face-text); font-size: 14px; font-weight: 600; letter-spacing: 0; text-transform: none; color: var(--platinum); text-decoration: none; text-align: left; }
-  .rb:hover { text-decoration: underline; }
-  .inv { display: inline-flex; align-items: center; gap: 12px; }
-  /* Every row's meter the same length, whatever the build takes. */
-  .inv > :global(.meter) { width: 140px; }
   .newb { display: inline-flex; align-items: center; gap: .45rem; }
   .kinds { list-style: none; margin: 0; padding: 0; }
   .kinds li + li { border-top: 1px solid var(--rule); }
@@ -801,7 +777,6 @@
   .kinds button:hover { background: var(--raised); }
   .kinds button.on { box-shadow: inset 2px 0 0 var(--sec); }
   .kinds button:focus-visible { outline: 2px solid var(--sec); outline-offset: -2px; }
-  :global(html[data-room~="lt900"]) .c-tier, :global(html[data-room~="lt760"]) .c-for, :global(html[data-room~="lt640"]) .c-when { display: none; }
   .builds { list-style: none; margin: 0; padding: 0; display: grid; gap: .9rem; }
   .builds > li { min-width: 0; scroll-margin-top: 1rem; }
   .builds > li.fresh :global(.build) { box-shadow: 0 0 0 1px var(--gold); transition: box-shadow 1s var(--out); }

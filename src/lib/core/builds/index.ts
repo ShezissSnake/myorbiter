@@ -20,7 +20,10 @@
  *   availabilityOf(catalogItem);                        // a mod's or arcane's: new | intermediate | veteran
  *   tagsInText(text, title);                            // build tags a paste names; TAG_FAMILY for chips (tags.ts)
  *   const r = missing(build, m);                        // lines: item, parts, mods, arcanes, shards,
- *                                                       // catalyst, adapters, forma, helminth
+ *                                                       // catalyst, adapters, forma, helminth;
+ *                                                       // r.endo, r.credits to rank its mods
+ *   against(r.endo, settings.game.endo);                // need, held, short (null: not read)
+ *   whereFrom(catalogItem);                             // its drop or its family's source; null: none known
  *
  * The editor: matchName(text, nameIndex(m.catalogByUnique), item, kind, slot) for a typed name,
  * slot one of "aura" | "stance" | "exilus" | "mod" | "arcane" (a mod of another slot's kind comes
@@ -59,7 +62,7 @@ export { parsePaste, type PasteResult, type PasteOptions, type ReadName, type Sl
 export { tierOf, capacityOf, tierAllows, tierOfAvailability, drainIn, bonusIn, matches, TIERS, TIER_LABEL, CAPACITY_LABEL, TIER_AVAILABILITY, type Tier, type TierResult, type TierLimit, type CapacityResult, type CountOptions, type FormaStep, type SlotDrain, type SlotRef } from "./capacity";
 export { availability, availabilityOf, availableAt, availabilityRank, laterOf, sourceLevel, dropsLevel, hardDonorOf, AVAILABILITIES, AVAILABILITY_LABEL, AVAILABILITY_SOURCES, type Availability, type AvailabilityInfo, type AvailabilityRule } from "./availability";
 export { TAGS, NOX_TAGS, TAG_FAMILY, TAG_FAMILIES, familyOfTag, byFamily, canonicalTag, tagsInText, onlyTags, type TagFamily } from "./tags";
-export { missing, bestCopy, endoCost, ENDO_BASE, PATHS, SHARD_PATH, shardPath, type MissingReport, type MissingLine, type MissingKind, type Have } from "./missing";
+export { missing, bestCopy, endoCost, creditCost, against, whereFrom, ENDO_BASE, CREDIT_BASE, PATHS, SHARD_PATH, shardPath, type Against, type MissingReport, type MissingLine, type MissingKind, type Have } from "./missing";
 export { bonusElement, takesBonusElement, elementOfMod, combineElements, ELEMENT_LABEL, type BonusElement, type BonusChoice, type BaseElement, type CombinedElement, type Element } from "./element";
 export { buildDate, buildAgeDays, withinAge, filterByAge, buildsFor, toggleFavourite, saveBuild, removeBuild } from "./store";
 export { registerSource, unregisterSource, buildSources, sourceBuilds, BLOCKED_HOSTS, TERMS_HOSTS, type BuildSource, type SourceContext, type SourcePermission } from "./source";

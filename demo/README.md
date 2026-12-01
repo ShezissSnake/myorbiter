@@ -26,6 +26,11 @@ Nikana, Hek) with invented rolls, the Soma one up for sale on warframe.market (`
 `dev-market.json`, which the browser dev mode reads as your riven auctions); `dev-auctions.json` is
 twelve invented riven listings that answer every riven search, enough for the Estimate.
 
+Saved builds are settings, which the demo's files don't hold: `scripts/demo-builds.mjs` lists
+eleven invented ones on ten items (two on Chroma; one for Saryn Prime, which the account hasn't
+got; one needing more Endo and credits than the account holds), and the help pictures and the sweep
+put them in their own browser's settings. `tests/yourBuilds.test.ts` reads them against the demo.
+
 It also holds the situations `tests/sparesPlan.test.ts` checks Sell spares against (the last block
 of `scripts/demo-data.mjs`, with a random generator of its own so nothing else moves): Requiem mods
 two to four deep (Khra four) and fifteen Computer Cop while Kuva, Tenet and Coda weapons are left,
