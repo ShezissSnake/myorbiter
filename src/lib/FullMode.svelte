@@ -42,7 +42,7 @@
 {#if kind === "switch"}
   <div class="full" class:off={!ready}>
     <Switch name="settings.full-mode" bind:on={() => shown, flip} label="Read my inventory (Full mode)" describedby={warningId}>
-      {#if !ready}<span class="state">TennoScope has to be running to change it.</span>{:else if busy}<span class="state">Changing…</span>{:else if mode && mode !== "full"}<span class="state">{mode === "overlay" ? "Off: in Overlay mode TennoScope watches for the game and reads its log and its screen (through a void fissure mission and at Baro's kiosk), not your inventory." : "Off: in Companion mode TennoScope reads nothing of the game."}</span>{/if}
+      {#if !ready}<span class="state">TennoScope has to be running to change it.</span>{:else if busy}<span class="state">Changing…</span>{:else if mode && mode !== "full"}<span class="state">{mode === "overlay" ? "Off: in Overlay mode TennoScope watches for the game and reads its log and its screen (through a void fissure mission), not your inventory." : "Off: in Companion mode TennoScope reads nothing of the game."}</span>{/if}
     </Switch>
     <!-- Under the switch, not in its label: the page's control inside the label would leave the
          switch without a name of its own. It describes the switch instead (aria-describedby). -->
