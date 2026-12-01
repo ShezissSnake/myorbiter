@@ -44,7 +44,7 @@
   import { canSuggest, heldFrom, modIndex, ownedFrom, suggest, toBuild, variantsFor, type RivenContext, type Suggestion } from "../core/builds/suggest";
   import { parseRiven, rivenTables, unpackListed, weaponSlug, type Riven } from "../core/rivens";
   import { rivens } from "../rivenStore.svelte";
-  import { ageLine, arrange, buildCount, buildableItems, buildKindFor, isOverframe, buildKindOf, kindChoices, kindLabelOf, KIND_LABEL, noxUrl, overframeUrl, PerBuild, recentItems, savedFrom, startingItems, tagsIn, TIER_MEANS, TIER_NAME, TIER_TIP, TIERS, unknownItemBuilds, withTags, yourBuilds, type Shown, type Wallet } from "../core/buildsPage";
+  import { ageLine, arrange, buildCount, buildableItems, buildKindFor, isOverframe, buildKindOf, kindChoices, kindLabelOf, KIND_LABEL, noxUrl, onLanding, overframeUrl, PerBuild, recentItems, savedFrom, startingItems, tagsIn, TIER_MEANS, TIER_NAME, TIER_TIP, TIERS, unknownItemBuilds, withTags, yourBuilds, type Shown, type Wallet } from "../core/buildsPage";
   import { byFamily } from "../ui/builds/tags";
   import { recipeItem } from "../core/recipes";
   import { takeIntent } from "../intent.svelte";
@@ -119,8 +119,10 @@
   const wallet = $derived<Wallet>({ endo: settings.game.endo, credits: settings.game.credits });
   /** Every saved build, by item, each with its tier and what you're missing of it (worked out once per build and collection). */
   const yourRows = new PerBuild<YourBuildRow>();
+  /** The landing shows: nothing picked, or a pick that takes no build. */
+  const landing = $derived(onLanding(pick ? model.catalogByUnique.get(pick) : null));
   const yours = $derived.by(whileShown("builds", (): YourBuildGroup[] => {
-    if (pick) return [];
+    if (!landing) return [];
     return yourBuilds(settings.builds, model.catalogByUnique).map((g) => ({
       item: g.item,
       label: kindLabelOf(g.item, g.builds[0].kind),
@@ -132,7 +134,7 @@
     }));
   }));
   /** Saved builds for an item MyOrbiter no longer knows (or that takes no build): kept, listed to read and delete. */
-  const orphans = $derived.by(whileShown("builds", () => (pick ? [] : unknownItemBuilds(settings.builds, model.catalogByUnique))));
+  const orphans = $derived.by(whileShown("builds", () => (!landing ? [] : unknownItemBuilds(settings.builds, model.catalogByUnique))));
   /** Browse by kind: how many things of each kind take a build, and how many of them are yours. */
   const byKind = $derived(SLOTS.map((slot) => {
     const of = items.filter((x) => kindSlot(x.kind) === slot);

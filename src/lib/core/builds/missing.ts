@@ -235,7 +235,7 @@ export function missing(build: Build, m: Model, opts: { tier?: TierResult } = {}
   let endo = 0;
   let credits = 0;
   const costUnknown: string[] = [];
-  const mods =[build.aura, build.stance, ...build.mods.slice(0, slotLayout(build.kind).mods), build.exilus].filter((x): x is NonNullable<typeof x> => !!x);
+  const mods = [build.aura, build.stance, ...build.mods.slice(0, slotLayout(build.kind).mods), build.exilus].filter((x): x is NonNullable<typeof x> => !!x);
   for (const x of mods) {
     const c = m.catalogByUnique.get(x.path);
     if (!c) {

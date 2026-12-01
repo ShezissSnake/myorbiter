@@ -86,6 +86,14 @@ export function kindChoices(item: Pick<CatalogItem, "uniqueName" | "category" | 
 }
 
 /**
+ * Whether Builds shows its landing: nothing picked, or a pick that takes no build (the item's page
+ * needs a kind). The landing's lists are then the player's own, whatever was picked.
+ */
+export function onLanding(item: Pick<CatalogItem, "uniqueName" | "category" | "type" | "productCategory"> | null | undefined): boolean {
+  return !item || kindChoices(item).length === 0;
+}
+
+/**
  * The kind a build is counted as on its item: a kitgun chamber's follows the grip it names in its
  * parts, else the kind it was kept with (Primary or Secondary; one saved before there was a choice
  * reads as Secondary). Other gear: its one kind.

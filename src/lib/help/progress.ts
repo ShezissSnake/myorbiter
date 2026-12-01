@@ -235,13 +235,16 @@ const BUILDS: Walkthrough = {
       shot: {
         open: "builds",
         steps: [{ press: "Escape" }],
-        // Your builds alone: on the pictures' width Browse by kind stacks under it, past the crop.
-        part: ".pane.shown .landing section[aria-label='Your builds']",
+        // Your builds and Browse by kind, which stacks under it on the pictures' width: a taller window.
+        part: ".pane.shown .landing section[aria-label='Your builds'], .pane.shown .landing section[aria-label='Browse by kind']",
         marks: [
           { at: ".pane.shown .landing section[aria-label='Your builds'] tbody:first-of-type tr.grp", is: "n", n: 1, from: "corner" },
-          { at: ".pane.shown .landing section[aria-label='Your builds'] tbody:first-of-type tr:nth-child(2) td.c-endo", is: "n", n: 2, from: "corner" },
+          // The first figure past the Endo held (amber), marked from above: the item's row has none there.
+          { at: ".pane.shown .landing section[aria-label='Your builds'] span.endo.over", is: "n", n: 2, from: "top" },
           { at: ".pane.shown .landing section[aria-label='Your builds'] button.newb", is: "n", n: 3, from: "corner" },
+          { at: ".pane.shown .landing section[aria-label='Browse by kind'] ul.kinds", is: "n", n: 4, from: "corner" },
         ],
+        size: [1280, 1400],
       },
     },
     {
