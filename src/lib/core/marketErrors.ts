@@ -12,7 +12,10 @@
 // - NotLinked:    "Not signed in to warframe.market"
 // - Unauthorized: "warframe.market refused the sign-in; sign in again"
 // - Rejected:     "warframe.market rejected the request: {d}" (an HTTP status first when
-//                 warframe.market answered; MyOrbiter's own checks, before sending, without one)
+//                 warframe.market answered; without one, MyOrbiter's own checks before sending,
+//                 and three the sign-in writes after an answer: a wrong email or password, a
+//                 sign-in that returned a status, and no token in the reply. Those three come
+//                 only from signing in, so they never reach a Sold's verdict.)
 // - Unreachable:  "warframe.market is unreachable: {d}"
 // - Unexpected:   "warframe.market answered with something MyOrbiter couldn't read: {d}"
 // - Storage:      "couldn't keep the warframe.market sign-in: {d}"
@@ -20,6 +23,8 @@
 //                 time as the clock shows it before the page gets it: core/marketWait.ts)
 // The page writes two of these words itself: NOT_SIGNED_IN_WORDS (marketStore's plan, without an
 // account) and core/soldOut.ts's NO_LONGER_LISTED.
+
+import { errorText } from "./errorText";
 
 /** NotLinked's words; marketStore also throws them itself when it has no account. */
 export const NOT_SIGNED_IN_WORDS = "Not signed in to warframe.market";
@@ -76,15 +81,16 @@ export const SOLD_UNREACHABLE = /^warframe\.market is unreachable\b/;
  * A failed +rep or review check, reworded (marketStore.svelte.ts › giveRepNow). Anywhere in the
  * text, any case. The `403` part is met by a refusal that is not a sign-out (Rejected, which
  * writes the status first). The other parts are met by no message's own words: a 401 is
- * Unauthorized's "refused the sign-in" and a 429 is Deferred's "asked us to wait". They match only
- * text that happens to hold them: a server's own text in a Rejected, or the address, with the
- * partner's name, in an Unreachable.
+ * Unauthorized's "refused the sign-in" and a 429 is Deferred's "asked us to wait". They have no
+ * word bounds, so any detail that happens to hold them meets them: a server's own text in a
+ * Rejected, the address, with the partner's name, in an Unreachable, or an unreadable answer's own
+ * text in an Unexpected (a parser's "at line 1 column 429").
  */
 export const REP_REFUSED = /Unauthorized|401|403/i;
-/** As REP_REFUSED: no message's own words hold these; only a detail that happens to. */
+/** As REP_REFUSED: no message's own words hold these; any detail that happens to meets them. */
 export const REP_RATE_LIMITED = /429|RateLimited/i;
 
 /** What the player is told for a failed +rep or review check, from the error's text. */
 export function repFailureWords(s: string): string {
-  return REP_REFUSED.test(s) ? "warframe.market refused it: your account may not be allowed to leave reviews yet, or your sign-in expired (sign out on Orders and in again)" : REP_RATE_LIMITED.test(s) ? "warframe.market asked to slow down: try again in a minute" : s.replace(/^Error:\s*/, "");
+  return REP_REFUSED.test(s) ? "warframe.market refused it: your account may not be allowed to leave reviews yet, or your sign-in expired (sign out on Orders and in again)" : REP_RATE_LIMITED.test(s) ? "warframe.market asked to slow down: try again in a minute" : errorText(s);
 }

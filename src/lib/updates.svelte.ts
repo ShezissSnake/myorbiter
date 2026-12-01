@@ -27,6 +27,7 @@ import { buildCounts, buildNumber, CHANNEL_LABEL, checkDue, checkHeadline, check
 import { Job, JobError } from "./job.svelte";
 import { whenIdle } from "./pane.svelte";
 import { afterPaint } from "./ui/soon";
+import { errorText } from "./core/errorText";
 
 /** The longest a check may take, as the page sees it: past the app's own limit (updates.rs, 10 s). */
 export const CHECK_LIMIT = 20 * 1000;
@@ -48,7 +49,7 @@ export interface Offer {
 
 /** The reason a check failed, as one sentence starting with a capital. */
 function plain(e: unknown): string {
-  const s = (e instanceof Error ? e.message : String(e)).replace(/^Error:\s*/, "").trim() || "Couldn't check for updates";
+  const s = errorText(e instanceof Error ? e.message : e).trim() || "Couldn't check for updates";
   return s[0].toUpperCase() + s.slice(1);
 }
 
@@ -590,7 +591,7 @@ export class Updates {
       } catch (e) {
         stayed();
         u.from = before;
-        const reason = String(e).replace(/^Error:\s*/, "");
+        const reason = errorText(e);
         logLine("warn", "updates", `installing ${o.version} failed: ${reason}`);
         throw new JobError("Not installed", reason);
       }

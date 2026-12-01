@@ -19,6 +19,7 @@
 // (`soldStayed`): its row shows it.
 import { deferredUntil } from "./marketWait";
 import { DEFERRED_MS, SOLD_NOT_KEPT, SOLD_NOT_SIGNED_IN, SOLD_REFUSED, SOLD_REJECTED, SOLD_SERVER_ERROR, SOLD_SIGN_IN_REFUSED, SOLD_UNREACHABLE, SOLD_UNREAD, SOLD_WAIT_ASKED } from "./marketErrors";
+import { errorText } from "./errorText";
 
 export interface SoldOut {
   /** Tells this send from another of the same listing (a Try again). */
@@ -62,7 +63,7 @@ export const NO_LONGER_LISTED = "it's no longer listed (already sold or removed)
  * anything not known says no more than "unclear".
  */
 export function soldFailure(why: string): SoldFailure {
-  const w = why.replace(/^Error:\s*/, "").trim();
+  const w = errorText(why).trim();
   if (w === NO_LONGER_LISTED) return "gone";
   // Rejected after an answer carries its HTTP status first; the ones without are MyOrbiter's own checks, before sending.
   // A 4xx is a refusal; a 5xx (a server or gateway error) may come after the change was made.
@@ -191,7 +192,7 @@ export function soldOutNotice(r: SoldOut, now = Date.now()): { title: string; bo
     const marking = `MyOrbiter closed while it was marking ${what}, sent ${when}`;
     // Said as it happened: an answer that came is never said not to have come, and a server's
     // error is said without the words of a refusal.
-    const w = (r.why ?? "").replace(/^Error:\s*/, "").trim();
+    const w = errorText(r.why ?? "").trim();
     const server = SOLD_SERVER_ERROR.exec(w);
     const unread = SOLD_UNREAD.exec(w);
     const detail = unread ? unread[1].replace(/[.\s]+$/, "") : "";

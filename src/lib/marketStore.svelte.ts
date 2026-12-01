@@ -36,6 +36,7 @@ import { AUTO_FLOOR_SHARE, approvedForOf, approvedGoneOf, cutTooFar, goneAfter, 
 import { DRIFT, cooldown, drifted, every, noteChange } from "./core/drift";
 import { forget } from "./core/lastCopy";
 import { NO_LONGER_LISTED } from "./core/soldOut";
+import { errorText } from "./core/errorText";
 
 export interface Draft {
   itemId: string;
@@ -1974,7 +1975,7 @@ class MarketStore {
   }
 }
 
-const clean = (e: unknown) => String(e).replace(/^Error: /, "");
+const clean = (e: unknown) => errorText(e);
 const isAuthError = (e: unknown) => SIGNED_OUT.test(String(e));
 
 /**
