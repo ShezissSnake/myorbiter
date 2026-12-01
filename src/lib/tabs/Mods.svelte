@@ -173,7 +173,7 @@
 {#snippet detail(r: ModRow)}
   <UpgradeDetail {model} name={r.name} unique={r.unique} ranks={r.ranks} tradable={r.tradable}>
     {#if r.keptFor}<p class="small dim">{r.keptFor}.</p>{/if}
-    {#if r.usedUp}<p class="small dim">{r.usedUp} more used up, not counted in the {r.total}: {USED_UP.charAt(0).toLowerCase()}{USED_UP.slice(1)}.</p>{/if}
+    {#if r.usedUp}<p class="small dim">{r.usedUp} more used up, not counted in the {r.total}. {USED_UP}.</p>{/if}
     {#if r.extras > 0}<p class="small dim">{r.extras} spare, beyond your best copy and one to give away{#if r.tradable}&nbsp;· <ListButton {model} name={r.name} req={listReq(r)} label="Sell spares" />{/if}</p>{/if}
   </UpgradeDetail>
 {/snippet}

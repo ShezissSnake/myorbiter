@@ -78,7 +78,12 @@ test("mods: Requiem and Antivirus keep their own number while lich weapons are l
   const one = of(targets(rules((r) => (r.mods.families.requiem.keep = 1))), "mods").filter((t) => t.family === "requiem");
   // The demo's rank-3 copies of Khra, Lohk, Jahu and Netra are used up (every charge spent): not counted.
   assert.deepEqual(named(one, "Khra").map((t) => [t.quantity, t.ruleText]), [[2, "Requiem 1"]], "3 whole Khra and 1 used up, one kept");
-  assert.ok(one.length >= 7, "every Requiem mod with two or more usable copies gives one up");
+  // Every Requiem mod with two or more usable copies gives all but one up: exactly these.
+  assert.deepEqual(
+    one.map((t) => [t.name, t.rank, t.quantity]).sort(),
+    [["Fass", 0, 3], ["Khra", 0, 2], ["Lohk", 0, 1], ["Netra", 0, 1], ["Ris", 0, 1], ["Vome", 0, 2], ["Xata", 0, 1]],
+    "Lohk and Netra hold 2 usable and 1 used up each, Jahu 1 and 1",
+  );
   assert.equal(named(one, "Jahu").length, 0, "one whole Jahu and one used up: the whole one is kept");
   assert.ok(one.every((t) => /^\d+ copies(?: that can still be used \(\d+ used up, not counted\))?: 1 kept for the \d+ Kuva and Tenet weapons/.test(t.why)), one[0]?.why);
   assert.match(named(one, "Khra")[0].why, /^3 copies that can still be used \(1 used up, not counted\): 1 kept/);

@@ -973,10 +973,17 @@ export const ANTIVIRUS_MOD = /^\/Lotus\/Upgrades\/Mods\/Immortal\/Antivirus[A-Za
  * A copy of a Requiem mod with every charge spent. The game keeps a Requiem mod's charges in the
  * rank it reads as: a whole copy is unranked, each Mercy with it adds a rank, and at its max rank
  * (three) none is left. Such a copy is still held, but it kills no lich: it is never one of the
- * copies kept, and never spare. With no max rank known, no copy is taken for used up.
+ * copies kept, and never spare. With no max rank known, any ranked copy is taken for used up: it
+ * may be, so it never stands in for a whole one among the copies kept.
  */
 export function requiemUsedUp(unique: string, rank: number | null | undefined, maxRank: number | null | undefined): boolean {
-  return REQUIEM_MOD.test(baseId(unique)) && maxRank != null && maxRank > 0 && (rank ?? 0) >= maxRank;
+  if (!REQUIEM_MOD.test(baseId(unique)) || !((rank ?? 0) > 0)) return false;
+  return maxRank == null || maxRank <= 0 || rank! >= maxRank;
+}
+
+/** A Requiem mod copy above rank 0: some or all of its charges spent. Never offered, never priced. */
+export function requiemRanked(unique: string, rank: number | null | undefined): boolean {
+  return REQUIEM_MOD.test(baseId(unique)) && (rank ?? 0) > 0;
 }
 
 /**
@@ -1265,9 +1272,14 @@ export interface InventoryItem {
   builtAs?: string;
   /**
    * A Requiem mod with every charge spent (requiemUsedUp): its own row, at the rank the game reads
-   * it at, with no price and nothing to list. It is no maxed copy.
+   * it at, with no price, no sold a day and nothing to list. It is no maxed copy.
    */
   usedUp?: true;
+  /**
+   * A Requiem mod above rank 0 with charges left: some spent, so never offered (only whole copies
+   * are). Unpriced and out of the totals, like a used-up one.
+   */
+  partlyUsed?: true;
 }
 
 const TYPE_NAME: Record<string, string> = { frame: "Warframe", weapon: "Weapon", companion: "Companion", prime_part: "Prime part", relic: "Relic", mod: "Mod", arcane: "Arcane", resource: "Resource", blueprint: "Blueprint" };
@@ -1306,18 +1318,20 @@ function inventoryRowsFresh(m: Model): InventoryItem[] {
       const relic = kind === "relic" ? splitRelicName(name) : null;
       const maxRank = ranked ? (r.max_rank ?? item?.maxRank ?? null) : null;
       const atMax = maxRank != null && rank != null && rank >= maxRank && maxRank > 0;
-      const usedUp = kind === "mod" && requiemUsedUp(unique, rank, maxRank);
+      // A Requiem mod above rank 0 has charges spent (all of them: used up; some: partly used).
+      const charged = kind === "mod" && requiemRanked(unique, rank);
+      const usedUp = charged && requiemUsedUp(unique, rank, maxRank);
       const tradeName = relic ? `${relic.base} Relic` : name;
       // A relic at its own refinement only: never the intact price standing in for an exceptional or
-      // flawless one, which sells for something else (as spares.ts prices them). A used-up Requiem
-      // mod has no price: it is not what the maxed price is for.
-      const price = built || usedUp ? null : relic ? m.relicPrice(relic.base, relic.refinement) : atMax ? (m.priceMax(name) ?? m.price(name)) : m.price(name);
+      // flawless one, which sells for something else (as spares.ts prices them). A Requiem mod with
+      // charges spent has no price: it is never offered, and not what the maxed price is for.
+      const price = built || charged ? null : relic ? m.relicPrice(relic.base, relic.refinement) : atMax ? (m.priceMax(name) ?? m.price(name)) : m.price(name);
       const part = kind === "part" ? m.partByName.get(name)?.[0] : undefined;
       // A part with no ducats and no market price (Sagek Prime's, from the Perita Rebellion) isn't a
       // relic part and can't be traded; nor are the Sticker items, which TennoScope lists under mods
       // by their internal names.
       const builtAs = kind === "gear" ? builtModularName(unique) : null;
-      const tradable = !usedUp && ((kind === "part" && !built && (m.partByName.has(name) || price != null)) || kind === "relic" || ((kind === "mod" || kind === "arcane") && item?.tradable !== false && !STICKER.test(unique)) || price != null);
+      const tradable = !charged && ((kind === "part" && !built && (m.partByName.has(name) || price != null)) || kind === "relic" || ((kind === "mod" || kind === "arcane") && item?.tradable !== false && !STICKER.test(unique)) || price != null);
       rows.set(key, {
         key,
         name,
@@ -1332,12 +1346,12 @@ function inventoryRowsFresh(m: Model): InventoryItem[] {
         price,
         ducats: part?.ducats ?? null,
         worth: price == null ? null : price * r.quantity,
-        tradesPerDay: relic || built ? null : m.tradesPerDay(name),
+        tradesPerDay: relic || built || charged ? null : m.tradesPerDay(name),
         // Resources list only when warframe.market prices them (Heart Noctrul, fish, gems).
         marketName: tradable && kind !== "gear" && (kind !== "resource" || price != null) ? tradeName : null,
         subtype: relic ? relic.refinement.toLowerCase() : null,
         ...(builtAs ? { builtAs } : {}),
-        ...(usedUp ? { usedUp: true as const } : {}),
+        ...(usedUp ? { usedUp: true as const } : charged ? { partlyUsed: true as const } : {}),
       });
     }
   }

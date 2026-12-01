@@ -8,7 +8,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { buildModel } from "../src/lib/core/model";
 import { bulkPlan, provenSpare, sellTargets, type BulkContext, type BulkRules } from "../src/lib/core/bulk";
-import { guardListing } from "../src/lib/core/listGuard";
+import { guardListing, spareNow } from "../src/lib/core/listGuard";
 import { indexItems, type BookOrder, type MarketItem, type MyOrder } from "../src/lib/core/market";
 import { inventoryRows, modRows, modSpares, requiemUsedUp } from "../src/lib/core/views";
 import { spareRows, defaultSellChoices } from "../src/lib/core/spares";
@@ -33,12 +33,15 @@ const oull = (whole: number, byRank: Record<number, number> = {}): InventoryRow[
   ...Object.entries(byRank).map(([rank, n]) => inv(`${OULL}#${rank}`, "Oull", "mod", n, { rank: Number(rank), max_rank: 3 })),
 ];
 
-/** An account's read; `mastered`: every Kuva and Tenet weapon mastered (the lich rule no longer holds five). */
-const account = (held: InventoryRow[], mastered = false): Bundle => ({
+/**
+ * An account's read; `mastered`: every Kuva and Tenet weapon mastered (the lich rule no longer holds
+ * five); "unknown": the catalog lists no Kuva or Tenet weapon (every copy is kept).
+ */
+const account = (held: InventoryRow[], mastered: boolean | "unknown" = false): Bundle => ({
   observed_at: Math.floor(NOW / 1000) - 600,
-  inventory: [...held, ...KUVA.filter((n, i) => mastered || i === 0).map((n) => inv(kuvaPath(n), n, "weapon", 0, { mastered: true }))],
+  inventory: [...held, ...(mastered === "unknown" ? [] : KUVA.filter((n, i) => mastered || i === 0).map((n) => inv(kuvaPath(n), n, "weapon", 0, { mastered: true })))],
   catalog: [
-    ...KUVA.map((n) => cat(kuvaPath(n), n, n === "Kuva Brakk" ? "Secondary" : n === "Tenet Livia" ? "Melee" : "Primary", { masterable: true })),
+    ...(mastered === "unknown" ? [] : KUVA.map((n) => cat(kuvaPath(n), n, n === "Kuva Brakk" ? "Secondary" : n === "Tenet Livia" ? "Melee" : "Primary", { masterable: true }))),
     cat(OULL, "Oull", "Mods", { maxRank: 3, tradable: false, rarity: "Rare", type: "Parazon Mod" }),
     cat(COP, "Computer Cop", "Mods", { maxRank: 3, tradable: false, rarity: "Rare", type: "Parazon Mod" }),
   ],
@@ -67,8 +70,10 @@ const ctx = (m: M, orders: MyOrder[] = []): BulkContext => ({
 const targets = (m: M) => sellTargets(m, RULES, advice, index, defaultSellChoices()).filter((t) => t.name === "Oull").map((t) => `R${t.rank}×${t.quantity}`);
 const plan = (m: M, orders: MyOrder[] = []) => bulkPlan(ctx(m, orders), RULES, sellTargets(m, RULES, advice, index, defaultSellChoices()));
 const created = (m: M) => plan(m).flatMap((a) => (a.type === "create" ? [`${a.item.name}|R${a.rank}|${a.quantity}`] : []));
-const guard = (m: M, quantity: number, rank: number) =>
-  guardListing({ model: m, index, sell: defaultSellChoices(), advice, now: NOW, rules: defaultSparesRules() }, { item: items[0], rank, subtype: null, quantity, platinum: 18 });
+const guard = (m: M, quantity: number, rank: number, manual = false) =>
+  guardListing({ model: m, index, sell: defaultSellChoices(), advice, now: NOW, rules: defaultSparesRules() }, { item: items[0], rank, subtype: null, quantity, platinum: 18, manual });
+/** What the listing form and Orders' search count as free to go up at a rank, by hand. */
+const free = (m: M, rank: number) => spareNow({ model: m, index, sell: defaultSellChoices(), advice, rules: defaultSparesRules() }, items[0], rank, null, []);
 const row = (m: M) => modRows(m).find((r) => r.name === "Oull")!;
 
 test("requiem used up: four used up and two whole, keep five: nothing is offered", () => {
@@ -153,7 +158,9 @@ test("requiem used up: only a Requiem mod at its max rank, known", () => {
   assert.equal(requiemUsedUp(`${OULL}#3`, 3, 3), true);
   assert.equal(requiemUsedUp(OULL, 2, 3), false);
   assert.equal(requiemUsedUp(OULL, null, 3), false);
-  assert.equal(requiemUsedUp(OULL, 3, null), false, "with no max rank known, no copy is taken for used up");
+  assert.equal(requiemUsedUp(OULL, 3, null), true, "with no max rank known, a ranked copy may be used up: it isn't counted");
+  assert.equal(requiemUsedUp(OULL, 1, null), true);
+  assert.equal(requiemUsedUp(OULL, 0, null), false, "an unranked copy is whole");
   assert.equal(requiemUsedUp(COP, 3, 3), false, "Antivirus mods keep their ranks as they were");
   // An Antivirus mod's rows are counted as before: its maxed copies are its best ones.
   const m = buildModel(account([inv(COP, "Computer Cop", "mod", 3, { max_rank: 3 }), inv(`${COP}#3`, "Computer Cop", "mod", 4, { rank: 3, max_rank: 3 })]));
@@ -161,3 +168,61 @@ test("requiem used up: only a Requiem mod at its max rank, known", () => {
   assert.deepEqual([cop.total, cop.usedUp, cop.charges], [7, undefined, undefined]);
   assert.deepEqual(cop.ranks, [{ rank: 3, count: 4 }, { rank: 0, count: 3 }]);
 });
+
+test("requiem used up: with no max rank known, a ranked copy is never counted toward the five, so no whole copy goes for it", () => {
+  // The read and the catalog give Oull no max rank: which ranked copies are used up can't be told.
+  const b = account(oull(2, { 3: 4 }).map((r) => ({ ...r, max_rank: null })));
+  b.catalog = b.catalog.map((c) => (c.uniqueName === OULL ? { ...c, maxRank: undefined } : c));
+  const m = buildModel(b);
+  const r = row(m);
+  assert.deepEqual([r.total, r.usedUp, r.extras], [2, 4, 0]);
+  assert.deepEqual(targets(m), []);
+  assert.equal(guard(m, 1, 0, true).ok, false);
+  const spent = inventoryRows(m).find((x) => x.name === "Oull" && x.rank === 3)!;
+  assert.deepEqual([spent.usedUp, spent.price, spent.tradesPerDay], [true, null, null]);
+});
+
+test("requiem used up: Inventory gives used-up and partly used copies no price, worth or sold a day", () => {
+  const m = buildModel(account(oull(2, { 1: 3, 3: 4 })));
+  const rows = inventoryRows(m).filter((r) => r.name === "Oull");
+  const at = (rank: number) => rows.find((r) => r.rank === rank)!;
+  assert.deepEqual([at(3).usedUp, at(3).price, at(3).worth, at(3).tradesPerDay, at(3).marketName], [true, null, null, null, null]);
+  assert.deepEqual([at(1).partlyUsed, at(1).usedUp, at(1).price, at(1).worth, at(1).tradesPerDay, at(1).marketName], [true, undefined, null, null, null, null]);
+  // The whole copies keep theirs.
+  assert.deepEqual([at(0).partlyUsed, at(0).price, at(0).worth, at(0).marketName], [undefined, 20, 40, "Oull"]);
+  assert.ok((at(0).tradesPerDay ?? 0) > 0);
+});
+
+// Copies with charges spent and no whole copy: the mod has no row on Mods (nothing there can be
+// sold), but its keep rule still answers for it, by hand and in the plan.
+const NO_WHOLE: [string, InventoryRow[], number][] = [
+  ["four used up and no whole one", oull(0, { 3: 4 }), 3],
+  ["partly used copies only, at ranks 1 and 2", oull(0, { 1: 3, 2: 4 }), 2],
+];
+for (const [what, held, listedAt] of NO_WHOLE) {
+  for (const weapons of [false, true, "unknown"] as const) {
+    const when = weapons === "unknown" ? "lich weapons unknown" : weapons ? "every lich weapon mastered" : "lich weapons left";
+    test(`requiem used up: ${what}, ${when}: nothing of it goes, by hand or by the plan`, () => {
+      const m = buildModel(account(held, weapons));
+      assert.deepEqual(targets(m), []);
+      for (const rank of [0, 1, 2, 3]) {
+        const g = guard(m, 1, rank, true);
+        assert.equal(g.ok, false, `by hand at R${rank}`);
+        assert.match(!g.ok ? g.why : "", new RegExp(`^Didn't list Oull R${rank}: `));
+        assert.equal(guard(m, 1, rank).ok, false, `the plan's own listing at R${rank}`);
+        const n = free(m, rank);
+        assert.deepEqual([n?.free, n?.spare], [0, 0], `the spare count shown at R${rank}`);
+        const p = provenSpare({ model: m, index }, "mod", items[0], rank, null, true);
+        assert.equal(p?.spare, 0, `provenSpare at R${rank}`);
+        // Above rank 0, a hard rule: a listing there comes down whoever made it.
+        if (rank > 0) assert.equal(p?.cap, 0, `provenSpare's cap at R${rank}`);
+      }
+      assert.deepEqual(spareRows(m, index).filter((r) => r.name === "Oull" && r.spare > 0), []);
+      // A listing of those copies comes down, whoever made it.
+      const actions = plan(m, [order("ranked", 2, 38, listedAt)]);
+      const down = actions.find((a) => a.type === "remove");
+      assert.ok(down && down.type === "remove" && down.order.id === "ranked", JSON.stringify(actions.map((a) => a.type)));
+      assert.equal(actions.filter((a) => a.type === "create" || a.type === "update").length, 0);
+    });
+  }
+}

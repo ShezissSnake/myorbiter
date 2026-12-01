@@ -958,6 +958,16 @@ export interface ProvenSpare {
   cap: number | null;
 }
 
+const REQUIEM_RANKED = "a Requiem mod is sold only whole, unranked: a ranked copy has charges spent";
+
+/** Whether `it` is a Requiem mod you hold copies of (by its path, else by name), whatever their rank. */
+function heldRequiem(m: Model, it: MarketItem): boolean {
+  if (it.gameRef && !REQUIEM_MOD.test(it.gameRef)) return false;
+  let rows = it.gameRef ? (m.inventoryByBase.get(it.gameRef) ?? []) : [];
+  if (!rows.length) rows = m.inventoryByName.get(it.name) ?? [];
+  return rows.some((r) => r.quantity > 0 && REQUIEM_MOD.test(baseId(r.item_id)));
+}
+
 /**
  * What the keep rules leave you to sell of an item at a rank and variant, or null when no rule
  * applies (MyOrbiter can't count it): a set and the parts to build anything unbuilt, two copies of
@@ -969,7 +979,9 @@ export function provenSpare(c: SpareContext, kind: BulkKind, it: MarketItem, ran
   const m = c.model;
   if (kind === "mod") {
     const mod = modRows(m).find((r) => r.unique === it.gameRef) ?? modRows(m).find((r) => r.name === it.name);
-    if (!mod) return null;
+    // A Requiem mod held only as used-up copies has no row (modRows counts the copies that can
+    // still be used): still a hard rule, none of it goes, at any rank.
+    if (!mod) return heldRequiem(m, it) ? { spare: 0, kept: "every copy: none can still be used", short: REQUIEM_RANKED, cap: 0 } : null;
     const at = (r: { rank: number }) => it.maxRank == null || r.rank === (rank ?? 0);
     const keep = c.rules ? modKeepOf(c.rules, mod) : (mod.keep ?? MOD_KEEP);
     const spare = modSpares({ ...mod, keep }).filter(at).reduce((n, r) => n + r.count, 0);
@@ -978,10 +990,7 @@ export function provenSpare(c: SpareContext, kind: BulkKind, it: MarketItem, ran
     const usual = keep === MOD_KEEP;
     // A Requiem mod above rank 0 has spent charges (requiemUsedUp): only whole copies are offered.
     const spent = mod.charges && it.maxRank != null && (rank ?? 0) > 0;
-    if (spent) {
-      const short = "a Requiem mod is sold only whole, unranked: a ranked copy has charges spent";
-      return { spare: 0, kept: "every copy at this rank", short, cap: 0 };
-    }
+    if (spent) return { spare: 0, kept: "every copy at this rank", short: REQUIEM_RANKED, cap: 0 };
     const short = mod.keptFor
       ? keep === LICH_KEEP_ALL
         ? `${lich.split(" are kept")[0]} are all kept: which lich weapons you have left isn't known`
