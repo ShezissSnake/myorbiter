@@ -8,6 +8,7 @@ import { mayAskFromWindow } from "./proxy.svelte";
 import { RivenListsTries, RivenListsWait, rivenListsUsable } from "./core/rivenLists";
 import { untrack } from "svelte";
 import { packListed, packPrices, startingFor, isAuctionOf, mayBeAuctionOf, sameRiven, myAuctionsList, parseMyAuctions, parseWeeklyRivens, readSavedPrices, tradeUrl, withSaved, type AuctionItem, type MyAuction, type RivenAuction, type RivenMeta, type RivenTrade, type SavedRivenPrices } from "./core/rivens";
+import { errorText } from "./core/errorText";
 
 const TTL = 10 * 60_000;
 /** How often the pages read your riven auctions at most (`refreshMine`). */
@@ -75,7 +76,7 @@ class Rivens {
       })
       .catch((e) => {
         this.pageReadOut = false;
-        const why = String(e).replace(/^Error:\s*/, "");
+        const why = errorText(e);
         this.listsWait.failed(why, this.clock());
         this.metaError = why;
         this.loading = null;
@@ -117,7 +118,7 @@ class Rivens {
       m = await market.rivenMeta();
     } catch (e) {
       // Counted in the pages' wait, without showing on them (`metaError` is left as it is).
-      const why = String(e).replace(/^Error:\s*/, "");
+      const why = errorText(e);
       this.listsWait.failed(why, this.clock());
       return fail(why);
     }
@@ -266,7 +267,7 @@ class Rivens {
     } catch (e) {
       // Tried again on the next visit to the page rather than in six hours.
       this.tradesFor = null;
-      this.tradesError = String(e).replace(/^Error:\s*/, "");
+      this.tradesError = errorText(e);
     }
   }
 
@@ -339,7 +340,7 @@ class Rivens {
       return { list, sure };
     } catch (e) {
       // Sell's own read keeps its reason for the message it shows, however late it came back.
-      if (own || asked === this.epoch) this.mineError = String(e).replace(/^Error:\s*/, "");
+      if (own || asked === this.epoch) this.mineError = errorText(e);
       return null;
     }
   }

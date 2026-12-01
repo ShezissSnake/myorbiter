@@ -5,6 +5,7 @@
 import { tennoscope, type TennoscopeAccess, type TennoscopeAsk, type TennoscopeStatus } from "./backend";
 import { failureWords, gaveUpWords } from "./core/upkeep";
 import { statusOf } from "./core/tsReport";
+import { errorText } from "./core/errorText";
 
 class TennoscopeStore {
   status = $state.raw<TennoscopeStatus | null>(null);
@@ -187,6 +188,6 @@ class TennoscopeStore {
   }
 }
 
-const clean = (e: unknown) => String(e).replace(/^Error: /, "");
+const clean = (e: unknown) => errorText(e);
 
 export const ts = new TennoscopeStore();
