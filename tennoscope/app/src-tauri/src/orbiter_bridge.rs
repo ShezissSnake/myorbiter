@@ -129,7 +129,7 @@ pub fn overlay_prefs() -> Option<serde_json::Value> {
     serde_json::from_str(&fs::read_to_string(runtime_dir()?.join(OVERLAY_FILE)).ok()?).ok()
 }
 
-/// Whether the player lets this overlay ("reward" or "kiosk") show: yes unless orbiter's settings
+/// Whether the player lets this overlay ("reward" or "riven") show: yes unless orbiter's settings
 /// turned it off.
 pub fn overlay_enabled(kind: &str) -> bool {
     enabled_in(overlay_prefs().as_ref(), kind)
@@ -348,11 +348,11 @@ mod tests {
 
     #[test]
     fn an_overlay_shows_unless_orbiter_turned_it_off() {
-        let prefs = serde_json::json!({ "reward": false, "kiosk": true });
+        let prefs = serde_json::json!({ "reward": false, "riven": true });
         assert!(!enabled_in(Some(&prefs), "reward"));
-        assert!(enabled_in(Some(&prefs), "kiosk"));
+        assert!(enabled_in(Some(&prefs), "riven"));
         assert!(enabled_in(None, "reward"), "no settings: everything shows");
-        assert!(enabled_in(Some(&serde_json::json!({})), "kiosk"));
+        assert!(enabled_in(Some(&serde_json::json!({})), "riven"));
     }
 
     #[test]
