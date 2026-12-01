@@ -28,10 +28,12 @@ twelve invented riven listings that answer every riven search, enough for the Es
 
 It also holds the situations `tests/sparesPlan.test.ts` checks Sell spares against (the last block
 of `scripts/demo-data.mjs`, with a random generator of its own so nothing else moves): Requiem mods
-two to four deep (Khra four) and fifteen Computer Cop while Kuva, Tenet and Coda weapons are left,
-Cleaving Whirlwind six times unranked, Arcane Energize one maxed and nine unranked, Virtuos Forge
-two maxed, a Requiem relic held twice, gems the unbuilt Keratinos' parts take, Ayatan sculptures, a
-whole spare Braton Vandal set, and Sunika Kubrow imprints on warframe.market's list. Paris Prime is
+two to four deep (Khra four; Khra, Lohk, Jahu and Netra each with one copy at rank 3, which for a
+Requiem mod is one with every charge spent, counted apart as used up) and fifteen Computer Cop while
+Kuva, Tenet and Coda weapons are left, Cleaving Whirlwind six times unranked, Arcane Energize one
+maxed and nine unranked, Virtuos Forge two maxed, a Requiem relic held twice, gems the unbuilt
+Keratinos' parts take, Ayatan sculptures, a whole spare Braton Vandal set, and Sunika Kubrow imprints
+on warframe.market's list. Paris Prime is
 the one spare set whose every part drops from a relic the account holds. Change any of these and the
 tests say which rule now reads differently.
 

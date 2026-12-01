@@ -148,7 +148,7 @@
           {@const lich = f === "requiem" ? facts.lichLeft.requiem : f === "antivirus" ? facts.lichLeft.antivirus : null}
           <FamilyLine disabled={off("mods")} bind:on={rules.mods.families[f].on} bind:keep={rules.mods.families[f].keep} keepMin={KEEP_MIN.family} label={MOD_FAMILY_LABEL[f]} tally={fam("mods", f)} estimate={preview.mods?.estimate}
             note={lich == null ? "" : lich ? `while ${lich} ${f === "requiem" ? "Kuva or Tenet" : "Coda"} weapon${lich === 1 ? " is" : "s are"} left to master, then ${rules.mods.keep}` : `all mastered: ${rules.mods.keep}, as other mods`}
-            title={f === "requiem" ? "Requiem mods (Khra, Lohk and the rest, and Oull): Kuva Liches and Sisters of Parvos take them" : f === "antivirus" ? "Antivirus mods: the Technocyte Coda take them" : f === "galvanized" ? "Galvanized and Archon mods" : f === "augment" ? "Warframe augment mods (an ability's augment)" : f === "primed" ? "Primed mods" : "Stance mods"} />
+            title={f === "requiem" ? "Requiem mods (Khra, Lohk and the rest, and Oull): Kuva Liches and Sisters of Parvos take them. Only copies with charges left count toward the number kept, and only whole, unranked ones are sold" : f === "antivirus" ? "Antivirus mods: the Technocyte Coda take them" : f === "galvanized" ? "Galvanized and Archon mods" : f === "augment" ? "Warframe augment mods (an ability's augment)" : f === "primed" ? "Primed mods" : "Stance mods"} />
         {/each}
       </fieldset>
       {#if under("mods", "mods")}<p class="note">{under("mods", "mods")}.</p>{/if}
