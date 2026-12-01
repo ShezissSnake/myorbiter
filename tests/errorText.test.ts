@@ -5,6 +5,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { errorText } from "../src/lib/core/errorText";
 
 /** The three forms the places used, word for word. */
@@ -113,7 +114,7 @@ function sources(dir: string): string[] {
 }
 
 test("no place writes its own: the only \"Error:\" strip is the helper's", () => {
-  const src = new URL("../src", import.meta.url).pathname;
+  const src = fileURLToPath(new URL("../src", import.meta.url));
   const strips = sources(src).flatMap((p) => (readFileSync(p, "utf8").match(/\/\^Error\b/g) ?? []).map(() => p.slice(src.length + 1)));
   assert.deepEqual(strips, ["lib/core/errorText.ts"]);
   // The four places that read an Error's message pass it in, so they say what they said.

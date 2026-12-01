@@ -13,9 +13,9 @@
 // - Unauthorized: "warframe.market refused the sign-in; sign in again"
 // - Rejected:     "warframe.market rejected the request: {d}" (an HTTP status first when
 //                 warframe.market answered; without one, MyOrbiter's own checks before sending,
-//                 and two the sign-in writes after an answer: a wrong email or password, and a
-//                 sign-in that returned a status. Those two come only from signing in, so they
-//                 never reach a Sold's verdict.)
+//                 and three the sign-in writes after an answer: a wrong email or password, a
+//                 sign-in that returned a status, and no token in the reply. Those three come
+//                 only from signing in, so they never reach a Sold's verdict.)
 // - Unreachable:  "warframe.market is unreachable: {d}"
 // - Unexpected:   "warframe.market answered with something MyOrbiter couldn't read: {d}"
 // - Storage:      "couldn't keep the warframe.market sign-in: {d}"
