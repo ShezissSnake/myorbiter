@@ -76,17 +76,21 @@ test("mods: Requiem and Antivirus keep their own number while lich weapons are l
   // Five of each kept: the account holds at most four of any Requiem mod.
   assert.equal(usual.filter((t) => t.family === "requiem").length, 0);
   const one = of(targets(rules((r) => (r.mods.families.requiem.keep = 1))), "mods").filter((t) => t.family === "requiem");
-  assert.deepEqual(named(one, "Khra").map((t) => [t.quantity, t.ruleText]), [[3, "Requiem 1"]], "4 Khra, one kept");
-  assert.ok(one.length >= 8, "every Requiem mod held twice or more gives one up");
-  assert.ok(one.every((t) => /^\d+ copies: 1 kept for the \d+ Kuva and Tenet weapons/.test(t.why)), one[0]?.why);
+  // The demo's rank-3 copies of Khra, Lohk, Jahu and Netra are used up (every charge spent): not counted.
+  assert.deepEqual(named(one, "Khra").map((t) => [t.quantity, t.ruleText]), [[2, "Requiem 1"]], "3 whole Khra and 1 used up, one kept");
+  assert.ok(one.length >= 7, "every Requiem mod with two or more usable copies gives one up");
+  assert.equal(named(one, "Jahu").length, 0, "one whole Jahu and one used up: the whole one is kept");
+  assert.ok(one.every((t) => /^\d+ copies(?: that can still be used \(\d+ used up, not counted\))?: 1 kept for the \d+ Kuva and Tenet weapons/.test(t.why)), one[0]?.why);
+  assert.match(named(one, "Khra")[0].why, /^3 copies that can still be used \(1 used up, not counted\): 1 kept/);
   // Antivirus: Computer Cop held 15, five kept.
   assert.deepEqual(named(usual, "Computer Cop").map((t) => [t.quantity, t.ruleText]), [[10, "Antivirus 5"]]);
   assert.equal(count(named(of(targets(rules((r) => (r.mods.families.antivirus.keep = 8))), "mods"), "Computer Cop")), 7);
   assert.equal(of(targets(rules((r) => (r.mods.families.antivirus.on = false))), "mods").filter((t) => t.family === "antivirus").length, 0);
-  // The last check counts the same: three Khra can go at a keep of 1, none at the usual 5.
-  assert.equal(guard(rules((r) => (r.mods.families.requiem.keep = 1)), "Khra", 0, 3).ok, true);
+  // The last check counts the same: two Khra can go at a keep of 1, none at the usual 5.
+  assert.equal(guard(rules((r) => (r.mods.families.requiem.keep = 1)), "Khra", 0, 2).ok, true);
+  assert.equal(guard(rules((r) => (r.mods.families.requiem.keep = 1)), "Khra", 0, 3).ok, false);
   assert.equal(guard(rules(), "Khra", 0, 1).ok, false);
-  assert.equal(provenSpare({ model: dev().m, index: dev().index, rules: rules((r) => (r.mods.families.requiem.keep = 1)) }, "mod", item("Khra"), 0, null)?.spare, 3);
+  assert.equal(provenSpare({ model: dev().m, index: dev().index, rules: rules((r) => (r.mods.families.requiem.keep = 1)) }, "mod", item("Khra"), 0, null)?.spare, 2);
 });
 
 test("mods: Primed off, stances by their own keep, every other mod by its own", () => {

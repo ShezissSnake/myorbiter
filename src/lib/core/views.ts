@@ -884,8 +884,18 @@ export interface ModRow {
   unique: string;
   total: number;
   extras: number;
-  /** Copies by rank, best first; `installed`: how many of them sit in a build (and can't be traded). */
+  /**
+   * Copies by rank, best first; `installed`: how many of them sit in a build (and can't be traded).
+   * A Requiem mod's used-up copies are not among them (`usedUp`).
+   */
   ranks: { rank: number; count: number; installed?: number }[];
+  /**
+   * A Requiem mod: its rank counts the charges spent (requiemUsedUp), so only a whole, unranked copy
+   * is ever spare; a partly used one counts toward the copies kept and is never offered.
+   */
+  charges?: boolean;
+  /** A Requiem mod's copies with every charge spent: not in `total` or `ranks`, never kept or spare. */
+  usedUp?: number;
   /**
    * Kept five deep (LICH_MOD_KEEP), and why: Requiem mods while a Kuva or Tenet weapon is left to
    * master (Kuva Liches and Sisters take them), Antivirus mods while a Coda weapon is (the Technocyte Coda).
@@ -922,7 +932,10 @@ export const LICH_KEEP_ALL = Number.MAX_SAFE_INTEGER;
  * counted: the best loose one first when none is installed, then the lowest-ranked one (to give
  * away), then the best of the rest.
  */
-export function modSpares(mod: { ranks: { rank: number; count: number; installed?: number }[]; keptFor?: string | null; keep?: number }): { rank: number; count: number }[] {
+export function modSpares(mod: { ranks: { rank: number; count: number; installed?: number }[]; keptFor?: string | null; keep?: number; charges?: boolean }): { rank: number; count: number }[] {
+  // A Requiem mod: the copies kept are counted as for any mod (partly used ones first, as the best
+  // ranks), but only whole copies, unranked, can go: a partly used one is never offered as whole.
+  if (mod.charges) return modSpares({ ...mod, charges: false }).filter((r) => r.rank === 0);
   const installed = mod.ranks.reduce((n, r) => n + Math.min(r.count, Math.max(0, r.installed ?? 0)), 0);
   // What can leave the inventory at all, by rank, best first.
   const loose = mod.ranks.map((r) => ({ rank: r.rank, count: Math.max(0, r.count - Math.max(0, r.installed ?? 0)) }));
@@ -957,6 +970,16 @@ export const REQUIEM_MOD = /^\/Lotus\/Upgrades\/Mods\/Immortal\/Immortal[A-Za-z]
 export const ANTIVIRUS_MOD = /^\/Lotus\/Upgrades\/Mods\/Immortal\/Antivirus[A-Za-z]+Mod$/;
 
 /**
+ * A copy of a Requiem mod with every charge spent. The game keeps a Requiem mod's charges in the
+ * rank it reads as: a whole copy is unranked, each Mercy with it adds a rank, and at its max rank
+ * (three) none is left. Such a copy is still held, but it kills no lich: it is never one of the
+ * copies kept, and never spare. With no max rank known, no copy is taken for used up.
+ */
+export function requiemUsedUp(unique: string, rank: number | null | undefined, maxRank: number | null | undefined): boolean {
+  return REQUIEM_MOD.test(baseId(unique)) && maxRank != null && maxRank > 0 && (rank ?? 0) >= maxRank;
+}
+
+/**
  * The weapons a lich or sister still has to give you: Kuva and Tenet ones (Requiem mods kill those)
  * and Coda ones (Antivirus mods), not mastered yet. A Tenet weapon Ergo Glast sells counts too:
  * sisters are how most of them come.
@@ -988,19 +1011,24 @@ function modRowsFresh(m: Model): ModRow[] {
   const left = lichWeaponsLeft(m);
   for (const [unique, inv] of m.inventoryByBase) {
     if (inv[0].category !== "mod" || unique.includes("/Randomized/")) continue;
-    const total = sum(inv.map((r) => r.quantity));
-    if (total <= 0) continue;
     const item = m.catalogByUnique.get(unique);
+    const requiem = REQUIEM_MOD.test(unique);
+    const maxRank = inv.find((r) => r.max_rank != null)?.max_rank ?? item?.maxRank ?? null;
+    // A Requiem mod's used-up copies are shown apart (`usedUp`), never counted with the whole ones.
+    const spent = (r: InventoryRow) => requiem && requiemUsedUp(unique, r.rank, maxRank);
+    const usedUp = sum(inv.filter(spent).map((r) => Math.max(0, r.quantity)));
+    const usable = inv.filter((r) => !spent(r));
+    const total = sum(usable.map((r) => r.quantity));
+    if (total <= 0) continue;
     const name = item?.name ?? inv[0].name;
     const byRank = new Map<number, { count: number; installed: number }>();
-    for (const r of inv) {
+    for (const r of usable) {
       const at = byRank.get(r.rank ?? 0) ?? { count: 0, installed: 0 };
       at.count += r.quantity;
       at.installed += Math.max(0, Math.min(r.quantity, r.equipped ?? 0));
       byRank.set(r.rank ?? 0, at);
     }
     const price = m.price(name);
-    const requiem = REQUIEM_MOD.test(unique);
     const antivirus = ANTIVIRUS_MOD.test(unique);
     const unknown = (requiem && !left.known.requiem) || (antivirus && !left.known.antivirus);
     const keptFor =
@@ -1016,9 +1044,8 @@ function modRowsFresh(m: Model): ModRow[] {
       .filter(([, c]) => c.count > 0)
       .sort((a, b) => b[0] - a[0])
       .map(([rank, c]) => (c.installed ? { rank, count: c.count, installed: c.installed } : { rank, count: c.count }));
-    const spares = modSpares({ ranks, keptFor, keep });
+    const spares = modSpares({ ranks, keptFor, keep, charges: requiem });
     const extras = sum(spares.map((r) => r.count));
-    const maxRank = inv.find((r) => r.max_rank != null)?.max_rank ?? item?.maxRank ?? null;
     const priceMax = m.priceMax(name);
     // Each spare copy at the price of its own rank, as a listing of it is priced (market.ts,
     // referencePrice): a maxed copy at the maxed price. A copy between unranked and maxed has no
@@ -1034,6 +1061,7 @@ function modRowsFresh(m: Model): ModRow[] {
       keptFor,
       keep,
       ranks,
+      ...(requiem ? { charges: true, usedUp } : {}),
       // The game's own number (TennoScope reads it) beats the catalog's.
       maxRank,
       rarity: item?.rarity ?? "",
@@ -1235,6 +1263,11 @@ export interface InventoryItem {
    * inventory's.
    */
   builtAs?: string;
+  /**
+   * A Requiem mod with every charge spent (requiemUsedUp): its own row, at the rank the game reads
+   * it at, with no price and nothing to list. It is no maxed copy.
+   */
+  usedUp?: true;
 }
 
 const TYPE_NAME: Record<string, string> = { frame: "Warframe", weapon: "Weapon", companion: "Companion", prime_part: "Prime part", relic: "Relic", mod: "Mod", arcane: "Arcane", resource: "Resource", blueprint: "Blueprint" };
@@ -1273,16 +1306,18 @@ function inventoryRowsFresh(m: Model): InventoryItem[] {
       const relic = kind === "relic" ? splitRelicName(name) : null;
       const maxRank = ranked ? (r.max_rank ?? item?.maxRank ?? null) : null;
       const atMax = maxRank != null && rank != null && rank >= maxRank && maxRank > 0;
+      const usedUp = kind === "mod" && requiemUsedUp(unique, rank, maxRank);
       const tradeName = relic ? `${relic.base} Relic` : name;
       // A relic at its own refinement only: never the intact price standing in for an exceptional or
-      // flawless one, which sells for something else (as spares.ts prices them).
-      const price = built ? null : relic ? m.relicPrice(relic.base, relic.refinement) : atMax ? (m.priceMax(name) ?? m.price(name)) : m.price(name);
+      // flawless one, which sells for something else (as spares.ts prices them). A used-up Requiem
+      // mod has no price: it is not what the maxed price is for.
+      const price = built || usedUp ? null : relic ? m.relicPrice(relic.base, relic.refinement) : atMax ? (m.priceMax(name) ?? m.price(name)) : m.price(name);
       const part = kind === "part" ? m.partByName.get(name)?.[0] : undefined;
       // A part with no ducats and no market price (Sagek Prime's, from the Perita Rebellion) isn't a
       // relic part and can't be traded; nor are the Sticker items, which TennoScope lists under mods
       // by their internal names.
       const builtAs = kind === "gear" ? builtModularName(unique) : null;
-      const tradable = (kind === "part" && !built && (m.partByName.has(name) || price != null)) || kind === "relic" || ((kind === "mod" || kind === "arcane") && item?.tradable !== false && !STICKER.test(unique)) || price != null;
+      const tradable = !usedUp && ((kind === "part" && !built && (m.partByName.has(name) || price != null)) || kind === "relic" || ((kind === "mod" || kind === "arcane") && item?.tradable !== false && !STICKER.test(unique)) || price != null);
       rows.set(key, {
         key,
         name,
@@ -1302,6 +1337,7 @@ function inventoryRowsFresh(m: Model): InventoryItem[] {
         marketName: tradable && kind !== "gear" && (kind !== "resource" || price != null) ? tradeName : null,
         subtype: relic ? relic.refinement.toLowerCase() : null,
         ...(builtAs ? { builtAs } : {}),
+        ...(usedUp ? { usedUp: true as const } : {}),
       });
     }
   }

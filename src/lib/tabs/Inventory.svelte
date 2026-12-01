@@ -93,9 +93,11 @@
     for (const x of all) if (x.rank != null) out.set(`${x.kind}|${x.name}`, [...(out.get(`${x.kind}|${x.name}`) ?? []), x]);
     return out;
   });
+  /** A Requiem mod with every charge spent (views.ts, requiemUsedUp). */
+  const USED_UP = "Every charge spent: it kills no lich. Sell spares never counts it as one of the copies kept, and never offers it";
   /** "+1 at R3": the same mod or arcane held at other ranks, so ×193 here and ×194 on Mods both add up. */
   const otherRanks = (r: InventoryItem) =>
-    r.rank == null ? "" : (byName.get(`${r.kind}|${r.name}`) ?? []).filter((x) => x.rank !== r.rank).map((x) => `+${x.quantity.toLocaleString("en")} at R${x.rank}`).join(", ");
+    r.rank == null ? "" : (byName.get(`${r.kind}|${r.name}`) ?? []).filter((x) => x.rank !== r.rank).map((x) => `+${x.quantity.toLocaleString("en")} ${x.usedUp ? "used up" : `at R${x.rank}`}`).join(", ");
   /** The item's page, by the market's own slug when its item list is loaded ("…_(veiled)"). */
   const itemUrl = (name: string) => {
     const it = mkt.index.byName.get(name.toLowerCase());
@@ -194,7 +196,7 @@
 {#snippet kindCell(r: InventoryItem)}<Kind kind={kindLine(r)} />{/snippet}
 {#snippet nameCell(r: InventoryItem)}
   <Named file={model.imageOf(r.name) ?? model.imageOf(shown(r))} name={shown(r)}>
-    {#if r.rank && r.maxRank}<span class="tag" class:ok={r.rank >= r.maxRank}>{r.rank >= r.maxRank ? "maxed" : `R${r.rank}`}</span>{/if}
+    {#if r.usedUp}<span class="tag" title={USED_UP}>used up</span>{:else if r.rank && r.maxRank}<span class="tag" class:ok={r.rank >= r.maxRank}>{r.rank >= r.maxRank ? "maxed" : `R${r.rank}`}</span>{/if}
     {#if r.kind === "gear" && r.levels}{#if r.mastered}<span class="tag good">✓ mastered</span>{:else}<span class="tag mastery" title="Not mastered: rank it up for its mastery">level it</span>{/if}{/if}
   </Named>
 {/snippet}
@@ -231,7 +233,7 @@
       {/if}
     {/snippet}
     <!-- As on Mods: what you hold, how many of those are spare, then what the spares sell for. -->
-    <div class="have"><b class="mark qty">×{r.quantity.toLocaleString("en")}</b>{#if spareOf(r) && spare(r) > 0}<span class="dim small" title={why(r)}>{spare(r) === r.quantity ? "all spare" : `${spare(r).toLocaleString("en")} spare`}</span>{/if}{#if otherRanks(r)}<span class="dim small" title="The same {r.kind} held at other ranks: each rank is a card of its own">at R{r.rank}, {otherRanks(r)}</span>{/if}{#if r.rank && r.maxRank}<span class="tag" class:ok={r.rank >= r.maxRank}>{r.rank >= r.maxRank ? "maxed" : `R${r.rank}`}</span>{/if}</div>
+    <div class="have"><b class="mark qty">×{r.quantity.toLocaleString("en")}</b>{#if spareOf(r) && spare(r) > 0}<span class="dim small" title={why(r)}>{spare(r) === r.quantity ? "all spare" : `${spare(r).toLocaleString("en")} spare`}</span>{/if}{#if otherRanks(r)}<span class="dim small" title="The same {r.kind} held at other ranks: each rank is a card of its own">{r.usedUp ? "" : `at R${r.rank}, `}{otherRanks(r)}</span>{/if}{#if r.usedUp}<span class="tag" title={USED_UP}>used up</span>{:else if r.rank && r.maxRank}<span class="tag" class:ok={r.rank >= r.maxRank}>{r.rank >= r.maxRank ? "maxed" : `R${r.rank}`}</span>{/if}</div>
     {#if priceOf(r) != null || r.ducats}
       <div class="vals">
         {#if priceOf(r) != null}<span><span class="register">Each</span><P v={priceOf(r)} dim /></span>{/if}
@@ -248,7 +250,7 @@
   {@const s = spareOf(r)}
   {@const price = s?.price ?? r.price}
   <p class="small dim">
-    {r.quantity} held{r.rank != null ? ` at rank ${r.rank}` : ""}{price != null ? ` · ${price}p each on warframe.market` : " · no market price"}{#if s}{" · "}you keep {s.keep}, can spare {s.spare}{/if}{#if s?.heldAs}{" · "}listed as {s.name} (the game calls it {s.heldAs}){/if}
+    {r.quantity} held{r.usedUp ? ", used up" : r.rank != null ? ` at rank ${r.rank}` : ""}{price != null ? ` · ${price}p each on warframe.market` : " · no market price"}{#if s}{" · "}you keep {s.keep}, can spare {s.spare}{/if}{#if s?.heldAs}{" · "}listed as {s.name} (the game calls it {s.heldAs}){/if}
   </p>
   {#if s && (s.tradesPerDay ?? 1) > 0}<div class="hist"><PriceHistory name={s.name} unique={r.kind === "relic" || s.type === "Veiled riven" ? null : r.unique} rank={r.rank} subtype={r.subtype} height={130} known={price != null || perDay(r) != null} /></div>{/if}
   {#if s}<p class="small why">{s.keep ? `Kept: ${s.why}.` : `${s.why}.`}{#if s.crack != null && r.kind === "relic"}{" "}A crack is worth about {Math.round(s.crack * 10) / 10}p on average.{/if}</p>{/if}

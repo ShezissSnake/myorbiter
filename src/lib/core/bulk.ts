@@ -278,11 +278,13 @@ export function sellTargets(m: Model, rules: PlanRules, advice: DucatOptions, in
       const best = mod.ranks[0];
       const installed = mod.ranks.reduce((n, x) => n + (x.installed ?? 0), 0);
       const lich = !!mod.keptFor;
+      // A Requiem mod's used-up copies are said apart: they are neither kept nor spare.
+      const copies = mod.usedUp ? `${mod.total} copies that can still be used (${mod.usedUp} used up, not counted)` : `${mod.total} copies`;
       const why = lich
-        ? `${mod.total} copies: ${mod.keptFor!.split(":")[0].replace(/^\d+ kept/, `${k} kept`)}`
+        ? `${copies}: ${mod.keptFor!.split(":")[0].replace(/^\d+ kept/, `${k} kept`)}`
         : k === 2 && !installed
-          ? `${mod.total} copies: your best (R${best?.rank ?? 0}) and one to give away kept`
-          : `${mod.total} copies: ${k} kept${installed ? `, ${installed} of them installed in a build` : `, your best (R${best?.rank ?? 0}) counted`}`;
+          ? `${copies}: your best (R${best?.rank ?? 0}) and one to give away kept`
+          : `${copies}: ${k} kept${installed ? `, ${installed} of them installed in a build` : `, your best (R${best?.rank ?? 0}) counted`}`;
       const label = fam ? (fam === "galvanized" && /^Archon /.test(mod.name) ? "Archon" : FAMILY_WORD[fam]) : null;
       for (const x of spares) {
         out.push({
@@ -974,6 +976,12 @@ export function provenSpare(c: SpareContext, kind: BulkKind, it: MarketItem, ran
     const installed = mod.ranks.filter(at).reduce((n, r) => n + (r.installed ?? 0), 0);
     const lich = /\/Immortal\/Antivirus/.test(mod.unique) ? "Antivirus mods are kept while Coda weapons are left to master" : "Requiem mods are kept while Kuva and Tenet weapons are left to master";
     const usual = keep === MOD_KEEP;
+    // A Requiem mod above rank 0 has spent charges (requiemUsedUp): only whole copies are offered.
+    const spent = mod.charges && it.maxRank != null && (rank ?? 0) > 0;
+    if (spent) {
+      const short = "a Requiem mod is sold only whole, unranked: a ranked copy has charges spent";
+      return { spare: 0, kept: "every copy at this rank", short, cap: 0 };
+    }
     const short = mod.keptFor
       ? keep === LICH_KEEP_ALL
         ? `${lich.split(" are kept")[0]} are all kept: which lich weapons you have left isn't known`
