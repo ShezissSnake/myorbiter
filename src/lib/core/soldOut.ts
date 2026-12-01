@@ -65,7 +65,8 @@ export const NO_LONGER_LISTED = "it's no longer listed (already sold or removed)
 export function soldFailure(why: string): SoldFailure {
   const w = errorText(why).trim();
   if (w === NO_LONGER_LISTED) return "gone";
-  // Rejected after an answer carries its HTTP status first; the ones without are MyOrbiter's own checks, before sending.
+  // Rejected after an answer carries its HTTP status first. For a Sold, the ones without are MyOrbiter's own checks,
+  // before sending (the sign-in also writes three without one, after an answer; they never come here).
   // A 4xx is a refusal; a 5xx (a server or gateway error) may come after the change was made.
   if (SOLD_SERVER_ERROR.test(w)) return "unclear";
   if (SOLD_REFUSED.test(w) || SOLD_SIGN_IN_REFUSED.test(w)) return "refused";
