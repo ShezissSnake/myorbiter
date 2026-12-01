@@ -171,7 +171,6 @@ const SWITCHES: { name: string; put: (v: unknown) => Record<string, unknown>; ge
   { name: "buildsFromNox", put: (v) => ({ buildsFromNox: v }), get: (s) => s.buildsFromNox, damaged: false },
   { name: "side.on", put: (v) => ({ side: { on: v } }), get: (s) => s.side.on, damaged: false },
   { name: "overlay.reward", put: (v) => ({ overlay: { reward: v } }), get: (s) => s.overlay.reward, damaged: false },
-  { name: "overlay.kiosk", put: (v) => ({ overlay: { kiosk: v } }), get: (s) => s.overlay.kiosk, damaged: false },
   { name: "overlay.riven", put: (v) => ({ overlay: { riven: v } }), get: (s) => s.overlay.riven, damaged: false },
   { name: "notifyOptions.toasts", put: (v) => ({ notifyOptions: { toasts: v } }), get: (s) => s.notifyOptions.toasts, damaged: false },
   { name: "notifyOptions.desktop", put: (v) => ({ notifyOptions: { desktop: v } }), get: (s) => s.notifyOptions.desktop, damaged: false },
@@ -188,14 +187,14 @@ for (const w of SWITCHES) {
   });
 }
 
-test("each of the nine switches keeps a real true and a real false", async () => {
+test("each of the eight switches keeps a real true and a real false", async () => {
   for (const w of SWITCHES) {
     assert.equal(w.get(await load(w.put(true))), true, `${w.name}: true`);
     assert.equal(w.get(await load(w.put(false))), false, `${w.name}: false`);
   }
 });
 
-test("each of the nine switches, missing from a file or in a group that is not an object, reads as before: on", async () => {
+test("each of the eight switches, missing from a file or in a group that is not an object, reads as before: on", async () => {
   for (const w of SWITCHES) {
     assert.equal(w.get(await load({ tab: "home" })), true, `${w.name}: a file without it`);
     const path = w.name.split(".");
@@ -207,16 +206,26 @@ test("each of the nine switches, missing from a file or in a group that is not a
   }
 });
 
-test("no settings file at all, and a damaged file moved aside, give the nine their usual values", async () => {
+test("no settings file at all, and a damaged file moved aside, give the eight their usual values", async () => {
   const usual = SWITCHES.map((w) => w.get(defaultSettings()));
   (globalThis as { localStorage?: unknown }).localStorage = { getItem: () => null, setItem: () => {} };
   const fresh = await loadSettings();
   assert.deepEqual(SWITCHES.map((w) => w.get(fresh)), usual, "no file");
-  const off = JSON.stringify({ buildsFromNox: false, side: { on: false }, overlay: { reward: false, kiosk: false, riven: false } });
+  const off = JSON.stringify({ buildsFromNox: false, side: { on: false }, overlay: { reward: false, riven: false } });
   (globalThis as { localStorage?: unknown }).localStorage = { getItem: (k: string) => (k === DAMAGED_SETTINGS_KEY ? "1" : off), setItem: () => {} };
   const aside = await loadSettings();
   assert.equal(aside.movedAside, DAMAGED_SETTINGS_NAME);
   assert.deepEqual(SWITCHES.map((w) => w.get(aside)), usual, "moved aside");
+});
+
+test("a file from before the kiosk overlay left loads without it: its switch is dropped, the other overlays keep theirs", async () => {
+  for (const kiosk of [true, false, "x", null]) {
+    const s = await load({ overlay: { reward: false, kiosk, riven: true, rivenKey: "F9" } });
+    assert.deepEqual(Object.keys(s.overlay).sort(), ["reward", "riven", "rivenKey", "show"], JSON.stringify(kiosk));
+    assert.equal(s.overlay.reward, false);
+    assert.equal(s.overlay.riven, true);
+    assert.equal(s.overlay.rivenKey, "F9");
+  }
 });
 
 test("every reward weight the sliders offer loads as saved", async () => {
