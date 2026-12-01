@@ -13,7 +13,7 @@ path beside each.
 | What | Where it goes | When |
 | --- | --- | --- |
 | The game's memory, read only | your login session goes to Digital Extremes, for your inventory; the rest stays on your PC | only in Full mode, which is off until you choose it |
-| Pictures of the game's screen (the monitor it's on, its own window, or whole monitors, by system: below), captured and read on your PC | the pictures stay on your PC; the item names on them are priced on warframe.market | in TennoScope's Overlay mode (what the first start's "Not now" picks) and Full mode, during void fissure missions and at Baro's kiosk |
+| Pictures of the game's screen (the monitor it's on, its own window, or whole monitors, by system: below), captured and read on your PC | the pictures stay on your PC; the item names on them are priced on warframe.market | in TennoScope's Overlay mode (what the first start's "Not now" picks) and Full mode, during void fissure missions |
 | Running programs' names; on Linux, the memory maps of Chromium-based apps while the game is closed | stays on your PC | while TennoScope watches for the game, to find it and its launcher |
 | The game's log (`EE.log`) | a trade that sold one of your listings marks it sold on warframe.market (off unless you turn it on); each player you traded with in the last 24 hours, whatever the trade, gets +rep there, a review in your name, unless they aren't on it or already have a review from you (off unless you turn it on, whether or not sales are marked); the names of players you trade with or who whisper you are looked up there, and appear in your Discord notifications if you set them up; the rest stays on your PC | while MyOrbiter runs, on PC |
 | Order books, prices, the live feed of new orders; signed in: your profile, orders, auctions, chats, status and your changes | warframe.market | while MyOrbiter runs (below) |
@@ -64,8 +64,9 @@ Until a mode is chosen, TennoScope runs in Companion mode and doesn't look at th
 for one corner: it looks for the game's window to show MyOrbiter's riven cycle over it (below). In
 Overlay mode (the first-run "Not now", or Full mode turned off), and in Full mode, it reads the
 game's log and captures the game's screen: every 2 seconds during a void fissure mission (from when
-the log shows the relics loaded until the reward screen closes, at most 45 minutes), more often
-once the cards show, and at Baro's kiosk.
+the log shows the relics loaded until the reward screen closes, at most 45 minutes), and more often
+once the cards show. Nothing is drawn over the inventory or Baro's kiosk, and neither screen is
+read.
 
 While the game runs, in Overlay and in Full mode, TennoScope also looks for the game's window, and
 not only when it captures: about every 3 seconds for the status it gives MyOrbiter, about every
@@ -79,7 +80,7 @@ The riven cycle's overlay is the corner: in every mode, Companion included, Tenn
 MyOrbiter's request for it every 0.7 seconds, and while MyOrbiter asks for it (only with that
 overlay on in MyOrbiter, and for at most two minutes per request), TennoScope looks for the game's
 window to place it: once when the request comes, then about every 2.8 seconds for as long as the
-overlay isn't showing (on Linux it shows only once it knows where the game is: its window found, or where a reward screen or Baro's kiosk was last read). These looks read
+overlay isn't showing (on Linux it shows only once it knows where the game is: its window found, or where a reward screen was last read). These looks read
 the same window titles, and on Linux run `xwininfo` the same way.
 
 What is captured depends on the system:
@@ -158,7 +159,7 @@ the downloads), prints everything MyOrbiter reads from the log.
 TennoScope reads the same log, only in Overlay and Full mode and only while the game runs (ten
 times a second, a hundred while a reward screen is open): for the inventory sync, the reward screen
 (the squad's relics, the screen opening and closing, the rewards, and the squad's account ids,
-which nothing uses any more), and when Baro's Ducat Kiosk opens and closes. Its own bug report can
+which nothing uses any more). Its own bug report can
 save a copy of the log on this computer, only if you ask for it, in `reports/` in TennoScope's
 folder (the five newest reports kept). Only IPv4 addresses, IPv6 addresses written in full and e-mail addresses are removed from that copy; the rest of the log stays in it, IPv6 addresses written short (with `::`), other players'
 names, the squad's account ids, your trades and the log's first lines (the game's command line,
