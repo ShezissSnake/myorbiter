@@ -190,15 +190,13 @@ export interface OverlayShow { mastered: boolean; vault: boolean; set: boolean; 
 export interface OverlaySettings {
   /** The fissure reward screen's overlay. */
   reward: boolean;
-  /** Baro's Ducat Kiosk overlay. */
-  kiosk: boolean;
   /** A riven being cycled: both rolls and which to keep, over the game. */
   riven: boolean;
   /** The riven key ("Ctrl+Shift+R"): pressed in game, TennoScope reads the inventory. Empty: none. */
   rivenKey: string;
   show: OverlayShow;
 }
-export const defaultOverlay = (): OverlaySettings => ({ reward: true, kiosk: true, riven: true, rivenKey: "", show: { mastered: true, vault: true, set: true, plat: true, ducats: true, pick: true } });
+export const defaultOverlay = (): OverlaySettings => ({ reward: true, riven: true, rivenKey: "", show: { mastered: true, vault: true, set: true, plat: true, ducats: true, pick: true } });
 
 export interface Settings {
   advice: AdviceSettings;
@@ -1118,7 +1116,7 @@ export async function loadSettings(): Promise<Settings> {
     advice: adviceOf(raw?.advice, base.advice),
     // `forma` came later: settings saved before it get the default (3p).
     pick: pickOf(raw?.pick, base.pick),
-    overlay: { reward: switchOf(raw?.overlay, "reward", base.overlay.reward), kiosk: switchOf(raw?.overlay, "kiosk", base.overlay.kiosk), riven: switchOf(raw?.overlay, "riven", base.overlay.riven), rivenKey: typeof raw?.overlay?.rivenKey === "string" ? raw.overlay.rivenKey.slice(0, 40) : "", show: flagsOf(raw?.overlay?.show, base.overlay.show) },
+    overlay: { reward: switchOf(raw?.overlay, "reward", base.overlay.reward), riven: switchOf(raw?.overlay, "riven", base.overlay.riven), rivenKey: typeof raw?.overlay?.rivenKey === "string" ? raw.overlay.rivenKey.slice(0, 40) : "", show: flagsOf(raw?.overlay?.show, base.overlay.show) },
     tennoscope: flagsOf(raw?.tennoscope, base.tennoscope),
     // "Your listings" was one switch before it was split: off stays off for all three.
     // Settings from before the quieter defaults: the kinds that now start off are switched off, once.
