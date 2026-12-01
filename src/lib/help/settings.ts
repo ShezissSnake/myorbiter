@@ -226,7 +226,6 @@ const SETTINGS_GAME: Walkthrough = {
         "Fissure reward screen: under each card, its worth and whether to take it.",
         "The chips pick what cards show: mastered, vaulted, set parts, plat, ducats, MyOrbiter's pick.",
         "Cycling a riven: both rolls graded side by side, and which to keep.",
-        "Baro's Ducat Kiosk: each Prime part's plat, or how many more you need.",
       ],
       shot: {
         open: "settings",
@@ -236,7 +235,6 @@ const SETTINGS_GAME: Walkthrough = {
           { at: `${sec("settings.overlays")} ${sw("settings.overlay-reward")}`, is: "n", n: 1, from: "corner" },
           { at: `${sec("settings.overlays")} > .shows`, is: "n", n: 2, from: "corner" },
           { at: `${sec("settings.overlays")} ${sw("settings.overlay-riven")}`, is: "n", n: 3, from: "corner" },
-          { at: `${sec("settings.overlays")} ${sw("settings.overlay-kiosk")}`, is: "n", n: 4, from: "corner" },
         ],
       },
     },
