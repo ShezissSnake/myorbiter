@@ -222,10 +222,27 @@ const knownOffLine = (l) => KNOWN_OFF_LINE.some((k) => k.size === l.size && (l.v
  * finding's own shape; any other finding in the same view still fails the sweep.
  */
 const TABLE_ROW_UNNAMED = ["Relics", "Mastery", "Inventory", "Prime parts", "Sets", "Mods", "Arcanes", "Rivens", "Browse market"];
+/** The demo's relics whose name Relics' table cuts off at the smallest window: each name's four boxes. */
+const RELIC_NAMES_CUT = ["Meso N11", "Meso N2", "Meso D9", "Meso K9", "Meso Y2", "Requiem I", "Requiem III", "Requiem IV"].flatMap((n) =>
+  ["span.named", "span.txt", "span.line", "span.name-mark.keep"].map((el) => [`${el} "${n}"`, `td "${n}"`]),
+);
+const RESURGENCE_CUT = [`span.cart.resurgence "Vaulted, but Varzia has it in Prime Resurgence right now"`, `td "Resurgence"`];
+/** Relics' table cut off, as found on `main`: each element by the cell that cuts it, by window size. */
+const RELICS_TABLE_CUT = {
+  "900×500": [
+    ...RELIC_NAMES_CUT,
+    RESURGENCE_CUT,
+    [`span.cart.farmable "At least one relic that drops it is in the current drop tabl"`, `td "Farmable"`],
+    [`span.gain.big "+5.2100%"`, `td.right "+5.2100%"`],
+    [`span.pct "100%"`, `td.right "+5.2100%"`],
+  ],
+  "1280×800": [RESURGENCE_CUT],
+};
 const KNOWN_FAULTS = [
   // Waiting for its fix: Relics' table is too narrow at the smallest window for its relic names, its
-  // Resurgence and Farmable tags and a gain figure, which its cells cut off (and the Resurgence tag at 1280×800).
-  { kind: "clipped", view: "Relics: Table", sizes: ["900×500", "1280×800"], is: (f) => f.kind === "cut off" && /^td\b/.test(f.by ?? "") },
+  // Resurgence and Farmable tags and a gain figure, which its cells cut off (and the Resurgence tag at
+  // 1280×800). Only these elements, by these cells: any other cut-off in the view fails the sweep.
+  { kind: "clipped", view: "Relics: Table", sizes: Object.keys(RELICS_TABLE_CUT), is: (f) => f.kind === "cut off" && RELICS_TABLE_CUT[f.size].some(([el, by]) => f.element === el && f.by === by) },
   // Waiting for its fix: a table's clickable row (ui/Table.svelte) takes focus with no accessible name.
   ...TABLE_ROW_UNNAMED.map((page) => ({ kind: "keyboard", view: `${page}: Table`, sizes: ["1280×800"], is: (f) => /^tr(\.[\w-]+)*\.clickable in table\b/.test(f.element) && f.reason === "no accessible name" })),
 ];
@@ -234,7 +251,7 @@ const knownPassed = [];
 /** Whether a finding of a kind is a known fault (KNOWN_FAULTS); noted if it is. */
 const knownFault = (kind, f) => {
   const k = KNOWN_FAULTS.find((x) => x.kind === kind && x.view === f.view && x.sizes.includes(f.size) && x.is(f));
-  if (k) knownPassed.push({ kind, ...f });
+  if (k) knownPassed.push({ ...f, kind, found: f.kind });
   return !!k;
 };
 
@@ -1301,8 +1318,7 @@ function optionsOf(group, { option, chosen }) {
  * has had its time to draw, no page error shows in its place; then the starting option is picked
  * again, so the rest of the walk sees the page as before (a list page's layout is kept per page in
  * localStorage, `orbiter-layout-<id>`). A view that doesn't come is listed by page and view. One
- * level only: a row drawn by
- * one of these views isn't followed.
+ * level only: a row drawn by one of these views isn't opened, and is named in the summary.
  */
 async function pageViews(p, size, page, look, within = ".pane.shown") {
   const began = Date.now();
@@ -1622,10 +1638,10 @@ try {
   for (const f of helpUnknown) console.log(`UNKNOWN HELP ${f.size} ${f.view}: "${f.part}" is in no walk-through`);
   for (const [part, view] of [...helpPending].sort()) console.log(`PENDING HELP ${view}: "${part}" opens a page that isn't written`);
   console.log(`${missingSeen.size} parts without a "?", ${helpUnknown.length} unknown, ${helpPending.size} pending, ${helpMarks} "?" seen`);
-  // The window's line that something went wrong: an error outside a page, which a page error above may say more of.
   // Known faults on `main` passed over, each waiting for its fix (KNOWN_FAULTS).
-  for (const f of knownPassed) console.log(`known fault ${f.kind} ${f.size} ${f.view}: ${f.kind === "keyboard" ? `${f.element}: ${f.reason}` : `${f.kind}: ${f.element}${f.by ? ` by ${f.by}` : ""}`}`);
+  for (const f of knownPassed) console.log(`known fault ${f.kind} ${f.size} ${f.view}: ${f.kind === "keyboard" ? `${f.element}: ${f.reason}` : `${f.found}: ${f.element}${f.by ? ` by ${f.by}` : ""}`}`);
   console.log(`${knownPassed.length} known faults passed over, each waiting for its fix`);
+  // The window's line that something went wrong: an error outside a page, which a page error above may say more of.
   tellWentWrong();
   tellViews();
   if (keys) {
