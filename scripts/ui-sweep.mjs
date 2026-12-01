@@ -28,10 +28,14 @@
 // (keyboardExtras). In every view each walk looks at, the window's line that something went wrong
 // (App.svelte's `[data-banner="frame-failed"]`, shown for an error outside a page) is a finding with
 // the view's name (lineShows), as it is in the views the sorting and keyboard-count checks visit.
-// A page that offers views by a tab row (role tab: Mastery, Sets, Arcanes, Planner) has each of
-// them opened too, on both walks, and looked at as a page, named "<page>: <view>" (pageViews); the
-// summary says how many were opened, by page, and a tab whose view doesn't come is listed by page
-// and view and fails the sweep. Filters (radio groups) are not views and are left as they are.
+// Every view a page offers by a tab (role tab: Mastery, Sets, Arcanes, Planner) or by a view switch
+// (a radio group whose options are a list page's Cards and Table, or Settings' General and
+// Notifications: VIEW_SWITCHES) is opened too, on both walks, and looked at as a page, named
+// "<page>: <view>" (pageViews); the other radio groups are filters or kept choices and are left as
+// they are. The summary says how many views were opened, by page; a view that doesn't come (its
+// option not chosen after a click, its row not drawn, or the page's error in its place) is printed
+// as it happens, by page and view, and fails the sweep. A page or view showing its own error ("This
+// page hit an error", App.svelte's `.pagefail`) is a finding too (pageFails).
 // Exits 1 when it finds any of these.
 //
 //   npm run sweep [-- --port 1432] [-- --out <folder>] [-- --only 1280x800] [-- --coverage]
@@ -1185,43 +1189,85 @@ async function footItem(p, name) {
 }
 
 /**
- * The controls a page offers its views by, found by their role: each tab of a tab row
- * (ui/Tabs.svelte: Mastery, Sets, Arcanes, Planner, and any page that has one), and whether one
- * is the view shown. A radio group (ui/Seg.svelte) is a filter or a choice that is kept, not a
- * view, and is left out.
+ * The controls a page offers its views by, found by their role. Each tab of a tab row
+ * (role tab: ui/Tabs.svelte on Mastery, Sets, Arcanes and Planner, Builds' Investment row once an
+ * item is picked) is a view. A radio group (ui/Seg.svelte) is a view switch only when its options
+ * are one of VIEW_SWITCHES (a list page's Cards and Table, Settings' General and Notifications);
+ * every other radio group is a filter or a kept choice (squad, span, rank by…) and is left as it is.
  */
-const VIEW_ROLES = [{ group: "tablist", option: "tab", chosen: "aria-selected" }];
-/** The views opened by their tab, by page (one count for every window size and walk). */
+const VIEW_ROLES = [
+  { group: "tablist", option: "tab", chosen: "aria-selected" },
+  { group: "radiogroup", option: "radio", chosen: "aria-checked", switches: true },
+];
+/** The radio groups that switch a view, by their options' names, in order. */
+const VIEW_SWITCHES = [["Cards", "Table"], ["General", "Notifications"]];
+/** The views opened by their tab or switch, by page (one count for every window size and walk). */
 const viewsOpened = new Map();
-/** The views whose tab didn't take the click, by window size, page and view: not looked at. */
+/** The views that couldn't be opened, by window size, page and view, and why: not counted as opened. */
 const viewsMissed = [];
 /** The time spent opening those views and looking at them (ms), for the run's cost. */
 let viewsTime = 0;
+/** Notes a view that couldn't be opened, printed at once so a run that stops later keeps it. */
+function viewMissed(size, page, view, why) {
+  viewsMissed.push({ size: `${size.w}×${size.h}`, page, view, why });
+  console.log(`VIEW NOT OPENED ${size.w}×${size.h} ${view}: ${why}`);
+}
+/** The views that showed a page's own error ("This page hit an error", App.svelte's `.pagefail`). */
+const pageFailed = [];
+/** Whether the window shows a page's error now, in place of the page or view. */
+const failsNow = async (p) => (await p.locator(".pagefail").filter({ visible: true }).count()) > 0;
+/** Notes the view, and prints it at once, when the window shows a page's error after its look. */
+async function pageFails(p, size, view) {
+  if (!(await failsNow(p))) return;
+  pageFailed.push({ size: `${size.w}×${size.h}`, view });
+  console.log(`PAGE ERROR ${size.w}×${size.h} ${view}: the page shows "This page hit an error"`);
+}
 
 /**
- * Opens each view the page shown offers by a tab (VIEW_ROLES), other than the one it starts on,
- * and looks at it as at a page, named "<page>: <view>"; then picks the starting view again, so
- * the rest of the walk sees the page as before. A tab whose view doesn't come is listed by page
- * and view. One level only: a tab row drawn by one of these views isn't followed.
+ * Runs in the page: each option of a group, by a name that tells it from the others, and whether
+ * it is the one chosen. The name is its own label: its aria-label for an icon-only option, else
+ * the text of its first part that is not hidden from a screen reader (a tab's label without its
+ * count, Builds' tier name without its marks), else its whole text, else its title; and failing
+ * all of these, its place in the named row ("Investment, 2 of 3").
  */
-async function pageViews(p, size, page, look) {
+function optionsOf(group, { option, chosen }) {
+  const els = [...group.querySelectorAll(`[role=${option}]`)];
+  const text = (e) => (e?.textContent ?? "").replace(/\s+/g, " ").trim();
+  return els.map((e, i) => {
+    const part = [...e.children].find((c) => c.getAttribute("aria-hidden") !== "true" && text(c));
+    const name = (!text(e) && e.getAttribute("aria-label")) || text(part) || text(e) || e.getAttribute("aria-label") || (e.getAttribute("title") ?? "").slice(0, 40);
+    return { name: name || `${group.getAttribute("aria-label") || "unnamed row"}, ${i + 1} of ${els.length}`, on: e.getAttribute(chosen) === "true" };
+  });
+}
+
+/**
+ * Opens each view the shown page (or the sheet, `within`) offers by a tab or a view switch
+ * (VIEW_ROLES), other than the one it starts on, and looks at it as at a page, named
+ * "<page>: <view>". A view counts as opened once its option shows as chosen and, after the page
+ * has had its time to draw, no page error shows in its place; then the starting option is picked
+ * again, so the rest of the walk sees the page as before (a list page's layout is kept in the
+ * settings). A view that doesn't come is listed by page and view. One level only: a row drawn by
+ * one of these views isn't followed.
+ */
+async function pageViews(p, size, page, look, within = ".pane.shown") {
   const began = Date.now();
   try {
     for (const role of VIEW_ROLES) {
-      const groups = p.locator(`.pane.shown [role=${role.group}]`);
+      const groups = p.locator(`${within} [role=${role.group}]`);
       for (let g = 0, n = await groups.count(); g < n; g++) {
         const group = groups.nth(g);
+        const named = await group.evaluate(optionsOf, role);
+        if (role.switches && !VIEW_SWITCHES.some((s) => s.length === named.length && s.every((x, i) => x === named[i].name))) continue;
+        const row = (await group.getAttribute("aria-label")) ?? named.map((o) => o.name).join("/");
         if (!(await group.isVisible())) {
-          viewsMissed.push({ size: `${size.w}×${size.h}`, page, view: `${page}: its row of ${role.option}s (${(await group.getAttribute("aria-label")) ?? "unnamed"})`, why: "isn't drawn" });
+          viewMissed(size, page, `${page}: its row ${row}`, "isn't drawn");
           continue;
         }
-        const options = group.locator(`[role=${role.option}]`);
-        const named = await options.evaluateAll((els, chosen) => els.map((e) => ({
-          name: (e.querySelector("span")?.textContent ?? e.getAttribute("aria-label") ?? e.textContent ?? "").replace(/\s+/g, " ").trim(),
-          on: e.getAttribute(chosen) === "true",
-        })), role.chosen);
+        // The row is marked while its views are opened: the rows drawn can change with the view.
+        await group.evaluate((e) => e.setAttribute("data-sweep-row", ""));
+        const options = p.locator(`[data-sweep-row] [role=${role.option}]`);
         const start = named.findIndex((o) => o.on);
-        // Picks one option and waits for it to show as chosen (Tabs.svelte changes the view a frame later).
+        // Picks one option and waits for it to show as chosen (Tabs.svelte and Seg.svelte change the view a frame later).
         const pick = async (i) => {
           await options.nth(i).click({ timeout: 5000 });
           for (let t = 0; t < 20; t++) {
@@ -1232,42 +1278,47 @@ async function pageViews(p, size, page, look) {
         };
         for (const [i, o] of named.entries()) {
           if (i === start) continue;
-          const view = `${page}: ${o.name || `view ${i + 1}`}`;
+          const view = `${page}: ${o.name}`;
           if (!(await pick(i).catch(() => false))) {
-            viewsMissed.push({ size: `${size.w}×${size.h}`, page, view, why: "didn't show as chosen after its click" });
+            viewMissed(size, page, view, "didn't show as chosen after its click");
             continue;
           }
           await pause(p, 2500);
+          // Drawn, or the page's error in its place (which the look lists as a finding of its own too).
+          if (await failsNow(p)) viewMissed(size, page, view, "shows the page's error instead");
+          else viewsOpened.set(page, (viewsOpened.get(page) ?? 0) + 1);
           await look(p, size, view);
-          viewsOpened.set(page, (viewsOpened.get(page) ?? 0) + 1);
         }
         if (start >= 0 && named.length > 1) {
-          if (!(await pick(start).catch(() => false))) viewsMissed.push({ size: `${size.w}×${size.h}`, page, view: `${page}: ${named[start].name}`, why: "didn't show as chosen when picked again, so the rest of the walk may see another view" });
+          if (!(await pick(start).catch(() => false))) viewMissed(size, page, `${page}: ${named[start].name}`, "didn't show as chosen when picked again, so the rest of the walk may see another view");
           await pause(p, 1500);
         }
+        await p.locator("[data-sweep-row]").evaluateAll((els) => els.forEach((e) => e.removeAttribute("data-sweep-row")));
       }
     }
   } finally {
     viewsTime += Date.now() - began;
   }
 }
-/** Lists the views opened by their tab and the ones that didn't open. */
+/** The summary of the views opened by their tab or switch, of the ones that didn't open, and of page errors. */
 function tellViews() {
-  for (const m of viewsMissed) console.log(`VIEW NOT OPENED ${m.size} ${m.view}: ${m.why}`);
   const by = [...viewsOpened].map(([page, n]) => `${page} ${n}`).join(", ");
   const pages = [...new Set(viewsMissed.map((m) => m.page))];
-  console.log(`${[...viewsOpened.values()].reduce((a, b) => a + b, 0)} views opened by their tab (${by || "none"}), ${viewsMissed.length} not opened${pages.length ? ` (on ${pages.join(", ")})` : ""}, ${Math.round(viewsTime / 1000)} s spent on them`);
+  console.log(`${[...viewsOpened.values()].reduce((a, b) => a + b, 0)} views opened by their tab or switch (${by || "none"}), ${viewsMissed.length} not opened${pages.length ? ` (on ${pages.join(", ")})` : ""}, ${Math.round(viewsTime / 1000)} s spent on them`);
+  console.log(`${pageFailed.length} views showing a page's error`);
 }
 
 /** Every view of the demo at one size, `look` called on each. Settings is one view per section
  *  (scrolled into view), or one view when `settingsOnce` (the keyboard walk: its Tab order is the
  *  same whichever section is in view). */
 async function walk(size, lookAt, { settingsOnce = false, widePictures = true } = {}) {
-  // Each view looked at is also read for the window's line that something went wrong, once its
-  // look is done: what the look itself raised is read too, the last view of each page's included.
+  // Each view looked at is also read for the window's line that something went wrong, and for a
+  // page's own error ("This page hit an error"), once its look is done: what the look itself raised
+  // is read too, the last view of each page's included.
   const look = async (p, size, view) => {
     await lookAt(p, size, view);
     await lineShows(p, size, view);
+    await pageFails(p, size, view);
   };
   const p = await open(size);
   const labels = await p.locator("button.nav").evaluateAll((els) => els.map((e) => e.querySelector(".lbl")?.textContent?.trim() ?? ""));
@@ -1301,6 +1352,9 @@ async function walk(size, lookAt, { settingsOnce = false, widePictures = true } 
       await look(p, size, `Settings: ${name}`);
     }
   }
+  // Settings' other part, behind its General and Notifications switch, from its top.
+  await p.locator(".sheet .body").evaluate((e) => e.scrollTo(0, 0)).catch(() => {});
+  await pageViews(p, size, "Settings", look, ".sheet");
   await p.keyboard.press("Escape");
   await pause(p, 600);
   // Notifications.
@@ -1519,10 +1573,11 @@ try {
   const cache = cacheEnd();
   for (const l of cache.lines) console.log(l);
   if (cache.failed || worldStateAsked.count || sortFindings.length || switchFindings.size || bugs.length || stretched.length || tagFindings.length || offLine.length || wideMissed.length || keyFindings.length || countFindings.length || targetFindings.length || menuTipFindings.length || headingFindings.length || nameFindings.length || missingSeen.size || helpUnknown.length || helpPending.size) process.exitCode = 1;
-  if (wentWrong.length || viewsMissed.length) process.exitCode = 1;
+  if (wentWrong.length || viewsMissed.length || pageFailed.length) process.exitCode = 1;
 } catch (e) {
   console.error(hidePaths(e instanceof Error ? e.message : e));
   if (wentWrong.length) tellWentWrong();
+  if (viewsOpened.size || viewsMissed.length || pageFailed.length) tellViews();
   process.exitCode = 2;
 } finally {
   await browser?.close();
