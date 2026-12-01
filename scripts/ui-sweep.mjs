@@ -28,6 +28,10 @@
 // (keyboardExtras). In every view each walk looks at, the window's line that something went wrong
 // (App.svelte's `[data-banner="frame-failed"]`, shown for an error outside a page) is a finding with
 // the view's name (lineShows), as it is in the views the sorting and keyboard-count checks visit.
+// A page that offers views by a tab row (role tab: Mastery, Sets, Arcanes, Planner) has each of
+// them opened too, on both walks, and looked at as a page, named "<page>: <view>" (pageViews); the
+// summary says how many were opened, by page, and a tab whose view doesn't come is listed by page
+// and view and fails the sweep. Filters (radio groups) are not views and are left as they are.
 // Exits 1 when it finds any of these.
 //
 //   npm run sweep [-- --port 1432] [-- --out <folder>] [-- --only 1280x800] [-- --coverage]
@@ -1180,6 +1184,81 @@ async function footItem(p, name) {
   await p.locator(`:is(.rail .foot, .moremenu) [data-item='${name}']`).first().click();
 }
 
+/**
+ * The controls a page offers its views by, found by their role: each tab of a tab row
+ * (ui/Tabs.svelte: Mastery, Sets, Arcanes, Planner, and any page that has one), and whether one
+ * is the view shown. A radio group (ui/Seg.svelte) is a filter or a choice that is kept, not a
+ * view, and is left out.
+ */
+const VIEW_ROLES = [{ group: "tablist", option: "tab", chosen: "aria-selected" }];
+/** The views opened by their tab, by page (one count for every window size and walk). */
+const viewsOpened = new Map();
+/** The views whose tab didn't take the click, by window size, page and view: not looked at. */
+const viewsMissed = [];
+/** The time spent opening those views and looking at them (ms), for the run's cost. */
+let viewsTime = 0;
+
+/**
+ * Opens each view the page shown offers by a tab (VIEW_ROLES), other than the one it starts on,
+ * and looks at it as at a page, named "<page>: <view>"; then picks the starting view again, so
+ * the rest of the walk sees the page as before. A tab whose view doesn't come is listed by page
+ * and view. One level only: a tab row drawn by one of these views isn't followed.
+ */
+async function pageViews(p, size, page, look) {
+  const began = Date.now();
+  try {
+    for (const role of VIEW_ROLES) {
+      const groups = p.locator(`.pane.shown [role=${role.group}]`);
+      for (let g = 0, n = await groups.count(); g < n; g++) {
+        const group = groups.nth(g);
+        if (!(await group.isVisible())) {
+          viewsMissed.push({ size: `${size.w}×${size.h}`, page, view: `${page}: its row of ${role.option}s (${(await group.getAttribute("aria-label")) ?? "unnamed"})`, why: "isn't drawn" });
+          continue;
+        }
+        const options = group.locator(`[role=${role.option}]`);
+        const named = await options.evaluateAll((els, chosen) => els.map((e) => ({
+          name: (e.querySelector("span")?.textContent ?? e.getAttribute("aria-label") ?? e.textContent ?? "").replace(/\s+/g, " ").trim(),
+          on: e.getAttribute(chosen) === "true",
+        })), role.chosen);
+        const start = named.findIndex((o) => o.on);
+        // Picks one option and waits for it to show as chosen (Tabs.svelte changes the view a frame later).
+        const pick = async (i) => {
+          await options.nth(i).click({ timeout: 5000 });
+          for (let t = 0; t < 20; t++) {
+            if ((await options.nth(i).getAttribute(role.chosen)) === "true") return true;
+            await pause(p, 100);
+          }
+          return false;
+        };
+        for (const [i, o] of named.entries()) {
+          if (i === start) continue;
+          const view = `${page}: ${o.name || `view ${i + 1}`}`;
+          if (!(await pick(i).catch(() => false))) {
+            viewsMissed.push({ size: `${size.w}×${size.h}`, page, view, why: "didn't show as chosen after its click" });
+            continue;
+          }
+          await pause(p, 2500);
+          await look(p, size, view);
+          viewsOpened.set(page, (viewsOpened.get(page) ?? 0) + 1);
+        }
+        if (start >= 0 && named.length > 1) {
+          if (!(await pick(start).catch(() => false))) viewsMissed.push({ size: `${size.w}×${size.h}`, page, view: `${page}: ${named[start].name}`, why: "didn't show as chosen when picked again, so the rest of the walk may see another view" });
+          await pause(p, 1500);
+        }
+      }
+    }
+  } finally {
+    viewsTime += Date.now() - began;
+  }
+}
+/** Lists the views opened by their tab and the ones that didn't open. */
+function tellViews() {
+  for (const m of viewsMissed) console.log(`VIEW NOT OPENED ${m.size} ${m.view}: ${m.why}`);
+  const by = [...viewsOpened].map(([page, n]) => `${page} ${n}`).join(", ");
+  const pages = [...new Set(viewsMissed.map((m) => m.page))];
+  console.log(`${[...viewsOpened.values()].reduce((a, b) => a + b, 0)} views opened by their tab (${by || "none"}), ${viewsMissed.length} not opened${pages.length ? ` (on ${pages.join(", ")})` : ""}, ${Math.round(viewsTime / 1000)} s spent on them`);
+}
+
 /** Every view of the demo at one size, `look` called on each. Settings is one view per section
  *  (scrolled into view), or one view when `settingsOnce` (the keyboard walk: its Tab order is the
  *  same whichever section is in view). */
@@ -1196,6 +1275,7 @@ async function walk(size, lookAt, { settingsOnce = false, widePictures = true } 
     await p.locator("button.nav", { hasText: label }).first().click();
     await pause(p, 2500);
     await look(p, size, label);
+    await pageViews(p, size, label, look);
   }
   // The folded sidebar's More menu, open (drawn over the page: nothing in it may be cut off). The
   // full sidebar shows every button in its foot and has no More.
@@ -1427,6 +1507,7 @@ try {
   console.log(`${missingSeen.size} parts without a "?", ${helpUnknown.length} unknown, ${helpPending.size} pending, ${helpMarks} "?" seen`);
   // The window's line that something went wrong: an error outside a page, which a page error above may say more of.
   tellWentWrong();
+  tellViews();
   if (keys) {
     for (const f of sortFindings) console.log(`SORT ${f}`);
     console.log(`${sortFindings.length} sort findings, ${sortsTried} sorts on Orders tried both ways of motion`);
@@ -1438,7 +1519,7 @@ try {
   const cache = cacheEnd();
   for (const l of cache.lines) console.log(l);
   if (cache.failed || worldStateAsked.count || sortFindings.length || switchFindings.size || bugs.length || stretched.length || tagFindings.length || offLine.length || wideMissed.length || keyFindings.length || countFindings.length || targetFindings.length || menuTipFindings.length || headingFindings.length || nameFindings.length || missingSeen.size || helpUnknown.length || helpPending.size) process.exitCode = 1;
-  if (wentWrong.length) process.exitCode = 1;
+  if (wentWrong.length || viewsMissed.length) process.exitCode = 1;
 } catch (e) {
   console.error(hidePaths(e instanceof Error ? e.message : e));
   if (wentWrong.length) tellWentWrong();
