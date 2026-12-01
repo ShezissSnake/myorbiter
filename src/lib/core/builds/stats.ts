@@ -16,12 +16,25 @@
 //
 // The reader fails closed: a line is turned into numbers only when every part of it is read, and
 // a stat is read only when its name is in STAT_NAMES. Anything else is "not counted", never
-// dropped and never guessed at. A few effects the text alone gets wrong are corrected by
-// EFFECT_EXCEPTIONS below, each entry with the effect's own words.
+// dropped and never guessed at. A word is found in the reader's tables only when the table itself
+// holds it (`has`), so a name every object inherits ("constructor", "__proto__") is never found.
+// A few effects the text alone gets wrong are corrected by EFFECT_EXCEPTIONS below, each entry
+// with the effect's own words.
+//
+// One line is read in part, on purpose: Arcane Crepuscular's "While invisible, gain +30% Ability
+// Strength and +3x Final Critical Damage." counts the strength and leaves the "+3x Final Critical
+// Damage" out (its note says so). A final critical multiplier is no stat the reader knows, and the
+// strength is the part a frame's numbers need. It is the one exception to "whole or not at all".
 //
 // Values are at max rank, as the item data keeps them. A stacking value is the value of one
 // stack; `fullValue` gives it at full stacks. How values add up into a build's numbers is not
 // here: that is the builds' numbers, which stand on this reader.
+//
+// For the stage that adds numbers up: Retribution's "+80 Electricity" is counted as a flat value,
+// but it follows a sentence about damage when the shield is struck by melee enemies, which may
+// govern it; it is not a weapon's "%" element. "Multishot cannot be modified" (Pistol and Primary
+// Acuity) and the sentences that convert damage ("Convert all base Physical Damage to ...",
+// "Converts all elemental damage ...") are not counted, and they limit no line beside them here.
 
 import { cleanText, effectLines } from "../describe";
 import type { CatalogItem } from "../types";
@@ -38,6 +51,11 @@ export type StatKey =
   | "punchThrough" | "projectileSpeed" | "beamRange" | "range" | "accuracy" | "weaponRecoil" | "zoom"
   | "headshotMultiplier" | "weakPointDamage" | "finisherDamage" | "slamAttackDamage" | "heavyAttackEfficiency" | "heavyAttackWindUp"
   | "comboDuration" | "initialCombo" | "comboCountChance";
+
+/** A table's own entry for a word, never one every object inherits ("constructor", "__proto__"). */
+function has<T>(table: Readonly<Record<string, T>>, word: string): T | undefined {
+  return Object.hasOwn(table, word) ? table[word] : undefined;
+}
 
 /**
  * The stat names the reader knows, lower-cased as the effect text writes them after the number.
@@ -110,14 +128,20 @@ export const STAT_NAMES: Readonly<Record<string, StatKey>> = {
 
 /**
  * Stat names with a doubling the text gives in brackets ("+60% Fire Rate (x2 for Bows)"): read as
- * the stat, with `doubledFor` naming where the value counts twice.
+ * the stat, with `doubledFor` naming where the value counts twice. That the value doubles there,
+ * on bows or on heavy attacks, is recalled from the game's rules and not checked in game; nothing
+ * here doubles it.
  */
 const DOUBLED: Readonly<Record<string, string>> = {
   "fire rate (x2 for bows)": "Bows",
   "critical chance (x2 for heavy attacks)": "Heavy Attacks",
 };
 
-/** Conditions the text puts after a stat ("+330% Damage while Invisible"), as a conditional line's trigger. */
+/**
+ * Conditions the text puts after a stat ("+330% Damage while Invisible"), as a conditional line's
+ * trigger. That "when Aiming" (Galvanized Scope and the like) holds only while aiming, apart from
+ * the trigger before it, is recalled and not checked in game.
+ */
 const CONDITIONS: Readonly<Record<string, string>> = {
   "when aiming": "When aiming",
   "while aim gliding": "While aim gliding",
@@ -175,6 +199,11 @@ type ExceptionRead = Omit<EffectLine, "text" | "exception">;
  * Effects whose text alone reads wrongly, by item name. Each entry has the line's own words (as
  * `readEffects` gives them in `text`) and how that line is read instead. A line whose words no
  * longer match is read from its text as any other.
+ *
+ * Recalled from the game's rules and not checked in game: that Power Donation's lost 30% shows in
+ * the player's own strength; that Growing Power raises the wearer's strength too, not only the
+ * squad's; that Molt Efficiency reaches its 36% in six steps of 6%; that Molt Vigor's unsigned 45%
+ * is a gain.
  */
 export const EFFECT_EXCEPTIONS: Readonly<Record<string, readonly { words: string; read: ExceptionRead }[]>> = {
   "Precision Intensify": [
@@ -227,6 +256,8 @@ const INLINE = /^((?:On|While|When) [^:]{1,60}):\s+(.+)$/;
 const STACKS = /\.? Stacks up to (\d+)x\.?$/;
 const SECONDS = new RegExp(String.raw` for (${NUM})s\.?$`);
 const CHANCE = new RegExp(String.raw`^(${NUM})% chance for (.+)$`);
+// A faction mod's "x1.3 Damage to Grineer": a multiplier on top of everything else, against that
+// faction only. Recalled from the game's rules and not checked in game.
 const FACTION = new RegExp(String.raw`^x(${NUM}) Damage to (Grineer|Corpus|Infested|Orokin|Murmur|Sentients?|Corrupted)$`);
 const PART = new RegExp(String.raw`^([+-])(${NUM})(%|s)? (.+)$`);
 
@@ -235,8 +266,8 @@ function readPart(part: string): EffectValue | null {
   const m = PART.exec(part.trim());
   if (!m) return null;
   const name = m[4].trim().toLowerCase();
-  const doubledFor = DOUBLED[name];
-  const stat = STAT_NAMES[doubledFor ? name.replace(/ \(x2 for [^)]+\)$/, "") : name];
+  const doubledFor = has(DOUBLED, name);
+  const stat = has(STAT_NAMES, doubledFor ? name.replace(/ \(x2 for [^)]+\)$/, "") : name);
   if (!stat) return null;
   const value = (m[1] === "-" ? -1 : 1) * num(m[2]);
   const unit = m[3] === "%" ? "%" : m[3] === "s" ? "s" : "flat";
@@ -260,7 +291,8 @@ function readBody(body: string): Omit<EffectLine, "kind" | "text"> | null {
     if (rest.toLowerCase().endsWith(` ${words}`)) { out.trigger = trigger; rest = rest.slice(0, -words.length - 1); break; }
   }
   const scope = / to ([A-Za-z ()]+)$/.exec(rest);
-  if (scope && SCOPES[scope[1].toLowerCase()]) { out.scope = SCOPES[scope[1].toLowerCase()]; rest = rest.slice(0, scope.index); }
+  const scopeName = scope ? has(SCOPES, scope[1].toLowerCase()) : undefined;
+  if (scope && scopeName) { out.scope = scopeName; rest = rest.slice(0, scope.index); }
   rest = rest.replace(/^Gain (?=[+-])/, "");
   for (const part of rest.split(" and ")) {
     const v = readPart(part);
@@ -273,7 +305,7 @@ function readBody(body: string): Omit<EffectLine, "kind" | "text"> | null {
 /** One line, with the trigger line before it if there was one. */
 function readLine(name: string, header: string | null, line: string): EffectLine {
   const text = header ? `${header}: ${line}` : line;
-  const fix = EFFECT_EXCEPTIONS[name]?.find((e) => e.words === text);
+  const fix = has(EFFECT_EXCEPTIONS, name)?.find((e) => e.words === text);
   if (fix) return { ...fix.read, text, exception: true };
   let trigger = header;
   let body = line;
@@ -301,9 +333,13 @@ export function effectEntries(item: Pick<CatalogItem, "maxStats">): string[][] {
 
 const NO_EFFECT = "A trigger with no effect after it.";
 const AFTER_UNKNOWN = "Follows a line ending in a colon that is not read, which may limit it.";
+const AFTER_EMPTY = "Follows a trigger line with nothing under it in its own entry, which may be its trigger.";
 const GROUP_DIFFERS = "Shares its trigger with other lines whose time, stacks or limits differ, so which of them applies to it is not known.";
 
 const uncounted = (l: EffectLine, note: string): EffectLine => ({ kind: "not-counted", text: l.text, values: [], note });
+// The limits compared are chance, stacks, time and weapons. A condition after the stat ("when
+// Aiming") is not part of them: it goes into that line's own trigger, so two lines under one
+// trigger where only one says "when Aiming" are both counted, each with its own trigger.
 const limits = (l: EffectLine) => JSON.stringify([l.chance, l.stacks, l.seconds, l.scope]);
 
 /**
@@ -323,13 +359,21 @@ function settleGroup(group: EffectLine[]): EffectLine[] {
  *
  * A trigger line ("On Kill:") is joined to the lines after it in the same entry, up to the next
  * trigger line, except a line the item data also gives as an entry of its own: an arcane repeats
- * its always-on lines that way (Primary Merciless's "+30% Reload Speed"). A line ending in a
- * colon that is not a trigger the reader knows makes the rest of its entry not counted.
+ * its always-on lines that way (Primary Merciless's "+30% Reload Speed"); that such a repeated
+ * line is always on is recalled and not checked in game. A line ending in a colon that is not a
+ * trigger the reader knows makes the rest of its entry not counted. A trigger line that ends its
+ * entry with nothing under it makes the lines of the entries after it not counted: the text
+ * doesn't say whether they are its.
  */
 export function readEffects(item: Pick<CatalogItem, "name" | "maxStats">): EffectLine[] {
   const own = new Set((item.maxStats ?? []).map(cleanText));
   const out: EffectLine[] = [];
+  let orphaned = false;
   for (const entry of effectEntries(item)) {
+    if (orphaned) {
+      for (const line of entry) out.push({ kind: "not-counted", text: line, values: [], note: AFTER_EMPTY });
+      continue;
+    }
     let header: string | null = null;
     let group: number[] = [];
     let blocked = false;
@@ -353,10 +397,14 @@ export function readEffects(item: Pick<CatalogItem, "name" | "maxStats">): Effec
       if (under) group.push(out.length);
       out.push(readLine(item.name, under ? header : null, line));
     }
+    if (header != null && !group.length && !blocked) orphaned = true;
     close();
   }
   return out;
 }
 
-/** A value at full stacks: one stack's value times the line's stacks (or the value as it is). */
+/**
+ * A value at full stacks: one stack's value times the line's stacks (or the value as it is). That
+ * stacks add up this way (Molt Augmented 0.24 x 250 = 60) is recalled and not checked in game.
+ */
 export const fullValue = (line: Pick<EffectLine, "stacks">, v: Pick<EffectValue, "value">): number => v.value * (line.stacks ?? 1);

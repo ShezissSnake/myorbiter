@@ -27,8 +27,21 @@ const close = (a: number, b: number) => Math.abs(a - b) < 1e-9;
 
 // The text as the game data writes it, split here on its own (not through the reader's helpers).
 const RAW_MARKUP = /<\/?[A-Z0-9_]+>/g;
+const cleanRaw = (l: string) => l.replace(RAW_MARKUP, "").replace(/[ \t]{2,}/g, " ").trim();
 const rawLines = (c: CatalogItem) =>
-  (c.maxStats ?? []).flatMap((e) => e.replace(RAW_MARKUP, "").split("\n")).map((l) => l.replace(/[ \t]{2,}/g, " ").trim()).filter((l) => l && l !== "+1 Arcane Revive");
+  (c.maxStats ?? []).flatMap((e) => e.replace(RAW_MARKUP, "").split("\n")).map(cleanRaw).filter((l) => l && l !== "+1 Arcane Revive");
+/**
+ * The lines the reader should give back, each once: the text's entries less those that only repeat
+ * an earlier one (an arcane gives its always-on lines twice), split at line breaks.
+ */
+const expectedLines = (c: CatalogItem) => {
+  const entries = (c.maxStats ?? []).map(cleanRaw).filter(Boolean);
+  return entries
+    .filter((e, i) => !entries.slice(0, i).some((p) => p.includes(e)))
+    .flatMap((e) => e.split("\n").map(cleanRaw))
+    .filter((l) => l && l !== "+1 Arcane Revive");
+};
+const tally = (xs: string[]) => xs.reduce((m, x) => m.set(x, (m.get(x) ?? 0) + 1), new Map<string, number>());
 
 // ---------------------------------------------------------------- 1. every line, every mod and arcane
 
@@ -53,25 +66,54 @@ test("every line of every demo mod and arcane comes out as plain, conditional or
   assert.ok(lines > 1000);
 });
 
+test("each line of the text comes out exactly once, a trigger line joined to the lines under it", () => {
+  for (const c of upgrades) {
+    const want = expectedLines(c);
+    const wantSet = new Set(want);
+    const out = readEffects(c);
+    // Each line given back is one line of the text, or a trigger line of the text joined to one.
+    const own = out.map((l) => {
+      if (wantSet.has(l.text)) return l.text;
+      const head = want.find((w) => w.endsWith(":") && l.text.startsWith(`${w} `) && wantSet.has(l.text.slice(w.length + 1)));
+      assert.ok(head, `${c.name}: "${l.text}" is a line of the text`);
+      return l.text.slice(head.length + 1);
+    });
+    const got = tally(own);
+    for (const [line, n] of tally(want)) {
+      const joined = line.endsWith(":") && out.some((l) => l.text.startsWith(`${line} `));
+      assert.equal(got.get(line) ?? 0, joined ? 0 : n, `${c.name}: "${line}" comes out ${joined ? "only joined to the lines under it" : `${n} time(s)`}`);
+    }
+    for (const line of got.keys()) assert.ok(wantSet.has(line), `${c.name}: "${line}"`);
+  }
+});
+
 test("the demo data's counts: how many lines of each kind", () => {
   const n = { plain: 0, conditional: 0, "not-counted": 0 };
   for (const c of upgrades) for (const l of readEffects(c)) n[l.kind]++;
   // Pinned so a change to the reader shows here as a change in counts, and is looked at.
   assert.deepEqual(n, { plain: 487, conditional: 125, "not-counted": 804 });
   assert.equal(upgrades.filter((c) => readEffects(c).length === 0).length, 76, "mods and arcanes with no text");
+  // By item: plain lines only; at least one conditional line; at least one line not counted.
+  const reads = upgrades.map((c) => readEffects(c));
+  assert.equal(reads.filter((r) => r.length > 0 && r.every((l) => l.kind === "plain")).length, 281);
+  assert.equal(reads.filter((r) => r.some((l) => l.kind === "conditional")).length, 122);
+  assert.equal(reads.filter((r) => r.some((l) => l.kind === "not-counted")).length, 752);
+  assert.equal(reads.flat().filter((l) => l.exception).length, 13, "lines read from the exceptions");
 });
 
 // ---------------------------------------------------------------- 2. fails closed: read whole or not at all
 
-/** The numbers in a line's words, after its trigger. */
+/** The numbers in a line's words, after its trigger, with the sign written before them ("-50%": -50). */
 const numbersIn = (text: string) =>
-  (text.replace(/^(?:On|While|When) [^:]{1,60}: /, "").match(/\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?/g) ?? []).map((s) => Number(s.replace(/,/g, ""))).sort((a, b) => a - b);
+  [...text.replace(/^(?:On|While|When) [^:]{1,60}: /, "").matchAll(/(-?)(\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?)/g)]
+    .map((m) => (m[1] ? -1 : 1) * Number(m[2].replace(/,/g, "")))
+    .sort((a, b) => a - b);
 
-test("a counted line read from its text uses every number in it, and no other", () => {
+test("a counted line read from its text uses every number in it, with its sign, and no other", () => {
   for (const c of upgrades) {
     for (const l of readEffects(c)) {
       if (l.kind === "not-counted" || l.exception) continue;
-      const got = [...l.values.map((v) => Math.abs(v.value)), ...l.values.filter((v) => v.doubledFor).map(() => 2)];
+      const got = [...l.values.map((v) => v.value), ...l.values.filter((v) => v.doubledFor).map(() => 2)];
       for (const n of [l.chance, l.stacks, l.seconds]) if (n != null) got.push(n);
       assert.deepEqual(got.sort((a, b) => a - b), numbersIn(l.text), `${c.name}: ${l.text}`);
     }
@@ -101,6 +143,11 @@ test("text the reader doesn't know is never a number", () => {
     "+30% Ability Strength and +40% Widget Speed", // read whole or not at all
     "x1.3 Damage to Someone",
     "+30% Damage for 4s", // timed, with nothing that says what switches it on
+    // Names every object inherits are not in the reader's tables.
+    "+30% Constructor",
+    "+5 __proto__",
+    "+30% Damage to Constructor", // no scope from its last words, so not read whole
+    "+30% Fire Rate (x2 for Constructor)",
   ]) {
     const out = of(words);
     assert.equal(out.length, 1, words);
@@ -108,6 +155,26 @@ test("text the reader doesn't know is never a number", () => {
     assert.deepEqual(out[0].values, [], words);
     assert.equal(out[0].text, words);
   }
+});
+
+test("an item named as a name every object inherits is read without throwing, from its text", () => {
+  for (const name of ["constructor", "__proto__", "toString", "hasOwnProperty", "valueOf"]) {
+    const out = readEffects({ name, maxStats: ["+30% Ability Strength", "+40% Widget Speed"] });
+    assert.deepEqual(out.map((l) => [l.kind, l.exception]), [["plain", undefined], ["not-counted", undefined]], name);
+  }
+});
+
+test("a trigger line ending its entry with nothing under it: the entries after it are not counted", () => {
+  const out = readEffects({ name: "Made-up Mod", maxStats: ["+10% Armor", "On Kill:", "+30% Damage", "+20% Fire Rate\n+5% Multishot"] });
+  assert.deepEqual(textOf(out), [
+    "plain: +10% Armor",
+    "not-counted: On Kill:",
+    "not-counted: +30% Damage",
+    "not-counted: +20% Fire Rate",
+    "not-counted: +5% Multishot",
+  ]);
+  // Not the shape of any demo item: no demo line is a trigger left with nothing under it.
+  for (const c of upgrades) assert.ok(readEffects(c).every((l) => !/^(?:On|While|When) [^:]+:$/.test(l.text)), c.name);
 });
 
 test("a trigger with nothing after it, or a colon line it doesn't know, is kept as not counted", () => {
@@ -128,6 +195,17 @@ test("lines under one trigger whose limits differ are not counted (Split Flights
   // The same shape with the same limits on every line is counted.
   const both = readEffects({ name: "Made-up Mod", maxStats: ["On Kill:\n+30% Multishot for 10s\n+20% Fire Rate for 10s"] });
   assert.deepEqual(both.map((l) => [l.kind, l.trigger, l.seconds]), [["conditional", "On Kill", 10], ["conditional", "On Kill", 10]]);
+  // Combo Fury goes uncounted through its line the reader can't read ("... on Secondary Weapon").
+  assert.ok(read("Combo Fury").some((l) => l.text.endsWith("on Secondary Weapon") && l.note === "Not read as a number."));
+});
+
+test("two lines under one trigger where only one says \"when Aiming\": both counted, each with its own trigger", () => {
+  // The condition after a stat is not one of the limits compared (chance, stacks, time, weapons).
+  const out = readEffects({ name: "Made-up Mod", maxStats: ["On Kill:\n+30% Critical Chance when Aiming for 9s\n+20% Fire Rate for 9s"] });
+  assert.deepEqual(out.map((l) => [l.kind, l.trigger, l.seconds, l.values[0].stat]), [
+    ["conditional", "On Kill, when aiming", 9, "criticalChance"],
+    ["conditional", "On Kill", 9, "fireRate"],
+  ]);
 });
 
 // ---------------------------------------------------------------- 3. plain lines
