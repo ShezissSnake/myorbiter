@@ -31,6 +31,16 @@ export function copiesLeftToSend(orders: readonly { id: string; quantity: number
 }
 
 /**
+ * A read of the listings answers a Sold's wait (Orders' nextRead): kept (`at`, the store's
+ * `ordersAt`) since the wait began (`w.seen`), and of the account and platform the wait began
+ * with (`w.whose`, the store's `whose`). Another account's listings lack the listing, which would
+ * read as its copies gone: such a read leaves the wait as it is, until one of the first account's.
+ */
+export function readAnswers(w: { seen: number | null; whose: string | null }, at: number | null, whose: string | null): boolean {
+  return at != null && at !== w.seen && whose != null && whose === w.whose;
+}
+
+/**
  * The copies of listing `id` the trades from the game marked sold since `since` (unix ms), as
  * their sales record it (`lowered`, written once the marking was back; "that sale" too). A
  * marking still on its way at `since` already lowered the listing on screen and is counted here

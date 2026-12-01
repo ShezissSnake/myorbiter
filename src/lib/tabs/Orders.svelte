@@ -49,7 +49,7 @@
   import { rivens } from "../rivenStore.svelte";
   import type { MyAuction, RivenAuction } from "../core/rivens";
   import { estimateListed } from "../core/rivenModel";
-  import { copiesLeftToSend, markTradeSale, SOLD_MAYBE, soldAfterUnmarked, soldAnswers, soldChecked, soldDoubtWords, soldQuestion, tradesMarked, type SoldListing } from "../core/soldMarks";
+  import { copiesLeftToSend, markTradeSale, readAnswers, SOLD_MAYBE, soldAfterUnmarked, soldAnswers, soldChecked, soldDoubtWords, soldQuestion, tradesMarked, type SoldListing } from "../core/soldMarks";
   import { soldAnswered, soldFailure, soldStayed, soldWaitOver, withSoldOut, withSoldWaiting } from "../core/soldOut";
   import { SOLD_WAIT, SoldWaits, sendRecorded } from "../soldWait.svelte";
   import { RowWork, soldOnRow, type RowWords } from "../rowWork.svelte";
@@ -700,21 +700,23 @@
    * Waits for a read of the listings newer than the call (`mkt.ordersAt` moving on): the routine
    * read, every 30 s (every 2 minutes while hidden, longer while warframe.market doesn't answer);
    * none is asked for here. A read that left before a failed Sold put its copies back is dropped
-   * by the store (marketStore › sold), so the next one kept left after the failure.
+   * by the store (marketStore › sold), so the next one kept left after the failure. Only a read
+   * of the same account and platform answers (core/soldMarks.ts › readAnswers): after a change of
+   * account the row keeps checking until a read of the first one is in.
    */
-  const readWaits = new Set<{ seen: number | null; go: () => void }>();
+  const readWaits = new Set<{ seen: number | null; whose: string | null; go: () => void }>();
   $effect(() => {
     const at = mkt.ordersAt;
     untrack(() => {
-      if (at == null) return;
+      const whose = mkt.whose;
       for (const w of [...readWaits])
-        if (at !== w.seen) {
+        if (readAnswers(w, at, whose)) {
           readWaits.delete(w);
           w.go();
         }
     });
   });
-  const nextRead = () => new Promise<void>((go) => readWaits.add({ seen: mkt.ordersAt, go }));
+  const nextRead = () => new Promise<void>((go) => readWaits.add({ seen: mkt.ordersAt, whose: mkt.whose, go }));
   /** Sends told apart in their records (core/soldOut.ts). */
   let soldOuts = 0;
   /**

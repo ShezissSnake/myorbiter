@@ -302,6 +302,19 @@ test("the verdict after the read (soldChecked)", () => {
   assert.deepEqual(marks.soldChecked({ ...base, sales: both, orders: [] }), { kind: "none" }, "trades marked them all");
 });
 
+test("only a read of the same account and platform answers the wait: another account's listings, without the listing, never read as its copies gone", () => {
+  const w = { seen: 100, whose: "me@pc" };
+  assert.equal(marks.readAnswers(w, 200, "me@pc"), true, "a newer read of the same account");
+  assert.equal(marks.readAnswers(w, 100, "me@pc"), false, "the read the wait began with");
+  assert.equal(marks.readAnswers(w, null, null), false, "signed out");
+  assert.equal(marks.readAnswers(w, 200, "other@pc"), false, "another account");
+  assert.equal(marks.readAnswers(w, 200, "me@ps4"), false, "another platform");
+  assert.equal(marks.readAnswers(w, 300, "me@pc"), true, "back on the first account, its next read");
+  // Through the verdict: the listing absent from another account's read would have read as gone.
+  const base = { sales: [] as Sale[], id: "a", n: 2, quantityAtClick: 3, clickAt: 0, sent: 2, quantityAtSend: 3, sentAt: 0 };
+  assert.deepEqual(marks.soldChecked({ ...base, orders: [] }), { kind: "gone", log: 2 }, "why that read must not answer");
+});
+
 // ---- case 4: the row's words say what is known
 
 test("the row's words: a refusal says \"Couldn't mark sold\" and holds nothing; an unclear end says it may have gone through", async () => {
