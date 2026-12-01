@@ -4,10 +4,12 @@
   // Overframe's own list shows (title, author, votes, Forma, update, age) and opens the build on
   // overframe.gg in the browser, so its author gets the visit. No contents, no slot grid, no
   // missing check: Overframe allows showing its lists, not its builds. MyOrbiter never contacts it.
+  // When the list gives the item's number, one more link opens the item's own page on Overframe,
+  // where the player browses all its builds (overframeItemPage); without one, no such link.
   import { links, openUrl } from "../../links.svelte";
   import Opening from "../Opening.svelte";
   import type { CatalogItem } from "../../core/types";
-  import { loadOverframe, overframeBuildUrl, overframeFor, updatedAt, OVERFRAME_ORIGIN, OVERFRAME_SITE, type OverframeFile } from "../../core/builds";
+  import { loadOverframe, overframeBuildUrl, overframeFor, overframeItemPage, updatedAt, OVERFRAME_ORIGIN, OVERFRAME_SITE, type OverframeFile } from "../../core/builds";
   import { ago, dayOf, overframeUrl } from "../../core/buildsPage";
   import { arrive } from "../../motion";
   import Icon from "../Icon.svelte";
@@ -25,6 +27,7 @@
 
   const now = Date.now();
   const found = $derived(overframeFor(file ?? null, item.uniqueName, { name: item.name, now }));
+  const page = $derived(overframeItemPage(file ?? null, item));
   const collected = $derived(file ? Date.parse(file.collected) : NaN);
 </script>
 
@@ -38,13 +41,19 @@
   <p class="credit">
     Builds by their authors on <button type="button" class="link out" title="Open overframe.gg in your browser" aria-busy={links.isOpening(OVERFRAME_ORIGIN)} onclick={() => openUrl(OVERFRAME_ORIGIN)}><Opening url={OVERFRAME_ORIGIN}>{OVERFRAME_SITE}<Icon name="external" size={10} /></Opening></button>. Each opens there, in your browser.
   </p>
+  {#if page}
+    {@const url = page}
+    <p class="all">
+      <button type="button" class="link out" title="Open {OVERFRAME_SITE}'s own page for {item.name} in your browser: all its builds, its most used mods and more" aria-busy={links.isOpening(url)} onclick={() => openUrl(url)}><Opening url={url}>{OVERFRAME_SITE}'s page for {item.name}, with all its builds<Icon name="external" size={10} /></Opening></button>
+    </p>
+  {/if}
 
   {#if file === undefined}
     <p class="state" role="status">Looking up {item.name} in MyOrbiter's copy of {OVERFRAME_SITE}'s lists…</p>
   {:else if file === null}
     <p class="state">MyOrbiter's copy of {OVERFRAME_SITE}'s lists is missing from this install. <button type="button" class="link out" title="Search {OVERFRAME_SITE} for {item.name}'s builds, in your browser" aria-busy={links.isOpening(overframeUrl(item.name))} onclick={() => openUrl(overframeUrl(item.name))}><Opening url={overframeUrl(item.name)}>Search {OVERFRAME_SITE}<Icon name="external" size={10} /></Opening></button></p>
   {:else if !found.builds.length}
-    <p class="state">No popular {OVERFRAME_SITE} builds for this item in MyOrbiter's list. <button type="button" class="link out" title="Search {OVERFRAME_SITE} for {item.name}'s builds, in your browser" aria-busy={links.isOpening(overframeUrl(item.name))} onclick={() => openUrl(overframeUrl(item.name))}><Opening url={overframeUrl(item.name)}>Search {OVERFRAME_SITE}<Icon name="external" size={10} /></Opening></button></p>
+    <p class="state">No popular {OVERFRAME_SITE} builds for this item in MyOrbiter's list.{#if !page} <button type="button" class="link out" title="Search {OVERFRAME_SITE} for {item.name}'s builds, in your browser" aria-busy={links.isOpening(overframeUrl(item.name))} onclick={() => openUrl(overframeUrl(item.name))}><Opening url={overframeUrl(item.name)}>Search {OVERFRAME_SITE}<Icon name="external" size={10} /></Opening></button>{/if}</p>
   {:else}
     <ol class="rows" in:arrive={{ y: 0 }}>
       {#each found.builds as b (b.id)}
@@ -78,6 +87,7 @@
   .grow { flex: 1; }
   .when { font-size: .74rem; color: var(--platinum-deep); }
   .credit { margin: .3rem 0 0; font-size: .78rem; color: var(--platinum-deep); }
+  .all { margin: .3rem 0 0; font-size: .82rem; }
   .out { display: inline-flex; align-items: center; gap: .2rem; }
   .state { display: flex; align-items: center; flex-wrap: wrap; gap: .3rem .6rem; margin: .7rem 0 0; font-size: .82rem; color: var(--platinum-dim); }
 
