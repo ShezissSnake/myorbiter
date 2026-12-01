@@ -30,6 +30,7 @@
   import { Job } from "../job.svelte";
   import Count from "../ui/Count.svelte";
   import { leave, reveal } from "../motion";
+  import { errorText } from "../core/errorText";
 
   let { model, settings = $bindable(), go }: { model: Model; settings: Settings; go: (t: string) => void } = $props();
 
@@ -50,7 +51,7 @@
         importFailed = false;
         return "Saved";
       } catch (e) {
-        imported = `Couldn't save the export (${String(e).replace(/^Error:\s*/, "")})`;
+        imported = `Couldn't save the export (${errorText(e)})`;
         importFailed = true;
         throw e;
       }
@@ -74,7 +75,7 @@
       if (r.sales) settings.market.sales = r.sales;
       imported = r.words;
     } catch (e) {
-      imported = `Couldn't read your closed orders: ${String(e).replace(/^Error:\s*/, "")}`;
+      imported = `Couldn't read your closed orders: ${errorText(e)}`;
       importFailed = true;
     }
   }

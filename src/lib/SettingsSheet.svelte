@@ -32,6 +32,7 @@
   import { keepWhile } from "./pane.svelte";
   import NoticeChoices from "./NoticeChoices.svelte";
   import type { NoticeOutcome } from "./notices";
+  import { errorText } from "./core/errorText";
 
   let {
     open = $bindable(),
@@ -129,7 +130,7 @@
       tsError = null;
       void ts.check();
     } catch (e) {
-      tsError = String(e).replace(/^Error: /, "");
+      tsError = errorText(e);
     } finally {
       choosing = false;
     }
@@ -140,7 +141,7 @@
       tsError = null;
       void ts.check();
     } catch (e) {
-      tsError = String(e).replace(/^Error: /, "");
+      tsError = errorText(e);
     }
   }
   $effect(() => {

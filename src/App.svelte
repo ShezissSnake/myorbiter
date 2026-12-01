@@ -183,6 +183,7 @@
   import { bugReport, setReportChannel } from "./lib/bugReport.svelte";
   import { homeNames, type RedactOptions } from "./lib/core/redact";
   import { calm as reducedMotion, fold, reveal as unfold, QUICK } from "./lib/motion";
+  import { errorText } from "./lib/core/errorText";
 
   /** Your choice from the fold button (kept in settings); until you make one, it folds by itself in a narrow window. */
   let width = $state(typeof window === "undefined" ? 1600 : window.innerWidth);
@@ -526,7 +527,7 @@
     setupWasUp = up;
   });
   /** The last pick-up of TennoScope's data: its error, and what it took in. */
-  const pickup = $derived({ error: model || !error ? null : error.replace(/^Error: /, ""), entries: bundle?.inventory.length ?? 0, observedAt: bundle?.observed_at ?? null, missing: !model && dataNotFound });
+  const pickup = $derived({ error: model || !error ? null : errorText(error), entries: bundle?.inventory.length ?? 0, observedAt: bundle?.observed_at ?? null, missing: !model && dataNotFound });
   const setupSigns = $derived.by((): Signs => ({
     now: setupNow,
     status: ts.status ? { supported: ts.status.supported !== false, running: ts.status.running, binary: ts.status.binary, report: ts.report } : null,
@@ -1505,7 +1506,7 @@
         const r = await mkt.giveRep(t.partner, settings.market.repText);
         markRep(t.key, r === "reported" ? "skipped" : "given");
       } catch (e) {
-        const why = String(e).replace(/^Error:\s*/, "");
+        const why = errorText(e);
         // Said once per trade, however many times it's tried again.
         if (failedAt == null) tell("sold", `Couldn't give ${t.partner} +rep`, `${why}. MyOrbiter tries again later; Stats has a +rep button for that trade.`);
         repFailed.set(t.key, Date.now());
@@ -1899,7 +1900,7 @@
       for (const t of trades) rivenHandling.delete(tradeKey(session, t));
     }
   }
-  const errorWords = (e: unknown) => String(e instanceof Error ? e.message : e).replace(/^Error:\s*/, "").replace(/[.\s]+$/, "").slice(0, 300);
+  const errorWords = (e: unknown) => errorText(e instanceof Error ? e.message : e).replace(/[.\s]+$/, "").slice(0, 300);
   // Development only: window.__trade({ partner, offered, platinum_received }) adds a trade to the game
   // log as read, to see its notification without the game.
   if (import.meta.env.DEV && typeof window !== "undefined") {
@@ -2006,7 +2007,7 @@
       markRep(r.key, how === "reported" ? "skipped" : "given");
       if (settings.notifyOptions.desktop) notify(how === "reported" ? `${r.partner}: you reported them on warframe.market` : `+rep given to ${r.partner}`, how === "reported" ? "Your review of them is a report: left as it is." : "").catch((e: unknown) => logLine("warn", "notice", `+rep confirmation not sent: ${(e as Error)?.message ?? e}`));
     } catch (e) {
-      tell("sold", `Couldn't give ${r.partner} +rep`, `${String(e).replace(/^Error:\s*/, "")}. The sale's notification under the bell still has its +rep button.`);
+      tell("sold", `Couldn't give ${r.partner} +rep`, `${errorText(e)}. The sale's notification under the bell still has its +rep button.`);
     }
   }
   // The game restarted, or started after TennoScope: its read of your inventory is from before

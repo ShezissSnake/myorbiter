@@ -54,6 +54,7 @@
   import { SOLD_WAIT, SoldWaits, sendRecorded } from "../soldWait.svelte";
   import { RowWork, soldOnRow, type RowWords } from "../rowWork.svelte";
   import { SvelteSet } from "svelte/reactivity";
+  import { errorText } from "../core/errorText";
 
   // console: you play on a console or phone, so MyOrbiter can't see what you hold. New listing then
   // finds anything warframe.market trades, and what needs your inventory (spares, "Listed more than you hold") is left out.
@@ -582,7 +583,7 @@
       await rivens.reprice(a, buyout);
       auctionPrice = null;
     } catch (e) {
-      f.error = String(e).replace(/^Error:\s*/, "");
+      f.error = errorText(e);
       f.busy = false;
     }
   }
@@ -592,7 +593,7 @@
     try {
       await rivens.close(a);
     } catch (e) {
-      auctionError = String(e).replace(/^Error:\s*/, "");
+      auctionError = errorText(e);
     } finally {
       auctionBusy = null;
     }
@@ -740,7 +741,7 @@
         return sale;
       },
       (e: unknown) => {
-        settings.soldOut = soldAnswered(settings.soldOut ?? [], key, { ok: false, why: String(e).replace(/^Error:\s*/, ""), leaving: leaving() });
+        settings.soldOut = soldAnswered(settings.soldOut ?? [], key, { ok: false, why: errorText(e), leaving: leaving() });
         throw e;
       },
     );

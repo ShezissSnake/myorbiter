@@ -4,6 +4,7 @@
   // next start; `--compat-rendering` sets it from a terminal when the window shows nothing at all.
   import { renderingState, setCompatRendering, type RenderingState } from "../backend";
   import Switch from "./Switch.svelte";
+  import { errorText } from "../core/errorText";
 
   let rs = $state<RenderingState | null>(null);
   let error = $state<string | null>(null);
@@ -25,7 +26,7 @@
       error = null;
     } catch (e) {
       rs.next = was;
-      error = String(e).replace(/^Error: /, "");
+      error = errorText(e);
     }
   }
 </script>

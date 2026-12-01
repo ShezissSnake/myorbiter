@@ -24,6 +24,7 @@
   import { whileShown } from "../pane.svelte";
   import { typed } from "../typed.svelte";
   import Kind from "../ui/Kind.svelte";
+  import { errorText } from "../core/errorText";
 
   let { model }: { model: Model } = $props();
 
@@ -53,7 +54,7 @@
   const load = () =>
     mkt.ensureItems().then(
       () => (loadError = mkt.items.length ? null : "warframe.market sent an empty list"),
-      (e) => (loadError = String(e).replace(/^Error: /, "")),
+      (e) => (loadError = errorText(e)),
     );
   $effect(() => {
     if (!mkt.items.length) void load();
