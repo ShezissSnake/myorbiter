@@ -75,6 +75,22 @@ take from the Foundry recipes.
 - **Ayatan: empty sculptures only.** Filled ones would need each sculpture's star slots, which the
   catalog doesn't have.
 - **Relics are their own row**, and that row is the old relic switch of Settings → Selling.
+- **Which relics may go is the player's choice.** *Relics worth more cracked too* (off to start)
+  stops a relic being kept for its crack value and stops its price being held above that value;
+  Never under, the minimums by kind and the copies kept still hold, and a relic with no known
+  price is never offered. *Sell these too* has three ticks: the newest Prime release, vaulted
+  relics and relics for parts still needed, the first two on to start, which is the plan as it
+  was. A relic in more than one group goes only when every group it's in is ticked, and the plan
+  shows each relic held back with why, in the option's own words (`spareRows`' `relicHold`,
+  `relicHeld` in `bulk.ts`). The last check (`provenSpare`) reads the same choices.
+- **The newest Prime release comes from what's on the machine**: the latest release date the item
+  table gives a Prime warframe, and every Prime item released that day; its relics are the
+  unvaulted ones that drop their parts (`newestPrimeRelease` in `spares.ts`). When the drop tables
+  are newer than the item table (an unvaulted relic drops a Prime reward the item table has no
+  part for), those relics are the newest release instead. Varzia's returning relics are old
+  releases: they count as vaulted, never newest.
+- **Only Sell spares reads these choices.** Inventory's "can spare" and the other pages keep the
+  usual ones.
 - **An unticked row's options are greyed out**, and its line says "Not sold".
 - **Stored beside the old switches.** Version 2 lives under `settings.market.spares`, and the old
   six switches under `settings.market.bulk` are rewritten from it on every save. Version 2 can't go

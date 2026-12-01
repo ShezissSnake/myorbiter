@@ -628,7 +628,7 @@ function relicGroupOf(m: Model, base: string): { vaulted: boolean; resurgence: b
 }
 
 /** "Citrine Prime, Steflos Prime and Corufell Prime". */
-const listNames = (xs: string[]) => (xs.length <= 1 ? xs.join("") : `${xs.slice(0, -1).join(", ")} and ${xs.at(-1)}`);
+export const listNames = (xs: string[]) => (xs.length <= 1 ? xs.join("") : `${xs.slice(0, -1).join(", ")} and ${xs.at(-1)}`);
 
 /** The newest Prime release: its items, by name, and the relics (by base) that drop their parts. */
 export interface NewestRelease {

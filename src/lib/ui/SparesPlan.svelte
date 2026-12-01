@@ -37,6 +37,7 @@
     type MinByCategory,
     type SparesRules,
   } from "../core/sparesRules";
+  import { RELIC_CHOICE_LABEL } from "../core/spares";
   import type { SparesFacts, SparesPreview } from "./spares/types";
 
   let {
@@ -180,11 +181,26 @@
 
     <!-- Relics -->
     <CategoryRow id="cat-relics" bind:on={rules.relics.on} open={open === "relics"} ontoggle={() => toggle("relics")} label={CATEGORY_LABEL.relics} icon={ICON.relics} summary={summaryOf("relics", rules, facts.lichLeft)} preview={preview.relics}
-      always="Always kept: relics that drop a part you still need (tagged need on Relics: for a prime you haven't built or mastered, or for a weapon made from it, as Akbronco Prime takes two Bronco Primes), and any relic that sells for no more than a crack of it is worth ({facts.squad > 1 ? 'in a radshare' : 'cracked solo'}, as chosen on Relics). Each refinement is weighed on its own.">
+      always="Always kept: relics whose price isn't known, and the copies you keep. A relic in more than one of the groups above goes only when every group it's in is ticked; each refinement is weighed on its own, and the plan says why each relic held back stays.">
       <fieldset class="opts" disabled={off("relics")}>
         <div class="opt">
           <span class="ol"><span class="register">Keep</span><Stepper bind:value={rules.relics.keep} min={KEEP_MIN.relics} disabled={off("relics")} label="Copies of each relic to keep" /><span class="register">of each</span></span>
           <p class="note">To crack yourself, of each relic and refinement. 0 sells every one worth selling.</p>
+        </div>
+        <div class="opt">
+          <Switch name="spares.relics-crack-too" bind:on={rules.relics.crackToo} disabled={off("relics")} label={RELIC_CHOICE_LABEL.crackToo} title="Sell a relic even when cracking it is worth more than its price">Off keeps any relic that sells for no more than a crack of it is worth ({facts.squad > 1 ? "in a radshare" : "cracked solo"}, as chosen on Relics), and no relic's price goes under that worth. On sells them at their price all the same.</Switch>
+        </div>
+      </fieldset>
+      <fieldset class="opts" disabled={off("relics")}>
+        <legend class="register">Sell these too</legend>
+        <div class="opt">
+          <Switch name="spares.relics-newest" bind:on={rules.relics.newest} disabled={off("relics")} label={RELIC_CHOICE_LABEL.newest} title="Relics that drop a part of the newest Prime release">{facts.newest ? `${facts.newest}: the` : "The"} relics that drop its parts. Off keeps them.</Switch>
+        </div>
+        <div class="opt">
+          <Switch name="spares.relics-vaulted" bind:on={rules.relics.vaulted} disabled={off("relics")} label={RELIC_CHOICE_LABEL.vaulted} title="Relics no mission drops any more">Relics no mission drops any more, and the ones back in Varzia's stock (old releases, counted as vaulted). Off keeps them.</Switch>
+        </div>
+        <div class="opt">
+          <Switch name="spares.relics-needed" bind:on={rules.relics.needed} disabled={off("relics")} label={RELIC_CHOICE_LABEL.needed} title="Relics that drop a part you still need">Relics tagged need on Relics: a part for a prime you haven't built or mastered, or for a weapon made from it (Akbronco Prime takes two Bronco Primes). Off keeps them.</Switch>
         </div>
       </fieldset>
       {#if under("relics", "relics")}<p class="note">{under("relics", "relics")}.</p>{/if}
@@ -251,7 +267,7 @@
     </div>
     <Minimums bind:minPrice bind:minByCategory />
     <HelpMark part="spares.minimums" corner />
-    <p class="note">Nothing is listed or priced under its minimum (a spare that sells for less is left out), and repricing raises a listing under it to it. Your own floors on Orders, a prime's ducats and a relic's crack value still hold above it.</p>
+    <p class="note">Nothing is listed or priced under its minimum (a spare that sells for less is left out), and repricing raises a listing under it to it. Your own floors on Orders, a prime's ducats and a relic's crack value (unless Relics worth more cracked too is on) still hold above it.</p>
   </div>
 
   <footer class="foot">
@@ -277,6 +293,7 @@
   .cats { border-top: 1px solid var(--rule-bright); background: var(--plate); }
   fieldset { margin: 0; min-width: 0; }
   .opts { display: grid; grid-template-columns: repeat(auto-fill, minmax(17rem, 1fr)); gap: .9rem 1.6rem; align-items: start; border: 0; padding: 0; }
+  .opts legend { padding: 0; margin-bottom: .5rem; }
   /* Greyed out by colour, not opacity, so the text stays above 4.5:1. */
   .opts:disabled .note, .opts:disabled .register { color: var(--platinum-deep); }
   .opt { display: grid; gap: .35rem; min-width: 0; }

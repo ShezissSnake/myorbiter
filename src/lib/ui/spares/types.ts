@@ -35,6 +35,8 @@ export interface SparesFacts {
   minByCategory: MinByCategory;
   /** 1 solo, 4 radshares (Relics' choice): what a crack is worth depends on it. */
   squad: number;
+  /** The newest Prime release by name ("Citrine Prime and Steflos Prime"; core/spares.ts, newestPrimeRelease), "" when none is known. */
+  newest?: string;
 }
 
 /** One line of the plan's review list. */

@@ -10,7 +10,7 @@ import { buildModel, type Model } from "../src/lib/core/model";
 import { bulkPlan, catOfTarget, planSignature, provenSpare, sellTargets, type BulkContext, type SellTarget } from "../src/lib/core/bulk";
 import { guardListing } from "../src/lib/core/listGuard";
 import { indexItems, type MarketItem } from "../src/lib/core/market";
-import { defaultRelicChoices, defaultSellChoices, newestPrimeRelease, relicsYouNeed, spareRows, type RelicChoices, type SpareRow } from "../src/lib/core/spares";
+import { defaultRelicChoices, defaultSellChoices, listNames, newestPrimeRelease, relicsYouNeed, spareRows, type RelicChoices, type SpareRow } from "../src/lib/core/spares";
 import { defaultSparesRules, isUsual, SPARE_CATEGORIES, sparesSettingsOf, summaryOf, type SparesRules } from "../src/lib/core/sparesRules";
 import type { Bundle, InventoryRow } from "../src/lib/core/types";
 
@@ -281,4 +281,15 @@ test("the repricer's crack floor: none while relics worth more cracked may go, o
   mkt.rules = { ...defaultMarketSettings(), spares: rules((x) => (x.crackToo = true)) };
   assert.equal(mkt.crackFloor(m, "Lith K1 Relic", "intact"), null);
   Object.assign(mkt, before);
+});
+
+test("the Relics row draws the four choices, each switch bound to its own saved choice", () => {
+  const panel = readFileSync(new URL("../src/lib/ui/SparesPlan.svelte", import.meta.url), "utf8");
+  for (const [name, key] of [["spares.relics-crack-too", "crackToo"], ["spares.relics-newest", "newest"], ["spares.relics-vaulted", "vaulted"], ["spares.relics-needed", "needed"]] as const) {
+    assert.match(panel, new RegExp(`<Switch name="${name.replace(/\./g, "\\.")}" bind:on=\\{rules\\.relics\\.${key}\\} disabled=\\{off\\("relics"\\)\\} label=\\{RELIC_CHOICE_LABEL\\.${key}\\}`), name);
+  }
+  assert.match(panel, /<legend class="register">Sell these too<\/legend>/);
+  assert.equal(listNames(["Citrine Prime"]), "Citrine Prime");
+  assert.equal(listNames(["Citrine Prime", "Steflos Prime", "Corufell Prime"]), "Citrine Prime, Steflos Prime and Corufell Prime");
+  assert.equal(listNames([]), "");
 });
