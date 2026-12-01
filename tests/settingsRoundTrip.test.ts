@@ -77,7 +77,7 @@ function full(now = Date.now()): Settings {
     },
     pick: { plat: 5, needed: 6, ducats: 7, set: 2, forma: 4 },
     jumpToPick: false,
-    overlay: { reward: false, kiosk: false, riven: false, rivenKey: "Ctrl+Shift+R", show: { mastered: false, vault: false, set: false, plat: false, ducats: false, pick: false } },
+    overlay: { reward: false, riven: false, rivenKey: "Ctrl+Shift+R", show: { mastered: false, vault: false, set: false, plat: false, ducats: false, pick: false } },
     tennoscope: { launch: false, opaqueOverlay: true },
     dataDir: "/home/user/example-data",
     eeLog: "/home/user/example/EE.log",
