@@ -621,10 +621,11 @@ class MarketStore {
   advice: DucatOptions | null = null;
   /**
    * The floor a relic listing keeps: just above what a crack of it is worth. Null for anything else,
-   * and for relics when Sell spares lets relics worth more cracked go too (or they'd never sell).
+   * and for relics while Sell spares sells relics (its Relics row ticked) and lets relics worth more
+   * cracked go too (or they'd never sell).
    */
   crackFloor(m: Model, name: string, subtype: string | null): number | null {
-    if (this.rules?.spares?.relics?.crackToo) return null;
+    if (this.rules?.spares?.relics?.on && this.rules.spares.relics.crackToo) return null;
     return aboveCrack(relicCrackFor(m, name, subtype, this.advice?.platPerDucat ?? 0, this.advice?.squad ?? 1));
   }
 

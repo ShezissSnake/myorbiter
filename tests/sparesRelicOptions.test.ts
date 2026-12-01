@@ -287,6 +287,9 @@ test("the repricer's crack floor: none while relics worth more cracked may go, o
   assert.equal(mkt.crackFloor(m, "Lith K1 Relic", "intact"), 7, "just above the 6p crack");
   mkt.rules = { ...defaultMarketSettings(), spares: rules((x) => (x.crackToo = true)) };
   assert.equal(mkt.crackFloor(m, "Lith K1 Relic", "intact"), null);
+  // The Relics row unticked: its greyed-out switch changes nothing.
+  mkt.rules = { ...defaultMarketSettings(), spares: rules((x) => ((x.crackToo = true), (x.on = false))) };
+  assert.equal(mkt.crackFloor(m, "Lith K1 Relic", "intact"), 7);
   Object.assign(mkt, before);
 });
 
