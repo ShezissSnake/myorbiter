@@ -128,8 +128,8 @@ const MASTERY: Walkthrough = {
         part: `${holder("mastery.adversary")}, ${ADV} > header, ${ADV} .needs, ${ADV} ol.ws > li:nth-child(-n+3)`,
         marks: [
           { at: `${holder("mastery.adversary")} [role=radiogroup][aria-label='Show']`, is: "n", n: 1, from: "corner" },
-          { at: `${ADV} > header .counts`, is: "n", n: 2, from: "corner" },
-          { at: `${ADV} .needs .mods`, is: "n", n: 3, from: "corner" },
+          { at: `${ADV} > header .counts`, is: "n", n: 2, from: "right" },
+          { at: `${ADV} .needs .mods .chips > .chip:last-child`, is: "n", n: 3, from: "right" },
           { at: `${ADV} ol.ws > li:first-child`, is: "n", n: 4, from: "corner" },
         ],
       },
