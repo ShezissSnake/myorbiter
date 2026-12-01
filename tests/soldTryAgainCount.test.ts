@@ -4,16 +4,20 @@
 // trade's marking; a fall nobody explains still counts, erring low. A send that ended unclearly (it
 // may have gone through) says so, holds its row and its Try again until a read of the listings
 // newer than the failure is in, then sends what is still owed, or offers to log the sale that most
-// likely went through, sending nothing.
+// likely went through, sending nothing. The store drops a read that left before a failed Sold put
+// its copies back (marketStore › sold), so that read is never taken for the newer one.
 import { settle } from "./support/runes";
-import { test } from "node:test";
+import { test, beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import * as marks from "../src/lib/core/soldMarks";
 import { soldFailure } from "../src/lib/core/soldOut";
+import { market } from "../src/lib/backend";
 import type { Sale } from "../src/lib/backend";
+import type { MyOrder } from "../src/lib/core/market";
 
 const { RowWork, soldOnRow } = await import("../src/lib/rowWork.svelte");
 const { SoldWaits } = await import("../src/lib/soldWait.svelte");
+const { mkt } = await import("../src/lib/marketStore.svelte");
 
 const later = (ms: number) => new Promise((r) => setTimeout(r, ms));
 /** Waits until `ok()` holds, looking every few ms: a slow machine makes it take longer, never fail. */
@@ -349,4 +353,68 @@ test("another action on the row once the read is in takes the doubt's place, and
   await eventually(() => rows.doubt?.a?.stage === "listed", "the read in");
   assert.equal(await rows.act("a", { working: "Saving…", done: "Saved", fail: "Couldn't save" }, async () => {}), true);
   assert.equal(rows.doubt.a, undefined, "the row speaks of the Save now");
+});
+
+// ---- the store: a read that left before the failure isn't the newer read
+
+const order = (id: string, quantity: number): MyOrder => ({ id, itemId: "it", type: "sell", platinum: 45, quantity, rank: null, subtype: null, visible: true, updatedAt: null });
+const me = { id: "me", ingameName: "Me", platform: "pc", crossplay: true } as never;
+const real = { ...market };
+beforeEach(() => {
+  Object.assign(market, real);
+  mkt.account = { linked: true, backing: "keyring", profile: me, error: null };
+  mkt.orders = [];
+  mkt.ordersAt = null;
+  mkt.log = [];
+  mkt.op = null;
+});
+
+test("a read that left while an unclear Sold was out, landing after the failure, is dropped: Try again still waits, and the Sold is never sent twice", async () => {
+  mkt.orders = [order("a", 3)];
+  let closes = 0;
+  let closeFails!: (e: Error) => void;
+  market.close = () => (closes++, new Promise<void>((_, no) => (closeFails = no)));
+  let readAnswers!: (o: MyOrder[]) => void;
+  market.myOrders = () => new Promise((r) => (readAnswers = r));
+  const rows = new RowWork(() => "Example refusal", 30);
+  const sales: Sale[] = [];
+  let last: { count: number; quantity: number; at: number } | null = null;
+  // Orders' nextRead: the next read kept, by mkt.ordersAt moving on.
+  const read = () => {
+    const seen = mkt.ordersAt;
+    return eventually(() => mkt.ordersAt != null && mkt.ordersAt !== seen, "a newer read", 60_000);
+  };
+  const left = () => marks.copiesLeftToSend(mkt.orders, "a", 2, 3, marks.tradesMarked?.(sales, "a", 0) ?? 0);
+  const check = {
+    unclear: (why: string) => soldFailure(why) === "unclear",
+    read,
+    verdict: () => marks.soldChecked({ orders: mkt.orders, sales, id: "a", n: 2, quantityAtClick: 3, clickAt: 0, sent: last!.count, quantityAtSend: last!.quantity, sentAt: last!.at }),
+    log: () => {},
+  };
+  const selling = soldOnRow(rows, "a", 2, left, false, async (count) => {
+    const l = mkt.orders.find((x) => x.id === "a")!;
+    last = { count, quantity: l.quantity, at: Date.now() };
+    let why = "";
+    const sale = await mkt.sold(l, count, { quiet: true, failed: (r) => (why = r) });
+    if (!sale) throw new Error(why);
+  }, () => {}, check);
+  // The routine read leaves while the close is out: warframe.market hasn't handled the close yet.
+  const reading = mkt.refresh();
+  closeFails(new Error(SERVER_ERROR));
+  assert.equal(await selling, false);
+  assert.equal(rows.doubt?.a?.stage, "checking");
+  // That read lands after the failure, with the listing as it was before the close.
+  readAnswers([order("a", 3)]);
+  await reading;
+  await later(60);
+  assert.equal(rows.doubt?.a?.stage, "checking", "a read that left before the failure isn't the one waited for");
+  rows.retryOf.a();
+  await settle();
+  assert.equal(closes, 1, "Try again sent nothing");
+  // The next routine read: warframe.market did mark the two.
+  market.myOrders = async () => [order("a", 1)];
+  await mkt.refresh();
+  await eventually(() => rows.doubt?.a?.stage === "gone", "the newer read in");
+  assert.equal(rows.doubt.a.count, 2);
+  assert.equal(closes, 1, "never sent twice");
 });

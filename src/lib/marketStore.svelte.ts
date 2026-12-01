@@ -1384,6 +1384,10 @@ class MarketStore {
       // Only this sale is undone: the copies it took go back, whatever else changed meanwhile (a
       // later sale may have closed the rest on screen: then the listing comes back with these).
       const still = this.orders.find((x) => x.id === cur.id);
+      // Putting the copies back is a change on the spot too: a read that left while the close was
+      // out may predate warframe.market's handling of it, so it is dropped, and the next read kept
+      // started after this failure (Orders waits for one before a Sold that may have gone through).
+      this.localEdits++;
       if (still) this.orders = this.orders.map((x) => (x === still ? { ...x, quantity: x.quantity + n } : x));
       else this.orders = [...this.orders.slice(0, at), { ...cur, quantity: n }, ...this.orders.slice(at)];
       this.note(`${name}: couldn't mark it sold (${clean(e)})`, "warn", quiet);
