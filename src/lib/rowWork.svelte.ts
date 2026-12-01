@@ -4,14 +4,34 @@
 // refused so changes nothing, its words and its Try again included, so the row's words and its
 // Try again always belong to the action that ran. A failure stays a while, with its reason and
 // Try again. A Sold whose wait ends while its row works isn't refused: it waits for the row
-// (`whenFree`, through SoldWaits' row hook) and is sent then.
+// (`whenFree`, through SoldWaits' row hook) and is sent then. A Sold whose send ended unclearly
+// (it may have gone through) holds its row until warframe.market's listing has been read again
+// (`doubt`), then says what that read showed until the next action on the row.
 import { Jobs } from "./job.svelte";
+import { errorText } from "./core/errorText";
+import { SOLD_COULDNT, SOLD_MAYBE, type SoldChecked } from "./core/soldMarks";
 
 /** A row action's words: while it works, once done, and before the reason when it failed. */
 export interface RowWords {
   working: string;
   done: string;
   fail: string;
+}
+
+/**
+ * A Sold whose send ended unclearly, on its row (soldOnRow): "checking" until a read of the
+ * listings newer than the failure is in, then what it showed (core/soldMarks.ts › soldChecked):
+ * "listed", Try again sends `count`; "gone", the Sold most likely went through, and `log` logs
+ * the `count` copies sent, sending nothing. `why`: the failure's words. `done`: the row lets go
+ * of its marks (Orders' faded row), as when nothing was left to send.
+ */
+export interface SoldDoubt {
+  stage: "checking" | "listed" | "gone";
+  count: number;
+  why: string;
+  turn: number;
+  log: () => void;
+  done: () => void;
 }
 
 export class RowWork {
@@ -21,6 +41,9 @@ export class RowWork {
   words = $state<Record<string, RowWords>>({});
   /** Each row's Try again: the last action that ran, again. */
   retryOf = $state<Record<string, () => void>>({});
+  /** A Sold that may have gone through, on its row, until the next action there starts (SoldDoubt). */
+  doubt = $state<Record<string, SoldDoubt>>({});
+  private doubts = 0;
   /** Each row's run under way, while it works (whenFree). */
   private runs = new Map<string, Promise<boolean>>();
 
@@ -42,9 +65,30 @@ export class RowWork {
     return this.jobs.busy(id);
   }
 
-  /** A row action can start: the row isn't working, and no Sold waits out its Undo on it. */
+  /**
+   * A row action can start: the row isn't working, no Sold waits out its Undo on it, and no Sold
+   * that may have gone through waits there for the read that tells (`checking`).
+   */
   free(id: string): boolean {
-    return !this.busy(id) && !this.held(id);
+    return !this.busy(id) && !this.held(id) && !this.checking(id);
+  }
+
+  /** A Sold on that row may have gone through, and warframe.market's listing is still to be read again. */
+  checking(id: string): boolean {
+    return this.doubt[id]?.stage === "checking";
+  }
+
+  /** A new mark for a doubt, so the read for an older one changes nothing (soldOnRow). */
+  doubtTurn(): number {
+    return ++this.doubts;
+  }
+
+  /** The player lets go of a Sold's doubt once the read is in ("Dismiss"): nothing is sent or logged. */
+  dismiss(id: string) {
+    const d = this.doubt[id];
+    if (!d || d.stage === "checking") return;
+    delete this.doubt[id];
+    d.done();
   }
 
   /**
@@ -65,6 +109,8 @@ export class RowWork {
     const go = (): Promise<boolean> => {
       if (!this.free(id)) return Promise.resolve(false);
       // Set as the action starts, never before: one refused leaves the last one's words and Try again.
+      // A Sold's doubt on the row goes too: the row speaks of this action now.
+      delete this.doubt[id];
       this.words[id] = words;
       this.retryOf[id] = () => void go();
       // `null` from `f`: nothing was done after all, and the row goes back as it was.
@@ -85,16 +131,64 @@ export class RowWork {
 }
 
 /**
- * A Sold sent on its row (Orders.svelte › sendSale): `n` copies, `left()` the copies a trade from
- * the game left to send, counted from the click. The first try comes from the wait (`fromWait`:
- * `send` is given the count to take after its record's save). A Try again counts again as it is
- * pressed, so copies a trade marked since the failure aren't marked a second time; none left, it
- * sends nothing, says nothing (`nothing()`), and the row goes back. `send` returns as a row action
- * does (null: nothing was left to send). The row's words follow the count that goes.
+ * What a Sold on its row needs to tell an unclear end from a refusal, and to settle one
+ * (Orders.svelte › sendSale).
  */
-export function soldOnRow(rows: RowWork, id: string, n: number, left: () => number, fromWait: boolean, send: (count: number, recount?: () => number) => Promise<boolean | null | void>, nothing: () => void = () => {}): Promise<boolean> {
+export interface SoldCheck {
+  /** The failure's words say it may have gone through (core/soldOut.ts › soldFailure, "unclear"). */
+  unclear(why: string): boolean;
+  /** Resolves once a read of the listings newer than now is in: the routine read, no request of its own. */
+  read(): Promise<void>;
+  /** After that read, what the `sent` copies of the send that failed come to (core/soldMarks.ts › soldChecked). */
+  verdict(sent: number): SoldChecked;
+  /** Logs `count` copies sold, at the send's price, sending nothing ("Log n sold"). */
+  log(count: number): void;
+}
+
+/**
+ * A Sold sent on its row (Orders.svelte › sendSale): `n` copies, `left()` the copies still owed,
+ * counted from the click (the trades' markings and the listing's fall taken off: copiesToSend).
+ * The first try comes from the wait (`fromWait`: `send` is given the count to take after its
+ * record's save). A Try again counts again as it is pressed, so copies a trade marked since the
+ * failure aren't marked a second time; none left, it sends nothing, says nothing (`nothing()`),
+ * and the row goes back. `send` returns as a row action does (null: nothing was left to send).
+ * The row's words follow the count that goes.
+ *
+ * A failure is said as what it is known to be: a refusal, or a send that didn't go, "Couldn't
+ * mark sold"; an unclear end (`check.unclear`), that it may or may not have gone through. Then the
+ * row is held, Try again included, until a read of the listings newer than the failure is in
+ * (`check.read`), however long that takes, and then says what that read showed
+ * (`check.verdict`): copies still listed, Try again sends what is owed; the copies gone with no
+ * trade to explain it, the Sold most likely went through, and "Log n sold" logs the sale without
+ * sending; the trades' markings took them all, the row goes back. That stays until the next
+ * action on the row, or "Dismiss".
+ */
+export function soldOnRow(rows: RowWork, id: string, n: number, left: () => number, fromWait: boolean, send: (count: number, recount?: () => number) => Promise<boolean | null | void>, nothing: () => void = () => {}, check?: SoldCheck): Promise<boolean> {
   let count = n;
-  const words: RowWords = { working: `Sending ${n} sold…`, done: `Sold ${n}`, fail: "Couldn't mark sold" };
+  const words: RowWords = { working: `Sending ${n} sold…`, done: `Sold ${n}`, fail: SOLD_COULDNT };
+  /** The `sent` copies' send ended unclearly: the row waits for the read that tells. */
+  const doubt = (c: SoldCheck, why: string, sent: number) => {
+    const turn = rows.doubtTurn();
+    const d: SoldDoubt = { stage: "checking", count: sent, why, turn, log: () => void logSale(c, sent), done: nothing };
+    rows.doubt[id] = d;
+    void c.read().then(() => {
+      // Another action on the row since (a Sold, a Save, Dismiss) has taken its place.
+      if (rows.doubt[id]?.turn !== turn) return;
+      const v = c.verdict(sent);
+      if (v.kind === "none") {
+        delete rows.doubt[id];
+        const j = rows.jobs.get(id);
+        if (j.state === "failed") j.reset();
+        nothing();
+      } else if (v.kind === "gone") rows.doubt[id] = { ...d, stage: "gone", count: v.log, log: () => void logSale(c, v.log) };
+      else rows.doubt[id] = { ...d, stage: "listed", count: v.send };
+    });
+  };
+  /** "Log n sold": a row action of its own, which sends nothing. */
+  const logSale = (c: SoldCheck, k: number) =>
+    rows.act(id, { working: `Logging ${k} sold…`, done: `Logged ${k} sold`, fail: "Couldn't log it" }, async () => {
+      c.log(k);
+    });
   // Fewer left (a trade marked some): the row says the count that goes.
   const counted = () => {
     const m = left();
@@ -106,14 +200,23 @@ export function soldOnRow(rows: RowWork, id: string, n: number, left: () => numb
     }
     return m;
   };
-  return rows.act(id, words, () => {
+  return rows.act(id, words, async () => {
     const first = fromWait;
     fromWait = false;
-    if (first) return send(count, counted);
-    if (counted() < 1) {
+    if (!first && counted() < 1) {
       nothing();
-      return Promise.resolve(null);
+      return null;
     }
-    return send(count);
+    try {
+      return await (first ? send(count, counted) : send(count));
+    } catch (e) {
+      // Said as what is known, as the row fails (core/soldOut.ts › soldFailure).
+      const why = errorText(e instanceof Error ? e.message : e);
+      const unsure = !!check?.unclear(why);
+      words.fail = unsure ? SOLD_MAYBE : SOLD_COULDNT;
+      rows.words[id] = { ...words };
+      if (check && unsure) doubt(check, why, count);
+      throw e;
+    }
   });
 }
