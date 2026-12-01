@@ -293,7 +293,8 @@ web requests; its status connection sends no User-Agent.
 ## Builds: Overframe and Nox's Frame
 
 - **Overframe is never contacted.** Its popular-build list ships with MyOrbiter as a file; a build
-  link you click opens overframe.gg in your browser.
+  link, or the link to an item's own page there, opens overframe.gg in your browser when you click
+  it.
 - **Nox's Frame** (`noxsframe.com`): an item's top builds, read when you open the item on Builds,
   and a build's page when you open it (on unless you turn it off in Settings; a settings file whose
   value for it is damaged, neither on nor off, reads as off). At most one request
