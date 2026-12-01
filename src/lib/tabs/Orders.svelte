@@ -250,6 +250,11 @@
 
   /** The item's first variant: a listing that names none is that one (core/market.ts › typedFloor). */
   const firstVariant = (o: MyOrder) => mkt.item(o.itemId)?.subtypes?.[0] ?? null;
+  /**
+   * A buy order's rank and variant: one that names no variant, of an item that has several, is
+   * the first, and says so, so two buy orders for one relic at different refinements differ.
+   */
+  const buyLabel = (o: MyOrder) => rankLabel({ rank: o.rank, subtype: o.subtype ?? ((mkt.item(o.itemId)?.subtypes?.length ?? 0) > 1 ? firstVariant(o) : null) });
   /** The floor typed for this listing (core/market.ts › typedFloor); one it falls back on shows in the placeholder, as the plan counts it. */
   const floorOf = (o: MyOrder) => typedFloor(settings.floors, o, firstVariant(o));
   /** Listings whose Floor field refused the last value typed (over the limit), by order id. */
@@ -1328,7 +1333,7 @@
             {@const it = mkt.item(o.itemId)}
             {@const nm = it?.name ?? o.itemId}
             <li out:leave animate:flip>
-              <Named file={model.imageOf(it?.name ?? "")} name={it?.name ?? o.itemId} size={26}>{#if o.rank != null}<span class="tag">R{o.rank}</span>{/if}{#if !o.visible}<span class="tag">hidden</span>{/if}</Named>
+              <Named file={model.imageOf(it?.name ?? "")} name={it?.name ?? o.itemId} size={26}>{#if buyLabel(o)}<span class="tag">{buyLabel(o)}</span>{/if}{#if !o.visible}<span class="tag">hidden</span>{/if}</Named>
               <span class="dim small">wants {o.quantity}</span>
               {@render rowStatus(o.id)}
               <P v={o.platinum} />

@@ -607,6 +607,14 @@ export const actionItemId = (a: BulkAction): string | null => (a.type === "skip"
 
 /** warframe.market's cap on how many orders one account can have up at once. */
 export const LISTING_LIMIT = 100;
+/**
+ * Why a one-item form (the listing form, the buy form) sends nothing with no room left: the 100
+ * hold sell listings and buy orders together, so both are counted. The form adds what to do.
+ */
+export function noRoomWords(listings: number, buys: number): string {
+  const count = (n: number, one: string) => (n === 0 ? `no ${one}s` : `${n} ${one}${n === 1 ? "" : "s"}`);
+  return `warframe.market allows ${LISTING_LIMIT} orders, sell listings and buy orders together, and you have ${count(listings, "sell listing")} and ${count(buys, "buy order")}`;
+}
 export const LIMIT_WHY = `Over warframe.market's ${LISTING_LIMIT}-listing limit: your other listings are worth more`;
 export const LIMIT_WHY_TRADES = `Over warframe.market's ${LISTING_LIMIT}-listing limit: your other listings sell more often`;
 /** How the plan ends the reason for a listing of yours it leaves up though a rule wouldn't have made it. */

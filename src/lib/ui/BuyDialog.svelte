@@ -41,7 +41,15 @@
   // Whole numbers only: warframe.market takes whole platinum and copies, and an alert at -5p never fires.
   const priceOk = $derived(!!d && wholeIn(d.platinum, 1, MAX_PLAT));
   const badNumber = $derived(d ? amountProblem(d.quantity, d.platinum) : null);
-  const ready = $derived(!!d && !d.loading && priceOk && wholeIn(d.quantity, 1, MAX_QTY) && !overSeller && !mkt.busy && mkt.linked);
+  // Why nothing may be sent now, said before the click: no room under the 100 orders (listings and
+  // buy orders together), or a post with no answer not looked for yet (mkt.buyBlock).
+  const block = $derived(mkt.linked ? mkt.buyBlock : null);
+  // A post with no answer, settled by a read while this form is open on that item: it went up, or it didn't.
+  const settled = $derived.by(() => {
+    const p = mkt.buyPending;
+    return d && p && p.state !== "unknown" && p.itemId === d.itemId && p.rank === d.rank && p.subtype === d.subtype ? p.state : null;
+  });
+  const ready = $derived(!!d && !d.loading && priceOk && wholeIn(d.quantity, 1, MAX_QTY) && !overSeller && !mkt.busy && mkt.linked && !block);
   let dialog = $state<HTMLDivElement | null>(null);
   $effect(() => {
     if (open) void tick().then(() => dialog?.querySelector<HTMLInputElement>("input.price")?.focus());
@@ -57,8 +65,7 @@
     if (closing) clearTimeout(closing);
     closing = null;
     buyJob.reset();
-    mkt.buyDraft = null;
-    mkt.buyError = null;
+    mkt.closeBuy();
     alerted = false;
   };
   // Buy: working while it posts, "Posted" with a tick for a moment, then the form closes.
@@ -67,11 +74,23 @@
     // Not while it posts or just posted; after a failure, pressing again tries again.
     if (!ready || buyJob.working || buyJob.state === "done") return;
     void buyJob.run(async () => {
-      if (!(await mkt.placeBuy(true))) throw new Error(mkt.error ?? "warframe.market didn't take it");
+      const outcome = await mkt.placeBuy(true);
+      // No answer, and not found or ruled out yet: never "Not posted". Back to the label, held off
+      // by the line above it until a read of the orders settles it.
+      if (outcome === "not known") return null;
+      if (outcome !== "posted") throw new Error(mkt.error ?? "warframe.market didn't take it");
       later(1200);
       return "Posted";
     });
   }
+  // Found on the orders by a later read, after no answer: "Posted", as if the answer had come, then
+  // the form closes. (Found by the look inside the press, the press itself says so.)
+  $effect(() => {
+    if (settled === "posted" && buyJob.state === "idle") {
+      buyJob.finish("Posted");
+      later(1500);
+    }
+  });
   // Esc, Tab kept inside and the focus back to what opened it: use:trap.
   function onKey(e: KeyboardEvent) {
     if (!open) return;
@@ -135,7 +154,10 @@
           </div>
           {#if badNumber}<p class="err small">{badNumber}</p>
           {:else if overSeller}<p class="warn small">That's the cheapest seller's price or more: whisper them and buy it now instead, or lower your price.</p>{/if}
-          {#if mkt.error && mkt.op == null}<p class="err small" role="status">{mkt.error}</p>{/if}
+          {#if block}<p class="warn small" role="status">{block}</p>
+          {:else if settled === "posted"}<p class="dim small" role="status">No answer came when it was posted, but it's on your orders: it went up.</p>
+          {:else if settled === "not posted"}<p class="warn small" role="status">No answer came when it was posted, and it isn't on your orders: it didn't go up, and can be posted again.</p>
+          {:else if mkt.error && mkt.op == null}<p class="err small" role="status">{mkt.error}</p>{/if}
           {#if !mkt.linked}
           <p class="prose small">To post a buy order, sign in to warframe.market first (MyOrbiter keeps its own sign-in; you only do it once). An alert needs no sign-in.</p>
           <div class="row end">
