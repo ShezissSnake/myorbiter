@@ -45,11 +45,11 @@ export const DEFERRED_MS = /\b\d{12,14}\b/;
 export const SIGNED_OUT = /refused the sign-in|Not signed in/i;
 
 /**
- * Turned away for going too fast: a wait asked for (Deferred, before and after its time is put as
- * the clock shows it), or "slow down", which only repFailureWords' rate-limit branch writes.
- * Automatic +rep (App.svelte) stops its run on it; Rivens' price checks pause on it.
+ * Turned away for going too fast: a wait asked for (Deferred, a 429's Retry-After, before and after
+ * its time is put as the clock shows it). Automatic +rep (App.svelte) stops its run on it; Rivens'
+ * price checks pause on it.
  */
-export const WAIT_ASKED = /slow down|asked us to wait/;
+export const WAIT_ASKED = /asked us to wait/;
 
 // A Sold's verdict (core/soldOut.ts › soldFailure), on the words with any "Error: " taken off.
 // Unreachable and Unexpected are named by none of these: they come out "unclear".
@@ -60,7 +60,10 @@ export const SOLD_SERVER_ERROR = /^warframe\.market rejected the request: (5\d\d
 export const SOLD_REFUSED = /^warframe\.market rejected the request: 4\d\d\b/;
 /** Unauthorized: warframe.market answered no to the sign-in. */
 export const SOLD_SIGN_IN_REFUSED = /^warframe\.market refused the sign-in\b/;
-/** Rejected without a status (one checked above): MyOrbiter's own check, before sending. */
+/**
+ * Rejected without a status (one checked above): for a Sold, MyOrbiter's own checks before sending.
+ * (The sign-in also writes three after an answer, which never reach a Sold's verdict.)
+ */
 export const SOLD_REJECTED = /^warframe\.market rejected the request: /;
 /** Deferred, in either form of its time: not sent. */
 export const SOLD_WAIT_ASKED = /^warframe\.market asked us to wait until\b/;
@@ -78,19 +81,21 @@ export const SOLD_UNREAD = /^warframe\.market answered with something MyOrbiter 
 export const SOLD_UNREACHABLE = /^warframe\.market is unreachable\b/;
 
 /**
- * A failed +rep or review check, reworded (marketStore.svelte.ts › giveRepNow). Anywhere in the
- * text, any case. The `403` part is met by a refusal that is not a sign-out (Rejected, which
- * writes the status first). The other parts are met by no message's own words: a 401 is
- * Unauthorized's "refused the sign-in" and a 429 is Deferred's "asked us to wait". They have no
- * word bounds, so any detail that happens to hold them meets them: a server's own text in a
- * Rejected, the address, with the partner's name, in an Unreachable, or an unreadable answer's own
- * text in an Unexpected (a parser's "at line 1 column 429").
+ * A failed +rep or review check that is a refusal but not a sign-out (marketStore.svelte.ts ›
+ * giveRepNow): Rejected with its status, 403, first, as `send_once` writes it (a 403 whose codes
+ * mean signed out comes as Unauthorized). Read on the words with any "Error: " taken off, as a
+ * Sold's verdict reads them, so that a status anywhere else in the text is not read as one: a
+ * server's own text in a Rejected, the address, with the partner's name, in an Unreachable, or a
+ * parser's "at line 1 column 403" in an Unexpected.
  */
-export const REP_REFUSED = /Unauthorized|401|403/i;
-/** As REP_REFUSED: no message's own words hold these; any detail that happens to meets them. */
-export const REP_RATE_LIMITED = /429|RateLimited/i;
+export const REP_REFUSED = /^warframe\.market rejected the request: 403\b/;
 
-/** What the player is told for a failed +rep or review check, from the error's text. */
+/**
+ * What the player is told for a failed +rep or review check, from the error's text: a refusal with
+ * status 403 in words that say what may be wrong, and every other error in its own words. A 401
+ * comes as Unauthorized ("refused the sign-in; sign in again") and a 429 as Deferred ("asked us to
+ * wait until …"), so both are said as they come, and automatic +rep stops its run on the wait.
+ */
 export function repFailureWords(s: string): string {
-  return REP_REFUSED.test(s) ? "warframe.market refused it: your account may not be allowed to leave reviews yet, or your sign-in expired (sign out on Orders and in again)" : REP_RATE_LIMITED.test(s) ? "warframe.market asked to slow down: try again in a minute" : errorText(s);
+  return REP_REFUSED.test(errorText(s).trim()) ? "warframe.market refused it: your account may not be allowed to leave reviews yet, or your sign-in expired (sign out on Orders and in again)" : errorText(s);
 }
