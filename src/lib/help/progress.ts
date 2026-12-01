@@ -428,4 +428,78 @@ const WISHLIST: Walkthrough = {
   covers: { "wishlist.add": 1, "wishlist.codex": 2, "wishlist.band": 2, "wishlist.crack-now": 3 },
 };
 
-export const PROGRESS: Walkthrough[] = [MASTERY, FOUNDRY, BUILDS, BUILD_EDIT, WISHLIST];
+const MODULAR: Walkthrough = {
+  id: "modular",
+  app: "modular",
+  title: "Modular",
+  guide: guideOf("modular"),
+  does: [
+    { text: "Shows a modular item's numbers from the parts you pick", icon: "amp" },
+    { text: "Marks each part built, a blueprint, or still to get", icon: "foundry" },
+    { text: "Counts the resources still to get, less what you hold", icon: "credits" },
+    { text: "Lists what you've built of the family already" },
+  ],
+  pages: [
+    {
+      title: "Pick a family and its parts",
+      lines: [
+        "Family: a kitgun, zaw, amp, MOA, hound, Predasite, Vulpaphyla or K-Drive.",
+        "Each part: the chamber, strike or model first; the rest start at MyOrbiter's best, change any.",
+        "Above: the parts still to build or get, the resources short, and how many you've built.",
+      ],
+      shot: {
+        open: "modular",
+        part: ".pane.shown section.band.helped, .pane.shown section.pick",
+        marks: [
+          { at: ".pane.shown section.band.helped", is: "n", n: 1, from: "corner" },
+          { at: ".pane.shown section.pick .bar", is: "n", n: 2, from: "corner" },
+          { at: ".pane.shown section.pick .roles", is: "n", n: 3, from: "corner" },
+        ],
+        size: [1280, 1000],
+      },
+    },
+    {
+      title: "Its numbers, part by part",
+      lines: [
+        "The combination's numbers, the same as Builds' Recipes card; none where the data has none.",
+        "Each part: built, being built, a blueprint in hand, or to get, and where it's got.",
+      ],
+      shot: {
+        open: "modular",
+        part: ".pane.shown section.numbers, .pane.shown section.plist",
+        marks: [
+          { at: ".pane.shown section.numbers dl.stats", is: "n", n: 1, from: "corner" },
+          { at: ".pane.shown section.plist ul", is: "n", n: 2, from: "corner" },
+        ],
+        size: [1280, 1000],
+      },
+    },
+    {
+      title: "What's still to get",
+      lines: [
+        "Every resource the parts still to build take, less what you hold; short ones in gold.",
+        "A part whose recipe isn't in the data is named, and nothing is counted for it.",
+      ],
+      shot: {
+        open: "modular",
+        part: ".pane.shown section.resources",
+        marks: [{ at: ".pane.shown section.resources table", is: "n", n: 1, from: "corner" }],
+        size: [1280, 1300],
+      },
+    },
+    {
+      title: "What you've built already",
+      lines: ["Your built ones of the family, gilded or not, from TennoScope's read of your gear.", "Parts held loose, not yet put together, and the ones you've mastered."],
+      shot: {
+        open: "modular",
+        part: ".pane.shown section.built",
+        marks: [{ at: ".pane.shown section.built h2", is: "outline" }],
+        size: [1280, 1300],
+      },
+    },
+  ],
+  good: { text: "The pick stays on this page: nothing is saved, bought or listed." },
+  covers: { "modular.pick": 1, "modular.parts": 2, "modular.resources": 3, "modular.band": 1, "modular.built": 4 },
+};
+
+export const PROGRESS: Walkthrough[] = [MASTERY, FOUNDRY, MODULAR, BUILDS, BUILD_EDIT, WISHLIST];

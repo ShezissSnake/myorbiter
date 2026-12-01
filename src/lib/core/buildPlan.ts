@@ -124,7 +124,8 @@ export interface BuildPlan {
 
 const COMPONENT = /Component$/;
 
-function nameOf(m: Model, recipes: RecipeData | null, path: string): { name: string; image: string | null; kind: ResourceNeed["kind"] } {
+/** A resource's name, picture and kind: from the recipes' names, the catalog, or its path. */
+export function nameOf(m: Model, recipes: RecipeData | null, path: string): { name: string; image: string | null; kind: ResourceNeed["kind"] } {
   const n = recipes?.names[path];
   if (n) return { name: n.n, image: n.img || m.imageOf(n.n), kind: n.k };
   const item = m.catalogByUnique.get(path);
