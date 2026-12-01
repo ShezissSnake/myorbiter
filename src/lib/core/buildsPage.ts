@@ -13,6 +13,7 @@ import { recipeItem, type RecipeFamily } from "./recipes";
 import { familyOf } from "./modular";
 import { tradeWhisper } from "./whisper";
 import { competitor, type BookOrder, type Me } from "./market";
+import { errorText } from "./errorText";
 
 export const TIERS: Tier[] = ["low", "medium", "high"];
 /**
@@ -606,7 +607,7 @@ export function listedAt(date: string | null | undefined): number | null {
  */
 export function copyLine(a: { stale: boolean; error?: string; fetchedAt: number }): string | null {
   if (!a.stale && !a.error) return null;
-  return `Showing a copy from ${dayOf(a.fetchedAt)}${a.error ? `: couldn't read Nox's Frame again (${a.error.replace(/^Error:\s*/, "")})` : ""}`;
+  return `Showing a copy from ${dayOf(a.fetchedAt)}${a.error ? `: couldn't read Nox's Frame again (${errorText(a.error)})` : ""}`;
 }
 
 /** The saved build that came from this page (by its address), if any. */

@@ -5,6 +5,7 @@
   import { renderingState, saveTimingReport, setDmabufRendering, timingEnv, type RenderingState } from "../backend";
   import { timing } from "../timing";
   import Switch from "./Switch.svelte";
+  import { errorText } from "../core/errorText";
 
   let { on = $bindable() }: { on: boolean } = $props();
 
@@ -41,7 +42,7 @@
       rsError = null;
     } catch (e) {
       rs.dmabuf = was;
-      rsError = String(e).replace(/^Error: /, "");
+      rsError = errorText(e);
     }
   }
 </script>
