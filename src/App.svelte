@@ -1516,7 +1516,8 @@
           repRetry = null;
           void runAutoRep();
         }, REP_RETRY + 1_000);
-        // Asked to slow down or to wait: the rest wait for a later run too, rather than be refused in turn.
+        // warframe.market asked to wait (a 429, which comes as "asked us to wait until …"): the rest wait for a
+        // later run too, rather than be refused in turn. Any other failure goes on to the next trade.
         if (WAIT_ASKED.test(why)) break;
       }
       // warframe.market asks for some room between requests.
