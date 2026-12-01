@@ -34,6 +34,7 @@
   import { itemReadyTimes, levelStage } from "../core/foundry";
   import { until } from "../core/traders";
   import PlatMastery from "../ui/PlatMastery.svelte";
+  import AdversaryView from "../ui/AdversaryView.svelte";
   import CodexRings from "../ui/CodexRings.svelte";
   import { codexRings, ringTotal, rowGroups, someNames } from "../core/codex";
   import type { Group } from "../core/collection";
@@ -78,8 +79,8 @@
   /** A Codex ring picked above: one category, its kinds together (Archwing with arch-guns and arch-melee). */
   let ring = $state<Group | null>(null);
   let sort = $state({ key: "effort", desc: false });
-  /** Easiest first, or what platinum buys, cheapest first. */
-  let view = $state<"effort" | "plat">("effort");
+  /** Easiest first, what platinum buys, cheapest first, or the adversary weapons. */
+  let view = $state<"effort" | "plat" | "adversary">("effort");
   // A link may ask for a ring or a search ("mastery?group=amps", What's New's Show me).
   $effect(() => {
     const want = takeIntent("mastery");
@@ -121,14 +122,14 @@
   let drawnEffort = $state(false);
   $effect.pre(() => {
     if (view === "plat") drawnPlat = true;
-    else drawnEffort = true;
+    else if (view === "effort") drawnEffort = true;
   });
   $effect(() => {
     if (!(drawnPlat && drawnEffort)) return whenIdle(() => inBackground(() => (drawnPlat = drawnEffort = true)));
   });
   // Buy with plat lists what platinum buys: a vaulted prime that can only be traded for is just that.
   const platRows = $derived.by(keepWhile(() => view === "plat", () => viewRows(all, fits, "plat", { vaulted: showVaulted, unavailable: showUnavailable })));
-  const effortRows = $derived.by(keepWhile(() => view !== "plat", () => rows));
+  const effortRows = $derived.by(keepWhile(() => view === "effort", () => rows));
   const open = $derived(all.filter((r) => r.acq.available));
   const pts = (rs: MasteryRow[]) => rs.reduce((n, r) => n + r.points, 0);
   const levelRows = $derived(open.filter((r) => r.acq.difficulty === 0));
@@ -248,7 +249,7 @@
 {/snippet}
 
 <div class="page"><div class="page-inner">
-  <PageHead title="Mastery" help={{ band: "mastery.band", hero: "mastery.codex" }} brief={view === "plat" ? "What platinum buys toward mastery." : "What's left to master, easiest first."} blurb={view === "plat" ? "What platinum gets you that you haven’t mastered, cheapest first." : "Everything you haven’t mastered, easiest first."}>
+  <PageHead title="Mastery" help={{ band: "mastery.band", hero: "mastery.codex" }} brief={view === "plat" ? "What platinum buys toward mastery." : view === "adversary" ? "Every Kuva, Tenet and Coda weapon." : "What's left to master, easiest first."} blurb={view === "plat" ? "What platinum gets you that you haven’t mastered, cheapest first." : view === "adversary" ? "Every Kuva, Tenet and Coda weapon: which you hold and have mastered, and what going for one takes." : "Everything you haven’t mastered, easiest first."}>
     {#snippet band()}
       {#if masteryRank != null}
         <Stat label="Your rank" tone="gold" note={`${rankLabel(masteryRank)} from ${rankThreshold(masteryRank).toLocaleString("en")} · ${rankLabel(masteryRank + 1)} at ${rankThreshold(masteryRank + 1).toLocaleString("en")} total mastery`} title={`${rankLabel(masteryRank + 1)} takes ${(rankThreshold(masteryRank + 1) - rankThreshold(masteryRank)).toLocaleString("en")} mastery more than ${rankLabel(masteryRank)}. The game doesn't say how far into the rank you are, so the figures below are what's left to earn, not what's left to the next rank.`}>{rankLabel(masteryRank)}</Stat>
@@ -263,7 +264,7 @@
   </PageHead>
 
   <!-- The page's two modes as tabs, then the filters: the box first, the kind, the rest folded. -->
-  <div class="views"><Tabs bind:value={view} label="Mastery view" options={[{ v: "effort", label: "Easiest first", title: "Everything you haven't mastered, by how hard it is to get" }, { v: "plat", label: "Buy with plat", title: "What platinum gets you, cheapest first: the parts or items to buy, with a buy order a click away" }]} /></div>
+  <div class="views"><Tabs bind:value={view} label="Mastery view" options={[{ v: "effort", label: "Easiest first", title: "Everything you haven't mastered, by how hard it is to get" }, { v: "plat", label: "Buy with plat", title: "What platinum gets you, cheapest first: the parts or items to buy, with a buy order a click away" }, { v: "adversary", label: "Adversary weapons", title: "Every Kuva, Tenet and Coda weapon: held, mastered or still to get, the mods each adversary takes and where to start" }]} /></div>
   {#snippet filters()}
   <input type="search" aria-label="Filter items by name" title="Shows only what matches what you type" placeholder="Filter items…" bind:value={query} />
   <select bind:value={category} onchange={() => (ring = null)} aria-label="Kind" title="Which kind of item">
@@ -279,15 +280,18 @@
   </Fold>
   <HelpMark part="mastery.filters" />
   {/snippet}
-  <!-- Easiest first draws these in its list's own row (Browse); the plat view has no list row. -->
-  {#if view === "plat" || !drawnEffort}<div class="bar">{@render filters()}</div>{/if}
+  <!-- Easiest first draws these in its list's own row (Browse); the plat view has no list row; the adversary view has filters of its own. -->
+  {#if view === "plat" || (view === "effort" && !drawnEffort)}<div class="bar">{@render filters()}</div>{/if}
 
   <!-- Both views stay drawn once drawn, the other hidden (see the script). -->
   {#if drawnPlat}
     <div class="view swap" class:off={view !== "plat"} use:fresh={view === "plat"} in:arrive={{ y: 0 }}><PlatMastery {model} rows={platRows} {wished} onwish={toggleWish} clear={filtered ? clear : null} /></div>
   {/if}
+  {#if view === "adversary"}
+    <div class="view swap" in:arrive={{ y: 0 }}><AdversaryView {model} /></div>
+  {/if}
   {#if drawnEffort}
-    <div class="view swap" class:off={view === "plat"} use:fresh={view !== "plat"} in:arrive={{ y: 0 }}><Browse filters={view === "plat" ? undefined : filters} id="mastery" rows={effortRows} {columns} key={(r) => r.unique} bind:sort {detail} {card} title={(r) => r.name} onopen={(r) => (model.catalogByUnique.has(r.unique) ? details.open(r.unique) : null)} clear={filtered ? clear : null} empty="Nothing left to master here." /></div>
+    <div class="view swap" class:off={view !== "effort"} use:fresh={view === "effort"} in:arrive={{ y: 0 }}><Browse filters={view === "effort" ? filters : undefined} id="mastery" rows={effortRows} {columns} key={(r) => r.unique} bind:sort {detail} {card} title={(r) => r.name} onopen={(r) => (model.catalogByUnique.has(r.unique) ? details.open(r.unique) : null)} clear={filtered ? clear : null} empty="Nothing left to master here." /></div>
   {/if}
 </div></div>
 
