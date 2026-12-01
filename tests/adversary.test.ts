@@ -8,7 +8,9 @@ import assert from "node:assert/strict";
 import { buildModel } from "../src/lib/core/model";
 import type { Bundle, CatalogItem, InventoryRow } from "../src/lib/core/types";
 import type { GearCopy } from "../src/lib/core/notNeeded";
-import { ADVERSARY, adversaryGroups, adversaryKind, adversaryWeapons, bonusElement, isLeft, modCheck, modWarning, needsWarning } from "../src/lib/core/adversary";
+import { readFileSync } from "node:fs";
+import { ADVERSARY, BONUS_RANGE, FAMILY_KINDS, PROGENITOR, PROGENITOR_SOURCE, adversaryGroups, adversaryKind, adversaryWeapons, bonusElement, isLeft, modCheck, modWarning, needsWarning, progenitorElement } from "../src/lib/core/adversary";
+import type { OverframeFile } from "../src/lib/core/builds/overframeList";
 import research from "../src/lib/data/acquisition.json";
 
 const weapon = (uniqueName: string, name: string, category = "Primary"): CatalogItem => ({ uniqueName, name, category, masterable: true }) as CatalogItem;
@@ -95,6 +97,11 @@ test("two kinds missing warn even with Oull, which stands in for one only", () =
   const c = modCheck(model(requiemRows(["Vome", "Khra"], 2)), "requiem");
   assert.equal(c.warn, true);
   assert.match(modWarning(c)!, /Khra and Vome/);
+  assert.match(modWarning(c)!, /Oull stands in for one only/);
+  // Without an Oull held, the words don't speak of what it would do.
+  const none = modWarning(modCheck(model(requiemRows(["Vome", "Khra"])), "requiem"))!;
+  assert.match(none, /Khra and Vome, and no Oull\.$/);
+  assert.doesNotMatch(none, /stands in/);
 });
 
 test("the rule on its own", () => {
@@ -112,6 +119,9 @@ test("Oull is not one of the kinds, and a Coda's mods are the Antivirus ones, wi
   assert.deepEqual(a.kinds.map((k) => [k.name, k.have]), [["Computer Cop", 3]]);
   assert.equal(a.standIn, null);
   assert.equal(a.warn, false);
+  // The game has eight; a catalog listing fewer is told apart by the view.
+  assert.equal(FAMILY_KINDS.antivirus, 8);
+  assert.match(ADVERSARY.coda.modsRule, /no sequence: one of the eight Antivirus mods is the right one, up to three are fitted at once, and no mod stands for another/);
 });
 
 test("without an inventory read nothing is held, nothing is missing and nothing warns", () => {
@@ -133,9 +143,40 @@ test("a held copy's bonus element comes from the inventory read's tag; an unknow
   assert.equal(bonusElement("WeaponFireRateMod"), null);
 });
 
-test("where to start says only what the researched notes say", () => {
+test("the Overframe link is the weapon's own page, from the list's helper; none when it gives none", () => {
+  const b = (id: number, itemId: number | undefined) => ({ id, path: `/build/${id}/kuva-hek/b/`, title: "B", item: "Kuva Hek", uniqueName: "/W/KuvaHek", itemId, author: "a", score: 50, formas: 1, created: "2026-01-01", updated: "2026-10-01", patch: "", category: "primary-weapons" as const });
+  const file = { collected: "2026-11-03T00:00:00Z", source: "", permission: "", builds: [b(1, 7001), b(2, 7001)] } as unknown as OverframeFile;
+  const ws = adversaryWeapons(model(account), file);
+  assert.equal(ws.find((w) => w.name === "Kuva Hek")!.overframe, "https://overframe.gg/items/arsenal/7001/kuva-hek/");
+  assert.equal(ws.find((w) => w.name === "Coda Hema")!.overframe, null);
+  assert.ok(adversaryWeapons(model(account)).every((w) => w.overframe === null), "no list, no link");
+});
+
+test("the progenitor table: the wiki's rows, a Prime or Umbra as its base frame, every frame the catalog knows", () => {
+  assert.deepEqual(PROGENITOR.map((r) => r.element), ["Impact", "Heat", "Cold", "Electricity", "Toxin", "Magnetic", "Radiation"]);
+  assert.equal(PROGENITOR.reduce((n, r) => n + r.frames.length, 0), 66);
+  assert.equal(new Set(PROGENITOR.flatMap((r) => r.frames)).size, 66, "no frame twice");
+  assert.equal(progenitorElement("Ember"), "Heat");
+  assert.equal(progenitorElement("Ember Prime"), "Heat");
+  assert.equal(progenitorElement("Excalibur Umbra"), "Electricity");
+  assert.equal(progenitorElement("Sirius & Orion"), "Impact");
+  assert.equal(progenitorElement("Bonewidow"), null);
+  assert.deepEqual(PROGENITOR_SOURCE, { page: "Adversary System/Progenitor", site: "wiki.warframe.com", edited: "2 April 2026", read: "2026-12-01" });
+  assert.equal(BONUS_RANGE, "between 25 % and 60 % of the weapon's base damage");
+  // Every frame in the table that the item catalog (the demo's, from @wfcd/items) doesn't know, by
+  // name: such a row stays and is shown by name. None today.
+  const bundle = JSON.parse(readFileSync(new URL("../demo/dev-bundle.json", import.meta.url), "utf8")) as { catalog: CatalogItem[] };
+  const frames = new Set(bundle.catalog.filter((i) => i.category === "Warframes").map((i) => i.name));
+  assert.deepEqual(PROGENITOR.flatMap((r) => r.frames).filter((f) => !frames.has(f)), []);
+});
+
+test("where to start says only what the researched notes and the wiki's progenitor page say", () => {
   const texts = Object.values(research as Record<string, { how: string }>).map((r) => r.how).join("\n");
   for (const fact of ["The War Within", "MR5", "Railjack", "Larvlings", "Granum Void on a Corpus Ship", "Ergo Glast", "Eleanor (The Hex, Höllvania Central Mall)", "Live Heartcell", "every 4 days", "MR 17"]) assert.ok(texts.includes(fact), fact);
   assert.match(ADVERSARY.kuva.start, /The War Within, MR 5 and Railjack/);
+  // The wiki's words (PROGENITOR_SOURCE), as the view says them.
+  assert.match(ADVERSARY.kuva.start, /a regular Grineer mission of level 20 or more \(not in Sorties, Void Fissures, Invasions, quests or Dark Sectors\)/);
+  assert.match(ADVERSARY.tenet.start, /appears after the Granum Void in a Corpus Ship mission of level 10 or more/);
+  assert.match(ADVERSARY.coda.start, /don't say what makes a Technocyte Coda appear/);
   assert.equal(ADVERSARY.coda.popular, null);
 });

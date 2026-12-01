@@ -120,7 +120,7 @@ const MASTERY: Walkthrough = {
         "Every weapon, or only what's left; one adversary or all.",
         "Each group: how many you hold and have mastered, of how many.",
         "The mods that finish its adversary, and a warning when yours fall short.",
-        "Each weapon: held or mastered, and how it's got.",
+        "Each weapon: held or mastered, how it's got, its own page on Overframe.",
       ],
       shot: {
         open: "mastery",
