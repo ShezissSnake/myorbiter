@@ -309,9 +309,6 @@
       </label>
       <p class="dim small">Pressed in game at the cycle screen, TennoScope reads your inventory (it needs Full mode) and the two rolls show over the game a few seconds later, no switching windows. On Linux it works while the game has focus; a key another app holds can't be had.{#if rivenKeyError}{" "}<span class="err">Couldn't set it: {rivenKeyError}</span>{/if}</p>
     {/if}
-    <Switch name="settings.overlay-kiosk" bind:on={settings.overlay.kiosk} label="Baro's Ducat Kiosk">
-      On each Prime part in the kiosk: its plat, or how many more you need while its item isn't mastered.
-    </Switch>
   </section>
 
   {/if}
