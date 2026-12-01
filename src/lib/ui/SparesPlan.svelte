@@ -181,7 +181,7 @@
 
     <!-- Relics -->
     <CategoryRow id="cat-relics" bind:on={rules.relics.on} open={open === "relics"} ontoggle={() => toggle("relics")} label={CATEGORY_LABEL.relics} icon={ICON.relics} summary={summaryOf("relics", rules, facts.lichLeft)} preview={preview.relics}
-      always="Always kept: relics whose price isn't known, and the copies you keep. A relic in more than one of the groups above goes only when every group it's in is ticked; each refinement is weighed on its own, and the plan says why each relic held back stays.">
+      always="Always kept: relics whose price isn't known, and the copies you keep. Unless Relics for parts you need is ticked, relics that drop a part you still need stay too (tagged need on Relics: for a prime you haven't built or mastered, or for a weapon made from it, as Akbronco Prime takes two Bronco Primes). A relic in more than one of the groups above goes only when every group it's in is ticked; each refinement is weighed on its own, and the plan says why each relic held back stays.">
       <fieldset class="opts" disabled={off("relics")}>
         <div class="opt">
           <span class="ol"><span class="register">Keep</span><Stepper bind:value={rules.relics.keep} min={KEEP_MIN.relics} disabled={off("relics")} label="Copies of each relic to keep" /><span class="register">of each</span></span>

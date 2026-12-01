@@ -230,6 +230,13 @@ test("the newest Prime release: the latest Prime warframe's date in the item tab
   // A vaulted relic with an unknown part (an old one the item table names otherwise) tells nothing.
   const old = world({ extraRelics: [{ uniqueName: "/Relic/X2Bronze", name: "Neo X2 Intact", vaulted: true, rewards: [{ name: "Kavasa Prime Buckle", rarity: "Rare", chance: 2 }] }] });
   assert.deepEqual([...newestPrimeRelease(old).relics], ["Axi C1"]);
+  // On the demo data's real names: the dated release, with relics that still drop, none vaulted.
+  const demo = (f: string) => JSON.parse(readFileSync(new URL(`../demo/${f}`, import.meta.url), "utf8"));
+  const dm = buildModel(demo("dev-bundle.json"), undefined, null, null, null, demo("dev-recipe-data.json"));
+  const dn = newestPrimeRelease(dm);
+  assert.deepEqual([dn.date, dn.names], ["2026-09-23", ["Citrine Prime", "Corufell Prime", "Steflos Prime"]]);
+  assert.ok(dn.relics.size > 0, "its relics are found by the item table's part names");
+  for (const base of dn.relics) assert.equal(dm.relicGroups.get(base)?.vaulted, false, base);
 });
 
 test("the last check follows the same choices: nothing they forbid goes, nothing they allow is refused", () => {
