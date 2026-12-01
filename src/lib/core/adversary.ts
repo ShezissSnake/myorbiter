@@ -9,7 +9,7 @@
 import type { Model } from "./model";
 import type { CatalogItem } from "./types";
 import type { Acquisition } from "./acquire";
-import { masteryRow, REQUIEM_MOD, ANTIVIRUS_MOD } from "./views";
+import { masteryRow, requiemUsedUp, REQUIEM_MOD, ANTIVIRUS_MOD } from "./views";
 import { overframeItemPage, type OverframeFile } from "./builds/overframeList";
 
 export type AdversaryKind = "kuva" | "tenet" | "coda";
@@ -241,12 +241,14 @@ export interface ModCheck {
 }
 
 /**
- * Copies of a mod that can still be used. A used-up Requiem mod is still in the inventory; until
- * the inventory read marks one, every copy counts. Copies installed on the Parazon count: that is
- * where they are used from.
+ * Copies of a mod that can still be used: a Requiem mod's copies with every charge spent are still
+ * held but don't count (requiemUsedUp, as Sell spares counts them; its max rank from the inventory,
+ * else the catalog). Copies installed on the Parazon count: that is where they are used from.
  */
 export function usableCopies(m: Model, unique: string): number {
-  return (m.inventoryByBase.get(unique) ?? []).reduce((n, r) => n + Math.max(0, r.quantity), 0);
+  const rows = m.inventoryByBase.get(unique) ?? [];
+  const maxRank = rows.find((r) => r.max_rank != null)?.max_rank ?? m.catalogByUnique.get(unique)?.maxRank ?? null;
+  return rows.filter((r) => !requiemUsedUp(unique, r.rank, maxRank)).reduce((n, r) => n + Math.max(0, r.quantity), 0);
 }
 
 /**

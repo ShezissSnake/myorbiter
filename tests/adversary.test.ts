@@ -9,7 +9,7 @@ import { buildModel } from "../src/lib/core/model";
 import type { Bundle, CatalogItem, InventoryRow } from "../src/lib/core/types";
 import type { GearCopy } from "../src/lib/core/notNeeded";
 import { readFileSync } from "node:fs";
-import { ADVERSARY, BONUS_RANGE, FAMILY_KINDS, PROGENITOR, PROGENITOR_SOURCE, adversaryGroups, adversaryKind, adversaryWeapons, bonusElement, isLeft, modCheck, modWarning, needsWarning, progenitorElement } from "../src/lib/core/adversary";
+import { ADVERSARY, BONUS_RANGE, FAMILY_KINDS, PROGENITOR, PROGENITOR_SOURCE, adversaryGroups, adversaryKind, adversaryWeapons, bonusElement, isLeft, modCheck, modWarning, needsWarning, progenitorElement, usableCopies } from "../src/lib/core/adversary";
 import type { OverframeFile } from "../src/lib/core/builds/overframeList";
 import research from "../src/lib/data/acquisition.json";
 
@@ -91,6 +91,20 @@ test("the maintainer's third case: missing Vome with no Oull warns and names Vom
   assert.equal(c.warn, true);
   assert.match(modWarning(c)!, /Vome/);
   assert.match(modWarning(c)!, /no Oull/);
+});
+
+test("a used-up Requiem copy is no usable copy: with only that left, the kind is missing", () => {
+  const rows = requiemRows(["Vome"], 1);
+  // Vome held once, every charge spent (rank 3 of 3), and once partly used (rank 1): one usable.
+  const spent = (rank: number) => ({ ...inv("/Lotus/Upgrades/Mods/Immortal/ImmortalFourMod", "Vome", "mod", 1), rank, max_rank: 3 });
+  assert.equal(usableCopies(model([...rows, spent(3)]), "/Lotus/Upgrades/Mods/Immortal/ImmortalFourMod"), 0);
+  const c = modCheck(model([...rows, spent(3)]), "requiem");
+  assert.deepEqual(c.missing, ["Vome"]);
+  assert.equal(c.warn, false, "one missing, Oull held");
+  assert.equal(usableCopies(model([...rows, spent(3), spent(1)]), "/Lotus/Upgrades/Mods/Immortal/ImmortalFourMod"), 1);
+  // A used-up Oull stands in for nothing.
+  const oullSpent = { ...inv(OULL.uniqueName, "Oull", "mod", 1), rank: 3, max_rank: 3 };
+  assert.equal(modCheck(model([...requiemRows(["Vome"]), oullSpent]), "requiem").warn, true);
 });
 
 test("two kinds missing warn even with Oull, which stands in for one only", () => {
