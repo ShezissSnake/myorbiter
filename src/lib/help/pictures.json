@@ -365,6 +365,30 @@
     "h": 800,
     "bytes": 30748
   },
+  "modular-1.webp": {
+    "hash": "bb5dbac6f38faf2a",
+    "w": 1007,
+    "h": 395,
+    "bytes": 27248
+  },
+  "modular-2.webp": {
+    "hash": "f7952f7e253ecfda",
+    "w": 990,
+    "h": 564,
+    "bytes": 52500
+  },
+  "modular-3.webp": {
+    "hash": "6a031765499495c1",
+    "w": 990,
+    "h": 288,
+    "bytes": 18512
+  },
+  "modular-4.webp": {
+    "hash": "6ee40d83f879406f",
+    "w": 989,
+    "h": 138,
+    "bytes": 3834
+  },
   "notices-1.webp": {
     "hash": "2351689b186bc897",
     "w": 591,
