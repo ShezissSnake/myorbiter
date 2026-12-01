@@ -109,6 +109,29 @@ test("a Sold's verdict from each message, with or without \"Error: \" before it"
   }
 });
 
+test("a Sold's verdict on a refusal as send_once writes it: the status first, read from market.rs", () => {
+  // The verdict tells a server error (the change may have been made) from a refusal by the status
+  // at the start of Rejected's detail. The details above are written by hand; these are built from
+  // send_once's own format strings, so a status moved elsewhere in them fails here.
+  const at = rust.indexOf("fn send_once(");
+  assert.ok(at >= 0, "market.rs has send_once");
+  const end = rust.indexOf("\n    }\n", at);
+  assert.ok(end > at, "the end of send_once");
+  const formats = [...rust.slice(at, end).matchAll(/MarketError::Rejected\(format!\("((?:[^"\\]|\\.)*)"/g)].map((m) => m[1]);
+  assert.deepEqual(formats, ["403 {}", "{code} {}"], "send_once's refusals: a 403 that is not a sign-out, and any other status");
+  const refusal = (format: string, code: number) => message("Rejected", format.replace("{code}", String(code)).replace("{}", "Example detail"));
+  const verdicts: [string, number, string][] = [
+    ["403 {}", 403, "refused"],
+    ["{code} {}", 503, "unclear"],
+    ["{code} {}", 404, "refused"],
+  ];
+  for (const [format, code, verdict] of verdicts) {
+    const text = refusal(format, code);
+    assert.equal(soldFailure(text), verdict, `${code}: "${text}"`);
+    assert.equal(soldFailure(`Error: ${text}`), verdict, `${code}, "Error: " first`);
+  }
+});
+
 test("unreachable and unreadable answers decide nothing: no verdict, sign-out or wait pattern names them", () => {
   // market.rs says no code branches on Unreachable or Unexpected. That holds for every decision:
   // a Sold's verdict ("unclear", by soldFailure's last line), sign-out, a wait and the +rep

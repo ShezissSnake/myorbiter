@@ -1033,7 +1033,7 @@ export async function loadSettings(): Promise<Settings> {
         break;
       } catch (e) {
         if (i >= 4) {
-          loadFailed = String(e).replace(/^Error:\s*/, "");
+          loadFailed = errorText(e);
           break;
         }
         await new Promise((r) => setTimeout(r, 1000));
@@ -1293,7 +1293,7 @@ export async function flushSettings() {
   } catch (e) {
     console.error("saving settings failed", e);
     saveFailed = true;
-    saveListener?.({ unreadable: false, cause: String(e).replace(/^Error:\s*/, "") });
+    saveListener?.({ unreadable: false, cause: errorText(e) });
     // Tried again shortly (a file briefly locked, a full disk freed up), unless a newer save came in.
     if (!pendingSave) {
       pendingSave = get;
@@ -1626,7 +1626,7 @@ export async function notify(summary: string, body: string, id?: string, actions
   if (inTauri) {
     // Resolves once the desktop's notification service took it; rejects with why not.
     await invoke("notify", { summary, body, id: id ?? null, actions }).catch((e) => {
-      throw new Error(String(e).replace(/^Error:\s*/, ""));
+      throw new Error(errorText(e));
     });
   } else {
     // A browser has no desktop to send to (the demo, the tests): the console stands in, and the caller is told.
@@ -1839,7 +1839,7 @@ export async function setRivenKey(key: string, onpress: () => void): Promise<str
     await invoke("set_riven_key", { key: key.trim() || null });
     return null;
   } catch (e) {
-    return String(e).replace(/^Error:\s*/, "");
+    return errorText(e);
   }
 }
 
@@ -1943,6 +1943,7 @@ export const imageUrl = (file: string, large = false) =>
 // ---------------------------------------------------------------- warframe.market (own sign-in)
 
 import type { BookOrder, MarketItem, Me, MyOrder } from "./core/market";
+import { errorText } from "./core/errorText";
 
 export interface MarketAccount {
   linked: boolean;

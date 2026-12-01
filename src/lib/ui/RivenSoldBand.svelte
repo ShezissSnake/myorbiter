@@ -8,6 +8,7 @@
   import { rivenSoldShown, setRivenSold, stillToClose, type RivenSold } from "../core/rivenSold";
   import type { MyAuction } from "../core/rivens";
   import ProgressButton from "./ProgressButton.svelte";
+  import { errorText } from "../core/errorText";
 
   let { list = $bindable() }: { list: RivenSold[] } = $props();
 
@@ -33,7 +34,7 @@
         errors = { ...errors, [idOf(r)]: done === "changed" ? "That auction isn't this riven any more (changed on warframe.market since): nothing was sent. Take it down below if it should go." : "MyOrbiter couldn't read your auctions just now, so nothing was sent. Try again in a moment." };
       }
     } catch (e) {
-      const why = String(e instanceof Error ? e.message : e).replace(/^Error:\s*/, "").slice(0, 300);
+      const why = errorText(e instanceof Error ? e.message : e).slice(0, 300);
       list = setRivenSold(list, r, "failed", why);
       errors = { ...errors, [idOf(r)]: why };
       logLine("warn", "rivens", `A riven given in trade ${r.trade}: closing its auction ${a.id} on a click failed: ${why}`);

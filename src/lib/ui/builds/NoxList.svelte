@@ -13,6 +13,7 @@
   import { arrive } from "../../motion";
   import ProgressButton from "../ProgressButton.svelte";
   import Icon from "../Icon.svelte";
+  import { errorText } from "../../core/errorText";
 
   let {
     nox,
@@ -58,7 +59,7 @@
   let rows = $state<Record<string, { st: "working" | "done" | "failed"; error?: string; copy?: string | null }>>({});
 
   const ctx = () => ({ catalog, maxAgeDays: 0, now: Date.now() });
-  const clean = (e: unknown) => String(e).replace(/^Error:\s*/, "");
+  const clean = (e: unknown) => errorText(e);
 
   async function read(refresh: boolean) {
     const it = item;

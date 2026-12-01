@@ -69,6 +69,7 @@
   import NoxList from "../ui/builds/NoxList.svelte";
   import OverframeList from "../ui/builds/OverframeList.svelte";
   import Kind from "../ui/Kind.svelte";
+  import { errorText } from "../core/errorText";
 
   let { model, settings = $bindable() }: { model: Model; settings: Settings } = $props();
   // Nox's Frame: registered with the builds core on the first mount (then sourceBuilds includes it).
@@ -277,7 +278,7 @@
       (r) => {
         if (gone) return;
         const name = (id: string) => buildSources().find((s) => s.id === id)?.label ?? id;
-        net = { item: it.uniqueName, state: "done", builds: r.builds.filter((b) => b.item === it.uniqueName && b.source !== "orbiter"), errors: r.errors.map((e) => ({ ...e, label: name(e.source), error: e.error.replace(/^Error:\s*/, "") })), labels };
+        net = { item: it.uniqueName, state: "done", builds: r.builds.filter((b) => b.item === it.uniqueName && b.source !== "orbiter"), errors: r.errors.map((e) => ({ ...e, label: name(e.source), error: errorText(e.error) })), labels };
       },
       (e) => {
         if (!gone) net = { item: it.uniqueName, state: "done", builds: [], errors: [{ source: "?", label: labels.join(", "), error: String(e) }], labels };
