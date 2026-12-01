@@ -560,7 +560,8 @@ pub enum MarketError {
     Unreachable(String),
     /// warframe.market answered, but not in a shape MyOrbiter can read (a changed API, a block page
     /// served as 200): not the same as the site being down. Like every variant here it reaches
-    /// the page as text (`blocking` in lib.rs); no code branches on Unreachable or Unexpected.
+    /// the page as text (`blocking` in lib.rs). No decision depends on Unreachable or Unexpected;
+    /// the next start's notice of a Sold cut off picks its wording by their words.
     Unexpected(String),
     /// Signed in, but the token couldn't be kept (no keyring and the config folder not writable).
     Storage(String),
