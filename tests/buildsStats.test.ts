@@ -187,11 +187,16 @@ test("a trigger with nothing after it, or a colon line it doesn't know, is kept 
   assert.ok(read("Exodia Contagion").every((l) => l.kind === "not-counted"));
 });
 
-test("lines under one trigger whose limits differ are not counted (Split Flights, Combo Fury)", () => {
+test("lines under one trigger whose limits differ are not counted (Split Flights, Combo Fury, a made-up mod)", () => {
   // "On Hit: +100% Multishot" then "-180% Accuracy for 2s. Stacks up to 4x.": the text doesn't say
   // whether the 2s and the stacks are the multishot's too.
   assert.ok(read("Split Flights").every((l) => l.kind === "not-counted"), textOf(read("Split Flights")).join("\n"));
   assert.ok(read("Combo Fury").every((l) => l.kind === "not-counted"), textOf(read("Combo Fury")).join("\n"));
+  // Split Flights' "(Non-AOE Bows)" and Combo Fury's last line are unread too, so the limits alone
+  // are held by a made-up mod: every line read, only the time differs.
+  const apart = readEffects({ name: "Made-up Mod", maxStats: ["On Kill:\n+30% Multishot\n+20% Fire Rate for 10s"] });
+  assert.deepEqual(apart.map((l) => l.kind), ["not-counted", "not-counted"]);
+  assert.ok(apart.every((l) => l.note?.startsWith("Shares its trigger with other lines whose time, stacks or limits differ")), String(apart.map((l) => l.note)));
   // The same shape with the same limits on every line is counted.
   const both = readEffects({ name: "Made-up Mod", maxStats: ["On Kill:\n+30% Multishot for 10s\n+20% Fire Rate for 10s"] });
   assert.deepEqual(both.map((l) => [l.kind, l.trigger, l.seconds]), [["conditional", "On Kill", 10], ["conditional", "On Kill", 10]]);
