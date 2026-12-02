@@ -13,11 +13,23 @@ import { clientComponentHooks } from "./support/client-component-hooks";
 import type { Element } from "./support/dom";
 import type { CatalogItem } from "../src/lib/core/types";
 
-registerHooks(clientComponentHooks());
+// The part itself is mounted through a small wrapper: a component's `svelte` import gets Svelte's
+// client build (client-component-hooks.ts), which the test file's own import would not.
+const LIST = new URL("../src/lib/ui/builds/OverframeList.svelte", import.meta.url).href;
+const HARNESS = new URL("./overframeList.virtual.svelte", import.meta.url).href;
+const harness = `<script module lang="ts">
+  export { mount, unmount } from "svelte";
+</script>
+<script lang="ts">
+  import OverframeList from "${LIST}";
+  let { item }: { item: any } = $props();
+</script>
+<OverframeList {item} />
+`;
+registerHooks(clientComponentHooks({ [HARNESS]: harness }));
 
 const { document } = await import("./support/dom");
-const { default: OverframeList } = await import("../src/lib/ui/builds/OverframeList.svelte");
-const { mount, unmount } = await import("svelte");
+const { default: Wrapper, mount, unmount } = (await import(HARNESS)) as { default: unknown; mount: (c: unknown, o: unknown) => object; unmount: (c: object) => void };
 const { loadOverframe, resetOverframe } = await import("../src/lib/core/builds");
 
 const day = (ago: number) => new Date(Date.now() - ago * 86_400_000).toISOString().slice(0, 10);
@@ -56,7 +68,7 @@ afterEach(() => {
 async function draw(it: CatalogItem, raw: unknown = RAW) {
   void loadOverframe(() => Promise.resolve(raw));
   const target = document.body.appendChild(document.createElement("div")) as unknown as Element;
-  const handle = mount(OverframeList, { target: target as never, props: { item: it } });
+  const handle = mount(Wrapper, { target, props: { item: it } });
   await settle();
   flush();
   shown = { stop: () => (unmount(handle), target.remove()) };

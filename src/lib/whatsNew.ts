@@ -37,6 +37,7 @@ export const NEWS: NewsEntry[] = [
     date: "2026-12-01",
     items: [
       { title: "Overframe's page for an item", icon: { line: "external" }, text: "Above the builds in Popular on Overframe, a link opens Overframe's own page for the item in your browser: all its builds, its most used mods and more. It shows only when MyOrbiter's list gives that page's address for the item.", open: "builds?item=Saryn Prime#popular" },
+      { title: "That link instead of a search", icon: { line: "external" }, text: "Where MyOrbiter's list holds no popular build of an item but does give its page on Overframe, Popular on Overframe offers that page instead of a search of Overframe. Without a page it still offers the search.", open: "builds?item=Saryn Prime#popular" },
     ],
   },
   {
