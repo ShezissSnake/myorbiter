@@ -76,15 +76,16 @@ async function draw(it: CatalogItem, raw: unknown = RAW) {
   const named = (re: RegExp) => buttons.filter((b) => re.test(b.textContent));
   return { target, named, rows: buttons.filter((b) => b.className.split(" ").includes("row")) };
 }
-const PAGE = /^Overframe's page for .*, with all its builds$/;
-const SEARCH = /^Search Overframe$/;
+// A link's text is followed by the hidden "Opening…" (ui/Opening.svelte).
+const PAGE = /^Overframe's page for .*, with all its builds/;
+const SEARCH = /^Search Overframe/;
 
 test("the rendered part: a build and a number for the item: its page's link shows beside the build, and opens that page", async () => {
   const { named, rows } = await draw(item(MESA, "Mesa Prime"));
   assert.equal(rows.length, 1, "the build is listed");
   const page = named(PAGE);
   assert.equal(page.length, 1, "one link to the item's page");
-  assert.equal(page[0].textContent, "Overframe's page for Mesa Prime, with all its builds");
+  assert.ok(page[0].textContent.startsWith("Overframe's page for Mesa Prime, with all its builds"));
   assert.equal(named(SEARCH).length, 0, "no search link where the page is linked");
   page[0].click();
   await settle();
