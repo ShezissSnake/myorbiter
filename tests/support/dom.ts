@@ -115,7 +115,7 @@ export class Node {
   dispatchEvent(given: { type: string; target?: Node; composedPath?: () => Node[] }) {
     // A real Event (Svelte's transitions send introstart and introend as CustomEvents) has a read-only
     // target: its type and detail are carried on a plain object instead.
-    const e = typeof Event !== "undefined" && given instanceof Event ? { type: given.type, detail: (given as CustomEvent).detail } : given;
+    const e = typeof Event !== "undefined" && given instanceof Event ? { type: given.type, detail: (given as unknown as { detail?: unknown }).detail } : given;
     const path: Node[] = [];
     for (let n: Node | null = this; n; n = n.parentNode) path.push(n);
     path.push(document);
