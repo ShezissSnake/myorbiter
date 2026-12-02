@@ -31,6 +31,7 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, wri
 import { join } from "node:path";
 import { pictures } from "../src/lib/help/index.ts";
 import { pageById } from "../src/lib/pages.ts";
+import { demoBuilds } from "./demo-builds.mjs";
 import { stopWorldState } from "./no-world-state.mjs";
 import { guard, hidePaths } from "./picture-cache.mjs";
 
@@ -179,7 +180,7 @@ async function setUp(p, url, shot) {
   // A start-up dialog's window: the Full mode question not asked yet. A first start's: TennoScope
   // played by a stand-in (src/lib/core/standIn.ts), and so nothing read. An empty channel's: the
   // demo's channels with Stable and Beta empty.
-  await p.addInitScript(({ asked, standIn, emptyChannel }) => {
+  await p.addInitScript(({ asked, standIn, emptyChannel, builds }) => {
     try {
       if (standIn) localStorage.setItem("orbiter-demo-tennoscope", standIn);
       else localStorage.removeItem("orbiter-demo-tennoscope");
@@ -214,11 +215,14 @@ async function setUp(p, url, shot) {
       }
       // Nothing starred either: two primes the account hasn't got, so Wishlist has something to show.
       if (!Array.isArray(s.favourites) || !s.favourites.length) s.favourites = ["/Lotus/Powersuits/Saryn/SarynPrime", "/Lotus/Powersuits/Runner/GaussPrime"];
+      // No builds saved either: the demo's own few (scripts/demo-builds.mjs), so Builds' landing
+      // lists some of the player's own.
+      if (!Array.isArray(s.builds) || !s.builds.length) s.builds = builds;
       // Builds read no other site's builds while the pictures are taken.
       s.buildsFromNox = false;
       localStorage.setItem("orbiter-settings", JSON.stringify(s));
     } catch {}
-  }, { asked: startup !== "first-run", standIn: shot.standIn ?? null, emptyChannel: !!shot.emptyChannel });
+  }, { asked: startup !== "first-run", standIn: shot.standIn ?? null, emptyChannel: !!shot.emptyChannel, builds: demoBuilds() });
   await p.emulateMedia({ reducedMotion: "reduce" });
   // The first load compiles the app: slow on a busy machine.
   await p.goto(url, { timeout: 180_000 });
