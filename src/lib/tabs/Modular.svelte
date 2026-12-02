@@ -112,6 +112,7 @@
       {:else}
         <p class="none">The bundled tables have no numbers for this combination, so none are shown.</p>
       {/if}
+      <HelpMark part="modular.numbers" corner />
     </section>
 
     <section class="plist" data-card="modular-parts" aria-label="Its parts">

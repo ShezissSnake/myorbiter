@@ -499,7 +499,7 @@ const MODULAR: Walkthrough = {
     },
   ],
   good: { text: "The pick stays on this page: nothing is saved, bought or listed." },
-  covers: { "modular.pick": 1, "modular.parts": 2, "modular.resources": 3, "modular.band": 1, "modular.built": 4 },
+  covers: { "modular.pick": 1, "modular.numbers": 2, "modular.parts": 2, "modular.resources": 3, "modular.band": 1, "modular.built": 4 },
 };
 
 export const PROGRESS: Walkthrough[] = [MASTERY, FOUNDRY, MODULAR, BUILDS, BUILD_EDIT, WISHLIST];
