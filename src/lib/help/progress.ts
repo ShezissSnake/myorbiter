@@ -232,7 +232,7 @@ const BUILDS: Walkthrough = {
         "Find anything that takes mods: a warframe, weapon, companion, archwing… Yours come first.",
         "Your most built: items you saved most builds for; before any, your most invested gear.",
         "Also often built: the next few, by the same count.",
-        "New build, at the top right, asks what it's for, then opens an empty build.",
+        "On an item, New build at the top right opens an empty build for it.",
       ],
       shot: {
         open: "builds",
@@ -247,17 +247,26 @@ const BUILDS: Walkthrough = {
       },
     },
     {
-      title: "Recent builds, or browse by kind",
+      title: "Your builds, or browse by kind",
       lines: [
+        "Your builds: every build you made or saved, by item, and what each misses.",
+        "To rank: the Endo its mods take, amber past what you hold.",
+        "New build, beside them, asks what for and opens it empty.",
         "Each kind: how many things take a build; click one to list them to pick from.",
-        "Recent builds: the ones you saved or changed last, each against your inventory.",
-        "Click one to open it, in its tier.",
       ],
       shot: {
         open: "builds",
         steps: [{ press: "Escape" }],
-        part: ".pane.shown .landing section[aria-label='Browse by kind']",
-        marks: [{ at: ".pane.shown .landing section[aria-label='Browse by kind'] ul.kinds > li:first-child button", is: "n", n: 1, from: "corner" }],
+        // Your builds and Browse by kind, which stacks under it on the pictures' width: a taller window.
+        part: ".pane.shown .landing section[aria-label='Your builds'], .pane.shown .landing section[aria-label='Browse by kind']",
+        marks: [
+          { at: ".pane.shown .landing section[aria-label='Your builds'] tbody:first-of-type tr.grp", is: "n", n: 1, from: "corner" },
+          // The first figure past the Endo held (amber), marked from above: the item's row has none there.
+          { at: ".pane.shown .landing section[aria-label='Your builds'] span.endo.over", is: "n", n: 2, from: "top" },
+          { at: ".pane.shown .landing section[aria-label='Your builds'] button.newb", is: "n", n: 3, from: "corner" },
+          { at: ".pane.shown .landing section[aria-label='Browse by kind'] ul.kinds", is: "n", n: 4, from: "corner" },
+        ],
+        size: [1280, 1400],
       },
     },
     {
@@ -285,7 +294,7 @@ const BUILDS: Walkthrough = {
       lines: [
         "As in the Arsenal: each mod's drain, the Forma, arcanes and shards.",
         "Its tier and capacity: what the mods drain against what it holds.",
-        "What you're missing, and the Endo to rank it. Find seller: the cheapest in game.",
+        "What's missing, where it's got, Endo and credits to rank it. Find seller: cheapest in game.",
         "★ puts it first in its tier; Edit a copy changes it, saved as yours.",
       ],
       shot: {
@@ -324,7 +333,7 @@ const BUILDS: Walkthrough = {
     "builds.most-built": 1,
     "builds.also-built": 1,
     "builds.browse-kinds": 2,
-    "builds.recent": 2,
+    "builds.yours": 2,
     "builds.tier-bar": 3,
     "builds.tags": 3,
     "builds.saved-links": 5,
