@@ -2,7 +2,8 @@
   // One build: where it's from, the Arsenal's slot grid (with a Kuva, Tenet or Coda weapon's bonus
   // element under it), the tier it needs and why (capacity, the
   // Forma plan), and what you're missing of it, each line with what's left to do, the Endo to rank
-  // it, where to get it, and for a mod or arcane you lack its price and the cheapest seller's whisper.
+  // and credits to rank it against what the last inventory read holds, where to get it, and for a mod
+  // or arcane you lack its price and the cheapest seller's whisper.
   // MyOrbiter's suggestion also shows its variants, the shards and Helminth in the grid, and "With it":
   // the element, companion or primer, support weapons, arcane swaps, Focus and mod sets around a
   // warframe, or a weapon's ideal riven.
@@ -11,7 +12,7 @@
   import type { Model } from "../../core/model";
   import { bonusElement, ELEMENT_LABEL, missing, type Build, type MissingLine, type MissingReport } from "../../core/builds";
   import type { Loadout, LoadoutPick, WeaponRiven } from "../../core/builds/suggest";
-  import { ageLine, BASIS_WORD, emptySlots, haveAllWord, helminthShow, noteShown, rivenShort, shardSlots, sourceName, tierWord, withItLines, TIER_TIP, UNSURE_TIP, type Shown, type WithItLine } from "../../core/buildsPage";
+  import { ageLine, BASIS_WORD, emptySlots, rankCost, type Wallet, haveAllWord, helminthShow, noteShown, rivenShort, shardSlots, sourceName, tierWord, withItLines, TIER_TIP, UNSURE_TIP, type Shown, type WithItLine } from "../../core/buildsPage";
   import { familyOfTag } from "./tags";
   import { openable } from "../../core/links";
   import { info } from "../../hover.svelte";
@@ -40,6 +41,7 @@
     model,
     shown,
     report: given = null,
+    wallet = { endo: null, credits: null },
     extras = null,
     now,
     onfav,
@@ -51,6 +53,8 @@
     shown: Shown;
     /** What you're missing, when the page has it already (else worked out here). */
     report?: MissingReport | null;
+    /** The Endo and credits the last inventory read gave, to set the cost of ranking against. */
+    wallet?: Wallet;
     extras?: Extras | null;
     now: number;
     onfav: () => void;
@@ -66,6 +70,11 @@
   const report: MissingReport = $derived(given ?? missing(b, model, { tier: t }));
   const todo = $derived(report.lines.filter((l) => l.have !== "ok"));
   const inHand = $derived(report.lines.filter((l) => l.have === "ok"));
+  const cost = $derived(rankCost(report, wallet));
+  const fig = (n: number) => n.toLocaleString("en");
+  /** A mod's own cost is more than the last inventory read holds. */
+  const overHeld = (need: number | null | undefined, held: number | null) => need != null && held != null && need > held;
+  const heldTip = (need: number, held: number | null, unit: string) => (held == null ? `No inventory read has given your ${unit} yet.` : need > held ? `More than the ${fig(held)} ${unit} you hold: ${fig(need - held)} short.` : `You hold ${fig(held)} ${unit}.`);
   let handOpen = $state(false);
   // The tier's reasons: what puts it in the tier (a line per mod or item, the first few shown), then capacity and Forma.
   const LEAD_SHOWN = 3;
@@ -122,7 +131,8 @@
       <span class="nmline">
         {#if l.kind === "mod" || l.kind === "arcane"}<b class="nm" use:info={{ name: l.name, unique: l.path ?? null }}>{l.name}</b>
         {:else}<b class="nm plain">{#if ICON[l.kind]}<GameIcon name={ICON[l.kind] as "foundry"} size={13} />{/if}{l.name}</b>{/if}
-        {#if l.kind === "mod" && l.endo}<span class="endo" title="Endo to rank it from what you hold to the build's rank"><GameIcon name="endo" size={12} />{l.endo.toLocaleString("en")}</span>{/if}
+        {#if l.kind === "mod" && l.endo}<span class="endo" class:over={overHeld(l.endo, wallet.endo)} title="Endo to rank it from what you hold to the build's rank. {heldTip(l.endo, wallet.endo, 'Endo')}"><GameIcon name="endo" size={12} />{fig(l.endo)}</span>{/if}
+        {#if l.kind === "mod" && l.credits}<span class="endo" class:over={overHeld(l.credits, wallet.credits)} title="Credits to rank it from what you hold to the build's rank. {heldTip(l.credits, wallet.credits, 'credits')}"><GameIcon name="credits" size={12} />{fig(l.credits)}</span>{/if}
       </span>
       <span class="tx">{l.text}{#if l.how && l.have !== "ok"} <span class="how">{l.how}</span>{/if}</span>
     </span>
@@ -202,8 +212,10 @@
       <section class="miss" aria-label="What you're missing">
         <h4 class="register">
           {#if todo.length}What you're missing · <span class="cnt">{todo.length} to get</span>{:else}<span class="good">{haveAllWord(emptySlots(b))}</span>{/if}
-          {#if report.endo}<span class="endoall" title="Endo to rank every mod as the build wants"><GameIcon name="endo" size={12} />{report.endo.toLocaleString("en")} Endo</span>{/if}
+          {#if report.endo}<span class="endoall" class:over={!!cost?.endo.short} title="Endo to rank every mod as the build wants{cost?.partial ? ' (partial)' : ''}. {heldTip(report.endo, wallet.endo, 'Endo')}"><GameIcon name="endo" size={12} />{fig(report.endo)} Endo</span>{/if}
+          {#if report.credits}<span class="endoall" class:over={!!cost?.credits.short} title="Credits to rank every mod as the build wants{cost?.partial ? ' (partial)' : ''}. {heldTip(report.credits, wallet.credits, 'credits')}"><GameIcon name="credits" size={12} />{fig(report.credits)} credits</span>{/if}
         </h4>
+        {#if cost}<p class="cost" class:short={!!cost.endo.short || !!cost.credits.short} data-card="rank-cost">{cost.text}</p>{/if}
         {#if todo.length}<ul class="lines">{#each todo as l, i (`${l.kind}${l.path ?? l.name}${i}`)}{@render line(l)}{/each}</ul>{/if}
         {#if inHand.length}
           <button type="button" class="link hand" aria-expanded={handOpen} title={handOpen ? "Hide what you have" : "Show what you already have for it"} onclick={() => (handOpen = !handOpen)}><span class="chev" class:open={handOpen} aria-hidden="true">›</span> In hand: {inHand.length}</button>
@@ -340,6 +352,10 @@
   .nm { font-size: .86rem; font-weight: 500; color: var(--platinum); text-align: left; }
   .nm.plain { display: inline-flex; align-items: center; gap: .3rem; font-weight: 500; }
   .endo { display: inline-flex; align-items: center; gap: .2rem; font-family: var(--face-register); font-size: .82rem; color: var(--platinum-dim); }
+  /* More than the last inventory read holds. */
+  .endo.over, .endoall.over { color: var(--alert); }
+  .cost { margin: 0 0 .4rem; font-size: .78rem; line-height: 1.45; color: var(--platinum-dim); }
+  .cost.short { color: var(--platinum); }
   .tx { font-size: .78rem; color: var(--platinum-dim); line-height: 1.4; }
   .how { display: block; color: var(--platinum-deep); }
   .buy { display: inline-flex; align-items: center; gap: .6rem; padding-top: .1rem; white-space: nowrap; }
