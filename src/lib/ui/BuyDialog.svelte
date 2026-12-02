@@ -46,6 +46,9 @@
   const block = $derived(mkt.linked ? mkt.buyBlock : null);
   // A post with no answer from this form, settled by a later read: it went up, or it didn't.
   const settled = $derived(mkt.buySettledHere);
+  // A post with no answer from another form (closed, or this one before its rank or variant
+  // changed), settled by a later read: said here before this form posts again.
+  const elsewhere = $derived(mkt.buySettledElsewhere);
   const ready = $derived(!!d && !d.loading && priceOk && wholeIn(d.quantity, 1, MAX_QTY) && !overSeller && !mkt.busy && mkt.linked && !block);
   let dialog = $state<HTMLDivElement | null>(null);
   $effect(() => {
@@ -75,6 +78,9 @@
       // No answer, and not found or ruled out yet: never "Not posted". Back to the label, held off
       // by the line above it until a read of the orders settles it.
       if (outcome === "not known") return null;
+      // This form was closed while the post was on its way: the form open now sent nothing, and
+      // isn't told "Posted" or "Not posted" for it, nor closed (the log says how it went).
+      if (outcome === "closed") return null;
       if (outcome !== "posted") throw new Error(mkt.error ?? "warframe.market didn't take it");
       later(1200);
       return "Posted";
@@ -154,6 +160,8 @@
           {#if block}<p class="warn small" role="status">{block}</p>
           {:else if settled === "posted"}<p class="dim small" role="status">No answer came when it was posted, but it's on your orders: it went up.</p>
           {:else if settled === "not posted"}<p class="warn small" role="status">No answer came when it was posted, and it isn't on your orders: it didn't go up, and can be posted again.</p>
+          {:else if elsewhere?.state === "posted"}<p class="warn small" role="status">The buy order for {elsewhere.label} that got no answer is on your orders, {elsewhere.quantity} at {elsewhere.platinum}p: it went up. Posting here adds another.</p>
+          {:else if elsewhere}<p class="warn small" role="status">The buy order for {elsewhere.label} that got no answer isn't on your orders: it didn't go up.</p>
           {:else if mkt.error && mkt.op == null}<p class="err small" role="status">{mkt.error}</p>{/if}
           {#if !mkt.linked}
           <p class="prose small">To post a buy order, sign in to warframe.market first (MyOrbiter keeps its own sign-in; you only do it once). An alert needs no sign-in.</p>

@@ -255,8 +255,8 @@ test("found means the same item, rank and variant: another refinement of the rel
   }) as never;
   openForm();
   assert.equal(await mkt.placeBuy(true), "not known");
-  // A new buy order of the same relic at another refinement (made on the website meanwhile).
-  onSite = () => [order("web", "buy", "relic", { subtype: "intact" })];
+  // A new buy order of the same relic and price at another refinement (made on the website meanwhile).
+  onSite = () => [order("web", "buy", "relic", { platinum: 5, subtype: "intact" })];
   await mkt.refresh();
   assert.equal(mkt.buyPending?.state, "not posted");
 });
@@ -268,12 +268,25 @@ test("found: an order that names no variant counts, erring toward posted", async
   }) as never;
   openForm();
   assert.equal(await mkt.placeBuy(true), "not known");
-  onSite = () => [order("new", "buy", "relic")];
+  onSite = () => [order("new", "buy", "relic", { platinum: 5 })];
   await mkt.refresh();
   assert.equal(mkt.buyPending?.state, "posted");
 });
 
-test("a form that didn't send the post never turns Posted by itself", async () => {
+test("found means the price posted too: a new order of the relic at another price isn't the post", async () => {
+  market.create = (async () => {
+    creates++;
+    throw new Error(NO_ANSWER);
+  }) as never;
+  openForm();
+  assert.equal(await mkt.placeBuy(true), "not known");
+  // Made on the website meanwhile: same relic and refinement, 7p, not the 5p posted.
+  onSite = () => [order("web", "buy", "relic", { platinum: 7, subtype: "radiant" })];
+  await mkt.refresh();
+  assert.equal(mkt.buyPending?.state, "not posted");
+});
+
+test("a form opened again after a post with no answer is never unblocked without a word: it says what the read found", async () => {
   market.create = (async () => {
     creates++;
     throw new Error(NO_ANSWER);
@@ -281,13 +294,117 @@ test("a form that didn't send the post never turns Posted by itself", async () =
   openForm();
   assert.equal(await mkt.placeBuy(true), "not known");
   assert.equal(mkt.buySettledHere, null);
-  // Closed, and a new form opened on the same relic and refinement.
+  // Closed, and a new form opened on the same relic and refinement: held while it isn't known.
   mkt.closeBuy();
   openForm();
+  assert.ok(mkt.buyBlock);
+  assert.equal(mkt.buySettledElsewhere, null, "nothing found yet");
   onSite = () => [posted()];
   await mkt.refresh();
   assert.equal(mkt.buyPending?.state, "posted", "the post is found");
-  assert.equal(mkt.buySettledHere, null, "but this form didn't send it: it says nothing of it");
+  assert.equal(mkt.buySettledHere, null, "this form didn't send it: never Posted, never closed");
+  assert.equal(mkt.buyBlock, null);
+  // Unblocked with a word: the order the read found, with its price and copies.
+  assert.deepEqual(mkt.buySettledElsewhere, { state: "posted", label: "Lith A1 Relic (radiant)", platinum: 5, quantity: 1 });
+  assert.equal(creates, 1);
+  // Only after that can the player post again here, as a new order of their own.
+  market.create = (async () => {
+    creates++;
+    return posted("second");
+  }) as never;
+  assert.equal(await mkt.placeBuy(true), "posted");
+  assert.equal(creates, 2);
+});
+
+test("a form whose rank or variant changed after a post with no answer says what the read found too", async () => {
+  market.create = (async () => {
+    creates++;
+    throw new Error(NO_ANSWER);
+  }) as never;
+  openForm();
+  assert.equal(await mkt.placeBuy(true), "not known");
+  // The variant select opens the form again (startBuy): a new form on the intact refinement.
+  mkt.closeBuy();
+  openForm();
+  mkt.buyDraft = { ...mkt.buyDraft!, subtype: "intact" };
+  onSite = () => [posted()];
+  await mkt.refresh();
+  assert.equal(mkt.buySettledHere, null);
+  assert.equal(mkt.buySettledElsewhere?.state, "posted", "the radiant one went up: said on the intact form");
+  assert.equal(mkt.buySettledElsewhere?.label, "Lith A1 Relic (radiant)");
+});
+
+test("a read that doesn't find it says so on a form opened again", async () => {
+  market.create = (async () => {
+    creates++;
+    throw new Error(NO_ANSWER);
+  }) as never;
+  openForm();
+  assert.equal(await mkt.placeBuy(true), "not known");
+  mkt.closeBuy();
+  openForm();
+  await mkt.refresh();
+  assert.equal(mkt.buySettledElsewhere?.state, "not posted");
+  assert.equal(mkt.buySettledHere, null);
+});
+
+/** A post held on its way: `answer` lets it be taken, `fail` gives it warframe.market's error. */
+function heldPost() {
+  const held: { answer: (o: MyOrder) => void; fail: (why: string) => void } = { answer: () => {}, fail: () => {} };
+  market.create = (() =>
+    new Promise((r, j) => {
+      creates++;
+      held.answer = r;
+      held.fail = (why) => j(new Error(why));
+    })) as never;
+  return held;
+}
+
+test("a post taken after its form was closed: the next form isn't told Posted, nor closed", async () => {
+  const held = heldPost();
+  openForm();
+  const press = mkt.placeBuy();
+  mkt.closeBuy();
+  openForm();
+  const next = mkt.buyDraft;
+  onSite = () => [posted()];
+  held.answer(posted());
+  assert.equal(await press, "closed", "not this form's post");
+  assert.equal(mkt.buyDraft, next, "the form open now stays open");
+  assert.equal(mkt.buySettledHere, null);
+  assert.ok(mkt.log.some((l) => /Buy order posted/.test(l.text)), "the log says it went up");
+  assert.ok(mkt.buys.some((o) => o.id === "new"), "and it's counted");
+  assert.equal(creates, 1);
+});
+
+test("a post refused after its form was closed: the next form isn't told Not posted, nor its reason", async () => {
+  const held = heldPost();
+  openForm();
+  const press = mkt.placeBuy(true);
+  mkt.closeBuy();
+  openForm();
+  held.fail("warframe.market rejected the request: 400 Bad Request");
+  assert.equal(await press, "closed");
+  assert.equal(mkt.error, null, "nothing on the form open now");
+  assert.ok(mkt.log.some((l) => /Lith A1 Relic/.test(l.text) && /not posted/.test(l.text) && /400/.test(l.text)), "the log says why");
+});
+
+test("a form opened on the same item while a post is on its way isn't taken for the one that sent it", async () => {
+  const held = heldPost();
+  openForm();
+  const press = mkt.placeBuy(true);
+  // Closed, and opened again on the same relic and refinement before the post times out.
+  mkt.closeBuy();
+  openForm();
+  held.fail(NO_ANSWER);
+  assert.equal(await press, "closed");
+  assert.equal(mkt.buyPending?.state, "unknown");
+  assert.notEqual(mkt.buyPending?.turn, mkt.buyFormTurn, "the sender is the closed form");
+  assert.ok(mkt.buyBlock, "the open form is held");
+  onSite = () => [posted()];
+  await mkt.refresh();
+  assert.equal(mkt.buySettledHere, null, "never Posted on a form that sent nothing");
+  assert.equal(mkt.buySettledElsewhere?.state, "posted", "it says what was found instead");
   assert.equal(creates, 1);
 });
 
@@ -366,6 +483,25 @@ test("after a post settled as not posted, a new press says only what it did", as
   assert.equal(creates, 2);
   assert.equal(mkt.buyPending, null, "the earlier post's line is gone");
   assert.match(mkt.error ?? "", /rejected the request: 400/);
+});
+
+test("another account's post with no answer doesn't hold this account's forms", async () => {
+  market.create = (async () => {
+    creates++;
+    throw new Error(NO_ANSWER);
+  }) as never;
+  openForm();
+  assert.equal(await mkt.placeBuy(true), "not known");
+  assert.ok(mkt.buyBlock);
+  // Signed in to another account over this one.
+  mkt.account = { linked: true, backing: "keyring", profile: { id: "other", ingameName: "ExampleTrader", platform: "pc", crossplay: true }, error: null } as never;
+  assert.equal(mkt.buyHoldsHere, false);
+  assert.equal(mkt.buyHeld, 0);
+  assert.equal(mkt.buyBlock, null, "not held by a post it can't read");
+  // Back on the account it was posted from: held again until a read of it settles it.
+  mkt.account = { linked: true, backing: "keyring", profile: me, error: null };
+  assert.ok(mkt.buyBlock);
+  assert.equal(creates, 1);
 });
 
 test("signing out forgets a post that isn't known", async () => {

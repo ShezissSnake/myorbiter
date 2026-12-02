@@ -833,7 +833,7 @@ test("a buy order post not known takes a place under the listing form's limit", 
   const sent = await serrationForm(1);
   mkt.orders = Array.from({ length: 99 }, (_, i) => ({ ...order(`o${i}`), itemId: `x${i}` }));
   assert.equal(mkt.room, 1);
-  mkt.buyPending = { itemId: "y", rank: null, subtype: null, label: "Example Part", whose: mkt.whose, before: null, after: 0, turn: 0, state: "unknown" };
+  mkt.buyPending = { itemId: "y", rank: null, subtype: null, label: "Example Part", platinum: 5, quantity: 1, found: null, whose: mkt.whose, before: null, after: 0, turn: 0, state: "unknown" };
   assert.equal(mkt.room, 0, "it may have gone up");
   await mkt.submitDraft();
   assert.deepEqual(sent.create, [], "nothing sent");

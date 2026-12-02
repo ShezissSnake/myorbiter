@@ -864,9 +864,10 @@
   <!-- The figures you trade by, one tile each: the headline figures, so vessels (pass 2, §8). -->
   {#if mkt.linked}
     {@const hiddenN = orders.filter((o) => !o.visible).length}
-    {@const allowed = LISTING_LIMIT - mkt.otherOrders}
+    <!-- One count for the vessel, the note and the tooltip: a buy order whose post got no answer yet takes a place too. -->
+    {@const allowed = LISTING_LIMIT - mkt.otherOrders - mkt.buyHeld}
     <section class="tiles" aria-label="Your trading">
-      <div class="tile" title={`Listings: ${orders.length} of the ${allowed} warframe.market allows you here (${LISTING_LIMIT} in all, less your other orders), ${hiddenN} hidden`}>
+      <div class="tile" title={`Listings: ${orders.length} of the ${allowed} warframe.market allows you here (${LISTING_LIMIT} in all, less your buy orders${mkt.buyHeld ? ", and a buy order whose post got no answer yet" : ""}), ${hiddenN} hidden`}>
         <span class="register">Listings</span>
         <div class="fv"><span class="mark fig" class:gold={mkt.room <= 0}>{orders.length}</span>
           <Vessel key="orders.listings" max={allowed} parts={[{ value: orders.length - hiddenN, label: "shown", tone: "var(--platinum)" }, { value: hiddenN, label: "hidden", tone: "var(--platinum-deep)" }]} label="Listings of those allowed" /></div>
