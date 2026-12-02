@@ -3,13 +3,16 @@
 // patterns in src/lib/core/marketErrors.ts. This test reads market.rs as text, as links.test.ts
 // does for the link sites, and fails when a message the page depends on is gone or reworded so
 // that a pattern no longer matches it. It also runs every message through the matchers as they
-// were before they were gathered in one module, and holds that the answers are the same.
+// were before they were gathered in one module, and holds that the answers are the same, apart
+// from the words of a failed +rep and what reads as a wait asked for, which now follow the error's
+// kind: where those differ from the old ones, the test says how.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import * as W from "../src/lib/core/marketErrors";
 import { soldFailure, soldOutNotice, type SoldOut } from "../src/lib/core/soldOut";
 import { deferredUntil, waitWords } from "../src/lib/core/marketWait";
+import { errorText } from "../src/lib/core/errorText";
 
 const rust = readFileSync(new URL("../src-tauri/src/market.rs", import.meta.url), "utf8");
 
@@ -85,18 +88,19 @@ const MATCHES: [string, RegExp, string[]][] = [
   ["SOLD_NOT_KEPT", W.SOLD_NOT_KEPT, ["storage"]],
   ["SOLD_UNREAD", W.SOLD_UNREAD, ["unexpected"]],
   ["SOLD_UNREACHABLE", W.SOLD_UNREACHABLE, ["unreachable"]],
-  // The +rep rewording: only a refusal that is not a sign-out (Rejected writes the status first)
-  // meets REP_REFUSED by its own words; no message's own words meet REP_RATE_LIMITED.
+  // The +rep rewording: a refusal that is not a sign-out (Rejected, its status 403 first).
   ["REP_REFUSED", W.REP_REFUSED, ["forbidden"]],
-  ["REP_RATE_LIMITED", W.REP_RATE_LIMITED, []],
 ];
+
+/** The patterns read on the words with any "Error: " taken off: they hold the start of the text. */
+const fromTheStart = (name: string) => name.startsWith("SOLD_") || name === "REP_REFUSED";
 
 test("each pattern matches the Rust side's messages it is for, and no other", () => {
   const all = kinds();
   for (const [name, re, wanted] of MATCHES)
     for (const [kind, text] of Object.entries(all)) {
       assert.equal(re.test(text), wanted.includes(kind), `${name} on ${kind}: "${text}"`);
-      assert.equal(re.test(`Error: ${text}`), name.startsWith("SOLD_") ? false : wanted.includes(kind), `${name} on ${kind} with "Error: " before it`);
+      assert.equal(re.test(`Error: ${text}`), fromTheStart(name) ? false : wanted.includes(kind), `${name} on ${kind} with "Error: " before it`);
     }
 });
 
@@ -133,9 +137,9 @@ test("a Sold's verdict on a refusal as send_once writes it: the status first, re
 });
 
 test("unreachable and unreadable answers decide nothing: no verdict, sign-out or wait pattern names them", () => {
-  // market.rs says no code branches on Unreachable or Unexpected. That holds for every decision:
-  // a Sold's verdict ("unclear", by soldFailure's last line), sign-out, a wait and the +rep
-  // rewording. Only the words of an "unclear" Sold at the next start tell them apart.
+  // market.rs says no decision depends on Unreachable or Unexpected: a Sold's verdict ("unclear",
+  // by soldFailure's last line), sign-out, a wait and the +rep rewording. Only the words of an
+  // "unclear" Sold at the next start tell them apart.
   const deciding = MATCHES.filter(([name]) => name !== "SOLD_UNREAD" && name !== "SOLD_UNREACHABLE");
   for (const text of [message("Unreachable", "Network Error: Example reset"), message("Unexpected", "expected value at line 1 column 1")]) {
     for (const [name, re] of deciding) assert.equal(re.test(text), false, `${name} on "${text}"`);
@@ -144,23 +148,76 @@ test("unreachable and unreadable answers decide nothing: no verdict, sign-out or
   assert.ok(W.SOLD_UNREACHABLE.test(message("Unreachable", "x")) && W.SOLD_UNREAD.test(message("Unexpected", "x")), "the notice's own words for each");
 });
 
-test("the +rep rewording's other parts are met only by text that happens to hold them", () => {
-  // An unreachable error carries the address, with the partner's name; a refusal carries the
-  // server's own text. Said as before: these words are kept as they were.
-  const named = message("Unreachable", "https://api.warframe.market/v1/profile/exampleplayer429/review: Network Error: Example");
-  assert.ok(W.REP_RATE_LIMITED.test(named));
-  assert.equal(W.repFailureWords(named), "warframe.market asked to slow down: try again in a minute");
-  assert.ok(W.WAIT_ASKED.test(W.repFailureWords(named)), "and automatic +rep stops its run on it");
-  const served = message("Rejected", "400 {\"error\":\"Unauthorized example\"}");
-  assert.ok(W.REP_REFUSED.test(served));
-  assert.equal(W.repFailureWords(served), "warframe.market refused it: your account may not be allowed to leave reviews yet, or your sign-in expired (sign out on Orders and in again)");
-  // A real 401 and a real 429 come as the variants' own words, passed on as they are.
-  assert.equal(W.repFailureWords(message("Unauthorized")), message("Unauthorized"));
-  const wait = waitWords(message("Deferred", String(AT)));
-  assert.equal(W.repFailureWords(`Error: ${wait}`), wait);
+const REFUSED_WORDS = "warframe.market refused it: your account may not be allowed to leave reviews yet, or your sign-in expired (sign out on Orders and in again)";
+
+/**
+ * A failed +rep or review check as automatic +rep meets it: giveRepNow (marketStore.svelte.ts)
+ * throws the Rust side's text, reworded, as an Error; App.svelte takes its words with errorText,
+ * tells them, and stops its run when they read as a wait asked for.
+ */
+function autoRep(raw: string): { told: string; stops: boolean } {
+  const told = errorText(new Error(W.repFailureWords(raw)));
+  return { told, stops: W.WAIT_ASKED.test(told) };
+}
+
+test("a failed +rep says \"refused it\" for a refusal with status 403, as send_once writes it", () => {
+  const at = rust.indexOf("fn send_once(");
+  assert.ok(at >= 0, "market.rs has send_once");
+  const forbidden = rust.slice(at).match(/MarketError::Rejected\(format!\("(403 \{\})"/);
+  assert.ok(forbidden, "send_once writes a 403 that is not a sign-out, its status first");
+  for (const detail of ["Example refusal", "{\"error\":{\"request\":[\"app.example\"]}}", ""]) {
+    const text = message("Rejected", forbidden[1].replace("{}", detail));
+    for (const raw of [text, `Error: ${text}`, `Error:${text}`, ` ${text} `]) assert.deepEqual(autoRep(raw), { told: REFUSED_WORDS, stops: false }, `"${raw}"`);
+  }
+});
+
+test("a failed +rep says the error's own words where only stray digits or words in it would have matched, and doesn't stop the run", () => {
+  const own = [
+    // An unreachable error carries the address, with the partner's name.
+    message("Unreachable", "https://api.warframe.market/v1/profile/exampleplayer429/review: Connection Failed: Example"),
+    message("Unreachable", "https://api.warframe.market/v1/profile/exampleplayer401/reviews/: Network Error: Example"),
+    message("Unreachable", "https://api.warframe.market/v1/profile/exampleplayer403/review: Dns Failed: Example"),
+    // A server error carries the server's own text.
+    message("Rejected", "503 <html>Example error 429 Too Many Requests</html>"),
+    message("Rejected", "502 Example upstream answered 401"),
+    message("Rejected", "500 {\"error\":\"Example 403 RateLimited Unauthorized\"}"),
+    // Any other refusal, with text of its own that happens to hold them.
+    message("Rejected", "400 {\"error\":\"Unauthorized example\"}"),
+    message("Rejected", "404 Example 403"),
+    message("Rejected", "4030 Example"),
+    // An unreadable answer carries the parser's own words.
+    message("Unexpected", "expected value at line 1 column 429"),
+    message("Unexpected", "expected value at line 403 column 401"),
+  ];
+  for (const text of own) for (const raw of [text, `Error: ${text}`]) assert.deepEqual(autoRep(raw), { told: text, stops: false }, `"${raw}"`);
+});
+
+test("a wait asked for still stops automatic +rep's run, in either form of its time", () => {
+  // The last two times hold "429" and "403": a wait is told as a wait, whatever digits its time holds.
+  for (const at of [AT, 1795744290000, 1795740300000]) {
+    const raw = message("Deferred", String(at));
+    for (const text of [raw, waitWords(raw, at - 10 * 60_000), waitWords(raw, at - 30_000)]) {
+      assert.ok(text.startsWith(`${W.DEFERRED_WORDS} `), text);
+      for (const e of [text, `Error: ${text}`]) assert.deepEqual(autoRep(e), { told: text, stops: true }, `"${e}"`);
+    }
+  }
+});
+
+test("a sign-in refused, or none, reads as before and doesn't stop the run", () => {
+  assert.equal(message("Unauthorized"), "warframe.market refused the sign-in; sign in again");
+  for (const text of [message("Unauthorized"), message("NotLinked"), W.NOT_SIGNED_IN_WORDS, "Sign in to warframe.market on Orders first"])
+    for (const raw of [text, `Error: ${text}`]) assert.deepEqual(autoRep(raw), { told: text, stops: false }, `"${raw}"`);
+});
+
+test("\"slow down\" is no longer read as a wait asked for, and no failed +rep says it", () => {
+  assert.equal(W.WAIT_ASKED.test("warframe.market asked to slow down: try again in a minute"), false);
+  for (const s of everyMessage()) assert.ok(!/slow down/i.test(W.repFailureWords(s)), `"${s}"`);
 });
 
 // ---- the matchers as they were before this module (main at 324c063), word for word
+
+/** The old +rep words for a rate limit, which no message of the Rust side's set off by its own words. */
+const OLD_SLOW_WORDS = "warframe.market asked to slow down: try again in a minute";
 
 const OLD = {
   DEFERRED: /warframe\.market asked us to wait until (\d{12,14})\b/,
@@ -219,9 +276,22 @@ test("every message gets the same answers from the matchers as they were and as 
   for (const s of all) {
     assert.equal(soldFailure(s), OLD.soldFailure(s), `soldFailure: "${s}"`);
     assert.equal(W.SIGNED_OUT.test(String(s)), OLD.isAuthError(s), `isAuthError: "${s}"`);
+    // No message of the Rust side's says "slow down": on them the wait is read as it was.
     assert.equal(W.WAIT_ASKED.test(s), OLD.slow.test(s), `slow down or wait: "${s}"`);
-    assert.equal(W.repFailureWords(s), OLD.rep(s), `+rep words: "${s}"`);
-    assert.equal(W.repFailureWords(OLD.rep(s)), OLD.rep(OLD.rep(s)), `+rep words, said again: "${s}"`);
+    // The +rep words follow the error's kind. Where they differ from the old ones, the old ones
+    // were a rewording met by stray text (a status that isn't first, a name, a parser's column),
+    // and the new ones are the error's own words; "refused it" is said only where it was.
+    const rep = W.repFailureWords(s);
+    if (rep !== OLD.rep(s)) {
+      assert.ok(OLD.rep(s) === REFUSED_WORDS || OLD.rep(s) === OLD_SLOW_WORDS, `+rep words, the old a rewording: "${s}"`);
+      assert.equal(rep, errorText(s), `+rep words, now the error's own: "${s}"`);
+      assert.ok(!/^warframe\.market rejected the request: 403\b/.test(errorText(s).trim()), `+rep words, not a refusal with status 403: "${s}"`);
+    }
+    assert.equal(W.repFailureWords(rep), rep, `+rep words, said again: "${s}"`);
+    // Automatic +rep stops its run on the words it tells: now exactly where the error itself is a
+    // wait asked for (no message here says "slow down", so the old pattern on the error tells
+    // which). Before, a wait whose time held "429" was told as "slow down", without its time.
+    assert.equal(W.WAIT_ASKED.test(rep), OLD.slow.test(s), `+rep stops its run: "${s}"`);
     assert.equal(deferredUntil(s), OLD.DEFERRED.exec(s) ? Number(OLD.DEFERRED.exec(s)![1]) : null, `deferredUntil: "${s}"`);
     assert.equal(waitWords(s, now), OLD.waitWords(s, (at) => (at - now < 60_000 ? new Date(at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" }) : new Date(at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }))), `waitWords: "${s}"`);
     const w = s.replace(/^Error:\s*/, "").trim();
@@ -236,13 +306,14 @@ test("the patterns are the ones they were, character for character", () => {
   const same: [RegExp, RegExp][] = [
     [W.DEFERRED, OLD.DEFERRED],
     [W.SIGNED_OUT, /refused the sign-in|Not signed in/i],
-    [W.WAIT_ASKED, OLD.slow],
+    // A wait asked for, without the "slow down" the old +rep rewording wrote.
+    [W.WAIT_ASKED, /asked us to wait/],
     [W.SOLD_SERVER_ERROR, OLD.server],
     [W.SOLD_UNREAD, OLD.unread],
     [W.SOLD_UNREACHABLE, OLD.unreachable],
     [W.DEFERRED_MS, OLD.ms],
-    [W.REP_REFUSED, /Unauthorized|401|403/i],
-    [W.REP_RATE_LIMITED, /429|RateLimited/i],
+    // Rejected with status 403 first, as send_once writes it; the old rate-limit pattern is gone.
+    [W.REP_REFUSED, /^warframe\.market rejected the request: 403\b/],
     [W.SOLD_REFUSED, /^warframe\.market rejected the request: 4\d\d\b/],
     [W.SOLD_SIGN_IN_REFUSED, /^warframe\.market refused the sign-in\b/],
     [W.SOLD_REJECTED, /^warframe\.market rejected the request: /],
