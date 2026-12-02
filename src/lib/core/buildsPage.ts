@@ -6,7 +6,7 @@
 // The builds core (./builds) does the real work: tiers, what you're missing, parsing, matching.
 
 import type { CatalogItem } from "./types";
-import { buildDate, gearKindOf, slotLayout, usesReactor, type Build, type BuildSourceRef, type GearKind, type ShardColour, type Tier, type TierResult } from "./builds";
+import { against, buildDate, gearKindOf, slotLayout, usesReactor, type Against, type Build, type BuildSourceRef, type GearKind, type MissingReport, type ShardColour, type Tier, type TierResult } from "./builds";
 import type { Element, Loadout, LoadoutPick, SlotKind } from "./builds/suggest";
 import type { IdealStat } from "./builds/riven";
 import { recipeItem, type RecipeFamily } from "./recipes";
@@ -86,6 +86,14 @@ export function kindChoices(item: Pick<CatalogItem, "uniqueName" | "category" | 
 }
 
 /**
+ * Whether Builds shows its landing: nothing picked, or a pick that takes no build (the item's page
+ * needs a kind). The landing's lists are then the player's own, whatever was picked.
+ */
+export function onLanding(item: Pick<CatalogItem, "uniqueName" | "category" | "type" | "productCategory"> | null | undefined): boolean {
+  return !item || kindChoices(item).length === 0;
+}
+
+/**
  * The kind a build is counted as on its item: a kitgun chamber's follows the grip it names in its
  * parts, else the kind it was kept with (Primary or Secondary; one saved before there was a choice
  * reads as Secondary). Other gear: its one kind.
@@ -109,6 +117,75 @@ export function unknownItemBuilds(builds: readonly Build[], catalog: ReadonlyMap
     const c = catalog.get(b.item);
     return !c || !buildKindOf(c);
   });
+}
+
+/** One item's saved builds on the landing's Your builds: the item, the kind each is built as, newest first. */
+export interface YourItemBuilds {
+  item: CatalogItem;
+  builds: { build: Build; kind: GearKind }[];
+  /** When its newest build was saved or changed (ms). */
+  last: number;
+}
+
+/**
+ * Every saved build (but Overframe's links, and those for an item MyOrbiter doesn't know, which
+ * unknownItemBuilds lists), grouped by item: the item changed most recently first, and in each
+ * item the newest build first.
+ */
+export function yourBuilds(builds: readonly Build[], catalog: ReadonlyMap<string, CatalogItem>): YourItemBuilds[] {
+  const by = new Map<string, YourItemBuilds>();
+  for (const b of builds) {
+    if (isOverframe(b)) continue;
+    const item = catalog.get(b.item);
+    const kind = item ? buildKindFor(b, item) : null;
+    if (!item || !kind) continue;
+    const g = by.get(b.item) ?? { item, builds: [], last: 0 };
+    g.builds.push({ build: b, kind });
+    g.last = Math.max(g.last, buildDate(b));
+    by.set(b.item, g);
+  }
+  const groups = [...by.values()];
+  for (const g of groups) g.builds.sort((a, b) => buildDate(b.build) - buildDate(a.build));
+  return groups.sort((a, b) => b.last - a.last || a.item.name.localeCompare(b.item.name));
+}
+
+/** A build's line on the landing: how many things it takes it has, how many are missing, and what ranking its mods takes. */
+export function buildCount(r: Pick<MissingReport, "lines" | "todo" | "endo" | "credits" | "costUnknown">): { have: number; of: number; todo: number; endo: number; credits: number; partial: boolean } {
+  return { have: r.lines.length - r.todo, of: r.lines.length, todo: r.todo, endo: r.endo, credits: r.credits, partial: r.costUnknown.length > 0 };
+}
+
+/** The Endo and credits the last inventory read gave (settings.game); null: not read. */
+export interface Wallet {
+  endo: number | null;
+  credits: number | null;
+}
+
+/** Ranking a build's mods against what is held: each figure, and one sentence for the card. */
+export interface RankCost {
+  endo: Against;
+  credits: Against;
+  /** Partial: some mod's rarity isn't one the rule covers, so it isn't counted. */
+  partial: boolean;
+  text: string;
+}
+
+const fig = (n: number) => n.toLocaleString("en");
+
+/**
+ * What ranking every mod a build wants takes, in Endo and credits, against what the last
+ * inventory read holds, and how much is short. Null when there is nothing to rank.
+ */
+export function rankCost(r: Pick<MissingReport, "endo" | "credits" | "costUnknown">, w: Wallet): RankCost | null {
+  const partial = r.costUnknown.length > 0;
+  if (!r.endo && !r.credits && !partial) return null;
+  const endo = against(r.endo, w.endo);
+  const credits = against(r.credits, w.credits);
+  const one = (a: Against, unit: string) =>
+    a.held == null ? `${fig(a.need)} ${unit} (held not known)` : a.short ? `${fig(a.need)} ${unit} against ${fig(a.held)} held: ${fig(a.short)} short` : `${fig(a.need)} ${unit} of ${fig(a.held)} held`;
+  const sentence = `Ranking the mods takes ${one(endo, "Endo")}; ${one(credits, "credits")}.`;
+  const unread = endo.held == null || credits.held == null ? ` No inventory read has given your ${endo.held == null && credits.held == null ? "Endo and credits" : endo.held == null ? "Endo" : "credits"} yet, so MyOrbiter can't say what is short.` : "";
+  const left = partial ? ` Partial: ${r.costUnknown.join(", ")} not counted, ${r.costUnknown.length === 1 ? "its" : "their"} rarity not one the rule covers.` : "";
+  return { endo, credits, partial, text: sentence + unread + left };
 }
 
 /**
