@@ -34,6 +34,10 @@
  * the Helminth, the arcane adapter's bit. missing() says "unknown" for those, never "missing".
  * The stance slot's polarity is the catalog's `stancePolarity`; a weapon without one counts as none.
  *
+ *   readEffects(modOrArcane);                           // its effect text, line by line: plain, conditional
+ *                                                       // (trigger, chance, stacks, seconds) or not counted
+ *                                                       // with its words (stats.ts); fullValue for full stacks
+ *
  *   bonusElement(build, item, m.catalogByUnique);       // Kuva, Tenet, Coda: the bonus element to pick
  *                                                       // and why, worked out from the mods (element.ts)
  *
@@ -64,6 +68,7 @@ export { tierOf, capacityOf, tierAllows, tierOfAvailability, drainIn, bonusIn, m
 export { availability, availabilityOf, availableAt, availabilityRank, laterOf, sourceLevel, dropsLevel, hardDonorOf, AVAILABILITIES, AVAILABILITY_LABEL, AVAILABILITY_SOURCES, type Availability, type AvailabilityInfo, type AvailabilityRule } from "./availability";
 export { TAGS, NOX_TAGS, TAG_FAMILY, TAG_FAMILIES, familyOfTag, byFamily, canonicalTag, tagsInText, onlyTags, type TagFamily } from "./tags";
 export { missing, bestCopy, endoCost, creditCost, against, whereFrom, ENDO_BASE, CREDIT_BASE, PATHS, SHARD_PATH, shardPath, type Against, type MissingReport, type MissingLine, type MissingKind, type Have } from "./missing";
+export { readEffects, effectEntries, fullValue, STAT_NAMES, EFFECT_EXCEPTIONS, type EffectLine, type EffectValue, type EffectKind, type StatKey } from "./stats";
 export { bonusElement, takesBonusElement, elementOfMod, combineElements, ELEMENT_LABEL, type BonusElement, type BonusChoice, type BaseElement, type CombinedElement, type Element } from "./element";
 export { buildDate, buildAgeDays, withinAge, filterByAge, buildsFor, toggleFavourite, saveBuild, removeBuild } from "./store";
 export { registerSource, unregisterSource, buildSources, sourceBuilds, BLOCKED_HOSTS, TERMS_HOSTS, type BuildSource, type SourceContext, type SourcePermission } from "./source";
