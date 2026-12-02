@@ -70,6 +70,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync } from "node:fs"
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { demoBuilds } from "./demo-builds.mjs";
 import { requestsLine, stopWorldState, worldStateAsked } from "./no-world-state.mjs";
 import { LAUNCH_ARGS, cacheEnd, cacheStartLine, guard, hidePaths, relay } from "./picture-cache.mjs";
 import { deflateSync } from "node:zlib";
@@ -652,10 +653,12 @@ async function open(size, { firstRun = false, noInventory = false, cardsUnread =
     await p.route(/\/WFCD\/warframe-items\/[^/]+\/data\/img\//, (r) => r.fulfill({ contentType: "image/png", body: WIDE_PICTURE }));
   }
   p.on("pageerror", (e) => console.error(`  page error: ${hidePaths(e.message)}`));
-  await p.addInitScript((first) => {
+  await p.addInitScript(({ first, builds }) => {
     try {
       const s = JSON.parse(localStorage.getItem("orbiter-settings") ?? "{}");
       s.newsSeen = "9999";
+      // The demo's saved builds (scripts/demo-builds.mjs), so Builds' landing is checked with some.
+      if (!Array.isArray(s.builds) || !s.builds.length) s.builds = builds;
       // Every page in the sidebar, the three it leaves out to start with (Planner, Browse market,
       // Stats) too, so each is checked.
       s.pagesHidden = [];
@@ -664,7 +667,7 @@ async function open(size, { firstRun = false, noInventory = false, cardsUnread =
       s.fullModeAsked = !first;
       localStorage.setItem("orbiter-settings", JSON.stringify(s));
     } catch {}
-  }, firstRun);
+  }, { first: firstRun, builds: demoBuilds() });
   // The first load compiles the app, and a busy machine can run the load's 30 s out: a load that
   // timed out is tried again, up to three times in all, and said so.
   for (let t = 1; ; t++) {
