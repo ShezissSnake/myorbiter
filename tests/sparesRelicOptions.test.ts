@@ -148,8 +148,10 @@ test("relics worth more cracked too: offered at what they fetch, never above a c
   const ts = relicTargets(m, on);
   const t = ts.find((x) => x.name === "Lith K1 Relic")!;
   assert.deepEqual([t.hold, t.crack, t.ruleText, t.rule], [undefined, undefined, "Worth more cracked too", "relics.crackToo"]);
-  // Relics that beat a crack anyway keep their own words and their crack value.
-  assert.deepEqual(ts.filter((x) => x.name !== "Lith K1 Relic").map((x) => [x.ruleText, x.crack]), [["Beats a crack", 2], ["Beats a crack", 2]]);
+  // Relics that beat a crack anyway keep their own words. With the option on, no relic's crack value
+  // is a floor (what automatic repricing's limits say); with it off, theirs is.
+  assert.deepEqual(ts.filter((x) => x.name !== "Lith K1 Relic").map((x) => [x.ruleText, x.crack]), [["Beats a crack", undefined], ["Beats a crack", undefined]]);
+  assert.deepEqual(relicTargets(m, rules()).filter((x) => !x.hold && x.name !== "Lith K1 Relic").map((x) => [x.ruleText, x.crack]), [["Beats a crack", 2], ["Beats a crack", 2]]);
   // Priced at the cheapest in game (3p), not held just above the 6p crack.
   const books = { lith_k1_relic: [seller(3)] } as never;
   const plan = bulkPlan(ctx(m, { books }), on, [t]);
