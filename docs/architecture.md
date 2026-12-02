@@ -444,8 +444,9 @@ In a browser, `backend.ts` answers its reads from `/dev-*.json` (`inTauri` is fa
 from `demo/`, with every time moved to now. The demo's files are built by `scripts/demo-data.mjs`;
 what it holds is in `demo/README.md`. Browser writes to warframe.market are pretended (`devNoop` in
 `backend.ts`). The pictures, the sweep and the help check run on it, with
-`scripts/picture-cache.mjs` and `scripts/no-world-state.mjs` stopping any outside request.
-`core/standIn.ts` plays TennoScope in the demo's first-start pictures.
+`scripts/picture-cache.mjs` and `scripts/no-world-state.mjs` stopping any outside request. The
+demo's files hold no settings: the pictures and the sweep put the demo's saved builds
+(`scripts/demo-builds.mjs`) in their own browser's settings. `core/standIn.ts` plays TennoScope in the demo's first-start pictures.
 
 ## 5. Where do I look
 
