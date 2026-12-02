@@ -50,7 +50,9 @@ times higher than in the app.
   background warm-up opened every page, or (`cold`) one that has only drawn its first page:
   `nav` (every rail page, first and second visit), `navLayout` (the same with style+layout timed
   apart), `cold`, `tickInventory`/`tickMods`/`tickOrders` (a sync and a market poll on that page),
-  `orders` (typing a price, Check prices), `spares` (five ticks), `settings` (the sheet),
+  `orders` (typing a price, Check prices), `search` (typing in the search box of Inventory, Mods,
+  Relics and Orders, then clearing it), `card` (an item's card opened from Inventory and Mods and
+  closed with Esc), `spares` (five ticks), `settings` (the sheet),
   `afterNav` (the 4 s after a switch), `idle`, `quiet`, `animations`, `idleControl` and
   `checkButton` (what repaints by itself, and the Check prices button). The demo's TennoScope
   says the game is running in Full mode, so its Sync waits for a read that never comes; the tick

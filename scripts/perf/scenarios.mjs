@@ -12,6 +12,8 @@ const railLabels = `[...document.querySelectorAll('button.nav')].map(b => (b.que
 const clickText = (text, root = ".pane.shown") =>
   `[...document.querySelectorAll(${J(`${root} button`)})].find(b => b.textContent.trim().startsWith(${J(text)})).click()`;
 const PAGES = ["Current fissure", "Relics", "Mastery", "Foundry", "Builds", "Wishlist", "Inventory", "Prime parts", "Sets", "Mods", "Arcanes", "Rivens", "Orders", "Sell spares", "Sales"];
+/** Every page on the rail after Home (src/lib/pages.ts), for `nav` and `cold`; the tour keeps PAGES. */
+const RAIL = ["Current fissure", "Relics", "Planner", "Mastery", "Foundry", "Builds", "Wishlist", "Inventory", "Prime parts", "Sets", "Mods", "Arcanes", "Rivens", "Orders", "Sell spares", "Browse market", "Sales", "Stats", "Guide"];
 
 /** A sync (the rail's Sync: browser mode reloads the inventory file) and a market poll landing, on `label`. */
 const ticks = (label) => ({
@@ -65,9 +67,9 @@ export const SCENARIOS = {
     async run(s, { probeLayout } = {}) {
       const first = {};
       const second = {};
-      for (const l of PAGES) first[l] = await s.measure(nav(l), { probeLayout });
+      for (const l of RAIL) first[l] = await s.measure(nav(l), { probeLayout });
       await s.measure(nav("Home"), { probeLayout });
-      for (const l of PAGES) second[l] = await s.measure(nav(l), { probeLayout });
+      for (const l of RAIL) second[l] = await s.measure(nav(l), { probeLayout });
       return { first, second };
     },
   },
@@ -83,7 +85,7 @@ export const SCENARIOS = {
   /** Truly cold: each page opened right after the app's first draw, before the warm-up reaches it. One fresh app per page. */
   cold: {
     early: true,
-    perPage: PAGES,
+    perPage: RAIL,
     async run(s, { page }) {
       return { page, open: await s.measure(nav(page), { quiet: 800 }) };
     },
@@ -167,6 +169,70 @@ export const SCENARIOS = {
       second.open = await s.eval(isOpen);
       return { first, closed, second };
     },
+  },
+};
+
+/**
+ * Typing in a page's search box, one key at a time ("prime"), then clearing it, on Inventory, Mods,
+ * Relics and Orders. `found` says whether the box was there, so a box that moved shows as such.
+ */
+SCENARIOS.search = {
+  async run(s) {
+    const boxes = [
+      ["Inventory", `.pane.shown input[aria-label="Filter your inventory by name"]`],
+      ["Mods", `.pane.shown input[aria-label="Filter mods by name"]`],
+      ["Relics", `.pane.shown input[aria-label="Filter relics by name or reward"]`],
+      ["Orders", `.pane.shown .searchbox input[type="search"]`],
+    ];
+    const out = {};
+    for (const [page, sel] of boxes) {
+      await s.measure(nav(page));
+      await s.measure("void 0", { quiet: 1500, max: 4000 });
+      const field = `document.querySelector(${J(sel)})`;
+      const found = await s.eval(`!!${field}`);
+      if (!found) {
+        out[page] = { found };
+        continue;
+      }
+      await s.eval(`(${field}).focus(), (${field}).value = ''`);
+      const typing = [];
+      for (const ch of "prime") {
+        typing.push(await s.measure(`{const f=${field}; f.value += ${J(ch)}; f.dispatchEvent(new InputEvent('input', {bubbles: true, data: ${J(ch)}, inputType: 'insertText'}));}`, { quiet: 300 }));
+      }
+      const clear = await s.measure(`{const f=${field}; f.value = ''; f.dispatchEvent(new InputEvent('input', {bubbles: true, inputType: 'deleteContentBackward'}));}`, { quiet: 300 });
+      await s.measure("void 0", { quiet: 800, max: 3000 });
+      out[page] = { found, typing, clear };
+    }
+    return out;
+  },
+};
+
+/**
+ * An item's card opened from a list and closed with Esc, each measured: the first four cards of
+ * Inventory and of Mods that open one.
+ */
+SCENARIOS.card = {
+  async run(s) {
+    const esc = `document.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape', bubbles: true}))`;
+    const isOpen = `!!document.querySelector('.sheet[role=dialog]:not(.keep):not([inert])')`;
+    const out = {};
+    for (const page of ["Inventory", "Mods"]) {
+      await s.measure(nav(page));
+      await s.measure("void 0", { quiet: 1500, max: 4000 });
+      const open = [];
+      const close = [];
+      for (let i = 0; i < 10 && open.length < 4; i++) {
+        const o = await s.measure(`document.querySelectorAll('.pane.shown article.card[role="button"]')[${i}]?.click()`, { quiet: 500 });
+        if (!(await s.eval(isOpen))) continue;
+        open.push(o);
+        const c = await s.measure(esc, { quiet: 500 });
+        c.open = await s.eval(isOpen);
+        close.push(c);
+        await s.measure("void 0", { quiet: 800, max: 3000 });
+      }
+      out[page] = { open, close };
+    }
+    return out;
   },
 };
 
