@@ -9,7 +9,7 @@ import { buildModel } from "../src/lib/core/model";
 import type { Bundle, CatalogItem, InventoryRow } from "../src/lib/core/types";
 import type { GearCopy } from "../src/lib/core/notNeeded";
 import { readFileSync } from "node:fs";
-import { ADVERSARY, BONUS_RANGE, FAMILY_KINDS, PROGENITOR, PROGENITOR_SOURCE, adversaryGroups, adversaryKind, adversaryWeapons, bonusElement, isLeft, modCheck, modWarning, needsWarning, progenitorElement, usableCopies } from "../src/lib/core/adversary";
+import { ADVERSARY, BONUS_RANGE, FAMILY_KINDS, PROGENITOR, PROGENITOR_SOURCE, adversaryGroups, adversaryKind, adversaryWeapons, bonusElement, coveredLine, heldWords, isLeft, modCheck, modWarning, needsWarning, progenitorElement, shortfallLine, usableCopies } from "../src/lib/core/adversary";
 import type { OverframeFile } from "../src/lib/core/builds/overframeList";
 import research from "../src/lib/data/acquisition.json";
 
@@ -72,21 +72,21 @@ test("a held weapon still says how it is got, not only to level it", () => {
   assert.doesNotMatch(hek.acq.how, /You have it/);
 });
 
-test("the maintainer's first example: missing Vome but holding Oull is no warning", () => {
+test("the warning's first example: missing Vome but holding Oull is no warning", () => {
   const c = modCheck(model(requiemRows(["Vome"], 1)), "requiem");
   assert.deepEqual(c.missing, ["Vome"]);
   assert.equal(c.warn, false);
   assert.equal(modWarning(c), null);
 });
 
-test("the maintainer's second example: every Requiem mod but no Oull is no warning", () => {
+test("the warning's second example: every Requiem mod but no Oull is no warning", () => {
   const c = modCheck(model(requiemRows()), "requiem");
   assert.deepEqual(c.missing, []);
   assert.equal(c.standIn?.have, 0);
   assert.equal(c.warn, false);
 });
 
-test("the maintainer's third case: missing Vome with no Oull warns and names Vome", () => {
+test("the warning's third case: missing Vome with no Oull warns and names Vome", () => {
   const c = modCheck(model(requiemRows(["Vome"])), "requiem");
   assert.equal(c.warn, true);
   assert.match(modWarning(c)!, /Vome/);
@@ -105,6 +105,44 @@ test("a used-up Requiem copy is no usable copy: with only that left, the kind is
   // A used-up Oull stands in for nothing.
   const oullSpent = { ...inv(OULL.uniqueName, "Oull", "mod", 1), rank: 3, max_rank: 3 };
   assert.equal(modCheck(model([...requiemRows(["Vome"]), oullSpent]), "requiem").warn, true);
+});
+
+test("a spent copy is still held: the words say there is no usable one, not none", () => {
+  const VOME = "/Lotus/Upgrades/Mods/Immortal/ImmortalFourMod";
+  const spentVome = { ...inv(VOME, "Vome", "mod", 1), rank: 3, max_rank: 3 };
+  const spentOull = { ...inv(OULL.uniqueName, "Oull", "mod", 1), rank: 3, max_rank: 3 };
+  // The player's only Oull is spent, and Vome is held only spent.
+  const c = modCheck(model([...requiemRows(["Vome"]), spentVome, spentOull]), "requiem");
+  assert.deepEqual(c.missing, ["Vome"]);
+  assert.equal(c.warn, true);
+  assert.equal(modWarning(c), "Missing the Requiem mod: Vome (every copy spent), and no usable Oull to stand in for it (every copy spent).");
+  assert.equal(heldWords(c.standIn!), "no usable copy (1 held, every charge spent)");
+  assert.equal(heldWords(c.kinds.find((k) => k.name === "Vome")!), "no usable copy (1 held, every charge spent)");
+  assert.equal(coveredLine(c), null);
+  // Two missing with only a spent Oull.
+  const two = modCheck(model([...requiemRows(["Vome", "Khra"]), spentOull]), "requiem");
+  assert.equal(modWarning(two), "Missing 2 Requiem mods: Khra and Vome, and no usable Oull (every copy spent).");
+  // Nothing held at all still says none held; a usable copy beside a spent one says both.
+  assert.equal(heldWords(two.kinds.find((k) => k.name === "Khra")!), "none held");
+  const both = modCheck(model([...requiemRows(["Vome"]), spentVome, { ...inv(VOME, "Vome", "mod", 2), rank: 1, max_rank: 3 }]), "requiem");
+  assert.equal(heldWords(both.kinds.find((k) => k.name === "Vome")!), "2 usable, 1 with every charge spent");
+  // One missing and a usable Oull: covered, in words true for a spent-only kind too.
+  assert.equal(coveredLine(modCheck(model([...requiemRows(["Vome"], 1), spentVome]), "requiem")), "No usable Vome: Oull stands in for it.");
+});
+
+test("the catalog's shortfall is said with the catalog's own count, and so is every one held", () => {
+  // The catalog lists one Antivirus mod; the inventory holds it and one the catalog lacks.
+  const a = modCheck(model([inv("/Lotus/Upgrades/Mods/Immortal/AntivirusEightMod", "Computer Cop", "mod", 1), inv("/Lotus/Upgrades/Mods/Immortal/AntivirusOneMod", "Ice Cream", "mod", 1)]), "antivirus");
+  assert.equal(a.kinds.length, 2);
+  assert.equal(a.listed, 1);
+  assert.equal(shortfallLine(a), "The item catalog lists 1 of the game's 8.");
+  assert.equal(coveredLine(a), "You hold every one the item catalog lists.");
+  // The Requiem mods: the game's number isn't set, so no shortfall, and every one is every one.
+  const r = modCheck(model(requiemRows()), "requiem");
+  assert.equal(shortfallLine(r), null);
+  assert.equal(coveredLine(r), "You hold every one.");
+  // Without a read, nothing is said held.
+  assert.equal(coveredLine(modCheck(model([], null, 0), "antivirus")), null);
 });
 
 test("two kinds missing warn even with Oull, which stands in for one only", () => {

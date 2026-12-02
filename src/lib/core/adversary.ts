@@ -218,6 +218,10 @@ export interface ModHeld {
   name: string;
   /** Usable copies held. */
   have: number;
+  /** Copies held with every charge spent (a Requiem mod's; requiemUsedUp): held, but no use. */
+  spent: number;
+  /** Whether the item catalog lists it (else only the inventory holds it). */
+  listed: boolean;
 }
 
 /** How many kinds the game has: eight Antivirus mods, as the wiki says (a catalog listing fewer is told apart). */
@@ -231,7 +235,11 @@ export interface ModCheck {
   standIn: ModHeld | null;
   /** The kinds with no usable copy. */
   missing: string[];
-  /** The maintainer's rule (needsWarning). */
+  /** How many kinds the item catalog lists (the stand-in not among them, nor kinds only the inventory holds). */
+  listed: number;
+  /** How many kinds the game has, where known (FAMILY_KINDS). */
+  game: number | null;
+  /** Whether the mods held fall short (needsWarning). */
   warn: boolean;
   /**
    * Whether it can be told: the inventory was read and the catalog lists the family's mods.
@@ -246,9 +254,21 @@ export interface ModCheck {
  * else the catalog). Copies installed on the Parazon count: that is where they are used from.
  */
 export function usableCopies(m: Model, unique: string): number {
+  return copies(m, unique).usable;
+}
+
+/** A mod's copies held, usable and spent (every charge used: requiemUsedUp). */
+function copies(m: Model, unique: string): { usable: number; spent: number } {
   const rows = m.inventoryByBase.get(unique) ?? [];
   const maxRank = rows.find((r) => r.max_rank != null)?.max_rank ?? m.catalogByUnique.get(unique)?.maxRank ?? null;
-  return rows.filter((r) => !requiemUsedUp(unique, r.rank, maxRank)).reduce((n, r) => n + Math.max(0, r.quantity), 0);
+  let usable = 0;
+  let spent = 0;
+  for (const r of rows) {
+    const n = Math.max(0, r.quantity);
+    if (requiemUsedUp(unique, r.rank, maxRank)) spent += n;
+    else usable += n;
+  }
+  return { usable, spent };
 }
 
 /**
@@ -272,20 +292,52 @@ export function modCheck(m: Model, family: ModFamily): ModCheck {
   const names = new Map<string, string>();
   for (const item of m.catalogByUnique.values()) if (re.test(item.uniqueName)) names.set(item.uniqueName, item.name);
   for (const [unique, rows] of m.inventoryByBase) if (re.test(unique) && !names.has(unique)) names.set(unique, rows[0].name);
-  const all: ModHeld[] = [...names].map(([unique, name]) => ({ unique, name, have: usableCopies(m, unique) })).sort((a, b) => a.name.localeCompare(b.name));
+  const all: ModHeld[] = [...names]
+    .map(([unique, name]) => {
+      const c = copies(m, unique);
+      return { unique, name, have: c.usable, spent: c.spent, listed: m.catalogByUnique.has(unique) };
+    })
+    .sort((a, b) => a.name.localeCompare(b.name));
   const standIn = family === "requiem" ? (all.find((x) => x.name === STAND_IN) ?? null) : null;
   const kinds = all.filter((x) => x !== standIn);
   const known = !noRead(m) && kinds.length > 0;
   const missing = known ? kinds.filter((k) => k.have <= 0).map((k) => k.name) : [];
-  return { family, kinds, standIn, missing, warn: known && needsWarning(missing.length, (standIn?.have ?? 0) > 0), known };
+  const listed = kinds.filter((k) => k.listed).length;
+  return { family, kinds, standIn, missing, listed, game: FAMILY_KINDS[family] ?? null, warn: known && needsWarning(missing.length, (standIn?.have ?? 0) > 0), known };
+}
+
+/** Whether the item catalog lists fewer kinds than the game has (the count is the catalog's alone). */
+export const catalogShort = (c: ModCheck): boolean => c.game != null && c.kinds.length > 0 && c.listed < c.game;
+
+/** The line said when the item catalog lists fewer kinds than the game has; null when it doesn't. */
+export function shortfallLine(c: ModCheck): string | null {
+  return catalogShort(c) ? `The item catalog lists ${c.listed} of the game's ${c.game}.` : null;
+}
+
+/** What a mod's chip says of the copies held: usable ones, and spent ones apart (still held, no use). */
+export function heldWords(k: ModHeld): string {
+  const spent = k.spent === 1 ? "1 with every charge spent" : `${k.spent} with every charge spent`;
+  if (k.have > 0) return `${k.have} usable${k.spent > 0 ? `, ${spent}` : ""}`;
+  return k.spent > 0 ? `no usable copy (${k.spent} held, every charge spent)` : "none held";
+}
+
+/** The line said when nothing warns and the inventory was read: every kind usable, or the one missing covered by the stand-in. */
+export function coveredLine(c: ModCheck): string | null {
+  if (c.warn || !c.known || !c.kinds.length) return null;
+  if (c.missing.length) return `No usable ${c.missing[0]}: ${c.standIn?.name ?? ""} stands in for it.`;
+  return catalogShort(c) ? "You hold every one the item catalog lists." : "You hold every one.";
 }
 
 /** The warning's words: what is missing, and that Oull would cover one. Null when nothing warns. */
 export function modWarning(c: ModCheck): string | null {
   if (!c.warn) return null;
-  const list = c.missing.length < 2 ? c.missing.join("") : `${c.missing.slice(0, -1).join(", ")} and ${c.missing.at(-1)}`;
+  const spentOnly = new Set(c.kinds.filter((k) => k.have <= 0 && k.spent > 0).map((k) => k.name));
+  const names = c.missing.map((n) => (spentOnly.has(n) ? `${n} (every copy spent)` : n));
+  const list = names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
   const word = c.family === "requiem" ? "Requiem" : "Antivirus";
   const s = c.standIn;
-  const oull = !s ? "" : c.missing.length === 1 ? `, and no ${s.name} to stand in for it` : s.have > 0 ? ` (${s.name} stands in for one only)` : `, and no ${s.name}`;
+  // A spent Oull is still held: say there is no usable one, not none.
+  const no = (forIt: string) => (!s ? "" : s.spent > 0 ? `, and no usable ${s.name}${forIt} (every copy spent)` : `, and no ${s.name}${forIt}`);
+  const oull = !s ? "" : s.have > 0 ? ` (${s.name} stands in for one only)` : no(c.missing.length === 1 ? " to stand in for it" : "");
   return `Missing ${c.missing.length === 1 ? "the" : c.missing.length} ${word} mod${c.missing.length === 1 ? "" : "s"}: ${list}${oull}.`;
 }

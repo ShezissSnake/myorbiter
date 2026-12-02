@@ -5,7 +5,7 @@
   // and what the game asks before one appears; and which warframe gives which bonus element.
   // Mastered weapons are shown too.
   import type { Model } from "../core/model";
-  import { ADVERSARY, BONUS_RANGE, FAMILY_KINDS, PROGENITOR, PROGENITOR_SOURCE, adversaryGroups, adversaryWeapons, isLeft, modCheck, modWarning, noRead, type AdversaryKind, type ModFamily } from "../core/adversary";
+  import { ADVERSARY, BONUS_RANGE, PROGENITOR, PROGENITOR_SOURCE, adversaryGroups, adversaryWeapons, coveredLine, heldWords, isLeft, modCheck, modWarning, noRead, shortfallLine, type AdversaryKind, type ModFamily } from "../core/adversary";
   import { loadOverframe, OVERFRAME_SITE, type OverframeFile } from "../core/builds/overframeList";
   import { details } from "../details.svelte";
   import { links, openUrl } from "../links.svelte";
@@ -46,8 +46,8 @@
   {@const info = ADVERSARY[g.kind]}
   {@const c = mods[info.mods]}
   {@const warning = modWarning(c)}
-  {@const game = FAMILY_KINDS[info.mods]}
-  {@const short = game != null && c.kinds.length > 0 && c.kinds.length < game}
+  {@const shortfall = shortfallLine(c)}
+  {@const covered = coveredLine(c)}
   {@const shown = show === "left" ? g.weapons.filter(isLeft) : g.weapons}
   <section class="adv" data-kind={g.kind}>
     <header>
@@ -62,13 +62,13 @@
           <span class="dim small">The item catalog lists none yet.</span>
         {:else}
           <span class="chips">
-            {#each c.kinds as k (k.unique)}<span class="chip" class:have={c.known && k.have > 0} class:gone={c.known && k.have <= 0} title={c.known ? (k.have > 0 ? `${k.name}: ${k.have} held` : `${k.name}: none held`) : k.name}>{k.name}{#if c.known && k.have > 0}<small>{k.have}</small>{/if}</span>{/each}
-            {#if c.standIn}<span class="chip standin" class:have={c.known && c.standIn.have > 0} title={`${c.standIn.name} stands in for any one Requiem mod${c.known ? `: ${c.standIn.have > 0 ? `${c.standIn.have} held` : "none held"}` : ""}`}>{c.standIn.name}{#if c.known && c.standIn.have > 0}<small>{c.standIn.have}</small>{/if}</span>{/if}
+            {#each c.kinds as k (k.unique)}<span class="chip" class:have={c.known && k.have > 0} class:gone={c.known && k.have <= 0} title={c.known ? `${k.name}: ${heldWords(k)}` : k.name}>{k.name}{#if c.known && k.have > 0}<small>{k.have}</small>{/if}</span>{/each}
+            {#if c.standIn}<span class="chip standin" class:have={c.known && c.standIn.have > 0} title={`${c.standIn.name} stands in for any one Requiem mod${c.known ? `: ${heldWords(c.standIn)}` : ""}`}>{c.standIn.name}{#if c.known && c.standIn.have > 0}<small>{c.standIn.have}</small>{/if}</span>{/if}
           </span>
-          {#if short}<p class="dim small rule">The item catalog lists {c.kinds.length} of the game's {game}.</p>{/if}
+          {#if shortfall}<p class="dim small rule">{shortfall}</p>{/if}
         {/if}
         <p class="dim small rule">{info.modsRule}</p>
-        {#if warning}<p class="warn small" role="note">{warning}</p>{:else if c.known && c.kinds.length}<p class="covered small">{c.missing.length ? `${c.missing[0]} missing: ${c.standIn?.name ?? ""} stands in for it.` : short ? "You hold every one the item catalog lists." : "You hold every one."}</p>{/if}
+        {#if warning}<p class="warn small" role="note">{warning}</p>{:else if covered}<p class="covered small">{covered}</p>{/if}
       </div>
       <div class="start small">
         <span class="label register">Where to start</span>
