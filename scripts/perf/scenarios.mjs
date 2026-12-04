@@ -2,6 +2,8 @@
 // background warm-up of every page done) or, with `early: true`, just after the first page drew.
 // It returns its measurements; the page side is window.__perf (probe.js).
 
+import { readFileSync } from "node:fs";
+
 const J = JSON.stringify;
 /** Opens Settings by its one name in the sidebar's foot (`data-item`): the full sidebar's button, or the item in the folded sidebar's More menu once it is open. */
 const OPEN_SETTINGS = `document.querySelector(":is(.rail .foot, .moremenu) [data-item='Settings']").click()`;
@@ -11,9 +13,16 @@ const railLabels = `[...document.querySelectorAll('button.nav')].map(b => (b.que
 /** Clicks the first button on the shown page whose text starts with `text`. */
 const clickText = (text, root = ".pane.shown") =>
   `[...document.querySelectorAll(${J(`${root} button`)})].find(b => b.textContent.trim().startsWith(${J(text)})).click()`;
+/** Whether the rail has a button labelled `label` (a page can be hidden in Settings › Pages, and some are hidden by default). */
+const onRail = (label) => `[...document.querySelectorAll('button.nav')].some(b => (b.querySelector('.lbl')?.textContent ?? '').trim() === ${J(label)})`;
 const PAGES = ["Current fissure", "Relics", "Mastery", "Foundry", "Builds", "Wishlist", "Inventory", "Prime parts", "Sets", "Mods", "Arcanes", "Rivens", "Orders", "Sell spares", "Sales"];
-/** Every page on the rail after Home (src/lib/pages.ts), for `nav` and `cold`; the tour keeps PAGES. */
-const RAIL = ["Current fissure", "Relics", "Planner", "Mastery", "Foundry", "Builds", "Wishlist", "Inventory", "Prime parts", "Sets", "Mods", "Arcanes", "Rivens", "Orders", "Sell spares", "Browse market", "Sales", "Stats", "Guide"];
+/**
+ * Every page the app has after Home, read from src/lib/pages.ts. `cold` takes each in turn and skips
+ * one the rail doesn't show, saying so; `nav` goes through the rail as the app draws it.
+ */
+const ALL_PAGES = [...readFileSync(new URL("../../src/lib/pages.ts", import.meta.url), "utf8").matchAll(/\{ id: "[^"]+", label: "([^"]+)"/g)]
+  .map((m) => m[1])
+  .filter((l) => l !== "Home");
 
 /** A sync (the rail's Sync: browser mode reloads the inventory file) and a market poll landing, on `label`. */
 const ticks = (label) => ({
@@ -60,17 +69,20 @@ export const SCENARIOS = {
   },
 
   /**
-   * Every rail page, once the app has settled (the background warm-up has opened them all):
-   * first visit, then a second visit after Home. probeLayout times style + layout separately.
+   * Every page on the rail as the app draws it, once the app has settled (the background warm-up
+   * has opened them all): first visit, then a second visit after Home. probeLayout times style +
+   * layout separately. `rail`: the pages visited; `notOnRail`: the app's pages it doesn't show.
    */
   nav: {
     async run(s, { probeLayout } = {}) {
+      const rail = (await s.eval(railLabels)).filter((l) => l !== "Home");
+      const notOnRail = ALL_PAGES.filter((l) => !rail.includes(l));
       const first = {};
       const second = {};
-      for (const l of RAIL) first[l] = await s.measure(nav(l), { probeLayout });
+      for (const l of rail) first[l] = await s.measure(nav(l), { probeLayout });
       await s.measure(nav("Home"), { probeLayout });
-      for (const l of RAIL) second[l] = await s.measure(nav(l), { probeLayout });
-      return { first, second };
+      for (const l of rail) second[l] = await s.measure(nav(l), { probeLayout });
+      return { rail, notOnRail, first, second };
     },
   },
 
@@ -82,11 +94,18 @@ export const SCENARIOS = {
     },
   },
 
-  /** Truly cold: each page opened right after the app's first draw, before the warm-up reaches it. One fresh app per page. */
+  /**
+   * Truly cold: each page opened right after the app's first draw, before the warm-up reaches it.
+   * One fresh app per page; a page the rail doesn't show is skipped (`skipped`, and a line on stderr).
+   */
   cold: {
     early: true,
-    perPage: RAIL,
+    perPage: ALL_PAGES,
     async run(s, { page }) {
+      if (!(await s.eval(onRail(page)))) {
+        console.error(`cold: ${page} is not on the rail, skipped`);
+        return { page, skipped: "not on the rail" };
+      }
       return { page, open: await s.measure(nav(page), { quiet: 800 }) };
     },
   },
@@ -443,12 +462,49 @@ async function long(s, promise) {
 }
 
 /**
- * Inventory's list as it stands: the cards drawn, the list's length, and while the page is shown,
- * where it is scrolled to and the first card in sight (its name and how far below the page's top
- * edge it sits). Out of sight only the counts, which read no layout.
+ * Measuring a page that may stop answering (thousands of cards drawn), for a scenario part whose
+ * result is `out`. `step` names the step on stderr and in `out.step`, so the results show how far
+ * it got. Before each measurement, a frame: WebKit can stop drawing frames for a while with
+ * thousands of cards drawn, and a measurement waits for one with no limit. A wait over a second is
+ * kept (`out.stalls`); none for a minute, or no answer from the inspector for a minute, ends the
+ * part (`Stalled`) with what was measured so far.
  */
-const INVENTORY_STATE = `(() => {
-  const pane = window.__inventoryPane;
+function guarded(s, out, name) {
+  out.stalls = [];
+  const step = (what) => ((out.step = what), console.error(`${name}: ${what}`));
+  const framed = async () => {
+    const t0 = Date.now();
+    for (let i = 0; i < 6; i++) {
+      const came = await s.evalAsync(FRAME_WITHIN(10_000));
+      const waited = Date.now() - t0;
+      if (came) return void (waited > 1000 && out.stalls.push({ step: out.step, waited }));
+    }
+    out.stalls.push({ step: out.step, waited: Date.now() - t0, ended: true });
+    throw new Stalled(out.step);
+  };
+  const measure = async (what, o) => {
+    await framed();
+    try {
+      return await s.measure(what, o);
+    } catch (e) {
+      if (!/no answer in 60 s/.test(String(e))) throw e;
+      out.stalls.push({ step: out.step, waited: 60_000, ended: true, inMeasure: true });
+      out.error = String(e.stack ?? e);
+      throw new Stalled(out.step);
+    }
+  };
+  const settle = () => measure("void 0", { quiet: 1500, max: 6000 });
+  return { step, measure, settle };
+}
+
+/**
+ * A card list as it stands (the page whose pane is `window.__listPane`): the cards drawn, the
+ * list's length, and while the page is shown, where it is scrolled to and the first card in sight
+ * (its name and how far below the page's top edge it sits). Out of sight only the counts, which
+ * read no layout.
+ */
+const LIST_STATE = `(() => {
+  const pane = window.__listPane;
   if (!pane) return null;
   const grid = pane.querySelector('.cards.swap .grid');
   const out = { shown: pane.classList.contains('shown'), drawn: grid ? grid.children.length : 0, count: Number((pane.querySelector('.tools .end .nowrap')?.textContent ?? '').replace(/[^0-9]/g, '')) || null };
@@ -484,41 +540,13 @@ SCENARIOS.listsAndFolds = {
       // Each step named on the log, and what's measured kept if a step fails (a page that stops
       // answering at the bottom of a scaled list): the results show how far it got.
       const out = { part: page, laps: [] };
-      const step = (what) => ((out.step = what), console.error(`listsAndFolds switch: ${what}`));
-      // Before each step, a frame: WebKit can stop drawing frames for a while with thousands of
-      // cards drawn, and a measurement waits for one with no limit. A wait over a second is kept
-      // (`out.stalls`); none for a minute ends the part with that as its result.
-      out.stalls = [];
-      const framed = async () => {
-        const t0 = Date.now();
-        for (let i = 0; i < 6; i++) {
-          const came = await s.evalAsync(FRAME_WITHIN(10_000));
-          const waited = Date.now() - t0;
-          if (came) return void (waited > 1000 && out.stalls.push({ step: out.step, waited }));
-        }
-        out.stalls.push({ step: out.step, waited: Date.now() - t0, ended: true });
-        throw new Stalled(out.step);
-      };
-      // Frames that stop between that wait and the measurement's own first frame: the inspector
-      // gives up on the page after a minute. A stall too, with the error kept.
-      const measure = async (what, o) => {
-        await framed();
-        try {
-          return await s.measure(what, o);
-        } catch (e) {
-          if (!/no answer in 60 s/.test(String(e))) throw e;
-          out.stalls.push({ step: out.step, waited: 60_000, ended: true, inMeasure: true });
-          out.error = String(e.stack ?? e);
-          throw new Stalled(out.step);
-        }
-      };
-      const settle = () => measure("void 0", { quiet: 1500, max: 6000 });
+      const { step, measure, settle } = guarded(s, out, "listsAndFolds switch");
       try {
-        const state = () => s.eval(INVENTORY_STATE);
+        const state = () => s.eval(LIST_STATE);
         step("open Inventory");
         await s.measure(nav("Inventory"));
         await settle();
-        await s.eval(`(window.__inventoryPane = document.querySelector('.pane.shown'), 0)`);
+        await s.eval(`(window.__listPane = document.querySelector('.pane.shown'), 0)`);
         out.atStart = await state();
         step("to the bottom");
         out.bottom = await long(s, toBottom(120, cap));
@@ -581,6 +609,78 @@ SCENARIOS.listsAndFolds = {
       const close = await s.measure(panel);
       await settle();
       out.automatic.push({ open, close });
+    }
+    return out;
+  },
+};
+
+/**
+ * Scrolls the shown page down `px` a frame for `ms`, whether or not it reaches the end, and
+ * resolves with the frames drawn meanwhile: how many, the median and longest gap between two, how
+ * many over 50 and over 100 ms, how far it scrolled (px) and whether it stood at the end.
+ */
+const steady = (px, ms) => `new Promise((done) => {
+  const page = document.querySelector('.pane.shown .page');
+  if (!page) return done(null);
+  const gaps = [];
+  let t0 = null, last = 0;
+  const step = (t) => {
+    if (t0 === null) t0 = t; else gaps.push(t - last);
+    last = t;
+    page.scrollBy(0, ${px});
+    if (t - t0 < ${ms}) return requestAnimationFrame(step);
+    const sorted = [...gaps].sort((a, b) => a - b);
+    done({ ms: Math.round(t - t0), frames: gaps.length, frameMedianMs: Math.round(sorted[sorted.length >> 1] ?? 0), frameMaxMs: Math.round(sorted[sorted.length - 1] ?? 0), over50: gaps.filter((g) => g > 50).length, over100: gaps.filter((g) => g > 100).length, scrolledPx: Math.round(page.scrollTop), atEnd: page.scrollTop + page.clientHeight >= page.scrollHeight - 2 });
+  };
+  requestAnimationFrame(step);
+})`;
+
+/**
+ * One card list scrolled far, then left and come back to, twice; one fresh app a run:
+ * - the list's page (`PERF_FAR_PAGE`, Inventory) opened, then scrolled down at a steady
+ *   `PERF_FAR_PX` px a frame (120, about a wheel's) for `PERF_FAR_MS` (60 s): `scroll`, the frames;
+ * - then a switch to each of two pages (`PERF_FAR_TO`, "Mods,Home") and back to the list: `laps`,
+ *   each with `leave` and `back` measured.
+ * The cards drawn (`drawn`) and the list's length (`count`) are in `atStart` (as it opened),
+ * `scrolled` (after the scroll), and each lap's `before`, `away` (the list's page hidden) and
+ * `after`. A page that stops answering ends the run with what was measured (`stalled`, `stalls`).
+ */
+SCENARIOS.farList = {
+  async run(s) {
+    const page = process.env.PERF_FAR_PAGE || "Inventory";
+    const to = (process.env.PERF_FAR_TO || "Mods,Home").split(",").map((t) => t.trim()).filter(Boolean).slice(0, 2);
+    const ms = Number(process.env.PERF_FAR_MS || 60_000);
+    const px = Number(process.env.PERF_FAR_PX || 120);
+    const out = { page, to, scrollMs: ms, px, laps: [] };
+    const { step, measure, settle } = guarded(s, out, "farList");
+    const state = () => s.eval(LIST_STATE);
+    try {
+      for (const p of [page, ...to]) if (!(await s.eval(onRail(p)))) throw new Error(`${p} is not on the rail`);
+      step(`open ${page}`);
+      await s.measure(nav(page));
+      await settle();
+      await s.eval(`(window.__listPane = document.querySelector('.pane.shown'), 0)`);
+      out.atStart = await state();
+      if (!out.atStart?.drawn) throw new Error(`${page} shows no card list`);
+      step(`steady scroll, ${px} px a frame for ${ms} ms`);
+      out.scroll = await long(s, steady(px, ms));
+      await settle();
+      out.scrolled = await state();
+      for (const t of to) {
+        step(`to ${t}`);
+        const before = await state();
+        const leave = await measure(nav(t));
+        await settle();
+        const away = await state();
+        step(`back from ${t}`);
+        const back = await measure(nav(page));
+        await settle();
+        out.laps.push({ to: t, before, leave, away, back, after: await state() });
+      }
+      step("done");
+    } catch (e) {
+      if (e instanceof Stalled) out.stalled = e.message;
+      else out.error = String(e.stack ?? e);
     }
     return out;
   },
