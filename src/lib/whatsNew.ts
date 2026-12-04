@@ -33,6 +33,14 @@ export interface NewsEntry {
 
 export const NEWS: NewsEntry[] = [
   {
+    id: 27,
+    date: "2026-12-04",
+    items: [
+      { title: "You choose which relics may go", icon: { game: "relic-axi-intact" }, text: "Sell spares' Relics row has new choices. Relics worth more cracked too (off to start) lets a relic go at what it fetches even when a crack of it is worth more; Never under, the minimums and the copies you keep still hold. Sell these too has three ticks: the newest Prime release and vaulted relics (both on, as before) and relics for parts you need (off). With the usual choices the plan sends what it did before.", open: "spares?open=relics#cat-relics" },
+      { title: "Why a relic stays", icon: { page: "spares" }, text: "When a relic rule keeps every copy of a relic back, the plan's Left out list says which, in the option's own words. On a PC with the Relics row ticked, the last check before a listing, the repricer's crack floor and Orders' crack tag follow your choices too; on a console the crack value stays a floor.", open: "spares?open=relics#cat-relics" },
+    ],
+  },
+  {
     id: 26,
     date: "2026-12-01",
     items: [

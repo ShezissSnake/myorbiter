@@ -53,7 +53,7 @@ function full(now = Date.now()): Settings {
           families: { primed: { on: false, keep: 3 }, galvanized: { on: false, keep: 4 }, augment: { on: false, keep: 3 }, stance: { on: false, keep: 1 }, requiem: { on: false, keep: 6 }, antivirus: { on: false, keep: 7 } },
         },
         arcanes: { on: false, which: "any", legendary: false, keepMaxed: 2 },
-        relics: { on: true, keep: 2 },
+        relics: { on: true, keep: 2, crackToo: true, newest: false, vaulted: false, needed: true },
         gear: { on: false, sellAs: "parts" },
         resources: { on: true, families: { gems: false, fish: false, ayatan: false, stars: false, captura: false, lenses: false, other: false }, ayatan: "filled", margin: 5 },
         imprints: { on: false, keep: 1 },

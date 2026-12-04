@@ -204,7 +204,10 @@ test("the listing form, Orders and Settings say a lift goes to at least the floo
   const form = readFileSync("src/lib/ui/ListDialog.svelte", "utf8");
   assert.match(form, /raises it to at least \$\{floor\}p by itself/);
   const orders = readFileSync("src/lib/tabs/Orders.svelte", "utf8");
-  assert.match(orders, /its own floor \(in its row\), a relic's crack value, a Prime part's or set's ducats, or Never under is lifted to at least that at once, waiting for neither limit/);
+  // A relic's crack value is no floor while Sell spares sells relics worth more cracked too: said
+  // beside it, except on a console, which has no Sell spares.
+  const unless = "\\{console \\? \"\" : ` \\(\\$\\{CRACK_FLOOR_UNLESS\\}\\)`\\}";
+  assert.match(orders, new RegExp(`its own floor \\(in its row\\), a relic's crack value${unless}, a Prime part's or set's ducats, or Never under is lifted to at least that at once, waiting for neither limit`));
   const sheet = readFileSync("src/lib/SettingsSheet.svelte", "utf8");
-  assert.match(sheet, /under its own floor, a relic's crack value, a Prime part's or set's ducats, or your minimum: it is lifted to at least that at once/);
+  assert.match(sheet, new RegExp(`under its own floor, a relic's crack value${unless.replace("console", "onConsole")}, a Prime part's or set's ducats, or your minimum: it is lifted to at least that at once`));
 });
