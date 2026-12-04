@@ -48,9 +48,14 @@ times higher than in the app.
   gives JS time and where it went.
 - `scenarios.mjs`: what is measured. Each scenario gets a fresh app that has settled after the
   background warm-up opened every page, or (`cold`) one that has only drawn its first page:
-  `nav` (every rail page, first and second visit), `navLayout` (the same with style+layout timed
-  apart), `cold`, `tickInventory`/`tickMods`/`tickOrders` (a sync and a market poll on that page),
-  `orders` (typing a price, Check prices), `spares` (five ticks), `settings` (the sheet),
+  `nav` (every page on the rail as the app draws it, first and second visit; `rail` lists them and
+  `notOnRail` the app's pages it doesn't show, such as those hidden by default), `navLayout` (the
+  same with style+layout timed apart), `cold` (each page in `src/lib/pages.ts`; one not on the rail
+  is skipped, with `skipped` in its result and a line on stderr),
+  `tickInventory`/`tickMods`/`tickOrders` (a sync and a market poll on that page),
+  `orders` (typing a price, Check prices), `search` (typing in the search box of Inventory, Mods,
+  Relics and Orders, then clearing it), `card` (an item's card opened from Inventory and Mods and
+  closed with Esc), `spares` (five ticks), `settings` (the sheet),
   `afterNav` (the 4 s after a switch), `idle`, `quiet`, `animations`, `idleControl` and
   `checkButton` (what repaints by itself, and the Check prices button). The demo's TennoScope
   says the game is running in Full mode, so its Sync waits for a read that never comes; the tick
@@ -70,6 +75,16 @@ times higher than in the app.
   `PERF_COUNT_SCENARIOS=rest PERF_TIMELINE=0 scripts/perf/measure.sh <outdir> tour,firstMinute 1`
   runs the timed scenarios on the plain build and `rest` alone, without the Timeline, on the
   counting build.
+- `farList`: one card list scrolled far, then left and come back to, one fresh app a run. The list's
+  page (`PERF_FAR_PAGE`, Inventory) scrolls down at a steady `PERF_FAR_PX` px a frame (120) for
+  `PERF_FAR_MS` (60000) whether or not it reaches the end (`scroll`: frames, median and longest
+  frame, frames over 50 and 100 ms, px scrolled, `atEnd`); then it switches to each of two pages
+  (`PERF_FAR_TO`, `Mods,Home`) and back (`laps[]`: `leave` and `back` measured). The cards drawn
+  are `drawn` (with the list's length, `count`) in `atStart`, `scrolled`, and each lap's `before`,
+  `away` and `after`. A page that stops answering ends the run with what was measured (`stalled`,
+  `stalls`). On the scaled account (`node scripts/demo-scale.mjs <dir>`, then
+  `MYORBITER_DEMO_DIR=<dir>`), for timings only:
+  `MYORBITER_DEMO_DIR=<dir> PERF_PASSES=timings scripts/perf/measure.sh <outdir> farList 2`.
 
 ## Reading the numbers
 
