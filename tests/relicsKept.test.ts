@@ -63,7 +63,9 @@ for (const [how, lex] of [["built", built], ["mastered", mastered]] as const) {
     const rules = defaultSparesRules();
     for (const c of SPARE_CATEGORIES) rules[c].on = true;
     const targets = sellTargets(m, rules, defaultAdvice(), null, sell);
-    assert.equal(targets.some((t) => t.name === "Lith L1 Relic"), false, "the plan offers none of them");
+    // The plan shows it only as held back, saying why (tests/sparesRelicOptions.test.ts).
+    assert.equal(targets.some((t) => t.name === "Lith L1 Relic" && !t.hold), false, "the plan offers none of them");
+    assert.match(targets.find((t) => t.name === "Lith L1 Relic")?.hold?.why ?? "", /which you still need/);
     assert.equal(provenSpare({ model: m, index: null, sell, advice: defaultAdvice(), rules }, "other", RELIC_ITEM, null, "intact")?.spare, 0, "the listing guard proves none spare");
   });
 }
@@ -149,7 +151,7 @@ test("relics: on the demo account the plan offers no relic that drops a needed p
   const rules = defaultSparesRules();
   for (const c of SPARE_CATEGORIES) rules[c].on = true;
   const kept = relicsYouNeed(m);
-  const offered = sellTargets(m, rules, defaultAdvice(), index, sell).filter((t) => t.cat === "relics");
+  const offered = sellTargets(m, rules, defaultAdvice(), index, sell).filter((t) => t.cat === "relics" && !t.hold);
   for (const t of offered) assert.equal(kept.has(t.name.replace(/ Relic$/, "")), false, `${t.name} drops a needed part and isn't offered`);
   // The spare rows agree: every relic the rule keeps has no spare copy.
   for (const r of spareRows(m, index, sell).filter((x) => x.kind === "relic")) {

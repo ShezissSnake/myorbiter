@@ -420,7 +420,7 @@ const ORDERS_AUTO: Walkthrough = {
       title: "Checking and changing prices",
       lines: [
         "Check automatically only reads prices, every minute to weekly.",
-        "Apply automatically sends past a 2p/5% gap; lifts to your floors, crack value, ducats, Never under.",
+        "Apply automatically sends past a 2p/5% gap; lifts to your floors, ducats and Never under.",
         `Never lowered under ${Math.round(AUTO_FLOOR_SHARE * 100)}% of your approved price, nor your floors; never more than halved.`,
         "Hourly, six a day per listing, floor lifts aside. Missed checks run once after restart.",
       ],
