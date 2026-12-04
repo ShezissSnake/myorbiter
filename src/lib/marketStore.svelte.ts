@@ -24,7 +24,7 @@ import type { Model } from "./core/model";
 import { dealFromOrder, findDeals, type Deal, type FeedOrder, type Watch } from "./core/deals";
 import { recentPrice, type PricePoint } from "./core/priceTrend";
 import type { RelicMarket } from "./core/model";
-import { aboveCrack, relicCrackFor } from "./core/spares";
+import { aboveCrack, relicChoicesIn, relicCrackFor, type RelicChoices } from "./core/spares";
 import { KIND_LABEL, LISTING_LIMIT, aboveDucats, bulkPlan, cheapByMedian, ducatWorth, minimumForItem, planSignature, resolve, sellTargets, neverTest, toApply, type BulkAction, type Listed } from "./core/bulk";
 import type { DucatOptions } from "./core/advice";
 import { backoff } from "./core/upkeep";
@@ -621,12 +621,21 @@ class MarketStore {
   advice: DucatOptions | null = null;
   /**
    * The floor a relic listing keeps: just above what a crack of it is worth. Null for anything else,
-   * and for relics while Sell spares sells relics (its Relics row ticked) and lets relics worth more
-   * cracked go too (or they'd never sell).
+   * and for relics while Sell spares sells relics (its Relics row ticked, on a PC) and lets relics
+   * worth more cracked go too (or they'd never sell). On a console, whatever was saved on a PC, the
+   * crack value stays a floor: there is no Sell spares there, and its words say so.
    */
   crackFloor(m: Model, name: string, subtype: string | null): number | null {
-    if (this.rules?.spares?.relics?.on && this.rules.spares.relics.crackToo) return null;
+    if (this.relicChoices().crackToo) return null;
     return aboveCrack(relicCrackFor(m, name, subtype, this.advice?.platPerDucat ?? 0, this.advice?.squad ?? 1));
+  }
+  /** The platform Settings says (what decides whether Sell spares is shown), else the market's. */
+  private marketPlatform(): Platform {
+    return this.rules?.platform ?? this.platform;
+  }
+  /** Sell spares' relic choices as they decide outside its plan (spares.ts `relicChoicesIn`). */
+  relicChoices(): RelicChoices {
+    return relicChoicesIn(this.rules?.spares?.relics, this.marketPlatform());
   }
 
   /** The model the app shows now (set by the app): what the last check before a listing counts from. */
@@ -675,7 +684,7 @@ class MarketStore {
 
   /** What the last check counts from, for a model. */
   private guardContext(m: Model): GuardContext {
-    return { model: m, index: this.index, sell: this.rules?.sellable, advice: this.advice ?? undefined, drops: drops.recent, fullMode: this.fullMode, rules: this.rules?.spares };
+    return { model: m, index: this.index, sell: this.rules?.sellable, advice: this.advice ?? undefined, drops: drops.recent, fullMode: this.fullMode, rules: this.rules?.spares, platform: this.marketPlatform() };
   }
 
   /**

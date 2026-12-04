@@ -263,6 +263,15 @@ export function relicChoicesOf(r: Partial<RelicChoices> | undefined): RelicChoic
   };
   return { crackToo: pick("crackToo"), newest: pick("newest"), vaulted: pick("vaulted"), needed: pick("needed") };
 }
+/**
+ * The choices that decide outside Sell spares' own plan (the last check, the repricer's and the
+ * listing form's crack floor): the saved ones while Sell spares' Relics row is ticked on a PC, the
+ * usual ones otherwise. A console has no Sell spares, and an unticked row's choices are greyed
+ * out, so then none of them decides anything, whatever was saved.
+ */
+export function relicChoicesIn(relics: (Partial<RelicChoices> & { on?: boolean }) | null | undefined, platform: string | null | undefined): RelicChoices {
+  return relics?.on === true && (platform ?? "pc") === "pc" ? relicChoicesOf(relics) : defaultRelicChoices();
+}
 /** The three groups, in the panel's order. */
 export type RelicGroupTick = "newest" | "vaulted" | "needed";
 export const RELIC_GROUPS: readonly RelicGroupTick[] = ["newest", "vaulted", "needed"];
@@ -655,9 +664,10 @@ export interface NewestRelease {
  * that came with it). Its relics are the ones still in the drop tables that drop a part of one of
  * them. Relics in Varzia's stock are old releases come back: vaulted, never newest.
  * The relic list comes from the drop tables, which MyOrbiter reads itself and which can be newer
- * than the item table: a relic still in the drop tables that drops a Prime reward the item table
- * has no part for is a release the item table doesn't know yet, and when there are such relics,
- * they are the newest release instead.
+ * than the item table: a relic still in the drop tables that drops a reward of a Prime item the
+ * item table doesn't know at all is a release the item table doesn't know yet, and when there are
+ * such relics, they are the newest release instead. A reward of a Prime item it does know, with no
+ * part entry of its own, tells nothing.
  */
 export const newestPrimeRelease = perModel(newestPrimeReleaseFresh, () => "");
 function newestPrimeReleaseFresh(m: Model): NewestRelease {
@@ -665,15 +675,25 @@ function newestPrimeReleaseFresh(m: Model): NewestRelease {
     const g = m.relicGroups.get(base);
     return !!g && !g.vaulted && !g.resurgence;
   };
-  // Prime rewards the item table has no part for, in relics still in the drop tables.
+  // Prime items the item table knows by name ("Kavasa Prime" from "Kavasa Prime Kubrow Collar"):
+  // a reward of one of them is an old release, even when the table has no part entry for that
+  // reward (a part without ducats, not tradable, or spelled otherwise).
+  const knownPrimes = new Set<string>();
+  for (const name of m.catalogNames) {
+    const at = name.indexOf(" Prime");
+    if (at > 0 && (name.length === at + 6 || name[at + 6] === " ")) knownPrimes.add(name.slice(0, at + 6));
+  }
+  // Prime rewards of an item the item table doesn't know at all, in relics still in the drop tables.
   const unknown = new Set<string>();
   const unknownNames = new Set<string>();
   for (const g of m.relicGroups.values()) {
     if (!farmable(g.base)) continue;
     for (const rw of g.byRefinement.Intact?.rewards ?? []) {
       if (!/ Prime /.test(rw.name) || m.partByName.has(rw.name)) continue;
+      const parent = rw.name.replace(/ Prime .*$/, " Prime");
+      if (knownPrimes.has(parent)) continue;
       unknown.add(g.base);
-      unknownNames.add(rw.name.replace(/ Prime .*$/, " Prime"));
+      unknownNames.add(parent);
     }
   }
   if (unknown.size) return { date: null, names: [...unknownNames].sort(), relics: unknown };

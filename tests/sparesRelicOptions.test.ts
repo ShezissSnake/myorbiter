@@ -9,6 +9,8 @@ import { readFileSync } from "node:fs";
 import { buildModel, type Model } from "../src/lib/core/model";
 import { bulkPlan, catOfTarget, planSignature, provenSpare, sellTargets, type BulkContext, type SellTarget } from "../src/lib/core/bulk";
 import { guardListing } from "../src/lib/core/listGuard";
+// A repricing pass with warframe.market stood in for (its hooks reset the store before each test).
+import * as pass from "./support/pass";
 import { indexItems, type MarketItem } from "../src/lib/core/market";
 import { defaultRelicChoices, defaultSellChoices, listNames, newestPrimeRelease, relicChoicesOf, relicsYouNeed, spareRows, type RelicChoices, type SpareRow } from "../src/lib/core/spares";
 import { defaultSparesRules, isUsual, SPARE_CATEGORIES, sparesSettingsOf, summaryOf, type SparesRules } from "../src/lib/core/sparesRules";
@@ -97,8 +99,8 @@ const held = (ts: SellTarget[]) => Object.fromEntries(ts.filter((t) => t.hold).m
 const ctx = (m: Model, extra: Partial<BulkContext> = {}): BulkContext =>
   ({ model: m, index, orders: [], me: { id: "me", ingameName: "ExamplePlayer", platform: "pc", crossplay: true }, books: {}, minPrice: 1, minShare: 0, floors: {}, paused: {}, sell, advice, ...extra }) as BulkContext;
 const seller = (platinum: number, id = "s") => ({ id, type: "sell", platinum, quantity: 1, rank: null, subtype: "intact", visible: true, user: { id, ingameName: `Seller${id}`, status: "ingame", platform: "pc", crossplay: true } });
-const guard = (m: Model, r: SparesRules, name: string, quantity = 5, platinum = 5) =>
-  guardListing({ model: m, index, sell, advice, rules: r, now: +m.observedAt! + 10 * 60_000 }, { item: item(name), rank: null, subtype: "intact", quantity, platinum });
+const guard = (m: Model, r: SparesRules, name: string, quantity = 5, platinum = 5, platform?: string) =>
+  guardListing({ model: m, index, sell, advice, rules: r, platform, now: +m.observedAt! + 10 * 60_000 }, { item: item(name), rank: null, subtype: "intact", quantity, platinum });
 
 /** Today's rule from its parts: every copy kept when it drops a needed part, a number is missing, or a crack is worth at least the price. */
 const todayKeeps = (m: Model, x: SpareRow) => relicsYouNeed(m).has(x.name.replace(/ Relic$/, "")) || x.crack == null || x.price == null || x.crack >= x.price;
@@ -232,6 +234,17 @@ test("the newest Prime release: the latest Prime warframe's date in the item tab
   // A vaulted relic with an unknown part (an old one the item table names otherwise) tells nothing.
   const old = world({ extraRelics: [{ uniqueName: "/Relic/X2Bronze", name: "Neo X2 Intact", vaulted: true, rewards: [{ name: "Kavasa Prime Buckle", rarity: "Rare", chance: 2 }] }] });
   assert.deepEqual([...newestPrimeRelease(old).relics], ["Axi C1"]);
+  // A relic that can still be farmed, dropping a reward of a Prime item the item table knows (Rhino
+  // Prime) with no part entry for that reward (no ducats, not tradable, spelled otherwise): an old
+  // release, never the newest. The dated release still is, and stays held when its tick is off.
+  const farmableOld = { uniqueName: "/Relic/X3Bronze", name: "Neo X3 Intact", vaulted: false, rewards: [{ name: "Rhino Prime Buckle", rarity: "Rare", chance: 2 }] };
+  const mismatch = world({ extraRelics: [farmableOld] });
+  const nm = newestPrimeRelease(mismatch);
+  assert.deepEqual([nm.date, nm.names, [...nm.relics]], ["2026-09-23", ["Citrine Prime", "Steflos Prime"], ["Axi C1"]]);
+  assert.deepEqual(going(relicTargets(mismatch, rules((x) => (x.newest = false)))), ["Meso R2 Relic"]);
+  // Beside a release the item table doesn't know yet, only that release is the newest.
+  const both = world({ extraRelics: [farmableOld, { uniqueName: "/Relic/X1Bronze", name: "Neo X1 Intact", vaulted: false, rewards: [{ name: "Example Prime Chassis Blueprint", rarity: "Rare", chance: 2 }] }] });
+  assert.deepEqual([...newestPrimeRelease(both).relics], ["Neo X1"]);
   // On the demo data's real names: the dated release, with relics that still drop, none vaulted.
   const demo = (f: string) => JSON.parse(readFileSync(new URL(`../demo/${f}`, import.meta.url), "utf8"));
   const dm = buildModel(demo("dev-bundle.json"), undefined, null, null, null, demo("dev-recipe-data.json"));
@@ -259,6 +272,42 @@ test("the last check follows the same choices: nothing they forbid goes, nothing
   // The copies to keep hold in the last check too.
   assert.equal(guard(m, rules((x) => (x.keep = 2)), "Meso R2 Relic", 4).ok, false);
   assert.equal(provenSpare({ model: m, index, sell, advice, rules: rules((x) => (x.keep = 2)) }, "other", item("Meso R2 Relic"), null, "intact")?.spare, 3);
+});
+
+/** Every choice away from the usual: relics worth more cracked go, the three groups the other way round. */
+const allOther = (x: SparesRules["relics"]) => ((x.crackToo = true), (x.newest = false), (x.vaulted = false), (x.needed = true));
+
+test("the Relics row unticked: its greyed-out choices decide nothing in the last check, as before them; the copies to keep still hold", () => {
+  const m = world();
+  const unbuilt = world({ citrineBuilt: false });
+  const off = rules((x) => (allOther(x), (x.on = false)));
+  const on = rules(allOther);
+  // Worth more cracked: refused with the row unticked, let through with it ticked.
+  assert.deepEqual([guard(m, off, "Lith K1 Relic", 5, 3).ok, guard(m, on, "Lith K1 Relic", 5, 3).ok], [false, true]);
+  // Vaulted and the newest release: let through unticked, refused ticked.
+  assert.deepEqual([guard(m, off, "Meso R2 Relic").ok, guard(m, on, "Meso R2 Relic").ok], [true, false]);
+  assert.deepEqual([guard(m, off, "Axi C1 Relic").ok, guard(m, on, "Axi C1 Relic").ok], [true, false]);
+  // A relic that drops a part still needed: refused unticked, and its words name the part.
+  const needed = guard(unbuilt, rules((x) => ((x.needed = true), (x.on = false))), "Axi C1 Relic");
+  assert.equal(needed.ok, false);
+  assert.match(needed.ok ? "" : needed.why, /Citrine Prime Neuroptics Blueprint/);
+  assert.equal(guard(unbuilt, rules((x) => (x.needed = true)), "Axi C1 Relic").ok, true);
+  // The copies to keep hold with the row unticked, as on main.
+  assert.equal(guard(m, rules((x) => ((x.keep = 2), (x.on = false))), "Meso R2 Relic", 4).ok, false);
+  assert.equal(provenSpare({ model: m, index, sell, advice, rules: rules((x) => ((x.keep = 2), (x.on = false))) }, "other", item("Meso R2 Relic"), null, "intact")?.spare, 3);
+});
+
+test("a console: rules saved on a PC with the Relics row ticked and every choice changed decide nothing there, and do again back on a PC", () => {
+  const m = world();
+  const unbuilt = world({ citrineBuilt: false });
+  const saved = rules(allOther);
+  for (const [platform, choices] of [["xbox", false], ["ps4", false], ["switch", false], ["pc", true]] as const) {
+    // The last check: as on main on a console, as chosen on a PC.
+    assert.equal(guard(m, saved, "Lith K1 Relic", 5, 3, platform).ok, choices, `${platform}: worth more cracked`);
+    assert.equal(guard(m, saved, "Meso R2 Relic", 5, 5, platform).ok, !choices, `${platform}: vaulted`);
+    assert.equal(guard(m, saved, "Axi C1 Relic", 5, 5, platform).ok, !choices, `${platform}: newest`);
+    assert.equal(guard(unbuilt, rules((x) => (x.needed = true)), "Axi C1 Relic", 5, 5, platform).ok, choices, `${platform}: needed`);
+  }
 });
 
 test("saved rules from before the choices load with the usual ones; junk reads as the usual ones", () => {
@@ -292,7 +341,61 @@ test("the repricer's crack floor: none while relics worth more cracked may go, o
   // The Relics row unticked: its greyed-out switch changes nothing.
   mkt.rules = { ...defaultMarketSettings(), spares: rules((x) => ((x.crackToo = true), (x.on = false))) };
   assert.equal(mkt.crackFloor(m, "Lith K1 Relic", "intact"), 7);
+  // Saved on a PC with the row ticked and the switch on, then the platform a console: there is no
+  // Sell spares there, so the crack value is a floor again, as the console's words say; Orders'
+  // crack tag reads the same choices. Back on a PC, the switch decides again.
+  const saved = rules(allOther);
+  for (const [platform, floor] of [["xbox", 7], ["ps4", 7], ["switch", 7], ["mobile", 7], ["pc", null]] as const) {
+    mkt.rules = { ...defaultMarketSettings(), platform, spares: saved };
+    assert.equal(mkt.crackFloor(m, "Lith K1 Relic", "intact"), floor, platform);
+    assert.deepEqual(mkt.relicChoices(), platform === "pc" ? relicChoicesOf(saved.relics) : defaultRelicChoices(), platform);
+  }
   Object.assign(mkt, before);
+  const orders = readFileSync(new URL("../src/lib/tabs/Orders.svelte", import.meta.url), "utf8");
+  assert.match(orders, /function crackHeld[\s\S]{0,400}mkt\.relicChoices\(\)\.crackToo/);
+  assert.doesNotMatch(orders, /spares\??\.relics\??\.crackToo/);
+});
+
+test("an automatic repricing pass goes under a relic's crack value on a PC with the switch on, and not on a console", async () => {
+  const { h, mkt, order, settings, timedPass, logText } = pass;
+  // Rhino Prime Systems at 1500p: a crack of Lith K1 is worth 30p, its floor 31p.
+  const m = world({ systemsPrice: 1500 });
+  const k1 = item("Lith K1 Relic");
+  mkt.advice = advice;
+  mkt.rules = { ...settings({}), platform: "xbox", spares: rules(allOther) };
+  const floor = mkt.crackFloor(m, k1.name, "intact")!;
+  assert.equal(floor, 31);
+  // Listed and approved at 40p (on its own the pass may go to 28p); sellers ask 10p.
+  const run = async (platform: "pc" | "xbox") => {
+    h.it = k1;
+    h.mine = [order(40, platform, { itemId: k1.id, subtype: "intact" })];
+    h.book = [pass.seller(10, "intact"), pass.seller(10, "intact"), pass.seller(11, "intact")];
+    h.sent = [];
+    mkt.advice = advice;
+    const s = settings({ [`${k1.id}||intact`]: 40 }, { platform, spares: rules(allOther) });
+    mkt.rules = s;
+    await timedPass(s, m);
+    return h.sent.map(([, p]) => p);
+  };
+  const pc = await run("pc");
+  assert.ok(pc.length === 1 && pc[0] < 30, `PC: ${pc} ${logText()}`);
+  const onConsole = await run("xbox");
+  assert.ok(onConsole.length === 1 && onConsole[0] >= floor, `console: ${onConsole} ${logText()}`);
+});
+
+test("relics worth more cracked too: the relic minimum still holds", () => {
+  const m = world();
+  const on = rules((x) => (x.crackToo = true));
+  const t = relicTargets(m, on).find((x) => x.name === "Lith K1 Relic")!;
+  const books = { lith_k1_relic: [seller(3)] } as never;
+  // A 4p relic minimum, the global one 1p: the 3p relic is left out, in the minimum's words.
+  const under = bulkPlan(ctx(m, { books, minPrice: 1, minByCategory: { relics: 4 } }), on, [t]);
+  assert.equal(under.length, 1);
+  assert.equal(under[0].type, "skip");
+  assert.match(under[0].type === "skip" ? under[0].why : "", /under your 4p relic minimum/);
+  // A 2p relic minimum lets it go at 3p.
+  const over = bulkPlan(ctx(m, { books, minPrice: 1, minByCategory: { relics: 2 } }), on, [t]);
+  assert.deepEqual(over.map((a) => (a.type === "create" ? `${a.item.name} ${a.quantity}@${a.platinum}` : a.type)), ["Lith K1 Relic 5@3"]);
 });
 
 test("rules made without the relic choices (by hand, or before they existed) plan as the usual ones", () => {
@@ -303,6 +406,13 @@ test("rules made without the relic choices (by hand, or before they existed) pla
   assert.deepEqual(relicChoicesOf({ newest: "yes", needed: true } as never), { ...defaultRelicChoices(), needed: true });
   assert.deepEqual(rows(m, bare), rows(m));
   assert.deepEqual(relicTargets(m, bare), relicTargets(m, rules()));
+  // A choice that isn't true or false (rules not read through the saved file's checks) is the usual
+  // one in the plan as in the rows: Lith K1, worth more cracked, stays held and keeps its crack value.
+  const odd = rules();
+  Object.assign(odd.relics, { crackToo: "yes", newest: 1, vaulted: null });
+  assert.deepEqual(rows(m, odd), rows(m));
+  assert.deepEqual(relicTargets(m, odd), relicTargets(m, rules()));
+  assert.ok(relicTargets(m, odd).filter((t) => !t.hold).every((t) => t.crack === 2));
 });
 
 test("the Relics row draws the four choices, each switch bound to its own saved choice", () => {

@@ -45,7 +45,8 @@ const cutWords = AUTO_LEAST_KEPT === 0.5 ? "never more than halves a price" : `n
 /**
  * When a relic's crack value isn't a floor: while Sell spares sells relics (its Relics row ticked)
  * and lets relics worth more cracked go too (marketStore's `crackFloor`). A console has no Sell
- * spares, so its words keep the crack value whole.
+ * spares, so its words keep the crack value whole, and so does `crackFloor` there, whatever was
+ * saved on a PC.
  */
 export const CRACK_FLOOR_UNLESS = "unless Sell spares sells relics worth more cracked too";
 const RELIC_CRACK_FLOOR = `a relic's crack value ${CRACK_FLOOR_UNLESS}`;

@@ -4,7 +4,7 @@
 // applyBulk); the page shows each row's numbers (sparesPreview) and the plan.
 import { decide, type DucatOptions } from "./advice";
 import { competitor, findItem, heldFor, marketValue, overAsked, type BookOrder, type FloorRule, type Me, type MarketIndex, type MarketItem, type MyOrder, hasStars, isPaused, ownFloor, referencePrice } from "./market";
-import { aboveCrack, allSetRows, gearSetRows, RELIC_CHOICE_LABEL, RELIC_GROUPS, spareRows, type RelicGroupTick, type RelicHold, type SellChoices, type SpareRow } from "./spares";
+import { aboveCrack, allSetRows, gearSetRows, RELIC_CHOICE_LABEL, RELIC_GROUPS, relicChoicesIn, relicChoicesOf, spareRows, type RelicGroupTick, type RelicHold, type SellChoices, type SpareRow } from "./spares";
 import type { Model } from "./model";
 import { ANTIVIRUS_MOD, arcaneRows, copiesForRank, inventoryRows, LICH_KEEP_ALL, MOD_KEEP, modRows, modSpares, partRows, REQUIEM_MOD, saveForSets, savedLine, setRows, type ArcaneRow, type ModRow } from "./views";
 import { allOn, CATEGORY_WORD, LICH_FAMILIES, minimumFor, rulesV2, SPARE_CATEGORIES, type MinByCategory, type ModFamily, type PlanRules, type ResourceFamily, type SpareCategory, type SparesRules } from "./sparesRules";
@@ -345,8 +345,10 @@ export function sellTargets(m: Model, rules: PlanRules, advice: DucatOptions, in
   }
 
   const looseGear = r.gear.on && r.gear.sellAs !== "sets";
+  // The relic choices read as the rows read them: one that isn't true or false is the usual one.
+  const relicsAre = relicChoicesOf(r.relics);
   if (looseGear || r.relics.on || r.resources.on) {
-    for (const row of spareRows(m, index, sell, rate, advice.squad ?? 1, drops, r.relics)) {
+    for (const row of spareRows(m, index, sell, rate, advice.squad ?? 1, drops, relicsAre)) {
       if (!otherSpare(row)) continue;
       const { cat, family } = spareCategoryOf(row);
       if (cat === "gear" ? !looseGear : cat === "relics" ? !r.relics.on : !r.resources.on || (family !== "veiled" && !r.resources.families[family as ResourceFamily])) continue;
@@ -363,13 +365,13 @@ export function sellTargets(m: Model, rules: PlanRules, advice: DucatOptions, in
       }
       // Relics have no trade count of their own: what they sell for decides, and cracking may beat
       // it (unless relics worth more cracked may go too).
-      if (row.kind === "relic" ? !r.relics.crackToo && row.crack != null && row.price != null && row.crack >= row.price : (row.tradesPerDay ?? 0) < 1) continue;
+      if (row.kind === "relic" ? !relicsAre.crackToo && row.crack != null && row.price != null && row.crack >= row.price : (row.tradesPerDay ?? 0) < 1) continue;
       // Copies that go out inside a whole set (weapon sets, then parts) aren't listed again on their own.
       const loose = spare - (cat === "gear" && r.gear.sellAs === "setsFirst" ? row.inSets : 0);
       if (loose <= 0) continue;
       const kept = row.keep + extra;
       // A relic that goes only because relics worth more cracked may go too (or its crack value is unknown).
-      const anyway = row.kind === "relic" && r.relics.crackToo && (row.crack == null || (row.price != null && row.crack >= row.price));
+      const anyway = row.kind === "relic" && relicsAre.crackToo &&(row.crack == null || (row.price != null && row.crack >= row.price));
       const builds = cat === "gear" || family === "gems" || family === "other" || family === "lenses";
       const ruleText =
         cat === "relics" ? (extra ? `Keep ${extra}` : anyway ? "Worth more cracked too" : "Beats a crack")
@@ -389,7 +391,7 @@ export function sellTargets(m: Model, rules: PlanRules, advice: DucatOptions, in
         subtype: row.subtype,
         quantity: loose,
         // No crack value with "worth more cracked too": nothing then holds the price above it.
-        crack: row.kind === "relic" && !r.relics.crackToo ? row.crack : undefined,
+        crack: row.kind === "relic" && !relicsAre.crackToo ? row.crack : undefined,
         why: kept ? `${row.quantity} held, ${kept} kept: ${row.why}${extra ? ` (${extra} more on Sell spares)` : ""}` : `${row.quantity} held: ${row.why.charAt(0).toLowerCase()}${row.why.slice(1)}`,
         each: row.price,
         rule: cat === "relics" ? (extra ? "relics.keep" : anyway ? "relics.crackToo" : "relics.crack") : `${cat}.${family ?? "spare"}`,
@@ -981,6 +983,11 @@ export interface SpareContext {
   drops?: ReadonlyMap<string, number>;
   /** The choices on Sell spares: their keep numbers, and what's never sold. Absent: the usual numbers. */
   rules?: SparesRules;
+  /**
+   * The platform (Settings → Platform). Sell spares' relic choices decide only on a PC, with its
+   * Relics row ticked (spares.ts `relicChoicesIn`). Absent: a PC.
+   */
+  platform?: string;
 }
 
 export interface ProvenSpare {
@@ -1061,7 +1068,8 @@ export function provenSpare(c: SpareContext, kind: BulkKind, it: MarketItem, ran
     return keepN ? { spare: Math.max(0, held - keepN), kept: `${keepN} of the breed`, short: `${keepN} of each breed are kept (Sell spares)`, cap: null } : { spare: held, kept: "nothing", short: "imprints are all spare", cap: null };
   }
   if (kind === "other") {
-    const rows = spareRows(m, c.index, c.sell, c.advice?.platPerDucat ?? 0, c.advice?.squad ?? 1, c.drops, c.rules?.relics).filter(otherSpare);
+    // The relic choices only while they decide: on a console, or with the Relics row unticked, as on main before them.
+    const rows = spareRows(m, c.index, c.sell, c.advice?.platPerDucat ?? 0, c.advice?.squad ?? 1, c.drops, relicChoicesIn(c.rules?.relics, c.platform)).filter(otherSpare);
     const r = rows.find((x) => x.name === it.name && (x.subtype ?? "") === (subtype ?? it.subtypes?.[0] ?? "")) ?? rows.find((x) => x.name === it.name && !x.subtype);
     if (!r) return null;
     const extra = c.rules ? extraKeepOf(c.rules, r) : 0;
