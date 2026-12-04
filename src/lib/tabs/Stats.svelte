@@ -245,7 +245,8 @@
               <div class="who"><b class="name-mark">{t.partner}</b><span class="dim small">{when(t.at)}</span></div>
               <div class="swap" title="What you gave ⇄ what you got">{@render items(t.offered, t.platOut)}<span class="arrow" aria-label="for">⇄</span>{@render items(t.received, t.platIn)}</div>
               <span class="kind k-{k}">{k === "sale" ? "Sale" : k === "purchase" ? "Purchase" : "Swap"}</span>
-              <RepButton partner={t.partner} text={settings.market.repText} given={repGiven.has(t.partner.toLowerCase())} ongiven={() => (settings.market.rep = { ...settings.market.rep, [t.key]: "given" })} />
+              <!-- No +rep for a trade held back as another game account's (core/tradeAccount.ts). -->
+              {#if !t.otherAccount}<RepButton partner={t.partner} text={settings.market.repText} given={repGiven.has(t.partner.toLowerCase())} ongiven={() => (settings.market.rep = { ...settings.market.rep, [t.key]: "given" })} />{/if}
             </li>
           {/each}
         </ul>

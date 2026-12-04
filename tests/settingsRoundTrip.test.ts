@@ -5,6 +5,7 @@
 import { test, beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import { defaultNotify, defaultSettings, flushSettings, loadSettings, saveSettings, type Settings } from "../src/lib/backend";
+import { marketSideOf } from "../src/lib/core/tradeAccount";
 
 const stored = new Map<string, string>();
 (globalThis as { localStorage?: unknown }).localStorage = {
@@ -65,10 +66,11 @@ function full(now = Date.now()): Settings {
       autoTrades: true,
       tradesSeen: ["t1"],
       tradesTold: ["t1"],
+      accountsMatched: ["mkt-a"],
       rivenSold: [{ trade: "t1", riven: "Braton Crita-hexacan", rank: 0, at: 1_700_000_000_000, partner: "Tenno_Alpha", auctions: ["a1"], state: "told", why: "Mark sales sold from the game is off" }],
       soldOut: [{ key: "o1|1700000000000|1", id: "o1", item: "Example Alpha", rank: 0, quantity: 1, platinum: 20, at: 1_700_000_000_000 }],
       soldWaiting: [{ key: "o2", id: "o2", item: "Example Bravo", rank: null, quantity: 2, platinum: 15, at: 1_700_000_000_000 }],
-      trades: [{ key: "t1", at: 1_700_000_000_000, partner: "Tenno_Alpha", offered: [{ name: "Example Alpha", rank: 0, count: 1 }], received: [], platOut: 0, platIn: 20 }],
+      trades: [{ key: "t1", at: 1_700_000_000_000, partner: "Tenno_Alpha", offered: [{ name: "Example Alpha", rank: 0, count: 1 }], received: [], platOut: 0, platIn: 20 }, { key: "t2", at: 1_700_000_000_000, partner: "Tenno_Bravo", offered: [{ name: "Example Alpha", rank: 0, count: 1 }], received: [], platOut: 0, platIn: 20, otherAccount: true }],
       buyAlerts: [{ name: "Example Bravo", rank: null, subtype: null, maxPrice: 15, at: 1_700_000_000_000 }],
       rep: { "Tenno_Alpha": "given", "Tenno_Bravo": "skipped" },
       repText: "Thanks for the trade",
@@ -223,6 +225,30 @@ test("an older file with one switch for your listings' notices: off, the sold an
   // On, they stay on.
   stored.set("orbiter-settings", JSON.stringify({ ...file, notify: { ...old, market: true } }));
   assert.deepEqual((await loadSettings()).notify, { ...defaultNotify(), reward: false, deals: false });
+});
+
+test("the game account check's yes, kept for each warframe.market account, and a trade's held mark load as saved; an older file has neither", async () => {
+  const file = full();
+  stored.set("orbiter-settings", JSON.stringify(file));
+  // A restart: the yes stays for that warframe.market account (by its id), not for another.
+  const loaded = await loadSettings();
+  assert.deepEqual(loaded.market.accountsMatched, ["mkt-a"]);
+  assert.equal(marketSideOf({ id: "mkt-a", ingameName: "ExamplePlayer" }, loaded.market.accountsMatched, []).matched, true);
+  assert.equal(marketSideOf({ id: "mkt-b", ingameName: "ExamplePlayer" }, loaded.market.accountsMatched, []).matched, false);
+  assert.deepEqual(loaded.market.trades.map((t) => t.otherAccount ?? null), [null, true]);
+  // From before the check: no yes for any account, no trade held.
+  const { accountsMatched: _, ...market } = file.market;
+  stored.set("orbiter-settings", JSON.stringify({ ...file, market: { ...market, trades: file.market.trades.map(({ otherAccount: _o, ...t }) => t) } }));
+  const old = await loadSettings();
+  assert.deepEqual(old.market.accountsMatched, []);
+  assert.ok(old.market.trades.every((t) => !("otherAccount" in t)));
+  // Damaged: only ids, and only a real true marks a trade.
+  stored.set("orbiter-settings", JSON.stringify({ ...file, market: { ...file.market, accountsMatched: ["mkt-a", 7, null, "", { id: "x" }], trades: file.market.trades.map((t) => ({ ...t, otherAccount: "true" })) } }));
+  const bad = await loadSettings();
+  assert.deepEqual(bad.market.accountsMatched, ["mkt-a"]);
+  assert.ok(bad.market.trades.every((t) => !("otherAccount" in t)));
+  stored.set("orbiter-settings", JSON.stringify({ ...file, market: { ...file.market, accountsMatched: "mkt-a" } }));
+  assert.deepEqual((await loadSettings()).market.accountsMatched, []);
 });
 
 test("an older file from before the page sections starts with an empty page order and nothing else reset", async () => {

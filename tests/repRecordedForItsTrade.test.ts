@@ -46,7 +46,7 @@ const harness = `<script module lang="ts">
   import RepButton from "${src("lib/ui/RepButton.svelte")}";
   import { mkt } from "${src("lib/marketStore.svelte")}";
   import { offerTime, repOffered, repStripOpen } from "${src("lib/core/saleNotice")}";
-  import { otherAccount } from "${src("lib/core/tradeAccount")}";
+  import { marketSideOf, otherAccount, type MarketSide } from "${src("lib/core/tradeAccount")}";
   import { tradeKey } from "${src("lib/core/trades")}";
   let { page }: { page: any } = $props();
   const settings = page.settings;
@@ -55,6 +55,8 @@ const harness = `<script module lang="ts">
   const mission: { session_start: number | null; trades?: { uptime: number; account?: string | null }[] } | null = null;
   const tradeAccounts = new Map<string, string | null>();
 ${piece("  function accountOfTrade(", "\n  }\n")}
+${piece("  function namedAccounts(", "\n  }\n")}
+${piece("  function marketSide(", "\n  }\n")}
 ${piece("  const repDue = $derived.by(() => {", "\n  });\n")}
 ${piece("  function markRep(", "\n  }\n")}
 ${givenFor}
@@ -127,7 +129,7 @@ afterEach(async () => {
 /** The page with `trades` (latest first) and `notices`, at START. */
 function open(trades: ReturnType<typeof trade>[], notices: { id: string; at: number; rep: { key: string; partner: string } }[] = [], direct: { partner: string; ongiven: () => void } | null = null) {
   const page = internal.proxy({
-    settings: { market: { trades, rep: {} as Record<string, string>, repText: ":)", autoRep: false } },
+    settings: { market: { trades, rep: {} as Record<string, string>, repText: ":)", autoRep: false, accountsMatched: [] as string[] } },
     clock: Date.now(),
     notices: notices.map((n) => ({ ...n, kind: "sold", title: "Sold", body: "", read: false })),
     direct,

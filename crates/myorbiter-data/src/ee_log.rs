@@ -163,19 +163,35 @@ fn signed_in(line: &str) -> bool {
     SIGNED_IN.iter().any(|sign| lower.contains(sign))
 }
 
-/// A sign-in line's game account (`SIGNED_IN_AS`, in any case): Some(name) for a sign-in line, the
-/// name without the game's marks and the account id after it; Some(None) for a sign-in line
-/// whose name can't be read; None for any other line.
+/// The account id in brackets at a sign-in line's end, of the shape the fixture has: 24 hex digits.
+const ACCOUNT_ID_LEN: usize = 24;
+/// The longest game account name taken, without its marks.
+const ACCOUNT_NAME_MAX: usize = 40;
+
+/// A sign-in line's game account (`SIGNED_IN_AS`, in any case): Some(name) only for a line of the
+/// whole expected form, `<name> (<account id>)` and nothing after it (`sign_in_name`), the name
+/// without the game's marks; Some(None) for any other line that begins the same way, whose account
+/// is then not known (never a name taken from it); None for any other line.
 fn signed_in_as(line: &str) -> Option<Option<String>> {
     // ASCII lower-casing keeps every byte where it was, so the place found is the line's own.
     let at = line.to_ascii_lowercase().find(SIGNED_IN_AS)? + SIGNED_IN_AS.len();
-    let rest = line.get(at..)?.trim_end();
-    let name = match rest.rsplit_once(" (") {
-        Some((name, id)) if id.ends_with(')') => name,
-        _ => rest,
-    };
-    let name = strip_glyphs(name).trim().to_string();
-    Some((!name.is_empty()).then_some(name))
+    Some(sign_in_name(line.get(at..)?.trim_end()))
+}
+
+/// The name in what follows "Logged in ": one word (no spaces, brackets or control characters) of
+/// at most `ACCOUNT_NAME_MAX` characters once the game's marks are left out, then a space and the
+/// account id in brackets (`ACCOUNT_ID_LEN` hex digits), then the line's end. None for anything
+/// else: a line of another form is no account, so it can never be taken for another one.
+fn sign_in_name(rest: &str) -> Option<String> {
+    let (name, id) = rest.strip_suffix(')')?.rsplit_once(" (")?;
+    if id.len() != ACCOUNT_ID_LEN || !id.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    if name.chars().any(|c| c.is_whitespace() || c.is_control() || "()[]{}<>".contains(c)) {
+        return None;
+    }
+    let name = strip_glyphs(name);
+    (!name.is_empty() && name.chars().count() <= ACCOUNT_NAME_MAX).then_some(name)
 }
 
 impl MissionState {
@@ -885,22 +901,47 @@ and will receive from Buyer1\u{E000} the following:\n\
         std::fs::remove_dir_all(&dir).ok();
     }
 
-    /// The name on a sign-in line: the game's marks and the account id left out, in any case; a
-    /// line that names nobody leaves the account unknown; other lines are no sign-in.
+    /// The name on a sign-in line of the whole expected form: the game's marks left out, in any
+    /// case. Any other line that begins the same way leaves the account unknown, never a name taken
+    /// from it; other lines are no sign-in.
     #[test]
     fn a_sign_in_line_names_its_account() {
-        assert_eq!(signed_in_as("40.5 Sys [Info]: Logged in ExamplePlayer (0123456789abcdef01234567)"), Some(Some("ExamplePlayer".into())));
-        assert_eq!(signed_in_as("40.5 sys [info]: logged in \u{E000}Example.Player-2\u{E001} (x)"), Some(Some("Example.Player-2".into())));
-        assert_eq!(signed_in_as("40.5 Sys [Info]: Logged in ExamplePlayer"), Some(Some("ExamplePlayer".into())));
-        assert_eq!(signed_in_as("40.5 Sys [Info]: Logged in \u{E000} (x)"), Some(None));
-        assert_eq!(signed_in_as("40.5 Sys [Info]: Logged in "), Some(None));
+        const ID: &str = "0123456789abcdef01234567";
+        assert_eq!(signed_in_as(&format!("40.5 Sys [Info]: Logged in ExamplePlayer ({ID})")), Some(Some("ExamplePlayer".into())));
+        assert_eq!(signed_in_as(&format!("40.5 sys [info]: logged in \u{E000}Example.Player-2\u{E001} ({ID})\r")), Some(Some("Example.Player-2".into())));
+        assert_eq!(signed_in_as("40.5 SYS [INFO]: LOGGED IN SecondAccount (89ABCDEF0123456789ABCDEF)"), Some(Some("SecondAccount".into())));
+        // Refused forms: each a sign-in whose account isn't known.
+        for rest in [
+            "ExamplePlayer".to_string(),
+            "ExamplePlayer (x)".to_string(),
+            format!("ExamplePlayer ({ID}) to the lobby"),
+            format!("ExamplePlayer ({ID}"),
+            format!("ExamplePlayer (0123456789abcdef0123456)"),
+            format!("ExamplePlayer (0123456789abcdef012345678)"),
+            format!("ExamplePlayer (0123456789abcdef0123456z)"),
+            format!("Example Player ({ID})"),
+            format!("ExamplePlayer[PC] ({ID})"),
+            format!("Example(Player) ({ID})"),
+            format!("to account ExamplePlayer ({ID})"),
+            format!("{} ({ID})", "x".repeat(41)),
+            format!("\u{E000} ({ID})"),
+            format!(" ({ID})"),
+            String::new(),
+            "successfully".to_string(),
+        ] {
+            assert_eq!(signed_in_as(&format!("40.5 Sys [Info]: Logged in {rest}")), Some(None), "{rest:?}");
+        }
+        assert_eq!(signed_in_as(&format!("40.5 Sys [Info]: Logged in {}\u{E000} ({ID})", "x".repeat(40))), Some(Some("x".repeat(40))), "40 and a mark");
         assert_eq!(signed_in_as("45.0 Net [Info]: Inventory sync done"), None);
         assert_eq!(signed_in_as("60.0 Script [Info]: Dialog.lua: Logged out of chat"), None);
-        // A sign-in that names nobody after one that did: who is signed in is no longer known.
+        // A sign-in line of another form after one that named the account: who is signed in is no
+        // longer known, and the line still counts as a sign-in.
         let mut s = MissionState::default();
-        s.observe("40.5 Sys [Info]: Logged in ExamplePlayer (x)");
-        s.observe("90.0 Sys [Info]: Logged in \u{FFFD} (x)");
+        s.observe(&format!("40.5 Sys [Info]: Logged in ExamplePlayer ({ID})"));
+        assert_eq!(s.account.as_deref(), Some("ExamplePlayer"));
+        s.observe(&format!("90.0 Sys [Info]: Logged in ExamplePlayer ({ID}) again"));
         assert_eq!(s.account, None);
+        assert!(s.signed_in.is_some());
     }
 
     /// Under Proton, with a second Steam library holding another install: the log written last is
@@ -1260,7 +1301,8 @@ mod fuzz {
         "300.5 Script [Info]: ChatRedux.lua: ChatRedux::AddTab: Adding tab with channel name: FBuyer1\u{E000} to index 6",
         "40.5 Sys [Info]: Logged in ExamplePlayer\u{E000} (0123456789abcdef01234567)",
         "41.0 Sys [Info]: Logged in \u{E000} (x)",
-        "42.0 SYS [INFO]: LOGGED IN SecondAccount",
+        "42.0 SYS [INFO]: LOGGED IN SecondAccount (89abcdef0123456789abcdef)",
+        "43.0 Sys [Info]: Logged in SecondAccount (89abcdef0123456789abcdef) and more",
         // Garbled and hostile.
         "1e300 Script [Info]: ThemedSquadOverlay.lua: Mission name: Ukko (Void)",
         "inf Sys [Info]: nothing",

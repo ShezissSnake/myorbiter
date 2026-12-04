@@ -43,7 +43,10 @@ export function salesOf(raw: unknown): Sale[] {
 const tradeItems = (xs: unknown) =>
   Array.isArray(xs) && xs.every((i) => obj(i) && typeof i.name === "string" && Number.isInteger(i.count) && (i.count as number) >= 1 && rankOf(i.rank) !== undefined) ? (xs as TradeLogEntry["offered"]) : null;
 
-/** Logged trades: a key, a time, a partner, the items each way and the platinum each way. */
+/**
+ * Logged trades: a key, a time, a partner, the items each way and the platinum each way; and the
+ * mark of a trade held back as another game account's, kept only when it is a real true.
+ */
 export function tradesOf(raw: unknown): TradeLogEntry[] {
   if (!Array.isArray(raw)) return [];
   const out: TradeLogEntry[] = [];
@@ -52,7 +55,8 @@ export function tradesOf(raw: unknown): TradeLogEntry[] {
     const offered = tradeItems(x.offered);
     const received = tradeItems(x.received);
     if (!offered || !received) continue;
-    out.push({ ...(x as unknown as TradeLogEntry), offered, received });
+    const { otherAccount, ...rest } = x as unknown as TradeLogEntry;
+    out.push({ ...rest, offered, received, ...(otherAccount === true ? { otherAccount } : {}) });
   }
   return out;
 }

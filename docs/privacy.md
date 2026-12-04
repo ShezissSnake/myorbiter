@@ -15,7 +15,7 @@ path beside each.
 | The game's memory, read only | your login session goes to Digital Extremes, for your inventory; the rest stays on your PC | only in Full mode, which is off until you choose it |
 | Pictures of the game's screen (the monitor it's on, its own window, or whole monitors, by system: below), captured and read on your PC | the pictures stay on your PC; the item names on them are priced on warframe.market | in TennoScope's Overlay mode (what the first start's "Not now" picks) and Full mode, during void fissure missions |
 | Running programs' names; on Linux, the memory maps of Chromium-based apps while the game is closed | stays on your PC | while TennoScope watches for the game, to find it and its launcher |
-| The game's log (`EE.log`) | never for a trade the log shows was made in another game account than the one whose in-game name your warframe.market account has: a trade that sold one of your listings marks it sold on warframe.market (off unless you turn it on); each player you traded with in the last 24 hours, whatever the trade, gets +rep there, a review in your name, unless they aren't on it or already have a review from you (off unless you turn it on, whether or not sales are marked); the names of players you trade with or who whisper you are looked up there, and appear in your Discord notifications if you set them up; the rest stays on your PC | while MyOrbiter runs, on PC |
+| The game's log (`EE.log`) | never for a trade the log shows was made in another game account than the one whose in-game name your warframe.market account has, once a game session signed in under that name has been seen: a trade that sold one of your listings marks it sold on warframe.market (off unless you turn it on); each player you traded with in the last 24 hours, whatever the trade, gets +rep there, a review in your name, unless they aren't on it or already have a review from you (off unless you turn it on, whether or not sales are marked); the names of players you trade with or who whisper you are looked up there, and appear in your Discord notifications if you set them up; the rest stays on your PC | while MyOrbiter runs, on PC |
 | Order books, prices, the live feed of new orders; signed in: your profile, orders, auctions, chats, status and your changes | warframe.market | while MyOrbiter runs (below) |
 | Item data, drop tables, world state, pictures | WFCD (`api.warframestat.us`, `drops.warframestat.us`, `cdn.warframestat.us`, `raw.githubusercontent.com`), Digital Extremes, relics.run, warframe.market | at start, on timers, and as pages need them (below) |
 | Builds | Nox's Frame | when you open an item or a build on Builds (on unless you turn it off) |
@@ -132,10 +132,12 @@ From the log MyOrbiter takes:
   never what is written;
 - from each trade that goes through: the other player's name, the items on both sides (with rank
   and count) and the platinum each way;
-- the name of the game account each sign-in names (`Logged in <name>`), to tell which account made
-  each trade (below). It stays in memory while MyOrbiter runs: it isn't saved with the trades,
-  isn't written to MyOrbiter's own log, and a bug report hides it as it hides your
-  warframe.market name.
+- the name of the game account each sign-in names, to tell which account made each trade (below),
+  read only from a sign-in line of the whole form `Logged in <name> (<account id>)`: a line of any
+  other form names no account. The name isn't saved with the trades and isn't written to
+  MyOrbiter's own log. It is in the notification that says a game session's trades were held back
+  or couldn't be checked, and that notification stays in the notification history in the settings
+  file, as other notifications do. A bug report hides it as it hides your warframe.market name.
 
 The log's first 4 KB (which hold the game's command line, your user name and computer name) stay in
 memory to notice a new game session; they're never saved or sent. The log's location goes into
@@ -145,14 +147,21 @@ What is kept: every trade (partner, items, platinum) in your trade history, up t
 players who whispered you, up to 300; and the sale and whisper notifications, with names, in the
 notification history and in MyOrbiter's own log. A trade the log shows was made in another game
 account than the one whose in-game name your warframe.market account has (compared in any case,
-without the marks the game puts after names) is not acted on as below: it stays in the trade
-history only, offers no +rep button, its notification says another game account sold it, and a
-notification says why once for that game session, naming the game account and your
-warframe.market name: the names are in the notification history, not in MyOrbiter's own log or a
-Discord message. The check works only where the log names the account: a trade whose game account
-the log doesn't name is acted on as before, and MyOrbiter's own log counts such trades once per
-game session, with no name. If warframe.market gives no in-game name for your account, trades are
-acted on as before and a notification says they couldn't be checked. When you're signed in to
+without the marks the game puts after names) is not acted on as below, once MyOrbiter has seen a
+game session signed in under that in-game name itself: that shows the log's names and
+warframe.market's are the same kind of name. Whether it has is kept in the settings file for each
+warframe.market account, by the account's warframe.market id, with no name. Such a trade stays in
+the trade history only, with a mark there that it was held back (a mark, no name), so it stays held
+after MyOrbiter or the game restarts: it gets no +rep and offers no +rep button, its notification
+says another game account sold it, and a notification says why once for that game session, naming
+the game account and your warframe.market name. Those names are in that notification, kept in the
+notification history in the settings file, and not in MyOrbiter's own log or a Discord message.
+Until such a session has been seen, a trade under another name is acted on as before, and a
+notification says once for that game session that the game account's name could not be compared.
+A trade whose game account the log doesn't name (no sign-in line of that form read for it) is acted
+on as before, and MyOrbiter's own log counts such trades once for each game session it read, with
+no name. If warframe.market gives no in-game name for your account, trades are acted on as before
+and a notification says they couldn't be checked. When you're signed in to
 warframe.market and
 marking sales automatically is on (it is off unless you turn it on), a trade from the last 30
 minutes that sold one of your listings goes into your sales log, the listing is marked sold on
@@ -636,9 +645,12 @@ by you, and offers it to the desktop again the next time *Allow screen capture* 
 
 - `~/.config/dev.myorbiter.app/` (under `$XDG_CONFIG_HOME` when that is set; `%APPDATA%\dev.myorbiter.app` on Windows):
   - `settings.json`: your settings (the Discord address you entered among them, and with each
-    listing's approved price your warframe.market account's id and the platform); your records:
-    the sales log, the trade log (other players' names, items, platinum), value history, riven
-    history, relic runs and drops, notifications, who you gave +rep, the whispers and chats already
+    listing's approved price your warframe.market account's id and the platform; the ids of the
+    warframe.market accounts a game session was seen signed in under the in-game name of); your
+    records: the sales log, the trade log (other players' names, items, platinum, and a mark on a
+    trade held back as another game account's), value history, riven history, relic runs and
+    drops, notifications (a game account's name among them, in the one that says why a game
+    session's trades were held back or couldn't be checked), who you gave +rep, the whispers and chats already
     seen; and what MyOrbiter last learned of your account from TennoScope, kept so alerts and
     figures outlive a TennoScope restart: the Foundry's builds and their finish times, mastery rank,
     platinum, credits, Endo, rivens, imprints, each copy of your gear, the warframes fed to the

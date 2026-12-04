@@ -161,10 +161,15 @@ Rests on: `src/lib/marketStore.svelte.ts` (`allowed`, `guardContext`, `sold`), `
 `App.svelte`); `src-tauri/src/market.rs`, `presence.rs`, `feed.rs`. Reads and writes share
 one gate in `market.rs`; the sockets use `market::socket_request` and `presence::connect`. A trade
 the game log shows is not acted on (marked, logged, +rep, a riven's auction closed, a +rep
-offered) when the game account it was made in, which the log's sign-in lines name
-(`Trade.account`, `ee_log.rs`), is known and is not the one whose in-game name the
-warframe.market account has (`core/tradeAccount.ts`); one whose account isn't known is acted on as
-before. Otherwise it marks its listing sold and logs the sale (`autoTrades`, off unless the player
+offered) when the game account it was made in, which the log's sign-in lines of the whole form
+`Logged in <name> (<24 hex digits>)` name (`Trade.account`, `ee_log.rs`; any other form names no
+account), is known and is not the one whose in-game name the warframe.market account has, and this
+installation has seen a game session signed in under that in-game name (`accountsMatched`, the
+warframe.market account ids, in the settings; `core/tradeAccount.ts`, `marketSideOf`). Before such
+a session a differing name is acted on and told once as not compared; one whose account isn't known
+is acted on as before. A trade held back is marked so in the trade history
+(`TradeLogEntry.otherAccount`), which +rep, its offers and the Stats page go by after a restart.
+Otherwise it marks its listing sold and logs the sale (`autoTrades`, off unless the player
 turns it on); a riven given in one is looked at on its own (`core/rivenSold.ts`, in
 `App.svelte`): its auction is closed through `rivenStore.closeIfStill` when sure, and otherwise
 the player is told (`ui/RivenSoldBand.svelte` on Orders and Rivens). A Sold clicked on Orders waits

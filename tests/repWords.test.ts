@@ -17,9 +17,10 @@ import { registerHooks } from "node:module";
 import { test, beforeEach, afterEach, mock } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { market, type MarketUser } from "../src/lib/backend";
+import { market, type MarketUser, type TradeLogEntry } from "../src/lib/backend";
 import { DEFERRED_WORDS, WAIT_ASKED } from "../src/lib/core/marketErrors";
 import { AUTO_REP_WINDOW } from "../src/lib/core/trades";
+import { tradesOf } from "../src/lib/core/saleLog";
 import { clientComponentHooks } from "./support/client-component-hooks";
 
 const app = readFileSync(new URL("../src/App.svelte", import.meta.url), "utf8");
@@ -46,17 +47,19 @@ const harness = `<script module lang="ts">
   import { mkt } from "${src("lib/marketStore.svelte")}";
   import { offerTime, repOffered, repStripOpen } from "${src("lib/core/saleNotice")}";
   import { repCandidates, tradeKey } from "${src("lib/core/trades")}";
-  import { accountNotice, accountToldKey, otherAccount, repByAccount, sessionOfKey, unknownAccountLine, type Held } from "${src("lib/core/tradeAccount")}";
+  import { accountNotice, accountToldKey, logShowsName, marketSideOf, otherAccount, repByAccount, sessionOfKey, toHold, withMatched, type Held, type MarketSide } from "${src("lib/core/tradeAccount")}";
   import { keepSeen } from "${src("lib/core/upkeep")}";
   import type { TradeLogEntry } from "${src("lib/backend")}";
   import { WAIT_ASKED } from "${src("lib/core/marketErrors")}";
   import { errorText } from "${src("lib/core/errorText")}";
+  import { untrack } from "svelte";
   let { page }: { page: any } = $props();
   const settings = page.settings;
   const clock = $derived(page.clock);
   // The game's log as read: its trades' game accounts, by key (\`tradeAccounts\` below).
   const mission = page.mission;
   const logTried = true;
+  const settingsLoaded = true;
   const tradeAccounts = new Map<string, string | null>(page.accounts);
   const heldTrades = new Set<string>();
   const logLine = (_level: string, _area: string, text: string) => void page.logged.push(text);
@@ -76,8 +79,12 @@ ${line(/^ {2}let repAgain = false;$/m)}
 ${piece("  async function runAutoRep() {", "\n  }\n")}
 ${piece("  async function autoRepOnce() {", "\n  }\n")}
 ${piece("  function tellAccount(", "\n  }\n")}
-${line(/^ {2}const unknownLogged = .*$/m)}
-${piece("  function logUnknown(", "\n  }\n")}
+${piece("  function namedAccounts(", "\n  }\n")}
+${piece("  function marketSide(", "\n  }\n")}
+${piece("  function holdTrade(", "\n  }\n")}
+${piece("  // A game session signed in as warframe.market's in-game name: saved", "\n  });\n")}
+${piece("  // Each trade this run's reads of the log showed in another game account", "\n  });\n")}
+${piece("  function holdKnown(", "\n  }\n")}
 ${piece("  function accountOfTrade(", "\n  }\n")}
 ${piece("  const repDue = $derived.by(", "\n  });\n")}
 ${piece("  function markRep(", "\n  }\n")}
@@ -105,7 +112,7 @@ const { document } = await import("./support/dom");
 const START = Date.UTC(2026, 11, 4, 12);
 const HOUR = 3_600_000;
 const user = (name: string): MarketUser => ({ ingameName: name, slug: name.toLowerCase(), reputation: 3, status: "ingame" });
-const trade = (key: string, partner: string, at: number) => ({ key, at, partner, offered: [], received: [], platOut: 0, platIn: 20 });
+const trade = (key: string, partner: string, at: number): TradeLogEntry => ({ key, at, partner, offered: [], received: [], platOut: 0, platIn: 20 });
 
 // The Rust side's words (src-tauri/src/market.rs, MarketError's Display; marketErrorWords.test.ts
 // holds them to it), as a failed give carries them to the page.
@@ -141,14 +148,15 @@ afterEach(async () => {
 /**
  * The page at START, with `trades` (and a sale's notification for each), automatic +rep `auto`,
  * and the game's log read, every trade made in the game account signed in to warframe.market
- * unless `accounts` says otherwise (by key).
+ * unless `accounts` says otherwise (by key); `matched`: a game session signed in as warframe.market's
+ * name seen before (saved for its account, `accountsMatched`).
  */
-function open(trades: ReturnType<typeof trade>[] = [], auto = false, accounts: Record<string, string | null> = {}) {
+function open(trades: TradeLogEntry[] = [], auto = false, accounts: Record<string, string | null | undefined> = {}, matched = true) {
   const notices = trades.map((t) => ({ id: `n-${t.key}`, at: t.at, rep: { key: t.key, partner: t.partner }, kind: "sold", title: "Sold", body: "", read: false }));
   const page = internal.proxy({
-    settings: { market: { trades, rep: {} as Record<string, string>, repText: ":)", autoRep: auto, tradesTold: [] as string[] }, game: { notices }, notifyOptions: { desktop: true } },
+    settings: { market: { trades, rep: {} as Record<string, string>, repText: ":)", autoRep: auto, tradesTold: [] as string[], accountsMatched: matched ? ["me"] : [] }, game: { notices }, notifyOptions: { desktop: true } },
     mission: { session: null, session_start: null, trades: [] },
-    accounts: trades.map((t) => [t.key, t.key in accounts ? accounts[t.key] : "ExamplePlayer"] as [string, string | null]),
+    accounts: trades.flatMap((t) => { const a = t.key in accounts ? accounts[t.key] : "ExamplePlayer"; return a === undefined ? [] : [[t.key, a] as [string, string | null]]; }),
     clock: Date.now(),
     notices,
     told: [] as [string, string][],
@@ -311,7 +319,7 @@ test("automatic +rep: a failed trade is not told again on a later run, and a tra
   o.close();
 });
 
-test("automatic +rep: none for a trade known to be another game account's; one whose account isn't known gets it as before, counted in the log without a name", async () => {
+test("automatic +rep: none for a trade known to be another game account's, which is marked held; one whose account isn't known gets it as before", async () => {
   const s = "1791972000";
   const o = open(
     [trade(`${s}|10`, "Alpha", START - 3 * HOUR), trade(`${s}|20`, "Alpha", START - 2 * HOUR), trade(`${s}|30`, "Bravo", START - HOUR), trade("1791900000|5", "Cid", START - 4 * HOUR)],
@@ -323,21 +331,23 @@ test("automatic +rep: none for a trade known to be another game account's; one w
   assert.deepEqual(o.page.settings.market.rep, { "1791900000|5": "given", [`${s}|20`]: "given", [`${s}|30`]: "given" });
   assert.deepEqual(o.page.told.map(([title]) => title), ["Trades not acted on: another game account"], "nothing told for the unknown account");
   assert.ok(o.page.told[0][1].includes("In game: SecondAccount. On warframe.market: ExamplePlayer."), "both names");
-  assert.deepEqual(o.page.logged, ["game session 1791900000: 1 trade with no game account named in the log before it, acted on without the account check"]);
+  assert.equal(o.page.settings.market.trades.find((t: { key: string }) => t.key === `${s}|10`)?.otherAccount, true, "marked held in the trade history");
+  assert.deepEqual(o.page.settings.market.trades.filter((t: { otherAccount?: true }) => t.otherAccount).length, 1, "that one only");
+  assert.deepEqual(o.page.logged, [], "a game session this run never read is not counted in MyOrbiter's log");
   await o.page.run!.autoRepOnce();
   assert.deepEqual(given, ["Cid", "Alpha", "Bravo"], "nothing more");
   assert.equal(o.page.told.length, 1, "told once for the game session");
-  assert.equal(o.page.logged.length, 1, "counted once for the game session");
-  for (const line of o.page.logged) assert.ok(!/SecondAccount|ExamplePlayer/.test(line), line);
   o.close();
 });
 
 test("the +rep offers by hand: none for a trade known to be another game account's, on its notification or on the strip", async () => {
   const s = "1791972000";
-  for (const [account, shown] of [["SecondAccount", false], ["exampleplayer", true], [null, true]] as const) {
+  for (const [account, shown] of [["SecondAccount", false], ["exampleplayer\uE000", true], [null, true]] as const) {
     const o = open([trade(`${s}|10`, "Alpha", START - 10 * 60_000)], false, { [`${s}|10`]: account });
     assert.equal(o.button("notice") !== undefined, shown, `the notification's button, ${account}`);
     assert.equal(o.page.run!.strip(), shown ? `${s}|10` : null, `the strip, ${account}`);
+    // Marked held in the trade history with nothing switched on (the Stats page and later runs go by it).
+    assert.equal(o.page.settings.market.trades[0].otherAccount, shown ? undefined : true, `the mark, ${account}`);
     o.close();
   }
   // The desktop notification's Give +rep gives nothing for it either.
@@ -345,5 +355,59 @@ test("the +rep offers by hand: none for a trade known to be another game account
   await o.page.run!.repFromNotice(`n-${s}|10`);
   assert.deepEqual(given, []);
   assert.deepEqual(o.page.settings.market.rep, {});
+  o.close();
+});
+
+test("a differing name before any game session signed in as warframe.market's name: +rep as before, by hand and by itself, and told once the names could not be compared", async () => {
+  const s = "1791972000";
+  const hand = open([trade(`${s}|10`, "Alpha", START - 10 * 60_000)], false, { [`${s}|10`]: "SecondAccount" }, false);
+  assert.ok(hand.button("notice"), "the notification's button");
+  assert.equal(hand.page.run!.strip(), `${s}|10`, "the strip");
+  hand.close();
+  const o = open([trade(`${s}|10`, "Alpha", START - HOUR)], true, { [`${s}|10`]: "SecondAccount" }, false);
+  await o.page.run!.autoRepOnce();
+  await o.page.run!.autoRepOnce();
+  assert.deepEqual(given, ["Alpha"]);
+  assert.deepEqual(o.page.told.map(([title]) => title), ["Trades acted on without checking the game account"], "told once");
+  assert.match(o.page.told[0][1], /could not be compared/);
+  assert.deepEqual(o.page.settings.market.tradesTold, [`${s}|account-unchecked`], "under the key for \"could not compare\"");
+  assert.equal(o.page.settings.market.trades[0].otherAccount, undefined, "not marked held");
+  o.close();
+});
+
+test("a game session signed in as warframe.market's name in this run's reads: the yes is saved for that warframe.market account, and a differing name is held", async () => {
+  const s = "1791972000";
+  const o = open([trade(`${s}|10`, "Alpha", START - 2 * HOUR), trade(`${s}|20`, "Bravo", START - HOUR)], true, { [`${s}|10`]: "ExamplePlayer", [`${s}|20`]: "SecondAccount" }, false);
+  assert.deepEqual(o.page.settings.market.accountsMatched, ["me"], "the account's id, no name");
+  assert.deepEqual(o.page.settings.market.trades.map((t: { otherAccount?: true }) => t.otherAccount ?? null), [null, true]);
+  await o.page.run!.autoRepOnce();
+  assert.deepEqual(given, ["Alpha"]);
+  assert.deepEqual(o.page.told.map(([title]) => title), ["Trades not acted on: another game account"]);
+  o.close();
+});
+
+test("a trade held back stays held after MyOrbiter and the game restart: automatic +rep on, under a day, the log no longer holding its session", async () => {
+  const s = "1791972000";
+  // Before: held (a match saved for the warframe.market account), with +rep off, and marked.
+  const before = open([trade(`${s}|10`, "Alpha", START - HOUR)], false, { [`${s}|10`]: "SecondAccount" });
+  assert.equal(before.page.settings.market.trades[0].otherAccount, true);
+  // Both restarted: the trade history as the settings file gives it back; the log no longer
+  // holds that session (no account known for the trade), and nothing in this run's reads matches.
+  const saved = tradesOf(JSON.parse(JSON.stringify(before.page.settings.market.trades)));
+  before.close();
+  for (const matched of [true, false]) {
+    const o = open(saved, true, { [`${s}|10`]: undefined }, matched);
+    await o.page.run!.autoRepOnce();
+    assert.deepEqual(given, [], `no +rep given (match saved: ${matched})`);
+    assert.deepEqual(o.page.settings.market.rep, {});
+    assert.deepEqual(o.page.told, [], "told before the restart: nothing again");
+    o.close();
+  }
+  // Automatic +rep off: none offered by hand on the strip, the notification or the desktop notification.
+  const o = open(saved, false, { [`${s}|10`]: undefined }, false);
+  assert.equal(o.button("notice"), undefined, "the notification's button");
+  assert.equal(o.page.run!.strip(), null, "the strip");
+  await o.page.run!.repFromNotice(`n-${s}|10`);
+  assert.deepEqual(given, []);
   o.close();
 });
