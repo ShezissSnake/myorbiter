@@ -294,15 +294,40 @@
    * the page scrolls by as much, so that card stays where it was on the screen. Not after a scroll
    * of the page itself, which moves it on purpose, nor while the list's top is in sight.
    */
-  function holdPlace(page: HTMLElement) {
-    if (!anchor || !listAbove || page.scrollTop !== lastScroll) return;
-    const i = indexOf.get(anchor.key);
-    const el = i == null ? null : slotAt(i);
-    if (!el) return;
-    const d = el.getBoundingClientRect().top - page.getBoundingClientRect().top - anchor.top;
-    if (Math.abs(d) < 0.5) return;
+  function holdPlace(page: HTMLElement): number {
+    const a = held ?? anchor;
+    if (!a || (!held && (!listAbove || page.scrollTop !== lastScroll))) return 0;
+    const i = indexOf.get(a.key);
+    if (i == null) return (held = null), 0;
+    const el = slotAt(i);
+    if (!el) {
+      if (!held || !win || redrawn) return 0;
+      // The held card isn't drawn (a sort or filter while out of sight): the page goes to where the
+      // room says its row is, and the rows around it are drawn; the next measure puts it exactly.
+      const row = Math.floor(i / perRow);
+      const d = win.getBoundingClientRect().top - page.getBoundingClientRect().top + tops[row] - a.top;
+      page.scrollTop += d;
+      lastScroll = page.scrollTop;
+      const around = rowsNear(tops, tops[row] - a.top, viewH, { above: 0.5, below: 1 });
+      drawn = { from: Math.min(around.from, row), to: Math.max(around.to, row + 1) };
+      return d || 1;
+    }
+    const d = el.getBoundingClientRect().top - page.getBoundingClientRect().top - a.top;
+    if (Math.abs(d) < 0.5) return 0;
     page.scrollTop += d;
     lastScroll = page.scrollTop;
+    return d;
+  }
+  /**
+   * The window's top card while the cards flow anew (the columns changed) or come back into sight
+   * (the Table, or another page, shown meanwhile): held where it was on the screen whatever the page's
+   * scroll says, until the rows around it are drawn and measured, or the player scrolls.
+   */
+  let held: { key: string; top: number; until: number } | null = null;
+  /** The cards went out of sight (with the window's top card known): hold that card when they're back. */
+  let away = false;
+  function holdFor(a: typeof anchor) {
+    held = a && listAbove ? { ...a, until: performance.now() + 3000 } : null;
   }
   /**
    * Reads where the list is (after a scroll, a redraw, a resize, the page shown again): the
@@ -312,22 +337,37 @@
    */
   function measure() {
     const page = scroller();
-    if (!grid || !win || !page || cardsHidden()) return;
+    if (!grid || !win || !page) return;
+    if (cardsHidden()) {
+      away = true;
+      return;
+    }
+    if (away) {
+      away = false;
+      if (measured) holdFor(anchor);
+    }
+    if (held && performance.now() > held.until) held = null;
     const cs = getComputedStyle(grid);
     const cols = Math.max(1, (cs.gridTemplateColumns || "").split(" ").filter((t) => t && t !== "none").length);
     const w = grid.clientWidth;
     if (cols !== perRow || Math.abs(w - width) >= 1) {
-      // The cards flowed anew (a window made wider or narrower): what was measured no longer holds.
-      if (cols !== perRow) drawn = { from: Math.floor((drawn.from * perRow) / cols), to: Math.ceil((drawn.to * perRow) / cols) };
+      // The cards flowed anew (a window made wider or narrower): what was measured no longer holds,
+      // and the window's top card is held where it was (the same cards stay drawn, in new rows).
+      if (measured && !held) holdFor(anchor);
+      const reflowed = cols !== perRow;
+      if (reflowed) drawn = { from: Math.floor((drawn.from * perRow) / cols), to: Math.ceil((drawn.to * perRow) / cols) };
       perRow = cols;
       width = w;
       seen.clear();
       seenSum = 0;
       seenAt++;
+      // The cards on the screen still sit in the old rows' places (each run's room is the old one):
+      // they're measured once drawn anew.
+      if (reflowed) return;
     }
     const g = parseFloat(cs.rowGap) || 0;
     if (g !== gap) gap = g;
-    holdPlace(page);
+    const shift = holdPlace(page);
     const pr = page.getBoundingClientRect();
     const rows = cardRows;
     let changed = false;
@@ -360,13 +400,19 @@
     measured = true;
     viewTop = pr.top - win.getBoundingClientRect().top;
     viewH = page.clientHeight || viewH;
-    anchor = first;
+    anchor = held ? { key: held.key, top: held.top } : first;
     lastScroll = page.scrollTop;
     listAbove = viewTop > 0;
     want = rowsNear(tops, viewTop, viewH, scrolled ? { above: 0.5, below: 1 } : { above: 0, below: 0 });
     // Not scrolled yet: the screen's rows, and no fewer than the list first drew (as before it was measured).
     if (!scrolled && want.from === 0) want = { from: 0, to: Math.max(want.to, Math.min(tops.length - 1, Math.ceil(cardLimit / perRow))) };
-    setDrawn(stepToward(drawn, want, rowsInSight(tops, viewTop, viewH), stepRows()));
+    // Just after a redraw, what's drawn changes in the next frame (grow), not in the same update: two
+    // redraws in one go left a later run's old first row with its room as well as the new first row,
+    // in Chromium, and the list grew by as much (the page jumped far down when scrolled up).
+    if (redrawn) setDrawn(drawn);
+    else setDrawn(stepToward(drawn, want, rowsInSight(tops, viewTop, viewH), stepRows()));
+    // Held until the rows around it are drawn and measured with nothing left to move.
+    if (held && Math.abs(shift) < 0.5 && !changed && drawn.from === want.from && drawn.to === want.to) held = null;
   }
   const stepRows = () => Math.max(1, Math.round(STEP_CARDS / perRow));
   function setDrawn(next: Span) {
@@ -387,7 +433,8 @@
     if (growing) return;
     const step = () => {
       growing = null;
-      setDrawn(stepToward(drawn, want, { from: 0, to: 0 }, stepRows()));
+      // In sight, the rows on the screen at the last measure are drawn at once (after a sort or a filter).
+      setDrawn(stepToward(drawn, want, measured && !cardsHidden() ? rowsInSight(tops, viewTop, viewH) : { from: 0, to: 0 }, stepRows()));
     };
     if (cardsHidden() || !pageShown() || drawingQuietly()) growing = whenIdle(step);
     else {
@@ -395,11 +442,18 @@
       growing = () => cancelAnimationFrame(f);
     }
   }
+  /** Whether the measure under way is the one just after the cards were drawn anew. */
+  let redrawn = false;
   // Drawn anew (a step, a scroll, a sort or a filter): measured while the layout is fresh, and the
   // window's top card held where it was.
   $effect(() => {
     slots;
-    untrack(measure);
+    redrawn = true;
+    try {
+      untrack(measure);
+    } finally {
+      redrawn = false;
+    }
   });
   /**
    * The action for `win`: measures after each scroll of its page (in the next frame; background
@@ -419,8 +473,12 @@
       later();
     };
     page?.addEventListener("scroll", onScroll, { passive: true });
+    // The player scrolling (the wheel, the scroll bar, a key) or moving the focus moves on from a held card.
+    const letGo = () => (held = null);
+    const input = ["wheel", "pointerdown", "keydown", "touchstart", "focusin"] as const;
+    for (const t of input) page?.addEventListener(t, letGo, { passive: true, capture: true });
     window.addEventListener("resize", later);
-    const io = typeof IntersectionObserver === "undefined" ? null : new IntersectionObserver((es) => es.some((e) => e.isIntersecting) && later());
+    const io = typeof IntersectionObserver === "undefined" ? null : new IntersectionObserver(() => later());
     io?.observe(node);
     const ro =
       typeof ResizeObserver === "undefined"
@@ -435,6 +493,7 @@
       destroy() {
         cancelAnimationFrame(frame);
         page?.removeEventListener("scroll", onScroll);
+        for (const t of input) page?.removeEventListener(t, letGo, { capture: true });
         window.removeEventListener("resize", later);
         io?.disconnect();
         ro?.disconnect();
