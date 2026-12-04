@@ -648,7 +648,7 @@ export const defaultSettings = (): Settings => ({
   movedAside: null,
 });
 
-/** The name `read_settings` (lib.rs) gives a damaged settings file it moved aside, and nothing else. */
+/** The name `read_settings` (src-tauri/src/settings.rs) gives a damaged settings file it moved aside, and nothing else. */
 const MOVED_ASIDE = /^settings\.json\.broken-\d{1,20}$/;
 const movedAsideOf = (v: unknown): string | null => (typeof v === "string" && MOVED_ASIDE.test(v) ? v : null);
 
@@ -1058,7 +1058,7 @@ export async function loadSettings(): Promise<Settings> {
   }
   const base = defaultSettings();
   // A file that isn't a settings object at all (a number, a list, text): the usual settings. The
-  // desktop app moves such a file aside as a damaged one (read_settings in lib.rs).
+  // desktop app moves such a file aside as a damaged one (read_settings in src-tauri/src/settings.rs).
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) raw = null;
   // Read whole: a settings object, or no file at all (a new install). Not when the file couldn't be
   // read, was damaged (moved aside) or held something else: then the usual settings stand in for it.
