@@ -7,6 +7,7 @@
 // build reading the same settings file. What each choice does is in the in-app Guide; why the
 // page is built this way, and what warframe.market trades, is in docs/design/spares-plan.md.
 import type { BulkRules } from "./bulk";
+import { defaultRelicChoices, relicChoicesOf, type RelicChoices } from "./spares";
 
 /** The categories the panel shows, one row each, in this order. */
 export type SpareCategory = "prime" | "mods" | "arcanes" | "relics" | "gear" | "resources" | "imprints";
@@ -94,7 +95,8 @@ export interface SparesRules {
     /** Maxed copies kept. */
     keepMaxed: number;
   };
-  relics: {
+  /** Which relics may go: worth more cracked too, and the three groups (spares.ts, RelicChoices). */
+  relics: RelicChoices & {
     on: boolean;
     /** Copies of each relic (each refinement) kept to crack. */
     keep: number;
@@ -138,7 +140,7 @@ export const defaultSparesRules = (): SparesRules => ({
   prime: { on: true, sellAs: "setsFirst", onlyRelicsHeld: false, keep: 0 },
   mods: { on: true, keep: MODS_KEEP, dailyOnly: true, families: modFamilies() },
   arcanes: { on: true, which: "maxed", legendary: true, keepMaxed: 1 },
-  relics: { on: false, keep: 0 },
+  relics: { on: false, keep: 0, ...defaultRelicChoices() },
   gear: { on: true, sellAs: "sets" },
   resources: { on: false, families: resourceFamilies(), ayatan: "empty", margin: 0 },
   imprints: { on: true, keep: 0 },
@@ -195,7 +197,8 @@ function fromV2(raw: Obj): SparesRules {
       ) as SparesRules["mods"]["families"],
     },
     arcanes: { on: bool(arcanes.on, d.arcanes.on), which: pick(arcanes.which, ["maxed", "any"] as const, d.arcanes.which), legendary: bool(arcanes.legendary, d.arcanes.legendary), keepMaxed: count(arcanes.keepMaxed, d.arcanes.keepMaxed, KEEP_MIN.arcanes) },
-    relics: { on: bool(relics.on, d.relics.on), keep: count(relics.keep, d.relics.keep, KEEP_MIN.relics) },
+    // Choices saved before the relic options existed read as the usual ones: what was offered stays so.
+    relics: { on: bool(relics.on, d.relics.on), keep: count(relics.keep, d.relics.keep, KEEP_MIN.relics), crackToo: bool(relics.crackToo, d.relics.crackToo), newest: bool(relics.newest, d.relics.newest), vaulted: bool(relics.vaulted, d.relics.vaulted), needed: bool(relics.needed, d.relics.needed) },
     gear: { on: bool(gear.on, d.gear.on), sellAs: pick(gear.sellAs, SELL_AS, d.gear.sellAs) },
     resources: {
       on: bool(res.on, d.resources.on),
@@ -336,8 +339,17 @@ export function summaryOf(cat: SpareCategory, r: SparesRules, left: LichLeft = {
     }
     case "arcanes":
       return [r.arcanes.which === "maxed" ? "Maxed extras" : "Every spare copy", `keep ${r.arcanes.keepMaxed} maxed`, r.arcanes.legendary ? "Legendary too" : "Legendary left out"].join(" · ");
-    case "relics":
-      return ["Only when it sells for more than a crack", r.relics.keep ? `keep ${r.relics.keep} of each` : "none kept"].join(" · ");
+    case "relics": {
+      // The choices read as everywhere else: one that isn't true or false is the usual one.
+      const x = { ...relicChoicesOf(r.relics), keep: r.relics.keep };
+      const xs = [x.crackToo ? "Even when a crack is worth more" : "Only when it sells for more than a crack"];
+      // The groups said only when they differ from the usual: newest and vaulted go, needed ones stay.
+      const kept = [!x.newest ? "the newest release" : "", !x.vaulted ? "vaulted ones" : ""].filter(Boolean);
+      if (kept.length) xs.push(`${join(kept)} kept`);
+      if (x.needed) xs.push("ones for parts you need too");
+      xs.push(x.keep ? `keep ${x.keep} of each` : "none kept");
+      return xs.join(" · ");
+    }
     case "gear":
       return SELL_AS_WORDS[r.gear.sellAs];
     case "resources": {

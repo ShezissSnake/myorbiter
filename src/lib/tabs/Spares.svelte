@@ -10,6 +10,7 @@
   import { actionItemId, actionKey, LIMIT_WHY, LIMIT_WHY_TRADES, LISTING_LIMIT, neverNames, neverTest, planTally, sparesPreview, toApply, unsentWhy, type BulkAction, type SparesTally } from "../core/bulk";
   import { SPARE_CATEGORIES, withNeverSell, withoutNeverSell, type SpareCategory, type SparesRules } from "../core/sparesRules";
   import { lichWeaponsLeft } from "../core/views";
+  import { listNames, newestPrimeRelease } from "../core/spares";
   import { daysToTrade } from "../core/tradeLimit";
   import { planTax } from "../core/tradeTax";
   import { shortCredits } from "../core/traders";
@@ -104,7 +105,7 @@
     sparesSummary.changes = changes.length;
   });
   const lich = $derived(lichWeaponsLeft(model));
-  const facts: SparesFacts = $derived({ lichLeft: { requiem: lich.known.requiem ? lich.requiem.length : 1, antivirus: lich.known.antivirus ? lich.antivirus.length : 1 }, platPerDucat: advice.platPerDucat, minPrice: settings.minPrice, minByCategory: settings.minByCategory, squad: advice.squad ?? 1 });
+  const facts: SparesFacts = $derived({ lichLeft: { requiem: lich.known.requiem ? lich.requiem.length : 1, antivirus: lich.known.antivirus ? lich.antivirus.length : 1 }, platPerDucat: advice.platPerDucat, minPrice: settings.minPrice, minByCategory: settings.minByCategory, squad: advice.squad ?? 1, newest: listNames(newestPrimeRelease(model).names) });
 
   // Waiting for the relic prices MyOrbiter reads on start: the button says so, rather than nothing.
   let waiting = $state(false);
