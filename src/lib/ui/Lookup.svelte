@@ -17,7 +17,7 @@
   import Icon from "./Icon.svelte";
   import { kindSlot } from "../core/kinds";
   import { lookupHits } from "../core/lookup";
-  import { recipeItems } from "../core/recipes";
+  import { modularSearchHits } from "../core/modularPlan";
   import { MASTERY_CATEGORIES, masteryCategory } from "../core/views";
   import { trap } from "./trap";
   import { opens, shade } from "../motion";
@@ -71,7 +71,7 @@
       out.push({ key: item.uniqueName, name: item.name, kind: masteryCategory(item) ?? "Item", image: model.imageOf(item.name), act: () => details.open(item.uniqueName) });
     }
     // A chamber, strike, prism, model or subspecies: also planned on Modular, from its best combination.
-    for (const i of recipeItems()) out.push({ key: `modular|${i.unique}`, name: i.name, kind: "Plan it on Modular", image: model.imageOf(i.name), act: page("modular", { item: i.unique }) });
+    for (const h of modularSearchHits()) out.push({ key: h.key, name: h.name, kind: h.kind, image: model.imageOf(h.name), act: page("modular", h.want) });
     for (const [name, parts] of model.partByName) {
       const p = parts[0];
       if (!p) continue;

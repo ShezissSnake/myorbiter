@@ -149,21 +149,27 @@ export interface ModularPlan {
   short: ResourceNeed[];
   /** Credits for the parts' builds, from their recipes. */
   credits: number;
+  /** Parts counted from the item list's components, which carry no credits: the credits leave them out. */
+  creditsLeftOut: string[];
   /** Parts whose recipe the data doesn't have: their resources aren't counted. */
   noRecipe: string[];
   /** Where it's put together and gilded, in words (modular.ts). */
   assemble: string | null;
   gild: string | null;
-  /** A copy of exactly this combination is built already (needs a gear read). */
+  /** A copy of exactly this combination is built already, in this slot (needs a gear read). */
   built: boolean;
+  /** A copy of these parts is built whose slot the gear read leaves out: built, but in which slot isn't known. */
+  builtSlotUnknown: boolean;
+  /** An inventory read came in: what's held, and so what's still to get, is known. */
+  read: boolean;
 }
 
 /** A recipe from the foundry recipes, or else the catalog's own components for it (identifying parts carry theirs). */
-function recipeOf(m: Model, unique: string): { c: number; i: [string, number][] } | null {
+function recipeOf(m: Model, unique: string): { c: number; i: [string, number][]; noCredits?: true } | null {
   const r = m.recipes?.recipes[unique];
   if (r) return r;
   const item = m.catalogByUnique.get(unique);
-  if (item?.components?.length) return { c: 0, i: item.components.map((c) => [c.uniqueName, c.itemCount ?? 1] as [string, number]) };
+  if (item?.components?.length) return { c: 0, i: item.components.map((c) => [c.uniqueName, c.itemCount ?? 1] as [string, number]), noCredits: true };
   return null;
 }
 
@@ -191,6 +197,7 @@ export function planModular(m: Model, pick: ModularPick): ModularPlan | null {
 
   const totals = new Map<string, ResourceNeed>();
   let credits = 0;
+  const creditsLeftOut: string[] = [];
   const noRecipe: string[] = [];
   const parts: PlannedPart[] = combo.parts.map((p) => {
     const base = { role: p.role, label: ROLE_LABEL[p.role], name: p.name, unique: p.unique, blueprint: p.blueprint, where: p.where, identifying: p.identifying };
@@ -212,6 +219,7 @@ export function planModular(m: Model, pick: ModularPick): ModularPlan | null {
       } else {
         recipe = "listed";
         credits += rec.c;
+        if (rec.noCredits) creditsLeftOut.push(p.name);
         for (const [path, count] of rec.i) {
           if (isOwnBlueprint(path, p)) continue;
           let t = totals.get(path);
@@ -232,7 +240,11 @@ export function planModular(m: Model, pick: ModularPick): ModularPlan | null {
   const gear = m.gear ?? [];
   const need = combo.parts.map((p) => p.unique).filter((u): u is string => !!u);
   const section = slot === "primary" ? "LongGuns" : slot === "secondary" ? "Pistols" : null;
-  const built = gear.some((g) => Array.isArray(g.m) && g.m.length > 0 && (!section || !g.s || g.s === section) && need.every((u) => g.m!.includes(u)));
+  // A kitgun counts as built only in the slot its copy names; a copy the gear read gives no slot
+  // for is built, but in which slot isn't known, so it counts for neither and is said as such.
+  const copiesOf = gear.filter((g) => Array.isArray(g.m) && g.m.length > 0 && need.every((u) => g.m!.includes(u)));
+  const built = copiesOf.some((g) => !section || g.s === section);
+  const builtSlotUnknown = !built && section != null && copiesOf.some((g) => !g.s);
   return {
     family: pick.family,
     item: r.item,
@@ -244,11 +256,46 @@ export function planModular(m: Model, pick: ModularPick): ModularPlan | null {
     resources,
     short: resources.filter((x) => x.have < x.need),
     credits,
+    creditsLeftOut,
     noRecipe,
     assemble: f?.assemble ?? null,
     gild: f?.gild ?? null,
     built,
+    builtSlotUnknown,
+    read,
   };
+}
+
+/** One figure of the page's band: null when it isn't known (drawn as "?"), with the line under it. */
+export interface BandFigure {
+  value: number | null;
+  note: string;
+}
+
+/**
+ * The band over the page: the parts still to build or get, the resources short, and the copies of
+ * the family built. Without an inventory read the first two aren't known, and without a gear read
+ * the third isn't: each says so rather than counting 0.
+ */
+export function bandOf(plan: ModularPlan | null, have: FamilyHoldings): { parts: BandFigure; short: BandFigure; built: BandFigure } {
+  const unread = "Not known without an inventory read";
+  const parts: BandFigure = !plan
+    ? { value: 0, note: "Pick a combination" }
+    : !plan.read
+      ? { value: null, note: `${unread}: ${plan.parts.length} parts in ${plan.name}` }
+      : { value: plan.parts.filter((p) => p.state === "missing" || p.state === "blueprint").length, note: `Of ${plan.parts.length} in ${plan.name}` };
+  const short: BandFigure = !plan
+    ? { value: 0, note: "Nothing picked" }
+    : !plan.read
+      ? { value: null, note: `${unread}: the ${plan.resources.length} the parts take are listed below` }
+      : { value: plan.short.length, note: `Of ${plan.resources.length} the parts still to build take` };
+  const built: BandFigure = have.gearKnown ? { value: have.copies.length, note: "From TennoScope's read of your gear" } : { value: null, note: "Not known without a gear read" };
+  return { parts, short, built };
+}
+
+/** What the search (Ctrl+K) offers for Modular: each part an item goes by, opening the page planned from it. */
+export function modularSearchHits(): { key: string; name: string; kind: string; want: { item: string } }[] {
+  return recipeItems().map((i) => ({ key: `modular|${i.unique}`, name: i.name, kind: "Plan it on Modular", want: { item: i.unique } }));
 }
 
 export interface BuiltCopy {

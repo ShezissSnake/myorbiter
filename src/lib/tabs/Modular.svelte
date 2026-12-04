@@ -5,7 +5,7 @@
   // less what you hold, and what of the family you've built already. The pick lives on this page
   // only; core/modularPlan.ts does the work.
   import type { Model } from "../core/model";
-  import { choicesFor, defaultPick, familyHoldings, pickForItem, planModular, PLAN_FAMILIES, STATE_LABEL, unknowns, type ModularPick, type PlanFamily } from "../core/modularPlan";
+  import { bandOf, choicesFor, defaultPick, familyHoldings, pickForItem, planModular, PLAN_FAMILIES, STATE_LABEL, unknowns, type ModularPick, type PlanFamily } from "../core/modularPlan";
   import { RANKING_LABEL, type KitgunSlot, type PartRole, type Stat } from "../core/recipes";
   import { takeIntent } from "../intent.svelte";
   import PageHead from "../ui/PageHead.svelte";
@@ -51,7 +51,7 @@
   const have = $derived(familyHoldings(model, family));
   const cannot = $derived(unknowns(model, family));
   const info = $derived(PLAN_FAMILIES.find((f) => f.id === family)!);
-  const toGet = $derived(plan ? plan.parts.filter((p) => p.state === "missing" || p.state === "blueprint").length : 0);
+  const band = $derived(bandOf(plan, have));
 
   const fmt = (s: Stat) => (typeof s.value === "string" ? s.value : s.unit === "%" ? `${Math.round(s.value * 1000) / 10}%` : s.unit === "x" ? `${s.value.toFixed(1)}×` : s.unit === "s" ? `${s.value}s` : s.unit === "/s" ? `${s.value}/s` : Math.round(s.value).toLocaleString("en"));
   const RECIPE_WORDS: Record<string, string> = {
@@ -63,9 +63,9 @@
 <div class="page"><div class="page-inner">
   <PageHead title="Modular" help={{ band: "modular.band" }} brief="Plan a modular item from its parts." blurb="Pick a kitgun, zaw, amp, MOA, hound, Predasite or Vulpaphyla part by part: its numbers, where each part stands and where it's got, and the resources still to get, less what you hold.">
     {#snippet band()}
-      <StatBox label="Parts to build or get" note={plan ? `Of ${plan.parts.length} in ${plan.name}` : "Pick a combination"}><Count value={toGet} /></StatBox>
-      <StatBox label="Resources short" tone={plan?.short.length ? "gold" : "dim"} note={plan ? `Of ${plan.resources.length} the parts still to build take` : "Nothing picked"}><Count value={plan?.short.length ?? 0} /></StatBox>
-      <StatBox label={`${info.label}s built`} tone="dim" note={have.gearKnown ? "From TennoScope's read of your gear" : "Not known without a gear read"}><Count value={have.copies.length} /></StatBox>
+      <StatBox label="Parts to build or get" tone={band.parts.value == null ? "dim" : undefined} note={band.parts.note}>{#if band.parts.value == null}?{:else}<Count value={band.parts.value} />{/if}</StatBox>
+      <StatBox label="Resources short" tone={band.short.value ? "gold" : "dim"} note={band.short.note}>{#if band.short.value == null}?{:else}<Count value={band.short.value} />{/if}</StatBox>
+      <StatBox label={`${info.label}s built`} tone="dim" note={band.built.note}>{#if band.built.value == null}?{:else}<Count value={band.built.value} />{/if}</StatBox>
     {/snippet}
   </PageHead>
 
@@ -102,7 +102,7 @@
 
   {#if plan}
     <section class="numbers" data-card="modular-numbers" aria-label="Its numbers">
-      <h2 class="register">{plan.slot ? `${plan.name} · ${plan.slot}` : plan.name}{#if plan.built} <span class="tag good" title="You have a copy of exactly this combination">Built already</span>{/if}</h2>
+      <h2 class="register">{plan.slot ? `${plan.name} · ${plan.slot}` : plan.name}{#if plan.built} <span class="tag good" title="You have a copy of exactly this combination">Built already</span>{:else if plan.builtSlotUnknown} <span class="tag" title="You have a copy of these parts, but the gear read doesn't say whether as a primary or a secondary">Built, slot not known</span>{/if}</h2>
       {#if plan.stats}
         <dl class="stats">
           {#each plan.stats as s (s.id)}<div><dt>{s.label}</dt><dd>{fmt(s)}</dd></div>{/each}
@@ -149,7 +149,7 @@
             {/each}
           </tbody>
         </table>
-        {#if plan.credits}<p class="small dim">And {plan.credits.toLocaleString("en")} credits for the builds, before putting it together.</p>{/if}
+        {#if plan.creditsLeftOut.length}<p class="small norecipe">{plan.credits ? `And ${plan.credits.toLocaleString("en")} credits for the builds, before putting it together, not counting the credits for ${plan.creditsLeftOut.join(", ")}: the recipe data doesn't give them.` : `The credits for ${plan.creditsLeftOut.join(", ")} aren't in the recipe data, so no credits are counted.`}</p>{:else if plan.credits}<p class="small dim">And {plan.credits.toLocaleString("en")} credits for the builds, before putting it together.</p>{/if}
       {:else if plan.noRecipe.length}
         <p class="none">No resources counted: no recipe is known for {plan.noRecipe.join(", ")}.</p>
       {:else}

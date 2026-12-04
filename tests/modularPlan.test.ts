@@ -6,7 +6,9 @@ import assert from "node:assert/strict";
 import "./wikiFiles";
 import { buildModel } from "../src/lib/core/model";
 import { kitgunStats, recipesFor } from "../src/lib/core/recipes";
-import { choicesFor, defaultPick, familyHoldings, pickForItem, planModular, unknowns, type ModularPick } from "../src/lib/core/modularPlan";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { bandOf, choicesFor, defaultPick, familyHoldings, modularSearchHits, pickForItem, planModular, unknowns, type ModularPick } from "../src/lib/core/modularPlan";
 import type { RecipeData } from "../src/lib/core/buildPlan";
 import type { GearCopy } from "../src/lib/core/notNeeded";
 import type { Bundle, InventoryRow } from "../src/lib/core/types";
@@ -122,4 +124,60 @@ test("without an inventory read the page says what it can't know, and every part
   assert.deepEqual([h.inventoryRead, h.gearKnown, h.loose], [false, false, []]);
   // With a read, a gear read and the recipes: nothing left unknown.
   assert.deepEqual(unknowns(buildModel(bundle([row(GIBBER, "Gibber", 1)]), undefined, null, null, null, recipes, []), "kitgun"), []);
+});
+
+test("the band says what isn't known without a read, and counts once there is one", () => {
+  const none = buildModel(bundle([], 0), undefined, null, null, null, recipes, null);
+  const unread = bandOf(planModular(none, PICK), familyHoldings(none, "kitgun"));
+  assert.deepEqual(unread.parts, { value: null, note: "Not known without an inventory read: 3 parts in Catchmoon · Gibber · Killstream" });
+  assert.deepEqual(unread.short, { value: null, note: "Not known without an inventory read: the 2 the parts take are listed below" });
+  assert.deepEqual(unread.built, { value: null, note: "Not known without a gear read" });
+
+  const m = buildModel(bundle([row(`${M}AlloyPlate`, "Alloy Plate", 500), row(GIBBER, "Gibber", 1)]), undefined, null, null, null, recipes, []);
+  const read = bandOf(planModular(m, PICK), familyHoldings(m, "kitgun"));
+  assert.deepEqual(read.parts, { value: 2, note: "Of 3 in Catchmoon · Gibber · Killstream" });
+  assert.deepEqual(read.short, { value: 2, note: "Of 2 the parts still to build take" });
+  assert.deepEqual(read.built, { value: 0, note: "From TennoScope's read of your gear" });
+  assert.deepEqual(bandOf(null, familyHoldings(m, "kitgun")).parts, { value: 0, note: "Pick a combination" });
+});
+
+test("a part counted from the item list, which carries no credits, is named as left out of the credits", () => {
+  const only: RecipeData = { ...recipes, recipes: { [KILLSTREAM]: recipes.recipes[KILLSTREAM] } };
+  const b = bundle([row(GIBBER, "Gibber", 1)]);
+  (b as unknown as { catalog: unknown[] }).catalog = [{ uniqueName: CATCHMOON, name: "Catchmoon", category: "Secondary", components: [{ uniqueName: ORE, name: "Tear Azurite", itemCount: 20 }] }];
+  const p = planModular(buildModel(b, undefined, null, null, null, only, []), PICK)!;
+  assert.equal(p.credits, 2500, "the loader's credits, from its recipe");
+  assert.deepEqual(p.creditsLeftOut, ["Catchmoon"]);
+  assert.equal(p.parts.find((x) => x.role === "chamber")!.recipe, "listed", "its resources are still counted");
+  assert.ok(p.resources.some((r) => r.path === ORE && r.need === 20));
+  assert.deepEqual(planModular(buildModel(bundle([row(GIBBER, "Gibber", 1)]), undefined, null, null, null, recipes, []), PICK)!.creditsLeftOut, []);
+});
+
+test("a kitgun copy the gear read gives no slot for is built in neither slot, and says so", () => {
+  const gear: GearCopy[] = [{ type: CATCHMOON, f: 0, p: 0, s: "", m: [CATCHMOON, GIBBER, KILLSTREAM] } as GearCopy];
+  const m = buildModel(bundle([row(GIBBER, "Gibber", 1)]), undefined, null, null, null, recipes, gear);
+  const p = planModular(m, PICK)!;
+  assert.deepEqual([p.built, p.builtSlotUnknown], [false, true]);
+  assert.deepEqual(familyHoldings(m, "kitgun").copies.map((c) => c.slot), [null]);
+  const named = buildModel(bundle([row(GIBBER, "Gibber", 1)]), undefined, null, null, null, recipes, [{ ...gear[0], s: "Pistols" }]);
+  assert.deepEqual([planModular(named, PICK)!.built, planModular(named, PICK)!.builtSlotUnknown], [true, false]);
+});
+
+test("the search offers each part an item goes by, and its entry opens Modular planned from it", () => {
+  const hits = modularSearchHits();
+  const catchmoon = hits.find((h) => h.want.item === CATCHMOON)!;
+  assert.deepEqual(catchmoon, { key: `modular|${CATCHMOON}`, name: "Catchmoon", kind: "Plan it on Modular", want: { item: CATCHMOON } });
+  assert.ok(hits.some((h) => h.want.item === PARA), "a MOA's model too");
+  // Every entry opens a pick the page can plan, of the item it names.
+  const m = buildModel(bundle([row(GIBBER, "Gibber", 1)]), undefined, null, null, null, recipes, []);
+  for (const h of hits) {
+    const pick = pickForItem(h.want.item);
+    assert.ok(pick, `${h.name} opens a pick`);
+    assert.equal(planModular(m, pick)?.item, h.name, `${h.name} is planned from its own pick`);
+  }
+  // The search sends the entry's want to the page by its id, and the page plans from it.
+  const lookup = readFileSync(join(import.meta.dirname, "../src/lib/ui/Lookup.svelte"), "utf8");
+  assert.match(lookup, /for \(const h of modularSearchHits\(\)\) out\.push\(\{[^}]*act: page\("modular", h\.want\)/);
+  const page = readFileSync(join(import.meta.dirname, "../src/lib/tabs/Modular.svelte"), "utf8");
+  assert.match(page, /takeIntent\("modular"\)[\s\S]{0,80}want\?\.item[\s\S]{0,80}pickForItem\(want\.item\)/);
 });
