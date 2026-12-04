@@ -16,7 +16,7 @@
   import { BAND_WORDS, DRIFT, GREY_AREA, every } from "./core/drift";
   import { AUTO_REP_LINE, AUTO_TRADES_LINE, LAST_COPY_LINE } from "./core/automation";
   import { everyWords } from "./core/schedule";
-  import { AUTO_LIMITS, AUTO_LIMITS_CONSOLE } from "./core/approved";
+  import { AUTO_LIMITS, AUTO_LIMITS_CONSOLE, CRACK_FLOOR_UNLESS } from "./core/approved";
   import FullMode from "./FullMode.svelte";
   import Seg from "./ui/Seg.svelte";
   import ProgressButton from "./ui/ProgressButton.svelte";
@@ -325,7 +325,7 @@
       Off unless you turn it on. While MyOrbiter is open, it checks your listings {everyWords(settings.market.every)} (Orders) and sends a new price without asking when a listing's price has drifted:
       more than {BAND_WORDS} from where Reprice would set it: down to the second-cheapest seller online or in game, so one bait listing is never followed, and up no higher than the cheapest;
       at most once {every(DRIFT.cooldownMs)} per listing; and at most {DRIFT.perDay} times a day per listing.
-      The one exception is a listing under its own floor, a relic's crack value, a Prime part's or set's ducats, or your minimum: it is lifted to at least that at once.
+      The one exception is a listing under its own floor, a relic's crack value{onConsole ? "" : ` (${CRACK_FLOOR_UNLESS})`}, a Prime part's or set's ducats, or your minimum: it is lifted to at least that at once.
       {onConsole ? AUTO_LIMITS_CONSOLE : AUTO_LIMITS}. {GREY_AREA}.
     </Switch>
     <label class="field" data-field="settings.rep-text">
