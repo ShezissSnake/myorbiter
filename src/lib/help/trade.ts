@@ -367,7 +367,7 @@ const BUY: Walkthrough = {
       },
     },
   ],
-  good: { text: "Your buy orders are listed on Orders, to take down." },
+  good: { text: "Not posted when your orders, as last read, fill warframe.market's 100 (listings and buy orders together): the form says so first. Your buy orders are on Orders, to take down." },
   covers: { buy: 1 },
 };
 
