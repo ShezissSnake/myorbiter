@@ -81,16 +81,21 @@ take from the Foundry recipes.
   price is never offered. *Sell these too* has three ticks: the newest Prime release, vaulted
   relics and relics for parts still needed, the first two on to start, which is the plan as it
   was. A relic in more than one group goes only when every group it's in is ticked, and the plan
-  shows each relic held back with why, in the option's own words (`spareRows`' `relicHold`,
-  `relicHeld` in `bulk.ts`). The last check (`provenSpare`) reads the same choices.
+  shows each relic a relic rule keeps whole with why, in the option's own words (`spareRows`'
+  `relicHold`, `relicHeld` in `bulk.ts`); one kept whole only by the copies to keep gets no line.
 - **The newest Prime release comes from what's on the machine**: the latest release date the item
   table gives a Prime warframe, and every Prime item released that day; its relics are the
   unvaulted ones that drop their parts (`newestPrimeRelease` in `spares.ts`). When the drop tables
-  are newer than the item table (an unvaulted relic drops a Prime reward the item table has no
-  part for), those relics are the newest release instead. Varzia's returning relics are old
-  releases: they count as vaulted, never newest.
-- **Only Sell spares reads these choices.** Inventory's "can spare" and the other pages keep the
-  usual ones.
+  are newer than the item table (an unvaulted relic drops a reward of a Prime item the item table
+  doesn't know at all), those relics are the newest release instead; a reward of a Prime item it
+  knows, with no part entry of its own, tells nothing. Varzia's returning relics are old releases:
+  they count as vaulted, never newest.
+- **Who reads these choices.** Sell spares' plan; the last check (`provenSpare`), on Sell spares'
+  listings and on ones made by hand (the listing form, Orders); and the crack floor of automatic
+  repricing, of the listing form and of Orders' crack tag. Outside the plan they decide only on a
+  PC with the Relics row ticked (`relicChoicesIn` in `spares.ts`): on a console there is no Sell
+  spares, and an unticked row's choices are greyed out, so the usual ones hold there, whatever was
+  saved. Inventory's "can spare" and the other pages keep the usual ones.
 - **An unticked row's options are greyed out**, and its line says "Not sold".
 - **Stored beside the old switches.** Version 2 lives under `settings.market.spares`, and the old
   six switches under `settings.market.bulk` are rewritten from it on every save. Version 2 can't go
