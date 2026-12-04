@@ -7,7 +7,7 @@
 // build reading the same settings file. What each choice does is in the in-app Guide; why the
 // page is built this way, and what warframe.market trades, is in docs/design/spares-plan.md.
 import type { BulkRules } from "./bulk";
-import { defaultRelicChoices, type RelicChoices } from "./spares";
+import { defaultRelicChoices, relicChoicesOf, type RelicChoices } from "./spares";
 
 /** The categories the panel shows, one row each, in this order. */
 export type SpareCategory = "prime" | "mods" | "arcanes" | "relics" | "gear" | "resources" | "imprints";
@@ -340,7 +340,8 @@ export function summaryOf(cat: SpareCategory, r: SparesRules, left: LichLeft = {
     case "arcanes":
       return [r.arcanes.which === "maxed" ? "Maxed extras" : "Every spare copy", `keep ${r.arcanes.keepMaxed} maxed`, r.arcanes.legendary ? "Legendary too" : "Legendary left out"].join(" · ");
     case "relics": {
-      const x = r.relics;
+      // The choices read as everywhere else: one that isn't true or false is the usual one.
+      const x = { ...relicChoicesOf(r.relics), keep: r.relics.keep };
       const xs = [x.crackToo ? "Even when a crack is worth more" : "Only when it sells for more than a crack"];
       // The groups said only when they differ from the usual: newest and vaulted go, needed ones stay.
       const kept = [!x.newest ? "the newest release" : "", !x.vaulted ? "vaulted ones" : ""].filter(Boolean);
