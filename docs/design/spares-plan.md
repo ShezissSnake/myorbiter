@@ -95,7 +95,11 @@ take from the Foundry recipes.
   repricing, of the listing form and of Orders' crack tag. Outside the plan they decide only on a
   PC with the Relics row ticked (`relicChoicesIn` in `spares.ts`): on a console there is no Sell
   spares, and an unticked row's choices are greyed out, so the usual ones hold there, whatever was
-  saved. Inventory's "can spare" and the other pages keep the usual ones.
+  saved, and so does a platform not known to be a PC (Settings and the market read must both say
+  PC). Orders' spare count ("N spare" on its search) and the listing form's spare line are counted
+  by the last check, so they read the saved choices on a PC with the row ticked too, and Home's
+  Ready to list counts from the plan's own targets (`homeSellRules`). Inventory's "can spare" and
+  the other pages keep the usual ones.
 - **An unticked row's options are greyed out**, and its line says "Not sold".
 - **Stored beside the old switches.** Version 2 lives under `settings.market.spares`, and the old
   six switches under `settings.market.bulk` are rewritten from it on every save. Version 2 can't go
