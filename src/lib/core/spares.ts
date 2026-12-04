@@ -267,10 +267,11 @@ export function relicChoicesOf(r: Partial<RelicChoices> | undefined): RelicChoic
  * The choices that decide outside Sell spares' own plan (the last check, the repricer's and the
  * listing form's crack floor): the saved ones while Sell spares' Relics row is ticked on a PC, the
  * usual ones otherwise. A console has no Sell spares, and an unticked row's choices are greyed
- * out, so then none of them decides anything, whatever was saved.
+ * out, so then none of them decides anything, whatever was saved. A platform not known to be a PC
+ * (missing) is the safe side: the usual ones.
  */
 export function relicChoicesIn(relics: (Partial<RelicChoices> & { on?: boolean }) | null | undefined, platform: string | null | undefined): RelicChoices {
-  return relics?.on === true && (platform ?? "pc") === "pc" ? relicChoicesOf(relics) : defaultRelicChoices();
+  return relics?.on === true && platform === "pc" ? relicChoicesOf(relics) : defaultRelicChoices();
 }
 /** The three groups, in the panel's order. */
 export type RelicGroupTick = "newest" | "vaulted" | "needed";

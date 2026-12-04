@@ -629,9 +629,15 @@ class MarketStore {
     if (this.relicChoices().crackToo) return null;
     return aboveCrack(relicCrackFor(m, name, subtype, this.advice?.platPerDucat ?? 0, this.advice?.squad ?? 1));
   }
-  /** The platform Settings says (what decides whether Sell spares is shown), else the market's. */
-  private marketPlatform(): Platform {
-    return this.rules?.platform ?? this.platform;
+  /**
+   * The platform the relic choices go by: "pc" only while Settings (what decides whether Sell spares
+   * is shown) and the market read both say PC. In the moment of a switch they differ, and the side
+   * that isn't a PC holds; settings not in yet are no platform at all. Either way, the usual choices.
+   */
+  private marketPlatform(): Platform | null {
+    const set = this.rules?.platform;
+    if (!set) return null;
+    return set === "pc" ? this.platform : set;
   }
   /** Sell spares' relic choices as they decide outside its plan (spares.ts `relicChoicesIn`). */
   relicChoices(): RelicChoices {
@@ -1761,7 +1767,7 @@ class MarketStore {
       }
       const books = Object.fromEntries(slugs.map((sl) => [sl, got.has(sl) ? this.books[sl]?.orders : undefined]));
       this.bulk = {
-        actions: bulkPlan({ model: m, index: this.index, orders: this.orders, me, books, minPrice: s.minPrice, minByCategory: s.minByCategory, minShare: s.minShare, floors: s.floors, paused: s.paused, otherOrders: this.otherOrders, sell: s.sellable, advice, drops: drops.recent }, s.spares, targets),
+        actions: bulkPlan({ model: m, index: this.index, orders: this.orders, me, books, minPrice: s.minPrice, minByCategory: s.minByCategory, minShare: s.minShare, floors: s.floors, paused: s.paused, otherOrders: this.otherOrders, sell: s.sellable, advice, drops: drops.recent, platform: this.marketPlatform() }, s.spares, targets),
         at: Date.now(),
         books,
         skipped,
@@ -1810,7 +1816,7 @@ class MarketStore {
         throw new Error(`Nothing changed: your listings couldn't be read first (${clean(e)}). Try again in a minute.`);
       });
       // Priced from the books the plan was priced from: one that failed then isn't priced from an older copy now.
-      const fresh = bulkPlan({ model: m, index: this.index, orders: this.orders, me: this.me!, books: shown.books, minPrice: s.minPrice, minByCategory: s.minByCategory, minShare: s.minShare, floors: s.floors, paused: s.paused, otherOrders: this.otherOrders, sell: s.sellable, advice, drops: drops.recent }, s.spares, sellTargets(m, s.spares, advice, this.index, s.sellable, drops.recent));
+      const fresh = bulkPlan({ model: m, index: this.index, orders: this.orders, me: this.me!, books: shown.books, minPrice: s.minPrice, minByCategory: s.minByCategory, minShare: s.minShare, floors: s.floors, paused: s.paused, otherOrders: this.otherOrders, sell: s.sellable, advice, drops: drops.recent, platform: this.marketPlatform() }, s.spares, sellTargets(m, s.spares, advice, this.index, s.sellable, drops.recent));
       if (planSignature(toApply(fresh, shown.skipped, never)) !== planSignature(toApply(shown.actions, shown.skipped, never))) {
         this.bulk = { actions: fresh, at: shown.at, books: shown.books, skipped: shown.skipped };
         this.note("Your inventory or listings changed since the plan: here is the updated plan. Look it over and apply again.", "warn");

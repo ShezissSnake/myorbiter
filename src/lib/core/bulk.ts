@@ -678,6 +678,8 @@ export interface BulkContext {
   advice?: DucatOptions;
   /** What you got of each part lately (core/drops.ts): which parts wait for a set. */
   drops?: ReadonlyMap<string, number>;
+  /** The platform the relic choices go by in the plan's last counts (SpareContext). Absent: the usual choices. */
+  platform?: string | null;
 }
 
 /** The market item for a target, or null when warframe.market doesn't trade it. */
@@ -985,9 +987,10 @@ export interface SpareContext {
   rules?: SparesRules;
   /**
    * The platform (Settings → Platform). Sell spares' relic choices decide only on a PC, with its
-   * Relics row ticked (spares.ts `relicChoicesIn`). Absent: a PC.
+   * Relics row ticked (spares.ts `relicChoicesIn`). Absent: not known to be a PC, so the usual
+   * choices.
    */
-  platform?: string;
+  platform?: string | null;
 }
 
 export interface ProvenSpare {

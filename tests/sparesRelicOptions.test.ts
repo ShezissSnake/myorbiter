@@ -12,7 +12,7 @@ import { guardListing } from "../src/lib/core/listGuard";
 // A repricing pass with warframe.market stood in for (its hooks reset the store before each test).
 import * as pass from "./support/pass";
 import { indexItems, type MarketItem } from "../src/lib/core/market";
-import { defaultRelicChoices, defaultSellChoices, listNames, newestPrimeRelease, relicChoicesOf, relicsYouNeed, spareRows, type RelicChoices, type SpareRow } from "../src/lib/core/spares";
+import { defaultRelicChoices, defaultSellChoices, listNames, newestPrimeRelease, relicChoicesIn, relicChoicesOf, relicsYouNeed, spareRows, type RelicChoices, type SpareRow } from "../src/lib/core/spares";
 import { defaultSparesRules, isUsual, SPARE_CATEGORIES, sparesSettingsOf, summaryOf, type SparesRules } from "../src/lib/core/sparesRules";
 import type { Bundle, InventoryRow } from "../src/lib/core/types";
 
@@ -97,9 +97,9 @@ const relicTargets = (m: Model, r: SparesRules) => sellTargets(m, r, advice, ind
 const going = (ts: SellTarget[]) => ts.filter((t) => !t.hold).map((t) => t.name).sort();
 const held = (ts: SellTarget[]) => Object.fromEntries(ts.filter((t) => t.hold).map((t) => [t.name, t.ruleText]));
 const ctx = (m: Model, extra: Partial<BulkContext> = {}): BulkContext =>
-  ({ model: m, index, orders: [], me: { id: "me", ingameName: "ExamplePlayer", platform: "pc", crossplay: true }, books: {}, minPrice: 1, minShare: 0, floors: {}, paused: {}, sell, advice, ...extra }) as BulkContext;
+  ({ model: m, index, orders: [], me: { id: "me", ingameName: "ExamplePlayer", platform: "pc", crossplay: true }, books: {}, minPrice: 1, minShare: 0, floors: {}, paused: {}, sell, advice, platform: "pc", ...extra }) as BulkContext;
 const seller = (platinum: number, id = "s") => ({ id, type: "sell", platinum, quantity: 1, rank: null, subtype: "intact", visible: true, user: { id, ingameName: `Seller${id}`, status: "ingame", platform: "pc", crossplay: true } });
-const guard = (m: Model, r: SparesRules, name: string, quantity = 5, platinum = 5, platform?: string) =>
+const guard = (m: Model, r: SparesRules, name: string, quantity = 5, platinum = 5, platform: string | null = "pc") =>
   guardListing({ model: m, index, sell, advice, rules: r, platform, now: +m.observedAt! + 10 * 60_000 }, { item: item(name), rank: null, subtype: "intact", quantity, platinum });
 
 /** Today's rule from its parts: every copy kept when it drops a needed part, a number is missing, or a crack is worth at least the price. */
@@ -301,13 +301,58 @@ test("a console: rules saved on a PC with the Relics row ticked and every choice
   const m = world();
   const unbuilt = world({ citrineBuilt: false });
   const saved = rules(allOther);
-  for (const [platform, choices] of [["xbox", false], ["ps4", false], ["switch", false], ["pc", true]] as const) {
+  // A platform not known (missing) is the safe side: as on a console.
+  for (const [platform, choices] of [["xbox", false], ["ps4", false], ["switch", false], [null, false], ["pc", true]] as const) {
     // The last check: as on main on a console, as chosen on a PC.
     assert.equal(guard(m, saved, "Lith K1 Relic", 5, 3, platform).ok, choices, `${platform}: worth more cracked`);
     assert.equal(guard(m, saved, "Meso R2 Relic", 5, 5, platform).ok, !choices, `${platform}: vaulted`);
     assert.equal(guard(m, saved, "Axi C1 Relic", 5, 5, platform).ok, !choices, `${platform}: newest`);
     assert.equal(guard(unbuilt, rules((x) => (x.needed = true)), "Axi C1 Relic", 5, 5, platform).ok, choices, `${platform}: needed`);
   }
+  assert.deepEqual(relicChoicesIn(saved.relics, undefined), defaultRelicChoices());
+  assert.deepEqual(relicChoicesIn(saved.relics, "pc"), relicChoicesOf(saved.relics));
+});
+
+test("the store's relic choices: the saved ones only while Settings and the market read both say PC", async () => {
+  const { mkt, settings } = pass;
+  const m = world();
+  const saved = rules(allOther);
+  mkt.advice = advice;
+  const was = mkt.platform;
+  const at = (set: "pc" | "xbox" | null, read: "pc" | "xbox") => {
+    mkt.rules = set ? { ...settings({}), platform: set, spares: saved } : null;
+    mkt.platform = read;
+    return [mkt.relicChoices().crackToo, mkt.crackFloor(m, "Lith K1 Relic", "intact")];
+  };
+  try {
+    assert.deepEqual(at("pc", "pc"), [true, null]);
+    // A switch from a console to a PC: Settings says PC at once, the market read is still the console's.
+    assert.deepEqual(at("pc", "xbox"), [false, 7]);
+    // The other way: Settings says the console at once.
+    assert.deepEqual(at("xbox", "pc"), [false, 7]);
+    // Settings not in yet.
+    assert.deepEqual(at(null, "pc"), [false, 7]);
+    // The last check reads the same: in the switch's moment, Lith K1 at 3p (worth more cracked) is refused.
+    mkt.rules = { ...settings({}), platform: "pc", spares: saved };
+    mkt.platform = "xbox";
+    const ctx = (mkt as unknown as { guardContext(m: Model): Parameters<typeof guardListing>[0] }).guardContext(m);
+    assert.equal(ctx.platform, "xbox");
+    assert.equal(guardListing({ ...ctx, index, sell, advice, fullMode: undefined, now: +m.observedAt! + 10 * 60_000 }, { item: item("Lith K1 Relic"), rank: null, subtype: "intact", quantity: 5, platinum: 3 }).ok, false);
+    mkt.platform = "pc";
+    const pcCtx = (mkt as unknown as { guardContext(m: Model): Parameters<typeof guardListing>[0] }).guardContext(m);
+    assert.equal(guardListing({ ...pcCtx, index, sell, advice, fullMode: undefined, now: +m.observedAt! + 10 * 60_000 }, { item: item("Lith K1 Relic"), rank: null, subtype: "intact", quantity: 5, platinum: 3 }).ok, true);
+  } finally {
+    mkt.platform = was;
+  }
+  // The plan's own calls name the platform the same way.
+  const store = readFileSync(new URL("../src/lib/marketStore.svelte.ts", import.meta.url), "utf8");
+  assert.equal(store.match(/bulkPlan\(\{[^\n]*platform: this\.marketPlatform\(\) \}/g)?.length, 2);
+});
+
+test("the Relics row's summary reads the choices as the plan does: a value that isn't true or false is the usual one", () => {
+  const odd = rules();
+  Object.assign(odd.relics, { crackToo: "yes", newest: 0, vaulted: null, needed: "no" });
+  assert.equal(summaryOf("relics", odd), summaryOf("relics", rules()));
 });
 
 test("saved rules from before the choices load with the usual ones; junk reads as the usual ones", () => {
