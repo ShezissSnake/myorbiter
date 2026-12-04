@@ -1,4 +1,4 @@
-// A damaged settings file (src-tauri/src/lib.rs › read_settings moves it aside): the page is told
+// A damaged settings file (src-tauri/src/settings.rs › read_settings moves it aside): the page is told
 // its new name, and the update channel is left unpicked, so the new-install rule settles it
 // (updates.svelte.ts) rather than Stable standing as if the player had chosen it. The app's side
 // is a stand-in `invoke`; the page is told it runs in the desktop app before backend.ts is first
