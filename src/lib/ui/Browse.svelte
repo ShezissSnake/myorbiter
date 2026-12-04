@@ -362,8 +362,9 @@
       seenSum = 0;
       seenAt++;
       // The cards on the screen still sit in the old rows' places (each run's room is the old one):
-      // they're measured once drawn anew.
-      if (reflowed) return;
+      // they're measured once drawn anew. Not at the first measure: the list's first rows are one
+      // run from its top, laid out as they are, and measured at once (a page opened shows no later).
+      if (reflowed && measured) return;
     }
     const g = parseFloat(cs.rowGap) || 0;
     if (g !== gap) gap = g;
@@ -489,6 +490,9 @@
             later();
           });
     ro?.observe(node);
+    // A list drawn out of sight (a page opened in the background) goes on to its first screenful
+    // when the app is idle, so the page shows it at once when it's opened.
+    setDrawn(drawn);
     return {
       destroy() {
         cancelAnimationFrame(frame);
