@@ -25,6 +25,10 @@ const SESSION_CLOCK: &str = "Sys [Diag]: Current time: ";
 /// the sign-in itself. The engine's own lines are English whatever the game's language, but either
 /// sign is enough, matched in any case, so one written differently still leaves the other.
 const SIGNED_IN: [&str; 2] = ["inventory sync done", "sys [info]: logged in "];
+/// The sign-in itself, with the game account's name: `Sys [Info]: Logged in <name> (<account id>)`.
+/// A session can hold more than one (signing out and in again as another account), so every one
+/// is read, not just the first.
+const SIGNED_IN_AS: &str = SIGNED_IN[1];
 /// A private chat opening: someone whispered you (or you them), e.g. after a warframe.market
 /// "Hi! I want to buy…". `F` marks a private tab.
 const CHAT_TAB: &str = "ChatRedux::AddTab: Adding tab with channel name: F";
@@ -86,6 +90,9 @@ pub struct Trade {
     pub received: Vec<TradeItem>,
     pub platinum_offered: u32,
     pub platinum_received: u32,
+    /// The game account it was made in: the name on the session's last sign-in before it
+    /// (`MissionState::account`). None when the log hadn't said yet.
+    pub account: Option<String>,
 }
 
 /// One mission of this game session, as the log tells it.
@@ -123,6 +130,10 @@ pub struct MissionState {
     /// Engine uptime (seconds) at the first sign this session that the player is signed in
     /// (`SIGNED_IN`); None while the game is at its login screen, or the log hasn't said yet.
     pub signed_in: Option<f64>,
+    /// The game account signed in now, as the last sign-in line names it (`SIGNED_IN_AS`), without
+    /// the game's marks; None until one names it this session. Each trade carries the one it was
+    /// made in (`Trade::account`).
+    pub account: Option<String>,
     /// Unix seconds the session's log started, from its `[UTC: ...]` clock.
     pub session_start: Option<i64>,
     /// This session's missions, oldest first.
@@ -150,6 +161,21 @@ fn push_capped<T>(list: &mut Vec<T>, x: T, max: usize) {
 fn signed_in(line: &str) -> bool {
     let lower = line.to_ascii_lowercase();
     SIGNED_IN.iter().any(|sign| lower.contains(sign))
+}
+
+/// A sign-in line's game account (`SIGNED_IN_AS`, in any case): Some(name) for a sign-in line, the
+/// name without the game's marks and the account id after it; Some(None) for a sign-in line
+/// whose name can't be read; None for any other line.
+fn signed_in_as(line: &str) -> Option<Option<String>> {
+    // ASCII lower-casing keeps every byte where it was, so the place found is the line's own.
+    let at = line.to_ascii_lowercase().find(SIGNED_IN_AS)? + SIGNED_IN_AS.len();
+    let rest = line.get(at..)?.trim_end();
+    let name = match rest.rsplit_once(" (") {
+        Some((name, id)) if id.ends_with(')') => name,
+        _ => rest,
+    };
+    let name = strip_glyphs(name).trim().to_string();
+    Some((!name.is_empty()).then_some(name))
 }
 
 impl MissionState {
@@ -218,6 +244,12 @@ impl MissionState {
                         push_capped(&mut entry.relics, path.to_string(), ENTRY_MAX);
                     }
                 }
+            }
+        } else if let Some(account) = signed_in_as(line) {
+            // Every sign-in line, the first sign staying the time signed in.
+            self.account = account;
+            if self.signed_in.is_none() {
+                self.signed_in = Some(uptime.unwrap_or(0.0));
             }
         } else if self.signed_in.is_none() && signed_in(line) {
             self.signed_in = Some(uptime.unwrap_or(0.0));
@@ -293,7 +325,8 @@ impl MissionState {
             return true;
         }
         if line.contains(TRADE_DONE) {
-            if let Some(t) = self.trade_pending.take() {
+            if let Some(mut t) = self.trade_pending.take() {
+                t.account = self.account.clone();
                 push_capped(&mut self.trades, t, TRADES_MAX);
             }
             return true;
@@ -799,6 +832,77 @@ and will receive from Buyer1\u{E000} the following:\n\
         std::fs::remove_dir_all(&dir2).ok();
     }
 
+    /// One sale in a log, as the game writes it, at `up` seconds, to `buyer`.
+    fn sale_at(up: &str, buyer: &str) -> String {
+        format!("{up} Script [Info]: Dialog.lua: Dialog::CreateOkCancel(description=Are you sure you want to accept this trade? You are offering:\r\rCondition Overload (RARE RANK 0)\r\rand will receive from {buyer}\u{E000} the following:\r\rPlatinum x 17, title= leftItem=/Menu/Confirm_Item_Ok, rightItem=/Menu/Confirm_Item_Cancel)\r\n\
+{up}9 Script [Info]: Dialog.lua: Dialog::CreateOk(description=The trade was successful!, title= leftItem=/Menu/Confirm_Item_Ok)\r\n")
+    }
+
+    /// Each trade carries the game account it was made in, read from a made-up log through the
+    /// follower: a first session signed in as one account (a platform mark after its name, the
+    /// sign-in line in another case), signing out and in again as a second; a trade made before
+    /// the log named anyone; then the game restarted, a session signed in as the second account,
+    /// and one where only the inventory sync says it is signed in (no name: not known).
+    #[test]
+    fn each_trade_carries_the_account_of_its_session() {
+        let (dir, path) = temp_log("accounts");
+        let clock = |utc: &str| format!("0.107 Sys [Diag]: Current time: {utc} [UTC: {utc}]\r\n");
+        let first = format!("{PREAMBLE}{}{}30.0 Sys [Info]: Logged in FirstAccount\u{E000} (0123456789abcdef01234567)\r\n{}31.0 Net [Info]: Inventory sync done\r\n{}",
+            clock("Tue Oct 13 19:08:47 2026"),
+            sale_at("20.5", "BuyerA"),
+            sale_at("100.5", "BuyerB"),
+            // Signed out and in again as another account, the line in another case.
+            "400.0 SYS [INFO]: LOGGED IN SecondAccount (89abcdef0123456789abcdef)\r\n");
+        std::fs::write(&path, &first).unwrap();
+        let mut f = LogFollower::default();
+        let s = f.poll(&path).unwrap();
+        assert_eq!(s.trades.iter().map(|t| (t.partner.as_str(), t.account.as_deref())).collect::<Vec<_>>(), vec![("BuyerA", None), ("BuyerB", Some("FirstAccount"))]);
+        assert_eq!(s.account.as_deref(), Some("SecondAccount"));
+        assert_eq!(s.signed_in, Some(30.0), "the first sign stays the time signed in");
+        // The second account trades in the same session.
+        let mut file = std::fs::OpenOptions::new().append(true).open(&path).unwrap();
+        use std::io::Write;
+        write!(file, "{}", sale_at("500.5", "BuyerC")).unwrap();
+        file.flush().unwrap();
+        let s = f.poll(&path).unwrap();
+        assert_eq!(s.trades.last().map(|t| (t.partner.as_str(), t.account.as_deref())), Some(("BuyerC", Some("SecondAccount"))));
+        assert_eq!(s.trades[1].account.as_deref(), Some("FirstAccount"), "an earlier trade keeps its own account");
+        // The game restarts signed in as the second account: the new session's trades are its.
+        let second = format!("{PREAMBLE}{}12.0 Sys [Info]: Logged in SecondAccount (89abcdef0123456789abcdef)\r\n{}", clock("Wed Oct 14 10:00:00 2026"), sale_at("60.5", "BuyerD"));
+        std::fs::write(&path, &second).unwrap();
+        let s = f.poll(&path).unwrap();
+        assert_eq!(s.session_start, Some(1_791_972_000));
+        assert_eq!(s.trades.iter().map(|t| (t.partner.as_str(), t.account.as_deref())).collect::<Vec<_>>(), vec![("BuyerD", Some("SecondAccount"))]);
+        // A session that says it is signed in by the inventory sync alone: no account is known.
+        let third = format!("{PREAMBLE}{}12.0 Net [Info]: Inventory sync done\r\n{}", clock("Thu Oct 15 10:00:00 2026"), sale_at("60.5", "BuyerE"));
+        std::fs::write(&path, &third).unwrap();
+        let s = f.poll(&path).unwrap();
+        assert!(s.signed_in.is_some());
+        assert_eq!((s.account.as_deref(), s.trades[0].account.as_deref()), (None, None));
+        // The JSON names it for the page, null when not known.
+        let json = serde_json::to_string(&s.trades[0]).unwrap();
+        assert!(json.contains("\"account\":null"), "{json}");
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// The name on a sign-in line: the game's marks and the account id left out, in any case; a
+    /// line that names nobody leaves the account unknown; other lines are no sign-in.
+    #[test]
+    fn a_sign_in_line_names_its_account() {
+        assert_eq!(signed_in_as("40.5 Sys [Info]: Logged in ExamplePlayer (0123456789abcdef01234567)"), Some(Some("ExamplePlayer".into())));
+        assert_eq!(signed_in_as("40.5 sys [info]: logged in \u{E000}Example.Player-2\u{E001} (x)"), Some(Some("Example.Player-2".into())));
+        assert_eq!(signed_in_as("40.5 Sys [Info]: Logged in ExamplePlayer"), Some(Some("ExamplePlayer".into())));
+        assert_eq!(signed_in_as("40.5 Sys [Info]: Logged in \u{E000} (x)"), Some(None));
+        assert_eq!(signed_in_as("40.5 Sys [Info]: Logged in "), Some(None));
+        assert_eq!(signed_in_as("45.0 Net [Info]: Inventory sync done"), None);
+        assert_eq!(signed_in_as("60.0 Script [Info]: Dialog.lua: Logged out of chat"), None);
+        // A sign-in that names nobody after one that did: who is signed in is no longer known.
+        let mut s = MissionState::default();
+        s.observe("40.5 Sys [Info]: Logged in ExamplePlayer (x)");
+        s.observe("90.0 Sys [Info]: Logged in \u{FFFD} (x)");
+        assert_eq!(s.account, None);
+    }
+
     /// Under Proton, with a second Steam library holding another install: the log written last is
     /// the one followed (the install being played), in a made-up home folder.
     #[cfg(not(any(windows, target_os = "macos")))]
@@ -1154,6 +1258,9 @@ mod fuzz {
         "3131.276 Script [Info]: Dialog.lua: Dialog::CreateOk(description=The trade was successful!, title= leftItem=/Menu/Confirm_Item_Ok)",
         "3131.276 Script [Info]: Dialog.lua: Dialog::CreateOk(description=The trade failed., leftItem=/Menu/Confirm_Item_Ok)",
         "300.5 Script [Info]: ChatRedux.lua: ChatRedux::AddTab: Adding tab with channel name: FBuyer1\u{E000} to index 6",
+        "40.5 Sys [Info]: Logged in ExamplePlayer\u{E000} (0123456789abcdef01234567)",
+        "41.0 Sys [Info]: Logged in \u{E000} (x)",
+        "42.0 SYS [INFO]: LOGGED IN SecondAccount",
         // Garbled and hostile.
         "1e300 Script [Info]: ThemedSquadOverlay.lua: Mission name: Ukko (Void)",
         "inf Sys [Info]: nothing",
@@ -1223,6 +1330,11 @@ mod fuzz {
             assert!(s.trades.len() <= asks && s.trades.len() <= done, "FUZZ_SEED={seed}: {} trades from {asks} asks, {done} confirmations", s.trades.len());
             for t in &s.trades {
                 assert!(!t.partner.chars().any(|c| ('\u{E000}'..='\u{F8FF}').contains(&c)), "FUZZ_SEED={seed}: glyph in {:?}", t.partner);
+                // An account only from a sign-in of the session, never empty or with the game's marks.
+                if let Some(a) = &t.account {
+                    assert!(s.signed_in.is_some(), "FUZZ_SEED={seed}: account {a:?} with no sign-in");
+                    assert!(!a.trim().is_empty() && !a.chars().any(|c| ('\u{E000}'..='\u{F8FF}').contains(&c)), "FUZZ_SEED={seed}: account {a:?}");
+                }
                 for i in t.offered.iter().chain(t.received.iter()) {
                     assert!(i.count >= 1 && !i.name.is_empty() && !i.name.eq_ignore_ascii_case("platinum"), "FUZZ_SEED={seed}: {i:?}");
                 }

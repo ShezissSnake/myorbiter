@@ -156,12 +156,14 @@ flowchart LR
 ```
 
 Rests on: `src/lib/marketStore.svelte.ts` (`allowed`, `guardContext`, `sold`), `core/listGuard.ts`,
-`core/drift.ts`, `core/approved.ts`, `core/market.ts`, `core/trades.ts`; `src/lib/backend.ts`
-(`market`, `presence`, `onMarketOrder`, which reaches `mkt.feedOrder` through `App.svelte`);
-`src-tauri/src/market.rs`, `presence.rs`, `feed.rs`. Reads and writes share
+`core/drift.ts`, `core/approved.ts`, `core/market.ts`, `core/trades.ts`, `core/tradeAccount.ts`;
+`src/lib/backend.ts` (`market`, `presence`, `onMarketOrder`, which reaches `mkt.feedOrder` through
+`App.svelte`); `src-tauri/src/market.rs`, `presence.rs`, `feed.rs`. Reads and writes share
 one gate in `market.rs`; the sockets use `market::socket_request` and `presence::connect`. A trade
-that the game log shows marks its listing sold and logs the sale (`autoTrades`, off unless the
-player turns it on); a riven given in one is looked at on its own (`core/rivenSold.ts`, in
+the game log shows is acted on (marked, logged, +rep, a riven's auction closed) only when the game
+account it was made in, which the log's sign-in lines name (`Trade.account`, `ee_log.rs`), is the
+one whose in-game name the warframe.market account has (`core/tradeAccount.ts`); then it marks its
+listing sold and logs the sale (`autoTrades`, off unless the player turns it on); a riven given in one is looked at on its own (`core/rivenSold.ts`, in
 `App.svelte`): its auction is closed through `rivenStore.closeIfStill` when sure, and otherwise
 the player is told (`ui/RivenSoldBand.svelte` on Orders and Rivens). A Sold clicked on Orders waits
 4 s with Undo (`soldWait.svelte.ts`); quitting, the window's X, Reload the window and Update and
@@ -416,7 +418,8 @@ decides whether copies go up on warframe.market, at what price, and whether a sa
   `core/views.ts`, `spareRows` in `core/spares.ts`; `core/approved.ts`, `core/drift.ts` (repricing limits);
   `core/lastCopy.ts` (hiding listings) and `lastCopyHiding.ts` (its steps: what is hidden and
   shown, in which order, and what is saved); `core/trades.ts`, `core/sameSale.ts`,
-  `core/soldMarks.ts` (marking and logging sales).
+  `core/soldMarks.ts` (marking and logging sales); `core/tradeAccount.ts` (only trades of the game
+  account signed in to warframe.market are acted on).
 - The store that sends: `marketStore.svelte.ts` (`allowed` before each listing); only it calls
   `market.create`, `update`, `remove` and `close`. Riven auctions are put up and repriced by
   hand only, in `rivenStore.svelte.ts`, with its own check against a second auction of the same
@@ -425,8 +428,10 @@ decides whether copies go up on warframe.market, at what price, and whether a sa
   fitting auction, the same rank, nothing else held that could be it, a recent trade, once per
   trade, recorded before the close) and `rivenStore.closeIfStill` reads the auctions again and
   closes only one still open and still fitting; anything short of that closes nothing and is told.
-- `src/App.svelte`, which starts and orders them: marking trades (`markTrades`), the riven close
-  (`rivenTradeStep`, `closeIfStill`), automatic +rep (`autoRepOnce`) and last-copy hiding
+- `src/App.svelte`, which starts and orders them: the account check before each (`byAccount`,
+  `repByAccount`, `rivenTradesByAccount`, told once per game session), marking trades
+  (`markTrades`), the riven close (`rivenTradeStep`, `closeIfStill`), automatic +rep
+  (`autoRepOnce`) and last-copy hiding
   (`lastCopyHiding.hide` on a whisper, `showDue` on its timer).
 - `src-tauri/src/market.rs` (the gate, the sign-in); `bridge.rs`, `companion.rs` (shared files, flags).
 

@@ -316,6 +316,8 @@ export interface MissionState {
   last_event: number | null;
   /** Engine uptime at the first sign this session that the player signed in (ee_log.rs); null at the login screen. */
   signed_in?: number | null;
+  /** The game account signed in now, as the last sign-in line named it (ee_log.rs); null until one does. */
+  account?: string | null;
   session_start: number | null;
   history: MissionEntry[];
   /** This session's trades that went through, read from the trade dialog in EE.log. */
@@ -340,6 +342,8 @@ export interface Trade {
   received: TradeItem[];
   platinum_offered: number;
   platinum_received: number;
+  /** The game account it was made in, as the session's last sign-in before it named it (ee_log.rs); null when the log hadn't said. */
+  account?: string | null;
 }
 
 export interface MissionEntry {

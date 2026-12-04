@@ -4,7 +4,8 @@
   import { discordSent } from "./lib/discordStatus.svelte";
   import { onMount, tick as settled, untrack } from "svelte";
   import { invasionNeeds, invasionRares } from "./lib/core/invasions";
-  import { foldSetSales, markTrades, repCandidates, salesFromTrade, seenAtOnce, tradeKey, tradesToMark } from "./lib/core/trades";
+  import { foldSetSales, markTrades, salesFromTrade, seenAtOnce, tradeKey, tradesToMark } from "./lib/core/trades";
+  import { accountNotice, accountToldKey, byAccount, repByAccount, rivenTradesByAccount, sessionOfKey, type Held } from "./lib/core/tradeAccount";
   import { oneAtATime } from "./lib/core/oneAtATime";
   import { REP_STRIP_WINDOW, offerTime, repDeadlines, repOffered, repStripOpen, saleNotice, salesToTell, type SoldLine } from "./lib/core/saleNotice";
   import { soldToTell } from "./lib/core/soldOut";
@@ -79,6 +80,7 @@
     settingsReadWhole,
     settingsUnreadableWhy,
     type TennoscopeAccess,
+    type TradeLogEntry,
     logLine,
   } from "./lib/backend";
   import { persistSettings } from "./lib/persist.svelte";
@@ -892,13 +894,15 @@
    * Every notification goes through here: dropped when its kind is off (or needs a PC and you play
    * on a console), kept in the history (the bell), and popped up unless something holds it back
    * (`routeOf`): inside MyOrbiter while you're looking at it, else on the desktop. What became of
-   * the pop-up is written on its history entry and in the log (`popUp`).
+   * the pop-up is written on its history entry and in the log (`popUp`). The log takes the title
+   * and the body's first line only; `forward`, when given, is what goes to Discord in place of
+   * the body.
    */
-  function tell(kind: NoticeKind, title: string, body: string, to?: string, rep?: Notice["rep"]): string | null {
+  function tell(kind: NoticeKind, title: string, body: string, to?: string, rep?: Notice["rep"], forward?: string): string | null {
     if (!settings.notify[kind] || (onConsole && noticeKind[kind].pcOnly)) return null;
     logLine(kind === "tennoscope" || kind === "market" ? "warn" : "info", "notice", `${kind}: ${title}${body ? ` (${body.split("\n")[0].slice(0, 200)})` : ""}`);
     settings.game.notices = logNotice(settings.game.notices, { at: Date.now(), kind, title, body, ...(to ? { to } : {}), ...(rep ? { rep } : {}) });
-    toDiscord(kind, title, body);
+    toDiscord(kind, title, forward ?? body);
     const n = settings.game.notices[0];
     void popUp(n, kind, { rep });
     return n.id;
@@ -1488,7 +1492,23 @@
     }
   }
   async function autoRepOnce() {
-    for (const t of repCandidates(settings.market.trades, settings.market.rep, Date.now())) {
+    // Not before this run's first read of the game's log: until then no trade's game account is known.
+    const m = mission;
+    if (!m) return;
+    for (const t of m.trades ?? []) tradeAccounts.set(tradeKey(m.session_start, t), t.account ?? null);
+    // Only trades made in the game account signed in to warframe.market (core/tradeAccount.ts):
+    // a trade of another account, or of one the log hadn't named (one of an earlier game session
+    // this run never read included), gets none, is held for the rest of the run, and is told once
+    // for its session.
+    const live = String(m.session_start ?? "?");
+    const { due, held, uncompared } = repByAccount(settings.market.trades, settings.market.rep, Date.now(), (key) => tradeAccounts.get(key), mkt.me?.ingameName, heldTrades);
+    const told = (h: Held<TradeLogEntry> | null) => h && tellAccount(h, sessionOfKey(h.item.key), sessionOfKey(h.item.key) === live ? m.session : null);
+    for (const h of held) {
+      heldTrades.add(h.item.key);
+      told(h);
+    }
+    told(uncompared);
+    for (const t of due) {
       const failedAt = repFailed.get(t.key);
       if (failedAt != null && Date.now() - failedAt < REP_RETRY) continue;
       // Turned off, or signed out, part way through: stop there.
@@ -1527,6 +1547,21 @@
   // On start and on signing in: trades read while signed out, or while MyOrbiter was closed.
   $effect(() => {
     if (mkt.linked && settings.market.autoRep) untrack(() => void runAutoRep());
+  });
+  /** The game account of each trade the log showed this run, by key (null: the log hadn't named it), for +rep after the game restarted. */
+  const tradeAccounts = new Map<string, string | null>();
+  let repLogRead = false;
+  // Each read of the game's log: its trades' accounts; and on the first, the +rep the start's run
+  // above left for it (autoRepOnce waits for that read).
+  $effect(() => {
+    const m = mission;
+    if (!m) return;
+    untrack(() => {
+      for (const t of m.trades ?? []) tradeAccounts.set(tradeKey(m.session_start, t), t.account ?? null);
+      if (repLogRead) return;
+      repLogRead = true;
+      void runAutoRep();
+    });
   });
   function markRep(key: string, how: "given" | "skipped") {
     let rep = { ...settings.market.rep, [key]: how };
@@ -1612,7 +1647,12 @@
       const { fresh, recent } = tradesToMark(trades, session, [...settings.market.tradesSeen, ...tradesHandling], Date.now(), firstRead);
       if (!fresh.length) return;
       tradeSessionsRead.add(session ?? "?");
-      const acting = settings.market.autoTrades ? recent : [];
+      // Only trades made in the game account signed in to warframe.market (core/tradeAccount.ts):
+      // another account's, or one the log hadn't named yet, are not acted on and are recorded with
+      // the rest below, so each is judged once; the player is told once for the session.
+      const { acting, held, uncompared } = byAccount(settings.market.autoTrades ? recent.filter((t) => !heldTrades.has(tradeKey(session, t))) : [], (t) => t.account, mkt.me?.ingameName);
+      for (const h of held) heldTrades.add(tradeKey(session, h.item));
+      tellAccount(held[0] ?? uncompared, session, mission?.session ?? null);
       // Those not acted on are recorded now. Those acted on are recorded by markTrades in the same
       // step as their sales go into the log, so that a quit in between leaves both or neither.
       // This session's keys stay however many there are: the log shows its trades on every read.
@@ -1625,6 +1665,29 @@
   });
   /** Game sessions whose trade log this run has read once (see the trade effect). */
   const tradeSessionsRead = new Set<number | string>();
+  /**
+   * Trades held back this run for the game account they were made in (core/tradeAccount.ts), by
+   * key: held for the rest of the run by the marking, +rep and the rivens alike, whatever account
+   * is signed in to warframe.market later.
+   */
+  const heldTrades = new Set<string>();
+  /**
+   * Tells once per game session why its trades are held back, or that they are acted on with no
+   * in-game name to compare (`accountNotice`); its key in `tradesTold` keeps it told across
+   * restarts. `session`: the session's start, or "?" when its log has no clock; `sessionText`: the
+   * session's clock line, which tells such sessions apart. The names go into the notification
+   * only: not into MyOrbiter's log, nor to Discord.
+   */
+  function tellAccount(h: Held<unknown> | null | undefined, session: number | string | null, sessionText: string | null) {
+    if (!h) return;
+    const key = accountToldKey(session, sessionText);
+    if (settings.market.tradesTold.includes(key)) return;
+    const n = accountNotice(h.check, h.account, mkt.me?.ingameName ?? null);
+    if (!n) return;
+    const live = mission?.session_start;
+    settings.market.tradesTold = keepSeen([key], settings.market.tradesTold, 300, live == null ? "?" : String(live));
+    tell("sold", n.title, n.body, undefined, undefined, n.forward);
+  }
   /** Keys of the trades handleTrades has and hasn't reached yet: not in tradesSeen, and not handled twice. */
   const tradesHandling = new Set<string>();
   async function handleTrades(trades: NonNullable<MissionState["trades"]>, session: number | null) {
@@ -1722,9 +1785,18 @@
         rivenFirstSeen.set(tradeKey(session, t), firstRead);
         rivenSeenAt.set(tradeKey(session, t), Date.now());
       }
+      // Only trades made in the game account signed in to warframe.market (core/tradeAccount.ts):
+      // another account's, or one the log hadn't named, are held for the rest of the run, their
+      // rivens neither closed nor told as still up; the player is told once for the session.
+      const key = (t: (typeof trades)[number]) => tradeKey(session, t);
+      const undecided = (t: (typeof trades)[number]) => t.offered.some((i) => i.riven && !rivenDecided(settings.market.rivenSold, key(t), i));
+      const mine = linked ? rivenTradesByAccount(trades, key, mkt.me?.ingameName, heldTrades, undecided) : null;
+      for (const h of mine?.held ?? []) heldTrades.add(key(h.item));
+      tellAccount(mine?.tell, session, mission?.session ?? null);
       // Signed in, with a riven given that isn't decided yet (core/rivenLists.ts).
-      const step = rivenTradeStep({ trades, linked, sold: settings.market.rivenSold, key: (t) => tradeKey(session, t), busy: (k) => rivenHandling.has(k), meta });
+      const step = rivenTradeStep({ trades: mine?.acting ?? trades, linked, sold: settings.market.rivenSold, key, busy: (k) => rivenHandling.has(k), meta });
       if (step.do === "nothing") return;
+      tellAccount(mine?.uncompared, session, mission?.session ?? null);
       // warframe.market's weapon names, to tell which auctions fit: while they are missing they
       // are asked for here, as the pages ask, a few tries at most; when they come, this effect runs
       // again. After the tries they come when a page reads them (Orders, opened or drawn by the
@@ -2641,16 +2713,18 @@
   };
   // ---------------------------------------------------------------- Report a bug
   // What the report's technical details say about TennoScope, and the names it hides: the
-  // player's own, every other player MyOrbiter knows of (trade partners, whispers, chats), and this
-  // computer's user name, as the home folder's name in the paths already held here (the game log's
-  // file and TennoScope's folder, saved in Settings or found). Read as the dialog opens and held by
-  // it alone: never saved, logged or sent.
+  // player's own (warframe.market's in-game name and the game accounts the log named), every other
+  // player MyOrbiter knows of (trade partners, whispers, chats), and this computer's user name, as
+  // the home folder's name in the paths already held here (the game log's file and TennoScope's
+  // folder, saved in Settings or found). Read as the dialog opens and held by it alone: never
+  // saved, logged or sent.
   const reportTennoscope = $derived(noTennoScope ? "not used here" : ts.running ? (ts.report ? "connected" : "running, not reporting") : "not running");
   const reportFullMode = $derived(ts.report ? (ts.report.setup.access_mode === "full" ? "on" : "off") : "unknown");
   function reportNames(): RedactOptions {
     const whispered = settings.game.whispersSeen.map((k) => k.slice(k.lastIndexOf("|") + 1));
     return {
-      self: [mkt.me?.ingameName],
+      // The game account's name as the market account's: the one signed in now, and each trade's.
+      self: [mkt.me?.ingameName, mission?.account, ...(mission?.trades ?? []).map((t) => t.account), ...tradeAccounts.values()],
       others: [...settings.market.trades.map((t) => t.partner), ...whispered, ...(mission?.whispers ?? []).map((w) => w.name), ...mkt.chats.map((c) => c.with)],
       user: homeNames([settings.eeLog, settings.dataDir, defaultDir, mission?.path]),
     };
