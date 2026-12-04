@@ -310,6 +310,10 @@ test("only a read of the same account and platform answers the wait: another acc
   assert.equal(marks.readAnswers(w, 200, "other@pc"), false, "another account");
   assert.equal(marks.readAnswers(w, 200, "me@ps4"), false, "another platform");
   assert.equal(marks.readAnswers(w, 300, "me@pc"), true, "back on the first account, its next read");
+  // A wait begun after a sign-out (no read on screen, no account): Orders waits on the account the
+  // Sold went out on, so the first read once signed in again to it answers.
+  assert.equal(marks.readAnswers({ seen: null, whose: "me@pc" }, 200, "me@pc"), true, "signed in again to the Sold's account");
+  assert.equal(marks.readAnswers({ seen: null, whose: null }, 200, "me@pc"), false, "a wait with no account is never answered: why Orders takes the send's");
   // Through the verdict: the listing absent from another account's read would have read as gone.
   const base = { sales: [] as Sale[], id: "a", n: 2, quantityAtClick: 3, clickAt: 0, sent: 2, quantityAtSend: 3, sentAt: 0 };
   assert.deepEqual(marks.soldChecked({ ...base, orders: [] }), { kind: "gone", log: 2 }, "why that read must not answer");

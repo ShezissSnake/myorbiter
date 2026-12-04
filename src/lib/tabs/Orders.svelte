@@ -702,7 +702,9 @@
    * none is asked for here. A read that left before a failed Sold put its copies back is dropped
    * by the store (marketStore › sold), so the next one kept left after the failure. Only a read
    * of the same account and platform answers (core/soldMarks.ts › readAnswers): after a change of
-   * account the row keeps checking until a read of the first one is in.
+   * account the row keeps checking until a read of the first one is in. `whose`: the account and
+   * platform the Sold went out on, taken as it was sent (sendSale), so a wait that begins after
+   * a sign-out still ends with a read of that account once it is signed in again.
    */
   const readWaits = new Set<{ seen: number | null; whose: string | null; go: () => void }>();
   $effect(() => {
@@ -716,7 +718,7 @@
         }
     });
   });
-  const nextRead = () => new Promise<void>((go) => readWaits.add({ seen: mkt.ordersAt, whose: mkt.whose, go }));
+  const nextRead = (whose: string | null) => new Promise<void>((go) => readWaits.add({ seen: mkt.ordersAt, whose, go }));
   /** Sends told apart in their records (core/soldOut.ts). */
   let soldOuts = 0;
   /**
@@ -796,13 +798,14 @@
       delete sending[o.id];
       keptPlans.delete(o.id);
     };
-    /** The last send as it went: its copies, the listing then (count and price), and when. */
-    let last: { count: number; quantity: number; listing: MyOrder; at: number } | null = null;
+    /** The last send as it went: its copies, the listing then (count and price), when, and whose listing (the store's `whose`). */
+    let last: { count: number; quantity: number; listing: MyOrder; at: number; whose: string | null } | null = null;
     // An unclear end (it may have gone through): the row waits for the routine read of the
     // listings, then sends what is still owed, or offers to log what most likely went (soldOnRow).
     const check = {
       unclear: (why: string) => soldFailure(why) === "unclear",
-      read: nextRead,
+      // The account the Sold went out on: the store may have none by the time it failed.
+      read: () => nextRead(last?.whose ?? mkt.whose),
       verdict: () => (last ? soldChecked({ orders: mkt.orders, sales: settings.sales, id: o.id, n: click.n, quantityAtClick: click.at, clickAt: click.since, sent: last.count, quantityAtSend: last.quantity, sentAt: last.at }) : { kind: "none" as const }),
       // "Log n sold": the sale as a Sold logs it, at the price it was sent with; nothing is sent.
       log: (k: number) => {
@@ -815,7 +818,7 @@
       sending[o.id] = o;
       keptPlans.set(o.id, plans.get(o.id));
       let why = "";
-      const sale = await soldOut(o, count, (r) => (why = r), false, recount, (m, l) => (last = l ? { count: Math.max(1, Math.min(m, l.quantity)), quantity: l.quantity, listing: l, at: Date.now() } : null));
+      const sale = await soldOut(o, count, (r) => (why = r), false, recount, (m, l) => (last = l ? { count: Math.max(1, Math.min(m, l.quantity)), quantity: l.quantity, listing: l, at: Date.now(), whose: mkt.whose } : null));
       // Nothing left to send once the record was saved (a trade from the game marked every copy, or
       // as many as were clicked, and logged its sale; or the listing is gone): the row goes back,
       // and nothing is told.
