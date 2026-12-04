@@ -41,7 +41,7 @@
   </span>
   <span class="dim small lead">by kind (empty: {minPrice}p)</span>
   {#each SPARE_CATEGORIES as c (c)}
-    <label class="cat" title="{CATEGORY_LABEL[c]}: nothing listed or repriced under this. Empty uses {minPrice}p, the minimum for everything. Your own floors on Orders, a prime's ducats and a relic's crack value still hold above it">
+    <label class="cat" title="{CATEGORY_LABEL[c]}: nothing listed or repriced under this. Empty uses {minPrice}p, the minimum for everything. Your own floors on Orders, a prime's ducats and a relic's crack value (unless Relics worth more cracked too is on) still hold above it">
       <span class="register">{CATEGORY_SHORT[c]}</span>
       <input class="minp" type="number" min="1" step="1" inputmode="numeric" placeholder={String(minPrice)} value={minByCategory[c] ?? ""} aria-label="Minimum price for {CATEGORY_LABEL[c].toLowerCase()}" onchange={(e) => setCat(c, e.currentTarget)} onwheel={(e) => e.currentTarget.blur()} />
     </label>

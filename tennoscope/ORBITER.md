@@ -23,8 +23,8 @@ updates to orbiter; it draws only two overlays over the game, the reward cards a
 screen reading behind it, is removed from the build); it shares the reward cards with orbiter and
 draws orbiter's pick, score, mastery seal, vault word and set row on its overlay, and orbiter's
 riven cycle over the game; it leaves your warframe.market status to orbiter while orbiter holds it;
-it passes each copy of your gear (polarities, archon shards, Helminth abilities, modular parts),
-imprints and consumed warframes in its status report; it reads card titles in coloured UI themes,
+it passes each copy of your gear (polarities, archon shards, Helminth abilities, modular parts, an
+adversary weapon's bonus element), imprints and consumed warframes in its status report; it reads card titles in coloured UI themes,
 catches up on a fissure already in progress, uses orbiter's relic tables, makes the overlay visible
 on Windows, and bundles Tesseract and the licences in the Linux build; beside the Windows build's
 Tesseract it ships the texts of the GNU Lesser, Library and General Public Licenses its DLLs are

@@ -808,7 +808,37 @@ test("a new listing past warframe.market's limit isn't sent", async () => {
   mkt.orders = Array.from({ length: 100 }, (_, i) => ({ ...order(`o${i}`), itemId: `x${i}` }));
   await mkt.submitDraft();
   assert.deepEqual(sent.create, []);
-  assert.match(mkt.draftError ?? "", /allows 100 listings/);
+  assert.match(mkt.draftError ?? "", /allows 100 orders, sell listings and buy orders together, and you have 100 sell listings and no buy orders/);
+  formDone();
+  mkt.orders = [];
+});
+
+test("buy orders count toward the listing form's limit, and its words count both kinds", async () => {
+  const sent = await serrationForm(1);
+  const sells = Array.from({ length: 96 }, (_, i) => ({ ...order(`o${i}`), itemId: `x${i}` }));
+  const buys = Array.from({ length: 4 }, (_, i) => ({ ...order(`b${i}`), itemId: `y${i}`, type: "buy" as const }));
+  market.myOrders = async () => [...sells, ...buys];
+  await mkt.refresh();
+  assert.equal(mkt.room, 0);
+  await mkt.submitDraft();
+  assert.deepEqual(sent.create, [], "96 listings and 4 buy orders fill the 100: nothing sent");
+  assert.match(mkt.draftError ?? "", /you have 96 sell listings and 4 buy orders: add to an existing listing, or take a listing or a buy order down first/);
+  formDone();
+  mkt.orders = [];
+  mkt.buys = [];
+  mkt.otherOrders = 0;
+});
+
+test("a buy order post not known takes a place under the listing form's limit", async () => {
+  const sent = await serrationForm(1);
+  mkt.orders = Array.from({ length: 99 }, (_, i) => ({ ...order(`o${i}`), itemId: `x${i}` }));
+  assert.equal(mkt.room, 1);
+  mkt.buyPending = { itemId: "y", rank: null, subtype: null, label: "Example Part", platinum: 5, quantity: 1, found: null, whose: mkt.whose, before: null, after: 0, turn: 0, state: "unknown" };
+  assert.equal(mkt.room, 0, "it may have gone up");
+  await mkt.submitDraft();
+  assert.deepEqual(sent.create, [], "nothing sent");
+  assert.match(mkt.draftError ?? "", /you have 99 sell listings and no buy orders, and a buy order whose post got no answer yet: add to an existing listing/);
+  mkt.buyPending = null;
   formDone();
   mkt.orders = [];
 });

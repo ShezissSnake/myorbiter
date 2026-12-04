@@ -58,7 +58,7 @@ it: they read these parts and nothing in the app reads them.
 | Part | For | Files | May know | May not know |
 | --- | --- | --- | --- | --- |
 | Data crate | Reading TennoScope's folder (inventory, catalogs, prices, its log) and the game's `EE.log`, read-only. Its own types, shipped to the page as JSON. | `crates/myorbiter-data/src/lib.rs`, `ee_log.rs`, `reward_log.rs`, `bin/dump.rs` | std, rusqlite, serde, serde_json, thiserror | Tauri, the network, settings, the page. Held by its `Cargo.toml` dependency list. |
-| Rust app | Everything that touches the machine or the network: commands, files, processes, sockets, notifications, updates. | `src-tauri/src/*.rs`, `tauri.conf.json`, `capabilities/default.json` | The data crate, the OS, the hosts in section 4. Settings as opaque JSON: the only fields it reads by name are `dataDir` (`settings_data_dir` in `lib.rs`) and `notifyOptions.discord.url`, blanked when moving folders (`datamove.rs`). | Any rule about what to sell, keep or show. `market.rs` paces and forwards; it refuses a price outside 1 to 900,000 or a quantity outside 1 to 9,999 before sending, and when warframe.market refuses a new listing for a missing `perTrade` or missing stars it adds `perTrade` 1 or zero stars and tries again (`fill_required`). Held by the code only. |
+| Rust app | Everything that touches the machine or the network: commands, files, processes, sockets, notifications, updates. | `src-tauri/src/*.rs`, `tauri.conf.json`, `capabilities/default.json` | The data crate, the OS, the hosts in section 4. Settings as opaque JSON: the only fields it reads by name are `dataDir` (`settings_data_dir` in `settings.rs`) and `notifyOptions.discord.url`, blanked when moving folders (`datamove.rs`). | Any rule about what to sell, keep or show. `market.rs` paces and forwards; it refuses a price outside 1 to 900,000 or a quantity outside 1 to 9,999 before sending, and when warframe.market refuses a new listing for a missing `perTrade` or missing stars it adds `perTrade` 1 or zero stars and tries again (`fill_required`). Held by the code only. |
 | Bridge | The one place the page calls Rust. A browser path for each call (`inTauri`, `inDemo`: a dev file, `localStorage`, a refusal or a pretended write), and the `Settings` shape. | `src/lib/backend.ts` | `@tauri-apps/api`; `core/` (shapes, defaults and sanitizers for settings; the world-state rules of `core/live.ts`, which it re-exports), `pages.ts`, `whatsNew.ts`, `timing.ts`, `notices.ts` | Svelte components. Only this file imports `@tauri-apps/api` or calls `invoke`; held by the code only. Every name it passes to `invoke` is a command in `generate_handler!` (`src-tauri/src/lib.rs`), and every command there is invoked; held by `tests/overview.test.ts`. `core/` and `backend.ts` import each other (see Plain logic). |
 | Plain logic | Models, rules, plans, parsing: values in, values out. Tested without a window. | `src/lib/core/*.ts`, `core/builds/` | Other `core/` files, `backend.ts` (types), `notices.ts`, bundled JSON | Svelte, stores, components, help. `core/` imports none of them (checked by reading its imports; no test). Exceptions: `gettingIn.ts` and `tsReport.ts` import values from `backend.ts` (`nothingYet`, `logLine`) and `savedGame.ts` imports `notices.ts`. |
 | State | Shared state with a life of its own: warframe.market, rivens, TennoScope, updates, links, notices. | `src/lib/marketStore.svelte.ts`, `rivenStore.svelte.ts`, `tennoscopeStore.svelte.ts`, `updates.svelte.ts`, `links.svelte.ts`, `pane.svelte.ts`, `progress.svelte.ts`, `persist.svelte.ts` and the other `*.svelte.ts`; `lastCopyHiding.ts` (the last-copy rule's steps, run through `mkt` and the saved setting that `App.svelte` hands it) | `backend.ts`, `core/`, other stores, `notices.ts`, `applog.ts`, `whatsNew.ts`, `motion.ts`, bundled JSON (`rivenStore.svelte.ts` imports `data/riven-model.json`) | Pages and components (the one `ui/soon` import in `updates.svelte.ts` is a timing helper). Checked by reading imports. |
@@ -103,7 +103,7 @@ Where each thing enters, where it is kept, what reads it, and how often. Timers 
 | Drop tables, recipes | `relic_data`, `recipe_data` (`relicdata.rs`, `recipes.rs`) | Config folder; fresh for 12 h and 7 days | Page asks every 3 h; Rust decides whether to fetch | `relicTables`, `recipes` |
 | warframe.market | `market_*` commands (`market.rs`), sockets (`presence.rs`, `feed.rs`) | Token in the keyring or `market-token`; items in the cache folder (1 day) | Listings every 30 s (120 s hidden, backoff to 10 min), repricing per the player's timer | `mkt` in `marketStore.svelte.ts` |
 | Bundled data | `import` or `fetch("/data/...")` (`core/wikiData.ts`) | In the build | Once | The files' own types |
-| The player's settings | `load_settings`, `save_settings` (`lib.rs`) | `settings.json` in the config folder | Loaded once; saved 300 ms after a change | `settings` in `App.svelte` |
+| The player's settings | `load_settings`, `save_settings` (`settings.rs`) | `settings.json` in the config folder | Loaded once; saved 300 ms after a change | `settings` in `App.svelte` |
 
 ### 2.1 From the game to a page
 
@@ -173,10 +173,11 @@ no more than is known (`soldFailure`), with when it was sent, sending nothing ag
 inside its wait is kept in the settings too (`soldWaiting`), saved just after the click and gone
 when it is undone or handed to the send; the send's record is then saved (or tried for at most
 500 ms) before the request goes, and the copies are counted after that save (`sendRecorded` in
-`soldWait.svelte.ts`, `copiesLeftToSend` in `core/soldMarks.ts`: nothing left by then, a listing
-gone or as many copies marked by a trade as were clicked, sends nothing and says nothing, its
-record taken away and saved at once; Try again counts the copies again as it is pressed and sends
-at once, and "That sale" sends at once):
+`soldWait.svelte.ts`, `copiesLeftToSend` in `core/soldMarks.ts`, which takes off the more of the
+copies the trades' sales say they marked since the click, `tradesMarked`, and the listing's fall
+since then: nothing left by then, a listing gone or as many copies marked by a trade as were
+clicked, sends nothing and says nothing, its record taken away and saved at once; Try again counts
+the copies again as it is pressed and sends at once, and "That sale" sends at once):
 a stop that runs no leaving (a crash, a kill, the machine going down) leaves it, and the next start
 tells it as not sent, sending nothing. Update and restart makes what waits at the click before the
 install begins, on every system, and what was clicked since before the restart; a Sold clicked
@@ -192,7 +193,14 @@ restarts the wait, never adds to it), so the row's words and its Try again are t
 ends while its row still works on an action started before the click would be sent once that action
 is over (the row hook of `SoldWaits`), its waiting record kept until then; this is a safeguard the
 page cannot reach today: a Sold isn't taken on a row that is working, and a row waiting out its Undo
-takes no other action.
+takes no other action. A failed Sold's row says what is known (`soldFailure`): after an unclear
+end, the row and its Try again are held (`doubt` in `rowWork.svelte.ts`) until a read of the
+listings kept after the failure is in, of the account and platform the Sold went out on
+(`readAnswers`; `sold` in the store counts putting the copies back as a change on the spot, so a
+read that left before it is dropped), and Remove all my listings waits too (`anyChecking`); then
+Try again sends what is still owed, or, with the copies gone and no trade to explain it
+(`soldChecked`), the row offers to log the sale without sending, and says copies taken off
+another way would look the same.
 
 A warframe.market error reaches the page as text only (`MarketError`'s words in `market.rs`, sent on
 by `blocking` in `lib.rs`), and the page acts on their words, so those words are a contract between
@@ -203,7 +211,9 @@ it is for: "Not signed in" and "refused the sign-in" (`isAuthError` in `marketSt
 wait" in `App.svelte`, where automatic +rep stops its run, and in `tabs/Rivens.svelte`), the words
 of a failed +rep (`repFailureWords`), and every variant's opening words in `core/soldOut.ts`
 (`soldFailure` and the words of a Sold whose send was cut off, including "is unreachable" and
-"answered with something MyOrbiter couldn't read"). Every place that takes a leading "Error:" off an
+"answered with something MyOrbiter couldn't read"); the buy form's post reads `soldFailure` too
+(`placeBuy` in `marketStore.svelte.ts`): a refusal is told as not posted, and a post that got no
+answer stays not known, sending no buy order, until the next routine read of the orders settles it. Every place that takes a leading "Error:" off an
 error's words, for the player or the log, does it with `errorText` (`core/errorText.ts`), which
 changes nothing else; `tests/errorText.test.ts` holds that no place writes its own.
 
@@ -228,7 +238,7 @@ flowchart LR
 Rests on: `src/App.svelte` (`built`, `shownModel`, `bgModel`, `drawn`, `modelFor`, `lazyPages`),
 `src/lib/core/model.ts`, `core/memo.ts`, `src/lib/pane.svelte.ts`, `src/lib/progress.svelte.ts`,
 `src/lib/persist.svelte.ts`, `src/lib/backend.ts` (`HEAVY_SETTINGS`, `saveSettings`),
-`src-tauri/src/lib.rs` (`SaveGate`, `save_settings`). A new model reaches the shown page in one
+`src-tauri/src/settings.rs` (`SaveGate`, `save_settings`). A new model reaches the shown page in one
 task, the notifications and bookkeeping (`bgModel`) in the next. Each long log in `HEAVY_SETTINGS`
 is serialized by its own effect (`persistSettings`); hidden pages keep the model they were drawn
 with (`drawn`) and catch up when idle (`catchUpHidden`).
@@ -458,9 +468,10 @@ demo's files hold no settings: the pictures and the sweep put the demo's saved b
 | warframe.market pacing or sign-in | `src-tauri/src/market.rs` |
 | Status on warframe.market, the live feed | `presence.rs`, `feed.rs`, `src/lib/marketStore.svelte.ts` |
 | Fissures, Baro, Varzia | `fissures.rs`, `lib.rs` (`worldstate`), `core/types.ts` (`Live`); what a new read keeps of the last one, and what a kept read drops at its end: `core/live.ts` (`mergeLive`, `pruneLive`, `restoreLive`, called by `App.svelte`; `backend.ts` re-exports them, and `loadLive` there reads Baro's and Varzia's stock with its `baroOf` and `stockOf`) |
+| A modular item's parts, numbers and what it still takes (Modular) | `src/lib/tabs/Modular.svelte`, `core/modularPlan.ts`; the numbers and part tables in `core/recipes.ts`, the families in `core/modular.ts`, the resource totals as in `core/buildPlan.ts` |
 | Relic and recipe data; item pictures (the `img://` scheme) | `relicdata.rs`, `recipes.rs`, `core/relicData.ts`, `core/recipes.ts`; `images.rs` |
 | Where a setting lives, or a new one | `Settings` in `src/lib/backend.ts`, `persist.svelte.ts` |
-| Settings and files on disk | `src-tauri/src/lib.rs`, `datamove.rs`; `docs/privacy.md` |
+| Settings and files on disk | `src-tauri/src/settings.rs` (the settings file), `lib.rs`, `datamove.rs`; `docs/privacy.md` |
 | Notifications, the app's own log | `src/lib/notices.ts` (kinds), `src/lib/backend.ts` (`defaultNotify`, `quietOnce`: which start on, and the one-time reset), `src/lib/NoticeChoices.svelte` (Settings, Notifications), `src/lib/NoticesSheet.svelte` (the bell), `src-tauri/src/desktop.rs`, `src-tauri/src/applog.rs` |
 | Updates | `src/lib/updates.svelte.ts`, `core/updates.ts`, `src-tauri/src/updates.rs`; the banner, the version and its panel: `UpdateBanner.svelte`, `UpdatesChip.svelte`, `UpdatesPanel.svelte` |
 | Opening a link | `src/lib/links.svelte.ts`, `core/links.ts`, `src-tauri/src/link.rs` |

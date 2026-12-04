@@ -24,8 +24,8 @@ import type { Model } from "./core/model";
 import { dealFromOrder, findDeals, type Deal, type FeedOrder, type Watch } from "./core/deals";
 import { recentPrice, type PricePoint } from "./core/priceTrend";
 import type { RelicMarket } from "./core/model";
-import { aboveCrack, relicCrackFor } from "./core/spares";
-import { KIND_LABEL, LISTING_LIMIT, aboveDucats, bulkPlan, cheapByMedian, ducatWorth, minimumForItem, planSignature, resolve, sellTargets, neverTest, toApply, type BulkAction, type Listed } from "./core/bulk";
+import { aboveCrack, relicChoicesIn, relicCrackFor, type RelicChoices } from "./core/spares";
+import { KIND_LABEL, LISTING_LIMIT, aboveDucats, bulkPlan, cheapByMedian, ducatWorth, minimumForItem, noRoomWords, planSignature, resolve, sellTargets, neverTest, toApply, type BulkAction, type Listed } from "./core/bulk";
 import type { DucatOptions } from "./core/advice";
 import { backoff } from "./core/upkeep";
 import { NOT_SIGNED_IN_WORDS, SIGNED_OUT, repFailureWords } from "./core/marketErrors";
@@ -35,7 +35,7 @@ import { ducatRefusal, guardListing, inventoryTrust, listingTag, minimumRefusal,
 import { AUTO_FLOOR_SHARE, approvedForOf, approvedGoneOf, cutTooFar, goneAfter, goneOf, sameEntries, settleApprovals, unattendedMove, whoseRead, type Approval, type ApprovedFor, type UpListing, type WithApprovedFor } from "./core/approved";
 import { DRIFT, cooldown, drifted, every, noteChange } from "./core/drift";
 import { forget } from "./core/lastCopy";
-import { NO_LONGER_LISTED } from "./core/soldOut";
+import { NO_LONGER_LISTED, soldFailure } from "./core/soldOut";
 import { errorText } from "./core/errorText";
 
 export interface Draft {
@@ -445,6 +445,11 @@ class MarketStore {
     this.buys = [];
     this.otherOrders = 0;
     this.ordersAt = null;
+    // A buy order post not known is the signed-out account's: no read of it will settle it now.
+    this.buyPending = null;
+    // What became of earlier posts stays: each belongs to its account and platform, and is said when
+    // that account is signed in again. One kept while no account was known belongs to none.
+    this.buyNews = this.buyNews.filter((n) => n.whose != null);
     this.chats = [];
   }
   /** Sign-outs so far, so a read of the chats on its way at one doesn't put them back. */
@@ -460,6 +465,8 @@ class MarketStore {
     // while either is changing).
     const whose = this.accountChanging ? null : this.whose;
     const turn = this.accountTurn;
+    // Which read this is: a buy order post not known is settled only by a read that started after it.
+    const n = ++this.readsStarted;
     const all = await market.myOrders();
     // A sale was marked on the spot while this read was on its way: the read may predate it, and
     // would bring the sold listing back. The next read has it.
@@ -472,6 +479,7 @@ class MarketStore {
     if (!sameJson(this.buys, buy)) this.buys = buy;
     this.otherOrders = all.length - this.orders.length;
     this.ordersAt = Date.now();
+    if (turn === this.accountTurn && whose === this.whose) this.settleBuy(n, buy, whose);
     // Only a read that succeeded and was kept says a listing is gone (core/approved.ts), and only of
     // the account and platform it was read for: with either not known, or changing or changed
     // while the read was on its way, the read settles nothing (no approval ends, moves or is
@@ -538,11 +546,14 @@ class MarketStore {
     });
   }
 
-  /** Buy orders: not shown, but they count toward warframe.market's 100-order limit. */
+  /** Buy orders (shown apart, on Orders): they count toward warframe.market's 100-order limit with the listings. */
   otherOrders = $state(0);
-  /** Listings warframe.market still has room for. */
+  /**
+   * Orders warframe.market still has room for: 100 less sell listings and buy orders, and less a
+   * buy order post not known yet on this account and platform (it may have gone up).
+   */
   get room() {
-    return Math.max(0, LISTING_LIMIT - this.orders.length - this.otherOrders);
+    return Math.max(0, LISTING_LIMIT - this.orders.length - this.otherOrders - this.buyHeld);
   }
 
   item(id: string): MarketItem | undefined {
@@ -619,9 +630,29 @@ class MarketStore {
 
   /** Your ducat rate and how you crack relics, set by the app: a relic listing never goes under what a crack is worth. */
   advice: DucatOptions | null = null;
-  /** The floor a relic listing keeps: just above what a crack of it is worth. Null for anything else. */
+  /**
+   * The floor a relic listing keeps: just above what a crack of it is worth. Null for anything else,
+   * and for relics while Sell spares sells relics (its Relics row ticked, on a PC) and lets relics
+   * worth more cracked go too (or they'd never sell). On a console, whatever was saved on a PC, the
+   * crack value stays a floor: there is no Sell spares there, and its words say so.
+   */
   crackFloor(m: Model, name: string, subtype: string | null): number | null {
+    if (this.relicChoices().crackToo) return null;
     return aboveCrack(relicCrackFor(m, name, subtype, this.advice?.platPerDucat ?? 0, this.advice?.squad ?? 1));
+  }
+  /**
+   * The platform the relic choices go by: "pc" only while Settings (what decides whether Sell spares
+   * is shown) and the market read both say PC. In the moment of a switch they differ, and the side
+   * that isn't a PC holds; settings not in yet are no platform at all. Either way, the usual choices.
+   */
+  private marketPlatform(): Platform | null {
+    const set = this.rules?.platform;
+    if (!set) return null;
+    return set === "pc" ? this.platform : set;
+  }
+  /** Sell spares' relic choices as they decide outside its plan (spares.ts `relicChoicesIn`). */
+  relicChoices(): RelicChoices {
+    return relicChoicesIn(this.rules?.spares?.relics, this.marketPlatform());
   }
 
   /** The model the app shows now (set by the app): what the last check before a listing counts from. */
@@ -670,7 +701,7 @@ class MarketStore {
 
   /** What the last check counts from, for a model. */
   private guardContext(m: Model): GuardContext {
-    return { model: m, index: this.index, sell: this.rules?.sellable, advice: this.advice ?? undefined, drops: drops.recent, fullMode: this.fullMode, rules: this.rules?.spares };
+    return { model: m, index: this.index, sell: this.rules?.sellable, advice: this.advice ?? undefined, drops: drops.recent, fullMode: this.fullMode, rules: this.rules?.spares, platform: this.marketPlatform() };
   }
 
   /**
@@ -1225,7 +1256,7 @@ class MarketStore {
           "ok",
         );
       } else {
-        if (this.room <= 0) throw new Error(`warframe.market allows ${LISTING_LIMIT} listings and you have that many: add to an existing listing or remove one first`);
+        if (this.room <= 0) throw new Error(`${noRoomWords(this.orders.length, this.otherOrders, this.buyHeld)}: add to an existing listing, or take a listing or a buy order down first`);
         const before = this.ordersAt != null ? new Set(this.orders.map((o) => o.id)) : null;
         try {
           await market.create({ itemId: d.itemId, platinum: d.platinum!, quantity: d.quantity, rank: d.rank, subtype: d.subtype, visible: true });
@@ -1384,6 +1415,10 @@ class MarketStore {
       // Only this sale is undone: the copies it took go back, whatever else changed meanwhile (a
       // later sale may have closed the rest on screen: then the listing comes back with these).
       const still = this.orders.find((x) => x.id === cur.id);
+      // Putting the copies back is a change on the spot too: a read that left while the close was
+      // out may predate warframe.market's handling of it, so it is dropped, and the next read kept
+      // started after this failure (Orders waits for one before a Sold that may have gone through).
+      this.localEdits++;
       if (still) this.orders = this.orders.map((x) => (x === still ? { ...x, quantity: x.quantity + n } : x));
       else this.orders = [...this.orders.slice(0, at), { ...cur, quantity: n }, ...this.orders.slice(at)];
       this.note(`${name}: couldn't mark it sold (${clean(e)})`, "warn", quiet);
@@ -1404,8 +1439,161 @@ class MarketStore {
   /** The buy order form, open on one item. */
   buyDraft = $state<BuyDraft | null>(null);
   buyError = $state<string | null>(null);
-  /** Counts the buy forms opened (startBuy). */
-  private buyTurn = 0;
+  /** Counts the buy forms opened and closed (startBuy, closeBuy): which form sent a post. */
+  private buyTurn = $state(0);
+  /**
+   * A buy order post that got no answer it could be told by (core/soldOut.ts › soldFailure:
+   * "unclear"), until a read of the orders that started after it settles whether it went up. While
+   * it is not known, no buy order is sent (`buyBlock`).
+   */
+  buyPending = $state.raw<BuyPending | null>(null);
+  /**
+   * What became of a post the form that sent it can't say (closed, or opened again on another rank
+   * or variant, before the answer or the read that settled it): said on the next form opened on
+   * that item, before its Post can send, and kept while the form stays on the item, whatever rank or
+   * variant it moves to; it goes when that form closes, its Post is pressed, or it moves to another
+   * item. One per item and account and platform; a sign-out keeps it for that account.
+   */
+  buyNews = $state.raw<BuyNews[]>([]);
+  /** The form a buy order went up from: pressed again, it sends nothing. */
+  private buyPostedFor: BuyDraft | null = null;
+  /** Reads of the orders started so far (refresh): which ones began after a post. */
+  private readsStarted = 0;
+
+  /**
+   * 1 while a buy order post not known holds this account and platform (or one sent before the
+   * account was known, which holds every one), else 0: it may have gone up, so it takes a place
+   * under the 100.
+   */
+  get buyHeld(): number {
+    const p = this.buyPending;
+    return p?.state === "unknown" && (p.whose == null || p.whose === this.whose) ? 1 : 0;
+  }
+
+  /**
+   * Whether a post not known holds the buy forms here: on the account it was posted from, on any
+   * of its platforms (a second post with no answer would take its place), or on any account when
+   * it isn't known whose it was. Another account's post doesn't hold this one's forms.
+   */
+  get buyHoldsHere(): boolean {
+    const p = this.buyPending;
+    if (p?.state !== "unknown") return false;
+    const here = this.whose;
+    if (p.whose == null || here == null) return true;
+    const account = (w: string) => w.slice(0, w.lastIndexOf("|"));
+    return account(p.whose) === account(here);
+  }
+
+  /** Which buy form is open now (startBuy and closeBuy count them): the form a post was sent from is told by it. */
+  get buyFormTurn(): number {
+    return this.buyTurn;
+  }
+
+  /**
+   * What became of a post on this item that another form sent (`buyNews`), for the form open now on
+   * it, whatever its rank or variant: it says so before it posts again. Null when there's none for
+   * this item and account.
+   */
+  get buySettledElsewhere(): { state: "posted" | "not posted"; label: string; platinum: number; quantity: number } | null {
+    const d = this.buyDraft;
+    const n = d ? this.newsFor(d.itemId) : undefined;
+    return n ? { state: n.state, label: n.label, platinum: n.platinum, quantity: n.quantity } : null;
+  }
+
+  /**
+   * The news of a post on this item from this account and platform. One kept while no account was
+   * known is said only while none is: it may be another account's, and never says so on one.
+   */
+  private newsFor(itemId: string): BuyNews | undefined {
+    return this.buyNews.find((n) => n.itemId === itemId && n.whose === this.whose);
+  }
+
+  /** Keeps what became of a post for the next form on its item (replacing older news of that item). */
+  private tell(n: BuyNews) {
+    this.buyNews = [...this.buyNews.filter((o) => !(o.itemId === n.itemId && o.whose === n.whose)), n];
+  }
+
+  /** The form open now has said its item's news (it closes, moves to another item, or its Post is pressed): it goes. */
+  private toldOn(d: BuyDraft | null) {
+    const n = d ? this.newsFor(d.itemId) : undefined;
+    if (n) this.buyNews = this.buyNews.filter((o) => o !== n);
+  }
+
+  /** How a post with no answer from the form open now was settled by a later read; null for any other form. */
+  get buySettledHere(): "posted" | "not posted" | null {
+    const p = this.buyPending;
+    const d = this.buyDraft;
+    return p && d && p.state !== "unknown" && p.turn === this.buyTurn && p.itemId === d.itemId && p.rank === d.rank && p.subtype === d.subtype ? p.state : null;
+  }
+
+  /**
+   * Why the buy form may not send now, in the words it shows before the click: a post not known
+   * yet on this account (on any platform), the orders not read once since the start, or no room left
+   * under warframe.market's 100 orders (sell listings and buy orders together). Null when it may.
+   */
+  get buyBlock(): string | null {
+    const p = this.buyPending;
+    // One post not known at a time, whichever platform it went to: a second would take its place.
+    if (p && this.buyHoldsHere) {
+      if (this.buyHeld) return `No answer from warframe.market about the buy order for ${p.label}: checking your orders for it at their next read (Reload on Orders reads them now). No buy order is posted until then.`;
+      if (this.whose == null) return `No answer from warframe.market about the buy order for ${p.label}, and your warframe.market account isn't known now: no buy order is posted until a read of the orders it was posted to shows whether it went up.`;
+      return `No answer from warframe.market about the buy order for ${p.label}, posted on another platform: no buy order is posted until a read of that platform's orders shows whether it went up.`;
+    }
+    // After a start (or a sign-in), nothing is posted before the orders were read once: a post
+    // left not known before a restart shows there, and the room is known.
+    if (this.ordersAt == null) return "Reading your orders on warframe.market first: a buy order is posted once they're read.";
+    if (this.room <= 0) return `${noRoomWords(this.orders.length, this.otherOrders)}: take one down on Orders first.`;
+    return null;
+  }
+
+  /**
+   * Closes the buy form (its Close, Cancel, Esc). A post not known yet stays, and keeps holding the
+   * form; news of a post on another item stays for that item's next form.
+   */
+  closeBuy() {
+    this.toldOn(this.buyDraft);
+    this.buyTurn++;
+    this.buyDraft = null;
+    this.buyError = null;
+    this.buyPostedFor = null;
+    if (this.buyPending && this.buyPending.state !== "unknown") this.buyPending = null;
+  }
+
+  /**
+   * A read that was kept (`n`: which read it was) settles a buy order post not known, when it
+   * started after the post and is of the account and platform it went to: a buy order of that item
+   * at the price posted (and of its rank and variant where the order names them) that the orders
+   * didn't have before, or with more copies than before, is the post. Erring toward "posted": a
+   * wrong "posted" sends nothing, a wrong "not posted" would let the form send it twice. The form
+   * that sent it, still open, says it; otherwise the next form opened on the item does (`buyNews`).
+   */
+  private settleBuy(n: number, buys: readonly MyOrder[], whose: string | null) {
+    const p = this.buyPending;
+    // Only a read of the account and platform it was posted from: another's orders say nothing of it.
+    if (!p || p.state !== "unknown" || n <= p.after || !whose || whose !== p.whose) return;
+    // The same item at the price posted, and the same rank and variant where the order names them;
+    // new since the last read before the post, or with more copies than then.
+    const same = (o: MyOrder) => o.itemId === p.itemId && o.platinum === p.platinum && (o.rank == null || o.rank === p.rank) && (o.subtype == null || o.subtype === p.subtype);
+    const order = buys.find((o) => same(o) && (p.before == null || !p.before.has(o.id) || o.quantity > p.before.get(o.id)!));
+    const found = !!order;
+    const state = found ? "posted" : "not posted";
+    const d = this.buyDraft;
+    if (d && p.turn === this.buyTurn && d.itemId === p.itemId && d.rank === p.rank && d.subtype === p.subtype) {
+      // The form that sent it is open: it says so ("Posted" and closes, or "didn't go up"), and
+      // counts it as its own (pressed again, it sends nothing).
+      this.buyPending = { ...p, found: order ? { platinum: order.platinum, quantity: order.quantity } : null, state };
+      if (found) this.buyPostedFor = d;
+    } else {
+      // Closed, or opened again on another rank or variant: the next form on the item says it.
+      this.buyPending = null;
+      this.tell({ itemId: p.itemId, label: p.label, whose: p.whose, state, platinum: order?.platinum ?? p.platinum, quantity: order?.quantity ?? p.quantity });
+    }
+    if (found) {
+      this.note(`Buy order for ${p.label}: no answer came when it was posted, and it's found on your orders: it went up`, "ok");
+    } else {
+      this.note(`Buy order for ${p.label}: no answer came when it was posted, and it isn't on your orders: not posted`, "warn");
+    }
+  }
 
   /**
    * Opens the buy order form for something you're after, priced from the order book: one more
@@ -1414,9 +1602,16 @@ class MarketStore {
    */
   async startBuy(name: string, req: { unique?: string | null; rank?: number | null; subtype?: string | null; quantity?: number; known?: number | null } = {}) {
     // Only the form opened last is filled in: an older one's read (another item, rank or variant) ending later leaves it be.
+    // The form it replaces: its item's news goes only when this one is on another item (below); a
+    // rank or variant changed keeps it, so the select that brings the player to the order they
+    // posted still says it went up.
+    const was = this.buyDraft;
     const turn = ++this.buyTurn;
     this.buyError = null;
     this.buyDraft = null;
+    this.buyPostedFor = null;
+    // A settled post its own form said ("Posted", or didn't go up): a new form starts without it.
+    if (this.buyPending && this.buyPending.state !== "unknown") this.buyPending = null;
     try {
       await this.ensureItems();
     } catch (e) {
@@ -1429,6 +1624,8 @@ class MarketStore {
       this.buyError = `${name} isn't tradable on warframe.market.`;
       return;
     }
+    // Moved to another item: the form it was has said its item's news.
+    if (was && was.itemId !== it.id) this.toldOn(was);
     const rank = req.rank ?? (it.maxRank != null ? 0 : null);
     // A relic's refinement (intact unless you pick another): buyers and sellers of others don't count.
     const subtype = req.subtype ?? it.subtypes?.[0] ?? null;
@@ -1457,17 +1654,85 @@ class MarketStore {
     }
   }
 
-  /** Posts the buy order in the form; true when warframe.market took it. `keep`: the form stays open (it says "Posted" first, then closes itself). */
-  async placeBuy(keep = false): Promise<boolean> {
+  /**
+   * Posts the buy order in the form, once: "posted" when it went up (a failed read after it
+   * changes nothing), "not posted" when it didn't or wasn't sent, "not known" when no answer came
+   * (`buyPending`, settled by the next routine read of the orders). `keep`: the form stays open (it
+   * says "Posted" first, then closes itself); pressed again, it sends nothing.
+   */
+  async placeBuy(keep = false): Promise<BuyOutcome> {
     const d = this.buyDraft;
-    if (!d || !wholeIn(d.platinum, 1, MAX_PLAT) || !wholeIn(d.quantity, 1, MAX_QTY) || !this.linked) return false;
+    if (!d || !wholeIn(d.platinum, 1, MAX_PLAT) || !wholeIn(d.quantity, 1, MAX_QTY) || !this.linked) return "not posted";
+    if (d === this.buyPostedFor) return "posted";
+    const p = this.buyPending;
+    if (this.buyHoldsHere && p!.itemId === d.itemId && p!.rank === d.rank && p!.subtype === d.subtype) return "not known";
+    // A post settled earlier is over: what this press does is said on its own.
+    if (p && p.state !== "unknown") this.buyPending = null;
+    // Before anything is sent: no room under the 100, or a post not known yet (the form says so before the click).
+    const block = this.buyBlock;
+    if (block) {
+      this.error = block;
+      return "not posted";
+    }
+    // The form showed what became of the last post on this item: pressing Post is the answer to it.
+    this.toldOn(d);
+    const platinum = Math.round(d.platinum!);
+    const quantity = Math.round(d.quantity);
+    const label = `${d.name}${d.rank != null ? ` R${d.rank}` : ""}${d.subtype && d.subtypes && d.subtypes.length > 1 ? ` (${d.subtype})` : ""}`;
+    // The buy orders before it, by id with their copies: what a look after no answer compares with
+    // (none when the orders were never read: then any buy order of the item counts as it).
+    const before = this.ordersAt != null ? new Map(this.buys.map((o) => [o.id, o.quantity])) : null;
+    // Whose orders it goes to: only a read of those settles a post with no answer.
+    const whose = this.whose;
+    // The form that sends it, taken now: one closed or opened while the post is on its way isn't it.
+    const turn = this.buyTurn;
+    let outcome = "not posted" as BuyOutcome;
     const ok = await this.guard("Posting a buy order", async () => {
-      await market.create({ itemId: d.itemId, platinum: Math.round(d.platinum!), quantity: Math.round(d.quantity), rank: d.rank, subtype: d.subtype, type: "buy" });
-      this.note(`Buy order posted: ${d.name}${d.rank != null ? ` R${d.rank}` : ""}${d.subtype && d.subtypes && d.subtypes.length > 1 ? ` (${d.subtype})` : ""}, ${d.quantity} at ${Math.round(d.platinum!)}p`, "ok");
-      await this.refresh();
+      let made: MyOrder | null = null;
+      try {
+        made = await market.create({ itemId: d.itemId, platinum, quantity, rank: d.rank, subtype: d.subtype, type: "buy" });
+      } catch (e) {
+        // A refusal, or not sent (a wait asked for, signed out): not posted, said as it is.
+        if (soldFailure(clean(e)) !== "unclear") throw e;
+        // No answer in time, or one that couldn't be read: it may have gone up. Not known until the
+        // next routine read of the orders (the timer's, or Reload on Orders) settles it: no read is
+        // sent for it, and no buy order is sent from any form meanwhile.
+        this.buyPending = { itemId: d.itemId, rank: d.rank, subtype: d.subtype, label, platinum, quantity, whose, before, after: this.readsStarted, turn, found: null, state: "unknown" };
+        outcome = "not known";
+        this.note(`Buy order for ${label}: no answer from warframe.market. It's looked for in your orders at their next read; no buy order is sent until then.`, "warn");
+        return;
+      }
+      outcome = "posted";
+      this.buyPostedFor = d;
+      this.note(`Buy order posted: ${label}, ${quantity} at ${platinum}p`, "ok");
+      // Counted at once, so the room is right even if the read below fails; a read already on its
+      // way predates it and mustn't take it off again.
+      const up = made as MyOrder | null;
+      if (up && typeof up.id === "string" && !this.buys.some((o) => o.id === up.id)) {
+        this.buys = [...this.buys, { ...up, type: "buy" }];
+        this.otherOrders++;
+        this.localEdits++;
+      }
+      try {
+        await this.refresh();
+      } catch (e) {
+        this.note(`Buy order posted, but your orders couldn't be read after it (${clean(e)}): Orders shows it at the next read`, "warn");
+      }
     });
-    if (ok && !keep) this.buyDraft = null;
-    return ok;
+    if (turn !== this.buyTurn) {
+      // The form that sent it was closed, or opened again on another rank or variant, while it was
+      // on its way: the form open now sent nothing and isn't told "Posted", "Not posted" or the
+      // reason; the log says how it went. One that went up is news for the item's next form (open
+      // now, or opened later): nothing more is posted on the item before a form has said it.
+      if (outcome === "posted") this.tell({ itemId: d.itemId, label, whose, state: "posted", platinum, quantity });
+      if (!ok) {
+        this.note(`Buy order for ${label}: not posted (${this.error ?? "no reason given"})`, "warn");
+        this.error = null;
+      }
+      return "closed";
+    }
+    if (outcome === "posted" && !keep) this.buyDraft = null;
+    return outcome;
   }
 
   /** True when warframe.market took it down. */
@@ -1747,7 +2012,7 @@ class MarketStore {
       }
       const books = Object.fromEntries(slugs.map((sl) => [sl, got.has(sl) ? this.books[sl]?.orders : undefined]));
       this.bulk = {
-        actions: bulkPlan({ model: m, index: this.index, orders: this.orders, me, books, minPrice: s.minPrice, minByCategory: s.minByCategory, minShare: s.minShare, floors: s.floors, paused: s.paused, otherOrders: this.otherOrders, sell: s.sellable, advice, drops: drops.recent }, s.spares, targets),
+        actions: bulkPlan({ model: m, index: this.index, orders: this.orders, me, books, minPrice: s.minPrice, minByCategory: s.minByCategory, minShare: s.minShare, floors: s.floors, paused: s.paused, otherOrders: this.otherOrders, sell: s.sellable, advice, drops: drops.recent, platform: this.marketPlatform() }, s.spares, targets),
         at: Date.now(),
         books,
         skipped,
@@ -1796,7 +2061,7 @@ class MarketStore {
         throw new Error(`Nothing changed: your listings couldn't be read first (${clean(e)}). Try again in a minute.`);
       });
       // Priced from the books the plan was priced from: one that failed then isn't priced from an older copy now.
-      const fresh = bulkPlan({ model: m, index: this.index, orders: this.orders, me: this.me!, books: shown.books, minPrice: s.minPrice, minByCategory: s.minByCategory, minShare: s.minShare, floors: s.floors, paused: s.paused, otherOrders: this.otherOrders, sell: s.sellable, advice, drops: drops.recent }, s.spares, sellTargets(m, s.spares, advice, this.index, s.sellable, drops.recent));
+      const fresh = bulkPlan({ model: m, index: this.index, orders: this.orders, me: this.me!, books: shown.books, minPrice: s.minPrice, minByCategory: s.minByCategory, minShare: s.minShare, floors: s.floors, paused: s.paused, otherOrders: this.otherOrders, sell: s.sellable, advice, drops: drops.recent, platform: this.marketPlatform() }, s.spares, sellTargets(m, s.spares, advice, this.index, s.sellable, drops.recent));
       if (planSignature(toApply(fresh, shown.skipped, never)) !== planSignature(toApply(shown.actions, shown.skipped, never))) {
         this.bulk = { actions: fresh, at: shown.at, books: shown.books, skipped: shown.skipped };
         this.note("Your inventory or listings changed since the plan: here is the updated plan. Look it over and apply again.", "warn");
@@ -2000,6 +2265,46 @@ export interface PassSummary {
   stopped: boolean;
   /** Why the whole pass failed, when it did. */
   error: string | null;
+}
+
+/** How a press of the buy form's Post went (placeBuy). */
+/** "closed": the form that sent it was closed while it was on its way (the log says how it went). */
+export type BuyOutcome = "posted" | "not posted" | "not known" | "closed";
+
+/** A buy order post with no answer, and what a read after it settled (marketStore › settleBuy). */
+export interface BuyPending {
+  itemId: string;
+  rank: number | null;
+  subtype: string | null;
+  /** The item as the log and the form name it. */
+  label: string;
+  /** The price and copies posted. */
+  platinum: number;
+  quantity: number;
+  /** The order a read found as it (its price and copies as warframe.market has them); null until then. */
+  found: { platinum: number; quantity: number } | null;
+  /** The account and platform it was posted from (core/approved.ts › whoseRead); null when not known. */
+  whose: string | null;
+  /** The buy orders before it, by id with their copies; null when the orders were never read. */
+  before: ReadonlyMap<string, number> | null;
+  /** The reads started before it: only a later one settles it. */
+  after: number;
+  /** The form that sent it (marketStore › buyTurn): only that one turns "Posted" when it's found. */
+  turn: number;
+  state: "unknown" | "posted" | "not posted";
+}
+
+/** What became of a post its own form can't say, for the item's next form (marketStore › buyNews). */
+export interface BuyNews {
+  itemId: string;
+  /** The item as the log and the form name it (with the rank and variant posted). */
+  label: string;
+  /** The account and platform it was posted from (core/approved.ts › whoseRead); null when not known: said only while no account is. */
+  whose: string | null;
+  state: "posted" | "not posted";
+  /** The price and copies of the order found (or posted, when it wasn't found). */
+  platinum: number;
+  quantity: number;
 }
 
 export interface BuyDraft {

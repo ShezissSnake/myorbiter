@@ -49,8 +49,9 @@ on 2026-12-01):
    none), `fetch()` the page (same origin), at least 3 seconds apart, and parse it with DOMParser.
    `<script id="__NEXT_DATA__">`'s `props.pageProps.builds` holds each build's id, dates, score,
    url, author, Forma count and title; the row whose link is the build's url names the item ("…
-   guide by …"). The update chip is drawn in the browser, from the build's `updated` date and
-   Overframe's patch list (the page's `patchlogs` data): the latest major update before that date.
+   guide by …"). The update chip is drawn in the browser, from the build's `updated` time and
+   Overframe's patch list (the page's `patchlogs` data): the newest entry of type 0 or 1 at or
+   before that time, written "Update <tag>", with ".0" added when the tag has no dot.
 3. Keep only: `id`, `path`, `title`, `item`, `author`, `score`, `formas`, `created`, `updated`
    (days), `patch`, `category`, and `itemId` (the list's number for the item). Drop Overframe's
    private-use icon characters from titles.

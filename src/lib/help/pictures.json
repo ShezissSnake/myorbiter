@@ -303,7 +303,7 @@
     "hash": "37d0773339087b8f",
     "w": 1007,
     "h": 206,
-    "bytes": 12182
+    "bytes": 12792
   },
   "mastery-3.webp": {
     "hash": "9ca917d23099c83e",
@@ -316,6 +316,12 @@
     "w": 989,
     "h": 407,
     "bytes": 33934
+  },
+  "mastery-5.webp": {
+    "hash": "cc0bd8a78b0ba9ab",
+    "w": 1007,
+    "h": 442,
+    "bytes": 59164
   },
   "mission-1.webp": {
     "hash": "5b6a1fe539b7f301",
@@ -364,6 +370,30 @@
     "w": 944,
     "h": 800,
     "bytes": 30748
+  },
+  "modular-1.webp": {
+    "hash": "bb5dbac6f38faf2a",
+    "w": 1007,
+    "h": 395,
+    "bytes": 27190
+  },
+  "modular-2.webp": {
+    "hash": "f7952f7e253ecfda",
+    "w": 990,
+    "h": 564,
+    "bytes": 52616
+  },
+  "modular-3.webp": {
+    "hash": "6a031765499495c1",
+    "w": 990,
+    "h": 288,
+    "bytes": 18512
+  },
+  "modular-4.webp": {
+    "hash": "6ee40d83f879406f",
+    "w": 989,
+    "h": 138,
+    "bytes": 3834
   },
   "notices-1.webp": {
     "hash": "2351689b186bc897",
@@ -764,14 +794,14 @@
   "whats-new-1.webp": {
     "hash": "b804b6e3e2bd85af",
     "w": 989,
-    "h": 348,
-    "bytes": 28976
+    "h": 347,
+    "bytes": 27648
   },
   "whats-new-2.webp": {
     "hash": "0a9c2b96b81ab502",
     "w": 989,
-    "h": 348,
-    "bytes": 47332
+    "h": 347,
+    "bytes": 45230
   },
   "wishlist-1.webp": {
     "hash": "725b62f623f1ed4a",

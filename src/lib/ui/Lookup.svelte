@@ -4,7 +4,8 @@
   import { neverTest } from "../core/bulk";
   import { scrim } from "./scrim";
   // Ctrl+K: find anything by name from any page. Gear opens its details; a prime part its item's
-  // details; a relic, mod or arcane opens its page searched for it; anything else warframe.market
+  // details (a modular item's identifying part is also offered on Modular, to plan it); a relic,
+  // mod or arcane opens its page searched for it; anything else warframe.market
   // trades opens Browse market searched for it. The best matches first: names
   // that start with what you typed, then names with a word that does, then the rest.
   import { tick } from "svelte";
@@ -16,6 +17,7 @@
   import Icon from "./Icon.svelte";
   import { kindSlot } from "../core/kinds";
   import { lookupHits } from "../core/lookup";
+  import { modularSearchHits } from "../core/modularPlan";
   import { MASTERY_CATEGORIES, masteryCategory } from "../core/views";
   import { trap } from "./trap";
   import { opens, shade } from "../motion";
@@ -68,6 +70,8 @@
       if (!item.masterable || !(item.category in MASTERY_CATEGORIES)) continue;
       out.push({ key: item.uniqueName, name: item.name, kind: masteryCategory(item) ?? "Item", image: model.imageOf(item.name), act: () => details.open(item.uniqueName) });
     }
+    // A chamber, strike, prism, model or subspecies: also planned on Modular, from its best combination.
+    for (const h of modularSearchHits()) out.push({ key: h.key, name: h.name, kind: h.kind, image: model.imageOf(h.name), act: page("modular", h.want) });
     for (const [name, parts] of model.partByName) {
       const p = parts[0];
       if (!p) continue;

@@ -799,3 +799,58 @@ export function recipesFor(itemPathOrName: string, goal?: string | null, invento
   }
   return result;
 }
+
+// ---------------------------------------------------------------------------------------------
+// For the Modular planner (modularPlan.ts): the parts each family can be put together from, and a
+// part's name by its path. Read-only views of the same bundled tables; nothing above uses them.
+
+/** The roles of a family's parts, the identifying one first: a kitgun's chamber, grip and loader. */
+export const FAMILY_ROLES: Record<RecipeFamily, PartRole[]> = {
+  kitgun: ["chamber", "grip", "loader"],
+  zaw: ["strike", "grip", "link"],
+  amp: ["prism", "scaffold", "brace"],
+  moa: ["model", "core", "gyro", "bracket"],
+  hound: ["model", "core", "bracket", "stabilizer"],
+  predasite: ["subspecies", "mutagen", "antigen"],
+  vulpaphyla: ["subspecies", "mutagen", "antigen"],
+};
+
+/**
+ * The names a family's part can take, role by role, as the bundled tables list them (the keys
+ * recipesFor's combos use). A kitgun's grips and loaders depend on the slot (default secondary).
+ * Empty when the wiki's file didn't load.
+ */
+export function partChoices(family: RecipeFamily, slot: KitgunSlot = "secondary"): Partial<Record<PartRole, string[]>> {
+  if (!wikiData()) return {};
+  const ids = items().filter((i) => i.family === family).map((i) => i.key);
+  switch (family) {
+    case "kitgun": {
+      const s = slot === "primary" ? modular().KitgunPrimary : modular().KitgunSecondary;
+      return { chamber: ids, grip: Object.keys(s.Grip), loader: Object.keys(s.Loader) };
+    }
+    case "zaw": return { strike: ids, grip: Object.keys(modular().Zaw.Grip), link: Object.keys(modular().Zaw.Link) };
+    case "amp": return { prism: ids, scaffold: Object.keys(extra().Amp.Scaffold), brace: Object.keys(extra().Amp.Brace) };
+    case "moa": return { model: ids, core: Object.keys(modular().MOA.Core), gyro: Object.keys(modular().MOA.Gyro), bracket: Object.keys(modular().MOA.Bracket) };
+    case "hound": return { model: ids, core: Object.keys(modular().Hound.Core), bracket: Object.keys(modular().Hound.Bracket), stabilizer: Object.keys(modular().Hound.Stabilizer) };
+    default: {
+      const kind = family === "predasite" ? "Predasite" : "Vulpaphyla";
+      return { subspecies: ids, mutagen: Object.keys(extra()[kind].Mutagen), antigen: Object.keys(extra()[kind].Antigen) };
+    }
+  }
+}
+
+let byPathMemo: Map<string, string> | null = null;
+/** A modular part's name ("Gibber", "Para") by its path or its blueprint's; null for anything else. */
+export function partNameOf(unique: string): string | null {
+  if (!byPathMemo) {
+    byPathMemo = new Map();
+    for (const [group, list] of Object.entries(PATHS)) {
+      if (group.startsWith("_")) continue;
+      for (const [name, p] of Object.entries(list)) {
+        if (p?.u) byPathMemo.set(p.u, name);
+        if (p?.bp) byPathMemo.set(p.bp, name);
+      }
+    }
+  }
+  return byPathMemo.get(unique) ?? null;
+}

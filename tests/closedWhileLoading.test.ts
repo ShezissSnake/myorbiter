@@ -26,10 +26,7 @@ const items = [
 const held = { inventoryByBase: new Map(), partByName: new Map(), inventoryByName: new Map(), catalogByUnique: new Map(), catalogNames: new Set() } as unknown as Model;
 const seller = (platinum: number, rank: number | null = 0) => ({ id: `s${platinum}`, type: "sell", platinum, quantity: 1, rank, subtype: null, visible: true, user: { id: "u", ingameName: "ExampleSeller", status: "ingame", platform: "pc", crossplay: true } });
 // What the Buy form's Close does (BuyDialog.svelte › close).
-const closeBuy = () => {
-  mkt.buyDraft = null;
-  mkt.buyError = null;
-};
+const closeBuy = () => mkt.closeBuy();
 
 test("the Sell form closed while warframe.market's item list loads doesn't open when it arrives", async () => {
   mkt.items = [];

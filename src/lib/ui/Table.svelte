@@ -18,6 +18,8 @@
     tint,
     clear = null,
     fixed = false,
+    name,
+    opens = false,
   }: {
     rows: T[];
     columns: Column<T>[];
@@ -32,7 +34,13 @@
     clear?: (() => void) | null;
     /** Columns of the same widths whatever the rows hold (every column has a `width`, one `grow`s): the table doesn't re-flow when a filter changes which rows show. */
     fixed?: boolean;
+    /** A row's name, as its card's title: a row that opens is named "<name>: details", as a card that opens is (ItemCard). */
+    name?: (r: T) => string;
+    /** Rows open elsewhere on a click or Enter (Browse's `onopen`, handled there), even with no `detail` in place. */
+    opens?: boolean;
   } = $props();
+  /** Whether a row opens: its details in place, or what the page opens for it. */
+  const clickable = $derived(!!detail || opens);
 
   let open = $state<string | null>(null);
   /** The table is wider than the room it has: it scrolls sideways (sideways.ts). */
@@ -86,7 +94,8 @@
     </thead>
     <!-- Rows that open are one Tab stop for the whole table, as a grid of cards is (roving.ts): the
          arrow keys move between them, Enter or Space opens one, and the controls of the row last
-         focused are the ones Tab reaches. An open row's details stay in the Tab order. -->
+         focused are the ones Tab reaches. An open row's details stay in the Tab order. Each such row is
+         named as its card is ("<name>: details"), so a screen reader says which one has the focus. -->
     <tbody bind:this={body} use:roving>
       {#each drawn as r (key(r))}
         {@const k = key(r)}
@@ -94,9 +103,10 @@
         <tr
           class:era-wash={!!t}
           style:--tint={t}
-          class:clickable={!!detail}
+          class:clickable
           class:open={open === k}
-          tabindex={detail ? 0 : undefined}
+          tabindex={clickable ? 0 : undefined}
+          aria-label={clickable && name ? `${name(r)}: details` : undefined}
           aria-expanded={detail ? open === k : undefined}
           onclick={() => detail && (open = open === k ? null : k)}
           onkeydown={(e) => detail && (e.key === "Enter" || e.key === " ") && e.target === e.currentTarget && (e.preventDefault(), (open = open === k ? null : k))}

@@ -367,7 +367,7 @@ const BUY: Walkthrough = {
       },
     },
   ],
-  good: { text: "Your buy orders are listed on Orders, to take down." },
+  good: { text: "Not posted when your orders, as last read, fill warframe.market's 100 (listings and buy orders together): the form says so first. Your buy orders are on Orders, to take down." },
   covers: { buy: 1 },
 };
 
@@ -420,7 +420,7 @@ const ORDERS_AUTO: Walkthrough = {
       title: "Checking and changing prices",
       lines: [
         "Check automatically only reads prices, every minute to weekly.",
-        "Apply automatically sends past a 2p/5% gap; lifts to your floors, crack value, ducats, Never under.",
+        "Apply automatically sends past a 2p/5% gap; lifts to your floors, ducats and Never under.",
         `Never lowered under ${Math.round(AUTO_FLOOR_SHARE * 100)}% of your approved price, nor your floors; never more than halved.`,
         "Hourly, six a day per listing, floor lifts aside. Missed checks run once after restart.",
       ],

@@ -107,6 +107,7 @@
   const loadRelics = once(() => import("./lib/tabs/Relics.svelte"));
   const loadOrders = once(() => import("./lib/tabs/Orders.svelte"));
   const loadFoundry = once(() => import("./lib/tabs/Foundry.svelte"));
+  const loadModular = once(() => import("./lib/tabs/Modular.svelte"));
   const loadInventory = once(() => import("./lib/tabs/Inventory.svelte"));
   const loadSets = once(() => import("./lib/tabs/Sets.svelte"));
   const loadMastery = once(() => import("./lib/tabs/Mastery.svelte"));
@@ -288,7 +289,7 @@
   // later slice, so its arrival doesn't land on top of another page's first draw.
   let warmed = false;
   const lazyPages: Partial<Record<string, () => Promise<unknown>>> = {
-    mission: loadMission, parts: loadParts, relics: loadRelics, market: loadOrders, foundry: loadFoundry, inventory: loadInventory,
+    mission: loadMission, parts: loadParts, relics: loadRelics, market: loadOrders, foundry: loadFoundry, modular: loadModular, inventory: loadInventory,
     sets: loadSets, mastery: loadMastery, arcanes: loadArcanes, mods: loadMods, planner: loadPlanner, sales: loadSales,
     guide: loadGuide, browse: loadMarket, stats: loadStats, wishlist: loadWishlist, spares: loadSpares,
   };
@@ -3375,7 +3376,7 @@
       </div>
     {/if}
     {#if bugReport.failed}<div class="stale" role="alert" data-banner="frame-failed"><span>Something in MyOrbiter's window went wrong. Reloading the window starts it again.</span><button class="link" onclick={() => bugReport.reload()}>Reload the window</button><button class="link" onclick={() => bugReport.show()}>Report a bug</button><IconButton icon="close" tone="quiet" label="Dismiss" onclick={() => (bugReport.failed = false)} /></div>{/if}
-    <!-- A damaged settings file was moved aside (read_settings in lib.rs): said once, over every
+    <!-- A damaged settings file was moved aside (read_settings in src-tauri/src/settings.rs): said once, over every
          page and the setup page too, since the start then goes as a first start does. Kept in the
          settings until dismissed, so a restart doesn't lose it. -->
     {#if settingsLoaded && settings.movedAside}
@@ -3515,6 +3516,7 @@
       {#snippet pMarket()}{#await loadOrders(lazyTry)}<p class="lazyload register" role="status">Loading…</p>{:then { default: Page }}<svelte:boundary failed={pageFailed} onerror={(e) => pageError("market", e)}><Page model={modelFor("market")} console={onConsole} whispers={mission?.whispers ?? []} bind:settings={settings.market} advice={settings.advice} masteryRank={settings.game.masteryRank} go={(t: string) => goTo(t)} /></svelte:boundary>{:catch}<p class="lazyfail dim">This page didn\'t load. <button class="link" onclick={() => lazyTry++}>Try again</button></p>{/await}{/snippet}
       {#snippet pGuide()}{#await loadGuide(lazyTry)}<p class="lazyload register" role="status">Loading…</p>{:then { default: Page }}<svelte:boundary failed={pageFailed} onerror={(e) => pageError("guide", e)}><Page console={onConsole} platform={PLATFORM_LABEL[settings.market.platform]} hidden={settings.pagesHidden} go={(t: string) => goTo(t)} bind:plannerMode={settings.plannerMode} /></svelte:boundary>{:catch}<p class="lazyfail dim">This page didn\'t load. <button class="link" onclick={() => lazyTry++}>Try again</button></p>{/await}{/snippet}
       {#snippet pFoundry()}{#await loadFoundry(lazyTry)}<p class="lazyload register" role="status">Loading…</p>{:then { default: Page }}<svelte:boundary failed={pageFailed} onerror={(e) => pageError("foundry", e)}><Page model={modelFor("foundry")} bind:settings={settings} /></svelte:boundary>{:catch}<p class="lazyfail dim">This page didn\'t load. <button class="link" onclick={() => lazyTry++}>Try again</button></p>{/await}{/snippet}
+      {#snippet pModular()}{#await loadModular(lazyTry)}<p class="lazyload register" role="status">Loading…</p>{:then { default: Page }}<svelte:boundary failed={pageFailed} onerror={(e) => pageError("modular", e)}><Page model={modelFor("modular")} /></svelte:boundary>{:catch}<p class="lazyfail dim">This page didn\'t load. <button class="link" onclick={() => lazyTry++}>Try again</button></p>{/await}{/snippet}
       {#snippet pBuilds()}{#await loadBuilds(lazyTry)}<p class="lazyload register" role="status">Loading…</p>{:then { default: Page }}<svelte:boundary failed={pageFailed} onerror={(e) => pageError("builds", e)}><Page model={modelFor("builds")} bind:settings={settings} /></svelte:boundary>{:catch}<p class="lazyfail dim">This page didn\'t load. <button class="link" onclick={() => lazyTry++}>Try again</button></p>{/await}{/snippet}
       {#snippet pInventory()}{#await loadInventory(lazyTry)}<p class="lazyload register" role="status">Loading…</p>{:then { default: Page }}<svelte:boundary failed={pageFailed} onerror={(e) => pageError("inventory", e)}><Page model={modelFor("inventory")} sell={settings.market.sellable} platPerDucat={settings.advice.platPerDucat} squad={settings.advice.squad} gear={settings.game.gear} bind:keepGear={settings.game.keepGear} /></svelte:boundary>{:catch}<p class="lazyfail dim">This page didn\'t load. <button class="link" onclick={() => lazyTry++}>Try again</button></p>{/await}{/snippet}
       {#snippet pBrowse()}{#await loadMarket(lazyTry)}<p class="lazyload register" role="status">Loading…</p>{:then { default: Page }}<svelte:boundary failed={pageFailed} onerror={(e) => pageError("browse", e)}><Page model={modelFor("browse")} /></svelte:boundary>{:catch}<p class="lazyfail dim">This page didn\'t load. <button class="link" onclick={() => lazyTry++}>Try again</button></p>{/await}{/snippet}
@@ -3537,6 +3539,7 @@
       {@render pane("guide", pGuide)}
       {@render pane("inventory", pInventory)}
       {@render pane("foundry", pFoundry)}
+      {@render pane("modular", pModular)}
       {@render pane("builds", pBuilds)}
       {@render pane("stats", pStats)}
       {@render pane("rivens", pRivens)}
