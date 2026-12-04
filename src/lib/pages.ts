@@ -13,6 +13,7 @@ export type PageId =
   | "relics"
   | "planner"
   | "foundry"
+  | "modular"
   | "builds"
   | "wishlist"
   | "inventory"
@@ -52,6 +53,7 @@ export const PAGES: Page[] = [
   { id: "planner", label: "Planner", group: "Fissures", icon: { game: "planner-slate" }, hint: "Which relics to crack to complete sets, and which to make radiant" },
   { id: "mastery", label: "Mastery", group: "Progress", icon: { game: "mastered" }, hint: "Everything you haven't mastered, easiest first, and how to get it" },
   { id: "foundry", label: "Foundry", group: "Progress", icon: { game: "foundry" }, hint: "Every warframe, weapon and companion with its parts: what you own, what you've mastered, what you can build" },
+  { id: "modular", label: "Modular", group: "Progress", icon: { game: "amp" }, hint: "Plan a kitgun, zaw, amp or companion part by part: its numbers, the parts you hold, and the resources still to get" },
   { id: "builds", label: "Builds", group: "Progress", icon: { game: "forma" }, hint: "Mod and arcane builds for anything that takes them, in three tiers, and what you're missing for each" },
   { id: "wishlist", label: "Wishlist", group: "Progress", icon: { game: "wishlist" }, hint: "The things you starred, and the quickest way to each missing part: a relic you hold, where to farm one, or what it costs" },
   { id: "inventory", label: "Inventory", group: "Collection", icon: { game: "locker" }, hint: "Everything you own, with what it's worth" },
