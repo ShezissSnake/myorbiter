@@ -5,9 +5,9 @@
 // writes: no star, no Save, no Buy order, no Find seller; switching Mastery's view, typing in a
 // filter or the item picker and opening the paste dialog or the editor only read.
 //
-// Page order matters where a page keeps its state between pictures: Mastery's Buy with plat view
-// stays chosen once clicked (its page is last), and once Builds has an item picked its landing is
-// gone (the landing's pages come first; the later ones pick through the item picker, which is there
+// Page order matters where a page keeps its state between pictures: Mastery's view stays chosen
+// once clicked (Buy with plat's page comes after the list's, the Adversary view's last), and once
+// Builds has an item picked its landing is gone (the landing's pages come first; the later ones pick through the item picker, which is there
 // either way).
 
 import type { Step, Walkthrough } from "./types";
@@ -17,6 +17,8 @@ import { guideOf } from "./guide";
 const holder = (part: string) => `.pane.shown :has(> [data-help="${part}"])`;
 /** Mastery's view on screen (the other stays drawn, hidden). */
 const SHOWN_VIEW = ".pane.shown .view.swap:not(.off)";
+/** The Adversary view's first group (Kuva). */
+const ADV = `${SHOWN_VIEW} section.adv[data-kind=kuva]`;
 /** Builds: pick a warframe (its MyOrbiter suggestion carries tags), through the picker in the head. */
 const PICK: Step[] = [{ fill: ".pane.shown .picker input", text: "Excalibur" }, { press: "Enter" }, { wait: 3000 }];
 const BUILD = ".pane.shown ul.builds > li:first-child article.build";
@@ -112,9 +114,29 @@ const MASTERY: Walkthrough = {
         ],
       },
     },
+    {
+      title: "Adversary weapons",
+      lines: [
+        "Every weapon, or only what's left; one adversary or all.",
+        "Each group: how many you hold and have mastered, of how many.",
+        "The mods that finish its adversary, and a warning when yours fall short.",
+        "Each weapon: held or mastered, how it's got, its own page on Overframe.",
+      ],
+      shot: {
+        open: "mastery",
+        steps: [{ click: ".pane.shown .views button[role=tab]:has-text('Adversary weapons')" }, { wait: 1500 }],
+        part: `${holder("mastery.adversary")}, ${ADV} > header, ${ADV} .needs, ${ADV} ol.ws > li:nth-child(-n+3)`,
+        marks: [
+          { at: `${holder("mastery.adversary")} [role=radiogroup][aria-label='Show']`, is: "n", n: 1, from: "corner" },
+          { at: `${ADV} > header .counts`, is: "n", n: 2, from: "right" },
+          { at: `${ADV} .needs .mods .chips > .chip:last-child`, is: "n", n: 3, from: "right" },
+          { at: `${ADV} ol.ws > li:first-child`, is: "n", n: 4, from: "corner" },
+        ],
+      },
+    },
   ],
   good: { text: "Buy order only opens the buy form, for as many as you need; nothing is posted until you press Post buy order." },
-  covers: { "mastery.band": 1, "mastery.codex": 1, "mastery.filters": 2, "mastery.list": 3, "mastery.sheet": 3, "mastery.plat-order": 4 },
+  covers: { "mastery.band": 1, "mastery.codex": 1, "mastery.filters": 2, "mastery.list": 3, "mastery.sheet": 3, "mastery.plat-order": 4, "mastery.adversary": 5 },
 };
 
 const FOUNDRY: Walkthrough = {
