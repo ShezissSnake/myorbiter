@@ -422,8 +422,9 @@ test("a post taken after its form was closed: the next form isn't told Posted, n
   const held = heldPost();
   openForm();
   const press = mkt.placeBuy();
+  // Closed, and a second form opened on the item (through startBuy) while the post is out.
   mkt.closeBuy();
-  openForm();
+  await openVia();
   const next = mkt.buyDraft;
   onSite = () => [posted()];
   held.answer(posted());
@@ -480,7 +481,7 @@ test("a post refused after its form was closed: the next form isn't told Not pos
   openForm();
   const press = mkt.placeBuy(true);
   mkt.closeBuy();
-  openForm();
+  await openVia();
   held.fail("warframe.market rejected the request: 400 Bad Request");
   assert.equal(await press, "closed");
   assert.equal(mkt.error, null, "nothing on the form open now");
@@ -602,11 +603,22 @@ test("another account's post with no answer doesn't hold this account's forms", 
   assert.equal(mkt.buyHoldsHere, false);
   assert.equal(mkt.buyHeld, 0);
   assert.equal(mkt.buyBlock, null, "not held by a post it can't read");
-  // Signed in back to the account it was posted from: that account's read settles it.
+  // Signed in back to the account it was posted from, its read failing: held again, still not known.
   profile = me;
-  onSite = () => [posted()];
+  market.myOrders = async () => {
+    reads++;
+    throw new Error(NO_ANSWER);
+  };
   await mkt.signIn("player@example.invalid", "example");
   assert.equal(mkt.me?.id, "me");
+  assert.equal(mkt.buyPending?.state, "unknown");
+  assert.ok(mkt.buyBlock, "held again on its own account");
+  // Its next read settles it.
+  market.myOrders = async () => {
+    reads++;
+    return [posted()];
+  };
+  await mkt.refresh();
   assert.equal(mkt.buySettledHere, "posted", "the form that sent it, still open, says so");
   assert.equal(creates, 1);
 });
