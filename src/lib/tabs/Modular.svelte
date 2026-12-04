@@ -51,7 +51,7 @@
   const have = $derived(familyHoldings(model, family));
   const cannot = $derived(unknowns(model, family));
   const info = $derived(PLAN_FAMILIES.find((f) => f.id === family)!);
-  const band = $derived(bandOf(plan, have));
+  const figures = $derived(bandOf(plan, have));
 
   const fmt = (s: Stat) => (typeof s.value === "string" ? s.value : s.unit === "%" ? `${Math.round(s.value * 1000) / 10}%` : s.unit === "x" ? `${s.value.toFixed(1)}×` : s.unit === "s" ? `${s.value}s` : s.unit === "/s" ? `${s.value}/s` : Math.round(s.value).toLocaleString("en"));
   const RECIPE_WORDS: Record<string, string> = {
@@ -63,9 +63,9 @@
 <div class="page"><div class="page-inner">
   <PageHead title="Modular" help={{ band: "modular.band" }} brief="Plan a modular item from its parts." blurb="Pick a kitgun, zaw, amp, MOA, hound, Predasite or Vulpaphyla part by part: its numbers, where each part stands and where it's got, and the resources still to get, less what you hold.">
     {#snippet band()}
-      <StatBox label="Parts to build or get" tone={band.parts.value == null ? "dim" : undefined} note={band.parts.note}>{#if band.parts.value == null}?{:else}<Count value={band.parts.value} />{/if}</StatBox>
-      <StatBox label="Resources short" tone={band.short.value ? "gold" : "dim"} note={band.short.note}>{#if band.short.value == null}?{:else}<Count value={band.short.value} />{/if}</StatBox>
-      <StatBox label={`${info.label}s built`} tone="dim" note={band.built.note}>{#if band.built.value == null}?{:else}<Count value={band.built.value} />{/if}</StatBox>
+      <StatBox label="Parts to build or get" tone={figures.parts.value == null ? "dim" : undefined} note={figures.parts.note}>{#if figures.parts.value == null}?{:else}<Count value={figures.parts.value} />{/if}</StatBox>
+      <StatBox label="Resources short" tone={figures.short.value ? "gold" : "dim"} note={figures.short.note}>{#if figures.short.value == null}?{:else}<Count value={figures.short.value} />{/if}</StatBox>
+      <StatBox label={`${info.label}s built`} tone="dim" note={figures.built.note}>{#if figures.built.value == null}?{:else}<Count value={figures.built.value} />{/if}</StatBox>
     {/snippet}
   </PageHead>
 

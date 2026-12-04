@@ -181,3 +181,11 @@ test("the search offers each part an item goes by, and its entry opens Modular p
   const page = readFileSync(join(import.meta.dirname, "../src/lib/tabs/Modular.svelte"), "utf8");
   assert.match(page, /takeIntent\("modular"\)[\s\S]{0,80}want\?\.item[\s\S]{0,80}pickForItem\(want\.item\)/);
 });
+
+test("the page's band snippet doesn't hide the figures it shows: no snippet takes a name the script declares", () => {
+  const page = readFileSync(join(import.meta.dirname, "../src/lib/tabs/Modular.svelte"), "utf8");
+  const declared = new Set([...page.matchAll(/\b(?:const|let|function)\s+([A-Za-z_$][\w$]*)/g)].map((x) => x[1]));
+  const snippets = [...page.matchAll(/\{#snippet\s+([A-Za-z_$][\w$]*)\s*\(/g)].map((x) => x[1]);
+  assert.ok(snippets.includes("band"), "the band is a snippet");
+  for (const s of snippets) assert.ok(!declared.has(s), `the snippet "${s}" hides a name the script declares`);
+});
