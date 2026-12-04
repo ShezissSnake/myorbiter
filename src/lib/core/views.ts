@@ -981,6 +981,13 @@ export function requiemUsedUp(unique: string, rank: number | null | undefined, m
   return maxRank == null || maxRank <= 0 || rank! >= maxRank;
 }
 
+/**
+ * What a page calls a Requiem mod's copies with every charge spent: "used up" where the mod's max
+ * rank is known, and "charge spent" where it is not, since a ranked copy of such a mod may be only
+ * partly used (requiemUsedUp takes it for used up all the same).
+ */
+export const usedUpWord = (maxRank: number | null | undefined): "used up" | "charge spent" => (maxRank != null && maxRank > 0 ? "used up" : "charge spent");
+
 /** A Requiem mod copy above rank 0: some or all of its charges spent. Never offered, never priced. */
 export function requiemRanked(unique: string, rank: number | null | undefined): boolean {
   return REQUIEM_MOD.test(baseId(unique)) && (rank ?? 0) > 0;

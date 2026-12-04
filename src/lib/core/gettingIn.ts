@@ -78,7 +78,7 @@ export const SETTINGS_FOLDER = {
 export const systemOf = (userAgent: string): keyof typeof SETTINGS_FOLDER => (/Windows/i.test(userAgent) ? "windows" : /Mac OS X|Macintosh/i.test(userAgent) ? "macos" : "linux");
 
 /**
- * The banner's words after a damaged settings file was moved aside (`read_settings` in lib.rs):
+ * The banner's words after a damaged settings file was moved aside (`read_settings` in src-tauri/src/settings.rs):
  * shown over every page, the setup page and the "Can't read" pages included, until dismissed.
  * Nothing is read back from the old file by itself. "Was moved aside", not "is kept": the player
  * may have deleted it since. The platform is back on PC, unless the player is signed in to

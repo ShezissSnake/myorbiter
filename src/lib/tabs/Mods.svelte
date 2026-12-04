@@ -9,7 +9,7 @@
   import { modsWorthSelling, worthTotal } from "../core/worthSelling";
   import { worthATrade } from "../core/advice";
   import type { Model } from "../core/model";
-  import { modRows, modSpares, type ModRow } from "../core/views";
+  import { modRows, modSpares, usedUpWord, type ModRow } from "../core/views";
   import UpgradeDetail from "../ui/UpgradeDetail.svelte";
   import Browse from "../ui/Browse.svelte";
   import ItemCard from "../ui/ItemCard.svelte";
@@ -84,6 +84,11 @@
   const extras = $derived(rows.reduce((n, r) => n + r.extras, 0));
   /** A Requiem mod's copies with every charge spent (views.ts, requiemUsedUp): shown apart, never in the count. */
   const USED_UP = "Every charge spent: it kills no lich. Never counted as one of the copies kept, and never offered for sale";
+  /** The same copies where the mod's max rank isn't known: worded as Inventory words them (Inventory.svelte, MAYBE_USED_UP). */
+  const MAYBE_USED_UP = "A charge is spent, and the mod's max rank isn't known, so every one may be: if so it kills no lich. Sell spares never counts it as one of the copies kept, and never offers it";
+  /** "used up" where the mod's max rank is known, else "charge spent" (views.ts, usedUpWord): the words and the tooltip go together. */
+  const usedWords = (r: ModRow) => usedUpWord(r.maxRank);
+  const usedNote = (r: ModRow) => (usedWords(r) === "used up" ? USED_UP : MAYBE_USED_UP);
   /** Extras are your lowest-ranked copies: list those, never the one you keep. */
   const listReq = (r: ModRow) => {
     const lowest = modSpares(r).at(-1);
@@ -130,7 +135,7 @@
     { key: "name", label: "Mod", value: (r) => r.name, cell: nameCell, defaultDesc: false, width: "26rem" },
     { key: "rarity", minor: true, label: "Rarity", value: (r) => r.rarity || null, muted: true, defaultDesc: false },
     { key: "total", label: "Have", value: (r) => r.total, align: "right" },
-    { key: "ranks", minor: true, label: "Ranked copies", value: (r) => [...r.ranks.filter((x) => x.rank > 0).map((x) => `R${x.rank}${x.count > 1 ? `×${x.count}` : ""}`), r.usedUp ? `+${r.usedUp} used up` : ""].filter(Boolean).join(" ") || null, muted: true, sortable: false },
+    { key: "ranks", minor: true, label: "Ranked copies", value: (r) => [...r.ranks.filter((x) => x.rank > 0).map((x) => `R${x.rank}${x.count > 1 ? `×${x.count}` : ""}`), r.usedUp ? `+${r.usedUp} ${usedWords(r)}` : ""].filter(Boolean).join(" ") || null, muted: true, sortable: false },
     { key: "price", label: "Price", value: (r) => r.price, align: "right", cell: priceCell },
     { key: "value", label: "Spares sell for", value: (r) => (tradeWorthy(r) ? worth(r) : null), align: "right", cell: valueCell, title: "Your spare copies at the daily median, counting no more copies than warframe.market sells in a month. Worth selling adds these up for the mods that sell daily" },
     { key: "priceMax", minor: true, label: "Maxed", value: (r) => r.priceMax, align: "right", cell: maxCell, title: "Price of a max-rank copy" },
@@ -156,7 +161,7 @@
     {#snippet art()}{@render modCard(r, 104)}{/snippet}
     <div class="have" data-card={r.keptFor ? "liches" : undefined}><b class="mark qty">×{r.total}</b>{#if r.extras}<span class="dim small" title={r.keptFor ?? "Beyond your best copy and one to give away"}>{r.extras} spare</span>{:else if r.keptFor}<span class="dim small" title={r.keptFor}>kept, for liches</span>{/if}</div>
     <!-- Always there, empty when every copy is unranked, so cards side by side line up. -->
-    <div class="ranks">{#each r.ranks.filter((x) => x.rank > 0) as x (x.rank)}<span class="rk">R{x.rank}{x.count > 1 ? ` ×${x.count}` : ""}</span>{/each}{#if r.usedUp}<span class="rk" title={USED_UP}>+{r.usedUp} used up</span>{/if}</div>
+    <div class="ranks">{#each r.ranks.filter((x) => x.rank > 0) as x (x.rank)}<span class="rk">R{x.rank}{x.count > 1 ? ` ×${x.count}` : ""}</span>{/each}{#if r.usedUp}<span class="rk" title={usedNote(r)}>+{r.usedUp} {usedWords(r)}</span>{/if}</div>
     <div class="prices">
       <span><span class="register">Each</span><P v={r.price} dim /></span>
       {#if r.extras}{#if worth(r) != null && !tradeWorthy(r)}<span class="dim small" title="Not worth a trade under {minPlat}p (set on Prime parts): {Math.round(each(r)! * 10) / 10}p a copy, {Math.min(r.extras, 6)} in one trade at most"><span class="register">Spares</span> under {minPlat}p a trade</span>{:else}<span title="No more copies than the market takes in a month"><span class="register">Spares</span><P v={worth(r)} /></span>{/if}{/if}
@@ -173,7 +178,7 @@
 {#snippet detail(r: ModRow)}
   <UpgradeDetail {model} name={r.name} unique={r.unique} ranks={r.ranks} tradable={r.tradable}>
     {#if r.keptFor}<p class="small dim">{r.keptFor}.</p>{/if}
-    {#if r.usedUp}<p class="small dim">{r.usedUp} more used up, not counted in the {r.total}. {USED_UP}.</p>{/if}
+    {#if r.usedUp}<p class="small dim">{r.usedUp} more {usedWords(r)}, not counted in the {r.total}. {usedNote(r)}.</p>{/if}
     {#if r.extras > 0}<p class="small dim">{r.extras} spare, beyond your best copy and one to give away{#if r.tradable}&nbsp;· <ListButton {model} name={r.name} req={listReq(r)} label="Sell spares" />{/if}</p>{/if}
   </UpgradeDetail>
 {/snippet}
