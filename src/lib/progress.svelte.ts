@@ -15,7 +15,7 @@ let scrollTimer: ReturnType<typeof setTimeout> | undefined;
  * pages catching up; pane.svelte.ts, `holdBackground`) waits until it has stopped, so none of it
  * lands in a frame of the scroll. Drawing ahead in sight goes on: it doesn't wait for idle time.
  */
-function holdWhileScrolling() {
+export function holdWhileScrolling() {
   scrollRelease ??= holdBackground();
   clearTimeout(scrollTimer);
   scrollTimer = setTimeout(() => {
@@ -130,6 +130,8 @@ export function inView(
 }
 
 let quietly = false;
+/** Whether what's drawn now is drawn in the background (`inBackground`): nobody is looking at it yet. */
+export const drawingQuietly = () => quietly;
 /** Rows a list drawn in the background (a page or a view out of sight) draws at first. */
 const BACKGROUND_FIRST = 6;
 /**

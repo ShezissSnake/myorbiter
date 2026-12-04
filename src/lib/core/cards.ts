@@ -1,26 +1,17 @@
-// How many cards a long card grid (ui/Browse.svelte) shows. Only the cards a grid shows are drawn,
-// so the two numbers here are what a long list costs:
-// - in sight, `cardsAhead`: as the page scrolls, the cards down to the screen's bottom and a screen
-//   and a half more, so a scroll finds the next cards already there. They're drawn a few at a time
-//   in idle moments (progress.svelte.ts), the ones in sight at once.
-// - once its page is left, `cardsToKeep`: the cards down to where the player was and those drawn
-//   ahead of it, and no further, so a page left with hundreds drawn below the screen doesn't carry
-//   them through every switch. Coming back shows the same cards in the same place and draws none:
-//   everything above, on and just below the screen stays.
-// Whole rows always, so a fold never leaves a short row at the bottom of the screen.
-
-export interface CardsAt {
-  /** The cards the list has. */
-  total: number;
-  /** The cards it shows now. */
-  shown: number;
-  /** The cards from the list's start to just past the screen's bottom (progress.svelte.ts, `inView`). */
-  reach: number;
-  /** Cards a row. */
-  perRow: number;
-  /** Cards a screen holds. */
-  screenful: number;
-}
+// Which cards a long card grid (ui/Browse.svelte) draws. Only the rows in and near the window are
+// drawn; the rows above and below them keep their room (the grid's padding), so the scroll bar is
+// as long as the whole list and a list costs the same however far it has been scrolled. The
+// numbers here are that window, in rows:
+// - `rowHeights`, `rowTops`: each row's height, measured where it has been drawn (a row as tall as
+//   its tallest card) and guessed from the rows measured so far where it hasn't; and from those,
+//   where each row starts.
+// - `rowsNear`: the rows on the screen, half a screen above them and a screen below; `rowsInSight`:
+//   those on the screen only, drawn first.
+// - `stepToward`: what's drawn moves to the rows wanted a few rows at a time, the rows on the
+//   screen at once.
+// - `drawPlan`: the rows drawn as runs (the window, and the row holding the card Tab lands on,
+//   kept wherever it is), with the room before, between and after them.
+// Whole rows always: a run that stops mid-row would let the next run's cards slide into its gaps.
 
 /** `n` cards rounded up to whole rows of `perRow`. */
 export function wholeRows(n: number, perRow: number): number {
@@ -28,44 +19,142 @@ export function wholeRows(n: number, perRow: number): number {
   return Math.ceil(Math.max(0, n) / per) * per;
 }
 
-/**
- * The cards a grid in sight shows: down to `reach` and `ahead` screens more, in whole rows, never
- * fewer than it shows already (a list in sight never folds) and never more than it has. `more`:
- * the end of what's drawn came near anyway (the marker under the cards, a fallback for a grid not
- * measured yet): a screen more than it shows, at least a row; but only once the cards `drawn` so far
- * are all it shows. The marker sits under the cards drawn, so it stays near while they're still
- * coming, and adding more each time it's seen then ran ahead to the whole list. Not `scrolled` (a
- * page shown again, a first measure): only the cards in sight, so a page switch draws no more than
- * the screen shows; the rest come with the first scroll.
- */
-export function cardsAhead(
-  { total, shown, reach, perRow, screenful }: CardsAt,
-  { ahead = 1.5, more = false, drawn = shown, scrolled = true }: { ahead?: number; more?: boolean; drawn?: number; scrolled?: boolean } = {},
-): number {
-  let goal = wholeRows(reach + (scrolled ? ahead * screenful : 0), perRow);
-  if (more && drawn >= shown) goal = Math.max(goal, wholeRows(shown + Math.max(screenful, perRow, 1), perRow));
-  return Math.max(shown, Math.min(total, goal));
+/** Rows `[from, to)`. */
+export interface Span {
+  from: number;
+  to: number;
 }
 
 /**
- * The cards a grid keeps once its page is left: down to `reach` (where the player was) and the
- * `ahead` screens `cardsAhead` draws below it, so coming back draws nothing more; and the card at
- * index `keep` (the one with the focus, or Tab's place in the grid; -1 for none), in whole rows; at
- * least `least` (the first screenful a page opens with); never more than it shows. A grid no more
- * than `slack` screens past that keeps all it shows: folding a few screens saves little, and they'd
- * be drawn again on the next scroll.
+ * The height (px) of each of the `cards`' rows of `perRow`: a row whose every card was measured in
+ * a drawn row (`seen`, by the card's key: the height of the row it was in) is as tall as the
+ * tallest of those; any other is `guess` (the measured rows' average).
  */
-export function cardsToKeep(
-  { shown, reach, perRow, screenful }: Pick<CardsAt, "shown" | "reach" | "perRow" | "screenful">,
-  keep = -1,
-  least = 24,
-  { ahead = 1.5, slack = 4 }: { ahead?: number; slack?: number } = {},
-): number {
-  const base = Math.max(least, wholeRows(reach + ahead * screenful, perRow), keep >= 0 ? wholeRows(keep + 1, perRow) : 0);
-  return shown - base < slack * screenful ? shown : Math.min(shown, base);
+export function rowHeights(cards: number, perRow: number, keyAt: (i: number) => string, seen: ReadonlyMap<string, number>, guess: number): number[] {
+  const per = Math.max(1, Math.floor(perRow) || 1);
+  const rows = Math.ceil(Math.max(0, cards) / per);
+  const out = new Array<number>(rows);
+  for (let r = 0; r < rows; r++) {
+    let h = 0;
+    for (let i = r * per; i < Math.min(cards, (r + 1) * per); i++) {
+      const s = seen.get(keyAt(i));
+      if (s == null) {
+        h = -1;
+        break;
+      }
+      h = Math.max(h, s);
+    }
+    out[r] = h < 0 ? guess : h;
+  }
+  return out;
 }
 
-/** The cards a grid shows after the next slice of a fold toward `keep`: `slice` fewer (at least one), never fewer than `keep`. */
-export function foldStep(shown: number, keep: number, slice: number): number {
-  return shown <= keep ? shown : Math.max(keep, shown - Math.max(1, Math.floor(slice) || 1));
+/**
+ * Where each row starts (px from the list's top), the gap between rows counted with the row above
+ * it: `tops[r]` for row r, and `tops[rows]` the whole list with one gap more.
+ */
+export function rowTops(heights: readonly number[], gap: number): number[] {
+  const tops = new Array<number>(heights.length + 1);
+  tops[0] = 0;
+  for (let r = 0; r < heights.length; r++) tops[r + 1] = tops[r] + Math.max(0, heights[r]) + Math.max(0, gap);
+  return tops;
+}
+
+/** The whole list's height (px): its rows and the gaps between them. */
+export const listHeight = (tops: readonly number[], gap: number) => (tops.length > 1 ? tops[tops.length - 1] - Math.max(0, gap) : 0);
+
+/** The row that `y` (px from the list's top) falls in, the gap under a row counted as that row's; clamped to the list. */
+export function rowAt(tops: readonly number[], y: number): number {
+  const rows = tops.length - 1;
+  if (rows <= 0) return 0;
+  let lo = 0;
+  let hi = rows - 1;
+  // The last row whose top is at or above y.
+  while (lo < hi) {
+    const m = (lo + hi + 1) >> 1;
+    if (tops[m] <= y) lo = m;
+    else hi = m - 1;
+  }
+  return lo;
+}
+
+/**
+ * The rows any part of which is between `top` and `top + height` (px from the list's top: the
+ * window, `top` past 0 once the list's top has scrolled above it). Empty when the list is wholly
+ * above or below.
+ */
+export function rowsInSight(tops: readonly number[], top: number, height: number): Span {
+  const rows = tops.length - 1;
+  if (rows <= 0 || top + height <= 0 || top >= tops[rows]) return { from: 0, to: 0 };
+  return { from: rowAt(tops, Math.max(0, top)), to: rowAt(tops, top + Math.max(0, height) - 0.5) + 1 };
+}
+
+/**
+ * The rows to draw for a window `height` px tall at `top`: those in sight, `above` screens over
+ * them and `below` screens under them, so a scroll finds the next rows there. A list that starts
+ * below the window: its first rows, as far as `below` screens past the window's foot. At least one
+ * row while the list has any.
+ */
+export function rowsNear(tops: readonly number[], top: number, height: number, { above = 0.5, below = 1 }: { above?: number; below?: number } = {}): Span {
+  const rows = tops.length - 1;
+  if (rows <= 0) return { from: 0, to: 0 };
+  const h = Math.max(0, height);
+  const a = Math.max(0, top - above * h);
+  const b = Math.max(a, top + h + below * h);
+  if (b <= 0) return { from: 0, to: 1 };
+  const from = Math.min(rows - 1, rowAt(tops, a));
+  return { from, to: Math.max(from + 1, Math.min(rows, rowAt(tops, b - 0.5) + 1)) };
+}
+
+/**
+ * The rows to draw now on the way from `drawn` to `want`: all of `sight` (the rows on the screen)
+ * at once, those of `drawn` that are still wanted, and `step` more rows a side toward `want`, as
+ * one run (never with a hole in it). Drawn rows with none of the screen's among them (a jump: the
+ * scroll bar dragged, End pressed) are dropped for the screen's rows. Never past `want`.
+ */
+export function stepToward(drawn: Span, want: Span, sight: Span, step: number): Span {
+  const s = sight.to > sight.from ? { from: Math.max(sight.from, want.from), to: Math.min(sight.to, want.to) } : { from: want.from, to: want.from };
+  const keep = { from: Math.max(drawn.from, want.from), to: Math.min(drawn.to, want.to) };
+  // What's drawn and the screen's rows, as one run: when they don't meet, the screen's rows alone.
+  let from: number;
+  let to: number;
+  if (keep.to > keep.from && (s.to <= s.from || (keep.from <= s.to && s.from <= keep.to))) {
+    from = s.to > s.from ? Math.min(keep.from, s.from) : keep.from;
+    to = s.to > s.from ? Math.max(keep.to, s.to) : keep.to;
+  } else if (s.to > s.from) {
+    from = s.from;
+    to = s.to;
+  } else {
+    from = want.from;
+    to = Math.min(want.to, want.from + Math.max(1, step));
+    return { from, to };
+  }
+  const n = Math.max(0, Math.floor(step));
+  return { from: Math.max(want.from, from - n), to: Math.min(want.to, to + n) };
+}
+
+/** One run of drawn rows, and the room (px) between the run before it (or the list's top) and its first row. */
+export interface Run extends Span {
+  skip: number;
+}
+
+/**
+ * The rows drawn, as runs in order (the window, and `pin`: the row of the card Tab lands on, kept
+ * drawn wherever it is; -1 for none), each with the room before it; and the room under the last.
+ * Room is in px: the skipped rows and their gaps, as `rowTops` gives them. The grid lays the runs
+ * out with its own gap between rows, so the room before a later run is the rows it skips only.
+ */
+export function drawPlan(tops: readonly number[], spans: readonly Span[], gap: number): { runs: Run[]; under: number } {
+  const rows = tops.length - 1;
+  const sorted = spans.filter((s) => s.to > s.from && s.from < rows).map((s) => ({ from: Math.max(0, s.from), to: Math.min(rows, s.to) })).sort((a, b) => a.from - b.from);
+  const merged: Span[] = [];
+  for (const s of sorted) {
+    const last = merged[merged.length - 1];
+    if (last && s.from <= last.to) last.to = Math.max(last.to, s.to);
+    else merged.push({ ...s });
+  }
+  const runs = merged.map((s, i) => ({ ...s, skip: tops[s.from] - (i ? tops[merged[i - 1].to] : 0) }));
+  const end = merged.length ? merged[merged.length - 1].to : 0;
+  const under = merged.length ? Math.max(0, tops[rows] - tops[end]) : listHeight(tops, gap);
+  return { runs, under };
 }
