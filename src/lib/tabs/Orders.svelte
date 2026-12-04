@@ -252,6 +252,11 @@
 
   /** The item's first variant: a listing that names none is that one (core/market.ts › typedFloor). */
   const firstVariant = (o: MyOrder) => mkt.item(o.itemId)?.subtypes?.[0] ?? null;
+  /**
+   * A buy order's rank and variant: one that names no variant, of an item that has several, is
+   * the first, and says so, so two buy orders for one relic at different refinements differ.
+   */
+  const buyLabel = (o: MyOrder) => rankLabel({ rank: o.rank, subtype: o.subtype ?? ((mkt.item(o.itemId)?.subtypes?.length ?? 0) > 1 ? firstVariant(o) : null) });
   /** The floor typed for this listing (core/market.ts › typedFloor); one it falls back on shows in the placeholder, as the plan counts it. */
   const floorOf = (o: MyOrder) => typedFloor(settings.floors, o, firstVariant(o));
   /** Listings whose Floor field refused the last value typed (over the limit), by order id. */
@@ -914,9 +919,10 @@
   <!-- The figures you trade by, one tile each: the headline figures, so vessels (pass 2, §8). -->
   {#if mkt.linked}
     {@const hiddenN = orders.filter((o) => !o.visible).length}
-    {@const allowed = LISTING_LIMIT - mkt.otherOrders}
+    <!-- One count for the vessel, the note and the tooltip: a buy order whose post got no answer yet takes a place too. -->
+    {@const allowed = LISTING_LIMIT - mkt.otherOrders - mkt.buyHeld}
     <section class="tiles" aria-label="Your trading">
-      <div class="tile" title={`Listings: ${orders.length} of the ${allowed} warframe.market allows you here (${LISTING_LIMIT} in all, less your other orders), ${hiddenN} hidden`}>
+      <div class="tile" title={`Listings: ${orders.length} of the ${allowed} warframe.market allows you here (${LISTING_LIMIT} in all, less your buy orders${mkt.buyHeld ? ", and a buy order whose post got no answer yet" : ""}), ${hiddenN} hidden`}>
         <span class="register">Listings</span>
         <div class="fv"><span class="mark fig" class:gold={mkt.room <= 0}>{orders.length}</span>
           <Vessel key="orders.listings" max={allowed} parts={[{ value: orders.length - hiddenN, label: "shown", tone: "var(--platinum)" }, { value: hiddenN, label: "hidden", tone: "var(--platinum-deep)" }]} label="Listings of those allowed" /></div>
@@ -1393,7 +1399,7 @@
             {@const it = mkt.item(o.itemId)}
             {@const nm = it?.name ?? o.itemId}
             <li out:leave animate:flip>
-              <Named file={model.imageOf(it?.name ?? "")} name={it?.name ?? o.itemId} size={26}>{#if o.rank != null}<span class="tag">R{o.rank}</span>{/if}{#if !o.visible}<span class="tag">hidden</span>{/if}</Named>
+              <Named file={model.imageOf(it?.name ?? "")} name={it?.name ?? o.itemId} size={26}>{#if buyLabel(o)}<span class="tag">{buyLabel(o)}</span>{/if}{#if !o.visible}<span class="tag">hidden</span>{/if}</Named>
               <span class="dim small">wants {o.quantity}</span>
               {@render rowStatus(o.id)}
               <P v={o.platinum} />
