@@ -129,18 +129,24 @@
     [...list].sort((a, b) => Number(a.isStorm) - Number(b.isStorm) || Number(a.isHard) - Number(b.isHard) || Number(a.tier === "Omnia") - Number(b.tier === "Omnia") || a.expiry.localeCompare(b.expiry));
   const rareOf = (r: RelicRow) => r.rewards.find((x) => x.rarity === "Rare")?.name;
 
+  // Widths for the smallest window (900×500, the table at about 760 px): the relic's picture and
+  // name ("Requiem III"), the Resurgence tag and a gain with its percent each fit their column.
+  // Owned takes one refinement a line there (Owned.svelte), and needs its fifth of the table where
+  // it goes back to one line (from 1100 px of room, 1366×768: "11 intact · 3 radiant"). With
+  // Details on, the two minor columns take their room out of the others, and Owned keeps one
+  // refinement a line until the wide flag (see .ownedcell below). The chevron keeps what is left.
   const columns: Column<RelicRow>[] = $derived([
-    { key: "base", width: "15%", label: "Relic", value: (r) => r.base, sortValue: (r) => {
+    { key: "base", width: "18.5%", label: "Relic", value: (r) => r.base, sortValue: (r) => {
       // "Axi A22" → era order, then letter, then the number padded: A2 < A10 < A22 < B1.
       const [, letter = "", num = "0"] = r.base.split(" ")[1]?.match(/^([A-Za-z]*)(\d*)$/) ?? [];
       return `${ERAS.indexOf(r.era as (typeof ERAS)[number])}${letter}${num.padStart(3, "0")}`;
     }, defaultDesc: false, cell: baseCell },
-    { key: "owned", width: "21%", label: "Owned", value: (r) => r.total, cell: ownedCell, align: "right" },
-    { key: "vault", width: "11%", label: "Vault", value: (r) => (r.resurgence ? "resurgence" : r.vaulted ? "vaulted" : "farmable"), cell: vaultCell, defaultDesc: false },
-    { key: "need", width: "13%", label: "Parts you need", value: (r) => r.neededCount || null, align: "right", title: "Rewards that are parts of something you haven't built or mastered (or of a weapon made from it: Akbronco Prime takes two Bronco Primes), and you don't have enough of yet" },
-    { key: "evI", width: "8%", label: squad === 1 ? "Intact" : "Intact ×4", value: evI, align: "right", cell: evICell, title: squad === 1 ? "Average platinum from one crack of the intact relic" : "Average platinum of the best of four intact cracks (a radshare where everyone brings this relic)" },
-    { key: "evR", width: "8%", label: squad === 1 ? "Radiant" : "Radiant ×4", value: evR, align: "right", cell: evRCell, title: squad === 1 ? "Average platinum from one crack of the radiant relic" : "Average platinum of the best of four radiant cracks" },
-    { key: "gain", width: "12%", label: "Radiant gain", value: gain, align: "right", cell: gainCell, title: "How much more a radiant crack is worth than an intact one, on average. Refining costs 100 Void Traces." },
+    { key: "owned", width: "19%", label: "Owned", value: (r) => r.total, cell: ownedCell, align: "right" },
+    { key: "vault", width: "15%", label: "Vault", value: (r) => (r.resurgence ? "resurgence" : r.vaulted ? "vaulted" : "farmable"), cell: vaultCell, defaultDesc: false },
+    { key: "need", width: "8%", label: "Parts you need", value: (r) => r.neededCount || null, align: "right", title: "Rewards that are parts of something you haven't built or mastered (or of a weapon made from it: Akbronco Prime takes two Bronco Primes), and you don't have enough of yet" },
+    { key: "evI", width: "8.5%", label: squad === 1 ? "Intact" : "Intact ×4", value: evI, align: "right", cell: evICell, title: squad === 1 ? "Average platinum from one crack of the intact relic" : "Average platinum of the best of four intact cracks (a radshare where everyone brings this relic)" },
+    { key: "evR", width: "8.5%", label: squad === 1 ? "Radiant" : "Radiant ×4", value: evR, align: "right", cell: evRCell, title: squad === 1 ? "Average platinum from one crack of the radiant relic" : "Average platinum of the best of four radiant cracks" },
+    { key: "gain", width: "13%", label: "Radiant gain", value: gain, align: "right", cell: gainCell, title: "How much more a radiant crack is worth than an intact one, on average. Refining costs 100 Void Traces." },
     { key: "ducats", width: "7%", minor: true, label: "Avg ducats", value: (r) => r.evDucatsIntact || null, align: "right", cell: ducatCell },
     { key: "relicPrice", width: "7%", minor: true, label: "Sell relic", value: (r) => r.relicPrice, align: "right", cell: relicPriceCell, title: "warframe.market price of the intact relic" },
     { key: "list", width: "6%", label: "", value: () => null, cell: listCell, sortable: false, align: "right" },
@@ -148,7 +154,7 @@
 </script>
 
 {#snippet baseCell(r: RelicRow)}<Named file={model.imageOf(r.base)} name={r.base} tint={eraTint(r.base)}>{#if forWish.has(r.base)}<span class="tag ok" title={wishTitle(r.base)}>wishlist</span>{/if}</Named>{/snippet}
-{#snippet ownedCell(r: RelicRow)}<Owned owned={r.owned} base={r.base} />{/snippet}
+{#snippet ownedCell(r: RelicRow)}<span class="ownedcell"><Owned owned={r.owned} base={r.base} /></span>{/snippet}
 {#snippet vaultCell(r: RelicRow)}<Avail v={r.resurgence ? "resurgence" : r.vaulted ? "vaulted" : "farmable"} />{/snippet}
 {#snippet evICell(r: RelicRow)}<P v={evI(r)} />{/snippet}
 {#snippet evRCell(r: RelicRow)}<P v={evR(r)} />{/snippet}
@@ -309,6 +315,11 @@
 </div></div>
 
 <style>
+  /* Owned in the table with Details on: Avg ducats and Sell relic narrow it (to about 168 px at
+     1366×768), so one refinement a line there too, as under 1100 px of room (Owned.svelte), until
+     the wide flag. Planner's and the Guide's Owned are not touched. */
+  :global(html[data-details]:not([data-room~="ge1700"])) .ownedcell :global(.owned) { white-space: normal; flex-wrap: wrap; justify-content: flex-end; row-gap: 0; }
+  :global(html[data-details]:not([data-room~="ge1700"])) .ownedcell :global(.sep) { display: none; }
   .dhead { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem 1rem; margin-bottom: .6rem; }
   .refs { display: inline-flex; gap: .8rem; font-size: .82rem; color: var(--platinum-dim); }
   .refs b { color: var(--platinum); font-family: var(--face-mark); font-size: 1rem; }

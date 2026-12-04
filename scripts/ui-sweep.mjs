@@ -36,11 +36,12 @@
 // option not chosen after a click, its row not drawn, or the page's error in its place) is printed
 // as it happens, by page and view, and fails the sweep. A page or view showing its own error ("This
 // page hit an error", App.svelte's `.pagefail`) is a finding too (pageFails); it is read after each
-// look of the walks, not in the sorting and keyboard-count visits. It goes one level deep: a row of
-// views drawn by a view it opened (a table under another tab, as Sets' Almost complete and Saving up
-// and Arcanes' Sell or dissolve) is not opened, and the summary names each. Faults on `main` that
-// only these views showed, each waiting for its fix, are listed as known and counted, not failing
-// the run (KNOWN_FAULTS); a known off-line label matches in its page's views too.
+// look of the walks, not in the sorting and keyboard-count visits. It goes two levels deep: under a
+// view opened by its tab, the Cards and Table switch drawn there is opened too ("Sets: Almost
+// complete: Table", Arcanes' Sell or dissolve); any other row of views drawn by a view it opened is
+// not opened, and the summary names each. Faults on `main` that only these views showed, each
+// waiting for its fix, are listed as known and counted, not failing the run (KNOWN_FAULTS, none
+// today); a known off-line label matches in its page's views too.
 // Exits 1 when it finds any of these.
 //
 //   npm run sweep [-- --port 1432] [-- --out <folder>] [-- --only 1280x800] [-- --coverage]
@@ -219,34 +220,12 @@ const knownOffLine = (l) => KNOWN_OFF_LINE.some((k) => k.size === l.size && (l.v
 /**
  * Faults on `main` that only the views behind a tab or switch showed, each waiting for its fix:
  * listed on every run as "known fault", counted in the summary, and not failing it. The fix that
- * settles one removes its entry. Matched by kind (clipped, keyboard), view, window size and the
- * finding's own shape; any other finding in the same view still fails the sweep.
+ * settles one removes its entry. Each entry: `{ kind, view, sizes, is }`, matched by kind (clipped,
+ * keyboard), view, window size and the finding's own shape (`is`); any other finding in the same
+ * view still fails the sweep. None today: Relics' table at the smallest window and the tables'
+ * unnamed rows, the first entries, are fixed.
  */
-const TABLE_ROW_UNNAMED = ["Relics", "Mastery", "Inventory", "Prime parts", "Sets", "Mods", "Arcanes", "Rivens", "Browse market"];
-/** The demo's relics whose name Relics' table cuts off at the smallest window: each name's four boxes. */
-const RELIC_NAMES_CUT = ["Meso N11", "Meso N2", "Meso D9", "Meso K9", "Meso Y2", "Requiem I", "Requiem III", "Requiem IV"].flatMap((n) =>
-  ["span.named", "span.txt", "span.line", "span.name-mark.keep"].map((el) => [`${el} "${n}"`, `td "${n}"`]),
-);
-const RESURGENCE_CUT = [`span.cart.resurgence "Vaulted, but Varzia has it in Prime Resurgence right now"`, `td "Resurgence"`];
-/** Relics' table cut off, as found on `main`: each element by the cell that cuts it, by window size. */
-const RELICS_TABLE_CUT = {
-  "900×500": [
-    ...RELIC_NAMES_CUT,
-    RESURGENCE_CUT,
-    [`span.cart.farmable "At least one relic that drops it is in the current drop tabl"`, `td "Farmable"`],
-    [`span.gain.big "+5.2100%"`, `td.right "+5.2100%"`],
-    [`span.pct "100%"`, `td.right "+5.2100%"`],
-  ],
-  "1280×800": [RESURGENCE_CUT],
-};
-const KNOWN_FAULTS = [
-  // Waiting for its fix: Relics' table is too narrow at the smallest window for its relic names, its
-  // Resurgence and Farmable tags and a gain figure, which its cells cut off (and the Resurgence tag at
-  // 1280×800). Only these elements, by these cells: any other cut-off in the view fails the sweep.
-  { kind: "clipped", view: "Relics: Table", sizes: Object.keys(RELICS_TABLE_CUT), is: (f) => f.kind === "cut off" && RELICS_TABLE_CUT[f.size].some(([el, by]) => f.element === el && f.by === by) },
-  // Waiting for its fix: a table's clickable row (ui/Table.svelte) takes focus with no accessible name.
-  ...TABLE_ROW_UNNAMED.map((page) => ({ kind: "keyboard", view: `${page}: Table`, sizes: ["1280×800"], is: (f) => /^tr(\.[\w-]+)*\.clickable in table\b/.test(f.element) && f.reason === "no accessible name" })),
-];
+const KNOWN_FAULTS = [];
 /** Known faults passed over this run, for the summary. */
 const knownPassed = [];
 /** Whether a finding of a kind is a known fault (KNOWN_FAULTS); noted if it is. */
@@ -1272,25 +1251,24 @@ async function pageFails(p, size, view) {
   console.log(`PAGE ERROR ${size.w}×${size.h} ${view}: the page shows "This page hit an error"`);
 }
 
-/** The rows of views drawn only by a view this sweep opened (one level only): not opened, named in the summary. */
+/** The rows of views drawn only by a view this sweep opened and not opened by it: named in the summary. */
 const viewsNotFollowed = new Set();
 /**
  * Runs in the page: the rows of views drawn now in `within` (a tab row, or a radio group whose
- * options are a pair of VIEW_SWITCHES) that aren't marked as the starting view's, by name; with
- * `mark`, marks them as the starting view's. With `anySwitch` (a view opened by its tab), every
- * switch drawn counts, the starting view's too: under another tab its other view (Sets' Almost
- * complete as a table) is another view, which this walk doesn't open. The row being opened is left out.
+ * options are a pair of VIEW_SWITCHES) that aren't marked as the starting view's, nor as opened
+ * under a tab (`data-sweep-seen`), by name; with `mark`, marks them as the starting view's. The
+ * row being opened is left out.
  */
-function newViewRows({ within, switches, mark, anySwitch = false }) {
+function newViewRows({ within, switches, mark }) {
   const text = (e) => (e?.textContent ?? "").replace(/\s+/g, " ").trim();
   const shown = (e) => e.getClientRects().length > 0 && getComputedStyle(e).visibility === "visible";
   const rows = [];
   for (const row of document.querySelectorAll(`${within} [role=tablist], ${within} [role=radiogroup]`)) {
-    if (row.hasAttribute("data-sweep-row") || !shown(row)) continue;
+    if (row.hasAttribute("data-sweep-row") || row.hasAttribute("data-sweep-seen") || !shown(row)) continue;
     const names = [...row.querySelectorAll("[role=tab], [role=radio]")].map((o) => (!text(o) && o.getAttribute("aria-label")) || text(o));
     const isSwitch = row.getAttribute("role") === "radiogroup";
     if (isSwitch && !switches.some((s) => s.length === names.length && s.every((x, i) => x === names[i]))) continue;
-    if (row.hasAttribute("data-sweep-start") && !(anySwitch && isSwitch)) continue;
+    if (row.hasAttribute("data-sweep-start")) continue;
     if (mark) row.setAttribute("data-sweep-start", "");
     rows.push(row.getAttribute("aria-label") || names.join("/"));
   }
@@ -1320,8 +1298,11 @@ function optionsOf(group, { option, chosen }) {
  * "<page>: <view>". A view counts as opened once its option shows as chosen and, after the page
  * has had its time to draw, no page error shows in its place; then the starting option is picked
  * again, so the rest of the walk sees the page as before (a list page's layout is kept per page in
- * localStorage, `orbiter-layout-<id>`). A view that doesn't come is listed by page and view. One
- * level only: a row drawn by one of these views isn't opened, and is named in the summary.
+ * localStorage, `orbiter-layout-<id>`). A view that doesn't come is listed by page and view. Under
+ * a view opened by its tab, each view switch drawn there (the starting view's own too: under
+ * another tab it lists other rows, as on Sets) is opened in turn, its views named
+ * "<page>: <tab>: <view>" (Sets: Almost complete: Table). Two levels only: a row drawn by a view
+ * opened by a switch, or a tab row drawn under a tab, isn't opened, and is named in the summary.
  */
 async function pageViews(p, size, page, look, within = ".pane.shown") {
   const began = Date.now();
@@ -1330,61 +1311,86 @@ async function pageViews(p, size, page, look, within = ".pane.shown") {
     await p.evaluate(newViewRows, { ...rows, mark: true });
     for (const role of VIEW_ROLES) {
       const groups = p.locator(`${within} [role=${role.group}]`);
-      for (let g = 0, n = await groups.count(); g < n; g++) {
-        const group = groups.nth(g);
-        const named = await group.evaluate(optionsOf, role);
-        if (role.switches && !VIEW_SWITCHES.some((s) => s.length === named.length && s.every((x, i) => x === named[i].name))) continue;
-        const row = (await group.getAttribute("aria-label")) ?? named.map((o) => o.name).join("/");
-        if (!(await group.isVisible())) {
-          viewMissed(size, page, `${page}: its row ${row}`, "isn't drawn");
-          continue;
-        }
-        // The row is marked while its views are opened: the rows drawn can change with the view.
-        await group.evaluate((e) => e.setAttribute("data-sweep-row", ""));
-        const options = p.locator(`[data-sweep-row] [role=${role.option}]`);
-        const start = named.findIndex((o) => o.on);
-        // Picks one option and waits for it to show as chosen (Tabs.svelte and Seg.svelte change the view a frame later).
-        const pick = async (i) => {
-          await options.nth(i).click({ timeout: 5000 });
-          for (let t = 0; t < 20; t++) {
-            if ((await options.nth(i).getAttribute(role.chosen)) === "true") return true;
-            await pause(p, 100);
-          }
-          return false;
-        };
-        for (const [i, o] of named.entries()) {
-          if (i === start) continue;
-          const view = `${page}: ${o.name}`;
-          if (!(await pick(i).catch(() => false))) {
-            viewMissed(size, page, view, "didn't show as chosen after its click");
-            continue;
-          }
-          await pause(p, 2500);
-          // Drawn, or the page's error in its place (which the look lists as a finding of its own too).
-          if (await failsNow(p)) viewMissed(size, page, view, "shows the page's error instead");
-          else viewsOpened.set(page, (viewsOpened.get(page) ?? 0) + 1);
-          await look(p, size, view);
-          // A row of views this view draws, which the walk doesn't open (one level only).
-          for (const r of await p.evaluate(newViewRows, { ...rows, mark: false, anySwitch: !role.switches })) viewsNotFollowed.add(`${view} (${r})`);
-        }
-        if (start >= 0 && named.length > 1) {
-          if (!(await pick(start).catch(() => false))) viewMissed(size, page, `${page}: ${named[start].name}`, "didn't show as chosen when picked again, so the rest of the walk may see another view");
-          await pause(p, 1500);
-        }
-        await p.locator("[data-sweep-row]").evaluateAll((els) => els.forEach((e) => e.removeAttribute("data-sweep-row")));
-      }
+      for (let g = 0, n = await groups.count(); g < n; g++) await openRow(p, size, { page, prefix: page, look, group: groups.nth(g), role, rows, depth: 0 });
     }
   } finally {
-    await p.locator("[data-sweep-start]").evaluateAll((els) => els.forEach((e) => e.removeAttribute("data-sweep-start"))).catch(() => {});
+    await p.locator("[data-sweep-start], [data-sweep-seen], [data-sweep-inner]").evaluateAll((els) => els.forEach((e) => ["data-sweep-start", "data-sweep-seen", "data-sweep-inner"].forEach((a) => e.removeAttribute(a)))).catch(() => {});
     viewsTime += Date.now() - began;
   }
+}
+
+/**
+ * Opens each option of one row of views (`group`, of `role`) other than its starting one, as
+ * pageViews says. `prefix` begins its views' names ("Sets", or "Sets: Almost complete" under a
+ * tab); `depth` is 0 for the page's own rows, 1 for a switch under a tab. The row is marked while
+ * its views are opened (`data-sweep-row`, by depth): the rows drawn can change with the view.
+ */
+async function openRow(p, size, { page, prefix, look, group, role, rows, depth }) {
+  const named = await group.evaluate(optionsOf, role);
+  if (role.switches && !VIEW_SWITCHES.some((s) => s.length === named.length && s.every((x, i) => x === named[i].name))) return;
+  const row = (await group.getAttribute("aria-label")) ?? named.map((o) => o.name).join("/");
+  if (!(await group.isVisible())) {
+    viewMissed(size, page, `${prefix}: its row ${row}`, "isn't drawn");
+    return;
+  }
+  await group.evaluate((e, d) => e.setAttribute("data-sweep-row", String(d)), depth);
+  const options = p.locator(`[data-sweep-row='${depth}'] [role=${role.option}]`);
+  const start = named.findIndex((o) => o.on);
+  // Picks one option and waits for it to show as chosen (Tabs.svelte and Seg.svelte change the view a frame later).
+  const pick = async (i) => {
+    await options.nth(i).click({ timeout: 5000 });
+    for (let t = 0; t < 20; t++) {
+      if ((await options.nth(i).getAttribute(role.chosen)) === "true") return true;
+      await pause(p, 100);
+    }
+    return false;
+  };
+  for (const [i, o] of named.entries()) {
+    if (i === start) continue;
+    const view = `${prefix}: ${o.name}`;
+    if (!(await pick(i).catch(() => false))) {
+      viewMissed(size, page, view, "didn't show as chosen after its click");
+      continue;
+    }
+    await pause(p, 2500);
+    // Drawn, or the page's error in its place (which the look lists as a finding of its own too).
+    if (await failsNow(p)) viewMissed(size, page, view, "shows the page's error instead");
+    else viewsOpened.set(page, (viewsOpened.get(page) ?? 0) + 1);
+    await look(p, size, view);
+    // Under a tab: each view switch drawn there, the starting view's own included, opened in turn.
+    if (depth === 0 && !role.switches) {
+      const radio = VIEW_ROLES.find((r) => r.switches);
+      const switches = p.locator(`${rows.within} [role=${radio.group}]:not([data-sweep-row])`);
+      const inner = [];
+      for (let j = 0, n = await switches.count(); j < n; j++) {
+        if (!(await switches.nth(j).isVisible())) continue;
+        await switches.nth(j).evaluate((e, j) => e.setAttribute("data-sweep-inner", String(j)), j);
+        inner.push(j);
+      }
+      for (const j of inner) {
+        const sw = p.locator(`[data-sweep-inner='${j}']`);
+        // A filter's radio group is left as it is (openRow passes it over).
+        await openRow(p, size, { page, prefix: view, look, group: sw, role: radio, rows, depth: 1 });
+        await sw.evaluate((e) => e.setAttribute("data-sweep-seen", "")).catch(() => {});
+      }
+      await p.locator("[data-sweep-inner]").evaluateAll((els) => els.forEach((e) => e.removeAttribute("data-sweep-inner")));
+    }
+    // A row of views this view draws, which the walk doesn't open.
+    for (const r of await p.evaluate(newViewRows, { ...rows, mark: false })) viewsNotFollowed.add(`${view} (${r})`);
+    await p.locator("[data-sweep-seen]").evaluateAll((els) => els.forEach((e) => e.removeAttribute("data-sweep-seen")));
+  }
+  if (start >= 0 && named.length > 1) {
+    if (!(await pick(start).catch(() => false))) viewMissed(size, page, `${prefix}: ${named[start].name}`, "didn't show as chosen when picked again, so the rest of the walk may see another view");
+    await pause(p, 1500);
+  }
+  await p.locator(`[data-sweep-row='${depth}']`).evaluateAll((els) => els.forEach((e) => e.removeAttribute("data-sweep-row")));
 }
 /** The summary of the views opened by their tab or switch, of the ones that didn't open, and of page errors. */
 function tellViews() {
   const by = [...viewsOpened].map(([page, n]) => `${page} ${n}`).join(", ");
   const pages = [...new Set(viewsMissed.map((m) => m.page))];
   console.log(`${[...viewsOpened.values()].reduce((a, b) => a + b, 0)} views opened by their tab or switch (${by || "none"}), ${viewsMissed.length} not opened${pages.length ? ` (on ${pages.join(", ")})` : ""}, ${Math.round(viewsTime / 1000)} s spent on them`);
-  console.log(`${viewsNotFollowed.size} rows of views drawn by an opened view, not opened (one level only)${viewsNotFollowed.size ? `: ${[...viewsNotFollowed].join(", ")}` : ""}`);
+  console.log(`${viewsNotFollowed.size} rows of views drawn by an opened view, not opened (two levels only)${viewsNotFollowed.size ? `: ${[...viewsNotFollowed].join(", ")}` : ""}`);
   console.log(`${pageFailed.length} views showing a page's error`);
 }
 
