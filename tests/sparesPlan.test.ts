@@ -177,9 +177,10 @@ test("arcanes: maxed copies or every spare copy, Legendary ones, how many maxed 
 });
 
 test("relics: a keep number on top of the crack rule", () => {
-  const usual = of(targets(rules()), "relics");
+  // What goes: the plan also shows the relics a relic rule keeps back, as held lines (tests/sparesRelicOptions.test.ts).
+  const usual = going(of(targets(rules()), "relics"));
   assert.ok(usual.length > 0 && usual.every((t) => t.ruleText === "Beats a crack" && t.crack != null));
-  const two = of(targets(rules((r) => (r.relics.keep = 2))), "relics");
+  const two = going(of(targets(rules((r) => (r.relics.keep = 2))), "relics"));
   for (const t of two) assert.equal(t.quantity, named(usual, t.name).find((u) => u.subtype === t.subtype)!.quantity - 2, t.name);
   assert.ok(two.length < usual.length, "relics held twice or less are kept whole");
   assert.equal(of(targets(rules((r) => (r.relics.on = false))), "relics").length, 0);
@@ -295,7 +296,7 @@ test("the developer's old settings: every box ticked, keep 10 parts, sells most 
   assert.deepEqual(r, {
     ...defaultSparesRules(),
     prime: { on: true, sellAs: "setsFirst", onlyRelicsHeld: false, keep: 10 },
-    relics: { on: true, keep: 0 },
+    relics: { on: true, keep: 0, crackToo: false, newest: true, vaulted: true, needed: false },
     gear: { on: true, sellAs: "setsFirst" },
     resources: { ...defaultSparesRules().resources, on: true },
     priority: "trades",

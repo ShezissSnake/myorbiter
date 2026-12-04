@@ -24,7 +24,7 @@ import type { Model } from "./core/model";
 import { dealFromOrder, findDeals, type Deal, type FeedOrder, type Watch } from "./core/deals";
 import { recentPrice, type PricePoint } from "./core/priceTrend";
 import type { RelicMarket } from "./core/model";
-import { aboveCrack, relicCrackFor } from "./core/spares";
+import { aboveCrack, relicChoicesIn, relicCrackFor, type RelicChoices } from "./core/spares";
 import { KIND_LABEL, LISTING_LIMIT, aboveDucats, bulkPlan, cheapByMedian, ducatWorth, minimumForItem, noRoomWords, planSignature, resolve, sellTargets, neverTest, toApply, type BulkAction, type Listed } from "./core/bulk";
 import type { DucatOptions } from "./core/advice";
 import { backoff } from "./core/upkeep";
@@ -628,9 +628,29 @@ class MarketStore {
 
   /** Your ducat rate and how you crack relics, set by the app: a relic listing never goes under what a crack is worth. */
   advice: DucatOptions | null = null;
-  /** The floor a relic listing keeps: just above what a crack of it is worth. Null for anything else. */
+  /**
+   * The floor a relic listing keeps: just above what a crack of it is worth. Null for anything else,
+   * and for relics while Sell spares sells relics (its Relics row ticked, on a PC) and lets relics
+   * worth more cracked go too (or they'd never sell). On a console, whatever was saved on a PC, the
+   * crack value stays a floor: there is no Sell spares there, and its words say so.
+   */
   crackFloor(m: Model, name: string, subtype: string | null): number | null {
+    if (this.relicChoices().crackToo) return null;
     return aboveCrack(relicCrackFor(m, name, subtype, this.advice?.platPerDucat ?? 0, this.advice?.squad ?? 1));
+  }
+  /**
+   * The platform the relic choices go by: "pc" only while Settings (what decides whether Sell spares
+   * is shown) and the market read both say PC. In the moment of a switch they differ, and the side
+   * that isn't a PC holds; settings not in yet are no platform at all. Either way, the usual choices.
+   */
+  private marketPlatform(): Platform | null {
+    const set = this.rules?.platform;
+    if (!set) return null;
+    return set === "pc" ? this.platform : set;
+  }
+  /** Sell spares' relic choices as they decide outside its plan (spares.ts `relicChoicesIn`). */
+  relicChoices(): RelicChoices {
+    return relicChoicesIn(this.rules?.spares?.relics, this.marketPlatform());
   }
 
   /** The model the app shows now (set by the app): what the last check before a listing counts from. */
@@ -679,7 +699,7 @@ class MarketStore {
 
   /** What the last check counts from, for a model. */
   private guardContext(m: Model): GuardContext {
-    return { model: m, index: this.index, sell: this.rules?.sellable, advice: this.advice ?? undefined, drops: drops.recent, fullMode: this.fullMode, rules: this.rules?.spares };
+    return { model: m, index: this.index, sell: this.rules?.sellable, advice: this.advice ?? undefined, drops: drops.recent, fullMode: this.fullMode, rules: this.rules?.spares, platform: this.marketPlatform() };
   }
 
   /**
@@ -1393,6 +1413,10 @@ class MarketStore {
       // Only this sale is undone: the copies it took go back, whatever else changed meanwhile (a
       // later sale may have closed the rest on screen: then the listing comes back with these).
       const still = this.orders.find((x) => x.id === cur.id);
+      // Putting the copies back is a change on the spot too: a read that left while the close was
+      // out may predate warframe.market's handling of it, so it is dropped, and the next read kept
+      // started after this failure (Orders waits for one before a Sold that may have gone through).
+      this.localEdits++;
       if (still) this.orders = this.orders.map((x) => (x === still ? { ...x, quantity: x.quantity + n } : x));
       else this.orders = [...this.orders.slice(0, at), { ...cur, quantity: n }, ...this.orders.slice(at)];
       this.note(`${name}: couldn't mark it sold (${clean(e)})`, "warn", quiet);
@@ -1977,7 +2001,7 @@ class MarketStore {
       }
       const books = Object.fromEntries(slugs.map((sl) => [sl, got.has(sl) ? this.books[sl]?.orders : undefined]));
       this.bulk = {
-        actions: bulkPlan({ model: m, index: this.index, orders: this.orders, me, books, minPrice: s.minPrice, minByCategory: s.minByCategory, minShare: s.minShare, floors: s.floors, paused: s.paused, otherOrders: this.otherOrders, sell: s.sellable, advice, drops: drops.recent }, s.spares, targets),
+        actions: bulkPlan({ model: m, index: this.index, orders: this.orders, me, books, minPrice: s.minPrice, minByCategory: s.minByCategory, minShare: s.minShare, floors: s.floors, paused: s.paused, otherOrders: this.otherOrders, sell: s.sellable, advice, drops: drops.recent, platform: this.marketPlatform() }, s.spares, targets),
         at: Date.now(),
         books,
         skipped,
@@ -2026,7 +2050,7 @@ class MarketStore {
         throw new Error(`Nothing changed: your listings couldn't be read first (${clean(e)}). Try again in a minute.`);
       });
       // Priced from the books the plan was priced from: one that failed then isn't priced from an older copy now.
-      const fresh = bulkPlan({ model: m, index: this.index, orders: this.orders, me: this.me!, books: shown.books, minPrice: s.minPrice, minByCategory: s.minByCategory, minShare: s.minShare, floors: s.floors, paused: s.paused, otherOrders: this.otherOrders, sell: s.sellable, advice, drops: drops.recent }, s.spares, sellTargets(m, s.spares, advice, this.index, s.sellable, drops.recent));
+      const fresh = bulkPlan({ model: m, index: this.index, orders: this.orders, me: this.me!, books: shown.books, minPrice: s.minPrice, minByCategory: s.minByCategory, minShare: s.minShare, floors: s.floors, paused: s.paused, otherOrders: this.otherOrders, sell: s.sellable, advice, drops: drops.recent, platform: this.marketPlatform() }, s.spares, sellTargets(m, s.spares, advice, this.index, s.sellable, drops.recent));
       if (planSignature(toApply(fresh, shown.skipped, never)) !== planSignature(toApply(shown.actions, shown.skipped, never))) {
         this.bulk = { actions: fresh, at: shown.at, books: shown.books, skipped: shown.skipped };
         this.note("Your inventory or listings changed since the plan: here is the updated plan. Look it over and apply again.", "warn");

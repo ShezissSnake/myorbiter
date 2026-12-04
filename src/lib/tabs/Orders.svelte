@@ -19,7 +19,7 @@
   import { unchangedWhy } from "../core/willSet";
   import { AUTO_REP_LINE, AUTO_REP_SHORT, AUTO_TRADES_LINE, AUTO_TRADES_SHORT, LAST_COPY_LINE } from "../core/automation";
   import { SYNC_READS_NOW } from "../core/fullModeOff";
-  import { AUTO_FLOOR_SHARE, AUTO_LIMITS, AUTO_LIMITS_CONSOLE } from "../core/approved";
+  import { AUTO_FLOOR_SHARE, AUTO_LIMITS, AUTO_LIMITS_CONSOLE, CRACK_FLOOR_UNLESS } from "../core/approved";
   import { EVERY_CHOICES, everyWords, nextCheckShown, nextCheckWhy, whenWords } from "../core/schedule";
   import { arcaneRows, saveForSets, spareOf } from "../core/views";
   import { drops } from "../drops.svelte";
@@ -49,8 +49,8 @@
   import { rivens } from "../rivenStore.svelte";
   import type { MyAuction, RivenAuction } from "../core/rivens";
   import { estimateListed } from "../core/rivenModel";
-  import { copiesLeftToSend, markTradeSale, soldAfterUnmarked, soldAnswers, soldQuestion, type SoldListing } from "../core/soldMarks";
-  import { soldAnswered, soldStayed, soldWaitOver, withSoldOut, withSoldWaiting } from "../core/soldOut";
+  import { copiesLeftToSend, markTradeSale, readAnswers, SOLD_MAYBE, soldAfterUnmarked, soldAnswers, soldChecked, soldDoubtWords, soldQuestion, tradesMarked, type SoldListing } from "../core/soldMarks";
+  import { soldAnswered, soldFailure, soldStayed, soldWaitOver, withSoldOut, withSoldWaiting } from "../core/soldOut";
   import { SOLD_WAIT, SoldWaits, sendRecorded } from "../soldWait.svelte";
   import { RowWork, soldOnRow, type RowWords } from "../rowWork.svelte";
   import { SvelteSet } from "svelte/reactivity";
@@ -67,6 +67,8 @@
   const removeFill = () => (mkt.op === "Removing every listing" && mkt.progress?.total ? mkt.progress.done / mkt.progress.total : null);
   const removeCount = () => (mkt.op === "Removing every listing" && mkt.progress ? `Removing ${mkt.progress.done}/${mkt.progress.total}` : "Removing…");
   function removeAll() {
+    // A Sold that may have gone through waits for the read that tells: copies taken off now would read as that Sold gone.
+    if (rowWork.anyChecking()) return;
     void removeJob.run(async () => {
       const r = await mkt.removeAll();
       if (!r) return null;
@@ -369,10 +371,13 @@
     return why;
   }
   const rowWork: RowWork = new RowWork(rowError, undefined, (id): boolean => !!soldWaits.pending[id]);
+  const REMOVE_ALL_WAITS = "Waits while a Sold that may have gone through is checked on warframe.market: copies taken off now would look like that Sold";
   const rowBusy = rowWork.jobs;
   const rowAct = (id: string, words: RowWords, f: () => Promise<boolean | null | void>) => rowWork.act(id, words, f);
   /** A row action can be pressed: nothing you asked for is running, this row isn't working and no Sold waits on it. A timed check doesn't count. */
   const rowFree = (id: string) => !mkt.op && rowWork.free(id);
+  /** A Sold button can't be pressed: the row works, or an earlier Sold there may have gone through and the listing is still to be read again. */
+  const soldOff = (id: string) => rowBusy.busy(id) || rowWork.checking(id);
   function removeRow(o: MyOrder, buy = false) {
     if (!rowWork.free(o.id)) return;
     // A listing taken down leaves the table as warframe.market confirms it: a faded copy of its row
@@ -507,7 +512,8 @@
   function crackHeld(o: MyOrder, p: Plan): number | null {
     if (p.reason !== "floor") return null;
     const it = mkt.item(o.itemId);
-    if (!it?.tags?.includes("relic")) return null;
+    // No crack floor while Sell spares lets relics worth more cracked go too, on a PC (marketStore, crackFloor).
+    if (!it?.tags?.includes("relic") || mkt.relicChoices().crackToo) return null;
     const crack = relicCrackFor(model, it.name, o.subtype ?? it.subtypes?.[0] ?? null, mkt.advice?.platPerDucat ?? 0, mkt.advice?.squad ?? 1);
     return crack != null && aboveCrack(crack) === p.floor ? crack : null;
   }
@@ -662,9 +668,13 @@
   const thatOut = new SvelteSet<string>();
   /** A listing as the trade's-sale question compares it (soldAfterUnmarked). */
   const soldListing = (o: MyOrder): SoldListing => ({ id: o.id, name: mkt.item(o.itemId)?.name ?? "", rank: o.rank, subtype: o.subtype });
+  /** When each listing's Sold was clicked (its latest click: clicked again, the wait restarts), for the copies trades marked since. */
+  const clickedAt = new Map<string, number>();
   function recordSale(o: MyOrder, n: number, sure = false) {
-    // Not while the row works: the count at the click would be the one before that change.
-    if (n < 1 || n > o.quantity || rowWork.busy(o.id)) return;
+    // Not while the row works: the count at the click would be the one before that change. Nor
+    // while an earlier Sold there may have gone through and the listing is still to be read again:
+    // the copies on screen may be sold already.
+    if (n < 1 || n > o.quantity || rowWork.busy(o.id) || rowWork.checking(o.id)) return;
     selling = null;
     askSold = null;
     // A trade marked this listing sold minutes ago, or logged a sale of it but couldn't mark it
@@ -675,6 +685,7 @@
       askSold = { id: o.id, n, marked: q.marked, unmarked: u && { count: u.count, partner: u.partner, trades: u.trades, guess: u.guess } };
       return;
     }
+    clickedAt.set(o.id, Date.now());
     soldWaits.hold(o.id, n, o.quantity);
   }
   /** `n` sold of listing `id`, which had `from` copies at the click: its wait is up, or MyOrbiter is leaving. */
@@ -682,16 +693,41 @@
     const o = mkt.orders.find((x) => x.id === id);
     if (!o) return;
     // The game's trade log got there first while Undo was showing: it already marked copies sold
-    // (the listing shrank since you clicked) and recorded the sale. Only what's left is yours:
-    // counted now, and again right before the request, after its record's save (sendRecorded).
+    // and recorded the sale. Only what's left is yours: counted now, again right before the
+    // request, after its record's save (sendRecorded), and on Try again. The copies taken are the
+    // more of what the trades' sales say they marked since the click and the listing's fall since
+    // then (copiesToSend): copies added to the listing meanwhile don't hide a trade's marking.
     // Nothing left by then sends nothing and says nothing: a listing gone (a trade closed it, or it
-    // was removed), or a trade that marked as many copies as were clicked, the listing staying.
-    const at = from ?? o.quantity;
-    const left = () => copiesLeftToSend(mkt.orders, id, n, at);
+    // was removed), or trades that marked as many copies as were clicked, the listing staying.
+    const click = { n, at: from ?? o.quantity, since: clickedAt.get(id) ?? Date.now() };
+    const left = () => copiesLeftToSend(mkt.orders, id, n, click.at, tradesMarked(settings.sales, id, click.since));
     const send = left();
     if (send < 1) return;
-    await sendSale(o, send, left, true);
+    await sendSale(o, send, left, true, click);
   }
+  /**
+   * Waits for a read of the listings newer than the call (`mkt.ordersAt` moving on): the routine
+   * read, every 30 s (every 2 minutes while hidden, longer while warframe.market doesn't answer);
+   * none is asked for here. A read that left before a failed Sold put its copies back is dropped
+   * by the store (marketStore › sold), so the next one kept left after the failure. Only a read
+   * of the same account and platform answers (core/soldMarks.ts › readAnswers): after a change of
+   * account the row keeps checking until a read of the first one is in. `whose`: the account and
+   * platform the Sold went out on, taken as it was sent (sendSale), so a wait that begins after
+   * a sign-out still ends with a read of that account once it is signed in again.
+   */
+  const readWaits = new Set<{ seen: number | null; whose: string | null; go: () => void }>();
+  $effect(() => {
+    const at = mkt.ordersAt;
+    untrack(() => {
+      const whose = mkt.whose;
+      for (const w of [...readWaits])
+        if (readAnswers(w, at, whose)) {
+          readWaits.delete(w);
+          w.go();
+        }
+    });
+  });
+  const nextRead = (whose: string | null) => new Promise<void>((go) => readWaits.add({ seen: mkt.ordersAt, whose, go }));
   /** Sends told apart in their records (core/soldOut.ts). */
   let soldOuts = 0;
   /**
@@ -714,7 +750,7 @@
   // The window stays after all (an update that stopped: no longer on offer, its install or its restart failed): a
   // failure kept for the next start is on its row, with Try again, and isn't told again.
   onDestroy(whenStaying(() => (settings.soldOut = soldStayed(settings.soldOut ?? []))));
-  function soldOut(o: MyOrder, n: number, failed: (reason: string) => void, trade = false, recount?: () => number): Promise<Sale | null | undefined> {
+  function soldOut(o: MyOrder, n: number, failed: (reason: string) => void, trade = false, recount?: () => number, went?: (m: number, listing: MyOrder | undefined) => void): Promise<Sale | null | undefined> {
     const cur = mkt.orders.find((x) => x.id === o.id) ?? o;
     const at = Date.now();
     const key = `${o.id}|${at}|${++soldOuts}`;
@@ -723,6 +759,8 @@
     const request = (m: number) => {
       // Fewer left after the save (a trade marked some): the record says what goes.
       if (m !== n) settings.soldOut = (settings.soldOut ?? []).map((x) => (x.key === key ? { ...x, quantity: m } : x));
+      // The listing as the request goes, before the store lowers it on screen (`went`: sendSale's measure for an unclear end).
+      went?.(m, mkt.orders.find((x) => x.id === o.id));
       return mkt.sold(o, m, {
         failed: (r) => {
           why = r;
@@ -761,9 +799,7 @@
   let sending = $state<Record<string, MyOrder>>({});
   /** Listings you removed, still saying so on a faded row until it leaves. */
   let removed = $state<Record<string, MyOrder>>({});
-  function sendSale(o: MyOrder, n: number, left: () => number, fromWait: boolean) {
-    sending[o.id] = o;
-    keptPlans.set(o.id, plans.get(o.id));
+  function sendSale(o: MyOrder, n: number, left: () => number, fromWait: boolean, click: { n: number; at: number; since: number }) {
     // Only the first try comes from the wait (its record saved first, its copies counted again).
     // Try again sends at once the copies left as it is pressed (`left`, counted from the click), so
     // copies a trade from the game marked since the failure aren't marked a second time.
@@ -771,9 +807,27 @@
       delete sending[o.id];
       keptPlans.delete(o.id);
     };
+    /** The last send as it went: its copies, the listing then (count and price), when, and whose listing (the store's `whose`). */
+    let last: { count: number; quantity: number; listing: MyOrder; at: number; whose: string | null } | null = null;
+    // An unclear end (it may have gone through): the row waits for the routine read of the
+    // listings, then sends what is still owed, or offers to log what most likely went (soldOnRow).
+    const check = {
+      unclear: (why: string) => soldFailure(why) === "unclear",
+      // The account the Sold went out on: the store may have none by the time it failed.
+      read: () => nextRead(last?.whose ?? mkt.whose),
+      verdict: () => (last ? soldChecked({ orders: mkt.orders, sales: settings.sales, id: o.id, n: click.n, quantityAtClick: click.at, clickAt: click.since, sent: last.count, quantityAtSend: last.quantity, sentAt: last.at }) : { kind: "none" as const }),
+      // "Log n sold": the sale as a Sold logs it, at the price it was sent with; nothing is sent.
+      log: (k: number) => {
+        const l = last?.listing ?? o;
+        settings.sales = [{ at: last?.at ?? Date.now(), item: mkt.item(l.itemId)?.name ?? "order", rank: l.rank, quantity: k, platinum: l.platinum }, ...settings.sales].slice(0, 2000);
+      },
+    };
     return soldOnRow(rowWork, o.id, n, left, fromWait, async (count, recount) => {
+      // Set once the row has taken the Sold, never before: a row that refused it keeps no faded copy.
+      sending[o.id] = o;
+      keptPlans.set(o.id, plans.get(o.id));
       let why = "";
-      const sale = await soldOut(o, count, (r) => (why = r), false, recount);
+      const sale = await soldOut(o, count, (r) => (why = r), false, recount, (m, l) => (last = l ? { count: Math.max(1, Math.min(m, l.quantity)), quantity: l.quantity, listing: l, at: Date.now(), whose: mkt.whose } : null));
       // Nothing left to send once the record was saved (a trade from the game marked every copy, or
       // as many as were clicked, and logged its sale; or the listing is gone): the row goes back,
       // and nothing is told.
@@ -783,7 +837,7 @@
       }
       if (!sale) throw new Error(why || "warframe.market didn't take it");
       settings.sales = [sale, ...settings.sales].slice(0, 2000);
-    }, none);
+    }, none, check);
   }
   /**
    * "That sale", for a trade's sale the marking couldn't mark sold: the copies it couldn't mark
@@ -815,7 +869,8 @@
    * "Removing…", then ticked off ("✓ Sold 2", "✓ Removed"). Once the tick has been seen the row
    * leaves and the rows below close up, as Sell spares' plan lines do.
    */
-  const ghosts = $derived([...new Map([...Object.values(sending), ...Object.values(removed)].map((o) => [o.id, o])).values()].filter((o) => !mkt.orders.some((x) => x.id === o.id) && rowBusy.get(o.id).state !== "idle"));
+  // A Sold that may have gone through stays too, the listing gone, until the player acts on it ("Log n sold", Dismiss).
+  const ghosts = $derived([...new Map([...Object.values(sending), ...Object.values(removed)].map((o) => [o.id, o])).values()].filter((o) => !mkt.orders.some((x) => x.id === o.id) && (rowBusy.get(o.id).state !== "idle" || !!rowWork.doubt[o.id])));
   const ghostIds = $derived(new Set(ghosts.map((o) => o.id)));
   /** How long a ticked-off row stays before it leaves (as Sell spares' plan lines). */
   const SEEN_MS = 650;
@@ -945,10 +1000,20 @@
     <th class="sortable {cls}" {title} tabindex="0" aria-sort={sortBy.key === key ? (sortBy.desc ? "descending" : "ascending") : undefined} onclick={() => sortOn(key)} onkeydown={(e) => (e.key === "Enter" || e.key === " ") && (e.preventDefault(), sortOn(key))}>{label}{#if sortBy.key === key}<span class="arrow" aria-hidden="true">{sortBy.desc ? "▾" : "▴"}</span>{/if}</th>
   {/snippet}
 
-  <!-- A row's own work: what it's doing, then done, or why it failed with Try again. -->
+  <!-- A row's own work: what it's doing, then done, or why it failed with Try again. A Sold that
+       may have gone through says so until the player acts on it: checking (Try again waits for the
+       next read of the listings), then still listed (Try again) or gone (Log n sold). -->
   {#snippet rowStatus(id: string)}
     {@const j = rowBusy.get(id)}
-    {#if j.state !== "idle"}
+    {@const d = rowWork.doubt[id]}
+    {#if d && j.state !== "working" && j.state !== "done"}
+      <div class="rowst failed" role="status">
+        <b class="bang" aria-hidden="true">!</b><span>{SOLD_MAYBE}: {d.why.replace(/[.\s]+$/, "")}. {soldDoubtWords(d.stage, d.count)}</span>
+        {#if d.stage === "gone"}<button type="button" class="link" title="Log {d.count} sold in Sales, at the price it was sent with: nothing is sent to warframe.market" disabled={!rowFree(id)} onclick={d.log}>Log {d.count} sold</button>
+        {:else if rowWork.retryOf[id]}<button type="button" class="link" title={d.stage === "checking" ? "Waits for the next read of your listings: the Sold may have gone through" : `Send the Sold again: ${d.count}`} disabled={!rowFree(id)} onclick={rowWork.retryOf[id]}>Try again</button>{/if}
+        {#if d.stage !== "checking"}<button type="button" class="link quiet" title="Leave it as it is: nothing is sent or logged" onclick={() => rowWork.dismiss(id)}>Dismiss</button>{/if}
+      </div>
+    {:else if j.state !== "idle"}
       <div class="rowst {j.state}" role="status">
         {#if j.state === "working"}<span class="busyword">{j.phase}<i aria-hidden="true"></i></span>
         {:else if j.state === "done"}<span class="tickoff"><Check on drawn size={.95} /></span>{j.note}
@@ -1087,7 +1152,7 @@
           <section class="pg" aria-labelledby="auto-apply-h">
             <h3 class="register" id="auto-apply-h">Changing prices</h3>
             <div class="grp"><Chip bind:on={settings.auto} label="Apply automatically" title={`Off unless you turn it on. Also send the new prices to warframe.market on that timer, without asking. ${DRIFT_RULES}. ${console ? AUTO_LIMITS_CONSOLE : AUTO_LIMITS}. ${GREY_AREA}.`} onchange={(on) => { if (on) settings.autoCheck = true; }} /></div>
-            <p class="dim small why">Off unless you turn it on. It sends new prices on that timer without asking, only past a drift of {BAND_WORDS}, at most once {every(DRIFT.cooldownMs)} and {DRIFT.perDay} times a day per listing; a listing under its own floor (in its row), a relic's crack value, a Prime part's or set's ducats, or Never under is lifted to at least that at once, waiting for neither limit.</p>
+            <p class="dim small why">Off unless you turn it on. It sends new prices on that timer without asking, only past a drift of {BAND_WORDS}, at most once {every(DRIFT.cooldownMs)} and {DRIFT.perDay} times a day per listing; a listing under its own floor (in its row), a relic's crack value{console ? "" : ` (${CRACK_FLOOR_UNLESS})`}, a Prime part's or set's ducats, or Never under is lifted to at least that at once, waiting for neither limit.</p>
             <p class="dim small why">It never lowers a price under {Math.round(AUTO_FLOOR_SHARE * 100)}% of the one you last set or approved for that listing, nor under the floors below; that mark never holds back a raise, and more than halving waits for Reprice. {GREY_AREA}.</p>
             <div class="grp">
               <span class="register">Floor</span>
@@ -1222,15 +1287,15 @@
                   {@const n = selling.n}
                   {@const bad = n < 1 ? "At least 1" : n > o.quantity ? `Only ${o.quantity} listed` : null}
                   <input type="number" min="1" max={o.quantity} inputmode="numeric" class:bad value={selling.n} aria-label="How many you sold: {nm}" title={bad ?? "How many you sold"} use:focusIt oninput={(e) => selling && (selling.n = Math.round(Number(e.currentTarget.value)) || 0)} onkeydown={(e) => { if (e.key === "Enter") recordSale(o, selling?.n ?? 1); else if (e.key === "Escape") { e.stopPropagation(); selling = null; } }} onwheel={(e) => e.currentTarget.blur()} />
-                  <IconButton icon="check" tone="gold" label="{bad ?? `Sold ${n}`}: {nm}" title={bad ?? `Mark ${n} sold on warframe.market and log the sale`} disabled={!!bad || rowBusy.busy(o.id)} onclick={() => recordSale(o, selling?.n ?? 1)} />
+                  <IconButton icon="check" tone="gold" label="{bad ?? `Sold ${n}`}: {nm}" title={bad ?? `Mark ${n} sold on warframe.market and log the sale`} disabled={!!bad || soldOff(o.id)} onclick={() => recordSale(o, selling?.n ?? 1)} />
                   <IconButton icon="close" tone="quiet" label="Cancel: {nm}" title="Cancel" onclick={() => (selling = null)} />
                 {:else if removing === o.id}
                   <span class="ask register">Remove?</span>
                   <IconButton icon="trash" tone="danger" label="Remove it: {nm}" title="Remove it: take {nm} off warframe.market" disabled={!rowFree(o.id)} onclick={() => { removing = null; removeRow(o); }} onkeydown={onEsc(() => (removing = null), true)} />
                   <button type="button" class="ib quiet" aria-label="Keep: {nm}" title="Keep it" onclick={(e) => { keepRow(e); removing = null; }} onkeydown={onEsc(() => (removing = null), true)} use:focusIt><Icon name="close" /></button>
                 {:else}
-                  <IconButton icon="sold" tone="gold" disabled={rowBusy.busy(o.id)} label="{o.quantity > 1 ? 'Sold one' : 'Sold'}: {nm}" title="Sold {o.quantity > 1 ? 'one' : 'it'} in game: marked sold on warframe.market (recorded on your profile), the listing goes down by one and the sale is logged. You get a few seconds to undo." onclick={() => recordSale(o, 1)} />
-                  {#if o.quantity > 1}<IconButton icon="sold-many" tone="quiet" disabled={rowBusy.busy(o.id)} label="Sold several: {nm}" title="Sold several at once: say how many" onclick={() => (selling = { id: o.id, n: 2 })} />{:else}<span class="slot"></span>{/if}
+                  <IconButton icon="sold" tone="gold" disabled={soldOff(o.id)} label="{o.quantity > 1 ? 'Sold one' : 'Sold'}: {nm}" title="Sold {o.quantity > 1 ? 'one' : 'it'} in game: marked sold on warframe.market (recorded on your profile), the listing goes down by one and the sale is logged. You get a few seconds to undo." onclick={() => recordSale(o, 1)} />
+                  {#if o.quantity > 1}<IconButton icon="sold-many" tone="quiet" disabled={soldOff(o.id)} label="Sold several: {nm}" title="Sold several at once: say how many" onclick={() => (selling = { id: o.id, n: 2 })} />{:else}<span class="slot"></span>{/if}
                   <!-- Set apart from the sale buttons: a slip of the mouse shouldn't land on it. -->
                   <span class="apart"><IconButton icon="trash" tone="danger quiet" label="Remove: {nm}" data-remove title="Remove: take this listing off warframe.market" disabled={rowBusy.busy(o.id)} onclick={() => (removing = o.id)} /></span>
                 {/if}
@@ -1255,12 +1320,12 @@
                   {#if a.same}
                     <button class="stamp" use:focusIf={a.focus === "same"} onclick={() => (askSold = null)} onkeydown={onEsc(() => (askSold = null))} title="The sale MyOrbiter already marked: nothing is sent">No, the one marked already</button>
                   {/if}
-                  <button class="stamp" use:focusIf={a.focus === "another"} disabled={rowBusy.busy(o.id)} onclick={() => recordSale(o, a.another, true)} onkeydown={onEsc(() => (askSold = null))} title="Another sale: mark {a.another} sold on warframe.market and log it">No, another: mark {a.another}</button>
+                  <button class="stamp" use:focusIf={a.focus === "another"} disabled={soldOff(o.id)} onclick={() => recordSale(o, a.another, true)} onkeydown={onEsc(() => (askSold = null))} title="Another sale: mark {a.another} sold on warframe.market and log it">No, another: mark {a.another}</button>
                 </div>
                 {:else if ask.marked}
                 <div class="fix" role="group" aria-label="Sold again?">
                   <span class="small q"><b class="held">MyOrbiter already marked {ask.marked.count} sold from your trade{ask.marked.partner ? ` with ${ask.marked.partner}` : ""}.</b> <span class="dim">· Sold {ask.n} more since?</span></span>
-                  <button class="stamp" disabled={rowBusy.busy(o.id)} onclick={() => recordSale(o, ask.n, true)} title="Another sale: mark {ask.n} sold on warframe.market and log it">Yes: mark {ask.n} more sold</button>
+                  <button class="stamp" disabled={soldOff(o.id)} onclick={() => recordSale(o, ask.n, true)} title="Another sale: mark {ask.n} sold on warframe.market and log it">Yes: mark {ask.n} more sold</button>
                   <button class="stamp" use:focusIt onclick={() => (askSold = null)} onkeydown={onEsc(() => (askSold = null))} title="The same sale: nothing is sent">No, that was the same sale</button>
                 </div>
                 {/if}
@@ -1291,7 +1356,7 @@
                 <!-- A question with two answers: both buttons change the listing on warframe.market. -->
                 <div class="fix">
                   <span class="small q"><b class="held" title="As of TennoScope's last read of your inventory">! You {held === 0 ? "have none" : `hold ${held}`}</b> <span class="dim">· {o.quantity - held} gone since you listed. Sold?</span></span>
-                  <button class="stamp" disabled={rowBusy.busy(o.id)} onclick={() => recordSale(o, o.quantity - held)} title="Log the sale on Sales and {held === 0 ? 'close the listing' : `lower the listing to ${held}`} on warframe.market">Yes: log {o.quantity - held} sold</button>
+                  <button class="stamp" disabled={soldOff(o.id)} onclick={() => recordSale(o, o.quantity - held)} title="Log the sale on Sales and {held === 0 ? 'close the listing' : `lower the listing to ${held}`} on warframe.market">Yes: log {o.quantity - held} sold</button>
                   {#if held === 0}<button class="stamp" onclick={() => (removing = o.id)} title="You didn't sell it (used it in game, say): just take the listing down on warframe.market">No: remove listing</button>
                   {:else}<button class="stamp" disabled={!rowFree(o.id)} onclick={() => lowerTo(o, held)} title="You didn't sell them (used in game, say): just lower the listing to {held} on warframe.market">No: list {held} instead</button>{/if}
                 </div>
@@ -1317,10 +1382,10 @@
       <div class="danger-zone">
         {#if confirmRemoveAll}
           <span class="small warn" in:opens>Take all {mkt.orders.length} listings off warframe.market?</span>
-          <button class="danger" in:opens disabled={!!mkt.busy} title="Take every one of your sell listings down now" onclick={() => { confirmRemoveAll = false; removeAll(); }} onkeydown={keepOnEsc}>Remove all</button>
+          <button class="danger" in:opens disabled={!!mkt.busy || rowWork.anyChecking()} title={rowWork.anyChecking() ? REMOVE_ALL_WAITS : "Take every one of your sell listings down now"} onclick={() => { confirmRemoveAll = false; removeAll(); }} onkeydown={keepOnEsc}>Remove all</button>
           <button in:opens title="Keep your listings as they are" onclick={(e) => { const zone = e.currentTarget.closest(".danger-zone"); refocus(e.currentTarget, () => named(zone, null)); confirmRemoveAll = false; }} onkeydown={keepOnEsc} use:focusIt>Keep them</button>
         {:else}
-          <ProgressButton variant="link" tone="danger" class="removeall" job={removeJob} label="Remove all my listings" working={removeCount()} progress={removeFill()} sizer={["Removing 000/000"]} title="Take every one of your sell listings off warframe.market (it asks first)" disabled={!!mkt.busy} onclick={() => (confirmRemoveAll = true)} />
+          <ProgressButton variant="link" tone="danger" class="removeall" job={removeJob} label="Remove all my listings" working={removeCount()} progress={removeFill()} sizer={["Removing 000/000"]} title={rowWork.anyChecking() ? REMOVE_ALL_WAITS : "Take every one of your sell listings off warframe.market (it asks first)"} disabled={!!mkt.busy || rowWork.anyChecking()} onclick={() => (confirmRemoveAll = true)} />
         {/if}
       </div>
       {#if removeJob.state === "failed" && removeJob.error}<p class="small err" role="status">{removeJob.error}</p>{/if}

@@ -173,10 +173,11 @@ no more than is known (`soldFailure`), with when it was sent, sending nothing ag
 inside its wait is kept in the settings too (`soldWaiting`), saved just after the click and gone
 when it is undone or handed to the send; the send's record is then saved (or tried for at most
 500 ms) before the request goes, and the copies are counted after that save (`sendRecorded` in
-`soldWait.svelte.ts`, `copiesLeftToSend` in `core/soldMarks.ts`: nothing left by then, a listing
-gone or as many copies marked by a trade as were clicked, sends nothing and says nothing, its
-record taken away and saved at once; Try again counts the copies again as it is pressed and sends
-at once, and "That sale" sends at once):
+`soldWait.svelte.ts`, `copiesLeftToSend` in `core/soldMarks.ts`, which takes off the more of the
+copies the trades' sales say they marked since the click, `tradesMarked`, and the listing's fall
+since then: nothing left by then, a listing gone or as many copies marked by a trade as were
+clicked, sends nothing and says nothing, its record taken away and saved at once; Try again counts
+the copies again as it is pressed and sends at once, and "That sale" sends at once):
 a stop that runs no leaving (a crash, a kill, the machine going down) leaves it, and the next start
 tells it as not sent, sending nothing. Update and restart makes what waits at the click before the
 install begins, on every system, and what was clicked since before the restart; a Sold clicked
@@ -192,7 +193,14 @@ restarts the wait, never adds to it), so the row's words and its Try again are t
 ends while its row still works on an action started before the click would be sent once that action
 is over (the row hook of `SoldWaits`), its waiting record kept until then; this is a safeguard the
 page cannot reach today: a Sold isn't taken on a row that is working, and a row waiting out its Undo
-takes no other action.
+takes no other action. A failed Sold's row says what is known (`soldFailure`): after an unclear
+end, the row and its Try again are held (`doubt` in `rowWork.svelte.ts`) until a read of the
+listings kept after the failure is in, of the account and platform the Sold went out on
+(`readAnswers`; `sold` in the store counts putting the copies back as a change on the spot, so a
+read that left before it is dropped), and Remove all my listings waits too (`anyChecking`); then
+Try again sends what is still owed, or, with the copies gone and no trade to explain it
+(`soldChecked`), the row offers to log the sale without sending, and says copies taken off
+another way would look the same.
 
 A warframe.market error reaches the page as text only (`MarketError`'s words in `market.rs`, sent on
 by `blocking` in `lib.rs`), and the page acts on their words, so those words are a contract between

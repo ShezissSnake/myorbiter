@@ -7,23 +7,88 @@ import { sameSaleItem } from "./sameSale";
 export const SOLD_ASK_MS = 10 * 60_000;
 
 /**
- * What a Sold click of `n` sends once its undo wait is over: the copies that left the listing
- * meanwhile (`quantityAtClick` to `quantityNow`: a trade's marking got there first) are taken off,
- * and never more than is listed. 0: nothing to send.
+ * What a Sold click of `n` sends once its undo wait is over, or on its Try again: the copies a
+ * trade's marking took meanwhile are taken off, and never more than is listed. 0: nothing to send.
+ * The copies taken are the more of `marked`, what the trades' sales record they marked on this
+ * listing since the click (tradesMarked), and the listing's fall since the click
+ * (`quantityAtClick` to `quantityNow`). So a fall nobody explains (a quantity saved lower
+ * elsewhere) still counts, erring low, and copies added to the listing from outside the row
+ * don't hide a trade's marking.
  */
-export function copiesToSend(n: number, quantityAtClick: number, quantityNow: number): number {
-  const already = Math.max(0, quantityAtClick - quantityNow);
+export function copiesToSend(n: number, quantityAtClick: number, quantityNow: number, marked = 0): number {
+  const already = Math.max(0, marked, quantityAtClick - quantityNow);
   return n - already < 1 ? 0 : Math.min(n - already, quantityNow);
 }
 
 /**
  * `copiesToSend` for listing `id` as the listings stand now (Orders' count when a Sold's wait is
- * up, and again right before its request). 0 when the listing is gone (a trade from the game
- * closed it, or it was removed): nothing to send and nothing to say.
+ * up, again right before its request, and on Try again). 0 when the listing is gone (a trade from
+ * the game closed it, or it was removed): nothing to send and nothing to say.
  */
-export function copiesLeftToSend(orders: readonly { id: string; quantity: number }[], id: string, n: number, quantityAtClick: number): number {
+export function copiesLeftToSend(orders: readonly { id: string; quantity: number }[], id: string, n: number, quantityAtClick: number, marked = 0): number {
   const cur = orders.find((o) => o.id === id);
-  return cur ? copiesToSend(n, quantityAtClick, cur.quantity) : 0;
+  return cur ? copiesToSend(n, quantityAtClick, cur.quantity, marked) : 0;
+}
+
+/**
+ * A read of the listings answers a Sold's wait (Orders' nextRead): kept (`at`, the store's
+ * `ordersAt`) since the wait began (`w.seen`), and of the account and platform the Sold went out
+ * on (`w.whose`: the store's `whose` as the close was sent). Another account's listings lack the
+ * listing, which would read as its copies gone: such a read leaves the wait as it is, until one
+ * of the Sold's account. A wait that holds no account is never answered.
+ */
+export function readAnswers(w: { seen: number | null; whose: string | null }, at: number | null, whose: string | null): boolean {
+  return at != null && at !== w.seen && whose != null && whose === w.whose;
+}
+
+/**
+ * The copies of listing `id` the trades from the game marked sold since `since` (unix ms), as
+ * their sales record it (`lowered`, written once the marking was back; "that sale" too). A
+ * marking still on its way at `since` already lowered the listing on screen and is counted here
+ * as well: that errs low.
+ */
+export function tradesMarked(sales: readonly Sale[], id: string, since: number): number {
+  let n = 0;
+  for (const s of sales) if (s.lowered && s.lowered.listing === id && s.lowered.at >= since) n += s.lowered.count;
+  return n;
+}
+
+/**
+ * What a Sold whose send ended unclearly (soldFailure "unclear": it may have gone through) comes
+ * to, once a read of the listings newer than the failure is in (`orders`). `sent` copies went,
+ * when the listing showed `quantityAtSend`, at `sentAt`; the click was of `n`, with
+ * `quantityAtClick` listed, at `clickAt`.
+ * - "gone": the listing fell since the send by at least `sent` more than the trades from the game
+ *   marked: the Sold most likely went through (a close takes all its copies or none). Nothing is
+ *   sent; the row offers to log the `log` copies.
+ * - "listed": not so, and copies are still owed: Try again sends `send`, counted as any Try again
+ *   (copiesToSend). A smaller fall is not the Sold's: it counts as copies sold elsewhere.
+ * - "none": the trades' markings took every copy clicked, or the listing is gone with the
+ *   trades explaining it: nothing to send or log (the trades logged their own sales).
+ * A raise from outside the row between the send and the read hides the Sold's own fall: it reads
+ * as "listed" (the limits of a quantity read, as on any Try again). A fall from outside the row
+ * (Sell spares, the website) reads as "gone": the row's words say it may be that.
+ */
+export type SoldChecked = { kind: "gone"; log: number } | { kind: "listed"; send: number } | { kind: "none" };
+export function soldChecked(o: { orders: readonly { id: string; quantity: number }[]; sales: readonly Sale[]; id: string; n: number; quantityAtClick: number; clickAt: number; sent: number; quantityAtSend: number; sentAt: number }): SoldChecked {
+  const cur = o.orders.find((x) => x.id === o.id);
+  const now = cur?.quantity ?? 0;
+  if (o.sent >= 1 && o.quantityAtSend - now - tradesMarked(o.sales, o.id, o.sentAt) >= o.sent) return { kind: "gone", log: o.sent };
+  const send = cur ? copiesToSend(o.n, o.quantityAtClick, now, tradesMarked(o.sales, o.id, o.clickAt)) : 0;
+  return send >= 1 ? { kind: "listed", send } : { kind: "none" };
+}
+
+/**
+ * A failed Sold's row, in the next-start notice's terms (core/soldOut.ts): a refusal, or a send
+ * that didn't go, "Couldn't mark sold"; an unclear end only that it may or may not have gone
+ * through, then what the read after it showed.
+ */
+export const SOLD_COULDNT = "Couldn't mark sold";
+export const SOLD_MAYBE = "Sold may or may not have gone through";
+export function soldDoubtWords(stage: "checking" | "listed" | "gone", count: number): string {
+  if (stage === "checking") return "Checking your listing on warframe.market: Try again waits for its next read.";
+  if (stage === "listed") return `warframe.market still lists the copies, so it most likely didn't go through. Try again sends ${count}.`;
+  return `warframe.market shows the ${count} gone, and no trade from the game marked them: the Sold most likely went through. No sale was logged. Copies taken off the listing another way since the Sold (Remove all my listings, Sell spares, the website) look the same.`;
 }
 
 /**
