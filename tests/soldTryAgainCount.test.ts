@@ -184,6 +184,7 @@ test("an unclear end holds the row and its Try again past the failure's time unt
   await later(120);
   assert.equal(rows.doubt?.a?.stage, "checking", "still on the row after the failure's own time, however long the read takes");
   assert.equal(rows.free("a"), false, "the row is held: Try again and the row's other actions wait");
+  assert.equal(rows.anyChecking(), true, "Remove all my listings waits too: copies it took off would read as this Sold gone");
   rows.retryOf.a();
   let saves = 0;
   assert.equal(await rows.act("a", { working: "Saving…", done: "Saved", fail: "Couldn't save" }, async () => void saves++), false);
@@ -196,6 +197,8 @@ test("an unclear end holds the row and its Try again past the failure's time unt
   await eventually(() => rows.doubt?.a?.stage === "gone", "the read in");
   assert.equal(rows.doubt.a.count, 2);
   assert.match(marks.soldDoubtWords("gone", 2), /shows the 2 gone, and no trade from the game marked them: the Sold most likely went through\. No sale was logged/);
+  assert.match(marks.soldDoubtWords("gone", 2), /Copies taken off the listing another way since the Sold \(Remove all my listings, Sell spares, the website\) look the same\./, "a fall from outside the row reads the same: the words say so");
+  assert.equal(rows.anyChecking(), false, "the read in, Remove all my listings is offered again");
   assert.deepEqual(s.sent, [2], "nothing sent");
   assert.deepEqual(s.logged, [], "nothing logged by itself");
   rows.doubt.a.log();
@@ -311,7 +314,8 @@ test("only a read of the same account and platform answers the wait: another acc
   assert.equal(marks.readAnswers(w, 200, "me@ps4"), false, "another platform");
   assert.equal(marks.readAnswers(w, 300, "me@pc"), true, "back on the first account, its next read");
   // A wait begun after a sign-out (no read on screen, no account): Orders waits on the account the
-  // Sold went out on, so the first read once signed in again to it answers.
+  // Sold went out on, so the first read once signed in again to it answers. These two pin the rule
+  // only: which account Orders hands the wait (the send's) is not under test here.
   assert.equal(marks.readAnswers({ seen: null, whose: "me@pc" }, 200, "me@pc"), true, "signed in again to the Sold's account");
   assert.equal(marks.readAnswers({ seen: null, whose: null }, 200, "me@pc"), false, "a wait with no account is never answered: why Orders takes the send's");
   // Through the verdict: the listing absent from another account's read would have read as gone.

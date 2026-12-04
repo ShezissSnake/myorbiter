@@ -78,6 +78,15 @@ export class RowWork {
     return this.doubt[id]?.stage === "checking";
   }
 
+  /**
+   * Some row's Sold may have gone through and waits for the read that tells: a change to every
+   * listing (Orders' Remove all my listings) waits too, since copies it takes off would read as
+   * that Sold gone (core/soldMarks.ts › soldChecked).
+   */
+  anyChecking(): boolean {
+    return Object.values(this.doubt).some((d) => d.stage === "checking");
+  }
+
   /** A new mark for a doubt, so the read for an older one changes nothing (soldOnRow). */
   doubtTurn(): number {
     return ++this.doubts;

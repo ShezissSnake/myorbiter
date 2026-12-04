@@ -32,9 +32,10 @@ export function copiesLeftToSend(orders: readonly { id: string; quantity: number
 
 /**
  * A read of the listings answers a Sold's wait (Orders' nextRead): kept (`at`, the store's
- * `ordersAt`) since the wait began (`w.seen`), and of the account and platform the wait began
- * with (`w.whose`, the store's `whose`). Another account's listings lack the listing, which would
- * read as its copies gone: such a read leaves the wait as it is, until one of the first account's.
+ * `ordersAt`) since the wait began (`w.seen`), and of the account and platform the Sold went out
+ * on (`w.whose`: the store's `whose` as the close was sent). Another account's listings lack the
+ * listing, which would read as its copies gone: such a read leaves the wait as it is, until one
+ * of the Sold's account. A wait that holds no account is never answered.
  */
 export function readAnswers(w: { seen: number | null; whose: string | null }, at: number | null, whose: string | null): boolean {
   return at != null && at !== w.seen && whose != null && whose === w.whose;
@@ -65,7 +66,8 @@ export function tradesMarked(sales: readonly Sale[], id: string, since: number):
  * - "none": the trades' markings took every copy clicked, or the listing is gone with the
  *   trades explaining it: nothing to send or log (the trades logged their own sales).
  * A raise from outside the row between the send and the read hides the Sold's own fall: it reads
- * as "listed" (the limits of a quantity read, as on any Try again).
+ * as "listed" (the limits of a quantity read, as on any Try again). A fall from outside the row
+ * (Sell spares, the website) reads as "gone": the row's words say it may be that.
  */
 export type SoldChecked = { kind: "gone"; log: number } | { kind: "listed"; send: number } | { kind: "none" };
 export function soldChecked(o: { orders: readonly { id: string; quantity: number }[]; sales: readonly Sale[]; id: string; n: number; quantityAtClick: number; clickAt: number; sent: number; quantityAtSend: number; sentAt: number }): SoldChecked {
@@ -86,7 +88,7 @@ export const SOLD_MAYBE = "Sold may or may not have gone through";
 export function soldDoubtWords(stage: "checking" | "listed" | "gone", count: number): string {
   if (stage === "checking") return "Checking your listing on warframe.market: Try again waits for its next read.";
   if (stage === "listed") return `warframe.market still lists the copies, so it most likely didn't go through. Try again sends ${count}.`;
-  return `warframe.market shows the ${count} gone, and no trade from the game marked them: the Sold most likely went through. No sale was logged.`;
+  return `warframe.market shows the ${count} gone, and no trade from the game marked them: the Sold most likely went through. No sale was logged. Copies taken off the listing another way since the Sold (Remove all my listings, Sell spares, the website) look the same.`;
 }
 
 /**

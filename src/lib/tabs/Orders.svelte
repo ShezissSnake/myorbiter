@@ -67,6 +67,8 @@
   const removeFill = () => (mkt.op === "Removing every listing" && mkt.progress?.total ? mkt.progress.done / mkt.progress.total : null);
   const removeCount = () => (mkt.op === "Removing every listing" && mkt.progress ? `Removing ${mkt.progress.done}/${mkt.progress.total}` : "Removing…");
   function removeAll() {
+    // A Sold that may have gone through waits for the read that tells: copies taken off now would read as that Sold gone.
+    if (rowWork.anyChecking()) return;
     void removeJob.run(async () => {
       const r = await mkt.removeAll();
       if (!r) return null;
@@ -364,6 +366,7 @@
     return why;
   }
   const rowWork: RowWork = new RowWork(rowError, undefined, (id): boolean => !!soldWaits.pending[id]);
+  const REMOVE_ALL_WAITS = "Waits while a Sold that may have gone through is checked on warframe.market: copies taken off now would look like that Sold";
   const rowBusy = rowWork.jobs;
   const rowAct = (id: string, words: RowWords, f: () => Promise<boolean | null | void>) => rowWork.act(id, words, f);
   /** A row action can be pressed: nothing you asked for is running, this row isn't working and no Sold waits on it. A timed check doesn't count. */
@@ -1372,10 +1375,10 @@
       <div class="danger-zone">
         {#if confirmRemoveAll}
           <span class="small warn" in:opens>Take all {mkt.orders.length} listings off warframe.market?</span>
-          <button class="danger" in:opens disabled={!!mkt.busy} title="Take every one of your sell listings down now" onclick={() => { confirmRemoveAll = false; removeAll(); }} onkeydown={keepOnEsc}>Remove all</button>
+          <button class="danger" in:opens disabled={!!mkt.busy || rowWork.anyChecking()} title={rowWork.anyChecking() ? REMOVE_ALL_WAITS : "Take every one of your sell listings down now"} onclick={() => { confirmRemoveAll = false; removeAll(); }} onkeydown={keepOnEsc}>Remove all</button>
           <button in:opens title="Keep your listings as they are" onclick={(e) => { const zone = e.currentTarget.closest(".danger-zone"); refocus(e.currentTarget, () => named(zone, null)); confirmRemoveAll = false; }} onkeydown={keepOnEsc} use:focusIt>Keep them</button>
         {:else}
-          <ProgressButton variant="link" tone="danger" class="removeall" job={removeJob} label="Remove all my listings" working={removeCount()} progress={removeFill()} sizer={["Removing 000/000"]} title="Take every one of your sell listings off warframe.market (it asks first)" disabled={!!mkt.busy} onclick={() => (confirmRemoveAll = true)} />
+          <ProgressButton variant="link" tone="danger" class="removeall" job={removeJob} label="Remove all my listings" working={removeCount()} progress={removeFill()} sizer={["Removing 000/000"]} title={rowWork.anyChecking() ? REMOVE_ALL_WAITS : "Take every one of your sell listings off warframe.market (it asks first)"} disabled={!!mkt.busy || rowWork.anyChecking()} onclick={() => (confirmRemoveAll = true)} />
         {/if}
       </div>
       {#if removeJob.state === "failed" && removeJob.error}<p class="small err" role="status">{removeJob.error}</p>{/if}

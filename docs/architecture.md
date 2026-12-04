@@ -195,11 +195,12 @@ is over (the row hook of `SoldWaits`), its waiting record kept until then; this 
 page cannot reach today: a Sold isn't taken on a row that is working, and a row waiting out its Undo
 takes no other action. A failed Sold's row says what is known (`soldFailure`): after an unclear
 end, the row and its Try again are held (`doubt` in `rowWork.svelte.ts`) until a read of the
-listings kept after the failure is in, of the same account and platform (`readAnswers`; `sold`
-in the store counts putting the copies back as a change on the spot, so a read that left before
-it is dropped); then Try again sends what is still
-owed, or, with the copies gone and no trade to explain it (`soldChecked`), the row offers to log
-the sale without sending.
+listings kept after the failure is in, of the account and platform the Sold went out on
+(`readAnswers`; `sold` in the store counts putting the copies back as a change on the spot, so a
+read that left before it is dropped), and Remove all my listings waits too (`anyChecking`); then
+Try again sends what is still owed, or, with the copies gone and no trade to explain it
+(`soldChecked`), the row offers to log the sale without sending, and says copies taken off
+another way would look the same.
 
 A warframe.market error reaches the page as text only (`MarketError`'s words in `market.rs`, sent on
 by `blocking` in `lib.rs`), and the page acts on their words, so those words are a contract between
