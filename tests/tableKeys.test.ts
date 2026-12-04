@@ -43,3 +43,17 @@ test("Orders: a skip link, shown on keyboard focus, takes the focus past the lis
   assert.ok(src.indexOf('id="orders-after"') > src.indexOf("</table>", table), "after the table");
   assert.match(src, /\.skiprows:focus/, "shown when it has the focus");
 });
+
+test("Table view: a row that opens is named as its card is, and one that opens elsewhere is a stop too", () => {
+  const src = readFileSync("src/lib/ui/Table.svelte", "utf8");
+  const row = src.match(/<tr\n[\s\S]*?\n {8}>/)?.[0] ?? "";
+  // A screen reader, and the sweep's keyboard walk, read the row's name: "<name>: details", as ItemCard's.
+  assert.match(row, /aria-label=\{clickable && name \? `\$\{name\(r\)\}: details` : undefined\}/);
+  assert.match(row, /tabindex=\{clickable \? 0 : undefined\}/);
+  assert.match(src, /const clickable = \$derived\(!!detail \|\| opens\)/);
+  // The list gives the table its cards' title for the name, and says when its rows open the page's own way (Foundry's item sheet).
+  const browse = readFileSync("src/lib/ui/Browse.svelte", "utf8");
+  const table = browse.match(/<Table .*?\/>(?=<\/div>)/)?.[0] ?? "";
+  assert.match(table, /\bname=\{title\}/);
+  assert.match(table, /\bopens=\{!!onopen\}/);
+});

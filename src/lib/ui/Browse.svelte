@@ -301,7 +301,7 @@
 {/snippet}
 
 {#if drawnList}
-  <div class="list swap" class:off={layout !== "list"} use:rowOpener use:fresh={layout === "list"} in:arrive={{ y: 0 }}><Table rows={listRows} columns={listColumns} {key} bind:sort={() => listSort, (v) => (sort = v)} {detail} {empty} {clear} {limit} {tint} {fixed} /></div>
+  <div class="list swap" class:off={layout !== "list"} use:rowOpener use:fresh={layout === "list"} in:arrive={{ y: 0 }}><Table rows={listRows} columns={listColumns} {key} bind:sort={() => listSort, (v) => (sort = v)} {detail} {empty} {clear} {limit} {tint} {fixed} name={title} opens={!!onopen} /></div>
 {/if}
 {#if drawnCards}
   <div class="cards swap" class:off={layout !== "cards"} bind:this={grid} use:cardView.watch use:fresh={layout === "cards"} in:arrive={{ y: 0 }}>
