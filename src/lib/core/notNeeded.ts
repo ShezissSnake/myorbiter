@@ -33,6 +33,8 @@ export interface GearCopy {
   shards?: [number, string | null, string][];
   /** The Helminth ability each of a warframe's configs puts in: [config, the ability's path, the ability slot it replaces]. */
   ab?: [number, string, number][];
+  /** A Kuva, Tenet or Coda weapon's bonus element: [the game's tag ("InnateHeatDamage"…), its value as the game stores it]. `bonusElement` (adversary.ts) names it. */
+  bonus?: [string, number][];
 }
 
 /**
