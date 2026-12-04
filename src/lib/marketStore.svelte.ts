@@ -447,6 +447,7 @@ class MarketStore {
     this.ordersAt = null;
     // A buy order post not known is the signed-out account's: no read of it will settle it now.
     this.buyPending = null;
+    this.buyNews = [];
     this.chats = [];
   }
   /** Sign-outs so far, so a read of the chats on its way at one doesn't put them back. */
@@ -1420,6 +1421,12 @@ class MarketStore {
    * it is not known, no buy order is sent (`buyBlock`).
    */
   buyPending = $state.raw<BuyPending | null>(null);
+  /**
+   * What became of a post the form that sent it can't say (closed, or opened again on another rank
+   * or variant, before the answer or the read that settled it): said on the next form opened on
+   * that item, before its Post can send, and kept until a form has said it. One per item and account.
+   */
+  buyNews = $state.raw<BuyNews[]>([]);
   /** The form a buy order went up from: pressed again, it sends nothing. */
   private buyPostedFor: BuyDraft | null = null;
   /** Reads of the orders started so far (refresh): which ones began after a post. */
@@ -1455,14 +1462,30 @@ class MarketStore {
   }
 
   /**
-   * How a post with no answer from another form (closed, or opened again on another rank or
-   * variant) was settled by a later read, for the form open now: it says so before it posts again.
-   * Null when the open form sent it, or nothing was settled.
+   * What became of a post on this item that another form sent (`buyNews`), for the form open now on
+   * it, whatever its rank or variant: it says so before it posts again. Null when there's none for
+   * this item and account.
    */
   get buySettledElsewhere(): { state: "posted" | "not posted"; label: string; platinum: number; quantity: number } | null {
-    const p = this.buyPending;
-    if (!p || p.state === "unknown" || !this.buyDraft || p.turn === this.buyTurn) return null;
-    return { state: p.state, label: p.label, platinum: p.found?.platinum ?? p.platinum, quantity: p.found?.quantity ?? p.quantity };
+    const d = this.buyDraft;
+    const n = d ? this.newsFor(d.itemId) : undefined;
+    return n ? { state: n.state, label: n.label, platinum: n.platinum, quantity: n.quantity } : null;
+  }
+
+  /** The news of a post on this item from this account and platform (or from before the account was known). */
+  private newsFor(itemId: string): BuyNews | undefined {
+    return this.buyNews.find((n) => n.itemId === itemId && (n.whose == null || n.whose === this.whose));
+  }
+
+  /** Keeps what became of a post for the next form on its item (replacing older news of that item). */
+  private tell(n: BuyNews) {
+    this.buyNews = [...this.buyNews.filter((o) => !(o.itemId === n.itemId && o.whose === n.whose)), n];
+  }
+
+  /** The form open now has said its item's news (it closes, another opens, or its Post is pressed): it goes. */
+  private toldOn(d: BuyDraft | null) {
+    const n = d ? this.newsFor(d.itemId) : undefined;
+    if (n) this.buyNews = this.buyNews.filter((o) => o !== n);
   }
 
   /** How a post with no answer from the form open now was settled by a later read; null for any other form. */
@@ -1482,6 +1505,7 @@ class MarketStore {
     // One post not known at a time, whichever platform it went to: a second would take its place.
     if (p && this.buyHoldsHere) {
       if (this.buyHeld) return `No answer from warframe.market about the buy order for ${p.label}: checking your orders for it at their next read (Reload on Orders reads them now). No buy order is posted until then.`;
+      if (this.whose == null) return `No answer from warframe.market about the buy order for ${p.label}, and your warframe.market account isn't known now: no buy order is posted until a read of the orders it was posted to shows whether it went up.`;
       return `No answer from warframe.market about the buy order for ${p.label}, posted on another platform: no buy order is posted until a read of that platform's orders shows whether it went up.`;
     }
     // After a start (or a sign-in), nothing is posted before the orders were read once: a post
@@ -1491,8 +1515,12 @@ class MarketStore {
     return null;
   }
 
-  /** Closes the buy form (its Close, Cancel, Esc). A post not known yet stays, and keeps holding the form. */
+  /**
+   * Closes the buy form (its Close, Cancel, Esc). A post not known yet stays, and keeps holding the
+   * form; news of a post on another item stays for that item's next form.
+   */
   closeBuy() {
+    this.toldOn(this.buyDraft);
     this.buyTurn++;
     this.buyDraft = null;
     this.buyError = null;
@@ -1502,9 +1530,11 @@ class MarketStore {
 
   /**
    * A read that was kept (`n`: which read it was) settles a buy order post not known, when it
-   * started after the post: a buy order of that item the orders didn't have before, or with more
-   * copies than before, is the post. Erring toward "posted": a wrong "posted" sends nothing, a
-   * wrong "not posted" would let the form send it twice.
+   * started after the post and is of the account and platform it went to: a buy order of that item
+   * at the price posted (and of its rank and variant where the order names them) that the orders
+   * didn't have before, or with more copies than before, is the post. Erring toward "posted": a
+   * wrong "posted" sends nothing, a wrong "not posted" would let the form send it twice. The form
+   * that sent it, still open, says it; otherwise the next form opened on the item does (`buyNews`).
    */
   private settleBuy(n: number, buys: readonly MyOrder[], whose: string | null) {
     const p = this.buyPending;
@@ -1515,11 +1545,19 @@ class MarketStore {
     const same = (o: MyOrder) => o.itemId === p.itemId && o.platinum === p.platinum && (o.rank == null || o.rank === p.rank) && (o.subtype == null || o.subtype === p.subtype);
     const order = buys.find((o) => same(o) && (p.before == null || !p.before.has(o.id) || o.quantity > p.before.get(o.id)!));
     const found = !!order;
-    this.buyPending = { ...p, found: order ? { platinum: order.platinum, quantity: order.quantity } : null, state: found ? "posted" : "not posted" };
+    const state = found ? "posted" : "not posted";
+    const d = this.buyDraft;
+    if (d && p.turn === this.buyTurn && d.itemId === p.itemId && d.rank === p.rank && d.subtype === p.subtype) {
+      // The form that sent it is open: it says so ("Posted" and closes, or "didn't go up"), and
+      // counts it as its own (pressed again, it sends nothing).
+      this.buyPending = { ...p, found: order ? { platinum: order.platinum, quantity: order.quantity } : null, state };
+      if (found) this.buyPostedFor = d;
+    } else {
+      // Closed, or opened again on another rank or variant: the next form on the item says it.
+      this.buyPending = null;
+      this.tell({ itemId: p.itemId, label: p.label, whose: p.whose, state, platinum: order?.platinum ?? p.platinum, quantity: order?.quantity ?? p.quantity });
+    }
     if (found) {
-      // Only the form that sent it counts it as its own (pressed again, it sends nothing).
-      const d = this.buyDraft;
-      if (d && p.turn === this.buyTurn && d.itemId === p.itemId && d.rank === p.rank && d.subtype === p.subtype) this.buyPostedFor = d;
       this.note(`Buy order for ${p.label}: no answer came when it was posted, and it's found on your orders: it went up`, "ok");
     } else {
       this.note(`Buy order for ${p.label}: no answer came when it was posted, and it isn't on your orders: not posted`, "warn");
@@ -1533,11 +1571,13 @@ class MarketStore {
    */
   async startBuy(name: string, req: { unique?: string | null; rank?: number | null; subtype?: string | null; quantity?: number; known?: number | null } = {}) {
     // Only the form opened last is filled in: an older one's read (another item, rank or variant) ending later leaves it be.
+    // The form it replaces (its rank or variant changed) has said its item's news.
+    this.toldOn(this.buyDraft);
     const turn = ++this.buyTurn;
     this.buyError = null;
     this.buyDraft = null;
     this.buyPostedFor = null;
-    // What a settled post was is said in the log: a new form starts without it.
+    // A settled post its own form said ("Posted", or didn't go up): a new form starts without it.
     if (this.buyPending && this.buyPending.state !== "unknown") this.buyPending = null;
     try {
       await this.ensureItems();
@@ -1599,6 +1639,8 @@ class MarketStore {
       this.error = block;
       return "not posted";
     }
+    // The form showed what became of the last post on this item: pressing Post is the answer to it.
+    this.toldOn(d);
     const platinum = Math.round(d.platinum!);
     const quantity = Math.round(d.quantity);
     const label = `${d.name}${d.rank != null ? ` R${d.rank}` : ""}${d.subtype && d.subtypes && d.subtypes.length > 1 ? ` (${d.subtype})` : ""}`;
@@ -1643,8 +1685,11 @@ class MarketStore {
       }
     });
     if (turn !== this.buyTurn) {
-      // The form that sent it was closed while it was on its way: the form open now sent nothing
-      // and says nothing of it ("Posted", "Not posted", or the reason); the log says how it went.
+      // The form that sent it was closed, or opened again on another rank or variant, while it was
+      // on its way: the form open now sent nothing and isn't told "Posted", "Not posted" or the
+      // reason; the log says how it went. One that went up is news for the item's next form (open
+      // now, or opened later): nothing more is posted on the item before a form has said it.
+      if (outcome === "posted") this.tell({ itemId: d.itemId, label, whose, state: "posted", platinum, quantity });
       if (!ok) {
         this.note(`Buy order for ${label}: not posted (${this.error ?? "no reason given"})`, "warn");
         this.error = null;
@@ -2212,6 +2257,19 @@ export interface BuyPending {
   /** The form that sent it (marketStore › buyTurn): only that one turns "Posted" when it's found. */
   turn: number;
   state: "unknown" | "posted" | "not posted";
+}
+
+/** What became of a post its own form can't say, for the item's next form (marketStore › buyNews). */
+export interface BuyNews {
+  itemId: string;
+  /** The item as the log and the form name it (with the rank and variant posted). */
+  label: string;
+  /** The account and platform it was posted from (core/approved.ts › whoseRead); null when not known. */
+  whose: string | null;
+  state: "posted" | "not posted";
+  /** The price and copies of the order found (or posted, when it wasn't found). */
+  platinum: number;
+  quantity: number;
 }
 
 export interface BuyDraft {
