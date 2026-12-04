@@ -23,17 +23,18 @@ const buys = (n: number) => Array.from({ length: n }, (_, i) => order(`b${i}`, "
 const openForm = () => {
   mkt.buyDraft = { itemId: "relic", name: "Lith A1 Relic", slug: "lith_a1_relic", rank: null, maxRank: null, subtype: "radiant", subtypes: ["intact", "exceptional", "flawless", "radiant"], quantity: 1, platinum: 5, topBuy: null, cheapestSell: null, median: null, loading: false };
 };
-/** The item list as warframe.market gives it: the relic, and an item with no variants. */
+/** The item list as warframe.market gives it: the relic, an item with no variants, and a mod with ranks. */
 const ITEMS = [
   { id: "relic", slug: "lith_a1_relic", gameRef: "/Example/Relic", name: "Lith A1 Relic", maxRank: null, subtypes: ["intact", "exceptional", "flawless", "radiant"], tags: ["relic"] },
   { id: "part", slug: "example_part", gameRef: "/Example/Part", name: "Example Part", maxRank: null, subtypes: null, tags: [] },
+  { id: "mod", slug: "example_mod", gameRef: "/Example/Mod", name: "Example Mod", maxRank: 10, subtypes: null, tags: ["mod"] },
 ] as never;
 /**
  * The form opened as the app opens it (`startBuy`: a page's Buy order button, or the form's rank or
  * variant select), then priced at 5p as the player types it. The order book and history read empty.
  */
-const openVia = async (name = "Lith A1 Relic", subtype: string | null = "radiant") => {
-  await mkt.startBuy(name, { subtype });
+const openVia = async (name = "Lith A1 Relic", subtype: string | null = "radiant", rank?: number) => {
+  await mkt.startBuy(name, { subtype, rank });
   mkt.buyDraft = { ...mkt.buyDraft!, platinum: 5 };
 };
 const posted = (id = "new") => order(id, "buy", "relic", { platinum: 5, subtype: "radiant" });
@@ -449,15 +450,17 @@ test("rank or variant changed while the post is on its way: answered, the form s
   assert.equal(await press, "closed", "the intact form didn't send it");
   assert.equal(mkt.buySettledHere, null);
   assert.deepEqual(mkt.buySettledElsewhere, { state: "posted", label: "Lith A1 Relic (radiant)", platinum: 5, quantity: 1 }, "said on the form open now");
-  // Changed back to radiant: the intact form said it, so a press now is the player's second order.
+  // Changed back to radiant: still on the item, so it still says it; a press now is the player's
+  // answer to it, a second order of their own.
   await openVia();
-  assert.equal(mkt.buySettledElsewhere, null);
+  assert.deepEqual(mkt.buySettledElsewhere, { state: "posted", label: "Lith A1 Relic (radiant)", platinum: 5, quantity: 1 }, "still said on radiant");
   market.create = (async () => {
     creates++;
     return posted("second");
   }) as never;
   assert.equal(await mkt.placeBuy(true), "posted");
   assert.equal(creates, 2);
+  assert.equal(mkt.buySettledElsewhere, null, "pressing Post was the answer to it");
 });
 
 test("a post answered after its form closed, with no form open: the item's next form says it went up", async () => {
@@ -649,4 +652,126 @@ test("signing out forgets a post that isn't known", async () => {
   market.account = async () => ({ linked: false, backing: "keyring", profile: null, error: null });
   await mkt.signOut();
   assert.equal(mkt.buyPending, null);
+});
+
+/** A post with no answer from a form on `name`, closed, then found by the routine read with no form open. */
+async function settledWhileClosed(name: string, subtype: string | null, rank: number | undefined, found: MyOrder) {
+  market.create = (async () => {
+    creates++;
+    throw new Error(NO_ANSWER);
+  }) as never;
+  await openVia(name, subtype, rank);
+  assert.equal(await mkt.placeBuy(true), "not known");
+  mkt.closeBuy();
+  onSite = () => [found];
+  await mkt.refresh();
+  assert.equal(mkt.buyPending, null);
+}
+/** The next post goes up: a second order of the player's own. */
+const secondPost = (found: MyOrder) => {
+  market.create = (async () => {
+    creates++;
+    return { ...found, id: "second" };
+  }) as never;
+};
+
+test("a relic: the word stays while the form moves to the refinement posted, and goes with Post", async () => {
+  await settledWhileClosed("Lith A1 Relic", "radiant", undefined, posted());
+  // The next form opens on the first refinement, as a page's Buy order button opens it.
+  await mkt.startBuy("Lith A1 Relic");
+  assert.equal(mkt.buyDraft?.subtype, "intact");
+  const said = { state: "posted", label: "Lith A1 Relic (radiant)", platinum: 5, quantity: 1 };
+  assert.deepEqual(mkt.buySettledElsewhere, said);
+  // The variant select, on to the refinement posted: still said, before Post can send.
+  await openVia("Lith A1 Relic", "flawless");
+  assert.deepEqual(mkt.buySettledElsewhere, said, "a variant changed doesn't use it up");
+  await openVia("Lith A1 Relic", "radiant");
+  assert.deepEqual(mkt.buySettledElsewhere, said, "nor a second change");
+  assert.equal(creates, 1);
+  secondPost(posted());
+  assert.equal(await mkt.placeBuy(true), "posted");
+  assert.equal(creates, 2);
+  assert.equal(mkt.buySettledElsewhere, null, "Post was the answer to it");
+});
+
+test("a relic: the word goes when the form moves to another item, not before", async () => {
+  await settledWhileClosed("Lith A1 Relic", "radiant", undefined, posted());
+  await mkt.startBuy("Lith A1 Relic");
+  assert.equal(mkt.buySettledElsewhere?.state, "posted");
+  // The open form taken to another item (another page's Buy order button): it said it, so it goes.
+  await openVia("Example Part", null);
+  assert.equal(mkt.buySettledElsewhere, null);
+  mkt.closeBuy();
+  await openVia();
+  assert.equal(mkt.buySettledElsewhere, null);
+});
+
+test("a ranked mod: the word stays while the form moves to the rank posted", async () => {
+  const mod = order("new", "buy", "mod", { platinum: 5, rank: 5 });
+  await settledWhileClosed("Example Mod", null, 5, mod);
+  // The next form opens on rank 0.
+  await mkt.startBuy("Example Mod");
+  assert.equal(mkt.buyDraft?.rank, 0);
+  const said = { state: "posted", label: "Example Mod R5", platinum: 5, quantity: 1 };
+  assert.deepEqual(mkt.buySettledElsewhere, said);
+  // The rank select, on to the rank posted: still said there.
+  await openVia("Example Mod", null, 5);
+  assert.equal(mkt.buyDraft?.rank, 5);
+  assert.deepEqual(mkt.buySettledElsewhere, said, "a rank changed doesn't use it up");
+  assert.equal(creates, 1);
+  secondPost(mod);
+  assert.equal(await mkt.placeBuy(true), "posted");
+  assert.equal(mkt.buySettledElsewhere, null);
+  // Closed and opened again: said once.
+  mkt.closeBuy();
+  await openVia("Example Mod", null, 5);
+  assert.equal(mkt.buySettledElsewhere, null);
+});
+
+test("signing out keeps the word: signed in again on the same account, the item's next form says it", async () => {
+  await settledWhileClosed("Lith A1 Relic", "radiant", undefined, posted());
+  let profile: unknown = null;
+  market.signOut = async () => {};
+  market.signIn = (async () => {}) as never;
+  market.account = (async () => ({ linked: profile != null, backing: "keyring", profile, error: null })) as never;
+  await mkt.signOut();
+  assert.equal(mkt.linked, false);
+  // Another account signed in: not its post, so not said there.
+  profile = { id: "other", ingameName: "ExampleTrader", platform: "pc", crossplay: true };
+  await mkt.signIn("player@example.invalid", "example");
+  assert.equal(mkt.me?.id, "other");
+  await openVia();
+  assert.equal(mkt.buySettledElsewhere, null, "never said on another account");
+  mkt.closeBuy();
+  await mkt.signOut();
+  // The account it was posted from, signed in again: said before Post can send.
+  profile = me;
+  await mkt.signIn("player@example.invalid", "example");
+  assert.equal(mkt.me?.id, "me");
+  await openVia("Lith A1 Relic", "intact");
+  assert.deepEqual(mkt.buySettledElsewhere, { state: "posted", label: "Lith A1 Relic (radiant)", platinum: 5, quantity: 1 });
+  assert.equal(creates, 1);
+});
+
+test("a word kept while no account was known is never said on an account", async () => {
+  // The account read back without its id: whose orders these are isn't known.
+  mkt.account = { linked: true, backing: "keyring", profile: { ingameName: "ExamplePlayer", platform: "pc", crossplay: true }, error: null } as never;
+  assert.equal(mkt.whose, null);
+  const held = heldPost();
+  await openVia();
+  const press = mkt.placeBuy(true);
+  mkt.closeBuy();
+  held.answer(posted());
+  assert.equal(await press, "closed");
+  assert.equal(mkt.buyNews.length, 1);
+  assert.equal(mkt.buyNews[0].whose, null, "kept with no account");
+  // The account known now: not said on it, whichever it is.
+  mkt.account = { linked: true, backing: "keyring", profile: me, error: null };
+  await openVia();
+  assert.equal(mkt.buySettledElsewhere, null, "not said on this account");
+  mkt.closeBuy();
+  mkt.account = { linked: true, backing: "keyring", profile: { id: "other", ingameName: "ExampleTrader", platform: "pc", crossplay: true }, error: null } as never;
+  await openVia();
+  assert.equal(mkt.buySettledElsewhere, null, "nor on another");
+  assert.equal(mkt.buyNews.length, 1, "and a form on an account doesn't use it up");
 });

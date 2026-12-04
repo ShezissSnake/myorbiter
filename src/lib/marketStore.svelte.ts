@@ -447,7 +447,9 @@ class MarketStore {
     this.ordersAt = null;
     // A buy order post not known is the signed-out account's: no read of it will settle it now.
     this.buyPending = null;
-    this.buyNews = [];
+    // What became of earlier posts stays: each belongs to its account and platform, and is said when
+    // that account is signed in again. One kept while no account was known belongs to none.
+    this.buyNews = this.buyNews.filter((n) => n.whose != null);
     this.chats = [];
   }
   /** Sign-outs so far, so a read of the chats on its way at one doesn't put them back. */
@@ -1448,7 +1450,9 @@ class MarketStore {
   /**
    * What became of a post the form that sent it can't say (closed, or opened again on another rank
    * or variant, before the answer or the read that settled it): said on the next form opened on
-   * that item, before its Post can send, and kept until a form has said it. One per item and account.
+   * that item, before its Post can send, and kept while the form stays on the item, whatever rank or
+   * variant it moves to; it goes when that form closes, its Post is pressed, or it moves to another
+   * item. One per item and account and platform; a sign-out keeps it for that account.
    */
   buyNews = $state.raw<BuyNews[]>([]);
   /** The form a buy order went up from: pressed again, it sends nothing. */
@@ -1496,9 +1500,12 @@ class MarketStore {
     return n ? { state: n.state, label: n.label, platinum: n.platinum, quantity: n.quantity } : null;
   }
 
-  /** The news of a post on this item from this account and platform (or from before the account was known). */
+  /**
+   * The news of a post on this item from this account and platform. One kept while no account was
+   * known is said only while none is: it may be another account's, and never says so on one.
+   */
   private newsFor(itemId: string): BuyNews | undefined {
-    return this.buyNews.find((n) => n.itemId === itemId && (n.whose == null || n.whose === this.whose));
+    return this.buyNews.find((n) => n.itemId === itemId && n.whose === this.whose);
   }
 
   /** Keeps what became of a post for the next form on its item (replacing older news of that item). */
@@ -1506,7 +1513,7 @@ class MarketStore {
     this.buyNews = [...this.buyNews.filter((o) => !(o.itemId === n.itemId && o.whose === n.whose)), n];
   }
 
-  /** The form open now has said its item's news (it closes, another opens, or its Post is pressed): it goes. */
+  /** The form open now has said its item's news (it closes, moves to another item, or its Post is pressed): it goes. */
   private toldOn(d: BuyDraft | null) {
     const n = d ? this.newsFor(d.itemId) : undefined;
     if (n) this.buyNews = this.buyNews.filter((o) => o !== n);
@@ -1595,8 +1602,10 @@ class MarketStore {
    */
   async startBuy(name: string, req: { unique?: string | null; rank?: number | null; subtype?: string | null; quantity?: number; known?: number | null } = {}) {
     // Only the form opened last is filled in: an older one's read (another item, rank or variant) ending later leaves it be.
-    // The form it replaces (its rank or variant changed) has said its item's news.
-    this.toldOn(this.buyDraft);
+    // The form it replaces: its item's news goes only when this one is on another item (below); a
+    // rank or variant changed keeps it, so the select that brings the player to the order they
+    // posted still says it went up.
+    const was = this.buyDraft;
     const turn = ++this.buyTurn;
     this.buyError = null;
     this.buyDraft = null;
@@ -1615,6 +1624,8 @@ class MarketStore {
       this.buyError = `${name} isn't tradable on warframe.market.`;
       return;
     }
+    // Moved to another item: the form it was has said its item's news.
+    if (was && was.itemId !== it.id) this.toldOn(was);
     const rank = req.rank ?? (it.maxRank != null ? 0 : null);
     // A relic's refinement (intact unless you pick another): buyers and sellers of others don't count.
     const subtype = req.subtype ?? it.subtypes?.[0] ?? null;
@@ -2288,7 +2299,7 @@ export interface BuyNews {
   itemId: string;
   /** The item as the log and the form name it (with the rank and variant posted). */
   label: string;
-  /** The account and platform it was posted from (core/approved.ts › whoseRead); null when not known. */
+  /** The account and platform it was posted from (core/approved.ts › whoseRead); null when not known: said only while no account is. */
   whose: string | null;
   state: "posted" | "not posted";
   /** The price and copies of the order found (or posted, when it wasn't found). */
