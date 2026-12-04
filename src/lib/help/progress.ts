@@ -314,8 +314,8 @@ const BUILDS: Walkthrough = {
     {
       title: "Builds on other sites",
       lines: [
-        "Popular on Overframe: its most voted builds, from MyOrbiter's own copy, each opened on overframe.gg.",
-        "Overframe's page for the item: all its builds, on overframe.gg.",
+        "Popular on Overframe: up to 5 most voted builds; MyOrbiter shows the list, never the build.",
+        "Each opens on overframe.gg, as does the item's page there, with all its builds.",
         "Saved from Overframe: the Overframe links you kept, as links only.",
         "On Nox's Frame: its most voted builds; Open shows one here, with what you're missing.",
       ],
