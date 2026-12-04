@@ -250,13 +250,7 @@ test("an older file without item numbers still reads, and gives no item page", (
   assert.equal(overframeFor(FILE, MESA, { now: NOW }).builds.length, 5, "its builds still list");
 });
 
-test("the Builds page offers the item's page beside the builds, only when there is one", () => {
-  const ui = readFileSync(new URL("../src/lib/ui/builds/OverframeList.svelte", import.meta.url), "utf8");
-  assert.match(ui, /const page = \$derived\(overframeItemPage\(file \?\? null, item\)\);/);
-  assert.match(ui, /\{#if page\}\s*\{@const url = page\}/);
-  assert.match(ui, /onclick=\{\(\) => openUrl\(url\)\}><Opening url=\{url\}>\{OVERFRAME_SITE\}'s page for \{item\.name\}, with all its builds/);
-  assert.match(ui, /onclick=\{\(\) => openUrl\(overframeBuildUrl\(b\.path\)\)\}/, "each build still opens its own page");
-});
+// The Builds part itself, rendered: tests/buildsOverframeRendered.test.ts.
 
 // The refresh script's matching: the previous list records which name in which list is which path.
 const cat = (uniqueName: string, name: string) => ({ uniqueName, name, category: "Warframes", type: "Warframe", productCategory: "Suits" }) as CatalogItem;
