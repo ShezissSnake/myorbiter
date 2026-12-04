@@ -247,7 +247,7 @@ test("a new install, as the settings load it: whenever no settings object was re
   // No file at all, said by the desktop app, or nothing in the browser's storage.
   assert.match(src, /fresh = loaded\.fresh === true;/);
   assert.match(src, /fresh = saved == null;/);
-  const rs = readFileSync(new URL("../src-tauri/src/lib.rs", import.meta.url), "utf8");
+  const rs = readFileSync(new URL("../src-tauri/src/settings.rs", import.meta.url), "utf8");
   assert.match(rs, /NotFound => return Ok\(SettingsRead \{ settings: Value::Null, fresh: true, moved_aside: None \}\)/, "a missing file is fresh");
   assert.match(rs, /Ok\(SettingsRead \{ settings: Value::Null, fresh: false, moved_aside: Some\(name\) \}\)/, "a damaged file moved aside isn't, and is named");
 });
