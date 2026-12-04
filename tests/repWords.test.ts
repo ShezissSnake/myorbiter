@@ -372,6 +372,15 @@ test("a differing name before any game session signed in as warframe.market's na
   assert.match(o.page.told[0][1], /could not be compared/);
   assert.deepEqual(o.page.settings.market.tradesTold, [`${s}|account-unchecked`], "under the key for \"could not compare\"");
   assert.equal(o.page.settings.market.trades[0].otherAccount, undefined, "not marked held");
+  // A match seen later in the same run: the trade is marked, so nothing more is given or offered,
+  // but its session is not told its trades were not acted on: they were.
+  o.page.settings.market.accountsMatched = ["me"];
+  flush();
+  assert.equal(o.page.settings.market.trades[0].otherAccount, true, "marked once the match is seen");
+  assert.deepEqual(o.page.told.map(([title]) => title), ["Trades acted on without checking the game account"], "no \"not acted on\" for it");
+  await o.page.run!.autoRepOnce();
+  assert.deepEqual(given, ["Alpha"], "no second +rep");
+  assert.equal(o.page.run!.strip(), null, "no offer on the strip");
   o.close();
 });
 

@@ -1643,7 +1643,11 @@
     for (const key of toHold(settings.market.trades, accounts, side)) {
       holdTrade(key);
       const session = sessionOfKey(key);
-      tellAccount({ item: key, check: "other", account: accounts.get(key) ?? null }, session, session === live ? (m?.session ?? null) : null);
+      const text = session === live ? (m?.session ?? null) : null;
+      // A session told before the match that its trades were acted on unchecked is not told now
+      // that they were not acted on: they were. Its trades are still marked, so no +rep follows.
+      if (settings.market.tradesTold.includes(accountToldKey("unmatched", session, text))) continue;
+      tellAccount({ item: key, check: "other", account: accounts.get(key) ?? null }, session, text);
     }
   }
   /**
