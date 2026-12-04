@@ -1253,3 +1253,38 @@ fn polarities_archon_shards_and_helminth_abilities_are_kept_for_orbiter_builds()
         .unwrap();
     assert!(odd.consumed_suits().is_empty());
 }
+
+#[test]
+fn an_adversary_weapons_bonus_element_is_kept_and_nothing_else_of_its_fingerprint() {
+    let mut payload: serde_json::Value = serde_json::from_slice(&complete_payload()).unwrap();
+    // A Kuva, Tenet or Coda weapon carries its bonus as a buff in the copy's own fingerprint, a
+    // JSON string; the other buffs and fields stay behind.
+    let fingerprint = serde_json::json!({
+        "compat": "x",
+        "buffs": [
+            {"Tag": "InnateHeatDamage", "Value": 536870911},
+            {"Tag": "WeaponFireRateMod", "Value": 3},
+            {"Tag": "InnateColdDamage"}
+        ]
+    })
+    .to_string();
+    payload["LongGuns"] = serde_json::json!([
+        {"ItemType":"/Lotus/Weapons/Grineer/KuvaLich/LongGuns/Hek/KuvaHekWeapon","UpgradeFingerprint":fingerprint},
+        {"ItemType":"/Lotus/Weapons/Tenno/Rifle/Braton","UpgradeFingerprint":"not json"},
+        {"ItemType":"/Lotus/Weapons/Tenno/Rifle/Braton"}
+    ]);
+    let (_, facts) = InventoryJsonDecoder::default()
+        .decode_with_facts(&serde_json::to_vec(&payload).unwrap())
+        .unwrap();
+    let guns: Vec<_> = facts.gear().iter().filter(|g| g["s"] == "LongGuns").collect();
+    assert_eq!(guns.len(), 3);
+    assert_eq!(
+        guns[0]["bonus"],
+        serde_json::json!([["InnateHeatDamage", 536870911]]),
+        "only the innate element's buff, with its value; one without a value is left out"
+    );
+    assert!(
+        guns[1].get("bonus").is_none() && guns[2].get("bonus").is_none(),
+        "a fingerprint that isn't JSON, or none, gives no field"
+    );
+}
