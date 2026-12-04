@@ -13,14 +13,13 @@
   import { heldFor, overListed, type MyOrder } from "../core/market";
   import { mkt } from "../marketStore.svelte";
   import { noInventoryRead } from "../core/listGuard";
-  import { notListedYet } from "../core/readyToList";
+  import { homeSellRules, listsWorthKind, readyToList } from "../core/readyToList";
   import { fullModeOff, FULL_MODE_OFF, NO_READ_YET } from "../core/fullModeOff";
   import { masteryRows, relicRows, type RelicRow } from "../core/views";
-  import { catOfItem, catOfTarget, minimumForItem, resolve, sellTargets, KIND_LABEL, BULK_KINDS, type BulkKind } from "../core/bulk";
-  import { minimumFor, minimumsText, SPARE_CATEGORIES, type SpareCategory } from "../core/sparesRules";
-  import { sellableCopies, UNKNOWN_TRADES_PER_DAY } from "../core/spares";
+  import { sellTargets, KIND_LABEL, type BulkKind } from "../core/bulk";
+  import { minimumsText, SPARE_CATEGORIES } from "../core/sparesRules";
   import { worthSelling, type WorthKind } from "../core/worthSelling";
-  import { expectedBest, worthATrade } from "../core/advice";
+  import { expectedBest } from "../core/advice";
   import { baroFlips, baroStock, shortCredits, varziaNeeds, until } from "../core/traders";
   import { invasionNeeds, invasionRares } from "../core/invasions";
   import { alertNeeds, describeHelp } from "../core/worldNeeds";
@@ -109,63 +108,33 @@
   const sold = (from: number) => settings.market.sales.filter((s) => s.at >= from).reduce((n, s) => n + s.quantity * s.platinum, 0);
 
   // ------------------------------------------------------------ ready to list
+  // Every figure on the card is worked out by readyToList (core/readyToList.ts); the page draws them.
   // Prime parts, mods and arcanes: Worth selling, the items their pages count (core/worthSelling.ts),
   // so each line here and what's under your minimum add up to the page's figure.
-  const WORTH_KINDS: BulkKind[] = ["part", "mod", "arcane"];
   const worth = $derived.by(whileShown("home", () => worthSelling(model, settings.advice, settings.market.sellable, drops.recent)));
   // Sets, imprints and everything else: what Sell spares would list, not what's held back for ducats
   // or never sold. Prime parts, mods and arcanes come from Worth selling above instead.
   const spares = $derived(settings.market.spares);
-  const homeRules = $derived({ ...spares, prime: { ...spares.prime, on: spares.prime.on && spares.prime.sellAs !== "parts", sellAs: "sets" as const }, mods: { ...spares.mods, on: false }, arcanes: { ...spares.arcanes, on: false } });
-  const targets = $derived.by(whileShown("home", () => sellTargets(model, homeRules, settings.advice, mkt.index, settings.market.sellable, drops.recent).filter((t) => !t.hold)));
+  const homeRules = $derived(homeSellRules(spares));
+  const targets = $derived.by(whileShown("home", () => sellTargets(model, homeRules, settings.advice, mkt.index, settings.market.sellable, drops.recent)));
   /** Whether Sell spares lists Worth selling's kind: loose prime parts, mods, arcanes. */
-  const listsKind = (k: WorthKind) => (k === "part" ? spares.prime.on && spares.prime.sellAs !== "sets" : k === "mod" ? spares.mods.on : spares.arcanes.on);
-  const valueOf = (kind: BulkKind, name: string) => (kind === "arcane" ? (model.priceMax(name) ?? model.price(name)) : model.price(name));
-  /** Trades a day, for the month's cap: relics, whose sales warframe.market never reports, about one. */
-  const paceOf = (name: string) => (/ Relic$/.test(name) ? UNKNOWN_TRADES_PER_DAY : model.tradesPerDay(name));
-  // One shape for both: what it is, how many to list, each, and the platinum no more than a month of
-  // sales comes to (as Worth selling and Inventory's Spare value count it). Worth a trade: "Not worth a
-  // trade under Np" (Prime parts), judged on one trade of up to six copies.
-  const candidates = $derived([
-    // Arcanes: Sell spares lists extra maxed copies, and unranked ones only with Every spare copy
-    // (counted on Arcanes' Worth selling either way).
-    ...worth.filter((x) => listsKind(x.kind as WorthKind) && !(x.kind === "arcane" && x.rank === 0 && spares.arcanes.which !== "any")).map((x) => ({ kind: x.kind as BulkKind, min: minimumFor(settings.market, WORTH_CAT[x.kind as WorthKind]), own: settings.market.minByCategory?.[WORTH_CAT[x.kind as WorthKind]] != null, name: x.name, quantity: x.copies, each: x.each as number | null, plat: x.plat })),
-    ...targets
-      .map((t) => ({ ...t, each: t.each !== undefined ? t.each : valueOf(t.kind, t.name) }))
-      .filter((t) => t.each != null && worthATrade(t.each, t.quantity, settings.advice.minPlat))
-      .map((t) => ({ kind: t.kind, ...minOfTarget(t), name: t.name, quantity: t.quantity, each: t.each, plat: (t.each ?? 0) * sellableCopies(t.quantity, paceOf(t.name)) })),
-  ]);
+  const listsKind = (k: WorthKind) => listsWorthKind(spares, k);
+  /** Your listings, shown or hidden: their copies are left out of the card. The listings' total above counts the shown ones only, so a hidden listing's copies are counted nowhere on Home. */
+  const listings = $derived(orders.map((o) => ({ name: mkt.item(o.itemId)?.name, rank: o.rank, quantity: o.quantity })));
+  const card = $derived(readyToList({ model, worth, targets, spares, minimums: settings.market, advice: settings.advice, index: mkt.index, listings }));
   // At least your minimum price each, as Sell spares lists them.
-  const worthy = $derived(candidates.filter((t) => t.each != null && t.each >= t.min));
+  const worthy = $derived(card.worthy);
   /** What your minimum leaves out, so the lines here add up to the selling pages' Worth selling. */
-  const under = $derived(candidates.filter((t) => t.each != null && t.each < t.min));
-  const underMin = $derived(Math.round(under.reduce((n, t) => n + t.plat, 0)));
+  const under = $derived(card.under);
+  const underMin = $derived(card.underMin);
   /** "Mods 9,476p · Prime parts 893p": what the minimum leaves out of each kind. */
-  const underSplit = $derived(BULK_KINDS.map((k) => [k, Math.round(under.filter((t) => t.kind === k).reduce((n, t) => n + t.plat, 0))] as const).filter(([, v]) => v >= 1).sort((a, b) => b[1] - a[1]).map(([k, v]) => `${KIND_LABEL[k]}s ${v.toLocaleString("en")}p`).join(" · "));
-  /** Worth selling's kinds by their row on Sell spares, whose minimums they're held to. */
-  const WORTH_CAT: Record<WorthKind, SpareCategory> = { part: "prime", mod: "mods", arcane: "arcanes" };
-  /** A target's minimum, by its item's own category as the plan judges it (its row's, before the market's list is read); `own`: its category has one of its own. */
-  function minOfTarget(t: Parameters<typeof catOfTarget>[0] & Parameters<typeof resolve>[1]): { min: number; own: boolean } {
-    const it = mkt.index ? resolve(mkt.index, t) : null;
-    const cat = it ? catOfItem(model, it) : catOfTarget(t);
-    return { min: it ? minimumForItem(settings.market, model, it) : minimumFor(settings.market, cat), own: !!cat && settings.market.minByCategory?.[cat] != null };
-  }
-  /** What isn't listed yet: copies on your listings, shown or hidden, are left out here. The listings' total above counts the shown ones only, so a hidden listing's copies are counted nowhere on Home. */
-  const ready = $derived(notListedYet(worthy, orders.map((o) => ({ name: mkt.item(o.itemId)?.name, rank: o.rank, quantity: o.quantity }))));
-  const byKind = $derived(
-    BULK_KINDS
-      .map((k) => {
-        const xs = ready.filter((t) => t.kind === k);
-        return { kind: k, count: xs.reduce((n, t) => n + t.quantity, 0), plat: Math.round(xs.reduce((n, t) => n + t.plat, 0)) };
-      })
-      .filter((k) => k.count > 0),
-  );
+  const underSplit = $derived(card.underSplit);
+  /** What isn't listed yet, by kind: its copies and platinum. */
+  const byKind = $derived(card.byKind);
   const KIND_ICON: Record<BulkKind, { game?: GameIconName; line?: string }> = { set: { line: "sets" }, arcane: { game: "vosfor" }, mod: { game: "endo" }, part: { game: "ducats" }, imprint: { game: "companions" }, other: { game: "market" } };
   const ticked = $derived(SPARE_CATEGORIES.filter((c) => spares[c].on).length);
-  // Listed already: what's left to put up.
-  const listedNames = $derived(new Set(orders.map((o) => mkt.item(o.itemId)?.name)));
   /** Items (by name) with no listing at all. */
-  const unlisted = $derived(new Set(worthy.filter((t) => !listedNames.has(t.name)).map((t) => t.name)).size);
+  const unlisted = $derived(card.unlisted);
 
   // ------------------------------------------------------------ fissures
   const ERAS = ["Lith", "Meso", "Neo", "Axi", "Requiem", "Omnia"] as const;

@@ -10,7 +10,9 @@ import { syncIdleWord } from "../src/lib/core/syncWord";
 import { plan, type BookOrder, type FloorRule, type MyOrder } from "../src/lib/core/market";
 import { unchangedWhy } from "../src/lib/core/willSet";
 import * as saleWords from "../src/lib/core/saleLog";
-import { notListedYet } from "../src/lib/core/readyToList";
+import { notListedYet, readyToList } from "../src/lib/core/readyToList";
+import { defaultSparesRules } from "../src/lib/core/sparesRules";
+import type { Model } from "../src/lib/core/model";
 import * as firstStartWords from "../src/lib/core/firstStart";
 import * as traceWords from "../src/lib/core/traces";
 import * as buildWords from "../src/lib/core/buildsPage";
@@ -238,9 +240,28 @@ test("Ready to list leaves out copies already listed, each listing's copies once
 
 test("Home's Ready to list counts what isn't listed yet, and names its units", () => {
   const home = src("src/lib/tabs/Home.svelte");
-  // The figure and the kinds come from the copies not listed yet.
-  assert.match(home, /const ready = \$derived\(notListedYet\(worthy, orders\.map\(/);
-  assert.match(home, /const xs = ready\.filter\(\(t\) => t\.kind === k\)/);
+  // The figure and the kinds come from the copies not listed yet: Home hands readyToList every sell
+  // listing of yours, shown or hidden, and draws its kinds.
+  assert.match(home, /const listings = \$derived\(orders\.map\(\(o\) => \(\{ name: mkt\.item\(o\.itemId\)\?\.name, rank: o\.rank, quantity: o\.quantity \}\)\)\)/);
+  assert.match(home, /const card = \$derived\(readyToList\(\{[^}]*\blistings \}\)\)/);
+  assert.match(home, /const byKind = \$derived\(card\.byKind\)/);
+  const card = readyToList({
+    model: { price: () => null, priceMax: () => null, tradesPerDay: () => null } as unknown as Model,
+    worth: [
+      { kind: "mod", name: "Example Mod", rank: 0, copies: 3, counted: 3, each: 20, plat: 60 },
+      { kind: "part", name: "Example Prime Barrel", rank: null, copies: 2, counted: 2, each: 15, plat: 30 },
+    ],
+    targets: [],
+    spares: defaultSparesRules(),
+    minimums: { minPrice: 10 },
+    advice: { minPlat: 5 },
+    index: null,
+    listings: [{ name: "Example Mod", rank: 0, quantity: 1 }, { name: "Example Mod", rank: 0, quantity: 1 }],
+  });
+  assert.deepEqual(card.ready, notListedYet(card.worthy, [{ name: "Example Mod", rank: 0, quantity: 2 }]));
+  // The kinds count the copies not listed yet: one mod of three, both barrels.
+  assert.deepEqual(card.byKind, [{ kind: "mod", count: 1, plat: 20 }, { kind: "part", count: 2, plat: 30 }]);
+  assert.equal(card.unlisted, 1);
   // Units: copies on each kind, items not listed at all.
   assert.match(home, /<span class="dim">\{k\.count\} \{k\.count === 1 \? "copy" : "copies"\}<\/span>/);
   assert.match(home, /\$\{unlisted\} item\$\{unlisted === 1 \? "" : "s"\} not listed yet/);
