@@ -12,16 +12,16 @@
     "bytes": 9382
   },
   "arcanes-3.webp": {
-    "hash": "2acdcaab225400cf",
+    "hash": "a27110dd2e65d5a9",
     "w": 989,
     "h": 328,
-    "bytes": 29090
+    "bytes": 29094
   },
   "arcanes-4.webp": {
-    "hash": "8bd8c8f651610412",
+    "hash": "12df81cebfbddcea",
     "w": 989,
     "h": 380,
-    "bytes": 35702
+    "bytes": 35736
   },
   "arcanes-5.webp": {
     "hash": "e82879aafc75af6e",
@@ -138,10 +138,10 @@
     "bytes": 7128
   },
   "foundry-4.webp": {
-    "hash": "5604e0a7d491afbb",
+    "hash": "c0826aa3002e1967",
     "w": 993,
     "h": 368,
-    "bytes": 30478
+    "bytes": 30480
   },
   "home-1.webp": {
     "hash": "f2a69b53b08c8237",
@@ -252,13 +252,13 @@
     "bytes": 8528
   },
   "inventory-4.webp": {
-    "hash": "b768191b8eab20af",
+    "hash": "12c541ffab3ddc83",
     "w": 989,
     "h": 415,
-    "bytes": 32222
+    "bytes": 32226
   },
   "inventory-5.webp": {
-    "hash": "1fac9600096cdc84",
+    "hash": "1035286efb79f1ba",
     "w": 944,
     "h": 800,
     "bytes": 18374
@@ -306,10 +306,10 @@
     "bytes": 12792
   },
   "mastery-3.webp": {
-    "hash": "9ca917d23099c83e",
+    "hash": "57ad440691d60652",
     "w": 993,
     "h": 374,
-    "bytes": 30288
+    "bytes": 30276
   },
   "mastery-4.webp": {
     "hash": "299685fe11e5d37a",
@@ -360,13 +360,13 @@
     "bytes": 8134
   },
   "mods-3.webp": {
-    "hash": "d72fc2f55ef147e1",
+    "hash": "73cc4f91abf13c0d",
     "w": 989,
     "h": 408,
-    "bytes": 39982
+    "bytes": 39976
   },
   "mods-4.webp": {
-    "hash": "a9cf9794e1e62ab8",
+    "hash": "225b27aab716d9c6",
     "w": 944,
     "h": 800,
     "bytes": 30748
@@ -474,13 +474,13 @@
     "bytes": 8390
   },
   "parts-3.webp": {
-    "hash": "693b1f1673bb3bd2",
+    "hash": "9a5c9ab03889924c",
     "w": 989,
     "h": 374,
-    "bytes": 31582
+    "bytes": 31544
   },
   "parts-4.webp": {
-    "hash": "c1046bbd07434941",
+    "hash": "e9f8af1bdd3b5ba7",
     "w": 944,
     "h": 800,
     "bytes": 19094
@@ -558,10 +558,10 @@
     "bytes": 7872
   },
   "rivens-2.webp": {
-    "hash": "a923a31d0537ed81",
+    "hash": "44ffaee9836dba0d",
     "w": 992,
     "h": 463,
-    "bytes": 35262
+    "bytes": 35044
   },
   "rivens-3.webp": {
     "hash": "4783c4533267c9d7",
@@ -606,13 +606,13 @@
     "bytes": 8626
   },
   "sets-3.webp": {
-    "hash": "16f6a56ca9acd0a0",
+    "hash": "f6152e00a06d5094",
     "w": 989,
     "h": 573,
     "bytes": 51992
   },
   "sets-4.webp": {
-    "hash": "11da73845cd67928",
+    "hash": "ef065a7456bee870",
     "w": 1006,
     "h": 523,
     "bytes": 37550
