@@ -46,9 +46,15 @@ const harness = `<script module lang="ts">
   import RepButton from "${src("lib/ui/RepButton.svelte")}";
   import { mkt } from "${src("lib/marketStore.svelte")}";
   import { offerTime, repOffered, repStripOpen } from "${src("lib/core/saleNotice")}";
+  import { otherAccount } from "${src("lib/core/tradeAccount")}";
+  import { tradeKey } from "${src("lib/core/trades")}";
   let { page }: { page: any } = $props();
   const settings = page.settings;
   const clock = $derived(page.clock);
+  // No game log read: no trade's game account is known, so every offer stands as before.
+  const mission: { session_start: number | null; trades?: { uptime: number; account?: string | null }[] } | null = null;
+  const tradeAccounts = new Map<string, string | null>();
+${piece("  function accountOfTrade(", "\n  }\n")}
 ${piece("  const repDue = $derived.by(() => {", "\n  });\n")}
 ${piece("  function markRep(", "\n  }\n")}
 ${givenFor}

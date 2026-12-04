@@ -44,9 +44,9 @@ const harness = `<script module lang="ts">
 <script lang="ts">
   import RepButton from "${src("lib/ui/RepButton.svelte")}";
   import { mkt } from "${src("lib/marketStore.svelte")}";
-  import { offerTime, repOffered } from "${src("lib/core/saleNotice")}";
+  import { offerTime, repOffered, repStripOpen } from "${src("lib/core/saleNotice")}";
   import { repCandidates, tradeKey } from "${src("lib/core/trades")}";
-  import { accountNotice, accountToldKey, repByAccount, sessionOfKey, type Held } from "${src("lib/core/tradeAccount")}";
+  import { accountNotice, accountToldKey, otherAccount, repByAccount, sessionOfKey, unknownAccountLine, type Held } from "${src("lib/core/tradeAccount")}";
   import { keepSeen } from "${src("lib/core/upkeep")}";
   import type { TradeLogEntry } from "${src("lib/backend")}";
   import { WAIT_ASKED } from "${src("lib/core/marketErrors")}";
@@ -56,9 +56,10 @@ const harness = `<script module lang="ts">
   const clock = $derived(page.clock);
   // The game's log as read: its trades' game accounts, by key (\`tradeAccounts\` below).
   const mission = page.mission;
+  const logTried = true;
   const tradeAccounts = new Map<string, string | null>(page.accounts);
   const heldTrades = new Set<string>();
-  const logLine = (..._: unknown[]) => {};
+  const logLine = (_level: string, _area: string, text: string) => void page.logged.push(text);
   const notify = async (title: string, body: string, ..._: unknown[]) => void page.notified.push([title, body]);
   const tell = (_kind: string, title: string, body: string) => (page.told.push([title, body]), null);
   // The pause between trades runs at once; the retry is kept, not run.
@@ -75,11 +76,15 @@ ${line(/^ {2}let repAgain = false;$/m)}
 ${piece("  async function runAutoRep() {", "\n  }\n")}
 ${piece("  async function autoRepOnce() {", "\n  }\n")}
 ${piece("  function tellAccount(", "\n  }\n")}
+${line(/^ {2}const unknownLogged = .*$/m)}
+${piece("  function logUnknown(", "\n  }\n")}
+${piece("  function accountOfTrade(", "\n  }\n")}
+${piece("  const repDue = $derived.by(", "\n  });\n")}
 ${piece("  function markRep(", "\n  }\n")}
 ${line(/^ {2}const givenFor = .*$/m)}
 ${piece("  function repShown(", "\n  }\n")}
 ${piece("  async function repFromNotice(", "\n  }\n")}
-  page.run = { runAutoRep, autoRepOnce, repFromNotice, retrying: () => repRetry !== null };
+  page.run = { runAutoRep, autoRepOnce, repFromNotice, retrying: () => repRetry !== null, strip: () => repDue?.t.key ?? null };
 </script>
 
 {#each page.notices as n (n.id)}
@@ -149,7 +154,8 @@ function open(trades: ReturnType<typeof trade>[] = [], auto = false, accounts: R
     told: [] as [string, string][],
     notified: [] as [string, string][],
     retries: [] as number[],
-    run: null as null | { runAutoRep: () => Promise<void>; autoRepOnce: () => Promise<void>; repFromNotice: (id: string) => Promise<void>; retrying: () => boolean },
+    logged: [] as string[],
+    run: null as null | { runAutoRep: () => Promise<void>; autoRepOnce: () => Promise<void>; repFromNotice: (id: string) => Promise<void>; retrying: () => boolean; strip: () => string | null },
   });
   const target = document.body.appendChild(document.createElement("div"));
   const shown = mount(Page, { target, props: { page } });
@@ -305,7 +311,7 @@ test("automatic +rep: a failed trade is not told again on a later run, and a tra
   o.close();
 });
 
-test("automatic +rep: only for trades of the game account signed in to warframe.market; the others are told once per game session", async () => {
+test("automatic +rep: none for a trade known to be another game account's; one whose account isn't known gets it as before, counted in the log without a name", async () => {
   const s = "1791972000";
   const o = open(
     [trade(`${s}|10`, "Alpha", START - 3 * HOUR), trade(`${s}|20`, "Alpha", START - 2 * HOUR), trade(`${s}|30`, "Bravo", START - HOUR), trade("1791900000|5", "Cid", START - 4 * HOUR)],
@@ -313,15 +319,31 @@ test("automatic +rep: only for trades of the game account signed in to warframe.
     { [`${s}|10`]: "SecondAccount", "1791900000|5": null },
   );
   await o.page.run!.autoRepOnce();
-  assert.deepEqual(given, ["Alpha", "Bravo"], "Alpha for this account's own trade, not the other account's older one; Cid's account isn't known");
-  assert.deepEqual(o.page.settings.market.rep, { [`${s}|20`]: "given", [`${s}|30`]: "given" });
-  assert.deepEqual(
-    o.page.told.map(([title]) => title),
-    ["Trades not acted on: another game account", "Trades not acted on: game account not known"],
-  );
+  assert.deepEqual(given, ["Cid", "Alpha", "Bravo"], "Cid's account isn't known: given as before; Alpha for this account's own trade, not the other account's older one");
+  assert.deepEqual(o.page.settings.market.rep, { "1791900000|5": "given", [`${s}|20`]: "given", [`${s}|30`]: "given" });
+  assert.deepEqual(o.page.told.map(([title]) => title), ["Trades not acted on: another game account"], "nothing told for the unknown account");
   assert.ok(o.page.told[0][1].includes("In game: SecondAccount. On warframe.market: ExamplePlayer."), "both names");
+  assert.deepEqual(o.page.logged, ["game session 1791900000: 1 trade with no game account named in the log before it, acted on without the account check"]);
   await o.page.run!.autoRepOnce();
-  assert.deepEqual(given, ["Alpha", "Bravo"], "nothing more");
-  assert.equal(o.page.told.length, 2, "told once for each game session");
+  assert.deepEqual(given, ["Cid", "Alpha", "Bravo"], "nothing more");
+  assert.equal(o.page.told.length, 1, "told once for the game session");
+  assert.equal(o.page.logged.length, 1, "counted once for the game session");
+  for (const line of o.page.logged) assert.ok(!/SecondAccount|ExamplePlayer/.test(line), line);
+  o.close();
+});
+
+test("the +rep offers by hand: none for a trade known to be another game account's, on its notification or on the strip", async () => {
+  const s = "1791972000";
+  for (const [account, shown] of [["SecondAccount", false], ["exampleplayer", true], [null, true]] as const) {
+    const o = open([trade(`${s}|10`, "Alpha", START - 10 * 60_000)], false, { [`${s}|10`]: account });
+    assert.equal(o.button("notice") !== undefined, shown, `the notification's button, ${account}`);
+    assert.equal(o.page.run!.strip(), shown ? `${s}|10` : null, `the strip, ${account}`);
+    o.close();
+  }
+  // The desktop notification's Give +rep gives nothing for it either.
+  const o = open([trade(`${s}|10`, "Alpha", START - HOUR)], false, { [`${s}|10`]: "SecondAccount" });
+  await o.page.run!.repFromNotice(`n-${s}|10`);
+  assert.deepEqual(given, []);
+  assert.deepEqual(o.page.settings.market.rep, {});
   o.close();
 });

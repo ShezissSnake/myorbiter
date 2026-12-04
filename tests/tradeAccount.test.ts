@@ -1,13 +1,15 @@
-// A trade read from the game's log is acted on (its listing marked sold, a sale logged, +rep given,
-// a riven's auction closed) only when the game account it was made in is the one signed in to
-// warframe.market (core/tradeAccount.ts). The three paths are played here as App.svelte runs them:
+// A trade read from the game's log is not acted on (its listing marked sold, a sale logged, +rep
+// given, a riven's auction closed) when the game account it was made in is known and is not the one
+// signed in to warframe.market (core/tradeAccount.ts); one whose account isn't known is acted on as
+// before. The three paths are played here as App.svelte runs them:
 // the marking (tradesToMark, byAccount, seenAtOnce, markTrades), automatic +rep (repByAccount) and
 // the rivens (rivenTradesByAccount before rivenTradeStep). The trades carry the accounts the log's
 // reader gives them (crates/myorbiter-data/src/ee_log.rs, `each_trade_carries_the_account_of_its_session`).
 // Made-up names only. Nothing reaches warframe.market: the store's `sold` is a stand-in.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { accountKey, accountNotice, accountToldKey, byAccount, checkAccount, repByAccount, rivenTradesByAccount, sessionOfKey } from "../src/lib/core/tradeAccount";
+import { accountKey, accountNotice, accountToldKey, byAccount, checkAccount, otherAccount, otherAccountSale, repByAccount, rivenTradesByAccount, sessionOfKey, unknownAccountLine } from "../src/lib/core/tradeAccount";
+import { saleNotice } from "../src/lib/core/saleNotice";
 import { AUTO_REP_WINDOW, markTrades, seenAtOnce, tradeKey, tradesToMark, type TradeMarking, type TradeSale } from "../src/lib/core/trades";
 import { rivenTradeStep } from "../src/lib/core/rivenLists";
 import { keepSeen } from "../src/lib/core/upkeep";
@@ -73,12 +75,13 @@ test("case 2: no +rep for another account's trade; another account's trade with 
   const accounts = new Map<string, string | null>([["s|1", "SecondAccount"], ["s|2", "ExamplePlayer"], ["s|3", "exampleplayer\uE000"], ["s|4", null]]);
   const trades = [entry("s|1", "BuyerA", 3 * hour), entry("s|2", "BuyerA", 2 * hour), entry("s|3", "BuyerB", hour), entry("s|4", "BuyerC", hour), entry("s|5", "BuyerD", hour)];
   const r = repByAccount(trades, {}, now(), (k) => accounts.get(k), "ExamplePlayer");
-  assert.deepEqual(r.due.map((t) => t.key), ["s|2", "s|3"], "BuyerA for this account's trade, BuyerB (the name with a mark and in another case)");
-  assert.deepEqual(r.held.map((h) => [h.item.key, h.check]), [["s|1", "other"], ["s|4", "unknown"], ["s|5", "unknown"]], "another account's; one the log hadn't named; one of a session this run never read");
+  assert.deepEqual(r.due.map((t) => t.key), ["s|2", "s|3", "s|4", "s|5"], "BuyerA for this account's trade, BuyerB (the name with a mark and in another case), and the two whose account isn't known");
+  assert.deepEqual(r.held.map((h) => [h.item.key, h.check]), [["s|1", "other"]], "another account's only");
+  assert.deepEqual(r.unknown.map((t) => t.key), ["s|4", "s|5"], "one the log hadn't named; one of a session this run never read");
   // Held already this run (by the marking or the rivens): left out quietly.
-  assert.deepEqual(repByAccount(trades, {}, now(), (k) => accounts.get(k), "ExamplePlayer", new Set(["s|1", "s|4", "s|5"])).held, []);
+  assert.deepEqual(repByAccount(trades, {}, now(), (k) => accounts.get(k), "ExamplePlayer", new Set(["s|1"])).held, []);
   // A partner given +rep before still counts as given; skipped and old trades are left as before.
-  assert.deepEqual(repByAccount(trades, { "s|1": "given" }, now(), (k) => accounts.get(k), "ExamplePlayer").due.map((t) => t.key), ["s|3"]);
+  assert.deepEqual(repByAccount(trades, { "s|1": "given" }, now(), (k) => accounts.get(k), "ExamplePlayer").due.map((t) => t.key), ["s|3", "s|4", "s|5"]);
   assert.deepEqual(repByAccount([entry("s|2", "BuyerA", AUTO_REP_WINDOW + 1)], {}, now(), () => "ExamplePlayer", "ExamplePlayer").due, []);
 });
 
@@ -107,15 +110,24 @@ test("case 3: names compared without regard to case, the game's platform marks o
   assert.equal(accountKey("\uE000"), "");
 });
 
-test("case 4: a trade made before the log named the account, or in a session that named none, is not acted on; each session by its own account", async () => {
+test("case 4: a trade whose account isn't known is acted on as before, one known and different is held, one known and the same is acted on; each session by its own account", async () => {
   // The log's reader stamps each trade with its session's account at the time (ee_log.rs).
   const { sold, held, state } = await markingRead([sale(20, null), sale(100, "ExamplePlayer"), sale(500, "SecondAccount"), sale(600, undefined)], "ExamplePlayer");
-  assert.deepEqual(sold, ["la"], "only the trade made in the account signed in to warframe.market");
-  assert.equal(state.sales.length, 1);
-  assert.deepEqual(held.map((h) => [h.item.uptime, h.check]), [[20, "unknown"], [500, "other"], [600, "unknown"]]);
-  const n = accountNotice("unknown", null, "ExamplePlayer")!;
-  assert.match(n.body, /doesn't say which game account/);
-  assert.ok(n.body.includes("ExamplePlayer"));
+  assert.deepEqual(sold, ["la", "la", "la"], "the trade made in the account signed in to warframe.market, and the two whose account isn't known");
+  assert.equal(state.sales.length, 3);
+  assert.deepEqual(state.sales.map((x) => x.trade).sort(), [`${SESSION}|100`, `${SESSION}|20`, `${SESSION}|600`]);
+  assert.deepEqual(held.map((h) => [h.item.uptime, h.check]), [[500, "other"]], "only the one known to be another account's");
+  const split = byAccount([sale(20, null), sale(100, "ExamplePlayer"), sale(500, "SecondAccount"), sale(600, undefined)], (t) => t.account, "ExamplePlayer");
+  assert.deepEqual(split.unknown.map((t) => t.uptime), [20, 600]);
+  assert.equal(split.uncompared, null);
+  // Nothing is told for an unknown account; MyOrbiter's log counts them once per session, with no name.
+  assert.equal(accountNotice("unknown", null, "ExamplePlayer"), null);
+  assert.equal(unknownAccountLine(SESSION, 2), `game session ${SESSION}: 2 trades with no game account named in the log before them, acted on without the account check`);
+  assert.equal(unknownAccountLine("?", 1), "game session ?: 1 trade with no game account named in the log before it, acted on without the account check");
+  // The riven close goes on for them too.
+  const riven = (uptime: number, account: string | null): Trade => ({ ...sale(uptime, account), offered: [{ name: "Braton Crita-hexacan", rank: 0, count: 1, riven: true }] });
+  const r = rivenTradesByAccount([riven(100, null), riven(200, "SecondAccount")], (t) => tradeKey(SESSION, t), "ExamplePlayer", new Set(), () => true);
+  assert.deepEqual([r.acting.map((t) => t.uptime), r.held.map((h) => h.item.uptime), r.uncompared], [[100], [200], null]);
   // Told once per game session: each session's key, sessions with no clock told apart by their clock line.
   assert.equal(accountToldKey(SESSION), `${SESSION}|account`);
   assert.equal(accountToldKey("1792400000"), "1792400000|account");
@@ -139,7 +151,7 @@ test("case 5: warframe.market gives no in-game name: trades are acted on as befo
 });
 
 test("case 6: the notices keep the names out of MyOrbiter's log and Discord, and a bug report hides the game account", () => {
-  for (const check of ["other", "unknown", "uncompared"] as const) {
+  for (const check of ["other", "uncompared"] as const) {
     const n = accountNotice(check, "SecondAccount", "ExamplePlayer")!;
     // App.svelte's `tell` writes the title and the body's first line to the log.
     const logged = `${n.title} (${n.body.split("\n")[0].slice(0, 200)})`;
@@ -154,4 +166,20 @@ test("case 6: the notices keep the names out of MyOrbiter's log and Discord, and
   const text = "warn notice: a trade by SecondAccount and secondaccount";
   const out = redact(text, { self: ["ExamplePlayer", "SecondAccount"] });
   assert.ok(!/secondaccount/i.test(out), out);
+});
+
+test("a sale known to be another game account's: its notification says so, offers no +rep, and names no account", () => {
+  assert.equal(otherAccount("SecondAccount", "ExamplePlayer"), true);
+  for (const game of ["ExamplePlayer", "exampleplayer", null, undefined]) assert.equal(otherAccount(game, "ExamplePlayer"), false, String(game));
+  assert.equal(otherAccount("SecondAccount", null), false, "no name from warframe.market: not known to be another's");
+  const one = sale(100, "SecondAccount");
+  const n = otherAccountSale(one);
+  assert.equal(saleNotice(one).title, "You sold Example Alpha to ExampleBuyer for 20 platinum");
+  assert.equal(n.title, "Another game account sold Example Alpha to ExampleBuyer for 20 platinum");
+  assert.match(n.body, /another game account than the one signed in to warframe\.market/);
+  assert.match(n.body, /no \+rep offered/);
+  const several = otherAccountSale({ ...one, offered: [{ name: "Example Alpha", rank: null, count: 2 }, { name: "Example Beta", rank: null, count: 1 }] });
+  assert.equal(several.title, "Another game account sold 3 items to ExampleBuyer for 20 platinum");
+  // What MyOrbiter's log takes of it (the title and the body's first line) holds no account's name.
+  for (const x of [n, several]) assert.ok(!/SecondAccount|ExamplePlayer/.test(`${x.title} (${x.body.split("\n")[0]})`));
 });

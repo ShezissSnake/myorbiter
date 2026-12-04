@@ -5,7 +5,7 @@
   import { onMount, tick as settled, untrack } from "svelte";
   import { invasionNeeds, invasionRares } from "./lib/core/invasions";
   import { foldSetSales, markTrades, salesFromTrade, seenAtOnce, tradeKey, tradesToMark } from "./lib/core/trades";
-  import { accountNotice, accountToldKey, byAccount, repByAccount, rivenTradesByAccount, sessionOfKey, type Held } from "./lib/core/tradeAccount";
+  import { accountNotice, accountToldKey, byAccount, otherAccount, otherAccountSale, repByAccount, rivenTradesByAccount, sessionOfKey, unknownAccountLine, type Held } from "./lib/core/tradeAccount";
   import { oneAtATime } from "./lib/core/oneAtATime";
   import { REP_STRIP_WINDOW, offerTime, repDeadlines, repOffered, repStripOpen, saleNotice, salesToTell, type SoldLine } from "./lib/core/saleNotice";
   import { soldToTell } from "./lib/core/soldOut";
@@ -425,6 +425,8 @@
   let stamp = 0;
   let mission = $state.raw<MissionState | null>(null);
   let missionError = $state<string | null>(null);
+  /** This run has tried to read the game's log once (read or not): automatic +rep waits for it, to know each trade's game account. */
+  let logTried = $state(false);
 
   let missionPolling = false;
   let missionText = "";
@@ -438,6 +440,7 @@
     if (onConsole) {
       mission = null;
       missionError = null;
+      logTried = true;
       return;
     }
     if (missionPolling || (gameIdle() && Date.now() - lastMissionPoll < 10_000)) return;
@@ -457,6 +460,7 @@
       missionError = String(e);
     } finally {
       missionPolling = false;
+      logTried = true;
     }
   }
 
@@ -1431,6 +1435,8 @@
     if (settings.market.autoRep) return null;
     const t = settings.market.trades[0];
     if (!t || !repStripOpen(t.at, offerTime(clock, Date.now())) || settings.market.rep[t.key]) return null;
+    // Not for a trade made in another game account than the one signed in to warframe.market.
+    if (otherAccount(accountOfTrade(t.key), mkt.me?.ingameName)) return null;
     // One +rep per player: already given on an earlier trade (names in any case).
     const partner = t.partner.toLowerCase();
     if (settings.market.trades.some((x) => x.partner.toLowerCase() === partner && settings.market.rep[x.key] === "given")) return null;
@@ -1492,22 +1498,25 @@
     }
   }
   async function autoRepOnce() {
-    // Not before this run's first read of the game's log: until then no trade's game account is known.
+    // Not before this run's first try at reading the game's log: until then no trade's game account is known.
+    if (!logTried) return;
     const m = mission;
-    if (!m) return;
-    for (const t of m.trades ?? []) tradeAccounts.set(tradeKey(m.session_start, t), t.account ?? null);
-    // Only trades made in the game account signed in to warframe.market (core/tradeAccount.ts):
-    // a trade of another account, or of one the log hadn't named (one of an earlier game session
-    // this run never read included), gets none, is held for the rest of the run, and is told once
-    // for its session.
-    const live = String(m.session_start ?? "?");
-    const { due, held, uncompared } = repByAccount(settings.market.trades, settings.market.rep, Date.now(), (key) => tradeAccounts.get(key), mkt.me?.ingameName, heldTrades);
-    const told = (h: Held<TradeLogEntry> | null) => h && tellAccount(h, sessionOfKey(h.item.key), sessionOfKey(h.item.key) === live ? m.session : null);
+    for (const t of m?.trades ?? []) tradeAccounts.set(tradeKey(m?.session_start ?? null, t), t.account ?? null);
+    // None for a trade known to be another game account's than the one signed in to
+    // warframe.market (core/tradeAccount.ts): it is held for the rest of the run, and told once for
+    // its session. One whose account isn't known (one of an earlier game session this run never
+    // read among them) gets it as before, and MyOrbiter's log counts them once per session.
+    const live = String(m?.session_start ?? "?");
+    const { due, held, uncompared, unknown } = repByAccount(settings.market.trades, settings.market.rep, Date.now(), (key) => tradeAccounts.get(key), mkt.me?.ingameName, heldTrades);
+    const told = (h: Held<TradeLogEntry> | null) => h && tellAccount(h, sessionOfKey(h.item.key), sessionOfKey(h.item.key) === live ? (m?.session ?? null) : null);
     for (const h of held) {
       heldTrades.add(h.item.key);
       told(h);
     }
     told(uncompared);
+    const unknownBySession = new Map<string, number>();
+    for (const t of unknown) unknownBySession.set(sessionOfKey(t.key), (unknownBySession.get(sessionOfKey(t.key)) ?? 0) + 1);
+    for (const [session, count] of unknownBySession) logUnknown(session, count);
     for (const t of due) {
       const failedAt = repFailed.get(t.key);
       if (failedAt != null && Date.now() - failedAt < REP_RETRY) continue;
@@ -1551,18 +1560,39 @@
   /** The game account of each trade the log showed this run, by key (null: the log hadn't named it), for +rep after the game restarted. */
   const tradeAccounts = new Map<string, string | null>();
   let repLogRead = false;
-  // Each read of the game's log: its trades' accounts; and on the first, the +rep the start's run
-  // above left for it (autoRepOnce waits for that read).
+  // Each read of the game's log: its trades' accounts, and those with none counted in MyOrbiter's
+  // log; and after the first try, the +rep the start's run above left for it (autoRepOnce waits
+  // for that try).
   $effect(() => {
     const m = mission;
-    if (!m) return;
+    if (!logTried) return;
     untrack(() => {
-      for (const t of m.trades ?? []) tradeAccounts.set(tradeKey(m.session_start, t), t.account ?? null);
+      if (m) {
+        for (const t of m.trades ?? []) tradeAccounts.set(tradeKey(m.session_start, t), t.account ?? null);
+        logUnknown(String(m.session_start ?? "?"), (m.trades ?? []).filter((t) => !t.account).length);
+      }
       if (repLogRead) return;
       repLogRead = true;
       void runAutoRep();
     });
   });
+  /** Game sessions whose trades with no game account known MyOrbiter's log has counted this run. */
+  const unknownLogged = new Set<string>();
+  /**
+   * Counts, once per game session and run, its trades acted on with no game account known
+   * (core/tradeAccount.ts): the count alone, no name, so that a bug report shows a log whose
+   * sign-in lines weren't read.
+   */
+  function logUnknown(session: string, count: number) {
+    if (!count || unknownLogged.has(session)) return;
+    unknownLogged.add(session);
+    logLine("info", "trades", unknownAccountLine(session, count));
+  }
+  /** The game account a trade was made in, by key: the log's last read, else this run's earlier reads (undefined: not known). */
+  function accountOfTrade(key: string): string | null | undefined {
+    const t = mission?.trades?.find((x) => tradeKey(mission?.session_start ?? null, x) === key);
+    return t ? t.account : tradeAccounts.get(key);
+  }
   function markRep(key: string, how: "given" | "skipped") {
     let rep = { ...settings.market.rep, [key]: how };
     // Only trades still in the history are worth remembering.
@@ -1647,9 +1677,10 @@
       const { fresh, recent } = tradesToMark(trades, session, [...settings.market.tradesSeen, ...tradesHandling], Date.now(), firstRead);
       if (!fresh.length) return;
       tradeSessionsRead.add(session ?? "?");
-      // Only trades made in the game account signed in to warframe.market (core/tradeAccount.ts):
-      // another account's, or one the log hadn't named yet, are not acted on and are recorded with
-      // the rest below, so each is judged once; the player is told once for the session.
+      // Not a trade known to be made in another game account than the one signed in to
+      // warframe.market (core/tradeAccount.ts): it is not acted on and is recorded with the rest
+      // below, so each is judged once; the player is told once for the session. One whose account
+      // the log hadn't named is acted on as before.
       const { acting, held, uncompared } = byAccount(settings.market.autoTrades ? recent.filter((t) => !heldTrades.has(tradeKey(session, t))) : [], (t) => t.account, mkt.me?.ingameName);
       for (const h of held) heldTrades.add(tradeKey(session, h.item));
       tellAccount(held[0] ?? uncompared, session, mission?.session ?? null);
@@ -1672,8 +1703,9 @@
    */
   const heldTrades = new Set<string>();
   /**
-   * Tells once per game session why its trades are held back, or that they are acted on with no
-   * in-game name to compare (`accountNotice`); its key in `tradesTold` keeps it told across
+   * Tells once per game session why its trades are held back (another game account's), or that
+   * they are acted on with no in-game name to compare (`accountNotice`; nothing for a trade whose
+   * game account isn't known); its key in `tradesTold` keeps it told across
    * restarts. `session`: the session's start, or "?" when its log has no clock; `sessionText`: the
    * session's clock line, which tells such sessions apart. The names go into the notification
    * only: not into MyOrbiter's log, nor to Discord.
@@ -1785,9 +1817,10 @@
         rivenFirstSeen.set(tradeKey(session, t), firstRead);
         rivenSeenAt.set(tradeKey(session, t), Date.now());
       }
-      // Only trades made in the game account signed in to warframe.market (core/tradeAccount.ts):
-      // another account's, or one the log hadn't named, are held for the rest of the run, their
-      // rivens neither closed nor told as still up; the player is told once for the session.
+      // A trade known to be made in another game account than the one signed in to warframe.market
+      // (core/tradeAccount.ts) is held for the rest of the run, its rivens neither closed nor told
+      // as still up; the player is told once for the session. One whose account the log hadn't
+      // named is decided as before.
       const key = (t: (typeof trades)[number]) => tradeKey(session, t);
       const undecided = (t: (typeof trades)[number]) => t.offered.some((i) => i.riven && !rivenDecided(settings.market.rivenSold, key(t), i));
       const mine = linked ? rivenTradesByAccount(trades, key, mkt.me?.ingameName, heldTrades, undecided) : null;
@@ -2035,6 +2068,14 @@
     // It's marking this trade, or will once your listings are read (MyOrbiter starting, back after
     // an outage): wait for it. Else it isn't going to.
     const loading = mkt.ordersAt == null || !mkt.items.length;
+    // Made in another game account than the one signed in to warframe.market (core/tradeAccount.ts):
+    // never marked, so nothing to wait for; told as that account's sale, with no +rep offered.
+    if (otherAccount(t.account, mkt.me?.ingameName)) {
+      const n = otherAccountSale(t);
+      const id = tell("sold", n.title, n.body, "sales");
+      if (id) toldNotice.set(key, id);
+      return;
+    }
     const wait = marking.has(key) || outcomes.has(key) ? 60_000 : mkt.linked && settings.market.autoTrades && loading ? 20_000 : 0;
     const [lines, u] = await Promise.all([
       wait ? outcomeOf(key, wait) : Promise.resolve(null),
@@ -2067,6 +2108,8 @@
     const r = n.rep;
     if (!r) return null;
     if (settings.market.rep[r.key] === "given") return { ...r, given: true };
+    // Not for a trade made in another game account than the one signed in to warframe.market.
+    if (otherAccount(accountOfTrade(r.key), mkt.me?.ingameName)) return null;
     const at = settings.market.trades.find((x) => x.key === r.key)?.at ?? n.at;
     const ok = repOffered({ key: r.key, partner: r.partner, at, now, autoRep: settings.market.autoRep, linked: mkt.linked, onMarket: !!mkt.users[r.partner.toLowerCase()], rep: settings.market.rep, trades: settings.market.trades });
     return ok ? { ...r, given: false } : null;
