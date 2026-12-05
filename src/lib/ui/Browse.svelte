@@ -272,25 +272,29 @@
     const rows = cardRows;
     const per = perRow;
     const hs = heights;
-    const was = drawnH;
-    drawnH = new Map();
+    const was = drawnAs;
+    drawnAs = new Map();
     plan.runs.forEach((run, n) => {
       for (let row = run.from; row < run.to; row++)
         for (let i = row * per; i < Math.min(rows.length, (row + 1) * per); i++) {
           const k = key(rows[i]);
-          const h = was.get(k) ?? hs[row];
-          drawnH.set(k, h);
-          out.push({ r: rows[i], i, skip: n > 0 && row === run.from ? run.skip : 0, h });
+          const before = was.get(k);
+          const skip = n > 0 && row === run.from ? run.skip : 0;
+          const h = before?.h ?? hs[row];
+          // The same card in the same place: the same entry, so the card isn't drawn again.
+          const s = before && before.r === rows[i] && before.i === i && before.skip === skip ? before : { r: rows[i], i, skip, h };
+          drawnAs.set(k, s);
+          out.push(s);
         }
     });
     return out;
   });
   /**
-   * The size a card's slot is given before it's first painted (its row's height when it was drawn),
-   * by key, while it stays drawn: once painted the slot keeps its own (`contain-intrinsic-size:
-   * auto`), so its row measured later changes nothing in the page.
+   * Each drawn card's entry, by key, while it stays drawn. Its slot keeps the size it was given
+   * before it was first painted (its row's height when it was drawn): once painted the slot keeps
+   * its own (`contain-intrinsic-size: auto`), so its row measured later changes nothing in the page.
    */
-  let drawnH = new Map<string, number>();
+  let drawnAs = new Map<string, { r: T; i: number; skip: number; h: number }>();
 
   /** The card at the window's top, by key, and how far below the page's top edge it was (px), at the last measure; the page's scroll then. */
   let anchor: { key: string; top: number } | null = null;
@@ -468,11 +472,6 @@
     } finally {
       redrawn = false;
     }
-  });
-  // Its page shown: measured before the page is painted, so its first frame has the columns and
-  // the room below as they are (the first visit of a page opened in the background).
-  $effect(() => {
-    if (pageShown()) untrack(measure);
   });
   /**
    * The action for `win`: measures after each scroll of its page (in the next frame; background
