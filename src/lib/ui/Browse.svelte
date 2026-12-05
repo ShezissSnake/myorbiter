@@ -542,15 +542,16 @@
     flushSync();
     return find();
   }
-  /** The card in a list item: what takes the focus. */
+  /** The card in a list item: what takes the focus, under any wrappers of its own (Browse market's box for long names). */
   const itemIn = (c: Element): HTMLElement | null => {
-    const f = c.firstElementChild;
+    let f = c.firstElementChild;
+    while (f instanceof HTMLElement && !f.hasAttribute("tabindex") && f.childElementCount === 1) f = f.firstElementChild;
     return f instanceof HTMLElement && f.hasAttribute("tabindex") ? f : null;
   };
   /** How the arrow keys find the cards (roving.ts): in their list items, by their place in the whole list. */
   const keys: RovingOptions = {
     item: itemIn,
-    place: { of: (item) => Number(item.parentElement?.getAttribute("data-i") ?? -1), count: () => cardRows.length, columns: () => perRow, at: cardAt },
+    place: { of: (item) => Number(item.closest("[data-i]")?.getAttribute("data-i") ?? -1), count: () => cardRows.length, columns: () => perRow, at: cardAt },
   };
   /** The list's heading's id: the grid is a list named by it. */
   const uid = $props.id();
