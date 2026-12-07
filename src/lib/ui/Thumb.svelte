@@ -3,6 +3,7 @@
   import { info } from "../hover.svelte";
   import GameIcon, { eraIcon, kindIcon, type GameIconName } from "./GameIcon.svelte";
   import { marketThumb } from "../marketStore.svelte";
+  import { pictureFile } from "./pictureFile";
   // An item's artwork in a sunk square. Without art in the game data, warframe.market's thumbnail
   // for it (a new arcane); without any, the game's icon for its kind (a blueprint the Foundry, a
   // relic its era), else a small Orokin diamond.
@@ -26,7 +27,7 @@
 <span class="thumb" class:ready={loaded} use:info={name} style:width="{size}px" style:height="{size}px" style:border-color={tint ?? null} style:--wait={src && icon ? `url(/game/${icon}.png)` : null}>
   {#if src}
     {#if !icon && !loaded}<span class="wait" aria-hidden="true"><i class="none"></i></span>{/if}
-    <img src={imageUrl(src)} {alt} loading="lazy" decoding="async" width={size} height={size} onload={() => (loadedSrc = src)} onerror={() => src && (failed = [...failed, src])} />
+    <img src={imageUrl(src)} {alt} loading="lazy" decoding="async" width={size} height={size} data-file={src} onload={(e) => { const f = pictureFile(e); if (f) loadedSrc = f; }} onerror={(e) => { const f = pictureFile(e); if (f) failed = [...failed, f]; }} />
   {:else if icon}
     <span class="kind"><GameIcon name={icon} size={Math.round(size * 0.7)} /></span>
   {:else}
