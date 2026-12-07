@@ -9,7 +9,7 @@ import { market, defaultMarketSettings, defaultSettings, loadSettings, type Mark
 import type { MyOrder } from "../src/lib/core/market";
 import type { Model } from "../src/lib/core/model";
 import { hideLabel, hidePriceTyped, hideUnderOf, hiddenUnderNow, showBackLabel, underPrice, type HiddenUnder } from "../src/lib/core/hideUnder";
-import { dueToShow } from "../src/lib/core/lastCopy";
+import { LastCopyHiding } from "../src/lib/lastCopyHiding";
 
 const { mkt } = await import("../src/lib/marketStore.svelte");
 
@@ -223,15 +223,158 @@ test("a read of this account's listings drops the shown, changed and gone ones; 
   assert.deepEqual(hiddenUnderNow(s.hideUnder.hidden, read, WHOSE).back.map((o) => o.id), ["kept"]);
 });
 
-test("a listing the press hid is off the last-copy rule's list, so the end of a whisper's wait doesn't show it", async () => {
-  // Still on the rule's list though shown again on the website: the rule drops it only on its own timer.
-  s.lastCopy = { optIn: true, minutes: 10, hidden: [{ id: "x", at: 0 }] };
+/**
+ * The stand-in market with each request held until it's let through, so a press and a whisper's
+ * last-copy rule can be run into each other in a chosen order.
+ */
+function heldMarket() {
+  const sent: [string, boolean | undefined][] = [];
+  const gates: (() => void)[] = [];
+  market.update = (async (id: string, c: { visible?: boolean }) => {
+    sent.push([id, c.visible]);
+    await new Promise<void>((r) => gates.push(r));
+    mkt.orders = mkt.orders.map((o) => (o.id === id ? { ...o, ...c } : o));
+  }) as never;
+  market.myOrders = async () => mkt.orders;
+  const tick = () => new Promise((r) => setTimeout(r, 0));
+  /** Lets the held requests through one at a time until `work` is over. */
+  async function through<T>(work: Promise<T>): Promise<T> {
+    let over = false;
+    void work.finally(() => (over = true));
+    while (!over) {
+      gates.shift()?.();
+      await tick();
+    }
+    return work;
+  }
+  return { sent, tick, through };
+}
+
+/** The last-copy rule on the saved setting, with its own clock: a whisper half an hour ago, its wait (10 min) over now, and the inventory read since. */
+function lastCopyRule() {
+  s.lastCopy = { optIn: true, minutes: 10, hidden: [] };
+  let clock = Date.now() - 30 * 60_000;
+  const rule = new LastCopyHiding(mkt as never, () => s.lastCopy, () => clock);
+  return { rule, later: () => (clock = Date.now()) };
+}
+
+const ids = (l: { id: string }[]) => l.map((x) => x.id).sort();
+const hiddenNow = () => ids(mkt.orders.filter((o) => !o.visible));
+
+for (const first of ["press", "whisper"] as const) {
+  for (const lets of ["press", "whisper"] as const) {
+    test(`the ${first} first, then the ${first === "press" ? "whisper" : "press"}: both hold the listings, one request each; the ${lets === "press" ? "press's show-again" : "whisper's wait"} lets go first, and they come back only once both have`, async () => {
+      mkt.orders = [order("x", 5), order("y", 6)];
+      const m = heldMarket();
+      const { rule, later } = lastCopyRule();
+      let both: Promise<unknown>;
+      if (first === "press") {
+        const press = mkt.hideUnderPrice(15);
+        await m.tick();
+        both = Promise.all([press, rule.hide(["Someone"])]);
+      } else {
+        const whisper = rule.hide(["Someone"]);
+        await m.tick();
+        both = Promise.all([whisper, mkt.hideUnderPrice(15)]);
+      }
+      await m.through(both);
+      assert.deepEqual(m.sent, [["x", false], ["y", false]], "one request a listing: none for one already hidden");
+      assert.deepEqual(hiddenNow(), ["x", "y"]);
+      assert.deepEqual(ids(s.hideUnder.hidden), ["x", "y"], "the press holds both");
+      assert.deepEqual(ids(s.lastCopy.hidden), ["x", "y"], "and so does the whisper's rule");
+      m.sent.length = 0;
+      later();
+      if (lets === "press") {
+        const r = await m.through(mkt.showHiddenUnder().then((x) => x!));
+        assert.deepEqual(r.shown, []);
+        assert.deepEqual(r.stayed.map((f) => [f.o.id, f.why]), [
+          ["x", "a whisper hid it too (Hide last copies): it comes back when that wait is over"],
+          ["y", "a whisper hid it too (Hide last copies): it comes back when that wait is over"],
+        ]);
+        assert.deepEqual(m.sent, [], "the whisper's rule still holds them: not shown");
+        assert.deepEqual(s.hideUnder.hidden, [], "the press let go");
+        await m.through(rule.showDue());
+      } else {
+        await m.through(rule.showDue());
+        assert.deepEqual(m.sent, [], "the press still holds them: not shown");
+        assert.deepEqual(s.lastCopy.hidden, [], "the whisper's rule let go");
+        assert.deepEqual(hiddenNow(), ["x", "y"]);
+        await m.through(mkt.showHiddenUnder());
+      }
+      assert.deepEqual(m.sent, [["x", true], ["y", true]], "shown by the one that let go last");
+      assert.deepEqual(hiddenNow(), []);
+      assert.deepEqual([s.hideUnder.hidden, s.lastCopy.hidden], [[], []]);
+    });
+  }
+}
+
+test("a listing the whisper's rule had hidden before the press isn't the press's: its wait ends and shows it", async () => {
+  mkt.orders = [order("x", 5), order("y", 20)];
+  const m = heldMarket();
+  const { rule, later } = lastCopyRule();
+  await m.through(rule.hide(["Someone"]));
+  await m.through(mkt.hideUnderPrice(15).then(() => undefined));
+  assert.deepEqual(s.hideUnder.hidden, [], "hidden already at the press: not one the press hides");
+  later();
+  m.sent.length = 0;
+  await m.through(rule.showDue());
+  assert.deepEqual(m.sent, [["x", true], ["y", true]]);
+});
+
+test("a listing still on the rule's list though shown since (on the website) is held by both once the press hides it", async () => {
+  const { rule, later } = lastCopyRule();
+  s.lastCopy.hidden = [{ id: "x", at: Date.now() - 60 * 60_000 }];
   mkt.orders = [order("x", 5)];
-  liveMarket();
-  await mkt.hideUnderPrice(15);
+  const m = heldMarket();
+  await m.through(mkt.hideUnderPrice(15).then(() => undefined));
+  later();
+  m.sent.length = 0;
+  await m.through(rule.showDue());
+  assert.deepEqual(m.sent, [], "the end of the whisper's wait doesn't show what the press holds");
   assert.deepEqual(s.lastCopy.hidden, []);
-  assert.deepEqual(dueToShow(s.lastCopy.hidden, mkt.orders, 60 * 60_000, 10, Date.now()).show, []);
-  assert.deepEqual(s.hideUnder.hidden.map((h) => h.id), ["x"]);
+  assert.deepEqual(ids(s.hideUnder.hidden), ["x"]);
+});
+
+test("a listing hidden by hand isn't taken in by either rule, and costs no request", async () => {
+  mkt.orders = [order("x", 5, { visible: false })];
+  const sent = liveMarket();
+  const kept: string[] = [];
+  for (const by of ["last-copy", "hide-under", undefined] as const) {
+    assert.deepEqual(await mkt.setShown(mkt.orders, false, false, (o) => kept.push(o.id), undefined, by), []);
+  }
+  assert.deepEqual([sent, kept], [[], []]);
+});
+
+test("show again checks each listing as it comes up: one sold or changed during the press is left hidden and forgotten", async () => {
+  const at = Date.now();
+  s.hideUnder.hidden = [
+    { id: "a", whose: WHOSE, platinum: 5, quantity: 1, under: 15, at },
+    { id: "b", whose: WHOSE, platinum: 6, quantity: 2, under: 15, at },
+  ];
+  mkt.orders = [order("a", 5, { visible: false }), order("b", 6, { visible: false, quantity: 2, itemId: "other" })];
+  const m = heldMarket();
+  const showing = mkt.showHiddenUnder();
+  await m.tick();
+  // A Sold marked on b while a's request is on its way.
+  mkt.orders = mkt.orders.map((o) => (o.id === "b" ? { ...o, quantity: 1 } : o));
+  const r = await m.through(showing);
+  assert.deepEqual(m.sent, [["a", true]]);
+  assert.deepEqual(r?.shown.map((o) => o.id), ["a"]);
+  assert.ok(!mkt.orders.find((o) => o.id === "b")!.visible);
+  assert.deepEqual(s.hideUnder.hidden, []);
+});
+
+test("both presses wait while a repricing pass or another change runs", async () => {
+  s.hideUnder.hidden = [{ id: "h", whose: WHOSE, platinum: 5, quantity: 1, under: 15, at: Date.now() }];
+  mkt.orders = [order("a", 5), order("h", 5, { visible: false })];
+  const sent = liveMarket();
+  for (const [pass, op] of [["Repricing", null], ["Checking prices", null], [null, "Saving"]] as const) {
+    mkt.pass = pass;
+    mkt.op = op;
+    assert.equal(await mkt.hideUnderPrice(15), null, `${pass ?? op}`);
+    assert.equal(await mkt.showHiddenUnder(), null, `${pass ?? op}`);
+  }
+  assert.deepEqual(sent, []);
 });
 
 test("a saved file from before loads with no figure and nothing remembered; a bad figure or entry is dropped", async () => {

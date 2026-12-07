@@ -500,6 +500,8 @@
   });
   /** What the last press of either left to tell (a listing not hidden, or still hidden, and why), until the next press or Dismiss. */
   let underTold = $state<string | null>(null);
+  /** What the two buttons wait for: a repricing pass or another change of yours, not their own. */
+  const underWaits = $derived(mkt.busy && !hideJob.working && !showUnderJob.working ? mkt.busy : null);
   const tagOf = (o: MyOrder) => `${mkt.item(o.itemId)?.name ?? o.itemId}${o.rank != null ? ` R${o.rank}` : ""}`;
   function setHidePrice(box: HTMLInputElement) {
     settings.hideUnder.price = hidePriceTyped(box.value);
@@ -1241,11 +1243,12 @@
       <input class="minp" type="number" min="1" step="1" inputmode="numeric" value={hidePrice ?? ""} placeholder="price" aria-label="Hide shown listings priced under" title="Whole platinum: listings priced under this are hidden by the button, not those at it" oninput={(e) => setHidePrice(e.currentTarget)} onwheel={(e) => e.currentTarget.blur()} />
       <Metal kind="plat" size={14} />
       <ProgressButton job={hideJob} label={hideLabel(toHide.length, hidePrice)} working="Hiding {hideJob.done}/{hideJob.total ?? '…'}" sizer={[`Hiding ${toHide.length}/${toHide.length}`]}
-        title={hidePrice == null ? "Type a price first: the button hides your shown listings priced under it" : toHide.length ? `Hide from buyers, one after another, the ${plural(toHide.length, "shown listing")} priced under ${hidePrice}p. Listings at ${hidePrice}p or more, hidden ones and buy orders are left as they are` : `No shown listing is priced under ${hidePrice}p`}
-        disabled={!!mkt.op || !toHide.length} onclick={hideUnder} />
+        title={underWaits ? `Waits until ${underWaits.toLowerCase()} is done: the two don't run at once` : hidePrice == null ? "Type a price first: the button hides your shown listings priced under it" : toHide.length ? `Hide from buyers, one after another, the ${plural(toHide.length, "shown listing")} priced under ${hidePrice}p. Listings at ${hidePrice}p or more, hidden ones and buy orders are left as they are` : `No shown listing is priced under ${hidePrice}p`}
+        disabled={!!mkt.busy || !toHide.length} onclick={hideUnder} />
       {#if underBack.back.length || showUnderJob.state !== "idle"}<ProgressButton variant="link" job={showUnderJob} label={showBackLabel(underBack.entries)} working="Showing {showUnderJob.done}/{showUnderJob.total ?? '…'}" sizer={[`Showing ${underBack.back.length}/${underBack.back.length}`]}
-        title="Make visible again the listings this button hid that are still hidden and unchanged. Each is checked as Make hidden listings visible checks it (never-sell, the minimum, the copies you can spare): one held back stays hidden and is named. Listings hidden another way stay hidden"
-        disabled={!!mkt.op || !underBack.back.length} onclick={showUnder} />{/if}
+        title={underWaits ? `Waits until ${underWaits.toLowerCase()} is done: the two don't run at once` : "Make visible again the listings this button hid that are still hidden and unchanged, each checked again as it comes up. Each is checked as Make hidden listings visible checks it (never-sell, the minimum, the copies you can spare): one held back stays hidden and is named. Listings hidden another way stay hidden, and one a whisper hid too stays hidden until that wait is over"}
+        disabled={!!mkt.busy || !underBack.back.length} onclick={showUnder} />{/if}
+      {#if underWaits && (toHide.length || underBack.back.length)}<span class="dim small" role="status">Waits until {underWaits.toLowerCase()} is done</span>{/if}
       {#if !console && trades.left != null}<span class="dim small tradesleft" title="Trades left today, as the Trades left tile counts them. Shown here only: nothing is hidden or shown by itself">{plural(trades.left, "trade")} left today</span>{/if}
       <HelpMark part="orders.hide-under" />
       {#if underTold}<p class="err small lastfail" role="status">{underTold} <button type="button" class="link quiet" onclick={() => (underTold = null)}>Dismiss</button></p>{/if}

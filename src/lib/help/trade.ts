@@ -479,7 +479,7 @@ const ORDERS_HIDE: Walkthrough = {
       lines: [
         "Type a whole price: the button counts shown sell listings under it.",
         "One press hides those, one by one; at the price or over, they stay.",
-        "Beside it: the trades left today. Nothing hides or shows by itself.",
+        "On PC, rank read: trades left today, beside it. Nothing hides by itself.",
         "After a press, one more button shows those again, if still hidden and unchanged.",
       ],
       shot: {

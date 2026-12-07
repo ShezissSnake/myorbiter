@@ -328,7 +328,9 @@ settings it is handed: `App.svelte` sets `mkt.rules` to `settings.market`, and t
 writes `approved`, `approvedFor`, `approvedGone`, `changes`, `hideUnder.hidden` (Orders' Hide
 under a price, `core/hideUnder.ts`), `lastCheck`, `platform` and `relicPrices` there, which `persistSettings` then saves like any change. In the same way,
 `lastCopyHiding.ts` writes `lastCopy.hidden` in the `settings.market.lastCopy` that `App.svelte`
-hands it. A store test imports
+hands it. Both rules can hold one listing hidden at once: the store's `setShown` takes the rule
+asking (`HideHolder`), joins a listing the other rule hid without a request, and lets go instead
+of showing one the other rule still holds. A store test imports
 `tests/support/runes.ts` first and replaces members of the `market` object to fake the backend
 (`tests/stores.test.ts`). A new long log goes in `HEAVY_SETTINGS`.
 
