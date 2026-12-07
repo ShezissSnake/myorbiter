@@ -26,11 +26,11 @@ const harness = `<script module lang="ts">
 </script>
 <script lang="ts">
   import Browse from "${BROWSE}";
-  let { rows }: { rows: any[] } = $props();
+  let { rows, heading }: { rows: any[]; heading: string } = $props();
   let sort = $state({ key: "name", desc: false });
   const columns = [{ key: "name", label: "Name", value: (r: any) => r.name }];
 </script>
-<Browse id="windowed-test" {rows} {columns} key={(r: any) => r.key} bind:sort>
+<Browse id="windowed-test" {heading} {rows} {columns} key={(r: any) => r.key} bind:sort>
   {#snippet card(r: any, open: () => void)}<article class="card" role="button" tabindex="0" data-key={r.key} onclick={open}><h3>{r.name}</h3></article>{/snippet}
 </Browse>
 `;
@@ -195,9 +195,13 @@ test("at any depth of the longest list, the cards drawn stay as few as at its to
   page.className = "page";
   scrollTop = 0;
   const target = page.appendChild(document.createElement("div"));
-  const handle = mount(Wrapper, { target, props: { rows } });
+  const handle = mount(Wrapper, { target, props: { rows, heading: "Inventory" } });
   try {
     await settle();
+    // The list is named by the heading its page gives it.
+    const list = page.findAll((e) => e.getAttribute("role") === "list")[0];
+    const named = list && page.findAll((e) => (e.getAttribute("id") ?? (e as El).id) === list.getAttribute("aria-labelledby"))[0];
+    assert.equal(named?.textContent, "Inventory", "the list takes its page's heading as its name");
     // Opened: the screen's cards (and the first rows it draws before it's measured), no more.
     const opened = drawn().n;
     // At the top once scrolled: the screen's rows and a screen below them, ready for the wheel.

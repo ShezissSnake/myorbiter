@@ -208,7 +208,7 @@
   <HelpMark part="mods.filters" />
   {/snippet}
 
-  <Browse {filters} id="mods" bind:opened {rows} {columns} key={(r) => r.unique} bind:sort {detail} {card} title={(r) => r.name} min="18rem" clear={filtered ? clear : null} empty={foldHidden ? "No spare copies of tradable mods that sell daily." : "No spare mod copies: your best copy and one to give away are kept."} />
+  <Browse {filters} id="mods" heading="Mods" bind:opened {rows} {columns} key={(r) => r.unique} bind:sort {detail} {card} title={(r) => r.name} min="18rem" clear={filtered ? clear : null} empty={foldHidden ? "No spare copies of tradable mods that sell daily." : "No spare mod copies: your best copy and one to give away are kept."} />
   {#if foldHidden}<p class="dim small more">{foldHidden.toLocaleString("en")} more {foldHidden === 1 ? "mod isn't" : "mods aren't"} {keepsTo.join(" or ")} (More filters). <button class="link" onclick={() => { tradableOnly = false; sellingOnly = false; }}>Show them</button></p>{/if}
 </div></div>
 

@@ -270,7 +270,7 @@
     <HelpMark part="parts.filters" />
   {/snippet}
 
-  <Browse {filters} id="parts" bind:opened {rows} {columns} key={(r) => r.name} bind:sort {detail} {card} title={(r) => r.name} min="18rem" clear={filtered ? clear : null} empty="No prime parts of mastered items.">
+  <Browse {filters} id="parts" heading="Prime parts" bind:opened {rows} {columns} key={(r) => r.name} bind:sort {detail} {card} title={(r) => r.name} min="18rem" clear={filtered ? clear : null} empty="No prime parts of mastered items.">
     {#snippet tools()}
       <!-- Not filters: how Best as weighs platinum against ducats (Sell spares uses them too), so they sit at the end of the sort row rather than wrapping alone under the filters. -->
       <Fold label="Your rates" title="What a ducat is worth to you and the smallest sale worth a trade: how Best as weighs platinum against ducats (Sell spares uses the same)">

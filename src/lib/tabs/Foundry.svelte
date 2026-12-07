@@ -226,7 +226,7 @@
     <HelpMark part="foundry.filters" />
   {/snippet}
 
-  <Browse {filters} id="foundry" rows={shown} {columns} key={(c) => c.unique} bind:sort {card} title={(c) => c.name} onopen={(c) => details.open(c.unique)} min="19rem" clear={filtered ? clear : null} empty="Nothing here." />
+  <Browse {filters} id="foundry" heading="Foundry" rows={shown} {columns} key={(c) => c.unique} bind:sort {card} title={(c) => c.name} onopen={(c) => details.open(c.unique)} min="19rem" clear={filtered ? clear : null} empty="Nothing here." />
 </div></div>
 
 <style>

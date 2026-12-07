@@ -43,7 +43,7 @@
     count,
     opened = $bindable(null),
     help,
-    heading = "The list",
+    heading,
   }: {
     /** Remembers the layout under this name. */
     id: string;
@@ -80,8 +80,9 @@
     opened?: T | null;
     /** The parts' ids for the "?": the list (its sort row) and a row's details panel; `<id>.list` and `<id>.sheet` unless given. */
     help?: { list?: string; sheet?: string };
-    /** The list's heading, for a screen reader only: the cards' names are h3s, under the page's h1. */
-    heading?: string;
+    /** The list's heading, for a screen reader only: the cards' names are h3s, under the page's h1.
+     *  It names the list too, so each page gives its own: its name, or what it calls what it lists. */
+    heading: string;
   } = $props();
   const helpList = $derived(help?.list ?? `${id}.list`);
   const helpSheet = $derived(help?.sheet ?? `${id}.sheet`);
