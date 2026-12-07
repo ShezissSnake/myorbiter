@@ -25,7 +25,7 @@
   import { drops } from "../drops.svelte";
   import { aboveCrack, relicCrackFor } from "../core/spares";
   import { mkt } from "../marketStore.svelte";
-  import { hiddenUnderNow, hideLabel, hidePriceTyped, showBackLabel, underPrice } from "../core/hideUnder";
+  import { hiddenUnderNow, hideLabel, hidePriceTyped, leftWords, showBackLabel, underPrice } from "../core/hideUnder";
   import HelpMark from "../ui/HelpMark.svelte";
   import RivenSoldBand from "../ui/RivenSoldBand.svelte";
   import PageHead from "../ui/PageHead.svelte";
@@ -525,10 +525,13 @@
     void showUnderJob.run(async (j) => {
       const r = await mkt.showHiddenUnder((d, t) => j.step(d, t));
       if (!r) return null;
+      // Changed, sold out or removed since the hide press: left as they are, and said so.
+      const left = r.left.length ? ` Left as they are, no longer as this button hid them: ${leftWords(r.left)}.` : "";
       if (r.stayed.length) {
-        underTold = `Still hidden: ${r.stayed.map((f) => `${tagOf(f.o)} (${f.why})`).join("; ")}. ${plural(r.shown.length, "listing")} shown again.`;
+        underTold = `Still hidden: ${r.stayed.map((f) => `${tagOf(f.o)} (${f.why})`).join("; ")}. ${plural(r.shown.length, "listing")} shown again.${left}`;
         throw new JobError(`${r.stayed.length} still hidden`, underTold);
       }
+      if (left) underTold = `${plural(r.shown.length, "listing")} shown again.${left}`;
       return r.shown.length ? `${r.shown.length} shown` : "None to show";
     });
   }

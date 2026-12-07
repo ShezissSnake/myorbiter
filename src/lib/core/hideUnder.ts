@@ -106,6 +106,30 @@ export function hiddenUnderNow(hidden: readonly HiddenUnder[], orders: readonly 
   return { keep, back };
 }
 
+/** A listing that left the memory because it is no longer as the press hid it, and why; its name while the listing is still there. */
+export interface LeftUnder {
+  id: string;
+  name: string | null;
+  why: string;
+}
+
+/** Why an entry of this account leaves the memory, from the listings as they are now (see hiddenUnderNow). */
+export function whyLeft(h: HiddenUnder, orders: readonly MyOrder[]): string {
+  const o = orders.find((x) => x.id === h.id);
+  if (!o) return "sold out or removed";
+  if (o.visible) return "shown since";
+  return "price or copies changed since";
+}
+
+/** The words for listings that left the memory: each named with why, those gone counted ("2 listings sold out or removed"). */
+export function leftWords(left: readonly LeftUnder[]): string {
+  const named = left.filter((l) => l.name != null).map((l) => `${l.name} (${l.why})`);
+  const counts = new Map<string, number>();
+  for (const l of left) if (l.name == null) counts.set(l.why, (counts.get(l.why) ?? 0) + 1);
+  const counted = [...counts].map(([why, n]) => `${n} listing${n === 1 ? "" : "s"} ${why}`);
+  return [...named, ...counted].join("; ");
+}
+
 /** The hide button's words: how many it would hide, under what; none to hide or no figure, it says so. */
 export function hideLabel(n: number, price: number | null): string {
   if (price == null) return "Hide listings under a price";

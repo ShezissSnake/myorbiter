@@ -68,6 +68,8 @@ beforeEach(async () => {
   mkt.log = [];
   mkt.op = null;
   mkt.pass = null;
+  // What an earlier test's read took out of the memory, waiting to be told: not this test's.
+  (mkt as unknown as { underLeft: unknown[] }).underLeft = [];
   stored.clear();
 });
 
@@ -161,6 +163,17 @@ test("showing them again shows only the ones the press hid that are still hidden
   const r = await mkt.showHiddenUnder();
   assert.deepEqual(r?.stayed.map((f) => f.why), []);
   assert.deepEqual(r?.shown.map((o) => o.id), ["a"]);
+  // Each one left as it is, named with why while it's still listed, counted once gone.
+  assert.deepEqual(
+    r?.left.map((l) => [l.id, l.why]),
+    [
+      ["repriced", "price or copies changed since"],
+      ["sold1", "price or copies changed since"],
+      ["shown", "shown since"],
+      ["gone", "sold out or removed"],
+    ],
+  );
+  assert.match(mkt.log.find((l) => l.text.startsWith("Left as they are"))?.text ?? "", /; 1 listing sold out or removed$/);
   assert.deepEqual(sent, [["a", { visible: true }]], "the one hidden by hand, and the changed, shown and gone ones, are left as they are");
   assert.ok(!mkt.orders.find((o) => o.id === "byhand")!.visible);
   // Shown, changed, sold or gone: out of the memory. Another account's entry: kept, untouched.
@@ -288,8 +301,8 @@ for (const first of ["press", "whisper"] as const) {
         const r = await m.through(mkt.showHiddenUnder().then((x) => x!));
         assert.deepEqual(r.shown, []);
         assert.deepEqual(r.stayed.map((f) => [f.o.id, f.why]), [
-          ["x", "a whisper hid it too (Hide last copies): it comes back when that wait is over"],
-          ["y", "a whisper hid it too (Hide last copies): it comes back when that wait is over"],
+          ["x", "a whisper hid it too (Hide last copies): it comes back after that wait, once an inventory read newer than the whisper still has the copy"],
+          ["y", "a whisper hid it too (Hide last copies): it comes back after that wait, once an inventory read newer than the whisper still has the copy"],
         ]);
         assert.deepEqual(m.sent, [], "the whisper's rule still holds them: not shown");
         assert.deepEqual(s.hideUnder.hidden, [], "the press let go");
@@ -298,6 +311,7 @@ for (const first of ["press", "whisper"] as const) {
         await m.through(rule.showDue());
         assert.deepEqual(m.sent, [], "the press still holds them: not shown");
         assert.deepEqual(s.lastCopy.hidden, [], "the whisper's rule let go");
+        assert.equal(mkt.log.filter((l) => l.text.startsWith("Serration: still hidden after the whisper's wait, as Hide under a price hid it too")).length, 2, "a line in the log for each");
         assert.deepEqual(hiddenNow(), ["x", "y"]);
         await m.through(mkt.showHiddenUnder());
       }
@@ -308,7 +322,7 @@ for (const first of ["press", "whisper"] as const) {
   }
 }
 
-test("a listing the whisper's rule had hidden before the press isn't the press's: its wait ends and shows it", async () => {
+test("a listing already hidden at the press is left as it is, whoever hid it: one a whisper hid comes back when that rule lets go", async () => {
   mkt.orders = [order("x", 5), order("y", 20)];
   const m = heldMarket();
   const { rule, later } = lastCopyRule();
@@ -361,6 +375,64 @@ test("show again checks each listing as it comes up: one sold or changed during 
   assert.deepEqual(m.sent, [["a", true]]);
   assert.deepEqual(r?.shown.map((o) => o.id), ["a"]);
   assert.ok(!mkt.orders.find((o) => o.id === "b")!.visible);
+  assert.deepEqual(s.hideUnder.hidden, []);
+  assert.deepEqual(r?.left.map((l) => [l.id, l.why]), [["b", "price or copies changed since"]]);
+});
+
+test("one a read drops from the memory between the presses is named at show-again, once", async () => {
+  const at = Date.now();
+  s.hideUnder.hidden = [{ id: "a", whose: WHOSE, platinum: 5, quantity: 2, under: 15, at }, { id: "b", whose: WHOSE, platinum: 6, quantity: 1, under: 15, at }];
+  mkt.orders = [order("a", 5, { visible: false, quantity: 2, itemId: "other" }), order("b", 6, { visible: false })];
+  const sent = liveMarket();
+  // A sale marked from the game's log: a's copies drop, and the next read takes it out of the memory.
+  mkt.orders = mkt.orders.map((o) => (o.id === "a" ? { ...o, quantity: 1 } : o));
+  await mkt.refresh();
+  assert.deepEqual(s.hideUnder.hidden.map((h) => h.id), ["b"]);
+  const r = await mkt.showHiddenUnder();
+  assert.deepEqual(sent, [["b", { visible: true }]]);
+  assert.deepEqual(r?.left.map((l) => [l.id, l.why]), [["a", "price or copies changed since"]]);
+  assert.deepEqual((await mkt.showHiddenUnder())?.left ?? [], [], "told once");
+});
+
+test("the press looks at the price again after each wait, before hiding: one raised to the figure meanwhile stays shown", async () => {
+  mkt.orders = [order("a", 5), order("b", 6), order("c", 7)];
+  const m = heldMarket();
+  const press = mkt.hideUnderPrice(15);
+  await m.tick();
+  // While a's request waits for its answer, b is repriced to 15p on the website and read in.
+  mkt.orders = mkt.orders.map((o) => (o.id === "b" ? { ...o, platinum: 15 } : o));
+  const r = await m.through(press);
+  assert.deepEqual(m.sent, [["a", false], ["c", false]]);
+  assert.deepEqual(r?.hidden.map((o) => o.id), ["a", "c"]);
+  assert.ok(mkt.orders.find((o) => o.id === "b")!.visible);
+});
+
+test("the press looks at the price again after a change of that listing on its way: one over the figure by then stays shown", async () => {
+  mkt.orders = [order("x", 5)];
+  const sent: string[] = [];
+  let answer = () => {};
+  market.update = (async (id: string) => {
+    sent.push(id);
+    // The first request, another hide of x, waits and then fails: x is still shown after it.
+    if (sent.length === 1) {
+      await new Promise<void>((r) => (answer = r));
+      throw new Error("503 Service Unavailable");
+    }
+    mkt.orders = mkt.orders.map((o) => (o.id === id ? { ...o, visible: false } : o));
+  }) as never;
+  market.myOrders = async () => mkt.orders;
+  const other = mkt.setShown(mkt.orders, false, false);
+  await new Promise((r) => setTimeout(r, 0));
+  const press = mkt.hideUnderPrice(15);
+  await new Promise((r) => setTimeout(r, 0));
+  // Meanwhile x is repriced to 20p on the website and read in.
+  mkt.orders = mkt.orders.map((o) => ({ ...o, platinum: 20 }));
+  answer();
+  await other;
+  const r = await press;
+  assert.deepEqual(sent, ["x"], "the press sends nothing for it");
+  assert.deepEqual(r?.hidden, []);
+  assert.ok(mkt.orders[0].visible);
   assert.deepEqual(s.hideUnder.hidden, []);
 });
 

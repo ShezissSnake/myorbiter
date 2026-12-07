@@ -477,10 +477,10 @@ const ORDERS_HIDE: Walkthrough = {
     {
       title: "Keep your trades for dearer listings",
       lines: [
-        "Type a whole price: the button counts shown sell listings under it.",
-        "One press hides those, one by one; at the price or over, they stay.",
+        "Type a whole price; the button counts shown listings under it.",
+        "One press hides them, one by one. Listings already hidden stay as they are.",
         "On PC, rank read: trades left today, beside it. Nothing hides by itself.",
-        "After a press, one more button shows those again, if still hidden and unchanged.",
+        "Show again: unchanged only. A whisper's hides return after its wait and a newer inventory read.",
       ],
       shot: {
         open: "market",
