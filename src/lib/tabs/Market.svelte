@@ -197,7 +197,7 @@
       <p class="dim">Loading warframe.market's item list…</p>
     {/if}
   {:else}
-    <Browse {filters} id="market-browse" help={{ list: "browse.list", sheet: "browse.sheet" }} {rows} {columns} key={(r) => r.slug} bind:sort {detail} {card} title={(r) => r.name} min="16rem" clear={filtered ? clear : null} />
+    <Browse {filters} id="market-browse" heading="Browse market" help={{ list: "browse.list", sheet: "browse.sheet" }} {rows} {columns} key={(r) => r.slug} bind:sort {detail} {card} title={(r) => r.name} min="16rem" clear={filtered ? clear : null} />
     {#if slowHidden}<p class="dim small more">{slowHidden.toLocaleString("en")} more sold too rarely for a steady price: theirs may not be real. <button class="link" onclick={() => (weekly = false)}>Show them</button></p>{/if}
   {/if}
 </div></div>

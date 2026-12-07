@@ -176,12 +176,39 @@ export class DocumentFragment extends Node {
   }
 }
 
+/** An element's `style`: the properties set on it, by `cssText` or one at a time. */
+function inlineStyle() {
+  const props = new Map<string, string>();
+  return {
+    setProperty(k: string, v: unknown) {
+      props.set(k, String(v));
+    },
+    removeProperty(k: string) {
+      props.delete(k);
+    },
+    getPropertyValue(k: string) {
+      return props.get(k) ?? "";
+    },
+    get cssText() {
+      return [...props].map(([k, v]) => `${k}: ${v};`).join(" ");
+    },
+    set cssText(v: string) {
+      props.clear();
+      for (const part of v.split(";")) {
+        const at = part.indexOf(":");
+        if (at > 0) props.set(part.slice(0, at).trim(), part.slice(at + 1).trim());
+      }
+    },
+  };
+}
+
 export class Element extends Node {
   override nodeType = Node.ELEMENT_NODE;
   readonly localName: string;
   readonly namespaceURI: string;
   attrs = new Map<string, string>();
-  style: Record<string, unknown> = { setProperty() {}, removeProperty() {}, cssText: "" };
+  /** The inline style: kept (`getPropertyValue`), never applied (there's no layout). */
+  style = inlineStyle();
   constructor(name: string, ns = "http://www.w3.org/1999/xhtml") {
     super();
     this.localName = name.toLowerCase();

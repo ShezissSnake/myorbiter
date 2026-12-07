@@ -78,3 +78,53 @@ test("Enter and Space aren't taken: the card opens itself on them", () => {
   }
   assert.deepEqual(focused, []);
 });
+
+// A list drawn in part (Browse.svelte): 100 cards in rows of 4, only cards 40–59 drawn.
+function partGrid() {
+  const focused: number[] = [];
+  const drawnNow = new Set(Array.from({ length: 20 }, (_, i) => 40 + i));
+  const card = (i: number) => ({ i, focus: () => void focused.push(i), getBoundingClientRect: () => ({ top: 0 }) });
+  const items = [...drawnNow].map(card);
+  const asked: number[] = [];
+  const place = {
+    of: (it: { i: number }) => it.i,
+    count: () => 100,
+    columns: () => 4,
+    // The card at a place: drawn first if it isn't.
+    at: (i: number) => {
+      asked.push(i);
+      drawnNow.add(i);
+      return card(i);
+    },
+  };
+  return { items, focused, place, asked };
+}
+
+test("a list drawn in part: the arrow keys go by the whole list, the card past the drawn ones drawn and focused", () => {
+  const { items, focused, place, asked } = partGrid();
+  // Down from the last drawn row (card 57) to card 61, not drawn yet.
+  const down = press("ArrowDown", items[17]);
+  assert.equal(rovingKey(down, items, place), true);
+  assert.equal(down.prevented, true);
+  assert.deepEqual(asked, [61]);
+  assert.deepEqual(focused, [61]);
+  // Up from the first drawn row (card 41) to card 37.
+  rovingKey(press("ArrowUp", items[1]), items, place);
+  assert.deepEqual(focused, [61, 37]);
+  // Home and End: the list's first and last cards, whichever are drawn.
+  rovingKey(press("Home", items[5]), items, place);
+  rovingKey(press("End", items[5]), items, place);
+  assert.deepEqual(focused, [61, 37, 0, 99]);
+  // Left from the list's first drawn card carries over to the row above.
+  rovingKey(press("ArrowLeft", items[0]), items, place);
+  assert.deepEqual(focused, [61, 37, 0, 99, 39]);
+});
+
+test("a list drawn in part: a key from inside a card, or with a modifier, is still left alone", () => {
+  const { items, focused, place, asked } = partGrid();
+  assert.equal(rovingKey(press("ArrowDown", { notACard: true }), items, place), false);
+  assert.equal(rovingKey(press("ArrowDown", items[0], { altKey: true }), items, place), false);
+  assert.equal(rovingKey(press("Enter", items[0]), items, place), false);
+  assert.deepEqual(focused, []);
+  assert.deepEqual(asked, []);
+});

@@ -293,6 +293,7 @@
 
   <Browse {filters}
     id="sets"
+    heading={mode === "sell" ? "Sets you can sell" : mode === "save" ? "Sets you are saving up for" : "Sets almost complete"}
     {rows}
     columns={mode === "sell" ? sellCols : mode === "save" ? saveCols : closeCols}
     key={(r) => r.unique}

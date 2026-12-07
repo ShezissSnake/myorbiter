@@ -85,12 +85,12 @@ const MASTERY: Walkthrough = {
       ],
       shot: {
         open: "mastery",
-        part: `${holder("mastery.filters")}, ${SHOWN_VIEW} .cards.swap .grid > article.card:nth-child(-n+3)`,
+        part: `${holder("mastery.filters")}, ${SHOWN_VIEW} .cards.swap .grid > .slot:nth-child(-n+3) > article.card`,
         marks: [
           { at: `${holder("mastery.filters")} select`, is: "n", n: 1, from: "corner" },
-          { at: `${SHOWN_VIEW} .cards.swap .grid > article.card:first-child .body`, is: "n", n: 2, from: "corner" },
-          { at: `${SHOWN_VIEW} .cards.swap .grid > article.card:first-child footer`, is: "n", n: 3, from: "corner" },
-          { at: `${SHOWN_VIEW} .cards.swap .grid > article.card:first-child button.star`, is: "n", n: 4, from: "corner" },
+          { at: `${SHOWN_VIEW} .cards.swap .grid > .slot:first-child > article.card .body`, is: "n", n: 2, from: "corner" },
+          { at: `${SHOWN_VIEW} .cards.swap .grid > .slot:first-child > article.card footer`, is: "n", n: 3, from: "corner" },
+          { at: `${SHOWN_VIEW} .cards.swap .grid > .slot:first-child > article.card button.star`, is: "n", n: 4, from: "corner" },
         ],
       },
     },
@@ -201,12 +201,12 @@ const FOUNDRY: Walkthrough = {
       ],
       shot: {
         open: "foundry",
-        part: `${holder("foundry.filters")}, .pane.shown .cards.swap .grid > article.card:nth-child(-n+3)`,
+        part: `${holder("foundry.filters")}, .pane.shown .cards.swap .grid > .slot:nth-child(-n+3) > article.card`,
         marks: [
           { at: `${holder("foundry.filters")} select`, is: "n", n: 1, from: "corner" },
-          { at: ".pane.shown .cards.swap .grid > article.card:first-child .chips", is: "n", n: 2, from: "corner" },
-          { at: ".pane.shown .cards.swap .grid > article.card:first-child footer", is: "n", n: 3, from: "corner" },
-          { at: ".pane.shown .cards.swap .grid > article.card:first-child button.star", is: "n", n: 4, from: "corner" },
+          { at: ".pane.shown .cards.swap .grid > .slot:first-child > article.card .chips", is: "n", n: 2, from: "corner" },
+          { at: ".pane.shown .cards.swap .grid > .slot:first-child > article.card footer", is: "n", n: 3, from: "corner" },
+          { at: ".pane.shown .cards.swap .grid > .slot:first-child > article.card button.star", is: "n", n: 4, from: "corner" },
         ],
       },
     },

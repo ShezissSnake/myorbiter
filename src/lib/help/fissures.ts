@@ -127,7 +127,7 @@ const RELICS: Walkthrough = {
       ],
       shot: {
         open: "relics",
-        part: ".pane.shown article.card:first-of-type",
+        part: ".pane.shown .cards.swap .grid > .slot:first-child > article.card",
         marks: [],
       },
     },

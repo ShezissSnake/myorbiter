@@ -10,8 +10,11 @@ import { guideOf } from "./guide";
 /** The element whose own "?" is `part`'s: a part's head bar or box. */
 const holder = (part: string) => `.pane.shown :has(> [data-help="${part}"])`;
 /** The list's cards (Browse, cards layout: a fresh window has no layout remembered). */
-const CARDS = ".pane.shown .cards.swap .grid > article.card";
-const FIRST = `${CARDS}:first-child`;
+// Each card sits in its list item (Browse draws the rows near the window): the places are the items'.
+const SLOT = ".pane.shown .cards.swap .grid > .slot";
+const CARDS = `${SLOT} > article.card`;
+const FIRST = `${SLOT}:first-child > article.card`;
+const firstCards = (n: number) => `${SLOT}:nth-child(-n+${n}) > article.card`;
 /** The band of figures under a page's head, and its cells (the first ones always show). */
 const BAND = ".pane.shown section.band.helped";
 const cell = (n: number) => `${BAND} > .cell:nth-child(${n})`;
@@ -89,7 +92,7 @@ const INVENTORY: Walkthrough = {
       ],
       shot: {
         open: "inventory",
-        part: `${holder("inventory.filters")}, ${CARDS}:nth-child(-n+3)`,
+        part: `${holder("inventory.filters")}, ${firstCards(3)}`,
         marks: [
           { at: `${holder("inventory.filters")} select`, is: "n", n: 1, from: "corner" },
           { at: `${FIRST} .have`, is: "n", n: 2, from: "corner" },
@@ -174,7 +177,7 @@ const PARTS: Walkthrough = {
       ],
       shot: {
         open: "parts",
-        part: `${holder("parts.filters")}, ${CARDS}:nth-child(-n+3)`,
+        part: `${holder("parts.filters")}, ${firstCards(3)}`,
         marks: [
           { at: `${CARDS}:has(button.list) .verdict`, is: "n", n: 1, from: "corner" },
           { at: `${CARDS}:has(button.list) .vline`, is: "n", n: 2, from: "corner" },
@@ -282,7 +285,7 @@ const SETS: Walkthrough = {
       ],
       shot: {
         open: "sets",
-        part: `${holder("sets.filters")}, ${CARDS}:nth-child(-n+3)`,
+        part: `${holder("sets.filters")}, ${firstCards(3)}`,
         marks: [
           { at: `${FIRST} .line.sp`, is: "n", n: 1, from: "corner" },
           { at: `${FIRST} .line.sp + .line`, is: "n", n: 2, from: "corner" },
@@ -302,7 +305,7 @@ const SETS: Walkthrough = {
         open: "sets",
         // Switching the view is the last step any Sets picture takes: the page keeps it.
         steps: [{ click: ".pane.shown .modes button[role=tab]:has-text('Saving up')" }],
-        part: `${BAND}, .pane.shown .modes, ${CARDS}:nth-child(-n+2)`,
+        part: `${BAND}, .pane.shown .modes, ${firstCards(2)}`,
         marks: [
           { at: cell(1), is: "n", n: 1, from: "corner" },
           { at: cell(2), is: "n", n: 2, from: "corner" },
@@ -372,7 +375,7 @@ const MODS: Walkthrough = {
       ],
       shot: {
         open: "mods",
-        part: `${holder("mods.filters")}, ${CARDS}:nth-child(-n+3)`,
+        part: `${holder("mods.filters")}, ${firstCards(3)}`,
         marks: [
           { at: `${FIRST} .have`, is: "n", n: 1, from: "corner" },
           { at: `${FIRST} .prices`, is: "n", n: 2, from: "corner" },
