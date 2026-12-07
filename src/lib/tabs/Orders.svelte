@@ -25,6 +25,7 @@
   import { drops } from "../drops.svelte";
   import { aboveCrack, relicCrackFor } from "../core/spares";
   import { mkt } from "../marketStore.svelte";
+  import { hiddenUnderNow, hideLabel, hidePriceTyped, showBackLabel, underPrice } from "../core/hideUnder";
   import HelpMark from "../ui/HelpMark.svelte";
   import RivenSoldBand from "../ui/RivenSoldBand.svelte";
   import PageHead from "../ui/PageHead.svelte";
@@ -481,6 +482,52 @@
       const n = await mkt.showHidden(list, (d, t) => j.step(d, t));
       if (n < list.length) throw new JobError(`${list.length - n} failed`, `${plural(list.length - n, "listing")} couldn't be shown; the Activity log below says why`);
       return `${n} shown`;
+    });
+  }
+  // Hide under a price (core/hideUnder.ts): one press hides the sell listings buyers can see under
+  // the figure, one press shows those again. Nothing here acts by itself.
+  const hideJob = new Job();
+  const showUnderJob = new Job();
+  const hidePrice = $derived(settings.hideUnder.price);
+  /** What the press would hide now. */
+  const toHide = $derived(underPrice(orders, hidePrice));
+  /** The listings that press hid that are still hidden and unchanged, of the account and platform signed in. */
+  const underBack = $derived.by(() => {
+    const whose = mkt.whose;
+    if (!whose) return { back: [] as MyOrder[], entries: [] as typeof settings.hideUnder.hidden };
+    const { keep, back } = hiddenUnderNow(settings.hideUnder.hidden, orders, whose);
+    return { back, entries: keep.filter((h) => h.whose === whose) };
+  });
+  /** What the last press of either left to tell (a listing not hidden, or still hidden, and why), until the next press or Dismiss. */
+  let underTold = $state<string | null>(null);
+  const tagOf = (o: MyOrder) => `${mkt.item(o.itemId)?.name ?? o.itemId}${o.rank != null ? ` R${o.rank}` : ""}`;
+  function setHidePrice(box: HTMLInputElement) {
+    settings.hideUnder.price = hidePriceTyped(box.value);
+  }
+  function hideUnder() {
+    const under = hidePrice;
+    if (under == null || !toHide.length) return;
+    underTold = null;
+    void hideJob.run(async (j) => {
+      const r = await mkt.hideUnderPrice(under, (d, t) => j.step(d, t));
+      if (!r) return null;
+      if (r.failed.length) {
+        underTold = `Not hidden: ${r.failed.map((f) => `${tagOf(f.o)} (${f.why})`).join("; ")}. The rest went on: ${plural(r.hidden.length, "listing")} hidden.`;
+        throw new JobError(`${r.failed.length} failed`, underTold);
+      }
+      return r.hidden.length ? `${r.hidden.length} hidden` : "None to hide";
+    });
+  }
+  function showUnder() {
+    underTold = null;
+    void showUnderJob.run(async (j) => {
+      const r = await mkt.showHiddenUnder((d, t) => j.step(d, t));
+      if (!r) return null;
+      if (r.stayed.length) {
+        underTold = `Still hidden: ${r.stayed.map((f) => `${tagOf(f.o)} (${f.why})`).join("; ")}. ${plural(r.shown.length, "listing")} shown again.`;
+        throw new JobError(`${r.stayed.length} still hidden`, underTold);
+      }
+      return r.shown.length ? `${r.shown.length} shown` : "None to show";
     });
   }
   function retryAccount() {
@@ -1187,6 +1234,23 @@
       <HelpMark part="orders.reprice" />
     </div>
 
+    <!-- Hide under a price: for a day with few trades left, the cheap listings come off for a while
+         and the dear ones stay up. Each press asks warframe.market once per listing; nothing acts by itself. -->
+    <section class="hideunder" id="hide-under" aria-label="Hide under a price">
+      <span class="register">Hide under</span>
+      <input class="minp" type="number" min="1" step="1" inputmode="numeric" value={hidePrice ?? ""} placeholder="price" aria-label="Hide shown listings priced under" title="Whole platinum: listings priced under this are hidden by the button, not those at it" oninput={(e) => setHidePrice(e.currentTarget)} onwheel={(e) => e.currentTarget.blur()} />
+      <Metal kind="plat" size={14} />
+      <ProgressButton job={hideJob} label={hideLabel(toHide.length, hidePrice)} working="Hiding {hideJob.done}/{hideJob.total ?? '…'}" sizer={[`Hiding ${toHide.length}/${toHide.length}`]}
+        title={hidePrice == null ? "Type a price first: the button hides your shown listings priced under it" : toHide.length ? `Hide from buyers, one after another, the ${plural(toHide.length, "shown listing")} priced under ${hidePrice}p. Listings at ${hidePrice}p or more, hidden ones and buy orders are left as they are` : `No shown listing is priced under ${hidePrice}p`}
+        disabled={!!mkt.op || !toHide.length} onclick={hideUnder} />
+      {#if underBack.back.length || showUnderJob.state !== "idle"}<ProgressButton variant="link" job={showUnderJob} label={showBackLabel(underBack.entries)} working="Showing {showUnderJob.done}/{showUnderJob.total ?? '…'}" sizer={[`Showing ${underBack.back.length}/${underBack.back.length}`]}
+        title="Make visible again the listings this button hid that are still hidden and unchanged. Each is checked as Make hidden listings visible checks it (never-sell, the minimum, the copies you can spare): one held back stays hidden and is named. Listings hidden another way stay hidden"
+        disabled={!!mkt.op || !underBack.back.length} onclick={showUnder} />{/if}
+      {#if !console && trades.left != null}<span class="dim small tradesleft" title="Trades left today, as the Trades left tile counts them. Shown here only: nothing is hidden or shown by itself">{plural(trades.left, "trade")} left today</span>{/if}
+      <HelpMark part="orders.hide-under" />
+      {#if underTold}<p class="err small lastfail" role="status">{underTold} <button type="button" class="link quiet" onclick={() => (underTold = null)}>Dismiss</button></p>{/if}
+    </section>
+
     <!-- Each row's controls stay Tab stops (each must be reachable), about eight a listing: a
          keyboard player can jump past them all, as Skip to page jumps the sidebar. Shown on focus. -->
     {#if rows.length}<a class="skiprows" href="#orders-after" title="Jump past the listings' table" onclick={(e) => { e.preventDefault(); document.getElementById("orders-after")?.focus(); }}>Skip past the listings</a>{/if}
@@ -1566,6 +1630,9 @@
   .tools { gap: .6rem 2.2rem; }
   .grp { display: flex; align-items: center; gap: .5rem; }
   .next { margin-left: auto; }
+  /* Hide under a price: one row under the buttons above the table. */
+  .hideunder { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem .8rem; margin-top: .6rem; }
+  .hideunder .tradesleft { margin-left: auto; }
   /* Check / Apply automatically: a hairline under them runs out until the next timed pass. */
   .autos { position: relative; }
   /* The automatic panel: plain groups, each a heading, its controls, and a short line under the

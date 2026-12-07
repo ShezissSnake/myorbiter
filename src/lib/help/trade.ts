@@ -463,4 +463,38 @@ const ORDERS_AUTO: Walkthrough = {
   covers: { "orders.automatic": 1 },
 };
 
-export const TRADE: Walkthrough[] = [ORDERS, ORDERS_AUTO, SPARES, SALES, BROWSE, BUY, SELL];
+// Orders' Hide under a price (the row under Check prices and Reprice). Every sentence is checked
+// against core/hideUnder.ts and hideUnderPrice and showHiddenUnder in marketStore.svelte.ts; the
+// step types a figure and presses nothing.
+const HIDE = ".pane.shown section.hideunder";
+
+const ORDERS_HIDE: Walkthrough = {
+  id: "orders-hide-under",
+  app: "market",
+  title: "Orders: hide under a price",
+  guide: guideOf("market"),
+  pages: [
+    {
+      title: "Keep your trades for dearer listings",
+      lines: [
+        "Type a whole price: the button counts shown sell listings under it.",
+        "One press hides those, one by one; at the price or over, they stay.",
+        "Beside it: the trades left today. Nothing hides or shows by itself.",
+        "After a press, one more button shows those again, if still hidden and unchanged.",
+      ],
+      shot: {
+        open: "market",
+        steps: [{ fill: `${HIDE} input`, text: "20" }, { wait: 500 }],
+        part: HIDE,
+        marks: [
+          { at: `${HIDE} input`, is: "n", n: 1, from: "corner" },
+          { at: `${HIDE} button.pb`, is: "n", n: 2, from: "corner" },
+          { at: `${HIDE} .tradesleft`, is: "n", n: 3, from: "corner" },
+        ],
+      },
+    },
+  ],
+  covers: { "orders.hide-under": 1 },
+};
+
+export const TRADE: Walkthrough[] = [ORDERS, ORDERS_AUTO, ORDERS_HIDE, SPARES, SALES, BROWSE, BUY, SELL];

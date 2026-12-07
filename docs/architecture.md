@@ -325,8 +325,8 @@ and passed to pages as props (`bind:` where a page edits it); `persistSettings` 
 more than one page shares and that is not a setting is a store, a class or object in a
 `*.svelte.ts` file. Example: `src/lib/marketStore.svelte.ts` (`mkt`). A store may also write
 settings it is handed: `App.svelte` sets `mkt.rules` to `settings.market`, and the market store
-writes `approved`, `approvedFor`, `approvedGone`, `changes`, `lastCheck`, `platform` and
-`relicPrices` there, which `persistSettings` then saves like any change. In the same way,
+writes `approved`, `approvedFor`, `approvedGone`, `changes`, `hideUnder.hidden` (Orders' Hide
+under a price, `core/hideUnder.ts`), `lastCheck`, `platform` and `relicPrices` there, which `persistSettings` then saves like any change. In the same way,
 `lastCopyHiding.ts` writes `lastCopy.hidden` in the `settings.market.lastCopy` that `App.svelte`
 hands it. A store test imports
 `tests/support/runes.ts` first and replaces members of the `market` object to fake the backend
@@ -415,7 +415,9 @@ decides whether copies go up on warframe.market, at what price, and whether a sa
   the listing guard: `partRows`, `modRows`, `modSpares`, `arcaneRows` and `saveForSets` in
   `core/views.ts`, `spareRows` in `core/spares.ts`; `core/approved.ts`, `core/drift.ts` (repricing limits);
   `core/lastCopy.ts` (hiding listings) and `lastCopyHiding.ts` (its steps: what is hidden and
-  shown, in which order, and what is saved); `core/trades.ts`, `core/sameSale.ts`,
+  shown, in which order, and what is saved); `core/hideUnder.ts` (Orders' Hide under a price: which
+  listings one press hides, and which of them the press that shows them again may show);
+  `core/trades.ts`, `core/sameSale.ts`,
   `core/soldMarks.ts` (marking and logging sales).
 - The store that sends: `marketStore.svelte.ts` (`allowed` before each listing); only it calls
   `market.create`, `update`, `remove` and `close`. Riven auctions are put up and repriced by

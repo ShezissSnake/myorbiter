@@ -33,6 +33,14 @@ export interface NewsEntry {
 
 export const NEWS: NewsEntry[] = [
   {
+    id: 28,
+    date: "2026-12-07",
+    items: [
+      { title: "Hide the cheap listings for a while", icon: { page: "market" }, text: "Few trades left today? On Orders, type a price under Check prices and Reprice: one press hides every shown sell listing priced under it, so buyers find only the dearer ones. Listings at that price or over, hidden ones and buy orders stay as they are, and the trades you have left show beside the button. Nothing hides by itself.", open: "market#hide-under" },
+      { title: "And back with one press", icon: { line: "refresh" }, text: "MyOrbiter remembers which listings that press hid, after a restart too, and one more press shows those again, only the ones still hidden and unchanged. Each is checked as Make hidden listings visible checks it; one that stays hidden is named, with why.", open: "market#hide-under" },
+    ],
+  },
+  {
     id: 27,
     date: "2026-12-04",
     items: [
