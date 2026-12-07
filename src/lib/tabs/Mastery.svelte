@@ -291,7 +291,7 @@
     <div class="view swap" in:arrive={{ y: 0 }}><AdversaryView {model} /></div>
   {/if}
   {#if drawnEffort}
-    <div class="view swap" class:off={view !== "effort"} use:fresh={view === "effort"} in:arrive={{ y: 0 }}><Browse filters={view === "effort" ? filters : undefined} id="mastery" rows={effortRows} {columns} key={(r) => r.unique} bind:sort {detail} {card} title={(r) => r.name} onopen={(r) => (model.catalogByUnique.has(r.unique) ? details.open(r.unique) : null)} clear={filtered ? clear : null} empty="Nothing left to master here." /></div>
+    <div class="view swap" class:off={view !== "effort"} use:fresh={view === "effort"} in:arrive={{ y: 0 }}><Browse filters={view === "effort" ? filters : undefined} id="mastery" heading="Not mastered yet, easiest first" rows={effortRows} {columns} key={(r) => r.unique} bind:sort {detail} {card} title={(r) => r.name} onopen={(r) => (model.catalogByUnique.has(r.unique) ? details.open(r.unique) : null)} clear={filtered ? clear : null} empty="Nothing left to master here." /></div>
   {/if}
 </div></div>
 

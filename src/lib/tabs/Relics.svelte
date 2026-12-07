@@ -300,7 +300,7 @@
   <HelpMark part="relics.filters" />
   {/snippet}
 
-  <Browse {filters} fixed id="relics" {rows} {columns} key={(r) => r.base} tint={(r) => eraTint(r.base)} bind:sort {detail} {card} title={(r) => `${r.base} Relic`} min="21rem" clear={filtering ? clearFilters : null} empty={emptyText("No relics read yet: press Sync while Warframe is running, and yours go on display here.", offFull)} />
+  <Browse {filters} fixed id="relics" heading="Relics" {rows} {columns} key={(r) => r.base} tint={(r) => eraTint(r.base)} bind:sort {detail} {card} title={(r) => `${r.base} Relic`} min="21rem" clear={filtering ? clearFilters : null} empty={emptyText("No relics read yet: press Sync while Warframe is running, and yours go on display here.", offFull)} />
   {#if unknown.length}
     <div class="unknown">
       <HelpMark part="relics.unknown" corner />

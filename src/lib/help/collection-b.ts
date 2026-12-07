@@ -11,7 +11,10 @@ import { guideOf } from "./guide";
 const holder = (part: string) => `.pane.shown :has(> [data-help="${part}"])`;
 const SPARES_TAB = { click: ".pane.shown .modes button[role=tab]:has-text('Sell or dissolve')" };
 /** The first cards of the list on show. */
-const CARDS = ".pane.shown .cards.swap:not(.off) .grid > article.card";
+// Each card sits in its list item (Browse draws the rows near the window): the places are the items'.
+const SLOT = ".pane.shown .cards.swap:not(.off) .grid > .slot";
+const FIRST = `${SLOT}:first-child > article.card`;
+const firstCards = (n: number) => `${SLOT}:nth-child(-n+${n}) > article.card`;
 
 const ARCANES: Walkthrough = {
   id: "arcanes",
@@ -77,10 +80,10 @@ const ARCANES: Walkthrough = {
       shot: {
         open: "arcanes",
         steps: [{ click: ".pane.shown .modes button[role=tab]:has-text('Still collecting')" }, { wait: 1200 }],
-        part: `${holder("arcanes.filters")}, ${CARDS}:nth-child(-n+3)`,
+        part: `${holder("arcanes.filters")}, ${firstCards(3)}`,
         marks: [
-          { at: `${CARDS}:first-child .coll`, is: "n", n: 1, from: "left" },
-          { at: `${CARDS}:first-child .prices`, is: "n", n: 2, from: "left" },
+          { at: `${FIRST} .coll`, is: "n", n: 1, from: "left" },
+          { at: `${FIRST} .prices`, is: "n", n: 2, from: "left" },
           { at: `${holder("arcanes.filters")} label.sort`, is: "n", n: 3, from: "corner" },
         ],
       },
@@ -96,11 +99,11 @@ const ARCANES: Walkthrough = {
       shot: {
         open: "arcanes",
         steps: [SPARES_TAB],
-        part: `${holder("arcanes.filters")}, ${CARDS}:nth-child(-n+3)`,
+        part: `${holder("arcanes.filters")}, ${firstCards(3)}`,
         marks: [
-          { at: `${CARDS}:first-child .choice > span:nth-child(1)`, is: "n", n: 1, from: "left" },
-          { at: `${CARDS}:first-child .choice > span:nth-child(2)`, is: "n", n: 2, from: "right" },
-          { at: `${CARDS}:first-child span.verdict`, is: "n", n: 3, from: "bottom" },
+          { at: `${FIRST} .choice > span:nth-child(1)`, is: "n", n: 1, from: "left" },
+          { at: `${FIRST} .choice > span:nth-child(2)`, is: "n", n: 2, from: "right" },
+          { at: `${FIRST} span.verdict`, is: "n", n: 3, from: "bottom" },
         ],
       },
     },
@@ -211,11 +214,11 @@ const RIVENS: Walkthrough = {
       shot: {
         // The invented account's two best rolls: the Soma riven it has up for sale, and the Hek one.
         open: "rivens",
-        part: ".pane.shown .cards article.riven:nth-child(-n+2)",
+        part: ".pane.shown .cards .grid > .slot:nth-child(-n+2) > article.riven",
         marks: [
-          { at: ".pane.shown .cards article.riven:nth-child(1) .grade.big", is: "n", n: 1, from: "corner" },
-          { at: ".pane.shown .cards article.riven:nth-child(2) footer button[aria-label='Check prices']", is: "n", n: 2, from: "corner" },
-          { at: ".pane.shown .cards article.riven:nth-child(1) .selling.on", is: "n", n: 3, from: "corner" },
+          { at: ".pane.shown .cards .grid > .slot:nth-child(1) > article.riven .grade.big", is: "n", n: 1, from: "corner" },
+          { at: ".pane.shown .cards .grid > .slot:nth-child(2) > article.riven footer button[aria-label='Check prices']", is: "n", n: 2, from: "corner" },
+          { at: ".pane.shown .cards .grid > .slot:nth-child(1) > article.riven .selling.on", is: "n", n: 3, from: "corner" },
         ],
       },
     },
