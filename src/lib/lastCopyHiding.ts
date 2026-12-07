@@ -6,6 +6,10 @@
 // into the saved hidden list and when, and what the log says. They go through the market store
 // (`mkt`), given here as `market`, so a test runs them with the stand-in market; App.svelte calls
 // `hide` on a whisper and `showDue` on its timer.
+//
+// Hide under a price (Orders) can want the same listing hidden. Both ask as their rule
+// (`"last-copy"` here), and the store's setShown keeps the two apart: a listing that press hid
+// is joined without a request, and one it still holds when this wait ends is let go, not shown.
 
 import { SYNC_READS_NOW } from "./core/fullModeOff";
 import { DEFAULT_HIDE_MINUTES, dueToShow, hideNow, lastCopies, type HiddenForWhisper } from "./core/lastCopy";
@@ -19,7 +23,7 @@ export interface LastCopyMarket {
   readonly model: { observedAt: Date | null } | null;
   item(id: string): { name: string } | undefined;
   note(text: string, tone: "info"): void;
-  setShown(orders: MyOrder[], visible: boolean, reread?: boolean, each?: (o: MyOrder) => void): Promise<MyOrder[]>;
+  setShown(orders: MyOrder[], visible: boolean, reread?: boolean, each?: (o: MyOrder) => void, missed?: (o: MyOrder, why: string) => void, by?: "last-copy"): Promise<MyOrder[]>;
 }
 
 /** The saved setting (`settings.market.lastCopy`), read afresh at each use: settings can be loaded again meanwhile. */
@@ -43,7 +47,7 @@ export class LastCopyHiding {
     const toHide = lastCopies(mkt.orders);
     // Each one into the list as warframe.market takes it: a quit part way leaves none hidden that
     // MyOrbiter doesn't know of (and so wouldn't show again).
-    const hiddenNow = toHide.length ? await mkt.setShown(toHide, false, true, (o) => (this.lastCopy().hidden = hideNow(this.lastCopy().hidden, [o], this.now()))) : [];
+    const hiddenNow = toHide.length ? await mkt.setShown(toHide, false, true, (o) => (this.lastCopy().hidden = hideNow(this.lastCopy().hidden, [o], this.now())), undefined, "last-copy") : [];
     if (hiddenNow.length) {
       const names = hiddenNow.map((o) => mkt.item(o.itemId)?.name ?? "a listing");
       mkt.note(`${who.join(", ")} whispered you: hid ${names.length === 1 ? names[0] : `${names.length} last-copy listings (${names.slice(0, 4).join(", ")}${names.length > 4 ? "…" : ""})`} for ${lc.minutes >= 1 ? lc.minutes : DEFAULT_HIDE_MINUTES} min, back after that if a newer inventory read still has it`, "info");
@@ -76,12 +80,13 @@ export class LastCopyHiding {
     }
     const before = new Set(lc.hidden.map((h) => h.id));
     const kept = new Set(keep.map((h) => h.id));
-    const shown = await mkt.setShown(show, true);
+    // One Hide under a price still holds is let go (off the list) and stays hidden.
+    const shown = await mkt.setShown(show, true, true, undefined, undefined, "last-copy");
     // From the list as it is now: a whisper while this waited may have hidden more, and those stay;
     // one the player showed or hid by hand meanwhile has left the list, and isn't put back.
     const listNow = this.lastCopy().hidden;
     const still = new Set(listNow.map((h) => h.id));
-    const failed = show.filter((o) => !shown.includes(o) && still.has(o.id)).map((o) => ({ id: o.id, at: this.now() }));
+    const failed = show.filter((o) => !shown.some((x) => x.id === o.id) && still.has(o.id)).map((o) => ({ id: o.id, at: this.now() }));
     this.lastCopy().hidden = [...listNow.filter((h) => !before.has(h.id) || kept.has(h.id)), ...failed];
     if (shown.length) mkt.note(`Shown again${minutes ? `, not sold in ${minutes} min` : ""}: ${shown.map((o) => mkt.item(o.itemId)?.name ?? "a listing").join(", ")}`, "info");
   }

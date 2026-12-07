@@ -74,6 +74,7 @@ function full(now = Date.now()): Settings {
       repText: "Thanks for the trade",
       autoRep: true,
       lastCopy: { optIn: true, minutes: 20, hidden: [{ id: "o1", at: 1_700_000_000_000 }] },
+      hideUnder: { price: 15, hidden: [{ id: "o3", whose: "acct1|pc", platinum: 9, quantity: 2, under: 15, at: 1_700_000_000_000 }] },
     },
     pick: { plat: 5, needed: 6, ducats: 7, set: 2, forma: 4 },
     jumpToPick: false,
