@@ -401,11 +401,6 @@ fn scan_range(
         if read == 0 {
             let rest = range.len - consumed;
             let starts_hole = failures == 0;
-            if range.region.inert() {
-                // Nothing the process wrote can sit there (see `ReadableRegion::marked_inert`).
-                holes.record(range.region, absolute_offset == 0, starts_hole, rest as u64);
-                break;
-            }
             let step = if starts_hole {
                 PAGE_BYTES - address % PAGE_BYTES
             } else {
@@ -414,7 +409,12 @@ fn scan_range(
             failures = failures.saturating_add(1);
             let hole = usize::try_from(step).unwrap_or(usize::MAX).min(rest);
             holes.record(range.region, absolute_offset == 0, starts_hole, hole as u64);
-            skipped += hole as u64;
+            // An unreadable page of an inert mapping holds nothing the process wrote (see
+            // `ReadableRegion::marked_inert`): it is stepped over like any other, but costs no
+            // coverage.
+            if !range.region.inert() {
+                skipped += hole as u64;
+            }
             consumed += hole;
             // The bytes on either side of a hole are not one run: nothing is joined across it.
             wipe_bytes(&mut overlap);
@@ -457,6 +457,8 @@ struct Candidate {
 pub(crate) struct CandidateAccumulator {
     login: CandidateSet,
     url: CandidateSet,
+    /// Where each `"id"` marker already paired with the `"Nonce"` before it stands.
+    claimed_ids: Vec<u64>,
 }
 
 #[derive(Default)]
@@ -545,6 +547,23 @@ impl CandidateAccumulator {
         }
     }
 
+    /// An `"id"` the nonce-first look paired with the nonce of its own object is not paired
+    /// again with a later `"Nonce"`; a pair read from it in that order before now is dropped.
+    fn claim_id(&mut self, location: u64) {
+        if self.claimed_ids.contains(&location) {
+            return;
+        }
+        self.claimed_ids.push(location);
+        self.login.candidates.retain_mut(|candidate| {
+            let Some(index) = candidate.locations.iter().position(|seen| *seen == location) else {
+                return true;
+            };
+            candidate.locations.swap_remove(index);
+            candidate.sightings = candidate.sightings.saturating_sub(1);
+            candidate.sightings > 0
+        });
+    }
+
     fn take_confident_url(&mut self) -> Option<InventoryAuthorization> {
         if self.url.overflowed {
             return None;
@@ -625,7 +644,12 @@ fn collect_url_candidates(bytes: &[u8], base: u64, output: &mut CandidateAccumul
 }
 
 fn collect_login_candidates(bytes: &[u8], base: u64, output: &mut CandidateAccumulator) {
+    collect_nonce_first_login_candidates(bytes, base, output);
     for marker_start in find_all(bytes, LOGIN_ID_MARKER) {
+        let location = base.saturating_add(marker_start as u64);
+        if output.claimed_ids.contains(&location) {
+            continue;
+        }
         let Some((account, after_account)) =
             quoted_json_value(bytes, marker_start + LOGIN_ID_MARKER.len())
         else {
@@ -638,7 +662,12 @@ fn collect_login_candidates(bytes: &[u8], base: u64, output: &mut CandidateAccum
         let search_end = after_account
             .saturating_add(LOGIN_SEARCH_DISTANCE)
             .min(bytes.len());
+        // A NUL never stands inside one JSON text: the bytes after it are another allocation's.
         let nonce_area = &bytes[after_account..search_end];
+        let nonce_area = &nonce_area[..nonce_area
+            .iter()
+            .position(|byte| *byte == 0)
+            .unwrap_or(nonce_area.len())];
         let Some(relative_nonce_marker) = find_all(nonce_area, LOGIN_NONCE_MARKER).next() else {
             continue;
         };
@@ -654,16 +683,16 @@ fn collect_login_candidates(bytes: &[u8], base: u64, output: &mut CandidateAccum
             CandidateRank::LoginResponse,
             account,
             &bytes[nonce_start..nonce_end],
-            base.saturating_add(marker_start as u64),
+            location,
         );
     }
-    collect_nonce_first_login_candidates(bytes, base, output);
 }
 
 /// The login answer with `"Nonce"` before `"id"`, the order the game has used since its
 /// December 2026 update. The id is taken only from the same object: the first `"id"` key within
-/// the search distance after the nonce, with no brace opened or closed in between. An object
-/// that ends, or a nested one that starts, before an `"id"` key yields nothing.
+/// the search distance after the nonce, with no brace opened or closed and no NUL in between. An
+/// object that ends, a nested one that starts, or a NUL before an `"id"` key yields nothing, and
+/// so does a first `"id"` key whose value is not an account id.
 fn collect_nonce_first_login_candidates(
     bytes: &[u8],
     base: u64,
@@ -683,16 +712,20 @@ fn collect_nonce_first_login_candidates(
         let id_area = &bytes[nonce_end..search_end];
         let same_object = id_area
             .iter()
-            .position(|byte| matches!(byte, b'{' | b'}'))
+            .position(|byte| matches!(byte, b'{' | b'}' | 0))
             .unwrap_or(id_area.len());
         for relative_id_marker in find_all(&id_area[..same_object], LOGIN_ID_MARKER) {
-            let id_marker_end = nonce_end + relative_id_marker + LOGIN_ID_MARKER.len();
+            let id_marker_start = nonce_end + relative_id_marker;
+            let id_marker_end = id_marker_start + LOGIN_ID_MARKER.len();
             // `"id"` as a value, not a key: look on.
-            let Some((account, _)) = quoted_json_value(bytes, id_marker_end) else {
+            if json_number_start(bytes, id_marker_end).is_none() {
                 continue;
-            };
-            // The object's own id, account or not: no later one is taken in its place.
-            if is_account_id(account) {
+            }
+            // The object's own `"id"` key, whatever its value: no later one is taken in its
+            // place.
+            if let Some((account, _)) = quoted_json_value(bytes, id_marker_end)
+                && is_account_id(account)
+            {
                 push_candidate(
                     output,
                     CandidateRank::LoginResponse,
@@ -700,6 +733,7 @@ fn collect_nonce_first_login_candidates(
                     &bytes[nonce_start..nonce_end],
                     base.saturating_add(marker_start as u64),
                 );
+                output.claim_id(base.saturating_add(id_marker_start as u64));
             }
             break;
         }
@@ -1039,11 +1073,27 @@ fn trace_candidates(
     candidates: &CandidateAccumulator,
     holes: &HoleTally,
 ) {
+    trace_scan(&candidates_line(
+        region_count,
+        sampled,
+        exhaustive,
+        candidates,
+        holes,
+    ));
+}
+
+fn candidates_line(
+    region_count: usize,
+    sampled: usize,
+    exhaustive: bool,
+    candidates: &CandidateAccumulator,
+    holes: &HoleTally,
+) -> String {
     let (url_pairs, url_max_copies, url_overflowed, login_pairs, login_overflowed) =
         candidate_counts(candidates);
-    trace_scan(&format!(
+    format!(
         "[authorization] regions={region_count} sampled_bytes={sampled} exhaustive={exhaustive} url_pairs={url_pairs} url_max_copies={url_max_copies} url_overflowed={url_overflowed} login_pairs={login_pairs} login_overflowed={login_overflowed} {holes}"
-    ));
+    )
 }
 
 fn wipe_bytes(bytes: &mut [u8]) {
@@ -2295,5 +2345,140 @@ mod tests {
             holes.to_string(),
             "zero_reads=wa:0/1/12288,wf:0/0/0,an:0/0/0,fb:0/0/0,inert:1/0/1048576"
         );
+    }
+
+    #[test]
+    fn the_nonce_first_look_stops_at_a_nul() {
+        // A nonce at the end of one block, another object's id in the next: no pair.
+        let mut bytes = br#"{"DisplayName":"ExamplePlayer","Nonce":123456789012345678"#.to_vec();
+        bytes.extend_from_slice(&[0_u8; 64]);
+        bytes.extend_from_slice(format!(r#""id":"{OTHER_ACCOUNT}","Kind":"synthetic""#).as_bytes());
+        assert!(login_pairs(&bytes).is_empty());
+    }
+
+    #[test]
+    fn the_id_first_look_stops_at_a_nul() {
+        let mut bytes = format!(r#"{{"id":"{CURRENT_ACCOUNT}","Kind":"synthetic""#).into_bytes();
+        bytes.extend_from_slice(&[0_u8; 64]);
+        bytes.extend_from_slice(br#""Nonce":123456789012345678,"Kind":"synthetic"}"#);
+        assert!(login_pairs(&bytes).is_empty());
+    }
+
+    fn answer_then_a_larger_nonce() -> Vec<u8> {
+        let mut bytes = nonce_first_answer(CURRENT_ACCOUNT, "123456789012345670", 700);
+        bytes.extend_from_slice(br#",{"Nonce":123456789012345679,"Kind":"synthetic"}"#);
+        bytes
+    }
+
+    #[test]
+    fn an_id_paired_with_its_own_nonce_is_not_paired_with_a_later_one() {
+        let bytes = answer_then_a_larger_nonce();
+        assert_eq!(
+            login_pairs(&bytes),
+            vec![(CURRENT_ACCOUNT.to_owned(), "123456789012345670".to_owned())]
+        );
+    }
+
+    #[test]
+    fn a_later_nonce_read_first_from_a_claimed_id_is_dropped() {
+        // A read that starts between the nonce and the id pairs the id with the later nonce;
+        // a read of the whole answer then claims that id, and the earlier pair goes.
+        let bytes = answer_then_a_larger_nonce();
+        let id_at = bytes
+            .windows(super::LOGIN_ID_MARKER.len())
+            .position(|window| window == super::LOGIN_ID_MARKER)
+            .unwrap();
+        let mut candidates = CandidateAccumulator::default();
+        collect_candidates_at(&bytes[id_at..], id_at as u64, &mut candidates);
+        assert_eq!(candidates.login.candidates.len(), 1);
+        collect_candidates_at(&bytes, 0, &mut candidates);
+        let selected = select_candidate(candidates).unwrap();
+        assert_eq!(selected.account_id(), CURRENT_ACCOUNT);
+        assert_eq!(selected.nonce(), "123456789012345670");
+    }
+
+    #[test]
+    fn a_first_id_key_that_is_not_a_string_ends_the_nonce_first_look() {
+        for own in ["null", "123", "true", "{\"oid\":\"synthetic\"}"] {
+            let bytes = format!(
+                r#"{{"Nonce":123456789012345678,"id":{own},"Pad":"x","id":"{CURRENT_ACCOUNT}"}}"#
+            );
+            assert!(login_pairs(bytes.as_bytes()).is_empty(), "{own}");
+        }
+    }
+
+    #[test]
+    fn an_escaped_id_inside_a_string_is_not_a_key() {
+        let bytes = format!(
+            r#"{{"Nonce":123456789012345678,"Text":"\"id\":\"{CURRENT_ACCOUNT}\"","Kind":"synthetic"}}"#
+        );
+        assert!(login_pairs(bytes.as_bytes()).is_empty());
+    }
+
+    #[test]
+    fn a_second_pair_behind_a_hole_in_an_inert_mapping_is_still_read() {
+        // The inert mapping's hole costs no coverage, but the bytes after it are read: the other
+        // account's answer there makes the lone pair ambiguous.
+        let mut inert_bytes = vec![0_u8; 64 * 1024];
+        let other = nonce_first_answer(OTHER_ACCOUNT, "123456789012345678", 700);
+        inert_bytes[20_000..20_000 + other.len()].copy_from_slice(&other);
+        let mut memory =
+            lone_answer_with_an_unreadable_region(ReadableRegion::classified(0, 0, RegionScanPriority::FileBacked));
+        memory.regions[1] = (
+            ReadableRegion::classified(0x80_0000, inert_bytes.len(), RegionScanPriority::FileBacked)
+                .marked_inert(),
+            inert_bytes,
+            4096..8192,
+        );
+        assert_eq!(
+            scan_holes(&memory).unwrap_err(),
+            AcquisitionError::AuthorizationAmbiguous
+        );
+    }
+
+    #[test]
+    fn a_pair_stepped_over_after_a_hole_leaves_the_lone_pair_unconfirmed() {
+        // Holes at 8 KiB, 12 KiB and 16 KiB; the third step doubles to 8 KiB and passes over
+        // the readable 20-24 KiB, where another account's answer stands. Never picked: the
+        // stepped-over bytes count as skipped.
+        let mut bytes = vec![0_u8; 64 * 1024];
+        let other = nonce_first_answer(OTHER_ACCOUNT, "123456789012345678", 700);
+        bytes[21_000..21_000 + other.len()].copy_from_slice(&other);
+        let answer = nonce_first_answer(CURRENT_ACCOUNT, "123456789012345678", 740);
+        bytes[30_000..30_000 + answer.len()].copy_from_slice(&answer);
+        let memory = HoleMemory::new(vec![(
+            ReadableRegion::classified(0x10_0000, bytes.len(), RegionScanPriority::WritableAnonymous),
+            bytes,
+            8192..20_480,
+        )]);
+        assert_eq!(
+            scan_holes(&memory).unwrap_err(),
+            AcquisitionError::AuthorizationUnconfirmed
+        );
+    }
+
+    #[test]
+    fn the_counts_line_holds_no_id_and_no_nonce() {
+        let mut candidates = CandidateAccumulator::default();
+        collect_candidates(
+            &nonce_first_answer(CURRENT_ACCOUNT, "123456789012345678", 700),
+            &mut candidates,
+        );
+        collect_candidates(&url_bytes(OTHER_ACCOUNT, "876543210987654321"), &mut candidates);
+        let mut holes = super::HoleTally::default();
+        holes.record(
+            ReadableRegion::classified(0x1000, 1 << 20, RegionScanPriority::WritableAnonymous),
+            true,
+            true,
+            4096,
+        );
+        let line = super::candidates_line(3, 4096, true, &candidates, &holes);
+        assert_eq!(
+            line,
+            "[authorization] regions=3 sampled_bytes=4096 exhaustive=true url_pairs=1 url_max_copies=1 url_overflowed=false login_pairs=1 login_overflowed=false zero_reads=wa:1/0/4096,wf:0/0/0,an:0/0/0,fb:0/0/0,inert:0/0/0"
+        );
+        for secret in [CURRENT_ACCOUNT, OTHER_ACCOUNT, "123456789012345678", "876543210987654321"] {
+            assert!(!line.contains(secret));
+        }
     }
 }

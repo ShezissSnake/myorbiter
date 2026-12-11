@@ -411,16 +411,18 @@ fn parse_readable_region(line: &str) -> Option<ReadableRegion> {
         RegionScanPriority::Anonymous
     };
     let region = ReadableRegion::classified(start, len, scan_priority);
-    let inert = path.is_some_and(|path| {
-        maps_driver_memory(path)
-            || (permissions.as_bytes().get(1) != Some(&b'w') && maps_named_file(line, path))
-    });
+    // Never a writable private mapping: a page the process wrote there is its own copy.
+    let inert = !writable_private
+        && path.is_some_and(|path| {
+            maps_driver_memory(path)
+                || (permissions.as_bytes().get(1) != Some(&b'w') && maps_named_file(line, path))
+        });
     (len != 0).then_some(if inert { region.marked_inert() } else { region })
 }
 
 /// A graphics or compute driver's memory (`/dev/dri/…`, `/dev/nvidia…`, `/dev/kfd`): procfs
-/// refuses these pages, and what a process writes there goes to the device, not to its own
-/// data.
+/// refuses these pages, and what a process writes to a shared or read-only mapping of them goes
+/// to the device, not to its own data.
 fn maps_driver_memory(path: &str) -> bool {
     ["/dev/dri/", "/dev/nvidia", "/dev/kfd"]
         .iter()

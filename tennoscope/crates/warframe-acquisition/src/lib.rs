@@ -216,7 +216,7 @@ impl ReadableRegion {
     }
 
     /// A mapping whose unreadable pages hold nothing the process wrote: a named file's pages
-    /// past the file's end, or a graphics or compute driver's memory. The memory reader marks
+    /// past the file's end, or a graphics or compute driver's memory mapped shared or read-only. The memory reader marks
     /// these; a page it cannot read there does not count against a scan's coverage.
     pub const fn marked_inert(self) -> Self {
         Self {

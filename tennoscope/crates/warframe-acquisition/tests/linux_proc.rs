@@ -296,6 +296,9 @@ fn only_named_read_only_files_and_driver_memory_are_inert() {
             "d000-e000 r--p 00000000 08:01 11 /tmp/synthetic (deleted)\n",
             "e000-f000 r--s 00000000 00:06 12 /dev/synthetic\n",
             "f000-10000 r--p 00000000 00:00 0 [anon:synthetic]\n",
+            // Not inert: a private, writable mapping of a driver holds the process's own copies.
+            "10000-11000 rw-p 00000000 00:06 13 /dev/dri/renderD128\n",
+            "11000-12000 rw-p 00000000 00:06 14 /dev/nvidiactl\n",
         ),
     );
 
@@ -310,7 +313,7 @@ fn only_named_read_only_files_and_driver_memory_are_inert() {
         inert,
         [
             true, true, true, true, true, false, false, false, false, false, false, false,
-            false, false, false
+            false, false, false, false, false
         ]
     );
 }
