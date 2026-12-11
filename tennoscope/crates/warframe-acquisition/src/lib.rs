@@ -171,6 +171,7 @@ pub struct ReadableRegion {
     start: u64,
     len: usize,
     scan_priority: RegionScanPriority,
+    inert: bool,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -210,7 +211,22 @@ impl ReadableRegion {
             start,
             len,
             scan_priority,
+            inert: false,
         }
+    }
+
+    /// A mapping whose unreadable pages hold nothing the process wrote: a named file's pages
+    /// past the file's end, or a graphics or compute driver's memory mapped shared or read-only. The memory reader marks
+    /// these; a page it cannot read there does not count against a scan's coverage.
+    pub const fn marked_inert(self) -> Self {
+        Self {
+            inert: true,
+            ..self
+        }
+    }
+
+    pub const fn inert(self) -> bool {
+        self.inert
     }
 
     pub const fn start(self) -> u64 {
@@ -387,7 +403,7 @@ impl fmt::Display for AcquisitionError {
                 formatter.write_str("multiple inventory authorizations were found")
             }
             Self::AuthorizationUnconfirmed => formatter
-                .write_str("inventory authorization could not be confirmed from a partial scan"),
+                .write_str("inventory authorization could not be confirmed: some of Warframe's memory could not be read"),
             Self::InventoryRequestFailed => formatter.write_str("inventory request failed"),
             Self::InventoryResponseTooLarge => {
                 formatter.write_str("inventory response exceeded the size limit")
@@ -447,7 +463,7 @@ impl fmt::Display for AcquisitionDiagnostic {
             Self::AuthorizationNotFound => "inventory authorization was not found",
             Self::AuthorizationAmbiguous => "multiple inventory authorizations were found",
             Self::AuthorizationUnconfirmed => {
-                "inventory authorization could not be confirmed from a partial scan"
+                "inventory authorization could not be confirmed: some of Warframe's memory could not be read"
             }
             Self::InventoryRequestFailed => "inventory request failed",
             Self::InventoryResponseTooLarge => "inventory response exceeded the size limit",

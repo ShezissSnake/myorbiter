@@ -258,13 +258,62 @@ fn parses_only_nonempty_readable_ranges_and_skips_special_kernel_mappings() {
     assert_eq!(
         regions,
         vec![
-            ReadableRegion::classified(0x1000, 0x800, RegionScanPriority::FileBacked),
+            // A read-only view of a named file: inert, so a page past the file's end that
+            // cannot be read does not count against a scan's coverage.
+            ReadableRegion::classified(0x1000, 0x800, RegionScanPriority::FileBacked)
+                .marked_inert(),
             ReadableRegion::classified(0x2000, 0x800, RegionScanPriority::WritableAnonymous),
             ReadableRegion::classified(
                 0x3000,
                 0x800,
                 RegionScanPriority::WritablePrivateFileBacked
             )
+        ]
+    );
+}
+
+#[test]
+fn only_named_read_only_files_and_driver_memory_are_inert() {
+    let temp = tempfile::tempdir().unwrap();
+    write_file(
+        temp.path(),
+        "301/maps",
+        concat!(
+            // Inert: read-only views of named files, private or shared, and driver memory.
+            "1000-2000 r--p 00000000 08:01 1 /game/Warframe.x64.exe\n",
+            "2000-3000 r--s 00000000 08:01 2 /game/Cache.Windows/B.Font.cache\n",
+            "3000-4000 rw-s 00000000 00:06 3 /dev/dri/renderD128\n",
+            "4000-5000 rw-s 00000000 00:06 4 /dev/nvidiactl\n",
+            "5000-6000 r--s 00000000 00:06 5 /dev/kfd\n",
+            // Not inert: anything the process may have written.
+            "6000-7000 rw-p 00000000 08:01 6 /game/Warframe.x64.exe\n",
+            "7000-8000 r--p 00000000 00:00 0\n",
+            "8000-9000 rw-p 00000000 00:00 0 [heap]\n",
+            "9000-a000 r--s 00000000 00:01 7 /memfd:wine-shared\n",
+            "a000-b000 r--s 00000000 00:01 8 /dev/shm/wine-synthetic\n",
+            "b000-c000 rw-s 00000000 00:01 9 /dev/zero (deleted)\n",
+            "c000-d000 r--s 00000000 00:01 10 /SYSV00000000 (deleted)\n",
+            "d000-e000 r--p 00000000 08:01 11 /tmp/synthetic (deleted)\n",
+            "e000-f000 r--s 00000000 00:06 12 /dev/synthetic\n",
+            "f000-10000 r--p 00000000 00:00 0 [anon:synthetic]\n",
+            // Not inert: a private, writable mapping of a driver holds the process's own copies.
+            "10000-11000 rw-p 00000000 00:06 13 /dev/dri/renderD128\n",
+            "11000-12000 rw-p 00000000 00:06 14 /dev/nvidiactl\n",
+        ),
+    );
+
+    let inert = LinuxProc::at(temp.path())
+        .readable_regions(&GameProcess::new(301))
+        .unwrap()
+        .into_iter()
+        .map(|region| region.inert())
+        .collect::<Vec<_>>();
+
+    assert_eq!(
+        inert,
+        [
+            true, true, true, true, true, false, false, false, false, false, false, false,
+            false, false, false, false, false
         ]
     );
 }
