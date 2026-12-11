@@ -189,6 +189,20 @@ test("Finish later and Esc are on every step, and leave the automatic actions of
   assert.match(app, /setupOpen && e\.key === "Escape"/);
 });
 
+test("past the sign-in limit, every way TennoScope words a session it couldn't find or confirm reads as not signed in", () => {
+  const ten = T0 + 10 * 60_000;
+  const reason = (message: string) => firstStart(signs({ status: full({ game_running: true, reader: ["degraded", message] }), gameSince: T0, now: ten })).reason;
+  for (const message of [
+    "inventory authorization was not found",
+    // An older TennoScope's words for a session it found but couldn't confirm, and the newer ones.
+    "inventory authorization could not be confirmed from a partial scan",
+    "inventory authorization could not be confirmed: some of Warframe's memory could not be read",
+    // What the pattern took before these words came: kept.
+    "inventory authorization unconfirmed",
+  ]) assert.equal(reason(message), "TennoScope found no signed-in session in the game", message);
+  assert.match(reason("multiple inventory authorizations were found") ?? "", /hasn't said you signed in after 5 minutes/);
+});
+
 test("Try again starts every step's wait over, the sign-in and the inventory steps included", () => {
   const ten = T0 + 10 * 60_000;
   const again = (s: Signs): Signs => ({ ...s, ...tryAgain(s, ten, true), now: ten });

@@ -86,8 +86,12 @@ function readerTrouble(r: ReportSigns): { failed: boolean; message: string } | n
   return { failed: g.state === "failed", message: g.message };
 }
 
-/** TennoScope couldn't find the player's session in the game: the game is at its login screen. */
-const atLogin = (m: string) => /authorization was not found|authorization.*unconfirmed/i.test(m);
+/**
+ * TennoScope couldn't find the player's session in the game: the game is at its login screen. Also
+ * a session found but not confirmed, in TennoScope's words old ("from a partial scan") and new
+ * ("some of Warframe's memory could not be read").
+ */
+const atLogin = (m: string) => /authorization was not found|authorization.*unconfirmed|authorization could not be confirmed/i.test(m);
 const refused = (m: string) => /permission denied|not permitted|access is denied/i.test(m);
 
 /** Signed in, by any sign: the game's log, a read TennoScope did, or an inventory picked up. */

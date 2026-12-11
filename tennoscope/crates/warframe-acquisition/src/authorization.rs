@@ -21,6 +21,21 @@ const URL_ACCOUNT_MARKER: &[u8] = b"accountId=";
 const URL_NONCE_MARKER: &[u8] = b"&nonce=";
 const LOGIN_ID_MARKER: &[u8] = b"\"id\"";
 const LOGIN_NONCE_MARKER: &[u8] = b"\"Nonce\"";
+/// The most bytes a login pair spans without whitespace, in either order: the `"id"` key and its
+/// quoted 24-hex value, the search distance, then the `"Nonce"` key, 20 digits and their
+/// terminator; or the `"Nonce"` key and 20 digits, the search distance (which holds the
+/// terminator), then the `"id"` key and its quoted value. A pair no longer than the overlap that
+/// straddles a chunk edge lies whole in the next window.
+const LOGIN_PAIR_SPAN: usize = {
+    let id = LOGIN_ID_MARKER.len() + 2 + 24 + 1;
+    let nonce = LOGIN_NONCE_MARKER.len() + 1 + 20;
+    let id_first = id + LOGIN_SEARCH_DISTANCE + nonce + 1;
+    let nonce_first = nonce + LOGIN_SEARCH_DISTANCE + id;
+    if id_first > nonce_first { id_first } else { nonce_first }
+};
+const _: () = assert!(LOGIN_PAIR_SPAN <= CANDIDATE_OVERLAP);
+/// Pages are stepped over one at a time where a read returns nothing.
+const PAGE_BYTES: u64 = 4096;
 
 pub struct AuthorizationScanner {
     chunk_size: usize,
@@ -60,6 +75,7 @@ impl AuthorizationScanner {
         let mut fallback = Vec::with_capacity(regions.len());
         let mut preferred_remaining = policy.preferred_bytes;
         let mut skipped_bytes = 0_u64;
+        let mut holes = HoleTally::default();
 
         for region in regions {
             let preferred = region.scan_priority() == RegionScanPriority::WritableAnonymous
@@ -76,6 +92,7 @@ impl AuthorizationScanner {
                 &mut read_buffer,
                 &mut candidates,
                 self.chunk_size,
+                &mut holes,
             )?;
             skipped_bytes += skipped;
             preferred_remaining -= scan_len;
@@ -106,6 +123,7 @@ impl AuthorizationScanner {
             &mut fallback,
             &mut read_buffer,
             &mut candidates,
+            &mut holes,
             policy,
             policy.fallback_bytes,
         )?;
@@ -131,6 +149,7 @@ impl AuthorizationScanner {
                 &mut fallback,
                 &mut read_buffer,
                 &mut candidates,
+                &mut holes,
                 policy,
                 usize::MAX,
             )?;
@@ -168,6 +187,7 @@ impl AuthorizationScanner {
                         &mut read_buffer,
                         &mut candidates,
                         self.chunk_size,
+                        &mut holes,
                     )?;
                     sampled += read;
                     skipped_bytes += rescan_skipped;
@@ -177,7 +197,7 @@ impl AuthorizationScanner {
             candidates.url.collapse_stale_nonces();
             candidates.login.collapse_stale_nonces();
             if let Some(decisive) = confident_or_agreed(&mut candidates) {
-                trace_candidates(region_count, sampled, exhaustive, &candidates);
+                trace_candidates(region_count, sampled, exhaustive, &candidates, &holes);
                 return decisive;
             }
             let (extra, extra_skipped) = self.drain_fallback(
@@ -186,6 +206,7 @@ impl AuthorizationScanner {
                 &mut fallback,
                 &mut read_buffer,
                 &mut candidates,
+                &mut holes,
                 policy,
                 usize::MAX,
             )?;
@@ -197,13 +218,13 @@ impl AuthorizationScanner {
             };
         }
 
-        trace_candidates(region_count, sampled, exhaustive, &candidates);
+        trace_candidates(region_count, sampled, exhaustive, &candidates, &holes);
         let (url_pairs, url_max_copies, url_overflowed, login_pairs, login_overflowed) =
             candidate_counts(&candidates);
         let selected = select_with_coverage(candidates, coverage);
         if let Err(error) = &selected {
             log::warn!(
-                "authorization scan: {error} url_pairs={url_pairs} url_max_copies={url_max_copies} url_overflowed={url_overflowed} login_pairs={login_pairs} login_overflowed={login_overflowed}"
+                "authorization scan: {error} url_pairs={url_pairs} url_max_copies={url_max_copies} url_overflowed={url_overflowed} login_pairs={login_pairs} login_overflowed={login_overflowed} {holes}"
             );
         }
         selected
@@ -221,6 +242,7 @@ impl AuthorizationScanner {
         fallback: &mut VecDeque<FallbackCursor>,
         read_buffer: &mut Zeroizing<Vec<u8>>,
         candidates: &mut CandidateAccumulator,
+        holes: &mut HoleTally,
         policy: ScanPolicy,
         budget: usize,
     ) -> Result<(usize, u64), AcquisitionError> {
@@ -254,6 +276,7 @@ impl AuthorizationScanner {
                 read_buffer,
                 candidates,
                 self.chunk_size,
+                holes,
             )?;
             read_total += read;
             skipped_total += skipped;
@@ -354,10 +377,15 @@ fn scan_range(
     read_buffer: &mut Zeroizing<Vec<u8>>,
     candidates: &mut CandidateAccumulator,
     chunk_size: usize,
+    holes: &mut HoleTally,
 ) -> Result<(usize, u64), AcquisitionError> {
     let mut consumed = 0_usize;
+    let mut read_total = 0_usize;
     let mut skipped = 0_u64;
     let mut overlap = Zeroizing::new(Vec::with_capacity(CANDIDATE_OVERLAP));
+    // Reads that returned nothing in a row. The first steps to the next page; each one after
+    // steps twice as far, so a large unreadable range costs a few dozen reads, not one per page.
+    let mut failures = 0_u32;
     while consumed < range.len {
         let requested = chunk_size.min(range.len - consumed);
         let absolute_offset = range
@@ -371,9 +399,29 @@ fn scan_range(
             .ok_or(AcquisitionError::MemoryReadFailed { pid: process.pid() })?;
         let read = memory.read_at(process, address, &mut read_buffer[..requested])?;
         if read == 0 {
-            skipped += (range.len - consumed) as u64;
-            break;
+            let rest = range.len - consumed;
+            let starts_hole = failures == 0;
+            if range.region.inert() {
+                // Nothing the process wrote can sit there (see `ReadableRegion::marked_inert`).
+                holes.record(range.region, absolute_offset == 0, starts_hole, rest as u64);
+                break;
+            }
+            let step = if starts_hole {
+                PAGE_BYTES - address % PAGE_BYTES
+            } else {
+                PAGE_BYTES << (failures - 1).min(32)
+            };
+            failures = failures.saturating_add(1);
+            let hole = usize::try_from(step).unwrap_or(usize::MAX).min(rest);
+            holes.record(range.region, absolute_offset == 0, starts_hole, hole as u64);
+            skipped += hole as u64;
+            consumed += hole;
+            // The bytes on either side of a hole are not one run: nothing is joined across it.
+            wipe_bytes(&mut overlap);
+            overlap.clear();
+            continue;
         }
+        failures = 0;
 
         let mut window = Zeroizing::new(Vec::with_capacity(overlap.len() + read));
         window.extend_from_slice(&overlap);
@@ -388,8 +436,9 @@ fn scan_range(
         overlap.clear();
         overlap.extend_from_slice(&window[window.len() - keep..]);
         consumed += read;
+        read_total += read;
     }
-    Ok((consumed, skipped))
+    Ok((read_total, skipped))
 }
 
 #[derive(Clone, Copy, Eq, Ord, PartialEq, PartialOrd)]
@@ -607,6 +656,53 @@ fn collect_login_candidates(bytes: &[u8], base: u64, output: &mut CandidateAccum
             &bytes[nonce_start..nonce_end],
             base.saturating_add(marker_start as u64),
         );
+    }
+    collect_nonce_first_login_candidates(bytes, base, output);
+}
+
+/// The login answer with `"Nonce"` before `"id"`, the order the game has used since its
+/// December 2026 update. The id is taken only from the same object: the first `"id"` key within
+/// the search distance after the nonce, with no brace opened or closed in between. An object
+/// that ends, or a nested one that starts, before an `"id"` key yields nothing.
+fn collect_nonce_first_login_candidates(
+    bytes: &[u8],
+    base: u64,
+    output: &mut CandidateAccumulator,
+) {
+    for marker_start in find_all(bytes, LOGIN_NONCE_MARKER) {
+        let Some(nonce_start) = json_number_start(bytes, marker_start + LOGIN_NONCE_MARKER.len())
+        else {
+            continue;
+        };
+        let Some(nonce_end) = numeric_value_end(bytes, nonce_start) else {
+            continue;
+        };
+        let search_end = nonce_end
+            .saturating_add(LOGIN_SEARCH_DISTANCE)
+            .min(bytes.len());
+        let id_area = &bytes[nonce_end..search_end];
+        let same_object = id_area
+            .iter()
+            .position(|byte| matches!(byte, b'{' | b'}'))
+            .unwrap_or(id_area.len());
+        for relative_id_marker in find_all(&id_area[..same_object], LOGIN_ID_MARKER) {
+            let id_marker_end = nonce_end + relative_id_marker + LOGIN_ID_MARKER.len();
+            // `"id"` as a value, not a key: look on.
+            let Some((account, _)) = quoted_json_value(bytes, id_marker_end) else {
+                continue;
+            };
+            // The object's own id, account or not: no later one is taken in its place.
+            if is_account_id(account) {
+                push_candidate(
+                    output,
+                    CandidateRank::LoginResponse,
+                    account,
+                    &bytes[nonce_start..nonce_end],
+                    base.saturating_add(marker_start as u64),
+                );
+            }
+            break;
+        }
     }
 }
 
@@ -850,8 +946,74 @@ fn is_value_terminator(byte: u8) -> bool {
 }
 
 /// Counts only: how much was looked at and how many distinct pairs were seen, never their bytes.
+/// At info, so a release build's log keeps one line per read whether it ended well or not.
 fn trace_scan(line: &str) {
-    log::debug!("{line}");
+    log::info!("{line}");
+}
+
+/// Where reads returned nothing, by the kind of mapping, counts only: for each kind, the holes
+/// that began at a mapping's first byte, the holes that began inside one, and the bytes stepped
+/// over. A hole in an inert mapping (see `ReadableRegion::marked_inert`) does not count against
+/// coverage; one anywhere else does.
+#[derive(Default)]
+pub(crate) struct HoleTally {
+    kinds: [HoleCount; 5],
+}
+
+#[derive(Clone, Copy, Default)]
+struct HoleCount {
+    at_start: usize,
+    inside: usize,
+    bytes: u64,
+}
+
+impl HoleTally {
+    const NAMES: [&'static str; 5] = ["wa", "wf", "an", "fb", "inert"];
+
+    fn record(
+        &mut self,
+        region: crate::ReadableRegion,
+        at_region_start: bool,
+        starts_hole: bool,
+        bytes: u64,
+    ) {
+        let kind = if region.inert() {
+            4
+        } else {
+            match region.scan_priority() {
+                RegionScanPriority::WritableAnonymous => 0,
+                RegionScanPriority::WritablePrivateFileBacked => 1,
+                RegionScanPriority::Anonymous => 2,
+                RegionScanPriority::FileBacked => 3,
+            }
+        };
+        let count = &mut self.kinds[kind];
+        if starts_hole {
+            if at_region_start {
+                count.at_start += 1;
+            } else {
+                count.inside += 1;
+            }
+        }
+        count.bytes = count.bytes.saturating_add(bytes);
+    }
+}
+
+impl std::fmt::Display for HoleTally {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("zero_reads=")?;
+        for (index, (name, count)) in Self::NAMES.iter().zip(self.kinds).enumerate() {
+            if index > 0 {
+                formatter.write_str(",")?;
+            }
+            write!(
+                formatter,
+                "{name}:{}/{}/{}",
+                count.at_start, count.inside, count.bytes
+            )?;
+        }
+        Ok(())
+    }
 }
 fn candidate_counts(candidates: &CandidateAccumulator) -> (usize, usize, bool, usize, bool) {
     let url_max_copies = candidates
@@ -875,11 +1037,12 @@ fn trace_candidates(
     sampled: usize,
     exhaustive: bool,
     candidates: &CandidateAccumulator,
+    holes: &HoleTally,
 ) {
     let (url_pairs, url_max_copies, url_overflowed, login_pairs, login_overflowed) =
         candidate_counts(candidates);
     trace_scan(&format!(
-        "[authorization] regions={region_count} sampled_bytes={sampled} exhaustive={exhaustive} url_pairs={url_pairs} url_max_copies={url_max_copies} url_overflowed={url_overflowed} login_pairs={login_pairs} login_overflowed={login_overflowed}"
+        "[authorization] regions={region_count} sampled_bytes={sampled} exhaustive={exhaustive} url_pairs={url_pairs} url_max_copies={url_max_copies} url_overflowed={url_overflowed} login_pairs={login_pairs} login_overflowed={login_overflowed} {holes}"
     ));
 }
 
@@ -1780,5 +1943,357 @@ mod tests {
             super::select_with_coverage(candidates, super::Coverage::complete()),
             Err(AcquisitionError::AuthorizationAmbiguous)
         ));
+    }
+
+    // The login answer as the game has given it since its December 2026 update: `"Nonce"` first,
+    // the account's id some 700 bytes after it, no brace in between. All values made up.
+    const OTHER_ACCOUNT: &str = "ffeeddccbbaa998877665544";
+
+    fn nonce_first_answer(account: &str, nonce: &str, gap: usize) -> Vec<u8> {
+        format!(
+            r#"{{"DisplayName":"ExamplePlayer","Nonce":{nonce},"BuildLabel":"synthetic","Pad":"{}","id":"{account}","Rest":"synthetic"}}"#,
+            "x".repeat(gap)
+        )
+        .into_bytes()
+    }
+
+    fn login_pairs(bytes: &[u8]) -> Vec<(String, String)> {
+        let mut candidates = CandidateAccumulator::default();
+        collect_candidates(bytes, &mut candidates);
+        candidates
+            .login
+            .candidates
+            .iter()
+            .map(|candidate| {
+                (
+                    candidate.authorization.account_id().to_owned(),
+                    candidate.authorization.nonce().to_owned(),
+                )
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_login_answer_with_the_nonce_first_is_found() {
+        let answer = nonce_first_answer(CURRENT_ACCOUNT, "123456789012345678", 700);
+        let selected = select_candidate({
+            let mut candidates = CandidateAccumulator::default();
+            collect_candidates(&answer, &mut candidates);
+            candidates
+        })
+        .unwrap();
+        assert_eq!(selected.account_id(), CURRENT_ACCOUNT);
+        assert_eq!(selected.nonce(), "123456789012345678");
+    }
+
+    #[test]
+    fn a_login_answer_with_the_id_first_is_still_found_once() {
+        assert_eq!(
+            login_pairs(&login_bytes(CURRENT_ACCOUNT, "123456789012345678")),
+            vec![(CURRENT_ACCOUNT.to_owned(), "123456789012345678".to_owned())]
+        );
+    }
+
+    #[test]
+    fn the_nonce_first_answer_keeps_the_value_rules_and_the_distance() {
+        // A quoted nonce, a nonce of four or of twenty-one digits, an id of 23 hex, an id past the
+        // search distance: none is a pair.
+        for answer in [
+            br#"{"Nonce":"123456789012345678","id":"00112233445566778899aabb"}"#.to_vec(),
+            br#"{"Nonce":1234,"id":"00112233445566778899aabb"}"#.to_vec(),
+            br#"{"Nonce":123456789012345678901,"id":"00112233445566778899aabb"}"#.to_vec(),
+            br#"{"Nonce":123456789012345678,"id":"00112233445566778899aab"}"#.to_vec(),
+            nonce_first_answer(CURRENT_ACCOUNT, "123456789012345678", 2048),
+        ] {
+            assert!(login_pairs(&answer).is_empty());
+        }
+        // Just inside the distance, the pair stands.
+        assert_eq!(
+            login_pairs(&nonce_first_answer(CURRENT_ACCOUNT, "123456789012345678", 1950)).len(),
+            1
+        );
+    }
+
+    #[test]
+    fn the_id_of_another_object_after_a_nonce_is_not_taken() {
+        // The object with the nonce ends, or another one opens, before the id: no pair.
+        let closed = br#"{"Nonce":123456789012345678,"BuildLabel":"synthetic"},{"id":"00112233445566778899aabb"}"#;
+        let nested = br#"{"Nonce":123456789012345678,"Item":{"id":"00112233445566778899aabb"}}"#;
+        assert!(login_pairs(closed).is_empty());
+        assert!(login_pairs(nested).is_empty());
+        // The object's own id, if not an account's, is not passed over for a later one.
+        let own = br#"{"Nonce":123456789012345678,"id":"synthetic","Pad":"x","id":"00112233445566778899aabb"}"#;
+        assert!(login_pairs(own).is_empty());
+        // `"id"` as a value is not a key: the key after it is taken.
+        let value = br#"{"Nonce":123456789012345678,"Kind":"id","id":"00112233445566778899aabb"}"#;
+        assert_eq!(login_pairs(value).len(), 1);
+    }
+
+    #[test]
+    fn another_objects_id_before_the_nonce_and_the_real_one_after_refuse() {
+        // The id-first reading pairs the earlier object's id with this nonce; the nonce-first
+        // reading pairs it with the real id. Two accounts for one nonce: neither is picked.
+        let mut bytes = format!(r#"[{{"id":"{OTHER_ACCOUNT}","Kind":"synthetic"}},"#).into_bytes();
+        bytes.extend_from_slice(&nonce_first_answer(CURRENT_ACCOUNT, "123456789012345678", 700));
+        let mut candidates = CandidateAccumulator::default();
+        collect_candidates(&bytes, &mut candidates);
+        assert_eq!(candidates.login.candidates.len(), 2);
+        assert!(matches!(
+            select_candidate(candidates),
+            Err(AcquisitionError::AuthorizationAmbiguous)
+        ));
+    }
+
+    #[test]
+    fn two_nonce_first_answers_of_one_account_keep_the_newer_nonce() {
+        let mut bytes = nonce_first_answer(CURRENT_ACCOUNT, "123456789012345670", 700);
+        bytes.extend_from_slice(&vec![0_u8; 4096]);
+        bytes.extend_from_slice(&nonce_first_answer(CURRENT_ACCOUNT, "123456789012345678", 760));
+        let mut candidates = CandidateAccumulator::default();
+        collect_candidates(&bytes, &mut candidates);
+        let selected = select_candidate(candidates).unwrap();
+        assert_eq!(selected.account_id(), CURRENT_ACCOUNT);
+        assert_eq!(selected.nonce(), "123456789012345678");
+    }
+
+    fn writable_memory(bytes: Vec<u8>) -> TierMemory {
+        TierMemory {
+            regions: vec![(
+                ReadableRegion::classified(
+                    0x10_0000,
+                    bytes.len(),
+                    RegionScanPriority::WritableAnonymous,
+                ),
+                bytes,
+            )],
+        }
+    }
+
+    #[test]
+    fn an_answer_cut_by_a_chunk_edge_is_read_whole_in_either_order() {
+        const CHUNK: usize = 4096;
+        for answer in [
+            nonce_first_answer(CURRENT_ACCOUNT, "123456789012345678", 2000),
+            login_bytes(CURRENT_ACCOUNT, "123456789012345678"),
+        ] {
+            for start in (CHUNK - answer.len()..CHUNK).step_by(61) {
+                let mut bytes = vec![0_u8; 4 * CHUNK];
+                bytes[start..start + answer.len()].copy_from_slice(&answer);
+                let selected = super::AuthorizationScanner::new(CHUNK)
+                    .scan(&writable_memory(bytes), &GameProcess::new(7))
+                    .unwrap_or_else(|error| panic!("answer at {start}: {error}"));
+                assert_eq!(selected.account_id(), CURRENT_ACCOUNT);
+            }
+        }
+    }
+
+    #[test]
+    fn an_answer_across_a_sample_seam_is_read_whole() {
+        let answer = nonce_first_answer(CURRENT_ACCOUNT, "123456789012345678", 2000);
+        for start in (8192 - answer.len()..8192).step_by(97) {
+            let mut bytes = vec![0_u8; 16_384];
+            bytes[start..start + answer.len()].copy_from_slice(&answer);
+            let selected = super::AuthorizationScanner::new(4096)
+                .scan_with_policy(
+                    &file_backed_memory(bytes),
+                    &GameProcess::new(7),
+                    single_region_policy(4096),
+                )
+                .unwrap_or_else(|error| panic!("answer at {start}: {error}"));
+            assert_eq!(selected.account_id(), CURRENT_ACCOUNT);
+        }
+    }
+
+    /// Regions whose bytes in `hole` (offsets within the region) cannot be read: a read that
+    /// starts in it returns nothing and one that runs into it stops at its edge, as procfs does.
+    struct HoleMemory {
+        regions: Vec<(ReadableRegion, Vec<u8>, std::ops::Range<usize>)>,
+        reads: std::cell::Cell<usize>,
+    }
+
+    impl HoleMemory {
+        fn new(regions: Vec<(ReadableRegion, Vec<u8>, std::ops::Range<usize>)>) -> Self {
+            Self {
+                regions,
+                reads: std::cell::Cell::new(0),
+            }
+        }
+    }
+
+    impl MemoryReader for HoleMemory {
+        fn readable_regions(
+            &self,
+            _process: &GameProcess,
+        ) -> Result<Vec<ReadableRegion>, AcquisitionError> {
+            Ok(self.regions.iter().map(|(region, _, _)| *region).collect())
+        }
+
+        fn read_at(
+            &self,
+            _process: &GameProcess,
+            address: u64,
+            buffer: &mut [u8],
+        ) -> Result<usize, AcquisitionError> {
+            self.reads.set(self.reads.get() + 1);
+            let (region, bytes, hole) = self
+                .regions
+                .iter()
+                .find(|(region, _, _)| {
+                    address >= region.start()
+                        && address < region.start() + u64::try_from(region.len()).unwrap()
+                })
+                .unwrap();
+            let offset = usize::try_from(address - region.start()).unwrap();
+            if hole.contains(&offset) {
+                return Ok(0);
+            }
+            let mut end = (offset + buffer.len()).min(region.len());
+            if offset < hole.start {
+                end = end.min(hole.start);
+            }
+            buffer.fill(0);
+            let have = bytes.len().clamp(offset, end);
+            buffer[..have - offset].copy_from_slice(&bytes[offset..have]);
+            Ok(end - offset)
+        }
+    }
+
+    fn scan_holes(memory: &HoleMemory) -> Result<InventoryAuthorization, AcquisitionError> {
+        super::AuthorizationScanner::new(64 * 1024).scan(memory, &GameProcess::new(7))
+    }
+
+    #[test]
+    fn a_pair_past_an_unreadable_page_is_still_read() {
+        // Three copies after a one-page hole near the start: before, the rest of the range was
+        // dropped at the hole and nothing was found.
+        let mut bytes = vec![0_u8; 256 * 1024];
+        for copy in 0..3 {
+            let at = 100_000 + copy * 1000;
+            bytes[at..at + URL.len()].copy_from_slice(URL);
+        }
+        let memory = HoleMemory::new(vec![(
+            ReadableRegion::classified(0x10_0000, bytes.len(), RegionScanPriority::WritableAnonymous),
+            bytes,
+            8192..12_288,
+        )]);
+        let selected = scan_holes(&memory).unwrap();
+        assert_eq!(selected.account_id(), CURRENT_ACCOUNT);
+    }
+
+    #[test]
+    fn nothing_is_joined_across_an_unreadable_page() {
+        // The account ends right at the hole and the nonce starts right after it: no pair.
+        let mut bytes = vec![0_u8; 64 * 1024];
+        let head = format!("?accountId={CURRENT_ACCOUNT}");
+        let tail = b"&nonce=123456789012345678&ct=synthetic";
+        bytes[8192 - head.len()..8192].copy_from_slice(head.as_bytes());
+        bytes[12_288..12_288 + tail.len()].copy_from_slice(tail);
+        let memory = HoleMemory::new(vec![(
+            ReadableRegion::classified(0x10_0000, bytes.len(), RegionScanPriority::WritableAnonymous),
+            bytes,
+            8192..12_288,
+        )]);
+        assert_eq!(
+            scan_holes(&memory).unwrap_err(),
+            AcquisitionError::AuthorizationNotFound
+        );
+    }
+
+    #[test]
+    fn a_large_unreadable_range_costs_few_reads() {
+        let len = 64 * 1024 * 1024;
+        let memory = HoleMemory::new(vec![(
+            ReadableRegion::classified(0x10_0000, len, RegionScanPriority::WritableAnonymous),
+            Vec::new(),
+            0..len,
+        )]);
+        assert_eq!(
+            scan_holes(&memory).unwrap_err(),
+            AcquisitionError::AuthorizationNotFound
+        );
+        // About log2(64 MiB / 4 KiB) for the whole range, and as many again for the fallback's
+        // seam rereads; one read per page would be 16 384.
+        assert!(memory.reads.get() < 200, "{} reads", memory.reads.get());
+    }
+
+    fn lone_answer_with_an_unreadable_region(unreadable: ReadableRegion) -> HoleMemory {
+        let mut bytes = vec![0_u8; 64 * 1024];
+        let answer = nonce_first_answer(CURRENT_ACCOUNT, "123456789012345678", 740);
+        bytes[5000..5000 + answer.len()].copy_from_slice(&answer);
+        let len = unreadable.len();
+        HoleMemory::new(vec![
+            (
+                ReadableRegion::classified(
+                    0x10_0000,
+                    bytes.len(),
+                    RegionScanPriority::WritableAnonymous,
+                ),
+                bytes,
+                0..0,
+            ),
+            (unreadable, Vec::new(), 0..len),
+        ])
+    }
+
+    #[test]
+    fn a_lone_pair_stands_beside_an_unreadable_inert_mapping() {
+        for unreadable in [
+            ReadableRegion::classified(0x80_0000, 1 << 20, RegionScanPriority::FileBacked),
+            ReadableRegion::classified(0x80_0000, 1 << 20, RegionScanPriority::WritablePrivateFileBacked),
+        ] {
+            let selected =
+                scan_holes(&lone_answer_with_an_unreadable_region(unreadable.marked_inert()))
+                    .unwrap();
+            assert_eq!(selected.account_id(), CURRENT_ACCOUNT);
+            assert_eq!(selected.nonce(), "123456789012345678");
+        }
+    }
+
+    #[test]
+    fn a_lone_pair_beside_any_other_unreadable_mapping_stays_unconfirmed() {
+        for priority in [
+            RegionScanPriority::WritableAnonymous,
+            RegionScanPriority::WritablePrivateFileBacked,
+            RegionScanPriority::Anonymous,
+            RegionScanPriority::FileBacked,
+        ] {
+            let unreadable = ReadableRegion::classified(0x80_0000, 1 << 20, priority);
+            assert_eq!(
+                scan_holes(&lone_answer_with_an_unreadable_region(unreadable)).unwrap_err(),
+                AcquisitionError::AuthorizationUnconfirmed
+            );
+        }
+    }
+
+    #[test]
+    fn a_lone_pair_with_a_hole_in_its_own_writable_mapping_stays_unconfirmed() {
+        let mut bytes = vec![0_u8; 64 * 1024];
+        let answer = nonce_first_answer(CURRENT_ACCOUNT, "123456789012345678", 740);
+        bytes[20_000..20_000 + answer.len()].copy_from_slice(&answer);
+        let memory = HoleMemory::new(vec![(
+            ReadableRegion::classified(0x10_0000, bytes.len(), RegionScanPriority::WritableAnonymous),
+            bytes,
+            40_960..45_056,
+        )]);
+        assert_eq!(
+            scan_holes(&memory).unwrap_err(),
+            AcquisitionError::AuthorizationUnconfirmed
+        );
+    }
+
+    #[test]
+    fn holes_are_counted_by_kind_and_place_only() {
+        let mut holes = super::HoleTally::default();
+        let writable =
+            ReadableRegion::classified(0x1000, 1 << 20, RegionScanPriority::WritableAnonymous);
+        let device = ReadableRegion::classified(0x20_0000, 1 << 20, RegionScanPriority::FileBacked)
+            .marked_inert();
+        holes.record(writable, false, true, 4096);
+        holes.record(writable, false, false, 8192);
+        holes.record(device, true, true, 1 << 20);
+        assert_eq!(
+            holes.to_string(),
+            "zero_reads=wa:0/1/12288,wf:0/0/0,an:0/0/0,fb:0/0/0,inert:1/0/1048576"
+        );
     }
 }

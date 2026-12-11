@@ -410,7 +410,32 @@ fn parse_readable_region(line: &str) -> Option<ReadableRegion> {
     } else {
         RegionScanPriority::Anonymous
     };
-    (len != 0).then_some(ReadableRegion::classified(start, len, scan_priority))
+    let region = ReadableRegion::classified(start, len, scan_priority);
+    let inert = path.is_some_and(|path| {
+        maps_driver_memory(path)
+            || (permissions.as_bytes().get(1) != Some(&b'w') && maps_named_file(line, path))
+    });
+    (len != 0).then_some(if inert { region.marked_inert() } else { region })
+}
+
+/// A graphics or compute driver's memory (`/dev/dri/…`, `/dev/nvidia…`, `/dev/kfd`): procfs
+/// refuses these pages, and what a process writes there goes to the device, not to its own
+/// data.
+fn maps_driver_memory(path: &str) -> bool {
+    ["/dev/dri/", "/dev/nvidia", "/dev/kfd"]
+        .iter()
+        .any(|prefix| path.starts_with(prefix))
+}
+
+/// A file with a name on disk. Procfs refuses a page of such a mapping only past the file's end,
+/// where nothing can be written either, or once the mapping is gone. Memory that merely has a
+/// path (`/memfd:…`, `/dev/zero`, `/dev/shm/…`, System V segments, deleted files) is not one.
+fn maps_named_file(line: &str, path: &str) -> bool {
+    path.starts_with('/')
+        && !path.starts_with("/memfd:")
+        && !path.starts_with("/dev/")
+        && !path.starts_with("/SYSV")
+        && !line.trim_end().ends_with("(deleted)")
 }
 
 fn classify_io(pid: u32, error: io::Error) -> AcquisitionError {
