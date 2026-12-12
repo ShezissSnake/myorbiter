@@ -424,7 +424,12 @@ fn parse_readable_region(line: &str) -> Option<ReadableRegion> {
         return None;
     }
     let path = line.split_ascii_whitespace().nth(5);
-    if path.is_some_and(|path| matches!(path, "[vdso]" | "[vvar]" | "[vsyscall]")) {
+    // The kernel's own pages for the vDSO, which the process can neither write nor fill.
+    // `[vvar_vclock]` (the clock pages, split from `[vvar]` by newer kernels) is a device-style
+    // mapping procfs never reads: listed, its pages would only count as unread.
+    if path.is_some_and(|path| {
+        matches!(path, "[vdso]" | "[vvar]" | "[vvar_vclock]" | "[vsyscall]")
+    }) {
         return None;
     }
     let (start, end) = range.split_once('-')?;
