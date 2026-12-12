@@ -400,6 +400,21 @@ fn scan_range(
         let read = memory.read_at(process, address, &mut read_buffer[..requested])?;
         if read == 0 {
             let rest = range.len - consumed;
+            // A guard page holds nothing (see `MemoryReader::guard_page`): stepped over at no
+            // coverage cost. Only the page that was tried and asked about is passed, one at a
+            // time; it neither starts nor lengthens a run of doubling steps, so a guard page never
+            // carries the step over pages that were not tried. An inert mapping costs nothing
+            // anyway and is not asked about.
+            if !range.region.inert() && memory.guard_page(process, address) {
+                let to_page_end = PAGE_BYTES - address % PAGE_BYTES;
+                let hole = usize::try_from(to_page_end).unwrap_or(usize::MAX).min(rest);
+                holes.record_guard(absolute_offset == 0, hole as u64);
+                failures = 0;
+                consumed += hole;
+                wipe_bytes(&mut overlap);
+                overlap.clear();
+                continue;
+            }
             let starts_hole = failures == 0;
             let step = if starts_hole {
                 PAGE_BYTES - address % PAGE_BYTES
@@ -988,10 +1003,11 @@ fn trace_scan(line: &str) {
 /// Where reads returned nothing, by the kind of mapping, counts only: for each kind, the holes
 /// that began at a mapping's first byte, the holes that began inside one, and the bytes stepped
 /// over. A hole in an inert mapping (see `ReadableRegion::marked_inert`) does not count against
-/// coverage; one anywhere else does.
+/// coverage, nor does a guard page (see `MemoryReader::guard_page`), which has a kind of its own
+/// whatever its mapping and counts each page as one hole; a hole anywhere else does.
 #[derive(Default)]
 pub(crate) struct HoleTally {
-    kinds: [HoleCount; 5],
+    kinds: [HoleCount; 6],
 }
 
 #[derive(Clone, Copy, Default)]
@@ -1002,7 +1018,12 @@ struct HoleCount {
 }
 
 impl HoleTally {
-    const NAMES: [&'static str; 5] = ["wa", "wf", "an", "fb", "inert"];
+    const NAMES: [&'static str; 6] = ["wa", "wf", "an", "fb", "inert", "guard"];
+    const GUARD: usize = 5;
+
+    fn record_guard(&mut self, at_region_start: bool, bytes: u64) {
+        self.add(Self::GUARD, at_region_start, true, bytes);
+    }
 
     fn record(
         &mut self,
@@ -1021,6 +1042,10 @@ impl HoleTally {
                 RegionScanPriority::FileBacked => 3,
             }
         };
+        self.add(kind, at_region_start, starts_hole, bytes);
+    }
+
+    fn add(&mut self, kind: usize, at_region_start: bool, starts_hole: bool, bytes: u64) {
         let count = &mut self.kinds[kind];
         if starts_hole {
             if at_region_start {
@@ -2156,9 +2181,12 @@ mod tests {
 
     /// Regions whose bytes in `hole` (offsets within the region) cannot be read: a read that
     /// starts in it returns nothing and one that runs into it stops at its edge, as procfs does.
+    /// The pages at the addresses in `guards` answer as guard pages.
     struct HoleMemory {
         regions: Vec<(ReadableRegion, Vec<u8>, std::ops::Range<usize>)>,
         reads: std::cell::Cell<usize>,
+        guards: Vec<u64>,
+        guard_asks: std::cell::RefCell<Vec<u64>>,
     }
 
     impl HoleMemory {
@@ -2166,7 +2194,14 @@ mod tests {
             Self {
                 regions,
                 reads: std::cell::Cell::new(0),
+                guards: Vec::new(),
+                guard_asks: std::cell::RefCell::new(Vec::new()),
             }
+        }
+
+        fn with_guards(mut self, guards: impl IntoIterator<Item = u64>) -> Self {
+            self.guards = guards.into_iter().collect();
+            self
         }
     }
 
@@ -2205,6 +2240,11 @@ mod tests {
             let have = bytes.len().clamp(offset, end);
             buffer[..have - offset].copy_from_slice(&bytes[offset..have]);
             Ok(end - offset)
+        }
+
+        fn guard_page(&self, _process: &GameProcess, address: u64) -> bool {
+            self.guard_asks.borrow_mut().push(address);
+            self.guards.contains(&(address - address % 4096))
         }
     }
 
@@ -2341,9 +2381,12 @@ mod tests {
         holes.record(writable, false, true, 4096);
         holes.record(writable, false, false, 8192);
         holes.record(device, true, true, 1 << 20);
+        holes.record_guard(true, 4096);
+        holes.record_guard(false, 4096);
+        holes.record_guard(false, 4096);
         assert_eq!(
             holes.to_string(),
-            "zero_reads=wa:0/1/12288,wf:0/0/0,an:0/0/0,fb:0/0/0,inert:1/0/1048576"
+            "zero_reads=wa:0/1/12288,wf:0/0/0,an:0/0/0,fb:0/0/0,inert:1/0/1048576,guard:1/2/12288"
         );
     }
 
@@ -2457,6 +2500,122 @@ mod tests {
         );
     }
 
+    /// Two writable mappings like thread stacks: a guard page at the first one's lowest page and
+    /// one inside the second; the lone answer stands in the first, above its guard page.
+    fn lone_answer_beside_guard_pages() -> HoleMemory {
+        let mut stack = vec![0_u8; 64 * 1024];
+        let answer = nonce_first_answer(CURRENT_ACCOUNT, "123456789012345678", 740);
+        stack[20_000..20_000 + answer.len()].copy_from_slice(&answer);
+        HoleMemory::new(vec![
+            (
+                ReadableRegion::classified(0x10_0000, stack.len(), RegionScanPriority::WritableAnonymous),
+                stack,
+                0..4096,
+            ),
+            (
+                ReadableRegion::classified(0x20_0000, 64 * 1024, RegionScanPriority::WritableAnonymous),
+                vec![0_u8; 64 * 1024],
+                32_768..36_864,
+            ),
+        ])
+        .with_guards([0x10_0000, 0x20_0000 + 32_768])
+    }
+
+    #[test]
+    fn a_lone_pair_stands_beside_guard_pages() {
+        let memory = lone_answer_beside_guard_pages();
+        // Through a reference, as the app hands the reader over: the question must reach it.
+        let by_reference: &HoleMemory = &memory;
+        let selected = super::AuthorizationScanner::new(64 * 1024)
+            .scan(&by_reference, &GameProcess::new(7))
+            .unwrap();
+        assert_eq!(selected.account_id(), CURRENT_ACCOUNT);
+        assert_eq!(selected.nonce(), "123456789012345678");
+        let mut asked = memory.guard_asks.borrow().clone();
+        asked.sort_unstable();
+        asked.dedup();
+        assert_eq!(asked, vec![0x10_0000, 0x20_0000 + 32_768]);
+    }
+
+    #[test]
+    fn without_the_guard_answer_the_same_holes_leave_the_lone_pair_unconfirmed() {
+        let memory = lone_answer_beside_guard_pages().with_guards([]);
+        assert_eq!(
+            scan_holes(&memory).unwrap_err(),
+            AcquisitionError::AuthorizationUnconfirmed
+        );
+    }
+
+    #[test]
+    fn a_lone_pair_beside_guard_pages_and_any_other_hole_stays_unconfirmed() {
+        for priority in [
+            RegionScanPriority::WritableAnonymous,
+            RegionScanPriority::WritablePrivateFileBacked,
+            RegionScanPriority::Anonymous,
+            RegionScanPriority::FileBacked,
+        ] {
+            let mut memory = lone_answer_beside_guard_pages();
+            memory.regions.push((
+                ReadableRegion::classified(0x80_0000, 64 * 1024, priority),
+                vec![0_u8; 64 * 1024],
+                8192..12_288,
+            ));
+            assert_eq!(
+                scan_holes(&memory).unwrap_err(),
+                AcquisitionError::AuthorizationUnconfirmed
+            );
+        }
+    }
+
+    #[test]
+    fn a_hole_of_a_guard_page_then_an_unguarded_page_stays_unconfirmed() {
+        let mut memory = lone_answer_beside_guard_pages();
+        // The second mapping's hole grows by a page that is not a guard page.
+        memory.regions[1].2 = 32_768..40_960;
+        assert_eq!(
+            scan_holes(&memory).unwrap_err(),
+            AcquisitionError::AuthorizationUnconfirmed
+        );
+    }
+
+    #[test]
+    fn guard_pages_are_passed_one_at_a_time() {
+        // As in `a_pair_stepped_over_after_a_hole_leaves_the_lone_pair_unconfirmed`, but the
+        // three unreadable pages are guard pages: each is asked about and passed alone, so the
+        // other account's answer just after them is read rather than stepped over.
+        let mut bytes = vec![0_u8; 64 * 1024];
+        let other = nonce_first_answer(OTHER_ACCOUNT, "123456789012345678", 700);
+        bytes[21_000..21_000 + other.len()].copy_from_slice(&other);
+        let answer = nonce_first_answer(CURRENT_ACCOUNT, "123456789012345678", 740);
+        bytes[30_000..30_000 + answer.len()].copy_from_slice(&answer);
+        let memory = HoleMemory::new(vec![(
+            ReadableRegion::classified(0x10_0000, bytes.len(), RegionScanPriority::WritableAnonymous),
+            bytes,
+            8192..20_480,
+        )])
+        .with_guards([0x10_0000 + 8192, 0x10_0000 + 12_288, 0x10_0000 + 16_384]);
+        assert_eq!(
+            scan_holes(&memory).unwrap_err(),
+            AcquisitionError::AuthorizationAmbiguous
+        );
+        let mut asked = memory.guard_asks.borrow().clone();
+        asked.sort_unstable();
+        asked.dedup();
+        assert_eq!(
+            asked,
+            vec![0x10_0000 + 8192, 0x10_0000 + 12_288, 0x10_0000 + 16_384]
+        );
+    }
+
+    #[test]
+    fn an_inert_mapping_is_not_asked_about_guard_pages() {
+        let memory = lone_answer_with_an_unreadable_region(
+            ReadableRegion::classified(0x80_0000, 1 << 20, RegionScanPriority::FileBacked).marked_inert(),
+        );
+        assert_eq!(scan_holes(&memory).unwrap().account_id(), CURRENT_ACCOUNT);
+        assert!(memory.guard_asks.borrow().is_empty());
+    }
+
     #[test]
     fn the_counts_line_holds_no_id_and_no_nonce() {
         let mut candidates = CandidateAccumulator::default();
@@ -2475,7 +2634,7 @@ mod tests {
         let line = super::candidates_line(3, 4096, true, &candidates, &holes);
         assert_eq!(
             line,
-            "[authorization] regions=3 sampled_bytes=4096 exhaustive=true url_pairs=1 url_max_copies=1 url_overflowed=false login_pairs=1 login_overflowed=false zero_reads=wa:1/0/4096,wf:0/0/0,an:0/0/0,fb:0/0/0,inert:0/0/0"
+            "[authorization] regions=3 sampled_bytes=4096 exhaustive=true url_pairs=1 url_max_copies=1 url_overflowed=false login_pairs=1 login_overflowed=false zero_reads=wa:1/0/4096,wf:0/0/0,an:0/0/0,fb:0/0/0,inert:0/0/0,guard:0/0/0"
         );
         for secret in [CURRENT_ACCOUNT, OTHER_ACCOUNT, "123456789012345678", "876543210987654321"] {
             assert!(!line.contains(secret));
