@@ -296,6 +296,15 @@ pub trait MemoryReader {
         Ok(None)
     }
 
+    /// Whether the page holding `address` is a guard page: one the process marked so that any
+    /// access to it faults (on Linux, a guard region of `MADV_GUARD_INSTALL`, which recent C
+    /// libraries use for the guard of each thread's stack). Nothing can be stored in such a page,
+    /// so a read that returned nothing there hides nothing. Asked only after a read returned
+    /// nothing; `false` whenever it is not known.
+    fn guard_page(&self, _process: &GameProcess, _address: u64) -> bool {
+        false
+    }
+
     fn readable_region_containing(
         &self,
         process: &GameProcess,
@@ -336,6 +345,9 @@ impl<T: MemoryReader + ?Sized> MemoryReader for &T {
         process: &GameProcess,
     ) -> Result<Option<Vec<MemorySnapshotRegion>>, AcquisitionError> {
         (**self).recently_written_snapshot(process)
+    }
+    fn guard_page(&self, process: &GameProcess, address: u64) -> bool {
+        (**self).guard_page(process, address)
     }
     fn readable_region_containing(
         &self,

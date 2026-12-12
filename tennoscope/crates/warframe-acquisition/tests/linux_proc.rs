@@ -3,8 +3,8 @@
 use std::{fs, os::unix::fs::PermissionsExt, path::Path};
 
 use warframe_acquisition::{
-    AcquisitionError, GameProcess, LinuxProc, MemoryReader, ProcessDiscovery, ReadableRegion,
-    RegionScanPriority,
+    AcquisitionError, AuthorizationScanner, GameProcess, InventoryAuthorization, LinuxProc,
+    MemoryReader, ProcessDiscovery, ReadableRegion, RegionScanPriority,
 };
 
 fn write_file(root: &Path, relative: &str, contents: impl AsRef<[u8]>) {
@@ -520,5 +520,223 @@ fn a_confirmed_game_process_is_not_re_read_every_tick() {
         procfs.discover().unwrap(),
         None,
         "a new start time is checked against its own maps"
+    );
+}
+
+const GUARD_BIT: u64 = 1 << 58;
+const PRESENT_BIT: u64 = 1 << 63;
+
+/// A page is a guard page when its `pagemap` entry carries bit 58 and no present page; anything
+/// else, and any failure to read the entry, answers no.
+#[test]
+fn a_guard_page_is_told_by_its_pagemap_entry() {
+    let temp = tempfile::tempdir().unwrap();
+    let mut pagemap = vec![0_u8; 32 * 8];
+    for (page, entry) in [
+        (16_usize, GUARD_BIT),
+        (17, GUARD_BIT | PRESENT_BIT),
+        (19, PRESENT_BIT),
+        (20, 1 << 57),
+        (21, GUARD_BIT | (1 << 62)),
+        (22, !GUARD_BIT),
+    ] {
+        pagemap[page * 8..page * 8 + 8].copy_from_slice(&entry.to_le_bytes());
+    }
+    // Half an entry for page 32: a short read.
+    pagemap.extend_from_slice(&[0xff; 4]);
+    write_file(temp.path(), "703/pagemap", pagemap);
+    let procfs = LinuxProc::at(temp.path());
+    let process = GameProcess::new(703);
+    let page = |index: u64| index * 4096;
+
+    assert!(procfs.guard_page(&process, page(16)));
+    assert!(procfs.guard_page(&process, page(16) + 4095), "any address in the page");
+    assert!(!procfs.guard_page(&process, page(16) - 1), "the page below");
+    assert!(!procfs.guard_page(&process, page(17)), "present: not a guard");
+    assert!(!procfs.guard_page(&process, page(18)), "an empty entry");
+    assert!(!procfs.guard_page(&process, page(19)), "a present page");
+    assert!(!procfs.guard_page(&process, page(20)), "the neighbouring bit alone");
+    assert!(procfs.guard_page(&process, page(21)), "with the swap bit beside it");
+    assert!(!procfs.guard_page(&process, page(22)), "every other bit set");
+    assert!(!procfs.guard_page(&process, page(32)), "a short read");
+    assert!(!procfs.guard_page(&process, page(40)), "past the end");
+    assert!(
+        !procfs.guard_page(&GameProcess::new(704), page(16)),
+        "no pagemap to read"
+    );
+}
+
+/// Memory of this test process, mapped for one test and unmapped when dropped.
+struct OwnMapping {
+    start: *mut libc::c_void,
+    len: usize,
+}
+
+impl OwnMapping {
+    fn new(len: usize, fd: libc::c_int, flags: libc::c_int) -> Self {
+        // SAFETY: a fresh mapping at an address the kernel picks; nothing else refers to it.
+        let start = unsafe {
+            libc::mmap(
+                std::ptr::null_mut(),
+                len,
+                libc::PROT_READ | libc::PROT_WRITE,
+                flags,
+                fd,
+                0,
+            )
+        };
+        assert_ne!(start, libc::MAP_FAILED, "{}", std::io::Error::last_os_error());
+        Self { start, len }
+    }
+
+    fn address(&self) -> u64 {
+        self.start as u64
+    }
+
+    fn region(&self) -> ReadableRegion {
+        ReadableRegion::classified(self.address(), self.len, RegionScanPriority::WritableAnonymous)
+    }
+
+    fn write(&mut self, offset: usize, bytes: &[u8]) {
+        assert!(offset + bytes.len() <= self.len);
+        // SAFETY: inside the mapping, which is readable and writable and owned by `self`.
+        let mapped = unsafe { std::slice::from_raw_parts_mut(self.start.cast::<u8>(), self.len) };
+        mapped[offset..offset + bytes.len()].copy_from_slice(bytes);
+    }
+}
+
+impl Drop for OwnMapping {
+    fn drop(&mut self) {
+        // SAFETY: the mapping made in `new`, unmapped once.
+        unsafe { libc::munmap(self.start, self.len) };
+    }
+}
+
+/// The given mappings of this process, read through the real procfs reader.
+struct OwnMemory<'a> {
+    procfs: &'a LinuxProc,
+    regions: Vec<ReadableRegion>,
+}
+
+impl MemoryReader for OwnMemory<'_> {
+    fn readable_regions(
+        &self,
+        _process: &GameProcess,
+    ) -> Result<Vec<ReadableRegion>, AcquisitionError> {
+        Ok(self.regions.clone())
+    }
+
+    fn read_at(
+        &self,
+        process: &GameProcess,
+        address: u64,
+        buffer: &mut [u8],
+    ) -> Result<usize, AcquisitionError> {
+        self.procfs.read_at(process, address, buffer)
+    }
+
+    fn guard_page(&self, process: &GameProcess, address: u64) -> bool {
+        self.procfs.guard_page(process, address)
+    }
+}
+
+fn own_pagemap_entry(address: u64) -> u64 {
+    use std::os::unix::fs::FileExt;
+    let mut entry = [0_u8; 8];
+    fs::File::open("/proc/self/pagemap")
+        .unwrap()
+        .read_exact_at(&mut entry, address / 4096 * 8)
+        .unwrap();
+    u64::from_le_bytes(entry)
+}
+
+/// A real guard region in this process (`madvise(MADV_GUARD_INSTALL)`), like the guard page of a
+/// thread's stack: the scan steps over it at no cost, while a page that cannot be read and is
+/// no guard still leaves a lone pair unconfirmed. Made-up values only.
+#[test]
+fn a_real_guard_page_costs_nothing_and_any_other_hole_still_refuses_a_lone_pair() {
+    const MADV_GUARD_INSTALL: libc::c_int = 102;
+    const PAGE: usize = 4096;
+    const ACCOUNT: &str = "00112233445566778899aabb";
+    const NONCE: &str = "123456789012345678";
+    // SAFETY: sysconf has no preconditions.
+    if unsafe { libc::sysconf(libc::_SC_PAGESIZE) } != PAGE as libc::c_long {
+        eprintln!("skipped: the page size is not 4 KiB");
+        return;
+    }
+
+    let mut stack = OwnMapping::new(16 * PAGE, -1, libc::MAP_PRIVATE | libc::MAP_ANONYMOUS);
+    let answer = format!(
+        r#"{{"DisplayName":"ExamplePlayer","Nonce":{NONCE},"BuildLabel":"synthetic","Pad":"{}","id":"{ACCOUNT}","Rest":"synthetic"}}"#,
+        "x".repeat(740)
+    );
+    stack.write(5 * PAGE + 100, answer.as_bytes());
+    // The lowest page, where a thread's stack has its guard, and one in the middle.
+    for page in [0, 9] {
+        // SAFETY: a page-aligned page inside the mapping; a guard region only makes access fault.
+        let result = unsafe {
+            libc::madvise(
+                stack.start.cast::<u8>().add(page * PAGE).cast(),
+                PAGE,
+                MADV_GUARD_INSTALL,
+            )
+        };
+        if result != 0 {
+            eprintln!(
+                "skipped: the kernel refused MADV_GUARD_INSTALL ({})",
+                std::io::Error::last_os_error()
+            );
+            return;
+        }
+    }
+    if own_pagemap_entry(stack.address()) & GUARD_BIT == 0 {
+        eprintln!("skipped: the kernel installed the guard page but does not report it in pagemap");
+        return;
+    }
+
+    let procfs = LinuxProc::new();
+    let process = GameProcess::new(std::process::id());
+    let mut probe = [0_u8; 16];
+    let guard = stack.address();
+    assert_eq!(procfs.read_at(&process, guard, &mut probe).unwrap(), 0);
+    assert!(procfs.guard_page(&process, guard));
+    assert!(procfs.guard_page(&process, guard + 9 * PAGE as u64 + 123));
+    assert!(!procfs.guard_page(&process, guard + PAGE as u64));
+
+    let expected = format!("{:?}", InventoryAuthorization::new(ACCOUNT, NONCE));
+    let selected = AuthorizationScanner::new(1024 * 1024)
+        .scan(
+            &OwnMemory {
+                procfs: &procfs,
+                regions: vec![stack.region()],
+            },
+            &process,
+        )
+        .expect("the lone pair beside guard pages");
+    assert_eq!(format!("{selected:?}"), expected);
+
+    // A page that cannot be read and is no guard: a private file mapping's page past the end of
+    // its file.
+    let file = tempfile::tempfile().unwrap();
+    file.set_len(PAGE as u64).unwrap();
+    let past_end = OwnMapping::new(
+        2 * PAGE,
+        std::os::fd::AsRawFd::as_raw_fd(&file),
+        libc::MAP_PRIVATE,
+    );
+    let hole = past_end.address() + PAGE as u64;
+    assert_eq!(procfs.read_at(&process, hole, &mut probe).unwrap(), 0);
+    assert!(!procfs.guard_page(&process, hole));
+    assert_eq!(
+        AuthorizationScanner::new(1024 * 1024)
+            .scan(
+                &OwnMemory {
+                    procfs: &procfs,
+                    regions: vec![stack.region(), past_end.region()],
+                },
+                &process,
+            )
+            .unwrap_err(),
+        AcquisitionError::AuthorizationUnconfirmed
     );
 }
