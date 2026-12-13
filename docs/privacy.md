@@ -595,7 +595,7 @@ Your Warframe inventory and account figures come from TennoScope
 | `catalog/catalog-generation.json` | WFCD's item data: names, categories, stats, components and ducats, vault flags, drop locations |
 | `catalog/relic-generation.json` | relic contents, vault flags and where each relic drops |
 | `collection-prices.json` | the daily prices TennoScope downloads (relics.run) |
-| `logs/tennoscope*.log` | TennoScope's own log, read in full for the reward screens (every file, except one over 64 MB, which is skipped; at start, then every 10 minutes when a file's size or time changed) and only the last 64 KB of the current `tennoscope.log` for start failures (when TennoScope keeps stopping as it starts; on Windows also in `%LOCALAPPDATA%\io.github.deftera186.tennoscope\logs`). While Settings, Developer options, Detailed logging for one game session is on (off again at the next start), TennoScope also writes its own debug lines there: what it read on each reward card and the match (with the path of a kept picture), how its screen capture went, counts from its sign-in scan; no sign-in and no player names |
+| `logs/tennoscope*.log` | TennoScope's own log, read in full for the reward screens (every file, except one over 64 MB, which is skipped; at start, then every 10 minutes when a file's size or time changed) and only the last 64 KB of the current `tennoscope.log` for start failures (when TennoScope keeps stopping as it starts; on Windows also in `%LOCALAPPDATA%\io.github.deftera186.tennoscope\logs`). While Settings, Developer options, Detailed logging for one game session is on (off again at the next start), TennoScope also writes its own debug lines there: what it read on each reward card and the match (with the path of a kept picture, your home folder written `~`), how its screen capture went, counts from its sign-in scan; no sign-in and no player names. The log can grow large while it is on |
 
 | `reward-cards/*.txt` | only with Settings, Developer options, Keep pictures of reward cards that read poorly on (off unless you turn it on): the newest 20 of the notes TennoScope keeps beside each picture (when, what it read, the card it matched, its score, the card count, the slot and the screen size), listed there and copied only by your click; the pictures themselves are never opened by MyOrbiter |
 
@@ -682,7 +682,8 @@ by you, and offers it to the desktop again the next time *Allow screen capture* 
 - Copy diagnostics (Settings, Developer options) puts a short text on the clipboard at your click
   and keeps nothing: MyOrbiter's version and channel, TennoScope's health states (the states, not
   their messages), the sign-in scan's last counts (only the parts that are numbers), the game log's
-  location with your home folder written `~`, the screen's size, and the system's name, kernel
+  location with your home folder written `~` and your account name written `<user>` wherever else
+  it is a folder's name (another drive or mount), the screen's size, and the system's name, kernel
   version (Linux: `/proc/sys/kernel/osrelease`, which names no computer) and architecture. No
   player or account name, sign-in or network address.
 - CSV exports go to your Downloads folder as `myorbiter-<what>-<date>.csv`, never over an existing

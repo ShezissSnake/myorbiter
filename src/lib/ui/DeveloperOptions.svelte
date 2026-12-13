@@ -130,12 +130,13 @@
       </div>
       <Switch name="settings.detailed-logging" bind:on={settings.detailedLogging} label="Detailed logging for one game session">
         TennoScope's log also keeps its own step-by-step lines (what it read on each reward card, how its sign-in scan went), for this session only: it turns itself off the next time MyOrbiter starts. The log stays on this computer.
+        <span class="grow">While it is on, the log can grow large.</span>
       </Switch>
     {/if}
     <div class="row" data-field="settings.diagnostics">
       <span class="note">
         <span class="register">Diagnostics</span>
-        MyOrbiter's version and channel, TennoScope's health, the sign-in scan's last counts, which game log is read (your home folder written ~), the screen's size and the system. No name, sign-in or address.
+        MyOrbiter's version and channel, TennoScope's health, the sign-in scan's last counts, which game log is read (your home folder written ~, your account name &lt;user&gt;), the screen's size and the system. No name, sign-in or address.
       </span>
       <CopyButton text={diagnostics} label="Copy diagnostics" title="Put a short description of this setup on the clipboard, to pass on with a report" />
     </div>
@@ -151,6 +152,7 @@
   .row { display: flex; align-items: center; justify-content: space-between; gap: .6rem; }
   .register { color: var(--gold-dim); }
   .note { display: grid; gap: .2rem; font-size: .76rem; color: var(--platinum-deep); }
+  .grow { display: block; margin-top: .3rem; }
   .reads { width: 100%; border-collapse: collapse; font-size: .74rem; }
   .reads th { text-align: left; font-weight: 600; color: var(--platinum-dim); padding: .2rem .4rem .2rem 0; }
   .reads td { padding: .2rem .4rem .2rem 0; color: var(--platinum-deep); vertical-align: top; overflow-wrap: anywhere; }

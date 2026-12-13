@@ -1,9 +1,9 @@
 // Settings › Developer options, Copy diagnostics: a short text to pass on with a fault report.
 // Only what is named here goes in: MyOrbiter's version and channel, TennoScope's health states
 // (the states, not their messages), the sign-in scan's last counts line (counts only: any part
-// that is not a plain count is left out), the game log read (the home folder as ~, done by the
-// backend), the screen's size, and the system's name and kernel. No player or account name, no
-// sign-in, no network address: nothing else is read into it.
+// that is not a plain count is left out), the game log read (the home folder as ~ and the account
+// name as <user> elsewhere, done by the backend), the screen's size, and the system's name and
+// kernel. No player or account name, no sign-in, no network address: nothing else is read into it.
 
 export interface DiagnosticsInput {
   /** versionLine(): "0.14.0 · Beta". */
@@ -14,7 +14,7 @@ export interface DiagnosticsInput {
   scan: string | null | undefined;
   /** The level TennoScope's own lines reach its log at, as its status gives it (left out when it doesn't). */
   readerLog: string | null | undefined;
-  /** The game log read, with the home folder as ~ (diagnostics_env). */
+  /** The game log read, with the home folder as ~ and the account name as <user> (diagnostics_env). */
   log: string | null;
   /** The screen, in device pixels. */
   screen: { width: number; height: number; scale: number } | null;

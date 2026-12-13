@@ -608,7 +608,7 @@ fn read_slot(
     );
     log::debug!(
         "[DEBUG-card] cards={cards} slot={slot} raw={text:?} match={matched:?} crop={}",
-        kept.map_or_else(|| "-".to_owned(), |path| path.display().to_string())
+        kept.map_or_else(|| "-".to_owned(), |path| crate::reward_cards::shown(&path))
     );
     if let Some(card) = matched.filter(|(_, score)| *score >= MATCH_FLOOR) {
         return Ok(card);

@@ -994,7 +994,7 @@ fn diagnostics_env(log: Option<String>) -> DiagnosticsEnv {
         os: timing::os_name(),
         kernel: kernel_version(),
         arch: std::env::consts::ARCH,
-        log: log.map(|p| applog::home_as_tilde(&p)),
+        log: log.map(|p| applog::path_for_diagnostics(&p)),
     }
 }
 
@@ -1990,8 +1990,33 @@ mod tests {
             if h.trim_end_matches(['/', '\\']).len() > 3 {
                 let env = super::diagnostics_env(Some(format!("{h}/Games/EE.log")));
                 assert_eq!(env.log.as_deref(), Some("~/Games/EE.log"));
+                // And its account name on another mount, read from the same home.
+                let user = h.trim_end_matches(['/', '\\']).rsplit(['/', '\\']).next().unwrap_or_default().to_string();
+                if user.len() > 1 && user != "home" {
+                    let env = super::diagnostics_env(Some(format!("/run/media/{user}/Games/EE.log")));
+                    assert_eq!(env.log.as_deref(), Some("/run/media/<user>/Games/EE.log"));
+                }
             }
         }
+    }
+
+    /// Copy diagnostics: the account name is written `<user>` wherever it is a whole folder name,
+    /// outside the home folder too; a folder that only holds it in its name stays as it is.
+    #[test]
+    fn diagnostics_write_the_account_name_as_user_on_any_mount() {
+        let names = ["examplehome".to_string()];
+        let mask = |s: &str| super::applog::mask_user(s, &names);
+        assert_eq!(mask("/run/media/examplehome/Games/SteamLibrary/EE.log"), "/run/media/<user>/Games/SteamLibrary/EE.log");
+        assert_eq!(mask("/mnt/data/ExampleHome/EE.log"), "/mnt/data/<user>/EE.log");
+        assert_eq!(mask(r"D:\Users\examplehome\Warframe\EE.log"), r"D:\Users\<user>\Warframe\EE.log");
+        assert_eq!(mask("/mnt/examplehome-games/EE.log"), "/mnt/examplehome-games/EE.log");
+        assert_eq!(mask("~/Games/EE.log"), "~/Games/EE.log");
+        // Names that would hide too much are passed over.
+        let odd = ["x".to_string(), "home".to_string(), " ".to_string()];
+        assert_eq!(super::applog::mask_user("/home/x/EE.log", &odd), "/home/x/EE.log");
+        // Home first (`~`), then the name elsewhere: both rules in one path list.
+        let tilded = super::applog::tilde("/home/examplehome/a /run/media/examplehome/b", "/home/examplehome");
+        assert_eq!(mask(&tilded), "~/a /run/media/<user>/b");
     }
 
     /// A worldstate answer larger than `MAX_BODY` ends in an error (then the game's own worldstate

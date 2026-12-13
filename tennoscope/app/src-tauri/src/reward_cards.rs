@@ -166,6 +166,20 @@ pub fn describe(read: &CardRead<'_>, stamp: &str) -> String {
     )
 }
 
+/// A kept picture's path as the log names it: the home folder written `~`, so the log holds no
+/// account name for it.
+pub fn shown(path: &Path) -> String {
+    let var = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
+    shown_in(path, std::env::var_os(var).as_deref().map(Path::new))
+}
+
+fn shown_in(path: &Path, home: Option<&Path>) -> String {
+    match home.filter(|home| home.components().count() > 1).and_then(|home| path.strip_prefix(home).ok()) {
+        Some(rest) => Path::new("~").join(rest).display().to_string(),
+        None => path.display().to_string(),
+    }
+}
+
 /// `20261213T155058.123Z`: UTC, sortable, and a valid file name on every system.
 fn stamp(now: SystemTime) -> String {
     let at = time::OffsetDateTime::from(now);
@@ -225,6 +239,20 @@ fn make_private(folder: &Path) -> std::io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_log_names_a_kept_picture_with_the_home_folder_as_a_tilde() {
+        let home = Path::new("/home/examplehome");
+        let picture = home.join(".local/share/tennoscope/reward-cards/20261213T155058.123Z-c4-s2.png");
+        assert_eq!(
+            shown_in(&picture, Some(home)),
+            Path::new("~").join(".local/share/tennoscope/reward-cards/20261213T155058.123Z-c4-s2.png").display().to_string()
+        );
+        let elsewhere = Path::new("/srv/examplehomes/reward-cards/a.png");
+        assert_eq!(shown_in(elsewhere, Some(home)), elsewhere.display().to_string());
+        assert_eq!(shown_in(&picture, None), picture.display().to_string());
+        assert_eq!(shown_in(&picture, Some(Path::new("/"))), picture.display().to_string());
+    }
 
     fn scratch(name: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!(
