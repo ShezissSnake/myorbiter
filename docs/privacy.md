@@ -131,7 +131,11 @@ From the log MyOrbiter takes:
 - from private chats, only the name of each player a private chat tab opens with (yours or theirs),
   never what is written;
 - from each trade that goes through: the other player's name, the items on both sides (with rank
-  and count) and the platinum each way.
+  and count) and the platinum each way; for the newest 10, also the log's own lines of the trade,
+  in memory only, for *Copy recent trades* (Settings, Developer options): they leave the reading
+  only with the other player's name written `PLAYER` (on the dialog's lines; when a trade's lines
+  lack the line that names the player, every line but the log's own is left out), and only by
+  your click, to the clipboard.
 
 The log's first 4 KB (which hold the game's command line, your user name and computer name) stay in
 memory to notice a new game session; they're never saved or sent. The log's location goes into
@@ -593,9 +597,20 @@ Your Warframe inventory and account figures come from TennoScope
 | `catalog/catalog-generation.json` | WFCD's item data: names, categories, stats, components and ducats, vault flags, drop locations |
 | `catalog/relic-generation.json` | relic contents, vault flags and where each relic drops |
 | `collection-prices.json` | the daily prices TennoScope downloads (relics.run) |
-| `logs/tennoscope*.log` | TennoScope's own log, read in full for the reward screens (every file, except one over 64 MB, which is skipped; at start, then every 10 minutes when a file's size or time changed) and only the last 64 KB of the current `tennoscope.log` for start failures (when TennoScope keeps stopping as it starts; on Windows also in `%LOCALAPPDATA%\io.github.deftera186.tennoscope\logs`) |
+| `logs/tennoscope*.log` | TennoScope's own log, read in full for the reward screens (every file, except one over 64 MB, which is skipped; at start, then every 10 minutes when a file's size or time changed) and only the last 64 KB of the current `tennoscope.log` for start failures (when TennoScope keeps stopping as it starts; on Windows also in `%LOCALAPPDATA%\io.github.deftera186.tennoscope\logs`). While Settings, Developer options, Detailed logging for one game session is on (off again at the next start), TennoScope also writes its own debug lines there: what it read on each reward card and the match (with the path of a kept picture, your home folder written `~`), how its screen capture went, counts from its sign-in scan; no sign-in and no player names. The log can grow large while it is on |
+
+| `reward-cards/*.txt` | only with Settings, Developer options, Keep pictures of reward cards that read poorly on (off unless you turn it on): the newest 20 of the notes TennoScope keeps beside each picture (when, what it read, the card it matched, its score, the card count, the slot and the screen size), listed there and copied only by your click; the pictures themselves are never opened by MyOrbiter |
 
 MyOrbiter reloads whenever TennoScope's database, prices or item data change.
+
+With that developer option on, TennoScope keeps each reward card title it read poorly (no match,
+or one it is less than 85 % sure of) as a picture in `reward-cards`, in its own data folder: the
+strip of the screen with that card's name, thresholded as it was read, never the whole screen. Its
+note beside it says what was read. That strip is cut from whatever was on screen at the time,
+which is a reward card's name when the screen was up. They stay on this computer: at most 200, each
+removed after 7 days (at TennoScope's start and whenever a new one is kept), and all of them when
+the switch is turned off (by TennoScope, within seconds while it runs, otherwise at its next
+start). Nothing is sent anywhere.
 
 TennoScope and MyOrbiter also share a runtime folder: `$XDG_RUNTIME_DIR` (usually
 `/run/user/<uid>`), or else `tennoscope-orbiter-<uid>` in the temporary folder, readable only by you
@@ -603,10 +618,14 @@ TennoScope and MyOrbiter also share a runtime folder: `$XDG_RUNTIME_DIR` (usuall
 status report (`tennoscope-status.json`, written every 3 seconds: Foundry and its finish times,
 mastery rank, platinum, credits, Endo, rivens, imprints, each copy of your gear, the warframes fed
 to the Helminth, whether the game runs, and whether TennoScope is signed in to warframe.market and
-where it keeps that sign-in, not the sign-in itself) and the reward-screen file
+where it keeps that sign-in, not the sign-in itself, and its sign-in scan's last counts line: how
+many memory regions and bytes it looked at and how many candidates it found, numbers only, and
+the level its own lines reach its log at) and the
+reward-screen file
 (`tennoscope-reward-screen.json`: the cards, the time and their prices). MyOrbiter writes a few
-small files there for TennoScope (`orbiter-*.json`: the reward pick, the overlay, the riven cycle,
-the relics, the status it holds) and notes the TennoScope it started (`orbiter-tennoscope.pid`). To
+small files there for TennoScope (`orbiter-*.json`: the reward pick, the overlay with the
+developer options to keep pictures of poorly read reward cards and for detailed logging, the riven cycle, the relics, the
+status it holds) and notes the TennoScope it started (`orbiter-tennoscope.pid`). To
 find that TennoScope, MyOrbiter reads process names and start times (`/proc/*/comm` and `stat` on
 Linux).
 
@@ -662,6 +681,15 @@ by you, and offers it to the desktop again the next time *Allow screen capture* 
   another site's webhook address) isn't caught (nothing MyOrbiter writes there is meant to hold one, though another player's chat line in a notification can), and your home folder is written `~` (so paths carry no user name). Its last lines leave your PC only in a bug report you paste into
   GitHub (or copy and send another way).
 - Record timings (Settings, Logs; off unless you turn it on) writes how long clicks, page switches, opening and closing panels, scrolling, frames and MyOrbiter's own work take into that log each minute, and Copy timing report saves a `timings-<date>.txt` beside it (the ten newest kept): numbers, MyOrbiter's version, the system and its architecture, the web view's version, how frames reach the window (the rendering line) and the graphics card's maker, never a name or a price; it sends nothing.
+- Copy diagnostics (Settings, Developer options) puts a short text on the clipboard at your click
+  and keeps nothing: MyOrbiter's version and channel, TennoScope's health states (the states, not
+  their messages), the sign-in scan's last counts (only the parts that are numbers), the game log's
+  location with your home folder written `~` and your account name written `<user>` wherever else
+  it is a folder's name (another drive or mount), the screen's size, and the system's name, kernel
+  version (Linux: `/proc/sys/kernel/osrelease`, which names no computer) and architecture. No
+  sign-in, player name or network address is read into it. The account name is hidden only where
+  it is a whole folder's name: inside a longer folder name (`name-games`), in a network share's
+  host or in a custom kernel's release it would stay, so read the text before you pass it on.
 - CSV exports go to your Downloads folder as `myorbiter-<what>-<date>.csv`, never over an existing
   file.
 - The window's own storage (kept by the system web view) remembers the cards or rows layout of each

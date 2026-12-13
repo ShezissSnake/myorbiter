@@ -21,7 +21,7 @@ mod reward_ui_memory;
 #[cfg(windows)]
 mod windows_proc;
 
-pub use authorization::AuthorizationScanner;
+pub use authorization::{AuthorizationScanner, last_scan_line};
 pub use catalog::{
     CatalogError, CatalogIndex, CatalogMetadata, ComponentKind, DucatTable, Recipe,
     RecipeComponent, RewardCatalogEntry, holding_matches_reward, reward_name_matches,

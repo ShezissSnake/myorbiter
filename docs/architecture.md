@@ -57,7 +57,7 @@ it: they read these parts and nothing in the app reads them.
 
 | Part | For | Files | May know | May not know |
 | --- | --- | --- | --- | --- |
-| Data crate | Reading TennoScope's folder (inventory, catalogs, prices, its log) and the game's `EE.log`, read-only. Its own types, shipped to the page as JSON. | `crates/myorbiter-data/src/lib.rs`, `ee_log.rs`, `reward_log.rs`, `bin/dump.rs` | std, rusqlite, serde, serde_json, thiserror | Tauri, the network, settings, the page. Held by its `Cargo.toml` dependency list. |
+| Data crate | Reading TennoScope's folder (inventory, catalogs, prices, its log) and the game's `EE.log`, read-only. Its own types, shipped to the page as JSON. | `crates/myorbiter-data/src/lib.rs`, `ee_log.rs`, `reward_log.rs`, `reward_cards.rs`, `bin/dump.rs` | std, rusqlite, serde, serde_json, thiserror | Tauri, the network, settings, the page. Held by its `Cargo.toml` dependency list. |
 | Rust app | Everything that touches the machine or the network: commands, files, processes, sockets, notifications, updates. | `src-tauri/src/*.rs`, `tauri.conf.json`, `capabilities/default.json` | The data crate, the OS, the hosts in section 4. Settings as opaque JSON: the only fields it reads by name are `dataDir` (`settings_data_dir` in `settings.rs`) and `notifyOptions.discord.url`, blanked when moving folders (`datamove.rs`). | Any rule about what to sell, keep or show. `market.rs` paces and forwards; it refuses a price outside 1 to 900,000 or a quantity outside 1 to 9,999 before sending, and when warframe.market refuses a new listing for a missing `perTrade` or missing stars it adds `perTrade` 1 or zero stars and tries again (`fill_required`). Held by the code only. |
 | Bridge | The one place the page calls Rust. A browser path for each call (`inTauri`, `inDemo`: a dev file, `localStorage`, a refusal or a pretended write), and the `Settings` shape. | `src/lib/backend.ts` | `@tauri-apps/api`; `core/` (shapes, defaults and sanitizers for settings; the world-state rules of `core/live.ts`, which it re-exports), `pages.ts`, `whatsNew.ts`, `timing.ts`, `notices.ts` | Svelte components. Only this file imports `@tauri-apps/api` or calls `invoke`; held by the code only. Every name it passes to `invoke` is a command in `generate_handler!` (`src-tauri/src/lib.rs`), and every command there is invoked; held by `tests/overview.test.ts`. `core/` and `backend.ts` import each other (see Plain logic). |
 | Plain logic | Models, rules, plans, parsing: values in, values out. Tested without a window. | `src/lib/core/*.ts`, `core/builds/` | Other `core/` files, `backend.ts` (types), `notices.ts`, bundled JSON | Svelte, stores, components, help. `core/` imports none of them (checked by reading its imports; no test). Exceptions: `gettingIn.ts` and `tsReport.ts` import values from `backend.ts` (`nothingYet`, `logLine`) and `savedGame.ts` imports `notices.ts`. |
@@ -75,7 +75,13 @@ it: they read these parts and nothing in the app reads them.
 What the app takes from `tennoscope/`, and the ways it does so:
 
 - Its data folder, read-only: `tennoscope.sqlite3`, `collection-prices.json`, `catalog/*.json`
-  (`crates/myorbiter-data/src/lib.rs`), and its log folder (`reward_log.rs`).
+  (`crates/myorbiter-data/src/lib.rs`), its log folder (`reward_log.rs`), and the notes beside
+  the reward card pictures it keeps for Settings › Developer options (the `.txt` files in `reward-cards`,
+  `reward_cards.rs`, through `kept_card_reads` in `lib.rs`; the switch goes to it as
+  `keepCardPictures` in `orbiter-overlay.json`). Detailed logging for one game session goes there as
+  `detailedLogging` too (always false when MyOrbiter starts); `tennoscope/app/src-tauri/src/reader_log.rs` lets TennoScope's
+  own debug lines into its log file while it is true and says the level back as `log_level` in its
+  status.
 - Shared files in the user's runtime folder (`bridge.rs`, `companion.rs`, `presence.rs`): it reads
   `tennoscope-status.json` and `tennoscope-reward-screen.json`; it writes `orbiter-reward-pick.json`,
   `orbiter-overlay.json`, `orbiter-riven-cycle.json`, `orbiter-relics.json` and `orbiter-presence.json`.
@@ -97,6 +103,8 @@ Where each thing enters, where it is kept, what reads it, and how often. Timers 
 | --- | --- | --- | --- | --- |
 | TennoScope's data folder | `load_collection`, `load_catalogs`, `data_stamp` (`lib.rs`) | TennoScope's folder (read-only) | `data_stamp` every 20 s; a new stamp reloads | `bundle` in `App.svelte` |
 | Game log (`EE.log`) | `mission_state` (`LogFollower`, `ee_log.rs`) | Nowhere: read incrementally | Every 2 s (`pollMission`) | `mission`, `mission.trades` |
+| This machine, for Copy diagnostics: the system, its kernel release (Linux: the kernel's osrelease file), the game log's path with the home folder as `~` and the account name as `<user>` elsewhere (`applog::path_for_diagnostics`) | `diagnostics_env` (`lib.rs`, `timing.rs`, `applog.rs`) | Nowhere | When Settings › Developer options is opened | Settings › Developer options (`ui/DeveloperOptions.svelte`), worded by `core/diagnostics.ts` with TennoScope's report (its health and `sign_in_scan`) |
+| Game log, the newest 10 trades' own lines | `recent_trades` (the same `LogFollower`'s state; the lines are never in `mission`; the other player's name becomes `PLAYER`) | Nowhere | While Settings › Developer options is open, every 10 s | Settings › Developer options (`ui/DeveloperOptions.svelte`), worded by `core/recentTrades.ts` |
 | TennoScope's log folder | `reward_screens` (`reward_log.rs`) | TennoScope's folder | Every 10 min (`importScreens`) | Relic runs in `settings.game.relicRuns` |
 | TennoScope's runtime files | `tennoscope_status`, `reward_cards` (`companion.rs`, `bridge.rs`) | The runtime folder | Status every 15 s (3 s on the setup page); cards every 0.8 s, 5 s while no game runs (`core/cardsPoll.ts`) | `tennoscopeStore`, `screenCards` |
 | World state | `worldstate` (`lib.rs`, `fissures.rs`) | Cache folder `worldstate.json` (`saved_write`) | Every 5 min (`refreshLive`) | `live` |

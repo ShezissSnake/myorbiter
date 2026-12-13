@@ -86,6 +86,70 @@ pub struct Trade {
     pub received: Vec<TradeItem>,
     pub platinum_offered: u32,
     pub platinum_received: u32,
+    /// The log's own lines for it (the dialog, then the success line), kept for the newest
+    /// `TRADE_LINES_KEPT` trades only, for Settings' Copy recent trades. Never sent to the page
+    /// with the state: they carry the other player's name (`recent_trades` hides it).
+    #[serde(skip)]
+    pub lines: Vec<String>,
+}
+
+/// A trade as Copy recent trades shows it: the log's lines with the other player's name as
+/// `PLAYER`, and what was read from them. No partner field.
+#[derive(Clone, Debug, Serialize, PartialEq)]
+pub struct TradeLines {
+    pub uptime: f64,
+    pub at: Option<i64>,
+    pub lines: Vec<String>,
+    pub offered: Vec<TradeItem>,
+    pub received: Vec<TradeItem>,
+    pub platinum_offered: u32,
+    pub platinum_received: u32,
+}
+
+/// Trades that keep their log lines: the newest ten, the ones Copy recent trades gives.
+pub const TRADE_LINES_KEPT: usize = 10;
+
+/// What the other player is called in a trade line that is shown or copied.
+pub const PLAYER: &str = "PLAYER";
+
+/// `line` with the other player's name replaced by `PLAYER`: only the name between "and will
+/// receive from " and " the following:" (or the line's end), so an item that happens to carry the
+/// same name keeps it.
+pub fn mask_partner(line: &str) -> String {
+    let Some(start) = line.find(TRADE_DIVIDER).map(|i| i + TRADE_DIVIDER.len()) else { return line.to_string() };
+    let end = line[start..].find(TRADE_DIVIDER_END).map_or(line.len(), |i| start + i);
+    format!("{}{PLAYER}{}", &line[..start], &line[end..])
+}
+
+/// What stands for a line of a trade whose dialog has no "and will receive from " divider: with no
+/// divider the other player's name can't be told from an item, so such a line is not shown.
+pub const LINE_LEFT_OUT: &str = "(line left out: the trade's divider was not found)";
+
+/// A trade's lines as Copy recent trades shows them, `partner` being the name read from them:
+/// - the divider line: the parsed name written `PLAYER` wherever it is (a name holding
+///   " the following:" too), then whatever follows the divider (`mask_partner`);
+/// - the log's own lines (`[Info]`, `.lua`): the parsed name written `PLAYER` wherever it is;
+/// - an item line: as it is, so an item that carries the same name keeps it;
+/// - when no line holds the divider, every line that isn't the log's own is left out
+///   (`LINE_LEFT_OUT`): the name could be in any of them.
+pub fn mask_trade_lines(lines: &[String], partner: &str) -> Vec<String> {
+    let partner = partner.trim();
+    let named = |line: &str| if partner.is_empty() { line.to_string() } else { line.replace(partner, PLAYER) };
+    let has_divider = lines.iter().any(|l| l.contains(TRADE_DIVIDER));
+    lines
+        .iter()
+        .map(|line| {
+            if line.contains(TRADE_DIVIDER) {
+                mask_partner(&named(line))
+            } else if line.contains("[Info]") || line.contains(".lua") {
+                named(line)
+            } else if has_divider {
+                line.clone()
+            } else {
+                LINE_LEFT_OUT.to_string()
+            }
+        })
+        .collect()
 }
 
 /// One mission of this game session, as the log tells it.
@@ -136,6 +200,9 @@ pub struct MissionState {
     trade_text: Option<(f64, String)>,
     #[serde(skip)]
     trade_pending: Option<Trade>,
+    /// The log lines of the dialog being read.
+    #[serde(skip)]
+    trade_lines: Vec<String>,
 }
 
 /// Adds `x` at the end of `list`, the oldest leaving first once it holds `max`.
@@ -265,36 +332,48 @@ impl MissionState {
                     text.push_str(cut);
                     let (at, text) = (*at, std::mem::take(text));
                     self.trade_text = None;
-                    self.trade_pending = Some(parse_trade(at, &text, self.session_start));
+                    self.keep_trade_line(cut);
+                    self.trade_pending = Some(self.read_trade(at, &text));
                 } else if text.len() + line.len() >= MAX_DIALOG_BYTES {
                     self.trade_text = None;
                     self.trade_pending = None;
+                    self.trade_lines.clear();
                 } else {
                     text.push('\n');
                     text.push_str(line);
+                    self.keep_trade_line(line);
                 }
                 return true;
             }
             // A new entry before the dialog closed: take what was read.
             let (at, text) = (*at, std::mem::take(text));
             self.trade_text = None;
-            self.trade_pending = Some(parse_trade(at, &text, self.session_start));
+            self.trade_pending = Some(self.read_trade(at, &text));
         }
         if let Some((_, rest)) = line.split_once(TRADE_ASK) {
             let up = uptime_of(line).unwrap_or(0.0);
             let rest = rest.trim_start_matches(':');
             // The whole dialog can come on one line.
+            self.trade_lines.clear();
             if let Some(end) = rest.find("leftItem=") {
                 let cut = rest[..end].trim_end().trim_end_matches(", title=").trim_end_matches(',');
-                self.trade_pending = Some(parse_trade(up, cut, self.session_start));
+                let whole = line.find("leftItem=").map_or(line, |e| line[..e].trim_end().trim_end_matches(", title=").trim_end_matches(','));
+                self.keep_trade_line(whole);
+                self.trade_pending = Some(self.read_trade(up, cut));
             } else {
+                self.keep_trade_line(line);
                 self.trade_text = Some((up, rest.to_string()));
             }
             return true;
         }
         if line.contains(TRADE_DONE) {
-            if let Some(t) = self.trade_pending.take() {
+            if let Some(mut t) = self.trade_pending.take() {
+                t.lines.push(line.trim().to_string());
                 push_capped(&mut self.trades, t, TRADES_MAX);
+                // Only the newest trades keep their lines.
+                if let Some(old) = self.trades.len().checked_sub(TRADE_LINES_KEPT + 1) {
+                    self.trades[old].lines = Vec::new();
+                }
             }
             return true;
         }
@@ -303,6 +382,40 @@ impl MissionState {
             return true;
         }
         false
+    }
+
+    /// One line of the dialog being read, as the log has it (blank pieces left out).
+    fn keep_trade_line(&mut self, line: &str) {
+        let line = line.trim();
+        if !line.is_empty() {
+            self.trade_lines.push(line.to_string());
+        }
+    }
+
+    /// The trade the dialog read describes, with its lines.
+    fn read_trade(&mut self, uptime: f64, text: &str) -> Trade {
+        let mut t = parse_trade(uptime, text, self.session_start);
+        t.lines = std::mem::take(&mut self.trade_lines);
+        t
+    }
+
+    /// The newest `n` trades (at most `TRADE_LINES_KEPT`), newest first, with the other player's
+    /// name as `PLAYER` in their lines: for Copy recent trades.
+    pub fn recent_trades(&self, n: usize) -> Vec<TradeLines> {
+        self.trades
+            .iter()
+            .rev()
+            .take(n.min(TRADE_LINES_KEPT))
+            .map(|t| TradeLines {
+                uptime: t.uptime,
+                at: t.at,
+                lines: mask_trade_lines(&t.lines, &t.partner),
+                offered: t.offered.clone(),
+                received: t.received.clone(),
+                platinum_offered: t.platinum_offered,
+                platinum_received: t.platinum_received,
+            })
+            .collect()
     }
 }
 
@@ -709,6 +822,92 @@ and will receive from Buyer1\u{E000} the following:\n\
         assert_eq!(t.platinum_offered, 0);
         assert_eq!(t.uptime, 3127.384);
         assert_eq!(t.at, Some(1_791_918_527 + 3127));
+    }
+
+    #[test]
+    fn a_trade_keeps_its_lines_with_the_other_players_name_hidden() {
+        let mut s = MissionState::default();
+        SALE.lines().for_each(|l| s.observe(l));
+        let recent = s.recent_trades(10);
+        assert_eq!(recent.len(), 1);
+        assert_eq!(
+            recent[0].lines,
+            vec![
+                "3127.384 Script [Info]: Dialog.lua: Dialog::CreateOkCancel(description=Are you sure you want to accept this trade? You are offering:",
+                "Condition Overload (RARE RANK 0)",
+                "and will receive from PLAYER the following:",
+                "Platinum x 17",
+                "3131.276 Script [Info]: Dialog.lua: Dialog::CreateOk(description=The trade was successful!, title= leftItem=/Menu/Confirm_Item_Ok)",
+            ]
+        );
+        assert_eq!(recent[0].platinum_received, 17);
+        let json = serde_json::to_string(&recent).unwrap();
+        assert!(!json.contains("Buyer1"), "{json}");
+        // The state the page polls carries no line.
+        let state = serde_json::to_string(&s).unwrap();
+        assert!(!state.contains("Condition Overload (RARE RANK 0)"), "{state}");
+    }
+
+    #[test]
+    fn a_name_that_is_also_in_an_item_line_is_hidden_only_where_it_names_the_player() {
+        let mut s = MissionState::default();
+        s.observe("10.0 Script [Info]: Dialog.lua: Dialog::CreateOkCancel(description=Are you sure you want to accept this trade? You are offering:\rForma Blueprint\rand will receive from Forma the following:\rPlatinum x 5, leftItem=/Menu/Confirm_Item_Ok, rightItem=/Menu/Confirm_Item_Cancel)");
+        s.observe("14.0 Script [Info]: Dialog.lua: Dialog::CreateOk(description=The trade was successful!, leftItem=/Menu/Confirm_Item_Ok)");
+        let lines = &s.recent_trades(10)[0].lines;
+        assert_eq!(lines[1], "Forma Blueprint");
+        assert_eq!(lines[2], "and will receive from PLAYER the following:");
+        assert!(lines.iter().all(|l| !l.contains("from Forma")));
+        // On one line, too: only the name after the divider.
+        assert_eq!(
+            mask_partner("You are offering: Forma Blueprint and will receive from Forma\u{E000} the following: Platinum x 5"),
+            "You are offering: Forma Blueprint and will receive from PLAYER the following: Platinum x 5"
+        );
+        // A name the line cuts off is hidden to the line's end.
+        assert_eq!(mask_partner("and will receive from Someone"), "and will receive from PLAYER");
+        assert_eq!(mask_partner("Platinum x 5"), "Platinum x 5");
+    }
+
+    #[test]
+    fn the_parsed_name_is_hidden_on_the_dialog_lines_and_a_trade_without_a_divider_shows_no_name_line() {
+        let lines = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        // A name that itself holds " the following:" leaves no tail on the divider line.
+        let odd = mask_trade_lines(
+            &lines(&[
+                "1.0 Script [Info]: Dialog.lua: Dialog::CreateOkCancel(description=Are you sure you want to accept this trade? You are offering:",
+                "Forma Blueprint",
+                "and will receive from Odd the following:Name the following:",
+                "Platinum x 5",
+                "2.0 Script [Info]: Dialog.lua: thanks Odd the following:Name",
+            ]),
+            "Odd the following:Name",
+        );
+        assert_eq!(odd[2], "and will receive from PLAYER the following:");
+        assert_eq!(odd[4], "2.0 Script [Info]: Dialog.lua: thanks PLAYER");
+        assert!(odd.iter().all(|l| !l.contains("Odd")), "{odd:?}");
+        assert_eq!(odd[1], "Forma Blueprint");
+        // No divider anywhere: the lines that could hold the name are left out, the log's own kept.
+        let bare = mask_trade_lines(
+            &lines(&["1.0 Script [Info]: Dialog.lua: Dialog::CreateOkCancel(description=Are you sure you want to accept this trade? You are offering:", "Forma Blueprint", "SomeTrader", "Platinum x 5"]),
+            "",
+        );
+        assert_eq!(bare[0], "1.0 Script [Info]: Dialog.lua: Dialog::CreateOkCancel(description=Are you sure you want to accept this trade? You are offering:");
+        assert_eq!(&bare[1..], &[LINE_LEFT_OUT, LINE_LEFT_OUT, LINE_LEFT_OUT]);
+        assert!(bare.iter().all(|l| !l.contains("SomeTrader")));
+    }
+
+    #[test]
+    fn only_the_newest_ten_trades_keep_their_lines() {
+        let mut s = MissionState::default();
+        for i in 0..12 {
+            s.observe(&format!("{}.0 Script [Info]: Dialog.lua: Dialog::CreateOkCancel(description=Are you sure you want to accept this trade? You are offering:\rForma Blueprint\rand will receive from Buyer{i} the following:\rPlatinum x 5, leftItem=/Menu/Confirm_Item_Ok)", 100 + i * 10));
+            s.observe(&format!("{}.0 Script [Info]: Dialog.lua: Dialog::CreateOk(description=The trade was successful!, leftItem=/Menu/Confirm_Item_Ok)", 105 + i * 10));
+        }
+        assert_eq!(s.trades.len(), 12);
+        assert!(s.trades[..2].iter().all(|t| t.lines.is_empty()));
+        assert!(s.trades[2..].iter().all(|t| t.lines.len() == 5));
+        let recent = s.recent_trades(50);
+        assert_eq!(recent.len(), 10);
+        assert_eq!(recent[0].uptime, 210.0, "newest first");
     }
 
     /// A riven in a trade, as the game logs it: the weapon's name and the riven's, then

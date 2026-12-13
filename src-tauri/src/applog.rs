@@ -224,6 +224,61 @@ fn home() -> Option<&'static str> {
     .as_deref()
 }
 
+/// `s` with this user's home folder written `~` (`tilde`), as it is when unset.
+pub fn home_as_tilde(s: &str) -> String {
+    match home() {
+        Some(h) => tilde(s, h),
+        None => s.to_string(),
+    }
+}
+
+/// A path for Copy diagnostics: the home folder written `~` (`tilde`), then this computer's
+/// account name `<user>` wherever it is a whole folder name, on any drive or mount
+/// (`/run/media/name/…`, `D:\Users\name\…`).
+pub fn path_for_diagnostics(s: &str) -> String {
+    let mut names: Vec<String> = Vec::new();
+    if let Some(h) = home() {
+        names.extend(h.rsplit(['/', '\\']).next().map(str::to_string));
+    }
+    for var in ["USER", "USERNAME", "LOGNAME"] {
+        names.extend(std::env::var(var).ok());
+    }
+    mask_user(&home_as_tilde(s), &names)
+}
+
+/// Every folder name in `s` (between slashes or backslashes, or at either end) that is one of
+/// `names`, in any case, becomes `<user>`. Names of one character, `~` and `home` are passed over.
+pub fn mask_user(s: &str, names: &[String]) -> String {
+    let names: Vec<String> = names
+        .iter()
+        .map(|n| n.trim().to_ascii_lowercase())
+        .filter(|n| n.len() > 1 && n != "home" && !n.contains(['/', '\\']))
+        .collect();
+    if names.is_empty() {
+        return s.to_string();
+    }
+    let mut out = String::with_capacity(s.len());
+    let mut segment = String::new();
+    let flush = |segment: &mut String, out: &mut String| {
+        if names.contains(&segment.to_ascii_lowercase()) {
+            out.push_str("<user>");
+        } else {
+            out.push_str(segment);
+        }
+        segment.clear();
+    };
+    for c in s.chars() {
+        if c == '/' || c == '\\' {
+            flush(&mut segment, &mut out);
+            out.push(c);
+        } else {
+            segment.push(c);
+        }
+    }
+    flush(&mut segment, &mut out);
+    out
+}
+
 /// `line` with the home folder written `~`: `/home/name/.local/share/…` becomes `~/.local/share/…`,
 /// `C:\Users\Name\AppData\…` becomes `~\AppData\…`. Also the forms the same folder takes in other
 /// programs' messages: with the other kind of slash, with doubled backslashes (JSON), and, for a

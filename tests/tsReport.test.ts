@@ -386,7 +386,7 @@ test("the report's type says which fields may be absent", () => {
   const type = src("lib/backend.ts").slice(src("lib/backend.ts").indexOf("export interface TennoscopeReport {"));
   const body = type.slice(0, type.indexOf("\n}\n"));
   const fields = [...body.matchAll(/^  (\w+)(\??):/gm)].map(([, k, q]) => `${k}${q}`);
-  assert.deepEqual(fields, ["at", "pid?", "game_running", "health", "market?", "setup", "last_error", "foundry?", "foundry_ready?", "mastery_rank?", "platinum?", "credits?", "endo?", "rivens?", "imprints?", "gear?", "consumed_suits?"]);
+  assert.deepEqual(fields, ["at", "pid?", "game_running", "health", "market?", "setup", "last_error", "foundry?", "foundry_ready?", "mastery_rank?", "platinum?", "credits?", "endo?", "rivens?", "imprints?", "gear?", "consumed_suits?", "sign_in_scan?", "log_level?"]);
   // What reportOf always gives: the rest may be left out.
   const r = reportOf({ at: 1, game_running: false, setup: {}, health: {} })!;
   assert.deepEqual(Object.keys(r).sort(), ["at", "game_running", "health", "last_error", "setup"]);

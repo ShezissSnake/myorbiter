@@ -413,6 +413,9 @@ const FIRST_RUN: Walkthrough = {
 const NEWS = ".pane.shown section.news";
 const DAY = `${NEWS} .newshead + .day`;
 const ROWS = `${DAY} + ul.rows`;
+// The newest day with a tour: a day of Settings changes alone has none (Settings is a panel, not
+// a page, so a tour leaves its changes out).
+const TOURED = `${NEWS} .day:has(> button.stamp):not(.day:has(> button.stamp) ~ .day)`;
 const GUIDE: Step[] = [{ click: footButton("Help") }, { wait: 3000 }];
 
 const WHATS_NEW: Walkthrough = {
@@ -446,10 +449,10 @@ const WHATS_NEW: Walkthrough = {
       shot: {
         open: "home",
         steps: GUIDE,
-        part: `${NEWS} .newshead, ${DAY}, ${ROWS} > li:nth-child(-n+2)`,
+        part: `${TOURED}, ${TOURED} + ul.rows > li:nth-child(-n+2)`,
         marks: [
-          { at: `${ROWS} button.show`, is: "n", n: 1, from: "corner" },
-          { at: `${DAY} button.stamp`, is: "n", n: 2, from: "corner" },
+          { at: `${TOURED} + ul.rows button.show`, is: "n", n: 1, from: "corner" },
+          { at: `${TOURED} button.stamp`, is: "n", n: 2, from: "corner" },
         ],
       },
     },

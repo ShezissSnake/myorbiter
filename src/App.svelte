@@ -48,6 +48,7 @@
     rewardScreens,
     writeRewardPick,
     writeOverlayPrefs,
+    overlayPrefsOf,
     writeRivenCycle,
     setRivenKey,
     market,
@@ -848,11 +849,14 @@
     }).then((why) => (rivenKeyError = why));
   });
 
-  // Your overlay settings, for TennoScope: written when they change, and once at start.
+  // Your overlay settings, for TennoScope: written when they change, and once at start. The
+  // developer options that keep pictures of poorly read reward cards and raise TennoScope's log to
+  // its debug lines go with them (the second is always off at start, so the first write turns it off).
   let lastOverlay = "";
   $effect(() => {
     void overlayRetry;
-    const prefs = $state.snapshot(settings.overlay);
+    // Kept pictures only once the saved settings were read: the default (off) would empty them.
+    const prefs = overlayPrefsOf($state.snapshot(settings.overlay), settings.keepCardPictures, settings.detailedLogging, settingsLoaded && untrack(() => settingsUnreadableWhy()) == null);
     const key = JSON.stringify(prefs);
     if (key === lastOverlay) return;
     lastOverlay = key;

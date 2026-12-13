@@ -66,7 +66,7 @@ fn webkit_version() -> Option<String> {
 }
 
 /// The system's own name for itself ("Fedora Linux 43", "Windows"), short.
-fn os_name() -> String {
+pub(crate) fn os_name() -> String {
     #[cfg(target_os = "linux")]
     {
         if let Some(name) = std::fs::read_to_string("/etc/os-release").ok().as_deref().and_then(pretty_name) {

@@ -5,6 +5,7 @@
 //! warframe.market token in that file (`market_credential`), and MyOrbiter never reads it.
 
 pub mod ee_log;
+pub mod reward_cards;
 pub mod reward_log;
 
 use rusqlite::{Connection, OpenFlags};

@@ -142,6 +142,8 @@ function full(now = Date.now()): Settings {
     buildsMaxAgeDays: 365,
     buildsFromNox: false,
     recordTimings: true,
+    keepCardPictures: true,
+    detailedLogging: false,
     updates: { channel: "experimental", later: "0.2.130", lastCheck: 1_700_000_000_000, from: { version: "0.2.120", channel: "stable" }, picked: true, follows: true },
     movedAside: "settings.json.broken-1700000000",
   };
@@ -151,9 +153,9 @@ function full(now = Date.now()): Settings {
  * Fields the loader sets whatever the file says (so the fixture holds their one value): the
  * schema and page-list versions, the old switches and relic minimum it drops (Sell spares keeps
  * them under `spares`), the relic switch that is always on, the rules' own version, and the mark
- * that the notifications' quieter defaults were applied.
+ * that the notifications' quieter defaults were applied, and Detailed logging (off at every start).
  */
-const FIXED = new Set(["schema", "simplified", "notifyQuiet","market.bulk", "market.minRelicPrice", "market.sellable.relicsWorthSelling", "market.spares.version"]);
+const FIXED = new Set(["detailedLogging", "schema", "simplified", "notifyQuiet","market.bulk", "market.minRelicPrice", "market.sellable.relicsWorthSelling", "market.spares.version"]);
 
 /**
  * Fields the fixture leaves at their default so that it holds a pair the app writes: `updates`

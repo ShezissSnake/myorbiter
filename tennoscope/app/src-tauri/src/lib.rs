@@ -41,6 +41,8 @@ mod overlay_window;
 mod preferences;
 pub mod report;
 pub mod reward_capture;
+mod reader_log;
+mod reward_cards;
 mod reward_log;
 mod reward_observer;
 mod reward_ocr;
@@ -645,6 +647,10 @@ fn bridge_status(shared: &SharedRuntime) -> Option<serde_json::Value> {
         // The warframes fed to the Helminth, by path (null until this run read the inventory).
         "consumed_suits": consumed,
         "last_error": orbiter_bridge::last_error(),
+        // For orbiter's Copy diagnostics: the sign-in scan's last counts line (counts only) and
+        // the level TennoScope's own lines reach its log at.
+        "sign_in_scan": warframe_acquisition::last_scan_line(),
+        "log_level": reader_log::level_name(),
     }))
 }
 
@@ -1952,6 +1958,8 @@ fn initialize_runtime(app: &AppHandle) -> Result<SharedRuntime, Box<dyn std::err
     let setup = read_setup_status(&paths.setup).map_err(std::io::Error::other)?;
     let mut core = AppCore::open(&paths.database)?;
     keep_private(&app_data, &paths.database);
+    reward_cards::start(&app_data);
+    reader_log::start();
     let live_prices = MarketPriceCache::new();
     core.set_live_prices(live_prices.clone());
     Ok(Arc::new(Mutex::new(Runtime {
@@ -2286,7 +2294,8 @@ pub fn run() {
             let mut targets = vec![if cfg!(debug_assertions) {
                 file
             } else {
-                file.filter(|metadata| metadata.level() <= log::Level::Info)
+                // orbiter's Detailed logging lets TennoScope's own debug lines through too.
+                file.filter(reader_log::file_keeps)
             }];
             if cfg!(debug_assertions) {
                 targets.push(tauri_plugin_log::Target::new(
@@ -2335,6 +2344,9 @@ pub fn run() {
                         if let Some(status) = bridge_status(app.state::<SharedRuntime>().inner()) {
                             orbiter_bridge::publish_status(status);
                         }
+                        // orbiter's developer option turned off: its kept card pictures go.
+                        reward_cards::follow_switch();
+                        reader_log::follow_switch();
                         std::thread::sleep(std::time::Duration::from_secs(3));
                     }
                 });
