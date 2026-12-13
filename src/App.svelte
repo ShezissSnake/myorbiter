@@ -848,11 +848,12 @@
     }).then((why) => (rivenKeyError = why));
   });
 
-  // Your overlay settings, for TennoScope: written when they change, and once at start.
+  // Your overlay settings, for TennoScope: written when they change, and once at start. The
+  // developer option that keeps pictures of poorly read reward cards goes with them.
   let lastOverlay = "";
   $effect(() => {
     void overlayRetry;
-    const prefs = $state.snapshot(settings.overlay);
+    const prefs = { ...$state.snapshot(settings.overlay), keepCardPictures: settings.keepCardPictures };
     const key = JSON.stringify(prefs);
     if (key === lastOverlay) return;
     lastOverlay = key;

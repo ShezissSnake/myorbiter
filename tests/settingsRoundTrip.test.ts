@@ -142,6 +142,7 @@ function full(now = Date.now()): Settings {
     buildsMaxAgeDays: 365,
     buildsFromNox: false,
     recordTimings: true,
+    keepCardPictures: true,
     updates: { channel: "experimental", later: "0.2.130", lastCheck: 1_700_000_000_000, from: { version: "0.2.120", channel: "stable" }, picked: true, follows: true },
     movedAside: "settings.json.broken-1700000000",
   };

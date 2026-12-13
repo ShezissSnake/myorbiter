@@ -1,0 +1,87 @@
+<script lang="ts">
+  // Settings › Developer options, folded until opened: tools for finding what went wrong. Kept
+  // pictures of reward card titles that read poorly (TennoScope keeps them, under its data folder,
+  // for a week; core/keptCards.ts words the list). Nothing here is sent anywhere.
+  import { keptCardReads, type KeptCardRead, type Settings } from "../backend";
+  import Switch from "./Switch.svelte";
+  import CopyButton from "./CopyButton.svelte";
+  import { keptReadsText, keptTime, rawLine, scoreText } from "../core/keptCards";
+
+  let { settings = $bindable(), open, console: onConsole }: { settings: Settings; open: boolean; console: boolean } = $props();
+
+  /** The fold: closed until opened, kept while the panel is. */
+  let shown = $state(false);
+  let folder = $state<string | null>(null);
+  let reads = $state<KeptCardRead[]>([]);
+
+  // Read while the panel and the fold are open, and every 10 s then: TennoScope keeps new ones
+  // during a fissure, and removes them all a few seconds after the switch goes off.
+  $effect(() => {
+    if (!open || !shown || onConsole) return;
+    const dir = settings.dataDir;
+    void settings.keepCardPictures;
+    let live = true;
+    const load = () =>
+      keptCardReads(dir).then(
+        (k) => {
+          if (!live) return;
+          folder = k.folder;
+          reads = k.reads;
+        },
+        () => {},
+      );
+    void load();
+    const t = setInterval(load, 10_000);
+    return () => {
+      live = false;
+      clearInterval(t);
+    };
+  });
+</script>
+
+<details class="dev" bind:open={shown}>
+  <summary class="hint">For tracking down a fault: {onConsole ? "nothing here on a console yet" : "pictures of reward cards that read poorly"}</summary>
+  <div class="in">
+    {#if !onConsole}
+      <Switch name="settings.keep-card-pictures" bind:on={settings.keepCardPictures} label="Keep pictures of reward cards that read poorly">
+        Off unless you turn it on. When TennoScope reads a reward card's name badly or not at all, it keeps the strip of the screen it read, the card's title only, never the whole screen, with what it read beside it. On this computer only, in TennoScope's data folder: at most 200, each for 7 days. Turning it off removes them all (TennoScope does, within seconds while it runs, or when it next starts).
+      </Switch>
+      {#if folder}
+        <label class="field" data-field="settings.kept-cards-folder">
+          <span class="register">Where they are</span>
+          <input class="path" readonly value={folder} title={folder} spellcheck="false" onfocus={(e) => e.currentTarget.select()} />
+        </label>
+      {/if}
+      {#if reads.length}
+        <div class="row">
+          <span class="register">The newest {reads.length}</span>
+          <CopyButton text={() => keptReadsText(reads)} label="Copy the list" title="Put the list on the clipboard: time, what was read, the match, its score" />
+        </div>
+        <table class="reads">
+          <thead><tr><th>Time (UTC)</th><th>Read</th><th>Match</th><th>Score</th></tr></thead>
+          <tbody>
+            {#each reads as r (r.time + r.slot + r.cards)}
+              <tr><td class="mono">{keptTime(r.time).replace(" UTC", "")}</td><td>{rawLine(r.raw)}</td><td>{r.match ?? "none"}</td><td class="mono">{scoreText(r.score)}</td></tr>
+            {/each}
+          </tbody>
+        </table>
+      {:else if settings.keepCardPictures}
+        <p class="hint">None kept yet.</p>
+      {/if}
+    {/if}
+  </div>
+</details>
+
+<style>
+  .dev summary { cursor: pointer; }
+  .in { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1rem; margin-top: 1rem; }
+  .hint { margin: 0; font-size: .76rem; color: var(--platinum-deep); }
+  .field { display: grid; grid-template-columns: minmax(0, 1fr); gap: .4rem; }
+  .path { font-family: var(--face-register); font-size: .74rem; }
+  .row { display: flex; align-items: center; justify-content: space-between; gap: .6rem; }
+  .register { color: var(--gold-dim); }
+  .reads { width: 100%; border-collapse: collapse; font-size: .74rem; }
+  .reads th { text-align: left; font-weight: 600; color: var(--platinum-dim); padding: .2rem .4rem .2rem 0; }
+  .reads td { padding: .2rem .4rem .2rem 0; color: var(--platinum-deep); vertical-align: top; overflow-wrap: anywhere; }
+  .mono { font-family: var(--face-figures); font-variant-numeric: tabular-nums; white-space: nowrap; }
+</style>

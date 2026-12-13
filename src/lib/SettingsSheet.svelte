@@ -28,6 +28,7 @@
   import { CHANNELS, CHANNEL_LABEL, REPO_URL, followWords, switchAfter, installChecks, installInstalls, installNote, noteLines, releasePage, versionLine } from "./core/updates";
   import RenderingSetting from "./ui/RenderingSetting.svelte";
   import TimingSetting from "./ui/TimingSetting.svelte";
+  import DeveloperOptions from "./ui/DeveloperOptions.svelte";
   import { MAX_HIDE_MINUTES } from "./core/lastCopy";
   import { keepWhile } from "./pane.svelte";
   import NoticeChoices from "./NoticeChoices.svelte";
@@ -433,6 +434,11 @@
     <div class="hmark"><h3 class="register">Report a bug</h3><HelpMark part="settings.report-bug" /></div>
     <p class="hint">Something not working? Say what happened, and Open on GitHub copies the report and opens MyOrbiter's issue form there (only the version and your system are filled in) for you to paste it in, give it a title and submit; Copy report copies it to send another way. The technical details it can add (version, system, the log's last lines, with sign-ins and players' names hidden) are yours to read first. MyOrbiter never sends anything itself.</p>
     <div class="row"><button class="stamp" title="Open Report a bug (Shift+F1): nothing is posted until you press Submit new issue on GitHub" onclick={() => { open = false; bugReport.show(); }}>Report a bug</button></div>
+  </section>
+
+  <section id="settings-developer">
+    <div class="hmark"><h3 class="register">Developer options</h3><HelpMark part="settings.developer" /></div>
+    <DeveloperOptions bind:settings {open} console={onConsole} />
   </section>
 
 

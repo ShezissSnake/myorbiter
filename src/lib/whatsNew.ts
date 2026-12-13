@@ -33,6 +33,14 @@ export interface NewsEntry {
 
 export const NEWS: NewsEntry[] = [
   {
+    id: 29,
+    date: "2026-12-13",
+    items: [
+      { title: "Developer options", icon: { line: "list" }, text: "Settings ends with Developer options, folded until you open it: tools for tracking down a fault, all off to start. The first keeps pictures of reward cards TennoScope read poorly: only the strip with the card's name, never the whole screen, with what it read beside it, on this computer only, in TennoScope's data folder, for 7 days and at most 200. Turning the switch off removes them all.", open: "settings#developer" },
+      { title: "What it read, listed", icon: { line: "list" }, text: "Under the switch, the newest 20 kept reads: when, what TennoScope read, the card it matched and how sure it was, with a button to copy the list and the folder's path to copy, to pass on with a report.", open: "settings#developer" },
+    ],
+  },
+  {
     id: 28,
     date: "2026-12-07",
     items: [

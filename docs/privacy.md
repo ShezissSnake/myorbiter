@@ -595,7 +595,18 @@ Your Warframe inventory and account figures come from TennoScope
 | `collection-prices.json` | the daily prices TennoScope downloads (relics.run) |
 | `logs/tennoscope*.log` | TennoScope's own log, read in full for the reward screens (every file, except one over 64 MB, which is skipped; at start, then every 10 minutes when a file's size or time changed) and only the last 64 KB of the current `tennoscope.log` for start failures (when TennoScope keeps stopping as it starts; on Windows also in `%LOCALAPPDATA%\io.github.deftera186.tennoscope\logs`) |
 
+| `reward-cards/*.txt` | only with Settings, Developer options, Keep pictures of reward cards that read poorly on (off unless you turn it on): the newest 20 of the notes TennoScope keeps beside each picture (when, what it read, the card it matched, its score, the card count, the slot and the screen size), listed there and copied only by your click; the pictures themselves are never opened by MyOrbiter |
+
 MyOrbiter reloads whenever TennoScope's database, prices or item data change.
+
+With that developer option on, TennoScope keeps each reward card title it read poorly (no match,
+or one it is less than 85 % sure of) as a picture in `reward-cards`, in its own data folder: the
+strip of the screen with that card's name, thresholded as it was read, never the whole screen. Its
+note beside it says what was read. That strip is cut from whatever was on screen at the time,
+which is a reward card's name when the screen was up. They stay on this computer: at most 200, each
+removed after 7 days (at TennoScope's start and whenever a new one is kept), and all of them when
+the switch is turned off (by TennoScope, within seconds while it runs, otherwise at its next
+start). Nothing is sent anywhere.
 
 TennoScope and MyOrbiter also share a runtime folder: `$XDG_RUNTIME_DIR` (usually
 `/run/user/<uid>`), or else `tennoscope-orbiter-<uid>` in the temporary folder, readable only by you
@@ -605,8 +616,9 @@ mastery rank, platinum, credits, Endo, rivens, imprints, each copy of your gear,
 to the Helminth, whether the game runs, and whether TennoScope is signed in to warframe.market and
 where it keeps that sign-in, not the sign-in itself) and the reward-screen file
 (`tennoscope-reward-screen.json`: the cards, the time and their prices). MyOrbiter writes a few
-small files there for TennoScope (`orbiter-*.json`: the reward pick, the overlay, the riven cycle,
-the relics, the status it holds) and notes the TennoScope it started (`orbiter-tennoscope.pid`). To
+small files there for TennoScope (`orbiter-*.json`: the reward pick, the overlay with the
+developer option to keep pictures of poorly read reward cards, the riven cycle, the relics, the
+status it holds) and notes the TennoScope it started (`orbiter-tennoscope.pid`). To
 find that TennoScope, MyOrbiter reads process names and start times (`/proc/*/comm` and `stat` on
 Linux).
 

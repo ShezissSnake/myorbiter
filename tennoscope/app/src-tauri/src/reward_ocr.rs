@@ -125,8 +125,8 @@ const TITLE_HEIGHT: f32 = 52.0 / 1080.0;
 const MATCH_FLOOR: f32 = 0.6;
 /// Below this a read is still published, but its crop is kept for diagnosis. Every labelled card
 /// reads exactly once the title is separated from the card art, so anything under 0.85 is an
-/// anomaly worth having the pixels for.
-#[cfg(debug_assertions)]
+/// anomaly worth having the pixels for. Kept in `reward-cards` while orbiter's developer option
+/// says so (`reward_cards`), and in a debug build left in the temp folder otherwise.
 const CROP_KEEP_BELOW: f32 = 0.85;
 
 /// Distinguishes the crop files of concurrent readers.
@@ -594,23 +594,22 @@ fn read_slot(
     // all surface as the same error. The text alone is not enough either: a misplaced crop
     // yields clean-looking wrong words rather than obvious garbage, which is how the title box
     // stayed 10px too low for five live runs. Keep the pixels behind a poor read.
-    #[cfg(debug_assertions)]
-    let keep_crop = matched
-        .as_ref()
-        .is_none_or(|(_, score)| *score < CROP_KEEP_BELOW);
-    #[cfg(not(debug_assertions))]
-    let keep_crop = false;
+    let kept = settle_crop(
+        &crop,
+        &crate::reward_cards::CardRead {
+            text: &text,
+            matched: matched.as_ref().map(|(name, score)| (name.as_str(), *score)),
+            cards,
+            slot,
+            screen: (width, height),
+        },
+        crate::reward_cards::keep_if_on,
+        cfg!(debug_assertions),
+    );
     log::debug!(
         "[DEBUG-card] cards={cards} slot={slot} raw={text:?} match={matched:?} crop={}",
-        if keep_crop {
-            crop.display().to_string()
-        } else {
-            "-".to_owned()
-        }
+        kept.map_or_else(|| "-".to_owned(), |path| path.display().to_string())
     );
-    if !keep_crop {
-        let _ = std::fs::remove_file(&crop);
-    }
     if let Some(card) = matched.filter(|(_, score)| *score >= MATCH_FLOOR) {
         return Ok(card);
     }
@@ -621,6 +620,34 @@ fn read_slot(
         return Err((slot, BLANK_CARD));
     }
     Err((slot, "reward card text did not match the relic pool"))
+}
+
+/// What becomes of a read's crop: a poor read (no match, or a score under [`CROP_KEEP_BELOW`])
+/// whose text looks like a title is handed to `keep`, orbiter's developer option; a poor read it
+/// did not keep stays in the temp folder when `debug_keep` (a debug build) says so; every other
+/// crop is removed. A blank read (the background, or a slot outside the block) is never handed
+/// to `keep`: it holds no title to look at, only whatever the game showed there. Returns where
+/// the crop is kept, if anywhere.
+fn settle_crop(
+    crop: &Path,
+    read: &crate::reward_cards::CardRead<'_>,
+    keep: impl FnOnce(&Path, &crate::reward_cards::CardRead<'_>) -> Option<PathBuf>,
+    debug_keep: bool,
+) -> Option<PathBuf> {
+    let poor = read
+        .matched
+        .is_none_or(|(_, score)| score < CROP_KEEP_BELOW);
+    if poor
+        && reads_as_a_title(read.text)
+        && let Some(kept) = keep(crop, read)
+    {
+        return Some(kept);
+    }
+    if poor && debug_keep {
+        return Some(crop.to_owned());
+    }
+    let _ = std::fs::remove_file(crop);
+    None
 }
 
 /// Crop one region and OCR it. Returns the text and the crop, which the caller deletes. It is
@@ -1065,6 +1092,97 @@ mod tests {
     use crate::reward_capture::{CapturedFrame, FrameBackend, RectOrigin};
 
     use super::{clear_matched_rect, read_capture_candidates};
+
+    mod crops {
+        use std::path::{Path, PathBuf};
+        use std::time::SystemTime;
+
+        use super::super::settle_crop;
+        use crate::reward_cards::{CardRead, FOLDER, Keeper};
+
+        fn setup(name: &str) -> (PathBuf, PathBuf) {
+            let dir = std::env::temp_dir().join(format!(
+                "tennoscope-settle-crop-{name}-{}",
+                std::process::id()
+            ));
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(&dir).unwrap();
+            let crop = dir.join("crop.png");
+            image::GrayImage::from_pixel(60, 10, image::Luma([255]))
+                .save(&crop)
+                .unwrap();
+            (dir, crop)
+        }
+
+        fn read<'a>(text: &'a str, matched: Option<(&'a str, f32)>) -> CardRead<'a> {
+            CardRead {
+                text,
+                matched,
+                cards: 3,
+                slot: 1,
+                screen: (2560, 1440),
+            }
+        }
+
+        /// The developer option turned on, keeping into `folder`.
+        fn on(folder: &Path) -> impl FnOnce(&Path, &CardRead<'_>) -> Option<PathBuf> {
+            let folder = folder.to_owned();
+            move |crop, read| Keeper::default().keep(&folder, crop, read, SystemTime::now())
+        }
+
+        #[test]
+        fn switch_off_a_poor_reads_crop_is_removed() {
+            let (dir, crop) = setup("off");
+            let kept = settle_crop(&crop, &read("Forma Blueprnt", Some(("Forma Blueprint", 0.7))), |_, _| None, false);
+            assert!(kept.is_none());
+            assert!(!crop.exists());
+            std::fs::remove_dir_all(&dir).unwrap();
+        }
+
+        #[test]
+        fn switch_on_a_poor_read_is_kept_with_its_text_file() {
+            let (dir, crop) = setup("on");
+            let folder = dir.join(FOLDER);
+            let kept = settle_crop(&crop, &read("Wukong Prlme Chassls", None), on(&folder), false)
+                .expect("kept");
+            assert!(kept.starts_with(&folder) && kept.exists());
+            assert!(!crop.exists());
+            let text = std::fs::read_to_string(kept.with_extension("txt")).unwrap();
+            assert!(text.contains("raw: \"Wukong Prlme Chassls\"\nmatch: none\nscore: none\ncards: 3\nslot: 1\nscreen: 2560x1440\n"), "{text}");
+            std::fs::remove_dir_all(&dir).unwrap();
+        }
+
+        #[test]
+        fn switch_on_a_good_read_is_not_kept() {
+            let (dir, crop) = setup("good");
+            let folder = dir.join(FOLDER);
+            let kept = settle_crop(&crop, &read("Forma Blueprint", Some(("Forma Blueprint", 1.0))), on(&folder), false);
+            assert!(kept.is_none());
+            assert!(!crop.exists());
+            assert!(!folder.exists());
+            std::fs::remove_dir_all(&dir).unwrap();
+        }
+
+        #[test]
+        fn switch_on_a_blank_read_is_not_kept() {
+            let (dir, crop) = setup("blank");
+            let folder = dir.join(FOLDER);
+            let kept = settle_crop(&crop, &read("@D", None), on(&folder), false);
+            assert!(kept.is_none());
+            assert!(!crop.exists());
+            assert!(!folder.exists());
+            std::fs::remove_dir_all(&dir).unwrap();
+        }
+
+        #[test]
+        fn a_debug_build_with_the_switch_off_leaves_a_poor_crop_where_it_is() {
+            let (dir, crop) = setup("debug");
+            let kept = settle_crop(&crop, &read("@D", None), |_, _| None, true);
+            assert_eq!(kept.as_deref(), Some(crop.as_path()));
+            assert!(crop.exists());
+            std::fs::remove_dir_all(&dir).unwrap();
+        }
+    }
 
     /// A flat monitor capture, tagged so a frame can be traced back to the screen it came from.
     fn monitor(width: u32, height: u32, tag: u8) -> image::RgbaImage {

@@ -656,26 +656,32 @@
   "settings-game-1.webp": {
     "hash": "b3f92d18e30786b4",
     "w": 575,
-    "h": 505,
-    "bytes": 61438
+    "h": 506,
+    "bytes": 58444
   },
   "settings-game-2.webp": {
     "hash": "ccc995d75588eaf3",
     "w": 575,
-    "h": 278,
-    "bytes": 25012
+    "h": 279,
+    "bytes": 23334
   },
   "settings-game-3.webp": {
     "hash": "86075b186214b5fc",
     "w": 575,
-    "h": 505,
-    "bytes": 34610
+    "h": 506,
+    "bytes": 36550
   },
   "settings-game-4.webp": {
     "hash": "05285ba7b71bb6d3",
     "w": 575,
-    "h": 516,
-    "bytes": 56326
+    "h": 517,
+    "bytes": 55966
+  },
+  "settings-game-5.webp": {
+    "hash": "5364e5243b801548",
+    "w": 575,
+    "h": 246,
+    "bytes": 33428
   },
   "settings-trades-1.webp": {
     "hash": "b72f282aa7501dbe",
@@ -800,14 +806,14 @@
   "whats-new-1.webp": {
     "hash": "b804b6e3e2bd85af",
     "w": 989,
-    "h": 347,
-    "bytes": 27648
+    "h": 307,
+    "bytes": 23538
   },
   "whats-new-2.webp": {
-    "hash": "0a9c2b96b81ab502",
+    "hash": "4be3eece6db22e5a",
     "w": 989,
-    "h": 347,
-    "bytes": 45230
+    "h": 327,
+    "bytes": 47648
   },
   "wishlist-1.webp": {
     "hash": "725b62f623f1ed4a",

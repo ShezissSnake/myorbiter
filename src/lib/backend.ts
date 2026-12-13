@@ -302,6 +302,11 @@ export interface Settings {
   buildsFromNox: boolean;
   /** Record timings (Settings › Logs, lib/timing.ts): off unless switched on. */
   recordTimings: boolean;
+  /**
+   * Settings › Developer options: TennoScope keeps a picture of each reward card title that read
+   * poorly, in reward-cards under its data folder, for a week (sent to it with the overlay settings).
+   */
+  keepCardPictures: boolean;
   /** Updates: the release channel, a version put off with Later, the last check (core/updates.ts). */
   updates: UpdateSettings;
   /**
@@ -650,6 +655,7 @@ export const defaultSettings = (): Settings => ({
   buildsMaxAgeDays: DEFAULT_BUILDS_MAX_AGE_DAYS,
   buildsFromNox: true,
   recordTimings: false,
+  keepCardPictures: false,
   updates: defaultUpdates(),
   movedAside: null,
 });
@@ -1167,6 +1173,8 @@ export async function loadSettings(): Promise<Settings> {
     buildsFromNox: switchOf(raw, "buildsFromNox", base.buildsFromNox),
     // Off unless switched on.
     recordTimings: raw?.recordTimings === true,
+    // Off unless switched on.
+    keepCardPictures: raw?.keepCardPictures === true,
     // Settings from before updates: Stable, never checked. No settings object to read (no file at
     // all, a damaged one moved aside, JSON that isn't a settings object, or a file that couldn't be
     // read at all): no channel chosen yet, and the new-install rule settles it at the first check
@@ -1557,6 +1565,22 @@ export async function logFolders(dataDir: string): Promise<{ myorbiter: string |
   return inTauri ? invoke("log_folders", { dir: dataDir || null }) : { myorbiter: null, tennoscope: null };
 }
 
+/** A reward card read TennoScope kept (Settings › Developer options); `time` is UTC, `20261213T155058.123Z`. */
+export interface KeptCardRead {
+  time: string;
+  raw: string;
+  match: string | null;
+  score: number | null;
+  cards: number | null;
+  slot: number | null;
+  screen: string | null;
+}
+
+/** The newest 20 kept reward card reads and their folder, under TennoScope's data folder (none in a browser). */
+export async function keptCardReads(dataDir: string): Promise<{ folder: string | null; reads: KeptCardRead[] }> {
+  return inTauri ? invoke("kept_card_reads", { dir: dataDir || null }) : { folder: null, reads: [] };
+}
+
 /** Opens a log folder in the file manager. The app decides where it is (TennoScope's from the saved settings). */
 export async function openLogFolder(which: "myorbiter" | "tennoscope"): Promise<void> {
   if (inTauri) await invoke("open_log_folder", { which });
@@ -1882,9 +1906,10 @@ let overlayWrite: Promise<unknown> = Promise.resolve();
 /**
  * Your overlay settings, for TennoScope. Only the desktop app writes them. One at a time, in the
  * order they're made: the Rust side writes off the main thread, where two at once could finish
- * the wrong way round and leave TennoScope with settings already changed.
+ * the wrong way round and leave TennoScope with settings already changed. With them goes the
+ * developer option that keeps pictures of poorly read reward cards (`keepCardPictures`).
  */
-export function writeOverlayPrefs(prefs: OverlaySettings): Promise<void> {
+export function writeOverlayPrefs(prefs: OverlaySettings & { keepCardPictures: boolean }): Promise<void> {
   if (!inTauri) return Promise.resolve();
   const next = overlayWrite.catch(() => {}).then(() => invoke<void>("write_overlay_prefs", { prefs }));
   overlayWrite = next;

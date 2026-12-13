@@ -1372,6 +1372,24 @@ fn log_folders(dir: Option<String>) -> LogFolders {
     LogFolders { myorbiter: applog::dir().map(|p| p.display().to_string()), tennoscope: tennoscope.map(|p| p.display().to_string()) }
 }
 
+/// Settings › Developer options: the reward card reads TennoScope kept (newest first, at most
+/// 20) and the folder they are in, under the TennoScope data folder `dir` names (empty: its
+/// default). Read only; TennoScope keeps and removes them.
+#[derive(serde::Serialize)]
+struct KeptCardReads {
+    folder: Option<String>,
+    reads: Vec<myorbiter_data::reward_cards::KeptRead>,
+}
+
+#[tauri::command(async)]
+fn kept_card_reads(dir: Option<String>) -> KeptCardReads {
+    let Ok(data) = data_dir(dir) else {
+        return KeptCardReads { folder: None, reads: Vec::new() };
+    };
+    let folder = myorbiter_data::reward_cards::folder(&data);
+    KeptCardReads { reads: myorbiter_data::reward_cards::newest(&folder, 20), folder: Some(folder.display().to_string()) }
+}
+
 /// The first of TennoScope's log folders under its data folder `data` that exists.
 fn tennoscope_log_dir(data: &Path) -> Option<PathBuf> {
     myorbiter_data::reward_log::reward_log_dirs(data).into_iter().find(|p| p.is_dir())
@@ -1706,6 +1724,7 @@ pub fn run() {
             tennoscope_ask,
             log_line,
             log_folders,
+            kept_card_reads,
             open_log_folder,
             open_link,
             log_tail,

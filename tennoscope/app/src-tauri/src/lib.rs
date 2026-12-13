@@ -41,6 +41,7 @@ mod overlay_window;
 mod preferences;
 pub mod report;
 pub mod reward_capture;
+mod reward_cards;
 mod reward_log;
 mod reward_observer;
 mod reward_ocr;
@@ -1952,6 +1953,7 @@ fn initialize_runtime(app: &AppHandle) -> Result<SharedRuntime, Box<dyn std::err
     let setup = read_setup_status(&paths.setup).map_err(std::io::Error::other)?;
     let mut core = AppCore::open(&paths.database)?;
     keep_private(&app_data, &paths.database);
+    reward_cards::start(&app_data);
     let live_prices = MarketPriceCache::new();
     core.set_live_prices(live_prices.clone());
     Ok(Arc::new(Mutex::new(Runtime {
@@ -2335,6 +2337,8 @@ pub fn run() {
                         if let Some(status) = bridge_status(app.state::<SharedRuntime>().inner()) {
                             orbiter_bridge::publish_status(status);
                         }
+                        // orbiter's developer option turned off: its kept card pictures go.
+                        reward_cards::follow_switch();
                         std::thread::sleep(std::time::Duration::from_secs(3));
                     }
                 });
