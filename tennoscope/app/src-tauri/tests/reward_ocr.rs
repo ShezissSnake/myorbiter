@@ -364,13 +364,13 @@ fn a_16_10_screen_is_read_where_a_16_10_screen_actually_sits() {
     // a half-clipped crop, so only the score proves the geometry. Under the width-based geometry
     // the outer two cards read 0.85 and 0.75 here.
     //
-    // The floor is 0.85, the same value and for the same reason as the three-card test: it is deep
-    // in the gap between what the true crop reads and what misplaced geometry reads, so it still
-    // fails any drift of a fifth of a card (0.71-0.80 at +-48px, 0.90 at +-32px) while absorbing the
-    // difference between tesseract traineddata builds. Upstream's combined legacy+LSTM `tessdata`
-    // (what tesseract-data-eng ships) reads `2X Forma Blueprint` at 0.875 here where `tessdata_fast`
-    // clears 0.9; one character of OCR difference on a short name is worth ~0.06. 0.85 is a
-    // traineddata-independent geometry floor, so the test passes on every machine.
+    // The floor is 0.85, the same value and for the same reason as the three-card test: it sits in
+    // the gap between what the true crop reads and what misplaced geometry reads, while absorbing
+    // the difference between tesseract traineddata builds. With the title band ending above the
+    // highlighted card's frame, tesseract 5.5.5 with the combined legacy+LSTM `tessdata` (what
+    // tesseract-data-eng ships) reads all four cards here at 1.0. Before, when the band took in the
+    // frame line under the title, the same build read `2X Forma Blueprint` at 0.875; one character
+    // of OCR difference on a short name is worth ~0.06.
     for (name, score) in cards {
         assert!(score >= 0.85, "{name} read at only {score}");
     }
@@ -406,17 +406,21 @@ fn a_three_card_screen_is_read_where_a_three_card_screen_actually_sits() {
     // would pass against a crop that is half off the card. The score is what proves the geometry.
     //
     // 0.85 is the middle of a measured gap, not a tuned peak. All three cards read exactly here on
-    // tesseract 5.5.2, and every card of every other fixture does too bar the wrapped screen's
-    // speck at 0.954 -- but CI's tesseract 5.3.x differs by one character on `Burston Prime Stock`,
-    // and that name is 17 normalised characters, so one edit is already 0.944 and two are 0.895.
-    // 0.95 had room for neither.
+    // tesseract 5.5.2. On tesseract 5.5.5 Braton and Burston read 1.0 and `2X Forma Blueprint`
+    // 0.9375 (one letter, `r` read as `f`). CI's tesseract 5.3.x differs by one character on
+    // `Burston Prime Stock`, and that name is 17 normalised characters, so one edit is already
+    // 0.944 and two are 0.895. 0.95 had room for neither.
     //
-    // The other side of the gap is what misplaced geometry actually reads. Sweeping the crop
-    // sideways from the true position: 1.0 out to +-16px, 0.90 at +-32px, 0.71-0.80 at +-48px,
-    // 0.47-0.65 at +-64px, and the half-pitch 121px shift this test exists to catch reads 0.26-0.50
-    // across its three slots. So 0.85 still fails any drift of a fifth of a card width or more, at
-    // 0.35 clear of the failure it guards, while absorbing a two-character difference between OCR
-    // builds. It is also the line `CROP_KEEP_BELOW` already draws around an anomalous read.
+    // The other side of the gap is what misplaced geometry actually reads; the lowest card decides.
+    // On tesseract 5.5.2, sweeping the crop sideways from the true position read 1.0 out to +-16px,
+    // 0.90 at +-32px, 0.71-0.80 at +-48px and 0.47-0.65 at +-64px. On tesseract 5.5.5 the lowest
+    // card reads 0.94 at +-16px, 0.90-0.94 at +-32px, 0.65 at -48px and 0.65 at +64px, so the test
+    // fails a drift from 44px to the left and from 52px to the right. At +44px and +48px the lowest
+    // card, Braton, reads exactly 0.85 and passes: on 5.5.5 a fifth of a card to the right is not
+    // caught. The half-pitch 121px shift this test exists to catch reads 0.21-0.53 across its
+    // three slots on 5.5.5 (0.26-0.50 on 5.5.2), far below the line, while 0.85 still absorbs a
+    // two-character difference between OCR builds. It is also the line `CROP_KEEP_BELOW` already
+    // draws around an anomalous read.
     for (name, score) in cards {
         assert!(score >= 0.85, "{name} read at only {score}");
     }
