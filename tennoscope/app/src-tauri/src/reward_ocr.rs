@@ -113,11 +113,11 @@ pub fn card_block_width(cards: usize, height: u32) -> f32 {
 /// bright line at y=460, directly under it. Height 58 took that line in: thresholded, it became a
 /// rule under the title that Tesseract 5.5.5 merges into the letters, reading `2X Forma Blueprint`
 /// with three letters wrong (0.81) and leaving a one-character difference between OCR builds
-/// nowhere to go. Height 52 ends on y=459, after the last descender and
-/// before the frame, and since both edges are rounded down the band stays above the frame at
-/// every height. It also stays above the divider ornament further down. Thresholding cannot
-/// substitute for this: clipped pixels are not on the screen to be recovered, and pixels that are
-/// not the title cannot be told from it once they cross the cutoff.
+/// nowhere to go. Height 52 ends on y=459, after the last descender and before the frame, and
+/// since both edges are rounded down the band stays above the frame at every height. It also
+/// stays above the divider ornament further down. Thresholding cannot substitute for this:
+/// clipped pixels are not on the screen to be recovered, and pixels that are not the title cannot
+/// be told from it once they cross the cutoff.
 const TITLE_TOP: f32 = 408.0 / 1080.0;
 const TITLE_HEIGHT: f32 = 52.0 / 1080.0;
 
@@ -682,11 +682,11 @@ fn prepare_graded(
     let prepared = GrayImage::from_raw(width, height, prepared)
         .unwrap_or_else(|| GrayImage::new(width, height));
     // 300%, matching what `magick -resize` did: tesseract read the title band at its own 58px
-    // height poorly and at 174px exactly. ImageMagick's default filter is Mitchell, which `image` does not offer, so
-    // the replacement was swept over the eleven labelled fixture cards rather than guessed at:
-    // Nearest reads `Burston Prime Stock` at 0.89 and Triangle at 0.94, while CatmullRom and
-    // Lanczos3 both read every card exactly bar the wrapped screen's known speck at 0.954. Either
-    // of the last two would do; CatmullRom is the cheaper kernel.
+    // height poorly and at 174px exactly. ImageMagick's default filter is Mitchell, which `image`
+    // does not offer, so the replacement was swept over the eleven labelled fixture cards rather
+    // than guessed at: Nearest reads `Burston Prime Stock` at 0.89 and Triangle at 0.94, while
+    // CatmullRom and Lanczos3 both read every card exactly bar the wrapped screen's known speck at
+    // 0.954. Either of the last two would do; CatmullRom is the cheaper kernel.
     image::imageops::resize(
         &prepared,
         width * 3,
