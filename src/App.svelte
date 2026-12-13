@@ -849,11 +849,12 @@
   });
 
   // Your overlay settings, for TennoScope: written when they change, and once at start. The
-  // developer option that keeps pictures of poorly read reward cards goes with them.
+  // developer options that keep pictures of poorly read reward cards and raise TennoScope's log to
+  // its debug lines go with them (the second is always off at start, so the first write turns it off).
   let lastOverlay = "";
   $effect(() => {
     void overlayRetry;
-    const prefs = { ...$state.snapshot(settings.overlay), keepCardPictures: settings.keepCardPictures };
+    const prefs = { ...$state.snapshot(settings.overlay), keepCardPictures: settings.keepCardPictures, detailedLogging: settings.detailedLogging };
     const key = JSON.stringify(prefs);
     if (key === lastOverlay) return;
     lastOverlay = key;

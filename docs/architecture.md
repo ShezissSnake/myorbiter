@@ -78,7 +78,10 @@ What the app takes from `tennoscope/`, and the ways it does so:
   (`crates/myorbiter-data/src/lib.rs`), its log folder (`reward_log.rs`), and the notes beside
   the reward card pictures it keeps for Settings › Developer options (the `.txt` files in `reward-cards`,
   `reward_cards.rs`, through `kept_card_reads` in `lib.rs`; the switch goes to it as
-  `keepCardPictures` in `orbiter-overlay.json`).
+  `keepCardPictures` in `orbiter-overlay.json`). Detailed logging for one game session goes there as
+  `detailedLogging` too (always false when MyOrbiter starts); `tennoscope/app/src-tauri/src/reader_log.rs` lets TennoScope's
+  own debug lines into its log file while it is true and says the level back as `log_level` in its
+  status.
 - Shared files in the user's runtime folder (`bridge.rs`, `companion.rs`, `presence.rs`): it reads
   `tennoscope-status.json` and `tennoscope-reward-screen.json`; it writes `orbiter-reward-pick.json`,
   `orbiter-overlay.json`, `orbiter-riven-cycle.json`, `orbiter-relics.json` and `orbiter-presence.json`.

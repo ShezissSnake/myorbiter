@@ -308,6 +308,11 @@ export interface Settings {
    * poorly, in reward-cards under its data folder, for a week (sent to it with the overlay settings).
    */
   keepCardPictures: boolean;
+  /**
+   * Settings › Developer options: TennoScope's log keeps its own debug lines too (sent with the
+   * overlay settings). Always off when MyOrbiter starts: on for one game session at most.
+   */
+  detailedLogging: boolean;
   /** Updates: the release channel, a version put off with Later, the last check (core/updates.ts). */
   updates: UpdateSettings;
   /**
@@ -657,6 +662,7 @@ export const defaultSettings = (): Settings => ({
   buildsFromNox: true,
   recordTimings: false,
   keepCardPictures: false,
+  detailedLogging: false,
   updates: defaultUpdates(),
   movedAside: null,
 });
@@ -1176,6 +1182,8 @@ export async function loadSettings(): Promise<Settings> {
     recordTimings: raw?.recordTimings === true,
     // Off unless switched on.
     keepCardPictures: raw?.keepCardPictures === true,
+    // Never kept from one start to the next: Detailed logging lasts one game session.
+    detailedLogging: false,
     // Settings from before updates: Stable, never checked. No settings object to read (no file at
     // all, a damaged one moved aside, JSON that isn't a settings object, or a file that couldn't be
     // read at all): no channel chosen yet, and the new-install rule settles it at the first check
@@ -1928,9 +1936,10 @@ let overlayWrite: Promise<unknown> = Promise.resolve();
  * Your overlay settings, for TennoScope. Only the desktop app writes them. One at a time, in the
  * order they're made: the Rust side writes off the main thread, where two at once could finish
  * the wrong way round and leave TennoScope with settings already changed. With them goes the
- * developer option that keeps pictures of poorly read reward cards (`keepCardPictures`).
+ * developer options that keep pictures of poorly read reward cards (`keepCardPictures`) and raise
+ * TennoScope's log to its debug lines (`detailedLogging`).
  */
-export function writeOverlayPrefs(prefs: OverlaySettings & { keepCardPictures: boolean }): Promise<void> {
+export function writeOverlayPrefs(prefs: OverlaySettings & { keepCardPictures: boolean; detailedLogging: boolean }): Promise<void> {
   if (!inTauri) return Promise.resolve();
   const next = overlayWrite.catch(() => {}).then(() => invoke<void>("write_overlay_prefs", { prefs }));
   overlayWrite = next;

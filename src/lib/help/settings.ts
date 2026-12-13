@@ -243,8 +243,8 @@ const SETTINGS_GAME: Walkthrough = {
       title: "Developer options",
       lines: [
         "Folded until opened: tools for tracking down a fault, all off to start.",
-        "Keep pictures of reward cards that read poorly: the card's title strip only, for 7 days.",
-        "Kept on this computer, in TennoScope's data folder; turning it off removes them.",
+        "Keep pictures of reward cards that read poorly: title strips, for 7 days, on this computer.",
+        "Copy recent trades or diagnostics, or log in detail until MyOrbiter's next start. Nothing is sent.",
       ],
       shot: {
         open: "settings",
@@ -254,6 +254,7 @@ const SETTINGS_GAME: Walkthrough = {
         marks: [
           { at: `${DEV} details.dev > summary`, is: "n", n: 1, from: "corner" },
           { at: `${DEV} ${sw("settings.keep-card-pictures")}`, is: "n", n: 2, from: "corner" },
+          { at: `${DEV} ${sw("settings.detailed-logging")}`, is: "n", n: 3, from: "corner" },
         ],
       },
     },

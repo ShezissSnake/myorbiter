@@ -40,6 +40,7 @@ export const NEWS: NewsEntry[] = [
       { title: "What it read, listed", icon: { line: "list" }, text: "Under the switch, the newest 20 kept reads: when, what TennoScope read, the card it matched and how sure it was, with a button to copy the list and the folder's path to copy, to pass on with a report.", open: "settings#developer" },
       { title: "Copy recent trades", icon: { line: "list" }, text: "Copies the last 10 trades of the game session as MyOrbiter read them from the game's log: the log's own lines, with the other player's name written PLAYER, then each item as it was understood and the listing or auction it matched. It changes nothing.", open: "settings#developer" },
       { title: "Copy diagnostics", icon: { line: "list" }, text: "One button copies a short description of your setup to pass on with a report: MyOrbiter's version and channel, TennoScope's health, the sign-in scan's last counts, which game log is read, the screen's size and the system. No name, sign-in or address.", open: "settings#developer" },
+      { title: "Detailed logging for one game session", icon: { line: "list" }, text: "A switch that has TennoScope's log keep its step-by-step lines too, to look into a fault. It turns itself off the next time MyOrbiter starts.", open: "settings#developer" },
     ],
   },
   {

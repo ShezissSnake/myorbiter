@@ -1,7 +1,9 @@
 <script lang="ts">
   // Settings › Developer options, folded until opened: tools for finding what went wrong. Kept
   // pictures of reward card titles that read poorly (TennoScope keeps them, under its data folder,
-  // for a week; core/keptCards.ts words the list). Nothing here is sent anywhere.
+  // for a week; core/keptCards.ts words the list), Copy recent trades (core/recentTrades.ts), Copy
+  // diagnostics (core/diagnostics.ts) and Detailed logging for one game session (TennoScope's
+  // reader_log.rs; off again at MyOrbiter's next start). Nothing here is sent anywhere.
   import { diagnosticsEnv, keptCardReads, recentTrades, type KeptCardRead, type Settings } from "../backend";
   import Switch from "./Switch.svelte";
   import CopyButton from "./CopyButton.svelte";
@@ -91,7 +93,7 @@
 </script>
 
 <details class="dev" bind:open={shown}>
-  <summary class="hint">For tracking down a fault: {onConsole ? "nothing here on a console yet" : "pictures of reward cards that read poorly"}</summary>
+  <summary class="hint">For tracking down a fault: {onConsole ? "diagnostics to copy" : "pictures of reward cards that read poorly, recent trades, diagnostics, detailed logging"}</summary>
   <div class="in">
     {#if !onConsole}
       <Switch name="settings.keep-card-pictures" bind:on={settings.keepCardPictures} label="Keep pictures of reward cards that read poorly">
@@ -126,6 +128,9 @@
         </span>
         <CopyButton text={() => recentTradesText(trades, settings.market.sales, settings.market.rivenSold)} label="Copy recent trades" title="Put the last trades read from the game's log on the clipboard, with the other player's name as PLAYER" />
       </div>
+      <Switch name="settings.detailed-logging" bind:on={settings.detailedLogging} label="Detailed logging for one game session">
+        TennoScope's log also keeps its own step-by-step lines (what it read on each reward card, how its sign-in scan went), for this session only: it turns itself off the next time MyOrbiter starts. The log stays on this computer.
+      </Switch>
     {/if}
     <div class="row" data-field="settings.diagnostics">
       <span class="note">

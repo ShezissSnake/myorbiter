@@ -25,6 +25,22 @@ test("Keep pictures of reward cards that read poorly is off unless switched on",
   assert.equal(await as({}), false, "settings from before it: off");
 });
 
+test("Detailed logging is off by default and off again at every start, whatever was saved", async () => {
+  const { loadSettings, defaultSettings } = await import("../src/lib/backend");
+  assert.equal(defaultSettings().detailedLogging, false);
+  for (const saved of [{ detailedLogging: true }, { detailedLogging: false }, {}, { detailedLogging: "true" }]) {
+    (globalThis as { localStorage?: unknown }).localStorage = { getItem: () => JSON.stringify(saved) };
+    assert.equal((await loadSettings()).detailedLogging, false, JSON.stringify(saved));
+  }
+  // TennoScope gets it with the overlay settings, so the first write after a start turns it off there.
+  assert.match(src("src/App.svelte"), /detailedLogging: settings\.detailedLogging \};/);
+  const ts = src("tennoscope/app/src-tauri/src/reader_log.rs");
+  assert.match(ts, /pub const SWITCH_KEY: &str = "detailedLogging";/);
+  assert.match(src("tennoscope/app/src-tauri/src/lib.rs"), /file\.filter\(reader_log::file_keeps\)/);
+  assert.match(src("tennoscope/app/src-tauri/src/lib.rs"), /"log_level": reader_log::level_name\(\),/);
+  assert.match(src("src/lib/ui/DeveloperOptions.svelte"), /name="settings\.detailed-logging" bind:on=\{settings\.detailedLogging\} label="Detailed logging for one game session"/);
+});
+
 const read = (over: Partial<KeptCardRead> = {}): KeptCardRead => ({
   time: "20261213T155058.123Z",
   raw: "Forma\nBlueprlnt\n",
@@ -55,7 +71,7 @@ test("the copied list has a header and one read a line, newest first as given", 
 
 test("the switch goes to TennoScope with the overlay settings, under the name TennoScope reads", () => {
   const app = src("src/App.svelte");
-  assert.match(app, /const prefs = \{ \.\.\.\$state\.snapshot\(settings\.overlay\), keepCardPictures: settings\.keepCardPictures \};/);
+  assert.match(app, /const prefs = \{ \.\.\.\$state\.snapshot\(settings\.overlay\), keepCardPictures: settings\.keepCardPictures, detailedLogging: settings\.detailedLogging \};/);
   const tennoscope = src("tennoscope/app/src-tauri/src/reward_cards.rs");
   assert.match(tennoscope, /pub const SWITCH_KEY: &str = "keepCardPictures";/);
   assert.match(tennoscope, /pub const FOLDER: &str = "reward-cards";/);
