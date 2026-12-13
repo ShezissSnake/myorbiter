@@ -2,10 +2,11 @@
   // Settings › Developer options, folded until opened: tools for finding what went wrong. Kept
   // pictures of reward card titles that read poorly (TennoScope keeps them, under its data folder,
   // for a week; core/keptCards.ts words the list). Nothing here is sent anywhere.
-  import { keptCardReads, type KeptCardRead, type Settings } from "../backend";
+  import { keptCardReads, recentTrades, type KeptCardRead, type Settings } from "../backend";
   import Switch from "./Switch.svelte";
   import CopyButton from "./CopyButton.svelte";
   import { keptReadsText, keptTime, rawLine, scoreText } from "../core/keptCards";
+  import { recentTradesText, type RecentTrades } from "../core/recentTrades";
 
   let { settings = $bindable(), open, console: onConsole }: { settings: Settings; open: boolean; console: boolean } = $props();
 
@@ -13,6 +14,7 @@
   let shown = $state(false);
   let folder = $state<string | null>(null);
   let reads = $state<KeptCardRead[]>([]);
+  let trades = $state.raw<RecentTrades>({ session_start: null, trades: [] });
 
   // Read while the panel and the fold are open, and every 10 s then: TennoScope keeps new ones
   // during a fissure, and removes them all a few seconds after the switch goes off.
@@ -30,8 +32,19 @@
         },
         () => {},
       );
+    const loadTrades = () =>
+      recentTrades().then(
+        (r) => {
+          if (live) trades = r;
+        },
+        () => {},
+      );
     void load();
-    const t = setInterval(load, 10_000);
+    void loadTrades();
+    const t = setInterval(() => {
+      void load();
+      void loadTrades();
+    }, 10_000);
     return () => {
       live = false;
       clearInterval(t);
@@ -68,6 +81,13 @@
       {:else if settings.keepCardPictures}
         <p class="hint">None kept yet.</p>
       {/if}
+      <div class="row" data-field="settings.recent-trades">
+        <span class="note">
+          <span class="register">Recent trades</span>
+          Up to the last 10 trades of this game session as read from the game's log: its lines, then what MyOrbiter made of each item and the listing or auction it matched. The other player's name reads PLAYER. Changes nothing.
+        </span>
+        <CopyButton text={() => recentTradesText(trades, settings.market.sales, settings.market.rivenSold)} label="Copy recent trades" title="Put the last trades read from the game's log on the clipboard, with the other player's name as PLAYER" />
+      </div>
     {/if}
   </div>
 </details>
@@ -80,6 +100,7 @@
   .path { font-family: var(--face-register); font-size: .74rem; }
   .row { display: flex; align-items: center; justify-content: space-between; gap: .6rem; }
   .register { color: var(--gold-dim); }
+  .note { display: grid; gap: .2rem; font-size: .76rem; color: var(--platinum-deep); }
   .reads { width: 100%; border-collapse: collapse; font-size: .74rem; }
   .reads th { text-align: left; font-weight: 600; color: var(--platinum-dim); padding: .2rem .4rem .2rem 0; }
   .reads td { padding: .2rem .4rem .2rem 0; color: var(--platinum-deep); vertical-align: top; overflow-wrap: anywhere; }

@@ -958,6 +958,25 @@ async fn mission_state(app: tauri::AppHandle, path: Option<String>) -> Result<Op
     .map_err(|e| e.to_string())?
 }
 
+/// The newest ten trades of the game session, as the log follower last read them (Settings,
+/// Developer options, Copy recent trades): their log lines with the other player's name as
+/// PLAYER, and the session's start for their keys. Reads nothing new: the mission poll does.
+#[derive(serde::Serialize)]
+struct RecentTrades {
+    session_start: Option<i64>,
+    trades: Vec<myorbiter_data::ee_log::TradeLines>,
+}
+
+// Async: the mission poll holds the follower through a long first read; this waits off the
+// main thread.
+#[tauri::command(async)]
+fn recent_trades(app: tauri::AppHandle) -> RecentTrades {
+    let follower = app.state::<Mutex<LogFollower>>();
+    let follower = follower.lock().unwrap_or_else(|e| e.into_inner());
+    let state = &follower.state;
+    RecentTrades { session_start: state.session_start, trades: state.recent_trades(myorbiter_data::ee_log::TRADE_LINES_KEPT) }
+}
+
 /// Every relic reward screen TennoScope has read, from its own log files (the current one and
 /// the ones it rotated out), oldest first: the history behind Stats' relic runs. With `since`, the
 /// key of the page's last pass: nothing is read, and no screens come back, when no log file's
@@ -1725,6 +1744,7 @@ pub fn run() {
             log_line,
             log_folders,
             kept_card_reads,
+            recent_trades,
             open_log_folder,
             open_link,
             log_tail,

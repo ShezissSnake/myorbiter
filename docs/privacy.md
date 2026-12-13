@@ -131,7 +131,9 @@ From the log MyOrbiter takes:
 - from private chats, only the name of each player a private chat tab opens with (yours or theirs),
   never what is written;
 - from each trade that goes through: the other player's name, the items on both sides (with rank
-  and count) and the platinum each way.
+  and count) and the platinum each way; for the newest 10, also the log's own lines of the trade,
+  in memory only, for *Copy recent trades* (Settings, Developer options): they leave the reading
+  only with the other player's name written `PLAYER`, and only by your click, to the clipboard.
 
 The log's first 4 KB (which hold the game's command line, your user name and computer name) stay in
 memory to notice a new game session; they're never saved or sent. The log's location goes into

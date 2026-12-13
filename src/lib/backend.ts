@@ -18,6 +18,7 @@ import type { RivenAuction, RivenMeta, RivenRaw, RivenSnap } from "./core/rivens
 import { rivenSoldOf, type RivenSold } from "./core/rivenSold";
 import { soldOutOf, type SoldOut } from "./core/soldOut";
 import type { ImprintRaw } from "./core/imprints";
+import type { RecentTrades } from "./core/recentTrades";
 import { salesOf, tradesOf } from "./core/saleLog";
 import { gameStateOf, gearOf, noticesOf, relicRunsOf, rivenWatchOf, rivensOf, valueHistoryOf } from "./core/savedGame";
 import type { GearCopy } from "./core/notNeeded";
@@ -1579,6 +1580,14 @@ export interface KeptCardRead {
 /** The newest 20 kept reward card reads and their folder, under TennoScope's data folder (none in a browser). */
 export async function keptCardReads(dataDir: string): Promise<{ folder: string | null; reads: KeptCardRead[] }> {
   return inTauri ? invoke("kept_card_reads", { dir: dataDir || null }) : { folder: null, reads: [] };
+}
+
+/**
+ * The newest ten trades of the game session as the log follower last read them, with their log
+ * lines and the other player's name as PLAYER (core/recentTrades.ts; none in a browser).
+ */
+export async function recentTrades(): Promise<RecentTrades> {
+  return inTauri ? invoke("recent_trades") : { session_start: null, trades: [] };
 }
 
 /** Opens a log folder in the file manager. The app decides where it is (TennoScope's from the saved settings). */
