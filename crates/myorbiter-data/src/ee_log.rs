@@ -121,6 +121,37 @@ pub fn mask_partner(line: &str) -> String {
     format!("{}{PLAYER}{}", &line[..start], &line[end..])
 }
 
+/// What stands for a line of a trade whose dialog has no "and will receive from " divider: with no
+/// divider the other player's name can't be told from an item, so such a line is not shown.
+pub const LINE_LEFT_OUT: &str = "(line left out: the trade's divider was not found)";
+
+/// A trade's lines as Copy recent trades shows them, `partner` being the name read from them:
+/// - the divider line: the parsed name written `PLAYER` wherever it is (a name holding
+///   " the following:" too), then whatever follows the divider (`mask_partner`);
+/// - the log's own lines (`[Info]`, `.lua`): the parsed name written `PLAYER` wherever it is;
+/// - an item line: as it is, so an item that carries the same name keeps it;
+/// - when no line holds the divider, every line that isn't the log's own is left out
+///   (`LINE_LEFT_OUT`): the name could be in any of them.
+pub fn mask_trade_lines(lines: &[String], partner: &str) -> Vec<String> {
+    let partner = partner.trim();
+    let named = |line: &str| if partner.is_empty() { line.to_string() } else { line.replace(partner, PLAYER) };
+    let has_divider = lines.iter().any(|l| l.contains(TRADE_DIVIDER));
+    lines
+        .iter()
+        .map(|line| {
+            if line.contains(TRADE_DIVIDER) {
+                mask_partner(&named(line))
+            } else if line.contains("[Info]") || line.contains(".lua") {
+                named(line)
+            } else if has_divider {
+                line.clone()
+            } else {
+                LINE_LEFT_OUT.to_string()
+            }
+        })
+        .collect()
+}
+
 /// One mission of this game session, as the log tells it.
 #[derive(Clone, Debug, Default, Serialize, PartialEq)]
 pub struct MissionEntry {
@@ -378,7 +409,7 @@ impl MissionState {
             .map(|t| TradeLines {
                 uptime: t.uptime,
                 at: t.at,
-                lines: t.lines.iter().map(|l| mask_partner(l)).collect(),
+                lines: mask_trade_lines(&t.lines, &t.partner),
                 offered: t.offered.clone(),
                 received: t.received.clone(),
                 platinum_offered: t.platinum_offered,
@@ -834,6 +865,34 @@ and will receive from Buyer1\u{E000} the following:\n\
         // A name the line cuts off is hidden to the line's end.
         assert_eq!(mask_partner("and will receive from Someone"), "and will receive from PLAYER");
         assert_eq!(mask_partner("Platinum x 5"), "Platinum x 5");
+    }
+
+    #[test]
+    fn the_parsed_name_is_hidden_on_the_dialog_lines_and_a_trade_without_a_divider_shows_no_name_line() {
+        let lines = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        // A name that itself holds " the following:" leaves no tail on the divider line.
+        let odd = mask_trade_lines(
+            &lines(&[
+                "1.0 Script [Info]: Dialog.lua: Dialog::CreateOkCancel(description=Are you sure you want to accept this trade? You are offering:",
+                "Forma Blueprint",
+                "and will receive from Odd the following:Name the following:",
+                "Platinum x 5",
+                "2.0 Script [Info]: Dialog.lua: thanks Odd the following:Name",
+            ]),
+            "Odd the following:Name",
+        );
+        assert_eq!(odd[2], "and will receive from PLAYER the following:");
+        assert_eq!(odd[4], "2.0 Script [Info]: Dialog.lua: thanks PLAYER");
+        assert!(odd.iter().all(|l| !l.contains("Odd")), "{odd:?}");
+        assert_eq!(odd[1], "Forma Blueprint");
+        // No divider anywhere: the lines that could hold the name are left out, the log's own kept.
+        let bare = mask_trade_lines(
+            &lines(&["1.0 Script [Info]: Dialog.lua: Dialog::CreateOkCancel(description=Are you sure you want to accept this trade? You are offering:", "Forma Blueprint", "SomeTrader", "Platinum x 5"]),
+            "",
+        );
+        assert_eq!(bare[0], "1.0 Script [Info]: Dialog.lua: Dialog::CreateOkCancel(description=Are you sure you want to accept this trade? You are offering:");
+        assert_eq!(&bare[1..], &[LINE_LEFT_OUT, LINE_LEFT_OUT, LINE_LEFT_OUT]);
+        assert!(bare.iter().all(|l| !l.contains("SomeTrader")));
     }
 
     #[test]

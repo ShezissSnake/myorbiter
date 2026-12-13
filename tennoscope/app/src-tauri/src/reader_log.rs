@@ -2,12 +2,16 @@
 //! on, a release build's log file also keeps TennoScope's own debug lines (the reward screen
 //! reader's `[DEBUG-card]`, `[DEBUG-capture]`, `[DEBUG-recognition]` and the game reader's), which
 //! it otherwise trims to Info. A debug build keeps them always.
-//! The switch comes in orbiter's overlay settings (`detailedLogging`), read at start and every few
-//! seconds with the status; orbiter turns it off at its own next start. Missing or not `true`:
-//! off. The level in use goes back in the status file (`log_level`), for orbiter's Copy
+//! The switch comes in orbiter's overlay settings (`detailedLogging`), read every few seconds
+//! with the status; orbiter turns it off at its own next start. Missing or not `true`: off.
+//! TennoScope's own start counts as a new session too: the settings it finds then (left from an
+//! earlier one) keep it off, until orbiter writes them again. The level in use goes back in the status file (`log_level`), for orbiter's Copy
 //! diagnostics.
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{
+    Mutex,
+    atomic::{AtomicBool, Ordering},
+};
 
 /// The key in orbiter's overlay settings.
 pub const SWITCH_KEY: &str = "detailedLogging";
@@ -22,9 +26,33 @@ fn switch_in(prefs: Option<&serde_json::Value>) -> bool {
     prefs.and_then(|p| p.get(SWITCH_KEY)).and_then(serde_json::Value::as_bool) == Some(true)
 }
 
-/// Reads orbiter's switch again: at start, and with each status.
+/// The overlay settings as they were when TennoScope started, until orbiter writes others.
+static AT_START: Mutex<Option<Option<serde_json::Value>>> = Mutex::new(None);
+
+/// At TennoScope's start: off, whatever the settings left from an earlier session say.
+pub fn start() {
+    if let Ok(mut at_start) = AT_START.lock() {
+        *at_start = Some(crate::orbiter_bridge::overlay_prefs());
+    }
+    DETAILED.store(false, Ordering::Relaxed);
+}
+
+/// Whether the switch is on: off while the settings are still the ones found at start.
+fn on_now(at_start: &mut Option<Option<serde_json::Value>>, prefs: Option<serde_json::Value>) -> bool {
+    if at_start.as_ref().is_some_and(|first| *first == prefs) {
+        return false;
+    }
+    *at_start = None;
+    switch_in(prefs.as_ref())
+}
+
+/// Reads orbiter's switch again, with each status.
 pub fn follow_switch() {
-    let on = switch_in(crate::orbiter_bridge::overlay_prefs().as_ref());
+    let prefs = crate::orbiter_bridge::overlay_prefs();
+    let on = match AT_START.lock() {
+        Ok(mut at_start) => on_now(&mut at_start, prefs),
+        Err(_) => false,
+    };
     if DETAILED.swap(on, Ordering::Relaxed) != on {
         log::info!("[reader-log] TennoScope logs at {} (orbiter's Detailed logging)", if on { "debug" } else { "info" });
     }
@@ -58,6 +86,21 @@ pub fn level_name() -> &'static str {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn the_settings_found_at_start_keep_it_off_until_orbiter_writes_new_ones() {
+        let left = Some(json!({ "detailedLogging": true, "scale": 1 }));
+        let mut at_start = Some(left.clone());
+        assert!(!on_now(&mut at_start, left.clone()));
+        assert!(!on_now(&mut at_start, left.clone()), "still the same file");
+        // orbiter wrote again (its start turns it off), then the player turned it on.
+        assert!(!on_now(&mut at_start, Some(json!({ "detailedLogging": false, "scale": 1 }))));
+        assert!(at_start.is_none());
+        assert!(on_now(&mut at_start, left.clone()));
+        // No file at start, then one that says true: written after the start, so followed.
+        let mut at_start = Some(None);
+        assert!(on_now(&mut at_start, left));
+    }
 
     #[test]
     fn the_switch_is_on_only_when_orbiter_says_true() {

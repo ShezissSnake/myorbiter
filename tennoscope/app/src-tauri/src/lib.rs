@@ -1959,7 +1959,7 @@ fn initialize_runtime(app: &AppHandle) -> Result<SharedRuntime, Box<dyn std::err
     let mut core = AppCore::open(&paths.database)?;
     keep_private(&app_data, &paths.database);
     reward_cards::start(&app_data);
-    reader_log::follow_switch();
+    reader_log::start();
     let live_prices = MarketPriceCache::new();
     core.set_live_prices(live_prices.clone());
     Ok(Arc::new(Mutex::new(Runtime {

@@ -1937,13 +1937,23 @@ let overlayWrite: Promise<unknown> = Promise.resolve();
  * order they're made: the Rust side writes off the main thread, where two at once could finish
  * the wrong way round and leave TennoScope with settings already changed. With them goes the
  * developer options that keep pictures of poorly read reward cards (`keepCardPictures`) and raise
- * TennoScope's log to its debug lines (`detailedLogging`).
+ * TennoScope's log to its debug lines (`detailedLogging`); see overlayPrefsOf.
  */
-export function writeOverlayPrefs(prefs: OverlaySettings & { keepCardPictures: boolean; detailedLogging: boolean }): Promise<void> {
+export function writeOverlayPrefs(prefs: OverlaySettings & { keepCardPictures?: boolean; detailedLogging: boolean }): Promise<void> {
   if (!inTauri) return Promise.resolve();
   const next = overlayWrite.catch(() => {}).then(() => invoke<void>("write_overlay_prefs", { prefs }));
   overlayWrite = next;
   return next;
+}
+
+/**
+ * What goes in the overlay settings file. `detailedLogging` always, so the first write after a
+ * start turns it off. `keepCardPictures` only once the saved settings were read (`trusted`):
+ * before that, or when the file couldn't be read, the default `false` would have TennoScope
+ * remove every kept picture, so the key is left out, which TennoScope takes as saying nothing.
+ */
+export function overlayPrefsOf(overlay: OverlaySettings, keepCardPictures: boolean, detailedLogging: boolean, trusted: boolean): OverlaySettings & { keepCardPictures?: boolean; detailedLogging: boolean } {
+  return trusted ? { ...overlay, keepCardPictures, detailedLogging } : { ...overlay, detailedLogging };
 }
 
 /** A riven cycle for TennoScope to show over the game (see core/rivens.ts, cycleOverlay). */

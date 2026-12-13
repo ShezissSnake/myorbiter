@@ -33,7 +33,7 @@ test("Detailed logging is off by default and off again at every start, whatever 
     assert.equal((await loadSettings()).detailedLogging, false, JSON.stringify(saved));
   }
   // TennoScope gets it with the overlay settings, so the first write after a start turns it off there.
-  assert.match(src("src/App.svelte"), /detailedLogging: settings\.detailedLogging \};/);
+  assert.match(src("src/App.svelte"), /overlayPrefsOf\(\$state\.snapshot\(settings\.overlay\), settings\.keepCardPictures, settings\.detailedLogging, /);
   const ts = src("tennoscope/app/src-tauri/src/reader_log.rs");
   assert.match(ts, /pub const SWITCH_KEY: &str = "detailedLogging";/);
   assert.match(src("tennoscope/app/src-tauri/src/lib.rs"), /file\.filter\(reader_log::file_keeps\)/);
@@ -69,9 +69,25 @@ test("the copied list has a header and one read a line, newest first as given", 
   ]);
 });
 
+test("kept pictures are said to TennoScope only once the saved settings were read; detailed logging always", async () => {
+  const { overlayPrefsOf, defaultSettings } = await import("../src/lib/backend");
+  const overlay = defaultSettings().overlay;
+  // At mount, before loadSettings, or with a settings file that couldn't be read: the default
+  // (off) is never sent, so TennoScope keeps the pictures; detailed logging goes, off.
+  const early = overlayPrefsOf(overlay, false, false, false);
+  assert.equal("keepCardPictures" in early, false);
+  assert.equal(early.detailedLogging, false);
+  assert.equal(JSON.parse(JSON.stringify(early)).keepCardPictures, undefined);
+  // Read: both, as they are.
+  assert.deepEqual(overlayPrefsOf(overlay, true, true, true), { ...overlay, keepCardPictures: true, detailedLogging: true });
+  assert.equal(overlayPrefsOf(overlay, false, false, true).keepCardPictures, false);
+  // A missing key is "say nothing" to TennoScope: it neither keeps nor removes.
+  assert.match(src("tennoscope/app/src-tauri/src/reward_cards.rs"), /fn switch_in\(prefs: Option<&serde_json::Value>\) -> Option<bool>/);
+});
+
 test("the switch goes to TennoScope with the overlay settings, under the name TennoScope reads", () => {
   const app = src("src/App.svelte");
-  assert.match(app, /const prefs = \{ \.\.\.\$state\.snapshot\(settings\.overlay\), keepCardPictures: settings\.keepCardPictures, detailedLogging: settings\.detailedLogging \};/);
+  assert.match(app, /const prefs = overlayPrefsOf\(\$state\.snapshot\(settings\.overlay\), settings\.keepCardPictures, settings\.detailedLogging, settingsLoaded && untrack\(\(\) => settingsUnreadableWhy\(\)\) == null\);/);
   const tennoscope = src("tennoscope/app/src-tauri/src/reward_cards.rs");
   assert.match(tennoscope, /pub const SWITCH_KEY: &str = "keepCardPictures";/);
   assert.match(tennoscope, /pub const FOLDER: &str = "reward-cards";/);
@@ -145,7 +161,7 @@ test("a trade with no clock reads its uptime", () => {
 test("the backend hides the other player's name, and the page's polled state carries no line", () => {
   const ee = src("crates/myorbiter-data/src/ee_log.rs");
   assert.match(ee, /#\[serde\(skip\)\]\s*pub lines: Vec<String>/);
-  assert.match(ee, /lines: t\.lines\.iter\(\)\.map\(\|l\| mask_partner\(l\)\)/);
+  assert.match(ee, /lines: mask_trade_lines\(&t\.lines, &t\.partner\),/);
   const tauri = src("src-tauri/src/lib.rs");
   assert.match(tauri, /fn recent_trades\(/);
   assert.match(src("src/lib/ui/DeveloperOptions.svelte"), /label="Copy recent trades"/);

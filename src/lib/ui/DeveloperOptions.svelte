@@ -136,7 +136,7 @@
     <div class="row" data-field="settings.diagnostics">
       <span class="note">
         <span class="register">Diagnostics</span>
-        MyOrbiter's version and channel, TennoScope's health, the sign-in scan's last counts, which game log is read (your home folder written ~, your account name &lt;user&gt;), the screen's size and the system. No name, sign-in or address.
+        MyOrbiter's version and channel, TennoScope's health, the sign-in scan's last counts, which game log is read (your home folder written ~, your account name &lt;user&gt;), the screen's size and the system. It holds no sign-in; a name inside a longer folder name stays, so read it before you pass it on.
       </span>
       <CopyButton text={diagnostics} label="Copy diagnostics" title="Put a short description of this setup on the clipboard, to pass on with a report" />
     </div>

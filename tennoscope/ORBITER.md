@@ -32,7 +32,7 @@ a reward card it read poorly in `reward-cards` in its data folder while orbiter'
 says so (`keepCardPictures` in orbiter's overlay settings; at most 200, for 7 days, all removed when
 the option goes off; `app/src-tauri/src/reward_cards.rs`), lets its own crates' debug lines into a
 release build's log file while orbiter's Detailed logging is on (`detailedLogging`, off again at
-orbiter's next start; `app/src-tauri/src/reader_log.rs`, the level back as `log_level` in its
+orbiter's next start and at TennoScope's own start until orbiter writes its settings again; `app/src-tauri/src/reader_log.rs`, the level back as `log_level` in its
 status), makes the overlay visible
 on Windows, and bundles Tesseract and the licences in the Linux build; beside the Windows build's
 Tesseract it ships the texts of the GNU Lesser, Library and General Public Licenses its DLLs are

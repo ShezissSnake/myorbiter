@@ -48,6 +48,7 @@
     rewardScreens,
     writeRewardPick,
     writeOverlayPrefs,
+    overlayPrefsOf,
     writeRivenCycle,
     setRivenKey,
     market,
@@ -854,7 +855,8 @@
   let lastOverlay = "";
   $effect(() => {
     void overlayRetry;
-    const prefs = { ...$state.snapshot(settings.overlay), keepCardPictures: settings.keepCardPictures, detailedLogging: settings.detailedLogging };
+    // Kept pictures only once the saved settings were read: the default (off) would empty them.
+    const prefs = overlayPrefsOf($state.snapshot(settings.overlay), settings.keepCardPictures, settings.detailedLogging, settingsLoaded && untrack(() => settingsUnreadableWhy()) == null);
     const key = JSON.stringify(prefs);
     if (key === lastOverlay) return;
     lastOverlay = key;

@@ -3,7 +3,8 @@
 // (the states, not their messages), the sign-in scan's last counts line (counts only: any part
 // that is not a plain count is left out), the game log read (the home folder as ~ and the account
 // name as <user> elsewhere, done by the backend), the screen's size, and the system's name and
-// kernel. No player or account name, no sign-in, no network address: nothing else is read into it.
+// kernel. No sign-in, player name or network address is read into it; the account name is hidden
+// only where it is a whole folder name in the path (applog::path_for_diagnostics).
 
 export interface DiagnosticsInput {
   /** versionLine(): "0.14.0 · Beta". */

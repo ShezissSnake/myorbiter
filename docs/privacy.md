@@ -133,7 +133,9 @@ From the log MyOrbiter takes:
 - from each trade that goes through: the other player's name, the items on both sides (with rank
   and count) and the platinum each way; for the newest 10, also the log's own lines of the trade,
   in memory only, for *Copy recent trades* (Settings, Developer options): they leave the reading
-  only with the other player's name written `PLAYER`, and only by your click, to the clipboard.
+  only with the other player's name written `PLAYER` (on the dialog's lines; when a trade's lines
+  lack the line that names the player, every line but the log's own is left out), and only by
+  your click, to the clipboard.
 
 The log's first 4 KB (which hold the game's command line, your user name and computer name) stay in
 memory to notice a new game session; they're never saved or sent. The log's location goes into
@@ -685,7 +687,9 @@ by you, and offers it to the desktop again the next time *Allow screen capture* 
   location with your home folder written `~` and your account name written `<user>` wherever else
   it is a folder's name (another drive or mount), the screen's size, and the system's name, kernel
   version (Linux: `/proc/sys/kernel/osrelease`, which names no computer) and architecture. No
-  player or account name, sign-in or network address.
+  sign-in, player name or network address is read into it. The account name is hidden only where
+  it is a whole folder's name: inside a longer folder name (`name-games`), in a network share's
+  host or in a custom kernel's release it would stay, so read the text before you pass it on.
 - CSV exports go to your Downloads folder as `myorbiter-<what>-<date>.csv`, never over an existing
   file.
 - The window's own storage (kept by the system web view) remembers the cards or rows layout of each
