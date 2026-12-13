@@ -97,6 +97,9 @@ const FIELDS: Record<string, (v: unknown) => boolean> = {
   imprints: (v) => v === null || Array.isArray(v),
   gear: (v) => v === null || every(v, gearCopy),
   consumed_suits: (v) => v === null || every(v, str),
+  // For Copy diagnostics: counts only (core/diagnostics.ts keeps only its counts again), and a level.
+  sign_in_scan: (v) => v === null || (typeof v === "string" && v.length <= 1000),
+  log_level: (v) => v === "debug" || v === "info",
 };
 
 /** Calls `log` with each key the first time it comes, and never again. */

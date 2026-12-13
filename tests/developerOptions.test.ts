@@ -8,6 +8,7 @@ import { keptReadsText, keptTime, rawLine, scoreText } from "../src/lib/core/kep
 import type { KeptCardRead, Sale } from "../src/lib/backend";
 import { matchOf, PLAYER, recentTradesText, tradeTime, type TradeLines } from "../src/lib/core/recentTrades";
 import type { RivenSold } from "../src/lib/core/rivenSold";
+import { diagnosticsText, scanCounts } from "../src/lib/core/diagnostics";
 
 const src = (f: string) => readFileSync(new URL(`../${f}`, import.meta.url), "utf8");
 
@@ -132,4 +133,62 @@ test("the backend hides the other player's name, and the page's polled state car
   const tauri = src("src-tauri/src/lib.rs");
   assert.match(tauri, /fn recent_trades\(/);
   assert.match(src("src/lib/ui/DeveloperOptions.svelte"), /label="Copy recent trades"/);
+});
+
+// Copy diagnostics: made-up inputs, with secrets planted where a careless text would pick them up.
+const SCAN = "[authorization] regions=3 sampled_bytes=4096 exhaustive=true url_pairs=1 url_max_copies=1 url_overflowed=false login_pairs=1 login_overflowed=false zero_reads=wa:1/0/4096,wf:0/0/0,an:0/0/0,fb:0/0/0,inert:0/0/0,guard:0/0/0";
+const LOG = "~/.local/share/Steam/steamapps/compatdata/230410/pfx/drive_c/users/steamuser/AppData/Local/Warframe/EE.log";
+
+test("Copy diagnostics says what it names and nothing else", () => {
+  const text = diagnosticsText({
+    version: "0.14.0 · Beta",
+    health: {
+      game_reader: { state: "healthy", message: "signed in as SomePlayer", last_success: "2026-12-13T10:00:00Z" },
+      market: { state: "degraded", message: "token abcdef0123456789abcdef01 from 203.0.113.7", last_success: null },
+    } as unknown as Record<string, { state: string }>,
+    scan: SCAN,
+    readerLog: "info",
+    log: LOG,
+    screen: { width: 1280, height: 720, scale: 2 },
+    os: "Fedora Linux 43",
+    kernel: "6.17.4-200.fc43.x86_64",
+    arch: "x86_64",
+  });
+  assert.equal(
+    text,
+    [
+      "MyOrbiter 0.14.0 · Beta",
+      "TennoScope: game_reader=healthy market=degraded",
+      `Sign-in scan: ${SCAN}`,
+      "TennoScope logs at: info",
+      `Game log: ${LOG}`,
+      "Screen: 2560x1440 (scale 2)",
+      "System: Fedora Linux 43, x86_64, kernel 6.17.4-200.fc43.x86_64",
+    ].join("\n"),
+  );
+  for (const secret of ["SomePlayer", "abcdef0123456789abcdef01", "203.0.113.7", "token", "signed in"]) assert.ok(!text.includes(secret), secret);
+});
+
+test("the scan line keeps only its counts, and a state only its word", () => {
+  assert.equal(scanCounts(SCAN), SCAN);
+  assert.equal(scanCounts("[authorization] regions=3 account=5f1a2b3c4d5e6f7a8b9c0d1e token=abc nonce=123456789012345678x login_pairs=1"), "[authorization] regions=3 login_pairs=1 (3 parts left out)");
+  assert.equal(scanCounts(null), null);
+  assert.equal(scanCounts("  "), null);
+  const text = diagnosticsText({ version: "v", health: { odd: { state: "Healthy 203.0.113.7" } }, scan: undefined, readerLog: undefined, log: null, screen: null, os: "windows", kernel: null, arch: "x86_64" });
+  assert.ok(text.includes("TennoScope: odd=?"), text);
+  assert.ok(text.includes("Sign-in scan: none this run"), text);
+  assert.ok(!text.includes("logs at"), text);
+  assert.ok(!text.includes("203.0.113.7"), text);
+});
+
+test("TennoScope's report passes the scan line and the level to the page, in their shapes only", async () => {
+  const { reportOf } = await import("../src/lib/core/tsReport");
+  const base = { at: 1, game_running: false, setup: {}, health: {}, last_error: null };
+  const r = reportOf({ ...base, sign_in_scan: SCAN, log_level: "debug" });
+  assert.equal(r?.sign_in_scan, SCAN);
+  assert.equal(r?.log_level, "debug");
+  const odd = reportOf({ ...base, sign_in_scan: 5, log_level: "trace" });
+  assert.equal(odd?.sign_in_scan, undefined);
+  assert.equal(odd?.log_level, undefined);
+  assert.match(src("tennoscope/app/src-tauri/src/lib.rs"), /"sign_in_scan": warframe_acquisition::last_scan_line\(\),/);
 });

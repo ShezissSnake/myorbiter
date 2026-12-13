@@ -977,6 +977,45 @@ fn recent_trades(app: tauri::AppHandle) -> RecentTrades {
     RecentTrades { session_start: state.session_start, trades: state.recent_trades(myorbiter_data::ee_log::TRADE_LINES_KEPT) }
 }
 
+/// What Copy diagnostics says about where MyOrbiter runs (Settings, Developer options): the
+/// system's name, its kernel's version, the architecture, and the game log read with the home
+/// folder written `~`. Nothing else: no host name, no user name, no address.
+#[derive(serde::Serialize)]
+struct DiagnosticsEnv {
+    os: String,
+    kernel: Option<String>,
+    arch: &'static str,
+    log: Option<String>,
+}
+
+#[tauri::command(async)]
+fn diagnostics_env(log: Option<String>) -> DiagnosticsEnv {
+    DiagnosticsEnv {
+        os: timing::os_name(),
+        kernel: kernel_version(),
+        arch: std::env::consts::ARCH,
+        log: log.map(|p| applog::home_as_tilde(&p)),
+    }
+}
+
+/// The kernel's release (`6.17.4-arch1-1`), from `/proc/sys/kernel/osrelease`: only that file,
+/// which holds no host name, cut to letters, digits and a little punctuation. None elsewhere.
+fn kernel_version() -> Option<String> {
+    #[cfg(target_os = "linux")]
+    {
+        let raw = std::fs::read_to_string("/proc/sys/kernel/osrelease").ok()?;
+        return kernel_word(&raw);
+    }
+    #[allow(unreachable_code)]
+    None
+}
+
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+fn kernel_word(raw: &str) -> Option<String> {
+    let clean: String = raw.trim().chars().filter(|c| c.is_ascii_alphanumeric() || ".-_+".contains(*c)).take(64).collect();
+    (!clean.is_empty()).then_some(clean)
+}
+
 /// Every relic reward screen TennoScope has read, from its own log files (the current one and
 /// the ones it rotated out), oldest first: the history behind Stats' relic runs. With `since`, the
 /// key of the page's last pass: nothing is read, and no screens come back, when no log file's
@@ -1745,6 +1784,7 @@ pub fn run() {
             log_folders,
             kept_card_reads,
             recent_trades,
+            diagnostics_env,
             open_log_folder,
             open_link,
             log_tail,
@@ -1932,6 +1972,27 @@ pub(crate) mod test_http {
 
 #[cfg(test)]
 mod tests {
+
+    /// Copy diagnostics: the kernel's release only, cut to its own characters; the game log with
+    /// the home folder written `~`, as a Linux path and as Proton writes the same folder.
+    #[test]
+    fn diagnostics_give_the_kernel_and_the_log_without_the_home_folder() {
+        assert_eq!(super::kernel_word("6.17.4-arch1-1\n").as_deref(), Some("6.17.4-arch1-1"));
+        assert_eq!(super::kernel_word("6.1 <x>\n").as_deref(), Some("6.1x"));
+        assert_eq!(super::kernel_word(" \n"), None);
+        let home = "/home/examplehome";
+        let log = "/home/examplehome/.local/share/Steam/steamapps/compatdata/230410/pfx/drive_c/users/steamuser/AppData/Local/Warframe/EE.log";
+        assert_eq!(super::applog::tilde(log, home), "~/.local/share/Steam/steamapps/compatdata/230410/pfx/drive_c/users/steamuser/AppData/Local/Warframe/EE.log");
+        assert_eq!(super::applog::tilde(r"Z:\home\examplehome\Games\EE.log", home), r"~\Games\EE.log");
+        // The command writes this machine's own home folder the same way (none is read here: the
+        // path is made from the environment's home, never looked up on disk).
+        if let Ok(h) = std::env::var(if cfg!(windows) { "USERPROFILE" } else { "HOME" }) {
+            if h.trim_end_matches(['/', '\\']).len() > 3 {
+                let env = super::diagnostics_env(Some(format!("{h}/Games/EE.log")));
+                assert_eq!(env.log.as_deref(), Some("~/Games/EE.log"));
+            }
+        }
+    }
 
     /// A worldstate answer larger than `MAX_BODY` ends in an error (then the game's own worldstate
     /// is read), not in a read of all of it. Against a server on this machine.

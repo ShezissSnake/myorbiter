@@ -2,19 +2,57 @@
   // Settings › Developer options, folded until opened: tools for finding what went wrong. Kept
   // pictures of reward card titles that read poorly (TennoScope keeps them, under its data folder,
   // for a week; core/keptCards.ts words the list). Nothing here is sent anywhere.
-  import { keptCardReads, recentTrades, type KeptCardRead, type Settings } from "../backend";
+  import { diagnosticsEnv, keptCardReads, recentTrades, type KeptCardRead, type Settings } from "../backend";
   import Switch from "./Switch.svelte";
   import CopyButton from "./CopyButton.svelte";
   import { keptReadsText, keptTime, rawLine, scoreText } from "../core/keptCards";
   import { recentTradesText, type RecentTrades } from "../core/recentTrades";
+  import { diagnosticsText } from "../core/diagnostics";
+  import { versionLine } from "../core/updates";
+  import { updates } from "../updates.svelte";
+  import { ts } from "../tennoscopeStore.svelte";
 
-  let { settings = $bindable(), open, console: onConsole }: { settings: Settings; open: boolean; console: boolean } = $props();
+  let { settings = $bindable(), open, console: onConsole, eeFound = null }: { settings: Settings; open: boolean; console: boolean; eeFound?: string | null } = $props();
 
   /** The fold: closed until opened, kept while the panel is. */
   let shown = $state(false);
   let folder = $state<string | null>(null);
   let reads = $state<KeptCardRead[]>([]);
   let trades = $state.raw<RecentTrades>({ session_start: null, trades: [] });
+  let env = $state.raw<Awaited<ReturnType<typeof diagnosticsEnv>> | null>(null);
+
+  // What Copy diagnostics says about this machine and the game log, read when the fold opens.
+  $effect(() => {
+    if (!open || !shown) return;
+    const log = onConsole ? null : eeFound;
+    let live = true;
+    diagnosticsEnv(log).then(
+      (e) => {
+        if (live) env = e;
+      },
+      () => {},
+    );
+    return () => {
+      live = false;
+    };
+  });
+
+  /** The text Copy diagnostics copies, as things are at the click. */
+  const diagnostics = () => {
+    const r = ts.report;
+    const info = updates.info;
+    return diagnosticsText({
+      version: info ? versionLine(info.version, settings.updates) : "version not read yet",
+      health: r ? r.health : null,
+      scan: r?.sign_in_scan,
+      readerLog: r?.log_level,
+      log: env?.log ?? null,
+      screen: typeof screen === "undefined" ? null : { width: screen.width, height: screen.height, scale: devicePixelRatio || 1 },
+      os: env?.os ?? "?",
+      kernel: env?.kernel ?? null,
+      arch: env?.arch ?? "?",
+    });
+  };
 
   // Read while the panel and the fold are open, and every 10 s then: TennoScope keeps new ones
   // during a fissure, and removes them all a few seconds after the switch goes off.
@@ -89,6 +127,13 @@
         <CopyButton text={() => recentTradesText(trades, settings.market.sales, settings.market.rivenSold)} label="Copy recent trades" title="Put the last trades read from the game's log on the clipboard, with the other player's name as PLAYER" />
       </div>
     {/if}
+    <div class="row" data-field="settings.diagnostics">
+      <span class="note">
+        <span class="register">Diagnostics</span>
+        MyOrbiter's version and channel, TennoScope's health, the sign-in scan's last counts, which game log is read (your home folder written ~), the screen's size and the system. No name, sign-in or address.
+      </span>
+      <CopyButton text={diagnostics} label="Copy diagnostics" title="Put a short description of this setup on the clipboard, to pass on with a report" />
+    </div>
   </div>
 </details>
 

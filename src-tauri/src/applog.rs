@@ -224,6 +224,14 @@ fn home() -> Option<&'static str> {
     .as_deref()
 }
 
+/// `s` with this user's home folder written `~` (`tilde`), as it is when unset.
+pub fn home_as_tilde(s: &str) -> String {
+    match home() {
+        Some(h) => tilde(s, h),
+        None => s.to_string(),
+    }
+}
+
 /// `line` with the home folder written `~`: `/home/name/.local/share/…` becomes `~/.local/share/…`,
 /// `C:\Users\Name\AppData\…` becomes `~\AppData\…`. Also the forms the same folder takes in other
 /// programs' messages: with the other kind of slash, with doubled backslashes (JSON), and, for a

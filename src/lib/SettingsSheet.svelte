@@ -438,7 +438,7 @@
 
   <section id="settings-developer">
     <div class="hmark"><h3 class="register">Developer options</h3><HelpMark part="settings.developer" /></div>
-    <DeveloperOptions bind:settings {open} console={onConsole} />
+    <DeveloperOptions bind:settings {open} console={onConsole} {eeFound} />
   </section>
 
 

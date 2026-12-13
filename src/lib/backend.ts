@@ -1420,6 +1420,10 @@ export interface TennoscopeReport {
   gear?: GearCopy[] | null;
   /** The warframes fed to the Helminth (`InfestedFoundry.ConsumedSuits`), by path; absent from an older TennoScope. */
   consumed_suits?: string[] | null;
+  /** The sign-in scan's last counts line this run (counts only), for Copy diagnostics; null before a scan. */
+  sign_in_scan?: string | null;
+  /** The level TennoScope's own lines reach its log at, for Copy diagnostics. */
+  log_level?: "debug" | "info";
 }
 
 /** `--access=…`: the Full mode switch (FullMode.svelte), Full or back to Overlay. */
@@ -1588,6 +1592,14 @@ export async function keptCardReads(dataDir: string): Promise<{ folder: string |
  */
 export async function recentTrades(): Promise<RecentTrades> {
   return inTauri ? invoke("recent_trades") : { session_start: null, trades: [] };
+}
+
+/**
+ * What Copy diagnostics says about this machine: the system's name, its kernel, the architecture,
+ * and the game log `log` with the home folder written as a tilde (none in a browser).
+ */
+export async function diagnosticsEnv(log: string | null): Promise<{ os: string; kernel: string | null; arch: string; log: string | null }> {
+  return inTauri ? invoke("diagnostics_env", { log }) : { os: "browser", kernel: null, arch: "?", log: null };
 }
 
 /** Opens a log folder in the file manager. The app decides where it is (TennoScope's from the saved settings). */

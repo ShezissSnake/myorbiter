@@ -998,6 +998,18 @@ fn is_value_terminator(byte: u8) -> bool {
 /// At info, so a release build's log keeps one line per read whether it ended well or not.
 fn trace_scan(line: &str) {
     log::info!("{line}");
+    if let Ok(mut last) = LAST_SCAN.lock() {
+        *last = Some(line.to_owned());
+    }
+}
+
+/// The last counts line, for orbiter's Copy diagnostics (through TennoScope's status file).
+static LAST_SCAN: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+
+/// The sign-in scan's last counts line this run (the one `trace_scan` logged), if a scan ran:
+/// counts only, as logged.
+pub fn last_scan_line() -> Option<String> {
+    LAST_SCAN.lock().ok()?.clone()
 }
 
 /// Where reads returned nothing, by the kind of mapping, counts only: for each kind, the holes
@@ -2639,5 +2651,13 @@ mod tests {
         for secret in [CURRENT_ACCOUNT, OTHER_ACCOUNT, "123456789012345678", "876543210987654321"] {
             assert!(!line.contains(secret));
         }
+    }
+
+    #[test]
+    fn the_last_counts_line_is_kept_for_the_status() {
+        super::trace_scan("[authorization] regions=1 sampled_bytes=2");
+        // Another test's scan can log after this one: a counts line is there either way.
+        let last = super::last_scan_line().expect("kept");
+        assert!(last.starts_with("[authorization] regions="), "{last}");
     }
 }

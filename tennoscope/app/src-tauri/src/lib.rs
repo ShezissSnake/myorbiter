@@ -646,6 +646,9 @@ fn bridge_status(shared: &SharedRuntime) -> Option<serde_json::Value> {
         // The warframes fed to the Helminth, by path (null until this run read the inventory).
         "consumed_suits": consumed,
         "last_error": orbiter_bridge::last_error(),
+        // For orbiter's Copy diagnostics: the sign-in scan's last counts line this run (counts
+        // only, as logged; null before the first scan).
+        "sign_in_scan": warframe_acquisition::last_scan_line(),
     }))
 }
 
