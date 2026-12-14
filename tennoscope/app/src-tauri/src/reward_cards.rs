@@ -69,13 +69,18 @@ fn follow(folder: &Path, switch: Option<bool>, now: SystemTime) {
     }
 }
 
-/// Called every few seconds: a switch turned off empties the folder.
+/// Called every few seconds: a switch turned off empties the folder, and otherwise pictures past
+/// [`MAX_AGE`] go, so none outlives it in a TennoScope left running.
 pub fn follow_switch() {
-    if let Some(folder) = FOLDER_PATH.get()
-        && switch() == Some(false)
-    {
-        empty(folder);
+    if let Some(folder) = FOLDER_PATH.get() {
+        follow(folder, switch(), SystemTime::now());
     }
+}
+
+/// Whether anything, a symlink (dangling or not) included, is at `path`. A link is never
+/// followed: `exists` would call a dangling one free, and a write would then go through it.
+fn taken(path: &Path) -> bool {
+    fs::symlink_metadata(path).is_ok()
 }
 
 /// Keeps `crop` for `read` when orbiter's switch is on. Returns the kept picture, or `None` with
@@ -127,7 +132,8 @@ impl Keeper {
         let stamp = stamp(now);
         let mut stem = format!("{stamp}-c{}-s{}", read.cards, read.slot);
         let mut again = 1;
-        while folder.join(format!("{stem}.png")).exists() {
+        while taken(&folder.join(format!("{stem}.png"))) || taken(&folder.join(format!("{stem}.txt")))
+        {
             again += 1;
             stem = format!("{stamp}-c{}-s{}-{again}", read.cards, read.slot);
         }
@@ -419,6 +425,45 @@ mod tests {
         assert!(folder.read_dir().unwrap().next().is_some());
         follow(&folder, Some(false), now);
         assert!(!folder.exists(), "switched off: removed");
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_running_tennoscope_tidies_old_pictures_with_the_switch_on_or_silent() {
+        let dir = scratch("tidy-running");
+        let now = SystemTime::now();
+        let old = dir.join("20200101T000000.000Z-c4-s0.png");
+        fs::write(&old, b"x").unwrap();
+        let eight_days = now - Duration::from_secs(8 * 24 * 60 * 60);
+        fs::File::options().write(true).open(&old).unwrap().set_modified(eight_days).unwrap();
+        follow(&dir, Some(true), now);
+        assert!(!old.exists(), "the switch on: the old picture goes");
+        fs::write(&old, b"x").unwrap();
+        fs::File::options().write(true).open(&old).unwrap().set_modified(eight_days).unwrap();
+        follow(&dir, None, now);
+        assert!(!old.exists(), "orbiter silent: the old picture goes too");
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_symlink_in_the_folder_is_never_written_through() {
+        use std::os::unix::fs::symlink;
+        let dir = scratch("symlink");
+        let folder = dir.join(FOLDER);
+        fs::create_dir_all(&folder).unwrap();
+        let now = SystemTime::now();
+        let stem = format!("{}-c4-s1", stamp(now));
+        let outside = dir.join("outside");
+        let outside_png = dir.join("outside.png");
+        symlink(&outside, folder.join(format!("{stem}.txt"))).unwrap();
+        symlink(&outside_png, folder.join(format!("{stem}-2.png"))).unwrap();
+        let kept = Keeper::default()
+            .keep(&folder, &crop_in(&dir, "s.png"), &read("sssss", None, 1), now)
+            .unwrap();
+        assert!(!outside.exists() && !outside_png.exists(), "no dangling link was followed");
+        assert_eq!(kept.file_name().unwrap().to_string_lossy(), format!("{stem}-3.png"));
+        assert!(kept.with_extension("txt").exists());
         fs::remove_dir_all(&dir).unwrap();
     }
 
