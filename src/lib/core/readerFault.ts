@@ -24,8 +24,8 @@ export const REPORT_GRACE_MS = 45_000;
 export const SIGN_IN_GRACE_MS = 120_000;
 /** From MyOrbiter's ask for a read to its outcome counting (a failed read is quicker; a guess). */
 export const ASK_GRACE_MS = 10_000;
-/** From the ask to an inventory still from before this session counting as not read (Sync's wait). */
-export const OLD_READ_GRACE_MS = 30_000;
+/** From the ask to an inventory still from before this session counting as not read: the read, MyOrbiter's 20 s look for new data, and its reload. */
+export const OLD_READ_GRACE_MS = 60_000;
 
 export type FaultKind =
   | "no_program"
@@ -125,7 +125,7 @@ const NOT_ON_SIDEBAR: FaultKind[] = ["clock", "other_version"];
 /** TennoScope absent, stopped or not answering: the sidebar, the dot and the panel say it, not a banner on every page. */
 const NO_BANNER: FaultKind[] = ["clock", "other_version", "no_program", "gave_up", "silent"];
 /** The first start and the panel say these; gave_up has its own notice (tennoscopeStore.svelte.ts). */
-const NO_NOTICE: FaultKind[] = ["clock", "silent", "gave_up", "no_program"];
+const NO_NOTICE: FaultKind[] = ["clock", "silent", "gave_up", "no_program", "old_read"];
 /** Codes that are no fault: the game not up (yet). */
 const NOT_A_FAULT = ["ready", "game_not_running", "launcher_running"];
 
@@ -154,6 +154,9 @@ export function stageKind(s: AcquisitionStage): FaultKind | null {
   if (s.stage === "schema_validation") return "format";
   return "unknown";
 }
+
+/** The last read's steps are there and every one went fine. */
+const allReady = (stages: AcquisitionStage[] | undefined) => !!stages?.length && stages.every((x) => x.state === "ready");
 
 function make(kind: FaultKind, s: FaultSigns, details: string | null = null): ReaderFault {
   const w = WORDS[kind];
@@ -199,7 +202,8 @@ export function readerFault(s: FaultSigns): ReaderFault | null {
       const waiting = (kind === "sign_in" || kind === "unconfirmed") && !overdue(s, ASK_GRACE_MS);
       if (!waiting) return make(kind, s, failed.message);
     } else if (r.health.catalog?.state === "failed") return make("no_items", s, r.health.catalog.message);
-    else if (s.readAt != null && s.signedInAt != null && s.readAt < s.signedInAt && overdue(s, OLD_READ_GRACE_MS)) return make("old_read", s);
+    // Every step ready: a read in this game run worked and is only not loaded yet, so not an old read.
+    else if (s.readAt != null && s.signedInAt != null && s.readAt < s.signedInAt && !allReady(r.acquisition_stages) && overdue(s, OLD_READ_GRACE_MS)) return make("old_read", s);
   }
   if (r.bridge !== BRIDGE) return make("other_version", s);
   return null;

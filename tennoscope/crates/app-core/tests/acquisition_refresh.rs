@@ -34,8 +34,9 @@ fn failed_refresh_preserves_the_prior_persisted_snapshot_and_records_stage_healt
     assert!(!view.health().game_reader().message().contains("accountId"));
 }
 
-/// orbiter words each fault by its code, never by the message: every diagnostic a failure can carry
-/// has its own fixed name, and the name reaches the serialized health (the status file orbiter reads).
+/// orbiter words each fault by its code, never by the message: every diagnostic a failure can
+/// carry has its own fixed name, and the name reaches the serialized health (the status file
+/// orbiter reads).
 #[test]
 fn each_failed_stage_carries_its_diagnostic_by_a_fixed_code() {
     let cases = [
@@ -43,13 +44,33 @@ fn each_failed_stage_carries_its_diagnostic_by_a_fixed_code() {
         (AcquisitionError::LauncherRunning, "game_discovery", "launcher_running"),
         (AcquisitionError::ProcessDiscoveryFailed, "game_discovery", "process_discovery_failed"),
         (AcquisitionError::ProcessExited { pid: 7 }, "game_discovery", "process_discovery_failed"),
-        (AcquisitionError::MemoryPermissionDenied { pid: 7 }, "memory_permission", "memory_permission_denied"),
+        (
+            AcquisitionError::MemoryPermissionDenied { pid: 7 },
+            "memory_permission",
+            "memory_permission_denied",
+        ),
         (AcquisitionError::MemoryReadFailed { pid: 7 }, "memory_permission", "memory_read_failed"),
-        (AcquisitionError::AuthorizationNotFound, "authorization_discovery", "authorization_not_found"),
-        (AcquisitionError::AuthorizationUnconfirmed, "authorization_discovery", "authorization_unconfirmed"),
-        (AcquisitionError::AuthorizationAmbiguous, "authorization_discovery", "authorization_ambiguous"),
+        (
+            AcquisitionError::AuthorizationNotFound,
+            "authorization_discovery",
+            "authorization_not_found",
+        ),
+        (
+            AcquisitionError::AuthorizationUnconfirmed,
+            "authorization_discovery",
+            "authorization_unconfirmed",
+        ),
+        (
+            AcquisitionError::AuthorizationAmbiguous,
+            "authorization_discovery",
+            "authorization_ambiguous",
+        ),
         (AcquisitionError::InventoryRequestFailed, "endpoint_fetch", "inventory_request_failed"),
-        (AcquisitionError::InventoryResponseTooLarge, "endpoint_fetch", "inventory_response_too_large"),
+        (
+            AcquisitionError::InventoryResponseTooLarge,
+            "endpoint_fetch",
+            "inventory_response_too_large",
+        ),
         (AcquisitionError::SnapshotInvalid, "schema_validation", "snapshot_invalid"),
     ];
     for (error, stage, code) in cases {
@@ -91,7 +112,12 @@ fn successful_refresh_atomically_replaces_snapshot_and_reports_catalog_freshness
     assert_eq!(view.health().catalog().state(), HealthState::Degraded);
     assert!(view.health().catalog().message().contains("cached"));
     assert_eq!(view.health().acquisition_stages().len(), 5);
-    assert!(view.health().acquisition_stages().iter().all(|stage| stage.code() == "ready"));
+    assert!(
+        view.health()
+            .acquisition_stages()
+            .iter()
+            .all(|stage| stage.code() == "ready")
+    );
 }
 
 struct FakePort(InventoryRefreshOutcome);

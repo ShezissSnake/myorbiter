@@ -558,7 +558,8 @@
   /** Why the inventory isn't being read: the sidebar, the TennoScope button, the banner, Sync and a notice say it. Ages with `tick`. */
   const fault = $derived(onConsole || noTennoScope ? null : readerFault(faultSigns(tick)));
   // MyOrbiter's log has each change of it, by kind (no names, no TennoScope text); the notice comes
-  // once a game session for each kind, behind the TennoScope notices switch.
+  // once a game session (the first fault of it), behind the TennoScope notices switch. A fault
+  // while the switch is off still counts as that session's.
   let faultLogged: string | null = null;
   const faultsTold = new Set<string>();
   $effect(() => {
@@ -569,7 +570,7 @@
       if (kind !== faultLogged) logLine(kind ? "warn" : "info", "tennoscope", kind ? `inventory not read: ${kind}` : "inventory reader: no fault");
       faultLogged = kind;
       if (!f?.notice) return;
-      const key = `${session ?? "-"}|${f.kind}`;
+      const key = String(session ?? "-");
       if (faultsTold.has(key)) return;
       faultsTold.add(key);
       if (settings.notify.tennoscope) tell("tennoscope", "TennoScope", `${f.short}: ${f.words}`);
@@ -2059,15 +2060,16 @@
     if (!session || onConsole || !r || r.setup.access_mode !== "full" || !r.game_running) return;
     if (at != null && at >= session) return;
     const asked = syncAsked.get(session) ?? 0;
-    // A sign-in later than both asks gets one more, its own (core/readerFault.ts goes by an ask
-    // after the sign-in).
+    // Whenever the last ask came before the game's log says signed in, the next comes 20 s after
+    // the sign-in (core/readerFault.ts goes by an ask after it); three asks a session at most, the
+    // third only for a sign-in later than both others.
     const signed = signedInAt(mission);
     const last = syncAsked.get(-session) ?? 0;
-    if (asked >= 2 && !(asked === 2 && signed != null && last < signed)) return;
-    // 90 s after the game started for the first ask (the login screen takes about that), five
-    // minutes after the first for the second; and none before 20 s after the game's log says
-    // signed in, when it has.
-    const due = Math.max(asked === 0 ? session * 1000 + 90_000 : asked === 1 ? last + 300_000 : 0, signed != null ? signed + 20_000 : 0);
+    const afterSignIn = signed != null && last < signed;
+    if (asked >= 3 || (asked === 2 && !afterSignIn)) return;
+    // Otherwise 90 s after the game started for the first ask (the login screen takes about
+    // that), five minutes after the first for the second.
+    const due = afterSignIn ? Math.max(signed + 20_000, asked === 0 ? session * 1000 + 90_000 : 0) : asked === 0 ? session * 1000 + 90_000 : last + 300_000;
     const t = setTimeout(() => {
       syncAsked.set(session, asked + 1);
       syncAsked.set(-session, Date.now());

@@ -130,12 +130,21 @@ test("no item list: TennoScope can't read anything", () => {
 });
 
 test("signed in, asked, and the inventory still from before this session: an old read", () => {
-  // Every step ready (no step tells why), the ask long enough ago.
-  assert.equal(kind(signs()), "old_read");
-  assert.equal(kind(signs({ askedAt: NOW - 20_000 })), null);
+  // No step says why (none written yet, or the game's step idle), the ask long enough ago.
+  const noSteps = (over: Partial<FaultSigns> = {}) => signs(over, { report: report({ acquisition_stages: undefined }) });
+  const old = readerFault(noSteps())!;
+  assert.equal(old.kind, "old_read");
+  // Said on the sidebar, the dot and the banner; no notice.
+  assert.deepEqual([old.sidebar, old.banner, old.notice], [true, true, false]);
+  assert.equal(kind(withStages([{ stage: "game_discovery", state: "idle", code: "game_not_running", message: "x" }])), "old_read");
+  // About a minute after the ask: the read, MyOrbiter's 20 s look for new data, its reload.
+  assert.equal(kind(noSteps({ askedAt: NOW - 59_000 })), null);
+  assert.equal(kind(noSteps({ askedAt: NOW - 60_000 })), "old_read");
+  // Every step ready: a read in this game run worked and isn't loaded yet. Not an old read.
+  assert.equal(kind(signs()), null);
   // No inventory at all is the first start's to say.
-  assert.equal(kind(signs({ readAt: null })), null);
-  assert.equal(kind(signs({ signedInAt: null })), null);
+  assert.equal(kind(noSteps({ readAt: null })), null);
+  assert.equal(kind(noSteps({ signedInAt: null })), null);
 });
 
 test("TennoScope not running, or not answering, is said as that", () => {
@@ -256,7 +265,8 @@ test("App says each fault in its five places, and the panel shows TennoScope's w
   assert.match(app, /\{#if fault\?\.banner\}\s*<div class="stale" role="status" data-fault=\{fault\.kind\}>/);
   assert.match(app, /abort: stop,/);
   assert.match(app, /throw new JobError\("Not read", `\$\{failedRead\.short\}: \$\{failedRead\.words\}`\)/);
-  assert.match(app, /const key = `\$\{session \?\? "-"\}\|\$\{f\.kind\}`;/);
+  // Once a game session, whatever the kind.
+  assert.match(app, /const key = String\(session \?\? "-"\);/);
   assert.match(app, /if \(settings\.notify\.tennoscope\) tell\("tennoscope", "TennoScope", `\$\{f\.short\}: \$\{f\.words\}`\);/);
   const sheet = src("src/lib/TennoscopeSheet.svelte");
   assert.match(sheet, /<details class="small"><summary>Details<\/summary><p class="dim">TennoScope says: <code>\{fault\.details\}<\/code><\/p><\/details>/);
