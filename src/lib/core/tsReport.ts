@@ -16,7 +16,7 @@
 // on a row. Keys no page reads (`snapshot`) aren't passed. A field left out is named in the app's
 // log, by its key only, once a run (`noteLeftOut`).
 
-import { logLine, type GameState, type Health, type HealthState, type TennoscopeReport, type TennoscopeStatus } from "../backend";
+import { logLine, type AcquisitionStage, type GameState, type Health, type HealthState, type NoReportKind, type TennoscopeReport, type TennoscopeStatus } from "../backend";
 import { recordRivens } from "./rivens";
 
 type Obj = Record<string, unknown>;
@@ -39,6 +39,7 @@ const HEALTH_KEYS = ["game_reader", "log_monitor", "capture", "catalog", "market
 const STATES: HealthState[] = ["ready", "idle", "degraded", "failed"];
 const MODES = ["companion", "overlay", "full"] as const;
 const PRESENCE = ["online", "ingame", "invisible"];
+const NO_REPORT: NoReportKind[] = ["no_folder", "no_file", "unreadable", "stale", "ahead", "gone"];
 
 function healthOf(x: unknown): Health {
   if (isObj(x) && STATES.includes(x.state as HealthState) && typeof x.message === "string") return { state: x.state as HealthState, message: x.message, last_success: typeof x.last_success === "string" ? x.last_success : null };
@@ -100,7 +101,14 @@ const FIELDS: Record<string, (v: unknown) => boolean> = {
   // For Copy diagnostics: counts only (core/diagnostics.ts keeps only its counts again), and a level.
   sign_in_scan: (v) => v === null || (typeof v === "string" && v.length <= 1000),
   log_level: (v) => v === "debug" || v === "info",
+  // The status file's shape (core/readerFault.ts tells another one apart).
+  bridge: count,
 };
+
+/** A name TennoScope gives a step or a diagnostic: short, lower case. */
+const word = (x: unknown) => str(x) && x.length <= 64;
+/** One step of the last inventory read, as TennoScope writes it (`AcquisitionStageView`). */
+const stage = (x: unknown) => isObj(x) && word(x.stage) && STATES.includes(x.state as HealthState) && opt(x, "code", word) && str(x.message) && x.message.length <= 1000;
 
 /** Calls `log` with each key the first time it comes, and never again. */
 export function onceEach(log: (key: string) => void): (key: string) => void {
@@ -139,14 +147,31 @@ export function reportOf(raw: unknown, note: (key: string) => void = () => {}): 
       desktop_capture_action_available: setup.desktop_capture_action_available === true,
     },
     health: Object.fromEntries(HEALTH_KEYS.map((k) => [k, healthOf(h[k])])) as TennoscopeReport["health"],
+    ...stagesOf(h.acquisition_stages, note),
     last_error: isObj(e) && typeof e.at === "number" && typeof e.message === "string" ? { at: e.at, message: e.message } : null,
   };
+}
+
+/**
+ * The steps of the last inventory read, whole or not at all (a step left out could be the one that
+ * failed): each with its step, state and message, and its code where TennoScope gives one.
+ */
+function stagesOf(x: unknown, note: (key: string) => void): Pick<TennoscopeReport, "acquisition_stages"> {
+  if (x === undefined) return {};
+  if (!every(x, stage)) {
+    note("health.acquisition_stages");
+    return {};
+  }
+  return { acquisition_stages: x.map((r) => { const o = r as Obj; return { stage: o.stage as string, state: o.state as AcquisitionStage["state"], ...(str(o.code) ? { code: o.code } : {}), message: o.message as string }; }) };
 }
 
 /** A status check, its report checked. */
 export function statusOf(raw: TennoscopeStatus | null): TennoscopeStatus | null {
   if (!raw) return raw;
-  return { ...raw, report: raw.report == null ? null : reportOf(raw.report, noteLeftOut) };
+  const report = raw.report == null ? null : reportOf(raw.report, noteLeftOut);
+  // A report without what the page reads is one MyOrbiter can't read, as an unparsable file is.
+  const why = raw.report == null ? (NO_REPORT.find((k) => k === raw.no_report) ?? null) : report == null ? "unreadable" : null;
+  return (raw.no_report ?? null) === why ? { ...raw, report } : { ...raw, report, no_report: why };
 }
 
 /**

@@ -25,7 +25,7 @@ import type { GearCopy } from "./core/notNeeded";
 import { NEWEST } from "./whatsNew";
 import { DEFAULT_HIDE_MINUTES, hideMinutesOf, type HiddenForWhisper } from "./core/lastCopy";
 import { defaultHideUnder, hideUnderOf, type HideUnderSettings } from "./core/hideUnder";
-import { isStandIn, STAND_IN_KEY, EMPTY_CHANNEL_KEY, DAMAGED_SETTINGS_KEY, DAMAGED_SETTINGS_NAME, standInLoadError, standInSignedIn, standInStatus, type StandIn } from "./core/standIn";
+import { isStandIn, STAND_IN_KEY, EMPTY_CHANNEL_KEY, DAMAGED_SETTINGS_KEY, DAMAGED_SETTINGS_NAME, standInKeepsData, standInLoadError, standInSignedIn, standInStatus, type StandIn } from "./core/standIn";
 import type { Invasion } from "./core/invasions";
 import type { SaveTrouble } from "./core/gettingIn";
 import { everyOf, lastCheckOf } from "./core/schedule";
@@ -762,7 +762,7 @@ let devCatalogs: { tag: string; catalog: Bundle["catalog"]; relics: Bundle["reli
 export async function loadBundle(dataDir: string): Promise<Bundle> {
   if (inTauri) return tauriBundle(dataDir);
   const stand = demoStandIn();
-  if (stand) throw new Error(standInLoadError(stand));
+  if (stand && !standInKeepsData(stand)) throw new Error(standInLoadError(stand));
   // The browser dev mode reads the whole bundle from one file. While the file is the same, its
   // catalogs stay the objects read last, as the desktop app keeps them across syncs (bundleLoader):
   // what's worked out from them alone is then kept too (model.ts), here as there.
@@ -1379,8 +1379,24 @@ export interface TennoscopeStatus {
   started_by_myorbiter: boolean;
   /** What a patched TennoScope last reported, while fresh. */
   report: TennoscopeReport | null;
+  /** Why there is no report, when there isn't one (companion.rs `NoReport::code`); absent from an older MyOrbiter side. */
+  no_report?: NoReportKind | null;
   /** How MyOrbiter handles a TennoScope that ended by itself: starts in a row that each ended soon, whether it has stopped trying, the wait before the next start. */
   restart?: { tries: number; gave_up: boolean; retry_in_ms: number | null };
+}
+
+/** Why MyOrbiter has no report from a running TennoScope (companion.rs `NoReport`). */
+export type NoReportKind = "no_folder" | "no_file" | "unreadable" | "stale" | "ahead" | "gone";
+/**
+ * One step of TennoScope's last inventory read (its `AcquisitionStageView`): which step, how it
+ * went, and its diagnostic by a fixed name (`code`, absent from a TennoScope before bridge 1).
+ * `message` is TennoScope's own words, shown only under Details.
+ */
+export interface AcquisitionStage {
+  stage: string;
+  state: Exclude<HealthState, "unknown">;
+  code?: string;
+  message: string;
 }
 
 /** "unknown": a component the running TennoScope doesn't report (core/tsReport.ts). */
@@ -1399,6 +1415,10 @@ export type Presence = "online" | "ingame" | "invisible";
 export interface TennoscopeReport {
   at: number;
   pid?: number;
+  /** The status file's shape (TennoScope's `orbiter_bridge::BRIDGE`); absent from an older TennoScope. */
+  bridge?: number;
+  /** The steps of its last inventory read, from `health.acquisition_stages`; absent when it wrote none in this shape. */
+  acquisition_stages?: AcquisitionStage[];
   game_running: boolean;
   health: Record<"game_reader" | "log_monitor" | "capture" | "catalog" | "market" | "collection_prices" | "database" | "market_account", Health>;
   market?: {

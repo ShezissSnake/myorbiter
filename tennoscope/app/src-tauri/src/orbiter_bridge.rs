@@ -18,6 +18,10 @@ pub const CARDS_FILE: &str = "tennoscope-reward-screen.json";
 pub const PICK_FILE: &str = "orbiter-reward-pick.json";
 /// TennoScope's health, account and market status, for orbiter to show.
 pub const STATUS_FILE: &str = "tennoscope-status.json";
+/// The status file's shape, as `bridge` in it: raised when orbiter must read it another way.
+/// 1: the failed acquisition stage carries its diagnostic as `code`. orbiter tells a TennoScope
+/// that writes another number (or none, an older one) apart from one that doesn't answer.
+pub const BRIDGE: u32 = 1;
 /// A riven cycle orbiter wants shown over the game: both rolls and which to keep.
 pub const RIVEN_FILE: &str = "orbiter-riven-cycle.json";
 
