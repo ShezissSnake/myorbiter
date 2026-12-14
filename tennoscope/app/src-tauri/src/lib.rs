@@ -619,6 +619,8 @@ fn bridge_status(shared: &SharedRuntime) -> Option<serde_json::Value> {
     let setup = current_setup_status(stored, game_running);
     let market = serde_json::to_value(view.market_account()).ok()?;
     Some(serde_json::json!({
+        // The status file's shape (orbiter_bridge::BRIDGE).
+        "bridge": orbiter_bridge::BRIDGE,
         "health": view.health(),
         "snapshot": view.collection().snapshot(),
         "market": { "link": market["link"], "backing": market["backing"], "presence": market["presence"] },

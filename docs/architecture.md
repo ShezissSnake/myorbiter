@@ -87,6 +87,13 @@ What the app takes from `tennoscope/`, and the ways it does so:
   `orbiter-overlay.json`, `orbiter-riven-cycle.json`, `orbiter-relics.json` and `orbiter-presence.json`.
   It also keeps its own `orbiter-tennoscope.pid` there, the TennoScope it started, across a restart
   of MyOrbiter (`companion.rs`); TennoScope does not read it.
+- Why the inventory isn't read (`src/lib/core/readerFault.ts`): from the status's shape number
+  (`bridge`, `tennoscope/app/src-tauri/src/orbiter_bridge.rs`), the steps of its last inventory read by their fixed
+  codes (`health.acquisition_stages[].code`, `app-core`), why there is no report when there is none
+  (`no_report`, `companion.rs`), the game log's sign-in, and MyOrbiter's last `--sync`. One fault at
+  most, said on the sidebar's Inventory line, the TennoScope button's dot, a banner, Sync and one
+  notice a game session (`App.svelte`), and on the TennoScope panel with TennoScope's own message
+  under Details. A sign-in not found counts two minutes after the sign-in, once asked since.
 - Its process (`companion.rs`): started with `--background`, or with no flag to show its window
   (`tennoscope_show`); asked only for `--sync`, `--authorize-capture`, `--access=full` or
   `--access=overlay` (`allowed_ask`). Which program: the bundled one, one the player chose

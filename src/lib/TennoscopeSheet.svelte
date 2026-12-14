@@ -8,6 +8,7 @@
   import ProgressButton from "./ui/ProgressButton.svelte";
   import { Job } from "./job.svelte";
   import FullMode from "./FullMode.svelte";
+  import type { ReaderFault } from "./core/readerFault";
 
   // `onsync` is the sidebar's Sync: TennoScope reads the inventory, then MyOrbiter reloads it; `job`
   // is that sync's progress, shown here as on the sidebar's button.
@@ -19,7 +20,8 @@
     onsync,
     windowMode = null,
     opaqueOverlay = $bindable(false),
-  }: { open: boolean; synced: string; job: Job; onsync: () => void; windowMode?: string | null; opaqueOverlay?: boolean } = $props();
+    fault = null,
+  }: { open: boolean; synced: string; job: Job; onsync: () => void; windowMode?: string | null; opaqueOverlay?: boolean; fault?: ReaderFault | null } = $props();
   const MODE_WORD: Record<string, string> = { MODE_BORDERLESS: "Borderless", MODE_FULLSCREEN: "Fullscreen (exclusive)", MODE_WINDOWED: "Windowed" };
   /** On Windows nothing can draw over exclusive fullscreen: the overlay can't show at all. */
   const blocksOverlay = $derived(onWindows && windowMode === "MODE_FULLSCREEN");
@@ -112,6 +114,18 @@
     {#if recentError}<p class="err small">TennoScope: {recentError}</p>{/if}
   </section>
 
+  <!-- Why the inventory isn't read (core/readerFault.ts), in MyOrbiter's words; TennoScope's own
+       message only under Details. Covered by the panel's "?" (its heading isn't a part's head). -->
+  {#if fault}
+    <section class="callout fault {fault.tone}" role="status" data-fault={fault.kind}>
+      <h3 class="fault-head">{fault.short}</h3>
+      <p class="prose">{fault.words}</p>
+      {#if fault.details}
+        <details class="small"><summary>Details</summary><p class="dim">TennoScope says: <code>{fault.details}</code></p></details>
+      {/if}
+    </section>
+  {/if}
+
   {#if ts.unpatched}
     <section class="callout">
       <div class="hmark"><h3 class="register">This TennoScope doesn't talk to MyOrbiter</h3><HelpMark part="tennoscope.unpatched" /></div>
@@ -195,6 +209,11 @@
   .callout { border: 1px solid var(--rule-bright); background: var(--well); padding: 1rem 1.1rem; }
   .callout.gold { border-color: var(--gold-dim); box-shadow: inset 3px 0 0 var(--gold); }
   .callout h3 { color: var(--platinum); }
+  .callout.fault { box-shadow: inset 3px 0 0 var(--gold); border-color: var(--gold-dim); }
+  .callout.fault.bad { box-shadow: inset 3px 0 0 var(--oxblood); border-color: var(--rule-bright); }
+  .fault-head { font-family: var(--face-mark); font-size: 1.05rem; text-transform: uppercase; letter-spacing: .01em; }
+  .fault details summary { cursor: pointer; color: var(--platinum-dim); }
+  .fault code { overflow-wrap: anywhere; }
   .health { list-style: none; margin: 0; padding: 0; display: grid; }
   .health li { display: grid; grid-template-columns: .55rem 8.5rem 7.5rem 1fr; align-items: baseline; gap: .7rem; padding: .5rem 0; border-bottom: 1px solid var(--rule); font-size: .82rem; }
   .health li:first-child { border-top: 1px solid var(--rule); }

@@ -109,11 +109,12 @@ test("every way a status comes in goes through the check", () => {
 const bundled = {
   at: 1_763_200_000_000,
   pid: 4242,
+  bridge: 1,
   health: {
     ...Object.fromEntries(KEYS.map((k) => [k, { state: "ready", message: "Ready", last_success: "2026-11-15T09:00:00Z" }])),
     game_reader: { state: "ready", message: "Inventory synchronized from warframe-memory", last_success: "2026-11-15T09:00:00Z" },
     market_account: { state: "idle", message: "Not signed in", last_success: null },
-    acquisition_stages: [{ stage: "game_discovery", state: "ready", message: "Warframe found" }],
+    acquisition_stages: [{ stage: "game_discovery", state: "ready", code: "ready", message: "Warframe found" }],
   },
   snapshot: { observed_at: "2026-11-15T09:00:00Z", entries: 1234 },
   market: { link: "linked", backing: "keyring", presence: { status: "ingame", wanted: "ingame", auto: true } },
@@ -144,8 +145,9 @@ const beforeRead = { ...bundled, foundry: null, foundry_ready: null, mastery_ran
 /** What the page reads of a report: all but `snapshot` and the health's stage list. */
 const asRead = (r: Record<string, unknown>): Record<string, unknown> => {
   const { snapshot: _, health, ...rest } = r;
-  const { acquisition_stages: __, ...components } = health as Record<string, unknown>;
-  return { ...rest, health: components };
+  // The steps of the last read are taken out of health, to the report's top (core/readerFault.ts reads them).
+  const { acquisition_stages: stages, ...components } = health as Record<string, unknown>;
+  return { ...rest, ...(stages === undefined ? {} : { acquisition_stages: stages }), health: components };
 };
 
 test("a report from the bundled TennoScope reads as it was written: every fact, every row", () => {
@@ -386,7 +388,7 @@ test("the report's type says which fields may be absent", () => {
   const type = src("lib/backend.ts").slice(src("lib/backend.ts").indexOf("export interface TennoscopeReport {"));
   const body = type.slice(0, type.indexOf("\n}\n"));
   const fields = [...body.matchAll(/^  (\w+)(\??):/gm)].map(([, k, q]) => `${k}${q}`);
-  assert.deepEqual(fields, ["at", "pid?", "game_running", "health", "market?", "setup", "last_error", "foundry?", "foundry_ready?", "mastery_rank?", "platinum?", "credits?", "endo?", "rivens?", "imprints?", "gear?", "consumed_suits?", "sign_in_scan?", "log_level?"]);
+  assert.deepEqual(fields, ["at", "pid?", "bridge?", "acquisition_stages?", "game_running", "health", "market?", "setup", "last_error", "foundry?", "foundry_ready?", "mastery_rank?", "platinum?", "credits?", "endo?", "rivens?", "imprints?", "gear?", "consumed_suits?", "sign_in_scan?", "log_level?"]);
   // What reportOf always gives: the rest may be left out.
   const r = reportOf({ at: 1, game_running: false, setup: {}, health: {} })!;
   assert.deepEqual(Object.keys(r).sort(), ["at", "game_running", "health", "last_error", "setup"]);

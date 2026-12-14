@@ -601,6 +601,7 @@ const tennoscope = {
   report: {
     at: DEMO_NOW,
     pid: 4242,
+    bridge: 1,
     game_running: true,
     health: {
       game_reader: health("Reading the game"),

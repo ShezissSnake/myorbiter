@@ -25,9 +25,14 @@ export type StandIn =
   /** Full mode, signed in, reading the inventory (and never done). */
   | "reading"
   /** Read the inventory, and MyOrbiter can't load it: its data folder misses a file. */
-  | "unloaded";
+  | "unloaded"
+  /** The demo's inventory on screen, and TennoScope's next read failed: a format it doesn't know (core/readerFault.ts). */
+  | "readfails";
 
-export const STAND_INS: readonly StandIn[] = ["silent", "refuses", "signin", "reading", "unloaded"];
+export const STAND_INS: readonly StandIn[] = ["silent", "refuses", "signin", "reading", "unloaded", "readfails"];
+
+/** The stand-ins that leave the demo's data folder as it is: an inventory on screen. */
+export const standInKeepsData = (kind: StandIn) => kind === "readfails";
 
 export const isStandIn = (x: unknown): x is StandIn => typeof x === "string" && (STAND_INS as readonly string[]).includes(x);
 
@@ -40,10 +45,11 @@ export function standInStatus(kind: StandIn, now: number): TennoscopeStatus {
   const ready = health("ready", "Ready");
   const full = kind !== "refuses";
   const game = kind !== "refuses";
-  const reader = kind === "signin" ? health("degraded", "inventory authorization was not found") : kind === "unloaded" ? health("ready", "Inventory synchronized from warframe-memory") : kind === "reading" ? health("ready", "Warframe process connected") : health("idle", "Warframe is not running");
+  const reader = kind === "readfails" ? health("failed", "inventory snapshot was invalid") : kind === "signin" ? health("degraded", "inventory authorization was not found") : kind === "unloaded" ? health("ready", "Inventory synchronized from warframe-memory") : kind === "reading" ? health("ready", "Warframe process connected") : health("idle", "Warframe is not running");
   const report: TennoscopeReport = {
     at: now,
     pid: 4242,
+    bridge: 1,
     game_running: game,
     health: { game_reader: reader, log_monitor: ready, capture: ready, catalog: health("ready", "Item data up to date"), market: ready, collection_prices: ready, database: ready, market_account: health("idle", "Not signed in") },
     market: { link: "unlinked", backing: null, presence: { status: null, wanted: null, auto: false } },
@@ -53,6 +59,11 @@ export function standInStatus(kind: StandIn, now: number): TennoscopeStatus {
     foundry_ready: null,
   };
   if (kind === "unloaded") Object.assign(report, { mastery_rank: 22 });
+  if (kind === "readfails") {
+    const ok = (stage: string) => ({ stage, state: "ready" as const, code: "ready", message: "Ready" });
+    // Where TennoScope writes them (tsReport.ts takes them to the report's top).
+    (report.health as Record<string, unknown>).acquisition_stages = [ok("game_discovery"), ok("memory_permission"), ok("authorization_discovery"), ok("endpoint_fetch"), { stage: "schema_validation", state: "failed", code: "snapshot_invalid", message: "inventory snapshot was invalid" }];
+  }
   return { ...base, report };
 }
 
@@ -64,4 +75,4 @@ export function standInLoadError(kind: StandIn): string {
 }
 
 /** Whether the game's log says the player signed in, for the stand-in. */
-export const standInSignedIn = (kind: StandIn) => kind === "reading" || kind === "unloaded";
+export const standInSignedIn = (kind: StandIn) => kind === "reading" || kind === "unloaded" || kind === "readfails";

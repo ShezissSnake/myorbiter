@@ -51,8 +51,17 @@ class TennoscopeStore {
   }
   /** Running, but not the patched build that reports its state. */
   get unpatched() {
-    return this.running && !this.report;
+    // A report that is there but stale, unreadable or out of reach is said as that
+    // (core/readerFault.ts), not as a build that never reports.
+    const why = this.status?.no_report;
+    return this.running && !this.report && (why == null || why === "no_file" || why === "gone");
   }
+  /** When TennoScope was first seen running, this run of it (null while it isn't). */
+  get runningSince() {
+    return this.upSince || null;
+  }
+  /** When MyOrbiter last asked TennoScope to read the inventory (core/readerFault.ts goes by it). */
+  syncAskedAt = $state<number | null>(null);
 
   /**
    * Reads the state; with `start`, also starts TennoScope in the background if it isn't running.
@@ -61,7 +70,7 @@ class TennoscopeStore {
    * a restart, and once TennoScope has ended four times in a row within two minutes of starting,
    * until it's pressed Start (`force`). Here that shows as the status's `restart`.
    */
-  private upSince = 0;
+  private upSince = $state(0);
   /** The note that MyOrbiter gave up is up, until TennoScope runs again or is asked for again. */
   private gaveUpShown = false;
 
@@ -156,6 +165,7 @@ class TennoscopeStore {
     try {
       this.pending = ask;
       await tennoscope.ask(ask);
+      if (ask === "--sync") this.syncAskedAt = Date.now();
       this.error = null;
       // The running TennoScope acts on it and reports within a few seconds.
       for (const ms of [1200, 3500, 7000]) setTimeout(() => this.check(), ms);

@@ -243,6 +243,8 @@ pub struct Status {
     pub started_by_myorbiter: bool,
     /// What a patched TennoScope last reported (health, account, access setup), while fresh.
     pub report: Option<serde_json::Value>,
+    /// Why there is no report, when there isn't one (`NoReport::code`), so the page can say it.
+    pub no_report: Option<&'static str>,
     /// Whether MyOrbiter is holding off starting it again, or has stopped trying.
     pub restart: Restart,
 }
@@ -291,6 +293,18 @@ enum NoReport {
 }
 
 impl NoReport {
+    /// Its kind by a fixed name, for the page (`core/readerFault.ts` words it).
+    fn code(&self) -> &'static str {
+        match self {
+            NoReport::NoFolder => "no_folder",
+            NoReport::NoFile => "no_file",
+            NoReport::Unreadable => "unreadable",
+            NoReport::Stale(_) => "stale",
+            NoReport::Ahead(_) => "ahead",
+            NoReport::Gone => "gone",
+        }
+    }
+
     fn words(&self) -> String {
         match self {
             NoReport::NoFolder => "there's no private folder to share it in".into(),
@@ -933,6 +947,7 @@ impl Companion {
             // The one MyOrbiter just started counts while it's still turning into TennoScope.
             running,
             started_by_myorbiter: started.is_some(),
+            no_report: report.as_ref().err().map(NoReport::code),
             report: report.ok(),
             restart: lock(&self.relaunch).view(Instant::now()),
         }
@@ -1317,6 +1332,15 @@ mod tests {
         fs::remove_file(dir.join(STATUS_FILE)).unwrap();
         assert_eq!(report_in(&dir, &[7], 105_000), Err(NoReport::NoFile));
         fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn each_kind_of_missing_report_has_its_own_code_for_the_page() {
+        let kinds = [NoReport::NoFolder, NoReport::NoFile, NoReport::Unreadable, NoReport::Stale(40), NoReport::Ahead(3), NoReport::Gone];
+        let codes: Vec<&str> = kinds.iter().map(NoReport::code).collect();
+        assert_eq!(codes, ["no_folder", "no_file", "unreadable", "stale", "ahead", "gone"]);
+        // A stale report is one kind however old it is.
+        assert_eq!(NoReport::Stale(900).code(), NoReport::Stale(16).code());
     }
 
     #[cfg(target_os = "linux")]

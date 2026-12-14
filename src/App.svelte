@@ -180,6 +180,7 @@
   import FirstRun from "./lib/FirstRun.svelte";
   import { gameStepTitle } from "./lib/core/firstStart";
   import { firstStart, gameLine, inventoryLine, logLine as firstStartLine, tryAgain, type Action, type Signs } from "./lib/core/firstStart";
+  import { readerFault, signedInAt, syncFault, type FaultSigns } from "./lib/core/readerFault";
   import { carryOnEmpty, dataMissing, leaveSetup, leftSetupNotice, missingWords, movedAsideWords, notReadYet, saveTroubleWords, stillWithout, systemOf, type SaveTrouble } from "./lib/core/gettingIn";
   import { takeAccountFacts } from "./lib/core/tsReport";
   import { bugReport, setReportChannel } from "./lib/bugReport.svelte";
@@ -406,7 +407,7 @@
   /** Linux's limit on reading another program's memory, when it stops TennoScope reading the game. */
   let ptraceScope = $state<number | null>(null);
   $effect(() => {
-    if (!model && notYet && ptraceScope == null) tennoscope.ptraceScope().then((v) => (ptraceScope = v && v > 0 ? v : 0)).catch(() => {});
+    if (((!model && notYet) || fault?.kind === "not_allowed") && ptraceScope == null) tennoscope.ptraceScope().then((v) => (ptraceScope = v && v > 0 ? v : 0)).catch(() => {});
   });
   /** When the data on screen was read. */
   let loadedAt = $state<number | null>(null);
@@ -544,6 +545,36 @@
     ptraceScope,
   }));
   const setup = $derived(firstStart(setupSigns));
+  /** Every sign of why the inventory isn't being read (core/readerFault.ts), as of `now`. */
+  const faultSigns = (now: number): FaultSigns => ({
+    now,
+    status: ts.status ? { supported: ts.status.supported !== false, running: ts.status.running, binary: ts.status.binary, gaveUp: !!ts.status.restart?.gave_up, noReport: ts.status.no_report ?? null, report: ts.report } : null,
+    runningSince: ts.runningSince,
+    signedInAt: signedInAt(mission),
+    askedAt: ts.syncAskedAt,
+    readAt: model?.observedAt ? +model.observedAt : null,
+    ptraceScope,
+  });
+  /** Why the inventory isn't being read: the sidebar, the TennoScope button, the banner, Sync and a notice say it. Ages with `tick`. */
+  const fault = $derived(onConsole || noTennoScope ? null : readerFault(faultSigns(tick)));
+  // MyOrbiter's log has each change of it, by kind (no names, no TennoScope text); the notice comes
+  // once a game session for each kind, behind the TennoScope notices switch.
+  let faultLogged: string | null = null;
+  const faultsTold = new Set<string>();
+  $effect(() => {
+    const f = fault;
+    const session = mission?.session_start ?? null;
+    untrack(() => {
+      const kind = f?.kind ?? null;
+      if (kind !== faultLogged) logLine(kind ? "warn" : "info", "tennoscope", kind ? `inventory not read: ${kind}` : "inventory reader: no fault");
+      faultLogged = kind;
+      if (!f?.notice) return;
+      const key = `${session ?? "-"}|${f.kind}`;
+      if (faultsTold.has(key)) return;
+      faultsTold.add(key);
+      if (settings.notify.tennoscope) tell("tennoscope", "TennoScope", `${f.short}: ${f.words}`);
+    });
+  });
   // The first time each sign turns up since the wait began (each wait's limit counts from it).
   $effect(() => {
     const now = Date.now();
@@ -2028,10 +2059,15 @@
     if (!session || onConsole || !r || r.setup.access_mode !== "full" || !r.game_running) return;
     if (at != null && at >= session) return;
     const asked = syncAsked.get(session) ?? 0;
-    if (asked >= 2) return;
+    // A sign-in later than both asks gets one more, its own (core/readerFault.ts goes by an ask
+    // after the sign-in).
+    const signed = signedInAt(mission);
+    const last = syncAsked.get(-session) ?? 0;
+    if (asked >= 2 && !(asked === 2 && signed != null && last < signed)) return;
     // 90 s after the game started for the first ask (the login screen takes about that), five
-    // minutes after the first for the second.
-    const due = asked === 0 ? session * 1000 + 90_000 : (syncAsked.get(-session) ?? 0) + 300_000;
+    // minutes after the first for the second; and none before 20 s after the game's log says
+    // signed in, when it has.
+    const due = Math.max(asked === 0 ? session * 1000 + 90_000 : asked === 1 ? last + 300_000 : 0, signed != null ? signed + 20_000 : 0);
     const t = setTimeout(() => {
       syncAsked.set(session, asked + 1);
       syncAsked.set(-session, Date.now());
@@ -2586,10 +2622,23 @@
           const deadline = asked + SYNC_LIMIT_MS;
           let seen: number | null = before;
           let reloaded = false;
+          // TennoScope's report says its read failed (core/readerFault.ts): the sync ends with why,
+          // early once the report's steps differ from those at the ask (a step still failed from an
+          // earlier read may be one this read is about to clear), else when the wait runs out.
+          let failedRead = null as ReturnType<typeof syncFault>;
+          const stepsAt = () => JSON.stringify(ts.report?.acquisition_stages ?? null);
+          const stepsAsked = stepsAt();
+          const stop = () => {
+            if (ts.error) return ts.error;
+            failedRead = stepsAt() === stepsAsked ? null : syncFault(faultSigns(Date.now()), asked);
+            return failedRead?.words ?? null;
+          };
           for (;;) {
             try {
-              seen = await waitForNewRead(() => dataStamp(settings.dataDir), seen, { limit: Math.max(1_000, deadline - Date.now()), abort: () => ts.error, onTick: () => (j.fraction = syncFill(Date.now() - asked)) });
+              seen = await waitForNewRead(() => dataStamp(settings.dataDir), seen, { limit: Math.max(1_000, deadline - Date.now()), abort: stop, onTick: () => (j.fraction = syncFill(Date.now() - asked)) });
             } catch (e) {
+              failedRead ??= ts.error ? null : syncFault(faultSigns(Date.now()), asked);
+              if (failedRead) throw new JobError("Not read", `${failedRead.short}: ${failedRead.words}`);
               // Data did change but no read newer than the ask came: say so, not "Synced", in words
               // no wider than the button's others; when the read there is from, the card above says.
               if (reloaded && !ts.error) return bundle?.observed_at ? "Old read" : "No read";
@@ -3121,6 +3170,7 @@
       // when nothing is loaded, which side the inventory waits on or why it isn't there.
       items.push({ label: "Game", ...gameLine(setupSigns) });
       if (inFissure(mission, tick, live.fissures)) items.push({ label: "Fissure", value: mission?.mission ?? "In progress", title: "A fissure mission is under way", ok: true });
+      else if (fault?.sidebar) items.push({ label: "Inventory", value: fault.short, title: `${fault.words}${model?.observedAt ? `\n\nInventory read ${fmtTime(model.observedAt)}` : ""}`, ok: false });
       else if (model?.observedAt) items.push({ label: "Inventory", value: `Read ${ago(model.observedAt, tick)}`, title: `Inventory read ${fmtTime(model.observedAt)}`, ok: true });
       else items.push({ label: "Inventory", ...inventoryLine(setupSigns), ok: false });
     }
@@ -3144,9 +3194,12 @@
   const tsTone = $derived.by(() => {
     if (!ts.status) return "off";
     if (!ts.running) return "bad";
+    // Why the inventory isn't read (core/readerFault.ts), a sign-in not found among them.
+    if (fault?.tone === "bad") return "bad";
     const r = ts.report;
     if (!r) return "warn";
     if (Object.values(r.health).some((h) => h.state === "failed")) return "bad";
+    if (fault) return "warn";
     // A request from MyOrbiter (a sync, a status change) failed in the last minute: the panel says why.
     if (r.last_error && Date.now() - r.last_error.at < 60_000) return "warn";
     if (r.setup.desktop_capture_action_available || !r.setup.access_mode) return "warn";
@@ -3462,10 +3515,16 @@
     {:else if !model}
       <div class="page"><div class="page-inner"><div class="notice"><span class="register">Reading your collection…</span></div></div></div>
     {:else}
-      {#if noInventory && !onConsole}
+      {#if noInventory && !onConsole && !fault?.banner}
         <div class="stale" role="status">
           <span>{onConsole ? `No inventory: TennoScope only reads Warframe on a PC, and you play on ${PLATFORM_LABEL[settings.market.platform]}. Listings, prices and sales use the ${PLATFORM_LABEL[settings.market.platform]} market.` : tsUnsupported ? "No inventory: TennoScope, which reads it from the game, doesn't run on macOS." : fullModeOff(mkt.fullMode, true) ? FULL_MODE_OFF : "No inventory yet: your collection fills in as soon as TennoScope reads it from the game."}</span>
           {#if !noTennoScope}<button class="link" onclick={() => (showTennoscope = true)}>Set up</button>{/if}
+        </div>
+      {/if}
+      {#if fault?.banner}
+        <div class="stale" role="status" data-fault={fault.kind}>
+          <span><strong>{fault.short}.</strong> {fault.words}{#if model.observedAt && !noInventory}{" "}Showing your inventory as read {ago(model.observedAt, tick)}.{/if}</span>
+          <button class="link" onclick={() => (showTennoscope = true)}>TennoScope panel</button>
         </div>
       {/if}
       {#if error}
@@ -3590,7 +3649,7 @@
 <HelpDialog go={(t: string) => goTo(t)} />
 {#if firstRun}<FirstRun onanswer={firstRun} />{/if}
 {#if bugReport.open}<BugReport page={pageById[settings.tab as PageId]?.label ?? settings.tab} tennoscope={reportTennoscope} fullMode={reportFullMode} names={reportNames} />{/if}
-<TennoscopeSheet bind:open={showTennoscope} synced={model ? ago(model.observedAt, tick) : "not yet"} job={syncJob} onsync={refreshAll} {windowMode} bind:opaqueOverlay={settings.tennoscope.opaqueOverlay} />
+<TennoscopeSheet bind:open={showTennoscope} {fault} synced={model ? ago(model.observedAt, tick) : "not yet"} job={syncJob} onsync={refreshAll} {windowMode} bind:opaqueOverlay={settings.tennoscope.opaqueOverlay} />
 
 <style>
   /* Show me's ring: drawn over the page, clipped to it, never catching the pointer. */
