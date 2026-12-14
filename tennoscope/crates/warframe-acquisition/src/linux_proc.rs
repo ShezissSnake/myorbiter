@@ -264,8 +264,12 @@ impl MemoryReader for LinuxProc {
 
     /// The page's entry in `pagemap` carries the guard-region bit and no present page. Any
     /// failure (the process gone or replaced, `pagemap` refused, a short read) answers `false`,
-    /// so an unreadable page is then treated as any other.
+    /// so an unreadable page is then treated as any other. Pages are taken to be 4 KiB, which
+    /// only x86-64 guarantees: on any other target the answer is always `false`.
     fn guard_page(&self, process: &GameProcess, address: u64) -> bool {
+        if !cfg!(target_arch = "x86_64") {
+            return false;
+        }
         if self.validate_identity(process).is_err() {
             return false;
         }

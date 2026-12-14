@@ -531,6 +531,7 @@ const PRESENT_BIT: u64 = 1 << 63;
 
 /// A page is a guard page when its `pagemap` entry carries bit 58 and no present page; anything
 /// else, and any failure to read the entry, answers no.
+#[cfg(target_arch = "x86_64")]
 #[test]
 fn a_guard_page_is_told_by_its_pagemap_entry() {
     let temp = tempfile::tempdir().unwrap();
@@ -567,6 +568,39 @@ fn a_guard_page_is_told_by_its_pagemap_entry() {
         !procfs.guard_page(&GameProcess::new(704), page(16)),
         "no pagemap to read"
     );
+}
+
+/// Pages are taken to be 4 KiB only on x86-64; elsewhere no page is told to be a guard.
+#[cfg(not(target_arch = "x86_64"))]
+#[test]
+fn no_page_is_a_guard_page_off_x86_64() {
+    let temp = tempfile::tempdir().unwrap();
+    write_file(temp.path(), "703/pagemap", (GUARD_BIT).to_le_bytes().repeat(32));
+    let procfs = LinuxProc::at(temp.path());
+    assert!(!procfs.guard_page(&GameProcess::new(703), 4096));
+}
+
+/// A guard page is not asked about a process whose start time is not the one found: the fake
+/// `stat` says another start, so the entry is not read even though it carries the guard bit.
+#[test]
+fn a_guard_page_of_a_replaced_process_is_not_one() {
+    let temp = tempfile::tempdir().unwrap();
+    candidate(
+        temp.path(),
+        705,
+        "Warframe.x64.ex",
+        "/games/Warframe/Downloaded/Public/Warframe.x64.exe",
+    );
+    let mut pagemap = vec![0_u8; 32 * 8];
+    pagemap[16 * 8..17 * 8].copy_from_slice(&GUARD_BIT.to_le_bytes());
+    write_file(temp.path(), "705/pagemap", pagemap);
+    let procfs = LinuxProc::at(temp.path());
+    let process = procfs.discover().unwrap().unwrap();
+    if cfg!(target_arch = "x86_64") {
+        assert!(procfs.guard_page(&process, 16 * 4096), "same start time: a guard");
+    }
+    write_stat(temp.path(), 705, "Warframe.x64.ex", 778);
+    assert!(!procfs.guard_page(&process, 16 * 4096), "another start time");
 }
 
 /// Memory of this test process, mapped for one test and unmapped when dropped.
@@ -643,19 +677,21 @@ impl MemoryReader for OwnMemory<'_> {
     }
 }
 
-fn own_pagemap_entry(address: u64) -> u64 {
+/// `None` when this process's `pagemap` cannot be opened or read (a restricted container).
+fn own_pagemap_entry(address: u64) -> Option<u64> {
     use std::os::unix::fs::FileExt;
     let mut entry = [0_u8; 8];
     fs::File::open("/proc/self/pagemap")
-        .unwrap()
+        .ok()?
         .read_exact_at(&mut entry, address / 4096 * 8)
-        .unwrap();
-    u64::from_le_bytes(entry)
+        .ok()?;
+    Some(u64::from_le_bytes(entry))
 }
 
 /// A real guard region in this process (`madvise(MADV_GUARD_INSTALL)`), like the guard page of a
 /// thread's stack: the scan steps over it at no cost, while a page that cannot be read and is
 /// no guard still leaves a lone pair unconfirmed. Made-up values only.
+#[cfg(target_arch = "x86_64")]
 #[test]
 fn a_real_guard_page_costs_nothing_and_any_other_hole_still_refuses_a_lone_pair() {
     const MADV_GUARD_INSTALL: libc::c_int = 102;
@@ -692,7 +728,11 @@ fn a_real_guard_page_costs_nothing_and_any_other_hole_still_refuses_a_lone_pair(
             return;
         }
     }
-    if own_pagemap_entry(stack.address()) & GUARD_BIT == 0 {
+    let Some(entry) = own_pagemap_entry(stack.address()) else {
+        eprintln!("skipped: /proc/self/pagemap cannot be opened or read");
+        return;
+    };
+    if entry & GUARD_BIT == 0 {
         eprintln!("skipped: the kernel installed the guard page but does not report it in pagemap");
         return;
     }
