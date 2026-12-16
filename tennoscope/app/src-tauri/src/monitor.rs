@@ -3,7 +3,8 @@ use super::{
     reward_log::{RewardLogEvent, RewardLogMachine},
     reward_observer::{RewardObservation, RewardObserverState},
     reward_ocr::{self, ScreenRewardSource},
-    reward_recognition::{RecognitionTiming, RecognizedRewards, RewardRecognition},
+    orbiter_bridge::RelicsWatch,
+    reward_recognition::{NOT_SURE, RecognitionTiming, RecognizedRewards, RewardRecognition},
 };
 use app_core::InventoryRefreshOutcome;
 use std::{
@@ -14,8 +15,9 @@ use std::{
     sync::{
         Arc, Mutex,
         atomic::{AtomicU64, Ordering},
+        mpsc,
     },
-    time::{Duration, SystemTime, UNIX_EPOCH},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 use tauri::{AppHandle, Emitter};
 #[cfg(target_os = "linux")]
@@ -23,9 +25,9 @@ use warframe_acquisition::LinuxProc as ProcessObserver;
 #[cfg(windows)]
 use warframe_acquisition::WindowsProc as ProcessObserver;
 use warframe_acquisition::{
-    AcquisitionError, CatalogCache, CatalogIndex, GameProcess, MarketPriceCache, ProcessDiscovery,
-    RelicCatalogCache, RelicRewardIndex, RewardCatalogEntry, WarmOutcome, WfcdCatalogHttp,
-    WfcdRelicCatalogHttp,
+    AcquisitionError, CatalogCache, CatalogIndex, CatalogLoadSource, GameProcess,
+    MarketPriceCache, ProcessDiscovery, RelicCatalogCache, RelicCatalogSource, RelicRewardIndex,
+    RewardCatalogEntry, WarmOutcome, WfcdCatalogHttp, WfcdRelicCatalogHttp,
 };
 use warframe_domain::RewardCandidate;
 
@@ -726,10 +728,10 @@ pub(crate) fn run(
         .as_ref()
         .map(CatalogIndex::reward_entries)
         .unwrap_or_default();
-    let relic_catalog = shared
-        .lock()
-        .ok()
-        .and_then(|runtime| load_relic_catalog(&runtime.app_data));
+    // The folder is copied out first: a fetch must not hold the runtime while it waits.
+    let app_data = shared.lock().ok().map(|runtime| runtime.app_data.clone());
+    let mut relic_tables = RelicTables::new(RelicsWatch::orbiters());
+    let relic_catalog = relic_tables.start(app_data.as_deref(), WfcdRelicCatalogHttp::new);
     if let Some(index) = &relic_catalog {
         remember_vaulted_rewards(index);
     }
@@ -852,6 +854,13 @@ pub(crate) fn run(
             }
         }
         reward_session.drain_recognition(&shared, &app, now, &generation);
+        // Not while a reward screen is up: the pool it is read against stays as it was.
+        if !reward_log.reward_window_open()
+            && let Some(index) = relic_tables.tick(Instant::now())
+        {
+            remember_vaulted_rewards(&index);
+            reward_session.recognition.replace_relics(index);
+        }
         if process.is_none() {
             reward_session.game_gone(&|| overlay_window::hide_reward_overlay(&app));
             reward_ocr::clear_latest_matched_rect();
@@ -902,25 +911,123 @@ fn load_catalog(app_data: &Path) -> Option<CatalogIndex> {
         .map(|catalog| catalog.index().clone())
 }
 
-fn load_relic_catalog(app_data: &Path) -> Option<RelicRewardIndex> {
-    // orbiter's tables first: current, where the fetched list is a fixed snapshot.
-    if let Some(index) = crate::orbiter_bridge::read_relics()
-        .and_then(|bytes| RelicRewardIndex::from_wfcd_json(&bytes).ok())
-        .filter(|index| index.reward_names().next().is_some())
+/// How often orbiter's relic tables are looked at for a change: a file's length and time.
+const RELIC_TABLES_CHECK: Duration = Duration::from_secs(5);
+
+/// Where the reward reader's relic tables come from, and what keeps them current.
+///
+/// orbiter's tables whenever there are any: they follow the official drop tables, where the list
+/// TennoScope fetches is a fixed snapshot, so they win however old their file is, and the fixed
+/// list is never fetched or stored while they are there. They are read again whenever orbiter
+/// writes new ones. Without them the stored list stands in, whatever its age: its address is a
+/// pinned commit ([`warframe_acquisition::WFCD_RELICS_JSON_URL`]), so fetching it again returns
+/// the same bytes. It is fetched only when none is stored, and orbiter's tables still replace it
+/// the moment they turn up.
+struct RelicTables {
+    orbiter: RelicsWatch,
+    /// orbiter's tables are what the reader holds, so a fetch that lands later is dropped.
+    from_orbiter: bool,
+    checked: Option<Instant>,
+    /// A fetch of the fixed list still running.
+    fetch: Option<mpsc::Receiver<RelicRewardIndex>>,
+}
+
+impl RelicTables {
+    fn new(orbiter: RelicsWatch) -> Self {
+        Self {
+            orbiter,
+            from_orbiter: false,
+            checked: None,
+            fetch: None,
+        }
+    }
+
+    /// The tables to start from: orbiter's, else the stored list, else none while a fetch of the
+    /// fixed list runs. `source` makes the fetch's client; the fetch runs on its own thread.
+    fn start<S, E>(
+        &mut self,
+        app_data: Option<&Path>,
+        source: impl FnOnce() -> Result<S, E> + Send + 'static,
+    ) -> Option<RelicRewardIndex>
+    where
+        S: RelicCatalogSource,
     {
+        self.checked = Some(Instant::now());
+        if let Some(index) = self.orbiters() {
+            return Some(index);
+        }
+        let directory = app_data?.join("catalog");
+        if let Ok(stored) = RelicCatalogCache::new(&directory).load_cached() {
+            return Some(stored.index().clone());
+        }
+        self.fetch = Some(spawn_relic_fetch(directory, source));
+        None
+    }
+
+    /// New tables, when there are some: a fetch that landed, or orbiter's, looked at every
+    /// [`RELIC_TABLES_CHECK`].
+    fn tick(&mut self, now: Instant) -> Option<RelicRewardIndex> {
+        if let Some(fetch) = &self.fetch {
+            match fetch.try_recv() {
+                Ok(index) => {
+                    self.fetch = None;
+                    if !self.from_orbiter {
+                        log::info!("reward: relic list fetched");
+                        return Some(index);
+                    }
+                }
+                Err(mpsc::TryRecvError::Disconnected) => self.fetch = None,
+                Err(mpsc::TryRecvError::Empty) => {}
+            }
+        }
+        if self
+            .checked
+            .is_some_and(|checked| now.saturating_duration_since(checked) < RELIC_TABLES_CHECK)
+        {
+            return None;
+        }
+        self.checked = Some(now);
+        self.orbiters()
+    }
+
+    /// orbiter's tables, when they changed and read as a relic list with rewards.
+    fn orbiters(&mut self) -> Option<RelicRewardIndex> {
+        let bytes = self.orbiter.changed()?;
+        let index = RelicRewardIndex::from_wfcd_json(&bytes)
+            .ok()
+            .filter(|index| index.reward_names().next().is_some())?;
+        self.from_orbiter = true;
         log::info!("reward: relic tables from orbiter");
-        return Some(index);
+        Some(index)
     }
-    let cache = RelicCatalogCache::new(app_data.join("catalog"));
-    if let Ok(catalog) = cache.load_cached() {
-        return Some(catalog.index().clone());
-    }
-    let source = WfcdRelicCatalogHttp::new().ok()?;
-    let now = SystemTime::now().duration_since(UNIX_EPOCH).ok()?.as_secs();
-    cache
-        .load(&source, now)
-        .ok()
-        .map(|catalog| catalog.index().clone())
+}
+
+/// Fetch the relic list and store it, off the monitor's thread. Sends the list only when it came
+/// from the network: a failed fetch hands nothing over and stores nothing, and the next start
+/// tries again.
+fn spawn_relic_fetch<S, E>(
+    directory: PathBuf,
+    source: impl FnOnce() -> Result<S, E> + Send + 'static,
+) -> mpsc::Receiver<RelicRewardIndex>
+where
+    S: RelicCatalogSource,
+{
+    let (sender, receiver) = mpsc::channel();
+    std::thread::spawn(move || {
+        let Ok(source) = source() else {
+            return;
+        };
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_secs();
+        if let Ok(load) = RelicCatalogCache::new(directory).load(&source, now)
+            && load.source() == CatalogLoadSource::Network
+        {
+            let _ = sender.send(load.index().clone());
+        }
+    });
+    receiver
 }
 
 /// Fetch platinum prices without blocking the overlay.
@@ -959,11 +1066,7 @@ fn spawn_market_price_fetch(
                 .iter()
                 .filter_map(|choice| Some((choice.name.clone(), price_cache.get(&choice.name)?)))
                 .collect::<BTreeMap<_, _>>();
-            let missing = choices
-                .iter()
-                .filter(|choice| !prices.contains_key(&choice.name))
-                .map(|choice| choice.name.clone())
-                .collect::<Vec<_>>();
+            let missing = prices_to_fetch(choices, &prices);
             let mut outcome = WarmOutcome::default();
             if !missing.is_empty()
                 && let Some(market) = warframe_acquisition::WarframeMarketHttp::new()
@@ -994,6 +1097,16 @@ fn spawn_market_price_fetch(
             let _ = app.emit_to("reward-overlay", "reward-updated", ());
         },
     );
+}
+
+/// The cards whose price is still to be asked for. A card read as not sure names no item, so
+/// nothing is asked about it.
+fn prices_to_fetch(choices: &[RewardObservation], prices: &BTreeMap<String, u32>) -> Vec<String> {
+    choices
+        .iter()
+        .filter(|choice| choice.name != NOT_SURE && !prices.contains_key(&choice.name))
+        .map(|choice| choice.name.clone())
+        .collect()
 }
 
 // Seven inputs plus the fetch/emit closures; see the fetch above.
@@ -1797,5 +1910,295 @@ mod tests {
                 ("Ash Prime Blueprint".to_owned(), 0),
             ]
         );
+    }
+
+    #[test]
+    fn a_card_read_as_not_sure_is_never_priced() {
+        let prices = BTreeMap::from([("Forma Blueprint".to_owned(), 5)]);
+        let choices = [
+            RewardObservation::certain("Forma Blueprint"),
+            RewardObservation {
+                name: NOT_SURE.to_owned(),
+                confidence: 0.7,
+            },
+            RewardObservation::certain("Lex Prime Barrel"),
+        ];
+        assert_eq!(prices_to_fetch(&choices, &prices), ["Lex Prime Barrel"]);
+    }
+
+    mod relic_tables {
+        use super::super::*;
+        use std::sync::atomic::AtomicUsize;
+        use warframe_acquisition::CatalogFetch;
+
+        /// A relic list in WFCD's shape whose one relic drops `reward`.
+        fn list(reward: &str) -> Vec<u8> {
+            format!(
+                r#"[{{"uniqueName": "/Lotus/Types/Game/Projections/T1VoidProjectionA1Bronze", "name": "Lith A1 Intact", "vaulted": false,
+                    "rewards": [{{"rarity": "Rare", "chance": 2, "item": {{"name": "{reward}"}}}}]}}]"#
+            )
+            .into_bytes()
+        }
+
+        fn names(index: &RelicRewardIndex) -> Vec<String> {
+            index.reward_names().map(str::to_owned).collect()
+        }
+
+        /// The fixed list, as a source that counts its fetches.
+        struct Fixed {
+            bytes: Vec<u8>,
+            fetches: Arc<AtomicUsize>,
+        }
+
+        impl RelicCatalogSource for Fixed {
+            fn fetch(&self) -> Result<Vec<u8>, CatalogFetch> {
+                self.fetches.fetch_add(1, Ordering::SeqCst);
+                Ok(self.bytes.clone())
+            }
+        }
+
+        fn fixed(
+            bytes: Vec<u8>,
+            fetches: &Arc<AtomicUsize>,
+        ) -> impl FnOnce() -> Result<Fixed, ()> + Send + 'static {
+            let fetches = Arc::clone(fetches);
+            move || Ok(Fixed { bytes, fetches })
+        }
+
+        fn now() -> u64 {
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .expect("clock")
+                .as_secs()
+        }
+
+        /// Store `bytes` as the relic list, fetched at `fetched_unix`.
+        fn store(app_data: &Path, bytes: Vec<u8>, fetched_unix: u64) {
+            let fetches = Arc::new(AtomicUsize::new(0));
+            let source = fixed(bytes, &fetches)().expect("source");
+            RelicCatalogCache::new(app_data.join("catalog"))
+                .load(&source, fetched_unix)
+                .expect("stored");
+        }
+
+        /// The next tables `tick` hands over, waiting out the fetch thread. `clock` moves on by
+        /// the check spacing at every tick, so each one looks at orbiter's file.
+        fn next_tables(tables: &mut RelicTables, clock: &mut Instant) -> RelicRewardIndex {
+            let deadline = Instant::now() + Duration::from_secs(10);
+            loop {
+                *clock += RELIC_TABLES_CHECK;
+                if let Some(index) = tables.tick(*clock) {
+                    return index;
+                }
+                assert!(Instant::now() < deadline, "no new relic tables");
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        }
+
+        /// One tick, with the check spacing gone by.
+        fn tick_later(tables: &mut RelicTables, clock: &mut Instant) -> Option<RelicRewardIndex> {
+            *clock += RELIC_TABLES_CHECK;
+            tables.tick(*clock)
+        }
+
+        fn watch(runtime: &Path) -> RelicsWatch {
+            RelicsWatch::in_dir(Some(runtime.to_path_buf()))
+        }
+
+        #[test]
+        fn a_stored_list_of_any_age_is_taken_and_not_fetched_again() {
+            // The fixed list's address is a pinned commit: fetching it again, however long ago
+            // it was stored, would bring back the same bytes.
+            for fetched in [now() - 60, now() - 30 * 24 * 3600, now() + 3600] {
+                let runtime = tempfile::tempdir().expect("runtime");
+                let app_data = tempfile::tempdir().expect("app data");
+                store(app_data.path(), list("Lex Prime Barrel"), fetched);
+                let fetches = Arc::new(AtomicUsize::new(0));
+                let mut tables = RelicTables::new(watch(runtime.path()));
+                let index = tables
+                    .start(
+                        Some(app_data.path()),
+                        fixed(list("Gyre Prime Blueprint"), &fetches),
+                    )
+                    .expect("the stored list");
+                assert_eq!(names(&index), ["Lex Prime Barrel"]);
+                assert!(tables.fetch.is_none(), "no fetch behind a stored list");
+                let mut clock = Instant::now();
+                assert!(tick_later(&mut tables, &mut clock).is_none());
+                assert_eq!(fetches.load(Ordering::SeqCst), 0);
+            }
+        }
+
+        #[test]
+        fn orbiters_tables_win_over_a_newer_stored_list_and_nothing_is_fetched() {
+            let runtime = tempfile::tempdir().expect("runtime");
+            let app_data = tempfile::tempdir().expect("app data");
+            let orbiter = runtime.path().join(crate::orbiter_bridge::RELICS_FILE);
+            fs::write(&orbiter, list("Kullervo Prime Blueprint")).expect("orbiter's tables");
+            // Written a week ago, where the stored fixed list was fetched just now.
+            fs::File::options()
+                .write(true)
+                .open(&orbiter)
+                .and_then(|file| {
+                    file.set_modified(SystemTime::now() - Duration::from_secs(7 * 24 * 3600))
+                })
+                .expect("old file time");
+            store(app_data.path(), list("Lex Prime Barrel"), now());
+            let generation = app_data.path().join("catalog/relic-generation.json");
+            let stored = fs::read(&generation).expect("stored list");
+
+            let fetches = Arc::new(AtomicUsize::new(0));
+            let mut tables = RelicTables::new(watch(runtime.path()));
+            let index = tables
+                .start(
+                    Some(app_data.path()),
+                    fixed(list("Lex Prime Barrel"), &fetches),
+                )
+                .expect("tables");
+            assert_eq!(names(&index), ["Kullervo Prime Blueprint"]);
+            assert!(tables.fetch.is_none(), "no fetch while orbiter's tables are there");
+            assert_eq!(fetches.load(Ordering::SeqCst), 0);
+            assert_eq!(fs::read(&generation).unwrap(), stored, "nothing stored");
+        }
+
+        #[test]
+        fn with_nothing_stored_the_list_is_fetched_stored_and_handed_over() {
+            let runtime = tempfile::tempdir().expect("runtime");
+            let app_data = tempfile::tempdir().expect("app data");
+            let fetches = Arc::new(AtomicUsize::new(0));
+            let mut tables = RelicTables::new(watch(runtime.path()));
+            let start = tables.start(
+                Some(app_data.path()),
+                fixed(list("Gyre Prime Blueprint"), &fetches),
+            );
+            assert!(start.is_none(), "nothing to read from until the fetch lands");
+            let mut clock = Instant::now();
+            assert_eq!(
+                names(&next_tables(&mut tables, &mut clock)),
+                ["Gyre Prime Blueprint"]
+            );
+            assert_eq!(fetches.load(Ordering::SeqCst), 1);
+            let stored = RelicCatalogCache::new(app_data.path().join("catalog"))
+                .load_cached()
+                .expect("stored again");
+            assert_eq!(names(stored.index()), ["Gyre Prime Blueprint"]);
+            assert!(now() - stored.fetched_unix() < 60, "stored as fetched now");
+        }
+
+        /// The network down: every fetch fails.
+        struct Down(Arc<AtomicUsize>);
+
+        impl RelicCatalogSource for Down {
+            fn fetch(&self) -> Result<Vec<u8>, CatalogFetch> {
+                self.0.fetch_add(1, Ordering::SeqCst);
+                Err(CatalogFetch::Unavailable)
+            }
+        }
+
+        #[test]
+        fn a_failed_fetch_hands_nothing_over_and_stores_nothing() {
+            let runtime = tempfile::tempdir().expect("runtime");
+            let app_data = tempfile::tempdir().expect("app data");
+            let fetches = Arc::new(AtomicUsize::new(0));
+            let counted = Arc::clone(&fetches);
+            let mut tables = RelicTables::new(watch(runtime.path()));
+            let start = tables.start(Some(app_data.path()), move || {
+                Ok::<_, ()>(Down(counted))
+            });
+            assert!(start.is_none());
+            let fetch = tables.fetch.take().expect("a fetch behind it");
+            assert!(
+                fetch.recv_timeout(Duration::from_secs(10)).is_err(),
+                "a failed fetch hands nothing over"
+            );
+            assert_eq!(fetches.load(Ordering::SeqCst), 1);
+            assert!(
+                !app_data.path().join("catalog/relic-generation.json").exists(),
+                "nothing stored"
+            );
+        }
+
+        #[test]
+        fn orbiters_tables_are_read_again_when_they_change() {
+            let runtime = tempfile::tempdir().expect("runtime");
+            let app_data = tempfile::tempdir().expect("app data");
+            store(app_data.path(), list("Lex Prime Barrel"), now());
+            let fetches = Arc::new(AtomicUsize::new(0));
+            let mut tables = RelicTables::new(watch(runtime.path()));
+            // Started before orbiter wrote its tables: the stored list, so no fetch.
+            let index = tables
+                .start(
+                    Some(app_data.path()),
+                    fixed(list("Lex Prime Barrel"), &fetches),
+                )
+                .expect("stored list");
+            assert_eq!(names(&index), ["Lex Prime Barrel"]);
+            let mut clock = Instant::now();
+            assert!(tick_later(&mut tables, &mut clock).is_none(), "nothing new yet");
+
+            let orbiter = runtime.path().join(crate::orbiter_bridge::RELICS_FILE);
+            fs::write(&orbiter, list("Kullervo Prime Blueprint")).unwrap();
+            assert!(
+                tables.tick(clock + RELIC_TABLES_CHECK / 2).is_none(),
+                "looked at only every few seconds"
+            );
+            assert_eq!(
+                names(&next_tables(&mut tables, &mut clock)),
+                ["Kullervo Prime Blueprint"]
+            );
+
+            // The same tables written again (orbiter's next start) are not taken up again.
+            fs::write(&orbiter, list("Kullervo Prime Blueprint")).unwrap();
+            assert!(tick_later(&mut tables, &mut clock).is_none());
+            // New ones are; a file that doesn't read, or none, leaves the last ones in place.
+            fs::write(&orbiter, list("Rauta Prime Blueprint")).unwrap();
+            assert_eq!(
+                names(&next_tables(&mut tables, &mut clock)),
+                ["Rauta Prime Blueprint"]
+            );
+            fs::write(&orbiter, b"{not a list").unwrap();
+            assert!(tick_later(&mut tables, &mut clock).is_none());
+            fs::remove_file(&orbiter).unwrap();
+            assert!(tick_later(&mut tables, &mut clock).is_none());
+            assert_eq!(fetches.load(Ordering::SeqCst), 0);
+        }
+
+        #[test]
+        fn a_fetch_that_lands_after_orbiters_tables_is_dropped() {
+            let runtime = tempfile::tempdir().expect("runtime");
+            let app_data = tempfile::tempdir().expect("app data");
+            let fetches = Arc::new(AtomicUsize::new(0));
+            let mut tables = RelicTables::new(watch(runtime.path()));
+            // Nothing stored and no tables from orbiter: a fetch starts.
+            let start = tables.start(
+                Some(app_data.path()),
+                fixed(list("Lex Prime Barrel"), &fetches),
+            );
+            assert!(start.is_none());
+            let fetch = tables.fetch.take().expect("a fetch behind it");
+            // orbiter's tables turn up while it runs.
+            fs::write(
+                runtime.path().join(crate::orbiter_bridge::RELICS_FILE),
+                list("Kullervo Prime Blueprint"),
+            )
+            .unwrap();
+            let mut clock = Instant::now();
+            assert_eq!(
+                names(&next_tables(&mut tables, &mut clock)),
+                ["Kullervo Prime Blueprint"]
+            );
+            // The fetch lands after them.
+            let landed = fetch
+                .recv_timeout(Duration::from_secs(10))
+                .expect("fetched");
+            let (sender, receiver) = mpsc::channel();
+            sender.send(landed).unwrap();
+            tables.fetch = Some(receiver);
+            assert!(
+                tables.tick(clock).is_none(),
+                "the fixed list never replaces orbiter's tables"
+            );
+            assert!(tables.fetch.is_none());
+        }
     }
 }

@@ -58,6 +58,35 @@ impl RecognitionTiming {
     }
 }
 
+/// What a card is published as when its read is under [`SURE_FLOOR`]: the nearest name in the
+/// pool is only a guess there, and a guess shown as a name is a confident wrong answer.
+pub const NOT_SURE: &str = "Not sure";
+
+/// The score a card must read at to be published under its name. A read from 0.6 up still counts
+/// as a card (it places the screen and its layout), but every labelled card reads exactly once
+/// its title is cropped cleanly, so a pool match under this is a card the pool does not hold
+/// (a reward added since the relic tables were read) more often than a noisy read of one it does.
+/// The same as `reward_ocr`'s floor for a fragment of a read and for keeping a card's crop.
+pub const SURE_FLOOR: f32 = 0.85;
+
+/// The read a worker hands over, as it is published: a card under [`SURE_FLOOR`] says
+/// [`NOT_SURE`] in its slot, with the score it read at.
+fn sure_or_not(cards: Vec<RewardObservation>) -> Vec<RewardObservation> {
+    cards
+        .into_iter()
+        .map(|card| {
+            if card.confidence >= SURE_FLOOR {
+                card
+            } else {
+                RewardObservation {
+                    name: NOT_SURE.to_owned(),
+                    confidence: card.confidence,
+                }
+            }
+        })
+        .collect()
+}
+
 /// Consecutive routine misses before one is worth a warning.
 ///
 /// Before cards are found the reader polls every two seconds, so fifteen uninterrupted routine
@@ -92,7 +121,8 @@ pub struct RecognitionUpdate {
 /// A recognized card set with its one-shot initial-publication token.
 #[derive(Clone, Debug)]
 pub struct RecognizedRewards {
-    /// The cards in screen order; each card's confidence is the score its read matched at.
+    /// The cards in screen order; each card's confidence is the score its read matched at. A card
+    /// read under [`SURE_FLOOR`] is named [`NOT_SURE`].
     pub cards: Vec<RewardObservation>,
     pub elapsed: Duration,
     pub publication: RewardPublication,
@@ -182,12 +212,11 @@ where
         });
         let resolved_epoch = Arc::new(AtomicU64::new(0));
 
-        let card_catalogue = card_catalogue(&rewards, relics.as_ref());
+        let tables = Mutex::new(RelicTables::new(relics, &rewards));
         let shared = Arc::new(Shared {
             catalog,
-            relics,
+            tables,
             rewards,
-            card_catalogue,
             timing,
             epoch: epoch.clone(),
             revision: revision.clone(),
@@ -280,6 +309,33 @@ where
         constraint.revision = shared.revision.fetch_add(1, Ordering::AcqRel) + 1;
         drop(constraint);
         shared.retry_epoch.fetch_add(1, Ordering::AcqRel);
+        self.wake_worker();
+    }
+
+    /// Take up new relic tables (orbiter wrote new ones, or a fetch landed). The pool of the
+    /// relics already loaded is drawn again from them at once, since their baseline line will not
+    /// come again; a read in flight under the old pool is retired with it. Nothing else changes:
+    /// the epoch, a screen already published, and a pause while the game is away stay as they are.
+    pub fn replace_relics(&mut self, relics: RelicRewardIndex) {
+        let shared = &self.shared;
+        *lock(&shared.tables) = RelicTables::new(Some(relics), &shared.rewards);
+        let relic_paths = lock(&shared.pool).relics.clone();
+        if relic_paths.is_empty() {
+            return;
+        }
+        let candidates = derive_candidates(shared, &relic_paths);
+        let entries = pool_entries(&candidates, &shared.rewards);
+        let mut guard = lock(&shared.pool);
+        // A close or a new baseline between the two locks already holds the pool it should.
+        if guard.relics != relic_paths {
+            return;
+        }
+        guard.candidates = candidates;
+        guard.entries = entries;
+        drop(guard);
+        let mut constraint = lock(&shared.constraint);
+        constraint.revision = shared.revision.fetch_add(1, Ordering::AcqRel) + 1;
+        drop(constraint);
         self.wake_worker();
     }
 
@@ -445,7 +501,8 @@ where
                 self.resolved_epoch.store(current_epoch, Ordering::Release);
                 RecognitionUpdate {
                     recognized: Some(RecognizedRewards {
-                        cards,
+                        // After the checks above, which go by the nearest names.
+                        cards: sure_or_not(cards),
                         elapsed,
                         publication: RewardPublication {
                             epoch: current_epoch,
@@ -519,10 +576,10 @@ fn lock<T>(guard: &Mutex<T>) -> MutexGuard<'_, T> {
 /// `make_source`, so a non-`Send` source never crosses a thread boundary.
 struct Shared {
     catalog: Option<CatalogIndex>,
-    relics: Option<RelicRewardIndex>,
+    /// The relic tables and what they let a card be named, swapped whole by
+    /// [`RewardRecognition::replace_relics`].
+    tables: Mutex<RelicTables>,
     rewards: Vec<RewardCatalogEntry>,
-    /// What a near-exact read may name outside the pool. See [`card_catalogue`].
-    card_catalogue: Vec<RewardCatalogEntry>,
     timing: RecognitionTiming,
     epoch: Arc<AtomicU64>,
     revision: Arc<AtomicU64>,
@@ -542,6 +599,23 @@ struct Shared {
     /// re-arms its fast retry window when this changes.
     retry_epoch: AtomicU64,
 }
+/// The relic index the pool is drawn from, and what a near-exact read may name outside the pool
+/// (see [`card_catalogue`]), which grows with it.
+struct RelicTables {
+    relics: Option<RelicRewardIndex>,
+    card_catalogue: Arc<Vec<RewardCatalogEntry>>,
+}
+
+impl RelicTables {
+    fn new(relics: Option<RelicRewardIndex>, rewards: &[RewardCatalogEntry]) -> Self {
+        let card_catalogue = Arc::new(card_catalogue(rewards, relics.as_ref()));
+        Self {
+            relics,
+            card_catalogue,
+        }
+    }
+}
+
 #[derive(Default)]
 struct PoolSnapshot {
     relics: Vec<String>,
@@ -624,7 +698,8 @@ fn derive_candidates(shared: &Shared, relic_paths: &[String]) -> Vec<RewardNeedl
     let Some(catalog) = shared.catalog.as_ref() else {
         return Vec::new();
     };
-    let Some(relics) = shared.relics.as_ref() else {
+    let tables = lock(&shared.tables);
+    let Some(relics) = tables.relics.as_ref() else {
         return Vec::new();
     };
     relics.candidates_for_projection_paths(relic_paths, catalog)
@@ -791,9 +866,10 @@ fn worker_loop(shared: Arc<Shared>) {
             let pool = lock(&shared.pool);
             (pool.entries.clone(), !pool.relics.is_empty())
         };
+        let card_catalogue = Arc::clone(&lock(&shared.tables).card_catalogue);
         // WFCD lists some live relics with no rewards, so a baseline can name relics and still
         // leave the pool empty while their cards are on screen. The catalogue can name those.
-        let readable = !entries.is_empty() || (relics_named && !shared.card_catalogue.is_empty());
+        let readable = !entries.is_empty() || (relics_named && !card_catalogue.is_empty());
         if !readable {
             // Nothing to match against. Do not capture; the next baseline wakes the worker.
             let _ = wait_for_wake(&shared, Some(shared.timing.interval));
@@ -837,7 +913,7 @@ fn worker_loop(shared: Arc<Shared>) {
 
         let candidates = CardCandidates {
             pool: &entries,
-            catalog: &shared.card_catalogue,
+            catalog: &card_catalogue,
         };
         let started = Instant::now();
         let outcome = source.as_mut().map(|source| source.choices(candidates));
@@ -870,7 +946,11 @@ fn worker_loop(shared: Arc<Shared>) {
 
         // Returns true when this attempt recognized cards.
         let recognized = match outcome {
-            Some(Ok(read)) if read.len() >= 2 => {
+            // At least one card read surely: a screen of nothing but guesses is a miss, as a read
+            // under the match floor is, and is tried again.
+            Some(Ok(read))
+                if read.len() >= 2 && read.iter().any(|(_, score)| *score >= SURE_FLOOR) =>
+            {
                 let cards = read
                     .into_iter()
                     .map(|(name, confidence)| RewardObservation { name, confidence })
@@ -941,7 +1021,10 @@ fn worker_loop(shared: Arc<Shared>) {
                             .iter()
                             .map(|path| path.rsplit('/').next().unwrap_or(path))
                             .collect::<Vec<_>>();
-                        let scored = cards
+                        // As published: orbiter reads this line back into the player's relic
+                        // runs, so a guess is logged as the "Not sure" the screen showed. The
+                        // nearest name stays in the card's debug line.
+                        let scored = sure_or_not(cards.clone())
                             .iter()
                             .map(|card| format!("{:?} {:.2}", card.name, card.confidence))
                             .collect::<Vec<_>>()
@@ -965,6 +1048,9 @@ fn worker_loop(shared: Arc<Shared>) {
             _ => {
                 let reason = match outcome {
                     Some(Err(reason)) => reason.to_owned(),
+                    Some(Ok(read)) if read.len() >= 2 => {
+                        "reward card text did not match the relic pool".to_owned()
+                    }
                     _ => "a reward card read as blank".to_owned(),
                 };
                 last_reason = Some(reason.clone());
