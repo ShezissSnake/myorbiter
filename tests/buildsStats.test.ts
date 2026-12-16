@@ -357,3 +357,14 @@ test("effects worked out from another number are not counted, and Power Donation
   }
   assert.deepEqual(read("Power Donation").map((l) => [l.kind, l.values[0]?.value]), [["plain", -30], ["not-counted", undefined]]);
 });
+
+test("Tau, Bind, Marrow and Rend are read as damage values; a resistance to Tau is not", () => {
+  const of = (...maxStats: string[]) => readEffects({ name: "Made-up Mod", maxStats });
+  for (const [text, stat] of [["+90% <DT_SENTIENT_COLOR>Tau Damage", "tau"], ["+90% Tau", "tau"], ["+60% Bind", "bind"], ["+60% Marrow", "marrow"], ["+60% Rend", "rend"]] as const) {
+    const [l] = of(text);
+    assert.equal(l.kind, "plain", text);
+    assert.deepEqual(l.values, [{ stat, value: l.values[0].value, unit: "%" }], text);
+  }
+  assert.equal(of("+90% <DT_SENTIENT_COLOR>Tau Damage")[0].values[0].value, 90);
+  assert.equal(of("+11% <DT_SENTIENT_COLOR>Tau Resistance")[0].kind, "not-counted");
+});

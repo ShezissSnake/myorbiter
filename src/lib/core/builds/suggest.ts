@@ -242,7 +242,8 @@ export interface SetPick {
 
 /** The element a frame's kit deals, and the Archon Shard stat that feeds on it (if any). */
 export interface KitElement {
-  element: Element;
+  /** One of `Element`, or the name of an element MyOrbiter doesn't know ("tau"): no shard feeds those. */
+  element: string;
   ability: string;
   colour: ShardColour | null;
   stat: string | null;
@@ -1619,6 +1620,19 @@ const TAG_ELEMENT: Record<string, Element> = {
   DT_EXPLOSION_COLOR: "blast",
   DT_VIRAL_COLOR: "viral",
 };
+/** Colour tags that are not an element: physical damage, and the Void's own (the game's "radiant" colour). */
+const NOT_KIT_ELEMENT = new Set(["DT_IMPACT_COLOR", "DT_PUNCTURE_COLOR", "DT_SLASH_COLOR", "DT_RADIANT_COLOR", "DT_TRUE_COLOR"]);
+/** The game's colour tags for elements MyOrbiter has no row for: the tag's own word, with the one the game names differently. */
+const TAG_WORD: Record<string, string> = { SENTIENT: "tau" };
+/** An unknown element's colour tag as its name: `DT_SENTIENT_COLOR` is "tau", `DT_MAGNETIC_COLOR` is "magnetic". */
+const tagElement = (tag: string): string | null => {
+  const word = /^DT_([A-Z_]+)_COLOR$/.exec(tag)?.[1];
+  return word && !NOT_KIT_ELEMENT.has(tag) ? (TAG_WORD[word] ?? word.toLowerCase().replace(/_/g, " ")) : null;
+};
+/** An element's name for a line of text: "tau" is "Tau". */
+export const kitElementName = (element: string): string => element.replace(/\b[a-z]/g, (c) => c.toUpperCase());
+/** Whether MyOrbiter has a row for the element (what the kit's primers and sets are worked out from). */
+export const isKnownElement = (element: string): boolean => Object.hasOwn(SYN.shards.elements, element);
 const baseName = (name: string) => name.replace(/\s+(Prime|Umbra)$/, "");
 
 /**
@@ -1628,21 +1642,28 @@ const baseName = (name: string) => name.replace(/\s+(Prime|Umbra)$/, "");
 export function kitElements(item: CatalogItem): KitElement[] {
   const abilities = ((item as { abilities?: { name?: string; description?: string }[] }).abilities ?? []).filter((a) => a.description);
   const out: KitElement[] = [];
-  const add = (element: Element, ability: string, source: string) => {
+  const unknown: [string, string][] = [];
+  const add = (element: string, ability: string, source: string) => {
     if (out.some((e) => e.element === element)) return;
-    const e = SYN.shards.elements[element];
+    const e = isKnownElement(element) ? SYN.shards.elements[element as Element] : undefined;
     out.push({ element, ability, colour: e?.colour ?? null, stat: e?.stat ?? null, source, ...(e?.note ? { note: e.note } : {}) });
   };
   for (const a of abilities) {
     for (const m of a.description!.matchAll(/<(DT_[A-Z_]+)>/g)) {
-      const el = TAG_ELEMENT[m[1]];
+      const el = Object.hasOwn(TAG_ELEMENT, m[1]) ? TAG_ELEMENT[m[1]] : undefined;
       if (el) add(el, a.name ?? "", "the catalog's ability text");
+      else {
+        const named = tagElement(m[1]);
+        if (named) unknown.push([named, a.name ?? ""]);
+      }
     }
   }
   if (!out.length) {
     const c = SYN.kitElements[baseName(item.name)];
     if (c) add(c.element, c.ability, c.source);
   }
+  // An element MyOrbiter has no row for (Tau) is named after the ones it knows, so nothing it works out from them changes.
+  for (const [element, ability] of unknown) add(element, ability, "the catalog's ability text");
   return out;
 }
 
@@ -1935,7 +1956,7 @@ function setFits(fit: SetFit, item: CatalogItem, info: FrameInfo): boolean {
       // Augur turns energy spent into shields: nothing for a frame that spends none (Hildryn).
       return SYN.shieldGating.frames.includes(baseName(item.name)) && !info.noEnergy;
     case "statusKit":
-      return info.roles[0] !== "tank" && (roles.has("strength") || roles.has("range")) && kitElements(item).length > 0;
+      return info.roles[0] !== "tank" && (roles.has("strength") || roles.has("range")) && kitElements(item).some((e) => isKnownElement(e.element));
     case "healthTank":
       return info.roles[0] === "tank" && !info.shields;
     case "spamTank":

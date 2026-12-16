@@ -1,7 +1,7 @@
 // Builds: the bonus element of a Kuva, Tenet or Coda weapon (element.ts), worked out from a build's mods.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { bonusElement, combineElements, elementOfMod, takesBonusElement, type Build } from "../src/lib/core/builds";
+import { bonusElement, combineElements, damageName, elementOfMod, otherElementOfMod, takesBonusElement, type Build } from "../src/lib/core/builds";
 import type { CatalogItem } from "../src/lib/core/types";
 
 const mod = (path: string, name: string, stats: string[]): CatalogItem => ({ uniqueName: path, name, category: "Mods", type: "Primary Mod", polarity: "naramon", baseDrain: 6, maxRank: 5, maxStats: stats });
@@ -91,4 +91,39 @@ test("when no bonus can replace a mod without changing the result, none is named
   assert.equal(r.why, "No bonus element can stand in for one of this build's elemental mods without changing its Gas and Electricity.");
   // Toxin and Cold, with the weapon's Electricity: neither half can be the bonus either.
   assert.equal(bonusElement(b("melee", [M.infected, M.cryo]), agendus, CAT)!.element, null);
+});
+
+// The game's update with Tau: its mods tag the colour DT_SENTIENT, and the line says "Tau Damage".
+const sensate = mod("/m/SensateRounds", "Sensate Rounds", ["+90% <DT_SENTIENT_COLOR>Tau Damage"]);
+const CAT2 = new Map([...CAT, [sensate.uniqueName, sensate]]);
+
+test("Tau (Sensate) mods are no base element, and are named: Tau, never combined", () => {
+  assert.equal(elementOfMod(sensate), null);
+  assert.equal(otherElementOfMod(sensate), "Tau");
+  assert.equal(otherElementOfMod(mod("/m/Future", "Future", ["+60% <DT_NEWTHING_COLOR>Newthing"])), "Newthing", "an element the game adds next is named as it writes it");
+  assert.equal(otherElementOfMod(M.hellfire), null, "a base element is not an other one");
+  assert.equal(otherElementOfMod(M.serration), null);
+  assert.equal(otherElementOfMod(mod("/m/Rupture", "Rupture", ["+90% <DT_IMPACT_COLOR>Impact"])), null, "physical damage is not an element");
+  assert.equal(otherElementOfMod(mod("/m/Umbral", "Umbral Fiber", ["+11% <DT_SENTIENT_COLOR>Tau Resistance"])), null, "a resistance is not damage");
+  assert.equal(otherElementOfMod(undefined), null);
+});
+
+test("a Tau mod in a Kuva build is named beside the bonus, and leaves the others as they were", () => {
+  const plain = bonusElement(b("primary", [M.infected, M.cryo]), kuva, CAT)!;
+  const withTau = bonusElement(b("primary", [M.infected, M.cryo, sensate]), kuva, CAT2)!;
+  assert.deepEqual(plain.others, []);
+  assert.deepEqual(withTau.others, ["Tau"]);
+  assert.equal(withTau.element, plain.element);
+  assert.deepEqual(withTau.result, plain.result);
+  assert.equal(withTau.why, `${plain.why} The build's Tau is not combined with the others here.`);
+  const only = bonusElement(b("primary", [sensate]), kuva, CAT2)!;
+  assert.equal(only.element, null);
+  assert.match(only.why, /No elemental mods in this build.* The build's Tau is not combined/);
+});
+
+test("a weapon's own Tau, Bind, Marrow or Rend damage is named too, and an unknown key is shown by its words", () => {
+  const taued: CatalogItem = { ...kuva, damage: { impact: 10, puncture: 10, slash: 10, tau: 12, bind: 3, marrow: 2, rend: 1, someNewType: 4, void: 5, viral: 0 } };
+  const r = bonusElement(b("primary", [M.infected]), taued, CAT)!;
+  assert.deepEqual(r.others, ["Tau", "Bind", "Marrow", "Rend", "Some New Type"]);
+  assert.deepEqual([damageName("tau"), damageName("rend"), damageName("someNewType"), damageName("some_new-type")], ["Tau", "Rend", "Some New Type", "Some New Type"]);
 });

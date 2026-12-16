@@ -191,8 +191,17 @@ test("a held copy's bonus element comes from the inventory read's tag; an unknow
   const gear = [{ type: "/W/KuvaHek", f: 0, p: 0, bonus: [["InnateHeatDamage", 536870911]] }] as unknown as GearCopy[];
   const hek = adversaryWeapons(model(account, gear)).find((w) => w.name === "Kuva Hek")!;
   assert.deepEqual(hek.bonuses.map((b) => b.element), ["Heat"]);
-  assert.equal(bonusElement("InnateSomethingDamage"), null);
   assert.equal(bonusElement("WeaponFireRateMod"), null);
+  assert.equal(bonusElement("InnateDamage"), null);
+});
+
+test("the game's newer elements are named, and a tag with a word MyOrbiter doesn't know shows that word instead of being dropped", () => {
+  for (const [tag, element] of [["InnateTauDamage", "Tau"], ["InnateBindDamage", "Bind"], ["InnateMarrowDamage", "Marrow"], ["InnateRendDamage", "Rend"], ["InnateSomethingDamage", "Something"], ["InnateSomeNewDamage", "Some New"]]) {
+    assert.equal(bonusElement(tag), element, tag);
+    const gear = [{ type: "/W/KuvaHek", f: 0, p: 0, bonus: [[tag, 536870911]] }] as unknown as GearCopy[];
+    assert.deepEqual(adversaryWeapons(model(account, gear)).find((w) => w.name === "Kuva Hek")!.bonuses.map((x) => x.element), [element], tag);
+  }
+  assert.equal(bonusElement("InnateconstructorDamage"), "constructor");
 });
 
 test("the Overframe link is the weapon's own page, from the list's helper; none when it gives none", () => {

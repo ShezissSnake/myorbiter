@@ -4,6 +4,7 @@
   import { untrack } from "svelte";
   import { info } from "./hover.svelte";
   import { placeName } from "./core/describe";
+  import { damageName } from "./core/builds/element";
   // One item, everything about it: artwork, stats and abilities, what it's built from with where
   // each piece comes from (the relics you hold first), how to get it, and what it's worth now.
   import type { Model } from "./core/model";
@@ -98,7 +99,7 @@
 
   const isFrame = $derived(!!item && item.health != null);
   const isWeapon = $derived(!!item && item.criticalChance != null && (item.totalDamage ?? 0) > 0);
-  const DAMAGE: Record<string, string> = { impact: "Impact", puncture: "Puncture", slash: "Slash", heat: "Heat", cold: "Cold", electricity: "Electricity", toxin: "Toxin", blast: "Blast", corrosive: "Corrosive", gas: "Gas", magnetic: "Magnetic", radiation: "Radiation", viral: "Viral", void: "Void", tau: "Tau", true: "True" };
+  const DAMAGE: Record<string, string> = { impact: "Impact", puncture: "Puncture", slash: "Slash", heat: "Heat", cold: "Cold", electricity: "Electricity", toxin: "Toxin", blast: "Blast", corrosive: "Corrosive", gas: "Gas", magnetic: "Magnetic", radiation: "Radiation", viral: "Viral", void: "Void", tau: "Tau", bind: "Bind", marrow: "Marrow", rend: "Rend", true: "True" };
 
   // Where each piece comes from.
   function where(p: PartState) {
@@ -330,7 +331,7 @@
         </div>
         {#if item.damage}
           <div class="damage">
-            {#each Object.entries(item.damage).sort((a, b) => b[1] - a[1]) as [k, v] (k)}<span class="dmg"><span class="register">{DAMAGE[k] ?? k}</span> {num(v, 1)}</span>{/each}
+            {#each Object.entries(item.damage).sort((a, b) => b[1] - a[1]) as [k, v] (k)}<span class="dmg"><span class="register">{DAMAGE[k] ?? damageName(k)}</span> {num(v, 1)}</span>{/each}
           </div>
         {/if}
       </section>

@@ -7,7 +7,7 @@
 
 import type { CatalogItem } from "./types";
 import { against, buildDate, gearKindOf, slotLayout, usesReactor, type Against, type Build, type BuildSourceRef, type GearKind, type MissingReport, type ShardColour, type Tier, type TierResult } from "./builds";
-import type { Element, Loadout, LoadoutPick, SlotKind } from "./builds/suggest";
+import { kitElementName, type Loadout, type LoadoutPick, type SlotKind } from "./builds/suggest";
 import type { IdealStat } from "./builds/riven";
 import { recipeItem, type RecipeFamily } from "./recipes";
 import { familyOf } from "./modular";
@@ -557,7 +557,6 @@ export interface WithItLine {
   colour?: ShardColour | null;
 }
 
-const ELEMENT_NAME: Record<Element, string> = { electricity: "Electricity", corrosive: "Corrosive", toxin: "Toxin", radiation: "Radiation", heat: "Heat", cold: "Cold", blast: "Blast", viral: "Viral" };
 const SLOT_SHORT: Record<SlotKind, string> = { warframe: "frame", primary: "primary", secondary: "secondary", melee: "melee", companion: "companion", companionWeapon: "companion weapon" };
 
 /**
@@ -572,7 +571,7 @@ export function withItLines(loadout: Loadout | null | undefined, inBuild: readon
   const el = loadout.element;
   if (el) {
     const feeds = el.colour && el.stat ? `; a ${el.colour[0].toUpperCase()}${el.colour.slice(1)} shard feeds on it (${el.stat})` : el.note ? `; ${el.note}` : "";
-    out.push({ key: "element", label: "Element", picks: [], text: `${ELEMENT_NAME[el.element]}, from ${el.ability}`, title: `${el.ability} deals ${ELEMENT_NAME[el.element]}${feeds}. Read from ${el.source}.`, colour: el.colour });
+    out.push({ key: "element", label: "Element", picks: [], text: `${kitElementName(el.element)}, from ${el.ability}`, title: `${el.ability} deals ${kitElementName(el.element)}${feeds}. Read from ${el.source}.`, colour: el.colour });
   }
   if (loadout.companion.length) out.push({ key: "companion", label: "Companion", picks: loadout.companion });
   if (loadout.primer?.length) out.push({ key: "primer", label: "Or a primer", picks: loadout.primer, title: "You bring one companion: this one instead, when priming status matters more." });
