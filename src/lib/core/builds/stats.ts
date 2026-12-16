@@ -46,6 +46,7 @@ export type StatKey =
   | "sprintSpeed" | "parkourVelocity" | "slide" | "friction" | "aimGlideWallLatch"
   | "damage" | "meleeDamage" | "factionDamage" | "impact" | "puncture" | "slash"
   | "heat" | "cold" | "electricity" | "toxin" | "blast" | "corrosive" | "gas" | "magnetic" | "radiation" | "viral"
+  | "tau" | "bind" | "marrow" | "rend"
   | "criticalChance" | "criticalDamage" | "statusChance" | "statusDuration" | "statusDamage"
   | "multishot" | "fireRate" | "attackSpeed" | "reloadSpeed" | "magazineCapacity" | "ammoMaximum"
   | "punchThrough" | "projectileSpeed" | "beamRange" | "range" | "accuracy" | "weaponRecoil" | "zoom"
@@ -97,6 +98,11 @@ export const STAT_NAMES: Readonly<Record<string, StatKey>> = {
   "magnetic": "magnetic",
   "radiation": "radiation",
   "viral": "viral",
+  "tau": "tau",
+  "tau damage": "tau",
+  "bind": "bind",
+  "marrow": "marrow",
+  "rend": "rend",
   "critical chance": "criticalChance",
   "critical damage": "criticalDamage",
   "status chance": "statusChance",

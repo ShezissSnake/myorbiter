@@ -5,6 +5,8 @@ import { DEMO_NAMED, lacking, readCatalogFile } from "./support/catalogFiles";
 import {
   frameInfo,
   heldFrom,
+  isKnownElement,
+  kitElementName,
   kitElements,
   loadoutFor,
   loadoutItems,
@@ -305,7 +307,7 @@ test("sets only for frames whose role fits, for every curated frame; never a set
       const fit = SYN.sets[st.name].fit;
       assert.ok(fit, `${f.name}: ${st.name} has a rule`);
       if (fit === "shieldGate") assert.ok(SYN.shieldGating.frames.includes(f.name) && !info.noEnergy, `${f.name}: Augur`);
-      if (fit === "statusKit") assert.ok(info.roles[0] !== "tank" && (roles.has("strength") || roles.has("range")) && kitElements(f).length > 0, `${f.name}: Mecha`);
+      if (fit === "statusKit") assert.ok(info.roles[0] !== "tank" && (roles.has("strength") || roles.has("range")) && kitElements(f).some((e) => isKnownElement(e.element)), `${f.name}: Mecha`);
       if (fit === "healthTank") assert.ok(info.roles[0] === "tank" && !info.shields, `${f.name}: ${st.name}`);
       if (fit === "spamTank") assert.ok(roles.has("tank") && !info.shields && info.spam && !info.noEnergy, `${f.name}: Hunter`);
       assert.ok(st.reason.length > 20 && st.bonus.length > 20, `${f.name}: ${st.name} says why`);
@@ -377,4 +379,29 @@ test(`inventory (${from}): shards held are marked, and every warframe's loadout 
       for (const [p, n] of count) assert.ok(n <= (held.get(p) ?? 0), `${f.name} ${tier}: ${n} of ${p} marked`);
     }
   }
+});
+
+test("kit elements MyOrbiter has no row for are named after the known ones: Tau from its colour tag, never physical damage or a plain tag", () => {
+  const ability = (name: string, description: string) => ({ name, description });
+  const frame = (abilities: { name: string; description: string }[]) => ({ ...item("Saryn Prime"), name: "Made-up Frame", uniqueName: "/fake/MadeUp", abilities }) as CatalogItem;
+  const f = frame([
+    ability("Corecracker", "Deals <DT_SENTIENT_COLOR>Tau Damage and Status Effect."),
+    ability("Gyre", "Hits for <DT_SLASH_COLOR>Slash and <DT_RADIANT_COLOR>Void damage, see <DT_MAGNETIC>Magnetic Status Effect."),
+    ability("Fire", "Burns with <DT_FIRE_COLOR>Heat."),
+    ability("Pull", "<DT_MAGNETIC_COLOR>Magnetic pull."),
+  ]);
+  const els = kitElements(f);
+  assert.deepEqual(els.map((e) => [e.element, e.ability, e.colour, e.stat]), [["heat", "Fire", null, null], ["tau", "Corecracker", null, null], ["magnetic", "Pull", null, null]]);
+  assert.deepEqual(els.map((e) => isKnownElement(e.element)), [true, false, false]);
+  assert.equal(kitElementName("tau"), "Tau");
+  assert.equal(kitElementName("some new"), "Some New");
+  // Only Tau: shown as the kit's element, but no shard, primer or set is worked out from it.
+  const tau = frame([ability("Corecracker", "Deals <DT_SENTIENT_COLOR>Tau Damage.")]);
+  const l = loadoutFor(tau, "high", everyMod, index, everyItem)!;
+  assert.equal(l.element?.element, "tau");
+  assert.equal(shardElement(tau), null);
+  assert.ok(!(l.sets ?? []).some((x) => SYN.sets[x.name].fit === "statusKit"), "a kit with only Tau is not a status kit");
+  // A frame the curated list covers keeps it when its text carries only a tag MyOrbiter has no row for; the unknown one comes after.
+  const ember = { ...item("Ember"), abilities: [ability("Fire Blast", "Deals <DT_SENTIENT_COLOR>Tau Damage.")] } as CatalogItem;
+  assert.deepEqual(kitElements(ember).map((e) => e.element), ["heat", "tau"]);
 });
