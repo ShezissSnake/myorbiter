@@ -1312,6 +1312,11 @@ fn a_recognized_read_logs_its_pool_provenance() {
         *level <= log::Level::Info,
         "pool provenance must survive a stable build's file filter: {line}"
     );
+    // orbiter reads this line back into the relic runs: the weak card is logged as published.
+    assert!(
+        line.contains(&format!("{NOT_SURE:?} 0.42")) && !line.contains("Vasto Prime Stock"),
+        "a card under the sure floor is logged as it was shown: {line}"
+    );
     recognition.shutdown();
 }
 

@@ -1021,7 +1021,10 @@ fn worker_loop(shared: Arc<Shared>) {
                             .iter()
                             .map(|path| path.rsplit('/').next().unwrap_or(path))
                             .collect::<Vec<_>>();
-                        let scored = cards
+                        // As published: orbiter reads this line back into the player's relic
+                        // runs, so a guess is logged as the "Not sure" the screen showed. The
+                        // nearest name stays in the card's debug line.
+                        let scored = sure_or_not(cards.clone())
                             .iter()
                             .map(|card| format!("{:?} {:.2}", card.name, card.confidence))
                             .collect::<Vec<_>>()

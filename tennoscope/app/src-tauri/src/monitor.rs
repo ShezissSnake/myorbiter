@@ -2111,6 +2111,45 @@ mod tests {
             assert!(now() - stored.fetched_unix() < 60, "stored as fetched now");
         }
 
+        /// The network down: every fetch fails.
+        struct Down(Arc<AtomicUsize>);
+
+        impl RelicCatalogSource for Down {
+            fn fetch(&self) -> Result<Vec<u8>, CatalogFetch> {
+                self.0.fetch_add(1, Ordering::SeqCst);
+                Err(CatalogFetch::Unavailable)
+            }
+        }
+
+        #[test]
+        fn a_failed_fetch_leaves_the_old_list_serving_and_hands_nothing_over() {
+            let runtime = tempfile::tempdir().expect("runtime");
+            let app_data = tempfile::tempdir().expect("app data");
+            store(
+                app_data.path(),
+                list("Lex Prime Barrel"),
+                now() - 2 * RELIC_LIST_MAX_AGE_SECS,
+            );
+            let generation = app_data.path().join("catalog/relic-generation.json");
+            let stored = fs::read(&generation).expect("stored list");
+            let fetches = Arc::new(AtomicUsize::new(0));
+            let counted = Arc::clone(&fetches);
+            let mut tables = RelicTables::new(watch(runtime.path()));
+            let index = tables
+                .start(Some(app_data.path()), move || {
+                    Ok::<_, ()>(Down(counted))
+                })
+                .expect("the old list");
+            assert_eq!(names(&index), ["Lex Prime Barrel"]);
+            let fetch = tables.fetch.take().expect("a fetch behind it");
+            assert!(
+                fetch.recv_timeout(Duration::from_secs(10)).is_err(),
+                "a failed fetch hands nothing over"
+            );
+            assert_eq!(fetches.load(Ordering::SeqCst), 1);
+            assert_eq!(fs::read(&generation).unwrap(), stored, "the stored list as it was");
+        }
+
         #[test]
         fn orbiters_tables_are_read_again_when_they_change() {
             let runtime = tempfile::tempdir().expect("runtime");
