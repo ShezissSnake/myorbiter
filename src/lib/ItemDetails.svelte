@@ -331,7 +331,7 @@
         </div>
         {#if item.damage}
           <div class="damage">
-            {#each Object.entries(item.damage).sort((a, b) => b[1] - a[1]) as [k, v] (k)}<span class="dmg"><span class="register">{DAMAGE[k] ?? damageName(k)}</span> {num(v, 1)}</span>{/each}
+            {#each Object.entries(item.damage).sort((a, b) => b[1] - a[1]) as [k, v] (k)}<span class="dmg"><span class="register">{Object.hasOwn(DAMAGE, k) ? DAMAGE[k] : damageName(k)}</span> {num(v, 1)}</span>{/each}
           </div>
         {/if}
       </section>

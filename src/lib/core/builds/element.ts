@@ -44,8 +44,6 @@ export const takesBonusElement = (item: Pick<CatalogItem, "name">, kind: GearKin
 const STAT = /^\+\d+(?:\.\d+)?% <DT_(?:FIRE|FREEZE|ELECTRICITY|POISON)_COLOR>(Heat|Cold|Electricity|Toxin)$/;
 // Any other coloured damage line ("+90% <DT_SENTIENT_COLOR>Tau Damage"): the colour tag, then the name.
 const ANY_STAT = /^\+\d+(?:\.\d+)?% <DT_[A-Z_]+_COLOR>([A-Za-z]+)(?: Damage)?$/;
-/** Damage types that are not elements: a mod for one of them is not an elemental mod. */
-const PHYSICAL = new Set(["impact", "puncture", "slash"]);
 
 /** The base element a mod adds (Hellfire: heat), from its max-rank stats; null for none. */
 export function elementOfMod(m: Pick<CatalogItem, "maxStats"> | undefined): BaseElement | null {
@@ -65,7 +63,7 @@ export const damageName = (key: string): string =>
 /**
  * The other element a mod adds, by name, when it is not one of the four base elements: Tau
  * (Sensate mods), or whatever the game adds next. MyOrbiter doesn't know how these combine, so they
- * are only named, never combined. Null for a base element, a physical damage type or a line that
+ * are only named, never combined. Null for every damage type MyOrbiter already knows (base, combined, physical) or a line that
  * isn't a damage bonus.
  */
 export function otherElementOfMod(m: Pick<CatalogItem, "maxStats"> | undefined): string | null {
@@ -73,7 +71,7 @@ export function otherElementOfMod(m: Pick<CatalogItem, "maxStats"> | undefined):
     const hit = ANY_STAT.exec(line.trim());
     if (!hit) continue;
     const name = hit[1].toLowerCase();
-    if (PHYSICAL.has(name) || (BASE as string[]).includes(name)) continue;
+    if (KNOWN_DAMAGE.has(name)) continue;
     return hit[1];
   }
   return null;

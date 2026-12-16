@@ -195,13 +195,14 @@ test("a held copy's bonus element comes from the inventory read's tag; an unknow
   assert.equal(bonusElement("InnateDamage"), null);
 });
 
-test("the game's newer elements are named, and a tag with a word MyOrbiter doesn't know shows that word instead of being dropped", () => {
-  for (const [tag, element] of [["InnateTauDamage", "Tau"], ["InnateBindDamage", "Bind"], ["InnateMarrowDamage", "Marrow"], ["InnateRendDamage", "Rend"], ["InnateSomethingDamage", "Something"], ["InnateSomeNewDamage", "Some New"]]) {
+test("the game's newer elements are named, and a tag whose word is no damage type names none", () => {
+  for (const [tag, element] of [["InnateTauDamage", "Tau"], ["InnateBindDamage", "Bind"], ["InnateMarrowDamage", "Marrow"], ["InnateRendDamage", "Rend"], ["InnateViralDamage", "Viral"], ["InnateVoidDamage", "Void"]]) {
     assert.equal(bonusElement(tag), element, tag);
     const gear = [{ type: "/W/KuvaHek", f: 0, p: 0, bonus: [[tag, 536870911]] }] as unknown as GearCopy[];
     assert.deepEqual(adversaryWeapons(model(account, gear)).find((w) => w.name === "Kuva Hek")!.bonuses.map((x) => x.element), [element], tag);
   }
-  assert.equal(bonusElement("InnateconstructorDamage"), "constructor");
+  // A word that is no damage type names nothing: not "Faction", not an inherited property.
+  for (const tag of ["InnateFactionDamage", "InnateSomethingDamage", "InnateconstructorDamage", "InnatetoStringDamage"]) assert.equal(bonusElement(tag), null, tag);
 });
 
 test("the Overframe link is the weapon's own page, from the list's helper; none when it gives none", () => {

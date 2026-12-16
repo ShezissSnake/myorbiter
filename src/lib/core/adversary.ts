@@ -113,9 +113,10 @@ export interface Bonus {
  * not yet checked against a live account's inventory: the element's own name, and the game's
  * internal words its mod paths and colour keys use (`WeaponFireDamageMod`, `WeaponFreezeDamageMod`,
  * `DT_POISON_COLOR`); Mag and Rad have nothing behind them. Tau and its three combinations (Bind,
- * Marrow, Rend) are named the same way, by the wiki's spelling and likewise unchecked. A word not
- * here is shown as the tag spells it (`InnateSomethingDamage`: "Something"), so a new element is
- * named rather than left out; a tag that isn't `Innate…Damage` names none.
+ * Marrow, Rend) are named the same way, by the wiki's spelling and likewise unchecked. Only a word
+ * for a damage type names an element: a tag of the shape whose word is something else
+ * (`InnateFactionDamage`), or a tag that isn't `Innate…Damage`, names none. A damage type the
+ * game adds next is added here.
  */
 const TAG_ELEMENT: Record<string, string> = {
   Heat: "Heat",
@@ -130,6 +131,13 @@ const TAG_ELEMENT: Record<string, string> = {
   Mag: "Magnetic",
   Radiation: "Radiation",
   Rad: "Radiation",
+  Blast: "Blast",
+  Corrosive: "Corrosive",
+  Gas: "Gas",
+  Viral: "Viral",
+  Void: "Void",
+  Puncture: "Puncture",
+  Slash: "Slash",
   Tau: "Tau",
   Bind: "Bind",
   Marrow: "Marrow",
@@ -137,7 +145,7 @@ const TAG_ELEMENT: Record<string, string> = {
 };
 export function bonusElement(tag: string): string | null {
   const m = /^Innate([A-Za-z]+)Damage$/.exec(tag);
-  return m ? (Object.hasOwn(TAG_ELEMENT, m[1]) ? TAG_ELEMENT[m[1]] : m[1].replace(/([a-z])([A-Z])/g, "$1 $2")) : null;
+  return m ? (Object.hasOwn(TAG_ELEMENT, m[1]) ? TAG_ELEMENT[m[1]] : null) : null;
 }
 
 export interface AdversaryWeapon {

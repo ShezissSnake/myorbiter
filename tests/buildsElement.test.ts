@@ -127,3 +127,20 @@ test("a weapon's own Tau, Bind, Marrow or Rend damage is named too, and an unkno
   assert.deepEqual(r.others, ["Tau", "Bind", "Marrow", "Rend", "Some New Type"]);
   assert.deepEqual([damageName("tau"), damageName("rend"), damageName("someNewType"), damageName("some_new-type")], ["Tau", "Rend", "Some New Type", "Some New Type"]);
 });
+
+test("an element MyOrbiter already knows adds no 'not combined' sentence: Radiation, Magnetic, Viral, Corrosive", () => {
+  const known = [
+    mod("/m/AcceleratedIsotope", "Accelerated Isotope", ["+60% <DT_RADIATION_COLOR>Radiation"]),
+    mod("/m/MagneticMight", "Magnetic Might", ["+60% <DT_MAGNETIC_COLOR>Magnetic"]),
+    mod("/m/DamzavVati", "Damzav-Vati", ["+240% <DT_VIRAL_COLOR>Viral"]),
+    mod("/m/CausticSpan", "Caustic Span", ["+60% <DT_CORROSIVE_COLOR>Corrosive"]),
+  ];
+  const cat = new Map([...CAT, ...known.map((m): [string, CatalogItem] => [m.uniqueName, m])]);
+  for (const m of known) {
+    assert.equal(otherElementOfMod(m), null, m.name);
+    const beside = bonusElement(b("primary", [M.hellfire, m]), kuva, cat)!;
+    assert.deepEqual(beside.others, [], m.name);
+    assert.doesNotMatch(beside.why, /not combined/, m.name);
+    assert.doesNotMatch(bonusElement(b("primary", [m]), kuva, cat)!.why, /not combined/, m.name);
+  }
+});
