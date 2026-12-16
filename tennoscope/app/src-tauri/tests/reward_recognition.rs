@@ -639,6 +639,21 @@ fn a_published_read_keeps_the_score_each_card_was_read_at() {
     recognition.shutdown();
 }
 
+/// The overlay marks a slip Uncertain under its own `SURE_FLOOR` (`app/src/RewardCards.tsx`); a
+/// card the reader still names must not be marked, nor a "Not sure" one go unmarked.
+#[test]
+fn the_overlays_uncertain_mark_and_the_readers_not_sure_share_one_floor() {
+    let source = include_str!("../../src/RewardCards.tsx");
+    let overlay: f32 = source
+        .lines()
+        .find_map(|line| line.trim().strip_prefix("export const SURE_FLOOR = "))
+        .expect("RewardCards.tsx exports SURE_FLOOR")
+        .trim()
+        .parse()
+        .expect("SURE_FLOOR is a number");
+    assert_eq!(overlay, SURE_FLOOR);
+}
+
 /// A card a squad's relics can't drop by the tables held (a reward added since) reads as the
 /// nearest name the pool has, at a middling score. It says "Not sure" in its slot instead, and
 /// the cards beside it keep their names.

@@ -32,7 +32,7 @@ the status's `acquisition_stages`, `app-core`) and writes the status file's shap
 coloured UI themes,
 catches up on a fissure already in progress, uses orbiter's relic tables (read again whenever
 orbiter writes new ones, never outranked by its own fixed relic list, which stands in only without
-them and, once a day old, only with a fetch behind it), says "Not sure" on a reward card it read
+them and, its address being a pinned WFCD commit, is fetched only when none is stored), says "Not sure" on a reward card it read
 under 0.85 rather than the nearest name in the squad's pool, keeps the title strip of
 a reward card it read poorly in `reward-cards` in its data folder while orbiter's developer option
 says so (`keepCardPictures` in orbiter's overlay settings; at most 200, for 7 days, all removed when

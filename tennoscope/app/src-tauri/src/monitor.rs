@@ -26,8 +26,8 @@ use warframe_acquisition::LinuxProc as ProcessObserver;
 use warframe_acquisition::WindowsProc as ProcessObserver;
 use warframe_acquisition::{
     AcquisitionError, CatalogCache, CatalogIndex, CatalogLoadSource, GameProcess,
-    MarketPriceCache, ProcessDiscovery, RelicCatalogCache, RelicCatalogLoad, RelicCatalogSource,
-    RelicRewardIndex, RewardCatalogEntry, WarmOutcome, WfcdCatalogHttp, WfcdRelicCatalogHttp,
+    MarketPriceCache, ProcessDiscovery, RelicCatalogCache, RelicCatalogSource, RelicRewardIndex,
+    RewardCatalogEntry, WarmOutcome, WfcdCatalogHttp, WfcdRelicCatalogHttp,
 };
 use warframe_domain::RewardCandidate;
 
@@ -911,8 +911,6 @@ fn load_catalog(app_data: &Path) -> Option<CatalogIndex> {
         .map(|catalog| catalog.index().clone())
 }
 
-/// How long a stored relic list counts as current, as the item catalogue does.
-const RELIC_LIST_MAX_AGE_SECS: u64 = super::CATALOG_MAX_AGE_SECS;
 /// How often orbiter's relic tables are looked at for a change: a file's length and time.
 const RELIC_TABLES_CHECK: Duration = Duration::from_secs(5);
 
@@ -921,9 +919,10 @@ const RELIC_TABLES_CHECK: Duration = Duration::from_secs(5);
 /// orbiter's tables whenever there are any: they follow the official drop tables, where the list
 /// TennoScope fetches is a fixed snapshot, so they win however old their file is, and the fixed
 /// list is never fetched or stored while they are there. They are read again whenever orbiter
-/// writes new ones. Without them the stored list stands in, but one older than
-/// [`RELIC_LIST_MAX_AGE_SECS`] only with a fetch behind it, and orbiter's tables still replace
-/// it the moment they turn up.
+/// writes new ones. Without them the stored list stands in, whatever its age: its address is a
+/// pinned commit ([`warframe_acquisition::WFCD_RELICS_JSON_URL`]), so fetching it again returns
+/// the same bytes. It is fetched only when none is stored, and orbiter's tables still replace it
+/// the moment they turn up.
 struct RelicTables {
     orbiter: RelicsWatch,
     /// orbiter's tables are what the reader holds, so a fetch that lands later is dropped.
@@ -943,8 +942,8 @@ impl RelicTables {
         }
     }
 
-    /// The tables to start from: orbiter's, else the stored list (starting a fetch when it is old
-    /// or missing). `source` makes the fetch's client; the fetch runs on its own thread.
+    /// The tables to start from: orbiter's, else the stored list, else none while a fetch of the
+    /// fixed list runs. `source` makes the fetch's client; the fetch runs on its own thread.
     fn start<S, E>(
         &mut self,
         app_data: Option<&Path>,
@@ -958,16 +957,11 @@ impl RelicTables {
             return Some(index);
         }
         let directory = app_data?.join("catalog");
-        let now = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_secs();
-        let cached = RelicCatalogCache::new(&directory).load_cached().ok();
-        let (index, fetch) = stored_relics(cached, now);
-        if fetch {
-            self.fetch = Some(spawn_relic_fetch(directory, source));
+        if let Ok(stored) = RelicCatalogCache::new(&directory).load_cached() {
+            return Some(stored.index().clone());
         }
-        index
+        self.fetch = Some(spawn_relic_fetch(directory, source));
+        None
     }
 
     /// New tables, when there are some: a fetch that landed, or orbiter's, looked at every
@@ -1008,22 +1002,9 @@ impl RelicTables {
     }
 }
 
-/// The stored relic list to start from, and whether a fetch must follow it: one fetched less than
-/// [`RELIC_LIST_MAX_AGE_SECS`] ago stands alone, an older one (or one dated ahead of the clock)
-/// only until the fetch replaces it, and none at all waits for the fetch.
-fn stored_relics(cached: Option<RelicCatalogLoad>, now: u64) -> (Option<RelicRewardIndex>, bool) {
-    match cached {
-        Some(load) => {
-            let fetched = load.fetched_unix();
-            let current = fetched <= now && now - fetched < RELIC_LIST_MAX_AGE_SECS;
-            (Some(load.index().clone()), !current)
-        }
-        None => (None, true),
-    }
-}
-
 /// Fetch the relic list and store it, off the monitor's thread. Sends the list only when it came
-/// from the network: when the fetch fails the stored list is what the reader already has.
+/// from the network: a failed fetch hands nothing over and stores nothing, and the next start
+/// tries again.
 fn spawn_relic_fetch<S, E>(
     directory: PathBuf,
     source: impl FnOnce() -> Result<S, E> + Send + 'static,
@@ -2025,27 +2006,27 @@ mod tests {
         }
 
         #[test]
-        fn a_stored_list_is_taken_alone_only_while_it_is_current() {
-            let load = |fetched| {
-                let dir = tempfile::tempdir().expect("dir");
-                store(dir.path(), list("Lex Prime Barrel"), fetched);
-                RelicCatalogCache::new(dir.path().join("catalog"))
-                    .load_cached()
-                    .ok()
-            };
-            let now = now();
-            let (held, fetch) = stored_relics(load(now - 60), now);
-            assert_eq!(
-                held.map(|held| names(&held)),
-                Some(vec!["Lex Prime Barrel".to_owned()])
-            );
-            assert!(!fetch, "a list fetched a minute ago stands alone");
-            let (held, fetch) = stored_relics(load(now - RELIC_LIST_MAX_AGE_SECS), now);
-            assert!(held.is_some(), "an old list still serves until the fetch lands");
-            assert!(fetch, "but only with a fetch behind it");
-            let (_, fetch) = stored_relics(load(now + 3600), now);
-            assert!(fetch, "a list dated ahead of the clock is no proof of being current");
-            assert!(matches!(stored_relics(None, now), (None, true)));
+        fn a_stored_list_of_any_age_is_taken_and_not_fetched_again() {
+            // The fixed list's address is a pinned commit: fetching it again, however long ago
+            // it was stored, would bring back the same bytes.
+            for fetched in [now() - 60, now() - 30 * 24 * 3600, now() + 3600] {
+                let runtime = tempfile::tempdir().expect("runtime");
+                let app_data = tempfile::tempdir().expect("app data");
+                store(app_data.path(), list("Lex Prime Barrel"), fetched);
+                let fetches = Arc::new(AtomicUsize::new(0));
+                let mut tables = RelicTables::new(watch(runtime.path()));
+                let index = tables
+                    .start(
+                        Some(app_data.path()),
+                        fixed(list("Gyre Prime Blueprint"), &fetches),
+                    )
+                    .expect("the stored list");
+                assert_eq!(names(&index), ["Lex Prime Barrel"]);
+                assert!(tables.fetch.is_none(), "no fetch behind a stored list");
+                let mut clock = Instant::now();
+                assert!(tick_later(&mut tables, &mut clock).is_none());
+                assert_eq!(fetches.load(Ordering::SeqCst), 0);
+            }
         }
 
         #[test]
@@ -2081,23 +2062,16 @@ mod tests {
         }
 
         #[test]
-        fn an_old_stored_list_serves_until_the_fetch_behind_it_lands() {
+        fn with_nothing_stored_the_list_is_fetched_stored_and_handed_over() {
             let runtime = tempfile::tempdir().expect("runtime");
             let app_data = tempfile::tempdir().expect("app data");
-            store(
-                app_data.path(),
-                list("Lex Prime Barrel"),
-                now() - 2 * RELIC_LIST_MAX_AGE_SECS,
-            );
             let fetches = Arc::new(AtomicUsize::new(0));
             let mut tables = RelicTables::new(watch(runtime.path()));
-            let index = tables
-                .start(
-                    Some(app_data.path()),
-                    fixed(list("Gyre Prime Blueprint"), &fetches),
-                )
-                .expect("the old list, for now");
-            assert_eq!(names(&index), ["Lex Prime Barrel"]);
+            let start = tables.start(
+                Some(app_data.path()),
+                fixed(list("Gyre Prime Blueprint"), &fetches),
+            );
+            assert!(start.is_none(), "nothing to read from until the fetch lands");
             let mut clock = Instant::now();
             assert_eq!(
                 names(&next_tables(&mut tables, &mut clock)),
@@ -2122,32 +2096,26 @@ mod tests {
         }
 
         #[test]
-        fn a_failed_fetch_leaves_the_old_list_serving_and_hands_nothing_over() {
+        fn a_failed_fetch_hands_nothing_over_and_stores_nothing() {
             let runtime = tempfile::tempdir().expect("runtime");
             let app_data = tempfile::tempdir().expect("app data");
-            store(
-                app_data.path(),
-                list("Lex Prime Barrel"),
-                now() - 2 * RELIC_LIST_MAX_AGE_SECS,
-            );
-            let generation = app_data.path().join("catalog/relic-generation.json");
-            let stored = fs::read(&generation).expect("stored list");
             let fetches = Arc::new(AtomicUsize::new(0));
             let counted = Arc::clone(&fetches);
             let mut tables = RelicTables::new(watch(runtime.path()));
-            let index = tables
-                .start(Some(app_data.path()), move || {
-                    Ok::<_, ()>(Down(counted))
-                })
-                .expect("the old list");
-            assert_eq!(names(&index), ["Lex Prime Barrel"]);
+            let start = tables.start(Some(app_data.path()), move || {
+                Ok::<_, ()>(Down(counted))
+            });
+            assert!(start.is_none());
             let fetch = tables.fetch.take().expect("a fetch behind it");
             assert!(
                 fetch.recv_timeout(Duration::from_secs(10)).is_err(),
                 "a failed fetch hands nothing over"
             );
             assert_eq!(fetches.load(Ordering::SeqCst), 1);
-            assert_eq!(fs::read(&generation).unwrap(), stored, "the stored list as it was");
+            assert!(
+                !app_data.path().join("catalog/relic-generation.json").exists(),
+                "nothing stored"
+            );
         }
 
         #[test]
@@ -2157,7 +2125,7 @@ mod tests {
             store(app_data.path(), list("Lex Prime Barrel"), now());
             let fetches = Arc::new(AtomicUsize::new(0));
             let mut tables = RelicTables::new(watch(runtime.path()));
-            // Started before orbiter wrote its tables: the stored list, current, so no fetch.
+            // Started before orbiter wrote its tables: the stored list, so no fetch.
             let index = tables
                 .start(
                     Some(app_data.path()),
