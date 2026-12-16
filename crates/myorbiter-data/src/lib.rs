@@ -155,17 +155,19 @@ fn catalog_rev(catalog: FileState, relics: Option<FileState>) -> Option<String> 
     Some(format!("{}-{relics}", part(catalog)?))
 }
 
-/// The relic table to read: TennoScope's own (`catalog/relic-generation.json`), or else `fallback`,
-/// the tables MyOrbiter hands TennoScope from the official drop tables (bridge.rs, the same WFCD
-/// shape). TennoScope writes its own only when it fetches the list itself, which it doesn't while
-/// MyOrbiter gives it the tables, so a new install started by MyOrbiter never has one. Neither:
-/// None, and the inventory still loads (the relic pages go without until there is one).
-pub fn relics_path(dir: &Path, fallback: Option<&Path>) -> Option<PathBuf> {
-    let own = dir.join(RELICS_FILE);
-    if own.is_file() {
-        return Some(own);
+/// The relic table to read: `preferred`, the tables MyOrbiter hands TennoScope from the official
+/// drop tables (bridge.rs, the same WFCD shape), when it is there; else TennoScope's own
+/// (`catalog/relic-generation.json`). TennoScope's own is a fixed WFCD list from when it last
+/// fetched one, which can lag a Prime Access by weeks and carries WFCD's vault flags (wrong for
+/// dozens of relics), so an old copy left in its folder never stands in for MyOrbiter's tables
+/// (unless MyOrbiter's can't be read: [`load_catalogs_with`] then reads TennoScope's).
+/// Neither: None, and the inventory still loads (the relic pages go without until there is one).
+pub fn relics_path(dir: &Path, preferred: Option<&Path>) -> Option<PathBuf> {
+    if let Some(ours) = preferred.filter(|f| f.is_file()) {
+        return Some(ours.to_path_buf());
     }
-    fallback.filter(|f| f.is_file()).map(Path::to_path_buf)
+    let own = dir.join(RELICS_FILE);
+    own.is_file().then_some(own)
 }
 
 const CATALOG_FILE: &str = "catalog/catalog-generation.json";
@@ -246,7 +248,7 @@ pub fn load_collection(dir: &Path) -> Result<Collection, DataError> {
     load_collection_with(dir, None)
 }
 
-/// [`load_collection`], with the relic table to use when TennoScope hasn't written its own
+/// [`load_collection`], with MyOrbiter's relic table, used before TennoScope's own
 /// ([`relics_path`]).
 pub fn load_collection_with(dir: &Path, relics_fallback: Option<&Path>) -> Result<Collection, DataError> {
     ensure_dir(dir)?;
@@ -267,15 +269,21 @@ pub fn load_catalogs(dir: &Path) -> Result<Catalogs, DataError> {
     load_catalogs_with(dir, None)
 }
 
-/// [`load_catalogs`], with the relic table to use when TennoScope hasn't written its own.
+/// [`load_catalogs`], with MyOrbiter's relic table, used before TennoScope's own ([`relics_path`]).
 pub fn load_catalogs_with(dir: &Path, relics_fallback: Option<&Path>) -> Result<Catalogs, DataError> {
     ensure_dir(dir)?;
     let (catalog, catalog_state) = cached(&CATALOG, &dir.join(CATALOG_FILE), read_catalog)?;
+    let theirs = dir.join(RELICS_FILE);
     let (relics, relics_state) = match relics_path(dir, relics_fallback) {
-        Some(p) => {
-            let (r, state) = cached(&RELICS, &p, read_relics)?;
-            (r, Some(state))
-        }
+        Some(p) => match cached(&RELICS, &p, read_relics) {
+            Ok((r, state)) => (r, Some(state)),
+            // MyOrbiter's tables unreadable (a damaged file): TennoScope's own list, as before.
+            Err(_) if p != theirs && theirs.is_file() => {
+                let (r, state) = cached(&RELICS, &theirs, read_relics)?;
+                (r, Some(state))
+            }
+            Err(e) => return Err(e),
+        },
         None => (Arc::new(Vec::new()), None),
     };
     Ok(Catalogs { rev: catalog_rev(catalog_state, relics_state), catalog, relics })
@@ -831,10 +839,16 @@ mod tests {
         assert_eq!(cats.relics.len(), 1);
         assert_eq!(cats.relics[0]["rewards"][0]["name"], "Akstiletto Prime Barrel");
 
-        // TennoScope's own wins once it writes one.
+        // TennoScope's own (an old fixed WFCD list) never stands in for MyOrbiter's tables while they are there.
         fs::write(dir.join(RELICS_FILE), r#"{"catalog": [{"uniqueName": "/R", "name": "Axi A1 Relic"}, {"uniqueName": "/S", "name": "Axi A2 Relic"}]}"#).unwrap();
+        assert_eq!(load_catalogs_with(&dir, Some(&ours)).unwrap().relics.len(), 1);
+        assert_eq!(relics_path(&dir, Some(&ours)), Some(ours.clone()));
+        // Without MyOrbiter's: TennoScope's own.
+        assert_eq!(relics_path(&dir, Some(&dir.join("absent.json"))), Some(dir.join(RELICS_FILE)));
+        assert_eq!(load_catalogs_with(&dir, None).unwrap().relics.len(), 2);
+        // MyOrbiter's unreadable (a damaged file): TennoScope's own, as before.
+        fs::write(&ours, "[{\"uniqueName\": ").unwrap();
         assert_eq!(load_catalogs_with(&dir, Some(&ours)).unwrap().relics.len(), 2);
-        assert_eq!(relics_path(&dir, Some(&ours)), Some(dir.join(RELICS_FILE)));
         assert_eq!(relics_path(&dir.join("nope"), Some(&dir.join("absent.json"))), None);
         fs::remove_dir_all(&dir).ok();
     }

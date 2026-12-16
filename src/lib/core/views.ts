@@ -8,14 +8,19 @@ export { relicRewardRarity };
 import type { CatalogItem, InventoryRow } from "./types";
 import { acquisition, comesWith, masteryPoints, vendorBlueprint, type Acquisition } from "./acquire";
 import { perModel } from "./memo";
+import type { RelicKind } from "./relicKinds";
 import { dropsVersion } from "./drops";
 
 const sum = (xs: number[]) => xs.reduce((a, b) => a + b, 0);
 
-/** Vaulted unless a relic that drops it is still in the drop tables or with Varzia. */
-export function partAvailability(m: Model, partName: string): "farmable" | "resurgence" | "vaulted" | "unknown" {
+/** Where a part's copies can come from: the best kind of the relics that drop it (relicKinds.ts), or "unknown" with none. */
+export type PartAvailability = "farmable" | "vendor" | "resurgence" | "vaulted" | "unknown";
+
+/** Vaulted unless a relic that drops it is still in the drop tables, sold by a trader, or with Varzia. */
+export function partAvailability(m: Model, partName: string): PartAvailability {
   const sources = m.sourcesByReward.get(partName) ?? [];
-  if (sources.some((s) => !s.vaulted)) return "farmable";
+  if (sources.some((s) => s.kind === "farmable")) return "farmable";
+  if (sources.some((s) => s.kind === "vendor")) return "vendor";
   // Varzia sells special relics for the items she has in stock; match on the item itself.
   const parent = m.partByName.get(partName)?.[0]?.parentUnique;
   if (sources.some((s) => s.resurgence) || (parent && m.inResurgence(parent))) return "resurgence";
@@ -41,7 +46,15 @@ export function primeVaulted(m: Model, item: { uniqueName: string; vaulted?: boo
   const parts = m.partsByParent.get(item.uniqueName) ?? [];
   const avail = parts.map((p) => partAvailability(m, p.fullName)).filter((a) => a !== "unknown");
   if (!avail.length) return item.vaulted === true;
-  return avail.some((a) => a !== "farmable");
+  // A part a trader's relic gives is as gettable as a farmable one.
+  return avail.some((a) => a !== "farmable" && a !== "vendor");
+}
+
+/** Who sells the relics that give a part, when no drop table has any of them (partAvailability's "vendor"). */
+export function partSellers(m: Model, partName: string): string[] {
+  const sources = m.sourcesByReward.get(partName) ?? [];
+  if (sources.some((s) => s.kind === "farmable")) return [];
+  return [...new Set(sources.flatMap((s) => (s.kind === "vendor" && s.seller ? [s.seller] : [])))];
 }
 
 // ---------------------------------------------------------------- 1. complete sets
@@ -223,10 +236,11 @@ export interface PartRow {
 // ---------------------------------------------------------------- saving parts for sets
 
 /** How you can get a part a set you're saving for is missing. */
-export type SaveSource = "relic" | "farmable" | "resurgence" | "dropped";
+export type SaveSource = "relic" | "farmable" | "vendor" | "resurgence" | "dropped";
 export const SAVE_SOURCE_LABEL: Record<SaveSource, string> = {
   relic: "a relic you own",
   farmable: "relics that still drop",
+  vendor: "relics a trader sells",
   resurgence: "Varzia's relics",
   dropped: "what you've been getting",
 };
@@ -283,7 +297,7 @@ export function saveForSets(sell: { saveForSets?: boolean } | null | undefined, 
 }
 
 /**
- * Where you'd get a part from: a relic you own first, then relics that drop now, then Varzia, then
+ * Where you'd get a part from: a relic you own first, then relics that drop now, then a trader's, then Varzia, then
  * copies you've been getting anyway; null when none of those.
  */
 export function saveSource(m: Model, partName: string, drops: ReadonlyMap<string, number> = new Map()): SaveSource | null {
@@ -291,7 +305,7 @@ export function saveSource(m: Model, partName: string, drops: ReadonlyMap<string
   if (sources.some((s) => (m.ownedRelicCount.get(s.base) ?? 0) > 0)) return "relic";
   if (sources.length) {
     const a = partAvailability(m, partName);
-    if (a === "farmable" || a === "resurgence") return a;
+    if (a === "farmable" || a === "vendor" || a === "resurgence") return a;
   }
   return (drops.get(partName) ?? 0) > 0 ? "dropped" : null;
 }
@@ -1113,8 +1127,14 @@ export interface RelicRow {
   era: string;
   owned: Record<string, number>;
   total: number;
+  /** Farmable, vendor, resurgence or vaulted (relicKinds.ts). */
+  kind: RelicKind;
+  /** Who sells it, for a vendor relic. */
+  seller: string | null;
   vaulted: boolean;
   resurgence: boolean;
+  /** In Varzia's stock, whatever its kind: the "Varzia" filter goes by it. */
+  varzia: boolean;
   relicPrice: number | null;
   rewards: RelicRewardRow[];
   neededCount: number;
@@ -1215,8 +1235,11 @@ function relicRowsFresh(m: Model, opts: { includeUnowned?: boolean; platPerDucat
       era: group.era,
       owned,
       total,
+      kind: group.kind,
+      seller: group.seller,
       vaulted: group.vaulted,
       resurgence: group.resurgence,
+      varzia: group.varzia,
       relicPrice: m.relicPrice(group.base),
       rewards,
       neededCount: rewards.filter((r) => r.needed).length,
@@ -1428,7 +1451,9 @@ export interface SquadRelic {
   name: string; // "Meso G7"
   refinement: string;
   known: boolean;
-  status: "farmable" | "vaulted" | "resurgence";
+  status: RelicKind;
+  /** Who sells it, for a vendor relic. */
+  seller?: string | null;
   /** How many of this relic at this refinement you hold (one of them may be the one in play). */
   youOwn: number;
   /** Copies of this relic at other refinements. */
@@ -1498,8 +1523,10 @@ export function squadRelics(m: Model, paths: string[]): SquadRelic[] {
       name: base,
       refinement,
       known: true,
-      // Resurgence only while Varzia actually stocks it; otherwise its vault flag decides.
-      status: group?.resurgence ? "resurgence" : entry.vaulted ? "vaulted" : "farmable",
+      // Its group's kind: farmable when a drop table has it, else a trader's, Varzia's (only while
+      // she stocks it) or vaulted. Without a group, the entry's own flag.
+      status: group?.kind ?? (entry.vaulted ? "vaulted" : "farmable"),
+      seller: group?.seller ?? null,
       youOwn,
       ownOther: Math.max(0, (m.ownedRelicCount.get(base) ?? 0) - youOwn),
       rewards,

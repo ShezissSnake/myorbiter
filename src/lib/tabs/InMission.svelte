@@ -168,7 +168,7 @@
           </div>
         </div>
       </div>
-      {#if r.known}<Avail v={r.status} />{/if}
+      {#if r.known}<Avail v={r.status} seller={r.seller} />{/if}
     </header>
     {#if r.known}
       <ul>

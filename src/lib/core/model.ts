@@ -4,6 +4,7 @@ import { imprintCounts, type ImprintRaw } from "./imprints";
 import type { RecipeData } from "./buildPlan";
 import { familyOf, GILDED, MOTE, MOTE_HELD_AS, type ModularHave } from "./modular";
 import type { GearCopy } from "./notNeeded";
+import { BARO, FIXED_SELLERS, relicKind, type RelicKind } from "./relicKinds";
 import type {
   Bundle,
   CatalogItem,
@@ -71,15 +72,30 @@ export interface RelicSource {
   rarity: string;
   chanceIntact: number;
   chanceRadiant: number;
+  /** Its group's kind (relicKinds.ts): farmable, vendor, resurgence or vaulted. */
+  kind: RelicKind;
+  /** Who sells it, when it is a vendor relic. */
+  seller: string | null;
+  /** No new copies but from Varzia, or none at all: resurgence or vaulted. */
   vaulted: boolean;
   resurgence: boolean;
+  /** In Varzia's stock, whatever its kind (a farmable relic she also sells too). */
+  varzia: boolean;
 }
 
 export interface RelicGroup {
   base: string;
   era: string;
+  /** What kind of relic it is now (relicKinds.ts): farmable, vendor, resurgence or vaulted. */
+  kind: RelicKind;
+  /** Who sells it, when it is a vendor relic: a fixed seller, or Baro Ki'Teer while he stocks it. */
+  seller: string | null;
+  /** No new copies but from Varzia, or none at all: resurgence or vaulted. A vendor relic isn't. */
   vaulted: boolean;
+  /** In Varzia's stock and in no drop table (a farmable relic she also sells is farmable). */
   resurgence: boolean;
+  /** In Varzia's stock, whatever its kind: what her filters and "Varzia has it" go by. */
+  varzia: boolean;
   byRefinement: Partial<Record<Refinement, RelicEntry>>;
 }
 
@@ -453,8 +469,8 @@ interface RelicPart {
   relicByUnique: Map<string, RelicEntry>;
   /** A relic's picture by its "Era Code" (the first relic of a code wins). */
   imageByBase: Map<string, string>;
-  /** Groups and rewards' relics, by Varzia's stock they were worked out with (relicGroupsOf). */
-  groups: WeakMap<object, { relicGroups: Map<string, RelicGroup>; sourcesByReward: Map<string, RelicSource[]> }>;
+  /** Groups and rewards' relics, by Varzia's and then Baro's stock they were worked out with (relicGroupsOf). */
+  groups: WeakMap<object, WeakMap<object, { relicGroups: Map<string, RelicGroup>; sourcesByReward: Map<string, RelicSource[]> }>>;
 }
 
 /** The parts of a model worked out from the relic list alone, kept per list (as catalogPart). */
@@ -484,16 +500,17 @@ function relicPart(raw: RelicEntry[]): RelicPart {
   return part;
 }
 
-/** No Varzia stock read: the key relicGroupsOf keeps that case under. */
-const NO_RESURGENCE = {};
+/** No Varzia or Baro stock read: the key relicGroupsOf keeps that case under. */
+const NO_STOCK = {};
 /**
- * Relics grouped by "Era Code" (vaulted, and in Varzia's stock), and each reward's relics. Kept
- * per relic list and stock: the worldstate keeps her stock as one object until it changes
- * (modelLive.ts).
+ * Relics grouped by "Era Code" with their kind (relicKinds.ts), and each reward's relics. Kept per
+ * relic list and per stock (Varzia's, Baro's): the worldstate keeps each as one object until it
+ * changes (modelLive.ts). `fromBaro`: whether a relic (by its path or its "Era Code") is in Baro's stock.
  */
-function relicGroupsOf(rel: RelicPart, resurgence: object | null, inResurgence: (unique: string) => boolean) {
-  const key = resurgence ?? NO_RESURGENCE;
-  const hit = rel.groups.get(key);
+function relicGroupsOf(rel: RelicPart, resurgence: object | null, inResurgence: (unique: string) => boolean, baro: object | null, fromBaro: (unique: string, base: string) => boolean) {
+  let byBaro = rel.groups.get(resurgence ?? NO_STOCK);
+  if (!byBaro) rel.groups.set(resurgence ?? NO_STOCK, (byBaro = new WeakMap()));
+  const hit = byBaro.get(baro ?? NO_STOCK);
   if (hit) return hit;
   const relicGroups = new Map<string, RelicGroup>();
   for (const relic of rel.relics) {
@@ -504,16 +521,25 @@ function relicGroupsOf(rel: RelicPart, resurgence: object | null, inResurgence: 
       group = {
         base: split.base,
         era: split.base.split(" ")[0],
+        kind: "farmable",
+        seller: null,
         vaulted: false,
         resurgence: false,
+        varzia: false,
         byRefinement: {},
       };
       relicGroups.set(split.base, group);
     }
     group.byRefinement[split.refinement] = relic;
     if (split.refinement === "Intact") {
-      group.vaulted = relic.vaulted === true;
-      group.resurgence = inResurgence(relic.uniqueName);
+      // In a drop table: farmable, whoever else sells it. Else a seller, Varzia, or vaulted.
+      const inTables = relic.vaulted !== true;
+      const seller = inTables ? null : (FIXED_SELLERS[split.base] ?? (fromBaro(relic.uniqueName, split.base) ? BARO : null));
+      group.varzia = inResurgence(relic.uniqueName);
+      group.kind = relicKind(inTables, seller, group.varzia);
+      group.seller = group.kind === "vendor" ? seller : null;
+      group.vaulted = group.kind === "vaulted" || group.kind === "resurgence";
+      group.resurgence = group.kind === "resurgence";
     }
   }
 
@@ -529,8 +555,11 @@ function relicGroupsOf(rel: RelicPart, resurgence: object | null, inResurgence: 
         rarity: relicRewardRarity("Intact", reward.chance, reward.rarity),
         chanceIntact: reward.chance ?? 0,
         chanceRadiant: rad?.chance ?? reward.chance ?? 0,
+        kind: group.kind,
+        seller: group.seller,
         vaulted: group.vaulted,
         resurgence: group.resurgence,
+        varzia: group.varzia,
       };
       const list = sourcesByReward.get(reward.name);
       if (list) list.push(src);
@@ -538,7 +567,7 @@ function relicGroupsOf(rel: RelicPart, resurgence: object | null, inResurgence: 
     }
   }
   const out = { relicGroups, sourcesByReward };
-  rel.groups.set(key, out);
+  byBaro.set(baro ?? NO_STOCK, out);
   return out;
 }
 
@@ -625,6 +654,11 @@ export function buildModel(bundle: Bundle, live: Live = { fissures: null, resurg
     (Array.isArray(live.resurgence) ? live.resurgence : []).filter((v) => typeof v?.uniqueName === "string").map((v) => normaliseStoreUnique(v.uniqueName)),
   );
   const inResurgence = (unique: string) => resurgence.has(normaliseStoreUnique(unique));
+  // Baro's stock while he is here, by path (as Varzia's) and by relic name ("Neo O1 Relic").
+  const baroStock = Array.isArray(live.baro?.inventory) ? live.baro.inventory.filter((v) => typeof v?.uniqueName === "string") : [];
+  const baroPaths = new Set(baroStock.map((v) => normaliseStoreUnique(v.uniqueName)));
+  const baroBases = new Set(baroStock.map((v) => (typeof v.item === "string" ? splitRelicName(v.item)?.base : undefined)).filter((b): b is string => !!b));
+  const fromBaro = (unique: string, base: string) => baroPaths.has(normaliseStoreUnique(unique)) || baroBases.has(base);
 
   // Owned parts. TennoScope stores warframe part blueprints under a different path than the
   // catalog's component, so fall back to the name when the path does not match.
@@ -663,7 +697,7 @@ export function buildModel(bundle: Bundle, live: Live = { fissures: null, resurg
 
   // Relics, grouped by "Era Code", and each reward's relics: kept with the relic list while Varzia's
   // stock is the same.
-  const { relicGroups, sourcesByReward } = relicGroupsOf(rel, live.resurgence ?? null, inResurgence);
+  const { relicGroups, sourcesByReward } = relicGroupsOf(rel, live.resurgence ?? null, inResurgence, live.baro ?? null, fromBaro);
 
   // Names by path: the catalog's (its parts by their trade names), then the inventory's for the rest.
   const heldName = new Map<string, string>();

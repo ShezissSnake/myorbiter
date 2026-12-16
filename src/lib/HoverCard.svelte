@@ -73,7 +73,7 @@
       <header>
         <Thumb file={d.image} size={40} />
         <div class="ht"><b class="mark">{d.base} Relic</b><span class="sub">{#if r}{r.total ? `${r.total} held` : "none held"}{:else}not in the relic list yet{/if}</span></div>
-        <Avail v={r?.resurgence ? "resurgence" : d.vaulted ? "vaulted" : "farmable"} />
+        <Avail v={d.relicKind} seller={d.seller} />
       </header>
       {#if r}
         {#if r.total}<div class="refs">{#each Object.entries(r.owned).filter(([, n]) => n > 0) as [ref, n] (ref)}<span><b>{n}</b> {ref}</span>{/each}</div>{/if}
@@ -97,7 +97,7 @@
       <header>
         <Thumb file={d.image} size={40} />
         <div class="ht"><b class="mark">{d.name}</b><span class="sub">{d.parent}{d.parentMastered ? " · mastered" : ""}</span></div>
-        <Avail v={d.availability} />
+        <Avail v={d.availability} seller={d.sellers.join(" and ") || null} />
       </header>
       <div class="figs">
         <span><span class="register">Held</span><b>{d.held}</b></span>

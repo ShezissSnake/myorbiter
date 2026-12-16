@@ -165,9 +165,12 @@ export function bestCard(cards: PickCard[]): number | null {
   return best;
 }
 
-/** Where a reward can still be had, for the overlay: null for what isn't a Prime part, or unknown. */
+/**
+ * Where a reward can still be had, for the overlay: null for what isn't a Prime part, or unknown.
+ * The overlay knows three words: a part a trader's relic gives goes as "farmable" (gettable).
+ */
 export function vaultWord(m: Model, name: string): "vaulted" | "resurgence" | "farmable" | null {
   if (!m.partByName.has(name)) return null;
   const a = partAvailability(m, name);
-  return a === "unknown" ? null : a;
+  return a === "unknown" ? null : a === "vendor" ? "farmable" : a;
 }

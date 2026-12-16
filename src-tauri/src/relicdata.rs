@@ -5,7 +5,9 @@
 //!
 //! Checked at most twice a day: a tiny `info.json` says whether the tables changed, and only then
 //! are the two big files (about 7 MB) read again. WFCD's relic list gives each relic's in-game path
-//! (Varzia's stock and your inventory go by path). The result is kept in MyOrbiter's config folder,
+//! (Varzia's stock and your inventory go by path); it is read with them, and on its own at a check
+//! where the tables are the same but a relic they drop has no path yet (WFCD's list lagged them).
+//! A relic in no drop table is vaulted unless a trader sells it (relicKinds.ts). The result is kept in MyOrbiter's config folder,
 //! so it's there offline and on the next start.
 
 use serde_json::{json, Map, Value};
@@ -75,6 +77,38 @@ fn relic_paths(wfcd: Option<&Value>) -> Map<String, Value> {
         }
     }
     paths
+}
+
+/// The relics the drop tables drop somewhere that have no path in the saved copy, by "Era Code"
+/// ("Lith M11"), sorted. By code, so a relic's four refinements count as one and Requiem Eterna,
+/// which WFCD names "Requiem Eterna Relic" (it has no refinement), counts as having its path.
+fn paths_missing(c: &Value) -> Vec<String> {
+    let base = |name: &str| name.rsplit_once(' ').map_or(name, |(b, _)| b).to_string();
+    let with_path: std::collections::HashSet<String> = c["paths"].as_object().into_iter().flatten().filter_map(|(_, n)| n.as_str().map(base)).collect();
+    let drops = c["drops"].as_object();
+    let missing: std::collections::BTreeSet<String> = c["relics"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|r| r["name"].as_str().map(base))
+        .filter(|b| drops.and_then(|d| d.get(b)).and_then(Value::as_array).is_some_and(|a| !a.is_empty()) && !with_path.contains(b))
+        .collect();
+    missing.into_iter().collect()
+}
+
+/// The codes last logged as having no path, so the log has one line per change, not one per check.
+static LAST_MISSING: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+
+/// Logs which relics the drop tables drop still have no path after a check, once per change.
+fn log_missing(missing: &[String]) {
+    let Ok(mut last) = LAST_MISSING.lock() else { return };
+    if last.as_slice() == missing {
+        return;
+    }
+    *last = missing.to_vec();
+    if !missing.is_empty() {
+        log::info!(target: "myorbiter::app", "relic tables: {} relic(s) the drop tables drop have no path in WFCD's relic list yet: {}", missing.len(), missing.join(", "));
+    }
 }
 
 /// What the Sortie pays at the end, one reward from this table: `{ name, chance, rarity }`, best
@@ -173,13 +207,18 @@ fn relic_data_with(dir: &Path, force: bool, get: impl Fn(&str, u64) -> Result<Va
     let modified = info["modified"].as_u64().unwrap_or(0);
     if let Some(mut c) = cached.clone().filter(|_| complete) {
         if !hash.is_empty() && c["hash"].as_str() == Some(hash.as_str()) {
-            // Saved without relic paths (WFCD's list failed then): the drop tables are the same,
-            // so only the paths are asked for again, once a check. Failing again, the copy stays as
-            // it is until the next check.
-            if !c["paths"].as_object().is_some_and(|p| !p.is_empty()) {
+            // Saved without relic paths (WFCD's list failed then), or without the path of a relic
+            // the tables drop (WFCD's list was read before it had a new Prime Access's relics, and
+            // TennoScope finds relics by path): the drop tables are the same, so only the paths are
+            // asked for again, once a check. The paths kept stay, the new ones are added. Failing
+            // again, the copy stays as it is until the next check.
+            if !c["paths"].as_object().is_some_and(|p| !p.is_empty()) || !paths_missing(&c).is_empty() {
                 if let Some(paths) = get(WFCD_RELICS, 60).ok().map(|w| relic_paths(Some(&w))).filter(|p| !p.is_empty()) {
-                    c["paths"] = Value::Object(paths);
+                    let mut all = c["paths"].as_object().cloned().unwrap_or_default();
+                    all.extend(paths);
+                    c["paths"] = Value::Object(all);
                 }
+                log_missing(&paths_missing(&c));
             }
             c["checkedAt"] = json!(now());
             let _ = crate::write_atomic(&path, &serde_json::to_vec(&c).unwrap_or_default(), false);
@@ -284,6 +323,75 @@ mod tests {
         // With the paths in, a check with the same hash asks for nothing more.
         asked.borrow_mut().clear();
         assert_eq!(relic_data_with(&dir, true, downloads(&wfcd_down, &asked)).unwrap()["paths"], checked["paths"]);
+        assert_eq!(*asked.borrow(), ["info.json"]);
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    /// The tables changed before WFCD's relic list had a new relic: saved with the other paths but
+    /// not its own. The next check (same tables) asks WFCD's list again, once, until it has it; a
+    /// copy with every dropped relic's path asks nothing more. Requiem Eterna, which WFCD names
+    /// without a refinement, counts as having its path.
+    #[test]
+    fn a_relic_the_tables_drop_without_a_path_gets_it_at_the_next_check() {
+        let dir = std::env::temp_dir().join(format!("myorbiter-relic-new-path-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let wfcd_has_new = std::cell::Cell::new(false);
+        let asked = std::cell::RefCell::new(Vec::<String>::new());
+        let get = |url: &str, _timeout: u64| -> Result<Value, String> {
+            asked.borrow_mut().push(url.rsplit('/').next().unwrap_or(url).to_string());
+            let reward = json!([{ "itemName": "Forma Blueprint", "chance": 11.0, "rarity": "Uncommon" }]);
+            if url == format!("{DROPS}/info.json") {
+                Ok(json!({ "hash": "h1", "modified": 1 }))
+            } else if url == format!("{DROPS}/relics.json") {
+                Ok(json!({ "relics": [
+                    { "tier": "Lith", "relicName": "Z9", "state": "Intact", "rewards": reward },
+                    { "tier": "Lith", "relicName": "M11", "state": "Intact", "rewards": reward },
+                    { "tier": "Requiem", "relicName": "ETERNA", "state": "Intact", "rewards": reward }
+                ] }))
+            } else if url == format!("{DROPS}/all.slim.json") {
+                Ok(json!([
+                    { "place": "Earth/Cetus (<b>Level 5 - 15 Cetus Bounty</b>), Rotation A", "item": "50 Endo", "rarity": "Uncommon", "chance": 20.0 },
+                    { "place": "Sorties", "item": "Forma", "rarity": "Rare", "chance": 2.5 },
+                    { "place": "Mercury/Apollodorus (<b>Survival</b>), Rotation B", "item": "Lith Z9 Relic", "rarity": "Rare", "chance": 7.0 },
+                    { "place": "Perita (<b>Survival</b>), Rotation B", "item": "Lith M11 Relic", "rarity": "Rare", "chance": 7.0 },
+                    { "place": "Kuva Flood", "item": "Requiem Eterna Relic", "rarity": "Rare", "chance": 5.0 }
+                ]))
+            } else if url == WFCD_RELICS {
+                let mut list = vec![
+                    json!({ "uniqueName": "/Lotus/Types/Game/Projections/T1VoidProjectionZ9Bronze", "name": "Lith Z9 Intact" }),
+                    json!({ "uniqueName": "/Lotus/Types/Game/Projections/T5VoidProjectionImmortalOmniA", "name": "Requiem Eterna Relic" }),
+                ];
+                if wfcd_has_new.get() {
+                    list.push(json!({ "uniqueName": "/Lotus/Types/Game/Projections/T1VoidProjectionMagPrimeABronze", "name": "Lith M11 Intact" }));
+                }
+                Ok(Value::Array(list))
+            } else {
+                panic!("not one of the downloads: {url}")
+            }
+        };
+        let first = relic_data_with(&dir, false, &get).unwrap();
+        assert_eq!(*asked.borrow(), ["info.json", "relics.json", "all.slim.json", "Relics.json"]);
+        assert!(first["paths"].as_object().unwrap().values().all(|n| n != "Lith M11 Intact"), "WFCD's list didn't have it yet");
+        assert_eq!(paths_missing(&first), ["Lith M11"]);
+        // The next check, WFCD's list still without it: asked again (the tables not), the copy as it was.
+        asked.borrow_mut().clear();
+        let again = relic_data_with(&dir, true, &get).unwrap();
+        assert_eq!(*asked.borrow(), ["info.json", "Relics.json"]);
+        assert_eq!(again["paths"], first["paths"]);
+        // WFCD's list has it now: the next check adds its path, and keeps the others.
+        wfcd_has_new.set(true);
+        asked.borrow_mut().clear();
+        let checked = relic_data_with(&dir, true, &get).unwrap();
+        assert_eq!(*asked.borrow(), ["info.json", "Relics.json"], "the drop tables aren't read again for it");
+        assert_eq!(checked["paths"]["/Lotus/Types/Game/Projections/T1VoidProjectionMagPrimeABronze"], "Lith M11 Intact");
+        assert_eq!(checked["paths"]["/Lotus/Types/Game/Projections/T1VoidProjectionZ9Bronze"], "Lith Z9 Intact");
+        assert_eq!(checked["relics"], first["relics"]);
+        assert_eq!(cached(&dir).unwrap()["paths"], checked["paths"], "and kept");
+        // Every relic the tables drop has its path (Requiem Eterna by its own name): nothing more is asked.
+        assert!(paths_missing(&checked).is_empty());
+        asked.borrow_mut().clear();
+        relic_data_with(&dir, true, &get).unwrap();
         assert_eq!(*asked.borrow(), ["info.json"]);
         let _ = fs::remove_dir_all(dir);
     }

@@ -178,7 +178,7 @@
     { key: "premium", label: "More as a set", value: premium, align: "right", cell: premiumCell, title: "What the set sells for over its parts sold one by one" },
     { key: "buy", minor: true, label: "Or buy them", value: buyRest, align: "right", cell: buyCell, title: "What the missing parts cost on warframe.market, if you'd rather buy than farm them" },
   ];
-  const FROM_SHORT: Record<SetSave["missing"][number]["from"], string> = { relic: "your relic", farmable: "relics", resurgence: "Varzia", dropped: "you get it" };
+  const FROM_SHORT: Record<SetSave["missing"][number]["from"], string> = { relic: "your relic", farmable: "relics", vendor: "a trader", resurgence: "Varzia", dropped: "you get it" };
   const savedPremium = $derived(rows.reduce((n, r) => n + (mode === "save" ? premium(r) : 0), 0));
 </script>
 

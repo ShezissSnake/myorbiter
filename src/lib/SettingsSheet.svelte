@@ -293,7 +293,7 @@
     {#if settings.overlay.reward}
       <div class="shows" role="group" aria-label="What the reward cards show">
         <Chip bind:on={settings.overlay.show.mastered} label="Mastered" title="A green seal by the name when the item it builds is mastered, an empty ring when not" />
-        <Chip bind:on={settings.overlay.show.vault} label="Vaulted / Resurgence / Farmable" title="Where it can still be had: only vaulted relics, Prime Resurgence (Varzia) right now, or relics still in the drop tables" />
+        <Chip bind:on={settings.overlay.show.vault} label="Vaulted / Resurgence / Farmable" title="Where it can still be had: only vaulted relics, Prime Resurgence (Varzia) right now, or relics still in the drop tables (Farmable; also for relics only a trader sells)" />
         <Chip bind:on={settings.overlay.show.set} label="Set parts" title="The parts of its set: the ones you hold solid, the rest faint, this card's underlined. A card that finishes a set (a first one, or an extra to sell) is double-framed" />
         <Chip bind:on={settings.overlay.show.plat} label="Plat" title="What it sells for on warframe.market" />
         <Chip bind:on={settings.overlay.show.ducats} label="Ducats" title="What Baro gives for it" />

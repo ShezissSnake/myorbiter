@@ -344,7 +344,9 @@ for (const name of [...WANTED, ...READY]) for (const p of partsOf(gearByName.get
 // refinements only where held.
 const heldRelics = new Set(inventory.filter((r) => r.category === "relic").map((r) => r.item_id));
 const squadPaths = new Set(squadRelics.map((r) => r.uniqueName));
-const relics = relicsAll.filter((r) => keepBases.has(r.base) && (r.ref === "Intact" || r.ref === "Radiant" || heldRelics.has(r.uniqueName) || squadPaths.has(r.uniqueName))).map(({ base, ref, ...r }) => r);
+// The file's `vaulted` is "in no drop table", as mergeRelics writes it: Palladino's Requiem I–IV are
+// in none (the app names them Vendor). The choices above still count them as gettable.
+const relics = relicsAll.filter((r) => keepBases.has(r.base) && (r.ref === "Intact" || r.ref === "Radiant" || heldRelics.has(r.uniqueName) || squadPaths.has(r.uniqueName))).map(({ base, ref, ...r }) => ({ ...r, vaulted: r.drops.length === 0 }));
 
 // ------------------------------------------------------------------ prices (made up, in the range such things sell for)
 

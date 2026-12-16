@@ -197,7 +197,7 @@
           <Switch name="spares.relics-newest" bind:on={rules.relics.newest} disabled={off("relics")} label={RELIC_CHOICE_LABEL.newest} title="Relics that drop a part of the newest Prime release">{facts.newest ? `${facts.newest}: the` : "The"} relics that drop its parts. Off keeps them.</Switch>
         </div>
         <div class="opt">
-          <Switch name="spares.relics-vaulted" bind:on={rules.relics.vaulted} disabled={off("relics")} label={RELIC_CHOICE_LABEL.vaulted} title="Relics no mission drops any more">Relics no mission drops any more, and the ones back in Varzia's stock (old releases, counted as vaulted). Off keeps them.</Switch>
+          <Switch name="spares.relics-vaulted" bind:on={rules.relics.vaulted} disabled={off("relics")} label={RELIC_CHOICE_LABEL.vaulted} title="Relics no mission drops any more">Relics no mission drops any more and no trader always sells, and the ones Varzia or Baro Ki'Teer has in stock for now (counted as vaulted). Off keeps them.</Switch>
         </div>
         <div class="opt">
           <Switch name="spares.relics-needed" bind:on={rules.relics.needed} disabled={off("relics")} label={RELIC_CHOICE_LABEL.needed} title="Relics that drop a part you still need">Relics tagged need on Relics: a part for a prime you haven't built or mastered, or for a weapon made from it (Akbronco Prime takes two Bronco Primes). Off keeps them.</Switch>

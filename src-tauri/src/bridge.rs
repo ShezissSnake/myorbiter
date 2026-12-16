@@ -110,11 +110,18 @@ pub fn write_riven_in(dir: &Path, cycle: &Value) -> Result<(), String> {
     crate::write_atomic(&dir.join(RIVEN_FILE), &bytes, false).map_err(|e| e.to_string())
 }
 
+/// The relics a trader always sells, by "Era Code" (Palladino's Requiem I–IV): the same as the
+/// page's list, `src/lib/data/relic-sellers.json` (a test holds the two equal).
+const RELIC_SELLERS: [&str; 4] = ["Requiem I", "Requiem II", "Requiem III", "Requiem IV"];
+
 /**
  * MyOrbiter's relic data (relicdata.rs) the way TennoScope reads a relic list (WFCD's Relics.json):
  * one record per relic and refinement, by its in-game path, with its rewards' names and whether
- * it's vaulted (in no drop table; Requiem relics never are). Relics with no known path are left
- * out: TennoScope finds relics by path.
+ * it's vaulted. TennoScope knows only vaulted or not: a relic in a drop table, or one a trader always
+ * sells (a vendor relic, as gettable), is not; the rest is. Baro's stock comes and goes with the
+ * worldstate, which only the page reads: his relics are vaulted here, and the page's pick says
+ * "farmable" for their rewards while he has them. Relics with no known path are left out:
+ * TennoScope finds relics by path.
  */
 pub fn relics_for_tennoscope(data: &Value) -> Value {
     let mut path_of: std::collections::HashMap<&str, Vec<&str>> = std::collections::HashMap::new();
@@ -132,7 +139,8 @@ pub fn relics_for_tennoscope(data: &Value) -> Value {
         let Some(paths) = path_of.get(name) else { continue };
         // "Axi S21 Radiant" → "Axi S21": what the drop places are listed under.
         let base = name.rsplit_once(' ').map_or(name, |(b, _)| b);
-        let vaulted = !base.starts_with("Requiem ") && !drops.is_some_and(|d| d.get(base).and_then(Value::as_array).is_some_and(|a| !a.is_empty()));
+        let in_tables = drops.is_some_and(|d| d.get(base).and_then(Value::as_array).is_some_and(|a| !a.is_empty()));
+        let vaulted = !in_tables && !RELIC_SELLERS.contains(&base);
         let rewards: Vec<Value> = relic["rewards"]
             .as_array()
             .into_iter()
@@ -209,8 +217,39 @@ mod tests {
         assert_eq!(s21["rewards"][0]["item"]["name"], "Gyre Prime Blueprint");
         assert_eq!(s21["vaulted"], false);
         assert_eq!(by("T1VoidProjectionABronze")["vaulted"], true, "drops nowhere: vaulted");
-        assert_eq!(by("RequiemIBronze")["vaulted"], false, "Requiem relics never are");
+        assert_eq!(by("RequiemIBronze")["vaulted"], false, "drops nowhere, but Palladino sells it: a vendor relic, gettable");
         assert_eq!(list.as_array().unwrap().len(), 3, "a relic with no known path is left out");
+    }
+
+    /// A relic in a drop table is never vaulted, whoever sells it; one in no table that no trader
+    /// always sells always is (Baro's stock is the page's to say), Requiem or not.
+    #[test]
+    fn only_the_tables_and_the_fixed_sellers_decide_vaulting_for_tennoscope() {
+        let rewards = serde_json::json!([{ "name": "Forma Blueprint", "chance": 25.33, "rarity": "Common" }]);
+        let names = ["Requiem I Intact", "Requiem II Intact", "Requiem V Intact", "Neo O1 Intact", "Lith M11 Intact"];
+        let data = serde_json::json!({
+            "relics": names.iter().map(|n| serde_json::json!({ "name": n, "rewards": rewards })).collect::<Vec<_>>(),
+            "drops": { "Requiem I": [{ "location": "Somewhere", "chance": 1.0 }], "Lith M11": [{ "location": "Perita", "chance": 2.0 }], "Neo O1": [] },
+            "paths": names.iter().enumerate().map(|(i, n)| (format!("/P/{i}"), serde_json::json!(n))).collect::<serde_json::Map<_, _>>()
+        });
+        let list = relics_for_tennoscope(&data);
+        let vaulted = |name: &str| list.as_array().unwrap().iter().find(|r| r["name"] == name).unwrap()["vaulted"].clone();
+        assert_eq!(vaulted("Requiem I Intact"), false, "in a table and sold: farmable");
+        assert_eq!(vaulted("Requiem II Intact"), false, "in no table, but Palladino always sells it");
+        assert_eq!(vaulted("Lith M11 Intact"), false, "in a table");
+        assert_eq!(vaulted("Requiem V Intact"), true, "a Requiem relic in no table that nobody sells is vaulted");
+        assert_eq!(vaulted("Neo O1 Intact"), true, "Baro's: vaulted here, whatever his stock");
+    }
+
+    /// The fixed sellers here are the page's (`src/lib/data/relic-sellers.json`).
+    #[test]
+    fn the_fixed_sellers_are_the_pages() {
+        let page: serde_json::Map<String, Value> = serde_json::from_str(include_str!("../../src/lib/data/relic-sellers.json")).unwrap();
+        let mut ours: Vec<&str> = RELIC_SELLERS.to_vec();
+        let mut theirs: Vec<&str> = page.keys().map(String::as_str).collect();
+        ours.sort_unstable();
+        theirs.sort_unstable();
+        assert_eq!(ours, theirs);
     }
 
     /// The relic tables are read again at start and every 3 hours, and nearly always come back

@@ -33,8 +33,8 @@ const advice = { platPerDucat: 0, minPlat: 0, slowBelow: 1, squad: 1 };
  * - Meso R2 is vaulted and drops Rhino Prime Chassis (100p): 2p a crack, 5p sold.
  * Rhino Prime is mastered; Citrine Prime too unless `citrineBuilt` is false.
  */
-function world(o: { citrineBuilt?: boolean; k1Price?: number | null; systemsPrice?: number | null; varzia?: string[]; extraRelics?: Bundle["relics"] } = {}): Model {
-  const prices: Record<string, number> = { "Rhino Prime Chassis Blueprint": 100, "Citrine Prime Neuroptics Blueprint": 100, "Axi C1 Relic": 5, "Meso R2 Relic": 5 };
+function world(o: { citrineBuilt?: boolean; k1Price?: number | null; systemsPrice?: number | null; varzia?: string[]; baro?: string[]; requiem?: boolean; extraRelics?: Bundle["relics"] } = {}): Model {
+  const prices: Record<string, number> = { "Rhino Prime Chassis Blueprint": 100, "Citrine Prime Neuroptics Blueprint": 100, "Axi C1 Relic": 5, "Meso R2 Relic": 5, "Requiem I Relic": 5 };
   if (o.systemsPrice !== null) prices["Rhino Prime Systems Blueprint"] = o.systemsPrice ?? 300;
   if (o.k1Price !== null) prices["Lith K1 Relic"] = o.k1Price ?? 3;
   const reward = (name: string) => [{ name, rarity: "Rare", chance: 2 }, { name: "1200X Kuva", rarity: "Common", chance: 98 }];
@@ -44,6 +44,7 @@ function world(o: { citrineBuilt?: boolean; k1Price?: number | null; systemsPric
       inv("/Relic/K1Bronze", "Lith K1 Intact", "relic", 5),
       inv("/Relic/C1Bronze", "Axi C1 Intact", "relic", 5),
       inv("/Relic/R2Bronze", "Meso R2 Intact", "relic", 5),
+      ...(o.requiem ? [inv("/Relic/RQ1Bronze", "Requiem I Intact", "relic", 5)] : []),
       mastered(RHINO, "Rhino Prime"),
       ...(o.citrineBuilt === false ? [] : [mastered(CITRINE, "Citrine Prime")]),
     ],
@@ -73,11 +74,12 @@ function world(o: { citrineBuilt?: boolean; k1Price?: number | null; systemsPric
       { uniqueName: "/Relic/K1Bronze", name: "Lith K1 Intact", vaulted: false, rewards: reward("Rhino Prime Systems Blueprint") },
       { uniqueName: "/Relic/C1Bronze", name: "Axi C1 Intact", vaulted: false, rewards: reward("Citrine Prime Neuroptics Blueprint") },
       { uniqueName: "/Relic/R2Bronze", name: "Meso R2 Intact", vaulted: true, rewards: reward("Rhino Prime Chassis Blueprint") },
+      ...(o.requiem ? [{ uniqueName: "/Relic/RQ1Bronze", name: "Requiem I Intact", vaulted: true, rewards: reward("Rhino Prime Chassis Blueprint") }] : []),
       ...(o.extraRelics ?? []),
     ],
     prices: { prices, max_rank_prices: {} },
   };
-  const live = { fissures: null, resurgence: o.varzia ? o.varzia.map((uniqueName) => ({ uniqueName })) : null, resurgenceExpiry: null };
+  const live = { fissures: null, resurgence: o.varzia ? o.varzia.map((uniqueName) => ({ uniqueName })) : null, resurgenceExpiry: null, baro: o.baro ? { activation: "2026-12-11T13:00:00Z", expiry: "2026-12-13T13:00:00Z", location: "Somewhere", inventory: o.baro.map((uniqueName) => ({ uniqueName, item: "Something", ducats: 300, credits: 100000 })) } : null };
   return buildModel(bundle, live as never);
 }
 
@@ -213,13 +215,36 @@ test("a relic in several groups goes only when every group it is in is ticked", 
   assert.equal(t.hold?.why, 'From the newest Prime release (Citrine Prime and Steflos Prime); drops Citrine Prime Neuroptics Blueprint, which you still need (Sell spares, Relics: "Newest Prime release" and "Relics for parts you need" aren\'t ticked)');
 });
 
-test("Varzia's returning relics count as vaulted, never as the newest release", () => {
-  // Lith K1 in Varzia's stock.
-  const m = world({ varzia: ["/Relic/K1Bronze"], systemsPrice: 100 });
-  assert.equal(newestPrimeRelease(m).relics.has("Lith K1"), false);
-  const k1 = row(m, "Lith K1 Relic", rules((x) => (x.vaulted = false)));
-  assert.deepEqual([k1.spare, k1.relicHold, k1.why], [0, ["vaulted"], "In Varzia's stock, counted as vaulted"]);
-  assert.equal(row(m, "Lith K1 Relic").spare, 5, "vaulted ones ticked (the usual): it goes, as before");
+test("Varzia's returning relics count as vaulted, never as the newest release; a relic the tables drop stays farmable in her stock", () => {
+  // Meso R2 (in no drop table) and Lith K1 (in the tables) in Varzia's stock.
+  const m = world({ varzia: ["/Relic/R2Bronze", "/Relic/K1Bronze"], systemsPrice: 100 });
+  assert.equal(newestPrimeRelease(m).relics.has("Meso R2"), false);
+  const r2 = row(m, "Meso R2 Relic", rules((x) => (x.vaulted = false)));
+  assert.deepEqual([r2.spare, r2.relicHold, r2.why], [0, ["vaulted"], "In Varzia's stock, counted as vaulted"]);
+  assert.equal(row(m, "Meso R2 Relic").spare, 5, "vaulted ones ticked (the usual): it goes, as before");
+  // Farmable wins over Resurgence: Lith K1 is no vaulted relic, so the vaulted tick never holds it.
+  assert.equal(m.relicGroups.get("Lith K1")?.kind, "farmable");
+  assert.equal(row(m, "Lith K1 Relic", rules((x) => (x.vaulted = false))).relicHold?.includes("vaulted") ?? false, false);
+});
+
+test("a Vendor relic in the sell plan: Baro's counts with the vaulted ones while he stocks it, Palladino's is gettable", () => {
+  const keepVaulted = rules((x) => (x.vaulted = false));
+  // Baro stocks Meso R2 (in no drop table): the badge says Vendor, the plan keeps it with the vaulted ones.
+  const here = world({ baro: ["/Relic/R2Bronze"], requiem: true });
+  assert.deepEqual([here.relicGroups.get("Meso R2")?.kind, here.relicGroups.get("Meso R2")?.seller], ["vendor", "Baro Ki'Teer"]);
+  const r2 = row(here, "Meso R2 Relic", keepVaulted);
+  assert.deepEqual([r2.spare, r2.relicHold, r2.why], [0, ["vaulted"], "Baro Ki'Teer sells it this visit, counted as vaulted"]);
+  assert.equal(relicTargets(here, keepVaulted).find((t) => t.name === "Meso R2 Relic")?.hold !== undefined, true, "held, never offered");
+  assert.equal(newestPrimeRelease(here).relics.has("Meso R2"), false);
+  // He leaves: plain Vaulted, held the same way.
+  const gone = world({ requiem: true });
+  const left = row(gone, "Meso R2 Relic", keepVaulted);
+  assert.deepEqual([gone.relicGroups.get("Meso R2")?.kind, left.spare, left.relicHold, left.why], ["vaulted", 0, ["vaulted"], "Vaulted"]);
+  // Palladino always sells Requiem I: Vendor, gettable, never held for being vaulted, Baro or not.
+  for (const m of [here, gone]) {
+    assert.deepEqual([m.relicGroups.get("Requiem I")?.kind, m.relicGroups.get("Requiem I")?.seller], ["vendor", "Palladino"]);
+    assert.equal(row(m, "Requiem I Relic", keepVaulted).relicHold?.includes("vaulted") ?? false, false);
+  }
 });
 
 test("the newest Prime release: the latest Prime warframe's date in the item table, or relics the item table doesn't know yet", () => {

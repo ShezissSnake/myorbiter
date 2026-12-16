@@ -10,6 +10,7 @@ import { dropsVersion } from "./drops";
 import { arcaneRows, inventoryRows, MASTERY_CATEGORIES, modRows, modSpares, partNeeded, partRows, relicRows, saveForSets, savedLine, saveSource, setRows, setSaves, worthSaving, type SaveForSets, type SetSave, type InventoryItem, type InventoryKind, type RelicRow, type SetRow } from "./views";
 import { expectedBest } from "./advice";
 import { isResource } from "./collection";
+import { BARO } from "./relicKinds";
 
 /** Something unbuilt that a held item goes into, and how many of it the recipe takes. */
 export interface Need {
@@ -497,7 +498,7 @@ function spareRowsFresh(m: Model, index: MarketIndex | null = null, sell: SellCh
             need = wanted!.map((w) => ({ item: w, count: 1 }));
             return `Drops ${listNeeds(need)}, which you still need`;
           }
-          if (g === "vaulted") return group.resurgence ? "In Varzia's stock, counted as vaulted" : "Vaulted";
+          if (g === "vaulted") return group.resurgence ? "In Varzia's stock, counted as vaulted" : group.baro ? `${BARO} sells it this visit, counted as vaulted` : "Vaulted";
           return `From the newest Prime release${newest.names.length ? ` (${listNames(newest.names)})` : ""}`;
         });
         why = reasons.map((x, i) => (i ? x.charAt(0).toLowerCase() + x.slice(1) : x)).join("; ");
@@ -642,10 +643,15 @@ function relicsYouNeedFresh(m: Model): Map<string, string[]> {
   return out;
 }
 
-/** A relic's group by base ("Axi A1"): vaulted, or in Varzia's stock (counted as vaulted). Unknown: neither. */
-function relicGroupOf(m: Model, base: string): { vaulted: boolean; resurgence: boolean } {
+/**
+ * A relic's group by base ("Axi A1"): vaulted, or in Varzia's or Baro's stock (both counted as
+ * vaulted: they sell it for a short while, so it stays scarce). Unknown: neither. Palladino's
+ * Requiem relics are always sold, so gettable: neither.
+ */
+function relicGroupOf(m: Model, base: string): { vaulted: boolean; resurgence: boolean; baro: boolean } {
   const g = m.relicGroups.get(base);
-  return { vaulted: !!g && (g.vaulted || g.resurgence), resurgence: !!g?.resurgence };
+  const baro = g?.kind === "vendor" && g.seller === BARO;
+  return { vaulted: !!g && (g.vaulted || g.resurgence || baro), resurgence: !!g?.resurgence, baro };
 }
 
 /** "Citrine Prime, Steflos Prime and Corufell Prime". */
@@ -672,10 +678,8 @@ export interface NewestRelease {
  */
 export const newestPrimeRelease = perModel(newestPrimeReleaseFresh, () => "");
 function newestPrimeReleaseFresh(m: Model): NewestRelease {
-  const farmable = (base: string) => {
-    const g = m.relicGroups.get(base);
-    return !!g && !g.vaulted && !g.resurgence;
-  };
+  // Still in the drop tables: a trader's relic (Baro's, Palladino's) is an old one, never newest.
+  const farmable = (base: string) => m.relicGroups.get(base)?.kind === "farmable";
   // Prime items the item table knows by name ("Kavasa Prime" from "Kavasa Prime Kubrow Collar"):
   // a reward of one of them is an old release, even when the table has no part entry for that
   // reward (a part without ducats, not tradable, or spelled otherwise).

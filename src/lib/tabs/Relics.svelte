@@ -83,7 +83,7 @@
     all.filter(
       (r) =>
         (era === "all" || r.era === era) &&
-        (vault === "all" || (vault === "resurgence" ? r.resurgence : vault === "vaulted" ? r.vaulted : !r.vaulted)) &&
+        (vault === "all" || (vault === "resurgence" ? r.varzia : vault === "vaulted" ? r.vaulted : !r.vaulted)) &&
         (!neededOnly || r.neededCount > 0) &&
         (exactBase && q === exactBase ? r.base === exactBase : matches(q, r.base, ...r.rewards.map((x) => x.name))),
     ),
@@ -142,7 +142,7 @@
       return `${ERAS.indexOf(r.era as (typeof ERAS)[number])}${letter}${num.padStart(3, "0")}`;
     }, defaultDesc: false, cell: baseCell },
     { key: "owned", width: "19%", label: "Owned", value: (r) => r.total, cell: ownedCell, align: "right" },
-    { key: "vault", width: "15%", label: "Vault", value: (r) => (r.resurgence ? "resurgence" : r.vaulted ? "vaulted" : "farmable"), cell: vaultCell, defaultDesc: false },
+    { key: "vault", width: "15%", label: "Vault", value: (r) => r.kind, cell: vaultCell, defaultDesc: false },
     { key: "need", width: "8%", label: "Parts you need", value: (r) => r.neededCount || null, align: "right", title: "Rewards that are parts of something you haven't built or mastered (or of a weapon made from it: Akbronco Prime takes two Bronco Primes), and you don't have enough of yet" },
     { key: "evI", width: "8.5%", label: squad === 1 ? "Intact" : "Intact ×4", value: evI, align: "right", cell: evICell, title: squad === 1 ? "Average platinum from one crack of the intact relic" : "Average platinum of the best of four intact cracks (a radshare where everyone brings this relic)" },
     { key: "evR", width: "8.5%", label: squad === 1 ? "Radiant" : "Radiant ×4", value: evR, align: "right", cell: evRCell, title: squad === 1 ? "Average platinum from one crack of the radiant relic" : "Average platinum of the best of four radiant cracks" },
@@ -155,7 +155,7 @@
 
 {#snippet baseCell(r: RelicRow)}<Named file={model.imageOf(r.base)} name={r.base} tint={eraTint(r.base)}>{#if forWish.has(r.base)}<span class="tag ok" title={wishTitle(r.base)}>wishlist</span>{/if}</Named>{/snippet}
 {#snippet ownedCell(r: RelicRow)}<span class="ownedcell"><Owned owned={r.owned} base={r.base} /></span>{/snippet}
-{#snippet vaultCell(r: RelicRow)}<Avail v={r.resurgence ? "resurgence" : r.vaulted ? "vaulted" : "farmable"} />{/snippet}
+{#snippet vaultCell(r: RelicRow)}<Avail v={r.kind} seller={r.seller} />{/snippet}
 {#snippet evICell(r: RelicRow)}<P v={evI(r)} />{/snippet}
 {#snippet evRCell(r: RelicRow)}<P v={evR(r)} />{/snippet}
 {#snippet gainCell(r: RelicRow)}{@const g = gain(r)}{@const i = evI(r)}{#if g != null}<span class="gain" class:big={g >= 2}>+<P v={g} dim={g < 2} />{#if i}<span class="pct">{Math.round((g / i) * 100)}%</span>{/if}</span>{/if}{/snippet}
@@ -179,7 +179,7 @@
       <span><span class="register">{squad === 1 ? "Radiant" : "Radiant ×4"}</span><P v={evR(r)} /></span>
     </div>
     {#snippet foot()}
-      <Avail v={r.resurgence ? "resurgence" : r.vaulted ? "vaulted" : "farmable"} />
+      <Avail v={r.kind} seller={r.seller} />
       <Owned owned={r.owned} base={r.base} compact />
       <span class="grow"></span>
       {#if forWish.has(r.base)}<span class="tag ok" title={wishTitle(r.base)}>wishlist</span>{:else if r.neededCount}<span class="tag warn" title="Rewards you still need">{r.neededCount} you need</span>{/if}
@@ -191,7 +191,7 @@
 {#snippet detail(r: RelicRow)}
   {@const spots = dropSpots(model.relicGroups.get(r.base)?.byRefinement.Intact?.drops ?? [])}
   <div class="dhead">
-    <Avail v={r.resurgence ? "resurgence" : r.vaulted ? "vaulted" : "farmable"} />
+    <Avail v={r.kind} seller={r.seller} />
     {#if r.total}<span class="refs">{#each Object.entries(r.owned).filter(([, n]) => n > 0) as [ref, n] (ref)}<span><b>{n}</b> {ref}</span>{/each}</span>{:else}<span class="dim small">None held</span>{/if}
     {#if r.relicPrice != null}<span class="dim small">sells for</span><P v={r.relicPrice} />{/if}
     <span class="grow"></span>
@@ -199,6 +199,8 @@
   </div>
   {#if spots.length}
     <p class="small farm"><span class="register">Farm it</span>{#each spots as sp, i (sp.location)}{i ? " · " : ""}{placeName(sp.location)} <span class="dim">{pctFmt(sp.chance)}</span>{/each}</p>
+  {:else if r.kind === "vendor"}
+    <p class="small farm"><span class="register">Get it</span>No mission drops it: {r.seller ?? "a trader"} sells it</p>
   {:else if r.resurgence}
     <p class="small farm"><span class="register">Get it</span>From Varzia this rotation, for Aya or Regal Aya</p>
   {:else if r.vaulted}
@@ -293,7 +295,7 @@
     {/each}
   </section>
   {#snippet filters()}
-  <Seg label="Show" bind:value={vault} options={[{ v: "all", label: "All", title: "Every relic you hold" }, { v: "vaulted", label: "Vaulted", title: "Relics that drop nowhere now: no new copies, so they tend to sell for more" }, { v: "farmable", label: "Farmable", title: "Relics that still drop in missions" }, { v: "resurgence", label: "Varzia", title: "Relics Varzia sells this rotation (Prime Resurgence), for Aya or Regal Aya" }]} />
+  <Seg label="Show" bind:value={vault} options={[{ v: "all", label: "All", title: "Every relic you hold" }, { v: "vaulted", label: "Vaulted", title: "Relics that drop nowhere now: no new copies, so they tend to sell for more" }, { v: "farmable", label: "Farmable", title: "Relics that still drop in missions, or that a trader sells" }, { v: "resurgence", label: "Varzia", title: "Relics Varzia sells this rotation (Prime Resurgence), for Aya or Regal Aya" }]} />
   <Chip bind:on={neededOnly} label="Has parts I need" title="Only relics that drop a part for something you haven't built or mastered, or for a weapon made from it (Akbronco Prime takes two Bronco Primes)" />
   <Seg label="Squad" bind:value={advice.squad} options={[{ v: 1, label: "Solo", title: "One crack, your own reward" }, { v: 4, label: "Radshare", title: "Four players crack the same relic and you pick the best of the four rewards" }]} />
   <input type="search" aria-label="Filter relics by name or reward" title="Shows only what matches what you type" placeholder="Relic or reward…" bind:value={query} />

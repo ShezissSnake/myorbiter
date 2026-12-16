@@ -29,9 +29,9 @@ test("Mastery hands the tip to both of its chips", () => {
 
 test("the marks' labels and tips are as they were; a tip given replaces the state's own", () => {
   const avail = readFileSync("src/lib/ui/Avail.svelte", "utf8");
-  assert.match(avail, /\{ farmable: "Farmable", vaulted: "Vaulted", resurgence: "Resurgence", unknown: "No relic" \}/);
-  assert.match(avail, /farmable: "At least one relic that drops it is in the current drop tables",\s+vaulted: "Every relic that drops it is vaulted",\s+resurgence: "Vaulted, but Varzia has it in Prime Resurgence right now",\s+unknown: "Not found in any relic",/);
-  assert.match(avail, /title=\{own \?\? tip\[v\]\}/);
+  assert.match(avail, /\{ farmable: "Farmable", vendor: "Vendor", vaulted: "Vaulted", resurgence: "Resurgence", unknown: "No relic" \}/);
+  assert.match(avail, /farmable: "At least one relic that drops it is in the current drop tables",\s+vendor: "No mission drops it, but a trader sells it",\s+vaulted: "Every relic that drops it is vaulted",\s+resurgence: "Vaulted, but Varzia has it in Prime Resurgence right now",\s+unknown: "Not found in any relic",/);
+  assert.match(avail, /title=\{own \?\? \(v === "vendor" && seller \? `No mission drops it, but \$\{seller\} sells it` : tip\[v\]\)\}/);
 });
 
 test("the Guide's marks name No relic after the other three vault marks, with what to do about it", () => {

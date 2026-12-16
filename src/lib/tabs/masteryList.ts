@@ -29,13 +29,13 @@ export function switchCounts(m: Model, all: MasteryRow[], fits: (r: MasteryRow) 
 }
 
 /**
- * The vault chip for a prime's missing parts: the worst of them, Vaulted before Resurgence. A part
- * no relic in the drop tables gives reads No relic, never Farmable, though the lists count it as
- * farmable.
+ * The vault chip for a prime's missing parts: the worst of them, Vaulted before Resurgence, then
+ * No relic, then Vendor (a trader's relic). A part no relic in the drop tables gives reads No relic,
+ * never Farmable, though the lists count it as farmable.
  */
-export function missingChip(parts: { availability: string }[]): "vaulted" | "resurgence" | "unknown" | "farmable" {
+export function missingChip(parts: { availability: string }[]): "vaulted" | "resurgence" | "unknown" | "vendor" | "farmable" {
   const has = (a: string) => parts.some((p) => p.availability === a);
-  return has("vaulted") ? "vaulted" : has("resurgence") ? "resurgence" : has("unknown") ? "unknown" : "farmable";
+  return has("vaulted") ? "vaulted" : has("resurgence") ? "resurgence" : has("unknown") ? "unknown" : has("vendor") ? "vendor" : "farmable";
 }
 
 /**
