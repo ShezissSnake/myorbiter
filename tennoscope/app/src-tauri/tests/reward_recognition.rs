@@ -33,7 +33,9 @@ use std::{
     time::{Duration, Instant},
 };
 
-use app_lib::reward_recognition::{RecognitionTiming, RecognizedRewards, RewardRecognition};
+use app_lib::reward_recognition::{
+    NOT_SURE, RecognitionTiming, RecognizedRewards, RewardRecognition, SURE_FLOOR,
+};
 use app_lib::{
     CardCandidates, RewardLogEvent, RewardObservation, VisualRewardSource, best_card_match,
 };
@@ -605,12 +607,14 @@ fn a_forma_card_is_named_when_no_relic_of_the_squad_resolved() {
 
 /// A weak read has to reach the overlay as a weak read: a card under 0.8 is
 /// shown as uncertain and never crowned, which only works if the score each
-/// card was read at survives to publication.
+/// card was read at survives to publication. Under the sure floor (0.85) the
+/// card is not named either: the nearest pool name is only a guess there.
 #[test]
 fn a_published_read_keeps_the_score_each_card_was_read_at() {
     let coordination = coordination(vec![Frame::Cards(vec![
         ("Perigale Prime Receiver".to_owned(), 1.0),
         ("Vasto Prime Stock".to_owned(), 0.71),
+        ("Burston Prime Receiver".to_owned(), SURE_FLOOR),
     ])]);
     let mut recognition = recognition(&coordination);
     recognition.observe(&baseline(&[EARLY_RELIC]));
@@ -623,10 +627,134 @@ fn a_published_read_keeps_the_score_each_card_was_read_at() {
                 confidence: 1.0,
             },
             RewardObservation {
-                name: "Vasto Prime Stock".to_owned(),
+                name: NOT_SURE.to_owned(),
                 confidence: 0.71,
             },
+            RewardObservation {
+                name: "Burston Prime Receiver".to_owned(),
+                confidence: SURE_FLOOR,
+            },
         ]
+    );
+    recognition.shutdown();
+}
+
+/// A card a squad's relics can't drop by the tables held (a reward added since) reads as the
+/// nearest name the pool has, at a middling score. It says "Not sure" in its slot instead, and
+/// the cards beside it keep their names.
+#[test]
+fn a_card_under_the_sure_floor_says_not_sure_instead_of_the_nearest_pool_name() {
+    let coordination = coordination(vec![Frame::Cards(vec![
+        ("Perigale Prime Receiver".to_owned(), 0.62),
+        ("Vasto Prime Stock".to_owned(), 1.0),
+        ("Perigale Prime Receiver".to_owned(), 0.84),
+    ])]);
+    let mut recognition = recognition(&coordination);
+    recognition.observe(&baseline(&[EARLY_RELIC]));
+    let update = drain_recognized(&mut recognition);
+    assert_eq!(
+        card_names(&update),
+        [NOT_SURE, "Vasto Prime Stock", NOT_SURE]
+    );
+    recognition.shutdown();
+}
+
+/// Guesses alone are no screen: a read whose every card is under the sure floor is a miss, as a
+/// pool miss is, and the reader keeps trying.
+#[test]
+fn a_read_of_nothing_but_guesses_is_not_published() {
+    let coordination = coordination(vec![Frame::Cards(vec![
+        ("Perigale Prime Receiver".to_owned(), 0.7),
+        ("Vasto Prime Stock".to_owned(), 0.8),
+    ])]);
+    let mut recognition = recognition(&coordination);
+    recognition.observe(&baseline(&[EARLY_RELIC]));
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let mut failure = None;
+    while Instant::now() < deadline && failure.is_none() {
+        let update = recognition.poll();
+        assert!(update.recognized.is_none(), "guesses must not publish");
+        failure = update.failure;
+        std::thread::yield_now();
+    }
+    assert_eq!(
+        failure.expect("the miss is reported").reason,
+        "reward card text did not match the relic pool"
+    );
+    recognition.shutdown();
+}
+
+/// The logged reward is checked against the names the cards read nearest to, before an unsure
+/// card loses its name, so the screen it confirms still publishes.
+#[test]
+fn an_unsure_card_still_answers_for_the_logged_reward() {
+    let coordination = coordination(vec![
+        Frame::Gated(Box::new(Frame::Blank)),
+        Frame::Cards(vec![
+            ("Perigale Prime Receiver".to_owned(), 0.75),
+            ("Vasto Prime Stock".to_owned(), 1.0),
+        ]),
+    ]);
+    let mut gate = GateGuard(Some(coordination.stack_gate()));
+    let mut recognition = recognition(&coordination);
+    recognition.observe(&baseline(&[EARLY_RELIC]));
+    wait_for_capture(&coordination, 1);
+    recognition.observe(&choices_ready(
+        2,
+        Some("/Lotus/StoreItems/Types/Recipes/Weapons/PerigalePrimeReceiverComponent"),
+    ));
+    gate.release();
+    let update = drain_recognized(&mut recognition);
+    assert_eq!(card_names(&update), [NOT_SURE, "Vasto Prime Stock"]);
+    recognition.shutdown();
+}
+
+/// New relic tables reach a reader already running: the pool of the relics it loaded is drawn
+/// again from them, without the baseline line, which does not come twice.
+#[test]
+fn new_relic_tables_redraw_the_pool_of_the_relics_already_loaded() {
+    const NEW_RELIC: &str = "/Lotus/Types/Game/Projections/T1VoidProjectionNewBronze";
+    let coordination = coordination(vec![Frame::Blank]);
+    let mut recognition = recognition(&coordination);
+    recognition.observe(&baseline(&[NEW_RELIC]));
+    assert!(
+        recognition.pool_entries().is_empty(),
+        "the tables held don't know the relic"
+    );
+
+    let mut relics_now = RELICS_JSON.trim_end().trim_end_matches(']').to_owned();
+    relics_now.push_str(&format!(
+        r#", {{"uniqueName":"{NEW_RELIC}","name":"Lith N1 Intact","rewards":[
+            {{"item":{{"name":"Xaku Prime Neuroptics Blueprint"}}}},
+            {{"item":{{"name":"Vasto Prime Stock"}}}}
+        ]}}]"#
+    ));
+    recognition.replace_relics(
+        RelicRewardIndex::from_wfcd_json(relics_now.as_bytes()).expect("new tables parse"),
+    );
+    let mut pool = names(&recognition.pool_entries());
+    pool.sort();
+    assert_eq!(pool, ["Vasto Prime Stock", "Xaku Prime Neuroptics Blueprint"]);
+    recognition.shutdown();
+}
+
+/// Tables taken up with no relics loaded wait for the next baseline, which draws from them.
+#[test]
+fn new_relic_tables_before_a_baseline_are_what_it_draws_from() {
+    let coordination = coordination(vec![Frame::Blank]);
+    let mut recognition = recognition(&coordination);
+    recognition.replace_relics(
+        RelicRewardIndex::from_wfcd_json(
+            br#"[{"uniqueName":"/Lotus/Types/Game/Projections/T1VoidProjectionEarlyBronze","name":"Lith E1 Intact","rewards":[
+                {"item":{"name":"Burston Prime Receiver"}}]}]"#,
+        )
+        .expect("tables parse"),
+    );
+    assert!(recognition.pool_entries().is_empty());
+    recognition.observe(&baseline(&[EARLY_RELIC]));
+    assert_eq!(
+        names(&recognition.pool_entries()),
+        ["Burston Prime Receiver"]
     );
     recognition.shutdown();
 }
