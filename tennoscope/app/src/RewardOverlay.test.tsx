@@ -16,6 +16,7 @@ vi.mock('@tauri-apps/api/event', () => ({
 import { AppRoute } from './Root'
 import { routeForPath } from './routing'
 import type { RewardCard } from './backend'
+import { SURE_FLOOR } from './RewardCards'
 
 const overlayView = {
   collection: { items: [], total_entries: 0 },
@@ -187,6 +188,16 @@ describe('reward overlay route', () => {
     expect(paris).not.toHaveClass('ruled')
     expect(paris).not.toHaveClass('ruled-double')
     expect(within(paris).queryByRole('list', { name: 'Set' })).not.toBeInTheDocument()
+  })
+
+  it('marks a slip Uncertain on the same floor the reader names a card Not sure under', async () => {
+    expect(SURE_FLOOR).toBe(0.85)
+    const advisor = await renderOverlay([
+      slip('Under The Floor', { confidence: 0.84 }),
+      slip('On The Floor', { confidence: SURE_FLOOR }),
+    ])
+    expect(within(advisor).getByRole('article', { name: 'Under The Floor' })).toHaveTextContent('Uncertain · 84%')
+    expect(within(advisor).getByRole('article', { name: 'On The Floor' })).not.toHaveTextContent('Uncertain')
   })
 
   it('reads an unknown mark as a dash with a spoken name', async () => {

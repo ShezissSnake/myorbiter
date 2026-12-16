@@ -4,6 +4,12 @@ import { MasteryGlyph } from './MasteryGlyph'
 import { MetalMark } from './MetalMark'
 import { SetRow } from './SetRow'
 
+/** The score a card must read at to be trusted: under it the reader publishes the card as "Not
+ * sure" (`SURE_FLOOR` in `reward_recognition.rs`, the same number, as a test in
+ * `src-tauri/tests/reward_recognition.rs` checks), and the slip says Uncertain,
+ * is never crowned and claims no set. */
+export const SURE_FLOOR = 0.85
+
 /** Mastered, not mastered, or nothing to say: Forma and the like build nothing to master, and a
  * mark the evidence cannot support draws no seal rather than a guess. */
 function masteredOf(mark: MasteryMark | undefined): boolean | null {
@@ -75,7 +81,7 @@ export function RewardCards({
   show?: OverlayShow
 }) {
   return <div className={className}>{cards.slice(0, 4).map((card, index) => {
-    const uncertain = card.confidence < 0.8
+    const uncertain = card.confidence < SURE_FLOOR
     const topPlat = !uncertain && bestValueIndex === index
     const topDucat = !uncertain && bestDucatIndex === index
     const score = show.pick ? pick?.scores[index] : undefined

@@ -30,7 +30,10 @@ orbiter's Copy diagnostics; it names the failed step of an inventory read by a f
 the status's `acquisition_stages`, `app-core`) and writes the status file's shape as `bridge`
 (`orbiter_bridge.rs`), so orbiter can say why the inventory isn't read; it reads card titles in
 coloured UI themes,
-catches up on a fissure already in progress, uses orbiter's relic tables, keeps the title strip of
+catches up on a fissure already in progress, uses orbiter's relic tables (read again whenever
+orbiter writes new ones, never outranked by its own fixed relic list, which stands in only without
+them and, its address being a pinned WFCD commit, is fetched only when none is stored), says "Not sure" on a reward card it read
+under 0.85 rather than the nearest name in the squad's pool, keeps the title strip of
 a reward card it read poorly in `reward-cards` in its data folder while orbiter's developer option
 says so (`keepCardPictures` in orbiter's overlay settings; at most 200, for 7 days, all removed when
 the option goes off; `app/src-tauri/src/reward_cards.rs`), lets its own crates' debug lines into a

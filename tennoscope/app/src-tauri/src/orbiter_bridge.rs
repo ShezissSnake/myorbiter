@@ -148,12 +148,56 @@ fn enabled_in(prefs: Option<&serde_json::Value>, kind: &str) -> bool {
 
 /// The relics as the official drop tables have them now, from orbiter, in the shape of WFCD's
 /// Relics.json. The relic list TennoScope fetches is a fixed snapshot, so it knows no relic added
-/// since (a new Prime Access's): read from it alone, those cards fall to the nearest name it does know.
+/// since (a new Prime Access's): read from it alone, those cards can't be named. Read through
+/// [`RelicsWatch`], again whenever orbiter writes new tables.
 pub const RELICS_FILE: &str = "orbiter-relics.json";
 
-/// orbiter's relic tables, when it has written them.
-pub fn read_relics() -> Option<Vec<u8>> {
-    fs::read(runtime_dir()?.join(RELICS_FILE)).ok()
+/// Notices when orbiter writes new relic tables. orbiter writes them when it starts and again
+/// whenever the drop tables it reads change, so a reader that took them once (or found none yet)
+/// would go on matching cards against an older list, or the fixed snapshot, until it restarted.
+pub struct RelicsWatch {
+    dir: Option<PathBuf>,
+    /// The file's length and time when last read, so an unchanged file is not read again.
+    stamp: Option<(u64, Option<SystemTime>)>,
+    /// A hash of the tables last handed out: orbiter writes the same tables again at each start.
+    taken: Option<u64>,
+}
+
+impl RelicsWatch {
+    /// orbiter's tables, where orbiter writes them.
+    pub fn orbiters() -> Self {
+        Self::in_dir(runtime_dir())
+    }
+
+    pub fn in_dir(dir: Option<PathBuf>) -> Self {
+        Self {
+            dir,
+            stamp: None,
+            taken: None,
+        }
+    }
+
+    /// The tables, when they differ from the last ones this handed out. None while the file is
+    /// missing, unchanged or unreadable: whoever holds the last tables keeps them.
+    pub fn changed(&mut self) -> Option<Vec<u8>> {
+        use std::hash::{Hash, Hasher};
+        let path = self.dir.as_ref()?.join(RELICS_FILE);
+        let meta = fs::metadata(&path).ok()?;
+        let stamp = (meta.len(), meta.modified().ok());
+        if self.stamp == Some(stamp) {
+            return None;
+        }
+        let bytes = fs::read(&path).ok()?;
+        self.stamp = Some(stamp);
+        let mut hasher = std::hash::DefaultHasher::new();
+        bytes.hash(&mut hasher);
+        let hash = hasher.finish();
+        if self.taken == Some(hash) {
+            return None;
+        }
+        self.taken = Some(hash);
+        Some(bytes)
+    }
 }
 
 fn runtime_dir() -> Option<PathBuf> {
