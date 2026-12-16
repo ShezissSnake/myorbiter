@@ -392,6 +392,8 @@ function primeAcquisition(m: Model, item: CatalogItem, ctx: AcquireContext): Acq
   const also = lacking.length ? ` It is also built from ${weapons}.` : "";
   const vaulted = missing.filter((p) => p.availability === "vaulted");
   const resurgence = missing.filter((p) => p.availability === "resurgence");
+  // A trader's relic (relicKinds.ts): as gettable as a farmable one, but said where it comes from.
+  const vendor = missing.filter((p) => p.availability === "vendor");
   const covered = missing.filter((p) => p.sources.some((s) => s.owned > 0)).length;
   const copies = missing.reduce((n, p) => n + (p.need ?? 1), 0);
   const buy = ctx.buyFor != null ? ` Or buy the ${copies === 1 ? "part" : `${copies} parts`} for about ${ctx.buyFor}p.` : "";
@@ -414,7 +416,7 @@ function primeAcquisition(m: Model, item: CatalogItem, ctx: AcquireContext): Acq
   const fromRelics =
     noRelic && noRelic === missing.length
       ? `No relic in the drop tables has ${missing.length === 1 ? "the missing part" : `any of the ${missing.length} missing parts`}.`
-      : `${noRelic ? `${missing.length - noRelic} of ${missing.length} missing parts` : `${missing.length} missing part${missing.length === 1 ? "" : "s"}`} from ${resurgence.length ? "relics, some only from Varzia" : "relics still in the drop tables"}${covered ? `; you own relics for ${covered === missing.length ? "all of them" : `${covered} of ${missing.length}`}` : ""}.${noRelicNote}`;
+      : `${noRelic ? `${missing.length - noRelic} of ${missing.length} missing parts` : `${missing.length} missing part${missing.length === 1 ? "" : "s"}`} from ${resurgence.length && vendor.length ? "relics, some only from Varzia or a trader" : resurgence.length ? "relics, some only from Varzia" : vendor.length ? "relics, some only from a trader" : "relics still in the drop tables"}${covered ? `; you own relics for ${covered === missing.length ? "all of them" : `${covered} of ${missing.length}`}` : ""}.${noRelicNote}`;
   return {
     ...base,
     method: "relics",

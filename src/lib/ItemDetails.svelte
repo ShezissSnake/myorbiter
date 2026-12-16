@@ -10,7 +10,7 @@
   import type { Settings } from "./backend";
   import { imageUrl, marketUrl, wikiUrl } from "./backend";
   import { collectionItem, type PartState } from "./core/collection";
-  import { masteryRow, partAvailability } from "./core/views";
+  import { masteryRow, partAvailability, partSellers } from "./core/views";
   import { vendorBlueprint } from "./core/acquire";
   import { familyOf } from "./core/modular";
   import { competitor, findItem, type BookOrder } from "./core/market";
@@ -106,7 +106,7 @@
     const relics = (model.sourcesByReward.get(p.name) ?? [])
       .map((s) => ({ ...s, owned: model.ownedRelicCount.get(s.base) ?? 0 }))
       .sort((a, b) => b.owned - a.owned || Number(a.vaulted) - Number(b.vaulted) || b.chanceRadiant - a.chanceRadiant);
-    if (relics.length) return { kind: "relics" as const, relics, availability: partAvailability(model, p.name) };
+    if (relics.length) return { kind: "relics" as const, relics, availability: partAvailability(model, p.name), sellers: partSellers(model, p.name).join(" and ") || null };
     if (vendor && p.label === "Blueprint") return { kind: "vendor" as const, who: vendor.who, step: vendor.step };
     const comp = item?.components?.find((x) => x.name === p.label);
     const drops = (comp?.drops ?? []).slice(0, 4);
@@ -240,7 +240,7 @@
               </div>
               <div class="src">
                 {#if w.kind === "relics"}
-                  <Avail v={w.availability} />
+                  <Avail v={w.availability} seller={w.sellers} />
                   {#each w.relics.slice(0, 4) as r, j (j)}
                     <span class="relic" class:held={r.owned > 0} class:vaulted={r.vaulted} use:info={r.base}>
                       <GameIcon name={eraIcon(r.base.split(" ")[0])} size={15} />{r.base}{#if r.owned}<em>×{r.owned}</em>{/if}

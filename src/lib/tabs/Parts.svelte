@@ -81,7 +81,7 @@
         (parent === "all" || (parent === "mastered" ? r.parentMastered : !r.parentMastered)) &&
         (!spareOnly || !spareMatters || r.spare > 0) &&
         (best === "all" || verdict(r) === best) &&
-        (avail === "all" || (avail === "farmable" ? r.availability === "farmable" : r.availability === "vaulted" || r.availability === "resurgence")) &&
+        (avail === "all" || (avail === "farmable" ? r.availability === "farmable" || r.availability === "vendor" : r.availability === "vaulted" || r.availability === "resurgence")) &&
         matches(q, r.name, r.parentName),
     ),
   ));
@@ -265,7 +265,7 @@
           { v: "unmastered", label: "Not mastered", title: "Parts of things you haven't mastered: MyOrbiter keeps what building them takes" },
         ]}
       />
-      <Seg label="Relics" bind:value={avail} options={[{ v: "all", label: "All", title: "Farmable and vaulted alike" }, { v: "vaulted", label: "Vaulted", title: "Only vaulted relics drop it: no new copies, so prices tend to rise" }, { v: "farmable", label: "Farmable", title: "A relic that drops it can still be farmed: its price may drop" }]} />
+      <Seg label="Relics" bind:value={avail} options={[{ v: "all", label: "All", title: "Farmable and vaulted alike" }, { v: "vaulted", label: "Vaulted", title: "Only vaulted relics drop it: no new copies, so prices tend to rise" }, { v: "farmable", label: "Farmable", title: "A relic that drops it can still be farmed, or a trader sells one: its price may drop" }]} />
     </Fold>
     <HelpMark part="parts.filters" />
   {/snippet}

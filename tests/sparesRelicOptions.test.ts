@@ -213,13 +213,16 @@ test("a relic in several groups goes only when every group it is in is ticked", 
   assert.equal(t.hold?.why, 'From the newest Prime release (Citrine Prime and Steflos Prime); drops Citrine Prime Neuroptics Blueprint, which you still need (Sell spares, Relics: "Newest Prime release" and "Relics for parts you need" aren\'t ticked)');
 });
 
-test("Varzia's returning relics count as vaulted, never as the newest release", () => {
-  // Lith K1 in Varzia's stock.
-  const m = world({ varzia: ["/Relic/K1Bronze"], systemsPrice: 100 });
-  assert.equal(newestPrimeRelease(m).relics.has("Lith K1"), false);
-  const k1 = row(m, "Lith K1 Relic", rules((x) => (x.vaulted = false)));
-  assert.deepEqual([k1.spare, k1.relicHold, k1.why], [0, ["vaulted"], "In Varzia's stock, counted as vaulted"]);
-  assert.equal(row(m, "Lith K1 Relic").spare, 5, "vaulted ones ticked (the usual): it goes, as before");
+test("Varzia's returning relics count as vaulted, never as the newest release; a relic the tables drop stays farmable in her stock", () => {
+  // Meso R2 (in no drop table) and Lith K1 (in the tables) in Varzia's stock.
+  const m = world({ varzia: ["/Relic/R2Bronze", "/Relic/K1Bronze"], systemsPrice: 100 });
+  assert.equal(newestPrimeRelease(m).relics.has("Meso R2"), false);
+  const r2 = row(m, "Meso R2 Relic", rules((x) => (x.vaulted = false)));
+  assert.deepEqual([r2.spare, r2.relicHold, r2.why], [0, ["vaulted"], "In Varzia's stock, counted as vaulted"]);
+  assert.equal(row(m, "Meso R2 Relic").spare, 5, "vaulted ones ticked (the usual): it goes, as before");
+  // Farmable wins over Resurgence: Lith K1 is no vaulted relic, so the vaulted tick never holds it.
+  assert.equal(m.relicGroups.get("Lith K1")?.kind, "farmable");
+  assert.equal(row(m, "Lith K1 Relic", rules((x) => (x.vaulted = false))).relicHold?.includes("vaulted") ?? false, false);
 });
 
 test("the newest Prime release: the latest Prime warframe's date in the item table, or relics the item table doesn't know yet", () => {

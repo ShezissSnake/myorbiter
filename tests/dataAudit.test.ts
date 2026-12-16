@@ -84,11 +84,16 @@ test("the drop tables decide what a relic holds and whether it's vaulted", () =>
   assert.equal(mergeRelics(theirs, null), theirs);
 });
 
-test("Requiem Eterna (no refinement in its name) is a relic you hold, and Requiem relics are never vaulted", () => {
+test("Requiem Eterna (no refinement in its name) is a relic you hold, farmable by the tables; Requiem I–IV are Palladino's", () => {
   const theirs = [relic("Requiem Eterna Relic", ["Lohk"], { vaulted: true })];
-  const merged = mergeRelics(theirs, tables([{ name: "Requiem Eterna Intact", rewards: ["Lohk", "Xata"] }], {}));
+  // Requiem Eterna drops from Kuva Siphons and Floods; the retired Requiem I drops nowhere, and Palladino sells it.
+  const merged = mergeRelics(theirs, tables([{ name: "Requiem Eterna Intact", rewards: ["Lohk", "Xata"] }, { name: "Requiem I Intact", rewards: ["Lohk"] }], { "Requiem Eterna": 2 }));
   const m = buildModel(bundle([inv("/R/RequiemEternaRelic", "Requiem Eterna Relic", "relic", 8)], [], merged));
   assert.equal(m.relicGroups.get("Requiem Eterna")?.vaulted, false);
+  assert.equal(m.relicGroups.get("Requiem Eterna")?.kind, "farmable");
+  assert.equal(m.relicGroups.get("Requiem I")?.kind, "vendor");
+  assert.equal(m.relicGroups.get("Requiem I")?.seller, "Palladino");
+  assert.equal(m.relicGroups.get("Requiem I")?.vaulted, false, "a vendor relic is gettable");
   assert.equal(relicRows(m).find((r) => r.base === "Requiem Eterna")?.total, 8);
   assert.deepEqual(unknownRelics(m), []);
 });

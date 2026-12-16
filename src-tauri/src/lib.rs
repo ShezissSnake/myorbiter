@@ -153,7 +153,7 @@ async fn load_collection(dir: Option<String>) -> Result<myorbiter_data::Collecti
 }
 
 /// MyOrbiter's relic tables as it hands them to TennoScope (bridge.rs): what the relic pages read
-/// when TennoScope hasn't written a relic table of its own, as it doesn't while it has these.
+/// whenever they are there, before any relic table of TennoScope's own (an old fixed list).
 fn relics_fallback() -> Option<PathBuf> {
     bridge::runtime_dir().map(|d| d.join(bridge::RELICS_FILE))
 }
@@ -225,7 +225,7 @@ fn data_stamp(dir: Option<String>) -> Result<u64, String> {
         .max(stamp("collection-prices.json"))
         .max(stamp("catalog/catalog-generation.json"))
         .max(stamp("catalog/relic-generation.json"))
-        // MyOrbiter's own relic tables stand in for TennoScope's (`relics_fallback`): new ones are a change too.
+        // MyOrbiter's own relic tables, read before TennoScope's (`relics_fallback`): new ones are a change too.
         .max(relics_fallback().and_then(|f| fs::metadata(f).and_then(|m| m.modified()).ok()).and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map_or(0, |d| d.as_millis() as u64)))
 }
 

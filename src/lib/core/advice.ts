@@ -4,6 +4,7 @@
 import { splitRelicName, type Model } from "./model";
 import { partNeeded, rewardPlat, setRows } from "./views";
 import type { RelicEntry } from "./types";
+import type { RelicKind } from "./relicKinds";
 
 // ---------------------------------------------------------------- radiant
 
@@ -41,6 +42,9 @@ export type RadiantMetric = "plat" | "ducats" | "need";
 export interface RadiantRow {
   base: string;
   era: string;
+  /** Farmable, vendor, resurgence or vaulted (relicKinds.ts), and who sells a vendor one. */
+  kind: RelicKind;
+  seller: string | null;
   vaulted: boolean;
   owned: Record<string, number>;
   /** Copies not yet Radiant, and what refining one of each would cost. */
@@ -116,6 +120,8 @@ export function radiantRows(m: Model, opts: { squad: number; metric: RadiantMetr
     out.push({
       base,
       era: group.era,
+      kind: group.kind,
+      seller: group.seller,
       vaulted: group.vaulted,
       owned,
       refinable,
@@ -218,6 +224,9 @@ export interface SetHit {
 export interface CrackRow {
   base: string;
   era: string;
+  /** Farmable, vendor, resurgence or vaulted (relicKinds.ts), and who sells a vendor one. */
+  kind: RelicKind;
+  seller: string | null;
   vaulted: boolean;
   owned: Record<string, number>;
   /** The refinement you hold most of (the reward list's odds are its). */
@@ -334,6 +343,8 @@ export function crackRows(m: Model, maxMissing: number, squad = 1): { relics: Cr
     relics.push({
       base,
       era: group.era,
+      kind: group.kind,
+      seller: group.seller,
       vaulted: group.vaulted,
       owned,
       refinement: best.refinement,

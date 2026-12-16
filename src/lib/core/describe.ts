@@ -4,11 +4,12 @@
 import { collectionItem, type CollectionItem } from "./collection";
 import { splitRelicName, type Model } from "./model";
 import type { CatalogItem } from "./types";
-import { arcaneRows, modRows, partAvailability, relicRows, type ArcaneRow, type ModRow, type RelicRow } from "./views";
+import { arcaneRows, modRows, partAvailability, partSellers, relicRows, type ArcaneRow, type ModRow, type RelicRow } from "./views";
+import type { RelicKind } from "./relicKinds";
 
 export type HoverInfo =
-  | { kind: "relic"; row: RelicRow | null; base: string; image: string | null; vaulted: boolean }
-  | { kind: "part"; name: string; parent: string; parentUnique: string; image: string | null; held: number; price: number | null; ducats: number; tradesPerDay: number | null; availability: string; relics: { base: string; rarity: string; chanceIntact: number; chanceRadiant: number; vaulted: boolean; owned: number }[]; parentMastered: boolean }
+  | { kind: "relic"; row: RelicRow | null; base: string; image: string | null; vaulted: boolean; relicKind: RelicKind; seller: string | null }
+  | { kind: "part"; name: string; parent: string; parentUnique: string; image: string | null; held: number; price: number | null; ducats: number; tradesPerDay: number | null; availability: string; sellers: string[]; relics: { base: string; rarity: string; chanceIntact: number; chanceRadiant: number; vaulted: boolean; owned: number }[]; parentMastered: boolean }
   | { kind: "set"; name: string; parentUnique: string; image: string | null; price: number | null; parts: CollectionItem["parts"] }
   | { kind: "gear"; item: CatalogItem; c: CollectionItem }
   | { kind: "mod"; item: CatalogItem | null; row: ModRow | null; name: string; image: string | null; price: number | null; priceMax: number | null }
@@ -78,7 +79,8 @@ export function describe(m: Model, name: string, unique?: string | null, platPer
   if (base) {
     const row = ix.relics().get(base) ?? null;
     const group = m.relicGroups.get(base);
-    return { kind: "relic", row, base, image: m.imageOf(base), vaulted: group?.vaulted ?? row?.vaulted ?? false };
+    const relicKind = group?.kind ?? row?.kind ?? "farmable";
+    return { kind: "relic", row, base, image: m.imageOf(base), vaulted: group?.vaulted ?? row?.vaulted ?? false, relicKind, seller: group?.seller ?? row?.seller ?? null };
   }
   const part = m.partByName.get(name)?.[0];
   if (part) {
@@ -93,6 +95,7 @@ export function describe(m: Model, name: string, unique?: string | null, platPer
       ducats: part.ducats,
       tradesPerDay: m.tradesPerDay(name),
       availability: partAvailability(m, name),
+      sellers: partSellers(m, name),
       relics: (m.sourcesByReward.get(name) ?? [])
         .map((s) => ({ ...s, owned: m.ownedRelicCount.get(s.base) ?? 0 }))
         .sort((a, b) => b.owned - a.owned || Number(a.vaulted) - Number(b.vaulted) || b.chanceRadiant - a.chanceRadiant),

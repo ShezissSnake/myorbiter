@@ -85,11 +85,13 @@ take from the Foundry recipes.
   `relicHold`, `relicHeld` in `bulk.ts`); one kept whole only by the copies to keep gets no line.
 - **The newest Prime release comes from what's on the machine**: the latest release date the item
   table gives a Prime warframe, and every Prime item released that day; its relics are the
-  unvaulted ones that drop their parts (`newestPrimeRelease` in `spares.ts`). When the drop tables
-  are newer than the item table (an unvaulted relic drops a reward of a Prime item the item table
-  doesn't know at all), those relics are the newest release instead; a reward of a Prime item it
-  knows, with no part entry of its own, tells nothing. Varzia's returning relics are old releases:
-  they count as vaulted, never newest.
+  farmable ones (in the drop tables) that drop their parts (`newestPrimeRelease` in `spares.ts`).
+  When the drop tables are newer than the item table (a farmable relic drops a reward of a Prime
+  item the item table doesn't know at all), those relics are the newest release instead; a reward
+  of a Prime item it knows, with no part entry of its own, tells nothing. Varzia's returning relics
+  are old releases: they count as vaulted, never newest. A relic in no drop table that a trader
+  sells (Palladino's Requiem I–IV, Baro's while his stock has them; `relicKinds.ts`) is gettable:
+  not in the vaulted group, and never newest.
 - **Who reads these choices.** Sell spares' plan; the last check (`provenSpare`), on Sell spares'
   listings and on ones made by hand (the listing form, Orders); and the crack floor of automatic
   repricing, of the listing form and of Orders' crack tag. Outside the plan they decide only on a
