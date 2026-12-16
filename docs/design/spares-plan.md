@@ -89,8 +89,9 @@ take from the Foundry recipes.
   When the drop tables are newer than the item table (a farmable relic drops a reward of a Prime
   item the item table doesn't know at all), those relics are the newest release instead; a reward
   of a Prime item it knows, with no part entry of its own, tells nothing. Varzia's returning relics
-  are old releases: they count as vaulted, never newest. A relic in no drop table that a trader
-  sells (Palladino's Requiem I–IV, Baro's while his stock has them; `relicKinds.ts`) is gettable:
+  are old releases: they count as vaulted, never newest, and so do Baro's while he stocks them (he sells
+  them for two days at a time; the badge still says Vendor). A relic in no drop table that a trader
+  always sells (Palladino's Requiem I–IV; `relicKinds.ts`) is gettable:
   not in the vaulted group, and never newest.
 - **Who reads these choices.** Sell spares' plan; the last check (`provenSpare`), on Sell spares'
   listings and on ones made by hand (the listing form, Orders); and the crack floor of automatic

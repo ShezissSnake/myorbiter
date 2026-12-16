@@ -79,6 +79,8 @@ export interface RelicSource {
   /** No new copies but from Varzia, or none at all: resurgence or vaulted. */
   vaulted: boolean;
   resurgence: boolean;
+  /** In Varzia's stock, whatever its kind (a farmable relic she also sells too). */
+  varzia: boolean;
 }
 
 export interface RelicGroup {
@@ -92,6 +94,8 @@ export interface RelicGroup {
   vaulted: boolean;
   /** In Varzia's stock and in no drop table (a farmable relic she also sells is farmable). */
   resurgence: boolean;
+  /** In Varzia's stock, whatever its kind: what her filters and "Varzia has it" go by. */
+  varzia: boolean;
   byRefinement: Partial<Record<Refinement, RelicEntry>>;
 }
 
@@ -521,6 +525,7 @@ function relicGroupsOf(rel: RelicPart, resurgence: object | null, inResurgence: 
         seller: null,
         vaulted: false,
         resurgence: false,
+        varzia: false,
         byRefinement: {},
       };
       relicGroups.set(split.base, group);
@@ -530,7 +535,8 @@ function relicGroupsOf(rel: RelicPart, resurgence: object | null, inResurgence: 
       // In a drop table: farmable, whoever else sells it. Else a seller, Varzia, or vaulted.
       const inTables = relic.vaulted !== true;
       const seller = inTables ? null : (FIXED_SELLERS[split.base] ?? (fromBaro(relic.uniqueName, split.base) ? BARO : null));
-      group.kind = relicKind(inTables, seller, !inTables && inResurgence(relic.uniqueName));
+      group.varzia = inResurgence(relic.uniqueName);
+      group.kind = relicKind(inTables, seller, group.varzia);
       group.seller = group.kind === "vendor" ? seller : null;
       group.vaulted = group.kind === "vaulted" || group.kind === "resurgence";
       group.resurgence = group.kind === "resurgence";
@@ -553,6 +559,7 @@ function relicGroupsOf(rel: RelicPart, resurgence: object | null, inResurgence: 
         seller: group.seller,
         vaulted: group.vaulted,
         resurgence: group.resurgence,
+        varzia: group.varzia,
       };
       const list = sourcesByReward.get(reward.name);
       if (list) list.push(src);

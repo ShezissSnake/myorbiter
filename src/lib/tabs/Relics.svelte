@@ -83,7 +83,7 @@
     all.filter(
       (r) =>
         (era === "all" || r.era === era) &&
-        (vault === "all" || (vault === "resurgence" ? r.resurgence : vault === "vaulted" ? r.vaulted : !r.vaulted)) &&
+        (vault === "all" || (vault === "resurgence" ? r.varzia : vault === "vaulted" ? r.vaulted : !r.vaulted)) &&
         (!neededOnly || r.neededCount > 0) &&
         (exactBase && q === exactBase ? r.base === exactBase : matches(q, r.base, ...r.rewards.map((x) => x.name))),
     ),

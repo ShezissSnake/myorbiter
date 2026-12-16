@@ -159,7 +159,8 @@ fn catalog_rev(catalog: FileState, relics: Option<FileState>) -> Option<String> 
 /// drop tables (bridge.rs, the same WFCD shape), when it is there; else TennoScope's own
 /// (`catalog/relic-generation.json`). TennoScope's own is a fixed WFCD list from when it last
 /// fetched one, which can lag a Prime Access by weeks and carries WFCD's vault flags (wrong for
-/// dozens of relics), so an old copy left in its folder never stands in for MyOrbiter's tables.
+/// dozens of relics), so an old copy left in its folder never stands in for MyOrbiter's tables
+/// (unless MyOrbiter's can't be read: [`load_catalogs_with`] then reads TennoScope's).
 /// Neither: None, and the inventory still loads (the relic pages go without until there is one).
 pub fn relics_path(dir: &Path, preferred: Option<&Path>) -> Option<PathBuf> {
     if let Some(ours) = preferred.filter(|f| f.is_file()) {
@@ -272,11 +273,17 @@ pub fn load_catalogs(dir: &Path) -> Result<Catalogs, DataError> {
 pub fn load_catalogs_with(dir: &Path, relics_fallback: Option<&Path>) -> Result<Catalogs, DataError> {
     ensure_dir(dir)?;
     let (catalog, catalog_state) = cached(&CATALOG, &dir.join(CATALOG_FILE), read_catalog)?;
+    let theirs = dir.join(RELICS_FILE);
     let (relics, relics_state) = match relics_path(dir, relics_fallback) {
-        Some(p) => {
-            let (r, state) = cached(&RELICS, &p, read_relics)?;
-            (r, Some(state))
-        }
+        Some(p) => match cached(&RELICS, &p, read_relics) {
+            Ok((r, state)) => (r, Some(state)),
+            // MyOrbiter's tables unreadable (a damaged file): TennoScope's own list, as before.
+            Err(_) if p != theirs && theirs.is_file() => {
+                let (r, state) = cached(&RELICS, &theirs, read_relics)?;
+                (r, Some(state))
+            }
+            Err(e) => return Err(e),
+        },
         None => (Arc::new(Vec::new()), None),
     };
     Ok(Catalogs { rev: catalog_rev(catalog_state, relics_state), catalog, relics })
@@ -839,6 +846,9 @@ mod tests {
         // Without MyOrbiter's: TennoScope's own.
         assert_eq!(relics_path(&dir, Some(&dir.join("absent.json"))), Some(dir.join(RELICS_FILE)));
         assert_eq!(load_catalogs_with(&dir, None).unwrap().relics.len(), 2);
+        // MyOrbiter's unreadable (a damaged file): TennoScope's own, as before.
+        fs::write(&ours, "[{\"uniqueName\": ").unwrap();
+        assert_eq!(load_catalogs_with(&dir, Some(&ours)).unwrap().relics.len(), 2);
         assert_eq!(relics_path(&dir.join("nope"), Some(&dir.join("absent.json"))), None);
         fs::remove_dir_all(&dir).ok();
     }

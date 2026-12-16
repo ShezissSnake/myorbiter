@@ -226,16 +226,16 @@ mod tests {
     #[test]
     fn only_the_tables_and_the_fixed_sellers_decide_vaulting_for_tennoscope() {
         let rewards = serde_json::json!([{ "name": "Forma Blueprint", "chance": 25.33, "rarity": "Common" }]);
-        let names = ["Requiem I Intact", "Requiem Eterna Intact", "Requiem V Intact", "Neo O1 Intact", "Lith M11 Intact"];
+        let names = ["Requiem I Intact", "Requiem II Intact", "Requiem V Intact", "Neo O1 Intact", "Lith M11 Intact"];
         let data = serde_json::json!({
             "relics": names.iter().map(|n| serde_json::json!({ "name": n, "rewards": rewards })).collect::<Vec<_>>(),
-            "drops": { "Requiem I": [{ "location": "Somewhere", "chance": 1.0 }], "Requiem Eterna": [{ "location": "Kuva Flood", "chance": 5.0 }], "Lith M11": [{ "location": "Perita", "chance": 2.0 }], "Neo O1": [] },
+            "drops": { "Requiem I": [{ "location": "Somewhere", "chance": 1.0 }], "Lith M11": [{ "location": "Perita", "chance": 2.0 }], "Neo O1": [] },
             "paths": names.iter().enumerate().map(|(i, n)| (format!("/P/{i}"), serde_json::json!(n))).collect::<serde_json::Map<_, _>>()
         });
         let list = relics_for_tennoscope(&data);
         let vaulted = |name: &str| list.as_array().unwrap().iter().find(|r| r["name"] == name).unwrap()["vaulted"].clone();
         assert_eq!(vaulted("Requiem I Intact"), false, "in a table and sold: farmable");
-        assert_eq!(vaulted("Requiem Eterna Intact"), false, "in a table");
+        assert_eq!(vaulted("Requiem II Intact"), false, "in no table, but Palladino always sells it");
         assert_eq!(vaulted("Lith M11 Intact"), false, "in a table");
         assert_eq!(vaulted("Requiem V Intact"), true, "a Requiem relic in no table that nobody sells is vaulted");
         assert_eq!(vaulted("Neo O1 Intact"), true, "Baro's: vaulted here, whatever his stock");

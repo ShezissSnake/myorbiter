@@ -301,6 +301,7 @@
                       {:else if p.drops.length}
                         <div class="farm">{#each p.drops as d, i (i)}<span class="small">{placeName(d.location)} <span class="dim">· {Math.round(d.chance * 100) / 100}%</span></span>{/each}</div>
                       {:else if p.how}<span class="small" title={p.how}>{p.how}</span>
+                      {:else if p.sellers.length}<span class="small" title="No mission drops a relic for it, but {p.sellers.join(' and ')} sells one">Relic from {p.sellers.join(" and ")}</span>
                       {:else if p.resurgence}<span class="tag ok">Varzia has it</span>
                       {:else if p.vaulted}<span class="dim small">Vaulted</span>
                       {:else}<span class="dim small">–</span>{/if}

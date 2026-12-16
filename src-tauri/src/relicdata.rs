@@ -79,17 +79,36 @@ fn relic_paths(wfcd: Option<&Value>) -> Map<String, Value> {
     paths
 }
 
-/// Whether a relic the drop tables drop somewhere has no path in the saved copy. By "Era Code", so
-/// a relic's four refinements count as one and Requiem Eterna, which WFCD names "Requiem Eterna
-/// Relic" (it has no refinement), counts as having its path.
-fn paths_missing(c: &Value) -> bool {
+/// The relics the drop tables drop somewhere that have no path in the saved copy, by "Era Code"
+/// ("Lith M11"), sorted. By code, so a relic's four refinements count as one and Requiem Eterna,
+/// which WFCD names "Requiem Eterna Relic" (it has no refinement), counts as having its path.
+fn paths_missing(c: &Value) -> Vec<String> {
     let base = |name: &str| name.rsplit_once(' ').map_or(name, |(b, _)| b).to_string();
     let with_path: std::collections::HashSet<String> = c["paths"].as_object().into_iter().flatten().filter_map(|(_, n)| n.as_str().map(base)).collect();
     let drops = c["drops"].as_object();
-    c["relics"].as_array().into_iter().flatten().filter_map(|r| r["name"].as_str().map(base)).any(|b| {
-        let dropped = drops.and_then(|d| d.get(&b)).and_then(Value::as_array).is_some_and(|a| !a.is_empty());
-        dropped && !with_path.contains(&b)
-    })
+    let missing: std::collections::BTreeSet<String> = c["relics"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|r| r["name"].as_str().map(base))
+        .filter(|b| drops.and_then(|d| d.get(b)).and_then(Value::as_array).is_some_and(|a| !a.is_empty()) && !with_path.contains(b))
+        .collect();
+    missing.into_iter().collect()
+}
+
+/// The codes last logged as having no path, so the log has one line per change, not one per check.
+static LAST_MISSING: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+
+/// Logs which relics the drop tables drop still have no path after a check, once per change.
+fn log_missing(missing: &[String]) {
+    let Ok(mut last) = LAST_MISSING.lock() else { return };
+    if last.as_slice() == missing {
+        return;
+    }
+    *last = missing.to_vec();
+    if !missing.is_empty() {
+        log::info!(target: "myorbiter::app", "relic tables: {} relic(s) the drop tables drop have no path in WFCD's relic list yet: {}", missing.len(), missing.join(", "));
+    }
 }
 
 /// What the Sortie pays at the end, one reward from this table: `{ name, chance, rarity }`, best
@@ -193,12 +212,13 @@ fn relic_data_with(dir: &Path, force: bool, get: impl Fn(&str, u64) -> Result<Va
             // TennoScope finds relics by path): the drop tables are the same, so only the paths are
             // asked for again, once a check. The paths kept stay, the new ones are added. Failing
             // again, the copy stays as it is until the next check.
-            if !c["paths"].as_object().is_some_and(|p| !p.is_empty()) || paths_missing(&c) {
+            if !c["paths"].as_object().is_some_and(|p| !p.is_empty()) || !paths_missing(&c).is_empty() {
                 if let Some(paths) = get(WFCD_RELICS, 60).ok().map(|w| relic_paths(Some(&w))).filter(|p| !p.is_empty()) {
                     let mut all = c["paths"].as_object().cloned().unwrap_or_default();
                     all.extend(paths);
                     c["paths"] = Value::Object(all);
                 }
+                log_missing(&paths_missing(&c));
             }
             c["checkedAt"] = json!(now());
             let _ = crate::write_atomic(&path, &serde_json::to_vec(&c).unwrap_or_default(), false);
@@ -353,7 +373,7 @@ mod tests {
         let first = relic_data_with(&dir, false, &get).unwrap();
         assert_eq!(*asked.borrow(), ["info.json", "relics.json", "all.slim.json", "Relics.json"]);
         assert!(first["paths"].as_object().unwrap().values().all(|n| n != "Lith M11 Intact"), "WFCD's list didn't have it yet");
-        assert!(paths_missing(&first));
+        assert_eq!(paths_missing(&first), ["Lith M11"]);
         // The next check, WFCD's list still without it: asked again (the tables not), the copy as it was.
         asked.borrow_mut().clear();
         let again = relic_data_with(&dir, true, &get).unwrap();
@@ -369,7 +389,7 @@ mod tests {
         assert_eq!(checked["relics"], first["relics"]);
         assert_eq!(cached(&dir).unwrap()["paths"], checked["paths"], "and kept");
         // Every relic the tables drop has its path (Requiem Eterna by its own name): nothing more is asked.
-        assert!(!paths_missing(&checked));
+        assert!(paths_missing(&checked).is_empty());
         asked.borrow_mut().clear();
         relic_data_with(&dir, true, &get).unwrap();
         assert_eq!(*asked.borrow(), ["info.json"]);

@@ -4,7 +4,7 @@
 import { collectionItem, type CollectionItem } from "./collection";
 import { researchedStep, vendorBlueprint } from "./acquire";
 import { REFINEMENTS, splitRelicName, type Model, type Refinement } from "./model";
-import { masteryRow } from "./views";
+import { masteryRow, partSellers } from "./views";
 import type { Fissure } from "./types";
 
 export interface RelicChance {
@@ -41,7 +41,10 @@ export interface WantedPart {
   farm: FarmSpot[];
   /** Every relic for it is vaulted (and none of yours drop it): buy it, or wait for Varzia. */
   vaulted: boolean;
+  /** Varzia has a relic for it (one she sells, farmable or not), or the item itself. */
   resurgence: boolean;
+  /** Who sells the relics for it when no mission drops one (Palladino, Baro Ki'Teer): views.ts' partSellers. */
+  sellers: string[];
   /** Chance of the copies still needed from cracking every relic you hold for it once (0..1). */
   odds: number;
   /** For parts that don't come from relics: where they drop (bosses, bounties…), best first. */
@@ -230,7 +233,8 @@ export function wishItem(m: Model, unique: string): WishItem | null {
         yours: relicsFor(m, p.name),
         farm: farmFor(m, p.name),
         vaulted: sources.length > 0 && sources.every((s) => s.vaulted),
-        resurgence: sources.some((s) => s.resurgence) || m.inResurgence(unique),
+        resurgence: sources.some((s) => s.varzia) || m.inResurgence(unique),
+        sellers: partSellers(m, p.name),
         odds: partOdds(m, p.name, p.required - p.have),
         drops: sources.length || (vendor && p.label === "Blueprint") ? [] : dropSpots(item.components?.find((x) => x.name === p.label)?.drops ?? []),
         how: null,

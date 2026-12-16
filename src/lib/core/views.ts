@@ -1133,6 +1133,8 @@ export interface RelicRow {
   seller: string | null;
   vaulted: boolean;
   resurgence: boolean;
+  /** In Varzia's stock, whatever its kind: the "Varzia" filter goes by it. */
+  varzia: boolean;
   relicPrice: number | null;
   rewards: RelicRewardRow[];
   neededCount: number;
@@ -1237,6 +1239,7 @@ function relicRowsFresh(m: Model, opts: { includeUnowned?: boolean; platPerDucat
       seller: group.seller,
       vaulted: group.vaulted,
       resurgence: group.resurgence,
+      varzia: group.varzia,
       relicPrice: m.relicPrice(group.base),
       rewards,
       neededCount: rewards.filter((r) => r.needed).length,

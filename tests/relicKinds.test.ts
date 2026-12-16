@@ -8,6 +8,7 @@ import { mergeRelics, type RelicData } from "../src/lib/core/relicData";
 import { partAvailability, partSellers, primeVaulted, relicRows, squadRelics } from "../src/lib/core/views";
 import { vaultWord } from "../src/lib/core/pick";
 import { describe } from "../src/lib/core/describe";
+import { wishItem } from "../src/lib/core/wishlist";
 import { BARO, FIXED_SELLERS, relicKind } from "../src/lib/core/relicKinds";
 import type { Bundle, CatalogItem, Live } from "../src/lib/core/types";
 
@@ -19,7 +20,7 @@ const pathOf = (base: string) => `${PROJ}/T1VoidProjection${base.replace(" ", ""
 const BASES = ["Lith M11", "Requiem I", "Neo O1", "Axi A2", "Lith B12", "Meso C1"];
 const primeOf = (base: string): CatalogItem => ({
   uniqueName: `/P/${base.replace(" ", "")}Prime`, name: `${base.replace(" ", "")} Prime`, category: "Warframes", masterable: true, isPrime: true,
-  components: [{ uniqueName: `/P/${base.replace(" ", "")}PrimeBp`, name: "Blueprint", ducats: 45, itemCount: 1 }],
+  components: [{ uniqueName: `/P/Recipes/${base.replace(" ", "")}PrimeBlueprint`, name: "Blueprint", ducats: 45, itemCount: 1 }],
 }) as CatalogItem;
 
 /** The drop tables with every one of BASES, those in `dropping` dropping somewhere. */
@@ -132,4 +133,38 @@ test("a part from a farmable relic and a trader's is farmable; from a trader's a
   assert.equal(partAvailability(sold, partOf("Lith M11")), "vendor");
   assert.deepEqual(partSellers(sold, partOf("Lith M11")), ["Palladino"]);
   assert.equal(vaultWord(sold, partOf("Lith M11")), "farmable");
+});
+
+test("Varzia's filter and the Wishlist's \"Varzia has it\" go by her stock, farmable or not", () => {
+  // Lith M11 drops and Varzia sells it; Lith B12 is in no table and she sells it; Meso C1 neither.
+  const m = buildModel(bundle(tables(["Lith M11"])), live({ varzia: ["Lith M11", "Lith B12"] }));
+  const rows = relicRows(m, { includeUnowned: true });
+  const row = (b: string) => rows.find((r) => r.base === b)!;
+  assert.deepEqual([row("Lith M11").kind, row("Lith M11").varzia], ["farmable", true]);
+  assert.deepEqual([row("Lith B12").kind, row("Lith B12").varzia], ["resurgence", true]);
+  assert.deepEqual([row("Meso C1").kind, row("Meso C1").varzia], ["vaulted", false]);
+  const varzia = (b: string) => wishItem(m, primeOf(b).uniqueName)!.missing[0].resurgence;
+  assert.deepEqual([varzia("Lith M11"), varzia("Lith B12"), varzia("Meso C1")], [true, true, false]);
+});
+
+test("the Wishlist names who sells the relic for a part no mission drops one for", () => {
+  const m = buildModel(bundle(tables(["Lith M11"])), live({ baro: ["Neo O1"] }));
+  const sellers = (b: string) => wishItem(m, primeOf(b).uniqueName)!.missing[0].sellers;
+  assert.deepEqual(sellers("Requiem I"), ["Palladino"]);
+  assert.deepEqual(sellers("Neo O1"), [BARO]);
+  assert.deepEqual(sellers("Lith M11"), [], "farmable: where to farm it instead");
+  assert.deepEqual(sellers("Meso C1"), [], "vaulted: nobody sells it");
+});
+
+test("with no drop tables read, the relic list's own flag decides: a fixed seller's relic the list marks gettable reads Farmable", () => {
+  // No tables: mergeRelics keeps the list as it is (orbiter-relics.json, which marks Palladino's
+  // relics not vaulted). Gettable either way; only the word differs (a known limit).
+  const entry = (b: string, vaulted: boolean) => ({ uniqueName: pathOf(b), name: `${b} Intact`, vaulted, rewards: [{ name: partOf(b), chance: 25.33, rarity: "Common" }] });
+  const theirs = [entry("Requiem I", false), entry("Neo O1", true), entry("Lith M11", false)];
+  assert.equal(mergeRelics(theirs, null), theirs);
+  const b: Bundle = { observed_at: 1_700_000_000, inventory: [], catalog: BASES.map(primeOf), relics: mergeRelics(theirs, null), prices: { prices: {}, max_rank_prices: {} } };
+  const kinds = (m: Model) => ["Requiem I", "Neo O1", "Lith M11"].map((x) => m.relicGroups.get(x)?.kind);
+  assert.deepEqual(kinds(buildModel(b, live())), ["farmable", "vaulted", "farmable"]);
+  assert.deepEqual(kinds(buildModel(b, live({ baro: ["Neo O1"] }))), ["farmable", "vendor", "farmable"]);
+  assert.equal(partAvailability(buildModel(b, live()), partOf("Requiem I")), "farmable");
 });
