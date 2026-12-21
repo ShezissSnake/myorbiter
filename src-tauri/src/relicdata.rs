@@ -53,26 +53,37 @@ fn compact(relics: &Value, all: &Value, wfcd: Option<&Value>, hash: &str, modifi
     }
     let mut drops: Map<String, Value> = Map::new();
     // A refined relic as a reward ("Lith A13 Relic (Radiant)") is the same relic dropping there:
-    // its place counts too, after the intact rows, where the relic has no intact row of its own.
-    let mut refined: Vec<(&str, Value)> = Vec::new();
+    // its place counts too, after the intact rows, where the relic has no intact row of its own. Its
+    // location names the refinement ("…, Rotation C (Radiant)"), so its chance is not read as an
+    // intact relic's.
+    let mut refined: Vec<(&str, String, Value)> = Vec::new();
     for d in all.as_array().into_iter().flatten() {
         let Some(item) = d["item"].as_str() else { continue };
-        let (item, is_refined) = match item.strip_suffix(')').and_then(|s| s.rsplit_once(" (")) {
-            Some((name, "Exceptional" | "Flawless" | "Radiant" | "Intact")) => (name, true),
-            _ => (item, false),
+        let (item, refinement) = match item.strip_suffix(')').and_then(|s| s.rsplit_once(" (")) {
+            Some((name, state @ ("Exceptional" | "Flawless" | "Radiant" | "Intact"))) => (name, Some(state)),
+            _ => (item, None),
         };
         let Some(base) = item.strip_suffix(" Relic") else { continue };
-        let entry = json!({ "location": plain(d["place"].as_str().unwrap_or("")), "chance": d["chance"].as_f64().unwrap_or(0.0), "rarity": d["rarity"].as_str().unwrap_or("") });
-        if is_refined {
-            refined.push((base, entry));
+        let place = plain(d["place"].as_str().unwrap_or(""));
+        let location = match refinement {
+            Some(state) => format!("{place} ({state})"),
+            None => place.clone(),
+        };
+        let entry = json!({ "location": location, "chance": d["chance"].as_f64().unwrap_or(0.0), "rarity": d["rarity"].as_str().unwrap_or("") });
+        if refinement.is_some() {
+            refined.push((base, place, entry));
             continue;
         }
         drops.entry(base.to_string()).or_insert_with(|| Value::Array(Vec::new())).as_array_mut().expect("array").push(entry);
     }
-    for (base, entry) in refined {
-        let list = drops.entry(base.to_string()).or_insert_with(|| Value::Array(Vec::new())).as_array_mut().expect("array");
-        if !list.iter().any(|e| e["location"] == entry["location"]) {
-            list.push(entry);
+    // Places the relic already has, by their plain name: an intact row, or a refined one taken first.
+    let mut seen: std::collections::HashSet<(String, String)> = drops
+        .iter()
+        .flat_map(|(base, list)| list.as_array().into_iter().flatten().filter_map(move |e| Some((base.clone(), e["location"].as_str()?.to_string()))))
+        .collect();
+    for (base, place, entry) in refined {
+        if seen.insert((base.to_string(), place)) {
+            drops.entry(base.to_string()).or_insert_with(|| Value::Array(Vec::new())).as_array_mut().expect("array").push(entry);
         }
     }
     // Best chance first, as TennoScope's are.
@@ -438,10 +449,12 @@ mod tests {
         assert_eq!(drops[0]["location"], "Void/Mot (Survival), Rotation C", "best chance first, markup gone");
         assert_eq!(drops[0]["chance"], 12.5);
         assert!(v["drops"].get("Forma Blueprint").is_none());
-        // A relic the tables give only refined still drops there: once a place (its first row there).
+        assert!(drops.iter().all(|d| !d["location"].as_str().unwrap().contains("(Radiant)")), "the intact rows keep their places");
+        // A relic the tables give only refined still drops there: once a place (its first row there),
+        // and the place names the refinement, so its chance isn't read as an intact relic's.
         let axi = v["drops"]["Axi B2"].as_array().unwrap();
         assert_eq!(axi.len(), 1);
-        assert_eq!((axi[0]["location"].as_str(), axi[0]["chance"].as_f64()), (Some("Steel Path Rewards"), Some(3.0)));
+        assert_eq!((axi[0]["location"].as_str(), axi[0]["chance"].as_f64()), (Some("Steel Path Rewards (Radiant)"), Some(3.0)));
         assert!(v["drops"].get("Axi B2 Relic").is_none() && v["drops"].get("Axi B2 Relic (Radiant)").is_none());
         assert_eq!(v["sortie"], json!([]));
         let sorties = json!([{ "place": "Sorties", "item": "Forma", "rarity": "Rare", "chance": 2.5 }, { "place": "Sorties", "item": "4000 Endo", "rarity": "Uncommon", "chance": 12.0 }]);

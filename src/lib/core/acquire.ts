@@ -221,19 +221,17 @@ const RELAY_WEAPONS: Record<string, string> = {
 
 /**
  * "Vox Solaris, Hand" → syndicate, vendor and rank (1–5, or null if the title isn't known). A
- * syndicate RANKS doesn't have (one the game adds) is one when its place has the same "Name,
- * Title" shape with no "/" ("New Syndicate, Title", rank null), or its title carries its rank ("New
- * Syndicate, Rank 2: Title"): its name is shown, with no icon, rather than a mission drop.
+ * syndicate RANKS doesn't have (one the game adds) is one when its title carries its rank ("New
+ * Syndicate, Rank 2: Title"): its name and rank are shown, with no icon, rather than a mission drop.
  */
 export function syndicateOf(loc: string): { name: string; vendor: string | null; title: string; rank: number | null } | null {
   const m = /^([^,(]+?)(?: \(([^)]+)\))?, (.+)$/.exec(loc);
   if (!m) return null;
   const name = m[1].trim();
   const ranked = /^Rank (\d+):/.exec(m[3]);
-  // An unknown name counts as a syndicate when its title gives a rank, or when neither side has a
-  // "/": missions, bounties and quests name their place as "Planet/Node", syndicate titles never do.
-  const known = name in RANKS || name === "Cephalon Simaris" || name === "Conclave";
-  if (!known && !ranked && (loc.includes("/") || /^Operation\b/.test(name))) return null;
+  // An unknown name counts as a syndicate only when its title gives "Rank N:": events, quests and
+  // bounties also write their places as "Name, Stage".
+  if (!(name in RANKS) && name !== "Cephalon Simaris" && name !== "Conclave" && !ranked) return null;
   const title = m[3].replace(/^Rank \d+:/, "").trim();
   if (title === "Neutral") return { name, vendor: m[2] ?? null, title, rank: 0 };
   const i = RANKS[name]?.indexOf(title) ?? -1;
