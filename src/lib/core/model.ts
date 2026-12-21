@@ -37,6 +37,9 @@ export function eraOfName(name: string): string | null {
 export const RELIC_BASE = new RegExp(`^(?:${ERA_ALT}) (?:[A-Z]+\\d+|[IVX]+)$|^Requiem [A-Z][a-z]+$`);
 /** A traded item's name is a relic's: "… Relic", or a base name alone (Stats' profit by type). */
 export const isRelicTradeName = (name: string): boolean => / Relic$/.test(name) || RELIC_BASE.test(name);
+const RELIC_NAME = new RegExp(`^(${ERA_ALT}) [A-Z]\\d+\\b`);
+/** A relic's era from its name, as written ("Axi A1 Relic" → "Axi"), for its icon; null for any other name. */
+export const relicEraOf = (name: string | null | undefined): string | null => RELIC_NAME.exec(name ?? "")?.[1] ?? null;
 /** A relic's path says its era by its tier: `/Projections/T4VoidProjection…` is Axi. */
 export const TIER_ERA: Record<string, string> = { T1: "Lith", T2: "Meso", T3: "Neo", T4: "Axi", T5: "Requiem" };
 /**

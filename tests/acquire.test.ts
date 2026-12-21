@@ -250,9 +250,12 @@ test("a syndicate the game adds is shown by its name and rank, with no sigil, no
   const { syndicateOf } = await import("../src/lib/core/acquire");
   assert.deepEqual(syndicateOf("Example Covenant, Rank 2: Sworn"), { name: "Example Covenant", vendor: null, title: "Sworn", rank: 2 });
   assert.deepEqual(syndicateOf("Example Covenant (Quartermaster), Rank 0: Neutral"), { name: "Example Covenant", vendor: "Quartermaster", title: "Neutral", rank: 0 });
-  // Without a rank in its title an unknown name is no syndicate: a mission's or a quest's place.
+  // The plain "Name, Title" shape the drop tables use: a syndicate, rank unknown.
+  assert.deepEqual(syndicateOf("Example Covenant, Sworn"), { name: "Example Covenant", vendor: null, title: "Sworn", rank: null });
+  // A place with a "/" is a mission's, a bounty's or a quest's, never an unknown syndicate.
   assert.equal(syndicateOf("Dark Refractory, Deimos/Recall: Example (Example Quest)"), null);
-  assert.equal(syndicateOf("Example Covenant, Sworn"), null);
+  assert.equal(syndicateOf("Example/Node (Survival), Rotation A"), null);
+  assert.equal(syndicateOf("Operation: Example Event, Stage 2"), null);
   // A known syndicate keeps its own ranks; an unknown title on it falls back to the number given.
   assert.equal(syndicateOf("Vox Solaris, Rank 3: Hand")?.rank, 3);
   assert.equal(syndicateOf("Vox Solaris, Rank 4: Some New Title")?.rank, 4);

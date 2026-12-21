@@ -1,7 +1,7 @@
 // The relic plate on Relics and the Planner: your relics by era.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { buildModel, eraOfName, eraOfPath, ERAS, isRelicTradeName, RELIC_BASE, relicImage } from "../src/lib/core/model";
+import { buildModel, eraOfName, eraOfPath, ERAS, isRelicTradeName, RELIC_BASE, relicEraOf, relicImage } from "../src/lib/core/model";
 import { OTHER_ERA, relicsByEra } from "../src/lib/core/relicHold";
 import type { Bundle, InventoryRow } from "../src/lib/core/types";
 
@@ -76,6 +76,11 @@ test("one list of eras: names are read by ERAS, so a new era goes in one place",
   // Paths: Vanguard's name its era after the tier, not as a VoidProjection.
   assert.equal(eraOfPath("/Lotus/Types/Game/Projections/T4VanguardVaultCalibanBronze"), "Vanguard");
   assert.equal(eraOfPath("/Lotus/Types/Game/Projections/T4VoidProjectionVaultABronze"), "Axi");
+  // The thumbnail's icon: every era in ERAS by name, nothing for a name that is no relic.
+  for (const era of ERAS) assert.equal(relicEraOf(`${era} C1 Relic`), era, `${era} thumbnail`);
+  assert.equal(relicEraOf("Vanguard C1 Relic [Radiant]"), "Vanguard");
+  assert.equal(relicEraOf("Lithos Prime Blueprint"), null);
+  assert.equal(relicEraOf(null), null);
   assert.equal(eraOfName("Lithos Radiant"), null);
   assert.equal(eraOfName("Radiant Zodian"), null);
   assert.ok(isRelicTradeName("Requiem IV") && isRelicTradeName("Requiem Eterna") && isRelicTradeName("Zeta A1 Relic"));
