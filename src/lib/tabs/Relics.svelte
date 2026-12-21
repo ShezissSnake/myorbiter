@@ -24,7 +24,7 @@
   import Stat from "../ui/Stat.svelte";
   import HelpMark from "../ui/HelpMark.svelte";
   import PageHead from "../ui/PageHead.svelte";
-  import { eraTint, matches, type Column } from "../ui/table";
+  import { eraTint, matches, matchesNames, namesHolding, nameSet, type Column } from "../ui/table";
   import Owned from "../ui/Owned.svelte";
   import { expectedBest } from "../core/advice";
   import ListButton from "../ui/ListButton.svelte";
@@ -79,13 +79,17 @@
   const pctFmt = (x: number | undefined) => (x == null ? "—" : `${Math.round(x * 10) / 10}%`);
 
   const all = $derived.by(whileShown("relics", () => relicRows(model, { platPerDucat: advice.platPerDucat })));
+  /** Every reward's name: typing one whole shows the relics that hold that item, not longer names containing its words. */
+  const itemNames = $derived(nameSet(all.flatMap((r) => r.rewards.map((x) => x.name))));
+  /** The rewards of an open relic the search found, marked so it's clear why the relic is listed (none when its own name matched). */
+  const found = (r: RelicRow): string[] => (!q.trim() || matchesNames(q, [r.base]) ? [] : namesHolding(q, r.rewards.map((x) => x.name), itemNames));
   const rows = $derived(
     all.filter(
       (r) =>
         (era === "all" || r.era === era) &&
         (vault === "all" || (vault === "resurgence" ? r.varzia : vault === "vaulted" ? r.vaulted : !r.vaulted)) &&
         (!neededOnly || r.neededCount > 0) &&
-        (exactBase && q === exactBase ? r.base === exactBase : matches(q, r.base, ...r.rewards.map((x) => x.name))),
+        (exactBase && q === exactBase ? r.base === exactBase : matchesNames(q, [r.base, ...r.rewards.map((x) => x.name)], itemNames)),
     ),
   );
 
@@ -190,6 +194,7 @@
 
 {#snippet detail(r: RelicRow)}
   {@const spots = dropSpots(model.relicGroups.get(r.base)?.byRefinement.Intact?.drops ?? [])}
+  {@const hit = found(r)}
   <div class="dhead">
     <Avail v={r.kind} seller={r.seller} />
     {#if r.total}<span class="refs">{#each Object.entries(r.owned).filter(([, n]) => n > 0) as [ref, n] (ref)}<span><b>{n}</b> {ref}</span>{/each}</span>{:else}<span class="dim small">None held</span>{/if}
@@ -216,8 +221,8 @@
     </thead>
     <tbody>
       {#each r.rewards as x (x.name)}
-        <tr class:need={x.needed} class:done={x.parentMastered && !x.needed}>
-          <td><div class="rn"><span class="rn-name" use:info={x.name}><Thumb file={model.imageOf(x.name)} size={22} /><span>{x.name}</span></span>{#if x.needed}<span class="tag warn">need</span>{:else if x.parentMastered}<span class="register mastered" title="You've mastered what this builds">mastered</span>{/if}</div></td>
+        <tr class:need={x.needed} class:done={x.parentMastered && !x.needed} class:found={hit.includes(x.name)}>
+          <td><div class="rn"><span class="rn-name" use:info={x.name}><Thumb file={model.imageOf(x.name)} size={22} /><span>{x.name}</span></span>{#if hit.includes(x.name)}<span class="tag ok" title="What you searched for">found</span>{/if}{#if x.needed}<span class="tag warn">need</span>{:else if x.parentMastered}<span class="register mastered" title="You've mastered what this builds">mastered</span>{/if}</div></td>
           <td class="rar rar-{x.rarity}">{x.rarity}</td>
           <td class="dim right">{pctFmt(x.chance)}</td>
           <td class="right r-chance">{pctFmt(x.chanceRadiant)}</td>
@@ -372,6 +377,7 @@
   .rewards tbody tr:first-child td { border-top: 0; }
   .rn { display: flex; align-items: center; white-space: nowrap; }
   .rn-name { display: inline-flex; align-items: center; gap: .5rem; }
+  .rewards tr.found td { background: color-mix(in srgb, var(--gold) 12%, transparent); }
   .rewards tr.need .rn-name { color: var(--gold); font-weight: 600; }
   .rewards tr.done .rn-name span { color: var(--platinum-deep); }
   .rn .tag { margin-left: .5rem; vertical-align: 0; }

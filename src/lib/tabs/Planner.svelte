@@ -20,7 +20,7 @@
   import Avail from "../ui/Avail.svelte";
   import Seg from "../ui/Seg.svelte";
   import Chip from "../ui/Chip.svelte";
-  import { eraTint, matches, type Column } from "../ui/table";
+  import { eraTint, matchesNames, nameSet, type Column } from "../ui/table";
   import Owned from "../ui/Owned.svelte";
   import { info } from "../hover.svelte";
   import { details } from "../details.svelte";
@@ -66,13 +66,15 @@
 
   // ------------------------------------------------ crack for sets
   const plan = $derived.by(whileShown("planner", () => crackRows(model, settings.maxMissing, settings.squad)));
-  const crack = $derived(plan.relics.filter((r) => (!vaultedOnly || r.vaulted) && (!openOnly || isOpen(r.base)) && (!wishOnly || forWish.has(r.base)) && matches(q, r.base, ...r.hits.map((h) => h.reward))));
+  /** Every part a relic here can give: typing one whole name finds that part, not longer names containing its words. */
+  const itemNames = $derived(nameSet(plan.relics.flatMap((r) => r.hits.map((h) => h.reward))));
+  const crack = $derived(plan.relics.filter((r) => (!vaultedOnly || r.vaulted) && (!openOnly || isOpen(r.base)) && (!wishOnly || forWish.has(r.base)) && matchesNames(q, [r.base, ...r.hits.map((h) => h.reward)], itemNames)));
   /** The gap lists show a few at first: the table above them is the plan. */
   const GAPS_SHOWN = 10;
   let open = $state<Record<string, boolean>>({});
   // The stats and the lists below follow the table's filters.
   const filtered = $derived(vaultedOnly || !!q.trim());
-  const gaps = $derived.by(whileShown("planner", () => filterGaps(model, plan, vaultedOnly, (...fields) => matches(q, ...fields))));
+  const gaps = $derived.by(whileShown("planner", () => filterGaps(model, plan, vaultedOnly, (...fields) => matchesNames(q, fields, itemNames))));
   const lastParts = $derived(gaps.filter((g) => g.missingCount === 1));
   const uncovered = $derived(gaps.filter((g) => g.relicsOwned === 0));
   /** Any filter on, for the tables' empty line: Clear puts them all back. */
@@ -100,7 +102,7 @@
   const radiant = $derived.by(
     whileShown("planner", () =>
       radiantRows(model, { squad: settings.squad, metric, platPerDucat: settings.platPerDucat }).filter(
-        (r) => r.refinable > 0 && (!vaultedOnly || r.vaulted) && (!openOnly || isOpen(r.base)) && (!wishOnly || forWish.has(r.base)) && matches(q, r.base, r.rare?.name),
+        (r) => r.refinable > 0 && (!vaultedOnly || r.vaulted) && (!openOnly || isOpen(r.base)) && (!wishOnly || forWish.has(r.base)) && matchesNames(q, [r.base, r.rare?.name], itemNames),
       ),
     ),
   );
