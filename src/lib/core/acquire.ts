@@ -174,7 +174,7 @@ const RANKS: Record<string, string[]> = {
   "The Perrin Sequence": ["Associate", "Senior Associate", "Executive", "Senior Executive", "Partner"],
   "Cephalon Suda": ["Competent", "Intriguing", "Intelligent", "Wise", "Genius"],
   "Arbiters of Hexis": ["Principled", "Authentic", "Lawful", "Crusader", "Maxim"],
-  "Operational Supply": ["Collaborator", "Champion"],
+  "Operational Supply": ["Collaborator", "Defender", "Champion"],
 };
 
 const SYNDICATE_ICON: Record<string, string> = {
@@ -218,6 +218,9 @@ const RELAY_WEAPONS: Record<string, string> = {
   Synoid: "Cephalon Suda",
   Telos: "Arbiters of Hexis",
 };
+
+/** The six relay-syndicate weapons that cost 100,000 standing; the other twelve cost 125,000 (the wiki's offer boxes). */
+export const RELAY_WEAPONS_100K = new Set(["Rakta Ballistica", "Sancti Castanas", "Secura Dual Cestra", "Synoid Gammacor", "Telos Akbolto", "Vaykor Marelok"]);
 
 /** "Vox Solaris, Hand" → syndicate, vendor and rank (1–5, or null if the title isn't known). */
 export function syndicateOf(loc: string): { name: string; vendor: string | null; title: string; rank: number | null } | null {
@@ -492,7 +495,7 @@ function fromDropData(m: Model, item: CatalogItem, seen: Set<string>): Acquisiti
     return {
       method: "syndicate",
       difficulty: 3,
-      how: `Bought from ${syn} at its top rank (${RANKS[syn].at(-1)}) for 125,000 standing; standing comes from daily missions with its sigil equipped.`,
+      how: `Bought from ${syn} at its top rank (${RANKS[syn].at(-1)}) for ${RELAY_WEAPONS_100K.has(item.name) ? "100,000" : "125,000"} standing; standing comes from daily missions with its sigil equipped.`,
       icon: SYNDICATE_ICON[syn],
       available: true,
       tradable: false,

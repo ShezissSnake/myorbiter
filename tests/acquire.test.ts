@@ -245,3 +245,18 @@ test("Kahl's Garrison titles map to their ranks: 1 Shelter … 5 Home (the wiki'
   assert.deepEqual(["Shelter", "Encampment", "Fort", "Settlement", "Home"].map((t) => syndicateOf(`Kahl's Garrison, ${t}`)?.rank), [1, 2, 3, 4, 5]);
   assert.equal(syndicateOf("Vox Solaris, Hand")?.rank, 3);
 });
+
+test("Operational Supply titles map to their ranks: 1 Collaborator, 2 Defender, 3 Champion (the wiki's Operational Supply page)", async () => {
+  const { syndicateOf } = await import("../src/lib/core/acquire");
+  assert.deepEqual(["Collaborator", "Defender", "Champion"].map((t) => syndicateOf(`Operational Supply, ${t}`)?.rank), [1, 2, 3]);
+});
+
+test("a relay-syndicate weapon costs 100,000 standing for six of them and 125,000 for the rest (the wiki's offer boxes)", () => {
+  const cheap = ["Rakta Ballistica", "Sancti Castanas", "Secura Dual Cestra", "Synoid Gammacor", "Telos Akbolto", "Vaykor Marelok"];
+  const dear = ["Rakta Cernos", "Sancti Tigris", "Secura Penta", "Synoid Simulor", "Telos Boltor", "Vaykor Hek"];
+  const weapons = [...cheap, ...dear].map((name, i) => ({ uniqueName: `/Lotus/Weapons/Syndicate/W${i}`, name, category: "Primary", masterable: true }) as CatalogItem);
+  const m = buildModel({ observed_at: 1, inventory: [], catalog: weapons, relics: [], prices: {} } as unknown as Bundle);
+  const how = new Map(masteryRows(m).map((r) => [r.name, r.acq.how]));
+  for (const n of cheap) assert.match(how.get(n)!, /for 100,000 standing/, n);
+  for (const n of dear) assert.match(how.get(n)!, /for 125,000 standing/, n);
+});
