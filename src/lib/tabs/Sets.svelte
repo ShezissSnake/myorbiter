@@ -28,7 +28,7 @@
   import Seg from "../ui/Seg.svelte";
   import Stat from "../ui/Stat.svelte";
   import PageHead from "../ui/PageHead.svelte";
-  import { matches, soldPerDay, type Column } from "../ui/table";
+  import { matches, matchesNames, soldPerDay, type Column } from "../ui/table";
   import ListButton from "../ui/ListButton.svelte";
   import { marketUrl } from "../backend";
   import { info } from "../hover.svelte";
@@ -80,7 +80,7 @@
   };
   const rows = $derived(
     all.filter((r) =>
-      mode === "sell" ? sellableOf(r) > 0 && matches(q, r.name) : mode === "save" ? saves.has(r.unique) && matches(q, r.name, ...saveOf(r).missing.map((x) => x.name)) : almostComplete(r) && matches(q, r.name),
+      mode === "sell" ? sellableOf(r) > 0 && matches(q, r.name) : mode === "save" ? saves.has(r.unique) && matchesNames(q, [r.name, ...saveOf(r).missing.map((x) => x.name)]) : almostComplete(r) && matches(q, r.name),
     ),
   );
   /**
