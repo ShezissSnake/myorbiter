@@ -127,7 +127,7 @@ const PARTS: Walkthrough = {
   guide: guideOf("parts"),
   does: [
     { text: "Shows each prime part's best use, from keeping to ducats", icon: "ducats" },
-    { text: "Shows what a part sells for and the ducats Baro pays", icon: "platinum" },
+    { text: "Shows what a part sells for and its ducat value", icon: "platinum" },
     { text: "Shows your ducats, and when Baro comes or leaves", icon: "baro" },
     { text: "Lists the parts with the most ducats per platinum", icon: "ducats" },
   ],
@@ -137,7 +137,7 @@ const PARTS: Walkthrough = {
       lines: [
         "Up to five parts worth most in Worth selling, each on the item it builds.",
         "Worth selling: loose spares best sold for plat, daily median, capped at a month's sales.",
-        "Spares for ducats: what your spares best traded to Baro would bring.",
+        "Spares for ducats: what your spares best sold for ducats would bring.",
         "Ducats held, and when Baro Ki'Teer comes or leaves.",
       ],
       shot: {
@@ -171,7 +171,7 @@ const PARTS: Walkthrough = {
       title: "Each part's best use",
       lines: [
         "Best as: Keep, Save for set, Sell as set, Sell, or Ducats.",
-        "Its price, the daily median, and the ducats Baro gives for one.",
+        "Its price, the daily median, and the ducats one is worth at a Ducat Kiosk.",
         "Sell opens the sell form for your spare copies; Sell set, for its complete sets.",
         "Your rates: what a ducat is worth to you, the smallest sale worth a trade.",
       ],
