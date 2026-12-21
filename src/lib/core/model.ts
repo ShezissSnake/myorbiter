@@ -18,6 +18,25 @@ import type {
 export const REFINEMENTS = ["Intact", "Exceptional", "Flawless", "Radiant"] as const;
 export type Refinement = (typeof REFINEMENTS)[number];
 export const ERAS = ["Lith", "Meso", "Neo", "Axi", "Requiem", "Vanguard"] as const;
+/**
+ * "Lith|Meso|…|Vanguard": every era in ERAS, for a pattern that reads one off a name. Each place
+ * that does builds its own pattern from it (its own anchors and case), so a new era goes into
+ * ERAS once and every one of them knows it.
+ */
+export const ERA_ALT = ERAS.join("|");
+const ERA_FIRST = new RegExp(`^(${ERA_ALT})\\s`, "i");
+/** The era a name starts with ("Axi A1 Relic", "vanguard c1 radiant" → "Axi", "Vanguard"), as ERAS spells it; null when it starts with none. */
+export function eraOfName(name: string): string | null {
+  const m = ERA_FIRST.exec(typeof name === "string" ? name.trim() : "");
+  return m ? (ERAS.find((e) => e.toLowerCase() === m[1].toLowerCase()) ?? null) : null;
+}
+/**
+ * A relic's base name as trades and listings write it ("Axi A22", "Vanguard C1", "Requiem IV",
+ * "Requiem Eterna"): an era and a code, or a named Requiem relic.
+ */
+export const RELIC_BASE = new RegExp(`^(?:${ERA_ALT}) (?:[A-Z]+\\d+|[IVX]+)$|^Requiem [A-Z][a-z]+$`);
+/** A traded item's name is a relic's: "… Relic", or a base name alone (Stats' profit by type). */
+export const isRelicTradeName = (name: string): boolean => / Relic$/.test(name) || RELIC_BASE.test(name);
 /** A relic's path says its era by its tier: `/Projections/T4VoidProjection…` is Axi. */
 export const TIER_ERA: Record<string, string> = { T1: "Lith", T2: "Meso", T3: "Neo", T4: "Axi", T5: "Requiem" };
 /** The era a relic's path names, or null when it has no tier (or one the game doesn't have). */

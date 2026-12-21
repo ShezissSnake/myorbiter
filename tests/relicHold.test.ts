@@ -1,8 +1,8 @@
 // The relic plate on Relics and the Planner: your relics by era.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { buildModel } from "../src/lib/core/model";
-import { relicsByEra } from "../src/lib/core/relicHold";
+import { buildModel, eraOfName, ERAS, isRelicTradeName, RELIC_BASE } from "../src/lib/core/model";
+import { OTHER_ERA, relicsByEra } from "../src/lib/core/relicHold";
 import type { Bundle, InventoryRow } from "../src/lib/core/types";
 
 const inv = (item_id: string, name: string, category: string, quantity: number): InventoryRow => ({ item_id, name, category, quantity, mastered: false, image_name: null, rank: null, max_rank: null });
@@ -26,9 +26,25 @@ test("a relic MyOrbiter can only name by its path still counts, under the era it
   );
 });
 
-test("a relic with no tier in its path or name counts under no era, and the plate's total says nothing of it", () => {
+test("a relic with no era in its path or name still counts, last, under Other", () => {
   const m = buildModel(bundle([inv("/Lotus/Types/Game/Projections/Strange", "Strange Thing", "relic", 4), inv("/R/L1B", "Lith A1 Intact", "relic", 1)]));
-  assert.deepEqual(relicsByEra(m).map((e) => [e.era, e.total]), [["Lith", 1], ["Meso", 0], ["Neo", 0], ["Axi", 0]]);
+  assert.deepEqual(relicsByEra(m).map((e) => [e.era, e.total]), [["Lith", 1], ["Meso", 0], ["Neo", 0], ["Axi", 0], [OTHER_ERA, 4]]);
+});
+
+test("an era the game adds is shown by the name's first word; Vanguard counts by its name", () => {
+  const m = buildModel(
+    bundle([
+      inv("/R/Z1", "Zeta A1 Radiant", "relic", 2),
+      inv("/R/Z2", "Zeta B3 Intact", "relic", 1),
+      inv("/R/V1", "Vanguard C1 Flawless", "relic", 1),
+      // A path with a tier no era has yet, and no name to read: Other.
+      inv("/Lotus/Types/Game/Projections/T9VoidProjectionNewBronze", "T 9 Void Projection New Bronze", "relic", 3),
+    ]),
+  );
+  assert.deepEqual(
+    relicsByEra(m).map((e) => [e.era, e.total, e.radiant]),
+    [["Lith", 0, 0], ["Meso", 0, 0], ["Neo", 0, 0], ["Axi", 0, 0], ["Vanguard", 1, 0], ["Zeta", 3, 2], [OTHER_ERA, 3, 0]],
+  );
 });
 
 test("relics by era: held and radiant, the four main eras always, others only when held", () => {
@@ -45,4 +61,17 @@ test("relics by era: held and radiant, the four main eras always, others only wh
     relicsByEra(m).map((e) => [e.era, e.total, e.radiant]),
     [["Lith", 5, 2], ["Meso", 0, 0], ["Neo", 0, 0], ["Axi", 1, 0], ["Requiem", 1, 0]],
   );
+});
+
+test("one list of eras: names are read by ERAS, so a new era goes in one place", () => {
+  for (const era of ERAS) {
+    assert.equal(eraOfName(`${era} A1 Relic`), era);
+    assert.equal(eraOfName(`${era.toUpperCase()} A1`), era, "any case, spelt as ERAS spells it");
+    assert.ok(RELIC_BASE.test(`${era} A1`), era);
+    assert.ok(isRelicTradeName(`${era} A1`), era);
+  }
+  assert.equal(eraOfName("Lithos Radiant"), null);
+  assert.equal(eraOfName("Radiant Zodian"), null);
+  assert.ok(isRelicTradeName("Requiem IV") && isRelicTradeName("Requiem Eterna") && isRelicTradeName("Zeta A1 Relic"));
+  assert.ok(!isRelicTradeName("Zeta A1") && !isRelicTradeName("Serration"), "an era not in ERAS needs the word Relic in the name");
 });
