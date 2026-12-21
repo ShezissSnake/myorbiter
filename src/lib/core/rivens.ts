@@ -149,9 +149,20 @@ export function rollOf(def: RivenStatDef, value: number, buff: boolean, nBuffs: 
   return (value / (def.value * factor(buff, nBuffs, nCurses, rank, disposition)) - 0.9) / 0.2;
 }
 
+/**
+ * Stats the game shows as −100v%, the other way round from the raw value (the game's wiki, Riven
+ * Mods). Their catalog base is negative, so an Ammo Efficiency buff is a negative raw value the card
+ * shows as "+50.1%", and a Chance to Gain Combo Count curse a positive one it shows as "−90%".
+ * Weapon Recoil also has a negative base, but shows as it is: a buff reads "−50%".
+ */
+const SHOWN_NEGATED = new Set(["WeaponAmmoEfficiency", "WeaponMeleeComboPointsOnHitMod"]);
+/** The raw value in the direction the game's card shows it. */
+export const shownValue = (tag: string, value: number) => (SHOWN_NEGATED.has(tag) ? -value : value);
+
 /** As the game shows it, from the raw value (a fraction for percentages). */
-export function displayValue(tag: string, value: number): string {
-  if (FACTION.test(tag)) return `×${(1 + value).toFixed(2)}`;
+export function displayValue(tag: string, raw: number): string {
+  if (FACTION.test(tag)) return `×${(1 + raw).toFixed(2)}`;
+  const value = shownValue(tag, raw);
   const sign = value > 0 ? "+" : "";
   if (PLAIN.has(tag)) return `${sign}${Math.round(value * 10) / 10}${tag === "ComboDurationMod" ? "s" : ""}`;
   return `${sign}${Math.round(value * 1000) / 10}%`;
@@ -308,7 +319,11 @@ export interface RivenSnap {
 export const KUVA_COSTS = [900, 1000, 1200, 1400, 1700, 2000, 2350, 2750, 3150, 3500];
 /** What the next cycle costs after `done` of them. */
 export const cycleCost = (done: number) => KUVA_COSTS[Math.min(done, KUVA_COSTS.length - 1)];
-/** Kuva spent on a riven cycled `rerolls` times. */
+/**
+ * Kuva spent on a riven cycled `rerolls` times with no trait locked: the least it can have cost. A
+ * cycle with a trait locked costs double, and the riven keeps no record of which cycles were (a
+ * spliced trait's own lock costs nothing extra).
+ */
 export function kuvaSpent(rerolls: number): number {
   // The costs up to the tenth, then the last one for every cycle after it: no loop over the
   // count, so a count however large is summed at once.
@@ -317,6 +332,12 @@ export function kuvaSpent(rerolls: number): number {
   for (let i = 0; i < head; i++) t += KUVA_COSTS[i];
   return t + Math.max(0, Math.ceil(rerolls) - KUVA_COSTS.length) * KUVA_COSTS[KUVA_COSTS.length - 1];
 }
+
+/** The Kuva line on a cycled riven's card: a floor, since locked cycles cost double. */
+export const kuvaLine = (rerolls: number) => `at least ${kuvaSpent(rerolls).toLocaleString("en")} Kuva spent · next roll ${cycleCost(rerolls).toLocaleString("en")}`;
+/** The Kuva line's tooltip. */
+export const KUVA_NOTE =
+  "The least its cycles have cost (counting any before it was yours): a cycle with a trait locked costs double, and the riven doesn't record which were. The next cycle costs the figure shown, double with a trait locked (a spliced trait's own lock costs nothing extra).";
 
 const sameRoll = (a: { buffs: RivenStatRaw[]; curses: RivenStatRaw[] }, b: { buffs: RivenStatRaw[]; curses: RivenStatRaw[] }) =>
   JSON.stringify([a.buffs, a.curses]) === JSON.stringify([b.buffs, b.curses]);
@@ -520,7 +541,7 @@ export function gradeAuction(meta: RivenMeta, tables: Map<string, RivenStatDef[]
     const def = tag ? table.find((d) => d.tag === tag) : undefined;
     if (!def || !tag) return "?";
     const unit = meta.attributes.find((m) => m.slug === x.url_name)?.unit;
-    const raw = unit === "percent" ? x.value / 100 : unit === "multiply" ? x.value - 1 : x.value;
+    const raw = marketDirection(tag, unit === "percent" ? x.value / 100 : unit === "multiply" ? x.value - 1 : x.value);
     const roll = rollOf(def, raw, x.positive, nb, nc, a.rank);
     if (!(roll >= -0.075 && roll <= 1.075)) return "?";
     const q = Math.min(1, Math.max(0, x.positive ? roll : 1 - roll));
@@ -545,6 +566,18 @@ export interface AuctionItem {
   polarity: string;
 }
 
+/**
+ * Stats whose number on warframe.market is the card's (`shownValue`) rather than the raw value.
+ * The site's riven attribute list marks only `recoil` as `positiveIsNegative` (a buff is a negative
+ * number there, as on the card and as the raw value), not `ammo_efficiency`, so an Ammo Efficiency
+ * buff is a positive number on the site, as on the card. Chance to Gain Combo Count is not here:
+ * the list marks it `negativeOnly` and says nothing of how a curse's number is signed, so it keeps
+ * the raw value MyOrbiter has always sent.
+ */
+const MARKET_AS_SHOWN = new Set(["WeaponAmmoEfficiency"]);
+/** A raw value in warframe.market's direction, and back: the flip is its own inverse. */
+const marketDirection = (tag: string, value: number) => (MARKET_AS_SHOWN.has(tag) ? shownValue(tag, value) : value);
+
 /** The number warframe.market shows for a stat: percentages as 93.8, multipliers as 1.45, plain amounts (range, combo time) as 1.23. */
 export function marketValue(meta: RivenMeta, slug: string, value: number): number {
   const unit = meta.attributes.find((a) => a.slug === slug)?.unit;
@@ -561,7 +594,7 @@ export function auctionItemFor(meta: RivenMeta, r: Riven): { item: AuctionItem }
   for (const s of r.stats) {
     const slug = attributeSlug(meta, s.tag);
     if (!slug) return { error: `warframe.market has no stat for ${s.label}` };
-    attributes.push({ url_name: slug, positive: s.buff, value: marketValue(meta, slug, s.value) });
+    attributes.push({ url_name: slug, positive: s.buff, value: marketValue(meta, slug, marketDirection(s.tag, s.value)) });
   }
   if (!r.name) return { error: "The riven's name couldn't be worked out" };
   // Listed with the wrong polarity, it would show the wrong one to buyers.
