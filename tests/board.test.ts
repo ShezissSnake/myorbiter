@@ -21,6 +21,12 @@ test("fissures: every open one, by kind and era, soonest to close first", () => 
   assert.deepEqual(fissuresByEra(fs, "steel", NOW).map((e) => e.era), ["Lith"]);
 });
 
+test("fissures: a tier the game adds (kept by its key, numbered 0) is shown after the known eras, not left out", () => {
+  const fs = [f("new", "VoidT9", { tierNum: 0 }), f("b", "Lith"), f("o", "Omnia")];
+  assert.deepEqual(fissuresByEra(fs, "normal", NOW).map((e) => [e.era, e.list.map((x) => x.id)]), [["Lith", ["b"]], ["Omnia", ["o"]], ["VoidT9", ["new"]]]);
+  assert.deepEqual(fissureCounts(fs, NOW), { normal: 3, steel: 0, storm: 0 });
+});
+
 test("fissures: quick missions (Capture, Exterminate, Rescue, Sabotage) first within an era", async () => {
   const { isQuickMission } = await import("../src/lib/core/board");
   assert.deepEqual(["Capture", "Extermination", "Exterminate", "Rescue", "Sabotage", "Spy", "Survival", "Defense", "Mobile Defense"].map(isQuickMission), [true, true, true, true, true, false, false, false, false]);
