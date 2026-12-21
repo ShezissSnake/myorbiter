@@ -116,7 +116,7 @@
   // or never sold. Prime parts, mods and arcanes come from Worth selling above instead.
   const spares = $derived(settings.market.spares);
   const homeRules = $derived(homeSellRules(spares));
-  const targets = $derived.by(whileShown("home", () => sellTargets(model, homeRules, settings.advice, mkt.index, settings.market.sellable, drops.recent)));
+  const targets = $derived.by(whileShown("home", () => sellTargets(model, homeRules, settings.advice, mkt.index, settings.market.sellable, drops.recent, settings.game.masteryRank)));
   /** Whether Sell spares lists Worth selling's kind: loose prime parts, mods, arcanes. */
   const listsKind = (k: WorthKind) => listsWorthKind(spares, k);
   /** Your listings, shown or hidden: their copies are left out of the card. The listings' total above counts the shown ones only, so a hidden listing's copies are counted nowhere on Home. */
