@@ -52,11 +52,28 @@ fn compact(relics: &Value, all: &Value, wfcd: Option<&Value>, hash: &str, modifi
         list.push(json!({ "name": format!("{tier} {} {state}", title(code)), "rewards": rewards }));
     }
     let mut drops: Map<String, Value> = Map::new();
+    // A refined relic as a reward ("Lith A13 Relic (Radiant)") is the same relic dropping there:
+    // its place counts too, after the intact rows, where the relic has no intact row of its own.
+    let mut refined: Vec<(&str, Value)> = Vec::new();
     for d in all.as_array().into_iter().flatten() {
         let Some(item) = d["item"].as_str() else { continue };
+        let (item, is_refined) = match item.strip_suffix(')').and_then(|s| s.rsplit_once(" (")) {
+            Some((name, "Exceptional" | "Flawless" | "Radiant" | "Intact")) => (name, true),
+            _ => (item, false),
+        };
         let Some(base) = item.strip_suffix(" Relic") else { continue };
         let entry = json!({ "location": plain(d["place"].as_str().unwrap_or("")), "chance": d["chance"].as_f64().unwrap_or(0.0), "rarity": d["rarity"].as_str().unwrap_or("") });
+        if is_refined {
+            refined.push((base, entry));
+            continue;
+        }
         drops.entry(base.to_string()).or_insert_with(|| Value::Array(Vec::new())).as_array_mut().expect("array").push(entry);
+    }
+    for (base, entry) in refined {
+        let list = drops.entry(base.to_string()).or_insert_with(|| Value::Array(Vec::new())).as_array_mut().expect("array");
+        if !list.iter().any(|e| e["location"] == entry["location"]) {
+            list.push(entry);
+        }
     }
     // Best chance first, as TennoScope's are.
     for v in drops.values_mut() {
@@ -406,16 +423,26 @@ mod tests {
         let all = json!([
             { "place": "Mercury/Apollodorus (<b>Survival</b>), Rotation B", "item": "Lith A13 Relic", "rarity": "Rare", "chance": 7.69 },
             { "place": "Void/Mot (<b>Survival</b>), Rotation C", "item": "Lith A13 Relic", "rarity": "Uncommon", "chance": 12.5 },
-            { "place": "Somewhere", "item": "Forma Blueprint", "rarity": "Common", "chance": 50.0 }
+            { "place": "Void/Mot (<b>Survival</b>), Rotation C", "item": "Lith A13 Relic (Radiant)", "rarity": "Rare", "chance": 1.0 },
+            { "place": "Somewhere", "item": "Forma Blueprint", "rarity": "Common", "chance": 50.0 },
+            { "place": "Somewhere (Radiant)", "item": "Forma Blueprint (Radiant)", "rarity": "Common", "chance": 50.0 },
+            { "place": "Steel Path Rewards", "item": "Axi B2 Relic (Radiant)", "rarity": "Rare", "chance": 3.0 },
+            { "place": "Steel Path Rewards", "item": "Axi B2 Relic (Flawless)", "rarity": "Rare", "chance": 4.0 }
         ]);
         let wfcd = json!([{ "uniqueName": "/Lotus/Types/Game/Projections/T1VoidProjectionSteflosPrimeABronze", "name": "Lith A13 Intact" }]);
         let v = compact(&relics, &all, Some(&wfcd), "h", 1);
         let names: Vec<&str> = v["relics"].as_array().unwrap().iter().map(|r| r["name"].as_str().unwrap()).collect();
         assert_eq!(names, ["Lith A13 Radiant", "Requiem Eterna Intact"]);
         let drops = v["drops"]["Lith A13"].as_array().unwrap();
-        assert_eq!(drops.len(), 2);
+        assert_eq!(drops.len(), 2, "a refined copy at a place the intact one drops adds nothing");
         assert_eq!(drops[0]["location"], "Void/Mot (Survival), Rotation C", "best chance first, markup gone");
+        assert_eq!(drops[0]["chance"], 12.5);
         assert!(v["drops"].get("Forma Blueprint").is_none());
+        // A relic the tables give only refined still drops there: once a place (its first row there).
+        let axi = v["drops"]["Axi B2"].as_array().unwrap();
+        assert_eq!(axi.len(), 1);
+        assert_eq!((axi[0]["location"].as_str(), axi[0]["chance"].as_f64()), (Some("Steel Path Rewards"), Some(3.0)));
+        assert!(v["drops"].get("Axi B2 Relic").is_none() && v["drops"].get("Axi B2 Relic (Radiant)").is_none());
         assert_eq!(v["sortie"], json!([]));
         let sorties = json!([{ "place": "Sorties", "item": "Forma", "rarity": "Rare", "chance": 2.5 }, { "place": "Sorties", "item": "4000 Endo", "rarity": "Uncommon", "chance": 12.0 }]);
         let s = sortie(&sorties);
