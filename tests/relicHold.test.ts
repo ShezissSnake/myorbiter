@@ -1,7 +1,7 @@
 // The relic plate on Relics and the Planner: your relics by era.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { buildModel, eraOfName, ERAS, isRelicTradeName, RELIC_BASE } from "../src/lib/core/model";
+import { buildModel, eraOfName, eraOfPath, ERAS, isRelicTradeName, RELIC_BASE, relicImage } from "../src/lib/core/model";
 import { OTHER_ERA, relicsByEra } from "../src/lib/core/relicHold";
 import type { Bundle, InventoryRow } from "../src/lib/core/types";
 
@@ -70,8 +70,20 @@ test("one list of eras: names are read by ERAS, so a new era goes in one place",
     assert.ok(RELIC_BASE.test(`${era} A1`), era);
     assert.ok(isRelicTradeName(`${era} A1`), era);
   }
+  // Pictures: each era that has one; Vanguard has none, so none (not a broken file name).
+  assert.deepEqual(ERAS.map((e) => relicImage(`${e} A1 Radiant`)), ["RelicLithC.png", "RelicMesoC.png", "RelicNeoC.png", "RelicAxiC.png", "RelicImmortalC.png", null]);
+  assert.equal(relicImage("Vanguard C1 Relic"), null);
+  // Paths: Vanguard's name its era after the tier, not as a VoidProjection.
+  assert.equal(eraOfPath("/Lotus/Types/Game/Projections/T4VanguardVaultCalibanBronze"), "Vanguard");
+  assert.equal(eraOfPath("/Lotus/Types/Game/Projections/T4VoidProjectionVaultABronze"), "Axi");
   assert.equal(eraOfName("Lithos Radiant"), null);
   assert.equal(eraOfName("Radiant Zodian"), null);
   assert.ok(isRelicTradeName("Requiem IV") && isRelicTradeName("Requiem Eterna") && isRelicTradeName("Zeta A1 Relic"));
   assert.ok(!isRelicTradeName("Zeta A1") && !isRelicTradeName("Serration"), "an era not in ERAS needs the word Relic in the name");
+});
+
+test("a Vanguard relic named only by its path counts under Vanguard, Radiant by its Platinum path", () => {
+  const m = buildModel(bundle([inv("/Lotus/Types/Game/Projections/T4VanguardVaultCalibanPlatinum", "T 4 Vanguard Vault Caliban Platinum", "relic", 2)]));
+  assert.deepEqual(relicsByEra(m).find((e) => e.era === "Vanguard"), { era: "Vanguard", total: 2, radiant: 2 });
+  assert.equal(relicsByEra(m).find((e) => e.era === "Axi")?.total, 0);
 });

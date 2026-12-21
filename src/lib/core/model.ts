@@ -39,8 +39,14 @@ export const RELIC_BASE = new RegExp(`^(?:${ERA_ALT}) (?:[A-Z]+\\d+|[IVX]+)$|^Re
 export const isRelicTradeName = (name: string): boolean => / Relic$/.test(name) || RELIC_BASE.test(name);
 /** A relic's path says its era by its tier: `/Projections/T4VoidProjection…` is Axi. */
 export const TIER_ERA: Record<string, string> = { T1: "Lith", T2: "Meso", T3: "Neo", T4: "Axi", T5: "Requiem" };
-/** The era a relic's path names, or null when it has no tier (or one the game doesn't have). */
-export const eraOfPath = (path: string): string | null => TIER_ERA[path.match(/\/(T\d)VoidProjection/)?.[1] ?? ""] ?? null;
+/**
+ * The era a relic's path names, or null when it has no tier (or one the game doesn't have). The
+ * Vanguard relics' paths name their era after the tier (`/T4VanguardVault…`).
+ */
+export const eraOfPath = (path: string): string | null =>
+  /\/T\d+Vanguard/.test(path) ? "Vanguard" : (TIER_ERA[path.match(/\/(T\d)VoidProjection/)?.[1] ?? ""] ?? null);
+/** Eras with a picture of their own (`Relic<Era><letter>.png`); Vanguard has none. */
+const PICTURED_ERAS: readonly string[] = ["Lith", "Meso", "Neo", "Axi", "Requiem"];
 
 const RARITY_CHANCE: Record<string, [string, number][]> = {
   Intact: [["Common", 25.33], ["Uncommon", 11], ["Rare", 2]],
@@ -57,13 +63,16 @@ const RARITY_CHANCE: Record<string, [string, number][]> = {
 /**
  * Relics have one picture per era and refinement, not one each: any name that is a relic ("Lith
  * A13", "Neo V8 Radiant", "Axi C12 Relic", "Requiem Eterna Intact") gets its era's, intact unless
- * it names another refinement. The game files call Requiem relics "Immortal".
+ * it names another refinement. The game files call Requiem relics "Immortal". An era with no
+ * picture (Vanguard) gets none: the caller shows its fallback icon.
  */
 const REFINEMENT_LETTER: Record<string, string> = { Exceptional: "A", Flawless: "B", Radiant: "C", Intact: "D" };
+const RELIC_IMAGE_NAME = new RegExp(`^(${ERA_ALT}) \\S+(?: (Intact|Exceptional|Flawless|Radiant))?(?: Relic)?$`, "i");
 export function relicImage(name: string): string | null {
-  const m = name.match(/^(Lith|Meso|Neo|Axi|Requiem) \S+(?: (Intact|Exceptional|Flawless|Radiant))?(?: Relic)?$/i);
+  const m = name.match(RELIC_IMAGE_NAME);
   if (!m) return null;
   const era = m[1][0].toUpperCase() + m[1].slice(1).toLowerCase();
+  if (!PICTURED_ERAS.includes(era)) return null;
   const ref = m[2] ? m[2][0].toUpperCase() + m[2].slice(1).toLowerCase() : "Intact";
   return `Relic${era === "Requiem" ? "Immortal" : era}${REFINEMENT_LETTER[ref]}.png`;
 }
