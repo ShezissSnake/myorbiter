@@ -1620,9 +1620,10 @@
   /**
    * A +rep button's record of its give, bound to its trade's key when the button takes it (at the
    * click): the give is recorded for the trade clicked, whatever the offer has become by the time
-   * warframe.market answers (its window over, a newer trade in its place).
+   * warframe.market answers (its window over, a newer trade in its place). With "skipped": the
+   * review there is a report, left as it is, so the trade asks for +rep no more.
    */
-  const givenFor = (key: string) => () => markRep(key, "given");
+  const givenFor = (key: string, how: "given" | "skipped" = "given") => () => markRep(key, how);
 
   // Whole sets sold in one trade before MyOrbiter logged them as sets: one sale per part becomes one
   // set sale. Runs when the data loads; does nothing once they're folded.
@@ -3600,7 +3601,7 @@
           <span>Traded with <b>{repDue.t.partner}</b>, who's on warframe.market ({repDue.u.reputation} reputation).</span>
           <!-- One button per trade: a newer trade gets a fresh one, so nothing said about the earlier
                partner (Giving…, You reported them, an error) stands beside the newer one's name. -->
-          {#key repDue.t.key}<RepButton partner={repDue.t.partner} text={settings.market.repText} open={(now) => !!repDue && repStripOpen(repDue.t.at, now)} ongiven={givenFor(repDue.t.key)} />{/key}
+          {#key repDue.t.key}<RepButton partner={repDue.t.partner} text={settings.market.repText} open={(now) => !!repDue && repStripOpen(repDue.t.at, now)} ongiven={givenFor(repDue.t.key)} onreported={givenFor(repDue.t.key, "skipped")} />{/key}
           <IconButton icon="close" tone="quiet" label="Not now" title="Not now: no +rep for this trade" onclick={() => markRep(repDue.t.key, "skipped")} />
         </div></div></div>
       {/if}
@@ -3679,7 +3680,7 @@
 {#snippet noticeActs(n: Notice)}
   {@const r = repShown(n)}
   {#if r}
-    <RepButton partner={r.partner} text={settings.market.repText} named given={r.given} open={(now) => repShown(n, now)?.given === false} ongiven={givenFor(r.key)} />
+    <RepButton partner={r.partner} text={settings.market.repText} named given={r.given} open={(now) => repShown(n, now)?.given === false} ongiven={givenFor(r.key)} onreported={givenFor(r.key, "skipped")} />
     {#if !r.given}<button class="link quiet" title="No +rep for this trade (the reminder at the top goes too)" onclick={() => markRep(r.key, "skipped")}>Not now</button>{/if}
   {/if}
 {/snippet}
