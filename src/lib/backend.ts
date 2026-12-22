@@ -1972,12 +1972,38 @@ export function writeOverlayPrefs(prefs: OverlaySettings & { keepCardPictures?: 
 
 /**
  * What goes in the overlay settings file. `detailedLogging` always, so the first write after a
- * start turns it off. `keepCardPictures` only once the saved settings were read (`trusted`):
- * before that, or when the file couldn't be read, the default `false` would have TennoScope
- * remove every kept picture, so the key is left out, which TennoScope takes as saying nothing.
+ * start turns it off. `keepCardPictures` only once the saved settings were read whole (`trusted`,
+ * settingsReadWhole): before that, or when the file couldn't be read or was damaged and moved
+ * aside, the default `false` would have TennoScope remove every kept picture, so the key is left
+ * out, which TennoScope takes as saying nothing.
  */
 export function overlayPrefsOf(overlay: OverlaySettings, keepCardPictures: boolean, detailedLogging: boolean, trusted: boolean): OverlaySettings & { keepCardPictures?: boolean; detailedLogging: boolean } {
   return trusted ? { ...overlay, keepCardPictures, detailedLogging } : { ...overlay, detailedLogging };
+}
+
+/** What went to TennoScope's overlay settings file this start (see overlayGoes). */
+export interface OverlayWrites {
+  /** On a start whose saved settings weren't read whole: the overlay settings as loaded, held back. Null once anything may go. */
+  held?: string | null;
+  /** The last ones written (or being written). */
+  last: string;
+}
+
+/**
+ * Whether the overlay settings `key` (overlayPrefsOf, as JSON) are written now. Nothing before the
+ * saved settings are loaded: the defaults would replace the overlay settings the file holds. When
+ * they weren't read whole (`whole` false: the file couldn't be read, or was damaged and moved aside),
+ * the usual settings stand in for them, so the file is left as it is until the player changes
+ * something; from then on every change goes. TennoScope turns its detailed logging off at its own
+ * start, so the file left as it is doesn't keep it on.
+ */
+export function overlayGoes(w: OverlayWrites, loaded: boolean, whole: boolean, key: string): boolean {
+  if (!loaded) return false;
+  if (w.held === undefined) w.held = whole ? null : key;
+  if (key === w.held || key === w.last) return false;
+  w.held = null;
+  w.last = key;
+  return true;
 }
 
 /** A riven cycle for TennoScope to show over the game (see core/rivens.ts, cycleOverlay). */

@@ -22,7 +22,7 @@ let reply: (cmd: string) => unknown = () => null;
     },
   },
 };
-const { loadSettings, settingsMovedAside, settingsReadWhole, settingsUnreadable } = await import("../src/lib/backend");
+const { loadSettings, overlayGoes, overlayPrefsOf, settingsMovedAside, settingsReadWhole, settingsUnreadable } = await import("../src/lib/backend");
 
 beforeEach(() => {
   calls.length = 0;
@@ -124,4 +124,28 @@ test("the banner sits at the top of every page, the setup page included, and its
   assert.ok(banner > 0);
   assert.ok(banner < app.indexOf("{#if !model && error && notYet}"), "before the setup page and the \"Can't read\" pages");
   assert.match(app.slice(banner, banner + 400), /onclick=\{\(\) => \(settings\.movedAside = null\)\}/);
+});
+
+// T170 settings 1 and T171 overlay 6: on a start where a damaged file was moved aside, the usual
+// settings stand in for the saved ones (keepCardPictures off, every overlay on). Written as they
+// are, TennoScope would empty the kept reward-card pictures and show overlays the player turned
+// off; so they go only once the player changes something, and never with keepCardPictures.
+test("a damaged file moved aside: the usual overlay settings aren't written, the kept pictures aren't touched", async () => {
+  reply = (cmd) => (cmd === "load_settings" ? { settings: null, page: 1, fresh: false, movedAside: "settings.json.broken-1793814960" } : null);
+  const s = await loadSettings();
+  assert.equal(s.keepCardPictures, false, "the usual settings stand in");
+  const whole = settingsReadWhole();
+  assert.equal(whole, false);
+  const w = { last: "" };
+  const keyOf = () => JSON.stringify(overlayPrefsOf(s.overlay, s.keepCardPictures, s.detailedLogging, whole));
+  assert.equal("keepCardPictures" in JSON.parse(keyOf()), false, "kept pictures: nothing said");
+  assert.equal(overlayGoes(w, true, whole, keyOf()), false, "the file is left as it is at start");
+  assert.equal(overlayGoes(w, true, whole, keyOf()), false, "and on a rerun with nothing changed");
+  // The player switches the reward overlay off: that goes, still without keepCardPictures.
+  s.overlay = { ...s.overlay, reward: false };
+  assert.equal(overlayGoes(w, true, whole, keyOf()), true);
+  assert.equal("keepCardPictures" in JSON.parse(w.last), false);
+  // Switched back on: goes too (it is the player's choice now, not a stand-in).
+  s.overlay = { ...s.overlay, reward: true };
+  assert.equal(overlayGoes(w, true, whole, keyOf()), true);
 });

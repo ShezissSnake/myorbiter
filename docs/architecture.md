@@ -79,7 +79,10 @@ What the app takes from `tennoscope/`, and the ways it does so:
   the reward card pictures it keeps for Settings › Developer options (the `.txt` files in `reward-cards`,
   `reward_cards.rs`, through `kept_card_reads` in `lib.rs`; the switch goes to it as
   `keepCardPictures` in `orbiter-overlay.json`). Detailed logging for one game session goes there as
-  `detailedLogging` too (always false when MyOrbiter starts); `tennoscope/app/src-tauri/src/reader_log.rs` lets TennoScope's
+  `detailedLogging` too (always false when MyOrbiter starts). The file is written once the saved
+  settings are loaded, and on a start that couldn't read them whole (unreadable, or damaged and
+  moved aside) only once the player changes an overlay setting, never with `keepCardPictures`
+  (`overlayGoes` and `overlayPrefsOf` in `backend.ts`); `tennoscope/app/src-tauri/src/reader_log.rs` lets TennoScope's
   own debug lines into its log file while it is true and says the level back as `log_level` in its
   status.
 - Shared files in the user's runtime folder (`bridge.rs`, `companion.rs`, `presence.rs`): it reads

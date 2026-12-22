@@ -5,7 +5,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { keptReadsText, keptTime, rawLine, scoreText } from "../src/lib/core/keptCards";
-import type { KeptCardRead, Sale } from "../src/lib/backend";
+import type { KeptCardRead, OverlayWrites, Sale } from "../src/lib/backend";
 import { matchOf, PLAYER, recentTradesText, tradeTime, type TradeLines } from "../src/lib/core/recentTrades";
 import type { RivenSold } from "../src/lib/core/rivenSold";
 import { diagnosticsText, scanCounts } from "../src/lib/core/diagnostics";
@@ -69,7 +69,7 @@ test("the copied list has a header and one read a line, newest first as given", 
   ]);
 });
 
-test("kept pictures are said to TennoScope only once the saved settings were read; detailed logging always", async () => {
+test("kept pictures are said to TennoScope only once the saved settings were read whole; detailed logging always", async () => {
   const { overlayPrefsOf, defaultSettings } = await import("../src/lib/backend");
   const overlay = defaultSettings().overlay;
   // At mount, before loadSettings, or with a settings file that couldn't be read: the default
@@ -87,7 +87,13 @@ test("kept pictures are said to TennoScope only once the saved settings were rea
 
 test("the switch goes to TennoScope with the overlay settings, under the name TennoScope reads", () => {
   const app = src("src/App.svelte");
-  assert.match(app, /const prefs = overlayPrefsOf\(\$state\.snapshot\(settings\.overlay\), settings\.keepCardPictures, settings\.detailedLogging, settingsLoaded && untrack\(\(\) => settingsUnreadableWhy\(\)\) == null\);/);
+  // Kept pictures only when the saved settings were read whole (not when a damaged file was moved
+  // aside), and nothing written before they load or, on such a start, before the player changes
+  // something (overlayGoes; damagedSettings.test.ts and unreadableSettings.test.ts).
+  assert.match(app, /const whole = settingsLoaded && untrack\(\(\) => settingsReadWhole\(\)\);/);
+  assert.match(app, /const prefs = overlayPrefsOf\(\$state\.snapshot\(settings\.overlay\), settings\.keepCardPictures, settings\.detailedLogging, whole\);/);
+  assert.match(app, /if \(!overlayGoes\(overlayWrites, settingsLoaded, whole, key\)\) return;\n\s*const tries = untrack\(\(\) => overlayRetry\);\n\s*writeOverlayPrefs\(prefs\)/);
+  assert.doesNotMatch(app, /settingsUnreadableWhy\(\)\) == null\);/);
   const tennoscope = src("tennoscope/app/src-tauri/src/reward_cards.rs");
   assert.match(tennoscope, /pub const SWITCH_KEY: &str = "keepCardPictures";/);
   assert.match(tennoscope, /pub const FOLDER: &str = "reward-cards";/);
@@ -223,4 +229,21 @@ test("TennoScope's report passes the scan line and the level to the page, in the
   assert.equal(odd?.sign_in_scan, undefined);
   assert.equal(odd?.log_level, undefined);
   assert.match(src("tennoscope/app/src-tauri/src/lib.rs"), /"sign_in_scan": warframe_acquisition::last_scan_line\(\),/);
+});
+
+test("the overlay settings wait for the saved ones, and a start that read them whole writes at once", async () => {
+  const { overlayGoes, overlayPrefsOf, defaultSettings } = await import("../src/lib/backend");
+  const overlay = defaultSettings().overlay;
+  const w: OverlayWrites = { last: "" };
+  // Before loadSettings: the defaults, which would replace the file's, never go.
+  assert.equal(overlayGoes(w, false, false, JSON.stringify(overlayPrefsOf(overlay, false, false, false))), false);
+  // Read whole: the first key goes (kept pictures included), the same one again does not, a change does.
+  const first = JSON.stringify(overlayPrefsOf(overlay, false, false, true));
+  assert.equal(overlayGoes(w, true, true, first), true);
+  assert.equal(overlayGoes(w, true, true, first), false);
+  const off = JSON.stringify(overlayPrefsOf({ ...overlay, reward: false }, false, false, true));
+  assert.equal(overlayGoes(w, true, true, off), true);
+  // A failed write lets the same key go again (App.svelte clears `last`).
+  w.last = "";
+  assert.equal(overlayGoes(w, true, true, off), true);
 });

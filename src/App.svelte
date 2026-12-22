@@ -49,6 +49,7 @@
     rewardScreens,
     writeRewardPick,
     writeOverlayPrefs,
+    overlayGoes,
     overlayPrefsOf,
     writeRivenCycle,
     setRivenKey,
@@ -70,6 +71,7 @@
     quit,
     quitOnWindowClose,
     type ScreenCards,
+    type OverlayWrites,
     type Settings,
     emptyBundle,
     PLATFORM_LABEL,
@@ -890,20 +892,22 @@
   // Your overlay settings, for TennoScope: written when they change, and once at start. The
   // developer options that keep pictures of poorly read reward cards and raise TennoScope's log to
   // its debug lines go with them (the second is always off at start, so the first write turns it off).
-  let lastOverlay = "";
+  // Nothing before the saved settings load, and on a start that couldn't read them whole nothing
+  // until the player changes something (overlayGoes): the defaults would replace the file's.
+  const overlayWrites: OverlayWrites = { last: "" };
   $effect(() => {
     void overlayRetry;
-    // Kept pictures only once the saved settings were read: the default (off) would empty them.
-    const prefs = overlayPrefsOf($state.snapshot(settings.overlay), settings.keepCardPictures, settings.detailedLogging, settingsLoaded && untrack(() => settingsUnreadableWhy()) == null);
+    // Kept pictures only once the saved settings were read whole: the default (off) would empty them.
+    const whole = settingsLoaded && untrack(() => settingsReadWhole());
+    const prefs = overlayPrefsOf($state.snapshot(settings.overlay), settings.keepCardPictures, settings.detailedLogging, whole);
     const key = JSON.stringify(prefs);
-    if (key === lastOverlay) return;
-    lastOverlay = key;
+    if (!overlayGoes(overlayWrites, settingsLoaded, whole, key)) return;
     const tries = untrack(() => overlayRetry);
     writeOverlayPrefs(prefs).then(
       () => untrack(() => overlayRetry) && (overlayRetry = 0),
       (e) => {
         console.error("writing the overlay settings failed", e);
-        if (lastOverlay === key) lastOverlay = "";
+        if (overlayWrites.last === key) overlayWrites.last = "";
         retryLater(tries, () => overlayRetry++);
       },
     );
