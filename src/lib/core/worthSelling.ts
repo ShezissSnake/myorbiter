@@ -1,6 +1,6 @@
 // "Worth selling": what your spares come to on the selling pages (Prime parts, Mods, Arcanes) and
 // on Home's Ready to list, worked out one way per kind so the four always agree. Your spares, less
-// the ones better traded to Baro for ducats or dissolved for Vosfor, less what isn't worth a trade,
+// the ones better sold for ducats or dissolved for Vosfor, less what isn't worth a trade,
 // and no more copies of each than the market sells in a month (as Inventory's Spare value counts
 // them). Inventory's Spare value is the wider figure: every kind, slow sellers and small change too.
 import { decide, worthATrade, type DucatOptions } from "./advice";

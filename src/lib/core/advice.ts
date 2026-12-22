@@ -69,7 +69,7 @@ function outcomes(m: Model, entry: RelicEntry | undefined, metric: RadiantMetric
   return entry.rewards.map((rw) => {
     const part = m.partByName.get(rw.name)?.[0];
     let value = 0;
-    // Platinum: what it sells for, or its ducats at your rate when you'd rather trade it to Baro.
+    // Platinum: what it sells for, or its ducats at your rate when you'd rather sell it for ducats.
     if (metric === "plat") value = rewardPlat(m, rw.name, platPerDucat);
     else if (metric === "ducats") value = part?.ducats ?? 0;
     // Parts I need: the rule Prime parts keeps copies by (partNeeded), Ak weapons included.
@@ -379,7 +379,7 @@ export function filterGaps(m: Model, plan: { relics: CrackRow[]; gaps: SetGap[] 
   });
 }
 
-/** A prime part worth buying to trade to Baro: ducats for little platinum. */
+/** A prime part worth buying to sell for ducats: ducats for little platinum. */
 export interface DucatBuy {
   name: string;
   ducats: number;
