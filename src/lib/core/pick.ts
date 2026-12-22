@@ -41,6 +41,8 @@ export interface PickCard {
   price: number | null;
   /** The price is your own value for a Forma Blueprint (Settings → Fissures), not a market one. */
   priceIsYours?: boolean;
+  /** The price is the one TennoScope's reward screen gave, not the daily median. */
+  priceIsLive?: boolean;
   ducats: number;
   needed: boolean;
   /** For what, when needed: "Kompressa Prime". */
@@ -124,7 +126,8 @@ export function scoreCards(m: Model, names: string[], w: PickWeights = defaultPi
   const base = names.map((raw) => {
     const name = resolveName(m, raw);
     const part = m.partByName.get(name)?.[0];
-    const market = live[raw] ?? live[name] ?? m.price(name);
+    const liveP = live[raw] ?? live[name];
+    const market = liveP ?? m.price(name);
     const forma = market == null ? formaCount(name) : 0;
     const formaValue = Number.isFinite(w.forma) && w.forma > 0 ? w.forma : 0;
     const price = forma && formaValue ? forma * formaValue : market;
@@ -132,7 +135,7 @@ export function scoreCards(m: Model, names: string[], w: PickWeights = defaultPi
     const needed = partNeed(m, name) != null;
     const gap = gaps.get(name);
     const set = gap ? (gap.missing === 1 ? 1 : 0.5) : 0;
-    return { name, price, ...(forma && formaValue ? { priceIsYours: true } : {}), ducats, needed, neededFor: needed && part ? neededFor(m, part) : null, set, setName: gap?.set ?? null };
+    return { name, price, ...(forma && formaValue ? { priceIsYours: true } : {}), ...(liveP != null ? { priceIsLive: true } : {}), ducats, needed, neededFor: needed && part ? neededFor(m, part) : null, set, setName: gap?.set ?? null };
   });
   const best = Math.max(0, ...base.map((c) => c.price ?? 0));
   const total = w.plat + w.needed + w.ducats + w.set || 1;

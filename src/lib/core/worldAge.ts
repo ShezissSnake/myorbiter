@@ -37,6 +37,17 @@ export function fissuresOutOfDate(fissures: Fissure[] | null, read: WorldRead, n
   return fissures.length > 0 || !liveCurrent(read, now);
 }
 
+/**
+ * What a page that lists the fissures by era says when it has none to show: "open" (some are),
+ * "unknown" (the list was never read), "old" (it's out of date: see fissuresOutOfDate) or "none".
+ */
+export function fissureState(fissures: Fissure[] | null, read: WorldRead, now: number): "open" | "unknown" | "old" | "none" {
+  if (fissures == null) return "unknown";
+  const c = fissureCounts(fissures, now);
+  if (c.normal + c.steel + c.storm > 0) return "open";
+  return fissuresOutOfDate(fissures, read, now) ? "old" : "none";
+}
+
 /** The parts of the world state Home would show that couldn't be read, by where they'd be: names, capitalised. */
 export interface Unread {
   /** Needs you (and Watching's Alerts): "Alerts", "Invasions". */

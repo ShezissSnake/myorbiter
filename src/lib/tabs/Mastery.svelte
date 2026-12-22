@@ -6,7 +6,7 @@
   import Tabs from "../ui/Tabs.svelte";
   import { info } from "../hover.svelte";
   import type { Model } from "../core/model";
-  import { masteryRows, type MasteryRow } from "../core/views";
+  import { effortOrder, masteryRows, type MasteryRow } from "../core/views";
   import { missingChip, missingChipTip, switchCounts, viewRows } from "./masteryList";
   import { METHOD_LABEL, rankLabel, rankThreshold } from "../core/acquire";
   import { readyTag } from "../core/buildPlan";
@@ -28,6 +28,8 @@
   import Seg from "../ui/Seg.svelte";
   import Stat from "../ui/Stat.svelte";
   import PageHead from "../ui/PageHead.svelte";
+  import { nextStep } from "../nextStep.svelte";
+  import EmptyNote from "../ui/EmptyNote.svelte";
   import HelpMark from "../ui/HelpMark.svelte";
   import { matches, type Column } from "../ui/table";
   import { marketUrl, wikiUrl } from "../backend";
@@ -45,6 +47,8 @@
   import Vessel from "../ui/Vessel.svelte";
 
   let { model, masteryRank = null, wishlist = $bindable([]), foundryReady = [] }: { model: Model; masteryRank?: number | null; wishlist?: string[]; foundryReady?: [string, number][] } = $props();
+  /** Why nothing counts as mastered or owned, and the one step (core/emptyWhy.ts): no 0 of 794 and no "easiest next" from an empty collection. Null once an inventory was read. */
+  const why = $derived(nextStep.why("mastery", model));
   // Things you only have to level: in your arsenal, built and waiting in the Foundry, or building.
   let now = $state(Date.now());
   $effect(() => whileShownEvery("mastery", 60_000, () => (now = Date.now()), () => now));
@@ -134,9 +138,6 @@
   const pts = (rs: MasteryRow[]) => rs.reduce((n, r) => n + r.points, 0);
   const levelRows = $derived(open.filter((r) => r.acq.difficulty === 0));
   const easyRows = $derived(open.filter((r) => r.acq.difficulty >= 1 && r.acq.difficulty <= 2));
-  /** Easiest first; among equally easy things, the one you're closest to having, then the most mastery. */
-  const effortOrder = (r: MasteryRow) => r.acq.difficulty * 100_000 + (r.partsTotal ? (1 - r.partsOwned / r.partsTotal) * 50_000 : 50_000) - r.points;
-
 
   const columns: Column<MasteryRow>[] = [
     { key: "name", label: "Item", value: (r) => r.name, defaultDesc: false, cell: nameCell, width: "min(19rem, 24%)" },
@@ -248,20 +249,21 @@
   </div>
 {/snippet}
 
+<!-- With no inventory read, no figures and no rings: they would count an empty collection as yours. -->
+{#snippet band()}
+  {#if masteryRank != null}
+    <Stat label="Your rank" tone="gold" note={`${rankLabel(masteryRank)} from ${rankThreshold(masteryRank).toLocaleString("en")} · ${rankLabel(masteryRank + 1)} at ${rankThreshold(masteryRank + 1).toLocaleString("en")} total mastery`} title={`${rankLabel(masteryRank + 1)} takes ${(rankThreshold(masteryRank + 1) - rankThreshold(masteryRank)).toLocaleString("en")} mastery more than ${rankLabel(masteryRank)}. The game doesn't say how far into the rank you are, so the figures below are what's left to earn, not what's left to the next rank.`}>{rankLabel(masteryRank)}</Stat>
+  {/if}
+  <!-- The Codex as a whole: what you've mastered of everything that gives mastery, as the All ring counts it. -->
+  <Stat label="Mastered" note={`of ${codex.total.toLocaleString("en")} things that give mastery`}><span class="codex"><Vessel key="mastery.codex" value={codex.mastered} max={codex.total} label="Mastered of everything that gives mastery">{#snippet figure(n)}<span class="cfig">{Math.round(n).toLocaleString("en")}</span>{/snippet}</Vessel></span></Stat>
+  <Stat label="Ranking up" note={`${things(levelRows.length)} in your arsenal, not yet at max rank`}><GameIcon name="mastery" size={30} /><Count value={pts(levelRows)} /></Stat>
+  <Stat label="Easy to get" note={`${things(easyRows.length)}: buy and build, or an easy boss`}><GameIcon name="mastery" size={30} /><Count value={pts(easyRows)} /></Stat>
+  <Stat label="Left to master" tone="dim" note={`${things(open.length)} you can still get`}><GameIcon name="mastery" size={30} /><Count value={pts(open)} /></Stat>
+{/snippet}
+{#snippet hero()}<CodexRings {rings} {lit} onpick={pickRing} all={{ onpick: () => { ring = null; category = "all"; }, action: "Click to show every kind" }} action={(r) => (lit === r.group ? "Click to show every kind" : `Click to show only ${r.label.toLowerCase()} left to master`)} line={nextLine} />{/snippet}
 <div class="page"><div class="page-inner">
-  <PageHead title="Mastery" help={{ band: "mastery.band", hero: "mastery.codex" }} brief={view === "plat" ? "What platinum buys toward mastery." : view === "adversary" ? "Every Kuva, Tenet and Coda weapon." : "What's left to master, easiest first."} blurb={view === "plat" ? "What platinum gets you that you haven’t mastered, cheapest first." : view === "adversary" ? "Every Kuva, Tenet and Coda weapon: which you hold and have mastered, and what going for one takes." : "Everything you haven’t mastered, easiest first."}>
-    {#snippet band()}
-      {#if masteryRank != null}
-        <Stat label="Your rank" tone="gold" note={`${rankLabel(masteryRank)} from ${rankThreshold(masteryRank).toLocaleString("en")} · ${rankLabel(masteryRank + 1)} at ${rankThreshold(masteryRank + 1).toLocaleString("en")} total mastery`} title={`${rankLabel(masteryRank + 1)} takes ${(rankThreshold(masteryRank + 1) - rankThreshold(masteryRank)).toLocaleString("en")} mastery more than ${rankLabel(masteryRank)}. The game doesn't say how far into the rank you are, so the figures below are what's left to earn, not what's left to the next rank.`}>{rankLabel(masteryRank)}</Stat>
-      {/if}
-      <!-- The Codex as a whole: what you've mastered of everything that gives mastery, as the All ring counts it. -->
-      <Stat label="Mastered" note={`of ${codex.total.toLocaleString("en")} things that give mastery`}><span class="codex"><Vessel key="mastery.codex" value={codex.mastered} max={codex.total} label="Mastered of everything that gives mastery">{#snippet figure(n)}<span class="cfig">{Math.round(n).toLocaleString("en")}</span>{/snippet}</Vessel></span></Stat>
-      <Stat label="Ranking up" note={`${things(levelRows.length)} in your arsenal, not yet at max rank`}><GameIcon name="mastery" size={30} /><Count value={pts(levelRows)} /></Stat>
-      <Stat label="Easy to get" note={`${things(easyRows.length)}: buy and build, or an easy boss`}><GameIcon name="mastery" size={30} /><Count value={pts(easyRows)} /></Stat>
-      <Stat label="Left to master" tone="dim" note={`${things(open.length)} you can still get`}><GameIcon name="mastery" size={30} /><Count value={pts(open)} /></Stat>
-    {/snippet}
-    {#snippet hero()}<CodexRings {rings} {lit} onpick={pickRing} all={{ onpick: () => { ring = null; category = "all"; }, action: "Click to show every kind" }} action={(r) => (lit === r.group ? "Click to show every kind" : `Click to show only ${r.label.toLowerCase()} left to master`)} line={nextLine} />{/snippet}
-  </PageHead>
+  <PageHead title="Mastery" help={{ band: "mastery.band", hero: "mastery.codex" }} brief={view === "plat" ? "What platinum buys toward mastery." : view === "adversary" ? "Every Kuva, Tenet and Coda weapon." : "What's left to master, easiest first."} blurb={view === "plat" ? "What platinum gets you that you haven’t mastered, cheapest first." : view === "adversary" ? "Every Kuva, Tenet and Coda weapon: which you hold and have mastered, and what going for one takes." : "Everything you haven’t mastered, easiest first."} band={why ? undefined : band} hero={why ? undefined : hero} />
+  {#if why}<EmptyNote {why} />{/if}
 
   <!-- The page's two modes as tabs, then the filters: the box first, the kind, the rest folded. -->
   <div class="views"><Tabs bind:value={view} label="Mastery view" options={[{ v: "effort", label: "Easiest first", title: "Everything you haven't mastered, by how hard it is to get" }, { v: "plat", label: "Buy with plat", title: "What platinum gets you, cheapest first: the parts or items to buy, with a buy order a click away" }, { v: "adversary", label: "Adversary weapons", title: "Every Kuva, Tenet and Coda weapon: held, mastered or still to get, the mods each adversary takes and where to start" }]} /></div>
