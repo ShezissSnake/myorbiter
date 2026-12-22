@@ -267,3 +267,42 @@ test("these already held: trade tax from the market's rarity, matching by path, 
   assert.equal(provenSpare(ctx(m), "set", set, null, null)?.kept, "one set to build and master");
   assert.equal(taxEach(m, "set", set), 8000);
 });
+
+/** Rauta Prime as the catalog lists it: its parts under the paths it gives them. */
+const RAUTA_PARTS = ["Blueprint", "Barrel", "Receiver", "Stock"];
+const rautaListed = () => cat(RAUTA, "Rauta Prime", "Primary", { masterable: true, isPrime: true, components: RAUTA_PARTS.map((p) => ({ uniqueName: `${RAUTA}${p}`, name: p, ducats: 45, itemCount: 1 })) } as Partial<CatalogItem>);
+const rautaModel = (inventory: InventoryRow[], catalog: CatalogItem[] = [rautaListed()]) =>
+  buildModel({ observed_at: Math.floor(NOW / 1000) - 600, inventory: [inv(LATO, "Lato Prime", "weapon", 1, { mastered: true }), ...inventory], catalog: [cat(LATO, "Lato Prime", "Secondary", { masterable: true }), ...catalog], relics: [], prices: { prices: { "Rauta Prime Barrel": 10 }, trade_rate: { "Rauta Prime Barrel": [5, 7, ""] } } } as unknown as Bundle);
+
+test("a held Prime part under a path the catalog doesn't list, named as a listed part, isn't let go by hand", () => {
+  // warframe.market lists the barrel under a path the catalog doesn't have (a new update's), with
+  // the name of the part the catalog lists under its own path: the copies held there can't be
+  // placed, so neither the copy kept to build Rauta Prime nor any other goes by hand.
+  const NEW_BARREL = "/Lotus/Weapons/Tenno/LongGuns/PrimeRauta/PrimeRautaBarrelNew";
+  const barrel: MarketItem = { id: "nbarrel", slug: "rauta_prime_barrel", gameRef: NEW_BARREL, name: "Rauta Prime Barrel", maxRank: null, subtypes: null, tags: ["prime", "component", "weapon"] };
+  const c = ctx(rautaModel([inv(NEW_BARREL, "Prime Rauta Barrel New", "prime_part", 3)]));
+  for (const quantity of [1, 3]) {
+    const g = guardListing({ ...c, index: indexItems([barrel]) }, { item: barrel, rank: null, subtype: null, quantity, platinum: 20, manual: true });
+    assert.match(!g.ok ? g.why : "", /MyOrbiter can.t place this Prime item/, `${quantity} by hand`);
+  }
+  const auto = guardListing({ ...c, index: indexItems([barrel]) }, { item: barrel, rank: null, subtype: null, quantity: 1, platinum: 20 });
+  assert.equal(auto.ok, false);
+  const now = spareNow({ ...c, index: indexItems([barrel]) }, barrel, null, null, []);
+  assert.deepEqual([now?.free, now?.kept], [0, UNPLACED_PRIME]);
+  // Copies under the catalog's own path as well: the part rule counts them, as before.
+  const both = { ...ctx(rautaModel([inv(NEW_BARREL, "Prime Rauta Barrel New", "prime_part", 1), inv(`${RAUTA}Barrel`, "Rauta Prime Barrel", "prime_part", 4)])), index: indexItems([barrel]) };
+  const ok = guardListing(both, { item: barrel, rank: null, subtype: null, quantity: 3, platinum: 20, manual: true });
+  assert.match(ok.ok ? ok.audit : ok.why, /kept: the copy to build Rauta Prime \(prime part rule\)/);
+  assert.equal(guardListing(both, { item: barrel, rank: null, subtype: null, quantity: 4, platinum: 20, manual: true }).ok, false, "the copy kept to build never goes");
+});
+
+test("a new Prime blueprint whose path is a listed item's own blueprint path goes by hand up to what's held, as before", () => {
+  const NEWP = "/Lotus/Weapons/Tenno/LongGuns/PrimeExample/PrimeExampleRifle";
+  const bp: MarketItem = { id: "nbp", slug: "example_prime_blueprint", gameRef: `${NEWP}Blueprint`, name: "Example Prime Blueprint", maxRank: null, subtypes: null, tags: ["prime", "blueprint", "weapon"] };
+  const m = rautaModel([inv(`${NEWP}Blueprint`, "Prime Example Rifle Blueprint", "prime_part", 2)], [cat(NEWP, "Example Prime", "Primary", { masterable: true, isPrime: true })]);
+  const c = { ...ctx(m), index: indexItems([bp]) };
+  const g = guardListing(c, { item: bp, rank: null, subtype: null, quantity: 2, platinum: 20, manual: true });
+  assert.equal(g.ok, true, g.ok ? "" : g.why);
+  assert.match(!guardListing(c, { item: bp, rank: null, subtype: null, quantity: 3, platinum: 20, manual: true }).ok ? (guardListing(c, { item: bp, rank: null, subtype: null, quantity: 3, platinum: 20, manual: true }) as { why: string }).why : "", /You hold 2/);
+  assert.equal(guardListing(c, { item: bp, rank: null, subtype: null, quantity: 1, platinum: 20 }).ok, false, "nothing automatic: no keep rule");
+});

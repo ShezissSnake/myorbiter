@@ -754,9 +754,13 @@ function componentPathsOf(m: Model): Set<string> {
  * name. One it doesn't is a new update's, before the catalog has it.
  */
 export function inItemCatalog(m: Model, it: MarketItem): boolean {
-  const ref = it.gameRef;
-  if (ref && (m.catalogByUnique.has(ref) || m.catalogByUnique.has(ref.replace(/Blueprint$/, "")) || componentPathsOf(m).has(ref))) return true;
+  if (it.gameRef && placedByPath(m, it.gameRef)) return true;
   return m.catalogNames.has(it.name) || m.partByName.has(it.name);
+}
+
+/** Whether the item catalog lists a game path: as an item, an item's own blueprint, or a component. */
+export function placedByPath(m: Model, ref: string): boolean {
+  return m.catalogByUnique.has(ref) || m.catalogByUnique.has(ref.replace(/Blueprint$/, "")) || componentPathsOf(m).has(ref);
 }
 
 /**

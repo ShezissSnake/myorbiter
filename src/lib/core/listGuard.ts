@@ -3,7 +3,7 @@
 // from the inventory as it is now, whatever path asked (the spares plan, the listing form, Orders,
 // the last-copy timer), and refuses anything it can't prove is spare. Pure: the store sends or
 // doesn't, and writes the line it returns to the log.
-import { KIND_LABEL, ducatWorth, ducatsBeat, freeToList, inItemCatalog, kindOfItem, neverHeld, neverNames, neverWhy, platToBeat, provenSpare, type Listed, type SpareContext } from "./bulk";
+import { KIND_LABEL, ducatWorth, ducatsBeat, freeToList, inItemCatalog, kindOfItem, neverHeld, neverNames, neverWhy, placedByPath, platToBeat, provenSpare, type Listed, type SpareContext } from "./bulk";
 import { heldFor, type MarketItem } from "./market";
 import { baseId, type Model } from "./model";
 import { legendaryArcaneShort, rivenShort } from "./tradeRules";
@@ -132,9 +132,12 @@ export interface SpareNow {
 /**
  * A Prime part or set MyOrbiter can't place (one a new update added, before the item catalog lists
  * it): it can't tell the copies kept to build it, so none go by hand either, rather than every
- * copy held. One the catalog lists goes by hand as before.
+ * copy held. One the catalog lists goes by hand as before. Copies held under a path the catalog
+ * doesn't list can't be placed either, whatever the item's name: a new part named as a listed one
+ * (the catalog has the old path) would otherwise go by hand to the last copy, the one kept to build.
  */
-const unplacedPrime = (m: Model, item: MarketItem) => !!item.tags?.includes("prime") && !inItemCatalog(m, item);
+const unplacedPrime = (m: Model, item: MarketItem) => !!item.tags?.includes("prime") && (!inItemCatalog(m, item) || heldUnplaced(m, item));
+const heldUnplaced = (m: Model, item: MarketItem) => !!item.gameRef && (m.inventoryByBase.get(item.gameRef) ?? []).some((r) => r.quantity > 0) && !placedByPath(m, item.gameRef);
 export const UNPLACED_PRIME = "MyOrbiter can't place this Prime item (a new one the item catalog doesn't list yet), so it can't count the copies kept to build it";
 
 /**
