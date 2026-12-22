@@ -9,7 +9,7 @@
   const step = $derived(why.step && nextStep.can(why.step) ? why.step : null);
 </script>
 
-<div class="why" class:bare role="status" data-empty-step={why.step ?? "none"}>
+<div class="why" class:bare data-empty-step={why.step ?? "none"}>
   <p>{why.words}</p>
   {#if step}<button type="button" class="stamp" onclick={() => nextStep.take(step)}>{STEP_LABEL[step]}</button>{/if}
 </div>

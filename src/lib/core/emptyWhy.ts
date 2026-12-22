@@ -30,6 +30,12 @@ export type ReadState = {
   fullMode: boolean | null;
   /** Why there's no TennoScope here: a console player, or macOS. Null on a PC. */
   without: "console" | "mac" | null;
+  /**
+   * TennoScope's reads are failing (a `readerFault`, core/readerFault.ts: no bridge, no sign-in
+   * found, a failed step, its copy missing): Sync would fail the same way, so the panel, which
+   * says why, is the step.
+   */
+  failing: boolean;
 };
 
 /** The page's reason and its one step (null: no button, nothing the player can do here). */
@@ -57,6 +63,9 @@ export const STEP_LABEL: Record<EmptyStep, string> = { tennoscope: "Open the Ten
 function reason(s: ReadState): EmptyWhy {
   if (s.without === "console") return { words: "TennoScope only reads Warframe on a PC, so your inventory isn't read on a console.", step: null };
   if (s.without === "mac") return { words: "TennoScope, which reads your inventory from the game, doesn't run on macOS.", step: null };
+  if (s.failing) return { words: "TennoScope can't read your inventory right now: the TennoScope panel says why, and what to do.", step: "tennoscope" };
+  // An inventory read, but no item list to show it with.
+  if (!s.nothingRead) return { words: "TennoScope's item data isn't there, so what you hold can't be shown: the TennoScope panel says why.", step: "tennoscope" };
   const data = s.noItems ? "TennoScope hasn't written its data yet. " : "";
   if (s.fullMode === false) return { words: `${data}Full mode is off, so TennoScope doesn't read your inventory: it's turned on in the TennoScope panel, beside what it means for your account.`, step: "tennoscope" };
   if (s.fullMode === null) return { words: `${data}TennoScope isn't running, or hasn't said whether it reads your inventory: the TennoScope panel says why, and what to do.`, step: "tennoscope" };
@@ -74,4 +83,4 @@ export function emptyWhy(page: EmptyPage, s: ReadState): EmptyWhy | null {
 }
 
 /** A list's own empty text under a page's note, which already says why: no second copy of the reason. */
-export const SEE_ABOVE = "Nothing to show until your inventory is read: why, and what to do, is above.";
+export const SEE_ABOVE = "Nothing to show here yet: why, and what to do, is said above.";

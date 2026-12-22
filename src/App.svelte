@@ -2837,6 +2837,8 @@
   $effect(() => {
     nextStep.fullMode = ts.report ? ts.report.setup.access_mode === "full" : null;
     nextStep.without = onConsole ? "console" : tsUnsupported ? "mac" : null;
+    // A fault the sidebar says (not a clock or version mismatch): the read itself isn't working.
+    nextStep.failing = !!fault?.sidebar;
   });
 
   // A read that fails keeps what was loaded on screen (the pages stay as they are, with a note

@@ -10,13 +10,13 @@ const root = join(import.meta.dirname, "..");
 const src = (f: string) => readFileSync(join(root, f), "utf8");
 
 const PAGES = Object.keys(EMPTY_LEAD) as EmptyPage[];
-const read: ReadState = { nothingRead: false, noItems: false, fullMode: true, without: null };
-const overlay: ReadState = { nothingRead: true, noItems: false, fullMode: false, without: null };
-const fullNotYet: ReadState = { nothingRead: true, noItems: false, fullMode: true, without: null };
-const noReport: ReadState = { nothingRead: true, noItems: false, fullMode: null, without: null };
-const noData: ReadState = { nothingRead: true, noItems: true, fullMode: false, without: null };
-const console_: ReadState = { nothingRead: true, noItems: false, fullMode: null, without: "console" };
-const mac: ReadState = { nothingRead: true, noItems: false, fullMode: null, without: "mac" };
+const read: ReadState = { nothingRead: false, noItems: false, fullMode: true, without: null, failing: false };
+const overlay: ReadState = { nothingRead: true, noItems: false, fullMode: false, without: null, failing: false };
+const fullNotYet: ReadState = { nothingRead: true, noItems: false, fullMode: true, without: null, failing: false };
+const noReport: ReadState = { nothingRead: true, noItems: false, fullMode: null, without: null, failing: false };
+const noData: ReadState = { nothingRead: true, noItems: true, fullMode: false, without: null, failing: false };
+const console_: ReadState = { nothingRead: true, noItems: false, fullMode: null, without: "console", failing: false };
+const mac: ReadState = { nothingRead: true, noItems: false, fullMode: null, without: "mac", failing: false };
 
 test("an inventory read and item data: no reason, the page shows what it holds", () => {
   for (const p of PAGES) assert.equal(emptyWhy(p, read), null, p);
@@ -43,11 +43,27 @@ test("no report (TennoScope not running, or a build that doesn't say): the Tenno
   assert.match(w.words, /isn't running/);
 });
 
-test("no item data at all is said too, and stays a reason even with something read", () => {
+test("no item data at all is said too; with an inventory read, the words say the item data is missing, not the read", () => {
   const w = emptyWhy("arcanes", noData)!;
   assert.match(w.words, /hasn't written its data yet/);
   assert.equal(w.step, "tennoscope");
-  assert.ok(emptyWhy("arcanes", { ...read, noItems: true }), "no catalog: nothing on the page is true");
+  const r = emptyWhy("arcanes", { ...read, noItems: true })!;
+  assert.match(r.words, /TennoScope's item data isn't there, so what you hold can't be shown: the TennoScope panel says why\.$/);
+  assert.doesNotMatch(r.words, /hasn't read|Sync|Full mode/);
+  assert.equal(r.step, "tennoscope");
+});
+
+test("Full mode on and TennoScope's reads failing: not Sync (it would fail the same way), the panel that says why", () => {
+  for (const s of [fullNotYet, noReport, { ...read, noItems: true }]) {
+    const w = emptyWhy("mastery", { ...s, failing: true })!;
+    assert.equal(w.step, "tennoscope");
+    assert.match(w.words, /TennoScope can't read your inventory right now: the TennoScope panel says why, and what to do\.$/);
+    assert.doesNotMatch(w.words, /Sync/);
+  }
+  // A read on screen and item data: the page as it is, failing or not (the banner says the fault).
+  assert.equal(emptyWhy("mastery", { ...read, failing: true }), null);
+  // The app hands the fault over: one the sidebar says, not a clock or version mismatch.
+  assert.match(src("src/App.svelte"), /nextStep\.failing = !!fault\?\.sidebar;/);
 });
 
 test("a console or macOS: the reason, and no button (nothing the player can do there)", () => {
@@ -71,7 +87,7 @@ test("each page's words: its own lead, then the reason; one sentence each, no un
     planner: /^No relics to plan with yet\./,
   };
   for (const p of PAGES) {
-    for (const s of [overlay, fullNotYet, noReport, console_, mac]) {
+    for (const s of [overlay, fullNotYet, noReport, console_, mac, noData, { ...fullNotYet, failing: true }, { ...read, noItems: true }]) {
       const w = emptyWhy(p, s)!;
       assert.match(w.words, want[p], p);
       assert.ok(w.words.startsWith(`${EMPTY_LEAD[p]}. `), p);
@@ -112,6 +128,9 @@ test("every page that can stand empty asks the rule, and draws its words with th
   assert.match(src("src/lib/tabs/Inventory.svelte"), /empty=\{emptyWhy \? SEE_ABOVE : emptyText\("Nothing in your inventory yet/);
   assert.match(src("src/lib/tabs/Sets.svelte"), /empty=\{why && \(mode !== "save" \|\| saveOn\) \? SEE_ABOVE/);
   assert.match(SEE_ABOVE, /above/);
+  assert.doesNotMatch(SEE_ABOVE, /inventory is read/, "true in the item-data case too");
+  // A plain element: a page's state, not an announcement each time a page is drawn.
+  assert.doesNotMatch(src("src/lib/ui/EmptyNote.svelte"), /role=/);
   // Browse, Table and Showcase draw the reason in place of the plain empty text.
   for (const f of ["Browse", "Table", "Showcase"]) assert.match(src(`src/lib/ui/${f}.svelte`), /<EmptyNote \{why\} bare \/>/, f);
 });

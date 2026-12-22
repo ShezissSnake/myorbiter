@@ -15,6 +15,8 @@ class NextStep {
    * empty page's words change the moment TennoScope's mode does.
    */
   fullMode = $state<boolean | null>(null);
+  /** TennoScope's reads are failing (set by the app from its `fault`, core/readerFault.ts). */
+  failing = $state(false);
   private steps: Partial<Record<EmptyStep, () => void>> = {};
   /** What each step does, from the app. */
   provide(steps: Partial<Record<EmptyStep, () => void>>) {
@@ -29,7 +31,7 @@ class NextStep {
   }
   /** Where reading stands for this model, for the rule. */
   state(model: Model): ReadState {
-    return { nothingRead: noInventoryRead(model), noItems: model.catalogByUnique.size === 0, fullMode: this.fullMode, without: this.without };
+    return { nothingRead: noInventoryRead(model), noItems: model.catalogByUnique.size === 0, fullMode: this.fullMode, without: this.without, failing: this.failing };
   }
   /** `page`'s reason and step for this model; null once there is something true to show. */
   why(page: EmptyPage, model: Model): EmptyWhy | null {
