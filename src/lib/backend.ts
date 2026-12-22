@@ -1023,7 +1023,7 @@ function adviceOf(raw: unknown, base: AdviceSettings): AdviceSettings {
     minPlat: numIn(r.minPlat, 0, 100_000, base.minPlat),
     slowBelow: numIn(r.slowBelow, 0, 10_000, base.slowBelow),
     squad: Math.round(numIn(r.squad, 1, 4, base.squad)),
-    maxMissing: Math.round(numIn(r.maxMissing, 0, 50, base.maxMissing)),
+    maxMissing: Math.min(4, Math.max(1, Math.round(numIn(r.maxMissing, 0, 50, base.maxMissing)))), // Planner's choices: 1 to 4 parts away
     vosforLens: r.vosforLens === "market" ? "market" : "need",
   } as AdviceSettings;
 }

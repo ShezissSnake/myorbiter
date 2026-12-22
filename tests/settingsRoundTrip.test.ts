@@ -268,3 +268,13 @@ test("the Watching column's fissure choice is taken on no trust: a part that isn
   // A valid part is kept beside one that isn't.
   assert.deepEqual(await load({ ...good, eras: 5 }), { ...good, eras: [] });
 });
+
+test("a saved \"How close\" outside the Planner's choices (1 to 4 parts away) loads as the nearest one", async () => {
+  const file = full();
+  for (const [saved, loads] of [[0, 1], [5, 4], [50, 4], [2, 2]] as const) {
+    stored.set("orbiter-settings", JSON.stringify({ ...file, advice: { ...file.advice, maxMissing: saved } }));
+    const loaded = await loadSettings();
+    assert.equal(loaded.advice.maxMissing, loads, `saved ${saved}`);
+    assert.deepEqual(json({ ...loaded, advice: null }), json({ ...file, advice: null }), "nothing else changed");
+  }
+});
