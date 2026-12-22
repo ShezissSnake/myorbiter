@@ -43,12 +43,14 @@ pub struct CardRead<'a> {
     pub screen: (u32, u32),
 }
 
-/// orbiter's switch: `Some(true)` on, `Some(false)` off, `None` when orbiter has said nothing.
+/// orbiter's switch, as the program this runs in reports it (`host`): `Some(true)` on,
+/// `Some(false)` off, `None` when orbiter has said nothing.
 pub fn switch() -> Option<bool> {
-    switch_in(crate::orbiter_bridge::overlay_prefs().as_ref())
+    crate::host::keep_card_pictures()
 }
 
-fn switch_in(prefs: Option<&serde_json::Value>) -> Option<bool> {
+/// The switch in orbiter's overlay settings as read from its file.
+pub fn switch_in(prefs: Option<&serde_json::Value>) -> Option<bool> {
     prefs?.get(SWITCH_KEY)?.as_bool()
 }
 

@@ -139,6 +139,15 @@ pub fn overlay_enabled(kind: &str) -> bool {
     enabled_in(overlay_prefs().as_ref(), kind)
 }
 
+/// What the game watcher asks of TennoScope, answered from orbiter's files.
+pub struct OrbiterHost;
+
+impl crate::host::Host for OrbiterHost {
+    fn keep_card_pictures(&self) -> Option<bool> {
+        crate::reward_cards::switch_in(overlay_prefs().as_ref())
+    }
+}
+
 fn enabled_in(prefs: Option<&serde_json::Value>, kind: &str) -> bool {
     prefs
         .and_then(|p| p.get(kind))

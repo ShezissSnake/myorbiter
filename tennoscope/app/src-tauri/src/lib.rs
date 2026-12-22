@@ -32,6 +32,7 @@ use warframe_acquisition::LinuxProc as GameMemory;
 use warframe_acquisition::WindowsProc as GameMemory;
 
 mod access;
+mod host;
 #[cfg(target_os = "linux")]
 pub mod linux_renderer;
 pub mod market_account;
@@ -2204,6 +2205,8 @@ fn hide_reward_overlay(app: AppHandle) {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    // Before anything reads a reward card: the game watcher asks orbiter's switches through it.
+    host::install(Box::new(orbiter_bridge::OrbiterHost));
     // Thread panics otherwise die in whatever terminal spawned the dev server; the log is
     // where a silent overlay gets diagnosed, so a panic anywhere is an error there too.
     {
