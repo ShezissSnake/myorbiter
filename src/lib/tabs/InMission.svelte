@@ -195,7 +195,7 @@
     <div class="rc-art" use:info={c.name}><Art file={model.imageOf(c.name)} size={136} fallback={/Blueprint$/.test(c.name) ? "foundry" : null} /></div>
     <h3 class="rc-name" title={c.name}>{c.name}</h3>
     <div class="rc-val">
-      {#if c.price != null}<span title={c.priceIsYours ? "What a Forma Blueprint is worth to you (Settings → Fissures)" : cards?.prices?.[c.name] != null ? "Its price on warframe.market, as TennoScope's overlay shows it" : "Its daily median on warframe.market"}><P v={c.price} /></span>{:else}<span class="dim small" title="Not traded on warframe.market">no price</span>{/if}
+      {#if c.price != null}<span title={c.priceIsYours ? "What a Forma Blueprint is worth to you (Settings → Fissures)" : c.priceIsLive ? "Its price on warframe.market, as TennoScope's overlay shows it" : "Its daily median on warframe.market"}><P v={c.price} /></span>{:else}<span class="dim small" title="Not traded on warframe.market">no price</span>{/if}
       {#if c.ducats}<span title="Ducats at a Ducat Kiosk"><P v={c.ducats} d /></span>{/if}
     </div>
     <div class="rc-marks">

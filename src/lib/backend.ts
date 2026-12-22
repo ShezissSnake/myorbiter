@@ -1022,7 +1022,8 @@ function adviceOf(raw: unknown, base: AdviceSettings): AdviceSettings {
     platPerDucat: numIn(r.platPerDucat, 0, 100, 0) > 0 ? (r.platPerDucat as number) : base.platPerDucat,
     minPlat: numIn(r.minPlat, 0, 100_000, base.minPlat),
     slowBelow: numIn(r.slowBelow, 0, 10_000, base.slowBelow),
-    squad: Math.round(numIn(r.squad, 1, 4, base.squad)),
+    // The page's choices are solo (1) or a squad of four (4); a hand-edited 2 or 3 would split the pages from Sell spares.
+    squad: numIn(r.squad, 1, 4, base.squad) > 1 ? 4 : 1,
     maxMissing: Math.round(numIn(r.maxMissing, 0, 50, base.maxMissing)),
     vosforLens: r.vosforLens === "market" ? "market" : "need",
   } as AdviceSettings;

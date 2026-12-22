@@ -5,6 +5,8 @@
   import { sideways } from "./sideways";
   import { roving } from "./roving";
   import NoMatch from "./NoMatch.svelte";
+  import EmptyNote from "./EmptyNote.svelte";
+  import type { EmptyWhy } from "../core/emptyWhy";
   import { inView, progressive } from "../progress.svelte";
 
   let {
@@ -14,6 +16,7 @@
     sort = $bindable(),
     detail,
     empty = "Nothing matches these filters.",
+    why = null,
     limit = 50,
     tint,
     clear = null,
@@ -27,6 +30,8 @@
     sort: { key: string; desc: boolean };
     detail?: Snippet<[T]>;
     empty?: string;
+    /** Why the table has nothing true to show, and its one step (core/emptyWhy.ts): in place of `empty` while it's empty. */
+    why?: EmptyWhy | null;
     limit?: number;
     /** A row's era colour (table.ts, eraTint): drawn as a faint wash (app.css, .era-wash). */
     tint?: (r: T) => string | null;
@@ -122,7 +127,7 @@
           <tr class="detail"><td colspan={columns.length + 1}>{@render detail(r)}</td></tr>
         {/if}
       {:else}
-        <tr><td class="nothing" colspan={columns.length + (detail ? 1 : 0)}>{#if clear}<NoMatch {clear} />{:else}{empty}{/if}</td></tr>
+        <tr><td class="nothing" colspan={columns.length + (detail ? 1 : 0)}>{#if clear}<NoMatch {clear} />{:else if why}<EmptyNote {why} bare />{:else}{empty}{/if}</td></tr>
       {/each}
     </tbody>
   </table>
