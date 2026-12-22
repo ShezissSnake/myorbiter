@@ -170,7 +170,7 @@
     { key: "name", label: "Set", value: (r) => r.name, defaultDesc: false, cell: nameCell },
     { key: "held", label: "Saved", value: heldOf, align: "right", title: "Parts you hold toward the set, waiting instead of being sold" },
     { key: "left", label: "To get", value: leftOf, align: "right", defaultDesc: false, title: "Parts still missing" },
-    { key: "cracks", label: "Cracks", value: (r) => easeOf(r).cracks, align: "right", cell: cracksCell, defaultDesc: false, title: "About how many relic cracks finish it: each missing part at the best chance you can crack for it (your best copy, or an intact relic that still drops). Blank: a part comes from no relic you can crack" },
+    { key: "cracks", label: "Cracks", value: (r) => easeOf(r).cracks, align: "right", cell: cracksCell, defaultDesc: false, title: "About how many relic cracks finish it: each missing part at the best chance you can crack for it (your best copy, an intact relic that still drops, or one Varzia sells). Blank: a part comes from no relic you can crack" },
     { key: "odds", minor: true, label: "Your relics", value: (r) => easeOf(r).odds, align: "right", cell: oddsCell, title: "The chance the relics you hold finish it, cracking each copy once" },
     { key: "missingParts", label: "Still to get, and from", value: (r) => saveOf(r).missing.map((x) => x.name).join(", "), cell: toGetCell },
     { key: "setPrice", label: "Set price", value: (r) => saveOf(r).setPrice, align: "right", cell: setPriceCell },

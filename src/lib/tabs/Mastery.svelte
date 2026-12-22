@@ -6,7 +6,7 @@
   import Tabs from "../ui/Tabs.svelte";
   import { info } from "../hover.svelte";
   import type { Model } from "../core/model";
-  import { masteryRows, type MasteryRow } from "../core/views";
+  import { effortOrder, masteryRows, type MasteryRow } from "../core/views";
   import { missingChip, missingChipTip, switchCounts, viewRows } from "./masteryList";
   import { METHOD_LABEL, rankLabel, rankThreshold } from "../core/acquire";
   import { readyTag } from "../core/buildPlan";
@@ -134,8 +134,6 @@
   const pts = (rs: MasteryRow[]) => rs.reduce((n, r) => n + r.points, 0);
   const levelRows = $derived(open.filter((r) => r.acq.difficulty === 0));
   const easyRows = $derived(open.filter((r) => r.acq.difficulty >= 1 && r.acq.difficulty <= 2));
-  /** Easiest first; among equally easy things, the one you're closest to having, then the most mastery. */
-  const effortOrder = (r: MasteryRow) => r.acq.difficulty * 100_000 + (r.partsTotal ? (1 - r.partsOwned / r.partsTotal) * 50_000 : 50_000) - r.points;
 
 
   const columns: Column<MasteryRow>[] = [

@@ -194,6 +194,8 @@
     {/snippet}
   </PageHead>
 
+
+  <p class="dim small floor">Worth selling counts a trade of {minPlat}p or more (set on Prime parts). Sell spares lists only what is at or over its own minimum, Never under, so a mod between the two is counted here and not listed there.</p>
   {#snippet filters()}
   <input type="search" aria-label="Filter mods by name" title="Shows only what matches what you type" placeholder="Filter mods…" bind:value={query} />
   <select bind:value={rarity} aria-label="Rarity" title="Only one rarity">
@@ -213,6 +215,7 @@
 </div></div>
 
 <style>
+  .floor { margin: .4rem 0 .6rem; }
   .flush { margin-left: 0; }
   .have { display: flex; align-items: baseline; gap: .5rem; }
   .qty { font-size: 1.45rem; }

@@ -46,6 +46,22 @@ export function partsWorthSelling(rows: PartRow[], advice: DucatOptions): WorthI
 }
 
 /**
+ * Prime parts: the loose spare copies (not going out inside a whole set) that are better traded to
+ * Baro for ducats than sold, at your ducat rate: the ones Worth selling leaves out. A row marked
+ * "Set" can have loose copies too, so they are counted here as well.
+ */
+export function partsForDucats(rows: PartRow[], advice: DucatOptions): { name: string; copies: number; ducats: number }[] {
+  const out: { name: string; copies: number; ducats: number }[] = [];
+  for (const r of rows) {
+    const loose = r.spare - r.inSets;
+    if (loose <= 0) continue;
+    if (decide(r.price, r.ducats, r.tradesPerDay, advice, loose).verdict !== "ducats") continue;
+    out.push({ name: r.name, copies: loose, ducats: r.ducats * loose });
+  }
+  return out;
+}
+
+/**
  * Mods: the spare copies (beyond your best and one to give away) of tradable mods that sell at least
  * once a day, as Sell spares lists them, and only where they're worth a trade. Rivens go
  * under everything else on Inventory.
