@@ -63,9 +63,9 @@ export const STEP_LABEL: Record<EmptyStep, string> = { tennoscope: "Open the Ten
 function reason(s: ReadState): EmptyWhy {
   if (s.without === "console") return { words: "TennoScope only reads Warframe on a PC, so your inventory isn't read on a console.", step: null };
   if (s.without === "mac") return { words: "TennoScope, which reads your inventory from the game, doesn't run on macOS.", step: null };
-  if (s.failing) return { words: "TennoScope can't read your inventory right now: the TennoScope panel says why, and what to do.", step: "tennoscope" };
-  // An inventory read, but no item list to show it with.
+  // An inventory read, but no item list to show it with (a failing catalog is a fault too, said so).
   if (!s.nothingRead) return { words: "TennoScope's item data isn't there, so what you hold can't be shown: the TennoScope panel says why.", step: "tennoscope" };
+  if (s.failing) return { words: "TennoScope can't read your inventory right now: the TennoScope panel says why, and what to do.", step: "tennoscope" };
   const data = s.noItems ? "TennoScope hasn't written its data yet. " : "";
   if (s.fullMode === false) return { words: `${data}Full mode is off, so TennoScope doesn't read your inventory: it's turned on in the TennoScope panel, beside what it means for your account.`, step: "tennoscope" };
   if (s.fullMode === null) return { words: `${data}TennoScope isn't running, or hasn't said whether it reads your inventory: the TennoScope panel says why, and what to do.`, step: "tennoscope" };

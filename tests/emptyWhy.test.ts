@@ -54,12 +54,14 @@ test("no item data at all is said too; with an inventory read, the words say the
 });
 
 test("Full mode on and TennoScope's reads failing: not Sync (it would fail the same way), the panel that says why", () => {
-  for (const s of [fullNotYet, noReport, { ...read, noItems: true }]) {
+  for (const s of [fullNotYet, noReport, noData]) {
     const w = emptyWhy("mastery", { ...s, failing: true })!;
     assert.equal(w.step, "tennoscope");
     assert.match(w.words, /TennoScope can't read your inventory right now: the TennoScope panel says why, and what to do\.$/);
     assert.doesNotMatch(w.words, /Sync/);
   }
+  // An inventory read with no item data stays said as that, failing or not.
+  assert.match(emptyWhy("mastery", { ...read, noItems: true, failing: true })!.words, /TennoScope's item data isn't there/);
   // A read on screen and item data: the page as it is, failing or not (the banner says the fault).
   assert.equal(emptyWhy("mastery", { ...read, failing: true }), null);
   // The app hands the fault over: one the sidebar says, not a clock or version mismatch.
