@@ -5,7 +5,7 @@
 // or none. Reading only: nothing here changes a sale, a listing or a mark.
 import type { Sale } from "../backend";
 import type { RivenSold } from "./rivenSold";
-import { tradeKey } from "./trades";
+import { splitRefinement, tradeKey } from "./trades";
 
 export interface LoggedItem {
   name: string;
@@ -51,10 +51,24 @@ export function matchOf(it: LoggedItem, key: string, sales: Sale[], rivens: Rive
     // The state only: a reason can quote warframe.market's answer, which is not this text's to copy.
     return `${auctions} (${r.state})`;
   }
-  const name = it.name.toLowerCase();
-  const sold = sales.filter((s) => s.trade === key && (s.item.toLowerCase() === name || s.item.toLowerCase() === `${name} blueprint` || `${s.item.toLowerCase()} blueprint` === name));
+  // A relic by its name without the refinement ("Axi A1 Relic [Radiant]" is logged as Axi A1 Relic).
+  const name = splitRefinement(it.name).name.toLowerCase();
+  const mine = sales.filter((s) => s.trade === key);
+  const same = (s: Sale) => {
+    const item = s.item.toLowerCase();
+    return item === name || item === `${name} blueprint` || `${item} blueprint` === name || item === `${name} relic`;
+  };
+  let sold = mine.filter(same);
+  let part = false;
+  // An imprint is logged by its pet's name ("Imprint of …"), and sold under its breed's ("… Imprint").
+  if (!sold.length && /^\s*imprint of\s/i.test(it.name)) sold = mine.filter((s) => / imprint$/i.test(s.item));
+  // A part of a whole set given in the trade: logged as the set ("Example Prime Set").
+  if (!sold.length) {
+    sold = mine.filter((s) => / set$/i.test(s.item) && name.startsWith(`${s.item.toLowerCase().replace(/ set$/, "")} `));
+    part = sold.length > 0;
+  }
   const said = sold.map((s) => {
-    const was = `logged as ${s.quantity} × ${s.item} at ${s.platinum}p`;
+    const was = `logged as ${part ? "part of " : ""}${s.quantity} × ${s.item} at ${s.platinum}p`;
     if (s.lowered) return `${was}, listing ${s.lowered.listing} marked sold (${s.lowered.count})`;
     if (s.unmarked) return `${was}, ${s.unmarked.listing ? `listing ${s.unmarked.listing}` : "no sure listing"} not marked (${s.unmarked.count})`;
     return `${was}, no listing marked`;
