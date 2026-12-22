@@ -256,10 +256,10 @@
       <div class="row">
         <span class="path program" title={tsStatus?.custom ?? tsStatus?.binary ?? tsMissing ?? undefined}>{#if tsStatus?.custom}{#if !tsStatus.binary}<span class="dim">Missing:</span> {/if}{tsStatus.custom}{:else if tsStatus?.binary}<span class="dim">Found:</span> {tsStatus.binary}{:else if tsMissing}<span class="dim">Missing:</span> {tsMissing}{:else}<span class="dim">Not found</span>{/if}</span>
         <button type="button" class="stamp" disabled={choosing} title="Pick the TennoScope program in your system's file picker" onclick={chooseProgram}>{choosing ? "Choosing…" : "Choose…"}</button>
-        {#if tsStatus?.custom}<button type="button" class="stamp" title="Forget the chosen program: MyOrbiter finds TennoScope itself again" onclick={forgetProgram}>Find it</button>{/if}
+        {#if tsStatus?.custom || tsStatus?.custom_dropped}<button type="button" class="stamp" title="Forget the chosen program: MyOrbiter finds TennoScope itself again" onclick={forgetProgram}>Find it</button>{/if}
       </div>
       <span class="hint">Unless you choose one, MyOrbiter finds it: the copy inside MyOrbiter, then (in a development build) one built in MyOrbiter's tennoscope/ folder, then an installed one. Choose opens your system's file picker and takes only a program named tennoscope or tennoscope.exe, or a TennoScope AppImage. MyOrbiter runs the program you choose as TennoScope each time it starts: use only a TennoScope you built or downloaded yourself.</span>
-      {#if tsStatus?.custom_dropped && !tsStatus.custom}<span class="hint err">The program you chose couldn't be started when MyOrbiter opened ({tsStatus.custom_dropped}), so MyOrbiter uses the one it finds. Choose it again to use it.</span>{/if}
+      {#if tsStatus?.custom_dropped && !tsStatus.custom}<span class="hint err">The program you chose couldn't be started when MyOrbiter opened ({tsStatus.custom_dropped}), so MyOrbiter uses the one it finds. Choose it again to use it, or press Find it to keep the one MyOrbiter finds.</span>{/if}
       {#if tsError}<span class="hint err">Not changed: {tsError}</span>{/if}
     </div>
   </section>

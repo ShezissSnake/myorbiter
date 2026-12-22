@@ -1967,6 +1967,11 @@ mod tests {
         old.wait().unwrap();
         stopping.join().unwrap();
         assert_eq!(starting.join().unwrap(), Ok(true), "started after stop, and noted as MyOrbiter's");
+        // The stand-in writes its marker a moment after it is spawned.
+        let until = Instant::now() + Duration::from_secs(5);
+        while !marker.exists() && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(10));
+        }
         assert!(marker.exists());
         let new = lock(&c.started).expect("noted");
         assert_ne!(new, p);
@@ -2035,15 +2040,20 @@ mod tests {
     #[cfg(target_os = "linux")]
     #[test]
     fn only_a_process_named_tennoscope_is_taken_over_from_a_pid_file() {
-        // Some other process with the noted pid and start time (a pid file that outlived a reboot).
-        let mut other = Command::new("sleep").arg("20").spawn().unwrap();
-        let p = proc_of(other.id()).unwrap();
-        assert!(alive(p) && !adoptable(p));
-        // A process named tennoscope: a copy of `sleep` under that name.
+        // Both processes are copies of the system's `sleep`, found on PATH (`/usr/bin/sleep` or
+        // `/bin/sleep`), in a temp folder of the test's own.
+        let sleep = ["/usr/bin/sleep", "/bin/sleep"].into_iter().map(Path::new).find(|p| p.is_file()).expect("a sleep program");
         let dir = std::env::temp_dir().join(format!("myorbiter-adopt-{}", std::process::id()));
         fs::create_dir_all(&dir).unwrap();
+        let plain = dir.join("sleep");
+        fs::copy(sleep, &plain).unwrap();
+        // Some other process with the noted pid and start time (a pid file that outlived a reboot).
+        let mut other = Command::new(&plain).arg("20").spawn().unwrap();
+        let p = proc_of(other.id()).unwrap();
+        assert!(alive(p) && !adoptable(p));
+        // A process named tennoscope: the same copy under that name.
         let named = dir.join("tennoscope");
-        fs::copy("/bin/sleep", &named).unwrap();
+        fs::copy(sleep, &named).unwrap();
         // Named `sleep` to itself (a multi-call coreutils goes by it), `tennoscope` to the system.
         let mut ts = std::os::unix::process::CommandExt::arg0(&mut Command::new(&named), "sleep").arg("20").spawn().unwrap();
         let q = proc_of(ts.id()).unwrap();

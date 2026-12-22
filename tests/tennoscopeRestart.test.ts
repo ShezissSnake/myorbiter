@@ -129,7 +129,9 @@ test("the panel and Settings say what the code does", () => {
   assert.match(settings, /the copy inside MyOrbiter, then \(in a development build\) one built in MyOrbiter's tennoscope\/ folder, then an installed one\./);
   assert.doesNotMatch(settings, /older checkout/);
   // A chosen program dropped as MyOrbiter opened is said, with why.
-  assert.match(settings, /\{#if tsStatus\?\.custom_dropped && !tsStatus\.custom\}<span class="hint err">The program you chose couldn't be started when MyOrbiter opened \(\{tsStatus\.custom_dropped\}\), so MyOrbiter uses the one it finds\. Choose it again to use it\.<\/span>\{\/if\}/);
+  assert.match(settings, /\{#if tsStatus\?\.custom_dropped && !tsStatus\.custom\}<span class="hint err">The program you chose couldn't be started when MyOrbiter opened \(\{tsStatus\.custom_dropped\}\), so MyOrbiter uses the one it finds\. Choose it again to use it, or press Find it to keep the one MyOrbiter finds\.<\/span>\{\/if\}/);
+  // Find it is there while that note shows, so it can be cleared (set_custom(None) clears custom_dropped).
+  assert.match(settings, /\{#if tsStatus\?\.custom \|\| tsStatus\?\.custom_dropped\}<button type="button" class="stamp"[^>]*onclick=\{forgetProgram\}>Find it<\/button>\{\/if\}/);
 });
 
 test("the schema-version words send the player to what can update TennoScope", async () => {
