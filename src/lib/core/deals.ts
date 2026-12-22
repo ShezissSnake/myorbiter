@@ -17,7 +17,12 @@ export interface Watch {
   maxPrice?: number;
   /** The refinement or variant it's for ("radiant"), when the item has them. */
   subtype?: string | null;
+  /** An arcane's game path: warframe.market's item is found by it first (watchItem). */
+  unique?: string | null;
 }
+
+/** The market item a watchlist entry is for: by its game path first, then by name. */
+export const watchItem = (index: MarketIndex, w: Watch): MarketItem | null => findItem(index, w.name, w.unique ?? null);
 
 /** A price alert: tell me when someone lists this at or under my price (set from Post a buy order). */
 export interface BuyAlert {
@@ -57,7 +62,7 @@ export function watchlist(m: Model, limit = 20, alerts: BuyAlert[] = []): Watch[
   }
   for (const a of arcaneRows(m)) {
     if (a.complete || a.copies === 0 || !a.tradable) continue;
-    out.push({ name: a.name, kind: "arcane", rank: 0, why: `${a.copies}/${a.needed} copies` });
+    out.push({ name: a.name, kind: "arcane", rank: 0, why: `${a.copies}/${a.needed} copies`, unique: a.unique });
   }
   // An arcane's copy is worth its price times the copies still needed, up to buying it maxed.
   const value = (w: Watch) => (m.price(w.name) ?? 0);
@@ -80,7 +85,7 @@ export interface Deal {
 export function findDeals(m: Model, index: MarketIndex, books: Record<string, BookOrder[] | undefined>, watch: Watch[], me: Me): Deal[] {
   const out: Deal[] = [];
   for (const w of watch) {
-    const it: MarketItem | null = findItem(index, w.name, null);
+    const it: MarketItem | null = watchItem(index, w);
     if (!it) continue;
     const book = books[it.slug];
     if (!book) continue;

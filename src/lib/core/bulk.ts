@@ -6,7 +6,7 @@ import { decide, type DucatOptions } from "./advice";
 import { competitor, findItem, heldFor, marketValue, overAsked, type BookOrder, type FloorRule, type Me, type MarketIndex, type MarketItem, type MyOrder, hasStars, isPaused, ownFloor, referencePrice } from "./market";
 import { aboveCrack, allSetRows, gearSetRows, RELIC_CHOICE_LABEL, RELIC_GROUPS, relicChoicesIn, relicChoicesOf, spareRows, type RelicGroupTick, type RelicHold, type SellChoices, type SpareRow } from "./spares";
 import type { Model } from "./model";
-import { ANTIVIRUS_MOD, arcaneRows, copiesForRank, inventoryRows, LICH_KEEP_ALL, MOD_KEEP, modRows, modSpares, partRows, REQUIEM_MOD, saveForSets, savedLine, setRows, type ArcaneRow, type ModRow } from "./views";
+import { ANTIVIRUS_MOD, arcaneRowByPath, arcaneRows, copiesForRank, inventoryRows, LICH_KEEP_ALL, MOD_KEEP, modRows, modSpares, partRows, REQUIEM_MOD, saveForSets, savedLine, setRows, type ArcaneRow, type ModRow } from "./views";
 import { allOn, CATEGORY_WORD, LICH_FAMILIES, minimumFor, rulesV2, SPARE_CATEGORIES, type MinByCategory, type ModFamily, type PlanRules, type ResourceFamily, type SpareCategory, type SparesRules } from "./sparesRules";
 import { baseId, gearSetParts } from "./model";
 import { packValues, spareArcanes, vosforWorth } from "./vosfor";
@@ -303,7 +303,9 @@ export function sellTargets(m: Model, rules: PlanRules, advice: DucatOptions, in
       const fam = modFamilyOf(mod);
       if (fam && !r.mods.families[fam].on) continue;
       // Common mods at a few platinum hardly ever move: by default, only the ones that trade daily.
-      if (r.mods.dailyOnly && (mod.tradesPerDay ?? 0) < 1) continue;
+      // One with no trade rate at all (a new mod the daily prices don't have yet) isn't known to be
+      // slow: it goes on, and the plan holds back a new listing of it until it has a daily price.
+      if (r.mods.dailyOnly && mod.tradesPerDay != null && mod.tradesPerDay < 1) continue;
       const k = modKeepOf(r, mod);
       const spares = modSpares({ ...mod, keep: k });
       if (!spares.length) continue;
@@ -706,6 +708,14 @@ export function cheapByMedian(m: Model, it: MarketItem, rank: number | null, min
   return ref != null && ref < minPrice / 2 ? ref : null;
 }
 
+/**
+ * Whether the daily prices know a mod or arcane at all: a price for it unranked or maxed. A rank
+ * they have no price for (a rank-3 mod) doesn't count: the item is known.
+ */
+export function hasDailyPrice(m: Model, it: MarketItem): boolean {
+  return m.price(it.name) != null || m.priceMax(it.name) != null;
+}
+
 /** The price to ask: the cheapest seller in game, held at your floors; with nobody in game, the daily median. */
 export function priceFor(c: BulkContext, it: MarketItem, rank: number | null, subtype: string | null, book: BookOrder[], existing: MyOrder | null = null, keepAbove: number | null = null): { price: number | null; why: string; value: number | null } {
   const probe: MyOrder = { id: "", itemId: it.id, type: "sell", platinum: 0, quantity: 1, rank, subtype, visible: true, updatedAt: null };
@@ -883,6 +893,13 @@ export function bulkPlan(c: BulkContext, rules: PlanRules, targets: SellTarget[]
       else actions.push(skip(why, minRule(min), cheap));
       continue;
     }
+    // No new mod or arcane goes up before the daily prices know it (a new update's, the first
+    // days): with no median to hold it at, it would follow the cheapest seller down to your
+    // minimum. A listing you have of it is repriced as before.
+    if (!existing && (t.kind === "mod" || t.kind === "arcane") && !hasDailyPrice(c.model, it)) {
+      actions.push(skip("No daily price yet: it goes up once warframe.market's daily prices have it", PLAN_RULE.noPrice));
+      continue;
+    }
     const book = c.books[it.slug];
     if (!book) {
       actions.push(skip("Couldn't load its prices", PLAN_RULE.unread));
@@ -1028,6 +1045,14 @@ function heldRequiem(m: Model, it: MarketItem): boolean {
 }
 
 /**
+ * The arcane row that counts a market item's copies: by its game path first (a new arcane the
+ * catalog doesn't list yet has a row of its own path), then by name, as mods are found.
+ */
+function arcaneOf(m: Model, it: MarketItem): ArcaneRow | undefined {
+  return (it.gameRef ? arcaneRowByPath(m).get(it.gameRef) : undefined) ?? arcaneRows(m).find((r) => r.name === it.name);
+}
+
+/**
  * What the keep rules leave you to sell of an item at a rank and variant, or null when no rule
  * applies (MyOrbiter can't count it): a set and the parts to build anything unbuilt, two copies of
  * each mod (five of a Requiem or Antivirus mod while lich weapons are left, every one while that
@@ -1091,7 +1116,7 @@ export function provenSpare(c: SpareContext, kind: BulkKind, it: MarketItem, ran
     const why = `${r.why.charAt(0).toLowerCase()}${r.why.slice(1)}${extra ? `, and ${extra} more (Sell spares)` : ""}`;
     return { spare, kept: kept ? `${kept} (${why})` : "nothing", short: kept ? `${kept} kept: ${why}` : "nothing is kept", cap: null };
   }
-  const a = arcaneRows(m).find((r) => r.name === it.name);
+  const a = arcaneOf(m, it);
   if (!a) return null;
   const r = rank ?? 0;
   const k = c.rules?.arcanes.keepMaxed ?? 1;
@@ -1247,7 +1272,7 @@ export function freeToList(c: SpareContext, kind: BulkKind, it: MarketItem, rank
   const base = proven.spare - same;
   const m = c.model;
   if (kind === "arcane") {
-    const a = arcaneRows(m).find((r) => r.name === it.name);
+    const a = arcaneOf(m, it);
     const r = rank ?? 0;
     const others = listed.filter((o) => o.itemId === it.id && (o.rank ?? 0) !== r && o.quantity > 0);
     if (!a || !others.length) return { free: base, across: null };

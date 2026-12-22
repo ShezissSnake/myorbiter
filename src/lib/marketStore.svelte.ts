@@ -21,7 +21,7 @@ import {
 } from "./core/market";
 import { savesCheck } from "./core/schedule";
 import type { Model } from "./core/model";
-import { dealFromOrder, findDeals, type Deal, type FeedOrder, type Watch } from "./core/deals";
+import { dealFromOrder, findDeals, watchItem, type Deal, type FeedOrder, type Watch } from "./core/deals";
 import { recentPrice, type PricePoint } from "./core/priceTrend";
 import type { RelicMarket } from "./core/model";
 import { aboveCrack, relicChoicesIn, relicCrackFor, type RelicChoices } from "./core/spares";
@@ -2065,7 +2065,7 @@ class MarketStore {
     this.liveModel = m;
     const map = new Map<string, Watch>();
     for (const w of watch) {
-      const it = findItem(this.index, w.name, null);
+      const it = watchItem(this.index, w);
       if (it && !map.has(it.slug)) map.set(it.slug, w);
     }
     this.liveWatch = map;
@@ -2115,7 +2115,7 @@ class MarketStore {
     this.scanning = true;
     try {
       await this.ensureItems();
-      const slugs = [...new Set(watch.map((w) => findItem(this.index, w.name, null)?.slug).filter((x): x is string => !!x))];
+      const slugs = [...new Set(watch.map((w) => watchItem(this.index, w)?.slug).filter((x): x is string => !!x))];
       let failing = 0;
       // The books read this scan: one whose read failed has no deal now, whatever an older copy says.
       const got = new Set<string>();

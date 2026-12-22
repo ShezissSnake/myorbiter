@@ -31,7 +31,7 @@ test("inventory: one row per item, mods split by rank, priced at their rank", ()
     inv("/Res/Ferrite", "Ferrite", "resource", 0),
   ])));
   const by = (k: string) => rows.filter((r) => r.key.startsWith(k));
-  const [r0, r10] = by("mod:Serration").sort((a, b) => (a.rank ?? 0) - (b.rank ?? 0));
+  const [r0, r10] = by("mod:/M/Serration").sort((a, b) => (a.rank ?? 0) - (b.rank ?? 0));
   assert.equal(r0.quantity, 5);
   assert.equal(r0.price, 3);
   assert.equal(r10.price, 40, "a maxed mod is priced as maxed");

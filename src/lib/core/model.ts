@@ -162,6 +162,11 @@ export interface Model {
    * Null for anything else.
    */
   modular(unique: string): ModularHave | null;
+  /**
+   * warframe.market's mods and arcanes by game path (marketNamesOf): the rarity of one the catalog
+   * doesn't list yet (its name is in the inventory already). Empty before the market list is read.
+   */
+  marketNames: ReadonlyMap<string, MarketName>;
 }
 
 export function baseId(itemId: string): string {
@@ -213,12 +218,13 @@ export function heldCount(m: Model, unique: string): number {
 /**
  * Relics TennoScope only knows by their path show up under a name made from it ("T 4 Void
  * Projection Citrine Prime C Bronze"). Their real name comes from the relic list, which the drop
- * tables bring up to date (relicData.ts): "Axi C13 Intact".
+ * tables bring up to date (relicData.ts): "Axi C13 Intact". Mods and arcanes the catalog doesn't
+ * list yet take warframe.market's name for their path (`marketNames`, marketNamesOf).
  */
-export function withKnownNames(bundle: Bundle): Bundle {
+export function withKnownNames(bundle: Bundle, marketNames: ReadonlyMap<string, MarketName> | null = null): Bundle {
   const relic = (r: InventoryRow) => r.category === "relic" && !splitRelicName(r.name);
   // By the path without its rank ("…AvatarSlideBoostMod#5").
-  const known = (r: InventoryRow) => NAME_BY_PATH[r.item_id.split("#")[0]];
+  const known = (r: InventoryRow) => NAME_BY_PATH[r.item_id.split("#")[0]] ?? marketNameOf(bundle, marketNames, r);
   if (!bundle.inventory.some((r) => relic(r) || known(r))) return bundle;
   const byPath = new Map(bundle.relics.map((r) => [r.uniqueName, r.name]));
   return {
@@ -230,6 +236,51 @@ export function withKnownNames(bundle: Bundle): Bundle {
       return name && splitRelicName(name) ? { ...r, name } : r;
     }),
   };
+}
+
+/**
+ * warframe.market's name and rarity for a mod or arcane, by its game path. A game update adds mods
+ * and arcanes the catalog TennoScope carries doesn't list yet; TennoScope names those from their
+ * path ("Weapon Tau Damage Mod" for Sensate Rounds, and for Sensate Shot too), so their prices,
+ * trade rates and rarity, all looked up by name, would stay unknown until it does.
+ */
+export interface MarketName {
+  name: string;
+  /** As the catalog spells it ("Uncommon"); null when the market's tags don't say. */
+  rarity: string | null;
+}
+
+const MARKET_RARITY: Record<string, string> = { common: "Common", uncommon: "Uncommon", rare: "Rare", legendary: "Legendary" };
+
+/**
+ * The market list's mods and arcanes by game path (their `gameRef`). Only those: a set or an
+ * imprint shares its path with the frame or companion it builds, which keeps its own name.
+ */
+export function marketNamesOf(items: readonly { gameRef: string | null; name: string; tags: string[] | null }[]): Map<string, MarketName> {
+  const out = new Map<string, MarketName>();
+  for (const it of items) {
+    const tags = it.tags ?? [];
+    if (!it.gameRef || !it.name || tags.includes("set") || !(tags.includes("mod") || tags.includes("arcane_enhancement"))) continue;
+    const rarity = tags.find((t) => t in MARKET_RARITY);
+    out.set(it.gameRef, { name: it.name, rarity: rarity ? MARKET_RARITY[rarity] : null });
+  }
+  return out;
+}
+
+/** The catalog's paths, kept per catalog list (a sync keeps the list: backend.ts, bundleLoader). */
+const catalogPaths = new WeakMap<object, Set<string>>();
+function inCatalog(bundle: Bundle, path: string): boolean {
+  let set = catalogPaths.get(bundle.catalog);
+  if (!set) catalogPaths.set(bundle.catalog, (set = new Set(bundle.catalog.map((c) => c?.uniqueName))));
+  return set.has(path);
+}
+
+/** warframe.market's name for a mod or arcane the catalog doesn't list (rivens aside), if it lists it. */
+function marketNameOf(bundle: Bundle, marketNames: ReadonlyMap<string, MarketName> | null, r: InventoryRow): string | undefined {
+  if (!marketNames?.size || (r.category !== "mod" && r.category !== "arcane")) return undefined;
+  const path = r.item_id.split("#")[0];
+  if (path.includes("/Randomized/") || inCatalog(bundle, path)) return undefined;
+  return marketNames.get(path)?.name;
 }
 
 /**
@@ -571,11 +622,11 @@ function relicGroupsOf(rel: RelicPart, resurgence: object | null, inResurgence: 
   return out;
 }
 
-export function buildModel(bundle: Bundle, live: Live = { fissures: null, resurgence: null, resurgenceExpiry: null }, foundry: Record<string, number> | null = null, relicMarket: RelicMarket | null = null, imprints: ImprintRaw[] | null = null, recipes: RecipeData | null = null, gear: GearCopy[] | null = null, consumedSuits: string[] | null = null): Model {
+export function buildModel(bundle: Bundle, live: Live = { fissures: null, resurgence: null, resurgenceExpiry: null }, foundry: Record<string, number> | null = null, relicMarket: RelicMarket | null = null, imprints: ImprintRaw[] | null = null, recipes: RecipeData | null = null, gear: GearCopy[] | null = null, consumedSuits: string[] | null = null, marketNames: ReadonlyMap<string, MarketName> | null = null): Model {
   // A row without a path, or still without a name once the known ones are filled in (a damaged
   // read), is left out rather than breaking every page.
   const whole = (ok: (r: InventoryRow) => boolean) => (b: Bundle): Bundle => (b.inventory.every(ok) ? b : { ...b, inventory: b.inventory.filter(ok) });
-  bundle = whole((r) => typeof r.name === "string")(withKnownNames(whole((r) => !!r && typeof r.item_id === "string")(bundle)));
+  bundle = whole((r) => typeof r.name === "string")(withKnownNames(whole((r) => !!r && typeof r.item_id === "string")(bundle), marketNames));
   // The catalog and the relic list are most of the data and change only with a new game update:
   // the desktop app keeps them across syncs (backend.ts, bundleLoader), so what's worked out from
   // them alone is kept per list (catalogPart, relicPart) and a sync redoes only the inventory's part.
@@ -821,5 +872,6 @@ export function buildModel(bundle: Bundle, live: Live = { fissures: null, resurg
     gearOf: (path) => copiesByType.get(path) ?? [],
     consumedSuits: Array.isArray(consumedSuits) ? new Set(consumedSuits.filter((s) => typeof s === "string")) : null,
     modular,
+    marketNames: marketNames ?? new Map(),
   };
 }

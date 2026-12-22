@@ -129,6 +129,14 @@ export interface SpareNow {
 }
 
 /**
+ * A Prime part or set MyOrbiter can't place (one a new update added, before the item catalog lists
+ * it): it can't tell the copies kept to build it, so none go by hand either, rather than every
+ * copy held.
+ */
+const unplacedPrime = (item: MarketItem) => !!item.tags?.includes("prime");
+export const UNPLACED_PRIME = "MyOrbiter can't place this Prime item (a new one the item catalog doesn't list yet), so it can't count the copies kept to build it";
+
+/**
  * The count the last check (guardListing) makes for a listing by hand of `item` at a rank and
  * variant, against `listed` (your other listings, every item, hidden ones included): the keep
  * rules' spare less what your listings already offer of the same copies (freeToList), or with no
@@ -143,6 +151,7 @@ export function spareNow(c: SpareContext, item: MarketItem, rank: number | null,
   const same = listed.filter(sameKey).reduce((n, o) => n + o.quantity, 0);
   const kind = kindOfItem(m, item);
   const proven = kind ? provenSpare(c, kind, item, rank, subtype, true) : null;
+  if ((!kind || !proven) && unplacedPrime(item)) return { free: 0, same, spare: 0, across: null, kept: UNPLACED_PRIME };
   if (!kind || !proven) {
     const held = heldFor(m, item, { rank, subtype });
     return held == null ? null : { free: Math.max(0, held - same), same, spare: Math.max(0, held), across: null, kept: null };
@@ -243,6 +252,7 @@ export function guardListing(c: GuardContext, r: GuardRequest): GuardResult {
   if (!kind || !proven) {
     if (!r.manual) return refuse("MyOrbiter has no keep rule to count it by");
     if (held != null && r.quantity + elsewhere > held) return refuse(`you hold ${held}${elsewhere ? `, ${elsewhere} already listed` : ""}`);
+    if (unplacedPrime(r.item)) return refuse(UNPLACED_PRIME);
     return { ok: true, audit: `${tag}: ${r.quantity} at ${r.platinum ?? "?"}p, as asked; ${held ?? "?"} held, no keep rule applies${stale}` };
   }
   // Copies counted once: what your other listings offer of the same copies is taken off.
