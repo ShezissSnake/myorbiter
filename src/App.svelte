@@ -515,6 +515,11 @@
   $effect(() => {
     if (!setupShown) setupGuide = false;
   });
+  /** Back from the Guide to the setup page: focus returns to the Guide button that opened it. */
+  function backToSetup() {
+    setupGuide = false;
+    setTimeout(() => document.querySelector<HTMLElement>('[data-field="setup.guide"]')?.focus({ preventScroll: true }), 0);
+  }
   /** A clock for the waits' limits, every second while the setup page is up. */
   let setupNow = $state(Date.now());
   $effect(() => {
@@ -2745,7 +2750,11 @@
       e.preventDefault();
       showNotices = showTennoscope = showNews = false;
       showSettings = e.key !== "F1";
-      if (e.key === "F1") settings.tab = "guide";
+      if (e.key === "F1") {
+        settings.tab = "guide";
+        // On the setup page the Guide is drawn over it (the pages aren't there yet).
+        if (setupShown) setupGuide = true;
+      }
       return;
     }
     // A dialog or panel is open: it owns the keyboard (Esc closes it).
@@ -2759,7 +2768,7 @@
       }
       if (setupGuide && e.key === "Escape") {
         e.preventDefault();
-        setupGuide = false;
+        backToSetup();
         return;
       }
       if (setupOpen && e.key === "Escape") {
@@ -3478,7 +3487,7 @@
       {#if setupGuide}
         <div class="stale" role="status">
           <span>The Guide, while you set up. Its links to pages open once you're set up.</span>
-          <button class="link" data-field="setup.back" onclick={() => (setupGuide = false)}>Back to setup</button>
+          <button class="link" data-field="setup.back" onclick={backToSetup}>Back to setup</button>
         </div>
         {@render pGuide()}
       {:else}

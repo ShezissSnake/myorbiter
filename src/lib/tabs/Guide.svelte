@@ -203,7 +203,7 @@
     <ul>
       <li><b>TennoScope</b> is the part that reads the game. It comes inside MyOrbiter, so there is nothing to download or install, and MyOrbiter starts and stops it for you.</li>
       <li><b>Overlay only</b> (the first question's other answer) gives you the reward screen, relic runs, fissures, alerts, the world's clocks, prices and your warframe.market listings. <b>Full mode</b> adds your own collection: what it is worth, your mastery, your Foundry and the spares to sell. Change it any time in Settings, TennoScope.</li>
-      <li><b>A warframe.market account</b> is needed only to list, reprice, import sales and plan sales on Sell spares. Everything else works without one. You make an account on warframe.market and sign in on Orders.</li>
+      <li><b>A warframe.market account</b> is needed to list, reprice, import sales, trade rivens, give +rep, go online and plan sales on Sell spares. Prices, the reward screen, fissures and the other pages work without one. You make an account on warframe.market and sign in on Orders.</li>
       <li><b>First step:</b> with Full mode on, open <button class="link" onclick={() => go("inventory")}>Inventory</button> to see what you own is worth; otherwise start a void fissure and open <button class="link" onclick={() => go("mission")}>Current fissure</button> to see the squad's relics and the reward to take.</li>
     </ul>
   </section>

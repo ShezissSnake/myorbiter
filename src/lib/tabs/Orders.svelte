@@ -1101,7 +1101,7 @@
       <HelpMark part="orders.sign-in" corner />
       <h2 class="mark">Sign in to warframe.market</h2>
       <p class="prose">{console ? "MyOrbiter signs in to warframe.market itself." : "MyOrbiter keeps its own sign-in, separate from TennoScope's."} The token goes into your system keyring; the password is sent to warframe.market once and never stored.</p>
-      <p class="prose dim small">You need an account only to list, reprice, import sales and plan sales on Sell spares. Prices, the reward screen, fissures and every other page work without one. No account yet? <button type="button" class="link" title="Open warframe.market in your browser, where an account is made" aria-busy={links.isOpening("https://warframe.market/")} onclick={() => openUrl("https://warframe.market/")}><Opening url="https://warframe.market/">Make one on warframe.market ↗</Opening></button></p>
+      <p class="prose dim small">You need an account to list, reprice, import sales, trade rivens, give +rep, go online and plan sales on Sell spares. Prices, the reward screen, fissures and the other pages work without one. No account yet? <button type="button" class="link" title="Open warframe.market in your browser, where an account is made" aria-busy={links.isOpening("https://warframe.market/")} onclick={() => openUrl("https://warframe.market/")}><Opening url="https://warframe.market/">Make one on warframe.market ↗</Opening></button></p>
       <Seg label="Sign in with" bind:value={how} options={[{ v: "password", label: "Email & password" }, { v: "token", label: "Paste a token" }]} />
       {#if how === "password"}
         <form class="row" onsubmit={(e) => { e.preventDefault(); mkt.signIn(email, password).then(() => (password = "")); }}>

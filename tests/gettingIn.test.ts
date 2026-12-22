@@ -225,3 +225,9 @@ test("the first question says TennoScope comes inside MyOrbiter, and Rivens no l
   const rivens = readFileSync(new URL("../src/lib/tabs/Rivens.svelte", import.meta.url), "utf8");
   assert.doesNotMatch(rivens, /tennoscope\/<\/code>|ORBITER\.md/);
 });
+
+test("during setup the Guide's page links do nothing, F1 from a sheet opens it, and Back returns focus to its button", () => {
+  assert.match(app, /\{#snippet pGuide\(\)\}[\s\S]*?go=\{\(t: string\) => \{ if \(!setupShown\) goTo\(t\); \}\}/);
+  assert.match(app, /if \(e\.key === "F1"\) \{\s*settings\.tab = "guide";[\s\S]{0,160}if \(setupShown\) setupGuide = true;/);
+  assert.match(app, /function backToSetup\(\) \{\s*setupGuide = false;[\s\S]{0,160}data-field="setup\.guide"/);
+});
