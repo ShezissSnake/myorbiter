@@ -229,37 +229,6 @@ test("the age filter applies to the list and to opened builds", async () => {
   assert.equal((await nox.listing(CAT.get(MIRAGE)!, { ...later, maxAgeDays: 0 })).hiddenByAge, 0, "0: no limit");
 });
 
-test("the five listed are the most voted after the age filter, as the page asks (no age to the source, the setting's to the list)", async () => {
-  const card = (n: number, date: string, votes: number): NoxListing => ({ ...READ.list[3], path: `cccccccccc${String(n).padStart(2, "0")}-x`, url: `https://noxsframe.com/builds/cccccccccc${String(n).padStart(2, "0")}-x`, date, votes });
-  // Five old builds with the most votes, then five recent ones (6 to 10 on the site).
-  const cards = [...Array.from({ length: 5 }, (_, i) => card(i, "2022-01-01", 900 - i)), ...Array.from({ length: 5 }, (_, i) => card(5 + i, "2026-10-01", 50 - i))];
-  const fetcher: NoxFetcher = { async list() { return { fetchedAt: NOW, fromCache: false, stale: false, data: cards }; }, async build() { return null; }, async decode() { return null; } };
-  const nox = makeNox(fetcher, () => true);
-  const mirage = CAT.get(MIRAGE)!;
-  // NoxList reads with no age (as the page's own read does) and picks its rows by the setting's.
-  const got = await nox.listing(mirage, ctx(0));
-  assert.equal(got.all.length, 10, "every card kept, for the age box to pick from");
-  const top = noxTopListed(got.all, 730, NOW);
-  assert.deepEqual(top.shown.slice(0, 5).map((l) => l.votes), [50, 49, 48, 47, 46], "the recent ones are offered");
-  assert.deepEqual(top.shown.slice(5).map((l) => l.votes), [900, 899, 898, 897, 896], "the old ones stay, behind \"show\"");
-  assert.equal(top.hiddenByAge, 5);
-  assert.ok(top.shown.slice(0, 5).every((l) => noxListedWithinAge(l, 730, NOW)));
-  // No age limit: the five most voted, as before.
-  assert.deepEqual(noxTopListed(got.all, 0, NOW).shown.map((l) => l.votes), [900, 899, 898, 897, 896]);
-});
-
-test("an opened build below the five most voted still comes back from the source", async () => {
-  const card = (n: number, votes: number): NoxListing => ({ ...READ.list[3], path: n === 6 ? READ.mirage.path : `dddddddddd${n}-x`, url: `https://noxsframe.com/builds/dddddddddd${n}-x`, votes });
-  const cards = Array.from({ length: 7 }, (_, i) => card(i, 100 - i));
-  const fetcher: NoxFetcher = {
-    async list() { return { fetchedAt: NOW, fromCache: false, stale: false, data: cards }; },
-    async build(path, opts = {}) { return path === READ.mirage.path && opts.cachedOnly ? { fetchedAt: NOW, fromCache: true, stale: false, data: READ.mirage } : null; },
-    async decode() { return null; },
-  };
-  const builds = await makeNox(fetcher, () => true).source.builds(CAT.get(MIRAGE)!, ctx(0));
-  assert.deepEqual(builds.map((b) => b.id), ["nox-02OZ99LT_8kP-warframe"]);
-});
-
 // ---------------------------------------------------------------- permission
 
 test("Nox's Frame registers on its terms; a terms record works for no other site", async () => {
@@ -358,4 +327,37 @@ test("a list from the Rust side with a bad card: the card is dropped, the rest r
   assert.ok(r.entries.length > 0);
   for (const e of r.entries) assert.ok(isNoxBuildUrl(e.url), e.url);
   await assert.rejects(nox.open(CAT.get(MIRAGE)!, "../evil", ctx()), /isn't a Nox's Frame build/);
+});
+
+// ---------------------------------------------------------------- the list after the age filter
+
+test("the five listed are the most voted after the age filter, as the page asks (no age to the source, the setting's to the list)", async () => {
+  const card = (n: number, date: string, votes: number): NoxListing => ({ ...READ.list[3], path: `cccccccccc${String(n).padStart(2, "0")}-x`, url: `https://noxsframe.com/builds/cccccccccc${String(n).padStart(2, "0")}-x`, date, votes });
+  // Five old builds with the most votes, then five recent ones (6 to 10 on the site).
+  const cards = [...Array.from({ length: 5 }, (_, i) => card(i, "2022-01-01", 900 - i)), ...Array.from({ length: 5 }, (_, i) => card(5 + i, "2026-10-01", 50 - i))];
+  const fetcher: NoxFetcher = { async list() { return { fetchedAt: NOW, fromCache: false, stale: false, data: cards }; }, async build() { return null; }, async decode() { return null; } };
+  const nox = makeNox(fetcher, () => true);
+  const mirage = CAT.get(MIRAGE)!;
+  // NoxList reads with no age (as the page's own read does) and picks its rows by the setting's.
+  const got = await nox.listing(mirage, ctx(0));
+  assert.equal(got.all.length, 10, "every card kept, for the age box to pick from");
+  const top = noxTopListed(got.all, 730, NOW);
+  assert.deepEqual(top.shown.slice(0, 5).map((l) => l.votes), [50, 49, 48, 47, 46], "the recent ones are offered");
+  assert.deepEqual(top.shown.slice(5).map((l) => l.votes), [900, 899, 898, 897, 896], "the old ones stay, behind \"show\"");
+  assert.equal(top.hiddenByAge, 5);
+  assert.ok(top.shown.slice(0, 5).every((l) => noxListedWithinAge(l, 730, NOW)));
+  // No age limit: the five most voted, as before.
+  assert.deepEqual(noxTopListed(got.all, 0, NOW).shown.map((l) => l.votes), [900, 899, 898, 897, 896]);
+});
+
+test("an opened build below the five most voted still comes back from the source", async () => {
+  const card = (n: number, votes: number): NoxListing => ({ ...READ.list[3], path: n === 6 ? READ.mirage.path : `dddddddddd${n}-x`, url: `https://noxsframe.com/builds/dddddddddd${n}-x`, votes });
+  const cards = Array.from({ length: 7 }, (_, i) => card(i, 100 - i));
+  const fetcher: NoxFetcher = {
+    async list() { return { fetchedAt: NOW, fromCache: false, stale: false, data: cards }; },
+    async build(path, opts = {}) { return path === READ.mirage.path && opts.cachedOnly ? { fetchedAt: NOW, fromCache: true, stale: false, data: READ.mirage } : null; },
+    async decode() { return null; },
+  };
+  const builds = await makeNox(fetcher, () => true).source.builds(CAT.get(MIRAGE)!, ctx(0));
+  assert.deepEqual(builds.map((b) => b.id), ["nox-02OZ99LT_8kP-warframe"]);
 });
