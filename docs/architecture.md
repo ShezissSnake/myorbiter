@@ -447,8 +447,9 @@ decides whether copies go up on warframe.market, at what price, and whether a sa
   trade, recorded before the close) and `rivenStore.closeIfStill` reads the auctions again and
   closes only one still open and still fitting; anything short of that closes nothing and is told.
 - `src/App.svelte`, which starts and orders them: marking trades (`markTrades`), the riven close
-  (`rivenTradeStep`, `closeIfStill`), automatic +rep (`autoRepOnce`) and last-copy hiding
-  (`lastCopyHiding.hide` on a whisper, `showDue` on its timer).
+  (`rivenTradeStep`, `closeIfStill`), automatic +rep (`autoRepOnce`, whose run is `autoRepRun` in
+  `core/trades.ts`) and last-copy hiding (`lastCopyHiding.hide` on a whisper, `showDue` on its
+  timer).
 - `src-tauri/src/market.rs` (the gate, the sign-in); `bridge.rs`, `companion.rs` (shared files, flags).
 
 The pattern: the rule is pure and in `core/`, the store asks it at one point and sends only on yes,
