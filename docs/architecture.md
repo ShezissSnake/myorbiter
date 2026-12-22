@@ -98,6 +98,10 @@ What the app takes from `tennoscope/`, and the ways it does so:
   (`tennoscope_show`); asked only for `--sync`, `--authorize-capture`, `--access=full` or
   `--access=overlay` (`allowed_ask`). Which program: the bundled one, one the player chose
   (`tennoscope_choose_program`), or in a development window `tennoscope/target/release/tennoscope`.
+  The bundled path is kept even when the file isn't there and looked at again at each status read and
+  start, so a copy an antivirus removed and the player restored is found without a restart; the
+  status then carries `bundled_path` and `bundled_missing` (the file gone from a folder that is still
+  there, nothing else found, no program chosen) for the pages to name the path.
 - Its built program, as a release resource: `../vendor/tennoscope/` into `tennoscope/`
   (`src-tauri/tauri.bundle.json`), put there by `ci/build.sh` or `scripts/build-local.sh`.
 
