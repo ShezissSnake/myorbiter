@@ -53,7 +53,7 @@
 
   /** What the numbers depend on, ticks aside: every row is counted as if ticked. */
   const shape = (r: SparesRules) => JSON.stringify([SPARE_CATEGORIES.map((c) => ({ ...r[c], on: null })), r.neverSell]);
-  const previewKey = $derived(JSON.stringify([shape(rules), settings.minPrice, settings.minByCategory, settings.sellable, advice.platPerDucat, advice.squad, advice.minPlat, advice.vosforLens]));
+  const previewKey = $derived(JSON.stringify([shape(rules), settings.minPrice, settings.minByCategory, settings.sellable, advice.platPerDucat, advice.squad, advice.minPlat, advice.vosforLens, masteryRank]));
   let estimate = $state.raw<{ key: string; model: Model; index: unknown; drops: unknown; tally: SparesTally } | null>(null);
   $effect(() => {
     const key = previewKey;
@@ -63,7 +63,7 @@
     if (estimate && estimate.key === key && estimate.model === m && estimate.index === index && estimate.drops === recent) return;
     // In a quiet moment, never on the click: the last numbers stay up, faded, meanwhile.
     return whenIdle(() => {
-      const ctx = { model: m, index, sell: $state.snapshot(settings.sellable), advice: $state.snapshot(advice), drops: recent, minPrice: settings.minPrice, minByCategory: $state.snapshot(settings.minByCategory) };
+      const ctx = { model: m, index, sell: $state.snapshot(settings.sellable), advice: $state.snapshot(advice), drops: recent, minPrice: settings.minPrice, minByCategory: $state.snapshot(settings.minByCategory), masteryRank };
       estimate = { key, model: m, index, drops: recent, tally: sparesPreview(ctx, $state.snapshot(settings.spares) as SparesRules) };
     });
   });

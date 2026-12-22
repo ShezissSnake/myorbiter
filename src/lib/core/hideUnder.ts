@@ -37,6 +37,14 @@ export function hidePriceOf(v: unknown): number | null {
   return wholeIn(v, 1, MAX_PLAT) ? v : null;
 }
 
+/**
+ * A figure as it loads from the saved settings: whole platinum from 1 up, a figure over MAX_PLAT
+ * (saved while the cap was 999,999) brought down to it; anything else is none.
+ */
+export function hidePriceSaved(v: unknown): number | null {
+  return wholeIn(v, 1, Number.MAX_SAFE_INTEGER) ? Math.min(v, MAX_PLAT) : null;
+}
+
 /** The figure typed into the box: empty, not whole, or out of range is none. */
 export function hidePriceTyped(text: string): number | null {
   const t = text.trim();
@@ -45,7 +53,7 @@ export function hidePriceTyped(text: string): number | null {
 
 const isEntry = (h: unknown): h is HiddenUnder => {
   const e = h as HiddenUnder | null;
-  return !!e && typeof e === "object" && typeof e.id === "string" && e.id !== "" && typeof e.whose === "string" && e.whose !== "" && wholeIn(e.platinum, 0, MAX_PLAT) && wholeIn(e.quantity, 1, Number.MAX_SAFE_INTEGER) && hidePriceOf(e.under) != null && typeof e.at === "number" && Number.isFinite(e.at);
+  return !!e && typeof e === "object" && typeof e.id === "string" && e.id !== "" && typeof e.whose === "string" && e.whose !== "" && wholeIn(e.platinum, 0, MAX_PLAT) && wholeIn(e.quantity, 1, Number.MAX_SAFE_INTEGER) && hidePriceSaved(e.under) != null && typeof e.at === "number" && Number.isFinite(e.at);
 };
 
 /** The saved setting as it loads: a file from before has none (no figure, nothing remembered); a malformed entry is dropped. */
@@ -54,9 +62,9 @@ export function hideUnderOf(v: unknown): HideUnderSettings {
   if (!o || typeof o !== "object") return defaultHideUnder();
   const seen = new Set<string>();
   const hidden = Array.isArray(o.hidden)
-    ? o.hidden.filter(isEntry).filter((h) => !seen.has(h.id) && !!seen.add(h.id)).map((h) => ({ id: h.id, whose: h.whose, platinum: h.platinum, quantity: h.quantity, under: h.under, at: h.at }))
+    ? o.hidden.filter(isEntry).filter((h) => !seen.has(h.id) && !!seen.add(h.id)).map((h) => ({ id: h.id, whose: h.whose, platinum: h.platinum, quantity: h.quantity, under: hidePriceSaved(h.under)!, at: h.at }))
     : [];
-  return { price: hidePriceOf(o.price), hidden };
+  return { price: hidePriceSaved(o.price), hidden };
 }
 
 /**
