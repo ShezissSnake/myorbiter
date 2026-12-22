@@ -151,3 +151,49 @@ test("a session of screens that couldn't be read counts the average read screen 
   assert.deepEqual([none.plat, none.perScreen, none.sessions.length], [0, 0, 1]);
   assert.equal(summarize([], price).perHour, 0);
 });
+
+test("two relic screens less than 90 s apart with other cards stay two runs, as the Rust side keeps them", () => {
+  const a = recordScreen([], { at: T0, cards: ["A", "B"], relics: [] })!;
+  const b = recordScreen(a, { at: T0 + 40_000, cards: ["C", "D"], relics: [] })!;
+  assert.equal(b.length, 2);
+  assert.deepEqual(b[0].cards, ["A", "B"], "the first screen's cards are kept");
+  // The same cards again, or a failed reading: the same screen.
+  assert.equal(recordScreen(b, { at: T0 + 45_000, cards: ["C", "D"], relics: [] }), null);
+  assert.equal(recordScreen(b, { at: T0 + 46_000, cards: [], relics: [], own: "C" })![1].own, "C");
+  // The log's own copy of both: nothing new; a third quick one is added.
+  const logged = [{ at: T0, cards: ["A", "B"], relics: [] }, { at: T0 + 40_000, cards: ["C", "D"], relics: [] }];
+  assert.equal(mergeLogged(b, logged), null);
+  const more = mergeLogged(b, [...logged, { at: T0 + 80_000, cards: ["E"], relics: [] }])!;
+  assert.equal(more.length, 3);
+  // From an empty list: two quick screens in the log are two, a failed read before a good one is one.
+  const fresh = mergeLogged([], [{ at: T0, cards: [], relics: [] }, { at: T0 + 2_000, cards: ["A"], relics: [] }, { at: T0 + 30_000, cards: ["B"], relics: [] }])!;
+  assert.deepEqual(fresh.map((r) => r.cards), [["A"], ["B"]]);
+  // Live names resolved, the log's as read: `canon` puts them on one spelling.
+  assert.equal(mergeLogged([{ at: T0, cards: ["Axi A1 Prime Blueprint"], relics: [] }], [{ at: T0 + 1_000, cards: ["Axi A1 Prime"], relics: [] }], (n) => n.replace(" Blueprint", "")), null);
+});
+
+test("screens counted by your own relic's reward are told apart from the ones whose pick is known", () => {
+  const s = summarize([
+    { at: 0, cards: ["A", "B"], relics: [], took: "B" },
+    { at: 4 * M, cards: ["A", "B"], relics: [], own: "A" },
+    { at: 8 * M, cards: ["A", "B"], relics: [] },
+  ], price);
+  assert.deepEqual([s.screens, s.own, s.estimated, s.unread], [3, 1, 1, 0]);
+});
+
+test("a screen read again with a card more, in another order, or a name resolved later is still one run", () => {
+  let runs = recordScreen([], { at: T0, cards: ["A", "B", "C"], relics: [] })!;
+  runs = recordScreen(runs, { at: T0 + 5_000, cards: ["A", "B", "C", "D"], relics: [] })!;
+  assert.equal(runs.length, 1);
+  assert.deepEqual(runs[0].cards, ["A", "B", "C", "D"]);
+  assert.equal(recordScreen(runs, { at: T0 + 8_000, cards: ["D", "C", "B", "A"], relics: [] }), null, "another order");
+  assert.equal(recordScreen(runs, { at: T0 + 9_000, cards: ["a", "b"], relics: [] }, (n) => n.toUpperCase()), null, "a name respelled (canon): the same screen, nothing new");
+  // The log: the same reads are not new screens, and a reading with a card more is one screen.
+  assert.equal(mergeLogged(runs, [{ at: T0 + 1_000, cards: ["C", "A", "B"], relics: [] }]), null);
+  const fresh = mergeLogged([], [{ at: T0, cards: ["A", "B", "C"], relics: [] }, { at: T0 + 4_000, cards: ["A", "B", "C", "D"], relics: [] }])!;
+  assert.deepEqual(fresh.map((r) => r.cards), [["A", "B", "C", "D"]]);
+  // Two different screens 60 s apart stay apart.
+  const two = recordScreen(runs, { at: T0 + 60_000, cards: ["X", "Y", "Z"], relics: [] })!;
+  assert.equal(two.length, 2);
+  assert.equal(mergeLogged(runs, [{ at: T0 + 60_000, cards: ["X", "Y", "Z"], relics: [] }])!.length, 2);
+});

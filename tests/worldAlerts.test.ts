@@ -9,7 +9,7 @@ import { chosenFissures, missionTypes, MISSIONS } from "../src/lib/core/board";
 import { inFissure } from "../src/lib/core/mission";
 import { cycleTimers, matchedFissures, ruleLabel, ruleMatches, sameRule, type FissureRule } from "../src/lib/core/timers";
 import { alertNeeds, type WorldAlert } from "../src/lib/core/worldNeeds";
-import { couldntRead, fissuresOutOfDate, liveCurrent, notInWorld, unreadParts, watchingAlertsNote, type WorldRead } from "../src/lib/core/worldAge";
+import { couldntRead, fissureState, fissuresOutOfDate, liveCurrent, notInWorld, unreadParts, watchingAlertsNote, type WorldRead } from "../src/lib/core/worldAge";
 import { circuitNews, dealNews, tellOnce, wishlistNews } from "../src/lib/core/worldOnce";
 import type { Fissure, Live, MissionState } from "../src/lib/core/types";
 
@@ -364,4 +364,12 @@ test("the alerts' and invasions' notifications mark what they tell only while th
   assert.match(app, /tellOnce\(on, invasionRares\(invs\), \(n\) => firstTime\(`invasion\|\$\{n\.key\}`\)\)/);
   assert.match(app, /const on = settings\.notify\.invasions;[\s\S]{0,200}tellOnce\(on, needs, \(n\) => !seen\.has\(n\.key\)\)/);
   assert.equal((app.match(/firstTime\(`(?:alert|invasion)\|/g) ?? []).length, 3, "no other path marks an alert or invasion told");
+});
+
+test("the Relics page's era cards say out of date after an outage, never none now, and unknown only before a read", () => {
+  const now = T0 + 3 * HOUR;
+  assert.equal(fissureState(null, read(null), now), "unknown");
+  assert.equal(fissureState([], read(T0), now), "old", "the pruned list after an outage");
+  assert.equal(fissureState([], read(now - MIN), now), "none");
+  assert.equal(fissureState([fissure("c", "Neo", 200)], read(T0), now), "open");
 });

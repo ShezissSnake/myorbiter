@@ -11,6 +11,8 @@
   import { placeName } from "../core/describe";
   import { until } from "../core/traders";
   import PageHead from "../ui/PageHead.svelte";
+  import { nextStep as emptySteps } from "../nextStep.svelte";
+  import EmptyNote from "../ui/EmptyNote.svelte";
   import HelpMark from "../ui/HelpMark.svelte";
   import Stat from "../ui/Stat.svelte";
   import Art from "../ui/Art.svelte";
@@ -33,6 +35,8 @@
   import Kind from "../ui/Kind.svelte";
 
   let { model, settings = $bindable(), go = null }: { model: Model; settings: Settings; go?: ((to: string) => void) | null } = $props();
+  /** Why every part counts as missing, and the one step (core/emptyWhy.ts); null once an inventory was read. */
+  const why = $derived(emptySteps.why("wishlist", model));
 
   let now = $state(Date.now());
   $effect(() => whileShownEvery("wishlist", 30_000, () => (now = Date.now()), () => now));
@@ -190,7 +194,7 @@
   };
 </script>
 
-<!-- The band only once something is starred: four zeros say nothing. -->
+<!-- The band only once something is starred and an inventory was read: four zeros say nothing. -->
 {#snippet band()}
   <Stat label="Wished for" note="Star anything in Foundry, Mastery or its details"><Count value={staying.length} /></Stat>
   <Stat label="Parts missing" tone="dim" note="Across everything you starred"><Count value={missingCount} /></Stat>
@@ -201,7 +205,9 @@
 {#snippet codex()}<CodexRings {rings} {marks} jumps onpick={pickRing} all={{ onpick: () => (items.length ? jump(null) : go?.("foundry?show=todo")), action: items.length ? "Click to go to the first thing you starred" : "Nothing starred yet: click to pick from everything you haven't mastered, on Foundry" }} action={(r) => (marks[r.group] ? `Click to go to the first one you starred` : `Nothing starred here: click to pick from the ${r.label.toLowerCase()} you haven't mastered, on Foundry`)} line={items.length ? nextLine : "Click a category to pick from what you haven't mastered in it, on Foundry"} />{/snippet}
 
 <div class="page"><div class="page-inner">
-  <PageHead title="Wishlist" help={{ band: "wishlist.band", hero: "wishlist.codex" }} brief="What you starred, and how to get each part." blurb="What you've starred, and the quickest way to each missing part: a relic you hold, where to farm one, or what it costs." band={items.length ? band : undefined} hero={codex} />
+  <PageHead title="Wishlist" help={{ band: "wishlist.band", hero: "wishlist.codex" }} brief="What you starred, and how to get each part." blurb="What you've starred, and the quickest way to each missing part: a relic you hold, where to farm one, or what it costs." band={items.length && !why ? band : undefined} hero={codex} />
+  <!-- Something starred, nothing read: its parts all count as missing, so the band is held back and this says why. -->
+  {#if why && items.length}<EmptyNote {why} />{/if}
 
   <div class="bar">
     <input list="wish-names" placeholder="Add something to your wishlist…" bind:value={adding} onfocus={() => (namesWanted = true)} onkeydown={(e) => e.key === "Enter" && add()} aria-label="Item to add" />
