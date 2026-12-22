@@ -4,6 +4,7 @@
   import { discordSent } from "./lib/discordStatus.svelte";
   import { onMount, tick as settled, untrack } from "svelte";
   import { invasionNeeds, invasionRares } from "./lib/core/invasions";
+  import { missingPath } from "./lib/core/tsMissing";
   import { foldSetSales, markTrades, repCandidates, salesFromTrade, seenAtOnce, tradeKey, tradesToMark } from "./lib/core/trades";
   import { oneAtATime } from "./lib/core/oneAtATime";
   import { REP_STRIP_WINDOW, offerTime, repDeadlines, repOffered, repStripOpen, saleNotice, salesToTell, type SoldLine } from "./lib/core/saleNotice";
@@ -543,7 +544,7 @@
   const pickup = $derived({ error: model || !error ? null : errorText(error), entries: bundle?.inventory.length ?? 0, observedAt: bundle?.observed_at ?? null, missing: !model && dataNotFound });
   const setupSigns = $derived.by((): Signs => ({
     now: setupNow,
-    status: ts.status ? { supported: ts.status.supported !== false, running: ts.status.running, binary: ts.status.binary, report: ts.report } : null,
+    status: ts.status ? { supported: ts.status.supported !== false, running: ts.status.running, binary: ts.status.binary, bundledMissing: missingPath(ts.status), report: ts.report } : null,
     tsError: ts.error,
     since: setupSince,
     runningSince: tsRunningSince,
@@ -558,7 +559,7 @@
   /** Every sign of why the inventory isn't being read (core/readerFault.ts), as of `now`. */
   const faultSigns = (now: number): FaultSigns => ({
     now,
-    status: ts.status ? { supported: ts.status.supported !== false, running: ts.status.running, binary: ts.status.binary, gaveUp: !!ts.status.restart?.gave_up, noReport: ts.status.no_report ?? null, report: ts.report } : null,
+    status: ts.status ? { supported: ts.status.supported !== false, running: ts.status.running, binary: ts.status.binary, bundledMissing: missingPath(ts.status), gaveUp: !!ts.status.restart?.gave_up, noReport: ts.status.no_report ?? null, report: ts.report } : null,
     runningSince: ts.runningSince,
     signedInAt: signedInAt(mission),
     askedAt: ts.syncAskedAt,
