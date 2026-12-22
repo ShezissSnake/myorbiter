@@ -201,6 +201,13 @@ test("these already held: trade tax from the market's rarity, matching by path, 
     prices: { prices: { "Rauta Prime Set": 60 } },
   } as unknown as Bundle;
   const m = buildModel(bundle);
+  // A Prime part the catalog knows and you hold none of: "You hold 0", in the check and the form
+  // alike, not the words for an item MyOrbiter can't place.
+  const none = buildModel({ ...bundle, inventory: bundle.inventory.filter((r) => !r.item_id.endsWith("Barrel")) });
+  const barrel = items.find((x) => x.id === "rbarrel")!;
+  assert.deepEqual([spareNow(ctx(none), barrel, null, null, [])?.free, spareNow(ctx(none), barrel, null, null, [])?.kept], [0, null]);
+  const g = guardListing(ctx(none), { item: barrel, rank: null, subtype: null, quantity: 1, platinum: 20, manual: true });
+  assert.match(!g.ok ? g.why : "", /You hold 0/);
   const set = items.find((x) => x.id === "rset")!;
   assert.equal(kindOfItem(m, set), "set");
   assert.equal(provenSpare(ctx(m), "set", set, null, null)?.kept, "one set to build and master");

@@ -25,7 +25,7 @@ import { dealFromOrder, findDeals, watchItem, type Deal, type FeedOrder, type Wa
 import { recentPrice, type PricePoint } from "./core/priceTrend";
 import type { RelicMarket } from "./core/model";
 import { aboveCrack, relicChoicesIn, relicCrackFor, type RelicChoices } from "./core/spares";
-import { KIND_LABEL, LISTING_LIMIT, aboveDucats, bulkPlan, cheapByMedian, ducatWorth, minimumForItem, noRoomWords, planSignature, resolve, sellTargets, neverTest, toApply, type BulkAction, type Listed } from "./core/bulk";
+import { KIND_LABEL, LISTING_LIMIT, aboveDucats, bulkPlan, cheapByMedian, ducatWorth, minimumForItem, noDailyPriceYet, noRoomWords, planSignature, resolve, sellTargets, neverTest, toApply, type BulkAction, type Listed } from "./core/bulk";
 import type { DucatOptions } from "./core/advice";
 import { backoff } from "./core/upkeep";
 import { NOT_SIGNED_IN_WORDS, SIGNED_OUT, repFailureWords } from "./core/marketErrors";
@@ -2187,7 +2187,9 @@ class MarketStore {
       const targets = sellTargets(m, s.spares, advice, this.index, s.sellable, drops.recent);
       // Fresh order books for everything that might be listed, one at a time (warframe.market
       // allows a few requests a second; the app paces them).
-      // Things clearly under your minimum by their daily median are settled without a fetch.
+      // Things clearly under your minimum by their daily median are settled without a fetch, and so
+      // is a mod or arcane the daily prices don't know yet that you have no listing of (the plan
+      // makes no new listing of it).
       const slugs = [
         ...new Set(
           targets
@@ -2195,6 +2197,7 @@ class MarketStore {
             .filter((t) => !t.hold)
             .map((t) => {
               const it = resolve(this.index, t);
+              if (it && noDailyPriceYet(m, t.kind, it) && !this.orders.some((o) => o.itemId === it.id)) return null;
               return it && cheapByMedian(m, it, t.rank, minimumForItem(s, m, it), t.subtype ?? it.subtypes?.[0] ?? null) == null ? it.slug : null;
             })
             .filter((x): x is string => !!x),

@@ -716,6 +716,9 @@ export function hasDailyPrice(m: Model, it: MarketItem): boolean {
   return m.price(it.name) != null || m.priceMax(it.name) != null;
 }
 
+/** A mod or arcane the daily prices don't know yet: the plan makes no new listing of it (bulkPlan). */
+export const noDailyPriceYet = (m: Model, kind: BulkKind, it: MarketItem) => (kind === "mod" || kind === "arcane") && !hasDailyPrice(m, it);
+
 /** The price to ask: the cheapest seller in game, held at your floors; with nobody in game, the daily median. */
 export function priceFor(c: BulkContext, it: MarketItem, rank: number | null, subtype: string | null, book: BookOrder[], existing: MyOrder | null = null, keepAbove: number | null = null): { price: number | null; why: string; value: number | null } {
   const probe: MyOrder = { id: "", itemId: it.id, type: "sell", platinum: 0, quantity: 1, rank, subtype, visible: true, updatedAt: null };
@@ -896,7 +899,7 @@ export function bulkPlan(c: BulkContext, rules: PlanRules, targets: SellTarget[]
     // No new mod or arcane goes up before the daily prices know it (a new update's, the first
     // days): with no median to hold it at, it would follow the cheapest seller down to your
     // minimum. A listing you have of it is repriced as before.
-    if (!existing && (t.kind === "mod" || t.kind === "arcane") && !hasDailyPrice(c.model, it)) {
+    if (!existing && noDailyPriceYet(c.model, t.kind, it)) {
       actions.push(skip("No daily price yet: it goes up once warframe.market's daily prices have it", PLAN_RULE.noPrice));
       continue;
     }

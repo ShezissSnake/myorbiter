@@ -1377,7 +1377,8 @@ function inventoryRowsFresh(m: Model): InventoryItem[] {
       // A mod by its path, an arcane by the path of the row that counts it (arcaneRows): two new
       // mods TennoScope names alike from their paths (Sensate Rounds and Sensate Shot are both
       // "Weapon Tau Damage Mod" until the catalog lists them) are two rows, each with its own spares.
-      const key = `${kind}:${kind === "mod" ? unique : kind === "arcane" ? (arcaneAt.get(unique)?.unique ?? unique) : name}:${rank ?? ""}`;
+      // Rivens stay one row by name: the game holds one kind of veiled riven under two paths.
+      const key = `${kind}:${kind === "mod" && !unique.includes("/Randomized/") ? unique : kind === "arcane" ? (arcaneAt.get(unique)?.unique ?? unique) : name}:${rank ?? ""}`;
       const have = rows.get(key);
       if (have) {
         have.quantity += r.quantity;

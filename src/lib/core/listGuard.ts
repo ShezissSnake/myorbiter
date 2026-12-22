@@ -151,9 +151,10 @@ export function spareNow(c: SpareContext, item: MarketItem, rank: number | null,
   const same = listed.filter(sameKey).reduce((n, o) => n + o.quantity, 0);
   const kind = kindOfItem(m, item);
   const proven = kind ? provenSpare(c, kind, item, rank, subtype, true) : null;
-  if ((!kind || !proven) && unplacedPrime(item)) return { free: 0, same, spare: 0, across: null, kept: UNPLACED_PRIME };
   if (!kind || !proven) {
     const held = heldFor(m, item, { rank, subtype });
+    // As the last check says it: none held is said as that, before what can't be placed.
+    if (held !== 0 && unplacedPrime(item)) return { free: 0, same, spare: 0, across: null, kept: UNPLACED_PRIME };
     return held == null ? null : { free: Math.max(0, held - same), same, spare: Math.max(0, held), across: null, kept: null };
   }
   const { free, across } = freeToList(c, kind, item, rank, proven, same, listed.filter((o) => !sameKey(o)));
