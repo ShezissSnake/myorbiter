@@ -104,8 +104,8 @@
   "first-run-1.webp": {
     "hash": "cf6b7d5bbc83f46f",
     "w": 672,
-    "h": 476,
-    "bytes": 56880
+    "h": 608,
+    "bytes": 57478
   },
   "first-run-2.webp": {
     "hash": "11b34c82a0e147be",
@@ -117,7 +117,7 @@
     "hash": "6ff5047ea1f2d93a",
     "w": 865,
     "h": 548,
-    "bytes": 39816
+    "bytes": 40168
   },
   "foundry-1.webp": {
     "hash": "ef5765ca3f98c63e",
