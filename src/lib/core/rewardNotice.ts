@@ -15,6 +15,17 @@ export const SAME_TELL_MS = 20_000;
 export interface ToldScreen {
   at: number;
   cards: string[];
+  /** The game's log said the reward screen closed since. */
+  closed?: boolean;
+}
+
+/**
+ * The reward screen closed (the game's log): the next reading is a new screen whatever its cards,
+ * but the told reading itself stays told. It can still be fresh on the page for a while, and is
+ * scored again when prices or the inventory change.
+ */
+export function closeTold(told: ToldScreen | null): ToldScreen | null {
+  return told && { ...told, closed: true };
 }
 
 /**
@@ -41,11 +52,13 @@ function within(part: string[], whole: string[]): boolean {
  * again while it stays up (a second look, a failed read then a good one), each reading with its
  * own time: a reading near the told one (SAME_TELL_MS) whose cards are all in the other's, copies
  * counted, in any order (a partial reading inside the fuller one), is that screen. Other cards,
- * or more copies of one (a radshare's next screen from the same table), are the next screen. The
- * page also forgets the told screen when the game's log says the screen closed (App.svelte).
+ * or more copies of one (a radshare's next screen from the same table), are the next screen. Once
+ * the game's log says the screen closed (closeTold), only the told reading itself is that screen.
  */
 export function alreadyTold(told: ToldScreen | null, at: number, cards: string[]): boolean {
-  if (!told || Math.abs(at - told.at) >= SAME_TELL_MS) return false;
+  if (!told) return false;
+  if (told.closed) return at === told.at;
+  if (Math.abs(at - told.at) >= SAME_TELL_MS) return false;
   return within(told.cards, cards) || within(cards, told.cards);
 }
 

@@ -3,7 +3,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { SAME_TELL_MS, alreadyTold, rewardNotice, theCards } from "../src/lib/core/rewardNotice";
+import { SAME_TELL_MS, alreadyTold, closeTold, rewardNotice, theCards } from "../src/lib/core/rewardNotice";
 import { writeRetry, RETRIES } from "../src/lib/core/writeRetry";
 import { scoreCards, type PickCard } from "../src/lib/core/pick";
 import { buildModel } from "../src/lib/core/model";
@@ -44,10 +44,31 @@ test("radshare screens of one relic, with overlapping or repeated cards, are eac
   assert.equal(alreadyTold(told, AT + 30_000, one.slice(0, 2)), false, "a partial reading 30 s later: the next screen");
 });
 
-test("the page forgets the told screen when the game's log says the reward screen closed", () => {
+test("once the game's log says the screen closed, the told reading stays told and any other reading is a new screen", () => {
+  const one = ["Forma Blueprint", "Lex Prime Receiver", "Boar Prime Stock", "Rhino Prime Systems Blueprint"];
+  const told = { at: AT, cards: one };
+  // While open: the same reading, and a re-read, are that screen.
+  assert.equal(alreadyTold(told, AT, one), true, "the same reading while open");
+  assert.equal(alreadyTold(told, AT + 5_000, one), true, "a re-read while open");
+  const closed = closeTold(told);
+  assert.deepEqual(closed, { at: AT, cards: one, closed: true });
+  assert.equal(closeTold(null), null);
+  // The same reading, still fresh on the page and scored again (prices, the inventory, a weight):
+  // not told a second time.
+  assert.equal(alreadyTold(closed, AT, one), true, "the same reading after the close");
+  // Any other reading after the close is the next screen, even with the same cards soon after.
+  assert.equal(alreadyTold(closed, AT + 5_000, one), false, "a new reading after the close");
+  assert.equal(alreadyTold(closed, AT + 5_000, one.slice(0, 2)), false, "a partial new reading after the close");
+  // Two screens 30 s apart are two, closed or not.
+  assert.equal(alreadyTold(told, AT + 30_000, one), false);
+  assert.equal(alreadyTold(closed, AT + 30_000, one), false);
+});
+
+test("the page closes the told screen (not forgets it) when the game's log says the reward screen closed", () => {
   const app = readFileSync(new URL("../src/App.svelte", import.meta.url), "utf8");
   const poll = app.slice(app.indexOf("async function pollMissionNow()"), app.indexOf("let foundry = $state.raw"));
-  assert.match(poll, /if \(mission\?\.reward_screen_open && !next\?\.reward_screen_open\) toldScreen = null;\s*\n\s*mission = next;/);
+  assert.match(poll, /if \(mission\?\.reward_screen_open && !next\?\.reward_screen_open\) toldScreen = closeTold\(toldScreen\);/);
+  assert.doesNotMatch(app, /toldScreen = null/);
   // A rejected read of the cards leaves no old trouble on the page.
   const cards = app.slice(app.indexOf("async function pollCardsNow()"), app.indexOf("let lastWritten"));
   assert.match(cards, /\} catch \{[^}]*cardsTrouble = null;/);

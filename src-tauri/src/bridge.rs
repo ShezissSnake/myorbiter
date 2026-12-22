@@ -83,7 +83,7 @@ impl CardsError {
     /// What the page says, once the file stayed this way for a poll.
     pub fn trouble(&self) -> String {
         match self {
-            CardsError::Read(why) => format!("MyOrbiter can't open the cards TennoScope wrote ({CARDS_FILE}: {why})."),
+            CardsError::Read(why) => format!("MyOrbiter can't read the file TennoScope writes the cards to ({CARDS_FILE}: {why})."),
             CardsError::Parse(why) => {
                 let short: String = why.chars().take(PARSE_WHY_CHARS).collect();
                 let more = if why.chars().count() > PARSE_WHY_CHARS { "…" } else { "" };
@@ -442,7 +442,7 @@ mod tests {
         let mut kept = CardsKept::default();
         assert_eq!(read_cards_kept(&dir, &mut kept, read_cards_in).trouble, None, "first: maybe a moment's trouble");
         let why = read_cards_kept(&dir, &mut kept, read_cards_in).trouble.expect("said why");
-        assert!(why.starts_with("MyOrbiter can't open") && why.contains(CARDS_FILE) && !why.contains("another version"), "{why}");
+        assert!(why.starts_with("MyOrbiter can't read the file") && why.contains(CARDS_FILE) && !why.contains("another version"), "{why}");
         fs::remove_dir_all(dir.join(CARDS_FILE)).unwrap();
         // No permission to read it (unix; root reads anything, so only checked when refused).
         #[cfg(unix)]

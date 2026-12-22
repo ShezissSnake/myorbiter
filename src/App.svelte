@@ -28,7 +28,7 @@
   import type { RecipeData } from "./lib/core/buildPlan";
   import { today } from "./lib/core/today";
   import { bestCard, resolveName, scoreCards, vaultWord } from "./lib/core/pick";
-  import { alreadyTold, rewardNotice, type ToldScreen } from "./lib/core/rewardNotice";
+  import { alreadyTold, closeTold, rewardNotice, type ToldScreen } from "./lib/core/rewardNotice";
   import { writeRetry } from "./lib/core/writeRetry";
   import { LastCopyHiding } from "./lib/lastCopyHiding";
   import { mergeLogged, recordScreen, resolvePicks } from "./lib/core/relicRuns";
@@ -453,8 +453,8 @@
       const text = JSON.stringify(next);
       if (text !== missionText) {
         missionText = text;
-        // The reward screen closed: the next screen is told whatever its cards (core/rewardNotice.ts).
-        if (mission?.reward_screen_open && !next?.reward_screen_open) toldScreen = null;
+        // The reward screen closed: the next reading is told whatever its cards (core/rewardNotice.ts).
+        if (mission?.reward_screen_open && !next?.reward_screen_open) toldScreen = closeTold(toldScreen);
         mission = next;
       }
       missionError = null;
