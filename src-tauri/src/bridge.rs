@@ -68,33 +68,64 @@ pub struct ScreenCards {
     pub prices: std::collections::BTreeMap<String, u32>,
 }
 
-pub fn read_cards_in(dir: &Path) -> Option<ScreenCards> {
-    let text = fs::read_to_string(dir.join(CARDS_FILE)).ok()?;
-    serde_json::from_str(&text).ok()
+/// The card file as TennoScope wrote it, or why it can't be read (serde's message for one that
+/// doesn't parse: half written, or a shape this MyOrbiter doesn't know).
+pub fn read_cards_in(dir: &Path) -> Result<ScreenCards, String> {
+    let text = fs::read_to_string(dir.join(CARDS_FILE)).map_err(|e| e.to_string())?;
+    serde_json::from_str(&text).map_err(|e| e.to_string())
 }
 
-/// The card file as last read: its size and time, and what it held.
+/// Said on the page when there's nowhere private for the shared files (`runtime_dir`).
+pub const NO_PRIVATE_FOLDER: &str = "There's no private folder to share the reward screen with TennoScope (no XDG_RUNTIME_DIR, and the folder in the temp folder isn't private to you), so the overlay is off.";
+
+/// What a poll of the card file gives the page: the cards, and why there are none when it's known.
+#[derive(Debug, Clone, Default, Serialize, PartialEq)]
+pub struct CardsPoll {
+    pub cards: Option<ScreenCards>,
+    /// No private folder (the bridge is off), or a card file that stays unreadable.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub trouble: Option<String>,
+}
+
+type Stamp = (u64, std::time::SystemTime);
+
+/// The card file as last read: its size and time, and what it held; and a file that didn't parse.
 #[derive(Default)]
 pub struct CardsKept {
-    stamp: Option<(u64, std::time::SystemTime)>,
+    stamp: Option<Stamp>,
     cards: Option<ScreenCards>,
+    bad: Option<(Stamp, String)>,
 }
 
 /// The cards in `dir`: read with `read` (`read_cards_in`) only when the file's size or time changed
-/// since the last read, else the cards that read gave. A file that can't be parsed (TennoScope
-/// part way through a write) isn't kept, so the next poll reads it again.
-pub fn read_cards_kept(dir: &Path, kept: &mut CardsKept, read: impl FnOnce(&Path) -> Option<ScreenCards>) -> Option<ScreenCards> {
+/// since the last read, else the cards that read gave. A file that can't be parsed gives the cards
+/// of the last good read the first time (TennoScope part way through a write: the page keeps the
+/// cards rather than blanking them for a poll), and is read again once it changes. Seen unchanged
+/// on a later poll, it isn't half written: no cards, and why.
+pub fn read_cards_kept(dir: &Path, kept: &mut CardsKept, read: impl FnOnce(&Path) -> Result<ScreenCards, String>) -> CardsPoll {
     let stamp = fs::metadata(dir.join(CARDS_FILE)).ok().and_then(|m| Some((m.len(), m.modified().ok()?)));
     let Some(stamp) = stamp else {
         *kept = CardsKept::default();
-        return None;
+        return CardsPoll::default();
     };
     if kept.stamp == Some(stamp) {
-        return kept.cards.clone();
+        return CardsPoll { cards: kept.cards.clone(), trouble: None };
     }
-    let cards = read(dir);
-    *kept = CardsKept { stamp: cards.is_some().then_some(stamp), cards: cards.clone() };
-    cards
+    if let Some((bad, why)) = &kept.bad {
+        if *bad == stamp {
+            return CardsPoll { cards: None, trouble: Some(format!("MyOrbiter can't read the cards TennoScope wrote ({CARDS_FILE}: {why}). A TennoScope of another version may write them differently.")) };
+        }
+    }
+    match read(dir) {
+        Ok(cards) => {
+            *kept = CardsKept { stamp: Some(stamp), cards: Some(cards.clone()), bad: None };
+            CardsPoll { cards: Some(cards), trouble: None }
+        }
+        Err(why) => {
+            kept.bad = Some((stamp, why));
+            CardsPoll { cards: kept.cards.clone(), trouble: None }
+        }
+    }
 }
 
 /// Written whole and renamed into place, so TennoScope never reads half a file. Each write has a
@@ -303,11 +334,11 @@ mod tests {
     fn round_trip() {
         let dir = std::env::temp_dir().join(format!("myorbiter-bridge-{}", std::process::id()));
         fs::create_dir_all(&dir).unwrap();
-        assert_eq!(read_cards_in(&dir), None);
+        assert!(read_cards_in(&dir).is_err());
         fs::write(dir.join(CARDS_FILE), r#"{"at": 5, "cards": ["Rhino Prime Systems", "Forma Blueprint"]}"#).unwrap();
-        assert_eq!(read_cards_in(&dir), Some(ScreenCards { at: 5, cards: vec!["Rhino Prime Systems".into(), "Forma Blueprint".into()], prices: Default::default() }));
+        assert_eq!(read_cards_in(&dir), Ok(ScreenCards { at: 5, cards: vec!["Rhino Prime Systems".into(), "Forma Blueprint".into()], prices: Default::default() }));
         fs::write(dir.join(CARDS_FILE), "{not json").unwrap();
-        assert_eq!(read_cards_in(&dir), None);
+        assert!(read_cards_in(&dir).is_err());
         write_pick_in(&dir, &serde_json::json!({"best": 1})).unwrap();
         assert_eq!(fs::read_to_string(dir.join(PICK_FILE)).unwrap(), r#"{"best":1}"#);
         fs::remove_dir_all(&dir).unwrap();
@@ -319,13 +350,14 @@ mod tests {
     fn the_card_file_is_read_again_only_when_it_changed() {
         let dir = std::env::temp_dir().join(format!("myorbiter-cards-kept-{}", std::process::id()));
         fs::create_dir_all(&dir).unwrap();
+        let at = |p: CardsPoll| p.cards.map(|c| c.at);
         let mut kept = CardsKept::default();
         let mut reads = 0;
         let mut poll = |kept: &mut CardsKept| read_cards_kept(&dir, kept, |d| { reads += 1; read_cards_in(d) });
-        assert_eq!(poll(&mut kept), None, "no file: nothing");
+        assert_eq!(poll(&mut kept), CardsPoll::default(), "no file: nothing, and nothing wrong");
         fs::write(dir.join(CARDS_FILE), r#"{"at": 5, "cards": ["Rhino Prime Systems"]}"#).unwrap();
         let first = poll(&mut kept);
-        assert_eq!(first.as_ref().map(|c| c.at), Some(5));
+        assert_eq!(first.cards.as_ref().map(|c| c.at), Some(5));
         assert_eq!(poll(&mut kept), first, "the same file: the cards kept");
         assert_eq!(poll(&mut kept), first);
         drop(poll);
@@ -335,16 +367,43 @@ mod tests {
         let mut reads = 0;
         fs::write(dir.join(CARDS_FILE), r#"{"at": 6, "cards": ["Rhino Prime Systems", "Forma Blueprint"]}"#).unwrap();
         let next = read_cards_kept(&dir, &mut kept, |d| { reads += 1; read_cards_in(d) });
-        assert_eq!((reads, next.map(|c| c.at)), (1, Some(6)));
-        // A file that can't be parsed (half written) isn't kept: the next poll reads it again.
+        assert_eq!((reads, at(next)), (1, Some(6)));
+        // A file caught half written: the last cards stay (the page doesn't blank them for a poll),
+        // and once whole it is read again.
         let mut reads = 0;
-        fs::write(dir.join(CARDS_FILE), "{not json").unwrap();
-        assert_eq!(read_cards_kept(&dir, &mut kept, |d| { reads += 1; read_cards_in(d) }), None);
-        assert_eq!(read_cards_kept(&dir, &mut kept, |d| { reads += 1; read_cards_in(d) }), None);
+        fs::write(dir.join(CARDS_FILE), r#"{"at": 7, "cards": ["Rhino Pr"#).unwrap();
+        let half = read_cards_kept(&dir, &mut kept, |d| { reads += 1; read_cards_in(d) });
+        assert_eq!((at(half.clone()), half.trouble), (Some(6), None));
+        fs::write(dir.join(CARDS_FILE), r#"{"at": 7, "cards": ["Rhino Prime Chassis"]}"#).unwrap();
+        assert_eq!(at(read_cards_kept(&dir, &mut kept, |d| { reads += 1; read_cards_in(d) })), Some(7));
         assert_eq!(reads, 2);
         // Gone: nothing, and nothing kept.
         fs::remove_file(dir.join(CARDS_FILE)).unwrap();
-        assert_eq!(read_cards_kept(&dir, &mut kept, read_cards_in), None);
+        assert_eq!(read_cards_kept(&dir, &mut kept, read_cards_in), CardsPoll::default());
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A card file that stays unparseable (a TennoScope writing another shape) is said so on the
+    /// page, after one poll that kept the last cards in case it was only half written.
+    #[test]
+    fn a_card_file_that_stays_unreadable_is_said_so() {
+        let dir = std::env::temp_dir().join(format!("myorbiter-cards-bad-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let mut kept = CardsKept::default();
+        fs::write(dir.join(CARDS_FILE), r#"{"at": 5, "cards": ["Rhino Prime Systems"]}"#).unwrap();
+        assert_eq!(read_cards_kept(&dir, &mut kept, read_cards_in).cards.map(|c| c.at), Some(5));
+        fs::write(dir.join(CARDS_FILE), r#"{"at": 6, "cards": "Rhino Prime Systems, Forma Blueprint"}"#).unwrap();
+        let first = read_cards_kept(&dir, &mut kept, read_cards_in);
+        assert_eq!((first.cards.map(|c| c.at), first.trouble), (Some(5), None), "first: maybe half written, the last cards kept");
+        let mut reads = 0;
+        let again = read_cards_kept(&dir, &mut kept, |d| { reads += 1; read_cards_in(d) });
+        assert_eq!((again.cards, reads), (None, 0), "unchanged: not read again, and no cards");
+        let why = again.trouble.expect("said why");
+        assert!(why.contains(CARDS_FILE) && why.contains("invalid type"), "{why}");
+        // Written again in a shape it knows: read, and nothing wrong.
+        fs::write(dir.join(CARDS_FILE), r#"{"at": 8, "cards": ["Forma Blueprint"]}"#).unwrap();
+        let ok = read_cards_kept(&dir, &mut kept, read_cards_in);
+        assert_eq!((ok.cards.map(|c| c.at), ok.trouble), (Some(8), None));
         fs::remove_dir_all(&dir).unwrap();
     }
 

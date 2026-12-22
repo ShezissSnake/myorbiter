@@ -1924,10 +1924,15 @@ export async function setRivenKey(key: string, onpress: () => void): Promise<str
   }
 }
 
-export async function rewardCards(): Promise<ScreenCards | null> {
-  if (inTauri) return invoke<ScreenCards | null>("reward_cards");
+/**
+ * The reward screen's cards as TennoScope read them, if it wrote any, and why there are none when
+ * that's known: no private folder for the shared files (the overlay is off), or a card file that
+ * can't be read (bridge.rs, `CardsPoll`).
+ */
+export async function rewardCards(): Promise<{ cards: ScreenCards | null; trouble?: string | null }> {
+  if (inTauri) return invoke<{ cards: ScreenCards | null; trouble?: string | null }>("reward_cards");
   const res = await fetch("/dev-reward-screen.json").catch(() => null);
-  return res?.ok && res.headers.get("content-type")?.includes("json") ? res.json() : null;
+  return { cards: res?.ok && res.headers.get("content-type")?.includes("json") ? await res.json() : null };
 }
 
 /** MyOrbiter's pick, for TennoScope's overlay. Only the desktop app writes it. */

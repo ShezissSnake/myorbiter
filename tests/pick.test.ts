@@ -74,6 +74,22 @@ test("weights decide: ducats only picks the 100-ducat part", () => {
   assert.equal(cards[1].score, 100);
 });
 
+test("nothing is picked when no card scores and none has a price: the first card isn't named for no reason", () => {
+  const m = buildModel(bundle([]));
+  // Rewards the model knows nothing about (no price, ducats, need or set): no pick at all.
+  const unknown = scoreCards(m, ["1200X Kuva", "Riven Sliver", "Ayatan Anasa Sculpture", "Exilus Weapon Adapter Blueprint"]);
+  assert.ok(unknown.every((c) => c.score === 0 && c.price == null));
+  assert.equal(bestCard(unknown), null);
+  // A Forma valued at 0: no price either, so still nothing.
+  assert.equal(bestCard(scoreCards(m, ["Forma Blueprint", "1200X Kuva"], { ...defaultPickWeights(), forma: 0 })), null);
+  // One card with a price is enough to pick it, whatever its place.
+  assert.equal(bestCard(scoreCards(m, ["1200X Kuva", "Boar Prime Blueprint"])), 1);
+  // Scores all 0 with plat not weighed, but prices still tell the cards apart: the dearer one.
+  const unweighed = scoreCards(m, ["Boar Prime Blueprint", "Rhino Prime Blueprint"], { plat: 0, needed: 0, ducats: 0, set: 1, forma: 3 });
+  assert.ok(unweighed.every((c) => c.score === 0));
+  assert.equal(bestCard(unweighed), 1);
+});
+
 test("names from the screen without 'Blueprint' still resolve", () => {
   const m = buildModel(bundle([]));
   assert.equal(resolveName(m, "Rhino Prime Systems"), "Rhino Prime Systems Blueprint");

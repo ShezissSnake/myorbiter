@@ -28,6 +28,8 @@
   import type { RecipeData } from "./lib/core/buildPlan";
   import { today } from "./lib/core/today";
   import { bestCard, resolveName, scoreCards, vaultWord } from "./lib/core/pick";
+  import { alreadyTold, rewardNotice, type ToldScreen } from "./lib/core/rewardNotice";
+  import { writeRetry } from "./lib/core/writeRetry";
   import { LastCopyHiding } from "./lib/lastCopyHiding";
   import { mergeLogged, recordScreen, resolvePicks } from "./lib/core/relicRuns";
   import { dropBuilding, dropCounts, dropRecounted, laterClaims, partialRead, recentDrops, recordRead, sameDrops } from "./lib/core/drops";
@@ -797,11 +799,13 @@
   const freshCards = $derived(screenCards && screenCards.cards.length && clock - screenCards.at < CARDS_FRESH_MS ? screenCards : null);
   let cardsPolling = false;
   let lastCardsPoll = 0;
+  /** Why no cards can be had, when the card poll knows: no private folder, or a card file it can't read. */
+  let cardsTrouble = $state<string | null>(null);
   /** The overlay's files: the reward screen's cards (named for Record timings while it runs). */
   const pollCards = () => timing.tick("overlay files", pollCardsNow);
   async function pollCardsNow() {
     const now = Date.now();
-    const due = cardsPollDue({ now, last: lastCardsPoll, polling: cardsPolling, console: onConsole, report: ts.report });
+    const due = cardsPollDue({ now, last: lastCardsPoll, polling: cardsPolling, console: onConsole, report: ts.report, screenOpen: !!mission?.reward_screen_open });
     // `clock` moves with the poll, and at the slow pace when there's none (a console account):
     // what reads it (fresh cards, the +rep offer) isn't worked out again on every 0.8 s tick. A +rep
     // offer's window still ends on time: the clock moves on the tick that passes its end.
@@ -810,7 +814,9 @@
     lastCardsPoll = now;
     cardsPolling = true;
     try {
-      const next = await rewardCards();
+      const read = await rewardCards();
+      cardsTrouble = read.trouble ?? null;
+      const next = read.cards;
       // The same screen comes again once its live prices are in: that's a change too.
       if (next?.at !== screenCards?.at || next?.cards.join("|") !== screenCards?.cards.join("|") || JSON.stringify(next?.prices ?? {}) !== JSON.stringify(screenCards?.prices ?? {})) screenCards = next;
     } catch {
@@ -821,12 +827,13 @@
   }
   let lastWritten = "";
   // A failed write of the pick or the overlay settings (a file briefly locked, say by an antivirus
-  // scan) is tried again a few times, a little later each time: nothing else would trigger it.
+  // scan) is tried again a few times, a little later each time: nothing else would trigger it. The
+  // tries are counted per pick and per settings written (core/writeRetry.ts), so a later one gets
+  // its own; each bump of these reruns its effect.
   let pickRetry = $state(0);
   let overlayRetry = $state(0);
-  const retryLater = (n: number, again: () => void) => {
-    if (n < 5) setTimeout(again, 1000 * 2 ** n);
-  };
+  const pickRetries = writeRetry();
+  const overlayRetries = writeRetry();
   // Saving settings failed (a full disk, a locked file), or the saved ones couldn't be read: said above
   // every page, the setup page and the "Can't read" pages included, until it works again.
   let saveError = $state<SaveTrouble | null>(null);
@@ -849,26 +856,25 @@
     const key = JSON.stringify(file);
     if (key === lastWritten) return;
     lastWritten = key;
-    const tries = untrack(() => pickRetry);
     writeRewardPick(file).then(
-      () => untrack(() => pickRetry) && (pickRetry = 0),
+      () => pickRetries.ok(),
       (e) => {
         console.error("writing the reward pick failed", e);
         if (lastWritten === key) lastWritten = "";
-        retryLater(tries, () => pickRetry++);
+        pickRetries.failed(key, () => pickRetry++);
       },
     );
-    // Once per reward screen, for a second monitor: the card to take and why.
-    const best = file.best == null ? null : cards[file.best];
-    if (best && settings.notify.reward && notifiedScreen !== freshCards.at) {
-      notifiedScreen = freshCards.at;
-      const why = [best.price != null ? `${best.price}p` : null, best.needed ? `you need it${best.neededFor ? ` for ${best.neededFor}` : ""}` : null, best.ducats ? `${best.ducats} ducats` : null, best.set === 1 ? "completes a set" : null].filter(Boolean).join(", ");
-      const of = cards.length > 1 ? `(best of the ${["", "", "two", "three", "four"][cards.length] ?? cards.length})` : "(the only card read)";
+    // Once per reward screen, for a second monitor: the card to take and why. A reading of the
+    // same screen again (its own time, the same cards) tells nothing new (core/rewardNotice.ts).
+    const names = cards.map((c) => c.name);
+    if (file.best != null && settings.notify.reward && !alreadyTold(toldScreen, freshCards.at, names)) {
+      toldScreen = { at: freshCards.at, cards: names };
+      const n = rewardNotice(cards, file.best);
       // Untracked: what decides its pop-up (the page, the pop-ups up, the collection) doesn't rerun the scoring.
-      untrack(() => tell("reward", `Take ${best.name}`, why ? `${why} ${of}` : of));
+      untrack(() => tell("reward", n.title, n.body));
     }
   });
-  let notifiedScreen = 0;
+  let toldScreen: ToldScreen | null = null;
 
   // The riven key: set when it changes (and at start); a press asks TennoScope to read the
   // inventory, and a riven waiting for keep-or-take then shows over the game (see the cycle effect).
@@ -898,13 +904,12 @@
     const key = JSON.stringify(prefs);
     if (key === lastOverlay) return;
     lastOverlay = key;
-    const tries = untrack(() => overlayRetry);
     writeOverlayPrefs(prefs).then(
-      () => untrack(() => overlayRetry) && (overlayRetry = 0),
+      () => overlayRetries.ok(),
       (e) => {
         console.error("writing the overlay settings failed", e);
         if (lastOverlay === key) lastOverlay = "";
-        retryLater(tries, () => overlayRetry++);
+        overlayRetries.failed(key, () => overlayRetry++);
       },
     );
   });
@@ -3575,7 +3580,7 @@
       {#snippet pane(id: string, body: import("svelte").Snippet)}
         {#if visited[id] && available.some((p) => p.id === id)}<div class="pane" class:shown={settings.tab === id} data-section={pageById[id as PageId]?.group || undefined}><svelte:boundary failed={pageFailed} onerror={(e) => pageError(id, e)}><PaneId {id}>{@render body()}</PaneId></svelte:boundary></div>{/if}
       {/snippet}
-      {#snippet pMission()}{#await loadMission(lazyTry)}<p class="lazyload register" role="status">Loading…</p>{:then { default: Page }}<svelte:boundary failed={pageFailed} onerror={(e) => pageError("mission", e)}><Page model={modelFor("mission")} masteryRank={settings.game.masteryRank} state={mission} error={missionError} cards={freshCards} bind:weights={settings.pick} {windowMode} tennoscopeRunning={!!ts.status?.running} fissures={live.fissures} onsettings={() => (showSettings = true)} /></svelte:boundary>{:catch}<p class="lazyfail dim">This page didn\'t load. <button class="link" onclick={() => lazyTry++}>Try again</button></p>{/await}{/snippet}
+      {#snippet pMission()}{#await loadMission(lazyTry)}<p class="lazyload register" role="status">Loading…</p>{:then { default: Page }}<svelte:boundary failed={pageFailed} onerror={(e) => pageError("mission", e)}><Page model={modelFor("mission")} masteryRank={settings.game.masteryRank} state={mission} error={missionError} cards={freshCards} {cardsTrouble} bind:weights={settings.pick} {windowMode} tennoscopeRunning={!!ts.status?.running} fissures={live.fissures} onsettings={() => (showSettings = true)} /></svelte:boundary>{:catch}<p class="lazyfail dim">This page didn\'t load. <button class="link" onclick={() => lazyTry++}>Try again</button></p>{/await}{/snippet}
       {#snippet pSets()}{#await loadSets(lazyTry)}<p class="lazyload register" role="status">Loading…</p>{:then { default: Page }}<svelte:boundary failed={pageFailed} onerror={(e) => pageError("sets", e)}><Page model={modelFor("sets")} advice={settings.advice} sell={settings.market.sellable} /></svelte:boundary>{:catch}<p class="lazyfail dim">This page didn\'t load. <button class="link" onclick={() => lazyTry++}>Try again</button></p>{/await}{/snippet}
       {#snippet pParts()}{#await loadParts(lazyTry)}<p class="lazyload register" role="status">Loading…</p>{:then { default: Page }}<svelte:boundary failed={pageFailed} onerror={(e) => pageError("parts", e)}><Page model={modelFor("parts")} bind:advice={settings.advice} sell={settings.market.sellable} /></svelte:boundary>{:catch}<p class="lazyfail dim">This page didn\'t load. <button class="link" onclick={() => lazyTry++}>Try again</button></p>{/await}{/snippet}
       {#snippet pMastery()}{#await loadMastery(lazyTry)}<p class="lazyload register" role="status">Loading…</p>{:then { default: Page }}<svelte:boundary failed={pageFailed} onerror={(e) => pageError("mastery", e)}><Page model={modelFor("mastery")} masteryRank={settings.game.masteryRank} bind:wishlist={settings.favourites} foundryReady={settings.game.foundryReady} /></svelte:boundary>{:catch}<p class="lazyfail dim">This page didn\'t load. <button class="link" onclick={() => lazyTry++}>Try again</button></p>{/await}{/snippet}

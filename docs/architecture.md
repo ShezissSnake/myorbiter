@@ -117,7 +117,7 @@ Where each thing enters, where it is kept, what reads it, and how often. Timers 
 | This machine, for Copy diagnostics: the system, its kernel release (Linux: the kernel's osrelease file), the game log's path with the home folder as `~` and the account name as `<user>` elsewhere (`applog::path_for_diagnostics`) | `diagnostics_env` (`lib.rs`, `timing.rs`, `applog.rs`) | Nowhere | When Settings › Developer options is opened | Settings › Developer options (`ui/DeveloperOptions.svelte`), worded by `core/diagnostics.ts` with TennoScope's report (its health and `sign_in_scan`) |
 | Game log, the newest 10 trades' own lines | `recent_trades` (the same `LogFollower`'s state; the lines are never in `mission`; the other player's name becomes `PLAYER`) | Nowhere | While Settings › Developer options is open, every 10 s | Settings › Developer options (`ui/DeveloperOptions.svelte`), worded by `core/recentTrades.ts` |
 | TennoScope's log folder | `reward_screens` (`reward_log.rs`) | TennoScope's folder | Every 10 min (`importScreens`) | Relic runs in `settings.game.relicRuns` |
-| TennoScope's runtime files | `tennoscope_status`, `reward_cards` (`companion.rs`, `bridge.rs`) | The runtime folder | Status every 15 s (3 s on the setup page); cards every 0.8 s, 5 s while no game runs (`core/cardsPoll.ts`) | `tennoscopeStore`, `screenCards` |
+| TennoScope's runtime files | `tennoscope_status`, `reward_cards` (`companion.rs`, `bridge.rs`) | The runtime folder | Status every 15 s (3 s on the setup page); cards every 0.8 s, 5 s while no game runs unless the game's log says the reward screen is open (`core/cardsPoll.ts`) | `tennoscopeStore`, `screenCards` (and `cardsTrouble`: no private folder, or a card file that stays unreadable) |
 | World state | `worldstate` (`lib.rs`, `fissures.rs`) | Cache folder `worldstate.json` (`saved_write`) | Every 5 min (`refreshLive`) | `live` |
 | Drop tables, recipes | `relic_data`, `recipe_data` (`relicdata.rs`, `recipes.rs`) | Config folder; fresh for 12 h and 7 days | Page asks every 3 h; Rust decides whether to fetch | `relicTables`, `recipes` |
 | warframe.market | `market_*` commands (`market.rs`), sockets (`presence.rs`, `feed.rs`) | Token in the keyring or `market-token`; items in the cache folder (1 day) | Listings every 30 s (120 s hidden, backoff to 10 min), repricing per the player's timer | `mkt` in `marketStore.svelte.ts` |
@@ -277,8 +277,9 @@ flowchart LR
 ```
 
 Rests on: `src-tauri/src/bridge.rs` (`CARDS_FILE`, `PICK_FILE`), `src/lib/core/pick.ts`,
-`core/cardsPoll.ts`, `src/App.svelte`. The overlay's settings and a riven cycle go out the same way
-(`write_overlay_prefs`, `write_riven_cycle`).
+`core/cardsPoll.ts`, `src/App.svelte`. The "Take …" pop-up goes once per screen
+(`core/rewardNotice.ts`), and a failed write is tried again by `core/writeRetry.ts`. The overlay's
+settings and a riven cycle go out the same way (`write_overlay_prefs`, `write_riven_cycle`).
 
 ## 3. The data model
 
