@@ -86,7 +86,7 @@ export const PROGENITOR: readonly { element: string; frames: readonly string[] }
   { element: "Impact", frames: ["Baruuk", "Dante", "Gauss", "Grendel", "Rhino", "Sevagoth", "Sirius & Orion", "Wukong", "Zephyr"] },
   { element: "Heat", frames: ["Chroma", "Ember", "Inaros", "Jade", "Kullervo", "Nezha", "Protea", "Temple", "Uriel", "Vauban", "Wisp"] },
   { element: "Cold", frames: ["Frost", "Gara", "Hildryn", "Koumei", "Narin", "Revenant", "Styanax", "Titania", "Trinity"] },
-  { element: "Electricity", frames: ["Banshee", "Caliban", "Excalibur", "Follie", "Gyre", "Limbo", "Nova", "Valkyr", "Volt"] },
+  { element: "Electricity", frames: ["Banshee", "Brysko", "Caliban", "Excalibur", "Follie", "Gyre", "Limbo", "Nova", "Valkyr", "Volt"] },
   { element: "Toxin", frames: ["Atlas", "Dagath", "Ivara", "Khora", "Nekros", "Nidus", "Nokko", "Oberon", "Oraxia", "Saryn"] },
   { element: "Magnetic", frames: ["Citrine", "Cyte-09", "Harrow", "Hydroid", "Lavos", "Mag", "Mesa", "Xaku", "Yareli"] },
   { element: "Radiation", frames: ["Ash", "Equinox", "Garuda", "Loki", "Mirage", "Nyx", "Octavia", "Qorvex", "Voruna"] },
