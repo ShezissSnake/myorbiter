@@ -92,11 +92,13 @@ test("only a sure listing is marked sold: unranked arcanes, refinements, unknown
   // An unranked arcane has no pips in the log: it's rank 0, never the maxed listing.
   assert.equal(sell("Arcane Barrier", null, [order("max", "ab", 1, 80, 5), order("r0", "ab", 3, 5, 0)]), "r0");
   assert.equal(sell("Arcane Barrier", null, [order("max", "ab", 1, 80, 5)]), null);
-  // Relics: by the refinement when the log names it; with none named, only if one refinement is listed.
+  // Relics: by the refinement when the log names it; with none named, only if one refinement is listed, intact.
   const relics = [{ ...order("rad", "a1", 2, 20), subtype: "radiant" }, { ...order("int", "a1", 5, 3), subtype: "intact" }];
   assert.equal(sell("Axi A1 Relic [Radiant]", null, relics, 18), "rad");
   assert.equal(sell("Axi A1 Relic", null, relics), null);
   assert.equal(sell("Axi A1 Relic", null, [relics[1]]), "int");
+  // Only a refined one listed: the plain line may be an intact copy, so it closes nothing.
+  assert.equal(sell("Axi A1 Relic", null, [relics[0]]), null, "only radiant listed, refinement not logged: none");
   // Vanguard's relics the same way.
   const vanguard = [{ ...order("vrad", "v1", 1, 30), subtype: "radiant" }, { ...order("vint", "v1", 4, 6), subtype: "intact" }];
   assert.equal(sell("Vanguard C1 Relic [Radiant]", null, vanguard, 28), "vrad");

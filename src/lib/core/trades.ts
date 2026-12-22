@@ -146,8 +146,9 @@ export function listingFor(it: MarketItem, rank: number | null, subtype: string 
   }
   if (it.tags?.includes("relic")) {
     const of = (o: MyOrder) => o.subtype ?? "intact";
-    // Refinement not logged: only when you list just one refinement of it.
-    mine = subtype ? mine.filter((o) => of(o) === subtype) : new Set(mine.map(of)).size === 1 ? mine : [];
+    // Refinement not logged (`Axi A12 Relic`): only when you list just one refinement of it, and
+    // that one intact; a refined listing may not be the copy traded, so it is left alone.
+    mine = subtype ? mine.filter((o) => of(o) === subtype) : new Set(mine.map(of)).size === 1 && mine.every((o) => of(o) === "intact") ? mine : [];
   } else if (it.subtypes?.length) {
     // Other variants (regular or atragraph, a fish's size): the log doesn't say which was traded,
     // so only the first variant, the one a plain name stands for.
