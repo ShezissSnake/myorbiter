@@ -154,7 +154,7 @@
 {#snippet ownedCell(r: CrackRow)}<Owned owned={r.owned} base={r.base} />{/snippet}
 {#snippet vaultCell(r: { kind: string; seller: string | null })}<Avail v={r.kind} seller={r.seller} />{/snippet}
 {#snippet chanceCell(r: CrackRow)}<span class="pct" title={refinementLine(r)}>{(r.chance * 100).toFixed(1)}%</span>{/snippet}
-{#snippet valueCell(r: CrackRow)}<span class="atleast" title={refinementLine(r)}>{#if r.atLeast}<span class="ge" aria-label="at least">≥</span>{/if}<P v={tenth(r.value)} tenths /></span>{/snippet}
+{#snippet valueCell(r: CrackRow)}<span class="atleast" title={refinementLine(r)}>{#if r.atLeast}<span class="ge" aria-hidden="true">≥</span><span class="sr">at least </span>{/if}<P v={tenth(r.value)} tenths /></span>{/snippet}
 {#snippet hitsCell(r: CrackRow)}
   <span class="hits">
     {#each r.hits as h (h.reward + h.set)}
@@ -307,6 +307,8 @@
   .set .name-mark { white-space: nowrap; }
   .atleast { display: inline-flex; align-items: center; gap: .2rem; white-space: nowrap; }
   .ge { color: var(--platinum-dim); }
+  /* Read out, not shown: "at least" for the ≥ beside a floor. */
+  .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; margin: 0; }
   .rr { display: inline-flex; align-items: center; gap: .6rem; white-space: nowrap; }
   .rr-name { display: inline-flex; align-items: center; gap: .45rem; }
 </style>
