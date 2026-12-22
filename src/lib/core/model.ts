@@ -18,10 +18,38 @@ import type {
 export const REFINEMENTS = ["Intact", "Exceptional", "Flawless", "Radiant"] as const;
 export type Refinement = (typeof REFINEMENTS)[number];
 export const ERAS = ["Lith", "Meso", "Neo", "Axi", "Requiem", "Vanguard"] as const;
+/**
+ * "Lith|Meso|…|Vanguard": every era in ERAS, for a pattern that reads one off a name. Each place
+ * that does builds its own pattern from it (its own anchors and case), so a new era goes into
+ * ERAS once and every one of them knows it.
+ */
+export const ERA_ALT = ERAS.join("|");
+const ERA_FIRST = new RegExp(`^(${ERA_ALT})\\s`, "i");
+/** The era a name starts with ("Axi A1 Relic", "vanguard c1 radiant" → "Axi", "Vanguard"), as ERAS spells it; null when it starts with none. */
+export function eraOfName(name: string): string | null {
+  const m = ERA_FIRST.exec(typeof name === "string" ? name.trim() : "");
+  return m ? (ERAS.find((e) => e.toLowerCase() === m[1].toLowerCase()) ?? null) : null;
+}
+/**
+ * A relic's base name as trades and listings write it ("Axi A22", "Vanguard C1", "Requiem IV",
+ * "Requiem Eterna"): an era and a code, or a named Requiem relic.
+ */
+export const RELIC_BASE = new RegExp(`^(?:${ERA_ALT}) (?:[A-Z]+\\d+|[IVX]+)$|^Requiem [A-Z][a-z]+$`);
+/** A traded item's name is a relic's: "… Relic", or a base name alone (Stats' profit by type). */
+export const isRelicTradeName = (name: string): boolean => / Relic$/.test(name) || RELIC_BASE.test(name);
+const RELIC_NAME = new RegExp(`^(${ERA_ALT}) [A-Z]\\d+\\b`);
+/** A relic's era from its name, as written ("Axi A1 Relic" → "Axi"), for its icon; null for any other name. */
+export const relicEraOf = (name: string | null | undefined): string | null => RELIC_NAME.exec(name ?? "")?.[1] ?? null;
 /** A relic's path says its era by its tier: `/Projections/T4VoidProjection…` is Axi. */
 export const TIER_ERA: Record<string, string> = { T1: "Lith", T2: "Meso", T3: "Neo", T4: "Axi", T5: "Requiem" };
-/** The era a relic's path names, or null when it has no tier (or one the game doesn't have). */
-export const eraOfPath = (path: string): string | null => TIER_ERA[path.match(/\/(T\d)VoidProjection/)?.[1] ?? ""] ?? null;
+/**
+ * The era a relic's path names, or null when it has no tier (or one the game doesn't have). The
+ * Vanguard relics' paths name their era after the tier (`/T4VanguardVault…`).
+ */
+export const eraOfPath = (path: string): string | null =>
+  /\/T\d+Vanguard/.test(path) ? "Vanguard" : (TIER_ERA[path.match(/\/(T\d)VoidProjection/)?.[1] ?? ""] ?? null);
+/** Eras with a picture of their own (`Relic<Era><letter>.png`); Vanguard has none. */
+const PICTURED_ERAS: readonly string[] = ["Lith", "Meso", "Neo", "Axi", "Requiem"];
 
 const RARITY_CHANCE: Record<string, [string, number][]> = {
   Intact: [["Common", 25.33], ["Uncommon", 11], ["Rare", 2]],
@@ -38,13 +66,16 @@ const RARITY_CHANCE: Record<string, [string, number][]> = {
 /**
  * Relics have one picture per era and refinement, not one each: any name that is a relic ("Lith
  * A13", "Neo V8 Radiant", "Axi C12 Relic", "Requiem Eterna Intact") gets its era's, intact unless
- * it names another refinement. The game files call Requiem relics "Immortal".
+ * it names another refinement. The game files call Requiem relics "Immortal". An era with no
+ * picture (Vanguard) gets none: the caller shows its fallback icon.
  */
 const REFINEMENT_LETTER: Record<string, string> = { Exceptional: "A", Flawless: "B", Radiant: "C", Intact: "D" };
+const RELIC_IMAGE_NAME = new RegExp(`^(${ERA_ALT}) \\S+(?: (Intact|Exceptional|Flawless|Radiant))?(?: Relic)?$`, "i");
 export function relicImage(name: string): string | null {
-  const m = name.match(/^(Lith|Meso|Neo|Axi|Requiem) \S+(?: (Intact|Exceptional|Flawless|Radiant))?(?: Relic)?$/i);
+  const m = name.match(RELIC_IMAGE_NAME);
   if (!m) return null;
   const era = m[1][0].toUpperCase() + m[1].slice(1).toLowerCase();
+  if (!PICTURED_ERAS.includes(era)) return null;
   const ref = m[2] ? m[2][0].toUpperCase() + m[2].slice(1).toLowerCase() : "Intact";
   return `Relic${era === "Requiem" ? "Immortal" : era}${REFINEMENT_LETTER[ref]}.png`;
 }

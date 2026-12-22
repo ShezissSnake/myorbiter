@@ -235,7 +235,7 @@ export function sellTargets(m: Model, rules: PlanRules, advice: DucatOptions, in
           rule: "prime.set",
           ruleText: "Spare set",
         };
-        // Worth more traded to Baro, part by part, than sold for platinum (or close to it): kept for
+        // Worth more sold for ducats, part by part, than sold for platinum (or close to it): kept for
         // ducats. The whole set's price against every part's ducats, at your rate.
         const asDucats = s.ducatsKnown === false ? "A part's ducat value isn't known: kept until it can be weighed against its ducats" : ducatsWin(s.setPrice, s.ducats, advice);
         if (asDucats) Object.assign(set, { hold: { why: asDucats, takeDown: true }, rule: "prime.ducats", ruleText: s.ducatsKnown === false ? "Ducats unknown" : "Ducats" });
@@ -260,7 +260,7 @@ export function sellTargets(m: Model, rules: PlanRules, advice: DucatOptions, in
         let why = build ? `${p.quantity} held, ${build} kept to build ${p.parentName}` : `${p.quantity} held, ${p.parentName} ${p.parentMastered ? "mastered" : "built"}`;
         if (p.saving) why = `${why}, ${savedLine(p.forSet, p.saving)}`;
         const part: SellTarget = { kind: "part", cat: "prime", name: p.name, unique: null, rank: null, quantity: n, why: keepN > p.keep ? `${why}, ${keepN} kept in all` : why, rule: keepN ? "prime.keep" : "prime.part", ruleText: keepN ? `Keep ${keepN}` : "Spare part" };
-        // Better traded to Baro: kept for ducats, and a listing of yours for it comes down. Not worth a
+        // Better sold for ducats: kept for ducats, and a listing of yours for it comes down. Not worth a
         // trade, or slow and close to its ducats: not listed, but a listing you made stays.
         const asDucats = ducatsWin(p.price, p.ducats, advice);
         const d = decide(p.price, p.ducats, p.tradesPerDay, advice, n);
@@ -513,7 +513,7 @@ export function planTally(actions: BulkAction[]): SparesTally {
  */
 /**
  * What a prime part, or a prime set (every part in it), is worth to you as ducats, in platinum at
- * your rate; null for anything else. A listing at or under it is better traded to Baro.
+ * your rate; null for anything else. A listing at or under it is better sold for ducats.
  */
 export function ducatWorth(m: Model, it: MarketItem, platPerDucat: number): number | null {
   if (!(platPerDucat > 0)) return null;
@@ -529,7 +529,7 @@ export function ducatWorth(m: Model, it: MarketItem, platPerDucat: number): numb
 
 /**
  * Platinum has to beat a prime part's or set's ducats clearly to be worth a trade: by a fifth of
- * their worth and at least 2p. Close to its ducats, it goes to Baro (no buyer to wait for, no
+ * their worth and at least 2p. Close to its ducats, it goes for ducats (no buyer to wait for, no
  * trade to spend).
  */
 export const DUCAT_EDGE = 0.2;

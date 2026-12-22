@@ -85,6 +85,7 @@ test("only a sure listing is marked sold: unranked arcanes, refinements, unknown
     ...items,
     { id: "ab", slug: "arcane_barrier", gameRef: "/A/Barrier", name: "Arcane Barrier", maxRank: 5, subtypes: null, tags: ["arcane_enhancement"] },
     { id: "a1", slug: "axi_a1_relic", gameRef: "/R/AxiA1", name: "Axi A1 Relic", maxRank: null, subtypes: ["intact", "exceptional", "flawless", "radiant"], tags: ["relic"] },
+    { id: "v1", slug: "vanguard_c1_relic", gameRef: "/R/VanguardC1", name: "Vanguard C1 Relic", maxRank: null, subtypes: ["intact", "exceptional", "flawless", "radiant"], tags: ["relic"] },
   ];
   const idx = indexItems(more);
   const sell = (name: string, rank: number | null, orders: MyOrder[], platinum = 5) => salesFromTrade(trade({ offered: [{ name, rank, count: 1 }], platinum_received: platinum }), orders, idx)![0].order?.id ?? null;
@@ -96,6 +97,11 @@ test("only a sure listing is marked sold: unranked arcanes, refinements, unknown
   assert.equal(sell("Axi A1 Relic [Radiant]", null, relics, 18), "rad");
   assert.equal(sell("Axi A1 Relic", null, relics), null);
   assert.equal(sell("Axi A1 Relic", null, [relics[1]]), "int");
+  // Vanguard's relics the same way.
+  const vanguard = [{ ...order("vrad", "v1", 1, 30), subtype: "radiant" }, { ...order("vint", "v1", 4, 6), subtype: "intact" }];
+  assert.equal(sell("Vanguard C1 Relic [Radiant]", null, vanguard, 28), "vrad");
+  assert.equal(sell("Vanguard C1 Relic [Intact]", null, vanguard, 6), "vint");
+  assert.equal(sell("Vanguard C1 Relic", null, vanguard), null, "refinement not logged, two listed: none");
   // A ranked mod with no rank logged: only when it has a single listing.
   assert.equal(sell("Condition Overload", null, [order("o1", "co", 2, 20, 0), order("o2", "co", 1, 55, 3)]), null);
   assert.equal(sell("Condition Overload", null, [order("o2", "co", 1, 55, 3)], 52), "o2");

@@ -14,7 +14,7 @@
 // Capacity:
 //
 // The rules (as researched on 3 Nov):
-// - Capacity is the item's rank: 30; 40 for Necramechs; Kuva, Tenet and Coda weapons and
+// - Capacity is the item's rank: 30; Necramechs, Kuva, Tenet and Coda weapons and
 //   Paracesis gain two ranks a Forma, to 40 at five. An Orokin Catalyst (weapons) or Reactor
 //   (frames, companions, archwings, Necramechs) doubles it.
 // - A mod drains its base drain plus its rank. In a slot of its polarity it drains half, rounded
@@ -41,7 +41,7 @@
 // order (its first mod is slot 1).
 
 import type { CatalogItem } from "../types";
-import { arcaneNeedsAdapter, doublerName, doublerShort, FORTY_BY_FORMA, modRole, rankWith, slotLayout } from "./gear";
+import { arcaneNeedsAdapter, doublerName, doublerShort, modRole, rankWith, ranksByForma, slotLayout } from "./gear";
 import { polarityOf, POLARITY_LABEL, POLARITY_SYMBOL, type Build, type BuildMod, type GearKind, type Polarity } from "./types";
 import { AVAILABILITY_LABEL, availability, availabilityRank, hardDonorOf, type Availability } from "./availability";
 
@@ -294,7 +294,7 @@ export function capacityOf(build: Build, item: CatalogItem, catalog: ReadonlyMap
   };
   const exilusAdapter = !!build.exilus;
   const arcaneAdapter = build.arcanes.length > 0 && arcaneNeedsAdapter(item, kind);
-  const fortyByForma = kind !== "necramech" && FORTY_BY_FORMA(item.name);
+  const fortyByForma = ranksByForma(item, kind);
   const doubler = doublerName(kind);
 
   const reasonsFor = (r: Omit<CapacityResult, "reasons" | "tier">, tier: Tier): string[] => {

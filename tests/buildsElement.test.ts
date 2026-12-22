@@ -61,6 +61,23 @@ test("the weapon's own elements count: Tenet Agendus's Electricity makes Corrosi
   assert.equal(alone.element, "toxin", "a Toxin bonus still makes Corrosive with the weapon's Electricity");
 });
 
+test("an innate base element and the bonus come last in Heat, Cold, Electricity, Toxin order, whichever is the bonus", () => {
+  // Innate Cold, bonus Heat: Heat goes second to last, Cold last, so Electricity + Heat make Radiation and Cold stays.
+  const chill: CatalogItem = { uniqueName: "/w/KuvaChill", name: "Kuva Chill", category: "Primary", type: "Rifle", masterable: true, damage: { cold: 50 } };
+  const cat = new Map([...CAT, [chill.uniqueName, chill]]);
+  const r = bonusElement(b("primary", [M.hellfire, M.storm]), chill, cat)!;
+  assert.deepEqual(r.result, ["radiation", "cold"]);
+  assert.equal(r.element, "heat");
+  assert.equal(r.frees?.name, "Hellfire");
+  // Innate Toxin, bonus Cold: Cold goes before the Toxin, so Electricity + Cold make Magnetic and the Toxin stays.
+  const sick: CatalogItem = { uniqueName: "/w/KuvaSick", name: "Kuva Sick", category: "Primary", type: "Rifle", masterable: true, damage: { toxin: 50 } };
+  const cat2 = new Map([...CAT, [sick.uniqueName, sick]]);
+  const q = bonusElement(b("primary", [M.cryo, M.storm]), sick, cat2)!;
+  assert.deepEqual(q.result, ["magnetic", "toxin"]);
+  assert.equal(q.element, "cold");
+  assert.equal(q.frees?.name, "Cryo Rounds");
+});
+
 test("an innate combined element stays apart: Kuva Nukor's Radiation", () => {
   const r = bonusElement(b("secondary", [M.cryo]), nukor, CAT)!;
   assert.deepEqual(r.result, ["cold", "radiation"]);
@@ -83,14 +100,24 @@ test("two pairs: the last element of the second can come last as the bonus", () 
 });
 
 test("when no bonus can replace a mod without changing the result, none is named", () => {
-  // Tenet Agendus: Heat + Toxin make Gas, its own Electricity stays apart. Without Infected Clip the
-  // weapon's Electricity would take the Heat (Radiation); without Hellfire, the Toxin (Corrosive).
+  // A weapon with innate Heat, Cold + Toxin mods: Viral and Heat. A Cold bonus would go after the Heat (Heat
+  // is earlier in the order), so Toxin would take the Heat instead; a Toxin bonus the same.
+  const hot: CatalogItem = { uniqueName: "/w/TenetHot", name: "Tenet Hot", category: "Melee", type: "Melee", masterable: true, damage: { impact: 120, heat: 140 } };
+  const cat = new Map([...CAT, [hot.uniqueName, hot]]);
+  const r = bonusElement(b("melee", [M.cryo, M.infected]), hot, cat)!;
+  assert.deepEqual(r.result, ["viral", "heat"]);
+  assert.equal(r.element, null);
+  assert.equal(r.why, "No bonus element can stand in for one of this build's elemental mods without changing its Viral and Heat.");
+});
+
+test("Tenet Agendus: the weapon's Electricity comes after a Heat or Cold bonus, so those can replace their mod", () => {
+  // Heat + Toxin make Gas and the weapon's Electricity stays apart. A Heat bonus goes before the Electricity
+  // (Heat is earlier in the order), so it still makes Gas with the Toxin mod and frees Hellfire.
   const r = bonusElement(b("melee", [M.hellfire, M.infected]), agendus, CAT)!;
   assert.deepEqual(r.result, ["gas", "electricity"]);
-  assert.equal(r.element, null);
-  assert.equal(r.why, "No bonus element can stand in for one of this build's elemental mods without changing its Gas and Electricity.");
-  // Toxin and Cold, with the weapon's Electricity: neither half can be the bonus either.
-  assert.equal(bonusElement(b("melee", [M.infected, M.cryo]), agendus, CAT)!.element, null);
+  assert.equal(r.element, "heat");
+  assert.equal(r.frees?.name, "Hellfire");
+  assert.equal(bonusElement(b("melee", [M.infected, M.cryo]), agendus, CAT)!.element, "cold");
 });
 
 // The game's update with Tau: its mods tag the colour DT_SENTIENT, and the line says "Tau Damage".

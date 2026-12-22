@@ -2,6 +2,7 @@
   "_about": "MyOrbiter's mod and arcane availability (src/lib/core/builds/availability.ts): how far into the game a player is before they can have a mod or arcane, as MyOrbiter defines the tiers (New player, Intermediate, Veteran). The rules live in availability.ts; this file holds the facts they lean on, each with the page it was read on (by hand; MyOrbiter never fetches these pages). `overrides` win over every rule, by path or name. `fullDrops` is generated (scripts/mod-availability-drops.ts) and is the only part not written by hand.",
   "sources": {
     "primed": "https://wiki.warframe.com/w/Primed_Reach",
+    "dailyTribute": "https://wiki.warframe.com/w/Daily_Tribute",
     "umbral": "https://wiki.warframe.com/w/Umbra_Mods",
     "archon": "https://wiki.warframe.com/w/Archon_Mods",
     "galvanized": "https://wiki.warframe.com/w/Galvanized",
@@ -45,6 +46,12 @@
     "Tainted Clip",
     "Spoiled Strike",
     "Corrupt Charge"
+  ],
+  "dailyTribute": [
+    "Primed Fury",
+    "Primed Vigor",
+    "Primed Shred",
+    "Primed Sure Footed"
   ],
   "overrides": {
     "Molt Augmented": {

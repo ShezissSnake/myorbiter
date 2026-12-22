@@ -89,7 +89,7 @@
   const spareMatters = $derived(parent !== "mastered");
   const qty = (r: PartRow) => (spareOnly && spareMatters ? r.spare : r.quantity);
 
-  // What every spare is worth the way it's best sold: plat on warframe.market, or ducats at Baro.
+  // What every spare is worth the way it's best sold: plat on warframe.market, or ducats at a Ducat Kiosk.
   const spares = $derived(all.filter((r) => r.spare > 0));
   // Worth selling, counted as Mods, Arcanes and Home's Ready to list count it (core/worthSelling.ts):
   // the loose spares best sold for platinum, no more of each than the market sells in a month.
@@ -143,7 +143,7 @@
     Save: "Waiting for its set: the set sells for more than its parts one by one, and you can still get the parts it's missing",
     Set: "Part of a complete set you can sell: sell the set",
     Sell: "Sells for more than its ducats are worth to you, and the sale is worth a trade",
-    Ducats: "Better as ducats at Baro Ki’Teer: they are worth as much to you as it sells for, it has no price, a sale is under what a trade is worth, or it sells slowly and the ducats come close",
+    Ducats: "Better sold for ducats at a Ducat Kiosk: they are worth as much to you as it sells for, it has no price, a sale is under what a trade is worth, or it sells slowly and the ducats come close",
   };
   const LABEL: Record<Verdict, string> = { Keep: "Keep", Save: "Save for set", Set: "Sell as set", Sell: "Sell", Ducats: "Ducats" };
 
@@ -188,7 +188,7 @@
 {#snippet card(r: PartRow, open: () => void)}
   {@const v = verdict(r)}
   {@const parentItem = model.catalogByUnique.get(r.parentUnique)}
-  <ItemCard hover={r.name} title={r.parentName} sub={r.name.replace(`${r.parentName} `, "")} kind={kindIcon(parentItem?.category ?? null, r.parentName)} image={parentItem?.imageName ?? model.imageOf(r.parentName)} artSize={84} owned={r.spare > 0 && v !== "Keep"} ownedNote={v === "Ducats" ? `${r.spare} spare for Baro` : v === "Set" ? `${r.spare} spare, best sold in its set` : v === "Save" ? `${r.spare} spare, saved for its set` : `${r.spare} spare to sell`} onopen={open}>
+  <ItemCard hover={r.name} title={r.parentName} sub={r.name.replace(`${r.parentName} `, "")} kind={kindIcon(parentItem?.category ?? null, r.parentName)} image={parentItem?.imageName ?? model.imageOf(r.parentName)} artSize={84} owned={r.spare > 0 && v !== "Keep"} ownedNote={v === "Ducats" ? `${r.spare} spare for ducats` : v === "Set" ? `${r.spare} spare, best sold in its set` : v === "Save" ? `${r.spare} spare, saved for its set` : `${r.spare} spare to sell`} onopen={open}>
     <span class="verdict v-{v}" title={VERDICT_TITLE[v]}>{#if v === "Sell"}<GameIcon name="platinum" size={14} />{:else if v === "Ducats"}<GameIcon name="ducats" size={14} />{:else if v === "Keep"}<Icon name="lock" size={13} />{:else}<Icon name="sets" size={13} />{/if}{LABEL[v]}</span>
     <div class="have">
       <Thumb file={model.imageOf(r.name)} name={r.name} size={26} />
@@ -213,7 +213,7 @@
   <div class="figs">
     <span title="Copies you hold"><span class="register">Held</span><b class="mark">{r.quantity}</b></span>
     <span title="Daily median on warframe.market"><span class="register">Price</span><P v={r.price} /></span>
-    <span title="What Baro Ki'Teer gives for one"><span class="register">Ducats</span><P v={r.ducats} d /></span>
+    <span title="What a Ducat Kiosk gives for one"><span class="register">Ducats</span><P v={r.ducats} d /></span>
     <span title="Copies that turned up in your inventory in the last 30 days, from relics or anything else; trades left out"><span class="register">Got (30d)</span><b>{drops.recent.get(r.name) ?? 0}</b></span>
     {#if r.tradesPerDay != null}<span title="How many sell on warframe.market in a day, on average"><span class="register">Sold/day</span><b>{soldPerDay(r.tradesPerDay)}</b></span>{/if}
     <span title={VERDICT_TITLE[v]}><span class="register">Best as</span><b class="v-{v}">{LABEL[v]}</b></span>
@@ -239,12 +239,12 @@
 {/snippet}
 
 <div class="page"><div class="page-inner">
-  <PageHead help={{ band: "parts.band", hero: "parts.showcase" }} title="Prime parts" brief="Each prime part's best use." blurb="Every prime part you hold and its best use: keep, save for its set, sell, sell as a set, or trade to Baro.">
+  <PageHead help={{ band: "parts.band", hero: "parts.showcase" }} title="Prime parts" brief="Each prime part's best use." blurb="Every prime part you hold and its best use: keep, save for its set, sell, sell as a set, or sell for ducats.">
     {#snippet hero()}
       <Showcase items={exhibits} caption={shelf.mode === "held" ? "Nothing to sell: your dearest parts" : "Your most valuable parts to sell"} note={shelf.mode === "held" ? "Each, at the daily median · click one for its details" : "By Worth selling · click one for its details"} empty={emptyText("No prime parts yet: they turn up here from your relics once MyOrbiter has read your inventory (press Sync).", offFull)} />
     {/snippet}
     {#snippet band()}
-      <Stat label="Worth selling" note={`${plural(selling.reduce((n, x) => n + x.copies, 0), "part")} · daily median, no more of each than sells in a month`} title="Worth selling: your spare parts best sold for platinum (Best as Sell), at the daily median, no more of each than the market sells in a month. Parts that go out inside a whole set are left out (sell the set, on Sets), as are the ones better traded to Baro for ducats or not worth a trade. Counted the same way on Mods, Arcanes and Home"><PTick v={asPlat} /></Stat>
+      <Stat label="Worth selling" note={`${plural(selling.reduce((n, x) => n + x.copies, 0), "part")} · daily median, no more of each than sells in a month`} title="Worth selling: your spare parts best sold for platinum (Best as Sell), at the daily median, no more of each than the market sells in a month. Parts that go out inside a whole set are left out (sell the set, on Sets), as are the ones better sold for ducats or not worth a trade. Counted the same way on Mods, Arcanes and Home"><PTick v={asPlat} /></Stat>
       <Stat label="Spares for ducats" tone="gold" note={`${plural(spares.filter((r) => verdict(r) === "Ducats").reduce((n, r) => n + r.spare, 0), "part")}, better traded in`}><PTick v={asDucats} d /></Stat>
       <Stat keep label="Ducats held" tone="gold" note={baro ? (baroHere ? `Baro is here · leaves in ${until(baro.expiry)}` : `Baro arrives in ${until(baro.activation)}`) : "Baro's schedule unavailable"}><PTick v={heldDucats} d /></Stat>
     {/snippet}
@@ -253,7 +253,7 @@
   <!-- The filter box, what each part is best as, spares: what most visits need. The rest folds. -->
   {#snippet filters()}
     <input type="search" aria-label="Filter prime parts by name" title="Shows only what matches what you type" placeholder="Filter parts…" bind:value={query} />
-    <Seg label="Best as" bind:value={best} options={[{ v: "all", label: "All", title: "Whatever is best for each part" }, { v: "Sell", label: "Sell", title: "Worth more sold on its own" }, { v: "Set", label: "Set", title: "Worth more sold in a complete set" }, { v: "Ducats", label: "Ducats", title: "Better traded to Baro for ducats, at your ducat rate" }, { v: "Save", label: "Save", title: "Waiting for its set, which sells for more than its parts and whose missing parts you can still get (Sell spares)" }, { v: "Keep", label: "Keep", title: "You need it to build something you haven't mastered" }]} />
+    <Seg label="Best as" bind:value={best} options={[{ v: "all", label: "All", title: "Whatever is best for each part" }, { v: "Sell", label: "Sell", title: "Worth more sold on its own" }, { v: "Set", label: "Set", title: "Worth more sold in a complete set" }, { v: "Ducats", label: "Ducats", title: "Better sold for ducats, at your ducat rate" }, { v: "Save", label: "Save", title: "Waiting for its set, which sells for more than its parts and whose missing parts you can still get (Sell spares)" }, { v: "Keep", label: "Keep", title: "You need it to build something you haven't mastered" }]} />
     {#if spareMatters}<Chip bind:on={spareOnly} label="Spare only" title="Leave out the copies you need to build something you haven't mastered and the ones saved for a set" />{/if}
     <Fold on={[parent === "mastered" ? "mastered items" : parent === "unmastered" ? "not mastered" : "", avail !== "all" ? avail : ""].filter(Boolean).join(", ")} active={(parent !== "mastered" ? 1 : 0) + (avail !== "all" ? 1 : 0)} reset={() => { parent = "mastered"; avail = "all"; }}>
       <Seg
