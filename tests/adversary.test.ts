@@ -223,7 +223,7 @@ test("the progenitor table: the wiki's rows, a Prime or Umbra as its base frame,
   assert.equal(progenitorElement("Excalibur Umbra"), "Electricity");
   assert.equal(progenitorElement("Sirius & Orion"), "Impact");
   assert.equal(progenitorElement("Bonewidow"), null);
-  assert.deepEqual(PROGENITOR_SOURCE, { page: "Adversary System/Progenitor", site: "wiki.warframe.com", edited: "2 April 2026", read: "2026-12-01" });
+  assert.deepEqual(PROGENITOR_SOURCE, { page: "Adversary System/Progenitor", site: "wiki.warframe.com", edited: "2 April 2026", read: "2026-12-22" });
   assert.equal(BONUS_RANGE, "between 25 % and 60 % of the weapon's base damage");
   // Every frame in the table that the item catalog (the demo's, from @wfcd/items) doesn't know, by
   // name: such a row stays and is shown by name. Today only Brysko (Update 45), which the demo
@@ -242,4 +242,13 @@ test("where to start says only what the researched notes and the wiki's progenit
   assert.match(ADVERSARY.tenet.start, /appears after the Granum Void in a Corpus Ship mission of level 10 or more/);
   assert.match(ADVERSARY.coda.start, /don't say what makes a Technocyte Coda appear/);
   assert.equal(ADVERSARY.coda.popular, null);
+});
+
+test("Brysko has a progenitor element and a frame-roles line that says it is a guess from his abilities", async () => {
+  const { frameInfo } = await import("../src/lib/core/builds/suggest");
+  assert.equal(progenitorElement("Brysko"), "Electricity");
+  const info = frameInfo("Brysko");
+  assert.ok(info, "a line for Brysko");
+  assert.equal(info.guess, true);
+  assert.deepEqual(info.roles, ["strength", "range"]);
 });

@@ -73,7 +73,7 @@ export function adversaryKind(name: string): AdversaryKind | null {
 }
 
 /** Where the progenitor table comes from, and when that page was last edited. */
-export const PROGENITOR_SOURCE = { page: "Adversary System/Progenitor", site: "wiki.warframe.com", edited: "2 April 2026", read: "2026-12-01" } as const;
+export const PROGENITOR_SOURCE = { page: "Adversary System/Progenitor", site: "wiki.warframe.com", edited: "2 April 2026", read: "2026-12-22" } as const;
 
 /**
  * Which warframe, as a Kuva Lich's or a Sister of Parvos's progenitor, gives its weapon which bonus
