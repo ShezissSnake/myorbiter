@@ -14,7 +14,6 @@
   import { mkt } from "../marketStore.svelte";
   import { noInventoryRead } from "../core/listGuard";
   import { nextStep } from "../nextStep.svelte";
-  import EmptyNote from "../ui/EmptyNote.svelte";
   import { SEE_ABOVE } from "../core/emptyWhy";
   import { emptyText, fullModeOff } from "../core/fullModeOff";
   import P from "../ui/P.svelte";
@@ -313,15 +312,14 @@
        Still collecting: which packs to open, ranked by how many of the arcanes still to collect
        each can give (the same figures as below, from packValues). Sell or dissolve: what a pack is
        worth, for weighing a dissolution. -->
-  {#if show === "unfinished" && packs.length}
+  <!-- Not from an empty collection: with nothing read, the showcase above says why instead. -->
+  {#if show === "unfinished" && packs.length && !why}
   <section class="vosfor toopen" aria-labelledby="packs-open-h">
     <header>
       <h2 class="register" id="packs-open-h"><GameIcon name="vosfor" size={18} /> Which packs to open</h2>
       <HelpMark part="arcanes.open" />
     </header>
-    {#if why}
-      <EmptyNote {why} bare />
-    {:else if toOpen.length}
+    {#if toOpen.length}
       <p class="lead">Open <b>{short(toOpen[0].name)}</b> packs first: about {toOpen[0].needCopies.toFixed(1)} of each pack's 3 arcanes are ones you're still collecting{toOpen.length > 1 ? `, then ${toOpen.slice(1, 3).map((p) => `${short(p.name)} (${p.needCopies.toFixed(1)})`).join(", ")}` : ""}.</p>
       <p class="small dim">Each pack at Loid costs 200 Vosfor and gives 3 arcanes from its collection, so the larger the share of a collection you still need, the more of each pack you can use. You hold {held.toLocaleString("en")} Vosfor: {Math.floor(held / 200)} pack{Math.floor(held / 200) === 1 ? "" : "s"}.</p>
       <ol class="openlist">

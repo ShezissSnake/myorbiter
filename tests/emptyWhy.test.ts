@@ -5,7 +5,6 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { EMPTY_LEAD, emptyWhy, SEE_ABOVE, STEP_LABEL, type EmptyPage, type ReadState } from "../src/lib/core/emptyWhy";
-import { FULL_MODE_OFF } from "../src/lib/core/fullModeOff";
 
 const root = join(import.meta.dirname, "..");
 const src = (f: string) => readFileSync(join(root, f), "utf8");
@@ -28,7 +27,7 @@ test("an inventory read and item data: no reason, the page shows what it holds",
 test("Full mode off, nothing read: Full mode's own sentence, and the TennoScope panel", () => {
   const w = emptyWhy("mastery", overlay)!;
   assert.equal(w.step, "tennoscope");
-  assert.ok(w.words.endsWith(FULL_MODE_OFF));
+  assert.match(w.words, /Full mode is off, so TennoScope doesn't read your inventory: it's turned on in the TennoScope panel/);
   assert.doesNotMatch(w.words, /Sync/, "Sync can't read it while Full mode is off");
 });
 
@@ -108,7 +107,9 @@ test("every page that can stand empty asks the rule, and draws its words with th
   assert.match(src("src/lib/tabs/Parts.svelte"), /empty=\{why \? SEE_ABOVE : "No prime parts of mastered items\."\}/);
   assert.match(src("src/lib/tabs/Mods.svelte"), /empty=\{why \? SEE_ABOVE : foldHidden/);
   assert.match(src("src/lib/tabs/Arcanes.svelte"), /empty=\{why \? SEE_ABOVE : show === "unfinished" \? "Every arcane maxed/);
-  assert.match(src("src/lib/tabs/Arcanes.svelte"), /\{#if why\}\s*<EmptyNote \{why\} bare \/>\s*\{:else if toOpen\.length\}/);
+  // No pack advice from an empty collection: the section waits for a read.
+  assert.match(src("src/lib/tabs/Arcanes.svelte"), /\{#if show === "unfinished" && packs\.length && !why\}/);
+  assert.match(src("src/lib/tabs/Inventory.svelte"), /empty=\{emptyWhy \? SEE_ABOVE : emptyText\("Nothing in your inventory yet/);
   assert.match(src("src/lib/tabs/Sets.svelte"), /empty=\{why && \(mode !== "save" \|\| saveOn\) \? SEE_ABOVE/);
   assert.match(SEE_ABOVE, /above/);
   // Browse, Table and Showcase draw the reason in place of the plain empty text.

@@ -7,8 +7,6 @@
 // what a button does is the app's (nextStep.svelte.ts): `tennoscope` only opens the TennoScope
 // panel, never turns Full mode on, since Full mode's warning stays beside its switch.
 
-import { FULL_MODE_OFF } from "./fullModeOff";
-
 /** The pages that can stand empty for want of an inventory. */
 export type EmptyPage = "mastery" | "foundry" | "wishlist" | "arcanes" | "parts" | "mods" | "sets" | "spares" | "relics" | "inventory" | "planner";
 
@@ -60,7 +58,7 @@ function reason(s: ReadState): EmptyWhy {
   if (s.without === "console") return { words: "TennoScope only reads Warframe on a PC, so your inventory isn't read on a console.", step: null };
   if (s.without === "mac") return { words: "TennoScope, which reads your inventory from the game, doesn't run on macOS.", step: null };
   const data = s.noItems ? "TennoScope hasn't written its data yet. " : "";
-  if (s.fullMode === false) return { words: `${data}${FULL_MODE_OFF}`, step: "tennoscope" };
+  if (s.fullMode === false) return { words: `${data}Full mode is off, so TennoScope doesn't read your inventory: it's turned on in the TennoScope panel, beside what it means for your account.`, step: "tennoscope" };
   if (s.fullMode === null) return { words: `${data}TennoScope isn't running, or hasn't said whether it reads your inventory: the TennoScope panel says why, and what to do.`, step: "tennoscope" };
   return { words: `${data}TennoScope, in Full mode, hasn't read your inventory yet: start Warframe, then Sync.`, step: "sync" };
 }

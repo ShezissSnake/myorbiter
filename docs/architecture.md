@@ -375,7 +375,7 @@ what each step does once (`provide`: `tennoscope` opens the TennoScope panel and
 Full mode is turned on there beside its warning; `sync` is the Sync button's read) and keeps its
 `fullMode` and `without` current. A page asks `nextStep.why(page, model)` and draws the answer with
 `ui/EmptyNote.svelte` (the words and the one button), either at its top (Mastery, Foundry,
-Wishlist, Sell spares, Arcanes' packs) or through the `why` prop of `Browse`, `Table` and
+Wishlist, Sell spares) or through the `why` prop of `Browse`, `Table` and
 `Showcase`, which draw it in place of their own empty text. A list under a page's note says
 `SEE_ABOVE` rather than the reason twice. Held by `tests/emptyWhy.test.ts`. A new step is a new
 `EmptyStep` member, its label, and its action in `App.svelte`'s `provide`.
