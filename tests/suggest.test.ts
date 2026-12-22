@@ -127,7 +127,9 @@ test("capacity at each tier: 30, 60 with a catalyst, 60 with Forma; Kuva weapons
   for (const t of ["medium", "high"] as const) assert.equal(hek[t].capacity.max, 2 * (30 + 2 * Math.min(5, hek[t].forma!)), `${t}: ${hek[t].forma} Forma`);
   assert.ok(hek.medium.forma! < 5, `Intermediate takes ${hek.medium.forma} Forma, not five it doesn't need`);
   const mech = suggestAll(item("Voidrig"), all, index);
-  assert.deepEqual(TIERS.map((t) => mech[t].capacity.max), [40, 80, 80]);
+  // A Necramech starts at rank 30 and gains two ranks a Forma, as Kuva weapons do.
+  assert.equal(mech.low.capacity.max, 30);
+  for (const t of ["medium", "high"] as const) assert.equal(mech[t].capacity.max, 2 * (30 + 2 * Math.min(5, mech[t].forma!)), `${t}: ${mech[t].forma} Forma`);
   for (const s of [...Object.values(soma), ...Object.values(hek), ...Object.values(mech)]) checkWhole(s, all, index);
 });
 

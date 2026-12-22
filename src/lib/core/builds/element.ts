@@ -10,7 +10,8 @@
 // How elements combine, as the wiki describes it (not checked in game by MyOrbiter): mods' elements
 // in slot order, each new base element combining with the first one still on its own; an element
 // already present adds to it. The weapon's innate elements come after the mods, its own in the
-// order Heat, Cold, Electricity, Toxin, then the bonus.
+// order Heat, Cold, Electricity, Toxin; with one innate base element and a bonus one, the earlier
+// of the two in that order goes second to last and the other last.
 
 import type { CatalogItem } from "../types";
 import type { Build, GearKind } from "./types";
@@ -121,7 +122,12 @@ export function bonusElement(build: Pick<Build, "kind" | "mods">, item: CatalogI
   const beside = others.length ? ` The build's ${list(others)} ${others.length > 1 ? "are" : "is"} not combined with the others here.` : "";
   const own = BASE.filter((e) => (item.damage?.[e] ?? 0) > 0);
   const ownCombined = (Object.keys(PARTS) as CombinedElement[]).filter((e) => (item.damage?.[e] ?? 0) > 0);
-  const elems = (ms: typeof mods, bonus: BaseElement | null) => combineElements([...ms.map((m) => m.element).filter((e): e is BaseElement => !!e), ...own, ...(bonus ? [bonus] : [])], ownCombined);
+  // The weapon's own element and the bonus one come after the mods; when there is one of each, the
+  // earlier of the two in Heat, Cold, Electricity, Toxin order goes first and the other last.
+  const elems = (ms: typeof mods, bonus: BaseElement | null) => {
+    const tail = bonus && own.length === 1 ? BASE.filter((e) => e === own[0] || e === bonus) : [...own, ...(bonus ? [bonus] : [])];
+    return combineElements([...ms.map((m) => m.element).filter((e): e is BaseElement => !!e), ...tail], ownCombined);
+  };
   const result = elems(mods, null);
   if (!mods.some((m) => m.element)) return { element: null, why: `No elemental mods in this build, so MyOrbiter can't tell which bonus element suits it.${beside}`, result, others };
 
