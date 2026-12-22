@@ -195,7 +195,7 @@
   {@const rar = rarityOf(c.name)}
   {@const best = i === pick}
   <article class="rc rar-{rar}" class:best class:yours={yours.has(c.name)} aria-label="Choice {i + 1}: {c.name}{best ? ', take this' : ''}">
-    <div class="rc-top">{#if best}<span class="take" title="The best card for you: highest score of {theCards(onScreen?.length ?? 0)} ({c.score})">Take this</span>{:else}<span class="register lot">Choice {i + 1}</span>{/if}</div>
+    <div class="rc-top">{#if best}<span class="take" title="The best card for you: {(onScreen?.length ?? 0) > 1 ? `highest score of ${theCards(onScreen?.length ?? 0)}` : "the only card read"} ({c.score})">Take this</span>{:else}<span class="register lot">Choice {i + 1}</span>{/if}</div>
     <div class="rc-art" use:info={c.name}><Art file={model.imageOf(c.name)} size={136} fallback={/Blueprint$/.test(c.name) ? "foundry" : null} /></div>
     <h3 class="rc-name" title={c.name}>{c.name}</h3>
     <div class="rc-val">
@@ -221,8 +221,8 @@
     {#if onScreen}
       <div class="row" class:few={onScreen.length < 4} style:--n={onScreen.length}>{#each onScreen as c, i (i + c.name)}{@render rewardCard(c, i)}{/each}</div>
       <div class="screen-foot">
-        <span class="dim small">Read by TennoScope at {readAt(reading?.at ?? 0)} · the same pick is marked on its overlay</span>
-        <CopyButton text={chatLine} label="Copy for squad chat" title="Copy {theCards(onScreen.length)} with their prices, to paste in squad chat: {chatLine}" />
+        <span class="dim small">Read by TennoScope at {readAt(reading?.at ?? 0)} · {pick != null ? "the same pick is marked on its overlay" : "nothing here has a price or a score, so no pick"}</span>
+        <CopyButton text={chatLine} label="Copy for squad chat" title="Copy {theCards(onScreen.length)} with {onScreen.length > 1 ? "their prices" : "its price"}, to paste in squad chat: {chatLine}" />
       </div>
       {@render weightControls()}
     {:else if relics.length}
