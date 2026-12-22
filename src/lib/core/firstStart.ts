@@ -5,6 +5,8 @@
 // left with Finish later. Nothing here touches the app: App.svelte feeds it the signs and a clock,
 // so tests can run it against a TennoScope that never answers.
 
+import { MISSING_LEAD, MISSING_TAIL } from "./tsMissing";
+
 /** What TennoScope reports, as far as the steps go by it (backend.ts `TennoscopeReport`). */
 export interface ReportSigns {
   game_running: boolean;
@@ -18,7 +20,7 @@ export interface ReportSigns {
 export interface Signs {
   now: number;
   /** TennoScope's status: null before the first look. */
-  status: { supported: boolean; running: boolean; binary: string | null; report: ReportSigns | null } | null;
+  status: { supported: boolean; running: boolean; binary: string | null; /** The path of the TennoScope inside MyOrbiter when it is missing (core/tsMissing.ts). */ bundledMissing?: string | null; report: ReportSigns | null } | null;
   /** Why the last start or request failed, as the store has it (ts.error). */
   tsError: string | null;
   /** When the wait for the current step began (ms): the first start, or the last Try again. */
@@ -123,6 +125,7 @@ export function firstStart(s: Signs): StepState {
 
   // 1. TennoScope runs.
   if (!st) return { step: "start", stage: "Looking for TennoScope", waitingFor: "TennoScope's state", stuck: waited(s, s.since, LIMITS.start), reason: waited(s, s.since, LIMITS.start) ? "MyOrbiter's own side didn't answer" : null, todo: "Try again, or finish later.", actions: ["retry"], limit: { since: s.since, ms: LIMITS.start } };
+  if (!st.running && !st.binary && st.bundledMissing) return { step: "start", stage: "TennoScope is missing", waitingFor: null, stuck: true, reason: `${MISSING_LEAD} ${st.bundledMissing}`, todo: `${MISSING_TAIL} Then try again, or finish later and use MyOrbiter without your inventory.`, actions: ["retry", "settings"], limit: null };
   if (!st.running && !st.binary) return { step: "start", stage: "TennoScope wasn't found", waitingFor: null, stuck: true, reason: "MyOrbiter couldn't find TennoScope's program", todo: "Choose it in Settings, TennoScope, Program, or finish later and use MyOrbiter without your inventory.", actions: ["settings"], limit: null };
   if (!st.running) {
     const stuck = waited(s, s.since, LIMITS.start) || !!s.tsError;

@@ -29,6 +29,13 @@ the Steam button.
 `myorbiter_<version>_x64-setup.exe`. It installs for your user only, so no administrator is needed.
 It isn't signed, so SmartScreen warns the first time: *More info → Run anyway*.
 
+An antivirus may also remove `tennoscope\tennoscope.exe`, the TennoScope that comes inside MyOrbiter
+(it is in the `tennoscope` folder beside `myorbiter.exe`), because it is unsigned and reads another
+program's memory. MyOrbiter then says the copy is missing and names its path. Restore it from the
+antivirus's quarantine (in Windows Security: *Virus & threat protection → Protection history*,
+the item, *Restore*) or allow it, then reopen MyOrbiter; or run the installer again once it is
+allowed. A copy restored while MyOrbiter runs is found within seconds, without reopening it.
+
 Known cosmetic: the installer, the Start menu and Settings → Apps show the name in lower case,
 `myorbiter`. Windows takes it from the package name, which stays lower case for the Linux packages;
 the window itself says MyOrbiter.
