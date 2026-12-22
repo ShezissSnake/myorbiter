@@ -6,6 +6,8 @@ import { buildModel } from "../src/lib/core/model";
 import { masteryRows, relicRows, unknownRelics, partAvailability } from "../src/lib/core/views";
 import { mergeRelics, type RelicData } from "../src/lib/core/relicData";
 import acquisition from "../src/lib/data/acquisition.json";
+import dojoLabs from "../src/lib/data/dojo.json";
+import synergies from "../src/lib/data/loadout-synergies.json";
 import type { Bundle, CatalogItem, InventoryRow, RelicEntry } from "../src/lib/core/types";
 
 const inv = (item_id: string, name: string, category: string, quantity: number, extra: Partial<InventoryRow> = {}): InventoryRow => ({
@@ -147,4 +149,27 @@ test("a prime's vaulted tag follows its parts, not the catalog's flag (Nyx Prime
   assert.equal(primeVaulted(gone, nyx), true);
   // No relic data for it at all: the catalog's flag.
   assert.equal(primeVaulted(buildModel(bundle([], [nyx])), nyx), true);
+});
+
+test("acquisition.json: no 'last offered' date for Baro (it is stale after each visit); Citrine's drop chances are the drop table's", () => {
+  const all = Object.values(acquisition as Record<string, { how: string }>).map((e) => e.how);
+  assert.deepEqual(all.filter((h) => /last offered|offered 20\d\d-/i.test(h)), []);
+  const citrine = (acquisition as Record<string, { how: string }>).Citrine.how;
+  assert.match(citrine, /parts 5\.65%, main 8\.62%/);
+  assert.ok(!citrine.includes("6.10%") && !citrine.includes("9.30%"));
+});
+
+test("dojo.json: Ignis Wraith is researched in the Chem Lab, like Ignis", () => {
+  const labs = dojoLabs as Record<string, string>;
+  assert.equal(labs["Ignis Wraith"], "Chem Lab");
+  assert.equal(labs["Ignis"], "Chem Lab");
+});
+
+test("loadout-synergies.json: Umbral set figures per mod, Cordon's pull, Viral Quills' real status chance", () => {
+  const s = synergies as unknown as { sets: { Umbral: { bonus: string } }; primers: Record<string, { effect: string }>; companions: Record<string, { effect: string }> };
+  assert.match(s.sets.Umbral.bonus, /Umbral Intensify gets 25% .* 75% with three/);
+  assert.match(s.sets.Umbral.bonus, /Umbral Vitality and Umbral Fiber get 30% with two pieces and 80% with three/);
+  assert.match(s.companions.Nautilus.effect, /pull point 5 m from the closest enemy within 30 m and pulls enemies within 30 m 15 m toward it/);
+  assert.match(s.primers["Panzer Vulpaphyla"].effect, /2\.2% status chance/);
+  assert.ok(!/at 40% status chance/.test(s.primers["Panzer Vulpaphyla"].effect));
 });
