@@ -33,7 +33,7 @@ An antivirus may also remove `tennoscope\tennoscope.exe`, the TennoScope that co
 (it is in the `tennoscope` folder beside `myorbiter.exe`), because it is unsigned and reads another
 program's memory. MyOrbiter then says the copy is missing and names its path. Restore it from the
 antivirus's quarantine (in Windows Security: *Virus & threat protection → Protection history*,
-the item, *Restore*) or allow it, then reopen MyOrbiter; or run the installer again once it is
+the item, *Restore*) or allow it; or run the installer again once it is
 allowed. A copy restored while MyOrbiter runs is found within seconds, without reopening it.
 
 Known cosmetic: the installer, the Start menu and Settings → Apps show the name in lower case,

@@ -1391,12 +1391,16 @@ export interface TennoscopeStatus {
   supported?: boolean;
   running: boolean;
   started_by_myorbiter: boolean;
+  /** The TennoScope MyOrbiter started is the copy inside it (as started, not the program found now); absent from an older MyOrbiter side. */
+  started_bundled?: boolean;
+  /** The program chosen in Settings was dropped as MyOrbiter opened, and why; absent from an older MyOrbiter side. */
+  custom_dropped?: string | null;
   /** What a patched TennoScope last reported, while fresh. */
   report: TennoscopeReport | null;
   /** Why there is no report, when there isn't one (companion.rs `NoReport::code`); absent from an older MyOrbiter side. */
   no_report?: NoReportKind | null;
   /** How MyOrbiter handles a TennoScope that ended by itself: starts in a row that each ended soon, whether it has stopped trying, the wait before the next start. */
-  restart?: { tries: number; gave_up: boolean; retry_in_ms: number | null };
+  restart?: { tries: number; gave_up: boolean; retry_in_ms: number | null; /** Why the last start failed (the system's words), while that is the latest end; absent from an older MyOrbiter side. */ start_error?: string | null };
 }
 
 /** Why MyOrbiter has no report from a running TennoScope (companion.rs `NoReport`). */
