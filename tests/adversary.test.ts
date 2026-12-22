@@ -216,8 +216,8 @@ test("the Overframe link is the weapon's own page, from the list's helper; none 
 
 test("the progenitor table: the wiki's rows, a Prime or Umbra as its base frame, every frame the catalog knows", () => {
   assert.deepEqual(PROGENITOR.map((r) => r.element), ["Impact", "Heat", "Cold", "Electricity", "Toxin", "Magnetic", "Radiation"]);
-  assert.equal(PROGENITOR.reduce((n, r) => n + r.frames.length, 0), 66);
-  assert.equal(new Set(PROGENITOR.flatMap((r) => r.frames)).size, 66, "no frame twice");
+  assert.equal(PROGENITOR.reduce((n, r) => n + r.frames.length, 0), 67);
+  assert.equal(new Set(PROGENITOR.flatMap((r) => r.frames)).size, 67, "no frame twice");
   assert.equal(progenitorElement("Ember"), "Heat");
   assert.equal(progenitorElement("Ember Prime"), "Heat");
   assert.equal(progenitorElement("Excalibur Umbra"), "Electricity");
@@ -226,10 +226,11 @@ test("the progenitor table: the wiki's rows, a Prime or Umbra as its base frame,
   assert.deepEqual(PROGENITOR_SOURCE, { page: "Adversary System/Progenitor", site: "wiki.warframe.com", edited: "2 April 2026", read: "2026-12-01" });
   assert.equal(BONUS_RANGE, "between 25 % and 60 % of the weapon's base damage");
   // Every frame in the table that the item catalog (the demo's, from @wfcd/items) doesn't know, by
-  // name: such a row stays and is shown by name. None today.
+  // name: such a row stays and is shown by name. Today only Brysko (Update 45), which the demo
+  // catalog predates.
   const bundle = JSON.parse(readFileSync(new URL("../demo/dev-bundle.json", import.meta.url), "utf8")) as { catalog: CatalogItem[] };
   const frames = new Set(bundle.catalog.filter((i) => i.category === "Warframes").map((i) => i.name));
-  assert.deepEqual(PROGENITOR.flatMap((r) => r.frames).filter((f) => !frames.has(f)), []);
+  assert.deepEqual(PROGENITOR.flatMap((r) => r.frames).filter((f) => !frames.has(f)), ["Brysko"]);
 });
 
 test("where to start says only what the researched notes and the wiki's progenitor page say", () => {
