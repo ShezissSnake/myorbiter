@@ -49,7 +49,7 @@ fn clear_matched_rect(snapshot: &std::sync::Mutex<Option<WindowRect>>) {
         .unwrap_or_else(|poisoned| poisoned.into_inner()) = None;
 }
 
-pub(crate) fn clear_latest_matched_rect() {
+pub fn clear_latest_matched_rect() {
     clear_matched_rect(&LATEST_MATCHED_RECT);
 }
 

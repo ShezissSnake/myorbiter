@@ -98,7 +98,7 @@ const ROUTINE_MISS_WARNING_STREAK: u32 = 15;
 /// Blank cards and pool misses are routine away from the reward screen, so only a sustained streak
 /// warns. Other failures indicate broken capture and warn immediately. Each class warns only once
 /// per uninterrupted streak.
-pub(crate) fn poll_failure_is_worth_warning(reason: &str, consecutive: u32) -> bool {
+pub fn poll_failure_is_worth_warning(reason: &str, consecutive: u32) -> bool {
     let routine = matches!(
         reason,
         "a reward card read as blank" | "reward card text did not match the relic pool"

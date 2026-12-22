@@ -31,8 +31,8 @@ use warframe_acquisition::LinuxProc as GameMemory;
 #[cfg(windows)]
 use warframe_acquisition::WindowsProc as GameMemory;
 
-mod access;
-mod host;
+pub mod access;
+pub mod host;
 #[cfg(target_os = "linux")]
 pub mod linux_renderer;
 pub mod market_account;
@@ -40,17 +40,17 @@ pub mod monitor;
 mod monitor_loop;
 mod orbiter_bridge;
 mod overlay_tauri;
-mod overlay_window;
+pub mod overlay_window;
 mod preferences;
 pub mod report;
 pub mod reward_capture;
 mod reader_log;
-mod reward_cards;
-mod reward_log;
-mod reward_observer;
-mod reward_ocr;
+pub mod reward_cards;
+pub mod reward_log;
+pub mod reward_observer;
+pub mod reward_ocr;
 pub mod reward_recognition;
-mod reward_source;
+pub mod reward_source;
 // The updater serves desktop bundles only (AppImage, NSIS); its dependency
 // is likewise absent on mobile, so everything referencing it gates together.
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
