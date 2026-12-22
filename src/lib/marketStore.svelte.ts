@@ -2299,6 +2299,8 @@ class MarketStore {
     let failed = 0;
     // Held back by the last check (listGuard.ts): told one by one, counted apart from refusals.
     let blocked = 0;
+    /** Of those, update lines left because their listing changed during the run (a sale marked). */
+    let moved = 0;
     let writeFailing = 0;
     /** Why the run stopped part way when warframe.market refused changes in a row; null otherwise. */
     let stopped: string | null = null;
@@ -2353,6 +2355,7 @@ class MarketStore {
             logLine("warn", "listing", line);
             refused.add(a);
             blocked++;
+            moved++;
             this.progress = { done: sent.size + failed + blocked, total: todo.length };
           };
           if (!cur) {
@@ -2462,7 +2465,7 @@ class MarketStore {
     // The plan goes before the ticks are cleared, so its rows don't come back for a moment.
     this.bulk = null;
     this.applying = null;
-    this.note(`Your spares are on sale: ${sent.size} change${sent.size === 1 ? "" : "s"} made${failed ? `, ${failed} failed (see above)` : ""}${blocked ? `, ${blocked} held back by the keep rules (see above)` : ""}`, failed || blocked ? "warn" : "ok");
+    this.note(`Your spares are on sale: ${sent.size} change${sent.size === 1 ? "" : "s"} made${failed ? `, ${failed} failed (see above)` : ""}${blocked > moved ? `, ${blocked - moved} held back by the keep rules (see above)` : ""}${moved ? `, ${moved} left as their listing changed during the run (see above)` : ""}`, failed || blocked ? "warn" : "ok");
     return { sent: sent.size, failed: failed + blocked, outcome: "done" };
   }
 

@@ -311,6 +311,7 @@ test("a trade marked sold during the run: a line raising that listing's copies i
   assert.deepEqual(st.writes, ["update la 3x20"], "the Bravo raise isn't sent");
   assert.equal(st.listings.find((o) => o.id === "lb")?.quantity, 1, "Bravo keeps the 1 copy left");
   assert.ok(mkt.log.some((l) => /Didn't change Example Bravo R0: its copies changed since the plan was made \(2 then, 1 now\)/.test(l.text)), "and the player is told why");
+  assert.match(mkt.log[0]?.text ?? "", /1 change made, 1 left as their listing changed during the run/, "counted apart from the keep rules");
 });
 
 test("a listing lowered between the plan and Apply (a sale): the plan is shown again, nothing sent", async () => {
