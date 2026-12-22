@@ -79,18 +79,34 @@ export function importClosed(sales: Sale[], closed: ClosedOrder[], setParts: (se
   // of 1 logged after a trade isn't taken by 2 marked sold on the website the same day. Then the
   // rest, by the nearest logged sale left.
   const left: { c: ClosedOrder; at: number }[] = [];
+  // One trade's line logged as two sales a platinum apart (core/trades.ts › linePriced: the same
+  // trade, item, rank and time) is one sale here, of their copies together, as its one closed order.
+  const groups = new Map<string, Sale[]>();
+  const candidates: Sale[][] = [];
+  for (const s of out) {
+    const k = s.trade != null ? `${s.trade}|${s.item}|${s.rank ?? ""}|${s.at}` : null;
+    const g = k != null ? groups.get(k) : undefined;
+    if (g) g.push(s);
+    else {
+      const one = [s];
+      if (k != null) groups.set(k, one);
+      candidates.push(one);
+    }
+  }
+  const copies = (g: Sale[]) => g.reduce((n, s) => n + s.quantity, 0);
   for (const exact of [true, false]) {
     for (const f of exact ? fresh : left) {
       const { c, at } = f;
-      const same = out
-        .filter((s) => !s.wfm && s.item.toLowerCase() === c.name.toLowerCase() && (c.rank == null || s.rank == null || s.rank === c.rank) && Math.abs(s.at - at) < SAME_SALE_MS && (!exact || s.quantity === Math.max(1, c.quantity)))
-        .sort((a, b) => Math.abs(a.at - at) - Math.abs(b.at - at))[0];
+      const group = candidates
+        .filter((g) => g.every((s) => !s.wfm) && g[0].item.toLowerCase() === c.name.toLowerCase() && (c.rank == null || g[0].rank == null || g[0].rank === c.rank) && Math.abs(g[0].at - at) < SAME_SALE_MS && (!exact || copies(g) === Math.max(1, c.quantity)))
+        .sort((a, b) => Math.abs(a[0].at - at) - Math.abs(b[0].at - at))[0];
+      const same = group?.[0];
       const name = saleName(c.name);
       const set = same || exact || c.rank != null ? null : out
         .filter((s) => !s.wfm && / set$/i.test(s.item) && Math.abs(s.at - at) < SAME_SALE_MS && (roomOf(s).get(name) ?? 0) >= Math.max(1, c.quantity))
         .sort((a, b) => Math.abs(a.at - at) - Math.abs(b.at - at))[0];
-      if (same) {
-        same.wfm = c.id;
+      if (group) {
+        for (const s of group) s.wfm = c.id;
         matched++;
       } else if (exact) left.push(f);
       else if (set) {

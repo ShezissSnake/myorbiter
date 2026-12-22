@@ -82,3 +82,24 @@ test("a trade's logged sales, Sales' total, the CSV and Stats' platIn agree", as
   await markTrades(trades, 1_792_500_000, io);
   assert.equal(sales.length, before);
 });
+
+test("Import: a trade's line logged as two sales takes its one closed order, and a website sale of 1 is still added", async () => {
+  const { importClosed } = await import("../src/lib/core/closedOrders");
+  const at = Date.UTC(2026, 11, 1, 12);
+  const key = "1792500000|100";
+  // 3 copies for 10p: 2 × 3p and 1 × 4p, from one close of 3 copies.
+  const logged: Sale[] = [
+    { at, item: "Forma Blueprint", rank: null, quantity: 2, platinum: 3, trade: key, lowered: { listing: "l1", count: 3, at } },
+    { at, item: "Forma Blueprint", rank: null, quantity: 1, platinum: 4, trade: key },
+  ];
+  const close = (id: string, quantity: number, platinum: number, t: number) => ({ id, kind: "sell", slug: "forma_blueprint", name: "Forma Blueprint", rank: null, quantity, platinum, closedAt: new Date(t).toISOString() });
+  // The trade's own close (3 copies), and a sale of 1 marked sold on the website an hour later.
+  const r = importClosed(logged, [close("c-trade", 3, 3, at + 5_000), close("c-site", 1, 9, at + 3_600_000)]);
+  assert.equal(r.matched, 1, "the trade's close matches the two sales together");
+  assert.equal(r.added, 1, "the website's sale of 1 is added, not taken by the 1-copy sale");
+  assert.deepEqual(r.sales.filter((s) => s.trade === key).map((s) => s.wfm), ["c-trade", "c-trade"]);
+  assert.equal(r.fresh[0].wfm, "c-site");
+  // Imported again: nothing more.
+  const again = importClosed(r.sales, [close("c-trade", 3, 3, at + 5_000), close("c-site", 1, 9, at + 3_600_000)]);
+  assert.deepEqual([again.added, again.matched], [0, 0]);
+});
