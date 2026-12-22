@@ -15,6 +15,8 @@ import {
   SHARD_PATHS,
   shardElement,
   suggest,
+  suggestionCopy,
+  toBuild,
   TIERS,
   type Held,
   type Loadout,
@@ -28,6 +30,8 @@ import { SHARD_PATH } from "../src/lib/core/builds/missing";
 import { SHARD_COLOURS } from "../src/lib/core/builds/types";
 import synergies from "../src/lib/data/loadout-synergies.json";
 import type { CatalogItem, InventoryRow } from "../src/lib/core/types";
+import { copyOfSuggestion } from "../src/lib/core/buildsPage";
+import { sanitizeBuilds, tierOf, type Build } from "../src/lib/core/builds";
 
 const fixture = JSON.parse(readFileSync(new URL("./fixtures/builds-catalog.json", import.meta.url), "utf8")) as { catalog: CatalogItem[] };
 const catalog = fixture.catalog;
@@ -404,4 +408,29 @@ test("kit elements MyOrbiter has no row for are named after the known ones: Tau 
   // A frame the curated list covers keeps it when its text carries only a tag MyOrbiter has no row for; the unknown one comes after.
   const ember = { ...item("Ember"), abilities: [ability("Fire Blast", "Deals <DT_SENTIENT_COLOR>Tau Damage.")] } as CatalogItem;
   assert.deepEqual(kitElements(ember).map((e) => e.element), ["heat", "tau"]);
+});
+
+test("a kept copy of the suggestion keeps its shards, Helminth and variant, under an id of its own", () => {
+  const frame = item("Saryn Prime");
+  const s = suggest(frame, "high", everyMod, index, 0, everyItem);
+  const copy = suggestionCopy(s, 1);
+  assert.notEqual(copy.id, s.id, "the live suggestion still shows beside it");
+  assert.equal(copy.source, "orbiter");
+  assert.equal(copy.madeFor, "high");
+  assert.equal(copy.title, s.title, "the variant, in the title");
+  assert.deepEqual(copy.shards, s.loadout!.shards.map((p) => ({ colour: p.colour, tauforged: true, ...(p.stat ? { stat: p.stat } : {}) })));
+  assert.ok(copy.shards.length > 0);
+  assert.deepEqual(copy.helminth, { ability: s.loadout!.helminth!.ability, replaces: s.loadout!.helminth!.replaces });
+  // It saves and comes back the same, and its tier is still the one it was made for.
+  assert.deepEqual(sanitizeBuilds([copy])[0], copy);
+  const byPath = new Map(catalog.map((c) => [c.uniqueName, c]));
+  assert.equal(tierOf(copy, frame, byPath, "warframe").tier, "high");
+  // The live suggestion knows the copy as its own; another tier's doesn't.
+  const live = toBuild(s, 2) as unknown as Build;
+  assert.ok(copyOfSuggestion(copy, live));
+  assert.ok(!copyOfSuggestion(copy, toBuild(suggest(frame, "medium", everyMod, index, 0, everyItem), 2) as unknown as Build));
+  // A New player suggestion has no shards or Helminth to keep.
+  const low = suggestionCopy(suggest(frame, "low", everyMod, index, 0, everyItem), 1);
+  assert.deepEqual(low.shards, []);
+  assert.equal(low.helminth, undefined);
 });

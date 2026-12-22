@@ -82,8 +82,9 @@ export interface Build {
   /** Mod slots in order: 8, 10 for companions, 12 for Necramechs. Null: empty. */
   mods: (BuildMod | null)[];
   /**
-   * Slot polarities the build's author set, when the source says (the user's editor does).
-   * Kept as stated; the tier engine works out its own minimal Forma from the item's innate ones.
+   * Slot polarities the build's author set, when the source says. Kept as stated (the editor
+   * keeps them as they came, and sets none); the tier engine works out its own minimal Forma from
+   * the item's innate ones.
    */
   polarities?: { aura?: Polarity | null; exilus?: Polarity | null; stance?: Polarity | null; mods?: (Polarity | null)[] };
   arcanes: BuildMod[];
@@ -235,8 +236,10 @@ export function sanitizeBuilds(raw: unknown): Build[] {
   return out;
 }
 
-/** `settings.buildsMaxAgeDays`: whole days, 0 for no limit; 365 when unset or odd. */
-/** Builds updated within two years show by default: older ones are often out of date. */
+/**
+ * `settings.buildsMaxAgeDays`: whole days, 0 for no limit; this default when unset or odd. Builds
+ * updated within two years show by default: older ones are often out of date.
+ */
 export const DEFAULT_BUILDS_MAX_AGE_DAYS = 730;
 export function sanitizeMaxAgeDays(v: unknown): number {
   return typeof v === "number" && Number.isFinite(v) && v >= 0 ? Math.min(36500, Math.round(v)) : DEFAULT_BUILDS_MAX_AGE_DAYS;

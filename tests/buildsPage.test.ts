@@ -5,7 +5,7 @@ import { test } from "node:test";
 import "./wikiFiles";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { ago, ageLine, arrange, buildableItems, buildKindOf, cheapestSeller, helminthShow, kindLabelOf, noxUrl, overframeUrl, placeIn, recentItems, rivenShort, searchItems, shardSlots, startingItems, slugOf, sourceName, withItLines, type BuildableItem } from "../src/lib/core/buildsPage";
+import { ago, ageLine, arrange, copyOfSuggestion, copyTier, editedInPlace, heldElsewhere, helminthFrom, hiddenByAge, buildableItems, buildKindOf, cheapestSeller, helminthShow, kindLabelOf, noxUrl, overframeUrl, placeIn, recentItems, rivenShort, searchItems, shardSlots, startingItems, slugOf, sourceName, withItLines, type BuildableItem } from "../src/lib/core/buildsPage";
 import { tierOf, type Build, type Tier, type TierResult } from "../src/lib/core/builds";
 import { recipeItems } from "../src/lib/core/recipes";
 import type { BookOrder } from "../src/lib/core/market";
@@ -86,12 +86,17 @@ test("each tier: favourites, then yours, then a site's by votes, then MyOrbiter'
   };
   const saved = [mk("pasted", "low", { source: "pasted" }), mk("fav", "low", { favourite: true, source: "pasted" }), mk("mine", "medium", { source: "mine" }), mk("savedOrbiter", "low", { source: "orbiter" })];
   const site = [mk("s1", "low", { source: { url: "https://x/1", site: "Nox's Frame" }, votes: 3 }), mk("s2", "low", { source: { url: "https://x/2", site: "Nox's Frame" }, votes: 40 }), mk("pasted", "low")];
-  const sug = { low: mk("o-low", "medium", { source: "orbiter" }), high: build({ id: "savedOrbiter", source: "orbiter" }) };
+  const sug = { low: mk("o-low", "medium", { source: "orbiter", madeFor: "low" }), high: build({ id: "savedOrbiter", source: "orbiter" }) };
   const r = arrange(saved, site, sug, at);
   assert.deepEqual(r.low.map((s) => s.build.id), ["fav", "pasted", "s2", "s1", "savedOrbiter", "o-low"]);
-  // The suggestion stays in the tab it was made for; one already saved isn't shown twice.
+  // The suggestion stays in the tab it was made for. A saved (or starred) copy of it doesn't hide it:
+  // the copy is a snapshot, while the live one changes with the collection and keeps its variant
+  // picker, so the live one shows too, with the copy noted for its card to say so.
   assert.deepEqual(r.medium.map((s) => s.build.id), ["mine"]);
-  assert.deepEqual(r.high.map((s) => s.build.id), []);
+  assert.deepEqual(r.high.map((s) => s.build.id), ["savedOrbiter"]);
+  assert.equal(r.high[0].saved, false);
+  assert.equal(r.high[0].copy?.id, "savedOrbiter", "saved under its id, as saving did before");
+  assert.equal(r.low.find((s) => s.build.id === "o-low")?.copy, undefined);
   assert.deepEqual(r.low.map((s) => s.place), ["favourite", "saved", "site", "site", "orbiter", "orbiter"]);
   assert.deepEqual(r.low.map((s) => s.saved), [true, true, false, false, true, false]);
 });
@@ -137,17 +142,56 @@ test("the whisper: the cheapest seller in game at the rank, in warframe.market's
   assert.equal(relic?.whisper, '/w R Hi! I want to buy: "radiant Axi A1 Relic" for 4 platinum. (warframe.market) (MyOrbiter)');
 });
 
-test("a name picked for an unmatched one goes in the first free slot of its kind, never twice, never past the slots", () => {
+test("a name picked for an unmatched one goes in the slot its kind takes, never twice, never past the slots", () => {
+  const c = (path: string) => CAT.get(path);
   const b = build({ item: P.rhino, kind: "warframe", mods: [{ path: P.vitality }, null], arcanes: [] });
-  const one = placeIn(b, P.intensify, false);
-  assert.deepEqual(one.mods, [{ path: P.vitality }, { path: P.intensify }]);
-  assert.deepEqual(placeIn(one, P.streamline, false).mods.length, 3);
-  assert.equal(placeIn(one, P.intensify, false), one, "already in");
-  const arc = placeIn(placeIn(b, P.energize, true), P.grace, true);
-  assert.deepEqual(arc.arcanes, [{ path: P.energize }, { path: P.grace }]);
-  assert.equal(placeIn(arc, P.moltAugmented, true), arc, "two arcane slots on a warframe");
+  const one = placeIn(b, P.intensify, c(P.intensify));
+  assert.equal(one.why, null);
+  assert.equal(one.slot, "mod");
+  assert.deepEqual(one.build.mods, [{ path: P.vitality }, { path: P.intensify }]);
+  assert.deepEqual(placeIn(one.build, P.streamline, c(P.streamline)).build.mods.length, 3);
+  const again = placeIn(one.build, P.intensify, c(P.intensify));
+  assert.equal(again.build, one.build, "already in");
+  assert.match(again.why ?? "", /in the build already/);
+  const arc = placeIn(placeIn(b, P.energize, c(P.energize)).build, P.grace, c(P.grace));
+  assert.deepEqual(arc.build.arcanes, [{ path: P.energize }, { path: P.grace }]);
+  const third = placeIn(arc.build, P.moltAugmented, c(P.moltAugmented));
+  assert.equal(third.build, arc.build, "two arcane slots on a warframe");
+  assert.match(third.why ?? "", /2 arcane slots are taken/);
   const full = build({ item: P.rhino, kind: "warframe", mods: Array.from({ length: 8 }, (_, i) => ({ path: `/m${i}` })) });
-  assert.equal(placeIn(full, P.intensify, false), full);
+  const none = placeIn(full, P.intensify, c(P.intensify));
+  assert.equal(none.build, full);
+  assert.equal(none.slot, null);
+  assert.match(none.why ?? "", /8 mod slots are taken/);
+});
+
+test("a picked aura goes in the aura slot and adds capacity; a second aura, or one already placed, doesn't go in", () => {
+  const rhino = CAT.get(P.rhino)!;
+  const b = build({ item: P.rhino, kind: "warframe", mods: [{ path: P.vitality }, { path: P.intensify }, null, null, null, null, null, null], arcanes: [] });
+  const r = placeIn(b, P.corrosiveProjection, CAT.get(P.corrosiveProjection));
+  assert.equal(r.slot, "aura");
+  assert.deepEqual(r.build.aura, { path: P.corrosiveProjection });
+  assert.deepEqual(r.build.mods, b.mods, "no mod slot taken");
+  // Counted as the game counts an aura: capacity it adds, not drain.
+  const before = tierOf(b, rhino, CAT, "warframe");
+  const after = tierOf(r.build, rhino, CAT, "warframe");
+  assert.ok(after.capacity > before.capacity, `${after.capacity} > ${before.capacity}`);
+  assert.equal(after.drain, before.drain);
+  const second = placeIn(r.build, P.steelCharge, CAT.get(P.steelCharge));
+  assert.equal(second.build, r.build);
+  assert.match(second.why ?? "", /aura slot is taken/);
+  assert.match(placeIn(r.build, P.corrosiveProjection, CAT.get(P.corrosiveProjection)).why ?? "", /in the build already/);
+  // A weapon has no aura slot.
+  const gun = build({ item: P.braton, kind: "primary", mods: [], arcanes: [] });
+  assert.match(placeIn(gun, P.steelCharge, CAT.get(P.steelCharge)).why ?? "", /no aura slot/);
+  // A stance goes in the stance slot; a mod picked for an "Exilus:" line in the exilus slot.
+  const nikana = build({ item: P.nikana, kind: "melee", mods: [], arcanes: [] });
+  const st = placeIn(nikana, P.crimsonDervish, CAT.get(P.crimsonDervish));
+  assert.equal(st.slot, "stance");
+  assert.deepEqual(st.build.stance, { path: P.crimsonDervish });
+  const ex = placeIn(b, P.adaptation, CAT.get(P.adaptation), "exilus");
+  assert.equal(ex.slot, "exilus");
+  assert.deepEqual(ex.build.exilus, { path: P.adaptation });
 });
 
 test("shard slots: a build's own shards, else MyOrbiter's suggestion's, always five on a warframe", () => {
@@ -272,4 +316,56 @@ test("where to start: your most built gear, two of a kind at most", () => {
   const forma: Record<string, number> = { "/Saryn Prime": 6, "/Soma Prime": 4, "/Rhino": 1 };
   assert.deepEqual(startingItems(items, (u) => forma[u] ?? 0).map((x) => x.name), ["Saryn Prime", "Soma Prime", "Rhino", "Lex"]);
   assert.deepEqual(startingItems(items, () => 0, 3).map((x) => x.name), ["Ash", "Rhino", "Soma Prime"]);
+});
+
+test("a copy of the live suggestion is known by its id, or by the same mods for the same item and tier", () => {
+  const mod = (path: string, rank = 3) => ({ path, rank });
+  const live = build({ id: "orbiter-high-x", source: "orbiter", madeFor: "high", mods: [mod("/a"), mod("/b"), null], arcanes: [] });
+  assert.ok(copyOfSuggestion(build({ ...live, id: "b-1", mods: [mod("/a"), null, mod("/b")] }), live), "empty slots aside");
+  assert.ok(copyOfSuggestion(build({ id: "orbiter-high-x", source: "orbiter" }), live), "saved under its id, as before");
+  assert.ok(!copyOfSuggestion(build({ ...live, id: "b-2", mods: [mod("/a"), mod("/b", 5)] }), live), "another rank");
+  assert.ok(!copyOfSuggestion(build({ ...live, id: "b-3", madeFor: "medium" }), live), "another tier");
+  assert.ok(!copyOfSuggestion(build({ ...live, id: "b-4", source: "pasted" }), live), "a pasted build");
+});
+
+test("the tier a copy stands at: shards or Umbra Forma, then a Catalyst, Reactor, Exilus or Forma", () => {
+  assert.equal(copyTier(null), null);
+  assert.equal(copyTier({ f: 0 }), "low");
+  assert.equal(copyTier({ f: 2 }), "medium", "the Exilus slot");
+  assert.equal(copyTier({ f: 0, p: 2 }), "medium", "Forma without a Catalyst");
+  assert.equal(copyTier({ f: 1, p: 3 }), "medium", "a Catalyst and Forma is not Veteran by itself");
+  assert.equal(copyTier({ f: 1, shards: [{}] }), "high");
+  assert.equal(copyTier({ f: 0, pol: [[0, "AP_UMBRA"]] }), "high");
+});
+
+test("the count the age filter hides leaves out a site's builds already saved", () => {
+  const old = NOW - 3 * 365 * DAY;
+  const site = build({ id: "nox-1", source: { url: "https://x/1", site: "Nox's Frame" }, updatedAt: old });
+  const saved = [build({ id: "nox-1", source: site.source, updatedAt: old }), build({ id: "p", importedAt: old })];
+  assert.equal(hiddenByAge(saved, [site, build({ id: "nox-2", source: site.source, updatedAt: old })], 730, NOW), 3);
+  assert.equal(hiddenByAge(saved, [site], 0, NOW), 0, "no age limit");
+});
+
+test("a site's build changed in place loses the site's votes and date, and keeps the author and link", () => {
+  const b = build({ source: { url: "https://x/1", site: "Nox's Frame" }, author: "ExamplePlayer", votes: 12, updatedAt: NOW - DAY });
+  const e = editedInPlace(b, true);
+  assert.equal(e.votes, undefined);
+  assert.equal(e.updatedAt, undefined);
+  assert.equal(e.author, "ExamplePlayer");
+  assert.deepEqual(e.source, b.source);
+  assert.equal(e.id, b.id);
+  assert.equal(editedInPlace(b, false), b, "unchanged: as it was");
+  const mine = build({ source: "mine" });
+  assert.equal(editedInPlace(mine, true), mine);
+});
+
+test("the editor: a name in one slot only, and a Helminth line whole or not at all", () => {
+  const slots = [{ key: "aura", label: "Aura", path: "/aura" }, { key: "m0", label: "Mod 1", path: "/a" }, { key: "m1", label: "Mod 2", path: null }];
+  assert.equal(heldElsewhere(slots, "m1", "/a"), "Mod 1");
+  assert.equal(heldElsewhere(slots, "m0", "/a"), null, "its own slot");
+  assert.equal(heldElsewhere(slots, "m1", "/b"), null);
+  assert.deepEqual(helminthFrom(" Roar ", "Sleight Of Hand"), { helminth: { ability: "Roar", replaces: "Sleight Of Hand" }, problem: null });
+  assert.equal(helminthFrom("Roar", " ").helminth, null);
+  assert.match(helminthFrom("Roar", "").problem ?? "", /replaces/);
+  assert.deepEqual(helminthFrom("", "Prism"), { helminth: null, problem: null });
 });

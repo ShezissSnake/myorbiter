@@ -14,6 +14,7 @@
   import { trap } from "../trap";
   import ModGrid from "./ModGrid.svelte";
   import { parseTags } from "../../core/buildsPage";
+  import { editedInPlace, heldElsewhere, helminthFrom } from "../../core/buildsPage";
   import { KNOWN_TAGS, TAG_FAMILIES } from "./tags";
   import { leaving } from "./leaving";
 
@@ -83,7 +84,12 @@
       return;
     }
     const r = matchName(text, idx, item, kind, s.role, held);
-    if (r.ok) {
+    // A mod or arcane goes in one slot only (capacity would count it twice; the game refuses it).
+    const twice = r.ok ? heldElsewhere(slots, s.key, r.path) : null;
+    if (r.ok && twice) {
+      s.path = null;
+      s.problem = { ok: false, text, reason: "wrong-slot", why: `already in ${twice}`, suggestions: [] };
+    } else if (r.ok) {
       s.path = r.path;
       s.text = r.name;
       s.problem = null;
@@ -93,6 +99,13 @@
     }
   }
   function choose(s: Slot, name: string, path: string) {
+    const twice = heldElsewhere(slots, s.key, path);
+    if (twice) {
+      s.text = name;
+      s.path = null;
+      s.problem = { ok: false, text: name, reason: "wrong-slot", why: `already in ${twice}`, suggestions: [] };
+      return;
+    }
     s.text = name;
     s.path = path;
     s.problem = null;
@@ -114,7 +127,7 @@
       mods: Array.from({ length: layout.mods }, (_, i) => mod(by(`m${i}`))),
       arcanes: slots.filter((s) => s.role === "arcane").map(mod).filter((x): x is BuildMod => !!x),
       shards: sh,
-      helminth: kind === "warframe" && helminth.ability.trim() && helminth.replaces.trim() ? { ability: helminth.ability.trim(), replaces: helminth.replaces.trim() } : null,
+      helminth: kind === "warframe" ? helminthFrom(helminth.ability, helminth.replaces).helminth : null,
       favourite: copy ? false : build.favourite,
       importedAt: copy ? Date.now() : build.importedAt,
     };
@@ -134,7 +147,9 @@
     return b;
   });
   const tier = $derived(tierOf(draft, item, model.catalogByUnique, kind));
-  const problems = $derived(slots.filter((s) => s.problem).length);
+  /** The Helminth ability typed without the one it replaces: said, and Save waits for it. */
+  const helminthProblem = $derived(kind === "warframe" ? helminthFrom(helminth.ability, helminth.replaces).problem : null);
+  const problems = $derived(slots.filter((s) => s.problem).length + (helminthProblem ? 1 : 0));
   // svelte-ignore state_referenced_locally
   const abilities = (item.abilities ?? []).map((a) => a.name);
 
@@ -172,7 +187,8 @@
     if (problems > 0) return;
     for (const s of slots) if (s.text.trim() && (!s.path || misplaced(s))) commit(s);
     if (slots.some((s) => s.problem)) return;
-    onsave(draft);
+    // A site's build changed in place is the player's now: the site's votes and date go.
+    onsave(copy ? draft : editedInPlace(draft, typed() !== atOpen));
   }
   const COLOUR_WORD: Record<ShardColour, string> = { crimson: "Crimson", azure: "Azure", amber: "Amber", violet: "Violet", topaz: "Topaz", emerald: "Emerald" };
 </script>
@@ -212,8 +228,10 @@
           <span class="register sub">Helminth</span>
           <div class="shardrow">
             <input bind:value={helminth.ability} placeholder="Ability (optional)" aria-label="Helminth ability" title="The ability you subsume onto {item.name}" />
-            <select bind:value={helminth.replaces} aria-label="Ability it replaces" title="Which of {item.name}'s abilities it replaces"><option value="">Replaces…</option>{#each abilities as a (a)}<option value={a}>{a}</option>{/each}</select>
+            {#if abilities.length}<select bind:value={helminth.replaces} aria-label="Ability it replaces" title="Which of {item.name}'s abilities it replaces"><option value="">Replaces…</option>{#each abilities as a (a)}<option value={a}>{a}</option>{/each}</select>
+            {:else}<input bind:value={helminth.replaces} placeholder="Replaces (ability)" aria-label="Ability it replaces" title="Which of {item.name}'s abilities it replaces: MyOrbiter doesn't know them by name, so type it" />{/if}
           </div>
+          {#if helminthProblem}<span class="prob small">{helminthProblem}.</span>{/if}
         {/if}
         <span class="register sub">Tags</span>
         <div class="tagpick" role="group" aria-label="Tags">
@@ -235,7 +253,7 @@
       {:else}
       {#if problems}<span class="warn small">{problems} name{problems === 1 ? "" : "s"} to fix</span>{/if}
       <button type="button" onclick={leave} bind:this={cancelButton} title="Close without saving">Cancel</button>
-      <button type="button" class="stamp gold" aria-disabled={problems > 0 || undefined} title={problems ? "Fix or clear the names MyOrbiter couldn't match first" : copy ? "Save it as your own build" : "Save the changes"} onclick={save}>{copy ? "Save as mine" : "Save"}</button>
+      <button type="button" class="stamp gold" aria-disabled={problems > 0 || undefined} title={problems ? "Fix or clear the names MyOrbiter couldn't match first (and the Helminth line, if it says so)" : copy ? "Save it as your own build" : "Save the changes"} onclick={save}>{copy ? "Save as mine" : "Save"}</button>
       {/if}
     </div>
   </div>

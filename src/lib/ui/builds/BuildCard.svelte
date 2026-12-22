@@ -108,7 +108,8 @@
   const site = $derived(typeof b.source === "object" ? b.source : null);
   // MyOrbiter's suggestion: the source line says whose it is; the title says which variant.
   const title = $derived(b.source === "orbiter" && !shown.saved ? (variantLabel ?? "Suggested build") : b.source === "orbiter" ? (b.title?.replace(/^(?:MyO|o)rbiter's suggestion \((.*)\)$/, "$1") ?? "MyOrbiter's suggestion") : (b.title ?? (b.source === "mine" ? "Your build" : site ? `${site.site} build` : "Pasted build")));
-  const fav = $derived(!!b.favourite);
+  // MyOrbiter's live suggestion with a copy saved: the star is the copy's.
+  const fav = $derived(!!(b.favourite || shown.copy?.favourite));
   // Capacity: how full, and how far over when it doesn't fit.
   const over = $derived(Math.max(0, t.drain - t.capacity));
   const doubled = $derived(t.catalyst ? t.rank / Math.max(1, t.capacity) : null);
@@ -148,6 +149,7 @@
       <span class="src" class:myorbiter={b.source === "orbiter"} title={b.source === "orbiter" ? "MyOrbiter's own starting point, from the mods you hold (an aura or stance to get is marked not owned): not a player's build" : site ? `From ${site.site}` : b.source === "mine" ? "A build you made" : "A build you pasted"}>{sourceName(b.source)}</span>
       <h3 class="name-mark">{title}</h3>
       <span class="meta">
+        {#if shown.copy}<span class="tag ok" title="A copy of it as it is now is in your builds ({shown.copy.favourite ? 'starred' : 'saved'}): this one goes on changing with your mods">Saved</span>{/if}
         {#if b.author}<span>by {b.author}</span>{/if}
         {#if b.votes != null}<span title="Votes on {site?.site ?? 'its site'}">▲ {b.votes.toLocaleString("en")}</span>{/if}
         {#if b.source !== "orbiter" || shown.saved}<span title={b.updatedAt != null ? `Its source last changed it on ${new Date(b.updatedAt).toLocaleDateString()}` : `Added to MyOrbiter on ${new Date(b.importedAt).toLocaleDateString()}`}>{ageLine(b, now)}</span>{/if}

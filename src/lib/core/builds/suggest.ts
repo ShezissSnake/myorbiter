@@ -58,7 +58,7 @@
 // `import type { Build, BuildMod, GearKind, Polarity } from "./types"` and deleting it.
 
 import type { CatalogItem, InventoryRow } from "../types";
-import type { ShardColour } from "./types";
+import { newBuildId, type ShardColour } from "./types";
 import type { Riven } from "../rivens";
 import frameRoles from "../../data/frame-roles.json";
 import synergies from "../../data/loadout-synergies.json";
@@ -2071,6 +2071,21 @@ export function toBuild(s: Suggestion, now = Date.now()): Build {
   if (s.aura) b.aura = s.aura;
   if (s.exilus) b.exilus = s.exilus;
   if (s.stance) b.stance = s.stance;
+  return b;
+}
+
+/**
+ * The suggestion as the player keeps it (Save, the star, Edit a copy): the build with its loadout's
+ * Archon Shards (Tauforged, as the loadout has them) and Helminth, the variant in its title, under an
+ * id of its own, so the live suggestion still shows beside it and goes on changing with the
+ * collection.
+ */
+export function suggestionCopy(s: Suggestion, now = Date.now()): SavedBuild {
+  const b = { ...toBuild(s, now), id: newBuildId(now) } as unknown as SavedBuild;
+  const shards = (s.loadout?.shards ?? []).filter((p) => p.colour).slice(0, 5).map((p) => ({ colour: p.colour!, tauforged: p.tauforged ?? true, ...(p.stat ? { stat: p.stat } : {}) }));
+  if (shards.length) b.shards = shards;
+  const h = s.loadout?.helminth;
+  if (h?.ability && h.replaces) b.helminth = { ability: h.ability, replaces: h.replaces };
   return b;
 }
 
