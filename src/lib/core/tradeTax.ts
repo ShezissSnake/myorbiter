@@ -4,7 +4,7 @@
 // Maroo's Bazaar adds 10%, a clan dojo whatever its treasurers set (0–100%).
 import type { BulkAction, BulkKind } from "./bulk";
 import type { MarketItem } from "./market";
-import { gearSetParts, type Model } from "./model";
+import { eraOfName, gearSetParts, type Model } from "./model";
 
 export const TAX = { common: 2_000, uncommon: 4_000, rare: 8_000, legendary: 1_000_000 } as const;
 /** What receiving one platinum costs: the seller's tax. */
@@ -21,6 +21,8 @@ export const ARCANE_TAX: Record<"common" | "uncommon" | "rare" | "legendary", nu
   rare: [8_000, 24_000, 48_000, 80_000, 120_000, 168_000],
   legendary: [100_000, 300_000, 600_000, 1_000_000, 1_500_000, 2_100_000],
 };
+/** A relic's tax by its era: Lith and Meso common-tier, Neo and Axi uncommon. */
+const RELIC_TAX: Record<string, number> = { Lith: TAX.common, Meso: TAX.common, Neo: TAX.uncommon, Axi: TAX.uncommon };
 /** Maroo's Bazaar's hub tax on top of the base: 10%. */
 export const MAROO_HUB = 0.1;
 
@@ -37,7 +39,7 @@ function rarityOf(m: Model, it: MarketItem): Rarity | null {
 
 /**
  * The base tax on one of this item (one set: every part in it), in credits; null when MyOrbiter
- * can't tell (an unknown rarity, a Requiem relic, a set whose parts it doesn't know).
+ * can't tell (an unknown rarity, a Requiem or Vanguard relic, a set whose parts it doesn't know).
  */
 export function taxEach(m: Model, kind: BulkKind, it: MarketItem, rank: number | null = null, withStars = false): number | null {
   const tags = it.tags ?? [];
@@ -59,9 +61,8 @@ export function taxEach(m: Model, kind: BulkKind, it: MarketItem, rank: number |
   }
   // Everything else MyOrbiter lists.
   if (tags.includes("relic") || / Relic$/.test(it.name)) {
-    if (/^(Lith|Meso) /.test(it.name)) return TAX.common;
-    if (/^(Neo|Axi) /.test(it.name)) return TAX.uncommon;
-    return null;
+    // By era; one with no tier here (Requiem, Vanguard, an era the game adds) is one it can't tell.
+    return RELIC_TAX[eraOfName(it.name) ?? ""] ?? null;
   }
   if (tags.includes("ayatan_star")) return TAX.rare;
   if (tags.includes("ayatan_sculpture")) return withStars ? FILLED_SCULPTURE_TAX : TAX.uncommon;
