@@ -1747,7 +1747,13 @@ pub fn run() {
                 let _ = handle.emit(MARKET_SEARCH_WAIT, until);
             });
             // The TennoScope this build carries, if it carries one (release builds do).
-            let bundled = app.path().resource_dir().ok().map(|d| d.join(companion::BUNDLED));
+            let bundled = match app.path().resource_dir() {
+                Ok(d) => Some(d.join(companion::BUNDLED)),
+                Err(e) => {
+                    log::warn!(target: "myorbiter::tennoscope", "couldn't get MyOrbiter's resource folder, so the TennoScope inside it isn't looked for: {e}");
+                    None
+                }
+            };
             app.state::<companion::Companion>().set_bundled(bundled);
             // The program chosen in Settings' file dialog, kept beside the settings.
             app.state::<companion::Companion>().load_custom(config.join("tennoscope-program"));
