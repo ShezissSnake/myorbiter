@@ -155,6 +155,7 @@
   import { checkDue } from "./lib/core/schedule";
   import { syncIdleWord, type SyncEnd } from "./lib/core/syncWord";
   import { fullModeOff, FULL_MODE_OFF, SYNC_FULL_MODE_OFF } from "./lib/core/fullModeOff";
+  import { nextStep } from "./lib/nextStep.svelte";
   import IconButton from "./lib/ui/IconButton.svelte";
   import ProgressButton from "./lib/ui/ProgressButton.svelte";
   import { Job, JobError } from "./lib/job.svelte";
@@ -2839,6 +2840,15 @@
   $effect(() => {
     mkt.model = model;
     mkt.fullMode = ts.report ? ts.report.setup.access_mode === "full" : null;
+  });
+  // What an empty page says and offers (core/emptyWhy.ts): the TennoScope panel opens, and only
+  // opens (Full mode goes on there, beside its warning); Sync is the Sync button's own read.
+  nextStep.provide({ tennoscope: () => (showTennoscope = true), sync: () => refreshAll() });
+  $effect(() => {
+    nextStep.fullMode = ts.report ? ts.report.setup.access_mode === "full" : null;
+    nextStep.without = onConsole ? "console" : tsUnsupported ? "mac" : null;
+    // A fault the sidebar says (not a clock or version mismatch): the read itself isn't working.
+    nextStep.failing = !!fault?.sidebar;
   });
 
   // A read that fails keeps what was loaded on screen (the pages stay as they are, with a note

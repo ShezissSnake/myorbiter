@@ -16,6 +16,8 @@
   import ModCard from "../ui/ModCard.svelte";
   import { mkt } from "../marketStore.svelte";
   import { noInventoryRead } from "../core/listGuard";
+  import { nextStep } from "../nextStep.svelte";
+  import { SEE_ABOVE } from "../core/emptyWhy";
   import { emptyText, fullModeOff } from "../core/fullModeOff";
   import P from "../ui/P.svelte";
   import Named from "../ui/Named.svelte";
@@ -33,6 +35,8 @@
   let { model, masteryRank = null, minPlat = 5 }: { model: Model; masteryRank?: number | null; minPlat?: number } = $props();
   /** Full mode is off and nothing was read: the empty text says so instead of "press Sync". */
   const offFull = $derived(fullModeOff(mkt.fullMode, noInventoryRead(model)));
+  /** Why there are no mods to show, and the one step (core/emptyWhy.ts); null once an inventory was read. */
+  const why = $derived(nextStep.why("mods", model));
 
   let query = $state("");
 
@@ -186,7 +190,7 @@
 <div class="page"><div class="page-inner">
   <PageHead help={{ band: "mods.band", hero: "mods.showcase" }} title="Mods" brief="Spare mod copies to sell." blurb="Mods you have spare copies of. Your best copy and one to give away are always kept.">
     {#snippet hero()}
-      <Showcase items={exhibits} caption={shelf.mode === "held" ? "Nothing worth selling: your dearest mods" : "Your most valuable spare mods"} note={shelf.mode === "held" ? "Each, at the daily median · click one for its details" : "By Worth selling · click one for its details"} empty={emptyText("No mods read yet: press Sync while Warframe is running, and your spares go on display here.", offFull)} />
+      <Showcase items={exhibits} caption={shelf.mode === "held" ? "Nothing worth selling: your dearest mods" : "Your most valuable spare mods"} note={shelf.mode === "held" ? "Each, at the daily median · click one for its details" : "By Worth selling · click one for its details"} empty={emptyText("No mods read yet: press Sync while Warframe is running, and your spares go on display here.", offFull)} {why} />
     {/snippet}
     {#snippet band()}
       <Stat label="Spare copies" note={tradeDays != null && tradeDays > 1 ? `Beyond your best copy and one to give away · ${tradeDays} days of trades to sell them all` : "Beyond your best copy and one to give away"} title={tradeDays != null ? `Beyond your best copy and one to give away. Trades a day are your Mastery Rank (${masteryRank}), up to 6 items each: selling every spare copy would take ${tradeDays} days of trading, at best` : null}><Count value={extras} /></Stat>
@@ -208,7 +212,7 @@
   <HelpMark part="mods.filters" />
   {/snippet}
 
-  <Browse {filters} id="mods" heading="Mods" bind:opened {rows} {columns} key={(r) => r.unique} bind:sort {detail} {card} title={(r) => r.name} min="18rem" clear={filtered ? clear : null} empty={foldHidden ? "No spare copies of tradable mods that sell daily." : "No spare mod copies: your best copy and one to give away are kept."} />
+  <Browse {filters} id="mods" heading="Mods" bind:opened {rows} {columns} key={(r) => r.unique} bind:sort {detail} {card} title={(r) => r.name} min="18rem" clear={filtered ? clear : null} empty={why ? SEE_ABOVE : foldHidden ? "No spare copies of tradable mods that sell daily." : "No spare mod copies: your best copy and one to give away are kept."} />
   {#if foldHidden}<p class="dim small more">{foldHidden.toLocaleString("en")} more {foldHidden === 1 ? "mod isn't" : "mods aren't"} {keepsTo.join(" or ")} (More filters). <button class="link" onclick={() => { tradableOnly = false; sellingOnly = false; }}>Show them</button></p>{/if}
 </div></div>
 
