@@ -180,6 +180,8 @@
   const DAY = 86_400_000;
   /** When a queued riven search goes, as the clock shows it ("14:05:30"). */
   const waitTime = (at: number | null) => (at == null ? "" : new Date(at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" }));
+  /** The setting and the market both on `platform` (a switch moves the setting first). */
+  const samePlatform = (platform: string) => settings.market.platform === platform && mkt.platform === platform;
   async function check(r: Riven, fresh = false) {
     if (!meta) return;
     const q = searchFor(meta, r);
@@ -199,13 +201,15 @@
       const auctions = await rivens.search(q.weapon, positive, null, fresh ? 0 : undefined);
       // The weapon's own search is shared by every riven for it, and kept a while.
       const any = await rivens.search(q.weapon, [], null).catch(() => undefined);
-      if (settings.market.platform !== platform) return;
+      // The switch moves the setting first and the market after (mkt.usePlatform): until both
+      // name the platform the check began on, its answer may be the old one's.
+      if (!samePlatform(platform)) return;
       // When those listings were read: a search answered from the cache (10 minutes) is older than now.
       const at = rivens.searchedAt(q.weapon, positive, null) ?? Date.now();
       checks[r.id] = { loading: false, auctions, any: any ?? before?.any, at, roll };
       rivens.remember(platform, r.id, searchKey(q.weapon, positive), auctions, q.weapon, any, at);
     } catch (e) {
-      if (settings.market.platform !== platform) return;
+      if (!samePlatform(platform)) return;
       checks[r.id] = { ...before, roll, loading: false, error: errorText(e) };
     }
   }
@@ -337,6 +341,11 @@
   async function list(r: Riven) {
     const f = sell[r.id];
     if (!meta || !f || !f.buyout) return;
+    // Mid-switch, the market and the auctions read are still the old platform's: nothing is sent.
+    if (!samePlatform(settings.market.platform)) {
+      f.error = "The platform is being switched: try again in a moment.";
+      return;
+    }
     if (f.roll !== rollKey(r)) {
       f.error = "Its roll changed since this form opened (its price was for the old one): cancel, and press Sell again.";
       return;
@@ -733,7 +742,7 @@
   </PageHead>
 
   {#if !console && mkt.linked}<RivenSoldBand bind:list={settings.market.rivenSold} where="on Orders" />{/if}
-  {#if !console && mkt.linked && rivens.mineError}<p class="dim small" role="status">Couldn't read your riven auctions on warframe.market ({rivens.mineError}){rivens.mineAt != null ? `: what shows as up is from ${checkedWhen(rivens.mineAt, Date.now())}` : ""}. MyOrbiter tries again in a minute; Sell reads them first and sends nothing until it can.</p>{/if}
+  {#if !console && mkt.linked && rivens.mineError}<p class="dim small" role="status">Couldn't read your riven auctions on warframe.market ({rivens.mineError}): which of your rivens show as up for sale may be wrong. Sell reads them first and sends nothing until it can.</p>{/if}
   {#if !console && rivens.tradesError}<p class="dim small" role="status">Couldn't read Digital Extremes' weekly riven figures ({rivens.tradesError}){rivens.trades ? `: the trade values shown are the copy kept from ${rivens.tradesWeek ?? "an earlier read"}` : ": no trade values and no Estimates until they can be read. MyOrbiter tries again when you come back to this page"}.</p>{/if}
 
   {#if choices.length}
