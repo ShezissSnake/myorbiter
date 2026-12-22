@@ -1078,7 +1078,7 @@ export function suggest(item: CatalogItem, tier: Tier, owned: Owned, index: ModI
   const doubled = tier !== "low";
   const variants = variantsFor(item);
   const variant = variants.find((v) => v.id === variantId) ?? variants[0];
-  const forty = kind === "necramech" || (doubled && FORTY_BY_FORMA(item.name));
+  const forty = doubled && (kind === "necramech" || FORTY_BY_FORMA(item.name));
   const capacity = (forty ? 40 : 30) * (doubled ? 2 : 1);
 
   // What to put in, best first.
@@ -1242,9 +1242,9 @@ export function suggest(item: CatalogItem, tier: Tier, owned: Owned, index: ModI
       }
     }
     // Then a Forma at a time where it saves the most, until it fits, up to MAX_FORMA. Kuva,
-    // Tenet and Coda weapons take five Forma to reach rank 40 anyway, so those five polarize
+    // Tenet and Coda weapons and Necramechs take five Forma to reach rank 40 anyway, so those five polarize
     // slots for free.
-    const free = FORTY_BY_FORMA(item.name) ? 5 : 0;
+    const free = kind === "necramech" || FORTY_BY_FORMA(item.name) ? 5 : 0;
     for (let guard = 0; guard < layout.mods && forma < MAX_FORMA; guard++) {
       if (used() <= capacity && forma >= free) break;
       const { at } = assign(placed, pols);

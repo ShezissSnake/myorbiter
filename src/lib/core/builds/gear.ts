@@ -71,13 +71,12 @@ export function slotLayout(kind: GearKind): SlotLayout {
 
 /** Kuva, Tenet and Coda weapons and Paracesis: each Forma adds two ranks, to 40 at five (the same test as acquire.ts' masteryPoints). */
 export const FORTY_BY_FORMA = (name: string) => /^(Kuva|Tenet|Coda|Dual Coda) /.test(name) || name === "Paracesis";
-/** Necramechs reach rank 40 by affinity alone, no Forma. Unverified: the sources say rank 40, not how. */
-export const NECRAMECH_RANK = 40;
+/** Whether this gear's rank comes from Forma, two ranks each (Necramechs start at 30 and reach 40 at five Forma, as those weapons do). */
+export const ranksByForma = (item: Pick<CatalogItem, "name">, kind: GearKind): boolean => kind === "necramech" || FORTY_BY_FORMA(item.name);
 
 /** The rank (so the base capacity) an item reaches with this much Forma on it. */
 export function rankWith(item: Pick<CatalogItem, "name">, kind: GearKind, forma: number): number {
-  if (kind === "necramech") return NECRAMECH_RANK;
-  if (FORTY_BY_FORMA(item.name)) return 30 + 2 * Math.min(5, Math.max(0, forma));
+  if (ranksByForma(item, kind)) return 30 + 2 * Math.min(5, Math.max(0, forma));
   return 30;
 }
 
