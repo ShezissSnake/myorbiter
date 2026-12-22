@@ -167,7 +167,7 @@ export function availability(item: Classifiable): AvailabilityInfo {
 
   if (/\/Randomized\//.test(p) || /Riven Mod$/.test(n)) return info("veteran", "riven", "a Riven mod", SRC.riven);
   // The four Primed mods the Daily Tribute gives: not Baro's, and not tradable.
-  if (DAILY_TRIBUTE.has(n)) return info("veteran", "dailyTribute", "a Daily Tribute reward (a long login streak), not tradable", SRC.dailyTribute);
+  if (DAILY_TRIBUTE.has(n)) return info("veteran", "dailyTribute", "a Daily Tribute reward (enough days logged in), not tradable", SRC.dailyTribute);
   if (/^Primed /.test(n)) return info("veteran", "primed", "Primed, from Baro Ki'Teer", SRC.primed);
   if (/\/Sets\/Umbra\//.test(p) || /^Umbral /.test(n)) return info("veteran", "umbral", "Umbral, from The Sacrifice and Simaris; it wants Umbra Forma", SRC.umbral);
   if (/\/Warframe\/Kahl\//.test(p) || /^Archon /.test(n)) return info("veteran", "archon", "an Archon mod", SRC.archon);

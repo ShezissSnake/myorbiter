@@ -50,6 +50,9 @@ test("availability: families by path and name, each with its reason", () => {
     const a = availability(named(n));
     assert.deepEqual([a.level, a.rule], ["veteran", "dailyTribute"], n);
   }
+  // Primed Vigor isn't in the fixture catalog: a copy of another Primed mod under its name.
+  const vigor = availability({ ...named("Primed Flow"), uniqueName: "/Lotus/Upgrades/Mods/Warframe/PrimedVigorTest", name: "Primed Vigor" });
+  assert.deepEqual([vigor.level, vigor.rule], ["veteran", "dailyTribute"], "Primed Vigor");
   assert.deepEqual([availability(named("Primed Flow")).rule, availability(named("Primed Flow")).why], ["primed", "Primed, from Baro Ki'Teer"]);
   assert.equal(availability(named("Umbral Vitality")).rule, "umbral");
   assert.equal(availability(named("Archon Intensify")).rule, "archon");

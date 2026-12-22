@@ -112,8 +112,8 @@ test("the Daily Tribute's Primed mods are not Baro's: their source is the Daily 
   const m = buildModel(bundle, undefined, null, null, null, null, []);
   const r = missing(build(P.rhino, [fury.uniqueName, flow.uniqueName]), m);
   const line = (n: string) => r.lines.find((l) => l.name === n)!;
-  assert.equal(whereFrom(fury), "A Daily Tribute reward (a long login streak), not tradable");
-  assert.equal(line("Primed Fury").how, "A Daily Tribute reward (a long login streak), not tradable.");
+  assert.equal(whereFrom(fury), "A Daily Tribute reward (enough days logged in), not tradable");
+  assert.equal(line("Primed Fury").how, "A Daily Tribute reward (enough days logged in), not tradable.");
   assert.equal(line("Primed Flow").how, "Primed, from Baro Ki'Teer; or about 210 platinum on warframe.market.");
 });
 
