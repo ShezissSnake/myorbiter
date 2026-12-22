@@ -1669,6 +1669,9 @@
   $effect(() => {
     const trades = mission?.trades ?? [];
     const session = mission?.session_start ?? null;
+    // A read of the session's log with no trade yet: a trade with no time read later in this run
+    // was made since (tradesToMark's `untimed`).
+    if (mission && !trades.length) untrack(() => tradeSessionsEmpty.add(session ?? "?"));
     // Not before your listings are read (MyOrbiter starting, or back after an outage): matched
     // against none, every sale would log as "not listed" and its listing would stay up.
     if (!trades.length || !mkt.linked || mkt.ordersAt == null || !mkt.items.length) return;
@@ -1687,10 +1690,13 @@
       // up new after this run's first read of that session: the first read can be hours late.
       const firstRead = !tradeSessionsRead.has(session ?? "?");
       // Trades being handled count as seen: their keys are recorded as their sales are logged.
-      const { fresh, recent } = tradesToMark(trades, session, [...settings.market.tradesSeen, ...tradesHandling], Date.now(), firstRead);
+      // Unless this run read that session's log empty before: then its sale is logged, and its
+      // listing left as it is (markTrades' `leave`).
+      const { fresh, recent, untimed } = tradesToMark(trades, session, [...settings.market.tradesSeen, ...tradesHandling], Date.now(), firstRead, tradeSessionsEmpty.has(session ?? "?"));
       if (!fresh.length) return;
       tradeSessionsRead.add(session ?? "?");
-      const acting = settings.market.autoTrades ? recent : [];
+      const acting = settings.market.autoTrades ? [...recent, ...untimed] : [];
+      const leave = new Set(untimed.map((t) => tradeKey(session, t)));
       // Those not acted on are recorded now. Those acted on are recorded by markTrades in the same
       // step as their sales go into the log, so that a quit in between leaves both or neither.
       // This session's keys stay however many there are: the log shows its trades on every read.
@@ -1698,14 +1704,16 @@
       if (atOnce.length) settings.market.tradesSeen = keepSeen(atOnce, settings.market.tradesSeen, 300, session == null ? "?" : String(session));
       if (!acting.length) return;
       for (const t of acting) tradesHandling.add(tradeKey(session, t));
-      void handleTrades(acting, session);
+      void handleTrades(acting, session, leave);
     });
   });
   /** Game sessions whose trade log this run has read once (see the trade effect). */
   const tradeSessionsRead = new Set<number | string>();
+  /** Game sessions whose log this run has read with no trade in it. */
+  const tradeSessionsEmpty = new Set<number | string>();
   /** Keys of the trades handleTrades has and hasn't reached yet: not in tradesSeen, and not handled twice. */
   const tradesHandling = new Set<string>();
-  async function handleTrades(trades: NonNullable<MissionState["trades"]>, session: number | null) {
+  async function handleTrades(trades: NonNullable<MissionState["trades"]>, session: number | null, leave: ReadonlySet<string> = new Set()) {
     // Each trade's sale notification waits for what this makes of it (saleOutcome).
     for (const t of trades) marking.add(tradeKey(session, t));
     let done = 0;
@@ -1727,7 +1735,7 @@
         outcome: saleOutcome,
         failed: (key, e) => logLine("warn", "trades", `A sale from the game's trade ${key} hit an error: ${e instanceof Error ? e.message : String(e)}`),
         now: () => Date.now(),
-      });
+      }, leave);
     } finally {
       // Whatever went wrong part way: the notifications waiting on the rest go without it, and a
       // trade not reached is read again (nothing of it was logged or sent).
@@ -1749,6 +1757,8 @@
   $effect(() => {
     const trades = mission?.trades ?? [];
     const session = mission?.session_start ?? null;
+    // Read with no trade yet: the next read's trades, with a time or without, were made since.
+    if (mission && !trades.length) untrack(() => toldSessionsRead.add(session ?? "?"));
     if (!trades.length) return;
     untrack(() => {
       const key = (t: (typeof trades)[number]) => tradeKey(session, t);

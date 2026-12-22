@@ -162,13 +162,19 @@ export function listingFor(it: MarketItem, rank: number | null, subtype: string 
 /**
  * Which trades of a read of the game log to act on (mark sold, log the sale): `fresh`, the keys of
  * the ones not seen before, to remember whether or not they're acted on; `recent`, those of them
- * from the last half hour (recentTrade). A trade already seen (the same game session and time,
+ * from the last half hour (recentTrade); `untimed`, those with no time to log without marking
+ * (see below). A trade already seen (the same game session and time,
  * read again after a restart) is never acted on twice.
  */
-export function tradesToMark(trades: Trade[], session: number | null, seen: Iterable<string>, now: number, firstRead: boolean): { fresh: string[]; recent: Trade[] } {
+export function tradesToMark(trades: Trade[], session: number | null, seen: Iterable<string>, now: number, firstRead: boolean, readEmpty = false): { fresh: string[]; recent: Trade[]; untimed: Trade[] } {
   const had = new Set(seen);
   const fresh = trades.filter((t) => !had.has(tradeKey(session, t)));
-  return { fresh: fresh.map((t) => tradeKey(session, t)), recent: fresh.filter((t) => recentTrade(t, now, firstRead)) };
+  const recent = fresh.filter((t) => recentTrade(t, now, firstRead));
+  // `readEmpty`: this run read the session's log before with no trade in it, so a trade with no
+  // time on this first read with trades was made since, while MyOrbiter ran. Its sale is logged
+  // (markTrades' `leave`), but nothing is marked sold by itself: the first read may still be late.
+  const untimed = firstRead && readEmpty ? fresh.filter((t) => !t.at) : [];
+  return { fresh: fresh.map((t) => tradeKey(session, t)), recent, untimed };
 }
 
 /**
@@ -285,7 +291,7 @@ export function seenAtOnce(fresh: string[], acting: Trade[], session: number | n
  * whether it went through. A trade not yet reached has neither, and nothing of it was sent.
  * Whatever throws for one trade is said (`failed`) and the batch goes on.
  */
-export async function markTrades(trades: Trade[], session: number | null, io: TradeMarking): Promise<number> {
+export async function markTrades(trades: Trade[], session: number | null, io: TradeMarking, leave: ReadonlySet<string> = new Set()): Promise<number> {
   let done = 0;
   for (const t of trades) {
     const key = tradeKey(session, t);
@@ -310,7 +316,7 @@ export async function markTrades(trades: Trade[], session: number | null, io: Tr
             // meanwhile asks nothing (unmarkedFor leaves it out), and settings saved before the
             // answer (a quit) hold it, told at the next start as unclear (pendingAtStart).
             const from = s.order ? (io.orders().find((o) => o.id === s.order!.id)?.quantity ?? 0) : 0;
-            const sale = tradeLineSale({ at, name: s.name, rank: s.rank, subtype: s.subtype, left: placed.left, platinumEach: s.platinumEach, key, order: s.order, marked: 0, now: io.now(), ...(s.order ? { pending: true, unclear: { from, at: io.now() } } : {}) });
+            const sale = tradeLineSale({ at, name: s.name, rank: s.rank, subtype: s.subtype, left: placed.left, platinumEach: s.platinumEach, key, order: s.order, marked: 0, now: io.now(), ...(s.order && !leave.has(key) ? { pending: true, unclear: { from, at: io.now() } } : {}) });
             // Whole platinum each, adding up to the line's share (linePriced): the first carries the marking.
             const priced = linePriced(sale, s.extra);
             io.setSales([...priced, ...io.sales()].slice(0, 2000));
@@ -322,6 +328,17 @@ export async function markTrades(trades: Trade[], session: number | null, io: Tr
       } finally {
         // In the same step as its sales: never before them.
         io.seen(key);
+      }
+      // A trade to log only (tradesToMark's `untimed`): its listings are left as they are, and a
+      // Sold on one in the next ten minutes asks whether it is this sale.
+      if (leave.has(key)) {
+        for (const m of toMark) {
+          const sale = tradeLineSale({ at: m.at, name: m.s.name, rank: m.s.rank, subtype: m.s.subtype, left: m.left, platinumEach: m.s.platinumEach, key, order: m.s.order, marked: 0, now: io.now() });
+          io.setSales(withMarking(io.sales(), m.logged, sale));
+          lines![m.line] = { name: m.s.name, rank: m.s.rank, count: m.s.count, outcome: "left" };
+          done++;
+        }
+        toMark.length = 0;
       }
       for (const m of toMark) {
         const { s, left, at } = m;
