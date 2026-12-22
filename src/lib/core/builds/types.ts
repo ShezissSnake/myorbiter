@@ -168,10 +168,14 @@ function sourceOf(v: unknown): BuildSourceRef {
   return "pasted";
 }
 
-/** A saved `basedOn`: an https page with its site, or nothing (opened only through the link check). */
-function basisOf(v: unknown): BuildBasis | null {
+/**
+ * A saved `basedOn`: a web page with its site, or nothing. The same rule as a build's source link
+ * (sourceOf), so a site's build edited in place always keeps its credit; it is opened only through
+ * the link check (openable/openUrl), as the source link is.
+ */
+export function basisOf(v: unknown): BuildBasis | null {
   const o = v as { url?: unknown; site?: unknown; author?: unknown } | null;
-  if (!o || typeof o !== "object" || typeof o.url !== "string" || !/^https:\/\//i.test(o.url) || o.url.length > 500) return null;
+  if (!o || typeof o !== "object" || typeof o.url !== "string" || !/^https?:\/\//i.test(o.url)) return null;
   let host = "";
   try {
     host = new URL(o.url).hostname;
@@ -180,7 +184,7 @@ function basisOf(v: unknown): BuildBasis | null {
   }
   if (!host) return null;
   const author = str(o.author, 80);
-  return { url: o.url, site: str(o.site, 80) ?? host, ...(author ? { author } : {}) };
+  return { url: o.url.slice(0, 500), site: str(o.site, 80) ?? host, ...(author ? { author } : {}) };
 }
 
 function shardOf(v: unknown): BuildShard | null {

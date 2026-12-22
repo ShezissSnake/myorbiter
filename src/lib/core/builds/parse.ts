@@ -68,12 +68,12 @@ const HELMINTH_MAX = 200;
  * characters, so the first match is the one HELMINTH finds on the whole line; a stretch longer than
  * HELMINTH_MAX is passed over.
  */
-function helminthIn(line: string, re: RegExp = HELMINTH): RegExpExecArray | null {
+function helminthIn(line: string, re: RegExp = HELMINTH, skip: (h: RegExpExecArray) => boolean = () => false): RegExpExecArray | null {
   const stretch = /[^,;.()]+/g;
   for (let s = stretch.exec(line); s; s = stretch.exec(line)) {
     if (s[0].length > HELMINTH_MAX) continue;
     const h = re.exec(s[0]);
-    if (h) {
+    if (h && !skip(h)) {
       h.index += s.index;
       return h;
     }
@@ -127,16 +127,14 @@ function known(phrase: string, idx: NameIndex): boolean {
   return false;
 }
 
-/** Whether some text holds a mod or arcane name anywhere in it. */
-function holdsName(text: string, idx: NameIndex): boolean {
-  const words = normName(text).split(" ").filter(Boolean);
-  for (let i = 0; i < words.length; i++) {
-    for (let len = Math.min(idx.maxWords + 2, words.length - i); len >= 1; len--) {
-      if (len === 1 && FILLER.has(words[i])) continue;
-      if (known(words.slice(i, i + len).join(" "), idx)) return true;
-    }
-  }
-  return false;
+/**
+ * Whether one side of a "X replacing Y" phrase is a mod or arcane name: the whole of it, its rank
+ * and filler words aside. Only the whole: an ability's name can hold a mod's ("Primal Fury" holds
+ * "Fury", "Electric Shield" a "Shield"), and that one is still an ability.
+ */
+function isModName(text: string, idx: NameIndex): boolean {
+  const words = normName(text.replace(RANK, " ")).split(" ").filter((w) => w && !FILLER.has(w));
+  return words.length > 0 && known(words.join(" "), idx);
 }
 
 const COLOURS: ShardColour[] = ["crimson", "azure", "amber", "violet", "topaz", "emerald"];
@@ -231,8 +229,10 @@ export function parsePaste(text: string, item: CatalogItem, catalog: ReadonlyMap
     // mod swaps, read below.
     const says = label === "helminth" || label === "subsume" || label === "subsumed" || /helminth|subsum/i.test(line);
     if (says || /replac|in place of/i.test(line)) {
-      let h = helminthIn(line, says ? HELMINTH : HELMINTH_BARE);
-      if (h && !says && (holdsName(h[1], idx) || holdsName(h[2], idx))) h = null;
+      // Between mod or arcane names it is a mod swap: on a bare line with one of them a name, on a
+      // line that says "Helminth" with both ("Helminth: Roar; Vitality instead of Intensify"; an
+      // ability that shares a mod's name, "Helminth: Blessing replacing …", is still read).
+      const h = helminthIn(line, says ? HELMINTH : HELMINTH_BARE, (m) => (says ? isModName(m[1], idx) && isModName(m[2], idx) : isModName(m[1], idx) || isModName(m[2], idx)));
       if (h) {
         const ability = h[1].replace(/^(?:helminth|subsume[ds]?|use|with)\s+/i, "").trim();
         const replaces = abilityName(item, h[2].trim());
@@ -248,7 +248,12 @@ export function parsePaste(text: string, item: CatalogItem, catalog: ReadonlyMap
       } else if (label === "helminth" || label === "subsume" || label === "subsumed") {
         const said = raw.trim();
         notes.push(`Couldn't read the Helminth line "${said.length > 120 ? `${said.slice(0, 120)}…` : said}": say it as "Ability replacing Ability".`);
-        continue;
+        // A mod swap on it is still read; the part before it was the Helminth ability, said above.
+        const swap = SWAP.exec(line);
+        if (!swap) continue;
+        const cut = Math.max(line.lastIndexOf(";", swap.index), line.lastIndexOf(",", swap.index));
+        if (cut < 0) continue;
+        line = blank(line, 0, cut + 1);
       }
     }
 

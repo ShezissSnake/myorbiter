@@ -15,7 +15,7 @@ import { tradeWhisper } from "./whisper";
 import { competitor, type BookOrder, type Me } from "./market";
 import { errorText } from "./errorText";
 import { saveBuild, withinAge } from "./builds/store";
-import { newBuildId } from "./builds/types";
+import { basisOf, newBuildId } from "./builds/types";
 
 export const TIERS: Tier[] = ["low", "medium", "high"];
 /**
@@ -347,12 +347,12 @@ export interface Shown {
 
 const sameMod = (a: { path: string; rank?: number | null } | null | undefined, b: { path: string; rank?: number | null } | null | undefined) => (a?.path ?? null) === (b?.path ?? null) && (a?.rank ?? null) === (b?.rank ?? null);
 /**
- * Whether a saved build is a copy of MyOrbiter's live suggestion as it is now: saved under its id
- * (as saving did before), or a saved suggestion for the same item and tier with the same mods and arcanes.
+ * Whether a saved build is a copy of MyOrbiter's live suggestion as it is now: a saved suggestion
+ * for the same item and tier with the same mods and arcanes. A copy saved under the suggestion's id
+ * (as saving did before) counts only while its mods still match: the live one may have moved on.
  */
 export function copyOfSuggestion(saved: Build, live: Build): boolean {
   if (saved.source !== "orbiter" || saved.item !== live.item || saved.kind !== live.kind) return false;
-  if (saved.id === live.id) return true;
   if ((saved.madeFor ?? null) !== (live.madeFor ?? null)) return false;
   const mods = (b: Build) => b.mods.filter(Boolean);
   return sameMod(saved.aura, live.aura) && sameMod(saved.exilus, live.exilus) && sameMod(saved.stance, live.stance)
@@ -429,11 +429,22 @@ export function hiddenByAge(saved: readonly Build[], site: readonly Build[], max
  */
 export function editedInPlace(b: Build, changed: boolean, now = Date.now()): Build {
   if (!changed || !isSite(b.source)) return b;
-  const out: Build = { ...b, id: newBuildId(now), source: "mine", basedOn: { url: b.source.url, site: b.source.site, ...(b.author ? { author: b.author } : {}) } };
-  delete out.author;
+  const basedOn = basisFrom(b);
+  const out: Build = { ...b, id: newBuildId(now), source: "mine", ...(basedOn ? { basedOn } : {}) };
+  if (basedOn) delete out.author;
   delete out.votes;
   delete out.updatedAt;
   return out;
+}
+
+/**
+ * What a build made from `b` is based on: a site's build, its page, site and author; a build that
+ * was based on one already, that one. Through the saved rule (basisOf), so what is kept now is what
+ * loads after a restart.
+ */
+export function basisFrom(b: Build): Build["basedOn"] | null {
+  if (isSite(b.source)) return basisOf({ url: b.source.url, site: b.source.site, author: b.author });
+  return b.basedOn ? basisOf(b.basedOn) : null;
 }
 
 /** Saves an edited build where the one it was made from stood (`was`: that one's id, when it changed). */

@@ -280,3 +280,33 @@ test("a name not matched keeps the slot its line named, for the dialog to place 
   assert.ok(u, "the typo is left to pick");
   assert.equal(u.as, "exilus");
 });
+
+test("a mod swap on a line that says Helminth is still a swap", () => {
+  const r = parsePaste("Helminth: Roar; Vitality instead of Intensify", item(P.rhino), CAT, { now: NOW });
+  assert.equal(r.build.helminth, undefined, "no ability said what it replaces: no Helminth");
+  // As on any line: the mod it stands in for goes in, the other is offered as its swap.
+  assert.ok(r.build.mods.some((m) => m?.path === P.intensify), "the mod listed goes in");
+  assert.ok(r.leftOut.some((l) => l.path === P.vitality && /swap for Intensify/.test(l.why)), "the other is its swap");
+  assert.ok(r.notes.some((n) => /Helminth line/.test(n)), "the Helminth line said as not read");
+  // Unlabelled, with the word in it: the same.
+  const u = parsePaste("Helminth Roar, Vitality instead of Intensify", item(P.rhino), CAT, { now: NOW });
+  assert.equal(u.build.helminth, undefined);
+  assert.ok(u.build.mods.some((m) => m?.path === P.intensify));
+  assert.ok(u.leftOut.some((l) => l.path === P.vitality));
+  // A real one on such a line still reads.
+  const ok = parsePaste("Helminth: Roar replacing Rhino Stomp; Vitality instead of Intensify", item(P.rhino), CAT, { now: NOW });
+  assert.deepEqual(ok.build.helminth, { ability: "Roar", replaces: "Rhino Stomp" });
+  assert.ok(ok.build.mods.some((m) => m?.path === P.intensify));
+  assert.ok(ok.leftOut.some((l) => l.path === P.vitality));
+});
+
+test("an ability whose name holds a mod's is still read as the Helminth ability on a bare line", () => {
+  // "Vitality Surge" holds "Vitality", "Hellfire Breath" holds "Hellfire": neither is a mod.
+  for (const ability of ["Vitality Surge", "Hellfire Breath"]) {
+    const r = parsePaste(`${ability} replacing Rhino Stomp`, item(P.rhino), CAT, { now: NOW });
+    assert.deepEqual(r.build.helminth, { ability, replaces: "Rhino Stomp" }, ability);
+  }
+  // A mod name in full, rank and all, is a swap.
+  const r = parsePaste("Vitality R10 replacing Intensify", item(P.rhino), CAT, { now: NOW });
+  assert.equal(r.build.helminth, undefined);
+});

@@ -17,6 +17,7 @@ import {
   suggest,
   suggestionCopy,
   toBuild,
+  variantsFor,
   TIERS,
   type Held,
   type Loadout,
@@ -429,6 +430,15 @@ test("a kept copy of the suggestion keeps its shards, Helminth and variant, unde
   const live = toBuild(s, 2) as unknown as Build;
   assert.ok(copyOfSuggestion(copy, live));
   assert.ok(!copyOfSuggestion(copy, toBuild(suggest(frame, "medium", everyMod, index, 0, everyItem), 2) as unknown as Build));
+  // A variant other than the first: its label is in the copy's title, and its id stays apart.
+  const other = variantsFor(frame).find((v, i) => i > 0)!;
+  assert.ok(other, "Saryn Prime has a second variant");
+  const sv = suggest(frame, "high", everyMod, index, 0, everyItem, null, other.id);
+  assert.equal(sv.variant.id, other.id);
+  const kept = suggestionCopy(sv, 1);
+  assert.ok(kept.title?.includes(other.label), `"${kept.title}" names ${other.label}`);
+  assert.notEqual(kept.title, copy.title);
+  assert.ok(!copyOfSuggestion(kept, live), "not a copy of the first variant's suggestion");
   // A New player suggestion has no shards or Helminth to keep.
   const low = suggestionCopy(suggest(frame, "low", everyMod, index, 0, everyItem), 1);
   assert.deepEqual(low.shards, []);

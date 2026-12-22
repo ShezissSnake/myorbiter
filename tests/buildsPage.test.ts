@@ -5,7 +5,7 @@ import { test } from "node:test";
 import "./wikiFiles";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { ago, ageLine, arrange, basedOnLine, replaceBuild, copyOfSuggestion, copyTier, editedInPlace, heldElsewhere, helminthFrom, hiddenByAge, buildableItems, buildKindOf, cheapestSeller, helminthShow, kindLabelOf, noxUrl, overframeUrl, placeIn, recentItems, rivenShort, searchItems, shardSlots, startingItems, slugOf, sourceName, withItLines, type BuildableItem } from "../src/lib/core/buildsPage";
+import { ago, ageLine, arrange, basedOnLine, basisFrom, replaceBuild, copyOfSuggestion, copyTier, editedInPlace, heldElsewhere, helminthFrom, hiddenByAge, buildableItems, buildKindOf, cheapestSeller, helminthShow, kindLabelOf, noxUrl, overframeUrl, placeIn, recentItems, rivenShort, searchItems, shardSlots, startingItems, slugOf, sourceName, withItLines, type BuildableItem } from "../src/lib/core/buildsPage";
 import { sanitizeBuilds, tierOf, type Build, type Tier, type TierResult } from "../src/lib/core/builds";
 import { recipeItems } from "../src/lib/core/recipes";
 import type { BookOrder } from "../src/lib/core/market";
@@ -95,7 +95,7 @@ test("each tier: favourites, then yours, then a site's by votes, then MyOrbiter'
   assert.deepEqual(r.medium.map((s) => s.build.id), ["mine"]);
   assert.deepEqual(r.high.map((s) => s.build.id), ["savedOrbiter"]);
   assert.equal(r.high[0].saved, false);
-  assert.equal(r.high[0].copy?.id, "savedOrbiter", "saved under its id, as saving did before");
+  assert.equal(r.high[0].copy?.id, "savedOrbiter", "saved under its id, as saving did before, with the same mods");
   assert.equal(r.low.find((s) => s.build.id === "o-low")?.copy, undefined);
   assert.deepEqual(r.low.map((s) => s.place), ["favourite", "saved", "site", "site", "orbiter", "orbiter"]);
   assert.deepEqual(r.low.map((s) => s.saved), [true, true, false, false, true, false]);
@@ -322,7 +322,13 @@ test("a copy of the live suggestion is known by its id, or by the same mods for 
   const mod = (path: string, rank = 3) => ({ path, rank });
   const live = build({ id: "orbiter-high-x", source: "orbiter", madeFor: "high", mods: [mod("/a"), mod("/b"), null], arcanes: [] });
   assert.ok(copyOfSuggestion(build({ ...live, id: "b-1", mods: [mod("/a"), null, mod("/b")] }), live), "empty slots aside");
-  assert.ok(copyOfSuggestion(build({ id: "orbiter-high-x", source: "orbiter" }), live), "saved under its id, as before");
+  // Saved under its id (as saving did before): a copy only while its mods still match.
+  assert.ok(copyOfSuggestion(build({ ...live }), live), "same id, same mods");
+  const stale = build({ id: "orbiter-high-x", source: "orbiter", madeFor: "high", mods: [mod("/a")] });
+  assert.ok(!copyOfSuggestion(stale, live), "same id, the live one has moved on");
+  const r = arrange([stale], [], { high: live }, () => ({ tier: "high" }) as TierResult);
+  assert.equal(r.high.find((x) => !x.saved)?.copy, undefined, "the live card isn't marked saved, and keeps its Save");
+  assert.equal(r.high.length, 2, "both show");
   assert.ok(!copyOfSuggestion(build({ ...live, id: "b-2", mods: [mod("/a"), mod("/b", 5)] }), live), "another rank");
   assert.ok(!copyOfSuggestion(build({ ...live, id: "b-3", madeFor: "medium" }), live), "another tier");
   assert.ok(!copyOfSuggestion(build({ ...live, id: "b-4", source: "pasted" }), live), "a pasted build");
@@ -370,25 +376,60 @@ test("a site's build changed in place becomes the player's own, based on the sit
 });
 
 test("basedOn: an old saved build loads and saves unchanged, a new one keeps it, junk is dropped", () => {
-  // A build as saved before the field existed: through load and save, the same JSON.
-  const old = { id: "nox-abc-warframe", item: P.braton, kind: "primary", mods: [{ path: P.serration, rank: 10 }, null], arcanes: [], shards: [], source: { url: "https://noxsframe.com/builds/abc", site: "Nox's Frame" }, author: "ExamplePlayer", votes: 3, updatedAt: NOW - DAY, importedAt: NOW };
-  const loaded = sanitizeBuilds(JSON.parse(JSON.stringify([old])));
+  // A build as saved before the field existed, keys in the order sanitizeBuild wrote them then:
+  // through load and save, the same JSON.
+  const old = { id: "nox-abc-warframe", item: P.braton, kind: "primary", mods: [{ path: P.serration, rank: 10 }, null], arcanes: [], shards: [], source: { url: "https://noxsframe.com/builds/abc", site: "Nox's Frame" }, importedAt: NOW, title: "Example build", author: "ExamplePlayer", votes: 3, updatedAt: NOW - DAY, favourite: true, tags: ["Steel Path"], note: "A note" };
+  const file = JSON.stringify([old]);
+  const loaded = sanitizeBuilds(JSON.parse(file));
   assert.equal("basedOn" in loaded[0], false);
-  assert.deepEqual(JSON.parse(JSON.stringify(loaded)), [old]);
-  assert.deepEqual(sanitizeBuilds(JSON.parse(JSON.stringify(loaded))), loaded);
-  // A build with the field: it survives load and save.
+  assert.equal(JSON.stringify(loaded), file, "byte for byte, keys in the same order");
+  assert.equal(JSON.stringify(sanitizeBuilds(JSON.parse(JSON.stringify(loaded)))), file);
+  // A build with the field: it survives load and save, byte for byte once saved.
   const made = editedInPlace(loaded[0], true, NOW);
-  const back = sanitizeBuilds(JSON.parse(JSON.stringify([made])));
-  assert.deepEqual(back, [made]);
-  assert.deepEqual(sanitizeBuilds(JSON.parse(JSON.stringify(back))), back);
+  assert.ok(made.basedOn);
+  const saved = JSON.stringify(sanitizeBuilds([made]));
+  assert.deepEqual(JSON.parse(saved), [made]);
+  assert.equal(JSON.stringify(sanitizeBuilds(JSON.parse(saved))), saved);
+  assert.equal(JSON.stringify(sanitizeBuilds(JSON.parse(JSON.stringify(sanitizeBuilds(JSON.parse(saved)))))), saved);
   // Junk is dropped, the rest of the build kept.
-  for (const junk of [null, "https://x", { url: "http://noxsframe.com/b" }, { url: "javascript:alert(1)", site: "x" }, { url: "https://" }, { url: 5 }, { site: "Nox's Frame" }, { url: "https://x.example/" + "a".repeat(600) }]) {
+  for (const junk of [null, "https://x", { url: "javascript:alert(1)", site: "x" }, { url: "ftp://x.example/b" }, { url: "https://" }, { url: 5 }, { site: "Nox's Frame" }]) {
     const r = sanitizeBuilds([{ ...made, basedOn: junk }]);
     assert.equal(r.length, 1);
     assert.equal(r[0].basedOn, undefined, JSON.stringify(junk));
   }
   const odd = sanitizeBuilds([{ ...made, basedOn: { url: "https://noxsframe.com/builds/abc", site: 7, author: { x: 1 }, extra: "y" } }])[0].basedOn;
   assert.deepEqual(odd, { url: "https://noxsframe.com/builds/abc", site: "noxsframe.com" }, "a site name not given: the host; unknown fields dropped");
+});
+
+test("a site's build edited in place, or copied, keeps its credit after a restart, whatever its link", () => {
+  // Links a build's source takes (sourceOf): http as well as https, cut to 500 characters.
+  const links = ["https://noxsframe.com/builds/abc", "http://example.com/build/1", "https://example.com/" + "a".repeat(600)];
+  const reload = (b: Build) => sanitizeBuilds(JSON.parse(JSON.stringify([b])))[0];
+  for (const url of links) {
+    const at = url.slice(0, 40);
+    // Pasted with its link and author (as the paste dialog keeps it in the session), then saved and reloaded.
+    const pasted = build({ source: { url, site: "Example" }, author: "ExamplePlayer" });
+    for (const b of [pasted, reload(pasted)]) {
+      // Edited in place, saved, reloaded.
+      const back = reload(editedInPlace(b, true, NOW));
+      assert.ok(back.basedOn, at);
+      assert.equal(back.basedOn.author, "ExamplePlayer", at);
+      assert.equal(back.basedOn.url, url.slice(0, 500), at);
+      assert.equal(basedOnLine(back), "based on ExamplePlayer's build on Example", at);
+      assert.deepEqual(reload(back), back, at);
+      // "Edit a copy": the same basis (the editor's copy takes basisFrom and drops the author).
+      assert.deepEqual(basisFrom(b), back.basedOn, at);
+      const { author: _a, ...rest } = b;
+      const copy = reload({ ...rest, id: "copy", source: "mine", basedOn: basisFrom(b)! });
+      assert.deepEqual(copy.basedOn, back.basedOn, at);
+      assert.equal(copy.author, undefined, at);
+    }
+  }
+  // A copy of a build already based on one keeps that one; a pasted or MyOrbiter build has none.
+  const mine = build({ source: "mine", basedOn: { url: "https://noxsframe.com/builds/abc", site: "Nox's Frame" } });
+  assert.deepEqual(basisFrom(mine), mine.basedOn);
+  assert.equal(basisFrom(build({ source: "pasted" })), null);
+  assert.equal(basisFrom(build({ source: "orbiter" })), null);
 });
 
 test("the editor: a name in one slot only, and a Helminth line whole or not at all", () => {

@@ -14,7 +14,7 @@
   import { trap } from "../trap";
   import ModGrid from "./ModGrid.svelte";
   import { parseTags } from "../../core/buildsPage";
-  import { editedInPlace, heldElsewhere, helminthFrom } from "../../core/buildsPage";
+  import { basisFrom, editedInPlace, heldElsewhere, helminthFrom } from "../../core/buildsPage";
   import { KNOWN_TAGS, TAG_FAMILIES } from "./tags";
   import { leaving } from "./leaving";
 
@@ -132,6 +132,10 @@
       importedAt: copy ? Date.now() : build.importedAt,
     };
     if (copy) {
+      // A copy of a site's build is the player's, based on the site's: its page, site and author.
+      const basedOn = basisFrom(build);
+      if (basedOn) b.basedOn = basedOn;
+      else delete b.basedOn;
       delete b.author;
       delete b.votes;
       delete b.updatedAt;
