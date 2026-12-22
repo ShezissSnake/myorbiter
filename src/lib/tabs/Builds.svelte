@@ -45,9 +45,9 @@
   import { parseRiven, rivenTables, unpackListed, weaponSlug, type Riven } from "../core/rivens";
   import { rivens } from "../rivenStore.svelte";
   import { ageLine, arrange, buildCount, buildableItems, buildKindFor, isOverframe, buildKindOf, kindChoices, kindLabelOf, KIND_LABEL, noxUrl, onLanding, overframeUrl, PerBuild, recentItems, savedFrom, startingItems, tagsIn, TIER_MEANS, TIER_NAME, TIER_TIP, TIERS, unknownItemBuilds, withTags, yourBuilds, type Shown, type Wallet } from "../core/buildsPage";
+  import { byFamily } from "../ui/builds/tags";
   import { copyTier as copyTierOf, hiddenByAge } from "../core/buildsPage";
   import { suggestionCopy } from "../core/builds/suggest";
-  import { byFamily } from "../ui/builds/tags";
   import { recipeItem } from "../core/recipes";
   import { takeIntent } from "../intent.svelte";
   import { shownPage, whenIdle, whileShown } from "../pane.svelte";
