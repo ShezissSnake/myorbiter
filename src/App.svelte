@@ -11,6 +11,7 @@
   import { soldToTell } from "./lib/core/soldOut";
   import { pendingAtStart } from "./lib/core/soldMarks";
   import { repRetryIn } from "./lib/core/repRetry";
+  import { rankRepairable, ranksFilled } from "./lib/core/rankRepair";
   import { WAIT_ASKED } from "./lib/core/marketErrors";
   import { keepRivenSold, RIVEN_READS, rivenDecided, rivenRecent, rivenVerdict, setRivenSold, unreadVerdict, verdictKept, stillToClose, type HeldRivens, type RivenSold } from "./lib/core/rivenSold";
   import { RIVEN_LISTS_GAP_MS, RIVEN_LISTS_TRIES, rivenTradeStep } from "./lib/core/rivenLists";
@@ -1646,10 +1647,10 @@
       let changed = false;
       const offered = e.offered.map((x, i) => {
         const now = t.offered[i];
-        if (x.rank != null || !now || now.name !== x.name || now.rank == null) return x;
+        if (x.rank != null || !now || now.name !== x.name || !rankRepairable(t.offered, i)) return x;
         changed = true;
-        fixes.push({ name: x.name, rank: now.rank, at: e.at });
-        return { ...x, rank: now.rank };
+        fixes.push({ name: x.name, rank: now.rank!, at: e.at });
+        return { ...x, rank: now.rank! };
       });
       return changed ? { ...e, offered } : e;
     });
@@ -1673,13 +1674,10 @@
     untrack(() => {
       // A sale logged from one of these trades before MyOrbiter could read its rank (an arcane's
       // pips): the rank is filled in now, so it's compared with the right price.
+      // Not when the trade has the item unranked too: that sale may be the unranked copy's.
       for (const t of trades) {
-        const key = tradeKey(session, t);
-        for (const x of t.offered) {
-          if (x.rank == null) continue;
-          const i = settings.market.sales.findIndex((s) => s.trade === key && s.rank == null && (s.item === x.name || s.item === mkt.index.byName.get(x.name.toLowerCase())?.name));
-          if (i >= 0) settings.market.sales[i] = { ...settings.market.sales[i], rank: x.rank };
-        }
+        const sales = ranksFilled(settings.market.sales, tradeKey(session, t), t.offered, (name) => mkt.index.byName.get(name.toLowerCase())?.name);
+        if (sales !== settings.market.sales) settings.market.sales = sales;
       }
       // Only trades from the last half hour are acted on. Older ones turn up when MyOrbiter first
       // reads a log (just installed, or settings reset) or was closed at the time: by now that
