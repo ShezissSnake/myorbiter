@@ -209,6 +209,22 @@ export function unclearWent(listing: SoldListing, sales: readonly Sale[], orders
   return Math.max(0, Math.min(copies, fall));
 }
 
+/**
+ * How long "that sale" on an unclear marking waits for the next read of the listings (a routine
+ * read comes about every 30 s): four of them. Signed out, another account, or reads failing, none
+ * comes; then it ends with nothing sent, and Try again waits afresh.
+ */
+export const READ_WAIT_MS = 120_000;
+async function readWithin(read: Promise<void>, ms: number): Promise<void> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<never>((_, fail) => (timer = setTimeout(() => fail(new Error("no new read of your listings came, so nothing was sent: try again once Orders shows them")), ms)));
+  try {
+    await Promise.race([read, late]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 /** Copies the trades' sales say were marked on listing `id` at exactly `at`. */
 const markedAt = (sales: readonly Sale[], id: string, at: number) => sales.reduce((n, s) => n + (s.lowered?.listing === id && s.lowered.at === at ? s.lowered.count : 0), 0);
 
@@ -346,6 +362,8 @@ export async function markTradeSale(
     close: (n: number, failed: (why: string) => void) => Promise<{ quantity: number } | null>;
     phase?: (working: string) => void;
     read?: () => Promise<void>;
+    /** How long to wait for that read (READ_WAIT_MS): then nothing is sent, and the row says so. */
+    readWait?: number;
     orders?: () => readonly { id: string; quantity: number }[];
     unclear?: (why: string) => boolean;
   },
@@ -361,7 +379,7 @@ export async function markTradeSale(
       if (!io.read || !io.orders) throw new Error("it may have been marked sold already: check this listing's count on warframe.market");
       words.working = "Checking your listing on warframe.market…";
       io.phase?.(words.working);
-      await io.read();
+      await readWithin(io.read(), io.readWait ?? READ_WAIT_MS);
       const w = unclearWent(listing, io.sales(), io.orders(), io.now());
       if (w == null) throw new Error("it may have been marked sold already, and MyOrbiter can't tell from the listing: check its count on warframe.market");
       went = w;

@@ -218,3 +218,16 @@ test("a trade whose handling breaks before its close is asked for: its line is p
   assert.deepEqual(sales[0].unmarked, { listing: "la", count: 1, at: T }, "plainly not marked: a Sold soon after asks");
   assert.equal(pendingAtStart(sales, T + 1000), null, "nothing to tell at the next start");
 });
+
+test("'that sale' on an unclear marking stops waiting when no read comes: nothing sent, its copies still waiting", async () => {
+  const m = await mark(async (failed) => (failed("warframe.market is unreachable: operation timed out"), null));
+  let closes = 0;
+  const out = new Set<string>();
+  await assert.rejects(
+    markTradeSale(L, 1, { working: "", done: "" }, { sales: m.sales, setSales: m.setSales, out, now: () => T + 60_000, read: () => new Promise<void>(() => {}), readWait: 20, orders: m.orders, close: async (n) => (closes++, { quantity: n }) }),
+    /no new read of your listings came/,
+  );
+  assert.equal(closes, 0);
+  assert.equal(out.size, 0, "the claim is let go: Try again can ask again");
+  assert.ok(m.sales()[0].unmarked?.unclear, "still unclear");
+});
