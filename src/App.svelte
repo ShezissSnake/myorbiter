@@ -539,7 +539,7 @@
   const pickup = $derived({ error: model || !error ? null : errorText(error), entries: bundle?.inventory.length ?? 0, observedAt: bundle?.observed_at ?? null, missing: !model && dataNotFound });
   const setupSigns = $derived.by((): Signs => ({
     now: setupNow,
-    status: ts.status ? { supported: ts.status.supported !== false, running: ts.status.running, binary: ts.status.binary, bundledMissing: missingPath(ts.status), report: ts.report } : null,
+    status: ts.status ? { supported: ts.status.supported !== false, running: ts.status.running, binary: ts.status.binary, bundledMissing: missingPath(ts.status), report: ts.report, ours: ts.status.started_by_myorbiter } : null,
     tsError: ts.error,
     since: setupSince,
     runningSince: tsRunningSince,
@@ -2565,6 +2565,7 @@
   $effect(() => {
     ts.dataDir = settings.dataDir;
     ts.launch = settings.tennoscope.launch && !onConsole;
+    ts.onConsole = onConsole;
   });
   $effect(() => {
     void tennoscopeOpaqueOverlay(settings.tennoscope.opaqueOverlay);

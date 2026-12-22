@@ -26,6 +26,8 @@ class TennoscopeStore {
   askedAccess = $state<{ mode: "full" | "overlay"; at: number } | null>(null);
   /** Start it whenever it isn't running (Settings, Start TennoScope with MyOrbiter). The panel says which. */
   launch = $state(true);
+  /** The player's warframe.market platform is a console one: TennoScope isn't started by itself then (App.svelte). */
+  onConsole = $state(false);
   /**
    * The first start's question is open (FirstRun.svelte): TennoScope isn't started and isn't asked
    * anything until it's answered.
@@ -55,7 +57,7 @@ class TennoscopeStore {
   /** Running, but not the patched build that reports its state, once it has had time to report (core/readerFault.ts `unpatchedShown`). */
   get unpatched() {
     const st = this.status;
-    return unpatchedShown({ now: this.checkedAt, running: this.running, hasReport: !!this.report, noReport: st?.no_report ?? null, runningSince: this.runningSince, ours: !!st?.started_by_myorbiter, bundled: !!st?.bundled });
+    return unpatchedShown({ now: this.checkedAt, running: this.running, hasReport: !!this.report, noReport: st?.no_report ?? null, runningSince: this.runningSince, ours: !!st?.started_by_myorbiter, bundled: !!st?.started_bundled });
   }
   /** When TennoScope was first seen running, this run of it (null while it isn't). */
   get runningSince() {

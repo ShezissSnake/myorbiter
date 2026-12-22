@@ -259,6 +259,7 @@
         {#if tsStatus?.custom}<button type="button" class="stamp" title="Forget the chosen program: MyOrbiter finds TennoScope itself again" onclick={forgetProgram}>Find it</button>{/if}
       </div>
       <span class="hint">Unless you choose one, MyOrbiter finds it: the copy inside MyOrbiter, then (in a development build) one built in MyOrbiter's tennoscope/ folder, then an installed one. Choose opens your system's file picker and takes only a program named tennoscope or tennoscope.exe, or a TennoScope AppImage. MyOrbiter runs the program you choose as TennoScope each time it starts: use only a TennoScope you built or downloaded yourself.</span>
+      {#if tsStatus?.custom_dropped && !tsStatus.custom}<span class="hint err">The program you chose couldn't be started when MyOrbiter opened ({tsStatus.custom_dropped}), so MyOrbiter uses the one it finds. Choose it again to use it.</span>{/if}
       {#if tsError}<span class="hint err">Not changed: {tsError}</span>{/if}
     </div>
   </section>

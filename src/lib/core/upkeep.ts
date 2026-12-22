@@ -64,7 +64,7 @@ export function handLoggedSale(sales: Sale[], line: { name: string; rank: number
 export function failureWords(message: string, retryIn: number): string {
   const wait = retryIn > 0 ? ` MyOrbiter tries again in ${Math.max(1, Math.round(retryIn / 60_000))} min.` : "";
   if (/schema version \d+ is not supported/.test(message))
-    return `TennoScope stops as it starts: it's older than the TennoScope that last opened your data ("${message}"). Update the TennoScope MyOrbiter starts (Settings → TennoScope; with your own build, rebuild it as tennoscope/ORBITER.md says).${wait}`;
+    return `TennoScope stops as it starts: it's older than the TennoScope that last opened your data ("${message}"). Update MyOrbiter, which brings the TennoScope inside it (Settings, Updates); with a program you chose in Settings, TennoScope, update that one (your own build: rebuild it as tennoscope/ORBITER.md says).${wait}`;
   return `TennoScope stops as it starts. Its log says: "${message}".${wait}`;
 }
 

@@ -113,14 +113,28 @@ test("TennoScope's main window is created hidden, so a background start never ma
 test("the panel and Settings say what the code does", () => {
   const sheet = readFileSync(new URL("../src/lib/TennoscopeSheet.svelte", import.meta.url), "utf8");
   // Not running: given up, switched off, or started by MyOrbiter as it opens, each said as that.
-  assert.match(sheet, /\{#if ts\.status\.restart\?\.gave_up\}It kept failing to start or stopping soon after, so MyOrbiter has stopped starting it by itself\. Start it now to try again\.\{:else if ts\.launch\}MyOrbiter starts it in the background when it opens\.[^{]*\{:else\}MyOrbiter doesn't start it by itself: Start TennoScope with MyOrbiter is off in Settings\. Start it now\.\{\/if\}/);
+  assert.match(sheet, /\{#if ts\.status\.restart\?\.gave_up\}It kept failing to start or stopping soon after, so MyOrbiter has stopped starting it by itself\. Start it now to try again\.\{:else if ts\.launch\}MyOrbiter starts it in the background when it opens\.[^{]*\{:else if ts\.onConsole\}MyOrbiter doesn't start it by itself: your warframe\.market platform is a console one[^{]*\{:else\}MyOrbiter doesn't start it by itself: Start TennoScope with MyOrbiter is off in Settings\. Start it now\.\{\/if\}/);
   // `bundled` is the program found now, not the one running: not named.
   assert.doesNotMatch(sheet, /copy inside it/);
   assert.match(sheet, /"MyOrbiter started it and closes it when you close MyOrbiter"/);
-  // The panel reads whether MyOrbiter starts it by itself as it changes.
-  assert.match(readFileSync(new URL("../src/lib/tennoscopeStore.svelte.ts", import.meta.url), "utf8"), /launch = \$state\(true\);/);
+  // The panel reads whether MyOrbiter starts it by itself, and why not, as they change.
+  const store = readFileSync(new URL("../src/lib/tennoscopeStore.svelte.ts", import.meta.url), "utf8");
+  assert.match(store, /launch = \$state\(true\);/);
+  assert.match(store, /onConsole = \$state\(false\);/);
+  assert.match(readFileSync(new URL("../src/App.svelte", import.meta.url), "utf8"), /ts\.launch = settings\.tennoscope\.launch && !onConsole;\s*ts\.onConsole = onConsole;/);
+  // The unpatched warning goes by the copy running, not the program found now.
+  assert.match(store, /ours: !!st\?\.started_by_myorbiter, bundled: !!st\?\.started_bundled \}/);
   // Settings: where MyOrbiter looks (companion.rs `find_binary`), and no older checkout.
   const settings = readFileSync(new URL("../src/lib/SettingsSheet.svelte", import.meta.url), "utf8");
   assert.match(settings, /the copy inside MyOrbiter, then \(in a development build\) one built in MyOrbiter's tennoscope\/ folder, then an installed one\./);
   assert.doesNotMatch(settings, /older checkout/);
+  // A chosen program dropped as MyOrbiter opened is said, with why.
+  assert.match(settings, /\{#if tsStatus\?\.custom_dropped && !tsStatus\.custom\}<span class="hint err">The program you chose couldn't be started when MyOrbiter opened \(\{tsStatus\.custom_dropped\}\), so MyOrbiter uses the one it finds\. Choose it again to use it\.<\/span>\{\/if\}/);
+});
+
+test("the schema-version words send the player to what can update TennoScope", async () => {
+  const { failureWords } = await import("../src/lib/core/upkeep");
+  const w = failureWords("database schema version 5 is not supported", 0);
+  assert.match(w, /Update MyOrbiter, which brings the TennoScope inside it \(Settings, Updates\)/);
+  assert.doesNotMatch(w, /Settings → TennoScope/);
 });

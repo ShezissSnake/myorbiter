@@ -20,7 +20,7 @@ export interface ReportSigns {
 export interface Signs {
   now: number;
   /** TennoScope's status: null before the first look. */
-  status: { supported: boolean; running: boolean; binary: string | null; /** The path of the TennoScope inside MyOrbiter when it is missing (core/tsMissing.ts). */ bundledMissing?: string | null; report: ReportSigns | null } | null;
+  status: { supported: boolean; running: boolean; binary: string | null; /** The path of the TennoScope inside MyOrbiter when it is missing (core/tsMissing.ts). */ bundledMissing?: string | null; report: ReportSigns | null; /** The TennoScope running is the one MyOrbiter started. */ ours?: boolean } | null;
   /** Why the last start or request failed, as the store has it (ts.error). */
   tsError: string | null;
   /** When the wait for the current step began (ms): the first start, or the last Try again. */
@@ -134,7 +134,7 @@ export function firstStart(s: Signs): StepState {
   const r = st.report;
   if (!r) {
     const stuck = waited(s, s.runningSince, LIMITS.report);
-    return { step: "start", stage: stuck ? "TennoScope runs but doesn't answer" : "TennoScope is starting", waitingFor: "TennoScope's first report", stuck, reason: stuck ? `no report from it in ${LIMITS.report / 1000} s: it may be a TennoScope that doesn't talk to MyOrbiter (one started by hand), or still starting` : null, todo: "Try again; close a TennoScope you started yourself and MyOrbiter starts its own.", actions: ["retry"], limit: { since: s.runningSince ?? s.since, ms: LIMITS.report } };
+    return { step: "start", stage: stuck ? "TennoScope runs but doesn't answer" : "TennoScope is starting", waitingFor: "TennoScope's first report", stuck, reason: stuck ? `no report from it in ${LIMITS.report / 1000} s: it may be a TennoScope that doesn't talk to MyOrbiter (one started by hand), or still starting` : null, todo: st.ours ? "Try again; if it stays silent, restart MyOrbiter." : "Try again; close a TennoScope you started yourself and MyOrbiter starts its own.", actions: ["retry"], limit: { since: s.runningSince ?? s.since, ms: LIMITS.report } };
   }
 
   // 2. Full mode: the inventory is only ever read in it.

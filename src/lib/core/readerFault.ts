@@ -97,7 +97,7 @@ const UPDATE_FIRST = `Check for a MyOrbiter update (Settings, Updates); if there
 
 const WORDS: Record<FaultKind, { short: string; words: string; tone: "bad" | "warn" }> = {
   no_program: { short: "No TennoScope", words: "MyOrbiter can't find TennoScope, so nothing reads your inventory. Choose its program in Settings, TennoScope.", tone: "bad" },
-  gave_up: { short: "TennoScope off", words: "TennoScope keeps stopping and MyOrbiter has stopped starting it, so nothing reads your inventory. Start it from the TennoScope panel; its log (Settings, Logs) says why it stops.", tone: "bad" },
+  gave_up: { short: "TennoScope off", words: "TennoScope keeps stopping or won't start, and MyOrbiter has stopped starting it, so nothing reads your inventory. Start it from the TennoScope panel, which says why.", tone: "bad" },
   silent: { short: "No report", words: "TennoScope runs but doesn't answer MyOrbiter. Close a TennoScope you started yourself, and MyOrbiter starts its own.", tone: "warn" },
   stale: { short: "Not answering", words: `TennoScope has stopped answering. Restart MyOrbiter; if it happens again, ${REPORT_A_BUG}.`, tone: "bad" },
   unreadable: { short: "Report unreadable", words: "MyOrbiter can't read TennoScope's report. It may be a TennoScope of another version: Settings, TennoScope, Program, Find it uses the one inside MyOrbiter.", tone: "bad" },

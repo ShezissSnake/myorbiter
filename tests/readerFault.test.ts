@@ -329,6 +329,10 @@ test("a silent TennoScope MyOrbiter started isn't met with closing one the playe
   assert.match(ours.words, /Report a bug \(Shift\+F1\)/);
   // The page passes whose it is.
   assert.match(src("src/App.svelte"), /report: ts\.report, ours: ts\.status\.started_by_myorbiter \}/);
+  // Given up: the panel says why (a refused start's cause, or its log's); no log to go and read.
+  const gave = readerFault(signs({}, { running: false, gaveUp: true, report: null }))!;
+  assert.match(gave.words, /keeps stopping or won't start/);
+  assert.match(gave.words, /Start it from the TennoScope panel, which says why\./);
 });
 
 test("the panel's unpatched-build warning waits for a first report as readerFault does, and never names the copy MyOrbiter started", () => {
