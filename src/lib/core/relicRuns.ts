@@ -48,18 +48,24 @@ const PICK_WINDOW_MS = 2 * 86_400_000;
 const sameScreen = (a: number, b: number) => Math.abs(a - b) < SAME_SCREEN_MS;
 
 /**
- * Whether two readings of the cards can be one screen: the same cards, or one reading failed
- * (no cards). Two different good readings close in time are two screens (a quick fissure run),
- * as the Rust side keeps them (`merge_repeats` in reward_log.rs). `canon` puts the names of
- * both on the same spelling (a screen seen live holds resolved names, the log's are as read).
+ * Whether two readings of the cards can be one screen: one reading's cards are all in the other's
+ * (by `canon`, in any order: a re-read with a card more or fewer, another order, a name resolved
+ * later), or one reading failed (no cards). Two screens with other cards close in time are two
+ * (a quick fissure run), as the Rust side keeps them (`merge_repeats` in reward_log.rs). `canon`
+ * puts both readings' names on one spelling (a screen seen live holds resolved names, the log's
+ * are as read).
  */
-const sameCards = (a: string[], b: string[], canon: (n: string) => string = (n) => n) =>
-  !a.length || !b.length || (a.length === b.length && a.every((n, i) => canon(n) === canon(b[i])));
+const sameCards = (a: string[], b: string[], canon: (n: string) => string = (n) => n) => {
+  if (!a.length || !b.length) return true;
+  const ca = new Set(a.map(canon));
+  const cb = new Set(b.map(canon));
+  return [...ca].every((n) => cb.has(n)) || [...cb].every((n) => ca.has(n));
+};
 
 /** Index of the run within SAME_SCREEN_MS of `at` that can be the same screen, searching from the newest (runs are oldest first). */
-function near(runs: RelicRun[], at: number, cards: string[]): number {
+function near(runs: RelicRun[], at: number, cards: string[], canon?: (n: string) => string): number {
   for (let i = runs.length - 1; i >= 0; i--) {
-    if (sameScreen(runs[i].at, at) && sameCards(runs[i].cards, cards)) return i;
+    if (sameScreen(runs[i].at, at) && sameCards(runs[i].cards, cards, canon)) return i;
     if (runs[i].at < at - SAME_SCREEN_MS) break;
   }
   return -1;
@@ -70,8 +76,8 @@ function near(runs: RelicRun[], at: number, cards: string[]): number {
  * their prices are in, and the log names your reward a moment after the screen opens), or adds
  * it. Returns the new list, or null when nothing changed.
  */
-export function recordScreen(runs: RelicRun[], s: { at: number; cards: string[]; relics: string[]; mission?: string | null; own?: string | null; before?: Record<string, number>; baseAt?: number }): RelicRun[] | null {
-  const i = near(runs, s.at, s.cards);
+export function recordScreen(runs: RelicRun[], s: { at: number; cards: string[]; relics: string[]; mission?: string | null; own?: string | null; before?: Record<string, number>; baseAt?: number }, canon?: (name: string) => string): RelicRun[] | null {
+  const i = near(runs, s.at, s.cards, canon);
   if (i < 0) {
     const run: RelicRun = { at: s.at, cards: s.cards, relics: s.relics, mission: s.mission ?? null, own: s.own ?? null, before: s.before, baseAt: s.baseAt };
     const next = [...runs];
@@ -84,7 +90,8 @@ export function recordScreen(runs: RelicRun[], s: { at: number; cards: string[];
   const old = runs[i];
   const run: RelicRun = {
     ...old,
-    cards: s.cards.length ? s.cards : old.cards,
+    // The fuller reading's cards; the same number again keeps the order the screen first had.
+    cards: s.cards.length > old.cards.length ? s.cards : old.cards,
     relics: s.relics.length ? s.relics : old.relics,
     mission: s.mission ?? old.mission ?? null,
     own: s.own ?? old.own ?? null,
@@ -117,8 +124,8 @@ export function mergeLogged(runs: RelicRun[], logged: LoggedScreen[], canon: (na
     if (seen) continue;
     const last = add[add.length - 1];
     if (last && sameScreen(last.at, s.at) && sameCards(last.cards, s.cards, canon)) {
-      // A failed reading first, then the good one: the good one's cards.
-      if (!last.cards.length && s.cards.length) {
+      // A failed reading first, or one with fewer cards: the fuller reading's cards.
+      if (s.cards.length > last.cards.length) {
         last.cards = s.cards;
         last.relics = s.relics.length ? s.relics : last.relics;
       }

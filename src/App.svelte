@@ -19,7 +19,7 @@
   import { statusPollDue } from "./lib/core/statusPoll";
   import { arcaneRows, inventoryRows, masteryRows, modRows, partRows, relicRows, saveForSets, type SetSave } from "./lib/core/views";
   import { allSetRows, allSetSaves, damagedPartNeeds, gearSetRows, inventoryValue, needsByUnique, relicsYouNeed, spareRows } from "./lib/core/spares";
-  import { baroRate, baroStock, until } from "./lib/core/traders";
+  import { baroRate, until } from "./lib/core/traders";
   import { buildModel, marketNamesOf, type Model } from "./lib/core/model";
   import { readKey, sameRead } from "./lib/core/sameRead";
   import { keepSame, mergeRelics, type RelicData } from "./lib/core/relicData";
