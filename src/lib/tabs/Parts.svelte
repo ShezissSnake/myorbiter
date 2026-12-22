@@ -4,7 +4,7 @@
   import Opening from "../ui/Opening.svelte";
   import PTick from "../ui/PTick.svelte";
   import Fold from "../ui/Fold.svelte";
-  import { partsWorthSelling, worthTotal } from "../core/worthSelling";
+  import { partsForDucats, partsWorthSelling, worthTotal } from "../core/worthSelling";
   import GameIcon, { kindIcon } from "../ui/GameIcon.svelte";
   import Icon from "../ui/Icon.svelte";
   import type { Model } from "../core/model";
@@ -94,12 +94,14 @@
   const qty = (r: PartRow) => (spareOnly && spareMatters ? r.spare : r.quantity);
 
   // What every spare is worth the way it's best sold: plat on warframe.market, or ducats at a Ducat Kiosk.
-  const spares = $derived(all.filter((r) => r.spare > 0));
   // Worth selling, counted as Mods, Arcanes and Home's Ready to list count it (core/worthSelling.ts):
   // the loose spares best sold for platinum, no more of each than the market sells in a month.
   const selling = $derived.by(whileShown("parts", () => partsWorthSelling(all, advice)));
   const asPlat = $derived(worthTotal(selling));
-  const asDucats = $derived(spares.filter((r) => verdict(r) === "Ducats").reduce((n, r) => n + r.ducats * r.spare, 0));
+  // Spares for ducats counts the loose copies too of a row marked "Set" (its set copies go out whole).
+  const toBaro = $derived.by(whileShown("parts", () => partsForDucats(all, advice)));
+  const looseDucats = $derived(new Set(toBaro.map((x) => x.name)));
+  const asDucats = $derived(toBaro.reduce((n, x) => n + x.ducats, 0));
   const heldDucats = $derived((model.inventoryByBase.get("/Lotus/Types/Items/MiscItems/PrimeBucks") ?? []).reduce((n, r) => n + r.quantity, 0));
   const baro = $derived(model.live.baro ?? null);
   const baroHere = $derived(!!baro && Date.now() >= Date.parse(baro.activation) && Date.now() < Date.parse(baro.expiry));
@@ -223,7 +225,7 @@
     <span title={VERDICT_TITLE[v]}><span class="register">Best as</span><b class="v-{v}">{LABEL[v]}</b></span>
   </div>
   <p class="small dim">
-    {built(r) ? `${built(r)} kept to build ${r.parentName}${r.keptFor === r.parentName ? "" : ` for ${r.keptFor}`}` : r.parentMastered ? `${r.parentName} is mastered: every copy is spare` : `${r.parentName} is built: every copy is spare`}{r.inSets ? ` · ${r.inSets} go into ${setsFor.get(r.parentName) ?? 0} complete set${setsFor.get(r.parentName) === 1 ? "" : "s"}` : ""}{r.spare - r.inSets > 0 ? ` · ${r.spare - r.inSets} loose ${v === "Ducats" ? "for ducats" : "to sell"}` : ""}
+    {built(r) ? `${built(r)} kept to build ${r.parentName}${r.keptFor === r.parentName ? "" : ` for ${r.keptFor}`}` : r.parentMastered ? `${r.parentName} is mastered: every copy is spare` : `${r.parentName} is built: every copy is spare`}{r.inSets ? ` · ${r.inSets} go into ${setsFor.get(r.parentName) ?? 0} complete set${setsFor.get(r.parentName) === 1 ? "" : "s"}` : ""}{r.spare - r.inSets > 0 ? ` · ${r.spare - r.inSets} loose ${looseDucats.has(r.name) ? "for ducats" : "to sell"}` : ""}
   </p>
   {#if r.saving}<p class="small saving">{savedLine(r.forSet, r.saving)}. Still to get: {r.saving.missing.map((x) => `${x.count > 1 ? `${x.count}× ` : ""}${x.name.replace(`${r.parentName} `, "")}`).join(", ")}.</p>{/if}
   {#if (r.tradesPerDay ?? 1) > 0}<div class="hist"><PriceHistory name={r.name} height={130} known={r.price != null || r.tradesPerDay != null} /></div>{/if}
@@ -248,12 +250,14 @@
       <Showcase items={exhibits} caption={shelf.mode === "held" ? "Nothing to sell: your dearest parts" : "Your most valuable parts to sell"} note={shelf.mode === "held" ? "Each, at the daily median · click one for its details" : "By Worth selling · click one for its details"} empty={emptyText("No prime parts yet: they turn up here from your relics once MyOrbiter has read your inventory (press Sync).", offFull)} {why} />
     {/snippet}
     {#snippet band()}
-      <Stat label="Worth selling" note={`${plural(selling.reduce((n, x) => n + x.copies, 0), "part")} · daily median, no more of each than sells in a month`} title="Worth selling: your spare parts best sold for platinum (Best as Sell), at the daily median, no more of each than the market sells in a month. Parts that go out inside a whole set are left out (sell the set, on Sets), as are the ones better sold for ducats or not worth a trade. Counted the same way on Mods, Arcanes and Home"><PTick v={asPlat} /></Stat>
-      <Stat label="Spares for ducats" tone="gold" note={`${plural(spares.filter((r) => verdict(r) === "Ducats").reduce((n, r) => n + r.spare, 0), "part")}, better traded in`}><PTick v={asDucats} d /></Stat>
+      <Stat label="Worth selling" note={`${plural(selling.reduce((n, x) => n + x.copies, 0), "part")} · daily median, no more of each than sells in a month`} title="Worth selling: your spare parts best sold for platinum (Best as Sell, and the loose copies of a part marked Set), at the daily median, no more of each than the market sells in a month. Copies that go out inside a whole set are left out (sell the set, on Sets), as are the ones better sold for ducats or not worth a trade. Counted the same way on Mods, Arcanes and Home"><PTick v={asPlat} /></Stat>
+      <Stat label="Spares for ducats" tone="gold" note={`${plural(toBaro.reduce((n, x) => n + x.copies, 0), "part")}, better traded in`}><PTick v={asDucats} d /></Stat>
       <Stat keep label="Ducats held" tone="gold" note={baro ? (baroHere ? `Baro is here · leaves in ${until(baro.expiry)}` : `Baro arrives in ${until(baro.activation)}`) : "Baro's schedule unavailable"}><PTick v={heldDucats} d /></Stat>
     {/snippet}
   </PageHead>
 
+
+  <p class="dim small floor">Worth selling counts a trade of {advice.minPlat}p or more (set under Your rates on Prime parts). Sell spares lists only what is at or over its own minimum, Never under: if that is higher, a part in between is counted here and not listed there; if it is lower, nothing is left out that way.</p>
   <!-- The filter box, what each part is best as, spares: what most visits need. The rest folds. -->
   {#snippet filters()}
     <input type="search" aria-label="Filter prime parts by name" title="Shows only what matches what you type" placeholder="Filter parts…" bind:value={query} />
@@ -317,6 +321,7 @@
 </div></div>
 
 <style>
+  .floor { margin: .4rem 0 .6rem; }
   .baro { display: inline-flex; align-items: center; gap: .4rem; color: var(--gold); border-color: var(--gold-dim); background: transparent; }
   .baro:hover:not(:disabled) { background: var(--gold); border-color: var(--gold); color: var(--slab); }
   .v-Keep, .v-Save, .v-Set, .v-Sell, .v-Ducats { white-space: nowrap; }
