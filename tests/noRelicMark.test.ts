@@ -34,12 +34,12 @@ test("the marks' labels and tips are as they were; a tip given replaces the stat
   assert.match(avail, /title=\{own \?\? \(v === "vendor" && seller \? `No mission drops it, but \$\{seller\} sells it` : tip\[v\]\)\}/);
 });
 
-test("the Guide's marks name No relic after the other three vault marks, with what to do about it", () => {
+test("the Guide's marks name No relic after the other four vault marks, with what to do about it", () => {
   const guide = readFileSync("src/lib/tabs/Guide.svelte", "utf8");
   const start = guide.indexOf(">What the marks mean<");
   const legend = guide.slice(start, guide.indexOf("</ul>", start));
   const order = [...legend.matchAll(/<Avail v="(\w+)" \/>/g)].map((m) => m[1]);
-  assert.deepEqual(order, ["farmable", "vaulted", "resurgence", "unknown"]);
+  assert.deepEqual(order, ["farmable", "vaulted", "vendor", "resurgence", "unknown"]);
   const line = legend.slice(legend.indexOf('<Avail v="unknown" />'));
   const text = line.slice(0, line.indexOf("</li>"));
   assert.match(text, /no relic drops it, vaulted or not, and Varzia doesn't sell it/);

@@ -4,7 +4,7 @@
 //   plat      what it sells for, as a share of the best-selling card on the screen (at least 10p,
 //             so 2p against 1p isn't treated like 40p against 20p)
 //   needed    a part for something you haven't mastered or built, that you don't have enough of
-//   ducats    its ducat value, out of 100 (the most a part is worth at Baro)
+//   ducats    its ducat value, out of 100 (the most a part is worth at a Ducat Kiosk)
 //   set       it finishes a set (1), or brings one to a single part away (0.5)
 // The weights follow your priorities: plat, then unmastered, then ducats, then completing a set.
 // A Forma Blueprint can't be traded, so it has no price: it counts as what you say it's worth to
