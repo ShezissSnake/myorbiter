@@ -66,9 +66,11 @@ const item = (name: string): MarketItem => dev().index.byName.get(name.toLowerCa
 const nowOf = (m: Model) => +m.observedAt! + 10 * 60_000;
 const guard = (r: SparesRules, name: string, rank: number | null, quantity: number, manual = false) =>
   guardListing({ model: dev().m, index: dev().index, sell, advice, rules: r, now: nowOf(dev().m) }, { item: item(name), rank, subtype: null, quantity, platinum: 50, manual });
+// Planned at the demo's own time (nowOf), as the guard is: the demo's daily prices are current
+// then, and they don't turn too old to price by (bulk.ts › priceFor) as the real days go by.
 const ctx = (m: Model, extra: Partial<BulkContext> = {}): BulkContext => ({
   model: m, index: dev().index, orders: [], me: { id: "me", ingameName: "ExamplePlayer", platform: "pc", crossplay: true }, books: {},
-  minPrice: 10, minByCategory: { relics: 3 }, minShare: 0.5, floors: {}, paused: {}, sell, advice, ...extra,
+  minPrice: 10, minByCategory: { relics: 3 }, minShare: 0.5, floors: {}, paused: {}, sell, advice, now: nowOf(m), ...extra,
 });
 
 test("mods: Requiem and Antivirus keep their own number while lich weapons are left", () => {

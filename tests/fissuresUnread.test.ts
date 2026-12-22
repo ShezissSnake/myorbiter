@@ -5,7 +5,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { loadLive, mergeLive } from "../src/lib/backend";
-import { fissuresCurrent, fissuresOutOfDate, fromGameNote, liveCurrent, noFissureListNote, type WorldRead } from "../src/lib/core/worldAge";
+import { restoreLive } from "../src/lib/core/live";
+import { fissuresCurrent, fissuresOutOfDate, fromGameNote, keptFissuresNote, liveCurrent, noFissureListNote, type WorldRead } from "../src/lib/core/worldAge";
 import { wishlistNews } from "../src/lib/core/worldOnce";
 import { historyTitle, noHistoryLine } from "../src/lib/core/priceTrend";
 import type { Fissure, Live } from "../src/lib/core/types";
@@ -91,4 +92,30 @@ test("the price chart's title names the rank it draws, and an empty one says so"
   assert.equal(noHistoryLine(true, null), "No price history from warframe.market for the last 90 days.", "a price known, no history: said, not blank");
   assert.equal(noHistoryLine(true, 0), "No price history for unranked copies in the last 90 days.");
   assert.equal(noHistoryLine(true, 3), "No price history for this rank.");
+});
+
+test("a kept list with some fissures still open says it is from an earlier read", () => {
+  const list = [fissure("a", "Lith", 30), fissure("b", "Meso", 50)];
+  // Current: no note.
+  assert.equal(keptFissuresNote(list, read(), T0), null);
+  // The last read had none: the list shown is older, and says so.
+  assert.match(keptFissuresNote(list, read({ fissuresUnread: true }), T0) ?? "", /^Out of date: these are from an earlier read, as the last read had no fissures/);
+  // The read failed, or the last one is old, or none since start (a kept read restored).
+  assert.match(keptFissuresNote(list, read({ error: "x" }), T0) ?? "", /can't be read right now/);
+  assert.match(keptFissuresNote(list, read(), T0 + 11 * MIN) ?? "", /waiting for the next read/);
+  assert.match(keptFissuresNote(list, read({ read: false }), T0) ?? "", /waiting for the next read/);
+  // All closed: the board's own out-of-date line says it instead; no list: nothing over it.
+  assert.equal(keptFissuresNote(list, read({ fissuresUnread: true }), T0 + 60 * MIN), null);
+  assert.equal(keptFissuresNote(null, read({ fissuresUnread: true }), T0), null);
+});
+
+test("what the last read lacked isn't brought back with the kept worldstate at the next start", () => {
+  const live = { fissures: [fissure("a", "Lith", 30)], resurgence: null, resurgenceExpiry: null, fissuresUnread: true, apiAnswered: true } as unknown as Live;
+  const kept = restoreLive({ at: T0, live }, T0 + MIN);
+  assert.ok(kept);
+  assert.equal(kept!.live.fissures?.length, 1, "the list itself is kept");
+  assert.equal(kept!.live.fissuresUnread, undefined);
+  assert.equal(kept!.live.apiAnswered, undefined);
+  // Until a read since start, that list is said as from an earlier read.
+  assert.match(keptFissuresNote(kept!.live.fissures, { at: kept!.at, error: null, read: false, fissuresUnread: kept!.live.fissuresUnread }, T0 + MIN) ?? "", /waiting for the next read/);
 });

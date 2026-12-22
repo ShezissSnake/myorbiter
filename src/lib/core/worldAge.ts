@@ -48,6 +48,22 @@ export function fissuresCurrent(read: WorldRead, now: number): boolean {
 }
 
 /**
+ * A note over a fissure list with some still open that is kept from an earlier read (not
+ * fissuresCurrent: the last read had none, failed, or is old): those shown may have closed, and
+ * others opened, since. Null when the list is current, absent, or out of date altogether
+ * (fissuresOutOfDate, which says so in place of the list).
+ */
+export function keptFissuresNote(fissures: Fissure[] | null, read: WorldRead, now: number): string | null {
+  if (fissures == null || fissuresCurrent(read, now) || fissuresOutOfDate(fissures, read, now)) return null;
+  const why = read.fissuresUnread
+    ? "the last read had no fissures (none from api.warframestat.us, nor from the game's own list)"
+    : read.error
+      ? "the worldstate can't be read right now"
+      : "waiting for the next read of the worldstate";
+  return `Out of date: these are from an earlier read, as ${why}. Some may have closed, and others opened, since.`;
+}
+
+/**
  * Home's note over fissures read from the game's own worldstate (Live.fromGame): what was missing.
  * api.warframestat.us gave the rest of the read (`apiAnswered`): only its fissures were missing.
  * Otherwise it isn't answering, and what only it gives may be out of date or missing.

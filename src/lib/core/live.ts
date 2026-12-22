@@ -106,8 +106,11 @@ export interface SavedLive {
 export function restoreLive(raw: unknown, now = Date.now()): SavedLive | null {
   const s = raw as SavedLive | null;
   if (!s || typeof s.at !== "number" || !s.live || typeof s.live !== "object" || now - s.at > 86_400_000 || s.at > now + 60_000) return null;
+  // What the last read lacked (Live.fissuresUnread, apiAnswered) is about that read, not the
+  // world: never brought back. Until a read since start, the list is said as from an earlier read.
+  const { fissuresUnread: _unread, apiAnswered: _answered, ...kept } = s.live;
   // Baro's and Varzia's stock as loadLive keeps it: a copy saved with an odd entry doesn't stop the collection.
-  const live = pruneLive({ ...s.live, resurgence: stockOf<VaultTraderItem>(s.live.resurgence), baro: baroOf(s.live.baro), invasions: s.live.invasions ?? null, invasionsAt: s.at }, now);
+  const live = pruneLive({ ...kept, resurgence: stockOf<VaultTraderItem>(s.live.resurgence), baro: baroOf(s.live.baro), invasions: s.live.invasions ?? null, invasionsAt: s.at }, now);
   return { at: s.at, live };
 }
 

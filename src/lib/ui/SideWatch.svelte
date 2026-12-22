@@ -12,7 +12,7 @@
   import { foundryBuilds } from "../core/foundry";
   import { invasionNeeds, invasionRares } from "../core/invasions";
   import { alertNeeds, describeHelp } from "../core/worldNeeds";
-  import { fissuresOutOfDate, noFissureListNote, watchingAlertsNote } from "../core/worldAge";
+  import { fissuresOutOfDate, keptFissuresNote, noFissureListNote, watchingAlertsNote } from "../core/worldAge";
   import { until } from "../core/traders";
   import { scoreCards } from "../core/pick";
   import { mkt } from "../marketStore.svelte";
@@ -89,6 +89,7 @@
   const alertsNote = $derived(watchingAlertsNote(live, worldRead, !watched.length && !world.mastery.length && !world.rare.length && !invasions.length && !rareInvasions.length && !shortListings.length));
   /** The fissure list is old (every fissure in it closed, or the read is stale), not empty. */
   const fissuresOld = $derived(fissuresOutOfDate(live.fissures, worldRead, now));
+  const fissuresKept = $derived(keptFissuresNote(live.fissures, worldRead, now));
   const builds = $derived(model && !console ? foundryBuilds(model, settings.game.foundryReady, now).slice(0, 6) : []);
   const need = (name: string) => !!model && !console && (scoreCards(model, [name])[0]?.needed ?? false);
   const boards = $derived(bountyBoards(live.syndicates ?? null, bountyTables, need));
@@ -171,6 +172,7 @@
             {#if mine}<p class="dim small">Only my alerts is on: kind, era and mission don't apply.</p>{/if}
           </div>
         {/if}
+        {#if fissuresKept && listed.count}<p class="dim small">{fissuresKept}</p>{/if}
         {#if mine}
           <!-- Just your alerts' matches: few enough to read as one list, soonest to close first. -->
           {#if listed.soonest.length}<ul class="cards">{#each listed.soonest as f (f.id)}{@render fissureCard(f)}{/each}</ul>{/if}

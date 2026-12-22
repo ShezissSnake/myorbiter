@@ -5,10 +5,11 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { buildModel } from "../src/lib/core/model";
 import { dailyReferenceOld, indexItems, plan, type BookOrder, type FloorRule, type MarketItem, type MyOrder } from "../src/lib/core/market";
-import { priceFor, type BulkContext } from "../src/lib/core/bulk";
+import { bulkPlan, priceFor, sellTargets, OLD_PRICE_WHY, type BulkContext, type BulkRules } from "../src/lib/core/bulk";
+import { defaultAdvice } from "../src/lib/backend";
 import { alertWatches, dealFromOrder, findDeals, type Watch } from "../src/lib/core/deals";
 import { DAILY_PRICE_MAX_DAYS, dailyPricesTooOld, pricesBehind, pricesState } from "../src/lib/core/timers";
-import type { Bundle } from "../src/lib/core/types";
+import type { Bundle, InventoryRow } from "../src/lib/core/types";
 
 const me = { id: "me", ingameName: "ExamplePlayer", platform: "pc", crossplay: true };
 let n = 0;
@@ -47,12 +48,12 @@ const withSoldRead = () => buildModel(bundle(DAYS_OLD[3]), undefined, null, { "L
 
 test("relics: the rule holds for a price from the price file, not for one from MyOrbiter's own read of sales", () => {
   // No sold-price read: the relic's price is the file's, as old as the file.
-  assert.equal(modelAt(3).relicPriceFromFile("Lith K1"), true);
+  assert.equal(modelAt(3).relicPriceDate("Lith K1"), DAYS_OLD[3]);
   assert.equal(dailyReferenceOld(modelAt(3), relic, NOW), true);
   assert.equal(dailyReferenceOld(modelAt(3), relic, NOW, "intact"), true);
   assert.equal(dailyReferenceOld(modelAt(1), relic, NOW), false, "a current file");
   // MyOrbiter's own read: its age isn't the file's, so the old file's date leaves it alone.
-  assert.equal(withSoldRead().relicPriceFromFile("Lith K1"), false);
+  assert.equal(withSoldRead().relicPriceDate("Lith K1"), null);
   assert.equal(dailyReferenceOld(withSoldRead(), relic, NOW), false);
   assert.equal(dailyReferenceOld(withSoldRead(), relic, NOW, "radiant"), false);
   // Read for the radiant only: the intact still comes from the file.
@@ -129,8 +130,77 @@ test("priceFor (a new listing): an old daily price doesn't set it when every sel
   // The floors still hold: your own floor for the listing, and the share of the daily price.
   assert.equal(priceFor(ctx(3, {}, { floors: { "a||": 35 } }), part, null, null, book).price, 35);
   assert.equal(priceFor(ctx(3, {}, { minShare: 4 }), part, null, null, book).price, 40, "share floor: 4 × 10p");
-  // Nobody in game: the daily median as before (the far-above rule isn't asked).
-  assert.equal(priceFor(ctx(3, {}), part, null, null, [sell(30, "offline")]).price, 10);
+  // Nobody in game: with an old daily price, no price is proposed (never that old median); the
+  // player lists it at a price of their own. With a current one (up to 2 days old), the daily
+  // median as on main.
+  const none = priceFor(ctx(3, {}), part, null, null, [sell(30, "offline")]);
+  assert.deepEqual([none.price, none.why], [null, OLD_PRICE_WHY]);
+  assert.deepEqual([priceFor(ctx(2, {}), part, null, null, [sell(30, "offline")]).price, priceFor(ctx(0, {}), part, null, null, [sell(30, "offline")]).price], [10, 10]);
+  assert.equal(priceFor(ctx(2, {}), part, null, null, [sell(30, "offline")]).why, "nobody in game: the daily median");
+});
+
+test("relics under an old file price: the far-above check goes by what sellers on the site ask now, not by nothing", () => {
+  // The relic at 4p in a 3-day-old file; two sellers in game at 30p and 31p, ten offline at 3p.
+  const book = [...[30, 31].map((p) => ({ ...sell(p), subtype: "intact" })), ...Array.from({ length: 10 }, () => ({ ...sell(3, "offline"), subtype: "intact" }))];
+  const old = priceFor(ctx(3, {}), relic, null, "intact", book);
+  assert.equal(old.price, 3, "what sellers on the site ask: the same as main gives, and as a relic with no file price");
+  assert.match(old.why, /^what sellers on the site ask/);
+  assert.equal(priceFor(ctx(1, {}), relic, null, "intact", book).price, 3, "a current file: as on main");
+  // The same in plan(), as repricing and the listing form use it (a relic is held to the asks).
+  const m = modelAt(3);
+  const r: FloorRule = { floor: null, minShare: 0.5, reference: m.relicPrice("Lith K1", "Intact"), referenceOld: dailyReferenceOld(m, relic, NOW, "intact"), capByAsks: true, defaultSubtype: "intact" };
+  assert.equal(r.referenceOld, true);
+  const relicListing: MyOrder = { ...mine(30), itemId: "r", subtype: "intact" };
+  const p = plan(relicListing, book, me, { ...r, drift: true });
+  assert.deepEqual([p.target, p.reason, p.askedValue], [3, "median", 3]);
+  assert.deepEqual(pick(plan(relicListing, book, me, { ...r, referenceOld: false, drift: true })), [3, "median"], "main's answer");
+  // Nobody in game, an old file price: what sellers on the site ask, when any do; else none.
+  const offline = book.slice(2);
+  assert.equal(priceFor(ctx(3, {}), relic, null, "intact", offline).price, 3);
+  assert.equal(priceFor(ctx(3, {}), relic, null, "intact", []).price, null);
+});
+
+test("a carried relic price is as old as its own file, not the file it's carried in", () => {
+  const carried = (from: string) => buildModel({
+    ...bundle(DAYS_OLD[0]),
+    prices: { prices: { "Mesa Prime Neuroptics": 10 }, max_rank_prices: {}, carried_relic_prices: { "Lith K1 Relic": [4, from] }, dump_date: DAYS_OLD[0] },
+  });
+  const tenDays = new Date(NOW - 11 * 86_400_000).toISOString().slice(0, 10);
+  assert.equal(carried(tenDays).relicPrice("Lith K1"), 4);
+  assert.equal(carried(tenDays).relicPriceDate("Lith K1"), tenDays);
+  assert.equal(dailyReferenceOld(carried(tenDays), relic, NOW, "intact"), true, "carried from 10+ days ago: old, in a file dated today");
+  assert.equal(dailyReferenceOld(carried(DAYS_OLD[1]), relic, NOW, "intact"), false, "carried from yesterday's file: current");
+  assert.equal(dailyReferenceOld(modelAt(0), relic, NOW), false, "today's own price");
+});
+
+// Sell spares with nobody in game and an old daily price: the row proposes nothing and Apply sends nothing.
+const RHINO = "/Lotus/Powersuits/Rhino/RhinoPrime";
+const row = (item_id: string, name: string, quantity: number): InventoryRow => ({ item_id, name, category: "prime_part", quantity, mastered: false, image_name: null, rank: null, max_rank: null });
+const rhinoBundle = (dump_date: string): Bundle => ({
+  observed_at: 1, relics: [],
+  inventory: [row("/R/Bp", "Rhino Prime Blueprint", 2), row("/R/Chassis", "Rhino Prime Chassis Blueprint", 2), row("/R/Helmet", "Rhino Prime Neuroptics Blueprint", 2), row("/R/Systems", "Rhino Prime Systems Blueprint", 2)],
+  catalog: [{ uniqueName: RHINO, name: "Rhino Prime", category: "Warframes", masterable: true, isPrime: true, components: ["Blueprint", "Chassis", "Neuroptics", "Systems"].map((n, i) => ({ uniqueName: `/R/${["Bp", "Chassis", "Helmet", "Systems"][i]}`, name: n, ducats: 15, itemCount: 1 })) }],
+  prices: { prices: { "Rhino Prime Set": 60 }, max_rank_prices: {}, dump_date },
+} as Bundle);
+const rhinoSet: MarketItem = { id: "set", slug: "rhino_prime_set", gameRef: RHINO, name: "Rhino Prime Set", maxRank: null, subtypes: null, tags: ["prime", "warframe", "set"] };
+const setsOnly: BulkRules = { sets: true, arcanes: false, mods: false, parts: false, partsKeep: 10, other: false, imprints: false, priority: "plat" };
+const spares = (days: number, orders: MyOrder[]) => {
+  const m = buildModel(rhinoBundle(DAYS_OLD[days]));
+  const c: BulkContext = { model: m, index: indexItems([rhinoSet]), orders, me, books: { rhino_prime_set: [sell(70, "offline")] }, minPrice: 10, minShare: 0.5, floors: {}, paused: {}, now: NOW };
+  return bulkPlan(c, setsOnly, sellTargets(m, setsOnly, defaultAdvice()));
+};
+
+test("Sell spares, nobody in game: an old daily price proposes no price and sends nothing; a current one lists at the median", () => {
+  const old = spares(3, []);
+  assert.deepEqual(old.filter((a) => a.type !== "skip"), [], "nothing to send");
+  const skip = old.find((a) => a.type === "skip" && a.name === "Rhino Prime Set");
+  assert.ok(skip && skip.type === "skip" && /too old to propose one/.test(skip.why));
+  // A listing you have of it stays as it is: no update, no removal.
+  const listed: MyOrder = { id: "o1", itemId: "set", type: "sell", platinum: 80, quantity: 2, rank: null, subtype: null, visible: true, updatedAt: null };
+  assert.deepEqual(spares(3, [listed]).filter((a) => a.type !== "skip"), []);
+  // Current (2 days old): as on main, at the daily median.
+  const fresh = spares(2, []).find((a) => a.type === "create");
+  assert.equal(fresh?.type === "create" && fresh.platinum, 60);
 });
 
 test("deals: a 3-day-old usual price finds no cheap buy, a 1-day-old one does; your price alert still alerts", () => {

@@ -3,7 +3,7 @@
 // decided it. Pure: the store fetches order books and sends the changes (marketStore.planBulk /
 // applyBulk); the page shows each row's numbers (sparesPreview) and the plan.
 import { decide, type DucatOptions } from "./advice";
-import { competitor, findItem, heldFor, marketValue, overAsked, type BookOrder, type FloorRule, type Me, type MarketIndex, type MarketItem, type MyOrder, hasStars, isPaused, ownFloor, referencePrice, dailyReferenceOld } from "./market";
+import { competitor, findItem, heldFor, marketValue, overAsked, overAskedReference, type BookOrder, type FloorRule, type Me, type MarketIndex, type MarketItem, type MyOrder, hasStars, isPaused, ownFloor, referencePrice, dailyReferenceOld } from "./market";
 import { aboveCrack, allSetRows, gearSetRows, RELIC_CHOICE_LABEL, RELIC_GROUPS, relicChoicesIn, relicChoicesOf, spareRows, type RelicGroupTick, type RelicHold, type SellChoices, type SpareRow } from "./spares";
 import type { Model } from "./model";
 import { ANTIVIRUS_MOD, arcaneRowByPath, arcaneRows, copiesForRank, inventoryRows, LICH_KEEP_ALL, MOD_KEEP, modRows, modSpares, partRows, REQUIEM_MOD, saveForSets, savedLine, setRows, type ArcaneRow, type ModRow } from "./views";
@@ -767,7 +767,10 @@ export function inItemCatalog(m: Model, it: MarketItem): boolean {
  */
 export const noDailyPriceYet = (m: Model, kind: BulkKind, it: MarketItem) => (kind === "mod" || kind === "arcane") && !hasDailyPrice(m, it) && !inItemCatalog(m, it);
 
-/** The price to ask: the cheapest seller in game, held at your floors; with nobody in game, the daily median. */
+/** priceFor's reason when nobody is in game and the daily price is too old to propose one. */
+export const OLD_PRICE_WHY = "nobody in game, and the daily price is too old to propose one: list it yourself at a price you choose";
+
+/** The price to ask: the cheapest seller in game, held at your floors; with nobody in game, the daily median (none while it's too old). */
 export function priceFor(c: BulkContext, it: MarketItem, rank: number | null, subtype: string | null, book: BookOrder[], existing: MyOrder | null = null, keepAbove: number | null = null): { price: number | null; why: string; value: number | null } {
   const probe: MyOrder = { id: "", itemId: it.id, type: "sell", platinum: 0, quantity: 1, rank, subtype, visible: true, updatedAt: null };
   // Your own floor for this listing, read as repricing and Orders read it (ownFloor): Orders keeps
@@ -782,11 +785,19 @@ export function priceFor(c: BulkContext, it: MarketItem, rank: number | null, su
   const value = relic ? marketValue(rule.reference, comp) : rule.reference;
   const floor = Math.max(1, rule.floor ?? 0, keepAbove ?? 0, value != null ? Math.ceil(value * rule.minShare) : 0);
   const held = keepAbove != null && floor === keepAbove ? "held just above what a crack is worth" : "held at your floor";
+  const old = dailyReferenceOld(c.model, it, c.now, subtype);
   if (comp.price != null) {
-    // A daily price too old (market.ts › dailyReferenceOld) never sets it this way: the sellers are matched.
-    const sells = dailyReferenceOld(c.model, it, c.now, subtype) ? null : overAsked(comp.price, value);
-    if (sells != null) return sells >= floor ? { price: sells, why: `what it sells for: in game it's ${comp.price}p and up, far above that`, value } : { price: floor, why: held, value };
+    // A daily price too old (market.ts › dailyReferenceOld) never sets it this way: a relic goes by
+    // what sellers on the site ask now, anything else matches the sellers (overAskedReference).
+    const sells = overAsked(comp.price, overAskedReference(value, comp, old, relic));
+    if (sells != null) return sells >= floor ? { price: sells, why: old ? `what sellers on the site ask: in game it's ${comp.price}p and up, far above that` : `what it sells for: in game it's ${comp.price}p and up, far above that`, value } : { price: floor, why: held, value };
     return comp.price >= floor ? { price: comp.price, why: `cheapest in game: ${comp.cheapest?.name ?? "?"}`, value } : { price: floor, why: held, value };
+  }
+  if (old) {
+    // Nobody in game and the daily price too old: never that old figure. A relic goes by what
+    // sellers on the site ask now, when any do; otherwise no price is proposed, and the player types one.
+    if (relic && comp.askLevel != null) return { price: Math.max(floor, Math.round(comp.askLevel)), why: "nobody in game: what sellers on the site ask", value };
+    return { price: null, why: OLD_PRICE_WHY, value };
   }
   if (value != null) return { price: Math.max(floor, Math.round(value)), why: !relic ? "nobody in game: the daily median" : rule.reference != null && value < rule.reference ? "nobody in game: what sellers on the site ask" : "nobody in game: what it sold for lately", value };
   return { price: null, why: "no price to go by", value };
@@ -979,7 +990,9 @@ export function bulkPlan(c: BulkContext, rules: PlanRules, targets: SellTarget[]
       continue;
     }
     if (price == null || price < min) {
-      const why = price == null ? "No price to go by" : `Sells for ${price}p, under your ${minWords}`;
+      // No price (none known, or only a daily price too old to propose one): nothing is sent; a
+      // listing you have stays as it is.
+      const why = price == null ? (priceWhy === OLD_PRICE_WHY ? upper(OLD_PRICE_WHY) : "No price to go by") : `Sells for ${price}p, under your ${minWords}`;
       const tag = price == null ? PLAN_RULE.noPrice : minRule(min);
       if (existing) leaveListed(t.kind, it, existing, why, { ...where, ...tag });
       else actions.push(skip(why, tag, price));

@@ -547,11 +547,13 @@
   /**
    * What it really goes for, when every seller online or in game asks more than twice that (the
    * listing follows it instead): judged by the cheapest of them, as plan() judges it. Never from a
-   * daily price too old to set the price (Plan.referenceOld): the listing follows the sellers then.
+   * daily price too old to set the price (Plan.referenceOld): then only from what stood in for it
+   * (a relic's ask level, Plan.askedValue), else the listing follows the sellers.
    */
   function goesFor(p: Plan): number | null {
     const cheapest = p.competitor.lowest?.platinum ?? p.competitor.price;
-    return !p.referenceOld && cheapest != null && p.value != null && overAsked(cheapest, p.value) != null ? Math.round(p.value * 10) / 10 : null;
+    const ref = p.referenceOld ? (p.askedValue ?? null) : p.value;
+    return cheapest != null && ref != null && overAsked(cheapest, ref) != null ? Math.round(ref * 10) / 10 : null;
   }
 
   /** A relic held up by what a crack of it is worth: what that crack is worth. */
