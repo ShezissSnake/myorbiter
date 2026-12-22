@@ -57,7 +57,7 @@ test("markTrades with `leave`: the sale is logged, nothing is sent, and Sold ask
 
 test("App.svelte records an empty read for both the marking and the notification", () => {
   const app = readFileSync(new URL("../src/App.svelte", import.meta.url), "utf8");
-  assert.match(app, /if \(mission && !trades\.length\) untrack\(\(\) => tradeSessionsEmpty\.add\(session \?\? "\?"\)\);/);
-  assert.match(app, /if \(mission && !trades\.length\) untrack\(\(\) => toldSessionsRead\.add\(session \?\? "\?"\)\);/);
+  assert.match(app, /if \(mission && !trades\.length\) untrack\(\(\) => tradeSessionsEmpty\.add\(read!\)\);/);
+  assert.match(app, /if \(mission && !trades\.length\) untrack\(\(\) => toldSessionsRead\.add\(read!\)\);/);
   assert.match(app, /const acting = settings\.market\.autoTrades \? \[\.\.\.recent, \.\.\.untimed\] : \[\];/);
 });

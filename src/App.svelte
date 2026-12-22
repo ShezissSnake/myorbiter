@@ -12,6 +12,7 @@
   import { pendingAtStart } from "./lib/core/soldMarks";
   import { repRetryIn } from "./lib/core/repRetry";
   import { rankRepairable, ranksFilled } from "./lib/core/rankRepair";
+  import { runSessions } from "./lib/core/runSession";
   import { WAIT_ASKED } from "./lib/core/marketErrors";
   import { keepRivenSold, RIVEN_READS, rivenDecided, rivenRecent, rivenVerdict, setRivenSold, unreadVerdict, verdictKept, stillToClose, type HeldRivens, type RivenSold } from "./lib/core/rivenSold";
   import { RIVEN_LISTS_GAP_MS, RIVEN_LISTS_TRIES, rivenTradeStep } from "./lib/core/rivenLists";
@@ -1671,7 +1672,9 @@
     const session = mission?.session_start ?? null;
     // A read of the session's log with no trade yet: a trade with no time read later in this run
     // was made since (tradesToMark's `untimed`).
-    if (mission && !trades.length) untrack(() => tradeSessionsEmpty.add(session ?? "?"));
+    // This run's key for the session (core/runSession.ts): a session with no clock line has its own.
+    const read = mission ? untrack(() => runSession.of(mission!)) : null;
+    if (mission && !trades.length) untrack(() => tradeSessionsEmpty.add(read!));
     // Not before your listings are read (MyOrbiter starting, or back after an outage): matched
     // against none, every sale would log as "not listed" and its listing would stay up.
     if (!trades.length || !mkt.linked || mkt.ordersAt == null || !mkt.items.length) return;
@@ -1688,13 +1691,13 @@
       // listing may have been put back up, and closing it again would be wrong.
       // A trade with no time (the log's session start wasn't seen) is acted on only once it turns
       // up new after this run's first read of that session: the first read can be hours late.
-      const firstRead = !tradeSessionsRead.has(session ?? "?");
+      const firstRead = !tradeSessionsRead.has(read!);
       // Trades being handled count as seen: their keys are recorded as their sales are logged.
       // Unless this run read that session's log empty before: then its sale is logged, and its
       // listing left as it is (markTrades' `leave`).
-      const { fresh, recent, untimed } = tradesToMark(trades, session, [...settings.market.tradesSeen, ...tradesHandling], Date.now(), firstRead, tradeSessionsEmpty.has(session ?? "?"));
+      const { fresh, recent, untimed } = tradesToMark(trades, session, [...settings.market.tradesSeen, ...tradesHandling], Date.now(), firstRead, tradeSessionsEmpty.has(read!));
       if (!fresh.length) return;
-      tradeSessionsRead.add(session ?? "?");
+      tradeSessionsRead.add(read!);
       const acting = settings.market.autoTrades ? [...recent, ...untimed] : [];
       const leave = new Set(untimed.map((t) => tradeKey(session, t)));
       // Those not acted on are recorded now. Those acted on are recorded by markTrades in the same
@@ -1707,8 +1710,13 @@
       void handleTrades(acting, session, leave);
     });
   });
-  /** Game sessions whose trade log this run has read once (see the trade effect). */
+  /** Game sessions whose trade log this run has read once (see the trade effect), by this run's key for them. */
   const tradeSessionsRead = new Set<number | string>();
+  /**
+   * This run's key for a read's game session (core/runSession.ts): its start, or for a session with no
+   * clock line an id of this run's own, so two such sessions never share what was read of them.
+   */
+  const runSession = runSessions();
   /** Game sessions whose log this run has read with no trade in it. */
   const tradeSessionsEmpty = new Set<number | string>();
   /** Keys of the trades handleTrades has and hasn't reached yet: not in tradesSeen, and not handled twice. */
@@ -1758,14 +1766,15 @@
     const trades = mission?.trades ?? [];
     const session = mission?.session_start ?? null;
     // Read with no trade yet: the next read's trades, with a time or without, were made since.
-    if (mission && !trades.length) untrack(() => toldSessionsRead.add(session ?? "?"));
+    const read = mission ? untrack(() => runSession.of(mission!)) : null;
+    if (mission && !trades.length) untrack(() => toldSessionsRead.add(read!));
     if (!trades.length) return;
     untrack(() => {
       const key = (t: (typeof trades)[number]) => tradeKey(session, t);
       const had = new Set(settings.market.tradesTold);
       if (trades.every((t) => had.has(key(t)))) return;
-      const firstRead = !toldSessionsRead.has(session ?? "?");
-      toldSessionsRead.add(session ?? "?");
+      const firstRead = !toldSessionsRead.has(read!);
+      toldSessionsRead.add(read!);
       const { tell: due, fresh } = salesToTell(trades, key, had, Date.now(), firstRead);
       settings.market.tradesTold = keepSeen(fresh, settings.market.tradesTold, 300, session == null ? "?" : String(session));
       for (const t of due) void tellSale(t, key(t));
@@ -1803,8 +1812,9 @@
       // itself (rivenRecent). Every read marks its session, a read with no trades too (signed in
       // or not), so a trade that turns up later was made while MyOrbiter ran. Fixed when a trade
       // is first seen, so a later run doesn't change it.
-      const firstRead = !rivenSessionsRead.has(session ?? "?");
-      if (firstRead) rivenSessionsRead.set(session ?? "?", Date.now());
+      const read = runSession.of(mission!);
+      const firstRead = !rivenSessionsRead.has(read);
+      if (firstRead) rivenSessionsRead.set(read, Date.now());
       for (const t of trades) {
         if (rivenFirstSeen.has(tradeKey(session, t))) continue;
         rivenFirstSeen.set(tradeKey(session, t), firstRead);
@@ -1821,7 +1831,7 @@
       if (step.do === "lists") return void askRivenLists(step.due.map((t) => tradeKey(session, t)));
       if (Date.now() < rivenReadAgainAt) return;
       for (const t of step.due) rivenHandling.add(tradeKey(session, t));
-      void decideRivens(step.due, session, step.meta);
+      void decideRivens(step.due, session, step.meta, read);
     });
   });
   /**
@@ -1892,13 +1902,13 @@
   }
   /** Fixed words for a riven sale's log lines: the trade, then what became of its auction. */
   const rivenLog = (key: string, what: string) => `A riven given in trade ${key}: ${what}`;
-  async function decideRivens(trades: NonNullable<MissionState["trades"]>, session: number | null, meta: RivenMeta) {
+  async function decideRivens(trades: NonNullable<MissionState["trades"]>, session: number | null, meta: RivenMeta, read: number | string) {
     try {
       const now = Date.now();
       const keyOf = (t: (typeof trades)[number]) => tradeKey(session, t);
       // A trade not seen before (it can't be: the effect marks each one) counts as already in the log.
       // A session not read yet (it can't be either) counts as read now.
-      const recentOf = (t: (typeof trades)[number]) => rivenRecent(t, now, { at: rivenSeenAt.get(keyOf(t)) ?? now, firstRead: rivenFirstSeen.get(keyOf(t)) ?? true }, rivenSessionsRead.get(session ?? "?") ?? now);
+      const recentOf = (t: (typeof trades)[number]) => rivenRecent(t, now, { at: rivenSeenAt.get(keyOf(t)) ?? now, firstRead: rivenFirstSeen.get(keyOf(t)) ?? true }, rivenSessionsRead.get(read) ?? now);
       // The trades with reads left: the auctions are read for them now.
       const readFor = trades.filter((t) => (rivenReads.get(keyOf(t)) ?? 0) < RIVEN_READS);
       let fresh: MyAuction[] | null = null;
