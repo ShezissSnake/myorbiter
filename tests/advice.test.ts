@@ -77,7 +77,9 @@ test("crack planner finds relics that finish a set", async () => {
   assert.equal(relics[0].base, "Axi R1");
   assert.equal(relics[0].refinement, "Radiant"); // the only refinement held
   assert.ok(Math.abs(relics[0].chance - 0.1) < 1e-9);
-  assert.ok(Math.abs(relics[0].value - 6) < 1e-9); // 10% × 60p for the last part (no part prices to subtract)
+  // No price for the parts held: what the last part adds to the 60p set isn't known (not the whole 60p).
+  assert.equal(relics[0].value, null);
+  assert.equal(gaps[0].partValue.get("Rhino Prime Systems Blueprint"), null);
   assert.equal(relics[0].hits[0].last, true);
 
   // With part prices: the parts you hold already sell for 45p loose, so the last one adds 15p
@@ -92,7 +94,7 @@ test("crack planner finds relics that finish a set", async () => {
     prices: { prices: { "Rhino Prime Set": 60, "Rhino Prime Blueprint": 20, "Rhino Prime Chassis Blueprint": 10, "Rhino Prime Neuroptics Blueprint": 15, "Rhino Prime Systems Blueprint": 12 } },
   } as never);
   const r2 = crackRows(priced, 2).relics[0];
-  assert.ok(Math.abs(r2.value - 1.5) < 1e-9, `${r2.value}`);
+  assert.ok(Math.abs(r2.value! - 1.5) < 1e-9, `${r2.value}`);
 
   // 18 intact and 1 radiant: the odds are the average over the copies, not the radiant's.
   const mixed = buildModel({
@@ -208,4 +210,86 @@ test("worth a trade: judged on one trade of up to six copies against 'Not worth 
   assert.equal(worthATrade(1, 6, 5), true);
   assert.equal(worthATrade(null, 3, 5), false);
   assert.equal(worthATrade(5, 0, 5), true, "no count: one copy");
+});
+
+// ---------------------------------------------------------------- planner: unknown prices, the refinement held, traces
+
+import { radiantRows as radiantOf, setGaps as gapsOf, spendTraces } from "../src/lib/core/advice";
+
+const rhino4 = [{ uniqueName: "/Rhino", name: "Rhino Prime", category: "Warframes", components: [
+  { uniqueName: "/R/Bp", name: "Blueprint", ducats: 100 }, { uniqueName: "/R/Chassis", name: "Chassis", ducats: 15 },
+  { uniqueName: "/R/Helmet", name: "Neuroptics", ducats: 45 }, { uniqueName: "/R/Systems", name: "Systems", ducats: 45 }] }];
+const rhinoHeld = [row("/R/Bp", "Rhino Prime Blueprint", "prime_part", 1), row("/R/Chassis", "Rhino Prime Chassis Blueprint", "prime_part", 1), row("/R/Helmet", "Rhino Prime Neuroptics Blueprint", "prime_part", 1)];
+const rhinoRelics = [
+  { uniqueName: "/Relic/R1Bronze", name: "Axi R1 Intact", rewards: [{ name: "Rhino Prime Systems Blueprint", rarity: "Rare", chance: 2 }, { name: "Forma Blueprint", rarity: "Common", chance: 98 }] },
+  { uniqueName: "/Relic/R1Platinum", name: "Axi R1 Radiant", rewards: [{ name: "Rhino Prime Systems Blueprint", rarity: "Rare", chance: 10 }, { name: "Forma Blueprint", rarity: "Common", chance: 90 }] },
+];
+const rhinoModel = (prices: Record<string, number>) => build({ observed_at: null, catalog: rhino4, relics: rhinoRelics, prices: { prices },
+  inventory: [...rhinoHeld, row("/Relic/R1Bronze", "Axi R1 Intact", "relic", 2)] } as never);
+
+test("Sets / crack: a held part with no price leaves the missing part's share unknown, never the whole set's price", () => {
+  // Blueprint 20p and Chassis 10p priced, the Neuroptics held but not priced, the Systems (12p) missing.
+  const m = rhinoModel({ "Rhino Prime Set": 60, "Rhino Prime Blueprint": 20, "Rhino Prime Chassis Blueprint": 10, "Rhino Prime Systems Blueprint": 12 });
+  const [g] = gapsOf(m, 2);
+  assert.equal(g.partValue.get("Rhino Prime Systems Blueprint"), null, "not 60p");
+  const r = crack(m, 2).relics[0];
+  assert.equal(r.value, null);
+  assert.deepEqual(r.perRefinement.map((x) => x.value), [null]);
+  // Every held part priced and the missing one not: the share is known (60 − 45 = 15p).
+  const known = rhinoModel({ "Rhino Prime Set": 60, "Rhino Prime Blueprint": 20, "Rhino Prime Chassis Blueprint": 10, "Rhino Prime Neuroptics Blueprint": 15 });
+  assert.equal(gapsOf(known, 2)[0].partValue.get("Rhino Prime Systems Blueprint"), 15);
+  assert.ok(Math.abs(crack(known, 2).relics[0].value! - 0.02 * 15) < 1e-9);
+  // No set price: unknown too, not 0.
+  const noSet = rhinoModel({ "Rhino Prime Blueprint": 20, "Rhino Prime Chassis Blueprint": 10, "Rhino Prime Neuroptics Blueprint": 15, "Rhino Prime Systems Blueprint": 12 });
+  assert.equal(gapsOf(noSet, 2)[0].partValue.get("Rhino Prime Systems Blueprint"), null);
+  assert.equal(crack(noSet, 2).relics[0].value, null);
+});
+
+test("Sets / crack: relics whose worth isn't known sort after the known ones", () => {
+  const relics = [
+    ...rhinoRelics,
+    { uniqueName: "/Relic/M1Bronze", name: "Meso M1 Intact", rewards: [{ name: "Rhino Prime Systems Blueprint", rarity: "Common", chance: 25 }, { name: "Forma Blueprint", rarity: "Common", chance: 75 }] },
+  ];
+  const cat = [...rhino4, { uniqueName: "/Nova", name: "Nova Prime", category: "Warframes", components: [{ uniqueName: "/N/Bp", name: "Blueprint", ducats: 100 }, { uniqueName: "/N/Systems", name: "Systems", ducats: 45 }] }];
+  const rel2 = [...relics, { uniqueName: "/Relic/N1Bronze", name: "Lith N1 Intact", rewards: [{ name: "Nova Prime Systems Blueprint", rarity: "Rare", chance: 2 }, { name: "Forma Blueprint", rarity: "Common", chance: 98 }] }];
+  const m = build({ observed_at: null, catalog: cat, relics: rel2,
+    prices: { prices: { "Rhino Prime Set": 60, "Rhino Prime Blueprint": 20, "Rhino Prime Chassis Blueprint": 10, "Nova Prime Set": 30, "Nova Prime Blueprint": 10 } },
+    inventory: [...rhinoHeld, row("/N/Bp", "Nova Prime Blueprint", "prime_part", 1), row("/Relic/R1Bronze", "Axi R1 Intact", "relic", 1), row("/Relic/N1Bronze", "Lith N1 Intact", "relic", 1)] } as never);
+  const rows = crack(m, 2).relics;
+  assert.deepEqual(rows.map((r) => [r.base, r.value == null]), [["Lith N1", false], ["Axi R1", true]]);
+});
+
+test("Make radiant: a Prime part with no price makes the platinum figures unknown, sorted after the known ones, as Relics shows none", () => {
+  const cat = [...rhino4, { uniqueName: "/Nova", name: "Nova Prime", category: "Warframes", components: [{ uniqueName: "/N/Bp", name: "Blueprint", ducats: 100 }, { uniqueName: "/N/Systems", name: "Systems", ducats: 45 }] }];
+  const relics = [
+    ...rhinoRelics,
+    { uniqueName: "/Relic/N1Bronze", name: "Lith N1 Intact", rewards: [{ name: "Nova Prime Systems Blueprint", rarity: "Rare", chance: 2 }, { name: "Forma Blueprint", rarity: "Common", chance: 98 }] },
+    { uniqueName: "/Relic/N1Platinum", name: "Lith N1 Radiant", rewards: [{ name: "Nova Prime Systems Blueprint", rarity: "Rare", chance: 10 }, { name: "Forma Blueprint", rarity: "Common", chance: 90 }] },
+  ];
+  // The Rhino Systems has no price (a new part, say); at 0.1p a ducat its 45 ducats would count as 4.5p.
+  const m = build({ observed_at: null, catalog: cat, relics, prices: { prices: { "Nova Prime Systems Blueprint": 3 } },
+    inventory: [row("/Relic/R1Bronze", "Axi R1 Intact", "relic", 1), row("/Relic/N1Bronze", "Lith N1 Intact", "relic", 1)] } as never);
+  const rows = radiantOf(m, { squad: 1, metric: "plat", platPerDucat: 0.1 });
+  assert.deepEqual(rows.map((r) => r.base), ["Lith N1", "Axi R1"]);
+  const axi = rows[1];
+  assert.deepEqual([axi.intact, axi.radiant, axi.gain, axi.upgrades[0].gain], [null, null, null, null]);
+  assert.ok(rows[0].gain != null && rows[0].gain > 0);
+  assert.equal(relicsOf(m, { platPerDucat: 0.1 }).find((r) => r.base === "Axi R1")!.evGain, null, "Relics shows none either");
+  // Ducats don't need a price: known.
+  assert.ok(radiantOf(m, { squad: 1, metric: "ducats" }).every((r) => r.gain != null));
+  // Your traces, spent best: only the known gain is spent on.
+  const spent = spendTraces(rows, 1000);
+  assert.deepEqual([spent.copies, spent.gaining, spent.unknown], [1, 1, 1]);
+});
+
+test("Your traces, spent best tells too few traces from nothing that gains", () => {
+  const up = (gain: number | null, traces = 100, count = 1) => ({ refinement: "Intact", count, traces, gain });
+  const rowOf = (upgrades: ReturnType<typeof up>[]) => ({ upgrades }) as never;
+  // Plenty of traces, but nothing gains: not "not enough traces".
+  assert.deepEqual(spendTraces([rowOf([up(0), up(0)])], 3000), { total: 0, copies: 0, gaining: 0, unknown: 0 });
+  // Something gains but 40 traces refine nothing.
+  assert.deepEqual(spendTraces([rowOf([up(5)])], 40), { total: 0, copies: 0, gaining: 1, unknown: 0 });
+  // Best gain per trace first: a Flawless copy's 4p for 50 traces before an Intact's 6p for 100.
+  const s = spendTraces([rowOf([up(6, 100, 1), up(4, 50, 1)])], 120);
+  assert.deepEqual([s.copies, s.total], [1, 4]);
 });

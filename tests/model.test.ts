@@ -43,7 +43,10 @@ test("refining to radiant: a Flawless copy costs 50 traces and gains only what's
   assert.equal(u.traces, 50);
   assert.equal(u.count, 2);
   // From Flawless the rare part's odds only go 6% → 10%, so it gains less than refining from Intact.
-  assert.ok(u.gain > 0 && u.gain < row.gain, `gain ${u.gain} vs ${row.gain}`);
+  assert.ok(u.gain != null && row.intact != null && row.radiant != null);
+  assert.ok(u.gain > 0 && u.gain < row.radiant - row.intact, `gain ${u.gain} vs ${row.radiant - row.intact}`);
+  // And the row's Gain is that one, the refinement actually held, not Intact's.
+  assert.equal(row.gain, u.gain);
 });
 
 test("relics without their own picture get their era's", async () => {

@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { buildModel } from "../src/lib/core/model";
-import { ODDS_COPIES, crackableFirst, crackableNow, dropSpots, farmFor, openEras, partOdds, relicsFor, wishItem, wishlistEras } from "../src/lib/core/wishlist";
+import { ODDS_COPIES, crackableFirst, crackableIn, crackableNow, dropSpots, farmFor, openEras, partOdds, relicsFor, wishItem, wishlistEras } from "../src/lib/core/wishlist";
 import { masteryRows } from "../src/lib/core/views";
 import { collection } from "../src/lib/core/collection";
 import { readyTag, type RecipeData } from "../src/lib/core/buildPlan";
@@ -167,4 +167,15 @@ test("a huge relic count is counted up to a couple of hundred copies, not one ar
   const capped = buildModel(bundle([inv("/Relic/R1Bronze", "Axi R1 Intact", "relic", ODDS_COPIES)]));
   assert.equal(partOdds(huge, SYS), partOdds(capped, SYS));
   assert.ok(Math.abs(partOdds(huge, SYS) - (1 - 0.98 ** ODDS_COPIES)) < 1e-9);
+});
+
+test("\"no fissure now\" points a relic to an Omnia fissure, but not a Requiem one, which Omnia doesn't take", async () => {
+  const { noFissureTitle } = await import("../src/lib/core/wishlist");
+  assert.match(noFissureTitle("Axi"), /^No Axi fissure is open right now: an Omnia one takes it/);
+  assert.doesNotMatch(noFissureTitle("Requiem"), /Omnia one takes it/);
+  assert.match(noFissureTitle("Requiem"), /an Omnia one doesn't take a Requiem relic/);
+  // The same rule crackableIn holds.
+  const omnia = { Omnia: [{} as Fissure] };
+  assert.equal(crackableIn("Axi", omnia), true);
+  assert.equal(crackableIn("Requiem", omnia), false);
 });
