@@ -110,12 +110,14 @@ test("a kept list with some fissures still open says it is from an earlier read"
 });
 
 test("what the last read lacked isn't brought back with the kept worldstate at the next start", () => {
-  const live = { fissures: [fissure("a", "Lith", 30)], resurgence: null, resurgenceExpiry: null, fissuresUnread: true, apiAnswered: true } as unknown as Live;
+  const live = { fissures: [fissure("a", "Lith", 30)], resurgence: null, resurgenceExpiry: null, fissuresUnread: true, apiAnswered: true, fromGame: true } as unknown as Live;
   const kept = restoreLive({ at: T0, live }, T0 + MIN);
   assert.ok(kept);
   assert.equal(kept!.live.fissures?.length, 1, "the list itself is kept");
   assert.equal(kept!.live.fissuresUnread, undefined);
   assert.equal(kept!.live.apiAnswered, undefined);
+  // Nor where it came from: Home says nothing of api.warframestat.us not answering until a read since start.
+  assert.equal(kept!.live.fromGame, undefined);
   // Until a read since start, that list is said as from an earlier read.
   assert.match(keptFissuresNote(kept!.live.fissures, { at: kept!.at, error: null, read: false, fissuresUnread: kept!.live.fissuresUnread }, T0 + MIN) ?? "", /waiting for the next read/);
 });

@@ -768,7 +768,7 @@ export function inItemCatalog(m: Model, it: MarketItem): boolean {
 export const noDailyPriceYet = (m: Model, kind: BulkKind, it: MarketItem) => (kind === "mod" || kind === "arcane") && !hasDailyPrice(m, it) && !inItemCatalog(m, it);
 
 /** priceFor's reason when nobody is in game and the daily price is too old to propose one. */
-export const OLD_PRICE_WHY = "nobody in game, and the daily price is too old to propose one: list it yourself at a price you choose";
+export const OLD_PRICE_WHY = "nobody in game, and the daily price is too old to propose one";
 
 /** The price to ask: the cheapest seller in game, held at your floors; with nobody in game, the daily median (none while it's too old). */
 export function priceFor(c: BulkContext, it: MarketItem, rank: number | null, subtype: string | null, book: BookOrder[], existing: MyOrder | null = null, keepAbove: number | null = null): { price: number | null; why: string; value: number | null } {
@@ -793,12 +793,10 @@ export function priceFor(c: BulkContext, it: MarketItem, rank: number | null, su
     if (sells != null) return sells >= floor ? { price: sells, why: old ? `what sellers on the site ask: in game it's ${comp.price}p and up, far above that` : `what it sells for: in game it's ${comp.price}p and up, far above that`, value } : { price: floor, why: held, value };
     return comp.price >= floor ? { price: comp.price, why: `cheapest in game: ${comp.cheapest?.name ?? "?"}`, value } : { price: floor, why: held, value };
   }
-  if (old) {
-    // Nobody in game and the daily price too old: never that old figure. A relic goes by what
-    // sellers on the site ask now, when any do; otherwise no price is proposed, and the player types one.
-    if (relic && comp.askLevel != null) return { price: Math.max(floor, Math.round(comp.askLevel)), why: "nobody in game: what sellers on the site ask", value };
-    return { price: null, why: OLD_PRICE_WHY, value };
-  }
+  // Nobody in game and the daily price too old: no price is proposed, for a relic too (what sellers
+  // offline ask is no price to propose: with one or two of them it is the dearer ask), and the
+  // player lists it at a price of their own.
+  if (old) return { price: null, why: OLD_PRICE_WHY, value };
   if (value != null) return { price: Math.max(floor, Math.round(value)), why: !relic ? "nobody in game: the daily median" : rule.reference != null && value < rule.reference ? "nobody in game: what sellers on the site ask" : "nobody in game: what it sold for lately", value };
   return { price: null, why: "no price to go by", value };
 }
@@ -990,12 +988,13 @@ export function bulkPlan(c: BulkContext, rules: PlanRules, targets: SellTarget[]
       continue;
     }
     if (price == null || price < min) {
-      // No price (none known, or only a daily price too old to propose one): nothing is sent; a
-      // listing you have stays as it is.
+      // No price (none known, or only a daily price too old to propose one): no price is sent. A
+      // listing you have keeps its price (its quantity can still come down to what you hold); a
+      // new one isn't listed, and the line says to list it yourself.
       const why = price == null ? (priceWhy === OLD_PRICE_WHY ? upper(OLD_PRICE_WHY) : "No price to go by") : `Sells for ${price}p, under your ${minWords}`;
       const tag = price == null ? PLAN_RULE.noPrice : minRule(min);
       if (existing) leaveListed(t.kind, it, existing, why, { ...where, ...tag });
-      else actions.push(skip(why, tag, price));
+      else actions.push(skip(priceWhy === OLD_PRICE_WHY && price == null ? `${why}: list it yourself at a price you choose` : why, tag, price));
       continue;
     }
     if (!existing) {

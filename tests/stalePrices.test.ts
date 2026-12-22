@@ -154,9 +154,11 @@ test("relics under an old file price: the far-above check goes by what sellers o
   const p = plan(relicListing, book, me, { ...r, drift: true });
   assert.deepEqual([p.target, p.reason, p.askedValue], [3, "median", 3]);
   assert.deepEqual(pick(plan(relicListing, book, me, { ...r, referenceOld: false, drift: true })), [3, "median"], "main's answer");
-  // Nobody in game, an old file price: what sellers on the site ask, when any do; else none.
+  // Nobody in game, an old file price: no price, as for anything else. What sellers offline ask is
+  // no price to propose (with one or two of them it is the dearer ask: one at 500p would be 500p).
   const offline = book.slice(2);
-  assert.equal(priceFor(ctx(3, {}), relic, null, "intact", offline).price, 3);
+  assert.deepEqual([priceFor(ctx(3, {}), relic, null, "intact", offline).price, priceFor(ctx(3, {}), relic, null, "intact", offline).why], [null, OLD_PRICE_WHY]);
+  assert.equal(priceFor(ctx(3, {}), relic, null, "intact", [{ ...sell(500, "offline"), subtype: "intact" }]).price, null, "one offline seller at 500p: still none");
   assert.equal(priceFor(ctx(3, {}), relic, null, "intact", []).price, null);
 });
 
@@ -171,6 +173,16 @@ test("a carried relic price is as old as its own file, not the file it's carried
   assert.equal(dailyReferenceOld(carried(tenDays), relic, NOW, "intact"), true, "carried from 10+ days ago: old, in a file dated today");
   assert.equal(dailyReferenceOld(carried(DAYS_OLD[1]), relic, NOW, "intact"), false, "carried from yesterday's file: current");
   assert.equal(dailyReferenceOld(modelAt(0), relic, NOW), false, "today's own price");
+  // A carried date that is empty, not a day, or later than the file's: as old as the file it is in, never newer.
+  const inOldFile = (from: string) => buildModel({
+    ...bundle(DAYS_OLD[3]),
+    prices: { prices: {}, max_rank_prices: {}, carried_relic_prices: { "Lith K1 Relic": [4, from] }, dump_date: DAYS_OLD[3] },
+  });
+  for (const from of ["", "soon", "2026-13-45", DAYS_OLD[0]]) {
+    assert.equal(inOldFile(from).relicPriceDate("Lith K1"), DAYS_OLD[3], `carried date ${JSON.stringify(from)}`);
+    assert.equal(dailyReferenceOld(inOldFile(from), relic, NOW, "intact"), true);
+  }
+  assert.equal(inOldFile(DAYS_OLD[3]).relicPriceDate("Lith K1"), DAYS_OLD[3], "its own day, the file's");
 });
 
 // Sell spares with nobody in game and an old daily price: the row proposes nothing and Apply sends nothing.
@@ -194,10 +206,13 @@ test("Sell spares, nobody in game: an old daily price proposes no price and send
   const old = spares(3, []);
   assert.deepEqual(old.filter((a) => a.type !== "skip"), [], "nothing to send");
   const skip = old.find((a) => a.type === "skip" && a.name === "Rhino Prime Set");
-  assert.ok(skip && skip.type === "skip" && /too old to propose one/.test(skip.why));
-  // A listing you have of it stays as it is: no update, no removal.
+  assert.ok(skip && skip.type === "skip" && /too old to propose one: list it yourself/.test(skip.why));
+  // A listing you have of it keeps its price: no update, no removal, and the line says it's left.
   const listed: MyOrder = { id: "o1", itemId: "set", type: "sell", platinum: 80, quantity: 2, rank: null, subtype: null, visible: true, updatedAt: null };
-  assert.deepEqual(spares(3, [listed]).filter((a) => a.type !== "skip"), []);
+  const kept = spares(3, [listed]);
+  assert.deepEqual(kept.filter((a) => a.type !== "skip"), []);
+  const left = kept.find((a) => a.type === "skip" && a.name === "Rhino Prime Set");
+  assert.equal(left?.type === "skip" && left.why, "Nobody in game, and the daily price is too old to propose one: left as you listed it");
   // Current (2 days old): as on main, at the daily median.
   const fresh = spares(2, []).find((a) => a.type === "create");
   assert.equal(fresh?.type === "create" && fresh.platinum, 60);

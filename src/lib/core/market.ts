@@ -205,7 +205,8 @@ export interface Plan {
   value: number | null;
   /**
    * The reference is TennoScope's daily price and too old (FloorRule.referenceOld): the far-above
-   * check didn't go by it, so the price follows the sellers. Absent otherwise.
+   * check didn't go by it, but by what stood in for it (askedValue, a relic's) or by nothing, when
+   * the price follows the sellers. Absent otherwise.
    */
   referenceOld?: true;
   /**

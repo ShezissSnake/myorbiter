@@ -874,7 +874,12 @@ export function buildModel(bundle: Bundle, live: Live = { fissures: null, resurg
     const today = p.prices?.[key];
     if (today != null) return { price: today, date: p.dump_date ?? null };
     const carried = p.carried_relic_prices?.[key];
-    return carried ? { price: carried[0], date: carried[1] ?? null } : null;
+    if (!carried) return null;
+    // A carried price is as old as its own file; a date that isn't a day, or one later than the
+    // file it's carried in, is no date to go by: then it is as old as that file, never newer.
+    const from = carried[1];
+    const day = typeof from === "string" && /^\d{4}-\d{2}-\d{2}$/.test(from) && Number.isFinite(Date.parse(`${from}T00:00:00Z`)) && (!p.dump_date || from <= p.dump_date) ? from : null;
+    return { price: carried[0], date: day ?? p.dump_date ?? null };
   };
   const relicPrice = (base: string, refinement?: string) => relicSold(base, refinement) ?? relicFromFile(base, refinement)?.price ?? null;
 

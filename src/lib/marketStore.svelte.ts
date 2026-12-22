@@ -1032,7 +1032,7 @@ class MarketStore {
             const why = atFloor
               ? `${Math.round(AUTO_FLOOR_SHARE * 100)}% of the ${this.approvedPrice(o, s) ?? "?"}p you last set; it goes no lower by itself (the market says ${p.target}p)`
               : p.reason === "floor" ? `held at your floor (${p.floor}p)`
-              : p.reason === "median" ? `what it sells for: every seller online or in game asks more than twice that`
+              : p.reason === "median" ? (p.referenceOld ? `what sellers on the site ask now: every seller online or in game asks more than twice that` : `what it sells for: every seller online or in game asks more than twice that`)
               // A raise stops at the cheapest seller (core/market.ts): then it's their price.
               : p.competitor.lowest && target === p.competitor.lowest.platinum && p.competitor.lowest.platinum !== p.competitor.price ? `up to the cheapest seller, ${p.competitor.lowest.name ?? "?"}`
               : `the market: ${p.competitor.sellers} seller${p.competitor.sellers === 1 ? "" : "s"} online or in game, the second-cheapest ${p.competitor.cheapest?.name ?? "?"}`;
