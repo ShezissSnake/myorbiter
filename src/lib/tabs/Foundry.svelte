@@ -15,6 +15,8 @@
   import { until } from "../core/traders";
   import Thumb from "../ui/Thumb.svelte";
   import PageHead from "../ui/PageHead.svelte";
+  import { nextStep } from "../nextStep.svelte";
+  import EmptyNote from "../ui/EmptyNote.svelte";
   import HelpMark from "../ui/HelpMark.svelte";
   import Stat from "../ui/Stat.svelte";
   import Seg from "../ui/Seg.svelte";
@@ -31,6 +33,8 @@
   import Kind from "../ui/Kind.svelte";
 
   let { model, settings = $bindable() }: { model: Model; settings: Settings } = $props();
+  /** Why no part counts as held, and the one step: no figures or parts missing from an empty collection (core/emptyWhy.ts); null once an inventory was read. */
+  const why = $derived(nextStep.why("foundry", model));
 
   const all = $derived(collection(model));
 
@@ -151,7 +155,7 @@
   {:else if c.buildable}
     {@const t = readyTag(c, form)}
     <span class="tag {t.tone}" title={t.title}>{t.label}</span>
-  {:else if c.parts.some((p) => !p.resource)}<span class="tag" title="Parts or blueprints you don't hold yet: open it for where each comes from">{missing(c)} part{missing(c) === 1 ? "" : "s"} missing</span>{/if}
+  {:else if !why && c.parts.some((p) => !p.resource)}<span class="tag" title="Parts or blueprints you don't hold yet: open it for where each comes from">{missing(c)} part{missing(c) === 1 ? "" : "s"} missing</span>{/if}
   {#if c.resurgence}<Avail v="resurgence" />{:else if c.vaulted}<Avail v="vaulted" />{/if}
 {/snippet}
 {#snippet card(c: CollectionItem, open: () => void)}
@@ -187,16 +191,17 @@
   </ItemCard>
 {/snippet}
 
+<!-- With no inventory read, no figures and no rings: they would count an empty collection as yours. -->
+{#snippet band()}
+  <Stat label="Mastered" note={`Of all ${all.length.toLocaleString("en")}, every category`}><GameIcon name="mastery" size={30} /><Count value={mastered} /><span class="of">/{all.length}</span></Stat>
+  <Stat label="Owned, not mastered" tone="gold" note="Every category · level these"><Count value={ownedOnly} /></Stat>
+  <Stat label="Can build now" note={partsReady ? `Every category · ${partsReady} more with every part, resources short or not checked` : "Every category · every part and resource in hand"}><Count value={buildable} /></Stat>
+  <Stat label="Ready to claim" spot={builds.length ? null : "queue"} tone={readyToClaim ? "gold" : "dim"} note={builds.length ? `Of ${builds.length} in your foundry` : "Nothing building"}><Count value={readyToClaim} /></Stat>
+{/snippet}
+{#snippet hero()}<CodexRings {rings} lit={group === "all" ? null : group} onpick={(g) => (group = group === g ? "all" : g)} all={{ onpick: () => (group = "all"), action: "Click to show every category" }} action={(r) => (group === r.group ? "Click to show every category" : `Click to show only ${r.label.toLowerCase()}`)} line={nextLine} />{/snippet}
 <div class="page"><div class="page-inner">
-  <PageHead title="Foundry" help={{ band: "foundry.band", hero: "foundry.codex" }} brief="Everything you can master, part by part." blurb="Everything you can master, with the parts you hold (gold: in hand). Click one for its stats, drops and prices.">
-    {#snippet band()}
-      <Stat label="Mastered" note={`Of all ${all.length.toLocaleString("en")}, every category`}><GameIcon name="mastery" size={30} /><Count value={mastered} /><span class="of">/{all.length}</span></Stat>
-      <Stat label="Owned, not mastered" tone="gold" note="Every category · level these"><Count value={ownedOnly} /></Stat>
-      <Stat label="Can build now" note={partsReady ? `Every category · ${partsReady} more with every part, resources short or not checked` : "Every category · every part and resource in hand"}><Count value={buildable} /></Stat>
-      <Stat label="Ready to claim" spot={builds.length ? null : "queue"} tone={readyToClaim ? "gold" : "dim"} note={builds.length ? `Of ${builds.length} in your foundry` : "Nothing building"}><Count value={readyToClaim} /></Stat>
-    {/snippet}
-    {#snippet hero()}<CodexRings {rings} lit={group === "all" ? null : group} onpick={(g) => (group = group === g ? "all" : g)} all={{ onpick: () => (group = "all"), action: "Click to show every category" }} action={(r) => (group === r.group ? "Click to show every category" : `Click to show only ${r.label.toLowerCase()}`)} line={nextLine} />{/snippet}
-  </PageHead>
+  <PageHead title="Foundry" help={{ band: "foundry.band", hero: "foundry.codex" }} brief="Everything you can master, part by part." blurb="Everything you can master, with the parts you hold (gold: in hand). Click one for its stats, drops and prices." band={why ? undefined : band} hero={why ? undefined : hero} />
+  {#if why}<EmptyNote {why} />{/if}
 
   {#if builds.length}
     <!-- The foundry itself: what's building and what's ready to claim, soonest first. -->
