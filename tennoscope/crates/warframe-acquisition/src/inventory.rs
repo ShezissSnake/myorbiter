@@ -1,31 +1,37 @@
-use std::{
-    collections::{BTreeMap, HashMap, HashSet},
-    io::Read,
-    time::Duration,
-};
+use std::collections::{BTreeMap, HashMap, HashSet};
+#[cfg(any(feature = "http", test))]
+use std::io::Read;
+#[cfg(feature = "http")]
+use std::time::Duration;
 
+#[cfg(feature = "http")]
 use reqwest::{blocking::Client, redirect::Policy};
 use serde::Deserialize;
+#[cfg(feature = "http")]
 use url::Url;
 use warframe_domain::{CatalogItem, Category, InventoryEntry, InventorySnapshot, ItemId};
 
-use crate::{
-    AcquisitionError, CatalogIndex, InventoryAuthorization, InventoryTransport, SnapshotDecoder,
-};
+#[cfg(feature = "http")]
+use crate::{InventoryAuthorization, InventoryTransport};
+use crate::{AcquisitionError, CatalogIndex, SnapshotDecoder};
 
 pub const INVENTORY_ENDPOINT: &str = "https://mobile.warframe.com/api/inventory.php";
 pub const MAX_INVENTORY_RESPONSE_BYTES: usize = 8 * 1024 * 1024;
+#[cfg(feature = "http")]
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
+#[cfg(feature = "http")]
 const TOTAL_TIMEOUT: Duration = Duration::from_secs(20);
 
 /// Blocking HTTPS adapter for the one pinned Warframe inventory endpoint.
 ///
 /// Redirects are rejected so credentials in the query cannot be forwarded to
 /// another origin. The returned bytes exist only in the caller's memory.
+#[cfg(feature = "http")]
 pub struct InventoryHttpTransport {
     client: Client,
 }
 
+#[cfg(feature = "http")]
 impl InventoryHttpTransport {
     pub fn new() -> Result<Self, AcquisitionError> {
         let client = Client::builder()
@@ -54,6 +60,7 @@ impl InventoryHttpTransport {
     }
 }
 
+#[cfg(feature = "http")]
 impl InventoryTransport for InventoryHttpTransport {
     fn fetch(&self, authorization: &InventoryAuthorization) -> Result<Vec<u8>, AcquisitionError> {
         let mut url =
@@ -78,6 +85,7 @@ impl InventoryTransport for InventoryHttpTransport {
     }
 }
 
+#[cfg(any(feature = "http", test))]
 fn read_bounded(reader: impl Read, limit: usize) -> Result<Vec<u8>, AcquisitionError> {
     let limit_u64 = u64::try_from(limit).map_err(|_| AcquisitionError::InventoryRequestFailed)?;
     let mut bytes = Vec::new();

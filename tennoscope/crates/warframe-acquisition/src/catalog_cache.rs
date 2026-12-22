@@ -1,12 +1,16 @@
+#[cfg(any(feature = "http", test))]
+use std::io::Read;
+#[cfg(feature = "http")]
+use std::time::Duration;
 use std::{
     fs,
-    io::{Read, Write},
+    io::Write,
     path::PathBuf,
     sync::{Arc, Mutex},
-    time::Duration,
 };
 
 use atomicwrites::{AtomicFile, OverwriteBehavior};
+#[cfg(feature = "http")]
 use reqwest::blocking::Client;
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
@@ -17,6 +21,7 @@ use crate::{CatalogIndex, RelicRewardIndex};
 pub const WFCD_ALL_JSON_URL: &str = "https://api.warframestat.us/items";
 pub const WFCD_RELICS_JSON_URL: &str = "https://raw.githubusercontent.com/WFCD/warframe-items/81c893536dee6de23fbf114cf52d1b01d23bd65d/data/json/Relics.json";
 // Raised from 64 MiB: the WFCD items catalog passed 64 MiB in October 2026.
+#[cfg(any(feature = "http", test))]
 const MAX_CATALOG_BYTES: usize = 256 * 1024 * 1024;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -32,9 +37,11 @@ pub trait RelicCatalogSource {
     fn fetch(&self) -> Result<Vec<u8>, CatalogFetch>;
 }
 
+#[cfg(feature = "http")]
 pub struct WfcdCatalogHttp {
     client: Client,
 }
+#[cfg(feature = "http")]
 impl WfcdCatalogHttp {
     pub fn new() -> Result<Self, CatalogFetch> {
         Ok(Self {
@@ -46,6 +53,7 @@ impl WfcdCatalogHttp {
         })
     }
 }
+#[cfg(feature = "http")]
 impl CatalogSource for WfcdCatalogHttp {
     fn fetch(&self) -> Result<Vec<u8>, CatalogFetch> {
         let response = self
@@ -60,10 +68,12 @@ impl CatalogSource for WfcdCatalogHttp {
     }
 }
 
+#[cfg(feature = "http")]
 pub struct WfcdRelicCatalogHttp {
     client: Client,
 }
 
+#[cfg(feature = "http")]
 impl WfcdRelicCatalogHttp {
     pub fn new() -> Result<Self, CatalogFetch> {
         Ok(Self {
@@ -76,6 +86,7 @@ impl WfcdRelicCatalogHttp {
     }
 }
 
+#[cfg(feature = "http")]
 impl RelicCatalogSource for WfcdRelicCatalogHttp {
     fn fetch(&self) -> Result<Vec<u8>, CatalogFetch> {
         fetch_bounded(&self.client, WFCD_RELICS_JSON_URL)
@@ -303,6 +314,7 @@ impl RelicCatalogCache {
     }
 }
 
+#[cfg(feature = "http")]
 fn fetch_bounded(client: &Client, url: &str) -> Result<Vec<u8>, CatalogFetch> {
     let response = client
         .get(url)
@@ -319,6 +331,7 @@ fn fetch_bounded(client: &Client, url: &str) -> Result<Vec<u8>, CatalogFetch> {
 /// Reads one byte past the limit rather than the limit itself so an oversize body is told apart
 /// from one that is exactly the limit, and it is read through `Take` so an oversize body never
 /// costs more than the limit plus one byte of memory before it is refused.
+#[cfg(any(feature = "http", test))]
 fn read_bounded(body: impl Read) -> Result<Vec<u8>, CatalogFetch> {
     let mut bytes = Vec::new();
     body.take((MAX_CATALOG_BYTES + 1) as u64)

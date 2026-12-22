@@ -1,3 +1,5 @@
+#![cfg(feature = "http")]
+
 use std::time::Duration;
 
 use warframe_acquisition::{

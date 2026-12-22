@@ -29,23 +29,31 @@ pub use catalog::{
 pub use catalog_cache::{
     CatalogCache, CatalogCacheError, CatalogFetch, CatalogLoad, CatalogLoadSource, CatalogSource,
     RecentCatalog, RelicCatalogCache, RelicCatalogLoad, RelicCatalogSource, WFCD_ALL_JSON_URL,
-    WFCD_RELICS_JSON_URL, WfcdCatalogHttp, WfcdRelicCatalogHttp,
+    WFCD_RELICS_JSON_URL,
 };
+#[cfg(feature = "http")]
+pub use catalog_cache::{WfcdCatalogHttp, WfcdRelicCatalogHttp};
 pub use collection_prices::{
     CollectionPriceCache, CollectionPriceSource, DUMP_LOOKBACK_DAYS, MAX_DUMP_BYTES,
-    PriceDumpError, PriceFetch, PriceTable, RELICS_RUN_HISTORY_URL, RelicsRunHttp, civil_date,
-    dump_is_current, latest_dump, relic_base,
+    PriceDumpError, PriceFetch, PriceTable, RELICS_RUN_HISTORY_URL, civil_date, dump_is_current,
+    latest_dump, relic_base,
 };
+#[cfg(feature = "http")]
+pub use collection_prices::RelicsRunHttp;
 pub use inventory::{
-    INVENTORY_ENDPOINT, InventoryHttpTransport, InventoryJsonDecoder, MAX_INVENTORY_RESPONSE_BYTES,
-    MasteryFacts, mastery_rank,
+    INVENTORY_ENDPOINT, InventoryJsonDecoder, MAX_INVENTORY_RESPONSE_BYTES, MasteryFacts,
+    mastery_rank,
 };
+#[cfg(feature = "http")]
+pub use inventory::InventoryHttpTransport;
 #[cfg(target_os = "linux")]
 pub use linux_proc::LinuxProc;
 pub use market::{
-    MARKET_MIN_GAP, MarketPriceCache, MarketPriceSource, PriceLookup, RequestPacer,
-    WarframeMarketHttp, WarmOutcome, lowest_sell_top, market_slug, slug_and_subtype,
+    MARKET_MIN_GAP, MarketPriceCache, MarketPriceSource, PriceLookup, RequestPacer, WarmOutcome,
+    lowest_sell_top, market_slug, slug_and_subtype,
 };
+#[cfg(feature = "http")]
+pub use market::WarframeMarketHttp;
 pub use mastery::{Holdings, MasteryEvidence, MasteryLedger};
 pub use orchestrator::{AcquisitionFailure, InventoryAcquirer};
 pub use relic_catalog::RelicRewardIndex;

@@ -6,11 +6,15 @@
 
 use std::collections::HashMap;
 use std::fs;
-use std::io::{Read, Write};
+use std::io::Write;
+#[cfg(feature = "http")]
+use std::io::Read;
 use std::path::PathBuf;
+#[cfg(feature = "http")]
 use std::time::Duration;
 
 use atomicwrites::{AtomicFile, OverwriteBehavior};
+#[cfg(feature = "http")]
 use reqwest::blocking::Client;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
@@ -719,6 +723,7 @@ pub const MAX_DUMP_BYTES: usize = 32 * 1024 * 1024;
 /// How far back to look for a dump. Measured lag on 2026-07-29 was two days; five is slack for a
 /// missed publication, and a bound so a dead host costs six requests rather than an unbounded walk.
 pub const DUMP_LOOKBACK_DAYS: u64 = 5;
+#[cfg(feature = "http")]
 const USER_AGENT: &str = concat!(
     "TennoScope/",
     env!("CARGO_PKG_VERSION"),
@@ -796,10 +801,12 @@ pub fn latest_dump(
     Err(PriceDumpError::Malformed)
 }
 
+#[cfg(feature = "http")]
 pub struct RelicsRunHttp {
     client: Client,
 }
 
+#[cfg(feature = "http")]
 impl RelicsRunHttp {
     pub fn new() -> Option<Self> {
         Client::builder()
@@ -812,6 +819,7 @@ impl RelicsRunHttp {
     }
 }
 
+#[cfg(feature = "http")]
 impl CollectionPriceSource for RelicsRunHttp {
     fn fetch(&self, date: &str) -> Result<Vec<u8>, PriceFetch> {
         let url = format!("{RELICS_RUN_HISTORY_URL}price_history_{date}.json");

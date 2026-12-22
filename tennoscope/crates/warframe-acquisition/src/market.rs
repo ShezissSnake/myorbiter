@@ -7,21 +7,26 @@
 //! Prices are fetched off the publication path so a slow or unreachable API delays nothing; the
 //! overlay shows the cards immediately and fills prices in when they arrive.
 
+#[cfg(feature = "http")]
+use std::io::Read;
 use std::{
     collections::HashMap,
-    io::Read,
     sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
 
+#[cfg(feature = "http")]
 use reqwest::blocking::Client;
 use serde::Deserialize;
 
+#[cfg(feature = "http")]
 const ORDERS_URL: &str = "https://api.warframe.market/v2/orders/item/";
 /// The top orders endpoint returns at most five buy and five sell orders, measured at 4.9 KB
 /// against 184 KB for the same item's full book. The cap is generous against that so a widened
 /// payload does not silently stop every price.
+#[cfg(feature = "http")]
 const MAX_ORDERS_BYTES: usize = 256 * 1024;
+#[cfg(feature = "http")]
 const USER_AGENT: &str = concat!(
     "TennoScope/",
     env!("CARGO_PKG_VERSION"),
@@ -142,10 +147,12 @@ pub fn lowest_sell_top(body: &[u8], subtype: Option<&str>) -> PriceLookup {
         .map_or(PriceLookup::NoSellers, PriceLookup::Priced)
 }
 
+#[cfg(feature = "http")]
 pub struct WarframeMarketHttp {
     client: Client,
 }
 
+#[cfg(feature = "http")]
 impl WarframeMarketHttp {
     pub fn new() -> Option<Self> {
         Client::builder()
@@ -158,6 +165,7 @@ impl WarframeMarketHttp {
     }
 }
 
+#[cfg(feature = "http")]
 impl MarketPriceSource for WarframeMarketHttp {
     fn lowest_sell(&self, name: &str) -> PriceLookup {
         let (slug, subtype) = slug_and_subtype(name);

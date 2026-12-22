@@ -9,12 +9,18 @@ repository.workspace = true
 # Internal workspace crate: the shipped artifact is the TennoScope bundle, not a crates.io release.
 publish = false
 
+# `http` carries the crate's own reqwest transports (inventory, WFCD catalog, relics.run prices,
+# warframe.market prices). TennoScope builds with it; a caller with its own transports leaves it off.
+[features]
+default = ["http"]
+http = ["dep:reqwest"]
+
 [dependencies]
 aho-corasick = "1"
 atomicwrites = "0.4"
 log.workspace = true
 memchr = "2"
-reqwest = { version = "0.12", default-features = false, features = ["blocking", "rustls-tls"] }
+reqwest = { version = "0.12", default-features = false, features = ["blocking", "rustls-tls"], optional = true }
 serde = { workspace = true, features = ["derive"] }
 serde_json = "1"
 sha2 = "0.10"
