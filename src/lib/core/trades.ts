@@ -1,7 +1,7 @@
 // Trades read from EE.log, turned into sales: you gave items and got only platinum back. Each item
 // is matched to your warframe.market listing for it, so MyOrbiter can mark that listing sold.
 import { findItem, type MarketIndex, type MarketItem, type MyOrder } from "./market";
-import { gearSetParts, type Model } from "./model";
+import { eraOfName, gearSetParts, type Model } from "./model";
 import { imprintSale, type ImprintNaming, type ImprintRaw } from "./imprints";
 import type { Trade, TradeItem } from "./types";
 import type { Sale, TradeLogEntry } from "../backend";
@@ -82,7 +82,7 @@ export function splitRefinement(name: string): { name: string; subtype: string |
   if (!hit) return { name, subtype: null };
   const rest = name.replace(REFINEMENT, "").trim();
   // Only a relic's: "Radiant Zodian" is a gem, not a radiant Zodian.
-  if (!/\bRelic\b/i.test(rest) && !/^(Lith|Meso|Neo|Axi|Requiem)\s/i.test(rest)) return { name, subtype: null };
+  if (!/\bRelic\b/i.test(rest) && !eraOfName(rest)) return { name, subtype: null };
   return { name: rest, subtype: hit[1].toLowerCase() };
 }
 

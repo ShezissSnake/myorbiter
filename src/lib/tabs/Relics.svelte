@@ -207,7 +207,7 @@
   {:else if r.kind === "vendor"}
     <p class="small farm"><span class="register">Get it</span>No mission drops it: {r.seller ?? "a trader"} sells it</p>
   {:else if r.resurgence}
-    <p class="small farm"><span class="register">Get it</span>From Varzia this rotation, for Aya or Regal Aya</p>
+    <p class="small farm"><span class="register">Get it</span>From Varzia this rotation, for 1 Aya</p>
   {:else if r.vaulted}
     <p class="small farm dim">Vaulted: it drops nowhere now. Buy it, or wait for Varzia to bring it back.</p>
   {/if}

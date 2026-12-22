@@ -251,7 +251,7 @@
                 {:else if w.kind === "vendor"}
                   <span class="drop vendor" title={w.step}>{w.who}</span>
                 {:else if w.kind === "drops"}
-                  {#each w.drops as d, j (j)}<span class="drop" title="{Math.round(d.chance * 100) / 100}% a run">{placeName(d.location)}</span>{:else}<span class="dim small">{p.label === "Blueprint" && (item.bpCost || item.marketCost) ? "Market" : ""}</span>{/each}
+                  {#each w.drops as d, j (j)}<span class="drop" title="{Math.round(d.chance * 100) / 100}% a drop">{placeName(d.location)}</span>{:else}<span class="dim small">{p.label === "Blueprint" && (item.bpCost || item.marketCost) ? "Market" : ""}</span>{/each}
                 {/if}
               </div>
               <div class="pval">
