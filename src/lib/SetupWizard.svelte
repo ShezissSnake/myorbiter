@@ -17,7 +17,7 @@
   import { CHANNELS } from "./core/updates";
   import { AUTO_CHECK_LINE, AUTO_REP_LINE, AUTO_REP_SHORT, AUTO_TRADES_LINE, AUTO_TRADES_SHORT, LAST_COPY_LINE, autoApplyLine, autoApplyShort, autoCheckShort, lastCopyShort } from "./core/automation";
   import { desktopLine, toastsLine } from "./notices";
-  import { ACCOUNT_LINE, DEFAULTS_TITLE, LAUNCH_LINE, STEP_TITLE, autoOn, nextOf, prevOf, setAuto, stepWords, useDefaults, type WizardStep } from "./core/setupWizard";
+  import { ACCOUNT_LINE, DEFAULTS_TITLE, FINISH_LATER_LINE, LAUNCH_LINE, STEP_TITLE, autoOn, nextOf, prevOf, setAuto, stepWords, switchedOffBy, useDefaults, type AutoKey, type WizardStep } from "./core/setupWizard";
 
   let {
     settings = $bindable(),
@@ -26,7 +26,8 @@
     console = false,
     mac = false,
     onclose,
-  }: { settings: Settings; from?: WizardStep; rerun?: boolean; console?: boolean; mac?: boolean; onclose: () => void } = $props();
+    onswitchedoff = () => {},
+  }: { settings: Settings; from?: WizardStep; rerun?: boolean; console?: boolean; mac?: boolean; onclose: () => void; onswitchedoff?: (off: AutoKey[]) => void } = $props();
 
   // svelte-ignore state_referenced_locally
   let step = $state<WizardStep>(from);
@@ -41,7 +42,10 @@
     else onclose();
   }
   function defaults() {
+    // On a run again from Settings, what was on before the setup: said and logged once it is off.
+    const off = switchedOffBy(step, settings.market);
     useDefaults(step, settings.market);
+    if (rerun && off.length) onswitchedoff(off);
     go(next);
   }
 
@@ -107,6 +111,7 @@
       {/if}
     {:else if step === "auto"}
       <p class="prose">Each of these acts on warframe.market by itself while MyOrbiter is open. Every one is off for a new install and stays off until you turn it on: here, on Orders or in Settings, Trades.</p>
+      {#if !rerun}<p class="dim small">{FINISH_LATER_LINE}</p>{/if}
       <div class="switches">
         <Switch name="setup.auto-check" title={autoTitle.autoCheck} bind:on={() => autoOn(settings.market, "autoCheck"), (v) => setAuto(settings.market, "autoCheck", v)} label="Check my prices on a timer (Check automatically)">{autoCheckShort(settings.market.every)}</Switch>
         <Switch name="setup.auto-reprice" title={autoApplyLine(console)} bind:on={() => autoOn(settings.market, "auto"), (v) => setAuto(settings.market, "auto", v)} label="Change my prices on warframe.market by itself (Apply automatically)">{autoApplyShort(console)}</Switch>

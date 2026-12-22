@@ -94,3 +94,39 @@ export const LAUNCH_LINE = "In the background, with no window of its own, and cl
 
 /** Step 2's line: what an account is for, and that the rest works without one. */
 export const ACCOUNT_LINE = "An account is needed only to list, reprice, import your sales and go online on warframe.market. Prices, the reward screen, fissures and every other page work without one.";
+
+/** Each automatic switch by its name on Orders and in Settings, Trades (as core/gettingIn.ts SWITCH_LABEL). */
+export const AUTO_LABEL: Record<AutoKey, { orders: string; settings: string }> = {
+  autoCheck: { orders: "Check automatically", settings: "Check my prices on a timer (Check automatically)" },
+  auto: { orders: "Apply automatically", settings: "Change my prices on warframe.market by itself (Apply automatically)" },
+  autoTrades: { orders: "Mark sales sold from the game", settings: "Mark sales sold from the game" },
+  autoRep: { orders: "Give +rep by itself", settings: "Give +rep by itself after a trade" },
+  lastCopy: { orders: "Hide last copies while someone whispers you", settings: "Hide last copies while someone whispers you" },
+};
+
+/** What Use defaults on `step` would switch off in `m`: the automatic actions on now, in Orders' order. */
+export function switchedOffBy(step: WizardStep, m: Pick<MarketSettings, "auto" | "autoCheck" | "autoTrades" | "autoRep" | "lastCopy">): AutoKey[] {
+  const d = defaultsFor(step);
+  return autoKeys(false).filter((k) => d[k] === false && autoOn(m, k));
+}
+
+/**
+ * What the player is told when Use defaults on a re-run switched automatic actions off that were on
+ * (as core/gettingIn.ts `leftSetupNotice` for the setup page): each by name, and where it is turned
+ * on again. Null when nothing was on, so nothing is said.
+ */
+export function defaultsNotice(off: AutoKey[]): { title: string; body: string; line: string } | null {
+  if (!off.length) return null;
+  const and = (xs: string[]) => (xs.length === 1 ? xs[0] : `${xs.slice(0, -1).join(", ")} and ${xs[xs.length - 1]}`);
+  const names = off.map((k) => AUTO_LABEL[k].orders);
+  const renamed = off.filter((k) => AUTO_LABEL[k].settings !== AUTO_LABEL[k].orders).map((k) => `${AUTO_LABEL[k].orders} is "${AUTO_LABEL[k].settings}"`);
+  const one = names.length === 1;
+  return {
+    title: one ? "Automatic action switched off" : "Automatic actions switched off",
+    body: `Use defaults in the setup switched off ${and(names)}. ${one ? "It stays" : "They stay"} off until you turn ${one ? "it" : "them"} on again: on Orders, under the Auto line when you're signed in, or in Settings, Trades${renamed.length ? `, where ${and(renamed)}` : ""}.`,
+    line: `setup run again: Use defaults on "${STEP_TITLE.auto}"; switched off: ${names.join(", ")}`,
+  };
+}
+
+/** Step 3's line on a first start: the setup page's Finish later switches three of these off again (core/gettingIn.ts `leaveSetup`). */
+export const FINISH_LATER_LINE = "If the setup page is still up after this, its Finish later (or Esc) switches Apply automatically, Mark sales sold from the game and Give +rep by itself off again, and says so: turn them on afterwards on Orders or in Settings, Trades.";

@@ -12,5 +12,5 @@ test("Plan the changes: at the top, once, with its help mark; the plan scrolled 
   assert.equal([...plan.matchAll(/part="spares\.plan-button"/g)].length, 1);
   const page = readFileSync("src/lib/tabs/Spares.svelte", "utf8");
   assert.equal([...page.matchAll(/class="planbtn"/g)].length, 1);
-  assert.match(page, /querySelector\("\.pane\.shown section\.planned"\)\?\.scrollIntoView/);
+  assert.match(page, /querySelector\("\.pane\.shown section\.planned"\)\?\.scrollIntoView\(\{ block: "start", behavior: calm\.current \? "auto" : "smooth" \}\)/, "instant with reduced motion");
 });

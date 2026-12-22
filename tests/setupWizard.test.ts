@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { defaultMarketSettings, defaultNotifyOptions, defaultSettings } from "../src/lib/backend";
-import { autoKeys, autoOn, basicsDefaults, defaultsFor, nextOf, openAt, prevOf, setAuto, setupDue, stepWords, useDefaults, WIZARD_STEPS, type AutoKey } from "../src/lib/core/setupWizard";
+import { AUTO_LABEL, autoKeys, autoOn, basicsDefaults, defaultsNotice, FINISH_LATER_LINE, switchedOffBy, defaultsFor, nextOf, openAt, prevOf, setAuto, setupDue, stepWords, useDefaults, WIZARD_STEPS, type AutoKey } from "../src/lib/core/setupWizard";
 
 const root = join(import.meta.dirname, "..");
 const src = (f: string) => readFileSync(join(root, f), "utf8");
@@ -84,7 +84,7 @@ test("the dialog: modal, Esc closes, each switch its own name, the automatic one
   for (const k of ["autoCheck", "auto", "autoTrades", "autoRep", "lastCopy"]) assert.match(wizard, new RegExp(`bind:on=\\{\\(\\) => autoOn\\(settings\\.market, "${k}"\\), \\(v\\) => setAuto\\(settings\\.market, "${k}", v\\)\\}`));
   assert.doesNotMatch(wizard, /settings\.market\.(auto|autoCheck|autoTrades|autoRep)\s*=|optIn\s*=/);
   // Use defaults: useDefaults, then on; nothing else.
-  assert.match(wizard, /function defaults\(\) \{\s*useDefaults\(step, settings\.market\);\s*go\(next\);\s*\}/);
+  assert.match(wizard, /function defaults\(\) \{[^}]*useDefaults\(step, settings\.market\);\s*if \(rerun && off\.length\) onswitchedoff\(off\);\s*go\(next\);\s*\}/);
 });
 
 test("the update channel changes only on a click of the channel, and Full mode only by its own button", () => {
@@ -110,7 +110,7 @@ test("the app: opened after the question or at start, done when closed, again fr
   assert.match(app, /if \(wizardDue\) wizard = \{ from: openAt\(askedNow\), rerun: false \};/);
   assert.match(app, /function closeWizard\(\) \{[^}]*settings\.setupDone = true;/);
   assert.match(app, /onsetup=\{\(\) => \(wizard = \{ from: "access", rerun: true \}\)\}/);
-  assert.match(app, /<SetupWizard bind:settings [^>]*onclose=\{closeWizard\} \/>/);
+  assert.match(app, /<SetupWizard bind:settings [^>]*onclose=\{closeWizard\} onswitchedoff=\{tellDefaultsOff\} \/>/);
   // The setup page's waits begin once the setup closes.
   assert.match(app, /const up = setupShown && !firstRun && !wizard;/);
   // Only the first start's question holds TennoScope: the wizard opens after it is answered.
@@ -122,4 +122,35 @@ test("the app: opened after the question or at start, done when closed, again fr
 
 test("the check scripts keep the setup closed", () => {
   for (const f of ["scripts/help-shots.mjs", "scripts/screenshots.mjs", "scripts/ui-sweep.mjs", "scripts/perf/run.mjs"]) assert.match(src(f), /s\.setupDone ?= ?true;/, f);
+});
+
+test("Use defaults on a run again: what was on is said and logged, as leaving the setup page does; nothing when nothing was on", () => {
+  assert.deepEqual(switchedOffBy("auto", defaultMarketSettings()), []);
+  assert.equal(defaultsNotice([]), null);
+  const m = defaultMarketSettings();
+  setAuto(m, "auto", true);
+  setAuto(m, "lastCopy", true);
+  for (const step of ["access", "market", "basics"] as const) assert.deepEqual(switchedOffBy(step, m), [], step);
+  const off = switchedOffBy("auto", m);
+  assert.deepEqual(off, ["autoCheck", "auto", "lastCopy"]);
+  const w = defaultsNotice(off)!;
+  assert.equal(w.title, "Automatic actions switched off");
+  assert.match(w.body, /^Use defaults in the setup switched off Check automatically, Apply automatically and Hide last copies while someone whispers you\. They stay off until you turn them on again: on Orders, under the Auto line when you're signed in, or in Settings, Trades, where /);
+  for (const k of off) assert.ok(w.body.includes(AUTO_LABEL[k].settings), k);
+  assert.equal(w.line, 'setup run again: Use defaults on "Automatic actions"; switched off: Check automatically, Apply automatically, Hide last copies while someone whispers you');
+  assert.equal(defaultsNotice(["autoRep"])!.title, "Automatic action switched off");
+  // Settings' own labels, so each name is found where it is said to be.
+  const sheet = src("src/lib/SettingsSheet.svelte");
+  for (const k of autoKeys(false)) assert.ok(sheet.includes(`label="${AUTO_LABEL[k].settings}"`), k);
+  // The dialog: read before Use defaults, told only on a run again; the app logs and notifies as tellSwitchedOff.
+  assert.match(wizard, /const off = switchedOffBy\(step, settings\.market\);\s*useDefaults\(step, settings\.market\);\s*if \(rerun && off\.length\) onswitchedoff\(off\);/);
+  assert.match(app, /function tellDefaultsOff\(off: AutoKey\[\]\) \{\s*const words = defaultsNotice\(off\);\s*if \(!words\) return;\s*logLine\("info", "setup", words\.line\);\s*settings\.game\.notices = logNotice\(settings\.game\.notices, \{ at: Date\.now\(\), kind: "market", title: words\.title, body: words\.body \}\);\s*void popUp\(settings\.game\.notices\[0\], "market", \{ keepOut: true \}\);/);
+  assert.match(app, /onswitchedoff=\{tellDefaultsOff\}/);
+});
+
+test("step 3 says, on a first start, that the setup page's Finish later switches three of them off again", () => {
+  assert.match(FINISH_LATER_LINE, /Finish later \(or Esc\) switches Apply automatically, Mark sales sold from the game and Give \+rep by itself off again/);
+  assert.match(wizard, /\{#if !rerun\}<p class="dim small">\{FINISH_LATER_LINE\}<\/p>\{\/if\}/);
+  // leaveSetup is what it describes, unchanged: those three.
+  assert.match(src("src/lib/core/gettingIn.ts"), /return \{ next: \{ auto: false, autoTrades: false, autoRep: false \}, off \};/);
 });

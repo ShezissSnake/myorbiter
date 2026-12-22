@@ -5,6 +5,7 @@
   // quiet moment after a change (core/bulk.ts, sparesPreview) and the last ones shown meanwhile, so
   // a click only redraws the choices.
   import { tick } from "svelte";
+  import { calm } from "../motion";
   import type { Model } from "../core/model";
   import type { AdviceSettings, MarketSettings } from "../backend";
   import { actionItemId, actionKey, LIMIT_WHY, LIMIT_WHY_TRADES, LISTING_LIMIT, neverNames, neverTest, planTally, sparesPreview, toApply, unsentWhy, type BulkAction, type SparesTally } from "../core/bulk";
@@ -127,7 +128,7 @@
       if (e) throw new JobError("Couldn't plan", e);
       const n = (mkt.bulk?.actions ?? []).filter((a) => a.type !== "skip").length;
       // The plan is drawn under the kinds: brought into sight, with the button now at the top.
-      void tick().then(() => document.querySelector(".pane.shown section.planned")?.scrollIntoView({ block: "start", behavior: "smooth" }));
+      void tick().then(() => document.querySelector(".pane.shown section.planned")?.scrollIntoView({ block: "start", behavior: calm.current ? "auto" : "smooth" }));
       return n ? `${n} to change` : "Nothing to change";
     });
   }

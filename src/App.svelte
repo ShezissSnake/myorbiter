@@ -182,7 +182,7 @@
   import BugReport from "./lib/ui/BugReport.svelte";
   import FirstRun from "./lib/FirstRun.svelte";
   import SetupWizard from "./lib/SetupWizard.svelte";
-  import { openAt, setupDue, stepWords, type WizardStep } from "./lib/core/setupWizard";
+  import { defaultsNotice, openAt, setupDue, stepWords, type AutoKey, type WizardStep } from "./lib/core/setupWizard";
   import { gameStepTitle } from "./lib/core/firstStart";
   import { firstStart, gameLine, inventoryLine, LIMITS, logLine as firstStartLine, tryAgain, type Action, type Signs } from "./lib/core/firstStart";
   import { readerFault, REPORT_GRACE_MS, signedInAt, syncFault, type FaultSigns } from "./lib/core/readerFault";
@@ -655,6 +655,14 @@
    * that kind's switch, and it never goes to Discord. Leaving builds a collection, whose world
    * notices then come in a burst: its pop-up stays out of their "N more" fold.
    */
+  /** Use defaults on a run of the setup again switched automatic actions off: said and logged as tellSwitchedOff does. */
+  function tellDefaultsOff(off: AutoKey[]) {
+    const words = defaultsNotice(off);
+    if (!words) return;
+    logLine("info", "setup", words.line);
+    settings.game.notices = logNotice(settings.game.notices, { at: Date.now(), kind: "market", title: words.title, body: words.body });
+    void popUp(settings.game.notices[0], "market", { keepOut: true });
+  }
   function tellSwitchedOff(how: "later" | "overlay", off: string[]) {
     const words = leftSetupNotice(how, off);
     if (!words) return;
@@ -3692,7 +3700,7 @@
      and panels too, since their parts have a "?" of their own. -->
 <HelpDialog go={(t: string) => goTo(t)} />
 {#if firstRun}<FirstRun onanswer={firstRun} step={wizardDue ? stepWords("access") : null} />{/if}
-{#if wizard}<SetupWizard bind:settings from={wizard.from} rerun={wizard.rerun} console={onConsole} mac={tsUnsupported} onclose={closeWizard} />{/if}
+{#if wizard}<SetupWizard bind:settings from={wizard.from} rerun={wizard.rerun} console={onConsole} mac={tsUnsupported} onclose={closeWizard} onswitchedoff={tellDefaultsOff} />{/if}
 {#if bugReport.open}<BugReport page={pageById[settings.tab as PageId]?.label ?? settings.tab} tennoscope={reportTennoscope} fullMode={reportFullMode} names={reportNames} />{/if}
 <TennoscopeSheet bind:open={showTennoscope} {fault} synced={model ? ago(model.observedAt, tick) : "not yet"} job={syncJob} onsync={refreshAll} {windowMode} bind:opaqueOverlay={settings.tennoscope.opaqueOverlay} />
 
