@@ -295,9 +295,11 @@ export async function markTrades(trades: Trade[], session: number | null, io: Tr
   let done = 0;
   for (const t of trades) {
     const key = tradeKey(session, t);
+    const toMark: { line: number; s: TradeSale; left: number; at: number; logged: Sale }[] = [];
+    // The lines whose close was asked for: a pending record of any other line had nothing sent.
+    const tried = new Set<number>();
     try {
       let lines: SoldLine[] | null = null;
-      const toMark: { line: number; s: TradeSale; left: number; at: number; logged: Sale }[] = [];
       try {
         const sales = io.salesOf(t);
         if (sales) {
@@ -351,6 +353,7 @@ export async function markTrades(trades: Trade[], session: number | null, io: Tr
         let threw = false;
         const from = order ? (io.orders().find((o) => o.id === order.id)?.quantity ?? 0) : 0;
         const sentAt = io.now();
+        tried.add(m.line);
         try {
           marked = order ? await io.sold(order, left, (r) => (why = r)) : null;
         } catch (e) {
@@ -370,6 +373,17 @@ export async function markTrades(trades: Trade[], session: number | null, io: Tr
       io.outcome(key, lines);
     } catch (e) {
       io.failed(key, e);
+      // Lines logged with their marking pending whose close was never asked for: plainly not
+      // marked (a Sold soon after asks), never told at the next start as cut off mid-close.
+      for (const m of toMark) {
+        if (tried.has(m.line)) continue;
+        try {
+          const sale = tradeLineSale({ at: m.at, name: m.s.name, rank: m.s.rank, subtype: m.s.subtype, left: m.left, platinumEach: m.s.platinumEach, key, order: m.s.order, marked: 0, now: io.now() });
+          io.setSales(withMarking(io.sales(), m.logged, sale));
+        } catch {
+          // Left pending: the next start tells it, and "that sale" reads before it sends.
+        }
+      }
       io.outcome(key, null);
     }
   }

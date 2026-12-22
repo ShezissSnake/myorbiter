@@ -681,7 +681,7 @@
     for (const x of p.told) {
       const what = `${x.count > 1 ? `${x.count} × ` : ""}${x.item}${x.rank != null && x.rank > 0 ? ` (rank ${x.rank})` : ""}`;
       const title = `Sale from a trade: ${what} may not be marked sold`;
-      const body = `MyOrbiter logged the sale and was marking its listing sold on warframe.market when it closed (${new Date(x.at).toLocaleString()}): that may or may not have gone through. Sold on that listing in Orders in the next ten minutes asks whether it is this sale, and reads the listing again before it sends anything.`;
+      const body = `MyOrbiter logged the sale and had its listing to mark sold on warframe.market when it closed (${new Date(x.at).toLocaleString()}): the mark may not have been sent yet, or it may have gone through. Sold on that listing in Orders in the next ten minutes asks whether it is this sale, and reads the listing again before it sends anything.`;
       logLine("warn", "market", `${title}: closed before warframe.market answered`);
       settings.game.notices = logNotice(settings.game.notices, { at: Date.now(), kind: "market", title, body });
       void popUp(settings.game.notices[0], "market", { keepOut: true });

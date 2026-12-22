@@ -194,3 +194,27 @@ test("settled copies are dated when the close went: an Orders Sold sent between 
   const r = soldChecked({ orders: [{ id: "la", quantity: 1 }], sales: settled, id: "la", n: 1, quantityAtClick: 2, clickAt: at + 55_000, sent: 1, quantityAtSend: 2, sentAt: at + 60_000 });
   assert.equal(r.kind, "gone");
 });
+
+test("a trade whose handling breaks before its close is asked for: its line is plainly not marked, not pending", async () => {
+  let sales: Sale[] = [];
+  let sent = 0;
+  let calls = 0;
+  const io: TradeMarking = {
+    sales: () => sales,
+    setSales: (s) => (sales = s),
+    // Recording the trade's key fails, after its line was logged and before its close.
+    seen: () => {
+      throw new Error("settings couldn't be written");
+    },
+    salesOf: (t): TradeSale[] => t.offered.map((x) => ({ name: x.name, rank: null, count: 1, subtype: null, platinumEach: 20, order: listing() })),
+    orders: () => [listing()],
+    sold: async (_o, n) => (sent++, { quantity: n }),
+    outcome: () => void calls++,
+    failed: () => {},
+    now: () => T,
+  };
+  await markTrades([trade], SESSION, io);
+  assert.equal(sent, 0, "nothing was sent");
+  assert.deepEqual(sales[0].unmarked, { listing: "la", count: 1, at: T }, "plainly not marked: a Sold soon after asks");
+  assert.equal(pendingAtStart(sales, T + 1000), null, "nothing to tell at the next start");
+});
