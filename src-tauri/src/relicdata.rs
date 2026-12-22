@@ -258,7 +258,14 @@ fn relic_data_with(dir: &Path, force: bool, get: impl Fn(&str, u64) -> Result<Va
         let all = get(&format!("{DROPS}/all.slim.json"), 90)?;
         // Paths only matter for relics TennoScope doesn't know yet; without them the rest works.
         let wfcd = get(WFCD_RELICS, 60).ok();
-        Ok(compact(&relics, &all, wfcd.as_ref(), &hash, modified))
+        let mut out = compact(&relics, &all, wfcd.as_ref(), &hash, modified);
+        // WFCD's list failing on a changed hash must not wipe the paths saved from it: they stay until its list answers.
+        if wfcd.is_none() {
+            if let Some(old) = cached.as_ref().and_then(|c| c["paths"].as_object()).filter(|p| !p.is_empty()) {
+                out["paths"] = Value::Object(old.clone());
+            }
+        }
+        Ok(out)
     })();
     match fetched {
         Ok(v) if v["relics"].as_array().is_some_and(|a| !a.is_empty()) => {
@@ -352,6 +359,27 @@ mod tests {
         asked.borrow_mut().clear();
         assert_eq!(relic_data_with(&dir, true, downloads(&wfcd_down, &asked)).unwrap()["paths"], checked["paths"]);
         assert_eq!(*asked.borrow(), ["info.json"]);
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    /// The drop tables change (a new hash) while WFCD's relic list is down: the paths saved from it stay.
+    #[test]
+    fn a_changed_hash_with_wfcd_down_keeps_the_saved_paths() {
+        let dir = std::env::temp_dir().join(format!("myorbiter-relic-keep-paths-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let wfcd_down = std::cell::Cell::new(false);
+        let asked = std::cell::RefCell::new(Vec::new());
+        let first = relic_data_with(&dir, false, downloads(&wfcd_down, &asked)).unwrap();
+        let path = "/Lotus/Types/Game/Projections/T1VoidProjectionZ9Bronze";
+        assert_eq!(first["paths"][path], "Lith Z9 Intact");
+        // New tables (another hash), WFCD's list failing: the paths stay in the answer and on disk.
+        wfcd_down.set(true);
+        let inner = downloads(&wfcd_down, &asked);
+        let changed = relic_data_with(&dir, true, |url: &str, t: u64| if url == format!("{DROPS}/info.json") { Ok(json!({ "hash": "h2", "modified": 2 })) } else { inner(url, t) }).unwrap();
+        assert_eq!(changed["hash"], "h2");
+        assert_eq!(changed["paths"][path], "Lith Z9 Intact");
+        assert_eq!(cached(&dir).unwrap()["paths"][path], "Lith Z9 Intact");
         let _ = fs::remove_dir_all(dir);
     }
 

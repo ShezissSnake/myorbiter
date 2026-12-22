@@ -27,6 +27,7 @@
   import { eraTint, matches, matchesNames, namesHolding, nameSet, type Column } from "../ui/table";
   import Owned from "../ui/Owned.svelte";
   import { expectedBest } from "../core/advice";
+  import { fissureState } from "../core/worldAge";
   import ListButton from "../ui/ListButton.svelte";
   import GameIcon, { eraIcon, type GameIconName } from "../ui/GameIcon.svelte";
   import Foe from "../ui/Foe.svelte";
@@ -39,7 +40,7 @@
   import { typed } from "../typed.svelte";
   // Solo or radshare is one setting, shared with the Planner.
   // wishlist: what you starred; relics that drop a part for it are marked.
-  let { model, advice = $bindable(), wishlist = [], masteryRank = null }: { model: Model; advice: AdviceSettings; wishlist?: string[]; masteryRank?: number | null } = $props();
+  let { model, advice = $bindable(), wishlist = [], masteryRank = null, liveAt = null, liveError = null, liveRead = true }: { model: Model; advice: AdviceSettings; wishlist?: string[]; masteryRank?: number | null; liveAt?: number | null; liveError?: string | null; liveRead?: boolean } = $props();
   /** Full mode is off and nothing was read: the empty texts say so instead of "press Sync". */
   const offFull = $derived(fullModeOff(mkt.fullMode, noInventoryRead(model)));
   const forWish = $derived.by(whileShown("relics", () => wishlistRelics(model, wishlist)));
@@ -98,6 +99,8 @@
   let now = $state(Date.now());
   $effect(() => whileShownEvery("relics", 30_000, () => (now = Date.now()), () => now));
   const feed = $derived(model.live.fissures);
+  /** An empty list after an outage is out of date, not "no fissure now" (as Home's board says). */
+  const fissureNow = $derived(fissureState(feed, { at: liveAt, error: liveError, read: liveRead }, now));
   const fissures = $derived((feed ?? []).filter((f) => new Date(f.expiry).getTime() > now));
   /** Omnia fissures take a Lith, Meso, Neo or Axi relic, so they're listed under each of those. */
   const omnia = $derived(fissures.filter((f) => f.tier === "Omnia"));
@@ -257,7 +260,7 @@
   </PageHead>
   <div class="era-head">
     <h2 class="register">Eras</h2>
-    <span class="dim small">{fissures.length ? "Pick an era to see the relics you can crack in its fissures right now. Hover for the missions." : feed ? "No fissures are open right now (the feed may be catching up); pick an era to filter." : "Live fissures are unavailable (api.warframestat.us didn't answer); pick an era to filter."}</span>
+    <span class="dim small">{fissures.length ? "Pick an era to see the relics you can crack in its fissures right now. Hover for the missions." : fissureNow === "old" ? "The fissure list is out of date (it hasn't been refreshed, or every fissure in it has closed); pick an era to filter." : feed ? "No fissures are open right now (the feed may be catching up); pick an era to filter." : "Live fissures are unavailable (api.warframestat.us didn't answer); pick an era to filter."}</span>
     <HelpMark part="relics.eras" />
   </div>
   <section class="eras" aria-label="Eras">
@@ -279,7 +282,7 @@
               {@const om = e === "Requiem" ? 0 : omnia.filter((f) => !f.isStorm).length}
               {#if own.length - sp}<span title="Normal fissures of this era open now">{own.length - sp} fissure{own.length - sp === 1 ? "" : "s"} open</span>{/if}{#if sp}<span class="sp" title="Steel Path fissures of this era open now"><GameIcon name="steel-essence" size={11} />{sp} Steel Path</span>{/if}
               {#if om}<span class="om" title="Omnia fissures take a Lith, Meso, Neo or Axi relic (not Requiem)"><GameIcon name="void-tear" size={11} />{om} Omnia</span>{/if}
-            {:else}<span title={feed == null ? "The fissure list (api.warframestat.us) hasn't answered" : undefined}>{feed == null ? "fissures unknown" : "no fissure now"}</span>{/if}
+            {:else}<span title={fissureNow === "unknown" ? "The fissure list (api.warframestat.us) hasn't answered" : fissureNow === "old" ? "The fissure list is out of date: every fissure in it has closed, or it wasn't refreshed" : undefined}>{fissureNow === "unknown" ? "fissures unknown" : fissureNow === "old" ? "list out of date" : "no fissure now"}</span>{/if}
           </span>
           <span class="small">you have {ownedEra(e).toLocaleString("en")}</span>
         </button>
