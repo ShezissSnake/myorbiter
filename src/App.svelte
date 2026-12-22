@@ -1546,10 +1546,6 @@
       planRepRetry();
     }
   }
-  /**
-   * After each run: the retry timer set for the soonest failure still waiting for +rep
-   * (core/repRetry.ts), so every failure gets its retry, not only the first of a run.
-   */
   /** Why each trade's automatic +rep last failed, as written to the log. */
   const repWhyLogged = new Map<string, string>();
   /**
@@ -1561,6 +1557,10 @@
     repWhyLogged.set(key, why);
     logLine("warn", "rep", `Automatic +rep for trade ${key} failed (tried again in 15 min): ${why}`);
   }
+  /**
+   * After each run: the retry timer set for the soonest failure still waiting for +rep
+   * (core/repRetry.ts), so every failure gets its retry, not only the first of a run.
+   */
   function planRepRetry() {
     const wait = repRetryIn(repCandidates(settings.market.trades, settings.market.rep, Date.now()), (key) => repFailed.get(key), Date.now(), REP_RETRY);
     if (repRetry) clearTimeout(repRetry);
