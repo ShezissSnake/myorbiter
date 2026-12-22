@@ -28,7 +28,7 @@
   });
   const shown = $derived(runs.filter((r) => r.at >= since));
   const sum = $derived(summarize(shown, price));
-  const known = $derived(sum.screens - sum.estimated - sum.unread);
+  const known = $derived(sum.screens - sum.estimated - sum.own - sum.unread);
 
   let open = $state<number | null>(null);
   // The last few sessions first: older ones a click away.
@@ -63,11 +63,12 @@
       <Stat label="Screens an hour" note={`About one every ${Math.round(sum.typical / 60_000)} min`}>{Math.round(sum.screensPerHour * 10) / 10}</Stat>
       <Stat label="Best card every time" tone="dim" note={known ? `${round(sum.bestPerHour - sum.perHour)} an hour more than ${known === sum.screens ? "you got" : "your picks and the average card"}` : `${round(sum.bestPerHour - sum.perHour)} an hour over an average card (which you took isn't known yet)`}><P v={round(sum.bestPerHour)} big dim /></Stat>
     </div>
-    {#if sum.estimated || sum.unread}
+    {#if sum.estimated || sum.own || sum.unread}
       <p class="dim small basis">
         {#if known}Which card you took is known for {known} of {sum.screens} screens.
           {#if sum.estimated}{sum.estimated} more, mostly older history, count as their average card.{/if}
-        {:else}Which card you took isn't known yet for any of these screens, so each counts as its average card.{/if}
+        {:else if !sum.own}Which card you took isn't known yet for any of these screens, so each counts as its average card.{/if}
+        {#if sum.own}{sum.own} count as your own relic's reward, which isn't confirmed as the card you took.{/if}
         {#if sum.unread}{sum.unread} couldn't be read at all and count as an average screen.{/if}
       </p>
     {/if}
