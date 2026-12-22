@@ -259,7 +259,9 @@ export function wishItem(m: Model, unique: string): WishItem | null {
 
 /** Open fissures by era (normal and Steel Path; Omnia takes any relic but a Requiem one). */
 export function openEras(fissures: Fissure[] | null, now = Date.now()): Record<string, Fissure[]> {
-  const out: Record<string, Fissure[]> = {};
+  // No prototype: a tier the game adds is kept by its key, and a key such as "constructor" must not
+  // land on Object's own members.
+  const out: Record<string, Fissure[]> = Object.create(null);
   for (const f of fissures ?? []) {
     if (f.isStorm || Date.parse(f.expiry) <= now) continue;
     (out[f.tier] ??= []).push(f);

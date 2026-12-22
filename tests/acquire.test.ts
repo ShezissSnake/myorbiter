@@ -260,3 +260,30 @@ test("a relay-syndicate weapon costs 100,000 standing for six of them and 125,00
   for (const n of cheap) assert.match(how.get(n)!, /for 100,000 standing/, n);
   for (const n of dear) assert.match(how.get(n)!, /for 125,000 standing/, n);
 });
+
+test("a syndicate the game adds is shown by its name and rank, with no sigil, not filed as a mission drop", async () => {
+  const { syndicateOf } = await import("../src/lib/core/acquire");
+  assert.deepEqual(syndicateOf("Example Covenant, Rank 2: Sworn"), { name: "Example Covenant", vendor: null, title: "Sworn", rank: 2 });
+  assert.deepEqual(syndicateOf("Example Covenant (Quartermaster), Rank 0: Neutral"), { name: "Example Covenant", vendor: "Quartermaster", title: "Neutral", rank: 0 });
+  // Without "Rank N:" in its title an unknown name is no syndicate: an event's, a quest's or a
+  // mission's place has the same "Name, Stage" shape.
+  assert.equal(syndicateOf("Example Covenant, Sworn"), null);
+  assert.equal(syndicateOf("Plague Star Event, Final Stage"), null);
+  assert.equal(syndicateOf("Dark Refractory, Deimos/Recall: Example (Example Quest)"), null);
+  assert.equal(syndicateOf("Operation: Example Event, Stage 2"), null);
+  // A known syndicate keeps its own ranks; an unknown title on it falls back to the number given.
+  assert.equal(syndicateOf("Vox Solaris, Rank 3: Hand")?.rank, 3);
+  assert.equal(syndicateOf("Vox Solaris, Rank 4: Some New Title")?.rank, 4);
+  const NEW = "/Lotus/Powersuits/Example/ExampleFrame";
+  const m = buildModel({ ...bundle(), catalog: [{ uniqueName: NEW, name: "Example Frame", category: "Warframes", masterable: true, components: [
+    part("/Lotus/Types/Recipes/WarframeRecipes/ExampleFrameBlueprint", "Blueprint", "Example Covenant, Rank 4: Sworn"),
+  ] } as CatalogItem, { uniqueName: "/Lotus/Weapons/Example/EventBlade", name: "Example Event Blade", category: "Melee", masterable: true, components: [
+    part("/Lotus/Types/Recipes/Weapons/ExampleEventBladeBlueprint", "Blueprint", "Plague Star Event, Final Stage"),
+  ] } as CatalogItem] });
+  const row = masteryRows(m).find((r) => r.name === "Example Frame")!;
+  assert.equal(row.acq.method, "syndicate");
+  assert.equal(row.acq.icon, null);
+  assert.equal(row.acq.difficulty, 4, "rank 4");
+  assert.match(row.acq.how, /Example Covenant/);
+  assert.equal(masteryRows(m).find((r) => r.name === "Example Event Blade")!.acq.method, "event", "an event's stage stays an event");
+});

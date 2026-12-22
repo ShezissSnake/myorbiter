@@ -57,7 +57,7 @@ export const PAGES: Page[] = [
   { id: "builds", label: "Builds", group: "Progress", icon: { game: "forma" }, hint: "Mod and arcane builds for anything that takes them, in three tiers, and what you're missing for each" },
   { id: "wishlist", label: "Wishlist", group: "Progress", icon: { game: "wishlist" }, hint: "The things you starred, and the quickest way to each missing part: a relic you hold, where to farm one, or what it costs" },
   { id: "inventory", label: "Inventory", group: "Collection", icon: { game: "locker" }, hint: "Everything you own, with what it's worth" },
-  { id: "parts", label: "Prime parts", group: "Collection", icon: { game: "ducats" }, hint: "Every prime part: keep it, sell it, or trade it to Baro for ducats" },
+  { id: "parts", label: "Prime parts", group: "Collection", icon: { game: "ducats" }, hint: "Every prime part: keep it, sell it, or turn it into ducats" },
   { id: "sets", label: "Sets", group: "Collection", icon: { game: "prime-plate" }, hint: "Complete prime sets you could sell, and sets almost done" },
   { id: "mods", label: "Mods", group: "Collection", icon: { game: "endo" }, hint: "Spare mod copies to sell, beyond your best one and one to give away" },
   { id: "arcanes", label: "Arcanes", group: "Collection", icon: { game: "vosfor" }, hint: "Arcanes by price, how close you are to maxing each, and spares to sell or dissolve for Vosfor" },

@@ -259,7 +259,7 @@ test("the Watching column's fissure choice is taken on no trust: a part that isn
   assert.deepEqual(await load(good), good, "a valid one is kept");
   assert.deepEqual((await load({ ...good, kinds: [] })).kinds, ["storm"], "never no kind");
   assert.deepEqual((await load({ ...good, kinds: ["steel", "railjack"] })).kinds, ["storm"], "only the three kinds");
-  assert.deepEqual((await load({ ...good, eras: ["Lith", "Vanguard"] })).eras, [], "only the eras in TIERS");
+  assert.deepEqual((await load({ ...good, eras: ["Lith", "Vanguard"] })).eras, ["Lith"], "only the eras in TIERS, each kept or dropped alone");
   assert.deepEqual((await load({ ...good, missions: ["Capture", null] })).missions, [], "only strings");
   assert.deepEqual((await load({ ...good, missions: Array.from({ length: 41 }, (_, i) => `Mission ${i}`) })).missions, [], "at most 40");
   assert.deepEqual((await load({ ...good, missions: ["M".repeat(61)] })).missions, [], "at most 60 characters each");

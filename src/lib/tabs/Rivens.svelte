@@ -12,7 +12,7 @@
   import { marketUrl, marketWaitLeft } from "../backend";
   import { WAIT_ASKED } from "../core/marketErrors";
   import { tradesFor, type RivenTrade } from "../core/rivens";
-  import { attributeSlug, auctionItemFor, auctionOf, checkedWhen, curseWord, cycleCost, gradeAuction, kuvaSpent, lastCycle, othersLike, parseRiven, priceCheck, rivenTables, rollChoice, cycleKey, searchFor, searchKey, statMarket, unpackListed, unpackPrices, weaponChoices, type MyAuction, type Riven, type RivenAuction, type RivenChange, type RollChoice } from "../core/rivens";
+  import { attributeSlug, auctionItemFor, auctionOf, checkedWhen, curseWord, gradeAuction, KUVA_NOTE, kuvaLine, lastCycle, othersLike, parseRiven, priceCheck, rivenTables, rollChoice, cycleKey, searchFor, searchKey, statMarket, unpackListed, unpackPrices, weaponChoices, type MyAuction, type Riven, type RivenAuction, type RivenChange, type RollChoice } from "../core/rivens";
   import { mkt } from "../marketStore.svelte";
   import { rivens } from "../rivenStore.svelte";
   import { dealOf, estimateListed, estimateRiven, type Estimate } from "../core/rivenModel";
@@ -320,7 +320,7 @@
     f.busy = true;
     f.error = null;
     try {
-      await rivens.sell(made.item, buyout, starting, "", 0, othersLike(meta, r, mine));
+      await rivens.sell(made.item, buyout, starting, "", 0, othersLike(meta, r, mine), { masteryRank: settings.game.masteryRank, patron: mkt.me?.subscription === true });
       delete sell[r.id];
     } catch (e) {
       f.error = errorText(e);
@@ -547,7 +547,7 @@
           {#if r.polarity}<img src="/game/pol/{r.polarity}.png" alt={r.polarity} title={r.polarity} class="pol" />{/if}
           Rank {r.rank}/8 · MR {r.mastery} · {r.rerolls ? `${r.rerolls} cycle${r.rerolls === 1 ? "" : "s"}` : "unrolled"}
         </span>
-        {#if r.rerolls}<span class="meta dim small" title="Kuva its cycles have cost (counting any before it was yours), and what the next cycle costs"><GameIcon name="kuva" size={13} />{kuvaSpent(r.rerolls).toLocaleString("en")} Kuva spent · next roll {cycleCost(r.rerolls).toLocaleString("en")}</span>{/if}
+        {#if r.rerolls}<span class="meta dim small" title={KUVA_NOTE}><GameIcon name="kuva" size={13} />{kuvaLine(r.rerolls)}</span>{/if}
       </div>
       <span class="gcol">
         {@render grade(r.grade, true)}

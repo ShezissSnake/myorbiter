@@ -120,10 +120,12 @@ test("Watching's fissures: a saved choice is taken on no trust, each part fallin
   assert.deepEqual(fissureChoiceOf({ ...ok, kinds: [] }, start).kinds, ["steel"]);
   assert.deepEqual(fissureChoiceOf({ ...ok, kinds: ["normal", "arbitration"] }, start).kinds, ["steel"]);
   assert.deepEqual(fissureChoiceOf({ ...ok, kinds: "normal" }, start).kinds, ["steel"]);
-  // Eras: only TIERS.
-  assert.deepEqual(fissureChoiceOf({ ...ok, eras: ["Axi", "Vanguard"] }, start).eras, []);
+  // Eras: only TIERS, each one apart, so an era this version doesn't offer drops alone.
+  assert.deepEqual(fissureChoiceOf({ ...ok, eras: ["Axi", "Vanguard"] }, start).eras, ["Axi"]);
+  assert.deepEqual(fissureChoiceOf({ ...ok, eras: ["Neo", "VoidT9", 7, null, "Lith"] }, start).eras, ["Lith", "Neo"]);
   assert.deepEqual(fissureChoiceOf({ ...ok, eras: ["axi"] }, start).eras, []);
   assert.deepEqual(fissureChoiceOf({ ...ok, eras: { 0: "Axi" } }, start).eras, []);
+  assert.deepEqual(fissureChoiceOf({ ...ok, eras: Array.from({ length: 41 }, () => "Axi") }, start).eras, [], "a list too long to be one this version wrote");
   // Missions: strings only, at most 40, each at most 60 characters.
   assert.deepEqual(fissureChoiceOf({ ...ok, missions: ["Capture", 7] }, start).missions, []);
   assert.deepEqual(fissureChoiceOf({ ...ok, missions: Array.from({ length: 41 }, (_, i) => `M${i}`) }, start).missions, []);

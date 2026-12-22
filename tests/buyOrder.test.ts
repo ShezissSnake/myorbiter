@@ -92,6 +92,24 @@ test("with no room under the 100, counting buy orders, nothing is sent and the f
   assert.equal(mkt.buyBlock, null);
 });
 
+test("a patron's account has no 100-order limit: the room is never used up and the form isn't held", async () => {
+  const was = mkt.account;
+  try {
+    mkt.account = { linked: true, backing: "keyring", profile: { ...(me as object), subscription: true } as never, error: null };
+    onSite = () => [...sells(140), ...buys(3)];
+    await mkt.refresh();
+    assert.equal(mkt.room, Infinity);
+    openForm();
+    assert.equal(mkt.buyBlock, null);
+    // The same account read as an ordinary one: held at 100.
+    mkt.account = { linked: true, backing: "keyring", profile: { ...(me as object), subscription: false } as never, error: null };
+    assert.equal(mkt.room, 0);
+    assert.match(mkt.buyBlock ?? "", /100 orders/);
+  } finally {
+    mkt.account = was;
+  }
+});
+
 test("after a start, nothing is posted before the orders were read once", async () => {
   mkt.ordersAt = null;
   market.create = (async () => {

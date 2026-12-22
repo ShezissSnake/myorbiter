@@ -75,6 +75,13 @@ test("the wishlist puts what you can crack for right now first (Omnia counts for
   assert.deepEqual(crackableNow(rhino, openEras([f("Omnia")])), ["Axi R1"]);
   assert.deepEqual(crackableFirst([none, rhino], openEras([f("Axi")])).map((w) => w.c.unique), [RHINO, "/Other"]);
   assert.deepEqual(crackableFirst([none, rhino], openEras([])).map((w) => w.c.unique), ["/Other", RHINO], "otherwise in the order you starred them");
+  // A tier the game adds is kept by its key, whatever the key; one named like an Object member
+  // neither throws nor counts for a relic's era.
+  const odd = openEras([f("constructor"), f("__proto__"), f("toString"), f("Axi")]);
+  assert.deepEqual(Object.keys(odd).sort(), ["Axi", "__proto__", "constructor", "toString"]);
+  assert.equal(odd.constructor.length, 1);
+  assert.deepEqual(crackableNow(rhino, odd), ["Axi R1"]);
+  assert.deepEqual(crackableNow(rhino, openEras([f("constructor")])), []);
 });
 
 // What a wished item says about being ready to build is what Foundry and Mastery say for it: one

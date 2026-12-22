@@ -37,14 +37,17 @@ test("Omni matches every polarity but Umbra; Umbra slots match only Umbra mods",
   assert.equal(drainIn(16, "umbra", "universal"), 20);
 });
 
-test("rank: 30; Kuva, Tenet, Coda and Paracesis two more a Forma to 40; Necramechs 40", () => {
+test("rank: 30; Kuva, Tenet, Coda and Paracesis two more a Forma to 40; Necramechs 30 and two more a Forma", () => {
   assert.equal(rankWith(item(P.braton), "primary", 5), 30);
   assert.equal(rankWith(item(P.bramma), "primary", 0), 30);
   assert.equal(rankWith(item(P.bramma), "primary", 3), 36);
   assert.equal(rankWith(item(P.bramma), "primary", 9), 40);
   assert.equal(rankWith({ name: "Paracesis" }, "melee", 5), 40);
   assert.equal(rankWith({ name: "Tenet Arca Plasmor" }, "primary", 1), 32);
-  assert.equal(rankWith(item(P.voidrig), "necramech", 0), 40);
+  assert.equal(rankWith(item(P.voidrig), "necramech", 0), 30);
+  assert.equal(rankWith(item(P.voidrig), "necramech", 3), 36);
+  assert.equal(rankWith(item(P.voidrig), "necramech", 5), 40);
+  assert.equal(rankWith(item(P.voidrig), "necramech", 9), 40);
   assert.equal(slotLayout("necramech").mods, 12);
   assert.equal(slotLayout("warframe").aura, true);
   assert.equal(slotLayout("melee").stance, true);
@@ -183,14 +186,17 @@ test("Kuva weapons: Forma also add capacity, two ranks each, to five", () => {
   assert.ok(t.reasons.some((r) => /Rank 40 needs five Forma/.test(r)));
 });
 
-test("Necramechs count all twelve slots at rank 40", () => {
+test("Necramechs count all twelve slots, from rank 30 and two more a Forma", () => {
   const mods = Array.from({ length: 12 }, () => P.necramechVitality);
   const t = capacityOf(build(P.voidrig, mods), item(P.voidrig), CAT);
-  // 14 each: one on the Vazarin slot (7), eleven blank (154): 161 > 80.
-  assert.equal(t.rank, 40);
+  // 14 each: one on the Vazarin slot (7), eleven blank (154): 161 > 80. Forma raise the rank.
+  assert.ok(t.rank >= 30 && t.rank <= 40, `rank counted ${t.rank}`);
+  assert.ok(t.reasons.some((r) => /Rank 40 needs five Forma/.test(r)));
   assert.equal(t.slots.length, 12);
   assert.equal(t.tier, "high");
-  assert.equal(capacityOf(build(P.voidrig, [P.necramechVitality, P.necramechVitality]), item(P.voidrig), CAT).tier, "low");
+  const few = capacityOf(build(P.voidrig, [P.necramechVitality, P.necramechVitality]), item(P.voidrig), CAT);
+  assert.equal(few.tier, "low");
+  assert.equal(few.rank, 30, "a Necramech without Forma is rank 30");
 });
 
 test("a build that can't fit says by how much; unknown mods are left out and said", () => {

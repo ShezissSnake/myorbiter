@@ -177,7 +177,7 @@
             <Thumb file={model.imageOf(x.name)} size={22} />
             <span class="nmw"><span class="nm" class:done={!x.needed && x.parentMastered}>{x.name}</span>{#if x.needed}<span class="tag warn">need</span>{/if}</span>
             <span class="pc"><P v={x.price} /></span>
-            <span class="pc dc" title="{x.rarity ? `${x.rarity}: ` : ''}ducats at Baro's kiosks"><P v={x.ducats} d dim /></span>
+            <span class="pc dc" title="{x.rarity ? `${x.rarity}: ` : ''}ducats at a Ducat Kiosk"><P v={x.ducats} d dim /></span>
           </li>
         {/each}
       </ul>
@@ -196,7 +196,7 @@
     <h3 class="rc-name" title={c.name}>{c.name}</h3>
     <div class="rc-val">
       {#if c.price != null}<span title={c.priceIsYours ? "What a Forma Blueprint is worth to you (Settings → Fissures)" : cards?.prices?.[c.name] != null ? "Its price on warframe.market, as TennoScope's overlay shows it" : "Its daily median on warframe.market"}><P v={c.price} /></span>{:else}<span class="dim small" title="Not traded on warframe.market">no price</span>{/if}
-      {#if c.ducats}<span title="Ducats at Baro's kiosks"><P v={c.ducats} d /></span>{/if}
+      {#if c.ducats}<span title="Ducats at a Ducat Kiosk"><P v={c.ducats} d /></span>{/if}
     </div>
     <div class="rc-marks">
       {#if yours.has(c.name)}<span class="tag" title="The game's log names this as your own relic's reward">your relic</span>{/if}
@@ -293,7 +293,7 @@
               <td class="dim small from">{#each x.from as f, j (j)}{j ? ", " : ""}<span class="rl" style:--tint={eraTint(f)} use:info={relicOf(f)}>{#if relicIcon(f)}<GameIcon name={relicIcon(f)!} size={14} />{/if}{f}</span>{/each}</td>
               {#if anyHeld}<td class="dim right">{x.owned || ""}</td>{/if}
               <td class="right"><P v={x.price} /></td>
-              <td class="right dc" title={x.rarity && x.ducats ? `${x.rarity}: ducats at Baro's kiosks` : undefined}><P v={x.ducats || null} d dim /></td>
+              <td class="right dc" title={x.rarity && x.ducats ? `${x.rarity}: ducats at a Ducat Kiosk` : undefined}><P v={x.ducats || null} d dim /></td>
             </tr>
           {/each}
         </tbody>
@@ -317,7 +317,7 @@
     <p class="sum small">
       <span>{history.length} mission{history.length === 1 ? "" : "s"}{fissureCount ? ` · ${fissureCount} fissure${fissureCount === 1 ? "" : "s"}` : ""}</span>
       {#if sessionValue}<span title="What the rewards you took sell for, at daily median prices"><P v={sessionValue} /></span>{/if}
-      {#if sessionDucats}<span title="What they'd fetch from Baro, in ducats"><GameIcon name="ducats" size={13} />{sessionDucats.toLocaleString("en")}</span>{/if}
+      {#if sessionDucats}<span title="What they'd fetch at a Ducat Kiosk, in ducats"><GameIcon name="ducats" size={13} />{sessionDucats.toLocaleString("en")}</span>{/if}
       {#if sessionForGear.length}<span class="gold" title={`Parts of gear you haven't built or mastered: ${sessionForGear.map((x) => x.name).join(", ")}`}>{sessionForGear.length} toward gear you haven't built</span>{/if}
       <span class="dim" class:near={!!capWord} title="Void Traces you hold (as of the last inventory read) and the most you can: past the cap, a crack's traces are lost"><GameIcon name="void-traces" size={13} />{traces.toLocaleString("en")}{cap != null ? ` / ${cap.toLocaleString("en")}` : ""} traces{capWord ? ` · ${capWord}` : ""}</span>
     </p>

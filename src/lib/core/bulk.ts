@@ -10,6 +10,7 @@ import { ANTIVIRUS_MOD, arcaneRows, copiesForRank, inventoryRows, LICH_KEEP_ALL,
 import { allOn, CATEGORY_WORD, LICH_FAMILIES, minimumFor, rulesV2, SPARE_CATEGORIES, type MinByCategory, type ModFamily, type PlanRules, type ResourceFamily, type SpareCategory, type SparesRules } from "./sparesRules";
 import { baseId, gearSetParts } from "./model";
 import { packValues, spareArcanes, vosforWorth } from "./vosfor";
+import { legendaryArcaneShort, LEGENDARY_ARCANE_MR, RIVEN_MR, rivenShort, SAME_ITEM_LIMIT } from "./tradeRules";
 
 export type BulkKind = "set" | "arcane" | "mod" | "part" | "imprint" | "other";
 
@@ -196,15 +197,24 @@ export function setFromYourRelics(m: Model, unique: string): boolean {
 /** A mod family in a plan line's rule, short: "Requiem 5", "Primed 2". */
 const FAMILY_WORD: Record<ModFamily, string> = { primed: "Primed", galvanized: "Galvanized", augment: "Augments", stance: "Stances", requiem: "Requiem", antivirus: "Antivirus" };
 export const NEVER_WHY = "On your never-sell list (Sell spares): Sell again puts it back";
-const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+/**
+ * A target the player's Mastery Rank can't trade yet (`short`, from tradeRules.ts): held back with
+ * the rule in its words. A listing of yours for it is left as you listed it.
+ */
+function rankHold(short: string | null, need: number, rule: string): Pick<SellTarget, "hold" | "rule" | "ruleText"> {
+  return short ? { hold: { why: `${short.charAt(0).toUpperCase()}${short.slice(1)}: kept until then`, takeDown: false }, rule, ruleText: `Mastery Rank ${need}` } : {};
+}
+const plural =(n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
 /**
  * What your collection says should be on sale, under the choices on Sell spares (settings.market.
  * spares; the old switches are read as their migration). Every category keeps what its rules
  * keep; a thing on the never-sell list is held back (with warframe.market's item list to know it
  * by). `drops`: what you got of each part lately (core/drops.ts), for which parts wait for a set.
+ * `masteryRank`: the player's, when known; under what trading a Legendary arcane or a riven takes
+ * (tradeRules.ts), those are held back.
  */
-export function sellTargets(m: Model, rules: PlanRules, advice: DucatOptions, index: MarketIndex | null = null, sell?: SellChoices, drops: ReadonlyMap<string, number> = new Map()): SellTarget[] {
+export function sellTargets(m: Model, rules: PlanRules, advice: DucatOptions, index: MarketIndex | null = null, sell?: SellChoices, drops: ReadonlyMap<string, number> = new Map(), masteryRank: number | null = null): SellTarget[] {
   const r = rulesV2(rules);
   const out: SellTarget[] = [];
   const rate = advice.platPerDucat;
@@ -225,7 +235,7 @@ export function sellTargets(m: Model, rules: PlanRules, advice: DucatOptions, in
           rule: "prime.set",
           ruleText: "Spare set",
         };
-        // Worth more traded to Baro, part by part, than sold for platinum (or close to it): kept for
+        // Worth more sold for ducats, part by part, than sold for platinum (or close to it): kept for
         // ducats. The whole set's price against every part's ducats, at your rate.
         const asDucats = s.ducatsKnown === false ? "A part's ducat value isn't known: kept until it can be weighed against its ducats" : ducatsWin(s.setPrice, s.ducats, advice);
         if (asDucats) Object.assign(set, { hold: { why: asDucats, takeDown: true }, rule: "prime.ducats", ruleText: s.ducatsKnown === false ? "Ducats unknown" : "Ducats" });
@@ -250,7 +260,7 @@ export function sellTargets(m: Model, rules: PlanRules, advice: DucatOptions, in
         let why = build ? `${p.quantity} held, ${build} kept to build ${p.parentName}` : `${p.quantity} held, ${p.parentName} ${p.parentMastered ? "mastered" : "built"}`;
         if (p.saving) why = `${why}, ${savedLine(p.forSet, p.saving)}`;
         const part: SellTarget = { kind: "part", cat: "prime", name: p.name, unique: null, rank: null, quantity: n, why: keepN > p.keep ? `${why}, ${keepN} kept in all` : why, rule: keepN ? "prime.keep" : "prime.part", ruleText: keepN ? `Keep ${keepN}` : "Spare part" };
-        // Better traded to Baro: kept for ducats, and a listing of yours for it comes down. Not worth a
+        // Better sold for ducats: kept for ducats, and a listing of yours for it comes down. Not worth a
         // trade, or slow and close to its ducats: not listed, but a listing you made stays.
         const asDucats = ducatsWin(p.price, p.ducats, advice);
         const d = decide(p.price, p.ducats, p.tradesPerDay, advice, n);
@@ -289,10 +299,12 @@ export function sellTargets(m: Model, rules: PlanRules, advice: DucatOptions, in
     for (const a of rows) {
       if (!a.tradable || dissolve.has(a.name)) continue;
       if (!r.arcanes.legendary && a.rarity === "Legendary") continue;
+      // Trading a Legendary arcane takes Mastery Rank 11 (the wiki's Trading page, Update 36).
+      const low = a.rarity === "Legendary" ? rankHold(legendaryArcaneShort(masteryRank), LEGENDARY_ARCANE_MR, "arcanes.rank") : {};
       const extra = Math.max(0, a.maxedCopies - k);
-      if (extra > 0) out.push({ kind: "arcane", cat: "arcanes", name: a.name, unique: a.unique, rank: a.maxRank, quantity: extra, why: `${a.maxedCopies} maxed, ${k === 1 ? "one" : k} kept`, rule: "arcanes.maxed", ruleText: `Keep ${k} maxed` });
+      if (extra > 0) out.push({ kind: "arcane", cat: "arcanes", name: a.name, unique: a.unique, rank: a.maxRank, quantity: extra, why: `${a.maxedCopies} maxed, ${k === 1 ? "one" : k} kept`, rule: "arcanes.maxed", ruleText: `Keep ${k} maxed`, ...low });
       const unranked = r.arcanes.which === "any" ? arcaneUnrankedSpare(a, k) : 0;
-      if (unranked > 0) out.push({ kind: "arcane", cat: "arcanes", name: a.name, unique: a.unique, rank: 0, quantity: unranked, why: `${a.unranked} unranked, ${a.copies} copies in all: ${k * a.needed} kept for ${plural(k, "maxed one")}`, rule: "arcanes.any", ruleText: "Spare copies" });
+      if (unranked > 0) out.push({ kind: "arcane", cat: "arcanes", name: a.name, unique: a.unique, rank: 0, quantity: unranked, why: `${a.unranked} unranked, ${a.copies} copies in all: ${k * a.needed} kept for ${plural(k, "maxed one")}`, rule: "arcanes.any", ruleText: "Spare copies", ...low });
     }
   }
 
@@ -396,6 +408,8 @@ export function sellTargets(m: Model, rules: PlanRules, advice: DucatOptions, in
         each: row.price,
         rule: cat === "relics" ? (extra ? "relics.keep" : anyway ? "relics.crackToo" : "relics.crack") : `${cat}.${family ?? "spare"}`,
         ruleText,
+        // Rivens, veiled ones too, trade only at Mastery Rank 8 (the wiki's Trading page).
+        ...(family === "veiled" ? rankHold(rivenShort(masteryRank), RIVEN_MR, "resources.rank") : {}),
       });
     }
   }
@@ -454,7 +468,7 @@ export function sparesPreview(c: PreviewContext, rules: SparesRules): SparesTall
   const out = emptyTally();
   const m = c.model;
   const seen = new Set<string>();
-  for (const t of sellTargets(m, allOn(rules), c.advice, c.index, c.sell, c.drops)) {
+  for (const t of sellTargets(m, allOn(rules), c.advice, c.index, c.sell, c.drops, c.masteryRank ?? null)) {
     if (t.hold) continue;
     const cat = catOfTarget(t);
     const it = c.index ? resolve(c.index, t) : null;
@@ -499,7 +513,7 @@ export function planTally(actions: BulkAction[]): SparesTally {
  */
 /**
  * What a prime part, or a prime set (every part in it), is worth to you as ducats, in platinum at
- * your rate; null for anything else. A listing at or under it is better traded to Baro.
+ * your rate; null for anything else. A listing at or under it is better sold for ducats.
  */
 export function ducatWorth(m: Model, it: MarketItem, platPerDucat: number): number | null {
   if (!(platPerDucat > 0)) return null;
@@ -515,7 +529,7 @@ export function ducatWorth(m: Model, it: MarketItem, platPerDucat: number): numb
 
 /**
  * Platinum has to beat a prime part's or set's ducats clearly to be worth a trade: by a fifth of
- * their worth and at least 2p. Close to its ducats, it goes to Baro (no buyer to wait for, no
+ * their worth and at least 2p. Close to its ducats, it goes for ducats (no buyer to wait for, no
  * trade to spend).
  */
 export const DUCAT_EDGE = 0.2;
@@ -651,6 +665,11 @@ export const actionItemId = (a: BulkAction): string | null => (a.type === "skip"
 /** warframe.market's cap on how many orders one account can have up at once. */
 export const LISTING_LIMIT = 100;
 /**
+ * The orders an account may have up at once: 100, or no limit for a patron ("Only patrons can have
+ * more than 100 orders at once."), told by `subscription` on the signed-in profile.
+ */
+export const orderLimit = (me: Pick<Me, "subscription"> | null | undefined): number => (me?.subscription === true ? Infinity : LISTING_LIMIT);
+/**
  * Why a one-item form (the listing form, the buy form) sends nothing with no room left: the 100
  * hold sell listings and buy orders together, so both are counted. The form adds what to do.
  */
@@ -680,7 +699,7 @@ export interface BulkContext {
   paused: Record<string, boolean>;
   /** Orders that aren't sell listings (buy orders): they count toward the limit too. */
   otherOrders?: number;
-  /** Defaults to LISTING_LIMIT. */
+  /** The account's order limit (orderLimit): Infinity for a patron. Defaults to LISTING_LIMIT. */
   limit?: number;
   /** Which veiled rivens and relics count as spare (see SellChoices). */
   sell?: SellChoices;
@@ -963,7 +982,37 @@ export function bulkPlan(c: BulkContext, rules: PlanRules, targets: SellTarget[]
       actions.push({ type: "skip", kind, name: it.name, itemId: it.id, rank: it.maxRank != null ? (o.rank ?? 0) : null, subtype: o.subtype, quantity: o.quantity, each: o.platinum, why: `${upper(rule.kept)} would be kept: ${AS_LISTED}`, ...where, ...PLAN_RULE.listed });
     }
   }
-  return fitLimit(c, managed, actions, r.priority ?? "plat");
+  return fitLimit(c, managed, fitSameItem(c, actions), r.priority ?? "plat");
+}
+
+/**
+ * warframe.market takes at most 3 orders for one item ("You can't create more than 3 orders for the
+ * same item."): a relic at four refinements, or a mod at several ranks, is more. Your listings of
+ * it that stay (hidden ones, ones left alone and starred sculptures included) take their places
+ * first; the new ones worth the most fill what is left, and the rest are left out. Nothing of yours
+ * comes down for this rule. Buy orders aren't counted: the plan knows them only as a number.
+ */
+export function fitSameItem(c: Pick<BulkContext, "orders">, actions: BulkAction[]): BulkAction[] {
+  const removed = new Set(actions.flatMap((a) => (a.type === "remove" ? [a.order.id] : [])));
+  const up = new Map<string, number>();
+  for (const o of c.orders) if (!removed.has(o.id)) up.set(o.itemId, (up.get(o.itemId) ?? 0) + 1);
+  const creates = new Map<string, Extract<BulkAction, { type: "create" }>[]>();
+  for (const a of actions) if (a.type === "create") creates.set(a.item.id, [...(creates.get(a.item.id) ?? []), a]);
+  const drop = new Map<BulkAction, string>();
+  for (const [id, list] of creates) {
+    const listed = up.get(id) ?? 0;
+    const room = Math.max(0, SAME_ITEM_LIMIT - listed);
+    if (list.length <= room) continue;
+    const kept = [...list].sort((a, b) => b.quantity * b.platinum - a.quantity * a.platinum).slice(0, room);
+    const taken = [listed ? `${listed} listing${listed === 1 ? "" : "s"} of yours` : "", kept.length ? `${kept.length} new one${kept.length === 1 ? "" : "s"} worth more` : ""].filter(Boolean).join(" and ");
+    for (const a of list) if (!kept.includes(a)) drop.set(a, `warframe.market takes ${SAME_ITEM_LIMIT} orders at most for one item: ${taken} take${listed + kept.length === 1 ? "s" : ""} the places`);
+  }
+  if (!drop.size) return actions;
+  return actions.map((a) => {
+    const why = a.type === "create" ? drop.get(a) : undefined;
+    if (a.type !== "create" || why == null) return a;
+    return { type: "skip", kind: a.kind, name: a.item.name, itemId: a.item.id, rank: a.rank, subtype: a.subtype, quantity: a.quantity, each: a.platinum, why, cat: a.cat, family: a.family, rule: "plan.sameItem", ruleText: `${SAME_ITEM_LIMIT} of one item` };
+  });
 }
 
 const upper = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
@@ -1001,6 +1050,8 @@ export interface SpareContext {
    * choices.
    */
   platform?: string | null;
+  /** The player's Mastery Rank, when known: Legendary arcanes and rivens need a rank to trade (tradeRules.ts). */
+  masteryRank?: number | null;
 }
 
 export interface ProvenSpare {
@@ -1118,9 +1169,14 @@ export function provenSpare(c: SpareContext, kind: BulkKind, it: MarketItem, ran
  * most often (trades a day, worth breaking ties): the rest of the new ones are left out, and the
  * rest of your existing ones in the ticked categories make way. Listings you set to be left
  * alone, hidden ones and ones outside the ticked categories are never moved: they just take a slot.
+ * A listing comes down only to make room for a new one that wins, one for each new one kept at
+ * most, the cheapest first: an account over the limit (a patron's read as an ordinary one, say)
+ * never loses more listings than the plan puts up, and with nothing new to list keeps every
+ * listing. A patron has no limit (`c.limit`, orderLimit).
  */
 export function fitLimit(c: BulkContext, managed: (it: MarketItem) => boolean, actions: BulkAction[], priority: BulkRules["priority"] = "plat"): BulkAction[] {
   const limit = c.limit ?? LISTING_LIMIT;
+  if (!(limit < Infinity)) return actions;
   const removed = new Set(actions.flatMap((a) => (a.type === "remove" ? [a.order.id] : [])));
   const updates = new Map(actions.flatMap((a) => (a.type === "update" ? [[a.order.id, a] as const] : [])));
 
@@ -1145,9 +1201,13 @@ export function fitLimit(c: BulkContext, managed: (it: MarketItem) => boolean, a
   if (flexible.length <= room) return actions;
 
   const byTrades = priority === "trades";
-  const keep = new Set([...flexible].sort((a, b) => (byTrades ? b.trades - a.trades : 0) || b.value - a.value).slice(0, room));
+  const ranked = [...flexible].sort((a, b) => (byTrades ? b.trades - a.trades : 0) || b.value - a.value);
+  const keep = new Set(ranked.slice(0, room));
   const dropCreates = new Set(flexible.filter((f) => !keep.has(f) && f.create).map((f) => f.create!));
-  const dropOrders = new Map(flexible.filter((f) => !keep.has(f) && f.order).map((f) => [f.order!.id, f] as const));
+  // One comes down for each new one kept at most, the lowest ranked first: with none kept, none
+  // (they would make room for nothing), and an account far over the limit loses no more than that.
+  const madeFor = ranked.filter((f) => keep.has(f) && f.create).length;
+  const dropOrders = new Map(ranked.filter((f) => !keep.has(f) && f.order).reverse().slice(0, madeFor).map((f) => [f.order!.id, f] as const));
 
   const out: BulkAction[] = [];
   for (const a of actions) {

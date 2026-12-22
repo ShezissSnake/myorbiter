@@ -168,7 +168,7 @@ export function bestCopy(gear: GearCopy[] | null, path: string): GearCopy | null
 }
 
 /** The mod families whose words in availability() name where they are got (Primed: "from Baro Ki'Teer"). */
-const FAMILY_WITH_SOURCE: ReadonlySet<AvailabilityRule> = new Set(["primed", "umbral", "galvanized", "corrupted", "augment", "drift", "nightwave", "conclave"]);
+const FAMILY_WITH_SOURCE: ReadonlySet<AvailabilityRule> = new Set(["dailyTribute", "primed", "umbral", "galvanized", "corrupted", "augment", "drift", "nightwave", "conclave"]);
 
 /**
  * Where a mod or arcane is got, as MyOrbiter knows it: its best drop (the item data keeps up to
@@ -186,7 +186,8 @@ export function whereFrom(c: CatalogItem): string | null {
 /** Where a mod or arcane comes from, shortly, and its price; one with no known source says so. */
 function howToGet(m: Model, c: CatalogItem): string {
   const where = whereFrom(c);
-  const price = m.price(c.name);
+  // A Daily Tribute mod can't be traded: no price to show.
+  const price = availability(c).rule === "dailyTribute" ? null : m.price(c.name);
   const priced = price != null ? `about ${Math.round(price)} platinum on warframe.market` : "";
   if (where) return `${[where, priced].filter(Boolean).join("; or ")}.`;
   return priced ? `No source known to MyOrbiter; ${priced}.` : "No source known to MyOrbiter.";
