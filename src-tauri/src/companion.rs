@@ -15,6 +15,7 @@ use serde::Serialize;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -47,8 +48,12 @@ struct Proc {
 
 #[derive(Default)]
 pub struct Companion {
-    /// The TennoScope inside this build of MyOrbiter, if it carries one.
+    /// Where the TennoScope inside this build of MyOrbiter is expected, even while the file isn't
+    /// there (an antivirus may have removed it): `find_binary` looks at the file each time, so a
+    /// copy restored later is found without restarting MyOrbiter.
     bundled: Mutex<Option<PathBuf>>,
+    /// The last look found the expected copy missing (see `bundled_gone`), so the log says it once.
+    bundled_gone_logged: AtomicBool,
     /// The program you chose in Settings, if any, and the file that keeps it (see `set_custom`).
     /// It lives here, not in the page's settings: the page can ask to change it, but can't make
     /// MyOrbiter start a program by naming it in a request.
@@ -222,6 +227,25 @@ fn signal_of(_: &std::process::ExitStatus) -> Option<i32> {
     None
 }
 
+/// What the player is told when no TennoScope is found and none is expected inside this build.
+const NOT_FOUND: &str = "TennoScope wasn't found. Choose it in Settings, TennoScope, Program.";
+
+/// What the player is told when the TennoScope inside MyOrbiter is gone from where it was installed.
+pub fn missing_message(path: &Path) -> String {
+    format!(
+        "The TennoScope inside MyOrbiter is missing: {}. An antivirus may have removed it. Restore it from the antivirus's quarantine or allow it, then reopen MyOrbiter, or reinstall MyOrbiter.",
+        path.display()
+    )
+}
+
+/// The expected copy inside MyOrbiter when it is gone: the file isn't there but its folder is (the
+/// notices and the OCR data written beside it stay when an antivirus takes only the program). A
+/// build that carries no copy has no such folder, so it isn't reported as missing.
+fn bundled_gone_at(expected: Option<&Path>) -> Option<&Path> {
+    let expected = expected?;
+    (!expected.is_file() && expected.parent().is_some_and(Path::is_dir)).then_some(expected)
+}
+
 /// How long `stop` waits for TennoScope to be gone after asking it to stop.
 const STOP_WAIT: std::time::Duration = std::time::Duration::from_secs(3);
 
@@ -237,6 +261,12 @@ pub struct Status {
     pub custom: Option<String>,
     /// That program is the one inside MyOrbiter.
     pub bundled: bool,
+    /// Where the TennoScope inside MyOrbiter is expected (none when MyOrbiter couldn't tell its own
+    /// folder), whether or not the file is there.
+    pub bundled_path: Option<String>,
+    /// Nothing was found, no program is chosen in Settings, and the copy inside MyOrbiter is gone
+    /// from a folder that is still there: most likely removed after the install.
+    pub bundled_missing: bool,
     /// TennoScope runs on this system (not on macOS).
     pub supported: bool,
     pub running: bool,
@@ -856,9 +886,42 @@ pub fn set_opaque_overlay(on: bool) {
 const HAND_OFF: Duration = Duration::from_secs(3);
 
 impl Companion {
-    /// Notes the TennoScope inside this build (from its resource folder), if it carries one.
+    /// Notes where the TennoScope inside this build is expected (in its resource folder), kept even
+    /// when the file isn't there: it may be restored later (`bundled_gone`).
     pub fn set_bundled(&self, path: Option<PathBuf>) {
-        *lock(&self.bundled) = path.filter(|p| p.is_file());
+        *lock(&self.bundled) = path;
+        self.bundled_gone();
+    }
+
+    /// Where the copy inside MyOrbiter is expected, if it is gone (`bundled_gone_at`). The log says
+    /// so once when it goes missing, and once when it is back.
+    fn bundled_gone(&self) -> Option<PathBuf> {
+        let expected = lock(&self.bundled).clone();
+        let gone = bundled_gone_at(expected.as_deref()).map(Path::to_path_buf);
+        if self.bundled_gone_logged.swap(gone.is_some(), Ordering::Relaxed) != gone.is_some() {
+            match (&gone, &expected) {
+                (Some(p), _) => log::warn!(target: "myorbiter::tennoscope", "the TennoScope inside MyOrbiter is missing at {}", p.display()),
+                (None, Some(p)) => log::info!(target: "myorbiter::tennoscope", "the TennoScope inside MyOrbiter is back at {}", p.display()),
+                (None, None) => {}
+            }
+        }
+        gone
+    }
+
+    /// The status's `bundled_path` and `bundled_missing`, given whether any TennoScope was found.
+    fn bundled_view(&self, found: bool) -> (Option<String>, bool) {
+        let path = lock(&self.bundled).as_ref().map(|p| p.display().to_string());
+        let chosen = lock(&self.custom).as_deref().map(str::trim).is_some_and(|c| !c.is_empty());
+        (path, !found && !chosen && self.bundled_gone().is_some())
+    }
+
+    /// The error for no TennoScope found: the missing-copy message when the copy inside MyOrbiter
+    /// is gone and no program is chosen, else the one that points to Settings.
+    fn not_found(&self) -> String {
+        match self.bundled_gone() {
+            Some(p) if self.bundled_view(false).1 => missing_message(&p),
+            _ => NOT_FOUND.into(),
+        }
     }
 
     /// Reads the program chosen in Settings from `file` (MyOrbiter's config folder), written only
@@ -929,6 +992,7 @@ impl Companion {
             }
         }
         let found = self.binary();
+        let (bundled_path, bundled_missing) = self.bundled_view(found.is_some());
         let running = !live.is_empty() || started.is_some();
         let report = read_report(&live);
         {
@@ -941,6 +1005,8 @@ impl Companion {
         }
         Status {
             binary: found.as_ref().map(|(p, _)| p.display().to_string()),
+            bundled_path,
+            bundled_missing,
             custom: lock(&self.custom).clone(),
             bundled: found.is_some_and(|(_, b)| b),
             supported: SUPPORTED,
@@ -973,7 +1039,7 @@ impl Companion {
                     return Ok(self.status());
                 }
             }
-            let (bin, bundled) = self.binary().ok_or("TennoScope wasn't found. Choose it in Settings, TennoScope, Program.")?;
+            let (bin, bundled) = self.binary().ok_or_else(|| self.not_found())?;
             let mut child = match launch(&bin, bundled).arg("--background").spawn() {
                 Ok(child) => child,
                 Err(e) => {
@@ -1019,7 +1085,7 @@ impl Companion {
 
     /// Opens TennoScope's own window: a running TennoScope raises it, otherwise it starts normally.
     pub fn show(&self) -> Result<(), String> {
-        let (bin, bundled) = self.binary().ok_or("TennoScope wasn't found. Choose it in Settings, TennoScope, Program.")?;
+        let (bin, bundled) = self.binary().ok_or_else(|| self.not_found())?;
         log::info!(target: "myorbiter::tennoscope", "asked to open TennoScope's window");
         let mut child = launch(&bin, bundled)
             .spawn()
@@ -1039,7 +1105,7 @@ impl Companion {
         if running().is_empty() {
             return Err("TennoScope isn't running.".into());
         }
-        let (bin, bundled) = self.binary().ok_or("TennoScope wasn't found. Choose it in Settings, TennoScope, Program.")?;
+        let (bin, bundled) = self.binary().ok_or_else(|| self.not_found())?;
         let mut child = launch(&bin, bundled)
             .arg(arg)
             .spawn()
@@ -1381,6 +1447,47 @@ mod tests {
         assert_eq!(find_binary(Some(me.to_str().unwrap()), None), None, "a program that isn't TennoScope is never started");
         // No path set: the one inside MyOrbiter comes first.
         assert_eq!(find_binary(None, Some(&me)), Some(me));
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_missing_bundled_copy_is_told_from_a_build_without_one_and_found_again_once_restored() {
+        let dir = std::env::temp_dir().join(format!("myorbiter-bundled-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let expected = dir.join("tennoscope").join(PROCESS);
+        let c = Companion::default();
+        c.set_bundled(Some(expected.clone()));
+        let path = |c: &Companion| lock(&c.bundled).clone();
+        assert_eq!(path(&c), Some(expected.clone()), "the expected path is kept though the file isn't there");
+        // A build that carries no copy: no folder, so nothing is said to be missing, and the old message stays.
+        assert_eq!(c.bundled_gone(), None);
+        assert_eq!(c.not_found(), NOT_FOUND);
+        // The folder is there (its notices stayed), the program isn't: removed after the install.
+        fs::create_dir_all(expected.parent().unwrap()).unwrap();
+        fs::write(expected.parent().unwrap().join("NOTICE.md"), b"").unwrap();
+        assert_eq!(c.bundled_gone(), Some(expected.clone()));
+        let said = c.not_found();
+        assert_eq!(said, missing_message(&expected));
+        assert!(said.contains(expected.to_str().unwrap()) && said.contains("antivirus") && said.contains("quarantine") && said.contains("reinstall"), "{said}");
+        assert!(!said.contains("Choose it in Settings"), "{said}");
+        assert_eq!(c.bundled_view(false), (Some(expected.display().to_string()), true));
+        assert_eq!(c.bundled_view(true), (Some(expected.display().to_string()), false), "another TennoScope was found: nothing is missing");
+        // A path chosen in Settings that stopped working is the player's own to fix: the old message.
+        *lock(&c.custom) = Some("/definitely/not/here/tennoscope".into());
+        assert_eq!(c.not_found(), NOT_FOUND);
+        assert!(!c.bundled_view(false).1);
+        *lock(&c.custom) = None;
+        // Restored while MyOrbiter runs: found with no new set_bundled call, and no longer missing.
+        fs::write(&expected, b"").unwrap();
+        assert_eq!(find_binary(None, path(&c).as_deref()), Some(expected.clone()));
+        assert_eq!(c.bundled_gone(), None);
+        // Removed again: missing again.
+        fs::remove_file(&expected).unwrap();
+        assert_eq!(c.bundled_gone(), Some(expected.clone()));
+        // MyOrbiter couldn't tell its own folder: nothing expected, nothing missing.
+        c.set_bundled(None);
+        assert_eq!(c.bundled_gone(), None);
+        assert_eq!(c.not_found(), NOT_FOUND);
         fs::remove_dir_all(&dir).unwrap();
     }
 

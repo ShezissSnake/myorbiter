@@ -52,6 +52,20 @@ test("a TennoScope that never starts: waiting, then stuck at the limit with why,
   const none = firstStart(signs({ status: { ...off, binary: null }, runningSince: null }));
   assert.equal(none.stuck, true);
   assert.deepEqual(none.actions, ["settings"]);
+  assert.equal(none.stage, "TennoScope wasn't found", "no copy expected: the old message");
+  assert.match(none.todo, /Choose it in Settings, TennoScope, Program/);
+  // The copy inside MyOrbiter is gone: its path, the antivirus, and Try again for once it is restored.
+  const path = "/home/user/myorbiter/tennoscope/tennoscope.exe";
+  const gone = firstStart(signs({ status: { ...off, binary: null, bundledMissing: path }, runningSince: null }));
+  assert.equal(gone.step, "start");
+  assert.equal(gone.stuck, true);
+  assert.equal(gone.stage, "TennoScope is missing");
+  assert.ok((gone.reason ?? "").includes(path), gone.reason ?? "");
+  assert.match(gone.todo, /antivirus.*quarantine.*reopen MyOrbiter, or reinstall/);
+  assert.doesNotMatch(gone.todo, /Choose it in Settings/);
+  assert.deepEqual(gone.actions, ["retry", "settings"]);
+  // Found by other means, or already running: not this message.
+  assert.notEqual(firstStart(signs({ status: { ...off, bundledMissing: null }, runningSince: null })).stage, "TennoScope is missing");
 });
 
 test("a TennoScope that starts and never reports: stuck after its limit, not for ever", () => {
