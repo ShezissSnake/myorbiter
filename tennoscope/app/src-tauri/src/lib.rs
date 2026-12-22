@@ -38,6 +38,7 @@ pub mod linux_renderer;
 pub mod market_account;
 pub mod monitor;
 mod orbiter_bridge;
+mod overlay_tauri;
 mod overlay_window;
 mod preferences;
 pub mod report;
@@ -2194,13 +2195,13 @@ fn show_reward_overlay(app: AppHandle, state: State<'_, SharedRuntime>) -> Resul
         .map_err(|_| "application state is unavailable".to_owned())?;
     // The preview has no screen to measure, so it shows the full-squad strip.
     show_reward_overlay_with(&runtime.setup, &runtime.transition, || {
-        overlay_window::show_reward_overlay(&app, reward_ocr::MAX_CARDS);
+        overlay_tauri::show_reward_overlay(&app, reward_ocr::MAX_CARDS);
     })
 }
 
 #[tauri::command]
 fn hide_reward_overlay(app: AppHandle) {
-    overlay_window::hide_reward_overlay(&app);
+    overlay_tauri::hide_reward_overlay(&app);
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -2381,8 +2382,8 @@ pub fn run() {
                         }
                         if key != shown || (hidden && tries.is_multiple_of(4)) {
                             match &key {
-                                Some(_) => overlay_window::show_riven_overlay(&app),
-                                None => overlay_window::hide_riven_overlay(&app),
+                                Some(_) => overlay_tauri::show_riven_overlay(&app),
+                                None => overlay_tauri::hide_riven_overlay(&app),
                             }
                             if key != shown {
                                 tries = 0;

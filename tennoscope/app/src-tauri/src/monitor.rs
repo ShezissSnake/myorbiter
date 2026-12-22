@@ -1,5 +1,5 @@
 use super::{
-    AccessPolicy, SharedRuntime, apply_outcome, overlay_window, refresh_blocking, reward_capture,
+    AccessPolicy, SharedRuntime, apply_outcome, overlay_tauri, refresh_blocking, reward_capture,
     reward_log::{RewardLogEvent, RewardLogMachine},
     reward_observer::{RewardObservation, RewardObserverState},
     reward_ocr::{self, ScreenRewardSource},
@@ -588,7 +588,7 @@ impl RewardSession {
                         .map(|c| c.name.clone())
                         .collect::<Vec<_>>(),
                 );
-                overlay_notice = overlay_window::show_reward_overlay(app, transition.choices.len());
+                overlay_notice = overlay_tauri::show_reward_overlay(app, transition.choices.len());
                 let _ = app.emit_to("reward-overlay", "reward-updated", ());
                 spawn_market_price_fetch(
                     &transition.choices,
@@ -657,7 +657,7 @@ impl RewardSession {
         }
         // The capture signal beats EE.log's delayed shutdown line and prevents a stale overlay.
         if update.hide && self.observer.miss().hide {
-            overlay_window::hide_reward_overlay(app);
+            overlay_tauri::hide_reward_overlay(app);
         }
     }
 
@@ -683,7 +683,7 @@ impl RewardSession {
         // first routine blank could hit the warning threshold on the previous screen's count.
         self.degraded_reason = None;
         self.degraded_streak = 0;
-        overlay_window::hide_reward_overlay(app);
+        overlay_tauri::hide_reward_overlay(app);
         if let Ok(mut runtime) = shared.lock() {
             let _ = runtime.core.apply_reward_candidates(Vec::new());
         }
@@ -862,7 +862,7 @@ pub(crate) fn run(
             reward_session.recognition.replace_relics(index);
         }
         if process.is_none() {
-            reward_session.game_gone(&|| overlay_window::hide_reward_overlay(&app));
+            reward_session.game_gone(&|| overlay_tauri::hide_reward_overlay(&app));
             reward_ocr::clear_latest_matched_rect();
             #[cfg(target_os = "linux")]
             if close_portal && let Err(reason) = reward_capture::portal::PortalCapture::close() {
