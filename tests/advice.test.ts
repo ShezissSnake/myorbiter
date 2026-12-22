@@ -239,24 +239,47 @@ test("Sets / crack: a held part with no price leaves the missing part's share un
   const known = rhinoModel({ "Rhino Prime Set": 60, "Rhino Prime Blueprint": 20, "Rhino Prime Chassis Blueprint": 10, "Rhino Prime Neuroptics Blueprint": 15 });
   assert.equal(gapsOf(known, 2)[0].partValue.get("Rhino Prime Systems Blueprint"), 15);
   assert.ok(Math.abs(crack(known, 2).relics[0].value! - 0.02 * 15) < 1e-9);
-  // No set price: unknown too, not 0.
+  // No set price: the missing part's own price stands in (12p), and with none either, unknown, not 0.
   const noSet = rhinoModel({ "Rhino Prime Blueprint": 20, "Rhino Prime Chassis Blueprint": 10, "Rhino Prime Neuroptics Blueprint": 15, "Rhino Prime Systems Blueprint": 12 });
-  assert.equal(gapsOf(noSet, 2)[0].partValue.get("Rhino Prime Systems Blueprint"), null);
-  assert.equal(crack(noSet, 2).relics[0].value, null);
+  assert.equal(gapsOf(noSet, 2)[0].partValue.get("Rhino Prime Systems Blueprint"), 12);
+  assert.ok(Math.abs(crack(noSet, 2).relics[0].value! - 0.02 * 12) < 1e-9);
+  assert.equal(crack(noSet, 2).relics[0].atLeast, false);
+  const nothing = rhinoModel({ "Rhino Prime Blueprint": 20, "Rhino Prime Chassis Blueprint": 10, "Rhino Prime Neuroptics Blueprint": 15 });
+  assert.equal(gapsOf(nothing, 2)[0].partValue.get("Rhino Prime Systems Blueprint"), null);
+  assert.equal(crack(nothing, 2).relics[0].value, null);
 });
 
-test("Sets / crack: relics whose worth isn't known sort after the known ones", () => {
+test("Sets / crack: a relic with some parts of unknown worth is worth at least the known ones and sorts by them; none known sorts last", () => {
+  // Rhino: the Neuroptics held has no price, so what its Systems adds isn't known. Nova: 30p set,
+  // the 10p Blueprint held, so its Systems adds 20p. Ash: a 10p set whose held Blueprint sells for
+  // 20p, so its Systems (no price) adds a known 0.
+  const cat = [...rhino4,
+    { uniqueName: "/Nova", name: "Nova Prime", category: "Warframes", components: [{ uniqueName: "/N/Bp", name: "Blueprint", ducats: 100 }, { uniqueName: "/N/Systems", name: "Systems", ducats: 45 }] },
+    { uniqueName: "/Ash", name: "Ash Prime", category: "Warframes", components: [{ uniqueName: "/A/Bp", name: "Blueprint", ducats: 100 }, { uniqueName: "/A/Systems", name: "Systems", ducats: 45 }] }];
+  const relic = (id: string, name: string, rewards: [string, number][]) => ({ uniqueName: id, name, rewards: [...rewards.map(([n, chance]) => ({ name: n, rarity: "Common", chance })), { name: "Forma Blueprint", rarity: "Common", chance: 100 - rewards.reduce((t, [, c]) => t + c, 0) }] });
   const relics = [
-    ...rhinoRelics,
-    { uniqueName: "/Relic/M1Bronze", name: "Meso M1 Intact", rewards: [{ name: "Rhino Prime Systems Blueprint", rarity: "Common", chance: 25 }, { name: "Forma Blueprint", rarity: "Common", chance: 75 }] },
+    relic("/Relic/L1Bronze", "Lith L1 Intact", [["Nova Prime Systems Blueprint", 2], ["Rhino Prime Systems Blueprint", 25]]),
+    relic("/Relic/M1Bronze", "Meso M1 Intact", [["Ash Prime Systems Blueprint", 25]]),
+    relic("/Relic/A1Bronze", "Axi A1 Intact", [["Rhino Prime Systems Blueprint", 30]]),
+    relic("/Relic/N1Bronze", "Neo N1 Intact", [["Nova Prime Systems Blueprint", 10]]),
   ];
-  const cat = [...rhino4, { uniqueName: "/Nova", name: "Nova Prime", category: "Warframes", components: [{ uniqueName: "/N/Bp", name: "Blueprint", ducats: 100 }, { uniqueName: "/N/Systems", name: "Systems", ducats: 45 }] }];
-  const rel2 = [...relics, { uniqueName: "/Relic/N1Bronze", name: "Lith N1 Intact", rewards: [{ name: "Nova Prime Systems Blueprint", rarity: "Rare", chance: 2 }, { name: "Forma Blueprint", rarity: "Common", chance: 98 }] }];
-  const m = build({ observed_at: null, catalog: cat, relics: rel2,
-    prices: { prices: { "Rhino Prime Set": 60, "Rhino Prime Blueprint": 20, "Rhino Prime Chassis Blueprint": 10, "Nova Prime Set": 30, "Nova Prime Blueprint": 10 } },
-    inventory: [...rhinoHeld, row("/N/Bp", "Nova Prime Blueprint", "prime_part", 1), row("/Relic/R1Bronze", "Axi R1 Intact", "relic", 1), row("/Relic/N1Bronze", "Lith N1 Intact", "relic", 1)] } as never);
+  const m = build({ observed_at: null, catalog: cat, relics,
+    prices: { prices: { "Rhino Prime Set": 60, "Rhino Prime Blueprint": 20, "Rhino Prime Chassis Blueprint": 10, "Nova Prime Set": 30, "Nova Prime Blueprint": 10, "Ash Prime Set": 10, "Ash Prime Blueprint": 20 } },
+    inventory: [...rhinoHeld, row("/N/Bp", "Nova Prime Blueprint", "prime_part", 1), row("/A/Bp", "Ash Prime Blueprint", "prime_part", 1),
+      ...relics.map((r) => row(r.uniqueName, r.name, "relic", 1))] } as never);
   const rows = crack(m, 2).relics;
-  assert.deepEqual(rows.map((r) => [r.base, r.value == null]), [["Lith N1", false], ["Axi R1", true]]);
+  const close = (a: number | null, b: number) => a != null && Math.abs(a - b) < 1e-9;
+  assert.deepEqual(rows.map((r) => r.base), ["Neo N1", "Lith L1", "Meso M1", "Axi A1"], "2p, at least 0.4p, a known 0p, then none known (even at a higher chance)");
+  const [neo, lith, meso, axi] = rows;
+  assert.ok(close(neo.value, 0.1 * 20) && !neo.atLeast && neo.unknown.length === 0);
+  // The valuable Nova part counted, the Rhino one named and not counted as 0 or as 60p.
+  assert.ok(close(lith.value, 0.02 * 20), `${lith.value}`);
+  assert.equal(lith.atLeast, true);
+  assert.deepEqual(lith.unknown, ["Rhino Prime Systems Blueprint"]);
+  assert.deepEqual(lith.perRefinement.map((x) => x.unknown), [["Rhino Prime Systems Blueprint"]]);
+  assert.ok(close(meso.value, 0) && !meso.atLeast);
+  assert.deepEqual([axi.value, axi.atLeast, axi.unknown], [null, false, ["Rhino Prime Systems Blueprint"]]);
+  assert.ok(axi.chance > meso.chance, "the unknown one sorts last though its chance is higher");
 });
 
 test("Make radiant: a Prime part with no price makes the platinum figures unknown, sorted after the known ones, as Relics shows none", () => {

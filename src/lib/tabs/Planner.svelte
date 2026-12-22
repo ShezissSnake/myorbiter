@@ -67,7 +67,7 @@
   /** One decimal, or nothing when the figure isn't known. */
   const tenth = (v: number | null) => (v == null ? null : Math.round(v * 10) / 10);
   /** "Intact ×18: 38.0%, 4.3p · Radiant ×1: 70.0%, 7.9p (solo)" */
-  const refinementLine = (r: CrackRow) => `${r.perRefinement.map((x) => `${x.refinement} ×${x.copies}: ${(x.chance * 100).toFixed(1)}%, ${x.value == null ? "worth not known" : `${tenth(x.value)}p`}`).join(" · ")} (${settings.squad > 1 ? "radshare, best of four" : "solo"}; the figure is the average over your copies)`;
+  const refinementLine = (r: CrackRow) => `${r.perRefinement.map((x) => `${x.refinement} ×${x.copies}: ${(x.chance * 100).toFixed(1)}%, ${x.value == null ? "worth not known" : `${x.unknown.length ? "at least " : ""}${tenth(x.value)}p`}`).join(" · ")} (${settings.squad > 1 ? "radshare, best of four" : "solo"}; the figure is the average over your copies)${r.unknown.length ? `. Worth not known (a part held for its set has no price), so not counted: ${r.unknown.join(", ")}` : ""}`;
   const traces = $derived((model.inventoryByBase.get("/Lotus/Types/Items/MiscItems/VoidTearDrop") ?? []).reduce((n, r) => n + r.quantity, 0));
 
   // ------------------------------------------------ crack for sets
@@ -100,7 +100,7 @@
     { key: "owned", label: "You have", value: (r) => Object.values(r.owned).reduce((a, b) => a + b, 0), cell: ownedCell, align: "right" },
     { key: "vault", label: "Vault", spare: true, value: (r) => (r.vaulted ? 1 : 0), cell: vaultCell, align: "center", title: "Vaulted: no new copies drop" },
     { key: "chance", label: "Part chance", value: (r) => r.chance, cell: chanceCell, align: "right", title: "Chance one crack gives a part a near-complete set is missing: the average over the copies you hold (hover a figure for each refinement), solo or radshare as set on Relics" },
-    { key: "value", label: "Sets\u00a0/\u00a0crack", value: (r) => r.value, cell: valueCell, align: "right", title: "Toward sets, per crack: platinum per crack toward finishing sets, each missing part at what it adds to its set (the set's price over what your other parts already sell for loose), never less than the part's own price; a dash when the set or a part you hold has no price. Not the Relics page's plat per crack, which counts every reward at its own price" },
+    { key: "value", label: "Sets\u00a0/\u00a0crack", value: (r) => r.value, cell: valueCell, align: "right", title: "Toward sets, per crack: platinum per crack toward finishing sets, each missing part at what it adds to its set (the set's price over what your other parts already sell for loose), never less than the part's own price (with no set price, the part's own). When a part you hold for a set has no price, what that part would add isn't known: ≥ marks a figure that counts only the parts whose worth is known, and a dash means none is. Not the Relics page's plat per crack, which counts every reward at its own price" },
     { key: "finishes", label: "Finishes", value: (r) => finishes(r), cell: finishesCell, align: "right", title: "Sets one of its parts would complete: the last part you're missing" },
     { key: "hits", label: "Parts it can give", value: (r) => r.hits.length, cell: hitsCell, sortable: false, width: "38%", title: "The missing parts it drops; gold, with a ◆: the last part of a set" },
   ];
@@ -116,7 +116,7 @@
   /** Your traces spent where each one gains the most: how many relics that refines, and what it adds altogether. */
   const spend = $derived(spendTraces(radiant, traces));
   /** Why nothing is refined: too few traces, or nothing that gains (or nothing known to). */
-  const spendNone = $derived(spend.gaining ? "Not enough traces to refine one" : spend.unknown ? "No gain known: a Prime part here has no price yet" : "Refining gains nothing here");
+  const spendNone = $derived(!radiant.length ? (anyFilter ? "No relic to refine matches the filters" : "No relic left to refine") : spend.gaining ? "Not enough traces to refine one" : spend.unknown ? "No gain known: a Prime part here has no price yet" : "Refining gains nothing here");
   const unit = (v: number | null) => (metric === "need" && v != null ? `${Math.round(v * 1000) / 10}%` : null);
 
   // Both tabs stay drawn once drawn (the other one too, once the page is on screen and idle), the
@@ -154,7 +154,7 @@
 {#snippet ownedCell(r: CrackRow)}<Owned owned={r.owned} base={r.base} />{/snippet}
 {#snippet vaultCell(r: { kind: string; seller: string | null })}<Avail v={r.kind} seller={r.seller} />{/snippet}
 {#snippet chanceCell(r: CrackRow)}<span class="pct" title={refinementLine(r)}>{(r.chance * 100).toFixed(1)}%</span>{/snippet}
-{#snippet valueCell(r: CrackRow)}<span title={refinementLine(r)}><P v={tenth(r.value)} tenths /></span>{/snippet}
+{#snippet valueCell(r: CrackRow)}<span class="atleast" title={refinementLine(r)}>{#if r.atLeast}<span class="ge" aria-label="at least">≥</span>{/if}<P v={tenth(r.value)} tenths /></span>{/snippet}
 {#snippet hitsCell(r: CrackRow)}
   <span class="hits">
     {#each r.hits as h (h.reward + h.set)}
@@ -305,6 +305,8 @@
   .set { display: inline-flex; align-items: center; gap: .6rem; padding: 0; border: 0; background: none; font: inherit; letter-spacing: normal; text-transform: none; text-align: left; color: var(--platinum); }
   .set:hover:not(:disabled) .name-mark { color: var(--gold); }
   .set .name-mark { white-space: nowrap; }
+  .atleast { display: inline-flex; align-items: center; gap: .2rem; white-space: nowrap; }
+  .ge { color: var(--platinum-dim); }
   .rr { display: inline-flex; align-items: center; gap: .6rem; white-space: nowrap; }
   .rr-name { display: inline-flex; align-items: center; gap: .45rem; }
 </style>

@@ -263,7 +263,7 @@ export interface CrackRow {
   /** The refinement you hold most of (the reward list's odds are its). */
   refinement: string;
   /** Each refinement you hold, its copies and what one crack of it gives toward sets. */
-  perRefinement: { refinement: string; copies: number; chance: number; value: number | null }[];
+  perRefinement: { refinement: string; copies: number; chance: number; value: number | null; unknown: string[] }[];
   hits: SetHit[];
   /**
    * Chance one crack gives you a part a near-complete set is missing: the average over the copies
@@ -272,9 +272,14 @@ export interface CrackRow {
   chance: number;
   /**
    * Expected platinum one crack adds toward sets, on the same footing: each missing part at what it
-   * adds to its set (SetGap.partValue). Null when one of those isn't known.
+   * adds to its set (SetGap.partValue). When some of those aren't known (`unknown`), the known ones
+   * alone: a floor, "at least" (`atLeast`), and the table sorts by it. Null when none is known.
    */
   value: number | null;
+  /** The parts it drops whose worth toward their set isn't known (a part held for it has no price). */
+  unknown: string[];
+  /** `value` counts only the parts whose worth is known: the relic is worth at least that. */
+  atLeast: boolean;
   sets: string[];
 }
 
@@ -287,8 +292,9 @@ export interface SetGap {
   /**
    * What one missing part adds: the set's price over what the parts you hold already sell for
    * loose, shared between the parts still missing. A 70p set whose other parts sell for 50p
-   * loose gains 20p from its last part, not 70p. Never under the part's own price. Null (not
-   * known) when the set has no price or a part you hold has none: never the whole set's price.
+   * loose gains 20p from its last part, not 70p. Never under the part's own price. With no set
+   * price, the part's own price (null when it has none either). Null (not known) when a part you
+   * hold has no price: never the whole set's price.
    */
   partValue: Map<string, number | null>;
   mastered: boolean;
@@ -320,12 +326,19 @@ export function setGaps(m: Model, maxMissing: number): SetGap[] {
         missing: s.missing.map((x) => ({ name: x.name, count: x.count })),
         missingCount,
         setPrice: s.setPrice,
-        partValue: new Map(s.missing.map((x) => [x.name, share == null ? null : Math.max(x.price ?? 0, share)])),
+        partValue: new Map(s.missing.map((x) => [x.name, s.setPrice == null ? x.price : share == null ? null : Math.max(x.price ?? 0, share)])),
         mastered: s.mastered,
         relicsOwned: 0,
       };
     })
     .filter((g) => g.missingCount > 0 && g.missingCount <= maxMissing);
+}
+
+/** A relic's Sets / crack over its copies: null when no part's worth is known, else at least the known ones' average. */
+function worthOf(per: CrackRow["perRefinement"], total: number): Pick<CrackRow, "value" | "unknown" | "atLeast"> {
+  const unknown = [...new Set(per.flatMap((x) => x.unknown))];
+  if (per.every((x) => x.value == null)) return { value: null, unknown, atLeast: false };
+  return { value: per.reduce((n, x) => n + (x.value ?? 0) * x.copies, 0) / total, unknown, atLeast: unknown.length > 0 };
 }
 
 export function crackRows(m: Model, maxMissing: number, squad = 1): { relics: CrackRow[]; gaps: SetGap[] } {
@@ -359,13 +372,21 @@ export function crackRows(m: Model, maxMissing: number, squad = 1): { relics: Cr
       const entry = copies ? group.byRefinement[refinement] : undefined;
       if (!entry) continue;
       const hits: SetHit[] = [];
-      let value: number | null = 0;
+      // What the parts of known worth add; the others are named, not counted as 0.
+      let value = 0;
+      let known = 0;
+      const unknown: string[] = [];
       for (const rw of entry.rewards) {
         for (const { gap } of wanted.get(rw.name) ?? []) {
           const chance = (rw.chance ?? 0) / 100;
           hits.push({ reward: rw.name, set: gap.set, last: gap.missingCount === 1, chance });
           const worth = gap.partValue.get(rw.name);
-          value = value == null || worth == null ? null : value + chance * worth;
+          if (worth == null) {
+            if (!unknown.includes(rw.name)) unknown.push(rw.name);
+          } else {
+            value += chance * worth;
+            known++;
+          }
         }
       }
       if (!hits.length) continue;
@@ -373,7 +394,7 @@ export function crackRows(m: Model, maxMissing: number, squad = 1): { relics: Cr
       // radshare you take the best of the squad's: a wanted part comes if any of them gives one.
       const one = Math.min(1, [...new Set(hits.map((h) => h.reward))].reduce((p, name) => p + hits.find((h) => h.reward === name)!.chance, 0));
       const chance = 1 - (1 - one) ** k;
-      per.push({ refinement, copies, chance, value: value == null ? null : one > 0 ? (value * chance) / one : 0 });
+      per.push({ refinement, copies, chance, value: !known ? null : one > 0 ? (value * chance) / one : 0, unknown });
       if (copies > most) {
         most = copies;
         mostHits = hits;
@@ -398,12 +419,12 @@ export function crackRows(m: Model, maxMissing: number, squad = 1): { relics: Cr
       perRefinement: per,
       hits: mostHits,
       chance: per.reduce((n, x) => n + x.chance * x.copies, 0) / total,
-      value: per.some((x) => x.value == null) ? null : per.reduce((n, x) => n + (x.value as number) * x.copies, 0) / total,
+      ...worthOf(per, total),
       sets: [...new Set(mostHits.map((h) => h.set))],
     });
   }
   for (const g of gaps) g.relicsOwned = counted.get(g.set)?.size ?? 0;
-  // Unknown values after the known ones, as a table sorts its blanks.
+  // A floor ("at least") sorts by what is known; unknown values after the known ones, as a table sorts its blanks.
   relics.sort((a, b) => (a.value == null ? 1 : 0) - (b.value == null ? 1 : 0) || (b.value ?? 0) - (a.value ?? 0) || b.chance - a.chance);
   return { relics, gaps };
 }

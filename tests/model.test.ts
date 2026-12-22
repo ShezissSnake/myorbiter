@@ -127,3 +127,29 @@ test("a catalog component without a name or path is left out, not the whole coll
   assert.ok(m.partByName.has("Lato Prime Blueprint"));
   assert.equal(m.partByName.size, 1);
 });
+
+test("refining to radiant: Gain is from the lowest refinement held (Intact beside Flawless; Exceptional alone at 75 traces)", async () => {
+  const { radiantRows } = await import("../src/lib/core/advice");
+  const rw = (c: number, u: number, r: number) => [
+    { name: "Common Part", rarity: "Uncommon", chance: c },
+    { name: "Mid Part", rarity: "Uncommon", chance: u },
+    { name: "Rare Part", rarity: "Rare", chance: r },
+  ];
+  const relics = [
+    { uniqueName: "/R/A1Bronze", name: "Axi A1 Intact", vaulted: false, rewards: rw(25.33, 11, 2) },
+    { uniqueName: "/R/A1Silver", name: "Axi A1 Exceptional", vaulted: false, rewards: rw(23.33, 13, 4) },
+    { uniqueName: "/R/A1Gold", name: "Axi A1 Flawless", vaulted: false, rewards: rw(20, 17, 6) },
+    { uniqueName: "/R/A1Platinum", name: "Axi A1 Radiant", vaulted: false, rewards: rw(16.67, 20, 10) },
+  ];
+  const relic = (item_id: string, name: string, quantity: number) => ({ item_id, name, category: "relic", quantity, mastered: false, image_name: null, rank: null, max_rank: null });
+  const rowOf = (held: ReturnType<typeof relic>[]) => radiantRows(buildModel({ observed_at: 1, inventory: held, catalog: [], relics,
+    prices: { prices: { "Common Part": 1, "Mid Part": 1, "Rare Part": 100 }, max_rank_prices: {} } } as Bundle), { squad: 1, metric: "plat" })[0];
+  const both = rowOf([relic("/R/A1Bronze", "Axi A1 Intact", 3), relic("/R/A1Gold", "Axi A1 Flawless", 1)]);
+  assert.deepEqual(both.upgrades.map((u) => [u.refinement, u.traces]), [["Intact", 100], ["Flawless", 50]]);
+  assert.equal(both.gain, both.radiant! - both.intact!, "Intact's, the lowest held");
+  assert.ok(both.upgrades[1].gain! < both.gain!);
+  const exc = rowOf([relic("/R/A1Silver", "Axi A1 Exceptional", 2)]);
+  assert.deepEqual(exc.upgrades.map((u) => [u.refinement, u.traces, u.count]), [["Exceptional", 75, 2]]);
+  assert.equal(exc.gain, exc.upgrades[0].gain);
+  assert.ok(exc.gain! > 0 && exc.gain! < exc.radiant! - exc.intact!, `${exc.gain}`);
+});
