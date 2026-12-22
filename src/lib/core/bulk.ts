@@ -1169,8 +1169,10 @@ export function provenSpare(c: SpareContext, kind: BulkKind, it: MarketItem, ran
  * most often (trades a day, worth breaking ties): the rest of the new ones are left out, and the
  * rest of your existing ones in the ticked categories make way. Listings you set to be left
  * alone, hidden ones and ones outside the ticked categories are never moved: they just take a slot.
- * A listing comes down only to make room for a new one that wins: an account already over the
- * limit with nothing new to list keeps every listing. A patron has no limit (`c.limit`, orderLimit).
+ * A listing comes down only to make room for a new one that wins, one for each new one kept at
+ * most, the cheapest first: an account over the limit (a patron's read as an ordinary one, say)
+ * never loses more listings than the plan puts up, and with nothing new to list keeps every
+ * listing. A patron has no limit (`c.limit`, orderLimit).
  */
 export function fitLimit(c: BulkContext, managed: (it: MarketItem) => boolean, actions: BulkAction[], priority: BulkRules["priority"] = "plat"): BulkAction[] {
   const limit = c.limit ?? LISTING_LIMIT;
@@ -1199,11 +1201,13 @@ export function fitLimit(c: BulkContext, managed: (it: MarketItem) => boolean, a
   if (flexible.length <= room) return actions;
 
   const byTrades = priority === "trades";
-  const keep = new Set([...flexible].sort((a, b) => (byTrades ? b.trades - a.trades : 0) || b.value - a.value).slice(0, room));
+  const ranked = [...flexible].sort((a, b) => (byTrades ? b.trades - a.trades : 0) || b.value - a.value);
+  const keep = new Set(ranked.slice(0, room));
   const dropCreates = new Set(flexible.filter((f) => !keep.has(f) && f.create).map((f) => f.create!));
-  // As many come down as the new ones kept need: with none kept, none (they would make room for nothing).
-  const madeFor = flexible.some((f) => keep.has(f) && f.create);
-  const dropOrders = new Map(madeFor ? flexible.filter((f) => !keep.has(f) && f.order).map((f) => [f.order!.id, f] as const) : []);
+  // One comes down for each new one kept at most, the lowest ranked first: with none kept, none
+  // (they would make room for nothing), and an account far over the limit loses no more than that.
+  const madeFor = ranked.filter((f) => keep.has(f) && f.create).length;
+  const dropOrders = new Map(ranked.filter((f) => !keep.has(f) && f.order).reverse().slice(0, madeFor).map((f) => [f.order!.id, f] as const));
 
   const out: BulkAction[] = [];
   for (const a of actions) {

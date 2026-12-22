@@ -12,7 +12,7 @@
   import type { Model } from "../core/model";
   import { leaving, MAX_SAVED_PRICE, whenStaying, type AdviceSettings, type Sale, type MarketSettings, type OrderSortKey } from "../backend";
   import { heldFor, holdings, isPaused, listingKey, overAsked, overListed, floorTyped, typedFloor, withOwnFloor, wtsLines, type MyOrder, type Plan } from "../core/market";
-  import { LISTING_LIMIT, minimumForItem } from "../core/bulk";
+  import { LISTING_LIMIT, minimumForItem, orderLimit } from "../core/bulk";
   import { KEEP_UNCHECKED_WARNING, keepUnchecked, offersMore } from "../core/listGuard";
   import { minimumOf, minimumsText } from "../core/sparesRules";
   import { BAND_WORDS, DRIFT, DRIFT_RULES, GREY_AREA, every } from "../core/drift";
@@ -972,13 +972,15 @@
   {#if mkt.linked}
     {@const hiddenN = orders.filter((o) => !o.visible).length}
     <!-- One count for the vessel, the note and the tooltip: a buy order whose post got no answer yet takes a place too. -->
+    <!-- A patron's account has no limit (orderLimit): no vessel, and no count of what is left. -->
+    {@const limited = orderLimit(mkt.me) < Infinity}
     {@const allowed = LISTING_LIMIT - mkt.otherOrders - mkt.buyHeld}
     <section class="tiles" aria-label="Your trading">
-      <div class="tile" title={`Listings: ${orders.length} of the ${allowed} warframe.market allows you here (${LISTING_LIMIT} in all, less your buy orders${mkt.buyHeld ? ", and a buy order whose post got no answer yet" : ""}), ${hiddenN} hidden`}>
+      <div class="tile" title={limited ? `Listings: ${orders.length} of the ${allowed} warframe.market allows you here (${LISTING_LIMIT} in all, less your buy orders${mkt.buyHeld ? ", and a buy order whose post got no answer yet" : ""}), ${hiddenN} hidden` : `Listings: ${orders.length}, ${hiddenN} hidden; a patron's account has no limit on warframe.market`}>
         <span class="register">Listings</span>
         <div class="fv"><span class="mark fig" class:gold={mkt.room <= 0}>{orders.length}</span>
-          <Vessel key="orders.listings" max={allowed} parts={[{ value: orders.length - hiddenN, label: "shown", tone: "var(--platinum)" }, { value: hiddenN, label: "hidden", tone: "var(--platinum-deep)" }]} label="Listings of those allowed" /></div>
-        <p class="note">{mkt.room <= 0 ? "At warframe.market's limit" : `${mkt.room} more allowed`} · {hiddenN} hidden</p>
+          {#if limited}<Vessel key="orders.listings" max={allowed} parts={[{ value: orders.length - hiddenN, label: "shown", tone: "var(--platinum)" }, { value: hiddenN, label: "hidden", tone: "var(--platinum-deep)" }]} label="Listings of those allowed" />{/if}</div>
+        <p class="note">{!limited ? "No limit (patron)" : mkt.room <= 0 ? "At warframe.market's limit" : `${mkt.room} more allowed`} · {hiddenN} hidden</p>
         {#if !console && (shortShown || shortHidden)}
           <!-- Something to fix, so it shows whatever Details is set to. -->
           <p class="note" class:over={shortShown} title={`Listed more than you hold: ${shortShown} visible listing${shortShown === 1 ? "" : "s"} for more copies than you hold now, as Home counts them${shortHidden ? `, and ${shortHidden} hidden, which nobody can buy` : ""}. Each is flagged in the list: Sold?`}>{shortShown ? `! ${shortShown} listed more than you hold: fix ${shortShown === 1 ? "it" : "them"} below` : `${shortHidden} hidden listed more than you hold`}</p>

@@ -184,8 +184,12 @@ test("100 orders: at the limit nothing new fits; one under, the new one goes up;
   // One over the limit already, nothing new: nothing comes down.
   assert.deepEqual(at(101, []), []);
   assert.deepEqual(at(130, [newOne(5)]).map((a) => a.type), ["skip"], "a new one that doesn't win takes nothing down");
-  // One over, a new one that wins: as many come down as it needs, no more (2: back to 100 with it).
-  assert.deepEqual(at(101, [newOne(500)]).filter((a) => a.type === "remove").map((a) => a.type === "remove" && a.order.id), ["o0", "o1"]);
+  // Over the limit, a new one that wins: one comes down for it, the cheapest, never more.
+  const removals = (n: number, actions: BulkAction[]) => at(n, actions).filter((a) => a.type === "remove").map((a) => a.type === "remove" && a.order.id);
+  assert.deepEqual(removals(101, [newOne(500)]), ["o0"]);
+  assert.deepEqual(removals(250, [newOne(500)]), ["o0"], "a patron read as an ordinary account loses one, not 151");
+  assert.deepEqual(removals(250, [newOne(500), newOne(600)]), ["o0", "o1"], "two new ones kept, two come down");
+  assert.deepEqual(removals(99, [newOne(500), newOne(600)]), ["o0"], "one under, two new ones: room for one, one cheaper listing comes down for the other");
 });
 
 test("100 orders: a patron's plan is never held to it and takes nothing down", () => {

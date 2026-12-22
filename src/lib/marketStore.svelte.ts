@@ -579,10 +579,11 @@ class MarketStore {
   otherOrders = $state(0);
   /**
    * Orders warframe.market still has room for: 100 less sell listings and buy orders, and less a
-   * buy order post not known yet on this account and platform (it may have gone up).
+   * buy order post not known yet on this account and platform (it may have gone up). Infinity for
+   * a patron's account, which has no limit (orderLimit).
    */
   get room() {
-    return Math.max(0, LISTING_LIMIT - this.orders.length - this.otherOrders - this.buyHeld);
+    return Math.max(0, orderLimit(this.me) - this.orders.length - this.otherOrders - this.buyHeld);
   }
 
   item(id: string): MarketItem | undefined {
