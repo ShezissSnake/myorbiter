@@ -40,7 +40,7 @@ const health = (state: string, message: string) => ({ state, message, last_succe
 
 /** The status the stand-in gives at `now`. */
 export function standInStatus(kind: StandIn, now: number): TennoscopeStatus {
-  const base: TennoscopeStatus = { binary: "/opt/myorbiter/tennoscope/TennoScope.AppImage", custom: null, bundled: true, supported: true, running: true, started_by_myorbiter: true, report: null, restart: { tries: 0, gave_up: false, retry_in_ms: null } };
+  const base: TennoscopeStatus = { binary: "/opt/myorbiter/tennoscope/TennoScope.AppImage", custom: null, bundled: true, bundled_path: "/opt/myorbiter/tennoscope/TennoScope.AppImage", bundled_missing: false, supported: true, running: true, started_by_myorbiter: true, report: null, restart: { tries: 0, gave_up: false, retry_in_ms: null } };
   if (kind === "silent") return base;
   const ready = health("ready", "Ready");
   const full = kind !== "refuses";
