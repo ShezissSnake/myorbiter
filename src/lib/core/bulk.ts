@@ -315,9 +315,10 @@ export function sellTargets(m: Model, rules: PlanRules, advice: DucatOptions, in
       const fam = modFamilyOf(mod);
       if (fam && !r.mods.families[fam].on) continue;
       // Common mods at a few platinum hardly ever move: by default, only the ones that trade daily.
-      // One with no trade rate at all (a new mod the daily prices don't have yet) isn't known to be
-      // slow: it goes on, and the plan holds back a new listing of it until it has a daily price.
-      if (r.mods.dailyOnly && mod.tradesPerDay != null && mod.tradesPerDay < 1) continue;
+      // A new mod with no trade rate yet (the catalog doesn't list it, the daily prices don't have
+      // it) isn't known to be slow: it goes on, and the plan holds back a new listing of it until it
+      // has a daily price. A catalogued mod with no rate stays out, as a slow one.
+      if (r.mods.dailyOnly && (mod.tradesPerDay == null ? m.catalogByUnique.has(mod.unique) : mod.tradesPerDay < 1)) continue;
       const k = modKeepOf(r, mod);
       const spares = modSpares({ ...mod, keep: k });
       if (!spares.length) continue;
@@ -735,8 +736,34 @@ export function hasDailyPrice(m: Model, it: MarketItem): boolean {
   return m.price(it.name) != null || m.priceMax(it.name) != null;
 }
 
-/** A mod or arcane the daily prices don't know yet: the plan makes no new listing of it (bulkPlan). */
-export const noDailyPriceYet = (m: Model, kind: BulkKind, it: MarketItem) => (kind === "mod" || kind === "arcane") && !hasDailyPrice(m, it);
+/** The paths of every catalog item's components (parts and blueprints), once per catalog. */
+const componentPaths = new WeakMap<Model["catalogByUnique"], Set<string>>();
+function componentPathsOf(m: Model): Set<string> {
+  let set = componentPaths.get(m.catalogByUnique);
+  if (!set) {
+    set = new Set();
+    for (const item of m.catalogByUnique.values()) for (const c of item.components ?? []) if (c?.uniqueName) set.add(c.uniqueName);
+    componentPaths.set(m.catalogByUnique, set);
+  }
+  return set;
+}
+
+/**
+ * Whether the item catalog lists a market item: by its game path (a set's is its item's), as a
+ * component of an item it lists, as an item's own blueprint, or by its name or a Prime part's trade
+ * name. One it doesn't is a new update's, before the catalog has it.
+ */
+export function inItemCatalog(m: Model, it: MarketItem): boolean {
+  const ref = it.gameRef;
+  if (ref && (m.catalogByUnique.has(ref) || m.catalogByUnique.has(ref.replace(/Blueprint$/, "")) || componentPathsOf(m).has(ref))) return true;
+  return m.catalogNames.has(it.name) || m.partByName.has(it.name);
+}
+
+/**
+ * A new mod or arcane (one the catalog doesn't list yet) the daily prices don't know yet: the plan
+ * makes no new listing of it (bulkPlan). A catalogued one without a daily price goes on as before.
+ */
+export const noDailyPriceYet = (m: Model, kind: BulkKind, it: MarketItem) => (kind === "mod" || kind === "arcane") && !hasDailyPrice(m, it) && !inItemCatalog(m, it);
 
 /** The price to ask: the cheapest seller in game, held at your floors; with nobody in game, the daily median. */
 export function priceFor(c: BulkContext, it: MarketItem, rank: number | null, subtype: string | null, book: BookOrder[], existing: MyOrder | null = null, keepAbove: number | null = null): { price: number | null; why: string; value: number | null } {

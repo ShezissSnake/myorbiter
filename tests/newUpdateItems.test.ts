@@ -6,7 +6,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { buildModel, marketNamesOf, type Model } from "../src/lib/core/model";
-import { bulkPlan, kindOfItem, provenSpare, resolve, sellTargets, type BulkContext } from "../src/lib/core/bulk";
+import { bulkPlan, kindOfItem, noDailyPriceYet, provenSpare, resolve, sellTargets, type BulkContext } from "../src/lib/core/bulk";
 import { guardListing, spareNow, UNPLACED_PRIME } from "../src/lib/core/listGuard";
 import { indexItems, type BookOrder, type MarketItem, type MyOrder } from "../src/lib/core/market";
 import { findDeals, watchlist } from "../src/lib/core/deals";
@@ -92,7 +92,10 @@ test("a new mod is offered under the default rules, in every state, and with no 
       const m = model({ ...o, prices });
       const mods = sellTargets(m, defaultSparesRules(), defaultAdvice(), index, defaultSellChoices()).filter((t) => t.kind === "mod");
       const got = mods.map((t) => [resolve(index, t)?.name, t.rank, t.quantity]).sort();
-      assert.deepEqual(got, [["Sensate Rounds", 0, 2], ["Sensate Shot", 0, 1]], `${state}, ${prices ? "priced" : "no daily prices"}`);
+      // A mod the catalog lists with no trade rate stays out under "only the ones that trade
+      // daily", as before: only a new one (the catalog lacks it) isn't known to be slow.
+      const want = o.known && !prices ? [] : [["Sensate Rounds", 0, 2], ["Sensate Shot", 0, 1]];
+      assert.deepEqual(got, want, `${state}, ${prices ? "priced" : "no daily prices"}`);
     }
   }
 });
@@ -152,7 +155,7 @@ test("a new arcane on the deals watchlist is found on warframe.market by its pat
 });
 
 test("with no daily price yet, no new listing follows the cheapest seller down; one you have is repriced as before", () => {
-  const m = model({ known: true, prices: false });
+  const m = model({ prices: false });
   const rules = defaultSparesRules();
   const targets = sellTargets(m, rules, defaultAdvice(), index, defaultSellChoices());
   const order = (quantity: number, platinum: number): MyOrder => ({ id: "o1", itemId: "rounds", type: "sell", platinum, quantity, rank: 0, subtype: null, visible: true, updatedAt: null });
@@ -163,6 +166,18 @@ test("with no daily price yet, no new listing follows the cheapest seller down; 
   assert.match(fresh[0].why, /^No daily price yet/);
   const listed = bulkPlan(bc([order(2, 5)]), rules, targets).filter((a) => a.type !== "skip" && a.item.id === "rounds");
   assert.deepEqual(listed.map((a) => [a.type, a.type === "update" ? a.platinum : null]), [["update", 3]], "an existing listing still follows the cheapest seller in game");
+  // A mod or arcane the catalog lists, with no daily price (an obscure one, or no prices table),
+  // isn't held back: the plan goes on as before.
+  const trans = items.find((x) => x.id === "trans")!;
+  const rounds = items.find((x) => x.id === "rounds")!;
+  assert.equal(noDailyPriceYet(m, "arcane", trans), true);
+  const listedArcane = model({ known: true, prices: false, inventory: transposition(3) });
+  assert.equal(noDailyPriceYet(listedArcane, "arcane", trans), false);
+  assert.equal(noDailyPriceYet(model({ known: true, prices: false }), "mod", rounds), false);
+  const arcaneTargets = sellTargets(listedArcane, rules, defaultAdvice(), index, defaultSellChoices()).filter((t) => t.kind === "arcane");
+  assert.ok(arcaneTargets.length > 0, "the catalogued arcane's spares are offered");
+  const arcanePlan = bulkPlan({ ...bc([]), model: listedArcane, books: { arcane_transposition: [{ ...seller(90), rank: 5 }] } }, rules, arcaneTargets);
+  assert.ok(arcanePlan.length > 0 && arcanePlan.every((a) => !/^No daily price yet/.test(a.why)), JSON.stringify(arcanePlan.map((a) => a.why)));
   // With a daily price, a new listing goes up.
   const priced = model({ known: true });
   const plan = bulkPlan({ ...bc([]), model: priced }, rules, sellTargets(priced, rules, defaultAdvice(), index, defaultSellChoices()));
@@ -181,6 +196,45 @@ test("by hand, a new Prime part MyOrbiter can't place is refused with words, not
   // Over what you hold, the count is still what's said.
   const over = guardListing(c, { item: barrel, rank: null, subtype: null, quantity: 4, platinum: 20, manual: true });
   assert.match(!over.ok ? over.why : "", /You hold 3/);
+});
+
+test("by hand, a Prime set the catalog lists goes as before, parts unknown: Kavasa Prime Kubrow Collar Set", () => {
+  const KAVASA = "/Lotus/Types/Game/CatbrowPet/Collars/PrimeKavasaKubrowCollar";
+  const set: MarketItem = { id: "kset", slug: "kavasa_prime_kubrow_collar_set", gameRef: KAVASA, name: "Kavasa Prime Kubrow Collar Set", maxRank: null, subtypes: null, tags: ["prime", "set"] };
+  for (const listed of [true, false]) {
+    const bundle = {
+      observed_at: Math.floor(NOW / 1000) - 600,
+      inventory: [inv(LATO, "Lato Prime", "weapon", 1, { mastered: true }), inv(SERRATION, "Serration", "mod", 2, { max_rank: 10 })],
+      catalog: [cat(LATO, "Lato Prime", "Secondary", { masterable: true }), cat(SERRATION, "Serration", "Mods", { maxRank: 10, rarity: "Rare", tradable: true }), ...(listed ? [cat(KAVASA, "Kavasa Prime Kubrow Collar", "Misc", { isPrime: true })] : [])],
+      relics: [],
+      prices: { prices: {} },
+    } as unknown as Bundle;
+    const c = ctx(buildModel(bundle));
+    // Nothing held counted (its parts unknown): the form counts nothing, as before.
+    assert.equal(spareNow(c, set, null, null, []), null, listed ? "listed" : "not listed");
+    const g = guardListing(c, { item: set, rank: null, subtype: null, quantity: 1, platinum: 40, manual: true });
+    assert.equal(g.ok, true, `${listed ? "listed" : "not listed"}: ${g.ok ? "" : g.why}`);
+  }
+  // Its blueprint, held and counted: by hand up to what you hold once the catalog lists the collar;
+  // refused with words while it doesn't.
+  const bp: MarketItem = { id: "kbp", slug: "kavasa_prime_collar_blueprint", gameRef: `${KAVASA}Blueprint`, name: "Kavasa Prime Collar Blueprint", maxRank: null, subtypes: null, tags: ["prime", "blueprint"] };
+  for (const listed of [true, false]) {
+    const bundle = {
+      observed_at: Math.floor(NOW / 1000) - 600,
+      inventory: [inv(LATO, "Lato Prime", "weapon", 1, { mastered: true }), inv(`${KAVASA}Blueprint`, "Kavasa Prime Collar Blueprint", "prime_part", 2)],
+      catalog: [cat(LATO, "Lato Prime", "Secondary", { masterable: true }), ...(listed ? [cat(KAVASA, "Kavasa Prime Kubrow Collar", "Misc", { isPrime: true })] : [])],
+      relics: [],
+      prices: { prices: {} },
+    } as unknown as Bundle;
+    const c = ctx(buildModel(bundle));
+    const g = guardListing(c, { item: bp, rank: null, subtype: null, quantity: 2, platinum: 10, manual: true });
+    if (listed) {
+      assert.equal(g.ok, true, g.ok ? "" : g.why);
+      assert.deepEqual([spareNow(c, bp, null, null, [])?.free, spareNow(c, bp, null, null, [])?.kept], [2, null]);
+    } else {
+      assert.match(!g.ok ? g.why : "", /MyOrbiter can.t place this Prime item/);
+    }
+  }
 });
 
 test("these already held: trade tax from the market's rarity, matching by path, the Prime set once the catalog lists it", () => {
