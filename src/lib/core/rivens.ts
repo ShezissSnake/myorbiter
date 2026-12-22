@@ -570,11 +570,11 @@ export interface AuctionItem {
  * Stats whose number on warframe.market is the card's (`shownValue`) rather than the raw value.
  * The site's riven attribute list marks only `recoil` as `positiveIsNegative` (a buff is a negative
  * number there, as on the card and as the raw value), not `ammo_efficiency`, so an Ammo Efficiency
- * buff is a positive number on the site, as on the card. Chance to Gain Combo Count is not here:
- * the list marks it `negativeOnly` and says nothing of how a curse's number is signed, so it keeps
- * the raw value MyOrbiter has always sent.
+ * buff is a positive number on the site, as on the card. Chance to Gain Combo Count, a curse only
+ * (`negativeOnly`), is a negative number on the site, as on the card: public auctions list it as
+ * −94.9 or −102.2, where its raw value is positive.
  */
-const MARKET_AS_SHOWN = new Set(["WeaponAmmoEfficiency"]);
+const MARKET_AS_SHOWN = new Set(["WeaponAmmoEfficiency", "WeaponMeleeComboPointsOnHitMod"]);
 /** A raw value in warframe.market's direction, and back: the flip is its own inverse. */
 const marketDirection = (tag: string, value: number) => (MARKET_AS_SHOWN.has(tag) ? shownValue(tag, value) : value);
 

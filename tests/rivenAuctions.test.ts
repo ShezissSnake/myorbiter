@@ -68,16 +68,22 @@ const signMeta: RivenMeta = {
     { slug: "recoil", gameRef: "WeaponRecoilReductionMod", name: "Weapon Recoil", unit: "percent" },
     { slug: "critical_damage", gameRef: "WeaponCritDamageMod", name: "Critical Damage", unit: "percent" },
     { slug: "chance_to_gain_combo_count", gameRef: "WeaponMeleeComboPointsOnHitMod", name: "Chance to Gain Combo Count", unit: "percent", negativeOnly: true },
+    { slug: "multishot", gameRef: "WeaponFireIterationsMod", name: "Multishot", unit: "percent" },
+    { slug: "status_chance", gameRef: "WeaponStunChanceMod", name: "Status Chance", unit: "percent" },
   ],
 };
 const RIFLE_DEFS: RivenStatDef[] = [
   { tag: "WeaponCritChanceMod", value: 0.016666001 },
   { tag: "WeaponAmmoEfficiency", value: -0.0049999999 },
   { tag: "WeaponRecoilReductionMod", value: -0.0099999998 },
+  { tag: "WeaponCritDamageMod", value: 0.013333 },
+  { tag: "WeaponFireIterationsMod", value: 0.0099999998 },
 ];
 const MELEE_DEFS: RivenStatDef[] = [
   { tag: "WeaponCritDamageMod", value: 0.0099999998 },
   { tag: "WeaponMeleeComboPointsOnHitMod", value: -0.01165 },
+  { tag: "WeaponCritChanceMod", value: 0.016666001 },
+  { tag: "WeaponStunChanceMod", value: 0.0099999998 },
 ];
 const signTables = new Map([["LotusRifleRandomModRare", RIFLE_DEFS], ["PlayerMeleeWeaponRandomModRare", MELEE_DEFS]]);
 
@@ -112,14 +118,42 @@ test("an Ammo Efficiency curse goes as a negative number; a Weapon Recoil buff s
   assert.deepEqual(g.grades, [gradeOf(0.5), gradeOf(0.6), gradeOf(1 - 0.2)], "a smaller curse grades better");
 });
 
-test("a Chance to Gain Combo Count curse keeps the raw value it was always sent with (the site's list doesn't say its sign)", () => {
+test("a Chance to Gain Combo Count curse goes to a contract as the negative number the site and the card show", () => {
   const r = rolled("Okina", MELEE_DEFS, [["WeaponCritDamageMod", 0.5, true], ["WeaponMeleeComboPointsOnHitMod", 0.5, false]]);
+  assert.ok(r.stats[1].value > 0, "its raw value is positive");
   const made = auctionItemFor(signMeta, r);
   assert.ok("item" in made);
   const combo = made.item.attributes.find((a) => a.url_name === "chance_to_gain_combo_count")!;
-  assert.equal(combo.value, marketValue(signMeta, "chance_to_gain_combo_count", r.stats[1].value));
-  assert.ok(combo.value > 0);
+  assert.equal(combo.value, marketValue(signMeta, "chance_to_gain_combo_count", -r.stats[1].value));
+  assert.ok(combo.value < 0 && !combo.positive);
   assert.deepEqual(gradeAuction(signMeta, signTables, "okina", listed(made.item)).grades, [gradeOf(0.5), gradeOf(0.5)]);
+});
+
+/** A rank 8 listing as warframe.market gives it back: the numbers its seller typed, in the site's direction. */
+const siteListing = (attributes: RivenAuction["attributes"]): RivenAuction => ({ id: "s", price: 200, starting: 200, name: "test-name", rank: 8, rerolls: 5, mr: 10, polarity: "madurai", attributes, seller: "ExamplePlayer", status: "ingame", updated: "" });
+
+test("listings as the site shapes them grade: a -94.9 Combo Count curse, a +54.5 Ammo Efficiency buff", () => {
+  // +3 -1 melee riven: the curse spans -84.9% to -103.8% (wiki); -94.9 sits a little over the middle.
+  const melee = gradeAuction(signMeta, signTables, "okina", siteListing([
+    { url_name: "critical_chance", value: 170.0, positive: true },
+    { url_name: "critical_damage", value: 100.0, positive: true },
+    { url_name: "status_chance", value: 100.0, positive: true },
+    { url_name: "chance_to_gain_combo_count", value: -94.9, positive: false },
+  ]));
+  assert.deepEqual(melee.grades, ["B", "B", "B", "B"]);
+  // +3 -1 rifle riven: Ammo Efficiency spans +45.6% to +55.7% (wiki), so +54.5 is near the top;
+  // a Multishot curse spans -72.9% to -89.1%, and -79.0 is a smaller one than the middle.
+  const rifle = gradeAuction(signMeta, signTables, "braton", siteListing([
+    { url_name: "critical_chance", value: 170.0, positive: true },
+    { url_name: "ammo_efficiency", value: 54.5, positive: true },
+    { url_name: "critical_damage", value: 135.0, positive: true },
+    { url_name: "multishot", value: -79.0, positive: false },
+  ]));
+  assert.deepEqual(rifle.grades, ["B", "A+", "B", "B+"]);
+  assert.notEqual(rifle.grade, "?");
+  // With the old direction these were out of any range the riven could roll.
+  const flipped = gradeAuction(signMeta, signTables, "braton", siteListing([{ url_name: "ammo_efficiency", value: -54.5, positive: true }]));
+  assert.deepEqual(flipped.grades, ["?"]);
 });
 
 test("an Ammo Efficiency riven put up with the old sign still counts as up, so Sell makes no second auction", () => {
