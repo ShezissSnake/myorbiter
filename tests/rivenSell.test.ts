@@ -9,6 +9,7 @@ globalThis.fetch = (() => {
   throw new Error("no network in tests");
 }) as never;
 const { rivens } = await import("../src/lib/rivenStore.svelte");
+const { mkt } = await import("../src/lib/marketStore.svelte");
 const real = { ...market };
 beforeEach(() => {
   Object.assign(market, real);
@@ -594,14 +595,14 @@ test("a switch or sign-out that lands between Sell's read and its create sends n
   assert.equal(creates, 0);
 });
 
-test("a Sell read that fails after a switch doesn't put the old account's error on the page; Sell still gives it", async () => {
+test("a Sell read that fails after a switch doesn't put the old account's error on the page; Sell says what changed", async () => {
   let fail: (e: Error) => void = () => {};
   market.myAuctions = (() => new Promise((_, no) => (fail = no))) as never;
   const sell = rivens.sell(item, 100, 100);
   await settle();
   rivens.forgetMine();
   fail(new Error("Not signed in to warframe.market"));
-  await assert.rejects(sell, /nothing was sent/);
+  await assert.rejects(sell, /account or platform changed.*nothing was sent/);
   assert.equal(rivens.mineError, null);
   // Without a switch, the page shows it as before.
   market.myAuctions = async () => {
@@ -609,6 +610,53 @@ test("a Sell read that fails after a switch doesn't put the old account's error 
   };
   await assert.rejects(rivens.sell(item, 100, 100), /could not check.*timed out/i);
   assert.match(rivens.mineError ?? "", /timed out/);
+});
+
+test("while a sign-in, sign-out or platform switch is under way, Sell sends nothing; one whose read began before it ended sends nothing either", async () => {
+  let creates = 0;
+  market.createAuction = (async () => void creates++) as never;
+  market.myAuctions = async () => [];
+  rivens.accountChanging(true);
+  await assert.rejects(rivens.sell(item, 100, 100), /being changed.*nothing was sent/);
+  rivens.accountChanging(false);
+  // A Sell whose read is out when the change ends: warframe.market may have answered for either.
+  let answer: (v: unknown) => void = () => {};
+  let held = false;
+  market.myAuctions = (() => (held ? Promise.resolve([]) : ((held = true), new Promise((ok) => (answer = ok))))) as never;
+  const sell = rivens.sell(item, 100, 100);
+  await settle();
+  rivens.accountChanging(true);
+  rivens.accountChanging(false);
+  answer([]);
+  await assert.rejects(sell, /account or platform changed.*nothing was sent/);
+  assert.equal(creates, 0);
+  // After it, Sell works as before.
+  await rivens.sell(item, 100, 100);
+  assert.equal(creates, 1);
+});
+
+test("the market's platform switch: a Sell while warframe.market is being moved to the new platform sends nothing", async () => {
+  let creates = 0;
+  market.createAuction = (async () => void creates++) as never;
+  market.myAuctions = async () => [];
+  const setPlatform = market.setPlatform;
+  let release: () => void = () => {};
+  const held = new Promise<void>((ok) => (release = ok));
+  market.setPlatform = (async () => {
+    await held;
+  }) as never;
+  try {
+    const change = mkt.usePlatform("xbox");
+    await settle();
+    await assert.rejects(rivens.sell(item, 100, 100), /being changed.*nothing was sent/);
+    release();
+    await change;
+    assert.equal(creates, 0);
+  } finally {
+    release();
+    market.setPlatform = setPlatform;
+    await mkt.usePlatform("pc");
+  }
 });
 
 test("a riven search sent before a platform switch is neither kept nor given back", async () => {

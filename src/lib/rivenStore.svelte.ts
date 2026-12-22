@@ -381,8 +381,9 @@ class Rivens {
     } catch (e) {
       const why = errorText(e);
       // Sell's own read keeps its reason for the message it shows, however late it came back
-      // (`ownError`). The page's line shows it only while the account and platform are the ones it
-      // was asked for: a late failure for the old ones isn't the new account's.
+      // (`ownError`; after an account or platform change Sell says that instead). The page's line
+      // shows it only while the account and platform are the ones it was asked for: a late failure
+      // for the old ones isn't the new account's.
       if (own) this.ownError = why;
       if (whose === this.whose && (own || asked === this.epoch)) this.mineError = why;
       return null;
@@ -393,6 +394,17 @@ class Rivens {
    * a sign-out, the pages reading for another account). A Sell that began before it sends nothing.
    */
   private whose = 0;
+  /** Sign-ins, sign-outs and platform switches under way (`accountChanging`): Sell sends nothing meanwhile. */
+  private changing = 0;
+  /**
+   * A sign-in, sign-out or platform switch begins (`true`) or ends (`false`). warframe.market may
+   * answer for the new account or platform at any point in between, so the list of your auctions is
+   * forgotten at both ends, and Sell refuses while one is under way.
+   */
+  accountChanging(begins: boolean) {
+    this.changing = Math.max(0, this.changing + (begins ? 1 : -1));
+    this.forgetMine();
+  }
   /** Why Sell's own last read failed, for its message (`mineError` is the page's, and may be dropped). */
   private ownError: string | null = null;
   /**
@@ -477,6 +489,7 @@ class Rivens {
     // The account and platform this Sell goes by: if they change before the create, nothing is sent.
     const whose = this.whose;
     const moved = () => new Error("The warframe.market account or platform changed while this riven was being checked, so nothing was sent. Try again.");
+    if (this.changing > 0) throw new Error("The warframe.market account or platform is being changed, so nothing was sent. Try again in a moment.");
     let list = this.mine;
     if (retry || this.unchecked || this.mineAt == null || this.mineSentAt == null || Date.now() - this.mineAt > SELL_FRESH_MS) {
       this.ownError = null;

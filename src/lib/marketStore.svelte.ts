@@ -366,11 +366,14 @@ class MarketStore {
   private async changingAccount(change: () => Promise<void>) {
     this.accountChanging++;
     this.accountTurn++;
+    // The riven store sends no auction while the change is under way, nor one checked before it.
+    rivens.accountChanging(true);
     try {
       await change();
     } finally {
       this.accountChanging--;
       this.accountTurn++;
+      rivens.accountChanging(false);
     }
   }
 

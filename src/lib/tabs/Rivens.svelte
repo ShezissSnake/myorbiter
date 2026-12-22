@@ -199,10 +199,13 @@
     const before = checkOf(r);
     const run = ++checkRuns;
     checks[r.id] = { ...before, roll, loading: true, error: undefined, run };
-    // An answer for the old platform is dropped. If the card still shows this check as "Checking…"
-    // (the switch's reset hasn't run yet), it goes, so the new platform's kept check can be restored.
+    // An answer that may be the old platform's is dropped. If the card still shows this check as
+    // "Checking…", it goes back to what it showed before (that is this platform's: the switch's reset
+    // clears every check, and this one's entry with it), or to none.
     const dropped = () => {
-      if (checks[r.id]?.run === run) delete checks[r.id];
+      if (checks[r.id]?.run !== run) return;
+      if (before) checks[r.id] = { ...before, loading: false, error: undefined };
+      else delete checks[r.id];
     };
     const positive = q.positive.slice(0, 2);
     try {
