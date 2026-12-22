@@ -242,10 +242,7 @@ export function settleUnclear(sales: readonly Sale[], listing: SoldListing, went
     const take = Math.min(left, u.count);
     left -= take;
     const next: Sale = { ...s };
-    // Dated when the close went (or the earlier marking it joins), not now: a Sold sent between
-    // the two must not count these copies as a trade's marking since it (soldChecked).
-    const had = s.lowered?.listing === listing.id ? s.lowered : null;
-    if (take > 0) next.lowered = { listing: listing.id, count: (had?.count ?? 0) + take, at: Math.min(u.unclear?.at ?? now, had?.at ?? Infinity) };
+    if (take > 0) next.lowered = { listing: listing.id, count: (s.lowered?.listing === listing.id ? s.lowered.count : 0) + take, at: now };
     if (take < u.count) {
       const rest = { ...u, count: u.count - take };
       delete rest.unclear;

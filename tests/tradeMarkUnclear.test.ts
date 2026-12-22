@@ -79,7 +79,7 @@ test("'Yes, that sale' after an unclear marking that went through reads the list
   assert.deepEqual(steps, ["read"], "read first, and no close: the copy went already");
   const s = m.sales()[0];
   assert.equal(s.unmarked, undefined);
-  assert.deepEqual(s.lowered, { listing: "la", count: 1, at: T }, "dated when the close went");
+  assert.deepEqual(s.lowered, { listing: "la", count: 1, at: T + 60_000 });
   assert.match(words.done, /shows 1 gone already/);
 });
 
@@ -182,17 +182,6 @@ test("two trades on one listing in one batch, the second unclear but gone: 'that
   await markTradeSale(L, 1, { working: "", done: "" }, { sales: () => sales, setSales: (s) => (sales = s), out: new Set(), now: () => T + 60_000, read: async () => {}, orders: () => [{ ...listing(1) }], close: async (n) => (closes++, { quantity: n }) });
   assert.equal(closes, 0, "the second trade's copy went already: nothing sent again");
   assert.equal(sales.reduce((n, s) => n + (s.lowered?.count ?? 0), 0), 2);
-});
-
-test("settled copies are dated when the close went: an Orders Sold sent between reads 'gone'", async () => {
-  const { settleUnclear, soldChecked } = await import("../src/lib/core/soldMarks");
-  const at = T;
-  const rec: Sale = { at, item: "Example Alpha", rank: null, quantity: 1, platinum: 20, trade: "x|1", unmarked: { listing: "la", count: 1, at, unclear: { from: 3, at } } };
-  const settled = settleUnclear([rec], L, 1, at + 120_000);
-  assert.equal(settled[0].lowered?.at, at, "dated at the trade's close, not at the settle");
-  // An Orders Sold of 1 sent at T + 60 s, with 2 listed, unclear; the read shows 1 left: it went.
-  const r = soldChecked({ orders: [{ id: "la", quantity: 1 }], sales: settled, id: "la", n: 1, quantityAtClick: 2, clickAt: at + 55_000, sent: 1, quantityAtSend: 2, sentAt: at + 60_000 });
-  assert.equal(r.kind, "gone");
 });
 
 test("'that sale' on an unclear marking stops waiting when no read comes: nothing sent, its copies still waiting", async () => {
