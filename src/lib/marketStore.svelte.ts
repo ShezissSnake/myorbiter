@@ -30,7 +30,7 @@ import type { DucatOptions } from "./core/advice";
 import { backoff } from "./core/upkeep";
 import { NOT_SIGNED_IN_WORDS, SIGNED_OUT, repFailureWords } from "./core/marketErrors";
 import { drops } from "./drops.svelte";
-import { MAX_PLAT, MAX_QTY, wholeIn } from "./core/amounts";
+import { MAX_PLAT, MAX_QTY, overQtyCap, wholeIn } from "./core/amounts";
 import { ducatRefusal, guardListing, inventoryTrust, listingTag, minimumRefusal, offersMore, spareNow, type GuardContext, type GuardRequest, type SpareNow } from "./core/listGuard";
 import { AUTO_FLOOR_SHARE, approvedForOf, approvedGoneOf, cutTooFar, goneAfter, goneOf, sameEntries, settleApprovals, unattendedMove, whoseRead, type Approval, type ApprovedFor, type UpListing, type WithApprovedFor } from "./core/approved";
 import { DRIFT, cooldown, drifted, every, noteChange } from "./core/drift";
@@ -474,9 +474,10 @@ class MarketStore {
 
   /**
    * Your listings, read again. `s`: the settings whose approvals the read settles (the app's own
-   * by default; a pass gives the ones it runs with).
+   * by default; a pass gives the ones it runs with). True when the read was kept, false when it was
+   * dropped because a change made on the spot landed while it was on its way.
    */
-  async refresh(s: MarketSettings | null = this.rules) {
+  async refresh(s: MarketSettings | null = this.rules): Promise<boolean> {
     const edits = this.localEdits;
     // Whose listings these are: the account signed in and the platform, as the read starts (none
     // while either is changing).
@@ -487,7 +488,7 @@ class MarketStore {
     const all = await market.myOrders();
     // A sale was marked on the spot while this read was on its way: the read may predate it, and
     // would bring the sold listing back. The next read has it.
-    if (edits !== this.localEdits) return;
+    if (edits !== this.localEdits) return false;
     // Read every 30 s, and most often the same: the lists stay the objects they were unless a listing
     // changed, so nothing that reads them (the sidebar's badge, Home, Orders) redoes its work.
     const sell = all.filter((o) => o.type === "sell");
@@ -514,6 +515,16 @@ class MarketStore {
         }
       }
     }
+    return true;
+  }
+
+  /**
+   * Your listings read until a read is kept (one dropped for a change made on the spot meanwhile is
+   * read again, up to `tries` reads). True when one was kept.
+   */
+  private async readKept(s: MarketSettings | null = this.rules, tries = 3): Promise<boolean> {
+    for (let i = 0; i < tries; i++) if (await this.refresh(s)) return true;
+    return false;
   }
 
   /** The account signed in and the platform read (core/approved.ts › whoseRead); null while the account isn't known. */
@@ -1257,6 +1268,12 @@ class MarketStore {
     const existing = d?.addToExisting ? this.existingFor(d) : null;
     // Whole numbers in range only (the form checks too): warframe.market refuses anything else.
     if (!d || !wholeIn(d.platinum, 1, MAX_PLAT) || !wholeIn(d.quantity, existing ? 0 : 1, MAX_QTY)) return;
+    // Added to a listing: never past the most copies one listing holds (market.rs refuses it).
+    const overCap = existing ? overQtyCap(existing.quantity, d.quantity) : null;
+    if (overCap) {
+      this.draftError = `Not listed: ${overCap}`;
+      return;
+    }
     const it = this.item(d.itemId);
     let why = "";
     // Never under the item's minimum, a price typed in included (the form says so before you send).
@@ -1295,9 +1312,21 @@ class MarketStore {
         try {
           await market.create({ itemId: d.itemId, platinum: d.platinum!, quantity: d.quantity, rank: d.rank, subtype: d.subtype, visible: true });
         } catch (e) {
-          // No answer in time doesn't mean it wasn't made: look before letting you send it again.
-          await this.refresh().catch(() => {});
-          if (!before || !this.orders.some((o) => !before.has(o.id) && o.itemId === d.itemId)) throw e;
+          // A refusal, or not sent (a wait asked for, signed out): not listed, said as it is (as a
+          // buy order's post, placeBuy).
+          if (soldFailure(clean(e)) !== "unclear") throw e;
+          // No answer in time doesn't mean it wasn't made: look before letting you send it again. A
+          // read dropped for a change made meanwhile (a sale marked) is read again; with no read
+          // kept, or none before to tell a new listing by, it isn't said to have failed.
+          const read = await this.readKept().catch(() => false);
+          const mine = (o: MyOrder) => o.itemId === d.itemId && (!before || !before.has(o.id));
+          if (read && this.orders.some(mine) && before) {
+            // Made after all: carried on below as listed.
+          } else if (read && !this.orders.some(mine)) {
+            throw e;
+          } else {
+            throw new Error(`${clean(e).replace(/\.$/, "")}. It may have been listed: check Orders before listing it again`);
+          }
         }
         this.audit("Listing form", why || tag);
         this.note(`Listed ${d.quantity}× ${tag} at ${d.platinum}p`, "ok");
@@ -2276,10 +2305,13 @@ class MarketStore {
     await this.guard("Updating your listings", async () => {
       // The copies already listed cap what may go up (listGuard.ts): counted from an older read of
       // your listings, the cap could be too high, so nothing is sent without a fresh one.
-      await this.refresh(s).catch((e) => {
+      // A read dropped because a sale was marked while it was on its way is read again: the run
+      // never starts from listings older than the newest sale.
+      const kept = await this.readKept(s).catch((e) => {
         if (isAuthError(e)) throw e;
         throw new Error(`Nothing changed: your listings couldn't be read first (${clean(e)}). Try again in a minute.`);
       });
+      if (!kept) throw new Error("Nothing changed: your listings kept changing while they were read (sales being marked). Try again in a minute.");
       // Priced from the books the plan was priced from: one that failed then isn't priced from an older copy now.
       const fresh = bulkPlan(this.bulkContext(m, s, advice, this.me!, shown.books), s.spares, sellTargets(m, s.spares, advice, this.index, s.sellable, drops.recent, this.masteryRank));
       if (planSignature(toApply(fresh, shown.skipped, never)) !== planSignature(toApply(shown.actions, shown.skipped, never))) {
@@ -2298,14 +2330,47 @@ class MarketStore {
       let live: (Listed & { id: string })[] = this.orders.map((o) => ({ id: o.id, itemId: o.itemId, rank: o.rank, subtype: o.subtype, quantity: o.quantity }));
       const keyOf = (it: MarketItem, rank: number | null, subtype: string | null) => `${it.id}|${it.maxRank != null ? (rank ?? 0) : ""}|${subtype ?? it.subtypes?.[0] ?? ""}`;
       let made = 0;
-      const took = (a: BulkAction) => {
+      // `q`: the copies an update sent (none sent: the listing keeps its own).
+      const took = (a: BulkAction, q?: number) => {
         if (a.type === "create") live.push({ id: `+${made++}`, itemId: a.item.id, rank: a.rank, subtype: a.subtype, quantity: a.quantity });
-        else if (a.type === "update") live = live.map((o) => (o.id === a.order.id ? { ...o, quantity: a.quantity } : o));
+        else if (a.type === "update") live = live.map((o) => (o.id === a.order.id ? { ...o, quantity: q ?? o.quantity } : o));
         else if (a.type === "remove") live = live.filter((o) => o.id !== a.order.id);
       };
       for (const a of todo) {
         this.applying = { now: a, sent: new Set(sent), failed: new Set(refused) };
         const tag = (name: string, rank: number | null) => `${name}${rank != null ? ` R${rank}` : ""}`;
+        // An update goes by the listing as it is now, not as the plan saw it: a trade marked sold
+        // during the run (App.svelte's trade marking doesn't wait for it) lowers or closes it on the
+        // spot (`sold`). The copies sent are never more than it now has, unless the plan raises
+        // them from what it has now.
+        let qty: number | undefined;
+        let hadQty = a.type === "update" ? a.order.quantity : 0;
+        if (a.type === "update") {
+          const cur = this.orders.find((o) => o.id === a.order.id);
+          const skip = (words: string) => {
+            const line = `Didn't change ${tag(a.item.name, a.order.rank)}: ${words}`;
+            this.note(line, "warn");
+            logLine("warn", "listing", line);
+            refused.add(a);
+            blocked++;
+            this.progress = { done: sent.size + failed + blocked, total: todo.length };
+          };
+          if (!cur) {
+            skip("the listing is gone since the plan was made (sold or taken down). Nothing sent.");
+            continue;
+          }
+          // Copies sold since the plan came out of what it counted spare.
+          const sold = Math.max(0, a.order.quantity - cur.quantity);
+          const lower = a.quantity - sold;
+          if ((a.quantity > a.order.quantity && cur.quantity !== a.order.quantity) || (a.quantity < a.order.quantity && lower < 1)) {
+            skip(`its copies changed since the plan was made (${a.order.quantity} then, ${cur.quantity} now). Plan again.`);
+            continue;
+          }
+          hadQty = cur.quantity;
+          // A price-only line sends no quantity, so warframe.market keeps the copies it has; a lower
+          // count takes off the copies sold since the plan too.
+          qty = a.quantity === a.order.quantity ? undefined : a.quantity > a.order.quantity ? a.quantity : lower;
+        }
         // The last check, per change: more copies than the keep rules prove spare, or a prime part
         // or set under its ducats, never goes. Refused ones are told and left out.
         let why = "";
@@ -2322,7 +2387,7 @@ class MarketStore {
             continue;
           }
           // Counted from here, sent or not: a create with no answer in time may still have been made.
-          took(a);
+          took(a, qty);
         } else if (a.type === "update" && a.platinum !== a.order.platinum) {
           const under = ducatRefusal({ model: m, index: this.index, sell: s.sellable, advice, drops: drops.recent, rules: s.spares }, a.item, a.platinum) ?? minimumRefusal(a.platinum, minimumForItem(s, m, a.item));
           if (under) {
@@ -2343,22 +2408,24 @@ class MarketStore {
             this.note(`Listed ${a.quantity}× ${tag(a.item.name, a.rank)} at ${a.platinum}p`, "ok");
             this.audit(`Spares plan, ${KIND_LABEL[a.kind].toLowerCase()} (${a.why}; ${a.priceWhy})`, why);
           } else if (a.type === "update") {
-            await market.update(a.order.id, { quantity: a.quantity, platinum: a.platinum });
+            await market.update(a.order.id, qty == null ? { platinum: a.platinum } : { quantity: qty, platinum: a.platinum });
             // Only a price the plan changes is approved: a line that keeps the price (fewer copies)
             // leaves the approval where it was, so a price the timer lowered never becomes it.
             if (a.platinum !== a.order.platinum) {
               this.approve(a.order, a.platinum, s);
               this.noteChange(a.order, s);
             }
-            this.note(`${tag(a.item.name, a.order.rank)}: ${a.order.quantity}× ${a.order.platinum}p → ${a.quantity}× ${a.platinum}p`, "info");
-            this.audit(`Spares plan changed ${a.order.id} (${a.why}; ${a.priceWhy})`, why || `${listingTag(a.item, a.order.rank, a.order.subtype)}: ${a.order.quantity}× ${a.order.platinum}p → ${a.quantity}× ${a.platinum}p`);
+            const was = `${hadQty}× ${a.order.platinum}p`;
+            const now = qty == null ? `${a.platinum}p` : `${qty}× ${a.platinum}p`;
+            this.note(`${tag(a.item.name, a.order.rank)}: ${was} → ${now}`, "info");
+            this.audit(`Spares plan changed ${a.order.id} (${a.why}; ${a.priceWhy})`, why || `${listingTag(a.item, a.order.rank, a.order.subtype)}: ${was} → ${now}`);
           } else if (a.type === "remove") {
             await market.remove(a.order.id);
             this.note(`Removed ${tag(a.item.name, a.order.rank)} (${a.why.toLowerCase()})`, "info");
             this.audit(`Spares plan removed ${a.order.id}`, `${listingTag(a.item, a.order.rank, a.order.subtype)}: ${a.why}`);
           }
           sent.add(a);
-          if (a.type === "remove" || (a.type === "update" && a.quantity <= a.order.quantity)) took(a);
+          if (a.type === "remove" || (a.type === "update" && a.quantity <= a.order.quantity)) took(a, qty);
           writeFailing = 0;
         } catch (e) {
           if (isAuthError(e)) throw e;

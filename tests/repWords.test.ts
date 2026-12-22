@@ -45,7 +45,7 @@ const harness = `<script module lang="ts">
   import RepButton from "${src("lib/ui/RepButton.svelte")}";
   import { mkt } from "${src("lib/marketStore.svelte")}";
   import { offerTime, repOffered } from "${src("lib/core/saleNotice")}";
-  import { repCandidates } from "${src("lib/core/trades")}";
+  import { autoRepRun, repCandidates } from "${src("lib/core/trades")}";
   import { WAIT_ASKED } from "${src("lib/core/marketErrors")}";
   import { errorText } from "${src("lib/core/errorText")}";
   let { page }: { page: any } = $props();

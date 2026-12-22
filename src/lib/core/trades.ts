@@ -441,3 +441,73 @@ export function repCandidates(trades: TradeLogEntry[], rep: Record<string, "give
   }
   return out;
 }
+
+/**
+ * A name warframe.market can have a profile under, by the rule the app's back end checks before it
+ * asks (market.rs › user_slug): up to 40 ASCII letters, digits, "_", "-" and ".", starting with a
+ * letter or digit. Any other name is refused before a request, every time.
+ */
+export function marketNameOk(name: string): boolean {
+  const n = name.trim();
+  return n.length > 0 && n.length <= 40 && /^[A-Za-z0-9][A-Za-z0-9_.-]*$/.test(n);
+}
+
+/** What one run of automatic +rep needs from the app (App.svelte gives it the store and the settings). */
+export interface AutoRepRun {
+  /** Still on and signed in: checked before each trade. */
+  on: () => boolean;
+  /** When +rep for this trade last failed, if it did: one inside the retry wait is left for later. */
+  failedAt: (key: string) => number | undefined;
+  /** The partner's profile on warframe.market; null when they have none. */
+  lookup: (name: string) => Promise<unknown>;
+  give: (name: string) => Promise<"given" | "already" | "reported">;
+  mark: (key: string, how: "given" | "skipped") => void;
+  /** A lookup or a give failed: kept, told once per trade, tried again later. `first`: not failed before. */
+  failed: (t: TradeLogEntry, why: string, first: boolean) => void;
+  /** warframe.market asked to wait: the rest of the run waits for a later run too. */
+  waitAsked: (why: string) => boolean;
+  errorText: (e: unknown) => string;
+  /** The room warframe.market asks for between requests. */
+  pause: () => Promise<void>;
+  now: () => number;
+  retryAfter: number;
+}
+
+/**
+ * One run of automatic +rep over `list` (repCandidates). A partner warframe.market has no profile
+ * for, or whose name no profile can have, is skipped for good; a lookup or a give that fails is the same failure either way: told once
+ * per trade, tried again after `retryAfter`, the run paced the same, and stopped when warframe.market
+ * asked to wait.
+ */
+export async function autoRepRun(list: TradeLogEntry[], r: AutoRepRun): Promise<void> {
+  for (const t of list) {
+    const failedAt = r.failedAt(t.key);
+    if (failedAt != null && r.now() - failedAt < r.retryAfter) continue;
+    // Turned off, or signed out, part way through: stop there.
+    if (!r.on()) break;
+    // A name no warframe.market profile can have: nothing to rate, as for one with no profile
+    // (looking it up would fail the same way on every run).
+    if (!marketNameOk(t.partner)) {
+      r.mark(t.key, "skipped");
+      continue;
+    }
+    let why: string | null = null;
+    try {
+      const u = await r.lookup(t.partner);
+      if (u === null) {
+        r.mark(t.key, "skipped"); // not on warframe.market: nothing to rate
+        continue;
+      }
+      const got = await r.give(t.partner);
+      r.mark(t.key, got === "reported" ? "skipped" : "given");
+    } catch (e) {
+      why = r.errorText(e);
+      r.failed(t, why, failedAt == null);
+    }
+    // warframe.market asked to wait (a 429, which comes as "asked us to wait until …"): the rest wait
+    // for a later run too, rather than be refused in turn. Any other failure goes on to the next trade.
+    if (why != null && r.waitAsked(why)) break;
+    // warframe.market asks for some room between requests.
+    await r.pause();
+  }
+}

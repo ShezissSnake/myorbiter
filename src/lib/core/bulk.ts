@@ -799,11 +799,14 @@ export function toApply(actions: BulkAction[], skipped: ReadonlySet<string>, nev
   return actions.filter((a) => !skipped.has(actionKey(a)) && !((a.type === "create" || a.type === "update") && held(a.item)));
 }
 
-/** One line per change, to tell whether two plans would do the same thing. */
+/**
+ * One line per change, to tell whether two plans would do the same thing. An update names the copies
+ * its listing has as well: a listing lowered since the plan (a sale) makes it another plan.
+ */
 export function planSignature(actions: BulkAction[]): string {
   return actions
     .filter((a) => a.type !== "skip")
-    .map((a) => (a.type === "create" ? `c|${a.item.id}|${a.rank}|${a.quantity}|${a.platinum}` : a.type === "update" ? `u|${a.order.id}|${a.quantity}|${a.platinum}` : a.type === "remove" ? `r|${a.order.id}` : ""))
+    .map((a) => (a.type === "create" ? `c|${a.item.id}|${a.rank}|${a.quantity}|${a.platinum}` : a.type === "update" ? `u|${a.order.id}|${a.order.quantity}|${a.quantity}|${a.platinum}` : a.type === "remove" ? `r|${a.order.id}` : ""))
     .sort()
     .join("\n");
 }

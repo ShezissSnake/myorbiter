@@ -200,9 +200,11 @@ test("the listing form has no floor rule of its own: it asks the store", () => {
   assert.doesNotMatch(src, /Math\.max\(1, minimum/);
 });
 
-test("the listing form, Orders and Settings say a lift goes to at least the floor, and name every floor that lifts", () => {
+test("the listing form, Orders and Settings say how a price under the floor is lifted, and name every floor that lifts", () => {
+  // The form's floor takes in a share of the market value too, which a later check lifts a price
+  // toward without a promise to reach it (the dead band): the form says so, not "at least, by itself".
   const form = readFileSync("src/lib/ui/ListDialog.svelte", "utf8");
-  assert.match(form, /raises it to at least \$\{floor\}p by itself/);
+  assert.match(form, /raises it toward \{floor\}p when it next reprices, not now/);
   const orders = readFileSync("src/lib/tabs/Orders.svelte", "utf8");
   // A relic's crack value is no floor while Sell spares sells relics worth more cracked too: said
   // beside it, except on a console, which has no Sell spares.
