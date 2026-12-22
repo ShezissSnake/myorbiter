@@ -24,7 +24,11 @@ export type ReadState = {
   nothingRead: boolean;
   /** No item list at all: TennoScope has written no data yet, so even the catalog is empty. */
   noItems: boolean;
-  /** TennoScope's Full mode report (`mkt.fullMode`): null with no report (not running, or a build that doesn't report). */
+  /**
+   * TennoScope's Full mode report (`mkt.fullMode`): null with no report (not running, its copy
+   * inside MyOrbiter missing, or a build that doesn't report). The panel tells those apart
+   * (core/readerFault.ts, core/tsMissing.ts), so the rule only sends the player there.
+   */
   fullMode: boolean | null;
   /** Why there's no TennoScope here: a console player, or macOS. Null on a PC. */
   without: "console" | "mac" | null;
@@ -57,7 +61,7 @@ function reason(s: ReadState): EmptyWhy {
   if (s.without === "mac") return { words: "TennoScope, which reads your inventory from the game, doesn't run on macOS.", step: null };
   const data = s.noItems ? "TennoScope hasn't written its data yet. " : "";
   if (s.fullMode === false) return { words: `${data}${FULL_MODE_OFF}`, step: "tennoscope" };
-  if (s.fullMode === null) return { words: `${data}TennoScope isn't running, or hasn't said whether it reads your inventory: the TennoScope panel says which, and starts it.`, step: "tennoscope" };
+  if (s.fullMode === null) return { words: `${data}TennoScope isn't running, or hasn't said whether it reads your inventory: the TennoScope panel says why, and what to do.`, step: "tennoscope" };
   return { words: `${data}TennoScope, in Full mode, hasn't read your inventory yet: start Warframe, then Sync.`, step: "sync" };
 }
 
