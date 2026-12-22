@@ -5,8 +5,8 @@ import { test } from "node:test";
 import "./wikiFiles";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { ago, ageLine, arrange, copyOfSuggestion, copyTier, editedInPlace, heldElsewhere, helminthFrom, hiddenByAge, buildableItems, buildKindOf, cheapestSeller, helminthShow, kindLabelOf, noxUrl, overframeUrl, placeIn, recentItems, rivenShort, searchItems, shardSlots, startingItems, slugOf, sourceName, withItLines, type BuildableItem } from "../src/lib/core/buildsPage";
-import { tierOf, type Build, type Tier, type TierResult } from "../src/lib/core/builds";
+import { ago, ageLine, arrange, basedOnLine, replaceBuild, copyOfSuggestion, copyTier, editedInPlace, heldElsewhere, helminthFrom, hiddenByAge, buildableItems, buildKindOf, cheapestSeller, helminthShow, kindLabelOf, noxUrl, overframeUrl, placeIn, recentItems, rivenShort, searchItems, shardSlots, startingItems, slugOf, sourceName, withItLines, type BuildableItem } from "../src/lib/core/buildsPage";
+import { sanitizeBuilds, tierOf, type Build, type Tier, type TierResult } from "../src/lib/core/builds";
 import { recipeItems } from "../src/lib/core/recipes";
 import type { BookOrder } from "../src/lib/core/market";
 import type { CatalogItem } from "../src/lib/core/types";
@@ -346,17 +346,49 @@ test("the count the age filter hides leaves out a site's builds already saved", 
   assert.equal(hiddenByAge(saved, [site], 0, NOW), 0, "no age limit");
 });
 
-test("a site's build changed in place loses the site's votes and date, and keeps the author and link", () => {
-  const b = build({ source: { url: "https://x/1", site: "Nox's Frame" }, author: "ExamplePlayer", votes: 12, updatedAt: NOW - DAY });
-  const e = editedInPlace(b, true);
+test("a site's build changed in place becomes the player's own, based on the site's, in its place", () => {
+  const b = build({ id: "nox-abc-warframe", source: { url: "https://noxsframe.com/builds/abc", site: "Nox's Frame" }, author: "ExamplePlayer", votes: 12, updatedAt: NOW - DAY });
+  const e = editedInPlace(b, true, NOW);
+  assert.notEqual(e.id, b.id, "a new id: it no longer stands in for the site's build");
+  assert.equal(e.source, "mine");
+  assert.deepEqual(e.basedOn, { url: "https://noxsframe.com/builds/abc", site: "Nox's Frame", author: "ExamplePlayer" });
+  assert.equal(e.author, undefined);
   assert.equal(e.votes, undefined);
   assert.equal(e.updatedAt, undefined);
-  assert.equal(e.author, "ExamplePlayer");
-  assert.deepEqual(e.source, b.source);
-  assert.equal(e.id, b.id);
+  assert.equal(basedOnLine(e), "based on ExamplePlayer's build on Nox's Frame");
+  assert.equal(basedOnLine(editedInPlace({ ...b, author: undefined }, true, NOW)), "based on a build on Nox's Frame");
+  assert.equal(basedOnLine(b), null);
   assert.equal(editedInPlace(b, false), b, "unchanged: as it was");
   const mine = build({ source: "mine" });
   assert.equal(editedInPlace(mine, true), mine);
+  // Saved where the site's stood, which goes.
+  const other = build({ id: "p" });
+  const list = replaceBuild([other, b, build({ id: "q" })], b.id, e);
+  assert.deepEqual(list.map((x) => x.id), ["p", e.id, "q"]);
+  assert.deepEqual(replaceBuild([other], "gone", e).map((x) => x.id), [e.id, "p"], "the old one gone already: saved as new");
+  assert.deepEqual(replaceBuild([other, b], b.id, { ...b, note: "x" }).map((x) => x.note ?? null), [null, "x"], "same id: in place");
+});
+
+test("basedOn: an old saved build loads and saves unchanged, a new one keeps it, junk is dropped", () => {
+  // A build as saved before the field existed: through load and save, the same JSON.
+  const old = { id: "nox-abc-warframe", item: P.braton, kind: "primary", mods: [{ path: P.serration, rank: 10 }, null], arcanes: [], shards: [], source: { url: "https://noxsframe.com/builds/abc", site: "Nox's Frame" }, author: "ExamplePlayer", votes: 3, updatedAt: NOW - DAY, importedAt: NOW };
+  const loaded = sanitizeBuilds(JSON.parse(JSON.stringify([old])));
+  assert.equal("basedOn" in loaded[0], false);
+  assert.deepEqual(JSON.parse(JSON.stringify(loaded)), [old]);
+  assert.deepEqual(sanitizeBuilds(JSON.parse(JSON.stringify(loaded))), loaded);
+  // A build with the field: it survives load and save.
+  const made = editedInPlace(loaded[0], true, NOW);
+  const back = sanitizeBuilds(JSON.parse(JSON.stringify([made])));
+  assert.deepEqual(back, [made]);
+  assert.deepEqual(sanitizeBuilds(JSON.parse(JSON.stringify(back))), back);
+  // Junk is dropped, the rest of the build kept.
+  for (const junk of [null, "https://x", { url: "http://noxsframe.com/b" }, { url: "javascript:alert(1)", site: "x" }, { url: "https://" }, { url: 5 }, { site: "Nox's Frame" }, { url: "https://x.example/" + "a".repeat(600) }]) {
+    const r = sanitizeBuilds([{ ...made, basedOn: junk }]);
+    assert.equal(r.length, 1);
+    assert.equal(r[0].basedOn, undefined, JSON.stringify(junk));
+  }
+  const odd = sanitizeBuilds([{ ...made, basedOn: { url: "https://noxsframe.com/builds/abc", site: 7, author: { x: 1 }, extra: "y" } }])[0].basedOn;
+  assert.deepEqual(odd, { url: "https://noxsframe.com/builds/abc", site: "noxsframe.com" }, "a site name not given: the host; unknown fields dropped");
 });
 
 test("the editor: a name in one slot only, and a Helminth line whole or not at all", () => {

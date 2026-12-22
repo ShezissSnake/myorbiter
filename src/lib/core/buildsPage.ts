@@ -14,7 +14,8 @@ import { familyOf } from "./modular";
 import { tradeWhisper } from "./whisper";
 import { competitor, type BookOrder, type Me } from "./market";
 import { errorText } from "./errorText";
-import { withinAge } from "./builds/store";
+import { saveBuild, withinAge } from "./builds/store";
+import { newBuildId } from "./builds/types";
 
 export const TIERS: Tier[] = ["low", "medium", "high"];
 /**
@@ -421,16 +422,31 @@ export function hiddenByAge(saved: readonly Build[], site: readonly Build[], max
 }
 
 /**
- * A saved build from a site, edited in place and changed: the site's votes and date go (they were
- * the site's build's, not this one's); its author and link stay, as what it was based on. Unchanged,
- * or a build of any other source, it is kept as it is.
+ * A saved build from a site, edited in place and changed, is the player's own: a new id (so it no
+ * longer stands in for the site's build in the list), source "mine", and the site's page, name and
+ * author kept as what it was based on. The site's votes and date go: they were the site's build's.
+ * Unchanged, or a build of any other source, it is kept as it is.
  */
-export function editedInPlace(b: Build, changed: boolean): Build {
+export function editedInPlace(b: Build, changed: boolean, now = Date.now()): Build {
   if (!changed || !isSite(b.source)) return b;
-  const out = { ...b };
+  const out: Build = { ...b, id: newBuildId(now), source: "mine", basedOn: { url: b.source.url, site: b.source.site, ...(b.author ? { author: b.author } : {}) } };
+  delete out.author;
   delete out.votes;
   delete out.updatedAt;
   return out;
+}
+
+/** Saves an edited build where the one it was made from stood (`was`: that one's id, when it changed). */
+export function replaceBuild(builds: readonly Build[], was: string, b: Build): Build[] {
+  const i = builds.findIndex((x) => x.id === was);
+  if (i < 0 || was === b.id) return saveBuild(builds, b);
+  return builds.filter((x, j) => j === i || x.id !== b.id).map((x) => (x.id === was ? b : x));
+}
+
+/** "based on <author> (<site>)" for a build edited from a site's, or null. */
+export function basedOnLine(b: Build): string | null {
+  if (!b.basedOn) return null;
+  return b.basedOn.author ? `based on ${b.basedOn.author}'s build on ${b.basedOn.site}` : `based on a build on ${b.basedOn.site}`;
 }
 
 /** The editor's slot that already holds a name, other than `key`'s own: its label, or null. A mod or arcane goes in one slot only. */

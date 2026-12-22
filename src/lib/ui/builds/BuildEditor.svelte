@@ -18,7 +18,7 @@
   import { KNOWN_TAGS, TAG_FAMILIES } from "./tags";
   import { leaving } from "./leaving";
 
-  let { model, item, kind, build, copy, onsave, onclose }: { model: Model; item: CatalogItem; kind: GearKind; build: Build; copy: boolean; onsave: (b: Build) => void; onclose: () => void } = $props();
+  let { model, item, kind, build, copy, onsave, onclose }: { model: Model; item: CatalogItem; kind: GearKind; build: Build; copy: boolean; onsave: (b: Build, was?: string) => void; onclose: () => void } = $props();
 
   type Role = "aura" | "exilus" | "stance" | "mod" | "arcane";
   interface Slot {
@@ -187,8 +187,9 @@
     if (problems > 0) return;
     for (const s of slots) if (s.text.trim() && (!s.path || misplaced(s))) commit(s);
     if (slots.some((s) => s.problem)) return;
-    // A site's build changed in place is the player's now: the site's votes and date go.
-    onsave(copy ? draft : editedInPlace(draft, typed() !== atOpen));
+    // A site's build changed in place is the player's now, under a new id, in the old one's place.
+    if (copy) onsave(draft);
+    else onsave(editedInPlace(draft, typed() !== atOpen), build.id);
   }
   const COLOUR_WORD: Record<ShardColour, string> = { crimson: "Crimson", azure: "Azure", amber: "Amber", violet: "Violet", topaz: "Topaz", emerald: "Emerald" };
 </script>

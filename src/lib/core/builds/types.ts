@@ -100,6 +100,11 @@ export interface Build {
   parts?: string[];
   source: BuildSourceRef;
   author?: string;
+  /**
+   * The player's own build made from a site's, by editing it in place: the site's page, the site's
+   * name and its author. Optional: builds saved without it load as they were.
+   */
+  basedOn?: BuildBasis;
   votes?: number | null;
   /** When the source last changed it (ms), if it says. */
   updatedAt?: number | null;
@@ -116,6 +121,13 @@ export interface Build {
    * Veteran). It is counted as that tier has it (capacity.ts) and reads as that tier.
    */
   madeFor?: "low" | "medium" | "high";
+}
+
+/** What a build edited from a site's was based on. */
+export interface BuildBasis {
+  url: string;
+  site: string;
+  author?: string;
 }
 
 /** A fresh id for a build. */
@@ -154,6 +166,21 @@ function sourceOf(v: unknown): BuildSourceRef {
     return { url: o.url.slice(0, 500), site: str(o.site, 80) ?? host };
   }
   return "pasted";
+}
+
+/** A saved `basedOn`: an https page with its site, or nothing (opened only through the link check). */
+function basisOf(v: unknown): BuildBasis | null {
+  const o = v as { url?: unknown; site?: unknown; author?: unknown } | null;
+  if (!o || typeof o !== "object" || typeof o.url !== "string" || !/^https:\/\//i.test(o.url) || o.url.length > 500) return null;
+  let host = "";
+  try {
+    host = new URL(o.url).hostname;
+  } catch {
+    return null;
+  }
+  if (!host) return null;
+  const author = str(o.author, 80);
+  return { url: o.url, site: str(o.site, 80) ?? host, ...(author ? { author } : {}) };
 }
 
 function shardOf(v: unknown): BuildShard | null {
@@ -199,6 +226,8 @@ export function sanitizeBuild(v: unknown): Build | null {
   if (Array.isArray(o.parts)) b.parts = o.parts.filter((p): p is string => typeof p === "string" && !!p).slice(0, 6);
   const author = str(o.author, 80);
   if (author) b.author = author;
+  const basedOn = basisOf(o.basedOn);
+  if (basedOn) b.basedOn = basedOn;
   const votes = num(o.votes);
   if (votes != null) b.votes = Math.round(votes);
   const updatedAt = num(o.updatedAt);

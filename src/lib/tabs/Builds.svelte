@@ -46,7 +46,7 @@
   import { rivens } from "../rivenStore.svelte";
   import { ageLine, arrange, buildCount, buildableItems, buildKindFor, isOverframe, buildKindOf, kindChoices, kindLabelOf, KIND_LABEL, noxUrl, onLanding, overframeUrl, PerBuild, recentItems, savedFrom, startingItems, tagsIn, TIER_MEANS, TIER_NAME, TIER_TIP, TIERS, unknownItemBuilds, withTags, yourBuilds, type Shown, type Wallet } from "../core/buildsPage";
   import { byFamily } from "../ui/builds/tags";
-  import { copyTier as copyTierOf, hiddenByAge } from "../core/buildsPage";
+  import { copyTier as copyTierOf, hiddenByAge, replaceBuild } from "../core/buildsPage";
   import { suggestionCopy } from "../core/builds/suggest";
   import { recipeItem } from "../core/recipes";
   import { takeIntent } from "../intent.svelte";
@@ -357,8 +357,8 @@
   $effect(() => () => undo.flush());
   /** The build just saved: it arrives with a gold edge. */
   let fresh = $state<string | null>(null);
-  function keep(b: Build) {
-    settings.builds = saveBuild(settings.builds, b);
+  function keep(b: Build, was?: string) {
+    settings.builds = was ? replaceBuild(settings.builds, was, b) : saveBuild(settings.builds, b);
     fresh = b.id;
     if (item && kind) tier = tierFor(b).tier;
     setTimeout(() => fresh === b.id && (fresh = null), 1200);
@@ -657,7 +657,7 @@
 </div></div>
 
 {#if pasting && item && kind}<PasteDialog {model} {item} {kind} onsave={(b) => { pasting = false; later(() => keep(b)); }} onclose={() => (pasting = false)} />{/if}
-{#if editing && item && kind}<BuildEditor {model} {item} {kind} build={editing.build} copy={editing.copy} onsave={(b) => { editing = null; later(() => keep(b)); }} onclose={() => (editing = null)} />{/if}
+{#if editing && item && kind}<BuildEditor {model} {item} {kind} build={editing.build} copy={editing.copy} onsave={(b, was) => { editing = null; later(() => keep(b, was)); }} onclose={() => (editing = null)} />{/if}
 
 <style>
   /* The hero: what you're building, as the Arsenal shows it, with the three tiers as its tabs. */
