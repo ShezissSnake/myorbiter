@@ -650,6 +650,51 @@ test("a save that fails before the install begins: the update stops, the window 
   assert.deepEqual(file().market.soldOut, []);
 });
 
+// T170 settings 2: flushSettings never rejects on a failed save (it says so through onSaveTrouble
+// and tries again later), so the update reads its answer: a save that fails, told as usual, stops
+// the update before the install begins, or the new build wouldn't know which build it came from.
+test("a save that fails before the install begins, told as any failed save is: the update stops and says why", async () => {
+  const { settings, stop } = await saved();
+  settings.updates = { ...defaultUpdates(), channel: "beta" };
+  flush();
+  await flushSettings();
+  const storage = (globalThis as { localStorage: { setItem: (k: string, v: string) => void } }).localStorage;
+  const setItem = storage.setItem;
+  storage.setItem = (k, v) => {
+    if ((JSON.parse(v) as Settings).updates?.from?.version === "0.2.150") throw new Error("Example disk full");
+    setItem(k, v);
+  };
+  const told: unknown[] = [];
+  onSaveTrouble((t) => void told.push(t));
+  let installed = false;
+  const job: { state: string; short: string | null; error: string | null } = { state: "", short: null, error: null };
+  try {
+    const done = await updateAndRestart(
+      async () => void (installed = true),
+      async () => {},
+      async (u) => {
+        const r = await u.install();
+        Object.assign(job, { state: u.installJob.state, short: u.installJob.short, error: u.installJob.error });
+        return r;
+      },
+      settings.updates,
+    );
+    assert.equal(installed, false, "the install never began");
+    assert.equal(done, false, "the update says it failed");
+    assert.deepEqual({ state: job.state, short: job.short }, { state: "failed", short: "Not installed" });
+    assert.match(String(job.error), /saving your settings failed/);
+    assert.equal(leaving(), false, "the window stays");
+    assert.equal(settings.updates.from, null, "not recorded as updating");
+    assert.deepEqual(told.at(-1), { unreadable: false, cause: "Example disk full" }, "told as any failed save is");
+  } finally {
+    storage.setItem = setItem;
+    onSaveTrouble(() => {});
+    flush();
+    await flushSettings();
+    stop();
+  }
+});
+
 test("an update no longer on offer once the check under way ends: the window stays, and a Sold failing before it isn't told again", async () => {
   const { settings, stop, file } = await saved();
   const { waits, sent } = orders(settings, fails(REFUSED, 5));

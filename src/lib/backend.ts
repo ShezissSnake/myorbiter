@@ -1291,17 +1291,21 @@ export async function saveSoon(after = 0, cap = SAVE_SOON_CAP): Promise<void> {
   await heldAtMost(Promise.all([mine, before]).then(() => {}), cap);
 }
 
-/** Saves now what's waiting to be saved (before quitting). */
-export async function flushSettings() {
+/**
+ * Saves now what's waiting to be saved (before quitting). Never rejects: says whether the settings
+ * are on disk as they are now, false when this save failed, when the last one failed and none came
+ * since, or when the saved settings couldn't be read at start (nothing is saved then).
+ */
+export async function flushSettings(): Promise<boolean> {
   clearTimeout(saveTimer);
   const get = pendingSave;
   pendingSave = null;
-  if (!get) return;
+  if (!get) return loadFailed == null && !saveFailed;
   // Your saved settings couldn't be read: saving now would replace them (sales, floors) with these.
   if (loadFailed) {
     saveFailed = true;
     saveListener?.({ unreadable: true, cause: loadFailed });
-    return;
+    return false;
   }
   try {
     const s = get();
@@ -1311,6 +1315,7 @@ export async function flushSettings() {
       saveFailed = false;
       saveListener?.(null);
     }
+    return true;
   } catch (e) {
     console.error("saving settings failed", e);
     saveFailed = true;
@@ -1321,6 +1326,7 @@ export async function flushSettings() {
       clearTimeout(saveTimer);
       saveTimer = setTimeout(flushSettings, 15_000);
     }
+    return false;
   }
 }
 
@@ -1763,7 +1769,7 @@ const onStay = new Set<() => void>();
  * short, and is held no longer than the first's cap, even by a save that hangs. `save`: how the
  * settings are saved (flushSettings; a test gives one that hangs or fails).
  */
-export function beforeLeaving(wait = LEAVE_WAIT, save: () => Promise<void> = flushSettings): Promise<void> {
+export function beforeLeaving(wait = LEAVE_WAIT, save: () => Promise<unknown> = flushSettings): Promise<void> {
   // A quit joining a leaving still held (a save that hangs) after the window stayed: leaving again.
   stayedOn = false;
   if (leavingNow) return heldAtMost(leavingNow, leaveEnds - Date.now());
@@ -1812,7 +1818,7 @@ export function stayed() {
  * itself) and again before the restart: what waits is made as quitting does, held no longer than
  * the cap, and the update goes ahead whatever becomes of this step.
  */
-export function beforeUpdating(save: () => Promise<void> = flushSettings): Promise<void> {
+export function beforeUpdating(save: () => Promise<unknown> = flushSettings): Promise<void> {
   let p: Promise<void>;
   try {
     p = beforeLeaving(LEAVE_WAIT, save);
@@ -1837,7 +1843,7 @@ function runHooks(): Promise<unknown>[] {
   }
   return out;
 }
-async function leave(wait: number, save: () => Promise<void>) {
+async function leave(wait: number, save: () => Promise<unknown>) {
   const until = Date.now() + wait;
   lateWork = false;
   // Something removed and then Ctrl+Q within the Undo's five seconds stays removed: the change is
