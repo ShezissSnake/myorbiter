@@ -250,7 +250,7 @@ export interface SetSave {
   set: string; // "Rhino Prime"
   unique: string;
   setPrice: number;
-  /** Its parts, each sold one by one or traded to Baro, whichever is worth more at your ducat rate. */
+  /** Its parts, each sold one by one or sold for ducats, whichever is worth more at your ducat rate. */
   partsPrice: number;
   /** Copies of each part held toward the set. */
   held: { name: string; count: number }[];
@@ -260,8 +260,8 @@ export interface SetSave {
 }
 
 /**
- * Turned on by Sell spares ("Save prime parts for sets"). Your ducat rate, so a set Baro
- * pays more for isn't waited on, and what you got of each part lately (core/drops.ts): a part you
+ * Turned on by Sell spares ("Save prime parts for sets"). Your ducat rate, so a set worth more
+ * as ducats isn't waited on, and what you got of each part lately (core/drops.ts): a part you
  * keep getting can be waited for even when no relic drops it.
  */
 export interface SaveForSets {
@@ -1211,7 +1211,7 @@ export function unknownRelics(m: Model): { base: string; era: string; owned: Rec
 /** Each reward's chance by rarity and refinement (percent): 3 common, 2 uncommon, 1 rare. */
 /**
  * Platinum a relic reward is worth to you: its market price, or its ducats at your rate (Prime
- * parts, Your rates) when that's more, since you'd trade it to Baro instead. 0 for things that
+ * parts, Your rates) when that's more, since you'd sell it for ducats instead. 0 for things that
  * neither sell nor give ducats (Forma, Kuva, Riven Sliver…).
  */
 export function rewardPlat(m: Model, name: string, platPerDucat = 0): number {
