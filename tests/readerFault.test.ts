@@ -147,6 +147,24 @@ test("signed in, asked, and the inventory still from before this session: an old
   assert.equal(kind(noSteps({ signedInAt: null })), null);
 });
 
+test("a missing copy inside MyOrbiter is said with its path and what to do; a build without one keeps the old words", () => {
+  const path = "C:\\Users\\ExamplePlayer\\AppData\\Local\\myorbiter\\tennoscope\\tennoscope.exe";
+  const gone = readerFault(signs({}, { running: false, binary: null, bundledMissing: path, report: null }))!;
+  assert.equal(gone.kind, "no_program", "the same kind, so it is said in the same places");
+  assert.equal(gone.short, "TennoScope missing");
+  assert.ok(gone.words.includes(path) && /antivirus/.test(gone.words) && /quarantine/.test(gone.words) && /reopen MyOrbiter, or reinstall/.test(gone.words), gone.words);
+  assert.ok(!/Choose its program/.test(gone.words), gone.words);
+  assert.deepEqual([gone.sidebar, gone.banner, gone.notice], [true, false, false]);
+  // No copy expected (no folder, or a path chosen in Settings): the old message.
+  for (const bundledMissing of [null, undefined]) {
+    const old = readerFault(signs({}, { running: false, binary: null, bundledMissing, report: null }))!;
+    assert.equal(old.short, "No TennoScope");
+    assert.match(old.words, /Choose its program in Settings, TennoScope\./);
+  }
+  // Found some other way (the status then says nothing is missing): not a fault.
+  assert.equal(kind(signs({}, { running: false, binary: "/opt/tennoscope", bundledMissing: null, report: null })), null);
+});
+
 test("TennoScope not running, or not answering, is said as that", () => {
   assert.equal(kind(signs({}, { running: false, binary: null, report: null })), "no_program");
   assert.equal(kind(signs({}, { running: false, gaveUp: true, report: null })), "gave_up");

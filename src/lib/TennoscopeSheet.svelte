@@ -9,6 +9,9 @@
   import { Job } from "./job.svelte";
   import FullMode from "./FullMode.svelte";
   import type { ReaderFault } from "./core/readerFault";
+  import { MISSING_LEAD, MISSING_TAIL, missingPath } from "./core/tsMissing";
+  /** Where the TennoScope inside MyOrbiter should be, when it is gone. */
+  const gone = $derived(missingPath(ts.status));
 
   // `onsync` is the sidebar's Sync: TennoScope reads the inventory, then MyOrbiter reloads it; `job`
   // is that sync's progress, shown here as on the sidebar's button.
@@ -97,7 +100,7 @@
     {:else if !ts.running}
       <div class="line"><i class="dot failed"></i><strong>Not running</strong></div>
       <p class="prose">
-        {#if ts.status.binary}MyOrbiter starts it in the background when it opens. Start it now, or check Settings if it keeps stopping.{:else}MyOrbiter couldn't find TennoScope. Set its program in Settings.{/if}
+        {#if ts.status.binary}MyOrbiter starts it in the background when it opens. Start it now, or check Settings if it keeps stopping.{:else if gone}{MISSING_LEAD} <code class="path">{gone}</code> {MISSING_TAIL}{:else}MyOrbiter couldn't find TennoScope. Set its program in Settings.{/if}
       </p>
       {#if ts.status.binary}<div><ProgressButton job={startJob} label="Start TennoScope" working="Starting…" failLabel="Didn't start" status title="Start TennoScope in the background now" onclick={start} /></div>{/if}
     {:else}
@@ -193,6 +196,8 @@
 </Sheet>
 
 <style>
+  /* The missing program's path, plain text to select and copy. */
+  code.path { font-family: var(--face-register); font-size: .8rem; word-break: break-all; user-select: text; }
   section { display: grid; gap: .7rem; }
   h3 { margin: 0; color: var(--platinum-dim); display: flex; align-items: center; }
   .hmark > :global(.helpmark) { margin-left: auto; }
