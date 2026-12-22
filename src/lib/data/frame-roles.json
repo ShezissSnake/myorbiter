@@ -5,6 +5,7 @@
     "Atlas": { "roles": ["strength", "tank"], "spam": true, "why": "Landslide and Rumblers scale with strength; Petrify and his rubble armour keep him standing." },
     "Banshee": { "roles": ["strength", "range"], "spam": true, "knockdown": true, "why": "Sound Quake and Sonar want strength and range, and channelling her 4 drains energy where enemies reach her." },
     "Baruuk": { "roles": ["tank", "strength"], "why": "Restraint, Elude and Serene Storm make him a damage-reduction tank whose fists scale with strength." },
+    "Brysko": { "roles": ["strength", "range"], "guess": true, "why": "Deadman's Hand's card spread and lightning strikes and Takedown's pulling stasis field are area damage and crowd control; Blood Gambit adds life steal." },
     "Caliban": { "roles": ["strength", "range"], "spam": true, "why": "Razorgyre and Lethal Progeny are cast often and scale with strength and range." },
     "Chroma": { "roles": ["strength", "tank"], "duration": true, "why": "Vex Armor and Elemental Ward are strength buffs that need to stay up." },
     "Citrine": { "roles": ["strength", "efficiency"], "duration": true, "why": "Prismatic Gem and Preserving Shell are long-lasting support pieces." },
