@@ -31,8 +31,11 @@
   import ModCard from "./ModCard.svelte";
   import P from "./P.svelte";
   import Thumb from "./Thumb.svelte";
+  import EmptyNote from "./EmptyNote.svelte";
+  import type { EmptyWhy } from "../core/emptyWhy";
 
-  let { items, caption, note = "", empty = "" }: { items: Exhibit[]; caption: string; note?: string; empty?: string } = $props();
+  // `why`: why there's nothing true to show, and its one step (core/emptyWhy.ts), in place of `empty`.
+  let { items, caption, note = "", empty = "", why = null }: { items: Exhibit[]; caption: string; note?: string; empty?: string; why?: EmptyWhy | null } = $props();
   const gradeTone = (g: string) => (g === "S" ? "s" : /^A/.test(g) ? "a" : /^[CF]/.test(g) ? "c" : "b");
 </script>
 
@@ -69,7 +72,7 @@
       {/each}
     </ol>
   {:else}
-    <p class="empty">{empty}</p>
+    {#if why}<EmptyNote {why} bare />{:else}<p class="empty">{empty}</p>{/if}
   {/if}
 </section>
 

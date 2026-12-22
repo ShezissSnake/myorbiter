@@ -1,0 +1,116 @@
+// An empty page says why and offers one step (core/emptyWhy.ts): the rule's cases, each page's
+// words, and the pages and the app that use it. The Full-mode step only ever opens the panel.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { EMPTY_LEAD, emptyWhy, SEE_ABOVE, STEP_LABEL, type EmptyPage, type ReadState } from "../src/lib/core/emptyWhy";
+import { FULL_MODE_OFF } from "../src/lib/core/fullModeOff";
+
+const root = join(import.meta.dirname, "..");
+const src = (f: string) => readFileSync(join(root, f), "utf8");
+
+const PAGES = Object.keys(EMPTY_LEAD) as EmptyPage[];
+const read: ReadState = { nothingRead: false, noItems: false, fullMode: true, without: null };
+const overlay: ReadState = { nothingRead: true, noItems: false, fullMode: false, without: null };
+const fullNotYet: ReadState = { nothingRead: true, noItems: false, fullMode: true, without: null };
+const noReport: ReadState = { nothingRead: true, noItems: false, fullMode: null, without: null };
+const noData: ReadState = { nothingRead: true, noItems: true, fullMode: false, without: null };
+const console_: ReadState = { nothingRead: true, noItems: false, fullMode: null, without: "console" };
+const mac: ReadState = { nothingRead: true, noItems: false, fullMode: null, without: "mac" };
+
+test("an inventory read and item data: no reason, the page shows what it holds", () => {
+  for (const p of PAGES) assert.equal(emptyWhy(p, read), null, p);
+  // A read from before, Full mode since turned off: what was read still shows.
+  for (const p of PAGES) assert.equal(emptyWhy(p, { ...read, fullMode: false }), null, p);
+});
+
+test("Full mode off, nothing read: Full mode's own sentence, and the TennoScope panel", () => {
+  const w = emptyWhy("mastery", overlay)!;
+  assert.equal(w.step, "tennoscope");
+  assert.ok(w.words.endsWith(FULL_MODE_OFF));
+  assert.doesNotMatch(w.words, /Sync/, "Sync can't read it while Full mode is off");
+});
+
+test("Full mode on, nothing read yet: Sync", () => {
+  const w = emptyWhy("parts", fullNotYet)!;
+  assert.equal(w.step, "sync");
+  assert.match(w.words, /start Warframe, then Sync/);
+});
+
+test("no report (TennoScope not running, or a build that doesn't say): the TennoScope panel", () => {
+  const w = emptyWhy("relics", noReport)!;
+  assert.equal(w.step, "tennoscope");
+  assert.match(w.words, /isn't running/);
+});
+
+test("no item data at all is said too, and stays a reason even with something read", () => {
+  const w = emptyWhy("arcanes", noData)!;
+  assert.match(w.words, /hasn't written its data yet/);
+  assert.equal(w.step, "tennoscope");
+  assert.ok(emptyWhy("arcanes", { ...read, noItems: true }), "no catalog: nothing on the page is true");
+});
+
+test("a console or macOS: the reason, and no button (nothing the player can do there)", () => {
+  for (const s of [console_, mac]) for (const p of PAGES) assert.equal(emptyWhy(p, s)!.step, null, `${p} ${s.without}`);
+  assert.match(emptyWhy("inventory", console_)!.words, /only reads Warframe on a PC/);
+  assert.match(emptyWhy("inventory", mac)!.words, /doesn't run on macOS/);
+});
+
+test("each page's words: its own lead, then the reason; one sentence each, no unexplained promise", () => {
+  const want: Record<EmptyPage, RegExp> = {
+    mastery: /^What you've mastered and what you own isn't known yet/,
+    foundry: /^Which parts you hold isn't known yet/,
+    wishlist: /^Which parts you hold isn't known yet, so every part of what you starred counts as missing/,
+    arcanes: /^Which arcanes you hold isn't known yet, so there's no advice on which packs to open/,
+    parts: /^No prime parts yet\./,
+    mods: /^No mods yet\./,
+    sets: /^No sets yet\./,
+    spares: /^Nothing to list yet: what you can spare isn't known\./,
+    relics: /^No relics yet\./,
+    inventory: /^Nothing in your inventory yet\./,
+    planner: /^No relics to plan with yet\./,
+  };
+  for (const p of PAGES) {
+    for (const s of [overlay, fullNotYet, noReport, console_, mac]) {
+      const w = emptyWhy(p, s)!;
+      assert.match(w.words, want[p], p);
+      assert.ok(w.words.startsWith(`${EMPTY_LEAD[p]}. `), p);
+      assert.doesNotMatch(w.words, /\.\./, p);
+    }
+  }
+});
+
+test("the steps are named, never done: the Full mode step only opens the panel", () => {
+  assert.deepEqual(STEP_LABEL, { tennoscope: "Open the TennoScope panel", sync: "Sync now" });
+  const app = src("src/App.svelte");
+  assert.match(app, /nextStep\.provide\(\{ tennoscope: \(\) => \(showTennoscope = true\), sync: \(\) => refreshAll\(\) \}\);/);
+  // Nothing on this path asks TennoScope for a mode: Full mode goes on beside its warning only.
+  for (const f of ["src/lib/core/emptyWhy.ts", "src/lib/nextStep.svelte.ts", "src/lib/ui/EmptyNote.svelte"]) {
+    const s = src(f).replace(/\/\/.*$|\/\*[\s\S]*?\*\//gm, "");
+    assert.doesNotMatch(s, /ts\.ask|--access|wanted|setAccess|tennoscope\(/, f);
+  }
+});
+
+test("every page that can stand empty asks the rule, and draws its words with the one button", () => {
+  const pages: [string, EmptyPage][] = [["Mastery", "mastery"], ["Foundry", "foundry"], ["Wishlist", "wishlist"], ["Arcanes", "arcanes"], ["Parts", "parts"], ["Mods", "mods"], ["Sets", "sets"], ["Spares", "spares"], ["Relics", "relics"], ["Inventory", "inventory"], ["Planner", "planner"]];
+  for (const [f, p] of pages) {
+    const s = src(`src/lib/tabs/${f}.svelte`);
+    assert.match(s, new RegExp(`const (why|emptyWhy) = \\$derived\\((nextStep|emptySteps)\\.why\\("${p}", model\\)\\);`), f);
+    assert.match(s, /<EmptyNote \{why\}|\{why\}|why=\{/, f);
+  }
+  // Mastery and Foundry hold back their figures and rings; Wishlist its band.
+  for (const f of ["Mastery", "Foundry"]) assert.match(src(`src/lib/tabs/${f}.svelte`), /band=\{why \? undefined : band\} hero=\{why \? undefined : hero\}/, f);
+  assert.match(src("src/lib/tabs/Wishlist.svelte"), /band=\{items\.length && !why \? band : undefined\}/);
+  // Foundry's cards don't count parts missing from nothing read.
+  assert.match(src("src/lib/tabs/Foundry.svelte"), /\{:else if !why && c\.parts\.some/);
+  // The lists that used to say something false say "see above" while the reason shows above them.
+  assert.match(src("src/lib/tabs/Parts.svelte"), /empty=\{why \? SEE_ABOVE : "No prime parts of mastered items\."\}/);
+  assert.match(src("src/lib/tabs/Mods.svelte"), /empty=\{why \? SEE_ABOVE : foldHidden/);
+  assert.match(src("src/lib/tabs/Arcanes.svelte"), /empty=\{why \? SEE_ABOVE : show === "unfinished" \? "Every arcane maxed/);
+  assert.match(src("src/lib/tabs/Arcanes.svelte"), /\{#if why\}\s*<EmptyNote \{why\} bare \/>\s*\{:else if toOpen\.length\}/);
+  assert.match(src("src/lib/tabs/Sets.svelte"), /empty=\{why && \(mode !== "save" \|\| saveOn\) \? SEE_ABOVE/);
+  assert.match(SEE_ABOVE, /above/);
+  // Browse, Table and Showcase draw the reason in place of the plain empty text.
+  for (const f of ["Browse", "Table", "Showcase"]) assert.match(src(`src/lib/ui/${f}.svelte`), /<EmptyNote \{why\} bare \/>/, f);
+});

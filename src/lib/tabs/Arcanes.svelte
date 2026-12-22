@@ -13,6 +13,9 @@
   import ModCard from "../ui/ModCard.svelte";
   import { mkt } from "../marketStore.svelte";
   import { noInventoryRead } from "../core/listGuard";
+  import { nextStep } from "../nextStep.svelte";
+  import EmptyNote from "../ui/EmptyNote.svelte";
+  import { SEE_ABOVE } from "../core/emptyWhy";
   import { emptyText, fullModeOff } from "../core/fullModeOff";
   import P from "../ui/P.svelte";
   import Named from "../ui/Named.svelte";
@@ -37,6 +40,8 @@
   let { model, advice = $bindable() }: { model: Model; advice: AdviceSettings } = $props();
   /** Full mode is off and nothing was read: the empty text says so instead of "press Sync". */
   const offFull = $derived(fullModeOff(mkt.fullMode, noInventoryRead(model)));
+  /** Why nothing held can be told, and the one step (core/emptyWhy.ts): no pack advice from an empty collection. Null once an inventory was read. */
+  const why = $derived(nextStep.why("arcanes", model));
   /** Your copies of an arcane by rank, under every path its row merges (arcaneRows). */
   const ranksOf = (r: ArcaneRow) => r.ranks;
 
@@ -289,7 +294,7 @@
 <div class="page"><div class="page-inner">
   <PageHead help={{ band: "arcanes.band", hero: "arcanes.showcase" }} title="Arcanes" brief="Arcanes by worth, and how close to maxed." blurb="What each arcane is worth, and how close you are to maxing it.">
     {#snippet hero()}
-      <Showcase items={exhibits} caption={shelf.mode === "held" ? "Nothing marked Sell: your dearest arcanes" : "Your most valuable arcanes to sell"} note={shelf.mode === "held" ? "Each, at the daily median · click one for its details" : "By Worth selling · click one for its details"} empty={emptyText("No arcanes read yet: press Sync while Warframe is running, and they go on display here.", offFull)} />
+      <Showcase items={exhibits} caption={shelf.mode === "held" ? "Nothing marked Sell: your dearest arcanes" : "Your most valuable arcanes to sell"} note={shelf.mode === "held" ? "Each, at the daily median · click one for its details" : "By Worth selling · click one for its details"} empty={emptyText("No arcanes read yet: press Sync while Warframe is running, and they go on display here.", offFull)} {why} />
     {/snippet}
     {#snippet band()}
       <Stat label="Maxed" note="Arcanes at max rank, or with enough copies to max one"><Count value={completeCount} /><span class="of">/{all.length}</span></Stat>
@@ -314,7 +319,9 @@
       <h2 class="register" id="packs-open-h"><GameIcon name="vosfor" size={18} /> Which packs to open</h2>
       <HelpMark part="arcanes.open" />
     </header>
-    {#if toOpen.length}
+    {#if why}
+      <EmptyNote {why} bare />
+    {:else if toOpen.length}
       <p class="lead">Open <b>{short(toOpen[0].name)}</b> packs first: about {toOpen[0].needCopies.toFixed(1)} of each pack's 3 arcanes are ones you're still collecting{toOpen.length > 1 ? `, then ${toOpen.slice(1, 3).map((p) => `${short(p.name)} (${p.needCopies.toFixed(1)})`).join(", ")}` : ""}.</p>
       <p class="small dim">Each pack at Loid costs 200 Vosfor and gives 3 arcanes from its collection, so the larger the share of a collection you still need, the more of each pack you can use. You hold {held.toLocaleString("en")} Vosfor: {Math.floor(held / 200)} pack{Math.floor(held / 200) === 1 ? "" : "s"}.</p>
       <ol class="openlist">
@@ -376,9 +383,9 @@
   {/snippet}
 
   {#if show === "spares"}
-    <Browse {filters} id="arcane-spares" heading="Arcanes to sell or dissolve" bind:opened={spareOpened} rows={spareRows} columns={spareColumns} key={(x) => x.row.unique} bind:sort={spareSort} detail={spareDetail} card={spareCard} title={(x) => x.row.name} min="18rem" clear={filtered ? clear : null} empty="No spare arcanes: you keep one of each and have nothing extra." />
+    <Browse {filters} id="arcane-spares" heading="Arcanes to sell or dissolve" bind:opened={spareOpened} rows={spareRows} columns={spareColumns} key={(x) => x.row.unique} bind:sort={spareSort} detail={spareDetail} card={spareCard} title={(x) => x.row.name} min="18rem" clear={filtered ? clear : null} empty={why ? SEE_ABOVE : "No spare arcanes: you keep one of each and have nothing extra."} />
   {:else}
-    <Browse {filters} id="arcanes" heading="Arcanes" bind:opened {rows} {columns} key={(r) => r.unique} bind:sort {detail} {card} title={(r) => r.name} min="18rem" clear={filtered ? clear : null} empty={show === "unfinished" ? "Every arcane maxed: nothing left to collect." : "No arcanes."} />
+    <Browse {filters} id="arcanes" heading="Arcanes" bind:opened {rows} {columns} key={(r) => r.unique} bind:sort {detail} {card} title={(r) => r.name} min="18rem" clear={filtered ? clear : null} empty={why ? SEE_ABOVE : show === "unfinished" ? "Every arcane maxed: nothing left to collect." : "No arcanes."} />
   {/if}
 </div></div>
 

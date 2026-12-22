@@ -350,6 +350,32 @@ of showing one the other rule still holds. A store test imports
 `tests/support/runes.ts` first and replaces members of the `market` object to fake the backend
 (`tests/stores.test.ts`). A new long log goes in `HEAVY_SETTINGS`.
 
+### How a page says why it is empty
+
+A page built on the inventory has nothing true to show until TennoScope has read one (and none at
+all without item data). It says why, and offers one next step, from one rule:
+`emptyWhy(page, state)` in `src/lib/core/emptyWhy.ts`.
+
+- `page` is an `EmptyPage` (`mastery`, `foundry`, `wishlist`, `arcanes`, `parts`, `mods`, `sets`,
+  `spares`, `relics`, `inventory`, `planner`); `EMPTY_LEAD` holds each page's first half.
+- `state` is a `ReadState` of plain values: `nothingRead` (`noInventoryRead`), `noItems` (no item
+  list), `fullMode` (TennoScope's report, null with none) and `without` (`"console"`, `"mac"` or
+  null).
+- The answer is `{ words, step }`, or null once an inventory was read and there is item data.
+  `step` is an `EmptyStep`, `"tennoscope"` or `"sync"`, or null where the player can do nothing
+  (a console, macOS); `STEP_LABEL` names its button. Full mode off or no report gives
+  `"tennoscope"`; Full mode on with nothing read gives `"sync"`.
+
+The step is only named. `src/lib/nextStep.svelte.ts` (`nextStep`) does it: `App.svelte` hands it
+what each step does once (`provide`: `tennoscope` opens the TennoScope panel and nothing more, since
+Full mode is turned on there beside its warning; `sync` is the Sync button's read) and keeps its
+`fullMode` and `without` current. A page asks `nextStep.why(page, model)` and draws the answer with
+`ui/EmptyNote.svelte` (the words and the one button), either at its top (Mastery, Foundry,
+Wishlist, Sell spares, Arcanes' packs) or through the `why` prop of `Browse`, `Table` and
+`Showcase`, which draw it in place of their own empty text. A list under a page's note says
+`SEE_ABOVE` rather than the reason twice. Held by `tests/emptyWhy.test.ts`. A new step is a new
+`EmptyStep` member, its label, and its action in `App.svelte`'s `provide`.
+
 ### How a page is added
 
 1. A `PageId` and a `PAGES` entry in `src/lib/pages.ts` (section, icon from `public/game/`, hint).
