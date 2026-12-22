@@ -1,8 +1,11 @@
 // The numbers the listing and buy forms send to warframe.market: whole platinum and whole copies.
 // A number box takes 2.5, -5 or nothing at all; none of those is a price or a quantity.
 
-/** The most platinum a listing, buy order or alert can ask. */
-export const MAX_PLAT = 999_999;
+/**
+ * The most platinum a listing, buy order or alert can ask: warframe.market's order API takes 1 to
+ * 900,000 (its developer docs, Orders), and the app's back end refuses more before sending (market.rs).
+ */
+export const MAX_PLAT = 900_000;
 /** The most copies one listing or buy order can be for. */
 export const MAX_QTY = 9_999;
 

@@ -458,3 +458,12 @@ test("a saved file from before loads with no figure and nothing remembered; a ba
   for (const price of [2.5, "15", 0, -1, null]) assert.equal(hideUnderOf({ price, hidden: [] }).price, null, String(price));
   assert.deepEqual(hideUnderOf({ price: 15, hidden: [ok, { ...ok, id: "" }, { ...ok, id: "b", whose: 3 }, { ...ok, id: "c", under: 0 }, "x", ok] }), { price: 15, hidden: [ok] });
 });
+
+test("a figure saved while the cap was 999,999 loads at warframe.market's 900,000, its entries kept; the box still takes 900,000 at most", () => {
+  const ok = { id: "a", whose: WHOSE, platinum: 5, quantity: 1, under: 15, at: 1 };
+  for (const [saved, loads] of [[899_999, 899_999], [900_000, 900_000], [900_001, 900_000], [999_999, 900_000]]) {
+    const got = hideUnderOf({ price: saved, hidden: [{ ...ok, under: saved }] });
+    assert.deepEqual([got.price, got.hidden.map((h) => h.under)], [loads, [loads]], String(saved));
+  }
+  assert.deepEqual([hidePriceTyped("900000"), hidePriceTyped("900001")], [900_000, null]);
+});

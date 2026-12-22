@@ -2,6 +2,10 @@
 // Trading page, "Trade Tax", November 2026). Selling, you receive platinum: 500 credits for each
 // one. The buyer pays the item's tax, by its kind and rarity. This is the base tax; trading in
 // Maroo's Bazaar adds 10%, a clan dojo whatever its treasurers set (0–100%).
+// Where the sources disagree, the wiki's table is kept: it is the game's published rule.
+// warframe.market's item data (`tradingTax`) gives 2,000 for a veiled riven, an Ayatan star and a
+// Neo or Axi relic, where the wiki gives 8,000, 8,000 and 4,000; it may be a rarity default
+// (it calls veiled rivens common). A Requiem relic's tax isn't on the wiki and stays unknown.
 import type { BulkAction, BulkKind } from "./bulk";
 import type { MarketItem } from "./market";
 import { eraOfName, gearSetParts, type Model } from "./model";

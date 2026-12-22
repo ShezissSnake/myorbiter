@@ -2820,6 +2820,8 @@
   $effect(() => {
     mkt.rules = settings.market;
     mkt.advice = settings.advice;
+    // Legendary arcanes and rivens are held back under the Mastery Rank their trade needs.
+    mkt.masteryRank = settings.game.masteryRank;
   });
   // What the last check before a listing counts from (listGuard.ts): your collection as now read,
   // and whether TennoScope reads it at all.

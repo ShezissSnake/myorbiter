@@ -25,7 +25,7 @@ import { dealFromOrder, findDeals, watchItem, type Deal, type FeedOrder, type Wa
 import { recentPrice, type PricePoint } from "./core/priceTrend";
 import type { RelicMarket } from "./core/model";
 import { aboveCrack, relicChoicesIn, relicCrackFor, type RelicChoices } from "./core/spares";
-import { KIND_LABEL, LISTING_LIMIT, aboveDucats, bulkPlan, cheapByMedian, ducatWorth, minimumForItem, noDailyPriceYet, noRoomWords, planSignature, resolve, sellTargets, neverTest, toApply, type BulkAction, type Listed } from "./core/bulk";
+import { KIND_LABEL, LISTING_LIMIT, aboveDucats, bulkPlan, orderLimit, type BulkContext, cheapByMedian, ducatWorth, minimumForItem, noDailyPriceYet, noRoomWords, planSignature, resolve, sellTargets, neverTest, toApply, type BulkAction, type Listed } from "./core/bulk";
 import type { DucatOptions } from "./core/advice";
 import { backoff } from "./core/upkeep";
 import { NOT_SIGNED_IN_WORDS, SIGNED_OUT, repFailureWords } from "./core/marketErrors";
@@ -579,10 +579,11 @@ class MarketStore {
   otherOrders = $state(0);
   /**
    * Orders warframe.market still has room for: 100 less sell listings and buy orders, and less a
-   * buy order post not known yet on this account and platform (it may have gone up).
+   * buy order post not known yet on this account and platform (it may have gone up). Infinity for
+   * a patron's account, which has no limit (orderLimit).
    */
   get room() {
-    return Math.max(0, LISTING_LIMIT - this.orders.length - this.otherOrders - this.buyHeld);
+    return Math.max(0, orderLimit(this.me) - this.orders.length - this.otherOrders - this.buyHeld);
   }
 
   item(id: string): MarketItem | undefined {
@@ -659,6 +660,8 @@ class MarketStore {
 
   /** Your ducat rate and how you crack relics, set by the app: a relic listing never goes under what a crack is worth. */
   advice: DucatOptions | null = null;
+  /** Your Mastery Rank as last read, set by the app: Legendary arcanes and rivens need a rank to trade (core/tradeRules.ts). */
+  masteryRank: number | null = null;
   /**
    * The floor a relic listing keeps: just above what a crack of it is worth. Null for anything else,
    * and for relics while Sell spares sells relics (its Relics row ticked, on a PC) and lets relics
@@ -732,7 +735,7 @@ class MarketStore {
 
   /** What the last check counts from, for a model. */
   private guardContext(m: Model): GuardContext {
-    return { model: m, index: this.index, sell: this.rules?.sellable, advice: this.advice ?? undefined, drops: drops.recent, fullMode: this.fullMode, rules: this.rules?.spares, platform: this.marketPlatform() };
+    return { model: m, index: this.index, sell: this.rules?.sellable, advice: this.advice ?? undefined, drops: drops.recent, fullMode: this.fullMode, rules: this.rules?.spares, platform: this.marketPlatform(), masteryRank: this.masteryRank };
   }
 
   /**
@@ -2170,6 +2173,14 @@ class MarketStore {
    */
   applying = $state.raw<{ now: BulkAction | null; sent: ReadonlySet<BulkAction>; failed: ReadonlySet<BulkAction> } | null>(null);
 
+  /**
+   * What a plan is worked out from, the same for Plan and for Apply's check that nothing changed:
+   * your listings, the order books read, your rules, and the account's order limit (none for a patron).
+   */
+  private bulkContext(m: Model, s: MarketSettings, advice: DucatOptions, me: Me, books: BulkContext["books"]): BulkContext {
+    return { model: m, index: this.index, orders: this.orders, me, books, minPrice: s.minPrice, minByCategory: s.minByCategory, minShare: s.minShare, floors: s.floors, paused: s.paused, otherOrders: this.otherOrders, limit: orderLimit(me), sell: s.sellable, advice, drops: drops.recent, platform: this.marketPlatform() };
+  }
+
   /** False when it didn't run (signed out, or a change you asked for is under way). */
   async planBulk(m: Model, s: MarketSettings, advice: DucatOptions, skipped: ReadonlySet<string> = new Set()): Promise<boolean> {
     // A timed price check doesn't hold a plan back (it only reads); a change you asked for does.
@@ -2184,7 +2195,7 @@ class MarketStore {
       // Spares are worked out from your inventory: without a recent, whole read nothing is planned.
       const trust = inventoryTrust(m, Date.now(), this.fullMode);
       if (!trust.ok) throw new Error(`Nothing planned: ${trust.why}`);
-      const targets = sellTargets(m, s.spares, advice, this.index, s.sellable, drops.recent);
+      const targets = sellTargets(m, s.spares, advice, this.index, s.sellable, drops.recent, this.masteryRank);
       // Fresh order books for everything that might be listed, one at a time (warframe.market
       // allows a few requests a second; the app paces them).
       // Things clearly under your minimum by their daily median are settled without a fetch, and so
@@ -2221,7 +2232,7 @@ class MarketStore {
       }
       const books = Object.fromEntries(slugs.map((sl) => [sl, got.has(sl) ? this.books[sl]?.orders : undefined]));
       this.bulk = {
-        actions: bulkPlan({ model: m, index: this.index, orders: this.orders, me, books, minPrice: s.minPrice, minByCategory: s.minByCategory, minShare: s.minShare, floors: s.floors, paused: s.paused, otherOrders: this.otherOrders, sell: s.sellable, advice, drops: drops.recent, platform: this.marketPlatform() }, s.spares, targets),
+        actions: bulkPlan(this.bulkContext(m, s, advice, me, books), s.spares, targets),
         at: Date.now(),
         books,
         skipped,
@@ -2270,7 +2281,7 @@ class MarketStore {
         throw new Error(`Nothing changed: your listings couldn't be read first (${clean(e)}). Try again in a minute.`);
       });
       // Priced from the books the plan was priced from: one that failed then isn't priced from an older copy now.
-      const fresh = bulkPlan({ model: m, index: this.index, orders: this.orders, me: this.me!, books: shown.books, minPrice: s.minPrice, minByCategory: s.minByCategory, minShare: s.minShare, floors: s.floors, paused: s.paused, otherOrders: this.otherOrders, sell: s.sellable, advice, drops: drops.recent, platform: this.marketPlatform() }, s.spares, sellTargets(m, s.spares, advice, this.index, s.sellable, drops.recent));
+      const fresh = bulkPlan(this.bulkContext(m, s, advice, this.me!, shown.books), s.spares, sellTargets(m, s.spares, advice, this.index, s.sellable, drops.recent, this.masteryRank));
       if (planSignature(toApply(fresh, shown.skipped, never)) !== planSignature(toApply(shown.actions, shown.skipped, never))) {
         this.bulk = { actions: fresh, at: shown.at, books: shown.books, skipped: shown.skipped };
         this.note("Your inventory or listings changed since the plan: here is the updated plan. Look it over and apply again.", "warn");
