@@ -518,7 +518,7 @@
   /** Back from the Guide to the setup page: focus returns to the Guide button that opened it. */
   function backToSetup() {
     setupGuide = false;
-    setTimeout(() => document.querySelector<HTMLElement>('[data-field="setup.guide"]')?.focus({ preventScroll: true }), 0);
+    setTimeout(() => document.querySelector<HTMLElement>("button[data-field='setup.guide']")?.focus({ preventScroll: true }), 0);
   }
   /** A clock for the waits' limits, every second while the setup page is up. */
   let setupNow = $state(Date.now());
