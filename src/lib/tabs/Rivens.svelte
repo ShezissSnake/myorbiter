@@ -715,9 +715,8 @@
   {:else if settings.game.rivens == null}
     <section class="panel note">
       <h2 class="mark">Your rivens show up after TennoScope's next read</h2>
-      <p class="prose">MyOrbiter gets your rivens' stats through TennoScope, which needs three things:</p>
+      <p class="prose">MyOrbiter gets your rivens' stats through TennoScope, which comes inside MyOrbiter. It needs two things:</p>
       <ol class="prose steps">
-        <li>TennoScope rebuilt from MyOrbiter's current <code>tennoscope/</code> folder (<code>tennoscope/ORBITER.md</code> has the commands).</li>
         <li>Full mode on (Settings → TennoScope → <i>Read my inventory</i>).</li>
         <li>A read of your inventory: press <b>Sync</b> while Warframe is running.</li>
       </ol>

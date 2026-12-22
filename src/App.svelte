@@ -509,6 +509,11 @@
   const setupShown = $derived(!model && notYet && !noTennoScope);
   /** The first start is open: its question, or the setup page. The rest of the window waits. */
   const setupOpen = $derived(!!firstRun || setupShown);
+  /** The Guide is open over the setup page (its button, or F1): the sidebar waits, the Guide doesn't. */
+  let setupGuide = $state(false);
+  $effect(() => {
+    if (!setupShown) setupGuide = false;
+  });
   /** A clock for the waits' limits, every second while the setup page is up. */
   let setupNow = $state(Date.now());
   $effect(() => {
@@ -2746,6 +2751,16 @@
     if (document.querySelector('[aria-modal="true"]')) return;
     // The setup page: Esc is Finish later, and the sidebar's shortcuts wait with the sidebar.
     if (setupShown && !sheetOpen) {
+      if (e.key === "F1" && !e.shiftKey) {
+        e.preventDefault();
+        setupGuide = true;
+        return;
+      }
+      if (setupGuide && e.key === "Escape") {
+        e.preventDefault();
+        setupGuide = false;
+        return;
+      }
       if (setupOpen && e.key === "Escape") {
         e.preventDefault();
         finishLater();
@@ -3337,6 +3352,9 @@
   });
 </script>
 
+{#snippet pageFailed(_e: unknown, reset: () => void)}<div class="page-inner"><p class="pagefail dim" role="alert">This page hit an error · <button class="link" title="Draw the page again (the log has what went wrong)" onclick={reset}>Try again</button></p></div>{/snippet}
+{#snippet pGuide()}{#await loadGuide(lazyTry)}<p class="lazyload register" role="status">Loading…</p>{:then { default: Page }}<svelte:boundary failed={pageFailed} onerror={(e) => pageError("guide", e)}><Page console={onConsole} platform={PLATFORM_LABEL[settings.market.platform]} hidden={settings.pagesHidden} go={(t: string) => { if (!setupShown) goTo(t); }} bind:plannerMode={settings.plannerMode} /></svelte:boundary>{:catch}<p class="lazyfail dim">This page didn\'t load. <button class="link" onclick={() => lazyTry++}>Try again</button></p>{/await}{/snippet}
+
 <svelte:window onkeydown={onKey} oncontextmenu={onContextMenu} bind:innerWidth={width} />
 
 <!-- Keyboard: the first Tab offers to jump past the sidebar to the page. -->
@@ -3456,6 +3474,13 @@
     <UpdateBanner />
     {#if !model && error && notYet}
       <!-- First start: nothing read yet. What TennoScope needs, step by step. -->
+      {#if setupGuide}
+        <div class="stale" role="status">
+          <span>The Guide, while you set up. Its links to pages open once you're set up.</span>
+          <button class="link" data-field="setup.back" onclick={() => (setupGuide = false)}>Back to setup</button>
+        </div>
+        {@render pGuide()}
+      {:else}
       <div class="page"><div class="page-inner"><div class="notice">
         <h2 class="mark">Getting set up{#if !noTennoScope}<HelpMark part="setup.steps" />{/if}</h2>
         {#if noTennoScope}
@@ -3491,10 +3516,12 @@
           </ol>
           <div class="row">
             <button data-field="setup.later" title="Use MyOrbiter without your inventory for now: it fills in as soon as TennoScope reads it. Automatic actions go off; a notification names those that were on. (Esc)" onclick={() => finishLater()}>Finish later</button>
+            <button data-field="setup.guide" title="How to use MyOrbiter, while you set up (F1)" onclick={() => (setupGuide = true)}>Guide</button>
             <button onclick={() => (showSettings = true)}>Settings</button>
           </div>
         {/if}
       </div></div></div>
+      {/if}
     {:else if !model && built.error}
       <div class="page"><div class="page-inner"><div class="notice" role="alert">
         <h2 class="mark">Can't make sense of TennoScope's data</h2>
@@ -3570,7 +3597,6 @@
       <!-- A page that throws says so, with Try again, instead of staying blank or loading for good.
            Pages loaded on first visit get their own boundary inside {:then}: one around the
            {#await} doesn't catch what throws once it has resolved. -->
-      {#snippet pageFailed(_e: unknown, reset: () => void)}<div class="page-inner"><p class="pagefail dim" role="alert">This page hit an error · <button class="link" title="Draw the page again (the log has what went wrong)" onclick={reset}>Try again</button></p></div>{/snippet}
       {#snippet pane(id: string, body: import("svelte").Snippet)}
         {#if visited[id] && available.some((p) => p.id === id)}<div class="pane" class:shown={settings.tab === id} data-section={pageById[id as PageId]?.group || undefined}><svelte:boundary failed={pageFailed} onerror={(e) => pageError(id, e)}><PaneId {id}>{@render body()}</PaneId></svelte:boundary></div>{/if}
       {/snippet}
@@ -3586,7 +3612,6 @@
       {#snippet pSales()}{#await loadSales(lazyTry)}<p class="lazyload register" role="status">Loading…</p>{:then { default: Page }}<svelte:boundary failed={pageFailed} onerror={(e) => pageError("sales", e)}><Page model={modelFor("sales")} bind:settings={settings} go={(t: string) => (settings.tab = t)} /></svelte:boundary>{:catch}<p class="lazyfail dim">This page didn\'t load. <button class="link" onclick={() => lazyTry++}>Try again</button></p>{/await}{/snippet}
       {#snippet pSpares()}{#await loadSpares(lazyTry)}<p class="lazyload register" role="status">Loading…</p>{:then { default: Page }}<svelte:boundary failed={pageFailed} onerror={(e) => pageError("spares", e)}><Page model={modelFor("spares")} bind:settings={settings.market} advice={settings.advice} masteryRank={settings.game.masteryRank} credits={settings.game.credits} go={(t: string) => goTo(t)} /></svelte:boundary>{:catch}<p class="lazyfail dim">This page didn\'t load. <button class="link" onclick={() => lazyTry++}>Try again</button></p>{/await}{/snippet}
       {#snippet pMarket()}{#await loadOrders(lazyTry)}<p class="lazyload register" role="status">Loading…</p>{:then { default: Page }}<svelte:boundary failed={pageFailed} onerror={(e) => pageError("market", e)}><Page model={modelFor("market")} console={onConsole} whispers={mission?.whispers ?? []} bind:settings={settings.market} advice={settings.advice} masteryRank={settings.game.masteryRank} go={(t: string) => goTo(t)} /></svelte:boundary>{:catch}<p class="lazyfail dim">This page didn\'t load. <button class="link" onclick={() => lazyTry++}>Try again</button></p>{/await}{/snippet}
-      {#snippet pGuide()}{#await loadGuide(lazyTry)}<p class="lazyload register" role="status">Loading…</p>{:then { default: Page }}<svelte:boundary failed={pageFailed} onerror={(e) => pageError("guide", e)}><Page console={onConsole} platform={PLATFORM_LABEL[settings.market.platform]} hidden={settings.pagesHidden} go={(t: string) => goTo(t)} bind:plannerMode={settings.plannerMode} /></svelte:boundary>{:catch}<p class="lazyfail dim">This page didn\'t load. <button class="link" onclick={() => lazyTry++}>Try again</button></p>{/await}{/snippet}
       {#snippet pFoundry()}{#await loadFoundry(lazyTry)}<p class="lazyload register" role="status">Loading…</p>{:then { default: Page }}<svelte:boundary failed={pageFailed} onerror={(e) => pageError("foundry", e)}><Page model={modelFor("foundry")} bind:settings={settings} /></svelte:boundary>{:catch}<p class="lazyfail dim">This page didn\'t load. <button class="link" onclick={() => lazyTry++}>Try again</button></p>{/await}{/snippet}
       {#snippet pModular()}{#await loadModular(lazyTry)}<p class="lazyload register" role="status">Loading…</p>{:then { default: Page }}<svelte:boundary failed={pageFailed} onerror={(e) => pageError("modular", e)}><Page model={modelFor("modular")} /></svelte:boundary>{:catch}<p class="lazyfail dim">This page didn\'t load. <button class="link" onclick={() => lazyTry++}>Try again</button></p>{/await}{/snippet}
       {#snippet pBuilds()}{#await loadBuilds(lazyTry)}<p class="lazyload register" role="status">Loading…</p>{:then { default: Page }}<svelte:boundary failed={pageFailed} onerror={(e) => pageError("builds", e)}><Page model={modelFor("builds")} bind:settings={settings} /></svelte:boundary>{:catch}<p class="lazyfail dim">This page didn\'t load. <button class="link" onclick={() => lazyTry++}>Try again</button></p>{/await}{/snippet}
