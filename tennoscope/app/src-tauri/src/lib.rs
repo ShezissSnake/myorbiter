@@ -37,6 +37,7 @@ mod host;
 pub mod linux_renderer;
 pub mod market_account;
 pub mod monitor;
+mod monitor_loop;
 mod orbiter_bridge;
 mod overlay_tauri;
 mod overlay_window;
@@ -150,7 +151,7 @@ impl MonitorLifecycle {
         let worker_generation = generation.clone();
         let handle = std::thread::Builder::new()
             .name(format!("game-monitor-{id}"))
-            .spawn(move || monitor::run(shared, app, policy, worker_generation))
+            .spawn(move || monitor_loop::run(shared, app, policy, worker_generation))
             .map_err(|_| "game monitor could not be started".to_owned())?;
         self.active = Some(ActiveMonitor {
             policy,
