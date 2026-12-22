@@ -362,6 +362,7 @@ class Rivens {
    */
   private async readMineAnswer(own: boolean): Promise<{ list: MyAuction[]; sure: boolean } | null> {
     const asked = this.epoch;
+    const whose = this.whose;
     const sent = Date.now();
     try {
       const raw = await market.myAuctions();
@@ -378,11 +379,22 @@ class Rivens {
       }
       return { list, sure };
     } catch (e) {
-      // Sell's own read keeps its reason for the message it shows, however late it came back.
-      if (own || asked === this.epoch) this.mineError = errorText(e);
+      const why = errorText(e);
+      // Sell's own read keeps its reason for the message it shows, however late it came back
+      // (`ownError`). The page's line shows it only while the account and platform are the ones it
+      // was asked for: a late failure for the old ones isn't the new account's.
+      if (own) this.ownError = why;
+      if (whose === this.whose && (own || asked === this.epoch)) this.mineError = why;
       return null;
     }
   }
+  /**
+   * Moved each time the list of your auctions stops being anyone's (`forgetMine`: a platform switch,
+   * a sign-out, the pages reading for another account). A Sell that began before it sends nothing.
+   */
+  private whose = 0;
+  /** Why Sell's own last read failed, for its message (`mineError` is the page's, and may be dropped). */
+  private ownError: string | null = null;
   /**
    * The list of your auctions is no one's now (signed out, or another account or platform): it goes,
    * with its time and the last read's error, and reads still out are dropped when they answer.
@@ -391,6 +403,7 @@ class Rivens {
    */
   forgetMine() {
     this.epoch++;
+    this.whose++;
     this.mine = [];
     this.mineAt = null;
     this.mineSentAt = null;
@@ -461,12 +474,17 @@ class Rivens {
     // An answer that wasn't a list of auctions (`mineSentAt` null) says nothing about what is up:
     // it is never gone by, however fresh, and one to Sell's own read sends nothing.
     const retry = this.notFound.some((s) => sameRiven(s, item));
+    // The account and platform this Sell goes by: if they change before the create, nothing is sent.
+    const whose = this.whose;
+    const moved = () => new Error("The warframe.market account or platform changed while this riven was being checked, so nothing was sent. Try again.");
     let list = this.mine;
     if (retry || this.unchecked || this.mineAt == null || this.mineSentAt == null || Date.now() - this.mineAt > SELL_FRESH_MS) {
+      this.ownError = null;
       const read = await this.readMineAnswer(true);
+      if (whose !== this.whose) throw moved();
       if (!read) {
         // The read's own reason: where the site asked to wait or the sign-in ended, a moment won't do.
-        const why = (this.mineError ? waitWords(this.mineError) : "").replace(/[.\s]+$/, "").replace(/^[A-Z](?=[a-z'])/, (c) => c.toLowerCase());
+        const why = (this.ownError ? waitWords(this.ownError) : "").replace(/[.\s]+$/, "").replace(/^[A-Z](?=[a-z'])/, (c) => c.toLowerCase());
         throw new Error(`MyOrbiter could not check the auctions already up on warframe.market, so nothing was sent${why ? `: ${why}.` : ". Try again in a moment."}`);
       }
       if (!read.sure) throw new Error(`MyOrbiter could not check the auctions already up on warframe.market, so nothing was sent: ${NOT_A_LIST}. Try again in a moment.`);
@@ -483,6 +501,8 @@ class Rivens {
     const full = contractLimitShort(list.filter((a) => !a.closed).length, patron);
     if (full) throw new Error(`Not put up: ${full}.`);
     const before = new Set(list.map((a) => a.id));
+    // Checked last thing before the create: a switch that landed after the read refuses.
+    if (whose !== this.whose) throw moved();
     try {
       await market.createAuction({ starting_price: starting, buyout_price: buyout, minimal_reputation: minRep, private: false, note, item });
     } catch (e) {

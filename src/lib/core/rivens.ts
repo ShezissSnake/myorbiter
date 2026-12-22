@@ -617,7 +617,7 @@ export function auctionItemFor(meta: RivenMeta, r: Riven): { item: AuctionItem }
     if (!slug) return { error: `warframe.market has no stat for ${s.label}` };
     // A stat MyOrbiter's tables lack (its value would go up as 0), or a roll it can't read (a made-up
     // middle value): never sent. Such a stat also leaves its syllable out of the riven's name.
-    if (s.display === "?" || s.quality == null) return { error: `MyOrbiter couldn't read the value of the riven's ${s.label} stat` };
+    if (s.display === "?" || s.quality == null) return { error: `MyOrbiter couldn't read the value of the riven's ${s.label} stat, so it can't be put up: press Sync to read your rivens again, and if it still can't, wait for a MyOrbiter update that knows the stat` };
     attributes.push({ url_name: slug, positive: s.buff, value: marketValue(meta, slug, marketDirection(s.tag, s.value)) });
   }
   if (!r.name) return { error: "The riven's name couldn't be worked out" };

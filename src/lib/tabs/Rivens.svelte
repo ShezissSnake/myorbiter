@@ -141,7 +141,9 @@
   // the listings it shows were read. While a riven is checked again, or if that fails, what it had
   // stays shown, with its age. Each check is for the roll it priced (`roll`, core/rivens.ts
   // rollKey): once the riven is cycled it is not its own (`checkOf`), and nothing shows its prices.
-  let checks = $state<Record<string, { loading: boolean; error?: string; auctions?: RivenAuction[]; any?: RivenAuction[]; at?: number; saved?: boolean; roll?: string }>>({});
+  let checks = $state<Record<string, { loading: boolean; error?: string; auctions?: RivenAuction[]; any?: RivenAuction[]; at?: number; saved?: boolean; roll?: string; run?: number }>>({});
+  /** Each check() call's number (`run`), so one that ends unanswered clears only its own "Checking…". */
+  let checkRuns = 0;
   /** The riven's price check, if it was made for the roll it has now. */
   const checkOf = (r: Riven) => checkFor(checks[r.id], r);
   /** A check was made, but for a roll the riven no longer has (cycled since). */
@@ -195,7 +197,13 @@
     }
     // What it had for this roll stays shown meanwhile; another roll's prices don't.
     const before = checkOf(r);
-    checks[r.id] = { ...before, roll, loading: true, error: undefined };
+    const run = ++checkRuns;
+    checks[r.id] = { ...before, roll, loading: true, error: undefined, run };
+    // An answer for the old platform is dropped. If the card still shows this check as "Checking…"
+    // (the switch's reset hasn't run yet), it goes, so the new platform's kept check can be restored.
+    const dropped = () => {
+      if (checks[r.id]?.run === run) delete checks[r.id];
+    };
     const positive = q.positive.slice(0, 2);
     try {
       const auctions = await rivens.search(q.weapon, positive, null, fresh ? 0 : undefined);
@@ -203,13 +211,13 @@
       const any = await rivens.search(q.weapon, [], null).catch(() => undefined);
       // The switch moves the setting first and the market after (mkt.usePlatform): until both
       // name the platform the check began on, its answer may be the old one's.
-      if (!samePlatform(platform)) return;
+      if (!samePlatform(platform)) return dropped();
       // When those listings were read: a search answered from the cache (10 minutes) is older than now.
       const at = rivens.searchedAt(q.weapon, positive, null) ?? Date.now();
       checks[r.id] = { loading: false, auctions, any: any ?? before?.any, at, roll };
       rivens.remember(platform, r.id, searchKey(q.weapon, positive), auctions, q.weapon, any, at);
     } catch (e) {
-      if (!samePlatform(platform)) return;
+      if (!samePlatform(platform)) return dropped();
       checks[r.id] = { ...before, roll, loading: false, error: errorText(e) };
     }
   }
