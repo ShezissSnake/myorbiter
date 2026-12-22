@@ -126,6 +126,8 @@
       const e = failure("Working out what to list");
       if (e) throw new JobError("Couldn't plan", e);
       const n = (mkt.bulk?.actions ?? []).filter((a) => a.type !== "skip").length;
+      // The plan is drawn under the kinds: brought into sight, with the button now at the top.
+      void tick().then(() => document.querySelector(".pane.shown section.planned")?.scrollIntoView({ block: "start", behavior: "smooth" }));
       return n ? `${n} to change` : "Nothing to change";
     });
   }

@@ -112,6 +112,8 @@
       {#if !usual}<button type="button" class="link quiet" title="Every choice back to MyOrbiter's usual one (what you never sell stays as it is)" onclick={() => (rules = usualKeeping(rules))}>Back to the usual rules</button>{/if}
     </div>
     <HelpMark part="spares.kinds" />
+    <!-- The page's one action, at the top: the plan is what this page is for, and below the kinds it was out of sight. -->
+    {#if actions}<span class="act">{@render actions()}<HelpMark part="spares.plan-button" /></span>{/if}
   </header>
 
   <div class="cats">
@@ -277,9 +279,6 @@
         { v: "trades", label: "Sells most often", title: "The listings that sell most often, so your slots keep turning over" },
       ]} />
     </span>
-    <span class="grow"></span>
-    {#if actions}{@render actions()}{/if}
-    <HelpMark part="spares.plan-button" />
   </footer>
 </div>
 
@@ -305,8 +304,7 @@
   .families :global(.seg button) { height: 26px; padding: 0 .55rem; }
   .foot { display: flex; flex-wrap: wrap; align-items: center; gap: .6rem 1.2rem; padding-top: .3rem; }
   /* The plan button keeps to the right, wrapped onto its own line or not. */
-  .foot :global(.planbtn) { margin-left: auto; }
+  .act { display: inline-flex; align-items: center; gap: .4rem; }
   .switches { display: grid; grid-template-columns: repeat(auto-fit, minmax(20rem, 1fr)); gap: .7rem 2rem; padding-bottom: .5rem; margin-bottom: .2rem; border-bottom: 1px solid var(--rule); }
   .minimums { position: relative; display: grid; gap: .35rem; padding: .55rem 2.6rem .55rem .7rem; border: 1px solid var(--rule); background: var(--well); }
-  .grow { flex: 1; }
 </style>
