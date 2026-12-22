@@ -38,6 +38,7 @@ import { forget } from "./core/lastCopy";
 import { forgetUnder, hiddenUnderNow, hidUnder, leftWords, underPrice, whyLeft, type HiddenUnder, type LeftUnder } from "./core/hideUnder";
 import { NO_LONGER_LISTED, soldFailure } from "./core/soldOut";
 import { errorText } from "./core/errorText";
+import { rivens } from "./rivenStore.svelte";
 
 export interface Draft {
   itemId: string;
@@ -229,6 +230,8 @@ class MarketStore {
     await this.changingAccount(async () => {
       await market.setPlatform(p);
       this.platform = p;
+      // Riven searches and your auctions read so far were the other platform's too.
+      rivens.platformChanged();
     });
     this.books = {};
     this.histories.clear();
@@ -455,6 +458,8 @@ class MarketStore {
       this.dropStatusTimer();
       this.statusAsked = null;
       this.status = null;
+      // Your riven auctions were the signed-out account's: their buttons go with them.
+      rivens.forgetMine();
       this.account = await market.account();
     });
     if (kept) return;

@@ -12,6 +12,10 @@ import { errorText } from "./core/errorText";
 import { contractLimitShort, rivenShort } from "./core/tradeRules";
 
 const TTL = 10 * 60_000;
+/** Why a read of your auctions told nothing though it was answered. */
+const NOT_A_LIST = "warframe.market's answer wasn't a list of auctions";
+/** A search answered after a platform switch: the old platform's listings, not given back. */
+const SWITCHED = "The platform changed while warframe.market was being searched: search again";
 /** How often the pages read your riven auctions at most (`refreshMine`). */
 export const MINE_EVERY_MS = 5 * 60_000;
 /** After a failed read, how long until the pages try again. */
@@ -158,20 +162,47 @@ class Rivens {
     return `${weapon}|${[...positive].sort().join(",")}|${negative ?? ""}`;
   }
 
+  /**
+   * Moved by each platform switch (`platformChanged`): a search sent before it is the old
+   * platform's, so its answer is neither kept nor given back.
+   */
+  private searchGen = 0;
   async search(weapon: string, positive: string[], negative: string | null, maxAge = TTL): Promise<RivenAuction[]> {
     const key = Rivens.key(weapon, positive, negative);
     const hit = this.results[key];
     // Results are reused for a while; a failure isn't, so "Try again" really tries again.
     if (hit && !("error" in hit) && Date.now() - hit.at < maxAge) return hit.auctions;
     this.listenForWaits();
+    const gen = this.searchGen;
+    let auctions: RivenAuction[];
     try {
-      const auctions = await market.rivenAuctions(weapon, positive, negative);
-      this.keep(key, { at: Date.now(), auctions });
-      return auctions;
+      auctions = await market.rivenAuctions(weapon, positive, negative);
     } catch (e) {
-      this.keep(key, { at: Date.now(), error: String(e) });
+      if (gen === this.searchGen) this.keep(key, { at: Date.now(), error: String(e) });
       throw e;
     }
+    if (gen !== this.searchGen) throw new Error(SWITCHED);
+    this.keep(key, { at: Date.now(), auctions });
+    return auctions;
+  }
+  /**
+   * When the listings a search answers with were read (unix ms): the time of the answer kept for
+   * it, which may be up to the cache's life (10 minutes) before the search was asked. Null when
+   * nothing is kept.
+   */
+  searchedAt(weapon: string, positive: string[], negative: string | null): number | null {
+    const hit = this.results[Rivens.key(weapon, positive, negative)];
+    return hit && !("error" in hit) ? hit.at : null;
+  }
+  /**
+   * The market's platform changed (marketStore.switchPlatform): every search answer kept was the old
+   * platform's, and so was the list of your auctions. Searches still out are dropped when they
+   * answer (`searchGen`), and so are reads of your auctions (`forgetMine`).
+   */
+  platformChanged() {
+    this.searchGen++;
+    this.results = {};
+    this.forgetMine();
   }
 
   // ------------------------------------------------------------ the price model
@@ -207,10 +238,11 @@ class Rivens {
     return this.savedRead.done;
   }
   /** Keeps a check of one of your rivens; written to disk a moment later, once for a run of them. */
-  remember(platform: string, id: string, key: string, similar: RivenAuction[], weapon: string, listed: RivenAuction[] | undefined) {
+  remember(platform: string, id: string, key: string, similar: RivenAuction[], weapon: string, listed: RivenAuction[] | undefined, at = Date.now()) {
     // Kept per platform: a check made after switching isn't filed under the old one.
     if (this.saved?.platform !== platform) return void this.loadSaved(platform);
-    this.saved = withSaved(this.saved, Date.now(), { id, key, prices: packPrices(similar) }, listed ? { slug: weapon, listed: packListed(listed) } : undefined);
+    // Kept with when its listings were read (`at`), not when it was asked for (a search answered from the cache).
+    this.saved = withSaved(this.saved, at, { id, key, prices: packPrices(similar) }, listed ? { slug: weapon, listed: packListed(listed) } : undefined);
     clearTimeout(this.writeSoon);
     this.writeSoon = setTimeout(() => void disk.write("riven-prices", this.saved).catch(() => {}), 3000);
   }
@@ -296,11 +328,16 @@ class Rivens {
   async refreshMine(who: string, now = Date.now()) {
     const last = this.mineAsked;
     if (last && last.who === who && now - last.at < MINE_EVERY_MS) return;
+    // Another account or platform: the list read before is not its own.
+    if (last && last.who !== who) this.forgetMine();
     const asked = (this.mineAsked = { at: now, who });
     const ok = await this.loadMine();
     if (!ok && this.mineAsked === asked) this.mineAsked = { at: now - MINE_EVERY_MS + MINE_RETRY_MS, who };
   }
-  /** A create failed and the read after it did too: it may have been made, so the next Sell reads first. */
+  /**
+   * A create failed and the read after it did too, or its answer wasn't a list of auctions: it may
+   * have been made, so the next Sell reads first. Only a read whose answer was a list clears it.
+   */
   private unchecked = false;
   /**
    * Moved each time a create ends, and each time one of Sell's own reads is kept as `mine`. A read
@@ -332,10 +369,11 @@ class Rivens {
       const sure = myAuctionsList(raw) != null;
       if (asked === this.epoch) {
         this.mine = list;
-        this.unchecked = false;
+        // An answer that isn't a list says nothing about a create whose check was lost.
+        if (sure) this.unchecked = false;
         this.mineAt = Date.now();
         this.mineSentAt = sure ? sent : null;
-        this.mineError = null;
+        this.mineError = sure ? null : NOT_A_LIST;
         if (own) this.epoch++;
       }
       return { list, sure };
@@ -344,6 +382,20 @@ class Rivens {
       if (own || asked === this.epoch) this.mineError = errorText(e);
       return null;
     }
+  }
+  /**
+   * The list of your auctions is no one's now (signed out, or another account or platform): it goes,
+   * with its time and the last read's error, and reads still out are dropped when they answer.
+   * What makes Sell read first (`unchecked`, `notFound`) and the rivens being sent stay: forgetting
+   * them could only let a riven be sent twice.
+   */
+  forgetMine() {
+    this.epoch++;
+    this.mine = [];
+    this.mineAt = null;
+    this.mineSentAt = null;
+    this.mineError = null;
+    this.mineAsked = null;
   }
   /** A create has ended: older reads are out of date, and the list isn't fresh until one is kept. */
   private createEnded() {
@@ -406,18 +458,21 @@ class Rivens {
     // may have made it after that look.
     // What this Sell goes by is its own read's answer, even when that answer came back too late to
     // be kept as `mine` (another Sell's create ended meanwhile).
+    // An answer that wasn't a list of auctions (`mineSentAt` null) says nothing about what is up:
+    // it is never gone by, however fresh, and one to Sell's own read sends nothing.
     const retry = this.notFound.some((s) => sameRiven(s, item));
     let list = this.mine;
-    if (retry || this.unchecked || this.mineAt == null || Date.now() - this.mineAt > SELL_FRESH_MS) {
-      const read = await this.readMine(true);
+    if (retry || this.unchecked || this.mineAt == null || this.mineSentAt == null || Date.now() - this.mineAt > SELL_FRESH_MS) {
+      const read = await this.readMineAnswer(true);
       if (!read) {
         // The read's own reason: where the site asked to wait or the sign-in ended, a moment won't do.
         const why = (this.mineError ? waitWords(this.mineError) : "").replace(/[.\s]+$/, "").replace(/^[A-Z](?=[a-z'])/, (c) => c.toLowerCase());
         throw new Error(`MyOrbiter could not check the auctions already up on warframe.market, so nothing was sent${why ? `: ${why}.` : ". Try again in a moment."}`);
       }
+      if (!read.sure) throw new Error(`MyOrbiter could not check the auctions already up on warframe.market, so nothing was sent: ${NOT_A_LIST}. Try again in a moment.`);
       // Cleared only by this Sell's own read, not by a page's read that may have begun earlier.
       if (retry) this.notFound = this.notFound.filter((s) => !sameRiven(s, item));
-      list = read;
+      list = read.list;
     }
     // Already up (put up on the site since the page last read your auctions): not a second time.
     // The same match as the page's "up for sale" mark (core/rivens.ts, auctionOf): weapon and
@@ -435,17 +490,18 @@ class Rivens {
       this.createEnded();
       // No answer in time doesn't mean it wasn't made: look before letting you send it again.
       // If that look fails too, the next Sell reads first (and sends nothing if that fails).
-      const look = await this.readMine(true);
-      this.unchecked = !look;
+      // A look whose answer wasn't a list counts as a failed one.
+      const look = await this.readMineAnswer(true);
+      this.unchecked = !look?.sure;
       // Only this riven counts: another one for the same weapon, put up meanwhile, doesn't.
-      if (look?.some((a) => !before.has(a.id) && !a.closed && isAuctionOf(a, item))) return;
+      if (look?.sure && look.list.some((a) => !before.has(a.id) && !a.closed && isAuctionOf(a, item))) return;
       // Not found: it may still be made after this look, so this riven's next Sell reads first.
       if (!this.notFound.some((s) => sameRiven(s, item))) this.notFound.push(item);
       throw e;
     }
     this.createEnded();
     // The create worked; if the read after it fails, the next Sell reads first (the list lacks this auction).
-    this.unchecked = !(await this.readMine(true));
+    this.unchecked = !(await this.readMineAnswer(true))?.sure;
   }
   /**
    * A new buyout for one of your auctions. It stays what it was: one with no bidding (starting at
@@ -469,7 +525,7 @@ class Rivens {
    */
   async readNow(): Promise<MyAuction[] | null> {
     const r = await this.readMineAnswer(false);
-    this.nowError = !r ? (this.mineError ?? "no answer") : r.sure ? null : "warframe.market's answer wasn't a list of auctions";
+    this.nowError = !r ? (this.mineError ?? "no answer") : r.sure ? null : NOT_A_LIST;
     return r?.sure ? r.list : null;
   }
   /**

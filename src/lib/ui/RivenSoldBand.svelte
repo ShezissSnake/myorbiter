@@ -10,7 +10,9 @@
   import ProgressButton from "./ProgressButton.svelte";
   import { errorText } from "../core/errorText";
 
-  let { list = $bindable() }: { list: RivenSold[] } = $props();
+  // where: where the player's auctions can be taken down one by one from this page ("below" on
+  // Orders, which lists them; Rivens shows only the ones of rivens still owned, so it names Orders).
+  let { list = $bindable(), where = "below" }: { list: RivenSold[]; where?: string } = $props();
 
   const shown = $derived(rivens.mineAt == null && !rivens.mine.length ? [] : rivenSoldShown(list, rivens.mine));
   let busy = $state<string | null>(null);
@@ -56,7 +58,7 @@
           {#if auctions.length === 1}
             <ProgressButton tone="danger" label="Close auction" working="Closing…" state={busy === idOf(r) ? "working" : "idle"} disabled={!rivens.meta || (busy != null && busy !== idOf(r))} title="Close this auction on warframe.market (it stays among your profile's closed auctions). Your auctions are read first; nothing is sent if it's gone or no longer this riven." onclick={() => closeIt(r, auctions[0])} />
           {:else}
-            <span class="dim small">Take down the right one below.</span>
+            <span class="dim small">Take down the right one {where}.</span>
           {/if}
           <button type="button" disabled={busy === idOf(r)} title="Leave the auction up and stop showing this" onclick={() => (list = setRivenSold(list, r, "kept"))}>Keep it up</button>
         </span>

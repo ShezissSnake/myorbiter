@@ -384,7 +384,7 @@ of showing one the other rule still holds. A store test imports
 | warframe.market's riven lists | Kept for the run once read; after a failed read no page asks again for a minute, doubling to 10 minutes while the failures go on (`RivenListsWait`; Rivens' Try now skips it); a riven trade's own tries, three a minute apart (`RivenListsTries`) | `src/lib/rivenStore.svelte.ts`, `core/rivenLists.ts` |
 | Automatic repricing | Per listing: a dead band, at most one change an hour and six a day; never under `AUTO_FLOOR_SHARE` (0.7) of the approved price | `src/lib/core/drift.ts`, `core/approved.ts` |
 | Nox's Frame | `Spacer`, 3 s apart, a 15 min cool-off, a week's cache | `src-tauri/src/noxsframe.rs` |
-| Cached reads | Relic tables 12 h, recipes 7 days, market items 1 day; riven auctions a few minutes per search. A table stamped later than the clock is old (`fresh` in `tablecache.rs`) | `relicdata.rs`, `recipes.rs`, `tablecache.rs`, `market.rs`, `src/lib/rivenStore.svelte.ts` |
+| Cached reads | Relic tables 12 h, recipes 7 days, market items 1 day; riven auctions a few minutes per search, all dropped on a platform switch (`rivens.platformChanged`, called by `marketStore`), with the list of your own auctions, which a sign-out drops too. A table stamped later than the clock is old (`fresh` in `tablecache.rs`) | `relicdata.rs`, `recipes.rs`, `tablecache.rs`, `market.rs`, `src/lib/rivenStore.svelte.ts` |
 
 ### How a host is asked
 

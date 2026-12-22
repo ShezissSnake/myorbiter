@@ -301,7 +301,7 @@ export function rollChoice(m: Model, tables: Map<string, RivenStatDef[]>, raw: R
   const best = (r: Riven) => r.stats.filter((x) => x.buff).sort((x, y) => statWant(y.tag) - statWant(x.tag))[0]?.label ?? "";
   const curse = (r: Riven) => r.stats.find((x) => !x.buff);
   const curseLine = (r: Riven) => (curse(r) ? (curseWord(curse(r)!.tag) === "hurts" ? `, though its ${curse(r)!.label} curse hurts` : `, and its ${curse(r)!.label} curse costs nothing`) : ", with no curse");
-  if (Math.abs(a - b) < 0.6) return { current, next, verdict: "close", why: "About as good either way on the stats: what similar rivens sell for decides." };
+  if (Math.abs(a - b) < 0.6) return { current, next, verdict: "close", why: "About as good either way on the stats: what similar rivens are listed for decides." };
   return b > a
     ? { current, next, verdict: "take", why: `The new roll is better: ${best(next)} leads it${curseLine(next)}.` }
     : { current, next, verdict: "keep", why: `The one it has is better: ${best(current)} leads it${curseLine(current)}.` };
@@ -450,12 +450,33 @@ export function compatWeapon(m: Model, compat: string): CatalogItem | undefined 
   return best;
 }
 
-/** A riven's buffs as market slugs, and its curse, to find comparable ones for sale. */
+/**
+ * A riven's buffs as market slugs, best first, and its curse, to find comparable ones for sale.
+ * Best: the stats players want most (`statWant`: crit, multishot, damage and elements first), then
+ * the better roll; buffs that tie keep the riven's own order. The first two are the "two best
+ * stats" the similar search and its link use.
+ */
 export function searchFor(meta: RivenMeta, r: Riven): { weapon: string | null; positive: string[]; negative: string | null } {
   const weapon = weaponSlug(meta, r.weaponUnique, r.weapon);
-  const positive = r.stats.filter((s) => s.buff).map((s) => attributeSlug(meta, s.tag)).filter((x): x is string => !!x).slice(0, 3);
+  const positive = r.stats
+    .filter((s) => s.buff)
+    .map((s) => ({ slug: attributeSlug(meta, s.tag), want: statWant(s.tag), q: s.quality ?? -1 }))
+    .filter((x): x is { slug: string; want: number; q: number } => !!x.slug)
+    .sort((a, b) => b.want - a.want || b.q - a.q)
+    .map((x) => x.slug)
+    .slice(0, 3);
   const curse = r.stats.find((s) => !s.buff);
   return { weapon, positive, negative: curse ? attributeSlug(meta, curse.tag) : null };
+}
+
+/**
+ * The roll a price check was made for: each stat, buff or curse, and how it rolled. A riven cycled
+ * since (a new roll) has another, and the check is not its own; ranking it up keeps it.
+ */
+export const rollKey = (r: Pick<Riven, "stats">) => r.stats.map((s) => `${s.buff ? "+" : "-"}${s.tag}:${s.quality ?? "?"}`).join(",");
+/** A price check, if it was made for the roll the riven has now (`rollKey`); undefined otherwise. */
+export function checkFor<C extends { roll?: string }>(c: C | undefined, r: Pick<Riven, "stats">): C | undefined {
+  return c && c.roll === rollKey(r) ? c : undefined;
 }
 
 /** What comparable rivens sell for: the cheapest, and the middle of the five cheapest. */
@@ -594,6 +615,9 @@ export function auctionItemFor(meta: RivenMeta, r: Riven): { item: AuctionItem }
   for (const s of r.stats) {
     const slug = attributeSlug(meta, s.tag);
     if (!slug) return { error: `warframe.market has no stat for ${s.label}` };
+    // A stat MyOrbiter's tables lack (its value would go up as 0), or a roll it can't read (a made-up
+    // middle value): never sent. Such a stat also leaves its syllable out of the riven's name.
+    if (s.display === "?" || s.quality == null) return { error: `MyOrbiter couldn't read the value of the riven's ${s.label} stat` };
     attributes.push({ url_name: slug, positive: s.buff, value: marketValue(meta, slug, marketDirection(s.tag, s.value)) });
   }
   if (!r.name) return { error: "The riven's name couldn't be worked out" };
@@ -602,6 +626,44 @@ export function auctionItemFor(meta: RivenMeta, r: Riven): { item: AuctionItem }
   return {
     item: { type: "riven", weapon_url_name: weapon, name: r.name.toLowerCase(), attributes, mastery_level: r.mastery, mod_rank: r.rank, re_rolls: r.rerolls, polarity: r.polarity },
   };
+}
+
+/**
+ * A riven search's answer, checked: only listings MyOrbiter can read (an id, a list of stats each
+ * with a slug and a number, a price that is a number or none), so one odd listing (stats sent as
+ * null) can't break a page that reads them; anything else in the answer is dropped.
+ */
+export function rivenAuctionsIn(raw: unknown): RivenAuction[] {
+  if (!Array.isArray(raw)) return [];
+  const out: RivenAuction[] = [];
+  const num = (v: unknown, or: number) => (typeof v === "number" && Number.isFinite(v) ? v : or);
+  const price = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : null);
+  for (const a of raw as unknown[]) {
+    if (!a || typeof a !== "object") continue;
+    const x = a as Record<string, unknown>;
+    if ((typeof x.id !== "string" && typeof x.id !== "number") || !Array.isArray(x.attributes)) continue;
+    if (x.price != null && price(x.price) == null) continue;
+    const attributes = (x.attributes as unknown[]).filter(
+      (t): t is RivenAuction["attributes"][number] => !!t && typeof t === "object" && typeof (t as Record<string, unknown>).url_name === "string" && typeof (t as Record<string, unknown>).value === "number" && Number.isFinite((t as Record<string, unknown>).value) && typeof (t as Record<string, unknown>).positive === "boolean",
+    ).map((t) => ({ url_name: t.url_name, value: t.value, positive: t.positive }));
+    if (attributes.length !== (x.attributes as unknown[]).length) continue;
+    out.push({
+      ...(x as object),
+      id: String(x.id),
+      price: price(x.price),
+      starting: price(x.starting),
+      name: String(x.name ?? ""),
+      rank: num(x.rank, 0),
+      rerolls: num(x.rerolls, 0),
+      mr: num(x.mr, 0),
+      polarity: String(x.polarity ?? ""),
+      attributes,
+      seller: String(x.seller ?? ""),
+      status: String(x.status ?? ""),
+      updated: String(x.updated ?? ""),
+    } as RivenAuction);
+  }
+  return out;
 }
 
 /** One of your auctions on warframe.market. */

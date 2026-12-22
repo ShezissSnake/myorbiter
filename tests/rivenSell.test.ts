@@ -14,8 +14,9 @@ beforeEach(() => {
   Object.assign(market, real);
   rivens.mine = [];
   rivens.mineAt = null;
+  rivens.mineSentAt = null;
   rivens.mineError = null;
-  Object.assign(rivens as unknown as object, { unchecked: false, sending: [], notFound: [] });
+  Object.assign(rivens as unknown as object, { unchecked: false, sending: [], notFound: [], mineAsked: null });
 });
 
 const TIMED_OUT = "Couldn't reach warframe.market (timed out)";
@@ -411,4 +412,169 @@ test("when the read before a Sell fails, the message gives its reason", async ()
   };
   await assert.rejects(rivens.sell(item, 100, 100), /nothing was sent.*not signed in to warframe\.market/i);
   assert.equal(creates, 0);
+});
+
+// ------------------------------------------------------------------ an answer that isn't a list
+
+/** What warframe.market's profile read gives back when `payload.auctions` is missing (market.rs: Null). */
+const NOT_A_LIST = null;
+
+test("Sell sends nothing when its own read of your auctions isn't a list, and says so", async () => {
+  let creates = 0;
+  market.createAuction = (async () => void creates++) as never;
+  for (const odd of [NOT_A_LIST, undefined, {}, "error"]) {
+    market.myAuctions = async () => odd as never;
+    await assert.rejects(rivens.sell(item, 100, 100), /could not check the auctions already up.*nothing was sent.*wasn't a list of auctions/, JSON.stringify(odd));
+  }
+  assert.equal(creates, 0);
+});
+
+test("a page's read that wasn't a list, seconds old, isn't gone by: Sell reads first and sends nothing", async () => {
+  let creates = 0;
+  let reads = 0;
+  market.createAuction = (async () => void creates++) as never;
+  market.myAuctions = async () => (reads++, NOT_A_LIST) as never;
+  assert.equal(await rivens.loadMine(), true, "the pages keep it as none, as before");
+  assert.deepEqual(rivens.mine, []);
+  assert.ok(rivens.mineAt != null);
+  assert.match(rivens.mineError ?? "", /wasn't a list/, "and the page can say so");
+  await assert.rejects(rivens.sell(item, 100, 100), /wasn't a list/);
+  assert.equal(reads, 2, "Sell read again rather than going by the page's answer");
+  assert.equal(creates, 0);
+});
+
+test("a page's read that wasn't a list doesn't clear the read-first mark a lost check left", async () => {
+  let creates = 0;
+  let answer: unknown = [];
+  let readable = true;
+  market.myAuctions = async () => {
+    if (!readable) throw new Error(TIMED_OUT);
+    return answer as never;
+  };
+  market.createAuction = (async () => {
+    creates++;
+    readable = false; // made, and the read after it fails
+  }) as never;
+  await rivens.sell(item, 100, 100);
+  assert.equal(creates, 1);
+  // A page reads: no list. The mark stays, so the next Sell reads first; its read is no list either.
+  readable = true;
+  answer = NOT_A_LIST;
+  await rivens.loadMine();
+  await assert.rejects(rivens.sell(item, 100, 100), /wasn't a list/);
+  // Once a read is a list again, it shows the riven up: still one create.
+  answer = [raw("made")];
+  await assert.rejects(rivens.sell(item, 100, 100), /already up/);
+  assert.equal(creates, 1);
+});
+
+test("a create that timed out, then looks that aren't lists: nothing more is sent until a read that is a list shows whether it went up", async () => {
+  let creates = 0;
+  let reads = 0;
+  let answer: unknown = [];
+  market.myAuctions = async () => (reads++, answer) as never;
+  market.createAuction = (async () => {
+    creates++;
+    answer = NOT_A_LIST; // the site made it (or not), then answered with no list
+    throw new Error(TIMED_OUT);
+  }) as never;
+  await assert.rejects(rivens.sell(item, 100, 100), /timed out/);
+  assert.equal(creates, 1);
+  for (let i = 0; i < 3; i++) await assert.rejects(rivens.sell(item, 100, 100), /wasn't a list/);
+  assert.equal(creates, 1, "no second create on answers that say nothing");
+  // A read that is a list and has it up: already up.
+  answer = [raw("made")];
+  await assert.rejects(rivens.sell(item, 100, 100), /already up/);
+  assert.equal(creates, 1);
+});
+
+test("a create that timed out with a look that wasn't a list: a later read that is a list and lacks it lets Sell send again (Sell isn't shut for good)", async () => {
+  let creates = 0;
+  let answer: unknown = [];
+  market.myAuctions = async () => answer as never;
+  market.createAuction = (async () => {
+    creates++;
+    const first = creates === 1;
+    answer = first ? NOT_A_LIST : answer;
+    if (first) throw new Error(TIMED_OUT);
+  }) as never;
+  await assert.rejects(rivens.sell(item, 100, 100), /timed out/);
+  answer = [];
+  await rivens.sell(item, 100, 100);
+  assert.equal(creates, 2);
+});
+
+test("the look after a create that timed out finds it only in an answer that is a list", async () => {
+  let reads = 0;
+  // Before the create: none up. The look: not a list (a list-shaped body elsewhere doesn't count).
+  market.myAuctions = async () => (reads++ === 0 ? [] : { auctions: [raw("new")] }) as never;
+  market.createAuction = (async () => {
+    throw new Error(TIMED_OUT);
+  }) as never;
+  await assert.rejects(rivens.sell(item, 100, 100), /timed out/);
+});
+
+// ------------------------------------------------------------------ another platform, or signed out
+
+test("a platform switch or a sign-out forgets your auctions, and a read sent before it isn't kept after it", async () => {
+  let answerOld: (v: unknown) => void = () => {};
+  market.myAuctions = (() => new Promise((ok) => (answerOld = ok))) as never;
+  const old = rivens.loadMine();
+  await settle();
+  rivens.platformChanged();
+  answerOld([raw("old-platform")]);
+  await old;
+  assert.deepEqual(rivens.mine, [], "the old platform's answer isn't kept");
+  assert.equal(rivens.mineAt, null);
+  market.myAuctions = async () => [raw("x")];
+  await rivens.loadMine();
+  assert.equal(rivens.mine.length, 1);
+  rivens.forgetMine();
+  assert.deepEqual([rivens.mine, rivens.mineAt, rivens.mineSentAt, rivens.mineError], [[], null, null, null]);
+});
+
+test("a platform switch keeps the read-first marks: a riven whose create wasn't found still reads first", async () => {
+  let creates = 0;
+  let readable = true;
+  market.myAuctions = async () => {
+    if (!readable) throw new Error(TIMED_OUT);
+    return [];
+  };
+  market.createAuction = (async () => {
+    creates++;
+    throw new Error(TIMED_OUT);
+  }) as never;
+  await assert.rejects(rivens.sell(item, 100, 100), /timed out/);
+  rivens.platformChanged();
+  readable = false;
+  await assert.rejects(rivens.sell(item, 100, 100), /could not check/);
+  assert.equal(creates, 1);
+});
+
+test("a riven search sent before a platform switch is neither kept nor given back", async () => {
+  let answer: (v: unknown) => void = () => {};
+  market.rivenAuctions = (() => new Promise((ok) => (answer = ok))) as never;
+  const out = rivens.search("braton", ["critical_chance"], null);
+  await settle();
+  rivens.platformChanged();
+  answer([]);
+  await assert.rejects(out, /platform changed/);
+  assert.equal(rivens.searchedAt("braton", ["critical_chance"], null), null);
+  // After it, searches are kept with when they were read.
+  market.rivenAuctions = (async () => []) as never;
+  const before = Date.now();
+  await rivens.search("braton", ["critical_chance"], null);
+  assert.ok((rivens.searchedAt("braton", ["critical_chance"], null) ?? 0) >= before);
+});
+
+test("the pages' read for another account or platform forgets the list read before", async () => {
+  market.myAuctions = async () => [raw("a")];
+  await rivens.refreshMine("acct-1|pc");
+  assert.equal(rivens.mine.length, 1);
+  let answer: (v: unknown) => void = () => {};
+  market.myAuctions = (() => new Promise((ok) => (answer = ok))) as never;
+  const next = rivens.refreshMine("acct-1|ps4");
+  assert.deepEqual(rivens.mine, [], "gone before the new read answers");
+  answer([]);
+  await next;
 });
