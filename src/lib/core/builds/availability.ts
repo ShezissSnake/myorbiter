@@ -48,6 +48,7 @@ const earlierOf = (a: Availability, b: Availability): Availability => (RANK[a] <
 export type AvailabilityRule =
   | "override"
   | "arcane"
+  | "dailyTribute"
   | "primed"
   | "umbral"
   | "archon"
@@ -81,6 +82,7 @@ interface Override {
 interface DataFile {
   sources: Record<string, string>;
   corrupted: string[];
+  dailyTribute: string[];
   overrides: Record<string, Override>;
   fullDrops: { _about?: string; levels: Record<string, Availability> };
   hardFrames: Record<string, { abilities: string[]; why: string; source: string }>;
@@ -88,6 +90,7 @@ interface DataFile {
 const DATA = data as unknown as DataFile;
 const SRC = DATA.sources;
 const CORRUPTED = new Set(DATA.corrupted);
+const DAILY_TRIBUTE = new Set(DATA.dailyTribute);
 
 /** The item fields the classifier reads. */
 export type Classifiable = Pick<CatalogItem, "uniqueName" | "name" | "category"> & Partial<Pick<CatalogItem, "type" | "drops">>;
@@ -163,6 +166,8 @@ export function availability(item: Classifiable): AvailabilityInfo {
   if (item.category !== "Mods") return info("new", "drops", "");
 
   if (/\/Randomized\//.test(p) || /Riven Mod$/.test(n)) return info("veteran", "riven", "a Riven mod", SRC.riven);
+  // The four Primed mods the Daily Tribute gives: not Baro's, and not tradable.
+  if (DAILY_TRIBUTE.has(n)) return info("veteran", "dailyTribute", "a Daily Tribute reward (a long login streak), not tradable", SRC.dailyTribute);
   if (/^Primed /.test(n)) return info("veteran", "primed", "Primed, from Baro Ki'Teer", SRC.primed);
   if (/\/Sets\/Umbra\//.test(p) || /^Umbral /.test(n)) return info("veteran", "umbral", "Umbral, from The Sacrifice and Simaris; it wants Umbra Forma", SRC.umbral);
   if (/\/Warframe\/Kahl\//.test(p) || /^Archon /.test(n)) return info("veteran", "archon", "an Archon mod", SRC.archon);
