@@ -828,12 +828,14 @@
   let lastWritten = "";
   // A failed write of the pick or the overlay settings (a file briefly locked, say by an antivirus
   // scan) is tried again a few times, a little later each time: nothing else would trigger it. The
-  // tries are counted per pick and per settings written (core/writeRetry.ts), so a later one gets
-  // its own; each bump of these reruns its effect.
+  // pick's tries are counted per pick written (core/writeRetry.ts), so the next screen's gets its
+  // own; each bump of these reruns its effect.
   let pickRetry = $state(0);
   let overlayRetry = $state(0);
   const pickRetries = writeRetry();
-  const overlayRetries = writeRetry();
+  const retryLater = (n: number, again: () => void) => {
+    if (n < 5) setTimeout(again, 1000 * 2 ** n);
+  };
   // Saving settings failed (a full disk, a locked file), or the saved ones couldn't be read: said above
   // every page, the setup page and the "Can't read" pages included, until it works again.
   let saveError = $state<SaveTrouble | null>(null);
@@ -904,12 +906,13 @@
     const key = JSON.stringify(prefs);
     if (key === lastOverlay) return;
     lastOverlay = key;
+    const tries = untrack(() => overlayRetry);
     writeOverlayPrefs(prefs).then(
-      () => overlayRetries.ok(),
+      () => untrack(() => overlayRetry) && (overlayRetry = 0),
       (e) => {
         console.error("writing the overlay settings failed", e);
         if (lastOverlay === key) lastOverlay = "";
-        overlayRetries.failed(key, () => overlayRetry++);
+        retryLater(tries, () => overlayRetry++);
       },
     );
   });

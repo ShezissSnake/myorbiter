@@ -1,4 +1,4 @@
-// Tries again a write that failed (the reward pick, the overlay settings: a file briefly locked,
+// Tries again a write that failed (the reward pick: a file briefly locked,
 // say by an antivirus scan), a few times, a little later each time: nothing else would trigger it.
 // Counted per thing written, so one that gave up doesn't stop the next for good.
 
@@ -13,8 +13,8 @@ export interface WriteRetry {
 }
 
 /**
- * The tries are counted for the last key that failed. Another key (a new screen's pick, changed
- * overlay settings) starts the count again, as does a write that went through.
+ * The tries are counted for the last key that failed. Another key (a new screen's pick) starts the
+ * count again, as does a write that went through.
  */
 export function writeRetry(later: (f: () => void, ms: number) => unknown = setTimeout): WriteRetry {
   let key: string | null = null;

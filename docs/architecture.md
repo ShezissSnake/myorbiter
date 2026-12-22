@@ -278,7 +278,7 @@ flowchart LR
 
 Rests on: `src-tauri/src/bridge.rs` (`CARDS_FILE`, `PICK_FILE`), `src/lib/core/pick.ts`,
 `core/cardsPoll.ts`, `src/App.svelte`. The "Take …" pop-up goes once per screen
-(`core/rewardNotice.ts`), and a failed write is tried again by `core/writeRetry.ts`. The overlay's
+(`core/rewardNotice.ts`), and a failed write of the pick is tried again by `core/writeRetry.ts`. The overlay's
 settings and a riven cycle go out the same way (`write_overlay_prefs`, `write_riven_cycle`).
 
 ## 3. The data model
