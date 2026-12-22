@@ -20,13 +20,14 @@
   import { statusPollDue } from "./lib/core/statusPoll";
   import { arcaneRows, inventoryRows, masteryRows, modRows, partRows, relicRows, saveForSets, type SetSave } from "./lib/core/views";
   import { allSetRows, allSetSaves, damagedPartNeeds, gearSetRows, inventoryValue, needsByUnique, relicsYouNeed, spareRows } from "./lib/core/spares";
-  import { baroRate, baroStock, until, varziaNeeds } from "./lib/core/traders";
+  import { baroRate, until } from "./lib/core/traders";
   import { buildModel, marketNamesOf, type Model } from "./lib/core/model";
   import { readKey, sameRead } from "./lib/core/sameRead";
   import { keepSame, mergeRelics, type RelicData } from "./lib/core/relicData";
   import { BUILD } from "./lib/build";
   import type { RecipeData } from "./lib/core/buildPlan";
   import { today } from "./lib/core/today";
+  import { baroNotice, varziaNotice } from "./lib/core/worldNotices";
   import { bestCard, resolveName, scoreCards, vaultWord } from "./lib/core/pick";
   import { LastCopyHiding } from "./lib/lastCopyHiding";
   import { mergeLogged, recordScreen, resolvePicks } from "./lib/core/relicRuns";
@@ -155,6 +156,7 @@
   import { checkDue } from "./lib/core/schedule";
   import { syncIdleWord, type SyncEnd } from "./lib/core/syncWord";
   import { fullModeOff, FULL_MODE_OFF, SYNC_FULL_MODE_OFF } from "./lib/core/fullModeOff";
+  import { nextStep } from "./lib/nextStep.svelte";
   import IconButton from "./lib/ui/IconButton.svelte";
   import ProgressButton from "./lib/ui/ProgressButton.svelte";
   import { Job, JobError } from "./lib/job.svelte";
@@ -1310,17 +1312,8 @@
     if (!m || !b || !settingsReady) return;
     if (Date.now() < Date.parse(b.activation) || Date.now() > Date.parse(b.expiry)) return;
     untrack(() => {
-      // A console: nothing to hold his stock against, so just that he's here.
-      if (onConsole) {
-        if (firstTime(`baro|${b.activation}`)) tell("baro", `Baro is at ${b.location}`, `${b.inventory?.length ? `${b.inventory.length} thing${b.inventory.length === 1 ? "" : "s"} in stock. ` : ""}He leaves in ${until(b.expiry)}.`);
-        return;
-      }
-      if (!b.inventory?.length) return;
-      const stock = baroStock(m);
-      const need = stock.filter((x) => x.mark === "mastery" || x.mark === "new");
-      if (!need.length || !firstTime(`baro|${b.activation}`)) return;
-      const ducats = (m.inventoryByBase.get("/Lotus/Types/Items/MiscItems/PrimeBucks") ?? []).reduce((n, r) => n + r.quantity, 0);
-      tell("baro", `Baro is at ${b.location}: ${need.length} new to you`, `${names(need.map((x) => x.name), 6)}. You hold ${ducats.toLocaleString("en")} ducats; he leaves in ${until(b.expiry)}.`);
+      const n = baroNotice(m, b, onConsole, (k) => firstTime(k));
+      if (n) tell("baro", n.title, n.body);
     });
   });
   // Varzia's new rotation, with primes you need from it. Once per rotation.
@@ -1329,10 +1322,8 @@
     const m = bgModel;
     if (!m || !exp || !live.resurgence?.length || !settingsReady || onConsole) return;
     untrack(() => {
-      const needs = varziaNeeds(m, masteryRows(m));
-      if (!needs.length || !firstTime(`varzia|${exp}`)) return;
-      const only = needs.filter((v) => v.onlyHere > 0).length;
-      tell("varzia", `Varzia: ${needs.length} prime${needs.length === 1 ? "" : "s"} you need`, `${names(needs.map((v) => v.name), 6)}${only ? `. ${only} only from her relics right now` : ""}. Rotation ends in ${until(exp)}.`);
+      const n = varziaNotice(m, exp, (k) => firstTime(k));
+      if (n) tell("varzia", n.title, n.body);
     });
   });
   // The Duviri Circuit's week: warframes you haven't mastered, adapters for weapons you have. Once
@@ -2499,7 +2490,7 @@
     try {
       const { key, screens } = await rewardScreens(settings.dataDir, screensKey);
       if (screens) {
-        const next = mergeLogged(settings.game.relicRuns, screens);
+        const next = mergeLogged(settings.game.relicRuns, screens, bgModel ? (n) => resolveName(bgModel!, n) : undefined);
         if (next) settings.game.relicRuns = next;
       }
       // Kept once merged: a pass that fails reads everything again next time.
@@ -2829,6 +2820,15 @@
   $effect(() => {
     mkt.model = model;
     mkt.fullMode = ts.report ? ts.report.setup.access_mode === "full" : null;
+  });
+  // What an empty page says and offers (core/emptyWhy.ts): the TennoScope panel opens, and only
+  // opens (Full mode goes on there, beside its warning); Sync is the Sync button's own read.
+  nextStep.provide({ tennoscope: () => (showTennoscope = true), sync: () => refreshAll() });
+  $effect(() => {
+    nextStep.fullMode = ts.report ? ts.report.setup.access_mode === "full" : null;
+    nextStep.without = onConsole ? "console" : tsUnsupported ? "mac" : null;
+    // A fault the sidebar says (not a clock or version mismatch): the read itself isn't working.
+    nextStep.failing = !!fault?.sidebar;
   });
 
   // A read that fails keeps what was loaded on screen (the pages stay as they are, with a note
@@ -3581,7 +3581,7 @@
       {#snippet pMastery()}{#await loadMastery(lazyTry)}<p class="lazyload register" role="status">Loading…</p>{:then { default: Page }}<svelte:boundary failed={pageFailed} onerror={(e) => pageError("mastery", e)}><Page model={modelFor("mastery")} masteryRank={settings.game.masteryRank} bind:wishlist={settings.favourites} foundryReady={settings.game.foundryReady} /></svelte:boundary>{:catch}<p class="lazyfail dim">This page didn\'t load. <button class="link" onclick={() => lazyTry++}>Try again</button></p>{/await}{/snippet}
       {#snippet pArcanes()}{#await loadArcanes(lazyTry)}<p class="lazyload register" role="status">Loading…</p>{:then { default: Page }}<svelte:boundary failed={pageFailed} onerror={(e) => pageError("arcanes", e)}><Page model={modelFor("arcanes")} bind:advice={settings.advice} /></svelte:boundary>{:catch}<p class="lazyfail dim">This page didn\'t load. <button class="link" onclick={() => lazyTry++}>Try again</button></p>{/await}{/snippet}
       {#snippet pMods()}{#await loadMods(lazyTry)}<p class="lazyload register" role="status">Loading…</p>{:then { default: Page }}<svelte:boundary failed={pageFailed} onerror={(e) => pageError("mods", e)}><Page model={modelFor("mods")} masteryRank={settings.game.masteryRank} minPlat={settings.advice.minPlat} /></svelte:boundary>{:catch}<p class="lazyfail dim">This page didn\'t load. <button class="link" onclick={() => lazyTry++}>Try again</button></p>{/await}{/snippet}
-      {#snippet pRelics()}{#await loadRelics(lazyTry)}<p class="lazyload register" role="status">Loading…</p>{:then { default: Page }}<svelte:boundary failed={pageFailed} onerror={(e) => pageError("relics", e)}><Page model={modelFor("relics")} bind:advice={settings.advice} wishlist={settings.favourites} masteryRank={settings.game.masteryRank} /></svelte:boundary>{:catch}<p class="lazyfail dim">This page didn\'t load. <button class="link" onclick={() => lazyTry++}>Try again</button></p>{/await}{/snippet}
+      {#snippet pRelics()}{#await loadRelics(lazyTry)}<p class="lazyload register" role="status">Loading…</p>{:then { default: Page }}<svelte:boundary failed={pageFailed} onerror={(e) => pageError("relics", e)}><Page model={modelFor("relics")} bind:advice={settings.advice} wishlist={settings.favourites} masteryRank={settings.game.masteryRank} {liveAt} {liveError} {liveRead} /></svelte:boundary>{:catch}<p class="lazyfail dim">This page didn\'t load. <button class="link" onclick={() => lazyTry++}>Try again</button></p>{/await}{/snippet}
       {#snippet pPlanner()}{#await loadPlanner(lazyTry)}<p class="lazyload register" role="status">Loading…</p>{:then { default: Page }}<svelte:boundary failed={pageFailed} onerror={(e) => pageError("planner", e)}><Page model={modelFor("planner")} bind:settings={settings.advice} bind:mode={settings.plannerMode} fissures={live.fissures} wishlist={settings.favourites} masteryRank={settings.game.masteryRank} /></svelte:boundary>{:catch}<p class="lazyfail dim">This page didn\'t load. <button class="link" onclick={() => lazyTry++}>Try again</button></p>{/await}{/snippet}
       {#snippet pHome()}<Home model={modelFor("home")} {live} {mission} console={onConsole} reveal={homeReveal} bind:settings={settings} go={(t: string) => goTo(t)} {shortListings} {liveAt} {liveError} {liveRead} bountyTables={relicTables?.bounties ?? null} sortieRewards={relicTables?.sortie ?? null} setUpTennoscope={!noTennoScope && !ts.running ? () => (showTennoscope = true) : null} />{/snippet}
       {#snippet pSales()}{#await loadSales(lazyTry)}<p class="lazyload register" role="status">Loading…</p>{:then { default: Page }}<svelte:boundary failed={pageFailed} onerror={(e) => pageError("sales", e)}><Page model={modelFor("sales")} bind:settings={settings} go={(t: string) => (settings.tab = t)} /></svelte:boundary>{:catch}<p class="lazyfail dim">This page didn\'t load. <button class="link" onclick={() => lazyTry++}>Try again</button></p>{/await}{/snippet}

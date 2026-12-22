@@ -20,6 +20,8 @@
   import { collectionItem } from "../core/collection";
   import { details } from "../details.svelte";
   import { mkt } from "../marketStore.svelte";
+  import { nextStep } from "../nextStep.svelte";
+  import { SEE_ABOVE } from "../core/emptyWhy";
   import P from "../ui/P.svelte";
   import Named from "../ui/Named.svelte";
   import Thumb from "../ui/Thumb.svelte";
@@ -39,6 +41,8 @@
   import Kind from "../ui/Kind.svelte";
 
   let { model, advice, sell }: { model: Model; advice: DucatOptions; sell: SellChoices } = $props();
+  /** Why there are no sets to show, and the one step (core/emptyWhy.ts); null once an inventory was read. */
+  const why = $derived(nextStep.why("sets", model));
 
   let mode = $state<"sell" | "close" | "save">("sell");
   let query = $state("");
@@ -170,7 +174,7 @@
     { key: "name", label: "Set", value: (r) => r.name, defaultDesc: false, cell: nameCell },
     { key: "held", label: "Saved", value: heldOf, align: "right", title: "Parts you hold toward the set, waiting instead of being sold" },
     { key: "left", label: "To get", value: leftOf, align: "right", defaultDesc: false, title: "Parts still missing" },
-    { key: "cracks", label: "Cracks", value: (r) => easeOf(r).cracks, align: "right", cell: cracksCell, defaultDesc: false, title: "About how many relic cracks finish it: each missing part at the best chance you can crack for it (your best copy, or an intact relic that still drops). Blank: a part comes from no relic you can crack" },
+    { key: "cracks", label: "Cracks", value: (r) => easeOf(r).cracks, align: "right", cell: cracksCell, defaultDesc: false, title: "About how many relic cracks finish it: each missing part at the best chance you can crack for it (your best copy, an intact relic that still drops, or one Varzia sells). Blank: a part comes from no relic you can crack" },
     { key: "odds", minor: true, label: "Your relics", value: (r) => easeOf(r).odds, align: "right", cell: oddsCell, title: "The chance the relics you hold finish it, cracking each copy once" },
     { key: "missingParts", label: "Still to get, and from", value: (r) => saveOf(r).missing.map((x) => x.name).join(", "), cell: toGetCell },
     { key: "setPrice", label: "Set price", value: (r) => saveOf(r).setPrice, align: "right", cell: setPriceCell },
@@ -265,7 +269,7 @@
 <div class="page"><div class="page-inner">
   <PageHead help={{ band: "sets.band", hero: "sets.showcase" }} title="Sets" brief="Sets to sell, almost done, or saving up." blurb="Complete sets to sell (prime, and the others warframe.market trades whole), the ones almost done, and the ones your loose parts wait for.">
     {#snippet hero()}
-      <Showcase items={exhibits} caption={shelf.mode === "held" ? "Nothing to sell: your dearest complete sets" : "Your most valuable sets to sell"} note={shelf.mode === "held" ? "Kept to build · click one for the set" : "Sets to sell × set price · click one for the set"} empty="No complete sets yet: a set goes on display here once you hold every part of it." />
+      <Showcase items={exhibits} caption={shelf.mode === "held" ? "Nothing to sell: your dearest complete sets" : "Your most valuable sets to sell"} note={shelf.mode === "held" ? "Kept to build · click one for the set" : "Sets to sell × set price · click one for the set"} empty="No complete sets yet: a set goes on display here once you hold every part of it." {why} />
     {/snippet}
     {#snippet band()}
       {#if mode === "save"}
@@ -305,7 +309,7 @@
     min="21rem"
     count={countWords}
     clear={query.trim() ? () => (query = "") : null}
-    empty={mode === "sell" ? "No complete sets to sell right now." : mode === "save" ? (saveOn ? "No loose parts are waiting for a set." : "Saving parts for sets is off (Sell spares, Save prime parts for sets).") : "No sets one or two parts away."}
+    empty={why && (mode !== "save" || saveOn) ? SEE_ABOVE : mode === "sell" ? "No complete sets to sell right now." : mode === "save" ? (saveOn ? "No loose parts are waiting for a set." : "Saving parts for sets is off (Sell spares, Save prime parts for sets).") : "No sets one or two parts away."}
   />
 </div></div>
 

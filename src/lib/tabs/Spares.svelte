@@ -23,6 +23,8 @@
   import { Job, JobError } from "../job.svelte";
   import HelpMark from "../ui/HelpMark.svelte";
   import PageHead from "../ui/PageHead.svelte";
+  import { nextStep } from "../nextStep.svelte";
+  import EmptyNote from "../ui/EmptyNote.svelte";
   import SparesPlan from "../ui/SparesPlan.svelte";
   import PlanReview from "../ui/spares/PlanReview.svelte";
   import ProgressButton from "../ui/ProgressButton.svelte";
@@ -32,6 +34,8 @@
   import type { ReviewRow, SparesFacts, SparesPreview } from "../ui/spares/types";
 
   let { model, settings = $bindable(), advice, masteryRank = null, credits = null, go }: { model: Model; settings: MarketSettings; advice: AdviceSettings; masteryRank?: number | null; credits?: number | null; go: (to: string) => void } = $props();
+  /** Why every row has nothing to list, and the one step (core/emptyWhy.ts); null once an inventory was read. */
+  const why = $derived(nextStep.why("spares", model));
 
   // The row whose options are open: one at a time. A link can open one ("spares?open=mods").
   let open = $state<SpareCategory | null>(null);
@@ -258,6 +262,7 @@
 <div class="page"><div class="page-inner">
   <PageHead title="Sell spares" brief="Choose what to sell, look it over, list it in one go." blurb="Everything you can spare, listed on warframe.market in one go after a look at the plan. Tick what to sell; open a row to choose how. Listings you made yourself stay up while you hold them." />
 
+  {#if why}<EmptyNote {why} />{/if}
   {#if !mkt.linked}
     <p class="signin small"><GameIcon name="market" size={14} /> Plans are made against your listings on warframe.market: <button type="button" class="link" title="Orders: sign in to warframe.market" onclick={() => go("market")}>sign in on Orders</button>. The choices below are kept either way.</p>
   {/if}

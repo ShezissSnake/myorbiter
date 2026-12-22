@@ -11,6 +11,8 @@
   import IconButton from "./IconButton.svelte";
   import Sheet from "./Sheet.svelte";
   import NoMatch from "./NoMatch.svelte";
+  import EmptyNote from "./EmptyNote.svelte";
+  import type { EmptyWhy } from "../core/emptyWhy";
   import Count from "./Count.svelte";
   import { keepWhile, shownPage, whenIdle } from "../pane.svelte";
   import { PANE } from "../statusStrip.svelte";
@@ -33,6 +35,7 @@
     onopen,
     min = "19rem",
     empty = "Nothing matches these filters.",
+    why = null,
     limit = 50,
     cardLimit = 24,
     tint,
@@ -64,6 +67,8 @@
     onopen?: (r: T) => unknown;
     min?: string;
     empty?: string;
+    /** Why the list has nothing true to show, and its one step (core/emptyWhy.ts): said, with its button, in place of `empty` while the list is empty. */
+    why?: EmptyWhy | null;
     limit?: number;
     cardLimit?: number;
     /** Set while a search or filter is on: an empty list then says so, with a Clear that calls this, rather than `empty`. */
@@ -588,7 +593,7 @@
 {/snippet}
 
 {#if drawnList}
-  <div class="list swap" class:off={layout !== "list"} use:rowOpener use:fresh={layout === "list"} in:arrive={{ y: 0 }}><Table rows={listRows} columns={listColumns} {key} bind:sort={() => listSort, (v) => (sort = v)} {detail} {empty} {clear} {limit} {tint} {fixed} name={title} opens={!!onopen} /></div>
+  <div class="list swap" class:off={layout !== "list"} use:rowOpener use:fresh={layout === "list"} in:arrive={{ y: 0 }}><Table rows={listRows} columns={listColumns} {key} bind:sort={() => listSort, (v) => (sort = v)} {detail} {empty} {why} {clear} {limit} {tint} {fixed} name={title} opens={!!onopen} /></div>
 {/if}
 {#if drawnCards}
   <div class="cards swap" class:off={layout !== "cards"} use:fresh={layout === "cards"} in:arrive={{ y: 0 }}>
@@ -601,7 +606,7 @@
         </CardGrid>
       </div>
     {:else}
-      <p class="nothing">{#if clear}<NoMatch {clear} />{:else}{empty}{/if}</p>
+      {#if why && !clear}<EmptyNote {why} bare />{:else}<p class="nothing">{#if clear}<NoMatch {clear} />{:else}{empty}{/if}</p>{/if}
     {/if}
   </div>
 {/if}
