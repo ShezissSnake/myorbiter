@@ -10,6 +10,7 @@
   import { REP_STRIP_WINDOW, offerTime, repDeadlines, repOffered, repStripOpen, saleNotice, salesToTell, type SoldLine } from "./lib/core/saleNotice";
   import { soldToTell } from "./lib/core/soldOut";
   import { pendingAtStart } from "./lib/core/soldMarks";
+  import { repRetryIn } from "./lib/core/repRetry";
   import { WAIT_ASKED } from "./lib/core/marketErrors";
   import { keepRivenSold, RIVEN_READS, rivenDecided, rivenRecent, rivenVerdict, setRivenSold, unreadVerdict, verdictKept, stillToClose, type HeldRivens, type RivenSold } from "./lib/core/rivenSold";
   import { RIVEN_LISTS_GAP_MS, RIVEN_LISTS_TRIES, rivenTradeStep } from "./lib/core/rivenLists";
@@ -1549,7 +1550,20 @@
       } while (repAgain && settings.market.autoRep && mkt.linked);
     } finally {
       repRunning = false;
+      planRepRetry();
     }
+  }
+  /**
+   * After each run: the retry timer set for the soonest failure still waiting for +rep
+   * (core/repRetry.ts), so every failure gets its retry, not only the first of a run.
+   */
+  function planRepRetry() {
+    const wait = repRetryIn(repCandidates(settings.market.trades, settings.market.rep, Date.now()), (key) => repFailed.get(key), Date.now(), REP_RETRY);
+    if (repRetry) clearTimeout(repRetry);
+    repRetry = wait == null ? null : setTimeout(() => {
+      repRetry = null;
+      void runAutoRep();
+    }, wait);
   }
   async function autoRepOnce() {
     for (const t of repCandidates(settings.market.trades, settings.market.rep, Date.now())) {
@@ -1575,6 +1589,7 @@
         // Said once per trade, however many times it's tried again.
         if (failedAt == null) tell("sold", `Couldn't give ${t.partner} +rep`, `${why}. MyOrbiter tries again later; Stats has a +rep button for that trade.`);
         repFailed.set(t.key, Date.now());
+        logLine("warn", "rep", `Couldn't give ${t.partner} +rep (tried again later): ${why}`);
         // One timer for every failure: the retry doesn't wait for the next trade.
         repRetry ??= setTimeout(() => {
           repRetry = null;
