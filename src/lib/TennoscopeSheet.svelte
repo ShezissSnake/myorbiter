@@ -100,14 +100,14 @@
     {:else if !ts.running}
       <div class="line"><i class="dot failed"></i><strong>Not running</strong></div>
       <p class="prose">
-        {#if ts.status.binary}MyOrbiter starts it in the background when it opens. Start it now, or check Settings if it keeps stopping.{:else if gone}{MISSING_LEAD} <code class="path">{gone}</code> {MISSING_TAIL}{:else}MyOrbiter couldn't find TennoScope. Set its program in Settings.{/if}
+        {#if ts.status.binary}{#if ts.status.restart?.gave_up}It kept failing to start or stopping soon after, so MyOrbiter has stopped starting it by itself. Start it now to try again.{:else if ts.launch}MyOrbiter starts it in the background when it opens. Start it now, or check Settings if it keeps stopping.{:else if ts.onConsole}MyOrbiter doesn't start it by itself: your warframe.market platform is a console one, and TennoScope reads Warframe on a PC only.{:else}MyOrbiter doesn't start it by itself: Start TennoScope with MyOrbiter is off in Settings. Start it now.{/if}{:else if gone}{MISSING_LEAD} <code class="path">{gone}</code> {MISSING_TAIL}{:else if ts.status.custom}The program chosen in Settings isn't there any more: <code class="path">{ts.status.custom}</code>. Choose it again in Settings, or press Find it there to use the one MyOrbiter finds.{:else}MyOrbiter couldn't find TennoScope. Set its program in Settings.{/if}
       </p>
       {#if ts.status.binary}<div><ProgressButton job={startJob} label="Start TennoScope" working="Starting…" failLabel="Didn't start" status title="Start TennoScope in the background now" onclick={start} /></div>{/if}
     {:else}
       <div class="line">
         <i class="dot ready"></i>
         <strong>Running{ts.status.started_by_myorbiter ? " in the background" : ""}</strong>
-        <span class="dim small">{ts.status.started_by_myorbiter ? `MyOrbiter started ${ts.status.bundled ? "the copy inside it" : "it"} and closes it when you close MyOrbiter` : "you started it; MyOrbiter leaves it running"}</span>
+        <span class="dim small">{ts.status.started_by_myorbiter ? "MyOrbiter started it and closes it when you close MyOrbiter" : "you started it; MyOrbiter leaves it running"}</span>
       </div>
       <div class="row">
         <ProgressButton job={openJob} stamp={false} label="Open its window" working="Opening…" failLabel="Couldn't open" status title="Bring TennoScope's own window up" onclick={openWindow} />

@@ -541,7 +541,7 @@
   const pickup = $derived({ error: model || !error ? null : errorText(error), entries: bundle?.inventory.length ?? 0, observedAt: bundle?.observed_at ?? null, missing: !model && dataNotFound });
   const setupSigns = $derived.by((): Signs => ({
     now: setupNow,
-    status: ts.status ? { supported: ts.status.supported !== false, running: ts.status.running, binary: ts.status.binary, bundledMissing: missingPath(ts.status), report: ts.report } : null,
+    status: ts.status ? { supported: ts.status.supported !== false, running: ts.status.running, binary: ts.status.binary, bundledMissing: missingPath(ts.status), report: ts.report, ours: ts.status.started_by_myorbiter } : null,
     tsError: ts.error,
     since: setupSince,
     runningSince: tsRunningSince,
@@ -556,7 +556,7 @@
   /** Every sign of why the inventory isn't being read (core/readerFault.ts), as of `now`. */
   const faultSigns = (now: number): FaultSigns => ({
     now,
-    status: ts.status ? { supported: ts.status.supported !== false, running: ts.status.running, binary: ts.status.binary, bundledMissing: missingPath(ts.status), gaveUp: !!ts.status.restart?.gave_up, noReport: ts.status.no_report ?? null, report: ts.report } : null,
+    status: ts.status ? { supported: ts.status.supported !== false, running: ts.status.running, binary: ts.status.binary, bundledMissing: missingPath(ts.status), gaveUp: !!ts.status.restart?.gave_up, noReport: ts.status.no_report ?? null, report: ts.report, ours: ts.status.started_by_myorbiter } : null,
     runningSince: ts.runningSince,
     signedInAt: signedInAt(mission),
     askedAt: ts.syncAskedAt,
@@ -2556,6 +2556,7 @@
   $effect(() => {
     ts.dataDir = settings.dataDir;
     ts.launch = settings.tennoscope.launch && !onConsole;
+    ts.onConsole = onConsole;
   });
   $effect(() => {
     void tennoscopeOpaqueOverlay(settings.tennoscope.opaqueOverlay);
