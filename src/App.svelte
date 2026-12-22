@@ -9,6 +9,7 @@
   import { oneAtATime } from "./lib/core/oneAtATime";
   import { REP_STRIP_WINDOW, offerTime, repDeadlines, repOffered, repStripOpen, saleNotice, salesToTell, type SoldLine } from "./lib/core/saleNotice";
   import { soldToTell } from "./lib/core/soldOut";
+  import { pendingAtStart } from "./lib/core/soldMarks";
   import { WAIT_ASKED } from "./lib/core/marketErrors";
   import { keepRivenSold, RIVEN_READS, rivenDecided, rivenRecent, rivenVerdict, setRivenSold, unreadVerdict, verdictKept, stillToClose, type HeldRivens, type RivenSold } from "./lib/core/rivenSold";
   import { RIVEN_LISTS_GAP_MS, RIVEN_LISTS_TRIES, rivenTradeStep } from "./lib/core/rivenLists";
@@ -661,6 +662,27 @@
     }
     settings.market.soldOut = [];
     settings.market.soldWaiting = [];
+  }
+  /**
+   * A trade's marking still on its way when MyOrbiter last stopped (a quit while warframe.market
+   * was answering): it may or may not have gone through, so its sale's copies become unclear
+   * (core/soldMarks.ts › pendingAtStart) and Sold on that listing in the next ten minutes asks
+   * whether it is that sale, reading the listing before it sends anything. Said once, under
+   * Listing problems, whatever that kind's switch (as tellSoldOut), and in the log; nothing is
+   * sent by itself.
+   */
+  function tellTradePending() {
+    const p = pendingAtStart(settings.market.sales, Date.now());
+    if (!p) return;
+    settings.market.sales = p.sales;
+    for (const x of p.told) {
+      const what = `${x.count > 1 ? `${x.count} × ` : ""}${x.item}${x.rank != null && x.rank > 0 ? ` (rank ${x.rank})` : ""}`;
+      const title = `Sale from a trade: ${what} may not be marked sold`;
+      const body = `MyOrbiter logged the sale and was marking its listing sold on warframe.market when it closed (${new Date(x.at).toLocaleString()}): that may or may not have gone through. Sold on that listing in Orders in the next ten minutes asks whether it is this sale, and reads the listing again before it sends anything.`;
+      logLine("warn", "market", `${title}: closed before warframe.market answered`);
+      settings.game.notices = logNotice(settings.game.notices, { at: Date.now(), kind: "market", title, body });
+      void popUp(settings.game.notices[0], "market", { keepOut: true });
+    }
   }
   /** This start began with the first start's question: a new install's first run. */
   let firstStartRun = false;
@@ -1687,7 +1709,7 @@
         },
         salesOf: (t) => salesFromTrade(t, mkt.orders, mkt.index, model, settings.game.imprints),
         orders: () => mkt.orders,
-        sold: (o, n) => mkt.sold(o, n, { quiet: true }),
+        sold: (o, n, failed) => mkt.sold(o, n, { quiet: true, failed }),
         outcome: saleOutcome,
         failed: (key, e) => logLine("warn", "trades", `A sale from the game's trade ${key} hit an error: ${e instanceof Error ? e.message : String(e)}`),
         now: () => Date.now(),
@@ -3015,6 +3037,7 @@
       settings.tab = migrateTab(settings.startPage !== "last" ? settings.startPage : settings.tab);
       settingsReady = true;
       tellSoldOut();
+      tellTradePending();
       // A Discord address saved before MyOrbiter asked about them: asked now, while the player is
       // here, rather than at the first notification, which may come while they're away. None saved
       // in settings read whole: the confirmed address's file an older MyOrbiter left is removed

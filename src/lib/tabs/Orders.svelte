@@ -715,7 +715,7 @@
    * that a trade's copies not marked sold wait for (`unmarked`), or both: it may be that sale, so
    * it asks before lowering the listing again (soldQuestion).
    */
-  let askSold = $state<{ id: string; n: number; marked: { count: number; partner: string | null } | null; unmarked: { count: number; partner: string | null; trades: number; guess: boolean } | null } | null>(null);
+  let askSold = $state<{ id: string; n: number; marked: { count: number; partner: string | null } | null; unmarked: { count: number; partner: string | null; trades: number; guess: boolean; unclear: boolean } | null } | null>(null);
   /** Trades with a "that sale" out (claimTradeSale): none is sent twice for their copies. */
   const thatOut = new SvelteSet<string>();
   /** A listing as the trade's-sale question compares it (soldAfterUnmarked). */
@@ -734,7 +734,7 @@
     const q = sure ? null : soldQuestion(soldListing(o), settings.sales, settings.trades, Date.now(), thatOut);
     if (q) {
       const u = q.unmarked;
-      askSold = { id: o.id, n, marked: q.marked, unmarked: u && { count: u.count, partner: u.partner, trades: u.trades, guess: u.guess } };
+      askSold = { id: o.id, n, marked: q.marked, unmarked: u && { count: u.count, partner: u.partner, trades: u.trades, guess: u.guess, unclear: !!u.unclear } };
       return;
     }
     clickedAt.set(o.id, Date.now());
@@ -913,6 +913,11 @@
         now: Date.now,
         close: (n, failed) => soldOut(o, n, failed, true).then((sale) => sale ?? null),
         phase: (w) => (rowBusy.get(o.id).phase = w),
+        // A trade's marking that may have gone through: the routine read of the listings after
+        // this answer settles it before anything is sent (core/soldMarks.ts › unclearWent).
+        read: () => nextRead(mkt.whose),
+        orders: () => mkt.orders,
+        unclear: (why) => soldFailure(why) === "unclear",
       }),
     );
   }
@@ -1386,7 +1391,7 @@
                 {@const busy = soldAfterUnmarked(soldListing(o), settings.sales, settings.trades, Date.now(), thatOut)?.busy !== false}
                 <!-- A trade logged this sale but couldn't mark it sold: "That sale" marks those copies and logs nothing more. With a trade's copies also marked on this listing, a third answer: that one, and nothing is sent. -->
                 <div class="fix" role="group" aria-label={ask.marked ? "Which sale?" : "The trade's sale?"}>
-                  <span class="small q"><b class="held">{ask.marked ? `MyOrbiter already marked ${ask.marked.count} sold from your trade${ask.marked.partner ? ` with ${ask.marked.partner}` : ""}; your ${theirs}` : `Your ${theirs}`}, not marked sold.</b> <span class="dim">· This sale?{u.guess ? ` Yes lowers this listing (${o.platinum}p).` : ""}</span></span>
+                  <span class="small q"><b class="held">{ask.marked ? `MyOrbiter already marked ${ask.marked.count} sold from your trade${ask.marked.partner ? ` with ${ask.marked.partner}` : ""}; your ${theirs}` : `Your ${theirs}`}, not marked sold.</b> <span class="dim">· This sale?{u.unclear ? " warframe.market gave no clear answer to MyOrbiter's marking: Yes reads this listing again first, and sends only what it still shows." : ""}{u.guess ? ` Yes lowers this listing (${o.platinum}p).` : ""}</span></span>
                   <!-- The focus starts on the answer that sends least; Esc closes it wherever the focus is, and sends nothing. -->
                   <button class="stamp" use:focusIf={a.focus === "that"} disabled={!rowFree(o.id) || busy} onclick={() => void sendTradeSale(o, a.that)} onkeydown={onEsc(() => (askSold = null))} title="The trade's sale: mark {a.that} sold on warframe.market; no second sale is logged">Yes, that sale: mark {a.that}</button>
                   {#if a.same}

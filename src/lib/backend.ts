@@ -364,8 +364,14 @@ export interface Sale {
    * the refinement the trade's line names (a relic's, when the log gives it). A Sold click on that
    * listing soon after (or, with none, on a listing of that item, rank and refinement) asks
    * whether it is this sale (soldAfterUnmarked).
+   * `unclear`: the marking may have gone through all the same (no clear answer from warframe.market,
+   * or MyOrbiter stopped before one came): the listing's copies as it was sent (`from`) and when.
+   * "That sale" reads the listing again before it sends anything (core/soldMarks.ts ›
+   * unclearWent). `pending`: the marking is still on its way in this run; a Sold click asks nothing
+   * about it yet, and a record still pending when MyOrbiter starts is told and becomes unclear
+   * (core/soldMarks.ts › pendingAtStart).
    */
-  unmarked?: { listing: string | null; count: number; at: number; subtype?: string };
+  unmarked?: { listing: string | null; count: number; at: number; subtype?: string; unclear?: { from: number; at: number }; pending?: true };
 }
 
 export interface GameState {

@@ -9,6 +9,7 @@ import { recentTrade, type SoldLine } from "./saleNotice";
 import { handLoggedSale } from "./upkeep";
 import { sameSaleItem } from "./sameSale";
 import { tradeLineSale } from "./soldMarks";
+import { soldFailure } from "./soldOut";
 
 /** What makes a trade unique: the game session's start and the trade's time in it. */
 export const tradeKey = (sessionStart: number | null | undefined, t: Trade) => `${sessionStart ?? "?"}|${t.uptime}`;
@@ -205,8 +206,12 @@ export interface TradeMarking {
   salesOf(t: Trade): TradeSale[] | null;
   /** The player's listings as they are now. */
   orders(): MyOrder[];
-  /** Marks `n` copies of the listing sold on warframe.market (the store's `sold`): null when it couldn't. */
-  sold(order: MyOrder, n: number): Promise<{ quantity: number } | null>;
+  /**
+   * Marks `n` copies of the listing sold on warframe.market (the store's `sold`): null when it
+   * couldn't, with the reason given to `failed`. A null with no reason, or a throw, is taken as
+   * not known (it may have gone through), as soldFailure takes words it doesn't know.
+   */
+  sold(order: MyOrder, n: number, failed?: (why: string) => void): Promise<{ quantity: number } | null>;
   /** What became of a trade, for its notification; null: it wasn't a sale, or the marking went wrong. */
   outcome(key: string, lines: SoldLine[] | null): void;
   /** Something threw while a trade was handled: said in the log; the rest of the batch goes on. */
@@ -232,10 +237,12 @@ export function seenAtOnce(fresh: string[], acting: Trade[], session: number | n
  * A trade's sales go into the log, and its key into `seen`, in one step with no wait between
  * them: settings saved at any moment (a quit while warframe.market is answering) hold both or
  * neither, so a sale is never lost to a key recorded before it. A line with a listing to mark is
- * logged first as a plain sale, with neither `lowered` nor `unmarked` (so a Sold click meanwhile
- * asks what it asked before: nothing), and is given what its marking did once warframe.market
- * answers. A trade not yet reached has neither, and nothing of it was sent. Whatever throws for
- * one trade is said (`failed`) and the batch goes on.
+ * logged first with that marking pending (`unmarked.pending`: a Sold click meanwhile asks what it
+ * asked before, nothing; a quit before the answer leaves it for the next start to tell, as
+ * unclear), and is given what its marking did once warframe.market answers: `lowered`; a plain
+ * `unmarked` when warframe.market refused or it wasn't sent; an unclear one when no answer says
+ * whether it went through. A trade not yet reached has neither, and nothing of it was sent.
+ * Whatever throws for one trade is said (`failed`) and the batch goes on.
  */
 export async function markTrades(trades: Trade[], session: number | null, io: TradeMarking): Promise<number> {
   let done = 0;
@@ -258,9 +265,11 @@ export async function markTrades(trades: Trade[], session: number | null, io: Tr
               lines.push({ name: s.name, rank: s.rank, count: s.count, outcome: "hand" });
               continue;
             }
-            const sale = s.order
-              ? { at, item: s.name, rank: s.rank, quantity: placed.left, platinum: s.platinumEach, trade: key }
-              : tradeLineSale({ at, name: s.name, rank: s.rank, subtype: s.subtype, left: placed.left, platinumEach: s.platinumEach, key, order: null, marked: 0, now: io.now() });
+            // A line with a listing to mark is logged with that marking pending: a Sold click
+            // meanwhile asks nothing (unmarkedFor leaves it out), and settings saved before the
+            // answer (a quit) hold it, told at the next start as unclear (pendingAtStart).
+            const from = s.order ? (io.orders().find((o) => o.id === s.order!.id)?.quantity ?? 0) : 0;
+            const sale = tradeLineSale({ at, name: s.name, rank: s.rank, subtype: s.subtype, left: placed.left, platinumEach: s.platinumEach, key, order: s.order, marked: 0, now: io.now(), ...(s.order ? { pending: true, unclear: { from, at: io.now() } } : {}) });
             io.setSales([sale, ...io.sales()].slice(0, 2000));
             lines.push({ name: s.name, rank: s.rank, count: s.count, outcome: s.riven ? "riven" : "not listed" });
             if (s.order) toMark.push({ line: lines.length - 1, s, left: placed.left, at, logged: io.sales()[0] });
@@ -277,15 +286,25 @@ export async function markTrades(trades: Trade[], session: number | null, io: Tr
         // in this trade (or a Sold click) closed meanwhile isn't listed any more.
         const order = stillListed(s.order, io.orders());
         let marked: { quantity: number } | null = null;
+        // Why it wasn't marked, as the store said it; none, or a throw: not known.
+        let why: string | null = null;
+        let threw = false;
+        const from = order ? (io.orders().find((o) => o.id === order.id)?.quantity ?? 0) : 0;
+        const sentAt = io.now();
         try {
-          marked = order ? await io.sold(order, left) : null;
+          marked = order ? await io.sold(order, left, (r) => (why = r)) : null;
         } catch (e) {
+          threw = true;
           io.failed(key, e);
         }
+        // Not marked, and no answer that says it wasn't (a timeout, a server error, words not
+        // known): it may have gone through, so it is unclear, as Orders' Sold takes it
+        // (soldFailure). "That sale" then reads the listing before sending anything.
+        const unclear = !!order && !marked && (threw || why == null || soldFailure(why) === "unclear");
         // Which listing this lowered, and the copies it couldn't mark: a Sold click soon after asks first.
-        const sale = tradeLineSale({ at, name: s.name, rank: s.rank, subtype: s.subtype, left, platinumEach: s.platinumEach, key, order, marked: marked?.quantity ?? 0, now: io.now() });
+        const sale = tradeLineSale({ at, name: s.name, rank: s.rank, subtype: s.subtype, left, platinumEach: s.platinumEach, key, order, marked: marked?.quantity ?? 0, now: io.now(), ...(unclear ? { unclear: { from, at: sentAt } } : {}) });
         io.setSales(withMarking(io.sales(), m.logged, sale));
-        lines![m.line] = { name: s.name, rank: s.rank, count: s.count, outcome: order ? (marked ? "marked" : "still listed") : "not listed" };
+        lines![m.line] = { name: s.name, rank: s.rank, count: s.count, outcome: order ? (marked ? "marked" : unclear ? "unclear" : "still listed") : "not listed" };
         done++;
       }
       io.outcome(key, lines);
@@ -306,11 +325,13 @@ export async function markTrades(trades: Trade[], session: number | null, io: Tr
 export function withMarking(sales: Sale[], logged: Sale, marking: Sale): Sale[] {
   let i = sales.indexOf(logged);
   if (i < 0)
-    i = sales.findIndex((x) => x.trade === logged.trade && x.item === logged.item && x.at === logged.at && x.quantity === logged.quantity && x.platinum === logged.platinum && !x.lowered && !x.unmarked && (logged.rank == null || x.rank === logged.rank));
+    i = sales.findIndex((x) => x.trade === logged.trade && x.item === logged.item && x.at === logged.at && x.quantity === logged.quantity && x.platinum === logged.platinum && !x.lowered && (!x.unmarked || !!x.unmarked.pending) && (logged.rank == null || x.rank === logged.rank));
   if (i < 0) return sales;
   const next: Sale = { ...sales[i] };
   if (marking.lowered) next.lowered = marking.lowered;
+  // The pending marking written before the send is replaced by what it did.
   if (marking.unmarked) next.unmarked = marking.unmarked;
+  else delete next.unmarked;
   const out = [...sales];
   out[i] = next;
   return out;
