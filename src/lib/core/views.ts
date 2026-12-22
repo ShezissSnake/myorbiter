@@ -8,6 +8,7 @@ export { relicRewardRarity };
 import type { CatalogItem, InventoryRow } from "./types";
 import { acquisition, comesWith, masteryPoints, vendorBlueprint, type Acquisition } from "./acquire";
 import { perModel } from "./memo";
+import { findItem, type MarketIndex } from "./market";
 import type { RelicKind } from "./relicKinds";
 import { dropsVersion } from "./drops";
 
@@ -1460,7 +1461,38 @@ function inventoryRowsFresh(m: Model): InventoryItem[] {
  * for anything unbuilt, two copies of each mod (your best and one to give away), one maxed arcane. Null: no rule, use what
  * you hold. `rank` is the rank to list at, when it matters.
  */
-export function spareOf(m: Model, name: string, tags: string[] | null, save: SaveForSets | null = null): { rank: number | null; quantity: number } | null {
+/** A market listing as these lookups need it: its name and game path. */
+type Listing = { name: string; gameRef?: string | null };
+
+/**
+ * The mod row whose copies a listing counts: by the listing's game path first, then by name. The
+ * last check (provenSpare), the spares plan and Sell spares all count by this one row, so a mod the
+ * catalog lists under two paths with one name has its copies counted once, under one path.
+ */
+export function modRowFor(m: Model, it: Listing): ModRow | undefined {
+  const rows = modRows(m);
+  return (it.gameRef ? rows.find((r) => r.unique === baseId(it.gameRef!)) : undefined) ?? rows.find((r) => r.name === it.name);
+}
+
+/**
+ * Whether a mod row's copies are the ones its listing counts (modRowFor): not when warframe.market
+ * lists the mod under another path you also hold it under, with the same name. Without the market
+ * list (null) every row counts: nothing can be listed then.
+ */
+export function countsForListing(m: Model, index: MarketIndex | null, mod: { name: string; unique: string }): boolean {
+  const it = index ? findItem(index, mod.name, mod.unique) : null;
+  return !it || modRowFor(m, it)?.unique === mod.unique;
+}
+
+/**
+ * The arcane row that counts a listing's copies: by its game path first (a new arcane the catalog
+ * doesn't list yet has a row of its own path), then by name, as mods are found.
+ */
+export function arcaneRowFor(m: Model, it: Listing): ArcaneRow | undefined {
+  return (it.gameRef ? arcaneRowByPath(m).get(baseId(it.gameRef)) : undefined) ?? arcaneRows(m).find((r) => r.name === it.name);
+}
+
+export function spareOf(m: Model, name: string, tags: string[] | null, save: SaveForSets | null = null, gameRef: string | null = null): { rank: number | null; quantity: number } | null {
   if (tags?.includes("set")) {
     const set = setRows(m).find((s) => `${s.name} Set` === name);
     // Other sets (Mandonel, Sarofang) aren't counted here: what you hold decides.
@@ -1469,13 +1501,13 @@ export function spareOf(m: Model, name: string, tags: string[] | null, save: Sav
   const part = partRows(m, save).find((p) => p.name === name);
   if (part) return { rank: null, quantity: part.spare };
   if (tags?.includes("mod")) {
-    const mod = modRows(m).find((r) => r.name === name);
+    const mod = modRowFor(m, { name, gameRef });
     if (!mod) return null;
     const lowest = modSpares(mod).at(-1);
     return { rank: lowest?.rank ?? 0, quantity: lowest?.count ?? 0 };
   }
   if (tags?.includes("arcane_enhancement") || tags?.includes("arcane")) {
-    const a = arcaneRows(m).find((r) => r.name === name);
+    const a = arcaneRowFor(m, { name, gameRef });
     if (!a) return null;
     const loose = Math.min(a.unranked, a.spare);
     if (loose > 0) return { rank: 0, quantity: loose };

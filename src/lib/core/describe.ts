@@ -4,7 +4,7 @@
 import { collectionItem, type CollectionItem } from "./collection";
 import { RELIC_BASE, splitRelicName, type Model } from "./model";
 import type { CatalogItem } from "./types";
-import { arcaneRows, modRows, partAvailability, partSellers, relicRows, type ArcaneRow, type ModRow, type RelicRow } from "./views";
+import { arcaneRowFor, arcaneRows, modRowFor, modRows, partAvailability, partSellers, relicRows, type ArcaneRow, type ModRow, type RelicRow } from "./views";
 import type { RelicKind } from "./relicKinds";
 
 export type HoverInfo =
@@ -113,8 +113,8 @@ export function describe(m: Model, name: string, unique?: string | null, platPer
     }
   }
   const item = pick(m, ix.byName.get(name), unique);
-  if (item?.category === "Arcanes" || ix.arcanes().has(name)) return { kind: "arcane", item, row: ix.arcanes().get(name) ?? null, name, image: item?.imageName ?? m.imageOf(name) };
-  if (item?.category === "Mods" || ix.mods().has(name)) return { kind: "mod", item, row: ix.mods().get(name) ?? null, name, image: item?.imageName ?? m.imageOf(name), price: m.price(name), priceMax: m.priceMax(name) };
+  if (item?.category === "Arcanes" || ix.arcanes().has(name)) return { kind: "arcane", item, row: (unique ? arcaneRowFor(m, { name, gameRef: unique }) : ix.arcanes().get(name)) ?? null, name, image: item?.imageName ?? m.imageOf(name) };
+  if (item?.category === "Mods" || ix.mods().has(name)) return { kind: "mod", item, row: (unique ? modRowFor(m, { name, gameRef: unique }) : ix.mods().get(name)) ?? null, name, image: item?.imageName ?? m.imageOf(name), price: m.price(name), priceMax: m.priceMax(name) };
   if (item?.masterable && item.category !== "Mods") return { kind: "gear", item, c: collectionItem(m, item) };
   if (!item && !m.inventoryByName.has(name) && m.price(name) == null) return null;
   return { kind: "other", name, image: item?.imageName ?? m.imageOf(name), held: held(m, name), price: m.price(name), tradesPerDay: m.tradesPerDay(name) };

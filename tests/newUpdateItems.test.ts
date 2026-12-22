@@ -10,7 +10,8 @@ import { bulkPlan, kindOfItem, noDailyPriceYet, provenSpare, resolve, sellTarget
 import { guardListing, spareNow, UNPLACED_PRIME } from "../src/lib/core/listGuard";
 import { indexItems, type BookOrder, type MarketItem, type MyOrder } from "../src/lib/core/market";
 import { findDeals, watchlist } from "../src/lib/core/deals";
-import { arcaneRows, inventoryRows, modRows } from "../src/lib/core/views";
+import { arcaneRows, inventoryRows, modRows, spareOf } from "../src/lib/core/views";
+import { describe } from "../src/lib/core/describe";
 import { spareRows, defaultSellChoices } from "../src/lib/core/spares";
 import { taxEach } from "../src/lib/core/tradeTax";
 import { defaultSparesRules } from "../src/lib/core/sparesRules";
@@ -305,4 +306,70 @@ test("a new Prime blueprint whose path is a listed item's own blueprint path goe
   assert.equal(g.ok, true, g.ok ? "" : g.why);
   assert.match(!guardListing(c, { item: bp, rank: null, subtype: null, quantity: 3, platinum: 20, manual: true }).ok ? (guardListing(c, { item: bp, rank: null, subtype: null, quantity: 3, platinum: 20, manual: true }) as { why: string }).why : "", /You hold 2/);
   assert.equal(guardListing(c, { item: bp, rank: null, subtype: null, quantity: 1, platinum: 20 }).ok, false, "nothing automatic: no keep rule");
+});
+
+/** A model of hand-made rows and catalog entries, with Lato Prime mastered so the inventory is trusted. */
+const plainModel = (inventory: InventoryRow[], catalog: CatalogItem[], prices: object = {}, market: ReadonlyMap<string, never> | null = null) =>
+  buildModel({ observed_at: Math.floor(NOW / 1000) - 600, inventory: [inv(LATO, "Lato Prime", "weapon", 1, { mastered: true }), ...inventory], catalog: [cat(LATO, "Lato Prime", "Secondary", { masterable: true }), ...catalog], relics: [], prices } as unknown as Bundle, undefined, null, null, null, null, null, null, market);
+
+test("two new arcanes TennoScope names alike: each one's card shows its own copies", () => {
+  // Before the market list is read, nothing gives them their names: both are "Example Thing".
+  const A1 = "/Lotus/Upgrades/CosmeticEnhancers/Utility/ExampleThing";
+  const A2 = "/Lotus/Upgrades/CosmeticEnhancers/Offensive/ExampleThing";
+  const m = plainModel([inv(A1, "Example Thing", "arcane", 21, { max_rank: 5 }), inv(A2, "Example Thing", "arcane", 3, { max_rank: 5 })], []);
+  assert.deepEqual(arcaneRows(m).map((r) => [r.unique, r.copies]).sort(), [[A1, 21], [A2, 3]].sort());
+  for (const [path, copies] of [[A1, 21], [A2, 3]] as const) {
+    const d = describe(m, "Example Thing", path);
+    assert.equal(d?.kind === "arcane" ? d.row?.copies : null, copies, path);
+  }
+  // And two new mods alike: Sensate Rounds and Sensate Shot, before the market names them.
+  const mods = model({ market: false });
+  for (const [path, total] of [[ROUNDS, 4], [SHOT, 3]] as const) {
+    const d = describe(mods, "Weapon Tau Damage Mod", path);
+    assert.equal(d?.kind === "mod" ? d.row?.total : null, total, path);
+  }
+});
+
+test("the page's spare count finds a mod by warframe.market's path, renamed or not", () => {
+  // A hotfix renamed Caustic Trigger: the catalog still has the old name, warframe.market the new
+  // one, both under the same path.
+  const P = "/Lotus/Upgrades/Mods/Rifle/CorrosiveFireRateRifleMod";
+  const it: MarketItem = { id: "ci", slug: "caustic_trigger", gameRef: P, name: "Caustic Induction", maxRank: 3, subtypes: null, tags: ["mod", "rare"] };
+  const m = plainModel([inv(P, "Caustic Trigger", "mod", 5, { max_rank: 3 })], [cat(P, "Caustic Trigger", "Mods", { maxRank: 3, rarity: "Rare", tradable: true })]);
+  assert.deepEqual(spareOf(m, it.name, it.tags, null, it.gameRef), { rank: 0, quantity: 3 });
+  assert.equal(provenSpare(ctx(m), "mod", it, 0, null)?.spare, 3, "the last check counts the same");
+  // A new arcane, by its path: the market's name isn't the inventory's yet.
+  const trans = items.find((x) => x.id === "trans")!;
+  const a = model({ market: false, inventory: transposition(3) });
+  assert.deepEqual(spareOf(a, trans.name, trans.tags, null, trans.gameRef), { rank: 5, quantity: 2 });
+});
+
+test("a mod the catalog lists under two paths with one name: its copies counted once, under the market's path", () => {
+  const P1 = "/Lotus/Upgrades/Mods/Rifle/ExampleMod";
+  const P2 = "/Lotus/Upgrades/Mods/PvPMods/Rifle/ExampleMod";
+  const it: MarketItem = { id: "ex", slug: "example_mod", gameRef: P1, name: "Example Mod", maxRank: 5, subtypes: null, tags: ["mod", "rare"] };
+  const idx = indexItems([it]);
+  const catalog = [cat(P1, "Example Mod", "Mods", { maxRank: 5, tradable: true }), cat(P2, "Example Mod", "Mods", { maxRank: 5, tradable: true })];
+  const prices = { prices: { "Example Mod": 20 }, trade_rate: { "Example Mod": [5, 7, ""] } };
+  const seller: BookOrder = { id: "b", type: "sell", platinum: 25, quantity: 1, rank: 0, subtype: null, visible: true, user: { id: "u", ingameName: "ExampleSeller", status: "ingame", platform: "pc", crossplay: true } };
+  const rules = defaultSparesRules();
+  // [held under the market's path, held under the other, what may go]
+  for (const [n1, n2, spare] of [[3, 3, 1], [2, 4, 0], [0, 4, 2]] as const) {
+    const held = [...(n1 ? [inv(P1, "Example Mod", "mod", n1, { max_rank: 5 })] : []), inv(P2, "Example Mod", "mod", n2, { max_rank: 5 })];
+    const m = plainModel(held, catalog, prices);
+    const c = { ...ctx(m), index: idx };
+    const label = `${n1} + ${n2}`;
+    const guard = spareNow(c, it, 0, null, [])?.free;
+    assert.equal(guard, spare, `${label}: the last check`);
+    const rows = spareRows(m, idx).filter((r) => r.kind === "mod");
+    assert.deepEqual(rows.map((r) => [r.name, r.quantity, r.spare]), [["Example Mod", n1 + n2, spare]], `${label}: Sell spares`);
+    const targets = sellTargets(m, rules, defaultAdvice(), idx, defaultSellChoices()).filter((t) => t.kind === "mod");
+    assert.equal(targets.reduce((n, t) => n + t.quantity, 0), spare, `${label}: the spares plan`);
+    const plan = bulkPlan({ model: m, index: idx, orders: [], me: { id: "me", platform: "pc", crossplay: true }, books: { example_mod: [seller] }, minPrice: 1, minShare: 0.6, floors: {}, paused: {} }, rules, targets);
+    const made = plan.filter((x) => x.type === "create");
+    assert.deepEqual(made.map((x) => x.type === "create" ? x.quantity : 0), spare ? [spare] : [], `${label}: the plan`);
+    for (const x of made) if (x.type === "create") assert.equal(guardListing(c, { item: it, rank: 0, subtype: null, quantity: x.quantity, platinum: x.platinum }).ok, true, `${label}: the check lets the plan's listing go`);
+    // The page's count finds the same row.
+    assert.equal(spareOf(m, it.name, it.tags, null, it.gameRef)?.quantity, spare, `${label}: the page's count`);
+  }
 });
