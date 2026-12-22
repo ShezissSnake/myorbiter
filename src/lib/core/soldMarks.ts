@@ -202,10 +202,15 @@ export function unclearWent(listing: SoldListing, sales: readonly Sale[], orders
   const first = doubt.reduce((a, b) => (b.unmarked!.unclear!.at < a.unmarked!.unclear!.at ? b : a));
   const { from, at } = first.unmarked!.unclear!;
   const left = orders.find((o) => o.id === listing.id)?.quantity ?? 0;
-  const fall = from - left - tradesMarked(sales, listing.id, at);
+  // Only trades marked strictly after the close went: one marked in the same moment (an earlier
+  // line of the same batch, answered just before) was already off `from`, the listing as read then.
+  const fall = from - left - (tradesMarked(sales, listing.id, at) - markedAt(sales, listing.id, at));
   const copies = doubt.reduce((n, s) => n + s.unmarked!.count, 0);
   return Math.max(0, Math.min(copies, fall));
 }
+
+/** Copies the trades' sales say were marked on listing `id` at exactly `at`. */
+const markedAt = (sales: readonly Sale[], id: string, at: number) => sales.reduce((n, s) => n + (s.lowered?.listing === id && s.lowered.at === at ? s.lowered.count : 0), 0);
 
 /**
  * The trades' sales once a read settled their unclear markings on `listing` (unclearWent): `went`
@@ -221,7 +226,10 @@ export function settleUnclear(sales: readonly Sale[], listing: SoldListing, went
     const take = Math.min(left, u.count);
     left -= take;
     const next: Sale = { ...s };
-    if (take > 0) next.lowered = { listing: listing.id, count: (s.lowered?.listing === listing.id ? s.lowered.count : 0) + take, at: now };
+    // Dated when the close went (or the earlier marking it joins), not now: a Sold sent between
+    // the two must not count these copies as a trade's marking since it (soldChecked).
+    const had = s.lowered?.listing === listing.id ? s.lowered : null;
+    if (take > 0) next.lowered = { listing: listing.id, count: (had?.count ?? 0) + take, at: Math.min(u.unclear?.at ?? now, had?.at ?? Infinity) };
     if (take < u.count) {
       const rest = { ...u, count: u.count - take };
       delete rest.unclear;
