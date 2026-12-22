@@ -127,8 +127,62 @@ test("Helminth by ability number; shards and Helminth on a weapon are noted, not
   assert.ok(odd.notes.some((n) => /Smash isn't one of Rhino Prime's abilities/.test(n)));
   const w = parsePaste("Nourish replacing Roar\nAzure Archon Shard: Health", item(P.braton), CAT, { now: NOW });
   assert.equal(w.build.helminth, undefined);
+  assert.deepEqual(w.build.shards, [], "a weapon keeps no Archon Shards");
   assert.ok(w.notes.some((n) => /only for warframes/.test(n)));
-  assert.ok(w.notes.some((n) => /warframes only/.test(n)));
+  assert.ok(w.notes.some((n) => /warframes only: left out/.test(n)));
+  // Six shards on a weapon: dropped with the one note, not "the first five were kept".
+  const six = parsePaste("6x Crimson Archon Shard\nSerration", item(P.braton), CAT, { now: NOW });
+  assert.deepEqual(six.build.shards, []);
+  assert.ok(!six.notes.some((n) => /first five were kept/.test(n)));
+});
+
+test("\"X instead of Y\" between mods is a mod swap, never a Helminth line", () => {
+  // On a warframe: the build as listed keeps Intensify; Vitality is said as a swap for it.
+  const r = parsePaste("Intensify, Streamline\nVitality instead of Intensify", item(P.rhino), CAT, { now: NOW });
+  assert.equal(r.build.helminth, undefined);
+  assert.deepEqual(r.build.mods.filter(Boolean).map((m) => m!.path), [P.intensify, P.streamline]);
+  assert.deepEqual(r.leftOut, [{ name: "Vitality", path: P.vitality, why: "a swap for Intensify" }]);
+  assert.ok(!r.notes.some((n) => /Helminth/.test(n)), JSON.stringify(r.notes));
+  // On its own line, the name swapped out is still read; "in place of" and "replacing" read the same.
+  for (const verb of ["instead of", "in place of", "replacing", "replaces"]) {
+    const one = parsePaste(`Vitality ${verb} Intensify`, item(P.rhino), CAT, { now: NOW });
+    assert.equal(one.build.helminth, undefined, verb);
+    assert.deepEqual(one.build.mods.filter(Boolean), [{ path: P.intensify }], verb);
+    assert.deepEqual(one.leftOut.map((l) => l.why), ["a swap for Intensify"], verb);
+  }
+  // On a weapon: no "Helminth is only for warframes" note, and neither mod is lost.
+  const w = parsePaste("Serration instead of Split Chamber", item(P.braton), CAT, { now: NOW });
+  assert.ok(!w.notes.some((n) => /Helminth/.test(n)), JSON.stringify(w.notes));
+  assert.deepEqual(w.build.mods.filter(Boolean), [{ path: P.splitChamber }]);
+  assert.deepEqual(w.leftOut, [{ name: "Serration", path: P.serration, why: "a swap for Split Chamber" }]);
+  // A swap's name that is in the build already is simply in it.
+  const both = parsePaste("Serration, Split Chamber\nSerration instead of Split Chamber", item(P.braton), CAT, { now: NOW });
+  assert.deepEqual(both.leftOut, []);
+  // "over" and "on" are Helminth words only on a line that says Helminth.
+  const over = parsePaste("Use Vitality over Intensify, replace if you like", item(P.rhino), CAT, { now: NOW });
+  assert.equal(over.build.helminth, undefined);
+  assert.equal(over.build.mods.filter(Boolean).length, 2);
+});
+
+test("a Helminth line is never overwritten: the one that says Helminth wins, else the first", () => {
+  const two = parsePaste("Helminth: Roar replacing Rhino Stomp\nNourish replacing Iron Skin\nVitality instead of Intensify", item(P.rhino), CAT, { now: NOW });
+  assert.deepEqual(two.build.helminth, { ability: "Roar", replaces: "Rhino Stomp" });
+  assert.ok(two.notes.some((n) => /second Helminth line \(Nourish replacing Iron Skin\) was left out/.test(n)), JSON.stringify(two.notes));
+  const said = parsePaste("Nourish replacing Iron Skin\nHelminth: Roar replacing Rhino Stomp", item(P.rhino), CAT, { now: NOW });
+  assert.deepEqual(said.build.helminth, { ability: "Roar", replaces: "Rhino Stomp" }, "a line that says Helminth wins over one that doesn't");
+  const first = parsePaste("Helminth: Roar replacing Rhino Stomp\nSubsume: Nourish replacing Iron Skin", item(P.rhino), CAT, { now: NOW });
+  assert.deepEqual(first.build.helminth, { ability: "Roar", replaces: "Rhino Stomp" });
+});
+
+test("a shard count without an x, and a rank after a dash, are read", () => {
+  const r = parsePaste("2 Crimson Archon Shards (Ability Strength), 3 Azure Archon Shards (Health)", item(P.rhino), CAT, { now: NOW });
+  assert.deepEqual(r.build.shards.map((x) => x.colour), ["crimson", "crimson", "azure", "azure", "azure"]);
+  // A rank before a shard isn't its count.
+  const ranked = parsePaste("Intensify rank 5 Crimson Archon Shard", item(P.rhino), CAT, { now: NOW });
+  assert.equal(ranked.build.shards.length, 1);
+  const dash = parsePaste("Primed Continuity - R5\nIntensify – rank 3\nStreamline - max", item(P.rhino), CAT, { now: NOW });
+  assert.deepEqual(dash.build.mods.filter(Boolean), [{ path: P.primedContinuity, rank: 5 }, { path: P.intensify, rank: 3 }, { path: P.streamline }]);
+  assert.deepEqual(dash.unmatched, []);
 });
 
 test("a pasted line built to make the Helminth pattern backtrack reads in well under a second", () => {
@@ -218,4 +272,11 @@ test("Necramechs get twelve slots, and a gear kind can be given for what the cat
   assert.equal(r.build.mods.length, 12);
   assert.throws(() => parsePaste("x", { uniqueName: "/Lotus/Types/Items/MiscItems/Forma", name: "Forma", category: "Misc" }, CAT));
   assert.equal(parsePaste("Pressure Point", { uniqueName: "/Lotus/Exalted/Blade", name: "Exalted Blade", category: "Misc" }, CAT, { kind: "exalted" }).build.kind, "exalted");
+});
+
+test("a name not matched keeps the slot its line named, for the dialog to place a pick there", () => {
+  const r = parsePaste("Exilus: Zzqx Blorp\nIntensify, Vitality", item(P.rhino), CAT, { now: NOW });
+  const u = r.unmatched.find((x) => /zzqx/i.test(x.text));
+  assert.ok(u, "the typo is left to pick");
+  assert.equal(u.as, "exilus");
 });
