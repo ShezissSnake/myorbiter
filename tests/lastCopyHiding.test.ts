@@ -306,3 +306,26 @@ test("settings loaded again during a hide: the rest is recorded in the settings 
     "note info: Buyer whispered you: hid 2 last-copy listings (Serration, Serration) for 7 min, back after that if a newer inventory read still has it",
   ]);
 });
+
+// The time the hiding uses is the one Orders shows (hideMinutesOf): a typed 2.5 is 3 minutes in
+// both, and an emptied, zeroed or negative field is the default in both.
+test("the hiding waits the minutes Orders shows: 2.5 typed is 3, an emptied field the default", async () => {
+  const { hideMinutesOf, DEFAULT_HIDE_MINUTES } = await import("../src/lib/core/lastCopy");
+  for (const typed of [2.5, null, 0, -4]) {
+    const shown = hideMinutesOf(typed);
+    const { trace, rule } = setup({ optIn: true, minutes: typed as number, hidden: [] });
+    mkt.orders = [listing("a")];
+    await rule.hide(["Buyer"]);
+    assert.ok(trace.includes(`note info: Buyer whispered you: hid Serration for ${shown} min, back after that if a newer inventory read still has it`), `${typed}: ${trace.join(" | ")}`);
+    // A read newer than the whisper: only the wait holds it.
+    mkt.model = readAt(T0 + MIN / 2);
+    clock = T0 + shown * MIN - MIN / 4;
+    await rule.showDue();
+    assert.ok(!trace.includes("update a visible=true"), `${typed}: kept until ${shown} min`);
+    clock = T0 + shown * MIN + 1;
+    await rule.showDue();
+    assert.ok(trace.includes("update a visible=true"), `${typed}: back after ${shown} min`);
+  }
+  assert.equal(hideMinutesOf(2.5), 3);
+  assert.equal(hideMinutesOf(null), DEFAULT_HIDE_MINUTES);
+});

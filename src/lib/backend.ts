@@ -1297,6 +1297,14 @@ export async function saveSoon(after = 0, cap = SAVE_SOON_CAP): Promise<void> {
  * since, or when the saved settings couldn't be read at start (nothing is saved then).
  */
 export async function flushSettings(): Promise<boolean> {
+  // A listener that throws is logged: it changes neither whether the save reached the disk nor the answer.
+  const tell = (trouble: SaveTrouble | null) => {
+    try {
+      saveListener?.(trouble);
+    } catch (e) {
+      console.error("telling about the settings save failed", e);
+    }
+  };
   clearTimeout(saveTimer);
   const get = pendingSave;
   pendingSave = null;
@@ -1304,7 +1312,7 @@ export async function flushSettings(): Promise<boolean> {
   // Your saved settings couldn't be read: saving now would replace them (sales, floors) with these.
   if (loadFailed) {
     saveFailed = true;
-    saveListener?.({ unreadable: true, cause: loadFailed });
+    tell({ unreadable: true, cause: loadFailed });
     return false;
   }
   try {
@@ -1313,13 +1321,13 @@ export async function flushSettings(): Promise<boolean> {
     else localStorage.setItem("orbiter-settings", JSON.stringify(s));
     if (saveFailed) {
       saveFailed = false;
-      saveListener?.(null);
+      tell(null);
     }
     return true;
   } catch (e) {
     console.error("saving settings failed", e);
     saveFailed = true;
-    saveListener?.({ unreadable: false, cause: errorText(e) });
+    tell({ unreadable: false, cause: errorText(e) });
     // Tried again shortly (a file briefly locked, a full disk freed up), unless a newer save came in.
     if (!pendingSave) {
       pendingSave = get;

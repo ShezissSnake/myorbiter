@@ -612,7 +612,7 @@ test("a save that fails before the install begins: the update stops, the window 
   await flushSettings();
   const { waits, sent, answered } = orders(settings, fails(REFUSED, 5));
   // The save made just before installing (the update's own version recorded) fails, and so does
-  // what is told of it: the save step itself rejects.
+  // what is told of it (logged; the save still answers false).
   const storage = (globalThis as { localStorage: { setItem: (k: string, v: string) => void } }).localStorage;
   const setItem = storage.setItem;
   storage.setItem = (k, v) => {
@@ -691,6 +691,47 @@ test("a save that fails before the install begins, told as any failed save is: t
     onSaveTrouble(() => {});
     flush();
     await flushSettings();
+    stop();
+  }
+});
+
+// A listener that throws (the page's banner code, say) changes nothing about the save: one that
+// reached the disk is answered true and isn't tried again, and one that failed is answered false.
+test("a save listener that throws: flushSettings still answers, and a save that reached the disk isn't tried again", async () => {
+  const { settings, stop, file } = await saved();
+  const storage = (globalThis as { localStorage: { setItem: (k: string, v: string) => void } }).localStorage;
+  const setItem = storage.setItem;
+  const errors = console.error;
+  console.error = () => {};
+  let fail = true;
+  let writes = 0;
+  storage.setItem = (k, v) => {
+    writes++;
+    if (fail) throw new Error("Example disk full");
+    setItem(k, v);
+  };
+  onSaveTrouble(() => {
+    throw new Error("Example failure while telling it");
+  });
+  try {
+    settings.market.repText = "first";
+    flush();
+    assert.equal(await flushSettings(), false, "the failed save is answered false, not a rejection");
+    // The disk frees up: the next save reaches it, and telling that it did throws.
+    fail = false;
+    settings.market.repText = "second";
+    flush();
+    assert.equal(await flushSettings(), true, "on disk: true, however the telling went");
+    assert.equal(file().market.repText, "second");
+    // Nothing left waiting: a flush now writes nothing (before, the throw was taken for a failed
+    // save, and the save was queued to be tried again).
+    const after = writes;
+    assert.equal(await flushSettings(), true);
+    assert.equal(writes, after, "not tried again: nothing waits to be saved");
+  } finally {
+    storage.setItem = setItem;
+    console.error = errors;
+    onSaveTrouble(() => {});
     stop();
   }
 });
