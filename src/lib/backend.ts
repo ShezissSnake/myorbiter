@@ -1374,6 +1374,10 @@ export interface TennoscopeStatus {
   custom?: string | null;
   /** That program is the TennoScope that comes inside MyOrbiter. */
   bundled?: boolean;
+  /** Where the TennoScope inside MyOrbiter is expected, whether or not the file is there; absent from an older MyOrbiter side. */
+  bundled_path?: string | null;
+  /** Nothing was found, no program is chosen, and the copy inside MyOrbiter is gone from a folder that is still there (an antivirus may have removed it). */
+  bundled_missing?: boolean;
   /** TennoScope runs on this system (it doesn't on macOS). */
   supported?: boolean;
   running: boolean;

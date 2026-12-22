@@ -12,6 +12,7 @@
   import Icon from "./ui/Icon.svelte";
   import { flip, pulse, reveal } from "./motion";
   import WeightSliders from "./ui/WeightSliders.svelte";
+  import { missingPath } from "./core/tsMissing";
   import { NOX_SETTING } from "./core/builds/noxsframe";
   import { BAND_WORDS, DRIFT, GREY_AREA, every } from "./core/drift";
   import { AUTO_REP_LINE, AUTO_TRADES_LINE, LAST_COPY_LINE } from "./core/automation";
@@ -58,6 +59,8 @@
   // The panel is built before it's first opened and kept when closed: TennoScope's status, read
   // again every 15 s, reaches it only while it's open (opening shows the current one).
   const tsStatus = $derived.by(keepWhile(() => open, () => ts.status));
+  /** Where the TennoScope inside MyOrbiter should be, when it is gone (core/tsMissing.ts). */
+  const tsMissing = $derived(missingPath(tsStatus));
 
   // Show me (What's New), an update's Settings and a link notice's Logs open the panel at a
   // section: scrolled to and ringed briefly. Clearing `focus` runs this effect again, so the timer
@@ -251,7 +254,7 @@
     <div class="field" role="group" aria-labelledby="ts-program">
       <span class="register" id="ts-program">Program</span>
       <div class="row">
-        <span class="path program" title={tsStatus?.custom ?? tsStatus?.binary ?? undefined}>{#if tsStatus?.custom}{tsStatus.custom}{:else if tsStatus?.binary}<span class="dim">Found:</span> {tsStatus.binary}{:else}<span class="dim">Not found</span>{/if}</span>
+        <span class="path program" title={tsStatus?.custom ?? tsStatus?.binary ?? tsMissing ?? undefined}>{#if tsStatus?.custom}{tsStatus.custom}{:else if tsStatus?.binary}<span class="dim">Found:</span> {tsStatus.binary}{:else if tsMissing}<span class="dim">Missing:</span> {tsMissing}{:else}<span class="dim">Not found</span>{/if}</span>
         <button type="button" class="stamp" disabled={choosing} title="Pick the TennoScope program in your system's file picker" onclick={chooseProgram}>{choosing ? "Choosing…" : "Choose…"}</button>
         {#if tsStatus?.custom}<button type="button" class="stamp" title="Forget the chosen program: MyOrbiter finds TennoScope itself again" onclick={forgetProgram}>Find it</button>{/if}
       </div>
