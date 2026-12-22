@@ -53,7 +53,7 @@
 
   // Prime sets, and the others warframe.market trades whole (Mandonel, Lato Vandal…), once its item list is in.
   const all = $derived.by(whileShown("sets", () => allSetRows(model, mkt.index.byId.size ? mkt.index : null)));
-  /** Worth more to you traded to Baro than sold: why, or null. */
+  /** Worth more to you as ducats than sold: why, or null. */
   const forDucats = (r: SetRow) => (r.prime ? ducatsWin(r.setPrice, r.ducats, advice) : null);
   const sellableOf = (r: SetRow) => (keepOne ? r.sellable : r.completeSets);
   // Sets your loose parts wait for (Sell spares): worth more whole, every missing part still to be had.
@@ -174,7 +174,7 @@
     { key: "odds", minor: true, label: "Your relics", value: (r) => easeOf(r).odds, align: "right", cell: oddsCell, title: "The chance the relics you hold finish it, cracking each copy once" },
     { key: "missingParts", label: "Still to get, and from", value: (r) => saveOf(r).missing.map((x) => x.name).join(", "), cell: toGetCell },
     { key: "setPrice", label: "Set price", value: (r) => saveOf(r).setPrice, align: "right", cell: setPriceCell },
-    { key: "partsPrice", minor: true, label: "As parts", value: (r) => saveOf(r).partsPrice, align: "right", cell: savePartsCell, title: "Selling the parts one by one (or trading one to Baro, at your ducat rate, where that's worth more)" },
+    { key: "partsPrice", minor: true, label: "As parts", value: (r) => saveOf(r).partsPrice, align: "right", cell: savePartsCell, title: "Selling the parts one by one (or selling one for ducats, at your ducat rate, where that's worth more)" },
     { key: "premium", label: "More as a set", value: premium, align: "right", cell: premiumCell, title: "What the set sells for over its parts sold one by one" },
     { key: "buy", minor: true, label: "Or buy them", value: buyRest, align: "right", cell: buyCell, title: "What the missing parts cost on warframe.market, if you'd rather buy than farm them" },
   ];

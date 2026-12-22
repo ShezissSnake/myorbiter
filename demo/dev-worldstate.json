@@ -509,7 +509,7 @@
  "vaultTrader": {
   "id": "demo-varzia",
   "activation": "2026-10-26T18:00:00.000Z",
-  "expiry": "2026-11-09T21:00:00.000Z",
+  "expiry": "2026-11-23T18:00:00.000Z",
   "character": "Varzia",
   "location": "Maroo's Bazaar (Mars)",
   "inventory": [
