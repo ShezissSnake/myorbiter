@@ -296,7 +296,7 @@
         <Chip bind:on={settings.overlay.show.vault} label="Vaulted / Resurgence / Farmable" title="Where it can still be had: only vaulted relics, Prime Resurgence (Varzia) right now, or relics still in the drop tables (Farmable; also for relics only a trader sells)" />
         <Chip bind:on={settings.overlay.show.set} label="Set parts" title="The parts of its set: the ones you hold solid, the rest faint, this card's underlined. A card that finishes a set (a first one, or an extra to sell) is double-framed" />
         <Chip bind:on={settings.overlay.show.plat} label="Plat" title="What it sells for on warframe.market" />
-        <Chip bind:on={settings.overlay.show.ducats} label="Ducats" title="What Baro gives for it" />
+        <Chip bind:on={settings.overlay.show.ducats} label="Ducats" title="Its ducat value at a Ducat Kiosk" />
         <Chip bind:on={settings.overlay.show.pick} label="MyOrbiter's pick" title="Each card's score, and the card to take outlined in gold" />
       </div>
     {/if}
