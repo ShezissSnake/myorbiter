@@ -27,7 +27,6 @@
     filterByAge,
     missing,
     removeBuild,
-    sanitizeMaxAgeDays,
     saveBuild,
     sourceBuilds,
     tierOf,
@@ -44,7 +43,7 @@
   import { canSuggest, heldFrom, modIndex, ownedFrom, suggest, toBuild, variantsFor, type RivenContext, type Suggestion } from "../core/builds/suggest";
   import { parseRiven, rivenTables, unpackListed, weaponSlug, type Riven } from "../core/rivens";
   import { rivens } from "../rivenStore.svelte";
-  import { ageLine, arrange, buildCount, buildableItems, buildKindFor, isOverframe, buildKindOf, kindChoices, kindLabelOf, KIND_LABEL, noxUrl, onLanding, overframeUrl, PerBuild, recentItems, savedFrom, startingItems, tagsIn, TIER_MEANS, TIER_NAME, TIER_TIP, TIERS, unknownItemBuilds, withTags, yourBuilds, type Shown, type Wallet } from "../core/buildsPage";
+  import { ageLine, ageFromInput, arrange, buildCount, readyBuild, buildableItems, buildKindFor, isOverframe, buildKindOf, kindChoices, kindLabelOf, KIND_LABEL, noxUrl, onLanding, overframeUrl, PerBuild, recentItems, savedFrom, startingItems, tagsIn, TIER_MEANS, TIER_NAME, TIER_TIP, TIERS, unknownItemBuilds, withTags, yourBuilds, type Shown, type Wallet } from "../core/buildsPage";
   import { byFamily } from "../ui/builds/tags";
   import { recipeItem } from "../core/recipes";
   import { takeIntent } from "../intent.svelte";
@@ -336,7 +335,7 @@
   const filtered = $derived(Object.fromEntries(TIERS.map((t) => [t, withTags(arranged[t], picked)])) as Record<Tier, Shown[]>);
   const shown = $derived(filtered[tier]);
   const toggleTag = (t: string) => (picked = picked.includes(t) ? picked.filter((x) => x !== t) : [...picked, t]);
-  const ready = (t: Tier) => filtered[t].filter((s) => reportFor(s.build).todo === 0).length;
+  const ready = (t: Tier) => filtered[t].filter((s) => readyBuild(reportFor(s.build))).length;
   const extrasOf = (s: Shown): Extras | null => {
     if (s.build.source !== "orbiter" || s.saved) return null;
     const sug = Object.values(suggestions).find((x) => x?.id === s.build.id);
@@ -374,14 +373,14 @@
 
   // ---------------------------------------------------------------- the age setting
 
-  let ageText = $state(String(settings.buildsMaxAgeDays));
+  // A number input bound with bind:value gives a number (null when empty), not text.
+  let ageText = $state<number | string | null>(settings.buildsMaxAgeDays);
   $effect(() => {
-    ageText = String(settings.buildsMaxAgeDays);
+    ageText = settings.buildsMaxAgeDays;
   });
   function setAge() {
-    const n = Number(ageText);
-    settings.buildsMaxAgeDays = sanitizeMaxAgeDays(ageText.trim() === "" ? 0 : n);
-    ageText = String(settings.buildsMaxAgeDays);
+    settings.buildsMaxAgeDays = ageFromInput(ageText);
+    ageText = settings.buildsMaxAgeDays;
   }
 
   const counts = $derived(Object.fromEntries(TIERS.map((t) => [t, filtered[t].length])) as Record<Tier, number>);

@@ -214,7 +214,7 @@ export function notNeeded(m: Model, gear: GearCopy[] | null, keep: ReadonlySet<s
       continue;
     }
     // A spare Kuva, Tenet or Coda copy is worth fusing into the one you keep (Valence Fusion), not selling.
-    if (!superseded && /^(Kuva|Tenet|Coda) /.test(h.name)) {
+    if (!superseded && /^(Kuva|Tenet|(Dual )?Coda) /.test(h.name)) {
       kept.push({ unique: u, name: h.name, why: `You have ${h.qty}: fuse the spare into the one you keep (Valence Fusion) to raise its bonus, rather than selling it`, yours: false });
       continue;
     }
@@ -241,7 +241,11 @@ export function notNeeded(m: Model, gear: GearCopy[] | null, keep: ReadonlySet<s
       name: h.name,
       copies: extra,
       of: h.qty,
-      why: superseded ? `${list(betterNames)} ${betterNames.length === 1 ? "does" : "do"} everything it does, and it's mastered` : `You have ${h.qty}, and it's mastered: one is enough`,
+      why: superseded
+        ? `${list(betterNames)} ${betterNames.length === 1 ? "does" : "do"} everything it does${mastered ? ", and it's mastered" : `: keep ${plural(keepN, "copy", "copies")} to level first`}`
+        : mastered
+          ? `You have ${h.qty}, and it's mastered: one is enough`
+          : `You have ${h.qty}: keep ${plural(keepN, "copy", "copies")} to level it, the rest aren't needed`,
       notes,
       check,
       frame: h.frame,

@@ -19,7 +19,7 @@
   import { sellTargets, KIND_LABEL, type BulkKind } from "../core/bulk";
   import { minimumsText, SPARE_CATEGORIES } from "../core/sparesRules";
   import { worthSelling, type WorthKind } from "../core/worthSelling";
-  import { expectedBest } from "../core/advice";
+  import { crackValue } from "../core/crack";
   import { baroFlips, baroStock, shortCredits, varziaNeeds, until } from "../core/traders";
   import { invasionNeeds, invasionRares } from "../core/invasions";
   import { alertNeeds, describeHelp } from "../core/worldNeeds";
@@ -57,7 +57,7 @@
   import PickMany from "../ui/PickMany.svelte";
   import { details } from "../details.svelte";
   import { DEAL_MIN_REF, DEAL_SHARE } from "../core/deals";
-  import { bountyBoards, missionTypes, type BountyTable } from "../core/board";
+  import { bountyBoards, boardRotated, missionTypes, type BountyTable } from "../core/board";
   import { scoreCards } from "../core/pick";
   import { homeCardsChosen } from "../core/homeCards";
   import FissureBoard from "../ui/FissureBoard.svelte";
@@ -140,18 +140,14 @@
   const ERAS = ["Lith", "Meso", "Neo", "Axi", "Requiem", "Omnia"] as const;
   const squad = $derived.by(whileShown("home", () => settings.advice.squad > 1 ? 4 : 1));
   const relics = $derived.by(whileShown("home", () => relicRows(model, { platPerDucat: settings.advice.platPerDucat })));
-  const crackValue = (r: RelicRow) => {
-    const radiant = (r.owned.Radiant ?? 0) > 0;
-    const v = radiant ? (squad === 1 ? r.evRadiant : r.outRadiant.length ? expectedBest(r.outRadiant, squad) : null) : squad === 1 ? r.evIntact : r.outIntact.length ? expectedBest(r.outIntact, squad) : null;
-    return { v: v == null ? null : Math.round(v * 10) / 10, refinement: radiant ? "Radiant" : "Intact" };
-  };
+  const crack = (r: RelicRow) => crackValue(r, squad);
   /** Your relics worth cracking in this era's fissures, best first (the top three). */
   const bestFor = (era: string) => {
     const out: { r: RelicRow; v: number; refinement: string }[] = [];
     for (const r of relics) {
       // Omnia fissures take Lith to Axi relics, not Requiem ones.
       if (era === "Omnia" ? r.era === "Requiem" : r.era !== era) continue;
-      const c = crackValue(r);
+      const c = crack(r);
       if (c.v != null) out.push({ r, v: c.v, refinement: c.refinement });
     }
     return out.sort((a, b) => b.v - a.v).slice(0, 3);
@@ -204,7 +200,7 @@
   const baro = $derived(live.baro ?? null);
   const baroHere = $derived(!!baro && now >= Date.parse(baro.activation) && now < Date.parse(baro.expiry));
   const stock = $derived.by(whileShown("home", () => baroHere ? baroStock(model) : []));
-  const baroNeed = $derived(stock.filter((s) => s.mark === "mastery" || s.mark === "new"));
+  const baroNeed = $derived(stock.filter((s) => s.mark === "mastery" || s.mark === "new" || s.mark === "unlisted"));
   /** His stock that sells on warframe.market, best platinum per ducat first. */
   const flips = $derived.by(whileShown("home", () => baroHere && !console ? baroFlips(model, stock) : []));
   const heldDucats = $derived((model.inventoryByBase.get("/Lotus/Types/Items/MiscItems/PrimeBucks") ?? []).reduce((n, r) => n + r.quantity, 0));
@@ -693,7 +689,11 @@
         <ul class="bsum" in:arrive={{ y: 0 }}>
           {#each boards as b (b.label)}
             {@const j = b.jobs.find((x) => x.wanted) ?? b.jobs.reduce((best, x) => ((x.headline?.chance ?? 101) < (best.headline?.chance ?? 101) ? x : best), b.jobs[0])}
+            {#if boardRotated(b, now)}
+              <li><b>{b.label}</b><span class="dim" title="These bounties have rotated since the worldstate was last read: the new ones show once api.warframestat.us answers again">rotated since: waiting for the new ones</span></li>
+            {:else}
             <li><b>{b.label}</b><span class:gold={j?.wanted} use:info={j?.headline?.name ?? null}>{j?.headline?.name ?? "—"}</span>{#if j?.headline?.chance != null}<span class="dim small" title={j.wanted ? "A reward you need, and its chance per run" : "Its rarest reward, and its chance per run"}>{Math.round(j.headline.chance * 10) / 10}%</span>{/if}</li>
+            {/if}
           {/each}
         </ul>
         <button class="link fold" aria-expanded="false" onclick={() => (openBounties = true)} title="Every bounty in each place: levels, rewards and standing">Every bounty →</button>
@@ -947,7 +947,7 @@
               <li>
                 <Thumb file={s.image} size={24} name={s.name} />
                 <span class="sn" use:info={s.name}>{s.name}</span>
-                <span class="mk">{#if console}{:else if s.mark === "mastery"}<span class="tag gold" title="You haven't mastered it">+{s.points?.toLocaleString("en")} mastery</span>{:else if s.mark === "new"}<span class="tag gold">new to you</span>{:else if s.mark === "have"}<span class="tag">you have it</span>{/if}</span>
+                <span class="mk">{#if console}{:else if s.mark === "mastery"}<span class="tag gold" title="You haven't mastered it">+{s.points?.toLocaleString("en")} mastery</span>{:else if s.mark === "new"}<span class="tag gold">new to you</span>{:else if s.mark === "unlisted"}<span class="tag gold" title="The catalog doesn't list it yet, so MyOrbiter can't say whether you have it">not in the catalog yet</span>{:else if s.mark === "have"}<span class="tag">you have it</span>{/if}</span>
                 <P v={s.ducats} d dim={s.mark === "have"} />
                 <span class="cr dim small" title={s.credits ? `${s.credits.toLocaleString("en")} credits, on top of the ducats` : undefined}>{#if s.credits}<GameIcon name="credits" size={11} />{shortCredits(s.credits)}{/if}</span>
               </li>

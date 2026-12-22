@@ -152,7 +152,11 @@ test("the demo's saved builds: whole, on items the demo knows, a mix against its
     // Each row's count of what is missing: the lines short or missing, of all it takes.
     const n = buildCount(reports[i]);
     assert.equal(n.todo, reports[i].lines.filter((l) => l.have === "short" || l.have === "missing").length, b.id);
+    // `of` counts the lines MyOrbiter could check; those it couldn't (unknown) are said apart, not counted as done.
+    assert.equal(n.unchecked, reports[i].lines.filter((l) => l.have === "unknown").length, b.id);
+    assert.equal(n.have, reports[i].lines.filter((l) => l.have === "ok").length, b.id);
     assert.equal(n.have + n.todo, n.of, b.id);
+    assert.equal(n.of + n.unchecked, reports[i].lines.length, b.id);
     assert.equal(n.endo, reports[i].endo);
     assert.equal(n.partial, false);
   }

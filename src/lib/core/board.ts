@@ -201,6 +201,11 @@ const ROTATING: { place: BountyTable["place"]; syndicate: string; key: string; l
   { place: "hex", syndicate: "The Hex", key: "hex", label: "Höllvania", where: "1999" },
 ];
 
+/** A listed board whose bounties have expired: the worldstate hasn't answered since, so what it lists is the old rotation. */
+export function boardRotated(b: Pick<BountyBoard, "expiry" | "rotating">, now: number): boolean {
+  return !!b.expiry && !b.rotating && Date.parse(b.expiry) <= now;
+}
+
 /** Credits, endo, standing items and stacks of resources: what every bounty pays, never worth naming. */
 const FILLER = /(^|\s)(Endo|Credits?|Credits Cache)$|^[\d,]+\s*X\s|^[\d,]+ (Endo|Credits)|Cache$/i;
 

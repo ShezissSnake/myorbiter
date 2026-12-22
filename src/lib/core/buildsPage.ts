@@ -6,7 +6,7 @@
 // The builds core (./builds) does the real work: tiers, what you're missing, parsing, matching.
 
 import type { CatalogItem } from "./types";
-import { against, buildDate, gearKindOf, slotLayout, usesReactor, type Against, type Build, type BuildSourceRef, type GearKind, type MissingReport, type ShardColour, type Tier, type TierResult } from "./builds";
+import { against, buildDate, gearKindOf, sanitizeMaxAgeDays, slotLayout, usesReactor, type Against, type Build, type BuildSourceRef, type GearKind, type MissingReport, type ShardColour, type Tier, type TierResult } from "./builds";
 import { kitElementName, type Loadout, type LoadoutPick, type SlotKind } from "./builds/suggest";
 import type { IdealStat } from "./builds/riven";
 import { recipeItem, type RecipeFamily } from "./recipes";
@@ -149,9 +149,31 @@ export function yourBuilds(builds: readonly Build[], catalog: ReadonlyMap<string
   return groups.sort((a, b) => b.last - a.last || a.item.name.localeCompare(b.item.name));
 }
 
-/** A build's line on the landing: how many things it takes it has, how many are missing, and what ranking its mods takes. */
-export function buildCount(r: Pick<MissingReport, "lines" | "todo" | "endo" | "credits" | "costUnknown">): { have: number; of: number; todo: number; endo: number; credits: number; partial: boolean } {
-  return { have: r.lines.length - r.todo, of: r.lines.length, todo: r.todo, endo: r.endo, credits: r.credits, partial: r.costUnknown.length > 0 };
+/**
+ * A build's line on the landing: how many of the things it takes MyOrbiter could check you have
+ * (`have` of `of`), how many are missing, how many it couldn't check (not counted as done), and
+ * what ranking its mods takes.
+ */
+export function buildCount(r: Pick<MissingReport, "lines" | "todo" | "unchecked" | "endo" | "credits" | "costUnknown">): { have: number; of: number; todo: number; unchecked: number; endo: number; credits: number; partial: boolean } {
+  const of = r.lines.length - r.unchecked;
+  return { have: of - r.todo, of, todo: r.todo, unchecked: r.unchecked, endo: r.endo, credits: r.credits, partial: r.costUnknown.length > 0 };
+}
+
+/** The "Hide older than" box's value as days: a number (a number input's binding gives one), text, or empty (0: never hidden). */
+export function ageFromInput(v: unknown): number {
+  if (v == null || (typeof v === "string" && v.trim() === "")) return 0;
+  return sanitizeMaxAgeDays(typeof v === "string" ? Number(v) : v);
+}
+
+/** A build you have everything for: nothing missing, and every line could be checked. */
+export const readyBuild = (r: Pick<MissingReport, "todo" | "unchecked">): boolean => r.todo === 0 && r.unchecked === 0;
+
+/** What the landing says under a build's count: "Complete" only when every line was checked and none is missing. */
+export function buildStatus(n: { of: number; todo: number; unchecked: number }): string {
+  const unchecked = n.unchecked ? `${n.unchecked} couldn't be checked` : "";
+  if (n.todo) return [`${n.todo} missing`, unchecked].filter(Boolean).join(", ");
+  if (n.unchecked) return n.of ? `None missing, ${unchecked}` : unchecked;
+  return n.of ? "Complete" : "Nothing to check";
 }
 
 /** The Endo and credits the last inventory read gave (settings.game); null: not read. */
@@ -387,7 +409,10 @@ export function ago(at: number, now = Date.now()): string {
   if (days < 2) return "yesterday";
   if (days < 14) return `${days} days ago`;
   if (days < 60) return `${Math.floor(days / 7)} weeks ago`;
-  if (days < 365) return `${Math.floor(days / 30.44)} months ago`;
+  if (days < 365) {
+    const months = Math.max(2, Math.floor(days / 30.44));
+    return `${months} months ago`;
+  }
   const y = Math.floor(days / 365.25);
   return y <= 1 ? "a year ago" : `${y} years ago`;
 }
