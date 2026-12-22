@@ -14,7 +14,7 @@
   let { model, runs, since, platPerDucat = 0 }: { model: Model; runs: RelicRun[]; since: number; platPerDucat?: number } = $props();
 
   // Names as read are resolved once each (an OCR'd name can be a near miss of the real one). A
-  // card is worth its price, or its ducats at your rate when that's more (you'd trade it to Baro).
+  // card is worth its price, or its ducats at your rate when that's more (you'd sell it for ducats).
   const price = $derived.by(() => {
     const memo = new Map<string, number | null>();
     return (n: string) => {

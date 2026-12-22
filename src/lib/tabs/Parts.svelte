@@ -239,7 +239,7 @@
 {/snippet}
 
 <div class="page"><div class="page-inner">
-  <PageHead help={{ band: "parts.band", hero: "parts.showcase" }} title="Prime parts" brief="Each prime part's best use." blurb="Every prime part you hold and its best use: keep, save for its set, sell, sell as a set, or trade to Baro.">
+  <PageHead help={{ band: "parts.band", hero: "parts.showcase" }} title="Prime parts" brief="Each prime part's best use." blurb="Every prime part you hold and its best use: keep, save for its set, sell, sell as a set, or sell for ducats.">
     {#snippet hero()}
       <Showcase items={exhibits} caption={shelf.mode === "held" ? "Nothing to sell: your dearest parts" : "Your most valuable parts to sell"} note={shelf.mode === "held" ? "Each, at the daily median · click one for its details" : "By Worth selling · click one for its details"} empty={emptyText("No prime parts yet: they turn up here from your relics once MyOrbiter has read your inventory (press Sync).", offFull)} />
     {/snippet}

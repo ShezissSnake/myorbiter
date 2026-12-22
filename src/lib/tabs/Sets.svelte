@@ -53,7 +53,7 @@
 
   // Prime sets, and the others warframe.market trades whole (Mandonel, Lato Vandal…), once its item list is in.
   const all = $derived.by(whileShown("sets", () => allSetRows(model, mkt.index.byId.size ? mkt.index : null)));
-  /** Worth more to you traded to Baro than sold: why, or null. */
+  /** Worth more to you as ducats than sold: why, or null. */
   const forDucats = (r: SetRow) => (r.prime ? ducatsWin(r.setPrice, r.ducats, advice) : null);
   const sellableOf = (r: SetRow) => (keepOne ? r.sellable : r.completeSets);
   // Sets your loose parts wait for (Sell spares): worth more whole, every missing part still to be had.
