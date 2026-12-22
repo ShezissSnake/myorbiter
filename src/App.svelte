@@ -1559,6 +1559,17 @@
    * After each run: the retry timer set for the soonest failure still waiting for +rep
    * (core/repRetry.ts), so every failure gets its retry, not only the first of a run.
    */
+  /** Why each trade's automatic +rep last failed, as written to the log. */
+  const repWhyLogged = new Map<string, string>();
+  /**
+   * A failed automatic +rep in the app's log (so it is on record when "Something sold" is off), by
+   * the trade's key as the other trade lines, not the player: once, and again only when why changes.
+   */
+  function repFailureLogged(key: string, why: string) {
+    if (repWhyLogged.get(key) === why) return;
+    repWhyLogged.set(key, why);
+    logLine("warn", "rep", `Automatic +rep for trade ${key} failed (tried again in 15 min): ${why}`);
+  }
   function planRepRetry() {
     const wait = repRetryIn(repCandidates(settings.market.trades, settings.market.rep, Date.now()), (key) => repFailed.get(key), Date.now(), REP_RETRY);
     if (repRetry) clearTimeout(repRetry);
@@ -1591,7 +1602,7 @@
         // Said once per trade, however many times it's tried again.
         if (failedAt == null) tell("sold", `Couldn't give ${t.partner} +rep`, `${why}. MyOrbiter tries again later; Stats has a +rep button for that trade.`);
         repFailed.set(t.key, Date.now());
-        logLine("warn", "rep", `Couldn't give ${t.partner} +rep (tried again later): ${why}`);
+        repFailureLogged(t.key, why);
         // One timer for every failure: the retry doesn't wait for the next trade.
         repRetry ??= setTimeout(() => {
           repRetry = null;

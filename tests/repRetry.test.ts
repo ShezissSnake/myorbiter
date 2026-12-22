@@ -33,5 +33,9 @@ test("App.svelte sets the timer after every run, from the failures still waiting
   assert.match(app, /finally \{\n\s*repRunning = false;\n\s*planRepRetry\(\);/);
   assert.match(app, /repRetryIn\(repCandidates\(settings\.market\.trades, settings\.market\.rep, Date\.now\(\)\), \(key\) => repFailed\.get\(key\)/);
   // A failure is in the app's log whatever the "Something sold" switch (tell() drops it when off).
-  assert.match(app, /repFailed\.set\(t\.key, Date\.now\(\)\);\n\s*logLine\("warn", "rep", `Couldn't give \$\{t\.partner\} \+rep/);
+  assert.match(app, /repFailed\.set\(t\.key, Date\.now\(\)\);\n\s*repFailureLogged\(t\.key, why\);/);
+  // By the trade's key, never the player's name; once, and again only when why changes.
+  assert.match(app, /logLine\("warn", "rep", `Automatic \+rep for trade \$\{key\} failed/);
+  assert.match(app, /if \(repWhyLogged\.get\(key\) === why\) return;/);
+  assert.doesNotMatch(app, /logLine\([^\n]*\$\{t\.partner\}/);
 });
