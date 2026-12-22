@@ -15,10 +15,10 @@
   import { noInventoryRead } from "../core/listGuard";
   import { homeSellRules, listsWorthKind, readyToList } from "../core/readyToList";
   import { fullModeOff, FULL_MODE_OFF, NO_READ_YET } from "../core/fullModeOff";
-  import { masteryRows, relicRows, type RelicRow } from "../core/views";
+  import { effortOrder, masteryRows, relicRows, type RelicRow } from "../core/views";
   import { sellTargets, KIND_LABEL, type BulkKind } from "../core/bulk";
   import { minimumsText, SPARE_CATEGORIES } from "../core/sparesRules";
-  import { worthSelling, type WorthKind } from "../core/worthSelling";
+  import { partsForDucats, worthSelling, type WorthKind } from "../core/worthSelling";
   import { crackValue } from "../core/crack";
   import { baroFlips, baroStock, shortCredits, varziaNeeds, until } from "../core/traders";
   import { invasionNeeds, invasionRares } from "../core/invasions";
@@ -47,7 +47,6 @@
   import Presence from "../ui/Presence.svelte";
   import { partRows, saveForSets, setSaves } from "../core/views";
   import { drops } from "../drops.svelte";
-  import { decide } from "../core/advice";
   import { today } from "../core/today";
   import { foundryBuilds } from "../core/foundry";
   import { crackableFirst, crackableNow, openEras, wishItem, type WishItem } from "../core/wishlist";
@@ -282,8 +281,8 @@
     return d?.kind === "gear" ? d.item.uniqueName : null;
   };
   // Ducats your spare parts would fetch, counting only the ones better traded in than sold.
-  // As Prime parts counts them: parts that go into a complete set you can sell are sold as the set.
-  const spareDucats = $derived.by(whileShown("home", () => partRows(model, saveForSets(settings.market.sellable, settings.advice.platPerDucat, drops.recent)).filter((p) => p.spare > 0 && p.inSets <= 0 && decide(p.price, p.ducats, p.tradesPerDay, settings.advice, p.spare).verdict === "ducats").reduce((n, p) => n + p.ducats * p.spare, 0)));
+  // As Prime parts counts them (core/worthSelling.ts): the loose copies, not the ones that go into a complete set you can sell.
+  const spareDucats = $derived.by(whileShown("home", () => partsForDucats(partRows(model, saveForSets(settings.market.sellable, settings.advice.platPerDucat, drops.recent)), settings.advice).reduce((n, x) => n + x.ducats, 0)));
   const varzia = $derived.by(whileShown("home", () => console ? [] : varziaNeeds(model, rows)));
   // On a console, her stock as it is: the primes she sells whole, and how many relics.
   const varziaWhole = $derived((live.resurgence ?? []).filter((v) => v.ducats != null && !/ Relic$/.test(v.item)).sort((a, b) => (b.ducats ?? 0) - (a.ducats ?? 0)));
@@ -294,7 +293,7 @@
   const easiest = $derived(
     rows
       .filter((r) => r.acq.available && r.acq.difficulty > 0)
-      .sort((a, b) => a.acq.difficulty - b.acq.difficulty || b.points - a.points)
+      .sort((a, b) => effortOrder(a) - effortOrder(b))
       .slice(0, 6),
   );
 

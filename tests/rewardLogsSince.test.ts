@@ -12,7 +12,7 @@ test("the page passes its last key, merges only screens that were read, and keep
   const app = source("src/App.svelte");
   const pass = app.slice(app.indexOf("async function importScreensNow()"), app.indexOf('console.error("reading TennoScope\'s reward log failed"'));
   assert.match(pass, /const \{ key, screens \} = await rewardScreens\(settings\.dataDir, screensKey\);/);
-  assert.match(pass, /if \(screens\) \{\s*const next = mergeLogged\(settings\.game\.relicRuns, screens\);/, "nothing to merge when nothing changed");
+  assert.match(pass, /if \(screens\) \{\s*const next = mergeLogged\(settings\.game\.relicRuns, screens(?:, [^;]*)?\);/, "nothing to merge when nothing changed");
   assert.ok(pass.indexOf("screensKey = key || null") > pass.indexOf("mergeLogged("), "the key is kept after the merge, so a failed one reads again");
 });
 

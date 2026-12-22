@@ -165,3 +165,11 @@ test("a Forma Blueprint counts as what it's worth to you (3p by default, double 
   // Set to 0: no price, as before.
   assert.equal(scoreCards(m, ["Forma Blueprint"], { ...defaultPickWeights(), forma: 0 })[0].price, null);
 });
+
+test("a card says its price is the screen's own only when a live price was used, under the raw or the resolved name", () => {
+  const m = buildModel(bundle([inv(RHINO, "Rhino Prime", "frame", 0, { mastered: true })]));
+  const cards = scoreCards(m, ["Rhino Prime Blueprint", "Boar Prime Blueprint"], undefined, { "Rhino Prime Blueprint": 33 });
+  assert.equal(cards[0].price, 33);
+  assert.equal(cards[0].priceIsLive, true);
+  assert.equal(cards[1].priceIsLive, undefined, "the daily median");
+});
