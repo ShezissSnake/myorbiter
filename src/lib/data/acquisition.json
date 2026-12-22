@@ -216,7 +216,7 @@
 },
 "Burst Laser Prime": {
 "method": "relics",
-"how": "Comes automatically with Shade Prime; build Shade Prime from its relic parts (all vaulted as of Oct 2026: buy the parts from players or wait for Prime Resurgence). Takes a companion slot.",
+"how": "Comes automatically with Shade Prime; build Shade Prime from its relic parts. Takes a companion slot.",
 "difficulty": 4,
 "available": true,
 "tradable": true,
@@ -515,7 +515,7 @@
 },
 "Deconstructor Prime": {
 "method": "relics",
-"how": "Comes automatically with Helios Prime; build Helios Prime from its relic parts (all vaulted as of Oct 2026: buy the parts from players or wait for Prime Resurgence). Takes a companion slot.",
+"how": "Comes automatically with Helios Prime; build Helios Prime from its relic parts. Takes a companion slot.",
 "difficulty": 4,
 "available": true,
 "tradable": true,
@@ -547,7 +547,7 @@
 },
 "Deth Machine Rifle Prime": {
 "method": "relics",
-"how": "Comes automatically with Dethcube Prime; build Dethcube Prime from its relic parts (all vaulted as of Oct 2026: buy the parts from players or wait for Prime Resurgence). Takes a companion slot.",
+"how": "Comes automatically with Dethcube Prime; build Dethcube Prime from its relic parts. Takes a companion slot.",
 "difficulty": 4,
 "available": true,
 "tradable": true,
@@ -1842,7 +1842,7 @@
 },
 "Prime Laser Rifle": {
 "method": "relics",
-"how": "Comes automatically with Wyrm Prime; build Wyrm Prime from its relic parts (all vaulted as of Oct 2026: buy the parts from players or wait for Prime Resurgence). Takes a companion slot.",
+"how": "Comes automatically with Wyrm Prime; build Wyrm Prime from its relic parts. Takes a companion slot.",
 "difficulty": 4,
 "available": true,
 "tradable": true,
@@ -2354,7 +2354,7 @@
 },
 "Sweeper Prime": {
 "method": "relics",
-"how": "Comes automatically with Carrier Prime; build Carrier Prime from its relic parts (all vaulted as of Oct 2026: buy the parts from players or wait for Prime Resurgence). Takes a companion slot.",
+"how": "Comes automatically with Carrier Prime; build Carrier Prime from its relic parts. Takes a companion slot.",
 "difficulty": 4,
 "available": true,
 "tradable": true,
@@ -2642,7 +2642,7 @@
 },
 "Verglas Prime": {
 "method": "relics",
-"how": "Comes automatically with Nautilus Prime; build Nautilus Prime from its relic parts (all vaulted as of Oct 2026: buy the parts from players or wait for Prime Resurgence). Takes a companion slot.",
+"how": "Comes automatically with Nautilus Prime; build Nautilus Prime from its relic parts. Takes a companion slot.",
 "difficulty": 4,
 "available": true,
 "tradable": true,

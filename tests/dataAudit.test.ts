@@ -118,6 +118,12 @@ test("acquisition.json: every entry has a known method and a difficulty of 1 to 
   assert.ok("Sirius & Orion" in acquisition);
 });
 
+test("acquisition.json: a relic entry never says a prime is vaulted (the model works that out from the drop tables, as Carrier Prime's and Wyrm Prime's went stale)", () => {
+  for (const [name, e] of Object.entries(acquisition as Record<string, { method: string; how: string }>)) {
+    if (e.method === "relics") assert.ok(!/vaulted|as of (Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)/i.test(e.how), `${name}: ${e.how}`);
+  }
+});
+
 test("amp prisms, the Infested kitgun chambers and the Plexus are mastery too, though the catalog leaves them out", () => {
   const rows = masteryRows(buildModel(bundle([], [])));
   const by = new Map(rows.map((r) => [r.name, r]));
