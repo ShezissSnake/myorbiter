@@ -290,6 +290,8 @@ export function progressive<T>(
   /** Whether slices in sight wait for idle time (requestIdleCallback), which leaves the frame room. */
   const idleTime = () => typeof window !== "undefined" && "requestIdleCallback" in window;
   /** The list being drawn toward, and how far its slices have come. */
+  // The first value is a placeholder: the `$effect.pre` below sets `cur` before any slice reads it.
+  // svelte-ignore state_referenced_locally
   let cur: readonly T[] = drawn;
   let upto = 0;
   const next = () => {
