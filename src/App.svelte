@@ -14,7 +14,7 @@
   import { RIVEN_LISTS_GAP_MS, RIVEN_LISTS_TRIES, rivenTradeStep } from "./lib/core/rivenLists";
   import { cutChars, discordMessage } from "./lib/core/untrusted";
   import { foundryBuilds } from "./lib/core/foundry";
-  import { matchedFissures, pricesBehind } from "./lib/core/timers";
+  import { matchedFissures, pricesState } from "./lib/core/timers";
   import { dealsScanDue, watchlist } from "./lib/core/deals";
   import { cardsPollDue, clockMoves } from "./lib/core/cardsPoll";
   import { statusPollDue } from "./lib/core/statusPoll";
@@ -142,7 +142,7 @@
   import { whatsNewOnce } from "./lib/newsOnce.svelte";
   import { openEras, wishlistEras } from "./lib/core/wishlist";
   import { circuitNews, dealNews, tellOnce, wishlistNews } from "./lib/core/worldOnce";
-  import { liveCurrent } from "./lib/core/worldAge";
+  import { fissuresCurrent } from "./lib/core/worldAge";
   import { rivens } from "./lib/rivenStore.svelte";
   import { cycleKey, cycleOverlay, parseRiven, rivenTables, rollChoice, searchFor, weaponSlug, type MyAuction, type RivenMeta, type RivenRaw } from "./lib/core/rivens";
   import { estimateRiven } from "./lib/core/rivenModel";
@@ -785,8 +785,18 @@
   });
   /** A page that threw (its boundary shows "This page hit an error"): what went wrong goes to the log. */
   const pageError = (id: string, e: unknown) => console.error(`The ${id} page hit an error:`, e);
-  /** TennoScope's item prices: days out of date, when a day or more (see pricesBehind). */
-  const pricesOld = $derived(onConsole ? null : pricesBehind(model?.priceDate, tick));
+  /**
+   * TennoScope's item prices: days out of date when a day or more, none at all, or of a date that
+   * can't be read (see pricesState). "None" is said only with an inventory read: without one, the
+   * banner above says that already.
+   */
+  const pricesNow = $derived.by(() => {
+    if (onConsole || !model) return null;
+    const st = pricesState(model.hasPrices, model.priceDate, tick);
+    return st && "none" in st && (noInventory || noTennoScope) ? null : st;
+  });
+  /** What the price banner was dismissed for: the price date it showed, or "none" for no prices. */
+  const pricesKey = $derived(model?.hasPrices ? (model.priceDate ?? "undated") : "none");
   let pricesOldDismissed = $state<string | null>(null);
 
   // The reward screen: the cards a patched TennoScope read off it, scored here, and the pick
@@ -2209,7 +2219,7 @@
       // The wishlist's relics by era, worked out only when an era opens.
       let eras: ReturnType<typeof wishlistEras> | null = null;
       const wished = () => (eras ??= settings.favourites.length ? wishlistEras(m, settings.favourites) : new Map());
-      const { baseline, fresh } = wishlistNews(erasOpenBefore, fs, now, liveCurrent({ at: liveAt, error: liveError, read: liveRead }, now), { has: (e) => wished().has(e) });
+      const { baseline, fresh } = wishlistNews(erasOpenBefore, fs, now, fissuresCurrent({ at: liveAt, error: liveError, read: liveRead, fissuresUnread: live.fissuresUnread }, now), { has: (e) => wished().has(e) });
       erasOpenBefore = baseline;
       if (!fresh.length || onConsole || !settings.favourites.length || !settings.notify.wishlist) return;
       // An era with no fissure of its own open is crackable in an Omnia one.
@@ -3543,12 +3553,12 @@
           <button class="link" onclick={retry} disabled={loading}>{loading ? "Trying…" : "Try again"}</button>
         </div>
       {/if}
-      {#if pricesOld != null && model.priceDate !== pricesOldDismissed}
+      {#if pricesNow != null && pricesKey !== pricesOldDismissed}
         <!-- Short: a warning on every page that reads like a paragraph teaches you to skip warnings. -->
         <!-- Dismissed, or gone by itself (a +rep window running out, a chat read elsewhere): it folds away (motion.ts), so the page slides up rather than jumping. -->
-        <div class="bannerfold reveal" out:unfold={{ always: true }}><div><div class="stale slim" role="status" title="Item prices on every page (prime parts, sets, mods, relics…) come from warframe.market's daily figures for {new Date(`${model.priceDate}T12:00:00Z`).toLocaleDateString(undefined, { day: 'numeric', month: 'short' })}, which TennoScope downloads when it starts: starting TennoScope again gets newer ones">
-          <span><b>Prices {pricesOld === 1 ? "a day" : `${pricesOld} days`} old</b> <span class="dim">· TennoScope updates them when it starts</span></span>
-          <IconButton icon="close" tone="quiet" label="Dismiss" onclick={() => (pricesOldDismissed = model?.priceDate ?? null)} />
+        <div class="bannerfold reveal" out:unfold={{ always: true }}><div><div class="stale slim" role="status" title={"behind" in pricesNow ? `Item prices on every page (prime parts, sets, mods, relics…) come from warframe.market's daily figures for ${new Date(`${model.priceDate}T12:00:00Z`).toLocaleDateString(undefined, { day: "numeric", month: "short" })}, which TennoScope downloads when it starts: starting TennoScope again gets newer ones` : "none" in pricesNow ? "Item prices on every page (prime parts, sets, mods, relics…) come from warframe.market's daily figures, which TennoScope downloads when it starts: it has none yet, so prices are blank. Starting TennoScope again while online gets them" : `TennoScope's price file gives its date as "${cutChars(model.priceDate ?? "", 40)}", which isn't a day MyOrbiter can read, so how old the prices are isn't known. Starting TennoScope again gets newer ones`}>
+          <span><b>{"behind" in pricesNow ? `Prices ${pricesNow.behind === 1 ? "a day" : `${pricesNow.behind} days`} old` : "none" in pricesNow ? "No item prices yet" : "Prices of an unknown date"}</b> <span class="dim">· TennoScope {"none" in pricesNow ? "downloads" : "updates"} them when it starts</span></span>
+          <IconButton icon="close" tone="quiet" label="Dismiss" onclick={() => (pricesOldDismissed = pricesKey)} />
         </div></div></div>
       {/if}
       {#if chatsDue.length}

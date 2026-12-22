@@ -2,7 +2,7 @@
 // well under its usual price. The watchlist is short on purpose: every item is one order-book
 // request to warframe.market.
 import { setGaps } from "./advice";
-import { canTrade, competitor, findItem, referencePrice, type BookOrder, type BookUser, type MarketIndex, type MarketItem, type Me } from "./market";
+import { canTrade, competitor, dailyReferenceOld, findItem, referencePrice, type BookOrder, type BookUser, type MarketIndex, type MarketItem, type Me } from "./market";
 import { tradeWhisper } from "./whisper";
 import type { Model } from "./model";
 import { arcaneRows } from "./views";
@@ -82,7 +82,16 @@ export interface Deal {
   whisper: string | null;
 }
 
-export function findDeals(m: Model, index: MarketIndex, books: Record<string, BookOrder[] | undefined>, watch: Watch[], me: Me): Deal[] {
+/**
+ * The usual price a deal is judged by: TennoScope's daily price, unless it is too old
+ * (market.ts › dailyReferenceOld): then none, and only a watch with its own price (an alert) finds
+ * deals.
+ */
+function usualPrice(m: Model, it: MarketItem, rank: number | null, sub: string | null, now: number): number | null {
+  return dailyReferenceOld(m, it, now) ? null : referencePrice(m, it, rank, sub);
+}
+
+export function findDeals(m: Model, index: MarketIndex, books: Record<string, BookOrder[] | undefined>, watch: Watch[], me: Me, now = Date.now()): Deal[] {
   const out: Deal[] = [];
   for (const w of watch) {
     const it: MarketItem | null = watchItem(index, w);
@@ -91,7 +100,7 @@ export function findDeals(m: Model, index: MarketIndex, books: Record<string, Bo
     if (!book) continue;
     const rank = it.maxRank != null ? (w.rank ?? 0) : null;
     const sub = w.subtype ?? it.subtypes?.[0] ?? null;
-    const usual = referencePrice(m, it, rank, sub);
+    const usual = usualPrice(m, it, rank, sub, now);
     if (w.maxPrice == null && (usual == null || usual < DEAL_MIN_REF)) continue;
     const c = competitor({ rank, subtype: sub }, book, me, it.subtypes?.[0] ?? null);
     // The cheapest, odd or not: one seller far under the rest is exactly the deal.
@@ -129,10 +138,10 @@ export interface FeedOrder {
 
 /**
  * A new listing that's a deal on something you're after: the moment it goes up, from the live
- * feed, by the same rule as the order-book scan (at most DEAL_SHARE of the daily median). `watch`
- * by market slug.
+ * feed, by the same rule as the order-book scan (at most DEAL_SHARE of the daily median, none
+ * while that is too old: usualPrice). `watch` by market slug.
  */
-export function dealFromOrder(m: Model, index: MarketIndex, o: FeedOrder, watch: Map<string, Watch>, me: Me | null): Deal | null {
+export function dealFromOrder(m: Model, index: MarketIndex, o: FeedOrder, watch: Map<string, Watch>, me: Me | null, now = Date.now()): Deal | null {
   if (o.type !== "sell") return null;
   const it = index.byId.get(o.itemId);
   if (!it) return null;
@@ -146,7 +155,7 @@ export function dealFromOrder(m: Model, index: MarketIndex, o: FeedOrder, watch:
   if (rank != null && (o.rank ?? 0) !== rank) return null;
   const sub = w.subtype ?? it.subtypes?.[0] ?? null;
   if (sub && (o.subtype ?? it.subtypes?.[0] ?? null) !== sub) return null;
-  const usual = referencePrice(m, it, rank, sub);
+  const usual = usualPrice(m, it, rank, sub, now);
   if (w.maxPrice == null && (usual == null || usual < DEAL_MIN_REF)) return null;
   if (!isDeal(o.platinum, usual, w)) return null;
   return {

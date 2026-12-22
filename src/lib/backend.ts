@@ -790,6 +790,9 @@ const obj = <T,>(v: unknown, key: string): T | null => (v && typeof v === "objec
 
 export { circuitEnds, mergeLive, pruneLive, restoreLive, type SavedLive } from "./core/live";
 
+/** Parts of the worldstate only api.warframestat.us gives (the game's own file has none of them). */
+const API_ONLY = ["alerts", "invasions", "dailyDeals", "nightwave", "steelPath", "duviriCycle", "zarimanCycle", "events"];
+
 export async function loadLive(): Promise<Live> {
   let raw: Record<string, unknown> | null = null;
   try {
@@ -810,8 +813,13 @@ export async function loadLive(): Promise<Live> {
   // rather than showing no fissures, no Baro and no cycles until the next read.
   if (!raw || Object.values(raw).every((v) => v == null)) throw new Error("The worldstate couldn't be read");
   const vt = (raw?.vaultTrader ?? null) as { inventory?: VaultTraderItem[]; expiry?: string } | null;
+  // Fissures are always open somewhere: an empty list is one that wasn't read (the Rust side asks
+  // the game's own file for it), so the last list is kept (mergeLive) and said as old, never as
+  // none open.
+  const fissuresUnread = !Array.isArray(raw?.fissures) || raw!.fissures.length === 0;
   return {
-    fissures: Array.isArray(raw?.fissures) ? (raw!.fissures as Fissure[]) : null,
+    fissures: fissuresUnread ? null : (raw!.fissures as Fissure[]),
+    fissuresUnread,
     resurgence: stockOf<VaultTraderItem>(vt?.inventory),
     resurgenceExpiry: vt?.expiry ?? null,
     invasions: Array.isArray(raw?.invasions) ? (raw!.invasions as Invasion[]) : null,
@@ -819,6 +827,7 @@ export async function loadLive(): Promise<Live> {
     syndicates: Array.isArray(raw?.syndicateMissions) ? (raw!.syndicateMissions as SyndicateMission[]) : null,
     events: Array.isArray(raw?.events) ? (raw!.events as WorldEvent[]).filter((e) => e && typeof e.description === "string" && typeof e.expiry === "string") : null,
     fromGame: raw?.fromGame === true,
+    apiAnswered: API_ONLY.some((k) => raw?.[k] != null),
     nightwave: obj<Nightwave>(raw?.nightwave, "activeChallenges"),
     sortie: obj<SortieLike>(raw?.sortie, "boss"),
     archonHunt: obj<SortieLike>(raw?.archonHunt, "boss"),

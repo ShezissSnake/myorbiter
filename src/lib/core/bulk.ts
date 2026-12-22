@@ -3,7 +3,7 @@
 // decided it. Pure: the store fetches order books and sends the changes (marketStore.planBulk /
 // applyBulk); the page shows each row's numbers (sparesPreview) and the plan.
 import { decide, type DucatOptions } from "./advice";
-import { competitor, findItem, heldFor, marketValue, overAsked, type BookOrder, type FloorRule, type Me, type MarketIndex, type MarketItem, type MyOrder, hasStars, isPaused, ownFloor, referencePrice } from "./market";
+import { competitor, findItem, heldFor, marketValue, overAsked, type BookOrder, type FloorRule, type Me, type MarketIndex, type MarketItem, type MyOrder, hasStars, isPaused, ownFloor, referencePrice, dailyReferenceOld } from "./market";
 import { aboveCrack, allSetRows, gearSetRows, RELIC_CHOICE_LABEL, RELIC_GROUPS, relicChoicesIn, relicChoicesOf, spareRows, type RelicGroupTick, type RelicHold, type SellChoices, type SpareRow } from "./spares";
 import type { Model } from "./model";
 import { ANTIVIRUS_MOD, arcaneRowByPath, arcaneRows, copiesForRank, inventoryRows, LICH_KEEP_ALL, MOD_KEEP, modRows, modSpares, partRows, REQUIEM_MOD, saveForSets, savedLine, setRows, type ArcaneRow, type ModRow } from "./views";
@@ -712,6 +712,8 @@ export interface BulkContext {
   drops?: ReadonlyMap<string, number>;
   /** The platform the relic choices go by in the plan's last counts (SpareContext). Absent: the usual choices. */
   platform?: string | null;
+  /** The time the daily prices' age is counted at (priceFor, market.ts › dailyReferenceOld). Absent: now. */
+  now?: number;
 }
 
 /** The market item for a target, or null when warframe.market doesn't trade it. */
@@ -781,7 +783,8 @@ export function priceFor(c: BulkContext, it: MarketItem, rank: number | null, su
   const floor = Math.max(1, rule.floor ?? 0, keepAbove ?? 0, value != null ? Math.ceil(value * rule.minShare) : 0);
   const held = keepAbove != null && floor === keepAbove ? "held just above what a crack is worth" : "held at your floor";
   if (comp.price != null) {
-    const sells = overAsked(comp.price, value);
+    // A daily price too old (market.ts › dailyReferenceOld) never sets it this way: the sellers are matched.
+    const sells = dailyReferenceOld(c.model, it, c.now) ? null : overAsked(comp.price, value);
     if (sells != null) return sells >= floor ? { price: sells, why: `what it sells for: in game it's ${comp.price}p and up, far above that`, value } : { price: floor, why: held, value };
     return comp.price >= floor ? { price: comp.price, why: `cheapest in game: ${comp.cheapest?.name ?? "?"}`, value } : { price: floor, why: held, value };
   }

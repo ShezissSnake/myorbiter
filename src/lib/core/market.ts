@@ -12,6 +12,7 @@ import { baseId, gearSetParts, heldCount } from "./model";
 import type { Sale, TradeLogEntry } from "../backend";
 import { baitProof, drifted } from "./drift";
 import { copiesInCommon, sameSaleItem } from "./sameSale";
+import { dailyPricesTooOld } from "./timers";
 
 export interface MarketItem {
   id: string;
@@ -202,6 +203,11 @@ export interface Plan {
   hard: number;
   /** What it's realistically worth, as the floor and the far-above check went by. */
   value: number | null;
+  /**
+   * The reference is TennoScope's daily price and too old (FloorRule.referenceOld): the far-above
+   * check didn't go by it, so the price follows the sellers. Absent otherwise.
+   */
+  referenceOld?: true;
 }
 
 export interface FloorRule {
@@ -211,6 +217,12 @@ export interface FloorRule {
   minShare: number;
   /** The daily market price TennoScope downloaded, if known. */
   reference: number | null;
+  /**
+   * The reference is TennoScope's daily price and more than DAILY_PRICE_MAX_DAYS old
+   * (dailyReferenceOld): it no longer sets the price when every seller asks more than twice it,
+   * and the listing matches the sellers as if none were over-asked. The floors still go by it.
+   */
+  referenceOld?: boolean;
   /** The item's first variant, for orders that don't name one. */
   defaultSubtype?: string | null;
   /** Your minimum for anything you sell (Orders): never repriced below it. */
@@ -230,6 +242,7 @@ export interface FloorRule {
 
 export function plan(order: MyOrder, book: BookOrder[], me: Me, rule: FloorRule): Plan {
   const comp = competitor(order, book, me, rule.defaultSubtype ?? null, !!rule.drift);
+  const marked = (p: Plan): Plan => (rule.referenceOld ? { ...p, referenceOld: true } : p);
   // A market value that isn't a number (NaN, infinite) is no value: with it, no floor below would hold.
   const known = (v: number | null | undefined) => (v != null && Number.isFinite(v) ? v : null);
   const value = known(rule.capByAsks ? marketValue(known(rule.reference), comp) : rule.reference);
@@ -239,8 +252,8 @@ export function plan(order: MyOrder, book: BookOrder[], me: Me, rule: FloorRule)
   const floor = Math.max(hard, value != null ? Math.ceil(value * rule.minShare) : 0);
   // Nobody in game: the price stays, unless it's under the floor (you raised it since).
   if (comp.price == null) {
-    if (order.platinum < floor) return { target: floor, change: true, reason: "floor", competitor: comp, floor, hard, value };
-    return { target: order.platinum, change: false, reason: "no-sellers", competitor: comp, floor, hard, value };
+    if (order.platinum < floor) return marked({ target: floor, change: true, reason: "floor", competitor: comp, floor, hard, value });
+    return marked({ target: order.platinum, change: false, reason: "no-sellers", competitor: comp, floor, hard, value });
   }
   let target = comp.price;
   if (!rule.drift && comp.lowest && comp.lowest.platinum !== comp.price && order.platinum > 0 && target > order.platinum) {
@@ -250,7 +263,8 @@ export function plan(order: MyOrder, book: BookOrder[], me: Me, rule: FloorRule)
   let reason: Plan["reason"] = "match";
   // "Everyone asks too much" goes by the cheapest seller who can trade now, never the bait-proof
   // target: a cheap seller under twice what it sells for means it isn't over-asked.
-  const sells = overAsked(rule.drift ? (comp.lowest?.platinum ?? comp.price) : comp.price, value);
+  // An old daily price never sets the price this way (referenceOld): the sellers are matched.
+  const sells = rule.referenceOld ? null : overAsked(rule.drift ? (comp.lowest?.platinum ?? comp.price) : comp.price, value);
   if (sells != null) {
     target = sells;
     reason = "median";
@@ -269,9 +283,9 @@ export function plan(order: MyOrder, book: BookOrder[], me: Me, rule: FloorRule)
   // to it whatever the gap (it's never left broken to save a change); anything else moves only
   // past the dead band (a share floor that follows the asks would otherwise lift it 1p at a time).
   if (rule.drift && target !== order.platinum && order.platinum >= hard && !drifted(order.platinum, target)) {
-    return { target: order.platinum, change: false, reason: "steady", competitor: comp, floor, hard, value };
+    return marked({ target: order.platinum, change: false, reason: "steady", competitor: comp, floor, hard, value });
   }
-  return { target, change: target !== order.platinum, reason, competitor: comp, floor, hard, value };
+  return marked({ target, change: target !== order.platinum, reason, competitor: comp, floor, hard, value });
 }
 
 /**
@@ -432,6 +446,16 @@ export function findItem(idx: MarketIndex, name: string, unique?: string | null)
     if (hit) return hit;
   }
   return idx.byName.get(name.toLowerCase()) ?? null;
+}
+
+/**
+ * The listing's reference is TennoScope's daily price and too old to set a price on its own
+ * (timers.ts › dailyPricesTooOld): FloorRule.referenceOld, and a cheap buy's usual price (deals.ts).
+ * Relics are left out: their price is mostly MyOrbiter's own read of what they sold for
+ * (Model.relicPrice), whose age isn't the price file's.
+ */
+export function dailyReferenceOld(m: Pick<Model, "priceDate">, item: Pick<MarketItem, "tags">, now = Date.now()): boolean {
+  return !item.tags?.includes("relic") && dailyPricesTooOld(m.priceDate, now);
 }
 
 /** TennoScope's daily price for a listing, by rank when the item has ranks, by refinement for relics. */

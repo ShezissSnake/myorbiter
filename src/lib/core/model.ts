@@ -133,6 +133,8 @@ export interface RelicGroup {
 export interface Model {
   observedAt: Date | null;
   priceDate: string | null;
+  /** TennoScope's price file has any item price: none (no file, an empty one) leaves every price blank. */
+  hasPrices: boolean;
   catalogByUnique: Map<string, CatalogItem>;
   inventoryByBase: Map<string, InventoryRow[]>;
   mastered: Set<string>;
@@ -869,6 +871,7 @@ export function buildModel(bundle: Bundle, live: Live = { fissures: null, resurg
   return {
     observedAt: bundle.observed_at ? new Date(bundle.observed_at * 1000) : null,
     priceDate: p.dump_date ?? null,
+    hasPrices: !!p.prices && Object.keys(p.prices).length > 0,
     catalogByUnique,
     inventoryByBase,
     mastered,

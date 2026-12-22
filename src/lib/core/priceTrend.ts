@@ -92,3 +92,24 @@ export function trendWords(t: Trend): string | null {
   const pct = Math.round(t.change * 100);
   return Math.abs(pct) < 5 ? "Steady this week" : `${pct > 0 ? "Up" : "Down"} ${Math.abs(pct)}% this week`;
 }
+
+/**
+ * The price chart's title, by the rank its line is drawn for: a ranked item's history is drawn for
+ * one rank (unranked when none is asked for: PriceHistory), an unranked item's for every sale.
+ */
+export function historyTitle(drawnRank: number | null): string {
+  if (drawnRank === 0) return "Unranked copies sold for, last 90 days";
+  if (drawnRank != null) return `Rank ${drawnRank} sold for, last 90 days`;
+  return "Sold for, last 90 days";
+}
+
+/**
+ * What the chart's place says when it has no sales to draw. `known`: the page already shows a price
+ * or how often it sells (TennoScope's daily figures), so it isn't "nobody sold one".
+ */
+export function noHistoryLine(known: boolean, drawnRank: number | null): string {
+  if (!known) return "Nobody has sold one on warframe.market in 90 days.";
+  if (drawnRank === 0) return "No price history for unranked copies in the last 90 days.";
+  if (drawnRank != null) return "No price history for this rank.";
+  return "No price history from warframe.market for the last 90 days.";
+}

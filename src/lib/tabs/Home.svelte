@@ -23,7 +23,7 @@
   import { baroFlips, baroStock, shortCredits, varziaNeeds, until } from "../core/traders";
   import { invasionNeeds, invasionRares } from "../core/invasions";
   import { alertNeeds, describeHelp } from "../core/worldNeeds";
-  import { couldntRead, notInWorld, unreadParts } from "../core/worldAge";
+  import { couldntRead, fromGameNote, notInWorld, unreadParts } from "../core/worldAge";
   import { anyMark, NO_MARKS, rewardMarks, type RewardMarks } from "../core/rewardNeed";
   import NeedTags from "../ui/NeedTags.svelte";
   import GameIcon, { eraIcon, factionIcon, shardIcon, type GameIconName } from "../ui/GameIcon.svelte";
@@ -53,7 +53,7 @@
   import { crackableFirst, crackableNow, openEras, wishItem, type WishItem } from "../core/wishlist";
   import { eventViews } from "../core/events";
   import type { RelicReward } from "../core/types";
-  import { checkedWhen, cycleTimers, resetTimers, matchedFissures, missionName, planetOf, ruleLabel, sameRule, TIERS, KIND_LABEL as FISSURE_KIND, tidyRule, type FissureRule } from "../core/timers";
+  import { checkedWhen, cycleTimers, dailyPricesTooOld, pricesBehind, resetTimers, matchedFissures, missionName, planetOf, ruleLabel, sameRule, TIERS, KIND_LABEL as FISSURE_KIND, tidyRule, type FissureRule } from "../core/timers";
   import PickMany from "../ui/PickMany.svelte";
   import { details } from "../details.svelte";
   import { DEAL_MIN_REF, DEAL_SHARE } from "../core/deals";
@@ -81,13 +81,15 @@
   const liveWaiting = $derived(liveAt == null && !liveError);
   // A proxy set that can't be used: nothing is asked, and asking again won't change that.
   /** The last world-state read, for what's said when a list is empty or old (core/worldAge.ts). */
-  const worldRead = $derived({ at: liveAt, error: liveError, read: liveRead });
+  const worldRead = $derived({ at: liveAt, error: liveError, read: liveRead, fissuresUnread: live.fissuresUnread });
   /** Parts of the world state that couldn't be read, said where they'd be. */
   const unread = $derived(unreadParts(live, worldRead));
   const liveNote = $derived(liveWaiting ? "Asking api.warframestat.us…" : (proxy.problem ?? "api.warframestat.us didn't answer; MyOrbiter asks again every few minutes."));
 
   // Countdowns tick once a minute.
   let now = $state(Date.now());
+  /** TennoScope's daily prices are too old to judge a cheap buy by (deals.ts › usualPrice): only price alerts find deals. */
+  const usualOld = $derived(dailyPricesTooOld(model.priceDate, now) ? pricesBehind(model.priceDate, now) : null);
   $effect(() => whileShownEvery("home", 30_000, () => (now = Date.now()), () => now));
 
   // ------------------------------------------------------------ market
@@ -492,7 +494,7 @@
   <!-- The shared head: no section, so no crest. The one line is today's date and how fresh the
        world's state is; Customise is the head's action. -->
   <PageHead title="Home">
-    {#snippet lede()}{new Date(now).toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "long" })}{#if liveAt != null}<span class="upd" class:old={!!liveError || !liveRead} title={`Fissures, the clocks, bounties, Baro, Varzia, the Sortie, events and the rest come from ${live.fromGame ? "the game's own worldstate (api.warframestat.us isn't answering)" : "api.warframestat.us"}, read every 5 minutes.${!liveRead && !liveError ? " This is the read kept from last time, until the first read since start comes in; each thing in it goes when it ends." : ""}${liveError ? " The last read failed, so this is what was read before; each thing in it goes when it ends." : ""}`}>{` · Updated ${liveError || !liveRead ? checkedWhen(liveAt, now) : new Date(liveAt).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" })}`}</span>{/if}{/snippet}
+    {#snippet lede()}{new Date(now).toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "long" })}{#if liveAt != null}<span class="upd" class:old={!!liveError || !liveRead} title={`Fissures, the clocks, bounties, Baro, Varzia, the Sortie, events and the rest come from ${live.fromGame ? (live.apiAnswered ? "api.warframestat.us (the fissures from the game's own worldstate: it gave none)" : "the game's own worldstate (api.warframestat.us isn't answering)") : "api.warframestat.us"}, read every 5 minutes.${!liveRead && !liveError ? " This is the read kept from last time, until the first read since start comes in; each thing in it goes when it ends." : ""}${liveError ? " The last read failed, so this is what was read before; each thing in it goes when it ends." : ""}`}>{` · Updated ${liveError || !liveRead ? checkedWhen(liveAt, now) : new Date(liveAt).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" })}`}</span>{/if}{/snippet}
     {#snippet action()}<IconButton icon="settings" tone="quiet" label="Customise Home" title="Choose what Home shows" aria-expanded={customising} onclick={toggleCustomise} />{/snippet}
   </PageHead>
 
@@ -644,10 +646,10 @@
     <section class="panel fissures" data-card="fissures" class:off={off("fissures")}>
       {@render head("void-tear", null, "Fissures now", console ? null : "relics", "Relics", "home.fissures")}
       {#if live.fissures == null}
-        <p class="dim" class:waiting={liveWaiting}>{liveWaiting ? "Loading fissures…" : liveNote}</p>
+        <p class="dim" class:waiting={liveWaiting}>{liveWaiting ? "Loading fissures…" : live.fissuresUnread && !liveError ? `The fissures couldn't be read just now: api.warframestat.us gave none, nor did the game's own list. ${proxy.problem ?? "MyOrbiter asks again every few minutes."}` : liveNote}</p>
       {:else}
         {#if liveError && liveAt != null}<p class="dim small fromgame">The worldstate can't be read right now: these are from the last read ({checkedWhen(liveAt, now)}), each gone once it ends. {proxy.problem ?? "MyOrbiter asks again every few minutes."}</p>
-        {:else if live.fromGame}<p class="dim small fromgame">Read from the game's own worldstate: api.warframestat.us isn't answering, so Nightwave and the Circuit may be out of date. What the game's file doesn't hold is said where it would be.</p>{/if}
+        {:else if live.fromGame && !live.fissuresUnread}<p class="dim small fromgame">{fromGameNote(live)}</p>{/if}
         <FissureBoard fissures={live.fissures} read={worldRead} bind:mode={settings.homeFissures} bind:only={settings.homeFissuresOnly} alerts={settings.fissureRules.length} {now} best={eraBest} watched={new Set(watched.map((w) => w.fissure.id))} onera={console ? null : (era) => go(`relics?era=${era}`)} saving={(era) => savingByEra.get(era) ?? null} />
       {/if}
       <div class="watch">
@@ -872,6 +874,7 @@
     <!-- Cheap buys -->
     <section class="panel deals" class:off={off("deals")} class:half={orphan("deals")} class:lone={lone("deals")} style:--n={share("deals")} data-card="deals">
       {@render head("platinum", null, "Cheap buys", null, "", "home.deals")}
+      {#if usualOld != null}<p class="dim small">The usual (daily median) prices are {usualOld} days old, too old to call anything cheap: only your price alerts are watched until TennoScope downloads newer ones.</p>{/if}
       {#if mkt.deals.length}
         <ul class="dl">
           {#each mkt.deals.slice(0, 6) as d (d.key)}
@@ -887,8 +890,8 @@
             </li>
           {/each}
         </ul>
-      {:else}
-        <p class="dim small">{mkt.dealsAt && !mkt.dealsChecked ? (proxy.problem ? `Couldn't reach warframe.market: ${proxy.problem}` : "Couldn't reach warframe.market; it tries again in 10 minutes.") : mkt.dealsAt ? `Nothing listed at ${Math.round(DEAL_SHARE * 100)}% or less of its usual (daily median) price right now, among the parts you're missing for nearly complete sets and the arcanes you've started collecting. Medians under ${DEAL_MIN_REF}p are skipped; a price alert goes by your own price.` : "Checking warframe.market…"}</p>
+      {:else if !(usualOld != null && mkt.dealsAt && mkt.dealsChecked && !settings.market.buyAlerts.length)}
+        <p class="dim small">{mkt.dealsAt && !mkt.dealsChecked ? (proxy.problem ? `Couldn't reach warframe.market: ${proxy.problem}` : "Couldn't reach warframe.market; it tries again in 10 minutes.") : mkt.dealsAt && usualOld != null ? "Nothing listed at your alerts' prices right now." : mkt.dealsAt ? `Nothing listed at ${Math.round(DEAL_SHARE * 100)}% or less of its usual (daily median) price right now, among the parts you're missing for nearly complete sets and the arcanes you've started collecting. Medians under ${DEAL_MIN_REF}p are skipped; a price alert goes by your own price.` : "Checking warframe.market…"}</p>
       {/if}
       <!-- Price alerts you set from Post a buy order (Alert me): watched with the rest. -->
       {#if settings.market.buyAlerts.length}
