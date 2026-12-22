@@ -832,7 +832,7 @@ class MarketStore {
       minShare: s.minShare,
       // The daily price is for an empty sculpture: one with stars in has none.
       reference: hasStars(o) ? null : referencePrice(m, it, o.rank, o.subtype ?? def),
-      referenceOld: dailyReferenceOld(m, it),
+      referenceOld: dailyReferenceOld(m, it, Date.now(), o.subtype ?? def),
       defaultSubtype: def,
       min: minimumForItem(s, m, it),
       capByAsks: !!it.tags?.includes("relic"),
@@ -1238,7 +1238,7 @@ class MarketStore {
             floor: floors.length ? Math.max(...floors) : null,
             minShare: s?.minShare ?? 0,
             reference: s && it && this.draftModel ? referencePrice(this.draftModel, it, d.rank, d.subtype ?? d.subtypes?.[0] ?? null) : null,
-            referenceOld: !!it && !!this.draftModel && dailyReferenceOld(this.draftModel, it),
+            referenceOld: !!it && !!this.draftModel && dailyReferenceOld(this.draftModel, it, Date.now(), d.subtype ?? d.subtypes?.[0] ?? null),
             defaultSubtype: d.subtypes?.[0] ?? null,
             min: s && it ? minimumForItem(s, this.draftModel, it) : s?.minPrice,
             capByAsks: !!it?.tags?.includes("relic"),

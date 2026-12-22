@@ -166,6 +166,8 @@ export interface Model {
   saleDays(name: string): number | null;
   /** A relic's price on warframe.market: intact, or radiant when asked (null if unknown). */
   relicPrice(base: string, refinement?: string): number | null;
+  /** Whether relicPrice's figure for it is TennoScope's daily price (the price file's), not what MyOrbiter read it sold for. */
+  relicPriceFromFile(base: string, refinement?: string): boolean;
   /** Copies you hold, counting one being built in the foundry (you'll have it once it's claimed). */
   owned(unique: string): number;
   /** Copies of an item being built in the foundry right now. */
@@ -860,8 +862,9 @@ export function buildModel(bundle: Bundle, live: Live = { fissures: null, resurg
     return t ? t[1] : null;
   };
   /** A relic's price at a refinement (intact when none is named): what it sold for lately on warframe.market, else TennoScope's daily price. */
+  const relicSold = (base: string, refinement?: string) => relicMarket?.[base]?.prices[(refinement ?? "Intact").toLowerCase()] ?? null;
   const relicPrice = (base: string, refinement?: string) => {
-    const sold = relicMarket?.[base]?.prices[(refinement ?? "Intact").toLowerCase()];
+    const sold = relicSold(base, refinement);
     if (sold != null) return sold;
     const key = refinement === "Radiant" ? `${base} Relic (Radiant)` : `${base} Relic`;
     if (refinement && refinement !== "Intact" && refinement !== "Radiant") return null;
@@ -892,6 +895,7 @@ export function buildModel(bundle: Bundle, live: Live = { fissures: null, resurg
     saleDays,
     tradesPerDay,
     relicPrice,
+    relicPriceFromFile: (base: string, refinement?: string) => relicSold(base, refinement) == null && relicPrice(base, refinement) != null,
     owned,
     craftingPartQty,
     building: (unique) => building.get(unique) ?? 0,

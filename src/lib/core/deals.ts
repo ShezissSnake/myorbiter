@@ -88,7 +88,7 @@ export interface Deal {
  * deals.
  */
 function usualPrice(m: Model, it: MarketItem, rank: number | null, sub: string | null, now: number): number | null {
-  return dailyReferenceOld(m, it, now) ? null : referencePrice(m, it, rank, sub);
+  return dailyReferenceOld(m, it, now, sub) ? null : referencePrice(m, it, rank, sub);
 }
 
 export function findDeals(m: Model, index: MarketIndex, books: Record<string, BookOrder[] | undefined>, watch: Watch[], me: Me, now = Date.now()): Deal[] {

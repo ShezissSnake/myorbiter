@@ -39,9 +39,38 @@ test("the age rule: more than two days behind, as the banner counts; exactly two
   // No date, or one that isn't a day: its age isn't known, so it isn't called too old (the banner says so instead).
   assert.equal(dailyPricesTooOld(null, NOW), false);
   assert.equal(dailyPricesTooOld("2026-12-01T00:00:00Z", NOW), false);
-  // A relic's price is mostly MyOrbiter's own read of its sales: the price file's date says nothing of it.
   assert.equal(dailyReferenceOld(modelAt(3), part, NOW), true);
-  assert.equal(dailyReferenceOld(modelAt(3), relic, NOW), false);
+});
+
+/** The model 3 days old, with MyOrbiter's own read of what Lith K1 sold for (intact 4p, radiant 9p). */
+const withSoldRead = () => buildModel(bundle(DAYS_OLD[3]), undefined, null, { "Lith K1": { at: NOW, prices: { intact: 4, radiant: 9 } } });
+
+test("relics: the rule holds for a price from the price file, not for one from MyOrbiter's own read of sales", () => {
+  // No sold-price read: the relic's price is the file's, as old as the file.
+  assert.equal(modelAt(3).relicPriceFromFile("Lith K1"), true);
+  assert.equal(dailyReferenceOld(modelAt(3), relic, NOW), true);
+  assert.equal(dailyReferenceOld(modelAt(3), relic, NOW, "intact"), true);
+  assert.equal(dailyReferenceOld(modelAt(1), relic, NOW), false, "a current file");
+  // MyOrbiter's own read: its age isn't the file's, so the old file's date leaves it alone.
+  assert.equal(withSoldRead().relicPriceFromFile("Lith K1"), false);
+  assert.equal(dailyReferenceOld(withSoldRead(), relic, NOW), false);
+  assert.equal(dailyReferenceOld(withSoldRead(), relic, NOW, "radiant"), false);
+  // Read for the radiant only: the intact still comes from the file.
+  const radiantOnly = buildModel(bundle(DAYS_OLD[3]), undefined, null, { "Lith K1": { at: NOW, prices: { radiant: 9 } } });
+  assert.equal(dailyReferenceOld(radiantOnly, relic, NOW, "intact"), true);
+  assert.equal(dailyReferenceOld(radiantOnly, relic, NOW, "radiant"), false);
+});
+
+test("relics in priceFor: a file price 3 days old doesn't set the price when every seller asks far more; MyOrbiter's own read still does", () => {
+  const book = [{ ...sell(20), subtype: "intact" }, { ...sell(21), subtype: "intact" }];
+  // From the file (4p, 3 days old): the sellers are matched.
+  assert.equal(priceFor(ctx(3, {}), relic, null, "intact", book).price, 20);
+  // From a current file: priced at what it sells for, as before.
+  assert.match(priceFor(ctx(1, {}), relic, null, "intact", book).why, /^what it sells for/);
+  // From MyOrbiter's own read (4p sold lately), with the same old file: unchanged, what it sells for.
+  const own = priceFor(ctx(3, {}, { model: withSoldRead() }), relic, null, "intact", book);
+  assert.match(own.why, /^what it sells for/);
+  assert.ok(own.price! < 20);
 });
 
 const pick = (p: { target: number; reason: string }) => [p.target, p.reason];

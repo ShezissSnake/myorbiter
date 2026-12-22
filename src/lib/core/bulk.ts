@@ -784,7 +784,7 @@ export function priceFor(c: BulkContext, it: MarketItem, rank: number | null, su
   const held = keepAbove != null && floor === keepAbove ? "held just above what a crack is worth" : "held at your floor";
   if (comp.price != null) {
     // A daily price too old (market.ts › dailyReferenceOld) never sets it this way: the sellers are matched.
-    const sells = dailyReferenceOld(c.model, it, c.now) ? null : overAsked(comp.price, value);
+    const sells = dailyReferenceOld(c.model, it, c.now, subtype) ? null : overAsked(comp.price, value);
     if (sells != null) return sells >= floor ? { price: sells, why: `what it sells for: in game it's ${comp.price}p and up, far above that`, value } : { price: floor, why: held, value };
     return comp.price >= floor ? { price: comp.price, why: `cheapest in game: ${comp.cheapest?.name ?? "?"}`, value } : { price: floor, why: held, value };
   }

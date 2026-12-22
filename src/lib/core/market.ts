@@ -451,11 +451,15 @@ export function findItem(idx: MarketIndex, name: string, unique?: string | null)
 /**
  * The listing's reference is TennoScope's daily price and too old to set a price on its own
  * (timers.ts › dailyPricesTooOld): FloorRule.referenceOld, and a cheap buy's usual price (deals.ts).
- * Relics are left out: their price is mostly MyOrbiter's own read of what they sold for
- * (Model.relicPrice), whose age isn't the price file's.
+ * A relic counts only when its price came from the price file: one priced from MyOrbiter's own read
+ * of what it sold for (Model.relicPrice) has an age that isn't the file's. `subtype` is the
+ * relic's refinement, as referencePrice reads it.
  */
-export function dailyReferenceOld(m: Pick<Model, "priceDate">, item: Pick<MarketItem, "tags">, now = Date.now()): boolean {
-  return !item.tags?.includes("relic") && dailyPricesTooOld(m.priceDate, now);
+export function dailyReferenceOld(m: Pick<Model, "priceDate"> & Partial<Pick<Model, "relicPriceFromFile">>, item: Pick<MarketItem, "tags" | "name">, now = Date.now(), subtype: string | null = null): boolean {
+  if (!dailyPricesTooOld(m.priceDate, now)) return false;
+  if (!item.tags?.includes("relic")) return true;
+  const base = item.name.replace(/ Relic$/, "");
+  return m.relicPriceFromFile?.(base, subtype ? subtype.charAt(0).toUpperCase() + subtype.slice(1) : undefined) ?? false;
 }
 
 /** TennoScope's daily price for a listing, by rank when the item has ranks, by refinement for relics. */
