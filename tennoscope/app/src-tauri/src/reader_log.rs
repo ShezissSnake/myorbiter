@@ -17,8 +17,9 @@ use std::sync::{
 pub const SWITCH_KEY: &str = "detailedLogging";
 
 /// TennoScope's own crates, the ones its logger sets to Debug (`level_for`): their log targets,
-/// and their modules' (`app_lib::reward_ocr`). Other crates' debug lines stay out.
-const OWN: [&str; 5] = ["app_lib", "tennoscope", "app_core", "warframe_acquisition", "warframe_market"];
+/// and their modules' (`app_lib::reward_ocr`). `game_watch` is the reward reader and game monitor
+/// once they are a crate of their own. Other crates' debug lines stay out.
+const OWN: [&str; 6] = ["app_lib", "game_watch", "tennoscope", "app_core", "warframe_acquisition", "warframe_market"];
 
 static DETAILED: AtomicBool = AtomicBool::new(false);
 
@@ -126,5 +127,8 @@ mod tests {
         assert!(keeps(Debug, "app_lib::reward_ocr", true));
         assert!(keeps(Debug, "warframe_acquisition::authorization", true));
         assert!(keeps(Debug, "tennoscope", true));
+        assert!(keeps(Debug, "game_watch::reward_recognition", true));
+        assert!(!keeps(Debug, "game_watch::reward_recognition", false));
+        assert!(!keeps(Debug, "game_watcher", true));
     }
 }

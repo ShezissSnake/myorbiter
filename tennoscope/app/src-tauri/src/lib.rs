@@ -2316,8 +2316,11 @@ pub fn run() {
                     // crate's lib. The 2026-08-20 report is what that costs: a wall of identical
                     // `poll failed` warnings and no way to see which monitor was captured or what
                     // the cards actually read. `tennoscope` stays because the binary logs under it.
+                    // `game_watch` is the reward reader and game monitor once they are a crate of
+                    // their own.
                     .level(log::LevelFilter::Info)
                     .level_for("app_lib", log::LevelFilter::Debug)
+                    .level_for("game_watch", log::LevelFilter::Debug)
                     .level_for("tennoscope", log::LevelFilter::Debug)
                     .level_for("app_core", log::LevelFilter::Debug)
                     .level_for("warframe_acquisition", log::LevelFilter::Debug)
