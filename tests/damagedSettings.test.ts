@@ -126,7 +126,7 @@ test("the banner sits at the top of every page, the setup page included, and its
   assert.match(app.slice(banner, banner + 400), /onclick=\{\(\) => \(settings\.movedAside = null\)\}/);
 });
 
-// T170 settings 1 and T171 overlay 6: on a start where a damaged file was moved aside, the usual
+// On a start where a damaged file was moved aside, the usual
 // settings stand in for the saved ones (keepCardPictures off, every overlay on). Written as they
 // are, TennoScope would empty the kept reward-card pictures and show overlays the player turned
 // off; so they go only once the player changes something, and never with keepCardPictures.

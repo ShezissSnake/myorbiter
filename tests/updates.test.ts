@@ -58,7 +58,7 @@ test("versions compare by number, and a CI build's number is its release", () =>
   for (const v of ["0.2.152", "0.2.119", "0.1.0"]) assert.ok(openable(releasePage(v)), v);
 });
 
-// T170 settings 6: before the build's version is known, "this build's release page" would be 0.1.0's
+// Before the build's version is known, "this build's release page" would be 0.1.0's
 // (the releases list); the link waits for the version instead.
 test("Release notes in Settings opens this build's page, and only once its version is known", () => {
   const sheet = readFileSync(new URL("../src/lib/SettingsSheet.svelte", import.meta.url), "utf8");
@@ -66,7 +66,7 @@ test("Release notes in Settings opens this build's page, and only once its versi
   assert.doesNotMatch(sheet, /releasePage\(info\?\.version \?\? "0\.1\.0"\)/);
 });
 
-// T170 settings 5: the bar's draft is the two paths alone (`dirty`); TennoScope's program is chosen
+// The bar's draft is the two paths alone (`dirty`); TennoScope's program is chosen
 // through a dialog and applied at once, never held here.
 test("Settings' unsaved-changes bar names the two paths it holds, not the program", () => {
   const sheet = readFileSync(new URL("../src/lib/SettingsSheet.svelte", import.meta.url), "utf8");

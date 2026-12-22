@@ -507,10 +507,12 @@ export class Updates {
    * Outside Settings, an empty channel's way out: the nearest channel whose build is this one or
    * newer, to switch to by a click (`switchTo`). Null otherwise.
    */
-  get switchOffer(): { from: Channel; to: Channel; version: string } | null {
+  get switchOffer(): { from: Channel; to: Channel; version: string; system: boolean } | null {
     const u = this.get?.();
     if (!u || !this.info) return null;
-    return switchOffer(this.outcome, u.channel, this.info.version);
+    const s = switchOffer(this.outcome, u.channel, this.info.version);
+    // `system`: the channel has builds, but none for this system (said as Settings says it, emptyWords).
+    return s && { ...s, system: this.outcome?.kind === "empty" && this.outcome.system };
   }
 
   /**
@@ -529,8 +531,7 @@ export class Updates {
     const o = this.offer;
     if (o && !o.older) return noticeShows(o.version, u.later) ? { kind: "update", offer: o, installs: installInstalls(i.install) } : null;
     const s = this.switchOffer;
-    // `system`: the channel has builds, but none for this system (said as the panel says it, emptyWords).
-    return s && noticeShows(s.version, u.later) ? { kind: "switch", ...s, system: this.outcome?.kind === "empty" && this.outcome.system } : null;
+    return s && noticeShows(s.version, u.later) ? { kind: "switch", ...s } : null;
   }
 
   /** Later: this version's banner goes; another version, newer or lower, shows (`noticeShows`). */

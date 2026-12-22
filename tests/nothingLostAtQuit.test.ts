@@ -650,7 +650,7 @@ test("a save that fails before the install begins: the update stops, the window 
   assert.deepEqual(file().market.soldOut, []);
 });
 
-// T170 settings 2: flushSettings never rejects on a failed save (it says so through onSaveTrouble
+// flushSettings never rejects on a failed save (it says so through onSaveTrouble
 // and tries again later), so the update reads its answer: a save that fails, told as usual, stops
 // the update before the install begins, or the new build wouldn't know which build it came from.
 test("a save that fails before the install begins, told as any failed save is: the update stops and says why", async () => {

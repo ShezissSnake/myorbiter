@@ -47,7 +47,7 @@ test("Settings builds the field's max and its hint from the constant, and cuts a
   assert.doesNotMatch(src, /a longer time typed in is kept/);
 });
 
-// T170 settings 7: an emptied or zeroed "Hidden for" field (bind:value gives null or 0 until the
+// An emptied or zeroed "Hidden for" field (bind:value gives null or 0 until the
 // next start sanitizes it) is shown on Orders as the time the hiding uses, never "after null min".
 test("Orders shows the time the hiding uses, not the field's raw value", () => {
   const orders = readFileSync(new URL("../src/lib/tabs/Orders.svelte", import.meta.url), "utf8");

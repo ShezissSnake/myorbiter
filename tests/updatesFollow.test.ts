@@ -227,7 +227,7 @@ test("following never moves to a less stable channel by itself: an empty Beta is
   // this check's answers, then Experimental).
   assert.deepEqual(calls, ["stable (GitHub alone)", "beta", "experimental"]);
   assert.equal(settings.channel, "beta", "not moved");
-  assert.deepEqual(u.switchOffer, { from: "beta", to: "experimental", version: RUN });
+  assert.deepEqual(u.switchOffer, { from: "beta", to: "experimental", version: RUN, system: false });
 });
 
 test("a channel on Stable that follows asks nothing more than before", async (t) => {
@@ -267,7 +267,7 @@ test("settings kept from before on an empty Stable: not moved, and offered the s
   assert.equal(settings.channel, "beta");
 });
 
-test("a channel with no build for this system: the banner says so, as the panel does", async (t) => {
+test("a channel with no build for this system: the banner and the version's panel say so, as Settings does", async (t) => {
   const settings0 = sanitizeUpdates({ channel: "stable", later: "", lastCheck: null, from: null, picked: true });
   const { u, settings } = setup(t, settings0, [{ state: "empty", system: true }, current()]);
   await started(t, u, settings);
@@ -278,6 +278,11 @@ test("a channel with no build for this system: the banner says so, as the panel 
   const banner = readFileSync(new URL("../src/lib/UpdateBanner.svelte", import.meta.url), "utf8");
   assert.match(banner, /<b>\{emptyWords\(b\.from, b\.system\)\}<\/b>, so no update reaches this copy\./);
   assert.doesNotMatch(banner, /has no build yet/);
+  // The version's panel offers the same switch, in the same words.
+  assert.deepEqual(u.switchOffer, { from: "stable", to: "beta", version: RUN, system: true });
+  const panel = readFileSync(new URL("../src/lib/UpdatesPanel.svelte", import.meta.url), "utf8");
+  assert.match(panel, /<p>\{emptyWords\(sw\.from, sw\.system\)\}\. \{CHANNEL_LABEL\[sw\.to\]\} has/);
+  assert.doesNotMatch(panel, /has no build yet/);
 });
 
 test("a following channel left empty: Switch to keeps it following, and it comes back by itself", async (t) => {
@@ -303,7 +308,7 @@ test("Later puts the switch away for that build; a newer one on the nearest chan
   u.later();
   assert.equal(settings.later, RUN);
   assert.equal(u.banner, null);
-  assert.deepEqual(u.switchOffer, { from: "stable", to: "beta", version: RUN }, "still there for the place outside Settings");
+  assert.deepEqual(u.switchOffer, { from: "stable", to: "beta", version: RUN, system: false }, "still there for the place outside Settings");
   answers.push(EMPTY, current("0.2.150"));
   await u.checkNow();
   assert.deepEqual(u.banner, { kind: "switch", from: "stable", to: "beta", version: "0.2.150", system: false });

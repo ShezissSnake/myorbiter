@@ -2000,8 +2000,9 @@ export interface OverlayWrites {
  * saved settings are loaded: the defaults would replace the overlay settings the file holds. When
  * they weren't read whole (`whole` false: the file couldn't be read, or was damaged and moved aside),
  * the usual settings stand in for them, so the file is left as it is until the player changes
- * something; from then on every change goes. TennoScope turns its detailed logging off at its own
- * start, so the file left as it is doesn't keep it on.
+ * something; from then on every change goes. Detailed logging isn't turned off by such a start
+ * then: a TennoScope started after it turns it off at its own start, but one still running from
+ * before keeps it until the player changes an overlay setting or TennoScope restarts.
  */
 export function overlayGoes(w: OverlayWrites, loaded: boolean, whole: boolean, key: string): boolean {
   if (!loaded) return false;
