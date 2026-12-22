@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { buildModel } from "../src/lib/core/model";
-import { cycleCost, displayValue, gradeOf, kuvaSpent, lastCycle, recordRivens, weaponSlug, parseRiven, priceCheck, rivenName, rivenTables, rollOf, searchFor, statValue, type RivenMeta, type RivenStatDef } from "../src/lib/core/rivens";
+import { cycleCost, displayValue, gradeOf, KUVA_NOTE, kuvaLine, kuvaSpent, lastCycle, recordRivens, weaponSlug, parseRiven, priceCheck, rivenName, rivenTables, rollOf, searchFor, statValue, type RivenMeta, type RivenStatDef } from "../src/lib/core/rivens";
 import type { Bundle, CatalogItem } from "../src/lib/core/types";
 
 const def = (tag: string, value: number, prefix = "", suffix = "", locTag = "|val|% x"): RivenStatDef => ({ tag, value, prefix, suffix, locTag });
@@ -73,6 +73,50 @@ test("a fingerprint becomes a named, graded riven for its weapon", () => {
   assert.equal(weaponSlug(fam, "/x/KB", "whatever"), "kuva_bramma");
   const a = (price: number | null) => ({ id: String(price), price, starting: price, name: "", rank: 8, rerolls: 0, mr: 8, polarity: "madurai", attributes: [], seller: "x", status: "ingame", updated: "" });
   assert.deepEqual(priceCheck([a(300), a(90), a(null), a(120), a(150), a(100)]), { lowest: 90, typical: 120, count: 5 });
+});
+
+test("Ammo Efficiency and Chance to Gain Combo Count show the other way round from their raw value, as the game shows them", () => {
+  // Bases as the catalog has them: negative for these two and for Weapon Recoil.
+  const ammo = def("WeaponAmmoEfficiency", -0.0049999999);
+  const combo = def("WeaponMeleeComboPointsOnHitMod", -0.01165);
+  const recoil = def("WeaponRecoilReductionMod", -0.0099999998);
+  const ends = (d: RivenStatDef, buff: boolean, nb: number, nc: number) => [0, 1].map((u) => displayValue(d.tag, statValue(d, u, buff, nb, nc, 8)));
+  // The game's wiki (Riven Mods), at rank 8: an Ammo Efficiency buff on a +2 −0 riven is 48.1% to
+  // 58.8%; a Chance to Gain Combo Count curse on a +3 −1 riven −84.9% to −103.8%, on +2 −1 −56.1% to −68.5%.
+  assert.deepEqual(ends(ammo, true, 2, 0), ["+48.1%", "+58.8%"]);
+  assert.deepEqual(ends(combo, false, 3, 1), ["-84.9%", "-103.8%"]);
+  assert.deepEqual(ends(combo, false, 2, 1), ["-56.1%", "-68.5%"]);
+  assert.ok(displayValue(ammo.tag, statValue(ammo, 0.5, false, 2, 1, 8)).startsWith("-"), "an Ammo Efficiency curse is a minus");
+  assert.ok(displayValue(recoil.tag, statValue(recoil, 0.5, true, 2, 1, 8)).startsWith("-"), "a Weapon Recoil buff stays a minus, as the game shows it");
+  assert.equal(displayValue("WeaponAmmoMaxMod", -0.48), "-48%", "other stats keep their sign");
+
+  // How good a roll is doesn't depend on the sign: a card's grade and keep score are the roll's.
+  const catalog = [
+    { uniqueName: "/Lotus/Upgrades/Mods/Randomized/LotusRifleRandomModRare", name: "Rifle Riven Mod", category: "Mods", rivenStats: [...RIFLE, ammo] } as unknown as CatalogItem,
+    { uniqueName: "/Lotus/Weapons/Tenno/Rifle/BratonPrime", name: "Braton Prime", category: "Primary", masterable: true } as CatalogItem,
+  ];
+  const m = buildModel({ observed_at: 1, inventory: [], catalog, relics: [], prices: { prices: {}, max_rank_prices: {} } } as Bundle);
+  const MAX = 0x3fffffff;
+  const r = parseRiven(m, rivenTables(m.catalogByUnique.values()), {
+    type: "/Lotus/Upgrades/Mods/Randomized/LotusRifleRandomModRare",
+    id: "e",
+    fp: { compat: "/Lotus/Weapons/Tenno/Rifle/BratonPrime", lvl: 8, buffs: [{ Tag: "WeaponCritChanceMod", Value: MAX }, { Tag: "WeaponAmmoEfficiency", Value: MAX }] },
+  })!;
+  const eff = r.stats.find((s) => s.tag === "WeaponAmmoEfficiency")!;
+  assert.equal(eff.display, "+58.8%");
+  assert.ok(eff.value < 0, "the raw value stays the game's");
+  assert.deepEqual([eff.quality, eff.grade], [1, "S"]);
+});
+
+test("Kuva spent is the least the cycles can have cost", () => {
+  // The wiki's own totals: 16,450 for the first nine cycles, 31,500 for the next nine.
+  assert.equal(kuvaSpent(9), 16450);
+  assert.equal(kuvaSpent(18) - kuvaSpent(9), 31500);
+  // A cycle with a trait locked costs double and the riven doesn't record which were: the card says "at least".
+  assert.equal(kuvaLine(3), "at least 3,100 Kuva spent · next roll 1,400");
+  assert.equal(kuvaLine(12), `at least ${(16450 + 3 * 3500).toLocaleString("en")} Kuva spent · next roll 3,500`);
+  assert.match(KUVA_NOTE, /^The least/);
+  assert.match(KUVA_NOTE, /locked costs double/);
 });
 
 test("cycling: Kuva costs, and the roll before the last cycle", () => {
