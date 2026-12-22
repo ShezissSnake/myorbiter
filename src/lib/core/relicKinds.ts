@@ -5,8 +5,10 @@
 //    while his live stock (the worldstate) has it;
 //  - resurgence: in no drop table, in Varzia's live stock;
 //  - vaulted: none of these.
-// A vendor relic counts as gettable wherever a farmable one does (acquiring, advice, spares, the
-// overlay), so `vaulted` stays true only for the last two kinds. The overlay (TennoScope) knows only
+// A vendor relic counts as gettable wherever a farmable one does (acquiring, advice, the overlay),
+// so `vaulted` stays true only for the last two kinds. Sell spares is the exception: it counts
+// Baro's relics as vaulted (his stock is short-lived) and only a fixed seller's as gettable
+// (relicGroupOf in spares.ts). The overlay (TennoScope) knows only
 // "farmable", "resurgence" and "vaulted": a vendor relic goes to it as "farmable" (vaultWord in
 // pick.ts; bridge.rs's relic list marks a fixed seller's relics not vaulted).
 import sellers from "../data/relic-sellers.json";
