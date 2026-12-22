@@ -79,18 +79,18 @@ export const MISSION_CHARS = 60;
 
 /**
  * A saved choice taken on no trust. Each part that isn't what this version writes (kinds: only the
- * three, never none; eras: only TIERS; missions: only strings, at most MISSIONS_KEPT of at most
- * MISSION_CHARS each; only: true or false) is `start`'s instead, as a whole: one stray value drops
- * that list, not just the value.
+ * three, never none; missions: only strings, at most MISSIONS_KEPT of at most MISSION_CHARS each;
+ * only: true or false) is `start`'s instead, as a whole: one stray value drops that list, not just
+ * the value. Eras are a list (at most MISSIONS_KEPT long) whose values outside TIERS are dropped one by
+ * one (an era a later version offered, or one written by hand), so the eras still known stay chosen.
  */
 export function fissureChoiceOf(raw: unknown, start: FissureChoice): FissureChoice {
   const r = raw && typeof raw === "object" && !Array.isArray(raw) ? (raw as Record<string, unknown>) : {};
   const every = <T,>(v: unknown, ok: (x: unknown) => x is T): v is T[] => Array.isArray(v) && v.every(ok);
   const isMode = (x: unknown): x is FissureMode => x === "normal" || x === "steel" || x === "storm";
-  const isEra = (x: unknown): x is string => (TIERS as readonly unknown[]).includes(x);
   const isMission = (x: unknown): x is string => typeof x === "string" && x.length <= MISSION_CHARS;
   const kinds = every(r.kinds, isMode) && r.kinds.length ? FISSURE_MODES.filter((k) => (r.kinds as FissureMode[]).includes(k)) : [...start.kinds];
-  const eras = every(r.eras, isEra) ? TIERS.filter((t) => (r.eras as string[]).includes(t)) : [...start.eras];
+  const eras = Array.isArray(r.eras) && r.eras.length <= MISSIONS_KEPT ? TIERS.filter((t) => (r.eras as unknown[]).includes(t)) : [...start.eras];
   const missions = every(r.missions, isMission) && r.missions.length <= MISSIONS_KEPT ? [...new Set(r.missions as string[])] : [...start.missions];
   return { kinds, eras, missions, only: typeof r.only === "boolean" ? r.only : start.only };
 }

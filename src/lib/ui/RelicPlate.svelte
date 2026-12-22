@@ -4,7 +4,7 @@
   // hold against the most you can, 100 + 50 a Mastery Rank). `onera`: a click on an era filters the
   // page to it (Relics); without it the eras are a summary only.
   import type { Model } from "../core/model";
-  import { relicsByEra } from "../core/relicHold";
+  import { OTHER_ERA, relicsByEra } from "../core/relicHold";
   import { nearTraceCap, traceCap, traceCapWord, voidTraces, TO_RADIANT } from "../core/traces";
   import GameIcon, { relicIcon } from "./GameIcon.svelte";
   import { eraTint } from "./table";
@@ -22,14 +22,15 @@
   const refines = $derived(Math.floor(traces / TO_RADIANT));
   const n = (x: number) => x.toLocaleString("en");
   const eraTitle = (e: { era: string; total: number; radiant: number }) =>
-    `${e.era}: you hold ${n(e.total)} relic${e.total === 1 ? "" : "s"}${e.radiant ? `, ${n(e.radiant)} of them radiant` : ""}${onera ? (era === e.era ? ". Click to show every era" : `. Click to show only ${e.era} relics`) : ""}`;
+    `${e.era === OTHER_ERA ? "Of no era MyOrbiter knows" : e.era}: you hold ${n(e.total)} relic${e.total === 1 ? "" : "s"}${e.radiant ? `, ${n(e.radiant)} of them radiant` : ""}${onera && e.era !== OTHER_ERA ? (era === e.era ? ". Click to show every era" : `. Click to show only ${e.era} relics`) : ""}`;
 </script>
 
 <section class="plate" aria-label="Your relics and Void Traces">
   <div class="eras">
     {#each eras as e (e.era)}
       {@const icon = relicIcon(e.era, e.radiant && e.radiant === e.total ? "radiant" : "intact")}
-      {#if onera}
+      <!-- Other (relics whose era nothing says) has no relics on the page to filter to: a summary only. -->
+      {#if onera && e.era !== OTHER_ERA}
         <button type="button" class="era" class:on={era === e.era} class:none={!e.total} aria-pressed={era === e.era} style:--tint={eraTint(e.era)} title={eraTitle(e)} onclick={() => onera?.(e.era)}>
           {@render cell(e, icon)}
         </button>

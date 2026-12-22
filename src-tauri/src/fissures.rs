@@ -93,7 +93,12 @@ pub fn parse(ws: &Value, nodes: &Value, missions: &Value) -> Vec<Value> {
     for (list, storm) in lists {
         for m in list.into_iter().flatten() {
             let tier_key = m["Modifier"].as_str().or_else(|| m["ActiveMissionTier"].as_str()).unwrap_or("");
-            let Some((_, tier, num)) = TIERS.iter().find(|(k, _, _)| *k == tier_key) else { continue };
+            // A tier the game adds is kept by its own key, numbered 0, so the board shows it rather
+            // than leaving the fissure out. No key at all is no fissure.
+            if tier_key.is_empty() {
+                continue;
+            }
+            let (tier, num) = TIERS.iter().find(|(k, _, _)| *k == tier_key).map_or((tier_key, 0), |(_, t, n)| (*t, *n));
             let (Some(node_id), Some(expiry)) = (m["Node"].as_str(), millis(&m["Expiry"])) else { continue };
             let node = &nodes[node_id];
             let mission = m["MissionType"].as_str().and_then(|t| missions[t]["value"].as_str()).or_else(|| node["type"].as_str()).unwrap_or("Unknown");
@@ -479,7 +484,8 @@ mod tests {
         let ws = json!({
             "ActiveMissions": [
                 { "_id": { "$oid": "abc" }, "Region": 9, "Activation": { "$date": { "$numberLong": "1793490000000" } }, "Expiry": { "$date": { "$numberLong": "1793497200000" } }, "Node": "SolNode125", "MissionType": "MT_DEFENSE", "Modifier": "VoidT2", "Hard": true },
-                { "_id": { "$oid": "x" }, "Expiry": { "$date": { "$numberLong": "1793497200000" } }, "Node": "SolNode1", "MissionType": "MT_CAPTURE", "Modifier": "Nonsense" }
+                { "_id": { "$oid": "x" }, "Expiry": { "$date": { "$numberLong": "1793497200000" } }, "Node": "SolNode1", "MissionType": "MT_CAPTURE", "Modifier": "VoidT9" },
+                { "_id": { "$oid": "none" }, "Expiry": { "$date": { "$numberLong": "1793497200000" } }, "Node": "SolNode1", "MissionType": "MT_CAPTURE" }
             ],
             "VoidStorms": [ { "_id": { "$oid": "s1" }, "Node": "CrewBattleNode519", "Expiry": { "$date": { "$numberLong": "1793497200000" } }, "ActiveMissionTier": "VoidT1" } ]
         });
@@ -489,10 +495,11 @@ mod tests {
         });
         let missions = json!({ "MT_DEFENSE": { "value": "Defense" } });
         let fs = parse(&ws, &nodes, &missions);
-        assert_eq!(fs.len(), 2, "an unknown tier is left out");
+        assert_eq!(fs.len(), 3, "an unknown tier is kept by its key; a fissure with no tier is left out");
         assert_eq!(fs[0]["node"], "Stephano (Uranus)");
         assert_eq!((fs[0]["tier"].as_str(), fs[0]["tierNum"].as_u64(), fs[0]["isHard"].as_bool()), (Some("Meso"), Some(2), Some(true)));
         assert_eq!(fs[0]["expiry"], "2026-11-01T01:40:00.000Z");
-        assert_eq!((fs[1]["missionType"].as_str(), fs[1]["isStorm"].as_bool(), fs[1]["tier"].as_str()), (Some("Skirmish"), Some(true), Some("Lith")));
+        assert_eq!((fs[1]["id"].as_str(), fs[1]["tier"].as_str(), fs[1]["tierNum"].as_u64()), (Some("x"), Some("VoidT9"), Some(0)));
+        assert_eq!((fs[2]["missionType"].as_str(), fs[2]["isStorm"].as_bool(), fs[2]["tier"].as_str()), (Some("Skirmish"), Some(true), Some("Lith")));
     }
 }
