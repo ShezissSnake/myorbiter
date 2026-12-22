@@ -373,3 +373,41 @@ test("a mod the catalog lists under two paths with one name: its copies counted 
     assert.equal(spareOf(m, it.name, it.tags, null, it.gameRef)?.quantity, spare, `${label}: the page's count`);
   }
 });
+
+test("a listed Prime item's blueprint under an odd path: placed by the recipe data, kept until its item is built", () => {
+  // warframe.market's path for the blueprint is neither the item's path + "Blueprint" nor a
+  // component the catalog lists, and its name isn't the catalog's.
+  const ITEM = "/Lotus/Types/Game/CatbrowPet/Collars/PrimeExampleCollar";
+  const BP = "/Lotus/Types/Recipes/Collars/PrimeExampleCollarRecipe";
+  const DUAL = "/Lotus/Types/Game/CatbrowPet/Collars/PrimeExampleDoubleCollar";
+  const bp: MarketItem = { id: "xbp", slug: "example_prime_collar_blueprint", gameRef: BP, name: "Example Prime Collar Blueprint", maxRank: null, subtypes: null, tags: ["prime", "blueprint"] };
+  const recipes = (extra: Record<string, { c: number; i: [string, number][] }> = {}) => ({ checkedAt: 0, recipes: { [ITEM]: { c: 0, i: [[BP, 1]] as [string, number][] }, ...extra }, names: {} });
+  const run = (o: { recipes: ReturnType<typeof recipes> | null; owned?: boolean; dual?: boolean }) => {
+    const m = buildModel({
+      observed_at: Math.floor(NOW / 1000) - 600,
+      inventory: [inv(LATO, "Lato Prime", "weapon", 1, { mastered: true }), inv(BP, "Prime Example Collar Recipe", "prime_part", 2), ...(o.owned ? [inv(ITEM, "Example Prime Collar", "gear", 1)] : [])],
+      catalog: [cat(LATO, "Lato Prime", "Secondary", { masterable: true }), cat(ITEM, "Example Prime Kubrow Collar", "Misc", { isPrime: true }), ...(o.dual ? [cat(DUAL, "Example Prime Double Collar", "Misc", { isPrime: true })] : [])],
+      relics: [],
+      prices: { prices: {} },
+    } as unknown as Bundle, undefined, null, null, null, o.recipes);
+    const c = { ...ctx(m), index: indexItems([bp]) };
+    const by = (quantity: number) => guardListing(c, { item: bp, rank: null, subtype: null, quantity, platinum: 10, manual: true });
+    return { by, now: spareNow(c, bp, null, null, []), auto: guardListing(c, { item: bp, rank: null, subtype: null, quantity: 1, platinum: 10 }) };
+  };
+  const why = (g: ReturnType<typeof guardListing>) => (g.ok ? "" : g.why);
+  // No recipe data (not read yet): refused, as before.
+  for (const owned of [false, true]) assert.match(why(run({ recipes: null, owned }).by(1)), /MyOrbiter can.t place this Prime item/);
+  // The collar not built yet: kept to build it, in the check and the form alike.
+  const unbuilt = run({ recipes: recipes() });
+  assert.match(why(unbuilt.by(1)), /It is kept to build Example Prime Kubrow Collar, which you don't have yet/);
+  assert.deepEqual([unbuilt.now?.free, unbuilt.now?.kept], [0, "it is kept to build Example Prime Kubrow Collar, which you don't have yet"]);
+  // Built: by hand up to what you hold.
+  const built = run({ recipes: recipes(), owned: true });
+  assert.equal(built.by(2).ok, true, why(built.by(2)));
+  assert.match(why(built.by(3)), /You hold 2/);
+  assert.deepEqual([built.now?.free, built.now?.kept], [2, null]);
+  assert.equal(built.auto.ok, false, "nothing automatic: no keep rule");
+  // Built, but something you don't have yet is built from the collar: kept for that.
+  const more = run({ recipes: recipes({ [DUAL]: { c: 0, i: [[ITEM, 2]] } }), owned: true, dual: true });
+  assert.match(why(more.by(1)), /kept to build Example Prime Double Collar/);
+});
