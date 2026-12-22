@@ -299,7 +299,7 @@
   </PageHead>
 
 
-  <p class="dim small floor">Worth selling counts a trade of {advice.minPlat}p or more (set on Prime parts). Sell spares lists only what is at or over its own minimum, Never under, so an arcane between the two is counted here and not listed there.</p>
+  <p class="dim small floor">Worth selling counts a trade of {advice.minPlat}p or more (set under Your rates on Prime parts). Sell spares lists only what is at or over its own minimum, Never under: if that is higher, an arcane in between is counted here and not listed there; if it is lower, nothing is left out that way.</p>
   <!-- The page's modes as tabs (they change the whole page), the filters under them. -->
   <div class="modes"><Tabs bind:value={show} label="Arcanes view" options={[
     { v: "unfinished", label: "Still collecting", title: "Arcanes you haven't maxed (or got enough copies to max)" },

@@ -135,7 +135,6 @@
   const levelRows = $derived(open.filter((r) => r.acq.difficulty === 0));
   const easyRows = $derived(open.filter((r) => r.acq.difficulty >= 1 && r.acq.difficulty <= 2));
 
-
   const columns: Column<MasteryRow>[] = [
     { key: "name", label: "Item", value: (r) => r.name, defaultDesc: false, cell: nameCell, width: "min(19rem, 24%)" },
     // Easiest first; among equally easy things, the one you're closest to having (Saryn with 3 of
