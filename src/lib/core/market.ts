@@ -69,6 +69,8 @@ export interface Me {
   platform?: string | null;
   crossplay?: boolean | null;
   status?: string | null;
+  /** A patron's account (the signed-in profile only): no 100-order or 50-contract limit. */
+  subscription?: boolean | null;
 }
 
 export interface Competitor {

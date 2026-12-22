@@ -9,6 +9,7 @@ import { RivenListsTries, RivenListsWait, rivenListsUsable } from "./core/rivenL
 import { untrack } from "svelte";
 import { packListed, packPrices, startingFor, isAuctionOf, mayBeAuctionOf, sameRiven, myAuctionsList, parseMyAuctions, parseWeeklyRivens, readSavedPrices, tradeUrl, withSaved, type AuctionItem, type MyAuction, type RivenAuction, type RivenMeta, type RivenTrade, type SavedRivenPrices } from "./core/rivens";
 import { errorText } from "./core/errorText";
+import { contractLimitShort, rivenShort } from "./core/tradeRules";
 
 const TTL = 10 * 60_000;
 /** How often the pages read your riven auctions at most (`refreshMine`). */
@@ -371,9 +372,14 @@ class Rivens {
    * Puts a riven up: `buyout` is the price to buy it outright; `starting` the lowest bid taken
    * (the same as the buyout: no bidding, it just sells at that price). `others`: the player's
    * other rivens of its weapon and name (core/rivens.ts, othersLike), so that an auction of one
-   * of them isn't taken for this one.
+   * of them isn't taken for this one. `account`: the player's Mastery Rank when known (a riven
+   * trades only at 8 or more) and whether the warframe.market account is a patron's (no 50-contract
+   * limit), core/tradeRules.ts.
    */
-  async sell(item: AuctionItem, buyout: number, starting: number, note = "", minRep = 0, others: AuctionItem[] = []) {
+  async sell(item: AuctionItem, buyout: number, starting: number, note = "", minRep = 0, others: AuctionItem[] = [], account: { masteryRank?: number | null; patron?: boolean } = {}) {
+    // Nothing is read or sent for a riven the player's rank can't trade.
+    const low = rivenShort(account.masteryRank);
+    if (low) throw new Error(`Not put up: ${low}.`);
     // One Sell at a time per riven, whatever the page does (a form cancelled and opened again
     // while the first create is out): until the first has ended (made, failed, or failed and
     // looked for), a second one can't tell whether the first was made. Marked before anything is
@@ -383,13 +389,13 @@ class Rivens {
     // A create waits in the same queue as searches; the form says so while it does (`searchWait`).
     this.listenForWaits();
     try {
-      await this.put(item, buyout, starting, note, minRep, others);
+      await this.put(item, buyout, starting, note, minRep, others, account.patron === true);
     } finally {
       const at = this.sending.indexOf(item);
       if (at >= 0) this.sending.splice(at, 1);
     }
   }
-  private async put(item: AuctionItem, buyout: number, starting: number, note: string, minRep: number, others: AuctionItem[]) {
+  private async put(item: AuctionItem, buyout: number, starting: number, note: string, minRep: number, others: AuctionItem[], patron: boolean) {
     // What you have up already, read first if it hasn't been, or not in the last half minute (the
     // pages read it only every few minutes): without it, one that timed out but was made can't be
     // told from one that wasn't, and sending again would put the riven up twice; with an old list,
@@ -417,6 +423,10 @@ class Rivens {
     // The same match as the page's "up for sale" mark (core/rivens.ts, auctionOf): weapon and
     // name, unless the auction is exactly another of your rivens of that name and not this one.
     if (list.some((a) => !a.closed && mayBeAuctionOf(a, item, others))) throw new Error("This riven is already up on warframe.market: reprice or close that auction instead");
+    // warframe.market's 50 contracts at once ("Only patrons can have more than 50 auctions."), from
+    // the same fresh list. It holds rivens only, so other contracts up aren't counted.
+    const full = contractLimitShort(list.filter((a) => !a.closed).length, patron);
+    if (full) throw new Error(`Not put up: ${full}.`);
     const before = new Set(list.map((a) => a.id));
     try {
       await market.createAuction({ starting_price: starting, buyout_price: buyout, minimal_reputation: minRep, private: false, note, item });
