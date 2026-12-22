@@ -68,8 +68,14 @@ export function failureWords(message: string, retryIn: number): string {
   return `TennoScope stops as it starts. Its log says: "${message}".${wait}`;
 }
 
-/** TennoScope ended `tries` times in a row soon after starting: MyOrbiter stopped starting it. */
-export function gaveUpWords(tries: number, message: string | null): string {
+/**
+ * TennoScope failed to start or ended soon after starting `tries` times in a row: MyOrbiter stopped
+ * starting it. `startError`: the last of those was a start that never began (an antivirus blocking
+ * the file, a wrong permission), in the system's words; TennoScope's own log has nothing then.
+ */
+export function gaveUpWords(tries: number, message: string | null, startError: string | null = null): string {
+  const again = "Press Start TennoScope in the TennoScope panel to try again.";
+  if (startError) return `TennoScope failed to start or stopped soon after starting ${tries} times in a row, so MyOrbiter has stopped starting it. The last start failed: "${startError}". If an antivirus blocks it, allow it there. ${again}`;
   const why = message ? ` Its log says: "${message}".` : "";
-  return `TennoScope stopped ${tries} times in a row soon after it started, so MyOrbiter has stopped starting it.${why} Press Start in Settings, TennoScope to try again.`;
+  return `TennoScope stopped ${tries} times in a row soon after it started, so MyOrbiter has stopped starting it.${why} ${again}`;
 }

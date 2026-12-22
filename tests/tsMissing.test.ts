@@ -19,15 +19,19 @@ test("the path is named only when the status says the copy is missing", () => {
 test("the message names the path, the antivirus, the quarantine and both ways on", () => {
   const w = missingWords(PATH);
   assert.equal(w, `${MISSING_LEAD} ${PATH}. ${MISSING_TAIL}`);
-  for (const part of [PATH, "antivirus may have removed it", "quarantine", "allow it", "reopen MyOrbiter, or reinstall MyOrbiter"]) assert.ok(w.includes(part), part);
+  for (const part of [PATH, "antivirus may have removed it", "quarantine", "allow it, or reinstall MyOrbiter"]) assert.ok(w.includes(part), part);
+  // A restored copy is found while MyOrbiter runs (companion.rs `find_binary` looks each time): no restart asked for.
+  assert.doesNotMatch(w, /reopen|restart/i);
 });
 
 test("the panel shows the path as selectable text, the old words stay for a build without a copy, and nothing opens a folder", () => {
   const sheet = src("src/lib/TennoscopeSheet.svelte");
-  assert.match(sheet, /\{:else if gone\}\{MISSING_LEAD\} <code class="path">\{gone\}<\/code> \{MISSING_TAIL\}\{:else\}MyOrbiter couldn't find TennoScope\. Set its program in Settings\./);
+  assert.match(sheet, /\{:else if gone\}\{MISSING_LEAD\} <code class="path">\{gone\}<\/code> \{MISSING_TAIL\}\{:else if ts\.status\.custom\}[^{]*<code class="path">\{ts\.status\.custom\}<\/code>[^{]*\{:else\}MyOrbiter couldn't find TennoScope\. Set its program in Settings\./);
   assert.match(sheet, /code\.path \{[^}]*user-select: text/);
   const settings = src("src/lib/SettingsSheet.svelte");
   assert.match(settings, /<span class="dim">Missing:<\/span> \{tsMissing\}\{:else\}<span class="dim">Not found<\/span>/);
+  // A program chosen in Settings that went away while MyOrbiter runs (the status has it, and no program found) is said missing too.
+  assert.match(settings, /\{#if tsStatus\?\.custom\}\{#if !tsStatus\.binary\}<span class="dim">Missing:<\/span> \{\/if\}\{tsStatus\.custom\}/);
   assert.ok(!/@html/.test(sheet + settings));
 });
 

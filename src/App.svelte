@@ -554,7 +554,7 @@
   /** Every sign of why the inventory isn't being read (core/readerFault.ts), as of `now`. */
   const faultSigns = (now: number): FaultSigns => ({
     now,
-    status: ts.status ? { supported: ts.status.supported !== false, running: ts.status.running, binary: ts.status.binary, bundledMissing: missingPath(ts.status), gaveUp: !!ts.status.restart?.gave_up, noReport: ts.status.no_report ?? null, report: ts.report } : null,
+    status: ts.status ? { supported: ts.status.supported !== false, running: ts.status.running, binary: ts.status.binary, bundledMissing: missingPath(ts.status), gaveUp: !!ts.status.restart?.gave_up, noReport: ts.status.no_report ?? null, report: ts.report, ours: ts.status.started_by_myorbiter } : null,
     runningSince: ts.runningSince,
     signedInAt: signedInAt(mission),
     askedAt: ts.syncAskedAt,

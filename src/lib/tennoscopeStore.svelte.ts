@@ -5,6 +5,7 @@
 import { tennoscope, type TennoscopeAccess, type TennoscopeAsk, type TennoscopeStatus } from "./backend";
 import { failureWords, gaveUpWords } from "./core/upkeep";
 import { statusOf } from "./core/tsReport";
+import { unpatchedShown } from "./core/readerFault";
 import { errorText } from "./core/errorText";
 
 class TennoscopeStore {
@@ -23,8 +24,8 @@ class TennoscopeStore {
   pending = $state<TennoscopeAsk | null>(null);
   /** The last Full or Overlay asked for, and when (the first start's access step times it). */
   askedAccess = $state<{ mode: "full" | "overlay"; at: number } | null>(null);
-  /** Start it whenever it isn't running. */
-  launch = true;
+  /** Start it whenever it isn't running (Settings, Start TennoScope with MyOrbiter). The panel says which. */
+  launch = $state(true);
   /**
    * The first start's question is open (FirstRun.svelte): TennoScope isn't started and isn't asked
    * anything until it's answered.
@@ -49,12 +50,12 @@ class TennoscopeStore {
   get report() {
     return this.status?.report ?? null;
   }
-  /** Running, but not the patched build that reports its state. */
+  /** When the last check was, so what waits on time (`unpatched`) is looked at again each check. */
+  private checkedAt = $state(0);
+  /** Running, but not the patched build that reports its state, once it has had time to report (core/readerFault.ts `unpatchedShown`). */
   get unpatched() {
-    // A report that is there but stale, unreadable or out of reach is said as that
-    // (core/readerFault.ts), not as a build that never reports.
-    const why = this.status?.no_report;
-    return this.running && !this.report && (why == null || why === "no_file" || why === "gone");
+    const st = this.status;
+    return unpatchedShown({ now: this.checkedAt, running: this.running, hasReport: !!this.report, noReport: st?.no_report ?? null, runningSince: this.runningSince, ours: !!st?.started_by_myorbiter, bundled: !!st?.bundled });
   }
   /** When TennoScope was first seen running, this run of it (null while it isn't). */
   get runningSince() {
@@ -105,15 +106,17 @@ class TennoscopeStore {
         this.upSince ||= now;
         this.gaveUpShown = false;
       } else this.upSince = 0;
+      this.checkedAt = now;
       if (this.error && this.status?.running && now - this.upSince > 30_000) this.error = null;
       // Stopped again right after a few starts: say why, from its own log; and once MyOrbiter has
-      // stopped starting it, say that (a notice under the bell, App.svelte), once.
+      // stopped starting it, say that (a notice under the bell, App.svelte), once. A start that
+      // never began (the system refused it) has its cause from MyOrbiter's side, not the log.
       const r = this.status?.restart;
       if (!this.status?.running && r && (r.gave_up || r.tries >= 3) && !this.gaveUpShown) {
         const f = await tennoscope.failure(this.dataDir).catch(() => null);
         const why = f && now - f.at < 15 * 60_000 ? f.message : null;
         if (r.gave_up) {
-          this.error = gaveUpWords(r.tries, why);
+          this.error = gaveUpWords(r.tries, why, r.start_error ?? null);
           this.gaveUpShown = true;
         } else if (why) this.error = failureWords(why, r.retry_in_ms ?? 0);
       }

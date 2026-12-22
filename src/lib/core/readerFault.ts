@@ -61,7 +61,7 @@ export interface FaultReport {
 export interface FaultSigns {
   now: number;
   /** TennoScope's status: null before the first look, or outside the desktop app. */
-  status: { supported: boolean; running: boolean; binary: string | null; /** The path of the TennoScope inside MyOrbiter when it is missing (core/tsMissing.ts). */ bundledMissing?: string | null; gaveUp: boolean; noReport: NoReportKind | null; report: FaultReport | null } | null;
+  status: { supported: boolean; running: boolean; binary: string | null; /** The path of the TennoScope inside MyOrbiter when it is missing (core/tsMissing.ts). */ bundledMissing?: string | null; gaveUp: boolean; noReport: NoReportKind | null; report: FaultReport | null; /** The TennoScope running is the one MyOrbiter started. */ ours?: boolean } | null;
   /** When TennoScope was first seen running, this run of it. */
   runningSince: number | null;
   /** When the game's log says the player signed in this session (ms); null when it hasn't. */
@@ -118,6 +118,9 @@ const WORDS: Record<FaultKind, { short: string; words: string; tone: "bad" | "wa
   unknown: { short: "Read failed", words: `TennoScope couldn't read your inventory. Sync again; if it stays, ${REPORT_A_BUG}.`, tone: "bad" },
 };
 
+/** "silent" for the TennoScope MyOrbiter started itself: closing one the player started is no help. */
+const SILENT_OURS = `The TennoScope MyOrbiter started runs but doesn't answer it. If you chose its program in Settings, it may be a build that doesn't talk to MyOrbiter: Settings, TennoScope, Program, Find it uses the one inside MyOrbiter. Otherwise restart MyOrbiter; if it happens again, ${REPORT_A_BUG}.`;
+
 /** Linux, when its limit is what stops TennoScope (the first start's advice, firstStart.ts). */
 const PTRACE_WORDS = "This system only lets a program read another one's memory if it started it, so TennoScope can't read the game. To allow it until you restart, run in a terminal: sudo sysctl kernel.yama.ptrace_scope=0. Then Sync.";
 
@@ -162,7 +165,7 @@ const allReady = (stages: AcquisitionStage[] | undefined) => !!stages?.length &&
 function make(kind: FaultKind, s: FaultSigns, details: string | null = null): ReaderFault {
   const w = WORDS[kind];
   const gone = kind === "no_program" ? s.status?.bundledMissing : null;
-  const words = kind === "not_allowed" && s.ptraceScope ? PTRACE_WORDS : gone ? missingWords(gone) : w.words;
+  const words = kind === "not_allowed" && s.ptraceScope ? PTRACE_WORDS : kind === "silent" && s.status?.ours ? SILENT_OURS : gone ? missingWords(gone) : w.words;
   return { kind, short: gone ? "TennoScope missing" : w.short, words, tone: w.tone, sidebar: !NOT_ON_SIDEBAR.includes(kind), banner: !NO_BANNER.includes(kind), notice: !NO_NOTICE.includes(kind), details: details ? details.slice(0, 300) : null };
 }
 
@@ -209,6 +212,20 @@ export function readerFault(s: FaultSigns): ReaderFault | null {
   }
   if (r.bridge !== BRIDGE) return make("other_version", s);
   return null;
+}
+
+/**
+ * The TennoScope panel's "doesn't talk to MyOrbiter" warning: a TennoScope that runs and gives no
+ * report, as a build that never writes one (no file, or only an old one's) shows, once it has had
+ * `REPORT_GRACE_MS` to write its first (as readerFault waits). Not for the copy inside MyOrbiter
+ * that MyOrbiter started: that is the patched build, and its silence is readerFault's "silent".
+ */
+export function unpatchedShown(s: { now: number; running: boolean; hasReport: boolean; noReport: NoReportKind | null; runningSince: number | null; ours: boolean; bundled: boolean }): boolean {
+  if (!s.running || s.hasReport) return false;
+  // A report that is there but stale, unreadable or out of reach is said as that (readerFault), not as a build that never reports.
+  if (s.noReport != null && s.noReport !== "no_file" && s.noReport !== "gone") return false;
+  if (s.runningSince == null || s.now < s.runningSince + REPORT_GRACE_MS) return false;
+  return !(s.ours && s.bundled);
 }
 
 /**
