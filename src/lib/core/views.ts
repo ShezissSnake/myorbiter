@@ -824,7 +824,6 @@ export interface ArcaneRow {
 export const arcaneRows = perModel(arcaneRowsFresh, () => "", (r: ArcaneRow) => r.unique);
 function arcaneRowsFresh(m: Model): ArcaneRow[] {
   const rows: ArcaneRow[] = [];
-  const seen = new Set<string>();
   const make = (unique: string, item: CatalogItem | undefined, inv: InventoryRow[]) => {
     const name = item?.name ?? inv[0]?.name ?? unique;
     const maxRank = inv.find((r) => r.max_rank)?.max_rank ?? (item?.maxRank && item.maxRank > 0 ? item.maxRank : 5);
@@ -847,7 +846,7 @@ function arcaneRowsFresh(m: Model): ArcaneRow[] {
       name,
       unique,
       type: (item?.type ?? "Arcane").replace(/ Arcane$/, "") || "Arcane",
-      rarity: item?.rarity ?? "",
+      rarity: item?.rarity ?? marketRarity(m, unique),
       maxRank,
       copies,
       needed,
@@ -869,26 +868,64 @@ function arcaneRowsFresh(m: Model): ArcaneRow[] {
       ranks: [...byRank].map(([rank, count]) => ({ rank, count })),
     });
   };
-  // The catalog lists some arcanes under more than one path; one row per name.
-  const byName = new Map<string, { unique: string; item?: CatalogItem; inv: InventoryRow[] }>();
-  const entry = (name: string, unique: string) => {
-    let e = byName.get(name);
-    if (!e) byName.set(name, (e = { unique, inv: [] }));
-    return e;
-  };
+  for (const g of arcaneGroups(m)) make(g.unique, g.item, g.inv);
+  return rows;
+}
+
+interface ArcaneGroup {
+  /** The row's path: the first the catalog lists it under, or its own. */
+  unique: string;
+  item?: CatalogItem;
+  inv: InventoryRow[];
+  /** Every path the row counts the copies of. */
+  paths: string[];
+}
+
+/**
+ * The catalog lists some arcanes under more than one path: one row per name. An arcane the catalog
+ * doesn't list is a row of its own path, unless its name is a listed arcane's (warframe.market's
+ * name for the same item): two new arcanes TennoScope names alike from their paths are two items.
+ */
+const arcaneGroups = perModel(arcaneGroupsFresh, () => "");
+function arcaneGroupsFresh(m: Model): ArcaneGroup[] {
+  const byName = new Map<string, ArcaneGroup>();
+  const seen = new Set<string>();
   for (const item of m.catalogByUnique.values()) {
     if (item.category !== "Arcanes" || !item.name.trim()) continue;
-    const e = entry(item.name, item.uniqueName);
+    let e = byName.get(item.name);
+    if (!e) byName.set(item.name, (e = { unique: item.uniqueName, inv: [], paths: [] }));
     e.item ??= item;
     e.inv.push(...(m.inventoryByBase.get(item.uniqueName) ?? []));
+    e.paths.push(item.uniqueName);
     seen.add(item.uniqueName);
   }
+  const own: ArcaneGroup[] = [];
   for (const [unique, inv] of m.inventoryByBase) {
     if (seen.has(unique) || inv[0].category !== "arcane") continue;
-    entry(inv[0].name, unique).inv.push(...inv);
+    const listed = byName.get(inv[0].name);
+    if (listed) {
+      listed.inv.push(...inv);
+      listed.paths.push(unique);
+    } else own.push({ unique, inv: [...inv], paths: [unique] });
   }
-  for (const e of byName.values()) make(e.unique, e.item, e.inv);
-  return rows;
+  return [...byName.values(), ...own];
+}
+
+/** The arcane row that counts the copies held under a path, for every path an arcane row counts. */
+export const arcaneRowByPath = perModel(arcaneRowByPathFresh, () => "");
+function arcaneRowByPathFresh(m: Model): Map<string, ArcaneRow> {
+  const rows = new Map(arcaneRows(m).map((r) => [r.unique, r]));
+  const out = new Map<string, ArcaneRow>();
+  for (const g of arcaneGroups(m)) {
+    const row = rows.get(g.unique);
+    if (row) for (const p of g.paths) out.set(p, row);
+  }
+  return out;
+}
+
+/** warframe.market's rarity for a mod or arcane the catalog doesn't list (model.ts, marketNamesOf); "" when unknown. */
+function marketRarity(m: Model, unique: string): string {
+  return (!m.catalogByUnique?.has(unique) && m.marketNames?.get(unique)?.rarity) || "";
 }
 
 // ---------------------------------------------------------------- 5. duplicate mods
@@ -1092,7 +1129,7 @@ function modRowsFresh(m: Model): ModRow[] {
       ...(requiem ? { charges: true, usedUp } : {}),
       // The game's own number (TennoScope reads it) beats the catalog's.
       maxRank,
-      rarity: item?.rarity ?? "",
+      rarity: item?.rarity ?? marketRarity(m, unique),
       type: item?.type ?? "",
       // warframe.market pricing it settles it: the catalog marks some it lists as untradable (Turbo Protect).
       tradable: (item?.tradable !== false || price != null) && !STICKER.test(unique),
@@ -1319,6 +1356,7 @@ const STICKER = /\/Upgrades\/Stickers\//;
 export const inventoryRows = perModel(inventoryRowsFresh, () => "", (r: InventoryItem) => r.key);
 function inventoryRowsFresh(m: Model): InventoryItem[] {
   const rows = new Map<string, InventoryItem>();
+  const arcaneAt = arcaneRowByPath(m);
   for (const [unique, inv] of m.inventoryByBase) {
     for (const r of inv) {
       if (r.quantity <= 0) continue;
@@ -1336,7 +1374,11 @@ function inventoryRowsFresh(m: Model): InventoryItem[] {
       // market sells the veiled ones as "Rifle Riven Mod (Veiled)", the unveiled ones by auction.
       const veiled = kind === "mod" && /\/Randomized\/Raw/.test(unique);
       const name = kind === "part" && !built && m.partByName.has(canon) ? canon : veiled ? `${r.name} (Veiled)` : r.name;
-      const key = `${kind}:${name}:${rank ?? ""}`;
+      // A mod by its path, an arcane by the path of the row that counts it (arcaneRows): two new
+      // mods TennoScope names alike from their paths (Sensate Rounds and Sensate Shot are both
+      // "Weapon Tau Damage Mod" until the catalog lists them) are two rows, each with its own spares.
+      // Rivens stay one row by name: the game holds one kind of veiled riven under two paths.
+      const key = `${kind}:${kind === "mod" && !unique.includes("/Randomized/") ? unique : kind === "arcane" ? (arcaneAt.get(unique)?.unique ?? unique) : name}:${rank ?? ""}`;
       const have = rows.get(key);
       if (have) {
         have.quantity += r.quantity;

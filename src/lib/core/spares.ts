@@ -7,7 +7,7 @@ import { craftVariantOf, findItem, type MarketIndex } from "./market";
 import { copyValue } from "./vosfor";
 import { idOf, perModel } from "./memo";
 import { dropsVersion } from "./drops";
-import { arcaneRows, inventoryRows, MASTERY_CATEGORIES, modRows, modSpares, partNeeded, partRows, relicRows, saveForSets, savedLine, saveSource, setRows, setSaves, worthSaving, type SaveForSets, type SetSave, type InventoryItem, type InventoryKind, type RelicRow, type SetRow } from "./views";
+import { arcaneRowByPath, inventoryRows, MASTERY_CATEGORIES, modRows, modSpares, partNeeded, partRows, relicRows, saveForSets, savedLine, saveSource, setRows, setSaves, worthSaving, type SaveForSets, type SetSave, type InventoryItem, type InventoryKind, type RelicRow, type SetRow } from "./views";
 import { expectedBest } from "./advice";
 import { isResource } from "./collection";
 import { BARO } from "./relicKinds";
@@ -374,9 +374,10 @@ function spareRowsFresh(m: Model, index: MarketIndex | null = null, sell: SellCh
   const save = saveForSets(sell, platPerDucat, drops);
   const parts = new Map(partRows(m, save).map((p) => [p.name, p]));
   const modList = modRows(m);
-  const modKept = new Map(modList.filter((r) => r.keptFor).map((r) => [r.name, r.keptFor!]));
-  const mods = new Map(modList.map((r) => [r.name, new Map(modSpares(r).map((x) => [x.rank, x.count]))]));
-  const arcanes = new Map(arcaneRows(m).map((a) => [a.name, a]));
+  // By path: two mods or arcanes can share a name (new ones TennoScope names from their paths).
+  const modKept = new Map(modList.filter((r) => r.keptFor).map((r) => [r.unique, r.keptFor!]));
+  const mods = new Map(modList.map((r) => [r.unique, new Map(modSpares(r).map((x) => [x.rank, x.count]))]));
+  const arcanes = arcaneRowByPath(m);
   // A choice missing (rules made before it existed) reads as the usual one.
   const relics = relicChoicesOf(relicsIn);
   const relicKeep = relicsYouNeed(m);
@@ -458,11 +459,11 @@ function spareRowsFresh(m: Model, index: MarketIndex | null = null, sell: SellCh
       keep = sell.veiledRivens ? 0 : r.quantity;
       why = sell.veiledRivens ? "Veiled rivens all count as spare: unveil any you'd rather roll yourself first" : "You keep veiled rivens (Sell spares, Sell veiled rivens)";
     } else if (r.kind === "mod") {
-      const spare = mods.get(r.name)?.get(r.rank ?? 0) ?? 0;
+      const spare = mods.get(r.unique)?.get(r.rank ?? 0) ?? 0;
       keep = r.quantity - spare;
-      why = keep ? (mods.get(r.name) && modKept.get(r.name)) || "Your best copy and one to give away" : "";
+      why = keep ? (mods.get(r.unique) && modKept.get(r.unique)) || "Your best copy and one to give away" : "";
     } else if (r.kind === "arcane") {
-      const a = arcanes.get(r.name);
+      const a = arcanes.get(r.unique);
       const spare = !a ? 0 : r.rank != null && r.rank >= a.maxRank ? a.extraMaxed : r.rank === 0 ? Math.min(r.quantity, a.unranked, a.spare) : 0;
       keep = r.quantity - spare;
       why = keep ? (a?.complete ? "Your maxed copy" : `Toward a maxed one (${a?.copies ?? 0}/${a?.needed ?? 21})`) : "";
