@@ -21,8 +21,14 @@ export interface TradeSale {
   count: number;
   /** A relic's refinement, when the trade names it ("[Radiant]"); null otherwise (the log names no other variant). */
   subtype: string | null;
-  /** Platinum for each copy, from what you received. */
+  /** Platinum for each copy, from what you received, in whole platinum (rounded down; see `extra`). */
   platinumEach: number;
+  /**
+   * How many of the copies went for one platinum more than `platinumEach`, so the line's copies add
+   * up to its share of what was received, and the trade's lines to all of it (shareOut). None: all
+   * at `platinumEach`.
+   */
+  extra?: number;
   /** Your listing it sold from, if you had one. */
   order: MyOrder | null;
   /** A riven (the game's `RIVEN RANK` tag): never a listing's; its auction is decided apart (core/rivenSold.ts). */
@@ -63,8 +69,12 @@ export function salesFromTrade(t: Trade, orders: MyOrder[], index: MarketIndex, 
     return { name: it?.name ?? x.name, rank: x.rank, count: x.count, subtype, platinumEach: 0, order, ...(x.riven ? { riven: true } : {}) };
   });
   const weights = sales.every((s) => s.order) ? sales.map((s) => s.order!.platinum * s.count) : sales.map((s) => s.count);
-  const total = weights.reduce((a, b) => a + b, 0) || 1;
-  sales.forEach((s, i) => (s.platinumEach = Math.round((t.platinum_received * weights[i]) / total / s.count)));
+  shareOut(t.platinum_received, weights).forEach((share, i) => {
+    const s = sales[i];
+    s.platinumEach = Math.floor(share / s.count);
+    const extra = share - s.platinumEach * s.count;
+    if (extra > 0) s.extra = extra;
+  });
   // Paid far from the listings' prices (under half, over double): likely another copy than the
   // one listed (an unranked mod for your maxed listing), so the listings are left alone. Only
   // when every item was listed: otherwise the platinum was shared out evenly, not by price.
@@ -73,6 +83,36 @@ export function salesFromTrade(t: Trade, orders: MyOrder[], index: MarketIndex, 
     if (t.platinum_received * 2 < asked || t.platinum_received > asked * 2) for (const s of sales) s.order = null;
   }
   return sales;
+}
+
+/**
+ * `total` whole platinum shared out by `weights`, in whole platinum that add up to it exactly: each
+ * share rounded down, and the platinum left over given one at a time to the largest remainders
+ * (the first of equal ones). All weights 0: shared evenly.
+ */
+export function shareOut(total: number, weights: number[]): number[] {
+  if (!weights.length) return [];
+  const w = weights.some((x) => x > 0) ? weights : weights.map(() => 1);
+  const sum = w.reduce((a, b) => a + b, 0);
+  const exact = w.map((x) => (total * x) / sum);
+  const out = exact.map(Math.floor);
+  let left = total - out.reduce((a, b) => a + b, 0);
+  const order = exact.map((x, i) => ({ i, r: x - Math.floor(x) })).sort((a, b) => b.r - a.r || a.i - b.i);
+  for (let k = 0; left > 0 && order.length; k = (k + 1) % order.length, left--) out[order[k].i]++;
+  return out;
+}
+
+/**
+ * A line's logged copies as sales: `sale`'s copies at its price, `extra` of them (at most) at one
+ * platinum more (TradeSale's `extra`), so they add up to the line's share. One sale when they all
+ * go at one price, else two: the first keeps what the marking records (`lowered`, `unmarked`).
+ */
+export function linePriced(sale: Sale, extra = 0): Sale[] {
+  const hi = Math.max(0, Math.min(extra, sale.quantity));
+  if (!hi) return [sale];
+  if (hi === sale.quantity) return [{ ...sale, platinum: sale.platinum + 1 }];
+  const more: Sale = { at: sale.at, item: sale.item, rank: sale.rank, quantity: hi, platinum: sale.platinum + 1, ...(sale.trade ? { trade: sale.trade } : {}) };
+  return [{ ...sale, quantity: sale.quantity - hi }, more];
 }
 
 const REFINEMENT = /\s*[[(]?\b(Intact|Exceptional|Flawless|Radiant)\b[\])]?/i;
@@ -270,9 +310,11 @@ export async function markTrades(trades: Trade[], session: number | null, io: Tr
             // answer (a quit) hold it, told at the next start as unclear (pendingAtStart).
             const from = s.order ? (io.orders().find((o) => o.id === s.order!.id)?.quantity ?? 0) : 0;
             const sale = tradeLineSale({ at, name: s.name, rank: s.rank, subtype: s.subtype, left: placed.left, platinumEach: s.platinumEach, key, order: s.order, marked: 0, now: io.now(), ...(s.order ? { pending: true, unclear: { from, at: io.now() } } : {}) });
-            io.setSales([sale, ...io.sales()].slice(0, 2000));
+            // Whole platinum each, adding up to the line's share (linePriced): the first carries the marking.
+            const priced = linePriced(sale, s.extra);
+            io.setSales([...priced, ...io.sales()].slice(0, 2000));
             lines.push({ name: s.name, rank: s.rank, count: s.count, outcome: s.riven ? "riven" : "not listed" });
-            if (s.order) toMark.push({ line: lines.length - 1, s, left: placed.left, at, logged: io.sales()[0] });
+            if (s.order) toMark.push({ line: lines.length - 1, s, left: placed.left, at, logged: priced[0] });
             else done++;
           }
         }
