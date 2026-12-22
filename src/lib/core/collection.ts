@@ -34,6 +34,9 @@ const GROUP_OF: Record<string, Group> = {
   Misc: "other",
 };
 
+/** Catalog categories that are never in the Codex, whatever an entry says. */
+const NOT_CODEX = new Set(["Mods", "Arcanes"]);
+
 /** The Codex category an item's catalog category falls in ("Arch-Gun" → archwing); null outside them. */
 export const groupOf = (category: string): Group | null => GROUP_OF[category] ?? null;
 
@@ -43,10 +46,11 @@ const PLEXUS = "/Lotus/Types/Game/CrewShip/RailJack/DefaultHarness";
 /**
  * The Codex categories an item counts in, its own first: a kitgun chamber is a Primary and a
  * Secondary (the game masters it once, so totals count it once); amps (Sirocco too) and K-Drive
- * boards have their own; companion weapons and the Plexus go with Companions. Empty outside the
- * Codex (mods, resources).
+ * boards have their own; companion weapons and the Plexus go with Companions. A masterable item of
+ * a category the game adds goes in Other rather than nowhere. Empty outside the Codex (mods,
+ * resources).
  */
-export function groupsOf(item: { uniqueName: string; category: string; type?: string; productCategory?: string }): Group[] {
+export function groupsOf(item: { uniqueName: string; category: string; type?: string; productCategory?: string; masterable?: boolean }): Group[] {
   const family = familyOf(item.uniqueName);
   if (family) return family.groups;
   if (item.productCategory === "OperatorAmps" || item.type === "Amp") return ["amps"];
@@ -54,7 +58,7 @@ export function groupsOf(item: { uniqueName: string; category: string; type?: st
   if (item.productCategory === "SentinelWeapons" || item.type === "Companion Weapon") return ["companions"];
   if (item.uniqueName === PLEXUS || item.type === "Plexus") return ["companions"];
   const g = GROUP_OF[item.category];
-  return g ? [g] : [];
+  return g ? [g] : item.masterable && !NOT_CODEX.has(item.category) ? ["other"] : [];
 }
 
 /** What a modular part is, in the Foundry's words: "Kitgun chamber", "Zaw strike", "MOA"; null for anything else. */

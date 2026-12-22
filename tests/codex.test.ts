@@ -71,3 +71,14 @@ test("a few names, then how many more", () => {
   assert.equal(someNames(["Gauss", "Lavos", "Ash", "Mesa"]), "Gauss, Lavos +2");
   assert.equal(someNames(["Gauss", "Lavos", "Ash"], 1), "Gauss +2");
 });
+
+test("a masterable item of a category the game adds counts under Other; mods, arcanes and resources still don't", async () => {
+  const { groupsOf } = await import("../src/lib/core/collection");
+  const { masteryRows } = await import("../src/lib/core/views");
+  const base = bundle([]);
+  const m = buildModel({ ...base, catalog: [...base.catalog, item("/N/Glider", "Example Glider", "Gliders"), item("/N/Mod", "Odd Mod", "Mods"), item("/N/Arc", "Odd Arcane", "Arcanes")] } as Bundle);
+  assert.equal(codexRings(m).find((r) => r.group === "other")?.total, 1);
+  assert.equal(masteryRows(m).find((r) => r.name === "Example Glider")?.category, "Other");
+  assert.deepEqual(groupsOf({ uniqueName: "/N/Mod", category: "Mods", masterable: true }), []);
+  assert.deepEqual(groupsOf({ uniqueName: "/N/Res", category: "Gliders", masterable: false }), []);
+});

@@ -20,6 +20,8 @@
   import { reveal } from "../motion";
   import { fissuresOutOfDate, type WorldRead } from "../core/worldAge";
   import { checkedWhen } from "../core/timers";
+  // Only an era with relics of its own goes to Relics: not Omnia, nor a tier the game adds.
+  import { ERAS } from "../core/model";
 
   type Pick = { name: string; refinement: string; held: string; plat: number; radiant: number };
   /** Your best relic for the era, and the next ones (`more`) behind a click. */
@@ -87,7 +89,7 @@
       {@const sv = saving(e.era)}
       <section class="era era-wash" style:--tint={eraTint(e.era)}>
         <header>
-          {#if onera && e.era !== "Omnia"}<button class="name go" title="Your {e.era} relics, on Relics" onclick={() => onera(e.era)}><GameIcon name={eraIcon(e.era)} size={22} /><b class="mark">{e.era}</b></button>
+          {#if onera && (ERAS as readonly string[]).includes(e.era)}<button class="name go" title="Your {e.era} relics, on Relics" onclick={() => onera(e.era)}><GameIcon name={eraIcon(e.era)} size={22} /><b class="mark">{e.era}</b></button>
           {:else}<span class="name"><GameIcon name={eraIcon(e.era)} size={22} /><b class="mark">{e.era}</b></span>{/if}
           <span class="dim small">{e.list.length}</span>
           {#if sv}<span class="saving" title="Your {some(sv.relics)} drop{sv.relics.length === 1 ? 's' : ''} a part still missing from {some(sv.sets.map((x) => `the ${x} Set`), 6)}, which your loose parts are waiting for (Sets → Saving up)">{sv.sets.length === 1 ? `for ${sv.sets[0]}` : `${sv.sets.length} sets`}</span>{/if}
