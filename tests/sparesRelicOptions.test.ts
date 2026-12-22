@@ -369,9 +369,12 @@ test("the store's relic choices: the saved ones only while Settings and the mark
   } finally {
     mkt.platform = was;
   }
-  // The plan's own calls name the platform the same way.
+  // The plan's own calls name the platform the same way: both (Plan, and Apply's check) take their
+  // context from the one helper that names it.
   const store = readFileSync(new URL("../src/lib/marketStore.svelte.ts", import.meta.url), "utf8");
-  assert.equal(store.match(/bulkPlan\(\{[^\n]*platform: this\.marketPlatform\(\) \}/g)?.length, 2);
+  assert.equal(store.match(/bulkPlan\(/g)?.length, 2);
+  assert.equal(store.match(/bulkPlan\(this\.bulkContext\(/g)?.length, 2);
+  assert.match(store, /private bulkContext\([^\n]*\{\n\s*return \{[^\n]*platform: this\.marketPlatform\(\)/);
 });
 
 test("the Relics row's summary reads the choices as the plan does: a value that isn't true or false is the usual one", () => {

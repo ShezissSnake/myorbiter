@@ -86,7 +86,7 @@ test("where a mod or arcane is got: its drop, or its family's source, and nothin
     if (c.category !== "Mods" && c.category !== "Arcanes") continue;
     const w = whereFrom(c);
     if (c.category === "Arcanes" && !(c.drops ?? []).length) assert.equal(w, null, `${c.name}: an arcane with no drop names no source`);
-    if (w && !(c.drops ?? []).length) assert.match(w, /^(Primed|Umbral|Galvanized|Corrupted|An augment|A Drift|A Nightwave|Conclave)/i, `${c.name}: ${w}`);
+    if (w && !(c.drops ?? []).length) assert.match(w, /^(Primed|A Daily Tribute|Umbral|Galvanized|Corrupted|An augment|A Drift|A Nightwave|Conclave)/i, `${c.name}: ${w}`);
     // Without a drop, a family whose source the app doesn't know names none.
     if (!(c.drops ?? []).length) assert.doesNotMatch(w ?? "", /riven|amalgam|archon|sacrificial/i, `${c.name}: ${w}`);
   }
@@ -103,6 +103,18 @@ test("a missing mod says where it is got, or that no source is known, beside its
   assert.equal(line("Vitality").how, "No source known to MyOrbiter; about 3 platinum on warframe.market.");
   assert.equal(line("Primed Flow").how, "Primed, from Baro Ki'Teer; or about 210 platinum on warframe.market.");
   assert.match(line("Arcane Energize").how ?? "", /^Drops from Eidolon Hydrolyst/);
+});
+
+test("the Daily Tribute's Primed mods are not Baro's: their source is the Daily Tribute, with no price", () => {
+  const flow = named("Primed Flow");
+  const fury = { ...flow, uniqueName: "/Lotus/Upgrades/Mods/Melee/PrimedFuryTest", name: "Primed Fury" };
+  const bundle: Bundle = { observed_at: null, inventory: [row(P.rhino, "Rhino", "warframe", 1)], catalog: [...CATALOG, fury, flow], relics: [], prices: { prices: { "Primed Fury": 99, "Primed Flow": 210 } } };
+  const m = buildModel(bundle, undefined, null, null, null, null, []);
+  const r = missing(build(P.rhino, [fury.uniqueName, flow.uniqueName]), m);
+  const line = (n: string) => r.lines.find((l) => l.name === n)!;
+  assert.equal(whereFrom(fury), "A Daily Tribute reward (enough days logged in), not tradable");
+  assert.equal(line("Primed Fury").how, "A Daily Tribute reward (enough days logged in), not tradable.");
+  assert.equal(line("Primed Flow").how, "Primed, from Baro Ki'Teer; or about 210 platinum on warframe.market.");
 });
 
 // ---------------------------------------------------------------- your builds

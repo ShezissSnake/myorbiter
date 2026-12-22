@@ -1091,6 +1091,10 @@ pub struct Profile {
     pub platform: Option<String>,
     #[serde(default)]
     pub crossplay: Option<bool>,
+    /// A patron's account (`subscription` on `/v2/me`, warframe.market's private profile): no
+    /// 100-order limit. Absent: an ordinary account.
+    #[serde(default)]
+    pub subscription: Option<bool>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1741,6 +1745,15 @@ mod tests {
         let v: serde_json::Value = serde_json::from_str(r#"{"apiVersion":"0.25.0","data":{"id":"aaaaaaaaaaaaaaaaaaaaaaaa","role":"user","tier":"none","ingameName":"Seller1","slug":"seller1","about":"<p>x</p>","reputation":15,"masteryRank":0,"status":"offline","platform":"pc","crossplay":true,"locale":"en"}}"#).unwrap();
         let u: MarketUser = serde_json::from_value(v["data"].clone()).unwrap();
         assert_eq!(u, MarketUser { ingame_name: "Seller1".into(), slug: "seller1".into(), reputation: 15, status: Some("offline".into()) });
+    }
+    #[test]
+    fn reads_whether_the_signed_in_account_is_a_patron() {
+        let me = |extra: &str| profile_of(serde_json::from_str(&format!(r#"{{"apiVersion":"0.25.0","data":{{"id":"aaaaaaaaaaaaaaaaaaaaaaaa","role":"user","tier":"none","ingameName":"ExamplePlayer","slug":"exampleplayer","status":"ingame","platform":"pc","crossplay":true{extra}}}}}"#)).unwrap()).unwrap();
+        assert_eq!(me(r#","subscription":true"#).subscription, Some(true));
+        assert_eq!(me(r#","subscription":false"#).subscription, Some(false));
+        assert_eq!(me("").subscription, None, "an answer without the field is an ordinary account");
+        // Handed to the page under the same name.
+        assert_eq!(serde_json::to_value(me(r#","subscription":true"#)).unwrap()["subscription"], true);
     }
 
     #[test]

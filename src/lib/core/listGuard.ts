@@ -5,7 +5,8 @@
 // doesn't, and writes the line it returns to the log.
 import { KIND_LABEL, ducatWorth, ducatsBeat, freeToList, kindOfItem, neverHeld, neverNames, neverWhy, platToBeat, provenSpare, type Listed, type SpareContext } from "./bulk";
 import { heldFor, type MarketItem } from "./market";
-import type { Model } from "./model";
+import { baseId, type Model } from "./model";
+import { legendaryArcaneShort, rivenShort } from "./tradeRules";
 
 /** The refusal for something on the never-sell list, after "Didn't list Khra R0: ". */
 export const NEVER_SOLD_REFUSAL = "it's on your never-sell list (Sell spares). Sell again takes it off the list, then it can be listed";
@@ -195,6 +196,23 @@ export function ducatRefusal(c: SpareContext, it: MarketItem, platinum: number |
   return `at ${platinum}p it's ${platinum <= worth ? "worth less than" : "too close to"} its ducats (~${round1(worth)}p to you at ${c.advice.platPerDucat}p a ducat; it needs ${Math.ceil(platToBeat(worth) - 1e-9)}p or more)`;
 }
 
+/** A Legendary arcane: by the catalog's rarity, else warframe.market's tag. */
+function legendaryArcane(m: Model, it: MarketItem): boolean {
+  if (!it.tags?.includes("arcane_enhancement")) return false;
+  const rarity = it.gameRef ? m.catalogByUnique?.get(baseId(it.gameRef))?.rarity : undefined;
+  return rarity ? rarity.toLowerCase() === "legendary" : !!it.tags.includes("legendary");
+}
+
+/**
+ * Something your known Mastery Rank can't trade yet: a Legendary arcane under 11, a veiled riven
+ * under 8 (the wiki's Trading page). Why, after "Didn't list …: ", or null.
+ */
+export function rankRefusal(c: Pick<SpareContext, "model" | "masteryRank">, it: MarketItem): string | null {
+  if (c.masteryRank == null) return null;
+  if (/ Riven Mod \(Veiled\)$/.test(it.name)) return rivenShort(c.masteryRank);
+  return legendaryArcane(c.model, it) ? legendaryArcaneShort(c.masteryRank) : null;
+}
+
 /** A price under the minimum: why, after "Didn't list Khra R0: ", or null. */
 export function minimumRefusal(platinum: number | null, minimum: number | null | undefined): string | null {
   if (platinum == null || minimum == null || platinum >= minimum) return null;
@@ -224,6 +242,9 @@ export function guardListing(c: GuardContext, r: GuardRequest): GuardResult {
   // A part on the list holds back the sets it goes into, and a set its parts.
   const never = neverHeld(c.rules, c.model, c.index, r.item);
   if (never) return refuse(never.self ? NEVER_SOLD_REFUSAL : neverAcrossRefusal(neverWhy(never), neverNames(never)));
+  // Not tradable at your Mastery Rank, asked for by hand or not, inventory or none.
+  const rank = rankRefusal(c, r.item);
+  if (rank) return refuse(rank);
   // Never under the minimum, typed in by hand or not, inventory or none.
   const cheap = minimumRefusal(r.platinum, r.minimum);
   if (cheap) return refuse(cheap);
