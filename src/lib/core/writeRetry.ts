@@ -8,8 +8,8 @@ export const RETRIES = 5;
 export interface WriteRetry {
   /** A write of `key` failed: `again` runs later (1 s, 2 s, 4 s…), or false when its tries are spent. */
   failed(key: string, again: () => void): boolean;
-  /** A write went through: the count starts again. */
-  ok(): void;
+  /** A write of `key` went through: its count starts again (another key's is left as it is). */
+  ok(key: string): void;
 }
 
 /**
@@ -29,7 +29,8 @@ export function writeRetry(later: (f: () => void, ms: number) => unknown = setTi
       later(again, 1000 * 2 ** tries++);
       return true;
     },
-    ok() {
+    ok(k) {
+      if (k !== key) return;
       key = null;
       tries = 0;
     },

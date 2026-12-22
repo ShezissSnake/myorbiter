@@ -453,6 +453,8 @@
       const text = JSON.stringify(next);
       if (text !== missionText) {
         missionText = text;
+        // The reward screen closed: the next screen is told whatever its cards (core/rewardNotice.ts).
+        if (mission?.reward_screen_open && !next?.reward_screen_open) toldScreen = null;
         mission = next;
       }
       missionError = null;
@@ -821,6 +823,7 @@
       if (next?.at !== screenCards?.at || next?.cards.join("|") !== screenCards?.cards.join("|") || JSON.stringify(next?.prices ?? {}) !== JSON.stringify(screenCards?.prices ?? {})) screenCards = next;
     } catch {
       // No file, or TennoScope isn't patched: the pool ranking still works.
+      cardsTrouble = null;
     } finally {
       cardsPolling = false;
     }
@@ -859,7 +862,7 @@
     if (key === lastWritten) return;
     lastWritten = key;
     writeRewardPick(file).then(
-      () => pickRetries.ok(),
+      () => pickRetries.ok(key),
       (e) => {
         console.error("writing the reward pick failed", e);
         if (lastWritten === key) lastWritten = "";

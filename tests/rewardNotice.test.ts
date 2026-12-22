@@ -3,8 +3,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { alreadyTold, rewardNotice, theCards } from "../src/lib/core/rewardNotice";
-import { SAME_SCREEN_MS } from "../src/lib/core/relicRuns";
+import { SAME_TELL_MS, alreadyTold, rewardNotice, theCards } from "../src/lib/core/rewardNotice";
 import { writeRetry, RETRIES } from "../src/lib/core/writeRetry";
 import { scoreCards, type PickCard } from "../src/lib/core/pick";
 import { buildModel } from "../src/lib/core/model";
@@ -20,13 +19,38 @@ test("a screen read again under a new time is the screen already told: no second
   assert.equal(alreadyTold(told, AT + 4_000, [...SCREEN].reverse()), true, "in another order");
   assert.equal(alreadyTold(told, AT + 4_000, SCREEN.slice(0, 3)), true, "a card fewer (one read badly)");
   assert.equal(alreadyTold({ at: AT, cards: SCREEN.slice(0, 3) }, AT + 4_000, SCREEN), true, "a card more");
+  // A partial reading inside the fuller one, duplicates and all, either way round.
+  const dup = ["Forma Blueprint", "Forma Blueprint", "Lex Prime Receiver", "Boar Prime Stock"];
+  assert.equal(alreadyTold({ at: AT, cards: dup }, AT + 3_000, ["Forma Blueprint", "Forma Blueprint", "Boar Prime Stock"]), true, "two Formas of two, one card unread");
+  assert.equal(alreadyTold({ at: AT, cards: ["Forma Blueprint", "Lex Prime Receiver"] }, AT + 3_000, dup), true, "the fuller reading after a partial one");
+  assert.equal(SAME_TELL_MS, 20_000, "the window: a screen stays up 15 s, re-read on TennoScope's own clock");
 });
 
 test("the next screen is told, whether its cards differ or it comes later", () => {
   const told = { at: AT, cards: SCREEN };
   assert.equal(alreadyTold(told, AT + 30_000, ["Forma Blueprint", "Akstiletto Prime Barrel", "Rhino Prime Systems Blueprint", "Lex Prime Receiver"]), false, "a quick fissure: other cards close in time");
-  assert.equal(alreadyTold(told, AT + SAME_SCREEN_MS, SCREEN), false, "the same cards a run later");
-  assert.equal(alreadyTold(told, AT - SAME_SCREEN_MS, SCREEN), false, "nor the clock set back that far");
+  assert.equal(alreadyTold(told, AT + SAME_TELL_MS, SCREEN), false, "the same cards later than a screen stays up");
+  assert.equal(alreadyTold(told, AT - SAME_TELL_MS, SCREEN), false, "nor the clock set back that far");
+});
+
+test("radshare screens of one relic, with overlapping or repeated cards, are each told", () => {
+  // Every card from one six-reward table: the next screen's cards overlap the last one's.
+  const one = ["Forma Blueprint", "Lex Prime Receiver", "Boar Prime Stock", "Rhino Prime Systems Blueprint"];
+  const told = { at: AT, cards: one };
+  assert.equal(alreadyTold(told, AT + 30_000, ["Forma Blueprint", "Forma Blueprint", "Lex Prime Receiver", "Lex Prime Receiver"]), false, "duplicates count: two Formas aren't inside one");
+  assert.equal(alreadyTold(told, AT + 8_000, ["Forma Blueprint", "Forma Blueprint", "Forma Blueprint", "Forma Blueprint"]), false, "four Formas, even soon after");
+  assert.equal(alreadyTold(told, AT + 30_000, ["Forma Blueprint", "Lex Prime Receiver", "Boar Prime Stock", "Akstiletto Prime Barrel"]), false, "three cards shared, one other");
+  assert.equal(alreadyTold(told, AT + 30_000, one), false, "the very same four, 30 s later: the next screen");
+  assert.equal(alreadyTold(told, AT + 30_000, one.slice(0, 2)), false, "a partial reading 30 s later: the next screen");
+});
+
+test("the page forgets the told screen when the game's log says the reward screen closed", () => {
+  const app = readFileSync(new URL("../src/App.svelte", import.meta.url), "utf8");
+  const poll = app.slice(app.indexOf("async function pollMissionNow()"), app.indexOf("let foundry = $state.raw"));
+  assert.match(poll, /if \(mission\?\.reward_screen_open && !next\?\.reward_screen_open\) toldScreen = null;\s*\n\s*mission = next;/);
+  // A rejected read of the cards leaves no old trouble on the page.
+  const cards = app.slice(app.indexOf("async function pollCardsNow()"), app.indexOf("let lastWritten"));
+  assert.match(cards, /\} catch \{[^}]*cardsTrouble = null;/);
 });
 
 const card = (name: string, extra: Partial<PickCard> = {}): PickCard => ({ name, price: null, ducats: 0, needed: false, neededFor: null, set: 0, setName: null, marks: { plat: 0, needed: 0, ducats: 0, set: 0 }, score: 0, reasons: [], ...extra }) as PickCard;
@@ -58,7 +82,12 @@ test("a failed write is tried again 5 times; the next thing written gets its own
   assert.deepEqual(waits, [1000, 2000, 4000, 8000, 16000]);
   assert.equal(r.failed("screen 2", () => {}), true, "the next screen's pick is tried again");
   assert.equal(waits.at(-1), 1000, "from the start");
-  r.ok();
-  assert.equal(r.failed("screen 2", () => {}), true, "after a write went through, again from the start");
+  r.failed("screen 2", () => {});
+  assert.equal(waits.at(-1), 2000);
+  r.ok("screen 1");
+  r.failed("screen 2", () => {});
+  assert.equal(waits.at(-1), 4000, "an older pick landing late doesn't reset the newer one's count");
+  r.ok("screen 2");
+  assert.equal(r.failed("screen 2", () => {}), true, "after its write went through, again from the start");
   assert.equal(waits.at(-1), 1000);
 });

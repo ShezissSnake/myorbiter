@@ -68,11 +68,35 @@ pub struct ScreenCards {
     pub prices: std::collections::BTreeMap<String, u32>,
 }
 
-/// The card file as TennoScope wrote it, or why it can't be read (serde's message for one that
-/// doesn't parse: half written, or a shape this MyOrbiter doesn't know).
-pub fn read_cards_in(dir: &Path) -> Result<ScreenCards, String> {
-    let text = fs::read_to_string(dir.join(CARDS_FILE)).map_err(|e| e.to_string())?;
-    serde_json::from_str(&text).map_err(|e| e.to_string())
+/// Why the card file can't be had: it can't be read at all (no permission, a folder in its place,
+/// not text), or it doesn't parse (half written, or a shape this MyOrbiter doesn't know).
+#[derive(Debug, Clone, PartialEq)]
+pub enum CardsError {
+    Read(String),
+    Parse(String),
+}
+
+/// The most of serde's message the page shows: it can quote the file's own strings at any length.
+pub const PARSE_WHY_CHARS: usize = 120;
+
+impl CardsError {
+    /// What the page says, once the file stayed this way for a poll.
+    pub fn trouble(&self) -> String {
+        match self {
+            CardsError::Read(why) => format!("MyOrbiter can't open the cards TennoScope wrote ({CARDS_FILE}: {why})."),
+            CardsError::Parse(why) => {
+                let short: String = why.chars().take(PARSE_WHY_CHARS).collect();
+                let more = if why.chars().count() > PARSE_WHY_CHARS { "…" } else { "" };
+                format!("MyOrbiter can't read the cards TennoScope wrote ({CARDS_FILE}: {short}{more}). A TennoScope of another version may write them differently.")
+            }
+        }
+    }
+}
+
+/// The card file as TennoScope wrote it, or why it can't be had.
+pub fn read_cards_in(dir: &Path) -> Result<ScreenCards, CardsError> {
+    let text = fs::read_to_string(dir.join(CARDS_FILE)).map_err(|e| CardsError::Read(e.to_string()))?;
+    serde_json::from_str(&text).map_err(|e| CardsError::Parse(e.to_string()))
 }
 
 /// Said on the page when there's nowhere private for the shared files (`runtime_dir`).
@@ -94,7 +118,7 @@ type Stamp = (u64, std::time::SystemTime);
 pub struct CardsKept {
     stamp: Option<Stamp>,
     cards: Option<ScreenCards>,
-    bad: Option<(Stamp, String)>,
+    bad: Option<(Stamp, CardsError)>,
 }
 
 /// The cards in `dir`: read with `read` (`read_cards_in`) only when the file's size or time changed
@@ -102,7 +126,7 @@ pub struct CardsKept {
 /// of the last good read the first time (TennoScope part way through a write: the page keeps the
 /// cards rather than blanking them for a poll), and is read again once it changes. Seen unchanged
 /// on a later poll, it isn't half written: no cards, and why.
-pub fn read_cards_kept(dir: &Path, kept: &mut CardsKept, read: impl FnOnce(&Path) -> Result<ScreenCards, String>) -> CardsPoll {
+pub fn read_cards_kept(dir: &Path, kept: &mut CardsKept, read: impl FnOnce(&Path) -> Result<ScreenCards, CardsError>) -> CardsPoll {
     let stamp = fs::metadata(dir.join(CARDS_FILE)).ok().and_then(|m| Some((m.len(), m.modified().ok()?)));
     let Some(stamp) = stamp else {
         *kept = CardsKept::default();
@@ -113,7 +137,7 @@ pub fn read_cards_kept(dir: &Path, kept: &mut CardsKept, read: impl FnOnce(&Path
     }
     if let Some((bad, why)) = &kept.bad {
         if *bad == stamp {
-            return CardsPoll { cards: None, trouble: Some(format!("MyOrbiter can't read the cards TennoScope wrote ({CARDS_FILE}: {why}). A TennoScope of another version may write them differently.")) };
+            return CardsPoll { cards: None, trouble: Some(why.trouble()) };
         }
     }
     match read(dir) {
@@ -399,11 +423,47 @@ mod tests {
         let again = read_cards_kept(&dir, &mut kept, |d| { reads += 1; read_cards_in(d) });
         assert_eq!((again.cards, reads), (None, 0), "unchanged: not read again, and no cards");
         let why = again.trouble.expect("said why");
-        assert!(why.contains(CARDS_FILE) && why.contains("invalid type"), "{why}");
+        assert!(why.contains(CARDS_FILE) && why.contains("invalid type") && why.contains("another version"), "{why}");
         // Written again in a shape it knows: read, and nothing wrong.
         fs::write(dir.join(CARDS_FILE), r#"{"at": 8, "cards": ["Forma Blueprint"]}"#).unwrap();
         let ok = read_cards_kept(&dir, &mut kept, read_cards_in);
         assert_eq!((ok.cards.map(|c| c.at), ok.trouble), (Some(8), None));
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A file that can't be opened says what failed, without the hint about TennoScope's version;
+    /// serde's message is cut to PARSE_WHY_CHARS, since it can quote the file at any length.
+    #[test]
+    fn the_cards_trouble_says_what_failed_and_stays_short() {
+        let dir = std::env::temp_dir().join(format!("myorbiter-cards-io-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        // A folder in the file's place: it has a size and a time, but can't be read.
+        fs::create_dir_all(dir.join(CARDS_FILE)).unwrap();
+        let mut kept = CardsKept::default();
+        assert_eq!(read_cards_kept(&dir, &mut kept, read_cards_in).trouble, None, "first: maybe a moment's trouble");
+        let why = read_cards_kept(&dir, &mut kept, read_cards_in).trouble.expect("said why");
+        assert!(why.starts_with("MyOrbiter can't open") && why.contains(CARDS_FILE) && !why.contains("another version"), "{why}");
+        fs::remove_dir_all(dir.join(CARDS_FILE)).unwrap();
+        // No permission to read it (unix; root reads anything, so only checked when refused).
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::write(dir.join(CARDS_FILE), r#"{"at": 5, "cards": []}"#).unwrap();
+            fs::set_permissions(dir.join(CARDS_FILE), fs::Permissions::from_mode(0o000)).unwrap();
+            if let Err(e) = read_cards_in(&dir) {
+                assert!(matches!(e, CardsError::Read(_)), "{e:?}");
+                assert!(!e.trouble().contains("another version"));
+            }
+            fs::remove_file(dir.join(CARDS_FILE)).unwrap();
+        }
+        // A long string quoted by serde: cut, and marked as cut.
+        let long = "Rhino Prime Systems, ".repeat(40);
+        fs::write(dir.join(CARDS_FILE), format!(r#"{{"at": 5, "cards": "{long}"}}"#)).unwrap();
+        let e = read_cards_in(&dir).unwrap_err();
+        assert!(matches!(e, CardsError::Parse(_)));
+        let said = e.trouble();
+        assert!(said.contains("another version") && said.contains('…'), "{said}");
+        assert!(said.chars().count() < PARSE_WHY_CHARS + 200, "{} chars", said.chars().count());
         fs::remove_dir_all(&dir).unwrap();
     }
 

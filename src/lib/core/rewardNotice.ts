@@ -2,7 +2,14 @@
 // second monitor (and Discord, when the reward notice goes there), with the card to take and why.
 
 import type { PickCard } from "./pick";
-import { SAME_SCREEN_MS } from "./relicRuns";
+
+/**
+ * Readings closer than this can be one screen. TennoScope reads a screen again only while it is up
+ * (the game gives 15 s to choose), on its own clock: not the relic runs' 90 s (core/relicRuns.ts),
+ * which allows for the game log's time against TennoScope's, and within which two quick screens of
+ * one relic can come.
+ */
+export const SAME_TELL_MS = 20_000;
 
 /** A screen the pop-up told: when it was read, and its cards (names as scored). */
 export interface ToldScreen {
@@ -18,18 +25,28 @@ export function theCards(n: number): string {
   return n === 1 ? "the card" : `the ${["no", "one", "two", "three", "four"][n] ?? n} cards`;
 }
 
+/** Whether every card of `part` is in `whole`, each copy counted (two Formas need two). */
+function within(part: string[], whole: string[]): boolean {
+  const left = new Map<string, number>();
+  for (const n of whole) left.set(n, (left.get(n) ?? 0) + 1);
+  return part.every((n) => {
+    const k = left.get(n) ?? 0;
+    left.set(n, k - 1);
+    return k > 0;
+  });
+}
+
 /**
  * Whether a reading of the cards is the screen the pop-up already told. TennoScope reads a screen
  * again while it stays up (a second look, a failed read then a good one), each reading with its
- * own time: a reading near the told one (SAME_SCREEN_MS) with the same cards as a set (one
- * reading's cards all in the other's, in any order) is that screen, the rule relic runs keep a
- * screen by (core/relicRuns.ts). Other cards close in time are the next screen (a quick fissure).
+ * own time: a reading near the told one (SAME_TELL_MS) whose cards are all in the other's, copies
+ * counted, in any order (a partial reading inside the fuller one), is that screen. Other cards,
+ * or more copies of one (a radshare's next screen from the same table), are the next screen. The
+ * page also forgets the told screen when the game's log says the screen closed (App.svelte).
  */
 export function alreadyTold(told: ToldScreen | null, at: number, cards: string[]): boolean {
-  if (!told || Math.abs(at - told.at) >= SAME_SCREEN_MS) return false;
-  const a = new Set(told.cards);
-  const b = new Set(cards);
-  return [...a].every((n) => b.has(n)) || [...b].every((n) => a.has(n));
+  if (!told || Math.abs(at - told.at) >= SAME_TELL_MS) return false;
+  return within(told.cards, cards) || within(cards, told.cards);
 }
 
 /**
