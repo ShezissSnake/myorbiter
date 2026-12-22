@@ -527,7 +527,7 @@
   /** The setup page is up: nothing read yet, and TennoScope is meant to read it. */
   const setupShown = $derived(!model && notYet && !noTennoScope);
   /** The first start is open: its question, or the setup page. The rest of the window waits. */
-  const setupOpen = $derived(!!firstRun || setupShown || (!!wizard && !wizard.rerun));
+  const setupOpen = $derived(!!firstRun || setupShown);
   /** A clock for the waits' limits, every second while the setup page is up. */
   let setupNow = $state(Date.now());
   $effect(() => {

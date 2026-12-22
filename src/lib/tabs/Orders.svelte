@@ -17,7 +17,7 @@
   import { minimumOf, minimumsText } from "../core/sparesRules";
   import { BAND_WORDS, GREY_AREA } from "../core/drift";
   import { unchangedWhy } from "../core/willSet";
-  import { AUTO_CHECK_LINE, AUTO_REP_LINE, AUTO_REP_SHORT, AUTO_TRADES_LINE, AUTO_TRADES_SHORT, LAST_COPY_LINE, autoApplyLine, autoApplyShort, autoCheckShort, lastCopyShort } from "../core/automation";
+  import { AUTO_CHECK_LINE, AUTO_REP_LINE, AUTO_REP_SHORT, AUTO_TRADES_LINE, AUTO_TRADES_SHORT, LAST_COPY_LINE, autoApplyLine, autoApplyShort, autoCheckShort } from "../core/automation";
   import { SYNC_READS_NOW } from "../core/fullModeOff";
   import { AUTO_FLOOR_SHARE } from "../core/approved";
   import { EVERY_CHOICES, everyWords, nextCheckShown, nextCheckWhy, whenWords } from "../core/schedule";
@@ -1231,7 +1231,7 @@
             <section class="pg" aria-labelledby="auto-whisper-h">
               <h3 class="register" id="auto-whisper-h">While someone whispers you</h3>
               <div class="grp"><Chip bind:on={settings.lastCopy.optIn} label="Hide last copies while someone whispers you" title={`Off unless you turn it on. ${LAST_COPY_LINE.replace("after the time below", `after ${settings.lastCopy.minutes} min (Settings, Trades)`)}`} /></div>
-              <p class="dim small why">{lastCopyShort(settings.lastCopy.minutes)}</p>
+              <p class="dim small why">Off unless you turn it on. Any whisper in game hides each listing you have one copy of; it comes back after {settings.lastCopy.minutes} min if a newer inventory read still has it.</p>
             </section>
           {/if}
         </div>
