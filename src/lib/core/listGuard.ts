@@ -3,7 +3,7 @@
 // from the inventory as it is now, whatever path asked (the spares plan, the listing form, Orders,
 // the last-copy timer), and refuses anything it can't prove is spare. Pure: the store sends or
 // doesn't, and writes the line it returns to the log.
-import { KIND_LABEL, ducatWorth, ducatsBeat, freeToList, kindOfItem, neverHeld, neverNames, neverWhy, platToBeat, provenSpare, type Listed, type SpareContext } from "./bulk";
+import { KIND_LABEL, ducatWorth, ducatsBeat, freeToList, inItemCatalog, kindOfItem, neverHeld, neverNames, neverWhy, platToBeat, provenSpare, type Listed, type SpareContext } from "./bulk";
 import { heldFor, type MarketItem } from "./market";
 import { baseId, type Model } from "./model";
 import { legendaryArcaneShort, rivenShort } from "./tradeRules";
@@ -130,6 +130,14 @@ export interface SpareNow {
 }
 
 /**
+ * A Prime part or set MyOrbiter can't place (one a new update added, before the item catalog lists
+ * it): it can't tell the copies kept to build it, so none go by hand either, rather than every
+ * copy held. One the catalog lists goes by hand as before.
+ */
+const unplacedPrime = (m: Model, item: MarketItem) => !!item.tags?.includes("prime") && !inItemCatalog(m, item);
+export const UNPLACED_PRIME = "MyOrbiter can't place this Prime item (a new one the item catalog doesn't list yet), so it can't count the copies kept to build it";
+
+/**
  * The count the last check (guardListing) makes for a listing by hand of `item` at a rank and
  * variant, against `listed` (your other listings, every item, hidden ones included): the keep
  * rules' spare less what your listings already offer of the same copies (freeToList), or with no
@@ -146,6 +154,9 @@ export function spareNow(c: SpareContext, item: MarketItem, rank: number | null,
   const proven = kind ? provenSpare(c, kind, item, rank, subtype, true) : null;
   if (!kind || !proven) {
     const held = heldFor(m, item, { rank, subtype });
+    // As the last check says it: none held is said as that, before what can't be placed; with
+    // nothing held counted, nothing is counted (null), as before.
+    if (held != null && held !== 0 && unplacedPrime(m, item)) return { free: 0, same, spare: 0, across: null, kept: UNPLACED_PRIME };
     return held == null ? null : { free: Math.max(0, held - same), same, spare: Math.max(0, held), across: null, kept: null };
   }
   const { free, across } = freeToList(c, kind, item, rank, proven, same, listed.filter((o) => !sameKey(o)));
@@ -264,6 +275,7 @@ export function guardListing(c: GuardContext, r: GuardRequest): GuardResult {
   if (!kind || !proven) {
     if (!r.manual) return refuse("MyOrbiter has no keep rule to count it by");
     if (held != null && r.quantity + elsewhere > held) return refuse(`you hold ${held}${elsewhere ? `, ${elsewhere} already listed` : ""}`);
+    if (held != null && unplacedPrime(m, r.item)) return refuse(UNPLACED_PRIME);
     return { ok: true, audit: `${tag}: ${r.quantity} at ${r.platinum ?? "?"}p, as asked; ${held ?? "?"} held, no keep rule applies${stale}` };
   }
   // Copies counted once: what your other listings offer of the same copies is taken off.

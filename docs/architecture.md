@@ -243,6 +243,7 @@ flowchart LR
   load["loadSettings"] --> settings["settings: $state in App.svelte"]
   bundle["bundle"] --> build["buildModel (core/model.ts)"]
   live["live, relicTables, recipes"] --> build
+  names["market list: names of mods and arcanes by path (marketNamesOf)"] --> build
   settings --> build
   build --> model["model"]
   model --> shown["shownModel, then bgModel"]
@@ -312,7 +313,7 @@ erDiagram
 | Thing | Defined in | What it is |
 | --- | --- | --- |
 | `InventoryRow`, `CatalogItem`, `Component`, `RelicEntry`, `RelicReward`, `Bundle`, `PriceFile` | `src/lib/core/types.ts`; Rust twin `InventoryRow`, `Bundle`, `Collection`, `Catalogs` in `crates/myorbiter-data/src/lib.rs` | What TennoScope keeps: what is held, the item list, the relic list, daily prices |
-| `Model`, `PrimePart`, `RelicGroup` | `src/lib/core/model.ts` (`buildModel`) | The collection: the bundle, the world state, recipes and gear joined and indexed; pages read it |
+| `Model`, `PrimePart`, `RelicGroup` | `src/lib/core/model.ts` (`buildModel`) | The collection: the bundle, the world state, recipes and gear joined and indexed, with warframe.market's names for mods and arcanes the catalog doesn't list yet; pages read it |
 | `Live`, `Fissure` and the other world-state shapes | `src/lib/core/types.ts` (`Live`) | Fissures, Baro, Varzia, cycles, sorties, invasions |
 | `GearCopy` | `src/lib/core/notNeeded.ts` | One copy of a warframe, weapon or companion with its Forma and shards, from a patched TennoScope |
 | `Settings`, `MarketSettings`, `GameState` (and `RelicRun`, `core/relicRuns.ts`) | `src/lib/backend.ts` | What the player chose, plus what MyOrbiter keeps of the account: the sales log, trade log, value history, relic runs, notified keys |

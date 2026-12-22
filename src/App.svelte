@@ -21,7 +21,7 @@
   import { arcaneRows, inventoryRows, masteryRows, modRows, partRows, relicRows, saveForSets, type SetSave } from "./lib/core/views";
   import { allSetRows, allSetSaves, damagedPartNeeds, gearSetRows, inventoryValue, needsByUnique, relicsYouNeed, spareRows } from "./lib/core/spares";
   import { baroRate, baroStock, until, varziaNeeds } from "./lib/core/traders";
-  import { buildModel, type Model } from "./lib/core/model";
+  import { buildModel, marketNamesOf, type Model } from "./lib/core/model";
   import { readKey, sameRead } from "./lib/core/sameRead";
   import { keepSame, mergeRelics, type RelicData } from "./lib/core/relicData";
   import { BUILD } from "./lib/build";
@@ -485,12 +485,17 @@
   const withTables = $derived(bundle && relicTables ? { ...bundle, relics: mergedRelics(bundle.relics, relicTables) } : bundle);
   /** Every Foundry recipe, parts' own included: what building something still takes. */
   let recipes = $state.raw<RecipeData | null>(null);
+  /**
+   * warframe.market's names for mods and arcanes by path, for the ones the catalog doesn't list yet
+   * (a new update's): rebuilt only when the market list is read again, about once a day.
+   */
+  const marketNames = $derived(marketNamesOf(mkt.items));
   // A read the model can't be built from says so (with Try again) rather than leaving the app on
   // "Reading your collection…" for good.
   const built = $derived.by((): { model: Model | null; error: string | null } => {
     if (!withTables) return { model: null, error: null };
     try {
-      return { model: buildModel(withTables, modelLive, foundry, settings.market.relicPrices, settings.game.imprints, recipes, settings.game.gear, settings.game.consumedSuits), error: null };
+      return { model: buildModel(withTables, modelLive, foundry, settings.market.relicPrices, settings.game.imprints, recipes, settings.game.gear, settings.game.consumedSuits, marketNames), error: null };
     } catch (e) {
       console.error("Building the collection failed:", e);
       return { model: null, error: `Building your collection failed: ${e instanceof Error ? e.message : String(e)}` };
