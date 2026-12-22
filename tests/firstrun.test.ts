@@ -61,8 +61,9 @@ test("the question shows Full mode's warning, word for word; Esc is the safe ans
   assert.doesNotMatch(dialog, /onescape|onsubmit|onclick=\{close/, "no click outside or submit answers it");
   // Esc answers overlay only (nothing read from the game's memory), and not in its first moment.
   assert.match(dialog, /if \(e\.key !== "Escape" \|\| !ready\) return;\s*e\.preventDefault\(\);\s*onanswer\("--access=overlay"\);/);
-  // The only calls of onanswer: the two buttons, each one mode, and Esc's overlay.
-  assert.deepEqual([...dialog.matchAll(/onanswer\(([^)]*)\)/g)].map((m) => m[1]).sort(), ['"--access=full"', '"--access=overlay"', '"--access=overlay"']);
+  // The only calls of onanswer: the two buttons, each one mode, Esc's overlay, and the setup's Use
+  // defaults (shown when the question opens the setup), overlay too.
+  assert.deepEqual([...dialog.matchAll(/onanswer\(([^)]*)\)/g)].map((m) => m[1]).sort(), ['"--access=full"', '"--access=overlay"', '"--access=overlay"', '"--access=overlay"']);
   assert.match(dialog, /disabled=\{!ready\} onclick=\{\(\) => onanswer\("--access=overlay"\)\}/);
   assert.match(dialog, /disabled=\{!ready\} onclick=\{\(\) => onanswer\("--access=full"\)\}/);
 });

@@ -644,6 +644,8 @@ async function open(size, { firstRun = false, noInventory = false, cardsUnread =
       s.simplified = 2;
       // Settings that exist count as asked unless they say otherwise (backend.ts).
       s.fullModeAsked = !first;
+      // The setup's other steps stay closed, so the first start's question and the setup page are swept as they were.
+      s.setupDone = true;
       localStorage.setItem("orbiter-settings", JSON.stringify(s));
     } catch {}
   }, { first: firstRun, builds: demoBuilds() });

@@ -4,7 +4,7 @@
   // setting itself: the same state wherever else it shows (the pause under the bell).
   import { discordAsk, discordFieldAction, discordForget, discordPost, isDiscordWebhook, type Settings } from "./backend";
   import { discordStatus, discordSent } from "./discordStatus.svelte";
-  import { GROUP_NOTE, kindsFor, NOTICE_KINDS, outcomeText, TEST_WAIT_MS, type NoticeKind, type NoticeKindInfo, type NoticeOutcome } from "./notices";
+  import { desktopLine, GROUP_NOTE, kindsFor, NOTICE_KINDS, outcomeText, TEST_WAIT_MS, toastsLine, type NoticeKind, type NoticeKindInfo, type NoticeOutcome } from "./notices";
   import Chip from "./ui/Chip.svelte";
   import HelpMark from "./ui/HelpMark.svelte";
   import Switch from "./ui/Switch.svelte";
@@ -108,10 +108,10 @@
     <div class="hmark"><h3 class="register">How they reach you</h3><HelpMark part="notices.how" /></div>
     <NoticePause bind:settings {now} />
     <Switch name="notices.toasts" bind:on={settings.notifyOptions.toasts} label="Pop-ups inside MyOrbiter">
-      While you're looking at MyOrbiter: a notification shows by the sidebar for a few seconds. Click it to open what it's about.{console ? "" : " Which reward to take doesn't while Current fissure is on screen with nothing over it: that page marks the card itself."}
+      {toastsLine(console)}
     </Switch>
     <Switch name="notices.desktop" bind:on={settings.notifyOptions.desktop} label="Desktop notifications">
-      While MyOrbiter is behind other windows (or you're in the game): your desktop's notifications{console ? "" : ", where a click brings MyOrbiter up on what it's about (Linux and Windows)"}. Off: only Recent. Your desktop can still hold them back: Do Not Disturb does, and recent KDE Plasma turns it on by itself while a fullscreen window such as the game is in front (System Settings → Notifications).
+      {desktopLine(console)}
     </Switch>
     {#if !console}
       <Switch name="notices.quiet-in-fissure" bind:on={settings.notifyOptions.quietInFissure} label="Quiet while I'm in a fissure">

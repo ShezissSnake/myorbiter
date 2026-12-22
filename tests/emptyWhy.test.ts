@@ -43,6 +43,25 @@ test("no report (TennoScope not running, or a build that doesn't say): the Tenno
   assert.match(w.words, /isn't running/);
 });
 
+test("TennoScope being started, with no report yet: it waits, no button, and never says it isn't running", () => {
+  const starting: ReadState = { ...noReport, starting: true };
+  for (const p of PAGES) {
+    const w = emptyWhy(p, starting)!;
+    assert.equal(w.step, null, p);
+    assert.match(w.words, /TennoScope is starting/, p);
+    assert.doesNotMatch(w.words, /isn't running/, p);
+  }
+  // Only while there is no report: a report, a fault or no TennoScope here say what they say.
+  assert.equal(emptyWhy("relics", { ...overlay, starting: true })!.step, "tennoscope");
+  assert.equal(emptyWhy("relics", { ...fullNotYet, starting: true })!.step, "sync");
+  assert.match(emptyWhy("relics", { ...noReport, failing: true, starting: true })!.words, /can't read your inventory/);
+  assert.equal(emptyWhy("relics", { ...console_, starting: true })!.step, null);
+  // The app sets it only while TennoScope is being started, for its start and first report's time.
+  const app = src("src/App.svelte");
+  assert.match(app, /nextStep\.starting = ts\.launch && !ts\.report && !fault && \(ts\.asking \|\| tsStartWindow\);/);
+  assert.match(app, /await ts\.check\(true\);\s*setTimeout\(\(\) => \(tsStartWindow = false\), LIMITS\.start \+ REPORT_GRACE_MS\);/);
+});
+
 test("no item data at all is said too; with an inventory read, the words say the item data is missing, not the read", () => {
   const w = emptyWhy("arcanes", noData)!;
   assert.match(w.words, /hasn't written its data yet/);
@@ -89,7 +108,7 @@ test("each page's words: its own lead, then the reason; one sentence each, no un
     planner: /^No relics to plan with yet\./,
   };
   for (const p of PAGES) {
-    for (const s of [overlay, fullNotYet, noReport, console_, mac, noData, { ...fullNotYet, failing: true }, { ...read, noItems: true }]) {
+    for (const s of [overlay, fullNotYet, noReport, { ...noReport, starting: true }, console_, mac, noData, { ...fullNotYet, failing: true }, { ...read, noItems: true }]) {
       const w = emptyWhy(p, s)!;
       assert.match(w.words, want[p], p);
       assert.ok(w.words.startsWith(`${EMPTY_LEAD[p]}. `), p);

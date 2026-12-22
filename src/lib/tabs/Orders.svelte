@@ -15,11 +15,11 @@
   import { LISTING_LIMIT, minimumForItem, orderLimit } from "../core/bulk";
   import { KEEP_UNCHECKED_WARNING, keepUnchecked, offersMore } from "../core/listGuard";
   import { minimumOf, minimumsText } from "../core/sparesRules";
-  import { BAND_WORDS, DRIFT, DRIFT_RULES, GREY_AREA, every } from "../core/drift";
+  import { BAND_WORDS, GREY_AREA } from "../core/drift";
   import { unchangedWhy } from "../core/willSet";
-  import { AUTO_REP_LINE, AUTO_REP_SHORT, AUTO_TRADES_LINE, AUTO_TRADES_SHORT, LAST_COPY_LINE } from "../core/automation";
+  import { AUTO_CHECK_LINE, AUTO_REP_LINE, AUTO_REP_SHORT, AUTO_TRADES_LINE, AUTO_TRADES_SHORT, LAST_COPY_LINE, autoApplyLine, autoApplyShort, autoCheckShort, lastCopyShort } from "../core/automation";
   import { SYNC_READS_NOW } from "../core/fullModeOff";
-  import { AUTO_FLOOR_SHARE, AUTO_LIMITS, AUTO_LIMITS_CONSOLE, CRACK_FLOOR_UNLESS } from "../core/approved";
+  import { AUTO_FLOOR_SHARE } from "../core/approved";
   import { EVERY_CHOICES, everyWords, nextCheckShown, nextCheckWhy, whenWords } from "../core/schedule";
   import { arcaneRows, saveForSets, spareOf } from "../core/views";
   import { drops } from "../drops.svelte";
@@ -1196,17 +1196,17 @@
             <div class="grp autos">
               <!-- Time left to the next timed pass: a hairline that runs out (longer while warframe.market isn't answering). -->
               {#if nextPass && !mkt.pass}{#key `${lastCheck}|${passWait}`}<i class="countdown" aria-hidden="true" style:animation-duration="{passWait}ms" style:animation-delay="-{Math.min(passWait, Math.max(0, Date.now() - (lastCheck ?? 0)))}ms"></i>{/key}{/if}
-              <Chip bind:on={settings.autoCheck} label="Check automatically" title="Off unless you turn it on. Read the order books on a timer while MyOrbiter is open, and show what each listing would change to. It sends nothing; turning it off turns Apply automatically off too" onchange={(on) => { if (!on) settings.auto = false; }} />
+              <Chip bind:on={settings.autoCheck} label="Check automatically" title={AUTO_CHECK_LINE} onchange={(on) => { if (!on) settings.auto = false; }} />
               <select bind:value={settings.every} aria-label="How often" title="How often the automatic check runs" disabled={!settings.autoCheck && !settings.auto}>
                 {#each EVERY_CHOICES as m (m)}<option value={m}>{everyWords(m)}</option>{/each}
               </select>
             </div>
-            <p class="dim small why">Off unless you turn it on. While MyOrbiter is open it reads the order books {everyWords(settings.every)} and shows what each listing would change to; it sends nothing.</p>
+            <p class="dim small why">{autoCheckShort(settings.every)}</p>
           </section>
           <section class="pg" aria-labelledby="auto-apply-h">
             <h3 class="register" id="auto-apply-h">Changing prices</h3>
-            <div class="grp"><Chip bind:on={settings.auto} label="Apply automatically" title={`Off unless you turn it on. Also send the new prices to warframe.market on that timer, without asking. ${DRIFT_RULES}. ${console ? AUTO_LIMITS_CONSOLE : AUTO_LIMITS}. ${GREY_AREA}.`} onchange={(on) => { if (on) settings.autoCheck = true; }} /></div>
-            <p class="dim small why">Off unless you turn it on. It sends new prices on that timer without asking, only past a drift of {BAND_WORDS}, at most once {every(DRIFT.cooldownMs)} and {DRIFT.perDay} times a day per listing; a listing under its own floor (in its row), a relic's crack value{console ? "" : ` (${CRACK_FLOOR_UNLESS})`}, a Prime part's or set's ducats, or Never under is lifted to at least that at once, waiting for neither limit.</p>
+            <div class="grp"><Chip bind:on={settings.auto} label="Apply automatically" title={autoApplyLine(console)} onchange={(on) => { if (on) settings.autoCheck = true; }} /></div>
+            <p class="dim small why">{autoApplyShort(console)}</p>
             <p class="dim small why">It never lowers a price under {Math.round(AUTO_FLOOR_SHARE * 100)}% of the one you last set or approved for that listing, nor under the floors below; that mark never holds back a raise, and more than halving waits for Reprice. {GREY_AREA}.</p>
             <div class="grp">
               <span class="register">Floor</span>
@@ -1231,7 +1231,7 @@
             <section class="pg" aria-labelledby="auto-whisper-h">
               <h3 class="register" id="auto-whisper-h">While someone whispers you</h3>
               <div class="grp"><Chip bind:on={settings.lastCopy.optIn} label="Hide last copies while someone whispers you" title={`Off unless you turn it on. ${LAST_COPY_LINE.replace("after the time below", `after ${settings.lastCopy.minutes} min (Settings, Trades)`)}`} /></div>
-              <p class="dim small why">Off unless you turn it on. Any whisper in game hides each listing you have one copy of; it comes back after {settings.lastCopy.minutes} min if a newer inventory read still has it.</p>
+              <p class="dim small why">{lastCopyShort(settings.lastCopy.minutes)}</p>
             </section>
           {/if}
         </div>

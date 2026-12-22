@@ -30,7 +30,7 @@ async function open(tab = "home", early = false, syncReload = false, record = fa
   // Record timings (src/lib/timing.ts) on for a scenario that asks, or for every one with
   // PERF_RECORD=1 (to compare the recorder's cost: the same scenarios with it off and on).
   const rec = record || process.env.PERF_RECORD === "1";
-  writeFileSync(start, `try{const s=JSON.parse(localStorage.getItem('orbiter-settings')??'{}');s.newsSeen='9999';s.fullModeAsked=true;s.recordTimings=${rec};s.tab=${JSON.stringify(tab)};localStorage.setItem('orbiter-settings',JSON.stringify(s));}catch(e){}localStorage.${syncReload ? "setItem('perf-sync','reload')" : "removeItem('perf-sync')"};localStorage.${beat ? "setItem('perf-beat','1')" : "removeItem('perf-beat')"};`);
+  writeFileSync(start, `try{const s=JSON.parse(localStorage.getItem('orbiter-settings')??'{}');s.newsSeen='9999';s.fullModeAsked=true;s.setupDone=true;s.recordTimings=${rec};s.tab=${JSON.stringify(tab)};localStorage.setItem('orbiter-settings',JSON.stringify(s));}catch(e){}localStorage.${syncReload ? "setItem('perf-sync','reload')" : "removeItem('perf-sync')"};localStorage.${beat ? "setItem('perf-beat','1')" : "removeItem('perf-beat')"};`);
   const t0 = Date.now();
   const host = spawn("/usr/bin/python3", ["-I", join(here, "host.py"), url, size, data, start, join(here, "probe.js")], {
     env: { ...process.env, WEBKIT_INSPECTOR_HTTP_SERVER: `127.0.0.1:${inspPort}` },

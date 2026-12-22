@@ -17,6 +17,8 @@ class NextStep {
   fullMode = $state<boolean | null>(null);
   /** TennoScope's reads are failing (set by the app from its `fault`, core/readerFault.ts). */
   failing = $state(false);
+  /** TennoScope is being started and hasn't reported yet (set by the app; core/emptyWhy.ts `starting`). */
+  starting = $state(false);
   private steps: Partial<Record<EmptyStep, () => void>> = {};
   /** What each step does, from the app. */
   provide(steps: Partial<Record<EmptyStep, () => void>>) {
@@ -31,7 +33,7 @@ class NextStep {
   }
   /** Where reading stands for this model, for the rule. */
   state(model: Model): ReadState {
-    return { nothingRead: noInventoryRead(model), noItems: model.catalogByUnique.size === 0, fullMode: this.fullMode, without: this.without, failing: this.failing };
+    return { nothingRead: noInventoryRead(model), noItems: model.catalogByUnique.size === 0, fullMode: this.fullMode, without: this.without, failing: this.failing, starting: this.starting };
   }
   /** `page`'s reason and step for this model; null once there is something true to show. */
   why(page: EmptyPage, model: Model): EmptyWhy | null {

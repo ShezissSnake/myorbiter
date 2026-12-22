@@ -364,17 +364,22 @@ all without item data). It says why, and offers one next step, from one rule:
   `spares`, `relics`, `inventory`, `planner`); `EMPTY_LEAD` holds each page's first half.
 - `state` is a `ReadState` of plain values: `nothingRead` (`noInventoryRead`), `noItems` (no item
   list), `fullMode` (TennoScope's report, null with none), `without` (`"console"`, `"mac"` or
-  null) and `failing` (a reader fault the sidebar says, `core/readerFault.ts`).
+  null), `failing` (a reader fault the sidebar says, `core/readerFault.ts`) and `starting`
+  (MyOrbiter is starting TennoScope and it hasn't reported yet, or the first start's question is
+  open).
 - The answer is `{ words, step }`, or null once an inventory was read and there is item data.
   `step` is an `EmptyStep`, `"tennoscope"` or `"sync"`, or null where the player can do nothing
-  (a console, macOS); `STEP_LABEL` names its button. Failing reads, Full mode off, no report,
-  or an inventory read with no item data give `"tennoscope"`; Full mode on with nothing read and
-  nothing failing gives `"sync"`.
+  (a console, macOS, or TennoScope still starting); `STEP_LABEL` names its button. Failing reads,
+  Full mode off, no report, or an inventory read with no item data give `"tennoscope"`; Full mode
+  on with nothing read and nothing failing gives `"sync"`. No report while `starting` says
+  TennoScope is starting, with no button, rather than for a moment that it isn't running: the
+  app sets it while Start TennoScope with MyOrbiter is on, there is no report and no fault, for
+  the first start's question and then `LIMITS.start` + `REPORT_GRACE_MS` from its first look.
 
 The step is only named. `src/lib/nextStep.svelte.ts` (`nextStep`) does it: `App.svelte` hands it
 what each step does once (`provide`: `tennoscope` opens the TennoScope panel and nothing more, since
 Full mode is turned on there beside its warning; `sync` is the Sync button's read) and keeps its
-`fullMode`, `without` and `failing` current. A page asks `nextStep.why(page, model)` and draws the answer with
+`fullMode`, `without`, `failing` and `starting` current. A page asks `nextStep.why(page, model)` and draws the answer with
 `ui/EmptyNote.svelte` (the words and the one button), either at its top (Mastery, Foundry,
 Wishlist, Sell spares) or through the `why` prop of `Browse`, `Table` and
 `Showcase`, which draw it in place of their own empty text. A list under a page's note says

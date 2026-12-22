@@ -11,7 +11,9 @@
   import FullModeWarning from "./FullModeWarning.svelte";
   import type { TennoscopeAccess } from "./backend";
 
-  let { onanswer }: { onanswer: (access: TennoscopeAccess) => void } = $props();
+  // `step`: "Step 1 of 4" when the question opens the setup (SetupWizard.svelte follows it), with
+  // its Use defaults, which is the safe answer too.
+  let { onanswer, step = null }: { onanswer: (access: TennoscopeAccess) => void; step?: string | null } = $props();
   // Esc answers the safe way: overlay only, nothing read from the game's memory (changed any time
   // in Settings, TennoScope). Not in its first moment either.
   function onkey(e: KeyboardEvent) {
@@ -31,7 +33,7 @@
 <div class="scrim" use:scrim in:shade|global out:shade|global>
   <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="first-run-title" aria-describedby="first-run-what first-run-warning" tabindex="-1" in:opens|global={{ fade: false }} out:opens|global={{ fade: false }} use:trap>
     <header>
-      <span class="register kicker">First start</span>
+      <span class="register kicker">First start{step ? ` · ${step}` : ""}</span>
       <h2 class="mark" id="first-run-title">Should TennoScope read your inventory?</h2>
       <HelpMark part="first-run" corner />
     </header>
@@ -43,6 +45,7 @@
     <p class="warn" id="first-run-warning"><FullModeWarning disabled={!ready} /></p>
     <p class="dim small">MyOrbiter doesn't start TennoScope or ask it anything until you choose. You can change it any time in Settings, TennoScope.</p>
     <footer>
+      {#if step}<button type="button" class="link quiet defaults" data-field="setup.first-defaults" disabled={!ready} title="The default: overlay only, nothing read from the game's memory (the same as Not now)" onclick={() => onanswer("--access=overlay")}>Use defaults</button>{/if}
       <button class="stamp" disabled={!ready} onclick={() => onanswer("--access=overlay")}>Not now: overlay only</button>
       <button class="stamp" disabled={!ready} onclick={() => onanswer("--access=full")}>Read my inventory (Full mode)</button>
     </footer>
@@ -60,4 +63,5 @@
   .dim { color: var(--platinum-deep); }
   .small { font-size: .8rem; }
   footer { display: flex; flex-wrap: wrap; gap: .7rem; justify-content: flex-end; padding-top: .3rem; }
+  .defaults { margin-right: auto; }
 </style>

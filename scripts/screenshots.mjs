@@ -170,6 +170,8 @@ try {
         const s = JSON.parse(localStorage.getItem("orbiter-settings") ?? "{}");
         s.newsSeen = "9999";
         s.fullModeAsked = true;
+        // The setup's steps too (settings saved already count as done; said here all the same).
+        s.setupDone = true;
         localStorage.setItem("orbiter-settings", JSON.stringify(s));
       } catch {}
     });

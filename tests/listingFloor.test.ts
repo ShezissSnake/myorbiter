@@ -203,11 +203,13 @@ test("the listing form has no floor rule of its own: it asks the store", () => {
 test("the listing form, Orders and Settings say a lift goes to at least the floor, and name every floor that lifts", () => {
   const form = readFileSync("src/lib/ui/ListDialog.svelte", "utf8");
   assert.match(form, /raises it to at least \$\{floor\}p by itself/);
-  const orders = readFileSync("src/lib/tabs/Orders.svelte", "utf8");
+  // Orders' line, in core/automation.ts (the setup shows it too).
+  const orders = readFileSync("src/lib/core/automation.ts", "utf8");
+  assert.match(readFileSync("src/lib/tabs/Orders.svelte", "utf8"), /\{autoApplyShort\(console\)\}/);
   // A relic's crack value is no floor while Sell spares sells relics worth more cracked too: said
   // beside it, except on a console, which has no Sell spares.
   const unless = "\\{console \\? \"\" : ` \\(\\$\\{CRACK_FLOOR_UNLESS\\}\\)`\\}";
-  assert.match(orders, new RegExp(`its own floor \\(in its row\\), a relic's crack value${unless}, a Prime part's or set's ducats, or Never under is lifted to at least that at once, waiting for neither limit`));
+  assert.match(orders, new RegExp(`its own floor \\(in its row\\), a relic's crack value\\$${unless}, a Prime part's or set's ducats, or Never under is lifted to at least that at once, waiting for neither limit`));
   const sheet = readFileSync("src/lib/SettingsSheet.svelte", "utf8");
   assert.match(sheet, new RegExp(`under its own floor, a relic's crack value${unless.replace("console", "onConsole")}, a Prime part's or set's ducats, or your minimum: it is lifted to at least that at once`));
 });

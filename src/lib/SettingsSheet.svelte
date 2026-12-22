@@ -35,6 +35,7 @@
   import NoticeChoices from "./NoticeChoices.svelte";
   import type { NoticeOutcome } from "./notices";
   import { errorText } from "./core/errorText";
+  import { LAUNCH_LINE } from "./core/setupWizard";
 
   let {
     open = $bindable(),
@@ -46,7 +47,8 @@
     rivenKeyError = null,
     focus = $bindable(null),
     ongo = () => {},
-  }: { open: boolean; settings: Settings; defaultDir: string; eeFound: string | null; onpaths: () => void; test: () => Promise<NoticeOutcome>; rivenKeyError?: string | null; focus?: string | null; ongo?: (to: string) => void } = $props();
+    onsetup = () => {},
+  }: { open: boolean; settings: Settings; defaultDir: string; eeFound: string | null; onpaths: () => void; test: () => Promise<NoticeOutcome>; rivenKeyError?: string | null; focus?: string | null; ongo?: (to: string) => void; onsetup?: () => void } = $props();
 
   /**
    * Settings comes in two tabs: everything else, and Notifications (a switch for every kind and how
@@ -248,7 +250,7 @@
   <section>
     <div class="hmark"><h3 class="register">TennoScope</h3><HelpMark part="settings.tennoscope" /></div>
     <Switch name="settings.tennoscope-launch" bind:on={settings.tennoscope.launch} label="Start TennoScope with MyOrbiter">
-      In the background, with no window of its own, and closed again when you close MyOrbiter. A TennoScope you start yourself is left alone.
+      {LAUNCH_LINE}
     </Switch>
     <FullMode kind="switch" />
     <div class="field" role="group" aria-labelledby="ts-program">
@@ -431,6 +433,12 @@
       {#if f.myorbiter}<p class="hint path-note">{f.myorbiter}</p>{/if}
     {/if}
     <TimingSetting bind:on={settings.recordTimings} />
+  </section>
+
+  <section id="settings-setup">
+    <div class="hmark"><h3 class="register">Setup</h3></div>
+    <p class="hint">The first start's four steps again: game access, warframe.market, automatic actions and the basics, each showing what is set now. Nothing changes unless you change it there; close it at any step.</p>
+    <div class="row"><button class="stamp" data-field="settings.setup-again" title="Open the setup's four steps over MyOrbiter" onclick={() => { open = false; onsetup(); }}>Run setup again</button></div>
   </section>
 
   <section id="settings-report">

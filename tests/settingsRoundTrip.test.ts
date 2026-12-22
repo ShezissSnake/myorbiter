@@ -98,6 +98,7 @@ function full(now = Date.now()): Settings {
     details: true,
     chores: { daily: now + 10 * HOUR },
     startDone: true,
+    setupDone: true,
     homeChosen: true,
     pageOrder: ["home", "market", "spares", "sales"],
     startPage: "market",
