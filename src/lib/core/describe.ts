@@ -2,7 +2,7 @@
 // it's worth, a warframe's or weapon's key stats and parts, what a mod or arcane does, a set's
 // parts. Lookups are built once per model.
 import { collectionItem, type CollectionItem } from "./collection";
-import { splitRelicName, type Model } from "./model";
+import { RELIC_BASE, splitRelicName, type Model } from "./model";
 import type { CatalogItem } from "./types";
 import { arcaneRows, modRows, partAvailability, partSellers, relicRows, type ArcaneRow, type ModRow, type RelicRow } from "./views";
 import type { RelicKind } from "./relicKinds";
@@ -56,7 +56,7 @@ export function relicBase(name: string): string | null {
   const plain = name.replace(/ Relic( \((Intact|Exceptional|Flawless|Radiant)\))?$/, "");
   const split = splitRelicName(plain);
   const base = split?.base ?? plain;
-  return /^(Lith|Meso|Neo|Axi|Requiem|Vanguard) ([A-Z]+\d+|[IVX]+)$|^Requiem [A-Z][a-z]+$/.test(base) ? base : null;
+  return RELIC_BASE.test(base) ? base : null;
 }
 
 /** The catalog entry a name most likely means: the one you hold, else the full (not Flawed) version. */

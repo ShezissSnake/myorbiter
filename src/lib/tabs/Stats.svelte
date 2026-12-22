@@ -12,7 +12,7 @@
   import { info } from "../hover.svelte";
   // Your account over time and every trade you've made. The charts get a point each time
   // TennoScope reads your inventory; the history comes from Warframe's own log of the trade window.
-  import type { Model } from "../core/model";
+  import { isRelicTradeName, type Model } from "../core/model";
   import type { Settings, TradeLogEntry } from "../backend";
   import { salesCoveredByTrades } from "../core/market";
   import PageHead from "../ui/PageHead.svelte";
@@ -112,7 +112,7 @@
   const categoryOf = $derived(new Map([...model.catalogByUnique.values()].map((c) => [c.name, c.category])));
   function groupOf(name: string): Group {
     if (/ Set$/.test(name)) return "Sets";
-    if (/ Relic$|^(Lith|Meso|Neo|Axi|Requiem) [A-Z]+\d+$|^Requiem [A-Z][a-z]+$/.test(name)) return "Relics";
+    if (isRelicTradeName(name)) return "Relics";
     if (/Riven/.test(name)) return "Rivens";
     if (model.partByName.has(name)) return "Prime parts";
     const c = categoryOf.get(name) ?? model.inventoryByName.get(name)?.[0]?.category;
