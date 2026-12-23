@@ -299,18 +299,13 @@ pub fn lost_message(path: Option<&Path>) -> String {
 }
 
 /// Whether a build carries a TennoScope inside it: a release build installed by its installer, as
-/// an AppImage or as a package (`bundled`: the bundle it was made as is known), made with the
-/// resources that put one in its `tennoscope` folder (`resources`: src-tauri/tauri.bundle.json),
-/// on a system TennoScope runs on. A development build, one run straight from its folder, or one
-/// bundled without those resources doesn't.
-pub fn carries_copy(debug: bool, os: &str, bundled: bool, resources: Option<&tauri::utils::config::BundleResources>) -> bool {
-    use tauri::utils::config::BundleResources;
-    let named = match resources {
-        Some(BundleResources::List(l)) => l.iter().any(|p| p.trim_end_matches('/').ends_with("tennoscope")),
-        Some(BundleResources::Map(m)) => m.values().any(|to| to.trim_end_matches('/') == "tennoscope"),
-        None => false,
-    };
-    !debug && bundled && named && matches!(os, "linux" | "windows")
+/// an AppImage or as a package (`bundled`: the bundle it was made as is known), on a system
+/// TennoScope runs on. A development build or one run straight from its folder doesn't. The
+/// release builds are bundled with src-tauri/tauri.bundle.json, which puts the copy in; the
+/// config embedded in the build doesn't keep the bundle's resources, so a build bundled without
+/// that file can't be told apart here.
+pub fn carries_copy(debug: bool, os: &str, bundled: bool) -> bool {
+    !debug && bundled && matches!(os, "linux" | "windows")
 }
 
 /// What the player is told when the program chosen in Settings can't be started any more (`why`,
@@ -1819,20 +1814,12 @@ mod tests {
     }
 
     #[test]
-    fn only_a_release_build_bundled_with_its_tennoscope_on_linux_or_windows_carries_a_copy() {
-        use tauri::utils::config::BundleResources;
-        // As src-tauri/tauri.bundle.json has it.
-        let ours = BundleResources::Map([("../vendor/tennoscope/".to_string(), "tennoscope/".to_string())].into_iter().collect());
-        let r = Some(&ours);
-        assert!(carries_copy(false, "windows", true, r));
-        assert!(carries_copy(false, "linux", true, r));
-        assert!(!carries_copy(true, "windows", true, r), "a debug build");
-        assert!(!carries_copy(false, "windows", false, r), "run straight from its folder");
-        assert!(!carries_copy(false, "macos", true, r), "TennoScope doesn't run on macOS");
-        assert!(!carries_copy(false, "windows", true, None), "bundled without tauri.bundle.json");
-        let other = BundleResources::Map([("../x/".to_string(), "x/".to_string())].into_iter().collect());
-        assert!(!carries_copy(false, "windows", true, Some(&other)));
-        assert!(carries_copy(false, "linux", true, Some(&BundleResources::List(vec!["../vendor/tennoscope/".into()]))));
+    fn only_a_release_build_made_as_a_bundle_on_linux_or_windows_carries_a_copy() {
+        assert!(carries_copy(false, "windows", true));
+        assert!(carries_copy(false, "linux", true));
+        assert!(!carries_copy(true, "windows", true), "a debug build");
+        assert!(!carries_copy(false, "windows", false), "run straight from its folder");
+        assert!(!carries_copy(false, "macos", true), "TennoScope doesn't run on macOS");
     }
 
     #[test]

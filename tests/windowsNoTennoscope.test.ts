@@ -12,7 +12,7 @@ const src = (f: string) => readFileSync(new URL(`../${f}`, import.meta.url), "ut
 const PATH = "C:\\Users\\ExamplePlayer\\AppData\\Local\\myorbiter\\tennoscope\\tennoscope.exe";
 const NONE = { binary: null, custom: null, bundled_missing: false, bundled_path: PATH };
 
-test("H1: a build installed with a TennoScope that has none at all is told apart from a development build", () => {
+test("a build installed with a TennoScope that has none at all is told apart from a development build", () => {
   assert.deepEqual(lostCopy({ ...NONE, bundled_expected: true }), { path: PATH });
   assert.deepEqual(lostCopy({ ...NONE, bundled_expected: true, bundled_path: null }), { path: null }, "MyOrbiter couldn't tell its own folder");
   assert.equal(lostCopy({ ...NONE, bundled_expected: false }), null, "a development build keeps the words that point to Settings");
@@ -23,7 +23,7 @@ test("H1: a build installed with a TennoScope that has none at all is told apart
   assert.equal(lostCopy(null), null);
 });
 
-test("H1: the words name where it was looked for and say to install again, allowing it in Windows Security first", () => {
+test("the words name where it was looked for and say to install again, allowing it in Windows Security first", () => {
   const win = lostWords({ path: PATH }, true);
   assert.equal(win, `${LOST_LEAD} ${PATH}. ${LOST_TAIL_WINDOWS}`);
   for (const part of [PATH, "Run MyOrbiter's installer again", "Windows Security", "allow it there first", "Virus & threat protection, then Protection history"]) assert.ok(win.includes(part), part);
@@ -33,7 +33,7 @@ test("H1: the words name where it was looked for and say to install again, allow
   assert.doesNotMatch(lostWords({ path: PATH }, false), /Windows/);
 });
 
-test("H1: the reader fault, the first start and the TennoScope panel say it, and only the old place keeps the Settings words", () => {
+test("the reader fault, the first start and the TennoScope panel say it, and only the old place keeps the Settings words", () => {
   const fs: FaultSigns = { now: 1, status: { supported: true, running: false, binary: null, bundledLost: { path: PATH }, gaveUp: false, noReport: null, report: null }, runningSince: null, signedInAt: null, askedAt: null, readAt: null, ptraceScope: null };
   const f = readerFault(fs)!;
   assert.equal(f.kind, "no_program");
@@ -54,7 +54,7 @@ test("H1: the reader fault, the first start and the TennoScope panel say it, and
   assert.match(sheet, /\{:else if lost\}\{#if lost\.path\}\{LOST_LEAD\} <code class="path">\{lost\.path\}<\/code>\.\{:else\}\{LOST_NO_PLACE\}\{\/if\} \{lostTailFor\(onWindows\)\}\{:else if gone\}/);
 });
 
-test("M4: the missing words name Windows Security's Protection history on Windows, and the reinstall comes after allowing it", () => {
+test("the missing words name Windows Security's Protection history on Windows, and the reinstall comes after allowing it", () => {
   assert.equal(missingTailFor(true), MISSING_TAIL_WINDOWS);
   assert.equal(missingTailFor(false), MISSING_TAIL_ELSEWHERE);
   assert.equal(MISSING_TAIL, MISSING_TAIL_ELSEWHERE, "these tests run off Windows");
@@ -63,7 +63,7 @@ test("M4: the missing words name Windows Security's Protection history on Window
   assert.match(src("src/lib/help/settings.ts"), /Missing: restore or allow it in your antivirus, or reinstall\./);
 });
 
-test("H1 and M4: the Rust side's words are the page's, on both systems", () => {
+test("the Rust side's words are the page's, on both systems", () => {
   const rs = src("src-tauri/src/companion.rs");
   assert.ok(rs.includes(`"The TennoScope inside MyOrbiter is missing: {}. ${MISSING_TAIL_WINDOWS}"`));
   assert.ok(rs.includes(`"The TennoScope inside MyOrbiter is missing: {}. ${MISSING_TAIL_ELSEWHERE}"`));
@@ -72,10 +72,10 @@ test("H1 and M4: the Rust side's words are the page's, on both systems", () => {
   assert.ok(rs.includes(`"${LOST_TAIL_WINDOWS}"`));
   assert.ok(rs.includes(`"${LOST_TAIL_ELSEWHERE}"`));
   // Set from what the build is, as MyOrbiter opens.
-  assert.match(src("src-tauri/src/lib.rs"), /expect_bundled\(companion::carries_copy\(cfg!\(debug_assertions\), std::env::consts::OS, tauri::utils::platform::bundle_type\(\)\.is_some\(\), app\.config\(\)\.bundle\.resources\.as_ref\(\)\)\)/);
+  assert.match(src("src-tauri/src/lib.rs"), /expect_bundled\(companion::carries_copy\(cfg!\(debug_assertions\), std::env::consts::OS, tauri::utils::platform::bundle_type\(\)\.is_some\(\)\)\)/);
 });
 
-test("H2: with TennoScope missing, the banner over the pages says why there's no inventory, not that it fills in soon", async () => {
+test("with TennoScope missing, the banner over the pages says why there's no inventory, not that it fills in soon", async () => {
   const { NO_INVENTORY_TS_MISSING } = await import("../src/lib/core/tsMissing");
   assert.equal(NO_INVENTORY_TS_MISSING, "No inventory: TennoScope is missing, so nothing reads it until it's back. Set up says how to get it back.");
   const app = src("src/App.svelte");
@@ -84,7 +84,7 @@ test("H2: with TennoScope missing, the banner over the pages says why there's no
   assert.match(app, /\{#if !noTennoScope\}<button class="link" onclick=\{\(\) => \(showTennoscope = true\)\}>Set up<\/button>\{\/if\}/, "the button the words name");
 });
 
-test("H3: Sync never says Up to date while TennoScope is missing", async () => {
+test("Sync never says Up to date while TennoScope is missing", async () => {
   const { SYNC_NO_TENNOSCOPE } = await import("../src/lib/core/syncWord");
   assert.equal(SYNC_NO_TENNOSCOPE, "No TennoScope", "the no_program fault's own short word (readerFault.ts), no wider than Full mode off");
   const app = src("src/App.svelte");
@@ -98,7 +98,7 @@ test("H3: Sync never says Up to date while TennoScope is missing", async () => {
   assert.match(app, /title=\{`\$\{syncNoTennoScope && fault \? `\$\{fault\.words\}\\n\\n` : ""\}\$\{syncStep/);
 });
 
-test("M1: the first start's question and the setup's first step don't say there's nothing to install while the copy is known missing", async () => {
+test("the first start's question and the setup's first step don't say there's nothing to install while the copy is known missing", async () => {
   const { copyAbsent, absentWords } = await import("../src/lib/core/tsMissing");
   assert.deepEqual(copyAbsent({ ...NONE, bundled_missing: true }), { path: PATH }, "the file alone is gone");
   assert.deepEqual(copyAbsent({ ...NONE, bundled_expected: true }), { path: PATH }, "its whole folder is gone");
@@ -113,7 +113,7 @@ test("M1: the first start's question and the setup's first step don't say there'
   assert.match(wizard, /<p class="prose">\{#if absent\}\{absentWords\(absent\)\} The TennoScope panel says how to get it back\.\{:else\}TennoScope comes inside MyOrbiter: there is nothing to download or install\.\{\/if\} It reads the game for MyOrbiter\./);
 });
 
-test("M2: Full mode greyed out with no TennoScope found says why and where to look", async () => {
+test("Full mode greyed out with no TennoScope found says why and where to look", async () => {
   const { FULL_MODE_NO_TENNOSCOPE } = await import("../src/lib/core/tsMissing");
   assert.equal(FULL_MODE_NO_TENNOSCOPE, "TennoScope is missing, so this can't be changed yet: the TennoScope panel says how to get it back.");
   const fm = src("src/lib/FullMode.svelte");
