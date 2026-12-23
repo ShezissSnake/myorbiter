@@ -138,10 +138,14 @@ export const AUTO_LABEL: Record<AutoKey, { orders: string; settings: string }> =
   lastCopy: { orders: "Hide last copies while someone whispers you", settings: "Hide last copies while someone whispers you" },
 };
 
-/** What Use defaults on `step` would switch off in `m`: the automatic actions on now, in Orders' order. */
-export function switchedOffBy(step: WizardStep, m: Pick<MarketSettings, "auto" | "autoCheck" | "autoTrades" | "autoRep" | "lastCopy">): AutoKey[] {
+/**
+ * What Use defaults on `step` would switch off in `m` that the player is told of: the automatic
+ * actions on now, in Orders' order, of those this platform shows (a console's Orders and Settings
+ * show two). Use defaults still switches the hidden ones off too (`useDefaults`).
+ */
+export function switchedOffBy(step: WizardStep, m: Pick<MarketSettings, "platform" | "auto" | "autoCheck" | "autoTrades" | "autoRep" | "lastCopy">): AutoKey[] {
   const d = defaultsFor(step);
-  return autoKeys(false).filter((k) => d[k] === false && autoOn(m, k));
+  return autoKeys(m.platform !== "pc").filter((k) => d[k] === false && autoOn(m, k));
 }
 
 /**

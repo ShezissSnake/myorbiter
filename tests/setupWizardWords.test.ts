@@ -4,7 +4,8 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { autoIntro, marketTitles, signInState, type SignInState } from "../src/lib/core/setupWizard";
+import { defaultMarketSettings } from "../src/lib/backend";
+import { autoIntro, autoKeys, autoOn, defaultsNotice, marketTitles, setAuto, signInState, switchedOffBy, useDefaults, type SignInState } from "../src/lib/core/setupWizard";
 
 const root = join(import.meta.dirname, "..");
 const src = (f: string) => readFileSync(join(root, f), "utf8");
@@ -71,4 +72,25 @@ test("Use defaults on a run again says in the setup itself what it switched off,
   // Shown on step 4, where Use defaults on step 3 goes, inside the dialog.
   assert.match(wizard, /\{:else\}\s*\{#if said\}<p class="prose small" role="status" data-field="setup\.switched-off">\{said\}<\/p>\{\/if\}\s*<div class="field">/);
   assert.match(wizard, /let said = \$state<string \| null>\(null\);/);
+});
+
+test("on a console, what Use defaults says it switched off names only the two switches a console shows", () => {
+  const m = defaultMarketSettings();
+  for (const k of autoKeys(false)) setAuto(m, k, true);
+  m.platform = "xbox";
+  assert.deepEqual(switchedOffBy("auto", m), ["autoCheck", "auto"]);
+  const w = defaultsNotice(switchedOffBy("auto", m))!;
+  assert.doesNotMatch(w.body + w.line, /Give \+rep|Mark sales sold|Hide last copies/);
+  // Only hidden ones on: nothing is said, as a console shows none of them.
+  const hidden = defaultMarketSettings();
+  hidden.platform = "ps4";
+  setAuto(hidden, "autoRep", true);
+  assert.deepEqual(switchedOffBy("auto", hidden), []);
+  // Use defaults itself still switches all five off, the hidden ones too.
+  useDefaults("auto", m);
+  for (const k of autoKeys(false)) assert.equal(autoOn(m, k), false, k);
+  // A PC names all five.
+  const pc = defaultMarketSettings();
+  for (const k of autoKeys(false)) setAuto(pc, k, true);
+  assert.deepEqual(switchedOffBy("auto", pc), autoKeys(false));
 });
