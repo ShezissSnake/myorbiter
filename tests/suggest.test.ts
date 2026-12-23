@@ -512,7 +512,7 @@ for (const [whose, owned] of [["every mod owned", demoAll], ["the inventory's mo
         });
         const said = made.map((e) => ELEMENT_LABEL[e]);
         const words = said.length > 1 ? `${said.slice(0, -1).join(", ")} and ${said[said.length - 1]}` : said[0];
-        if (!s.note.includes(words ? `Its elements, in slot order: ${words}.` : "It has no elemental damage yet.")) wrong.push(`${x.name} ${tier}, the note, for ${words}`);
+        if (!s.note.includes(words ? `Its elements, in slot order: ${words}.` : "No elemental mods in it yet.")) wrong.push(`${x.name} ${tier}, the note, for ${words}`);
       }
     }
     assert.ok(builds > 500, `${builds} builds`);

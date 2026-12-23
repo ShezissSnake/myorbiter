@@ -1570,7 +1570,7 @@ function noteFor(item: CatalogItem, kind: GearKind, tier: Tier, info: FrameInfo 
   } else if (cls) {
     const what = { crit: "crit-focused", status: "status-focused", hybrid: "a crit and status hybrid", base: "neither crit nor status heavy, so it leans on raw damage and elements" }[focus];
     parts.push(`MyOrbiter's suggestion: a starting point from ${item.name}'s stats (${statusLine(item)}: ${what}), with the core most players run.`);
-    parts.push(elements.length ? `Its elements, in slot order: ${listed(elements.map((e) => ELEMENT_LABEL[e]))}.` : "It has no elemental damage yet.");
+    parts.push(elements.length ? `Its elements, in slot order: ${listed(elements.map((e) => ELEMENT_LABEL[e]))}.` : "No elemental mods in it yet.");
     if (!elements.includes("viral")) parts.push("For general use, players often go for Viral (Toxin with Cold) and Heat.");
     if (!elements.includes("corrosive")) parts.push("Against armoured Grineer, players often run Corrosive (Toxin with Electricity).");
     if (cls === "melee" && kind === "melee" && !meleeClass) parts.push("MyOrbiter can't tell this weapon's class, so pick any stance you hold for it: it adds capacity.");
