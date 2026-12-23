@@ -9,3 +9,8 @@ export function spareBeyond(r: { extras: number; keptFor: string | null; keep?: 
   if (!r.keptFor) return `${r.extras} spare, beyond your best copy and one to give away`;
   return `${r.extras} spare, beyond the ${r.keep == null || r.keep === LICH_KEEP_ALL ? "copies" : r.keep} kept`;
 }
+
+/** The spare copies of every tradable mod: what Mods' Spare copies counts, whatever its filters show. */
+export function modsSpareCopies(rows: { extras: number; tradable: boolean }[]): number {
+  return rows.reduce((n, r) => n + (r.tradable ? r.extras : 0), 0);
+}

@@ -61,3 +61,16 @@ test("a mod kept for liches says it is spare beyond the copies kept, not beyond 
 test("the Mods detail words its spare line through spareBeyond", () => {
   assert.match(src("src/lib/tabs/Mods.svelte"), /\{spareBeyond\(r\)\}/);
 });
+
+// ---------------------------------------------------------------- Mods: Spare copies
+import { modsSpareCopies } from "../src/lib/core/modText";
+
+test("Mods' Spare copies counts the spares of tradable mods, whatever the filters show", () => {
+  assert.equal(modsSpareCopies([{ extras: 3, tradable: true }, { extras: 4, tradable: true }, { extras: 5, tradable: false }, { extras: 0, tradable: true }]), 7, "an untradable mod's spares are not copies to trade");
+  assert.equal(modsSpareCopies([]), 0);
+  // The page sums every row, not the filtered list (Tradable and Sold daily are on to start and hide
+  // slow sellers' spares, which Worth selling, beside it, doesn't leave out for the filters either).
+  const page = src("src/lib/tabs/Mods.svelte");
+  assert.match(page, /const extras = \$derived\(modsSpareCopies\(all\)\)/);
+  assert.doesNotMatch(page, /rows\.reduce\(\(n, r\) => n \+ r\.extras/);
+});
