@@ -2037,6 +2037,21 @@ mod tests {
         assert_eq!(*lock(&c.started), None, "sleep ends on SIGTERM");
     }
 
+    /// Starts a freshly copied program. Another test's `fork` can hold the copy's write handle until
+    /// its own `exec` (the handle is inherited, then closed there), and starting the copy meanwhile
+    /// fails with ETXTBSY ("Text file busy"): that ends in microseconds, so the start is tried again.
+    #[cfg(target_os = "linux")]
+    fn spawn_copy(cmd: &mut Command) -> std::process::Child {
+        const ETXTBSY: i32 = 26;
+        let until = Instant::now() + Duration::from_secs(10);
+        loop {
+            match cmd.spawn() {
+                Err(e) if e.raw_os_error() == Some(ETXTBSY) && Instant::now() < until => std::thread::sleep(Duration::from_millis(5)),
+                r => return r.unwrap(),
+            }
+        }
+    }
+
     #[cfg(target_os = "linux")]
     #[test]
     fn only_a_process_named_tennoscope_is_taken_over_from_a_pid_file() {
@@ -2048,14 +2063,14 @@ mod tests {
         let plain = dir.join("sleep");
         fs::copy(sleep, &plain).unwrap();
         // Some other process with the noted pid and start time (a pid file that outlived a reboot).
-        let mut other = Command::new(&plain).arg("20").spawn().unwrap();
+        let mut other = spawn_copy(Command::new(&plain).arg("20"));
         let p = proc_of(other.id()).unwrap();
         assert!(alive(p) && !adoptable(p));
         // A process named tennoscope: the same copy under that name.
         let named = dir.join("tennoscope");
         fs::copy(sleep, &named).unwrap();
         // Named `sleep` to itself (a multi-call coreutils goes by it), `tennoscope` to the system.
-        let mut ts = std::os::unix::process::CommandExt::arg0(&mut Command::new(&named), "sleep").arg("20").spawn().unwrap();
+        let mut ts = spawn_copy(std::os::unix::process::CommandExt::arg0(&mut Command::new(&named), "sleep").arg("20"));
         let q = proc_of(ts.id()).unwrap();
         assert!(adoptable(q));
         assert!(!adoptable(Proc { pid: q.pid, start: q.start + 1 }), "another start time: a reused pid");
