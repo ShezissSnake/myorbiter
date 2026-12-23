@@ -33,3 +33,16 @@ test("the Sell tooltip names a share of a maxed price only when there is a maxed
   assert.equal(sellWhy(spare({ priceMax: 42 }, { maxed: 2, unranked: 4, each: 2 })), "2 maxed at 42p + 4 loose at 2p each (1/21 of a maxed one)");
   assert.equal(sellWhy(spare({ priceMax: 42 }, { maxed: 2 })), "2 maxed at 42p");
 });
+
+// ---------------------------------------------------------------- the Collection cell
+import { collectionLabel } from "../src/lib/core/arcaneText";
+
+test("the Collection cell says maxed only of a copy that is maxed; enough loose copies are ready to fuse", () => {
+  const row = (copies: number, maxedCopies: number, needed = 21) => ({ complete: copies >= needed || maxedCopies > 0, copies, needed, maxedCopies });
+  assert.equal(collectionLabel(row(21, 1)), "maxed", "a maxed copy");
+  assert.equal(collectionLabel(row(21, 0)), "ready to fuse", "21 unranked copies are not a maxed arcane yet");
+  assert.equal(collectionLabel(row(21, 0, 21)), "ready to fuse", "R4 (15 copies) and 6 unranked: enough, not fused");
+  assert.equal(collectionLabel(row(10, 0, 10)), "ready to fuse", "an arcane that maxes at R3 takes 10");
+  assert.equal(collectionLabel(row(10, 0)), "10/21", "short of a maxed one");
+  assert.equal(collectionLabel(row(43, 1)), "43/21", "more than one maxed one's worth: the count, as before");
+});

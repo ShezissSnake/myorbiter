@@ -27,7 +27,7 @@
   import Thumb from "../ui/Thumb.svelte";
   import WikiCredit from "../ui/WikiCredit.svelte";
   import type { AdviceSettings } from "../backend";
-  import { sellWhy } from "../core/arcaneText";
+  import { collectionLabel, sellWhy } from "../core/arcaneText";
   import { collections, packValues, spareArcanes, vosforHeld, vosforWorth, type SpareArcane } from "../core/vosfor";
   import { info } from "../hover.svelte";
   import { arcanesWorthSelling, worthTotal } from "../core/worthSelling";
@@ -199,7 +199,7 @@
 {#snippet progressCell(r: ArcaneRow)}
   <div class="prog" title="{r.copies} / {r.needed}{r.highestRank != null ? ` · best copy R${r.highestRank}` : ''}">
     <Segments key="arcane:{r.name}" value={Math.min(r.copies, r.needed)} max={r.needed} fill label="{r.copies} of {r.needed} copies to max" />
-    <span class="dim small">{r.complete && r.copies <= r.needed ? "maxed" : `${r.copies}/${r.needed}`}</span>
+    <span class="dim small">{collectionLabel(r)}</span>
   </div>
 {/snippet}
 {#snippet listCell(r: ArcaneRow, labelled = false)}

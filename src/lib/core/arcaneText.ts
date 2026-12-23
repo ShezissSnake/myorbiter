@@ -15,3 +15,9 @@ export function sellWhy(x: SpareArcane): string {
   }
   return [maxed, loose].filter(Boolean).join(" + ");
 }
+
+/** The Collection cell: "maxed" of a copy that is maxed, "ready to fuse" with the copies for one but none fused yet, else the copies out of what a maxed one takes. */
+export function collectionLabel(r: { complete: boolean; copies: number; needed: number; maxedCopies: number }): string {
+  if (!r.complete || r.copies > r.needed) return `${r.copies}/${r.needed}`;
+  return r.maxedCopies > 0 ? "maxed" : "ready to fuse";
+}
