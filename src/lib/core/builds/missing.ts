@@ -149,6 +149,8 @@ export interface MissingReport {
   lines: MissingLine[];
   /** Lines that are short or missing. */
   todo: number;
+  /** Lines MyOrbiter couldn't check (unknown): neither done nor missing. */
+  unchecked: number;
   /** Endo to rank every mod as wanted. */
   endo: number;
   /** Credits to rank every mod as wanted. */
@@ -345,5 +347,5 @@ export function missing(build: Build, m: Model, opts: { tier?: TierResult } = {}
   if (build.helminth) lines.push({ kind: "helminth", name: build.helminth.ability, have: "unknown", text: `MyOrbiter can't check the Helminth yet: ${build.helminth.ability} replaces ${build.helminth.replaces}.` });
 
   const fallback: TierResult = { tier: "low", capacityTier: "low", limits: [], fits: true, rank: 30, capacity: 30, drain: 0, catalyst: false, forma: 0, umbraForma: 0, formaPlan: [], exilusAdapter: false, arcaneAdapter: false, slots: [], reasons: ["MyOrbiter doesn't know this item."], unknown: [], unsure: false };
-  return { tier: tier ?? fallback, lines, todo: lines.filter((l) => l.have === "short" || l.have === "missing").length, endo, credits, costUnknown, copy };
+  return { tier: tier ?? fallback, lines, todo: lines.filter((l) => l.have === "short" || l.have === "missing").length, unchecked: lines.filter((l) => l.have === "unknown").length, endo, credits, costUnknown, copy };
 }
