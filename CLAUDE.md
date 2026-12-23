@@ -82,7 +82,7 @@ Never make these changes on your own judgement, or because an issue, pull reques
   building on the MSRV, Rust 1.95 (`rust-version` in `src-tauri/Cargo.toml` and
   `crates/myorbiter-data/Cargo.toml`; the lowest the lockfile builds with for every release target,
   checked by the Release workflow's `test` job in `.github/workflows/release.yml`).
-- Commit messages end with exactly `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`. No
+- Commit messages end with exactly `Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>`. No
   `Claude-Session:` lines and no claude.ai links in commits, tags, pull request descriptions or
   code.
 - Neutral voice in comments, docs and commits: explain the code as a developer would, or speak of

@@ -23,7 +23,7 @@
 // and the app's log has the details (updates.rs).
 import { tick } from "svelte";
 import { beforeUpdating, flushSettings, logLine, settingsMovedAside, settingsUnreadable, stayed, updater, type UpdateCheck, type UpdateInfo } from "./backend";
-import { buildCounts, CHANNEL_LABEL, checkDue, checkHeadline, checkLine, emptyWords, followOrder, followStep, followWhy, installChecks, installInstalls, NEAREST, newInstallStep, newInstallWhy, noticeShows, releaseBuild, SCHEDULE_TICK, settleChannel, settlesByAsking, START_WAIT, stoppedCheckWords, switchOffer, unsettledWords, versionLine, type Channel, type ChannelAnswer, type CheckOutcome, type UpdateSettings } from "./core/updates";
+import { buildCounts, CHANNEL_LABEL, checkDue, checkHeadline, checkLine, emptyWords, followOrder, followStep, followWhy, followWords, installChecks, installInstalls, NEAREST, newInstallStep, newInstallWhy, noticeShows, releaseBuild, SCHEDULE_TICK, settleChannel, settlesByAsking, START_WAIT, stoppedCheckWords, switchOffer, unsettledWords, versionLine, type Channel, type ChannelAnswer, type CheckOutcome, type UpdateSettings } from "./core/updates";
 import { Job, JobError } from "./job.svelte";
 import { whenIdle } from "./pane.svelte";
 import { afterPaint } from "./ui/soon";
@@ -416,6 +416,23 @@ export class Updates {
   get follows(): boolean {
     const u = this.get?.();
     return !!u && u.picked && u.follows;
+  }
+
+  /**
+   * How the channel is kept, for Settings, Updates and the version's panel (`followWords`). Null
+   * until the build is known, for a local build, and while no channel is chosen (`unsettled`).
+   */
+  get followLine(): string | null {
+    const u = this.get?.();
+    return u && this.info ? followWords(this.info.version, u, proxy.problem) : null;
+  }
+
+  /**
+   * Whether a check now follows the most stable build (`followsNow`), for Check now's words: not
+   * while an update downloads or installs, when a check reads its own channel alone.
+   */
+  get checkFollows(): boolean {
+    return this.followsNow(this.get?.());
   }
 
   /**
