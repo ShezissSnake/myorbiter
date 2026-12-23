@@ -531,8 +531,9 @@ fn copy_once(old: &Path, new: &Path, may_set_aside: bool, aside_out: &mut Option
             return Ok(Moved::LeftInUse);
         }
     }
-    let partial = beside(new, &format!("partial-{}", std::process::id()))?;
-    let _ = fs::remove_dir_all(&partial);
+    // A name nothing has, never one cleared first: what an earlier start with the same process id
+    // left under this one's usual name can be the old folder itself (a link made by hand to it).
+    let partial = free_partial(new)?;
     // On any failure from here on, the temporary copy goes and `new` is as it was.
     let fail = |e: io::Error| {
         let _ = fs::remove_dir_all(&partial);
@@ -660,6 +661,18 @@ fn free_name(new: &Path) -> io::Result<PathBuf> {
         }
     }
     Err(io::Error::other("no free name to keep the new folder under"))
+}
+
+/// The temporary copy's name: `<new>.partial-<pid>`, or with `-<n>` after it where that is taken.
+fn free_partial(new: &Path) -> io::Result<PathBuf> {
+    let pid = std::process::id();
+    for n in 1..1000 {
+        let p = beside(new, &if n == 1 { format!("partial-{pid}") } else { format!("partial-{pid}-{n}") })?;
+        if fs::symlink_metadata(&p).is_err_and(|e| e.kind() == io::ErrorKind::NotFound) {
+            return Ok(p);
+        }
+    }
+    Err(io::Error::other("no free name for the temporary copy"))
 }
 
 /// Copies a folder and everything in it, keeping each file's permissions (the warframe.market
@@ -2217,5 +2230,39 @@ mod tests {
         for link in &links {
             assert!(fs::symlink_metadata(link).is_ok_and(|m| m.file_type().is_symlink()), "{link:?} removed");
         }
+    }
+
+    /// One start whose temporary copy's usual name is taken by the old folder's real folder: an
+    /// earlier start with the same process id left it, and the old folder is a link to it.
+    #[cfg(unix)]
+    fn old_folder_under_this_starts_temporary_name(tag: &str, may: May) {
+        let t = Temp::new(tag);
+        let new = t.0.join(ID);
+        let taken = beside(&new, &format!("partial-{}", std::process::id())).unwrap();
+        fs::create_dir_all(&taken).unwrap();
+        fs::write(taken.join("settings.json"), r#"{"a":1}"#).unwrap();
+        let old = t.0.join(OLD_ID);
+        std::os::unix::fs::symlink(&taken, &old).unwrap();
+        let before = snapshot(&taken);
+        let mut why = None;
+        let r = start_pair_pausing(&old, &new, may, &mut why, &mut || ());
+        assert!(taken.is_dir(), "{tag}: the old folder's real folder is gone; the start gave {r:?}");
+        assert_eq!(snapshot(&taken), before, "{tag}: the old folder's real tree changed; the start gave {r:?}");
+        // Copied under another temporary name, none of it left.
+        assert_eq!(r.unwrap(), Moved::Copied, "{tag}");
+        assert_eq!(fs::read_to_string(new.join("settings.json")).unwrap(), r#"{"a":1}"#);
+        assert_eq!(t.names(), sorted(&[OLD_ID, ID, &format!("{ID}.partial-{}", std::process::id())]), "{tag}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_copy_never_removes_an_old_folder_under_its_own_temporary_name() {
+        old_folder_under_this_starts_temporary_name("own-name-copy-only", May::CopyOnly);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_start_with_both_locks_never_removes_an_old_folder_under_its_own_temporary_name() {
+        old_folder_under_this_starts_temporary_name("own-name", May::SetAside);
     }
 }
