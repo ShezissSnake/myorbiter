@@ -48,7 +48,7 @@
   import { partRows, saveForSets, setSaves } from "../core/views";
   import { drops } from "../drops.svelte";
   import { today } from "../core/today";
-  import { foundryBuilds } from "../core/foundry";
+  import { foundryBuilds, rankingUp } from "../core/foundry";
   import { crackableFirst, crackableNow, openEras, wishItem, type WishItem } from "../core/wishlist";
   import { eventViews } from "../core/events";
   import type { RelicReward } from "../core/types";
@@ -293,7 +293,7 @@
   const varziaRelics = $derived((live.resurgence ?? []).filter((v) => / Relic$/.test(v.item)).length);
 
   // ------------------------------------------------------------ mastery
-  const toLevel = $derived(rows.filter((r) => r.acq.difficulty === 0).sort((a, b) => b.points - a.points));
+  const toLevel = $derived(rankingUp(model, rows).sort((a, b) => b.points - a.points));
   const easiest = $derived(
     rows
       .filter((r) => r.acq.available && r.acq.difficulty > 0)

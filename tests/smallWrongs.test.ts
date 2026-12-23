@@ -116,3 +116,9 @@ test("Ranking up counts what is in your arsenal, not an item still in the Foundr
   assert.deepEqual(rankingUp(m, open).map((r) => r.name).sort(), ["Mesa", "Rhino"], "Nidus can't be ranked until it is built");
   assert.match(src("src/lib/tabs/Mastery.svelte"), /const levelRows = \$derived\(rankingUp\(model, open\)\)/);
 });
+
+test("Home's to rank up is Mastery's Ranking up: the same function, so a Foundry item counts in neither", () => {
+  const home = src("src/lib/tabs/Home.svelte");
+  assert.match(home, /const toLevel = \$derived\(rankingUp\(model, rows\)\.sort\(/);
+  assert.match(home, /import \{[^}]*\brankingUp\b[^}]*\} from "\.\.\/core\/foundry"/);
+});
