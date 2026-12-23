@@ -185,26 +185,54 @@ test("a shard count without an x, and a rank after a dash, are read", () => {
   assert.deepEqual(dash.unmatched, []);
 });
 
-test("a pasted line built to make the Helminth pattern backtrack reads in well under a second", () => {
+/** The processor time one reading of `text` takes, in ms: time spent waiting for a core isn't in it. */
+function readingTime(text: string): number {
+  const before = process.cpuUsage();
+  parsePaste(text, item(P.rhino), CAT, { now: NOW });
+  const used = process.cpuUsage(before);
+  return (used.user + used.system) / 1000;
+}
+
+/**
+ * Reading `long` takes less than `times` as long as reading `short`. A busy or slow machine slows
+ * both, so the limit moves with it. The fastest of five readings each, taken in turn; a reading far
+ * past the limit ends it, so that a pattern that blows up fails without being read five times.
+ */
+function growsNoFasterThan(times: number, short: string, long: string, what: string) {
+  let a = Infinity;
+  let b = Infinity;
+  let limit = 0;
+  for (let i = 0; i < 5; i++) {
+    a = Math.min(a, readingTime(short));
+    b = Math.min(b, readingTime(long));
+    // A reading of about a millisecond is too short to scale a limit from.
+    limit = times * Math.max(a, 1);
+    if (b > 10 * limit) break;
+  }
+  console.log(`${what}: ${a.toFixed(1)} ms, then ${b.toFixed(1)} ms (limit ${limit.toFixed(1)} ms)`);
+  assert.ok(b < limit, `${what}: ${b.toFixed(1)} ms against ${a.toFixed(1)} ms for the shorter paste`);
+}
+
+test("a pasted line built to make the Helminth pattern backtrack reads in time that grows with its length", () => {
   // "helminth " then "a on " over and over, ending in "!": each start tries each " on ", and the
   // second name then runs to the "!" and fails.
-  for (const size of [200, 5_000, 20_000]) {
-    const line = `helminth ${"a on ".repeat(Math.ceil(size / 5))}`.slice(0, size - 1) + "!";
-    assert.equal(line.length, size);
-    const t0 = performance.now();
-    parsePaste(line, item(P.rhino), CAT, { now: NOW });
-    const ms = performance.now() - t0;
-    console.log(`${size} characters: ${ms.toFixed(1)} ms`);
-    assert.ok(ms < 1000, `${size} characters: ${Math.round(ms)} ms`);
+  const line = (size: number) => {
+    const text = `helminth ${"a on ".repeat(Math.ceil(size / 5))}`.slice(0, size - 1) + "!";
+    assert.equal(text.length, size);
+    return text;
+  };
+  readingTime(line(200)); // the first reading also builds the catalog's name index
+  // Each size against the one before it, smallest first, with four times the length's own growth
+  // allowed: a failure shows before the longest lines are read.
+  const sizes = [50, 200, 800, 5_000, 20_000];
+  for (let i = 1; i < sizes.length; i++) {
+    growsNoFasterThan(4 * (sizes[i] / sizes[i - 1]), line(sizes[i - 1]), line(sizes[i]), `${sizes[i]} characters`);
   }
-  // The same, cut by commas into stretches of the longest length the pattern reads.
+  // The same, cut by commas into stretches of the longest length the pattern reads: ten times the
+  // stretches, with three times that growth allowed.
   const stretch = `${"a on ".repeat(40)}`.slice(0, 199) + "!";
-  const line = `helminth ${Array(100).fill(stretch).join(",")}`;
-  const t0 = performance.now();
-  parsePaste(line, item(P.rhino), CAT, { now: NOW });
-  const ms = performance.now() - t0;
-  console.log(`${line.length} characters in stretches of 200: ${ms.toFixed(1)} ms`);
-  assert.ok(ms < 1000, `${line.length} characters in stretches: ${Math.round(ms)} ms`);
+  const stretches = (n: number) => `helminth ${Array(n).fill(stretch).join(",")}`;
+  growsNoFasterThan(30, stretches(10), stretches(100), "100 stretches of 200 characters");
 });
 
 test("a long run of spaces after a rank, a forma count or a shard, or of question marks, reads in well under a second", () => {
@@ -256,10 +284,10 @@ test("a very long paste is read up to its first 20,000 characters, and says so",
   // Ranks are taken out one by one, the line rebuilt each time: a paste of hundreds of thousands
   // of characters would take seconds.
   const text = "Vitality\n" + "r 1 ".repeat(50_000);
-  const t0 = performance.now();
+  // Ten times the characters that are read, in about the time those alone take.
+  readingTime(text.slice(0, 20_000));
+  growsNoFasterThan(3, text.slice(0, 20_000), text, `${text.length} characters`);
   const r = parsePaste(text, item(P.rhino), CAT, { now: NOW });
-  const ms = performance.now() - t0;
-  assert.ok(ms < 1000, `${text.length} characters: ${Math.round(ms)} ms`);
   assert.deepEqual(r.build.mods.filter(Boolean), [{ path: P.vitality }]);
   assert.ok(r.notes.includes("Only the first 20,000 characters were read."), r.notes.join(" | "));
   // A paste of that size or less has no such note.
