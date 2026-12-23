@@ -9,8 +9,11 @@
 //! into place only when complete. The marker is what says the folder is settled, not whether it
 //! holds anything: a copy that fails (a file held open by an old copy of the app, say) leaves the
 //! new folder without one, the start goes on and writes its defaults there, and the next start
-//! copies again. What that start wrote is kept beside it, renamed (`<id>.before-copy-<n>`), never
-//! removed. Where there is no old folder the marker is written too, so an old folder that turns up
+//! looks again. A new folder written at or after the old folder's last change (any file, folder or
+//! link in either, by its modification time) holds the newer settings and data, so it is left as it
+//! is and nothing is copied. Only one older than that last change (the old version run again since)
+//! is set aside for the copy: kept beside it, renamed (`<id>.before-copy-<n>`), never removed.
+//! Where there is no old folder the marker is written too, so an old folder that turns up
 //! later (an older version run after this one) isn't copied over what this one wrote.
 //!
 //! This runs before the single-instance check hands a second start over to the running app, so two
@@ -42,6 +45,10 @@ pub enum Moved {
     CopiedSettingAside(PathBuf),
     /// Nothing to do: already settled, or no old folder.
     Skipped,
+    /// Nothing copied: the new folder, unmarked, was written at or after the old folder's last
+    /// change, so the copy would put older settings and data in place of newer ones. The new folder
+    /// is left as it is.
+    LeftInUse,
 }
 
 /// What the start's copy did, for the log once it is open: (old folder, new folder, outcome).
@@ -206,6 +213,7 @@ pub fn log_outcome() {
             Ok(Moved::Copied) => log::info!(target: "myorbiter::app", "copied {} to {} (the folder before the rename stays as it was)", old.display(), new.display()),
             Ok(Moved::CopiedSettingAside(aside)) => log::info!(target: "myorbiter::app", "copied {} to {} (the folder before the rename stays as it was); what a start after an earlier failed copy wrote there is kept in {}", old.display(), new.display(), aside.display()),
             Ok(Moved::Skipped) => {}
+            Ok(Moved::LeftInUse) => log::warn!(target: "myorbiter::app", "copied nothing from {} to {}: the new folder was written after the last change to the old one, so it is left as it is (both folders stay as they were)", old.display(), new.display()),
             Err(e) => log::warn!(target: "myorbiter::app", "copying {} to {} failed: {e}; the next start tries again", old.display(), new.display()),
         }
     }
@@ -261,8 +269,9 @@ pub fn copy_if_needed(old: &Path, new: &Path, may_set_aside: bool) -> io::Result
 }
 
 /// Copies `old` to `new` unless `new` holds the marker or there is no `old` folder. Never touches
-/// `old`. A `new` that holds anything without the marker is renamed aside (see the module's notes),
-/// only once the copy is complete and only when `may_set_aside`; if anything fails, `new` is left
+/// `old`. A `new` that holds anything without the marker is left as it is when it was written at or
+/// after `old`'s last change, and otherwise renamed aside (see the module's notes), only once the
+/// copy is complete and only when `may_set_aside`; if anything fails, `new` is left
 /// as it was. `aside_out` is set when it renames `new` aside, and cleared if it puts it back.
 fn copy_once(old: &Path, new: &Path, may_set_aside: bool, aside_out: &mut Option<PathBuf>) -> io::Result<Moved> {
     if fs::symlink_metadata(new.join(MARKER)).is_ok() {
@@ -291,6 +300,15 @@ fn copy_once(old: &Path, new: &Path, may_set_aside: bool, aside_out: &mut Option
     };
     if held && !may_set_aside {
         return Err(io::Error::other("the new folder holds something but isn't marked as copied, and without the lock file it can't be set aside safely"));
+    }
+    // A new folder written since the old one last changed holds the newer settings and data (a copy
+    // that failed at every start while the app was used for weeks, say): it stays in use, and
+    // nothing is copied. A time that can't be read in it counts as newer.
+    if held {
+        let source = newest(old)?;
+        if !newest(new).is_ok_and(|in_use| in_use < source) {
+            return Ok(Moved::LeftInUse);
+        }
     }
     let partial = beside(new, &format!("partial-{}", std::process::id()))?;
     let _ = fs::remove_dir_all(&partial);
@@ -381,6 +399,26 @@ fn strip_credentials(aside: &Path) {
         // A new file renamed over it, as the app saves it, so a file linked elsewhere stays as it was.
         let _ = crate::write_atomic(&settings, &text, true);
     }
+}
+
+/// The latest change time of a folder, the folders and files in it and the links in it (each link's
+/// own time, never what it points to); for the folder itself, through a link too.
+fn newest(dir: &Path) -> io::Result<std::time::SystemTime> {
+    let mut latest = fs::symlink_metadata(dir)?.modified()?.max(fs::metadata(dir)?.modified()?);
+    newest_within(dir, &mut latest)?;
+    Ok(latest)
+}
+
+fn newest_within(dir: &Path, latest: &mut std::time::SystemTime) -> io::Result<()> {
+    for entry in fs::read_dir(dir)? {
+        let path = entry?.path();
+        let meta = fs::symlink_metadata(&path)?;
+        *latest = (*latest).max(meta.modified()?);
+        if meta.is_dir() {
+            newest_within(&path, latest)?;
+        }
+    }
+    Ok(())
 }
 
 /// `<new>.<suffix>`, beside `new`.
@@ -537,6 +575,7 @@ mod tests {
         let new = t.0.join(ID);
         fs::create_dir_all(&new).unwrap();
         fs::write(new.join("settings.json"), r#"{"b":2}"#).unwrap();
+        make_old_newer(&old);
         let aside = t.0.join(format!("{ID}.before-copy-1"));
         assert_eq!(copy_if_needed(&old, &new, true).unwrap(), Moved::CopiedSettingAside(aside.clone()));
         assert_eq!(fs::read_to_string(new.join("settings.json")).unwrap(), r#"{"a":1}"#);
@@ -550,6 +589,7 @@ mod tests {
         fs::create_dir_all(&new2).unwrap();
         fs::write(new2.join("x"), "x").unwrap();
         fs::create_dir_all(t2.0.join(format!("{ID}.before-copy-1"))).unwrap();
+        make_old_newer(&old2);
         assert_eq!(copy_if_needed(&old2, &new2, true).unwrap(), Moved::CopiedSettingAside(t2.0.join(format!("{ID}.before-copy-2"))));
         assert!(t2.0.join(format!("{ID}.before-copy-2/x")).is_file());
     }
@@ -569,6 +609,7 @@ mod tests {
         fs::write(new.join("other.json"), r#"{"b":2}"#).unwrap();
         fs::write(new.join("sub").join(crate::market::TOKEN_FILE), "not the sign-in").unwrap();
         fs::write(new.join("settings.json"), r#"{"b":2,"notifyOptions":{"toasts":true,"discord":{"url":"https://discord.com/api/webhooks/1/x","kinds":["sold"]}}}"#).unwrap();
+        make_old_newer(&old);
         let aside = t.0.join(format!("{ID}.before-copy-1"));
         assert_eq!(copy_if_needed(&old, &new, true).unwrap(), Moved::CopiedSettingAside(aside.clone()));
         for gone in [crate::market::TOKEN_FILE, ".market-token.123.4.tmp", crate::DISCORD_FILE, ".discord-webhook.123.5.tmp", ".settings.json.123.6.tmp"] {
@@ -634,6 +675,7 @@ mod tests {
         fs::write(real.join(crate::DISCORD_FILE), "https://discord.com/api/webhooks/1/x").unwrap();
         let new = t.0.join(ID);
         std::os::unix::fs::symlink(&real, &new).unwrap();
+        make_old_newer(&old);
         let aside = t.0.join(format!("{ID}.before-copy-1"));
         assert_eq!(copy_if_needed(&old, &new, true).unwrap(), Moved::CopiedSettingAside(aside.clone()));
         assert!(fs::symlink_metadata(&aside).unwrap().file_type().is_symlink());
@@ -710,7 +752,15 @@ mod tests {
         // The start goes on, and the app writes its defaults to the new folder.
         fs::create_dir_all(&new).unwrap();
         fs::write(new.join("settings.json"), r#"{"b":2}"#).unwrap();
-        // Still failing: the new folder stays as it is, nothing set aside.
+        // Written since the old folder last changed: the new folder stays in use as it is, nothing
+        // copied, nothing set aside.
+        assert_eq!(copy_if_needed(&old, &new, true).unwrap(), Moved::LeftInUse);
+        assert_eq!(fs::read_to_string(new.join("settings.json")).unwrap(), r#"{"b":2}"#);
+        assert!(!new.join(MARKER).exists());
+        assert_eq!(t.names().len(), 2, "{:?}", t.names());
+        // The old folder changed since (the old version run again), and the copy still fails: the
+        // new folder stays as it is, nothing set aside.
+        make_old_newer(&old);
         assert!(copy_if_needed(&old, &new, true).is_err());
         assert_eq!(fs::read_to_string(new.join("settings.json")).unwrap(), r#"{"b":2}"#);
         assert!(!new.join(MARKER).exists());
@@ -851,6 +901,82 @@ mod tests {
         assert_eq!(fs::metadata(&old).unwrap().permissions().mode() & 0o777, 0o500, "the old folder is untouched");
         fs::set_permissions(&old, fs::Permissions::from_mode(0o700)).unwrap();
         fs::set_permissions(old.join("logs"), fs::Permissions::from_mode(0o700)).unwrap();
+    }
+
+    /// Dates a file `shift` back from now, or forward when `back` is false.
+    fn date_file(path: &Path, shift: Duration, back: bool) {
+        let now = std::time::SystemTime::now();
+        let when = if back { now - shift } else { now + shift };
+        fs::OpenOptions::new().write(true).open(path).unwrap().set_modified(when).unwrap();
+    }
+
+    /// The old folder changed after the new one was last written (the old version run again since):
+    /// its files are dated an hour ahead.
+    fn make_old_newer(old: &Path) {
+        for file in ["settings.json", "logs/orbiter.log"] {
+            date_file(&old.join(file), Duration::from_secs(3600), false);
+        }
+    }
+
+    #[test]
+    fn a_late_copy_leaves_a_folder_in_use_written_since_alone() {
+        let t = Temp::new("late");
+        // The folder before the rename, last written weeks ago.
+        let old = fill_old(&t.0);
+        let weeks = Duration::from_secs(60 * 60 * 24 * 21);
+        date_file(&old.join("settings.json"), weeks, true);
+        date_file(&old.join("logs/orbiter.log"), weeks, true);
+        // The folder in use since then, written by every start whose copy failed.
+        let new = t.0.join(ID);
+        fs::create_dir_all(&new).unwrap();
+        fs::write(new.join("settings.json"), r#"{"b":2}"#).unwrap();
+        fs::write(new.join(crate::market::TOKEN_FILE), "token").unwrap();
+        // The copy now succeeds.
+        let r = copy_if_needed(&old, &new, true);
+        assert_eq!(fs::read_to_string(new.join("settings.json")).unwrap(), r#"{"b":2}"#, "newer settings replaced by older ones");
+        assert_eq!(fs::read_to_string(new.join(crate::market::TOKEN_FILE)).unwrap(), "token", "signed out");
+        assert!(!new.join(MARKER).exists());
+        assert_eq!(t.names(), sorted(&[OLD_ID, ID]), "nothing set aside, no temporary copy left");
+        assert_old_unchanged(&old);
+        assert_eq!(r.unwrap(), Moved::LeftInUse);
+        // A second start does the same.
+        assert_eq!(copy_if_needed(&old, &new, true).unwrap(), Moved::LeftInUse);
+        assert_eq!(t.names(), sorted(&[OLD_ID, ID]));
+        // A folder in use dated at the same moment as the last change to the old one is left too.
+        let t2 = Temp::new("late2");
+        let old2 = fill_old(&t2.0);
+        let new2 = t2.0.join(ID);
+        fs::create_dir_all(&new2).unwrap();
+        fs::write(new2.join("settings.json"), r#"{"b":2}"#).unwrap();
+        let same = std::time::SystemTime::now() + Duration::from_secs(3600);
+        for f in [old2.join("settings.json"), old2.join("logs/orbiter.log"), new2.join("settings.json")] {
+            fs::OpenOptions::new().write(true).open(f).unwrap().set_modified(same).unwrap();
+        }
+        assert_eq!(copy_if_needed(&old2, &new2, true).unwrap(), Moved::LeftInUse);
+        assert_eq!(fs::read_to_string(new2.join("settings.json")).unwrap(), r#"{"b":2}"#);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_folder_in_use_whose_times_cannot_all_be_read_is_left_alone() {
+        use std::os::unix::fs::PermissionsExt;
+        // Root reads everything, so the closed folder below wouldn't fail for it.
+        if is_root() {
+            return;
+        }
+        let t = Temp::new("closed");
+        let old = fill_old(&t.0);
+        let new = t.0.join(ID);
+        fs::create_dir_all(new.join("closed")).unwrap();
+        fs::write(new.join("settings.json"), r#"{"b":2}"#).unwrap();
+        fs::set_permissions(new.join("closed"), fs::Permissions::from_mode(0o000)).unwrap();
+        // Even with the old folder changed since, what can't be read in the folder in use counts as newer.
+        make_old_newer(&old);
+        let r = copy_if_needed(&old, &new, true);
+        fs::set_permissions(new.join("closed"), fs::Permissions::from_mode(0o700)).unwrap();
+        assert_eq!(r.unwrap(), Moved::LeftInUse);
+        assert_eq!(fs::read_to_string(new.join("settings.json")).unwrap(), r#"{"b":2}"#);
+        assert_eq!(t.names(), sorted(&[OLD_ID, ID]));
     }
 
     #[test]

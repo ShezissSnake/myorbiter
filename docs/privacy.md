@@ -697,8 +697,10 @@ by you, and offers it to the desktop again the next time *Allow screen capture* 
 - The same folders under `dev.orbiter.app`, their name before the rename to MyOrbiter: on its first
   start MyOrbiter copies each one to its new place and puts a `.copied-from-dev.orbiter.app` file
   in the copy (also where there was no old folder). Until that file is there, every start checks
-  again (a copy that failed is tried again, and what that start wrote in between is kept beside it
-  as `dev.myorbiter.app.before-copy-<n>`, without the warframe.market sign-in or the Discord
+  again (a copy that failed is tried again; a new folder written since the old one last changed is
+  left as it is and nothing is copied over it, with a line in MyOrbiter's log; one older than that
+  last change, as after an older version was run again, is kept beside the copy as
+  `dev.myorbiter.app.before-copy-<n>`, without the warframe.market sign-in or the Discord
   webhook address; a new folder that was a link is set aside as that link, and nothing changes where
   it points). The old folders are only read, never changed or removed. Two empty lock files beside
   the config folder keep starts apart: `dev.myorbiter.app.copy.lock` while a start copies, and
