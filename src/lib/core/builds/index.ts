@@ -55,7 +55,7 @@
  *
  *   const nox = makeNox(noxFetcher, () => settings.buildsFromNox);   // noxFetcher: backend.ts
  *   registerSource(nox.source);            // once; sourceBuilds then includes builds already opened
- *   const list = await nox.listing(item, ctx);              // ≤ NOX_LISTED (5), the most voted within the age limit: one request a week at most
+ *   const list = await nox.listing(item, ctx);              // ≤ NOX_LISTED (5) most voted within the age limit, then as many older: one request a week at most
  *   const got = await nox.open(item, list.entries[0].path, ctx);   // one build: got.build, got.notes
  *   const pasted = await parseNoxCode(code, item, m.catalogByUnique, noxFetcher.decode);
  */
@@ -73,4 +73,4 @@ export { bonusElement, takesBonusElement, elementOfMod, otherElementOfMod, damag
 export { buildDate, buildAgeDays, withinAge, filterByAge, buildsFor, toggleFavourite, saveBuild, removeBuild } from "./store";
 export { registerSource, unregisterSource, buildSources, sourceBuilds, BLOCKED_HOSTS, TERMS_HOSTS, type BuildSource, type SourceContext, type SourcePermission } from "./source";
 export { overframeFor, overframeWithinAge, overframeBuildUrl, overframeItemUrl, overframeItemPage, isItemPath, itemIdOf, OVERFRAME_MAX_ITEM_ID, parseOverframeFile, loadOverframe, resetOverframe, matchRate, isBuildPath, updatedAt, OVERFRAME_SITE, OVERFRAME_ORIGIN, OVERFRAME_SOURCE, OVERFRAME_PERMISSION, OVERFRAME_FILE, OVERFRAME_CATEGORIES, OVERFRAME_SHOWN, OVERFRAME_MAX_AGE_DAYS, type OverframeListed, type OverframeFile, type OverframeCategory, type OverframeOptions, type OverframeResult } from "./overframeList";
-export { makeNox, noxToBuild, cleanNoxListing, cleanNoxPage, isNoxSegment, isNoxBuildUrl, noxBuildUrl, noxListedWithinAge, noxItems, parseNoxCode, looksLikeNoxCode, NOX_SITE, NOX_HOST, NOX_PERMISSION, NOX_SETTING, NOX_MODES, NOX_LISTED, type Nox, type NoxFetcher, type NoxAnswer, type NoxListing, type NoxListed, type NoxListResult, type NoxPage, type NoxMapped, type NoxOpened, type NoxCodeResult } from "./noxsframe";
+export { makeNox, noxToBuild, cleanNoxListing, cleanNoxPage, isNoxSegment, isNoxBuildUrl, noxBuildUrl, noxListedWithinAge, noxTopListed, noxItems, parseNoxCode, looksLikeNoxCode, NOX_SITE, NOX_HOST, NOX_PERMISSION, NOX_SETTING, NOX_MODES, NOX_LISTED, type Nox, type NoxFetcher, type NoxAnswer, type NoxListing, type NoxListed, type NoxListResult, type NoxPage, type NoxMapped, type NoxOpened, type NoxCodeResult } from "./noxsframe";

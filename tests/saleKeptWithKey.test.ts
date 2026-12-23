@@ -38,9 +38,10 @@ function page(orders: MyOrder[], byName: Record<string, MyOrder>) {
     },
     salesOf: (t) => salesOf(t),
     orders: () => orders,
-    sold: (o, n) =>
+    // `false`: warframe.market refused (a 4xx, as the store says it), so it is plainly not marked.
+    sold: (o, n, failed) =>
       new Promise((done, fail) =>
-        calls.push({ order: o.id, n, answer: (ok) => (ok instanceof Error ? fail(ok) : done(ok ? { quantity: n } : null)) }),
+        calls.push({ order: o.id, n, answer: (ok) => (ok instanceof Error ? fail(ok) : ok ? done({ quantity: n }) : (failed?.("warframe.market rejected the request: 400 Bad Request"), done(null))) }),
       ),
     outcome: (key, lines) => void outcomes.set(key, lines),
     failed: (key) => void failures.push(key),
@@ -131,7 +132,8 @@ test("an exception part way through a batch drops nothing after it", async () =>
   assert.equal(await run, 3);
   assert.deepEqual(p.failures, [tradeKey(SESSION, trades[0]), tradeKey(SESSION, trades[1])]);
   assert.equal(p.outcomes.get(tradeKey(SESSION, trades[0])), null, "its notification goes without a second line");
-  assert.deepEqual(p.outcomes.get(tradeKey(SESSION, trades[1]))?.map((x) => x.outcome), ["still listed", "marked"]);
+  // A throw says nothing of whether the marking went through: unclear, never plainly still listed.
+  assert.deepEqual(p.outcomes.get(tradeKey(SESSION, trades[1]))?.map((x) => x.outcome), ["unclear", "marked"]);
   assert.deepEqual(p.outcomes.get(tradeKey(SESSION, trades[2]))?.map((x) => x.outcome), ["marked"]);
   // Every key is saved; the trade that couldn't be read logged nothing, the others all their lines.
   assert.equal(p.saved.tradesSeen.length, 3);

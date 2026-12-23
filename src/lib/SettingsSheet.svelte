@@ -254,11 +254,12 @@
     <div class="field" role="group" aria-labelledby="ts-program">
       <span class="register" id="ts-program">Program</span>
       <div class="row">
-        <span class="path program" title={tsStatus?.custom ?? tsStatus?.binary ?? tsMissing ?? undefined}>{#if tsStatus?.custom}{tsStatus.custom}{:else if tsStatus?.binary}<span class="dim">Found:</span> {tsStatus.binary}{:else if tsMissing}<span class="dim">Missing:</span> {tsMissing}{:else}<span class="dim">Not found</span>{/if}</span>
+        <span class="path program" title={tsStatus?.custom ?? tsStatus?.binary ?? tsMissing ?? undefined}>{#if tsStatus?.custom}{#if !tsStatus.binary}<span class="dim">Missing:</span> {/if}{tsStatus.custom}{:else if tsStatus?.binary}<span class="dim">Found:</span> {tsStatus.binary}{:else if tsMissing}<span class="dim">Missing:</span> {tsMissing}{:else}<span class="dim">Not found</span>{/if}</span>
         <button type="button" class="stamp" disabled={choosing} title="Pick the TennoScope program in your system's file picker" onclick={chooseProgram}>{choosing ? "Choosing…" : "Choose…"}</button>
-        {#if tsStatus?.custom}<button type="button" class="stamp" title="Forget the chosen program: MyOrbiter finds TennoScope itself again" onclick={forgetProgram}>Find it</button>{/if}
+        {#if tsStatus?.custom || tsStatus?.custom_dropped}<button type="button" class="stamp" title="Forget the chosen program: MyOrbiter finds TennoScope itself again" onclick={forgetProgram}>Find it</button>{/if}
       </div>
-      <span class="hint">Unless you choose one, MyOrbiter finds it: the copy inside MyOrbiter, then (in a development build) one built in MyOrbiter's tennoscope/ folder or an older checkout in your home folder, then an installed one. Choose opens your system's file picker and takes only a program named tennoscope or tennoscope.exe, or a TennoScope AppImage. MyOrbiter runs the program you choose as TennoScope each time it starts: use only a TennoScope you built or downloaded yourself.</span>
+      <span class="hint">Unless you choose one, MyOrbiter finds it: the copy inside MyOrbiter, then (in a development build) one built in MyOrbiter's tennoscope/ folder, then an installed one. Choose opens your system's file picker and takes only a program named tennoscope or tennoscope.exe, or a TennoScope AppImage. MyOrbiter runs the program you choose as TennoScope each time it starts: use only a TennoScope you built or downloaded yourself.</span>
+      {#if tsStatus?.custom_dropped && !tsStatus.custom}<span class="hint err">The program you chose couldn't be started when MyOrbiter opened ({tsStatus.custom_dropped}), so MyOrbiter uses the one it finds. Choose it again to use it, or press Find it to keep the one MyOrbiter finds.</span>{/if}
       {#if tsError}<span class="hint err">Not changed: {tsError}</span>{/if}
     </div>
   </section>
@@ -386,7 +387,8 @@
     {/if}
     <div class="row">
       <ProgressButton job={updates.checkJob} busy={updates.checking} label="Check now" disabled={!checks} sizer={["Up to date · 0.1.9999", "Experimental has 0.1.9999", "Couldn't check"]} title={checks ? `${updates.unsettled ? "Ask the channels now which one to start on, and look for a newer build there" : `Look for a newer build on ${CHANNEL_LABEL[settings.updates.channel]} now${updates.followable && settings.updates.picked && settings.updates.follows && settings.updates.channel !== "stable" ?", also reading the more stable channels' file, to follow the most stable build" : ""}`}. MyOrbiter also looks when it starts and every 6 hours; nothing installs without your click.` : (info ? (installNote(info.install) ?? "") : "")} onclick={() => updates.checkNow()} />
-      <button type="button" class="link out" title="Open this build's release page in your browser: what changed, and its downloads" aria-busy={links.isOpening(releasePage(info?.version ?? "0.1.0"))} onclick={() => openUrl(releasePage(info?.version ?? "0.1.0"))}><Opening url={releasePage(info?.version ?? "0.1.0")}>Release notes<Icon name="external" size={11} /></Opening></button>
+      <!-- Once the build's version is known: before that the page would be another build's, or the list. -->
+      {#if info}<button type="button" class="link out" title="Open this build's release page in your browser: what changed, and its downloads" aria-busy={links.isOpening(releasePage(info.version))} onclick={() => openUrl(releasePage(info.version))}><Opening url={releasePage(info.version)}>Release notes<Icon name="external" size={11} /></Opening></button>{/if}
     </div>
     {#if checks}<p class="hint" class:err={updates.outcome?.kind === "failed" && !updates.checking}>{updates.status(now)}<span class="sr" role="status">{updates.headline}</span></p>{/if}
     {#if empty && !updates.checking}
@@ -449,7 +451,7 @@
 
   {#if dirty}
     <div class="unsaved">
-      <span class="small">The program or folder paths changed. They apply together, then everything reloads.</span>
+      <span class="small">TennoScope's data folder or the EE.log path changed. They apply together, then everything reloads.</span>
       <div class="row">
         <button class="stamp gold" onclick={apply}>Apply and reload</button>
         <button onclick={(e) => { const sheet = e.currentTarget.closest("section, aside, [role=dialog]")?.parentElement ?? null; refocus(e.currentTarget, () => sheet?.querySelector<HTMLElement>("input.path")); revert(); }}>Undo</button>

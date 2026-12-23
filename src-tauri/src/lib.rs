@@ -1696,11 +1696,7 @@ pub fn run() {
         .manage(presence::Presence::default())
         .manage(feed::Feed::default())
         .manage(updates::Pending::default())
-        .manage({
-            let c = companion::Companion::default();
-            c.adopt();
-            c
-        })
+        .manage(companion::Companion::default())
         .setup(|app| {
             // First, so nothing can go out naming another version.
             set_version(app.package_info().version.to_string());
@@ -1709,6 +1705,9 @@ pub fn run() {
             }
             datamove::log_outcome();
             log::info!(target: "myorbiter::app", "MyOrbiter {} started on {} {}", app.package_info().version, std::env::consts::OS, std::env::consts::ARCH);
+            // After the log is open, so taking over a TennoScope an earlier MyOrbiter left is in it;
+            // before the page's first check could start another.
+            app.state::<companion::Companion>().adopt();
             // Once a start: every request and connection then fails with these words.
             if let Some(why) = proxy_problem() {
                 log::warn!(target: "myorbiter::app", "{why}");

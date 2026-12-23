@@ -94,11 +94,12 @@ export function checkHeadline(outcome: CheckOutcome | null, checking: boolean): 
 
 /**
  * The line under Check now: what the last check found, and when. Before any check this session,
- * when the last one (maybe from an earlier start) answered; "Checking…" while one runs.
+ * when the last one (maybe from an earlier start) answered, or "Not checked yet." when none ever
+ * did; "Checking…" while one runs.
  */
 export function checkLine(outcome: CheckOutcome | null, lastCheck: number | null, checking: boolean, now: number): string {
   if (checking) return "Checking for updates…";
-  if (!outcome) return `Last checked ${checkedAgo(lastCheck, now)}.`;
+  if (!outcome) return lastCheck == null ? "Not checked yet." : `Last checked ${checkedAgo(lastCheck, now)}.`;
   const ago = checkedAgo(outcome.at, now);
   switch (outcome.kind) {
     case "newer":

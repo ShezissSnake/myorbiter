@@ -64,12 +64,18 @@ export function handLoggedSale(sales: Sale[], line: { name: string; rank: number
 export function failureWords(message: string, retryIn: number): string {
   const wait = retryIn > 0 ? ` MyOrbiter tries again in ${Math.max(1, Math.round(retryIn / 60_000))} min.` : "";
   if (/schema version \d+ is not supported/.test(message))
-    return `TennoScope stops as it starts: it's older than the TennoScope that last opened your data ("${message}"). Update the TennoScope MyOrbiter starts (Settings → TennoScope; with your own build, rebuild it as tennoscope/ORBITER.md says).${wait}`;
+    return `TennoScope stops as it starts: it's older than the TennoScope that last opened your data ("${message}"). Update MyOrbiter, which brings the TennoScope inside it (Settings, Updates); with a program you chose in Settings, TennoScope, update that one (your own build: rebuild it as tennoscope/ORBITER.md says).${wait}`;
   return `TennoScope stops as it starts. Its log says: "${message}".${wait}`;
 }
 
-/** TennoScope ended `tries` times in a row soon after starting: MyOrbiter stopped starting it. */
-export function gaveUpWords(tries: number, message: string | null): string {
+/**
+ * TennoScope failed to start or ended soon after starting `tries` times in a row: MyOrbiter stopped
+ * starting it. `startError`: the last of those was a start that never began (an antivirus blocking
+ * the file, a wrong permission), in the system's words; TennoScope's own log has nothing then.
+ */
+export function gaveUpWords(tries: number, message: string | null, startError: string | null = null): string {
+  const again = "Press Start TennoScope in the TennoScope panel to try again.";
+  if (startError) return `TennoScope failed to start or stopped soon after starting ${tries} times in a row, so MyOrbiter has stopped starting it. The last start failed: "${startError}". If an antivirus blocks it, allow it there. ${again}`;
   const why = message ? ` Its log says: "${message}".` : "";
-  return `TennoScope stopped ${tries} times in a row soon after it started, so MyOrbiter has stopped starting it.${why} Press Start in Settings, TennoScope to try again.`;
+  return `TennoScope stopped ${tries} times in a row soon after it started, so MyOrbiter has stopped starting it.${why} ${again}`;
 }

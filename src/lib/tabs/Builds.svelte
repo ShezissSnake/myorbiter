@@ -27,7 +27,6 @@
     filterByAge,
     missing,
     removeBuild,
-    sanitizeMaxAgeDays,
     saveBuild,
     sourceBuilds,
     tierOf,
@@ -44,8 +43,10 @@
   import { canSuggest, heldFrom, modIndex, ownedFrom, suggest, toBuild, variantsFor, type RivenContext, type Suggestion } from "../core/builds/suggest";
   import { parseRiven, rivenTables, unpackListed, weaponSlug, type Riven } from "../core/rivens";
   import { rivens } from "../rivenStore.svelte";
-  import { ageLine, arrange, buildCount, buildableItems, buildKindFor, isOverframe, buildKindOf, kindChoices, kindLabelOf, KIND_LABEL, noxUrl, onLanding, overframeUrl, PerBuild, recentItems, savedFrom, startingItems, tagsIn, TIER_MEANS, TIER_NAME, TIER_TIP, TIERS, unknownItemBuilds, withTags, yourBuilds, type Shown, type Wallet } from "../core/buildsPage";
+  import { ageLine, ageFromInput, arrange, buildCount, readyBuild, buildableItems, buildKindFor, isOverframe, buildKindOf, kindChoices, kindLabelOf, KIND_LABEL, noxUrl, onLanding, overframeUrl, PerBuild, recentItems, savedFrom, startingItems, tagsIn, TIER_MEANS, TIER_NAME, TIER_TIP, TIERS, unknownItemBuilds, withTags, yourBuilds, type Shown, type Wallet } from "../core/buildsPage";
   import { byFamily } from "../ui/builds/tags";
+  import { copyTier as copyTierOf, hiddenByAge, replaceBuild } from "../core/buildsPage";
+  import { suggestionCopy } from "../core/builds/suggest";
   import { recipeItem } from "../core/recipes";
   import { takeIntent } from "../intent.svelte";
   import { shownPage, whenIdle, whileShown } from "../pane.svelte";
@@ -155,6 +156,8 @@
     picker?.focus();
   }
   function openBuild(b: Build) {
+    // Opening a saved build is not the pick New build asked for.
+    wantNew = false;
     choose(b.item);
     // A kitgun chamber's build opens on the kind it was kept as (or its grip's).
     const it = model.catalogByUnique.get(b.item);
@@ -173,7 +176,7 @@
 
   /** Your copy that's furthest along, and the tier it stands at now. */
   const copy = $derived(pick ? bestCopy(model.gear, pick) : null);
-  const copyTier = $derived<Tier | null>(!copy ? null : (copy.f & 1) && (copy.p ?? 0) > 0 ? "high" : copy.f & 1 ? "medium" : "low");
+  const copyTier = $derived<Tier | null>(copyTierOf(copy));
   const owned = $derived(pick ? model.owned(pick) > 0 : false);
 
   let tier = $state<Tier>("low");
@@ -185,8 +188,7 @@
     picked = [];
     variantOf = { low: null, medium: null, high: null };
     chamberKind = "secondary";
-    const c = bestCopy(model.gear, u);
-    tier = !c ? "low" : (c.f & 1) && (c.p ?? 0) > 0 ? "high" : c.f & 1 ? "medium" : "low";
+    tier = copyTierOf(bestCopy(model.gear, u)) ?? "low";
     browse = null;
     // New build was pressed before anything was picked: its editor opens for what was just picked.
     if (wantNew) {
@@ -267,6 +269,9 @@
 
   // A network source's builds (Nox's Frame, when it's on): read once per item, on choosing it, with
   // no age limit (the page hides old ones itself, so "show" needs no second read).
+  // The catalog the reads use: the same map across syncs (core/model.ts keeps it per catalog list),
+  // so a sync, which makes a new model, doesn't read the item's sources again.
+  const catalog = $derived(model.catalogByUnique);
   let net = $state<{ item: string | null; state: "none" | "reading" | "done"; builds: Build[]; errors: { source: string; label: string; error: string }[]; labels: string[] }>({ item: null, state: "none", builds: [], errors: [], labels: [] });
   let netTry = $state(0);
   $effect(() => {
@@ -282,7 +287,7 @@
     }
     net = { item: it.uniqueName, state: "reading", builds: [], errors: [], labels };
     let gone = false;
-    void sourceBuilds(it, { catalog: model.catalogByUnique, maxAgeDays: 0, now: Date.now() }).then(
+    void sourceBuilds(it, { catalog, maxAgeDays: 0, now: Date.now() }).then(
       (r) => {
         if (gone) return;
         const name = (id: string) => buildSources().find((s) => s.id === id)?.label ?? id;
@@ -319,7 +324,7 @@
   /** Nox's Frame's listed builds shown. */
   let noxListed = $state(0);
   // Counted whether or not they're shown, so "Hide old ones" stays while they are.
-  const hiddenOld = $derived(savedAll.length - filterByAge(savedAll, settings.buildsMaxAgeDays, now).length + siteAll.length - siteFresh.length + (noxShows ? noxHidden : 0));
+  const hiddenOld = $derived(hiddenByAge(savedAll, siteAll, settings.buildsMaxAgeDays, now) + (noxShows ? noxHidden : 0));
 
   // Tiers and reports, worked out once per build (a build is replaced, never changed, when edited)
   // and again for a new catalog (a tier) or a new collection (a report, and the tier it reads), and
@@ -336,7 +341,7 @@
   const filtered = $derived(Object.fromEntries(TIERS.map((t) => [t, withTags(arranged[t], picked)])) as Record<Tier, Shown[]>);
   const shown = $derived(filtered[tier]);
   const toggleTag = (t: string) => (picked = picked.includes(t) ? picked.filter((x) => x !== t) : [...picked, t]);
-  const ready = (t: Tier) => filtered[t].filter((s) => reportFor(s.build).todo === 0).length;
+  const ready = (t: Tier) => filtered[t].filter((s) => readyBuild(reportFor(s.build))).length;
   const extrasOf = (s: Shown): Extras | null => {
     if (s.build.source !== "orbiter" || s.saved) return null;
     const sug = Object.values(suggestions).find((x) => x?.id === s.build.id);
@@ -351,17 +356,24 @@
   $effect(() => () => undo.flush());
   /** The build just saved: it arrives with a gold edge. */
   let fresh = $state<string | null>(null);
-  function keep(b: Build) {
-    settings.builds = saveBuild(settings.builds, b);
+  function keep(b: Build, was?: string) {
+    settings.builds = was ? replaceBuild(settings.builds, was, b) : saveBuild(settings.builds, b);
     fresh = b.id;
     if (item && kind) tier = tierFor(b).tier;
     setTimeout(() => fresh === b.id && (fresh = null), 1200);
   }
   /** After the next paint: the dialog closes on the press, the list changes a frame later. */
   const later = (f: () => void) => requestAnimationFrame(() => setTimeout(f, 0));
+  /** MyOrbiter's live suggestion as the player keeps it: with its loadout's shards and Helminth, under an id of its own. */
+  const kept = (s: Shown): Build => {
+    const sug = s.build.source === "orbiter" && !s.saved ? Object.values(suggestions).find((x) => x?.id === s.build.id) : undefined;
+    return sug ? suggestionCopy(sug) : { ...s.build, importedAt: Date.now() };
+  };
   function fav(s: Shown) {
     if (s.saved) settings.builds = toggleFavourite(settings.builds, s.build.id);
-    else settings.builds = saveBuild(settings.builds, { ...s.build, favourite: true, importedAt: s.build.source === "orbiter" ? Date.now() : s.build.importedAt });
+    // The live suggestion with a copy saved already: the star is the copy's.
+    else if (s.copy) settings.builds = toggleFavourite(settings.builds, s.copy.id);
+    else settings.builds = saveBuild(settings.builds, s.build.source === "orbiter" ? { ...kept(s), favourite: true } : { ...s.build, favourite: true });
   }
   function del(s: Shown) {
     undo.hold(s.build.id, () => (settings.builds = removeBuild(settings.builds, s.build.id)));
@@ -374,14 +386,14 @@
 
   // ---------------------------------------------------------------- the age setting
 
-  let ageText = $state(String(settings.buildsMaxAgeDays));
+  // A number input bound with bind:value gives a number (null when empty), not text.
+  let ageText = $state<number | string | null>(settings.buildsMaxAgeDays);
   $effect(() => {
-    ageText = String(settings.buildsMaxAgeDays);
+    ageText = settings.buildsMaxAgeDays;
   });
   function setAge() {
-    const n = Number(ageText);
-    settings.buildsMaxAgeDays = sanitizeMaxAgeDays(ageText.trim() === "" ? 0 : n);
-    ageText = String(settings.buildsMaxAgeDays);
+    settings.buildsMaxAgeDays = ageFromInput(ageText);
+    ageText = settings.buildsMaxAgeDays;
   }
 
   const counts = $derived(Object.fromEntries(TIERS.map((t) => [t, filtered[t].length])) as Record<Tier, number>);
@@ -509,13 +521,14 @@
       <ul class="builds" in:arrive={{ y: 0 }}>
         <!-- MyOrbiter's suggestion keeps its place when its variant changes. -->
         {#each shown as s (s.place === "orbiter" && !s.saved ? "orbiter" : s.build.id)}
-          <li class:fresh={fresh === s.build.id} data-build={s.build.id} animate:flip out:leave>
-            {#if undo.has(s.build.id)}<UndoSlot label="Deleted" what={s.build.title ?? "the build"} onundo={() => undo.undo(s.build.id)} />
+          <!-- The live suggestion can share its id with a copy saved under it (as saving did before): the copy is the one found and lit. -->
+          <li class:fresh={!(s.place === "orbiter" && !s.saved) && fresh === s.build.id} data-build={s.place === "orbiter" && !s.saved ? `live:${s.build.id}` : s.build.id} animate:flip out:leave>
+            {#if s.saved && undo.has(s.build.id)}<UndoSlot label="Deleted" what={s.build.title ?? "the build"} onundo={() => undo.undo(s.build.id)} />
             {:else}
               <BuildCard {model} shown={s} report={reportFor(s.build)} {wallet} extras={extrasOf(s)} {now}
                 onfav={() => fav(s)}
-                onedit={() => (editing = { build: s.build, copy: !s.saved || s.build.source === "orbiter" })}
-                onsave={s.saved ? null : () => keep({ ...s.build, importedAt: Date.now() })}
+                onedit={() => (editing = { build: s.build.source === "orbiter" && !s.saved ? kept(s) : s.build, copy: !s.saved || s.build.source === "orbiter" })}
+                onsave={s.saved || s.copy ? null : () => keep(kept(s))}
                 ondelete={s.saved ? () => del(s) : null}
               />
             {/if}
@@ -643,7 +656,7 @@
 </div></div>
 
 {#if pasting && item && kind}<PasteDialog {model} {item} {kind} onsave={(b) => { pasting = false; later(() => keep(b)); }} onclose={() => (pasting = false)} />{/if}
-{#if editing && item && kind}<BuildEditor {model} {item} {kind} build={editing.build} copy={editing.copy} onsave={(b) => { editing = null; later(() => keep(b)); }} onclose={() => (editing = null)} />{/if}
+{#if editing && item && kind}<BuildEditor {model} {item} {kind} build={editing.build} copy={editing.copy} onsave={(b, was) => { editing = null; later(() => keep(b, was)); }} onclose={() => (editing = null)} />{/if}
 
 <style>
   /* The hero: what you're building, as the Arsenal shows it, with the three tiers as its tabs. */

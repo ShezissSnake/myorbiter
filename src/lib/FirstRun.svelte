@@ -35,12 +35,15 @@
       <h2 class="mark" id="first-run-title">Should TennoScope read your inventory?</h2>
       <HelpMark part="first-run" corner />
     </header>
-    <p class="prose" id="first-run-what">
-      MyOrbiter runs TennoScope beside it. Without Full mode, TennoScope reads the game's log and the reward
-      screen (Overlay mode), and MyOrbiter shows everything that doesn't need your inventory. With Full mode,
-      it also reads your items, mastery and Foundry from the running game.
-    </p>
+    <div class="prose" id="first-run-what">
+      <p>TennoScope comes inside MyOrbiter: there is nothing to download or install. It reads the game for MyOrbiter, and each choice is what it may read.</p>
+      <ul>
+        <li><b>Overlay only</b> gives you the reward screen (the best item to take, drawn over it), relic runs, fissures, alerts and the world's clocks, prices and your warframe.market listings: everything that doesn't need your inventory.</li>
+        <li><b>Full mode</b> adds your own collection, read from the running game: what your items are worth, your mastery, your Foundry and the spares to sell.</li>
+      </ul>
+    </div>
     <p class="warn" id="first-run-warning"><FullModeWarning disabled={!ready} /></p>
+    <p class="dim small">Playing on a console? Prices, trading and Orders work without either; reading your inventory needs the PC game.</p>
     <p class="dim small">MyOrbiter doesn't start TennoScope or ask it anything until you choose. You can change it any time in Settings, TennoScope.</p>
     <footer>
       <button class="stamp" disabled={!ready} onclick={() => onanswer("--access=overlay")}>Not now: overlay only</button>
@@ -56,6 +59,7 @@
   .kicker { color: var(--gold); }
   h2 { font-size: 1.7rem; margin: 0; }
   p { margin: 0; }
+  ul { margin: .5rem 0 0; padding-left: 1.2rem; display: grid; gap: .35rem; }
   .warn { color: var(--platinum-deep); line-height: 1.5; border-left: 2px solid var(--gold-dim); padding-left: .7rem; }
   .dim { color: var(--platinum-deep); }
   .small { font-size: .8rem; }

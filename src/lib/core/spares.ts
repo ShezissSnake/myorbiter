@@ -7,7 +7,7 @@ import { craftVariantOf, findItem, type MarketIndex } from "./market";
 import { copyValue } from "./vosfor";
 import { idOf, perModel } from "./memo";
 import { dropsVersion } from "./drops";
-import { arcaneRowByPath, inventoryRows, MASTERY_CATEGORIES, modRows, modSpares, partNeeded, partRows, relicRows, saveForSets, savedLine, saveSource, setRows, setSaves, worthSaving, type SaveForSets, type SetSave, type InventoryItem, type InventoryKind, type RelicRow, type SetRow } from "./views";
+import { arcaneRowByPath, countsForListing, inventoryRows, MASTERY_CATEGORIES, modRows, modSpares, partNeeded, partRows, relicRows, saveForSets, savedLine, saveSource, setRows, setSaves, worthSaving, type SaveForSets, type SetSave, type InventoryItem, type InventoryKind, type RelicRow, type SetRow } from "./views";
 import { expectedBest } from "./advice";
 import { isResource } from "./collection";
 import { BARO } from "./relicKinds";
@@ -458,6 +458,11 @@ function spareRowsFresh(m: Model, index: MarketIndex | null = null, sell: SellCh
     } else if (r.kind === "mod" && VEILED.test(r.unique)) {
       keep = sell.veiledRivens ? 0 : r.quantity;
       why = sell.veiledRivens ? "Veiled rivens all count as spare: unveil any you'd rather roll yourself first" : "You keep veiled rivens (Sell spares, Sell veiled rivens)";
+    } else if (r.kind === "mod" && !countsForListing(m, index, { name, unique: r.unique })) {
+      // The mod held under a second path with its name: the listing counts the copies under the
+      // path warframe.market lists (the last check does too), so these are kept.
+      keep = r.quantity;
+      why = "Held under a second path: only the copies under the one warframe.market lists are counted";
     } else if (r.kind === "mod") {
       const spare = mods.get(r.unique)?.get(r.rank ?? 0) ?? 0;
       keep = r.quantity - spare;

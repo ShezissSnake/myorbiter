@@ -507,10 +507,12 @@ export class Updates {
    * Outside Settings, an empty channel's way out: the nearest channel whose build is this one or
    * newer, to switch to by a click (`switchTo`). Null otherwise.
    */
-  get switchOffer(): { from: Channel; to: Channel; version: string } | null {
+  get switchOffer(): { from: Channel; to: Channel; version: string; system: boolean } | null {
     const u = this.get?.();
     if (!u || !this.info) return null;
-    return switchOffer(this.outcome, u.channel, this.info.version);
+    const s = switchOffer(this.outcome, u.channel, this.info.version);
+    // `system`: the channel has builds, but none for this system (said as Settings says it, emptyWords).
+    return s && { ...s, system: this.outcome?.kind === "empty" && this.outcome.system };
   }
 
   /**
@@ -520,7 +522,7 @@ export class Updates {
    * stays away for that version alone. Nothing while a new install hasn't settled, after a check
    * that failed with nothing on offer, or on a copy that doesn't check.
    */
-  get banner(): { kind: "update"; offer: Offer; installs: boolean } | { kind: "switch"; from: Channel; to: Channel; version: string } | null {
+  get banner(): { kind: "update"; offer: Offer; installs: boolean } | { kind: "switch"; from: Channel; to: Channel; version: string; system: boolean } | null {
     const u = this.get?.();
     const i = this.info;
     // A check that failed: what an earlier one offered may be gone (and the app no longer keeps it),
@@ -575,13 +577,16 @@ export class Updates {
       u.from = { version: o.version, channel: o.channel };
       u.later = "";
       await tick();
-      try {
-        await flushSettings();
-      } catch (e) {
-        // The save failed before the install began: the update stops and the window stays.
+      // The save failed before the install began (a full disk, a read-only folder): the update
+      // stops and the window stays, or the new build wouldn't know which build and channel it came
+      // from. Settings that couldn't be read at start are never saved, so there the update goes
+      // ahead without the note, as it did before.
+      const saved = await flushSettings().catch(() => false);
+      if (!saved && !settingsUnreadable()) {
         stayed();
         u.from = before;
-        throw e;
+        logLine("warn", "updates", `not installing ${o.version}: saving the settings failed`);
+        throw new JobError("Not installed", "saving your settings failed, so the update didn't start. Free some disk space or check the settings folder, then try again");
       }
       try {
         await updater.install(o.channel, o.version, o.older, (done, total) => {

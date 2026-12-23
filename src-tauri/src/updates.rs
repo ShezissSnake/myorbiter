@@ -7,7 +7,8 @@
 //! reaches the channel (each build lands on Experimental; Beta and Stable get a build promoted by
 //! hand, the same files, never rebuilt). GitLab's package registry keeps the channel manifests it
 //! served before the move back (`channel/<channel>/latest.json`, never written again), so an
-//! address that GitHub doesn't answer still finds a build. The
+//! address that GitHub doesn't answer still finds a build, though only one newer than the build
+//! running: an older one, or the same, is set aside (`heard`). The
 //! channel is a setting in the page; this module turns it into the manifest's addresses, asks
 //! tauri-plugin-updater whether that manifest offers another version, and installs it only when
 //! the page asks, after the plugin has checked its signature against the public key in
@@ -20,12 +21,15 @@
 //! build and the macOS build leave updating to the package manager or to a download by hand.
 
 use serde::{Deserialize, Serialize};
+use std::future::Future;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Mutex;
+use std::task::Poll;
 use std::time::{Duration, Instant};
 use tauri::utils::config::BundleType;
 use tauri::{AppHandle, Manager, Runtime, State};
-use tauri_plugin_updater::{Update, UpdaterExt};
+use tauri_plugin_updater::{Update, Updater, UpdaterExt};
 
 /// The repository on github.com whose releases carry the builds and the channel manifests.
 pub const GITHUB_REPO: &str = "ShezissSnake/myorbiter";
@@ -66,10 +70,10 @@ impl Channel {
     }
 }
 
-/// The addresses a channel's builds are announced at, in the order they're tried: the plugin asks
-/// the next one when an address can't be reached, answers with an error status (a 404 included)
-/// or with JSON that isn't a manifest, and stops at the first manifest it reads (an answer that
-/// isn't JSON at all ends the check). First the channel's release on GitHub, then the channel's
+/// The addresses a channel's builds are announced at, in the order they're tried: the next one is
+/// asked when an address can't be reached, answers with an error status (a 404 included) or with
+/// JSON that isn't a manifest, and the first manifest read ends the check (an answer that isn't
+/// JSON at all ends it too): `in_turn`. First the channel's release on GitHub, then the channel's
 /// file in GitLab's package registry. Each is given CHECK_TIMEOUT.
 pub fn endpoints(channel: Channel) -> Vec<String> {
     vec![
@@ -99,6 +103,129 @@ fn ask_urls(channel: Channel, first_only: bool) -> Vec<String> {
         urls.truncate(1);
     }
     urls
+}
+
+/// Which address a check's answer came from: the first (`endpoints`: the channel's release on
+/// GitHub; in an end-to-end test build, the test server, its only address), or one after it
+/// (GitLab's frozen copy). Known by construction: the plugin is given the first address alone, and
+/// the rest only once that one served no manifest (`in_turn`), since the plugin's `Update` doesn't
+/// say which of its addresses answered.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Origin {
+    First,
+    Fallback,
+}
+
+/// Whether a manifest's `release` is passed on to the check (the plugin's version comparator):
+/// from the first address any version but this one, so an older build there can be offered as a
+/// switch the player names (`Offer::Older`); from an address after it only a newer one. GitLab's
+/// copy stopped at the builds GitLab made (0.2.119 at most), so an older build from it is a
+/// fallback that answered, not a channel the player chose to step back to.
+fn answers(origin: Origin, current: &semver::Version, release: &semver::Version) -> bool {
+    match origin {
+        Origin::First => release != current,
+        Origin::Fallback => release > current,
+    }
+}
+
+/// Whether the first address's failure `e` sends the check on to the next address, as the plugin
+/// itself goes on: a status that isn't a success (`ReleaseNotFound` once nothing else answered),
+/// no connection or a time-out, or JSON that isn't a manifest. A body that isn't JSON, a client
+/// that couldn't be built, or a manifest with no build for this system ends the check there.
+fn goes_on(e: &tauri_plugin_updater::Error) -> bool {
+    use tauri_plugin_updater::Error as E;
+    match e {
+        E::ReleaseNotFound | E::Serialization(_) => true,
+        E::Reqwest(r) => !r.is_decode() && !r.is_builder() && !r.is_body(),
+        _ => false,
+    }
+}
+
+/// What the addresses answered, asked in turn (`in_turn`).
+#[derive(Debug)]
+enum Asked<T> {
+    /// The first address's answer ended the check.
+    First(Result<Option<T>, tauri_plugin_updater::Error>),
+    /// The first address served no manifest (`first`, why), and the next one answered `answer`.
+    Fallback { first: tauri_plugin_updater::Error, answer: Result<Option<T>, tauri_plugin_updater::Error> },
+}
+
+/// Asks the first address, and `fallback` (the addresses after it) only when the first one's
+/// failure sends the check on (`goes_on`). `fallback` is a check not yet started: nothing of it is
+/// sent unless it is awaited here.
+async fn in_turn<T>(
+    first: impl Future<Output = Result<Option<T>, tauri_plugin_updater::Error>>,
+    fallback: Option<impl Future<Output = Result<Option<T>, tauri_plugin_updater::Error>>>,
+) -> Asked<T> {
+    match (first.await, fallback) {
+        (Err(e), Some(fallback)) if goes_on(&e) => Asked::Fallback { first: e, answer: fallback.await },
+        (answer, _) => Asked::First(answer),
+    }
+}
+
+/// What a check heard, for the page (`check` turns it into `Check`).
+#[derive(Debug)]
+enum Heard<T> {
+    /// A build other than this one, and how it compares: kept for a click if its download is
+    /// MyOrbiter's own. Older only from the first address.
+    Build(T, Offer),
+    /// The channel's build is the one running.
+    Current,
+    /// No build on the channel (`Check::Empty`).
+    Empty { system: bool },
+    /// A version the app can't read.
+    Malformed,
+    /// The check failed with `error`; `github_only`: the words name GitHub alone (a check of the
+    /// first address only, or one whose fallback answer didn't count).
+    Failed { error: tauri_plugin_updater::Error, github_only: bool },
+}
+
+/// What `asked` means, for this build (`current`). The first address's answer stands as it is.
+/// A fallback answer counts only when it is a newer build (`answers`): anything else from it (the
+/// same build, an older one, nothing) is set aside, and the check ends as the first address left
+/// it: a status that isn't a success (GitHub's 404, which the plugin can't tell from a 503) is an
+/// empty channel, so the page offers the nearest channel with a build, and a failure to reach
+/// GitHub is a failure, in GitHub's words. A fallback that served nothing either leaves the first
+/// address's failure standing, as the plugin keeps it. `first_only`: only the first address was
+/// asked, after it said a file is there (`empty_after_file`).
+fn heard<T: Download>(current: &semver::Version, asked: Asked<T>, first_only: bool) -> Heard<T> {
+    use tauri_plugin_updater::Error as E;
+    let result = match asked {
+        Asked::First(answer) => answer,
+        Asked::Fallback { first, answer } => match answer {
+            Ok(Some(u)) if version_of(&u).is_some_and(|remote| answers(Origin::Fallback, current, &remote)) => Ok(Some(u)),
+            Ok(set_aside) => {
+                if let Some(u) = set_aside {
+                    log::info!(target: "myorbiter::updates", "GitLab's {} set aside: GitHub didn't serve the channel's manifest, and only a newer build counts from GitLab", u.version());
+                }
+                return match first {
+                    E::ReleaseNotFound => Heard::Empty { system: false },
+                    error => Heard::Failed { error, github_only: true },
+                };
+            }
+            Err(E::ReleaseNotFound) => Err(first),
+            Err(e) => Err(e),
+        },
+    };
+    match result {
+        Ok(Some(u)) => match version_of(&u) {
+            Some(remote) => {
+                let offer = offer(current, &remote);
+                if offer == Offer::Same { Heard::Current } else { Heard::Build(u, offer) }
+            }
+            None => Heard::Malformed,
+        },
+        Ok(None) => Heard::Current,
+        Err(e) => match if first_only { empty_after_file(&e) } else { empty_channel(&e) } {
+            Some(_) => Heard::Empty { system: empty_channel(&e) == Some(true) },
+            None => Heard::Failed { error: e, github_only: first_only },
+        },
+    }
+}
+
+/// An update's version as semver (a leading `v` allowed, as manifests sometimes write it).
+fn version_of(update: &impl Download) -> Option<semver::Version> {
+    semver::Version::parse(update.version().trim_start_matches('v')).ok()
 }
 
 /// The User-Agent of the read `first_read` makes: the updater plugin's own, as its check sends it
@@ -570,9 +697,11 @@ pub async fn updates_info(app: AppHandle) -> Result<Info, String> {
         .map_err(|e| e.to_string())
 }
 
-/// Asks the channel's manifest for its build. Every version other than this one comes back (the
-/// comparator lets older ones through), so the page can offer a downgrade explicitly; whether one
-/// installs is decided again at the click (`updates_install`).
+/// Asks the channel's manifest for its build. From GitHub's own address every version other than
+/// this one comes back (the comparator lets older ones through), so the page can offer a
+/// downgrade explicitly; whether one installs is decided again at the click (`updates_install`).
+/// From GitLab's copy, asked only when GitHub served no manifest, only a newer build comes back
+/// (`heard`): never a step back to the builds GitLab made.
 ///
 /// `first_only`, for a new install settling its channel (the page's `settle`) and for a following
 /// install reading the more stable channels (the page's `followOrder`), asks the first
@@ -581,7 +710,8 @@ pub async fn updates_info(app: AppHandle) -> Result<Info, String> {
 /// file there is then read by the plugin from that address alone, and any failure of that read is
 /// a failure; anything else is a failure. So GitLab's frozen copy never answers for a new install,
 /// and an unreachable gitlab.com never stops one (or a following install's read). Without it
-/// (every other check) the check is as it always was: both addresses, through the plugin alone.
+/// (every other check) both addresses are asked through the plugin, one after the other
+/// (`in_turn`).
 #[tauri::command]
 pub async fn updates_check(app: AppHandle, pending: State<'_, Pending>, channel: Channel, first_only: Option<bool>) -> Result<Check, String> {
     check(&app, &pending, channel, first_only == Some(true)).await
@@ -632,60 +762,69 @@ async fn check(app: &AppHandle, pending: &Pending, channel: Channel, first_only:
         log::warn!(target: "myorbiter::updates", "{} check not sent: {e}", channel.name());
         check_failure(channel, &e)
     };
-    // On Windows the installer replaces files TennoScope runs from, and exits MyOrbiter itself:
-    // TennoScope and the warframe.market status are closed first.
-    let handle = app.clone();
-    let updater = app
-        .updater_builder()
-        .on_before_exit(move || {
-            handle.state::<crate::presence::Presence>().close();
-            handle.state::<crate::companion::Companion>().stop();
-            handle.cleanup_before_exit();
-        })
-        .endpoints(urls)
-        .map_err(refused)?
-        .timeout(limit)
-        .version_comparator(|current, release| release.version != current)
-        .build()
-        .map_err(refused)?;
+    // The first address alone, then the rest only if it served no manifest (`in_turn`), so the
+    // check knows which address answered (`heard`). The same requests, in the same order, as one
+    // plugin check given both addresses.
+    let (first, rest) = urls.split_at(1);
+    let first = updater_for(app, first.to_vec(), limit, Origin::First).map_err(refused)?;
+    let fallback = if rest.is_empty() { None } else { Some(updater_for(app, rest.to_vec(), limit, Origin::Fallback).map_err(refused)?) };
     let current = app.package_info().version.clone();
-    match updater.check().await {
-        Ok(Some(update)) => {
-            let Ok(remote) = semver::Version::parse(update.version.trim_start_matches('v')) else {
-                log::warn!(target: "myorbiter::updates", "{}: unreadable version {:?} in the manifest", channel.name(), update.version);
-                return Err(format!("The {} channel's manifest is malformed", channel.label()));
-            };
+    let asked = in_turn(first.check(), fallback.as_ref().map(|f| f.check())).await;
+    let clear = || *pending.0.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    match heard(&current, asked, first_only) {
+        Heard::Build(update, offer) => {
             let date = update.raw_json.get("pub_date").and_then(|d| d.as_str()).map(str::to_owned);
             let notes = update.body.clone();
-            let version = remote.to_string();
+            let version = version_of(&update).map(|v| v.to_string()).unwrap_or_default();
             // Kept only if its download is MyOrbiter's own; otherwise nothing is pending.
             keep(&pending.0, channel, update)?;
             log::info!(target: "myorbiter::updates", "{}: {version} on offer (this is {current})", channel.name());
-            Ok(match offer(&current, &remote) {
+            Ok(match offer {
                 Offer::Newer => Check::Newer { version, notes, date },
                 Offer::Older => Check::Older { version, notes, date },
                 Offer::Same => Check::Current { version },
             })
         }
-        Ok(None) => {
+        Heard::Current => {
             log::info!(target: "myorbiter::updates", "{}: up to date ({current})", channel.name());
-            *pending.0.lock().unwrap_or_else(|e| e.into_inner()) = None;
+            clear();
             Ok(Check::Current { version: current.to_string() })
         }
-        Err(e) if (if first_only { empty_after_file(&e) } else { empty_channel(&e) }).is_some() => {
+        Heard::Empty { system } => {
             // A channel with nothing on it yet is said once a check, plainly, not as a warning.
-            let system = empty_channel(&e) == Some(true);
             log::info!(target: "myorbiter::updates", "{}: no build {}yet", channel.name(), if system { "for this system " } else { "on this channel " });
-            *pending.0.lock().unwrap_or_else(|e| e.into_inner()) = None;
+            clear();
             Ok(Check::Empty { system })
         }
-        Err(e) => {
+        Heard::Malformed => {
+            log::warn!(target: "myorbiter::updates", "{}: unreadable version in the manifest", channel.name());
+            Err(format!("The {} channel's manifest is malformed", channel.label()))
+        }
+        Heard::Failed { error, github_only } => {
             // Offline, gitlab.com down, or a manifest the plugin can't read: the page says why in
             // plain words; the log keeps the plugin's own.
-            log::warn!(target: "myorbiter::updates", "{} check{} failed after {} ms: {e}", channel.name(), if first_only { " (GitHub only)" } else { "" }, started.elapsed().as_millis());
-            Err(if first_only { first_only_failure(channel, &e) } else { check_failure(channel, &e) })
+            let which = if first_only { " (GitHub only)" } else if github_only { " (GitLab's answer set aside)" } else { "" };
+            log::warn!(target: "myorbiter::updates", "{} check{which} failed after {} ms: {error}", channel.name(), started.elapsed().as_millis());
+            Err(if github_only { first_only_failure(channel, &error) } else { check_failure(channel, &error) })
         }
     }
+}
+
+/// The plugin's check of `urls`, each given `limit`, passing on what `answers` lets through from
+/// that `origin`. On Windows the installer replaces files TennoScope runs from, and exits
+/// MyOrbiter itself: TennoScope and the warframe.market status are closed first.
+fn updater_for(app: &AppHandle, urls: Vec<tauri::Url>, limit: Duration, origin: Origin) -> Result<Updater, tauri_plugin_updater::Error> {
+    let handle = app.clone();
+    app.updater_builder()
+        .on_before_exit(move || {
+            handle.state::<crate::presence::Presence>().close();
+            handle.state::<crate::companion::Companion>().stop();
+            handle.cleanup_before_exit();
+        })
+        .endpoints(urls)?
+        .timeout(limit)
+        .version_comparator(move |current, release| answers(origin, &current, &release.version))
+        .build()
 }
 
 /// Downloads and installs the build the last check found on `channel`, if it is `version`.
@@ -739,20 +878,26 @@ async fn install(app: &AppHandle, pending: &Pending, channel: Channel, version: 
     log::info!(target: "myorbiter::updates", "installing {remote} from {} (was {current})", channel.name());
     let mut done = 0u64;
     let mut last_sent = 0u64;
-    let result = update
-        .download_and_install(
-            |chunk, total| {
-                done += chunk as u64;
-                // About every 1% (or 256 KB without a size), so the page isn't flooded.
-                let step = total.map_or(256 * 1024, |t| (t / 100).max(64 * 1024));
-                if done - last_sent >= step || total == Some(done) {
-                    last_sent = done;
-                    progress(Progress { done, total });
-                }
-            },
-            || {},
-        )
-        .await;
+    // The plugin gives the download no time limit of its own (`Update.timeout` is None): one that
+    // stops sending is ended here once nothing has arrived for STALL_LIMIT.
+    let arrived = Arrived::default();
+    let download = update.download_and_install(
+        |chunk, total| {
+            arrived.chunk(chunk);
+            done += chunk as u64;
+            // About every 1% (or 256 KB without a size), so the page isn't flooded.
+            let step = total.map_or(256 * 1024, |t| (t / 100).max(64 * 1024));
+            if done - last_sent >= step || total == Some(done) {
+                last_sent = done;
+                progress(Progress { done, total });
+            }
+        },
+        || arrived.finish(),
+    );
+    let Ok(result) = unless_stalled(download, &arrived, STALL_LIMIT, STALL_TICK, nap).await else {
+        log::warn!(target: "myorbiter::updates", "installing {remote} stopped: nothing arrived for {} s, after {} bytes", STALL_LIMIT.as_secs(), arrived.bytes());
+        return Err(stalled_words());
+    };
     match result {
         Ok(()) => {
             log::info!(target: "myorbiter::updates", "installed {remote}; restarting");
@@ -766,6 +911,82 @@ async fn install(app: &AppHandle, pending: &Pending, channel: Channel, version: 
             Err(calm("install the update", &e))
         }
     }
+}
+
+/// How long a download may go without a single byte before it counts as stalled, and ends. Bytes
+/// of a moving download arrive as the network delivers them, seconds apart at worst on a poor
+/// line, so a download however slow is never cut while it moves (there is no limit on the whole);
+/// 30 s also covers the start (connecting, GitHub's redirect to its file storage, the first
+/// bytes) and a short drop of the connection, three times the check's whole limit (CHECK_TIMEOUT),
+/// while the button doesn't sit at the same percentage for minutes.
+const STALL_LIMIT: Duration = Duration::from_secs(30);
+
+/// How often the download is looked at for new bytes (`unless_stalled`).
+const STALL_TICK: Duration = Duration::from_secs(1);
+
+/// What a download has received so far, as its progress callback counts it, for `unless_stalled`
+/// to watch; `finished` once the last byte is in (the signature check and the install follow).
+#[derive(Default)]
+struct Arrived {
+    bytes: AtomicU64,
+    finished: AtomicBool,
+}
+
+impl Arrived {
+    fn chunk(&self, len: usize) {
+        self.bytes.fetch_add(len as u64, Ordering::Relaxed);
+    }
+    fn finish(&self) {
+        self.finished.store(true, Ordering::Relaxed);
+    }
+    fn bytes(&self) -> u64 {
+        self.bytes.load(Ordering::Relaxed)
+    }
+}
+
+/// A download that went `STALL_LIMIT` without a byte.
+#[derive(Debug, PartialEq, Eq)]
+struct Stalled;
+
+/// `work` (the download and install), ended with `Stalled` once `limit` has passed in naps of
+/// `tick` (`nap`) with no new byte in `arrived` and the download not finished. A download that
+/// moves is never ended, however long it takes; `work` is only ever dropped while it waits for
+/// the network, since the signature check and the install run in the same step as the last byte.
+async fn unless_stalled<T, N: Future<Output = ()>>(work: impl Future<Output = T>, arrived: &Arrived, limit: Duration, tick: Duration, mut nap: impl FnMut(Duration) -> N) -> Result<T, Stalled> {
+    let mut work = std::pin::pin!(work);
+    let mut seen = arrived.bytes();
+    let mut quiet = Duration::ZERO;
+    loop {
+        let mut wait = std::pin::pin!(nap(tick));
+        let woke = std::future::poll_fn(|cx| match work.as_mut().poll(cx) {
+            Poll::Ready(done) => Poll::Ready(Some(done)),
+            Poll::Pending => wait.as_mut().poll(cx).map(|()| None),
+        })
+        .await;
+        if let Some(done) = woke {
+            return Ok(done);
+        }
+        let now = arrived.bytes();
+        if now != seen || arrived.finished.load(Ordering::Relaxed) {
+            seen = now;
+            quiet = Duration::ZERO;
+        } else {
+            quiet += tick;
+            if quiet >= limit {
+                return Err(Stalled);
+            }
+        }
+    }
+}
+
+/// A nap of `d` on a blocking thread: the app has no timer of its own on the async runtime.
+async fn nap(d: Duration) {
+    let _ = tauri::async_runtime::spawn_blocking(move || std::thread::sleep(d)).await;
+}
+
+/// The page's words for a stalled download (after "Not installed").
+fn stalled_words() -> String {
+    format!("the download stopped: nothing arrived for {} s, so nothing was installed. Try again when the connection is back", STALL_LIMIT.as_secs())
 }
 
 /// Asks, in a native dialog over MyOrbiter's window, whether to install `remote`, older than the
@@ -1142,6 +1363,7 @@ mod tests {
     }
 
     /// An update as the check and the install see it, without the plugin.
+    #[derive(Debug)]
     struct Offered(String, &'static str, &'static str);
 
     impl Download for Offered {
@@ -1390,5 +1612,264 @@ mod tests {
         let dir = std::env::temp_dir();
         assert!(folder_writable(&dir));
         assert!(!folder_writable(Path::new("/proc/definitely-not-here")));
+    }
+
+    /// Polls `f` up to `max` times with a waker that does nothing: no runtime, no timer, no
+    /// network. `None` if it is still waiting after that.
+    fn poll_up_to<F: Future>(f: F, max: usize) -> Option<F::Output> {
+        let mut f = std::pin::pin!(f);
+        let mut cx = std::task::Context::from_waker(std::task::Waker::noop());
+        (0..max).find_map(|_| match f.as_mut().poll(&mut cx) {
+            Poll::Ready(out) => Some(out),
+            Poll::Pending => None,
+        })
+    }
+
+    /// A build of 0.2.200, the one running in these checks: past every build GitLab made.
+    const RUNNING: &str = "0.2.200";
+
+    /// GitLab's frozen copy of a channel's manifest: the bridge build 0.2.119, in the form GitLab's
+    /// manifests take (the fixture's, its version moved on to the last build GitLab made).
+    fn gitlab_frozen() -> tauri_plugin_updater::RemoteRelease {
+        let raw = include_str!("../../tests/fixtures/updater/experimental-0.2.106.json").replace("0.2.106", "0.2.119");
+        serde_json::from_str(&raw).unwrap()
+    }
+
+    /// A build of `version` on offer, with its download in GitHub's form for that version.
+    fn build(version: &'static str) -> Offered {
+        Offered(format!("https://github.com/ShezissSnake/myorbiter/releases/download/build-1/myorbiter_{version}_amd64.AppImage"), version, LINUX)
+    }
+
+    /// One address's answer as the plugin gives it, given a manifest of `release`: the build, if
+    /// the check's comparator for that address lets it through (`answers`), else none.
+    fn plugin(origin: Origin, release: Offered) -> Result<Option<Offered>, tauri_plugin_updater::Error> {
+        Ok(answers(origin, &v(RUNNING), &v(release.1)).then_some(release))
+    }
+
+    /// JSON that isn't a manifest: an answer that isn't a status, and sends the check on.
+    fn not_a_manifest() -> tauri_plugin_updater::Error {
+        tauri_plugin_updater::Error::Serialization(serde_json::from_str::<tauri_plugin_updater::RemoteRelease>("{}").unwrap_err())
+    }
+
+    /// What a check of both addresses hears, when GitHub answers `github` and GitLab `gitlab`;
+    /// and whether GitLab was asked at all.
+    fn ask_both(github: Result<Option<Offered>, tauri_plugin_updater::Error>, gitlab: Result<Option<Offered>, tauri_plugin_updater::Error>) -> (Heard<Offered>, bool) {
+        let asked_gitlab = std::cell::Cell::new(false);
+        let fallback = async {
+            asked_gitlab.set(true);
+            gitlab
+        };
+        let asked = poll_up_to(in_turn(std::future::ready(github), Some(fallback)), 1).unwrap();
+        (heard(&v(RUNNING), asked, false), asked_gitlab.get())
+    }
+
+    /// The finding this guards against: GitHub doesn't serve the channel's manifest (a 404 while
+    /// the channel's file is replaced, a 503, a 429, a network that blocks github.com), GitLab's
+    /// frozen copy answers with the bridge build 0.2.119, and a build past it was offered "Switch
+    /// to <channel>'s 0.2.119", a step back. It is set aside, and the channel reads empty, so the
+    /// page offers the nearest channel with a build (as `nearest` asks each neighbour, a neighbour
+    /// in the same state reads empty too and the search goes on).
+    #[test]
+    fn gitlabs_frozen_build_is_never_offered_as_a_step_back() {
+        let frozen = gitlab_frozen();
+        assert_eq!(frozen.version, v("0.2.119"));
+        assert!(!answers(Origin::Fallback, &v(RUNNING), &frozen.version), "the plugin passes on no older build from GitLab");
+        let (heard, asked_gitlab) = ask_both(Err(tauri_plugin_updater::Error::ReleaseNotFound), plugin(Origin::Fallback, build("0.2.119")));
+        assert!(asked_gitlab);
+        assert!(matches!(heard, Heard::Empty { system: false }), "{heard:?}");
+        // Even if an older build came through from GitLab, it isn't offered.
+        let (heard, _) = ask_both(Err(tauri_plugin_updater::Error::ReleaseNotFound), Ok(Some(build("0.2.119"))));
+        assert!(matches!(heard, Heard::Empty { system: false }), "{heard:?}");
+    }
+
+    /// From GitHub's own address an older build is still offered: the switch to a more stable
+    /// channel the player names ("Switch to Stable's 0.2.150"), installed only by that click
+    /// (`may_install` with `older`) and a native confirmation (`confirm_older`). GitLab isn't asked.
+    #[test]
+    fn an_older_build_on_github_is_still_offered_as_a_switch() {
+        assert!(answers(Origin::First, &v(RUNNING), &v("0.2.150")));
+        let (heard, asked_gitlab) = ask_both(plugin(Origin::First, build("0.2.150")), Ok(Some(build("0.2.201"))));
+        assert!(!asked_gitlab, "GitHub answered: GitLab isn't asked");
+        assert!(matches!(heard, Heard::Build(Offered(_, "0.2.150", _), Offer::Older)), "{heard:?}");
+        let (heard, _) = ask_both(plugin(Origin::First, build("0.2.201")), Ok(None));
+        assert!(matches!(heard, Heard::Build(Offered(_, "0.2.201", _), Offer::Newer)), "{heard:?}");
+        let (heard, _) = ask_both(plugin(Origin::First, build(RUNNING)), Ok(None));
+        assert!(matches!(heard, Heard::Current), "{heard:?}");
+    }
+
+    /// GitLab's answer counts when it is a newer build, and is set aside when it is the same build
+    /// or an older one, or names none.
+    #[test]
+    fn a_fallback_answer_counts_only_when_newer() {
+        use tauri_plugin_updater::Error as E;
+        let (heard, asked_gitlab) = ask_both(Err(E::ReleaseNotFound), plugin(Origin::Fallback, build("0.2.201")));
+        assert!(asked_gitlab);
+        assert!(matches!(heard, Heard::Build(Offered(_, "0.2.201", _), Offer::Newer)), "{heard:?}");
+        for set_aside in [plugin(Origin::Fallback, build(RUNNING)), plugin(Origin::Fallback, build("0.2.150")), Ok(Some(build(RUNNING))), Ok(Some(build("0.2.150"))), Ok(None)] {
+            let (heard, _) = ask_both(Err(E::ReleaseNotFound), set_aside);
+            assert!(matches!(heard, Heard::Empty { system: false }), "{heard:?}");
+        }
+        assert!(!answers(Origin::Fallback, &v(RUNNING), &v(RUNNING)));
+        assert!(answers(Origin::Fallback, &v(RUNNING), &v("0.2.201")));
+        assert!(answers(Origin::Fallback, &v(RUNNING), &v("0.3.0")));
+    }
+
+    /// When GitHub's answer wasn't a status (it couldn't be reached, timed out, or wasn't a
+    /// manifest) and GitLab's doesn't count, the check fails in GitHub's words: GitLab did answer.
+    #[test]
+    fn a_github_failure_with_a_set_aside_fallback_is_a_failure() {
+        let (heard, asked_gitlab) = ask_both(Err(not_a_manifest()), plugin(Origin::Fallback, build("0.2.119")));
+        assert!(asked_gitlab);
+        let Heard::Failed { error, github_only: true } = heard else { panic!("{heard:?}") };
+        assert!(matches!(error, tauri_plugin_updater::Error::Serialization(_)));
+        assert_eq!(first_only_failure(Channel::Stable, &tauri_plugin_updater::Error::ReleaseNotFound), "Couldn't read the Stable channel's manifest on GitHub");
+        // A newer build from GitLab still counts.
+        let (heard, _) = ask_both(Err(not_a_manifest()), plugin(Origin::Fallback, build("0.2.201")));
+        assert!(matches!(heard, Heard::Build(_, Offer::Newer)), "{heard:?}");
+    }
+
+    /// No manifest at either address: the channel is empty, as before. A fallback that served no
+    /// manifest leaves GitHub's own failure standing, as the plugin keeps it.
+    #[test]
+    fn a_channel_with_no_file_anywhere_is_empty() {
+        use tauri_plugin_updater::Error as E;
+        let (heard, asked_gitlab) = ask_both(Err(E::ReleaseNotFound), Err(E::ReleaseNotFound));
+        assert!(asked_gitlab);
+        assert!(matches!(heard, Heard::Empty { system: false }), "{heard:?}");
+        let (heard, _) = ask_both(Err(not_a_manifest()), Err(E::ReleaseNotFound));
+        assert!(matches!(heard, Heard::Failed { error: E::Serialization(_), github_only: false }), "{heard:?}");
+        // A newer GitLab manifest without this system's build: no build for this system.
+        let (heard, _) = ask_both(Err(E::ReleaseNotFound), Err(E::TargetNotFound(LINUX.into())));
+        assert!(matches!(heard, Heard::Empty { system: true }), "{heard:?}");
+    }
+
+    /// What GitHub's own answer ends the check with, GitLab unasked: a manifest with no build for
+    /// this system, or anything that isn't a status, a connection failure or a non-manifest.
+    #[test]
+    fn what_github_ends_the_check_with() {
+        use tauri_plugin_updater::Error as E;
+        let (heard, asked_gitlab) = ask_both(Err(E::TargetNotFound(LINUX.into())), Ok(Some(build("0.2.201"))));
+        assert!(!asked_gitlab);
+        assert!(matches!(heard, Heard::Empty { system: true }), "{heard:?}");
+        assert!(goes_on(&E::ReleaseNotFound) && goes_on(&not_a_manifest()));
+        for ends in [E::TargetNotFound(LINUX.into()), E::TargetsNotFound(vec![LINUX.into()]), E::Network("x".into()), E::UnsupportedOs, E::InsecureTransportProtocol] {
+            assert!(!goes_on(&ends), "{ends:?}");
+        }
+    }
+
+    /// A check of the first address alone (a new install's, a following install's, an end-to-end
+    /// test build's) never asks a second one, and reads as before.
+    #[test]
+    fn a_check_of_one_address_asks_nothing_after_it() {
+        use tauri_plugin_updater::Error as E;
+        let none = || None::<std::future::Ready<Result<Option<Offered>, E>>>;
+        let asked = poll_up_to(in_turn(std::future::ready(Err(E::ReleaseNotFound)), none()), 1).unwrap();
+        assert!(matches!(asked, Asked::First(Err(E::ReleaseNotFound))));
+        assert!(matches!(heard(&v(RUNNING), asked, true), Heard::Failed { error: E::ReleaseNotFound, github_only: true }), "after GitHub said a file is there");
+        let asked = poll_up_to(in_turn(std::future::ready(plugin(Origin::First, build("0.2.150"))), none()), 1).unwrap();
+        assert!(matches!(heard(&v(RUNNING), asked, true), Heard::Build(_, Offer::Older)));
+    }
+
+    /// A download as `unless_stalled` sees it: each poll is one step (one tick of the watch).
+    enum Step {
+        Bytes(usize),
+        Quiet,
+        Finish,
+        Done,
+    }
+
+    /// A download that takes its steps in order, then waits for good.
+    struct Script<'a> {
+        steps: std::collections::VecDeque<Step>,
+        arrived: &'a Arrived,
+    }
+
+    impl Future for Script<'_> {
+        type Output = u64;
+        fn poll(self: std::pin::Pin<&mut Self>, _: &mut std::task::Context<'_>) -> Poll<u64> {
+            let this = self.get_mut();
+            match this.steps.pop_front() {
+                Some(Step::Bytes(n)) => this.arrived.chunk(n),
+                Some(Step::Finish) => this.arrived.finish(),
+                Some(Step::Done) => return Poll::Ready(this.arrived.bytes()),
+                Some(Step::Quiet) | None => {}
+            }
+            Poll::Pending
+        }
+    }
+
+    /// `steps` watched as the install watches a download, with naps that end at once (each a tick).
+    fn watch(steps: Vec<Step>) -> Option<Result<u64, Stalled>> {
+        let arrived = Arrived::default();
+        let script = Script { steps: steps.into(), arrived: &arrived };
+        poll_up_to(unless_stalled(script, &arrived, STALL_LIMIT, STALL_TICK, |_| std::future::ready(())), 100_000)
+    }
+
+    fn ticks(d: Duration) -> usize {
+        (d.as_millis() / STALL_TICK.as_millis()) as usize
+    }
+
+    /// A download that stops sending ends, once STALL_LIMIT has passed without a byte: before its
+    /// first byte, and after some.
+    #[test]
+    fn a_stalled_download_ends() {
+        assert_eq!(watch(vec![]), Some(Err(Stalled)), "nothing ever arrives");
+        assert_eq!(watch(vec![Step::Bytes(16_384), Step::Bytes(16_384), Step::Bytes(100)]), Some(Err(Stalled)), "it stops after some bytes");
+        // One tick short of the limit, and then a byte: not stalled.
+        let mut steps: Vec<Step> = std::iter::repeat_with(|| Step::Quiet).take(ticks(STALL_LIMIT) - 1).collect();
+        steps.extend([Step::Bytes(1), Step::Done]);
+        assert_eq!(watch(steps), Some(Ok(1)));
+    }
+
+    /// A slow download that keeps moving is never cut, however long it takes in all: here a byte
+    /// one tick short of every limit, for 200 limits' time.
+    #[test]
+    fn a_slow_download_that_moves_is_never_cut() {
+        let mut steps = Vec::new();
+        for _ in 0..200 {
+            steps.extend(std::iter::repeat_with(|| Step::Quiet).take(ticks(STALL_LIMIT) - 1));
+            steps.push(Step::Bytes(1));
+        }
+        steps.push(Step::Done);
+        assert_eq!(watch(steps), Some(Ok(200)));
+    }
+
+    /// Once the last byte is in, the signature check and the install that follow are no stall.
+    #[test]
+    fn after_the_last_byte_nothing_counts_as_a_stall() {
+        let mut steps = vec![Step::Bytes(10), Step::Finish];
+        steps.extend(std::iter::repeat_with(|| Step::Quiet).take(10 * ticks(STALL_LIMIT)));
+        steps.push(Step::Done);
+        assert_eq!(watch(steps), Some(Ok(10)));
+    }
+
+    /// With the app's own nap (a sleep on a blocking thread), in milliseconds: the watch wakes by
+    /// itself and ends a download that never sends, and lets one that keeps sending finish.
+    #[test]
+    fn the_apps_own_nap_wakes_the_watch() {
+        let ms = Duration::from_millis;
+        let arrived = Arrived::default();
+        let started = Instant::now();
+        let stalled = tauri::async_runtime::block_on(unless_stalled(std::future::pending::<()>(), &arrived, ms(60), ms(10), nap));
+        assert_eq!(stalled, Err(Stalled));
+        assert!(started.elapsed() >= ms(60), "not before the limit");
+        let moving = async {
+            for _ in 0..30 {
+                nap(ms(15)).await;
+                arrived.chunk(1);
+            }
+            arrived.bytes()
+        };
+        assert_eq!(tauri::async_runtime::block_on(unless_stalled(moving, &arrived, ms(150), ms(10), nap)), Ok(30), "450 ms in all, three times the limit, but moving");
+    }
+
+    /// The limit and the words the page shows (after "Not installed"): the install button and
+    /// Later come back once the install fails (the page's install job ends).
+    #[test]
+    fn a_stall_is_said_plainly() {
+        assert_eq!(STALL_LIMIT, Duration::from_secs(30));
+        assert!(STALL_TICK < STALL_LIMIT && STALL_LIMIT.as_millis() % STALL_TICK.as_millis() == 0);
+        assert!(STALL_LIMIT > CHECK_TIMEOUT);
+        assert_eq!(stalled_words(), "the download stopped: nothing arrived for 30 s, so nothing was installed. Try again when the connection is back");
     }
 }

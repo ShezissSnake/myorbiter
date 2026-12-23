@@ -275,7 +275,7 @@ test("a copy that doesn't update itself never asks", async (t) => {
   t.mock.timers.tick(CHECK_EVERY);
   await micro();
   assert.deepEqual(calls, []);
-  assert.equal(u.status(Date.now()), "Last checked not yet.");
+  assert.equal(u.status(Date.now()), "Not checked yet.");
 });
 
 test("an empty channel: said plainly, with the nearest channel that has a build, and nothing switches", async (t) => {

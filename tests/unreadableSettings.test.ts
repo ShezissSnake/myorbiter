@@ -49,7 +49,7 @@ function check(args: { channel: string; firstOnly?: boolean }) {
 };
 
 const backend = await import("../src/lib/backend");
-const { loadSettings, saveSettings, flushSettings, settingsUnreadable, settingsMovedAside } = backend;
+const { loadSettings, saveSettings, flushSettings, overlayGoes, overlayPrefsOf, settingsReadWhole, settingsUnreadable, settingsMovedAside } = backend;
 const { Updates, settledWho } = await import("../src/lib/updates.svelte");
 
 const micro = async (n = 30) => {
@@ -189,4 +189,18 @@ test("still nothing is saved over the file: not the settled channel, not a chann
     [],
     "nothing written over the file this start",
   );
+});
+
+test("the overlay settings file is left as it is: the usual ones stand in for settings that couldn't be read", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  unreadable = true;
+  const s = await load(t);
+  const whole = settingsReadWhole();
+  assert.equal(whole, false);
+  const w = { last: "" };
+  const keyOf = () => JSON.stringify(overlayPrefsOf(s.overlay, s.keepCardPictures, s.detailedLogging, whole));
+  assert.equal(overlayGoes(w, true, whole, keyOf()), false, "nothing written at start");
+  s.overlay = { ...s.overlay, riven: false };
+  assert.equal(overlayGoes(w, true, whole, keyOf()), true, "a change the player makes goes");
+  assert.equal("keepCardPictures" in JSON.parse(w.last), false, "never the default kept-pictures switch");
 });

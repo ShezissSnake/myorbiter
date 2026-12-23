@@ -12,7 +12,7 @@
 // is joined without a request, and one it still holds when this wait ends is let go, not shown.
 
 import { SYNC_READS_NOW } from "./core/fullModeOff";
-import { DEFAULT_HIDE_MINUTES, dueToShow, hideNow, lastCopies, type HiddenForWhisper } from "./core/lastCopy";
+import { dueToShow, hideMinutesOf, hideNow, lastCopies, type HiddenForWhisper } from "./core/lastCopy";
 import type { MyOrder } from "./core/market";
 
 /** What of the market store (`mkt`) the hiding uses. */
@@ -50,7 +50,7 @@ export class LastCopyHiding {
     const hiddenNow = toHide.length ? await mkt.setShown(toHide, false, true, (o) => (this.lastCopy().hidden = hideNow(this.lastCopy().hidden, [o], this.now())), undefined, "last-copy") : [];
     if (hiddenNow.length) {
       const names = hiddenNow.map((o) => mkt.item(o.itemId)?.name ?? "a listing");
-      mkt.note(`${who.join(", ")} whispered you: hid ${names.length === 1 ? names[0] : `${names.length} last-copy listings (${names.slice(0, 4).join(", ")}${names.length > 4 ? "…" : ""})`} for ${lc.minutes >= 1 ? lc.minutes : DEFAULT_HIDE_MINUTES} min, back after that if a newer inventory read still has it`, "info");
+      mkt.note(`${who.join(", ")} whispered you: hid ${names.length === 1 ? names[0] : `${names.length} last-copy listings (${names.slice(0, 4).join(", ")}${names.length > 4 ? "…" : ""})`} for ${hideMinutesOf(lc.minutes)} min, back after that if a newer inventory read still has it`, "info");
     }
   }
 
@@ -61,7 +61,7 @@ export class LastCopyHiding {
     if (!lc.hidden.length || !mkt.linked || !mkt.orders.length) return;
     // An emptied minutes box mustn't leave them hidden for ever.
     // Turned off: whatever it hid comes back now (still only against a read taken since).
-    const minutes = !lc.optIn ? 0 : lc.minutes >= 1 ? lc.minutes : DEFAULT_HIDE_MINUTES;
+    const minutes = !lc.optIn ? 0 : hideMinutesOf(lc.minutes);
     // The read the last check (setShown) counts from: a copy sold in game after the whisper is
     // still in an older one.
     const readAt = mkt.model?.observedAt ? +mkt.model.observedAt : null;

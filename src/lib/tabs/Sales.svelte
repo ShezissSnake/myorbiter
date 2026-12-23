@@ -97,7 +97,7 @@
   const best = $derived.by(whileShown("sales", () => sales.reduce<Sale | null>((b, s) => (!b || s.quantity * s.platinum > b.quantity * b.platinum ? s : b), null)));
   const tape = $derived<Tick[]>([
     { key: "today", label: "Today", value: plat(today), plat: true, subN: trades(today), sub: "sold", title: `Today: ${trades(today)} sold since your local midnight (Trades left, on Home and Orders, counts from 00:00 UTC)` },
-    { key: "week", label: "7 days", value: plat(week), plat: true, subN: trades(week), sub: "sold", title: `Last 7 days: ${trades(week)} sold` },
+    { key: "week", label: "7 days", value: plat(week), plat: true, subN: trades(week), sub: "sold", title: `Last 7 days: ${trades(week)} sold in the last 7 × 24 hours (the chart's 7 days are calendar days, today's included)` },
     best
       ? { key: "best", label: "Best sale", value: best.quantity * best.platinum, plat: true, sub: `${best.quantity > 1 ? `${best.quantity}× ` : ""}${best.item} · ${new Date(best.at).toLocaleDateString(undefined, { day: "numeric", month: "short" })}`, title: `Best sale: the most platinum one sale brought, of everything logged: ${best.quantity > 1 ? `${best.quantity} × ${best.platinum}p for ` : ""}${best.item}` }
       : { key: "best", label: "Best sale", value: null, tone: "dim", title: "Best sale: the most platinum one sale brought, once you've logged some" },
@@ -105,7 +105,9 @@
   let span = $state<"7" | "30" | "all">("30");
   /** Span picks so far: the chart's bars grow from nothing when a pick redraws them (not on load). */
   let picks = $state(0);
-  const inSpan = $derived.by(whileShown("sales", () => span === "all" ? sales : since(now - Number(span) * DAY)));
+  // The chart's days: calendar days from its first bar's midnight, so the two panels count the same
+  // sales. (The tape's 7 days and the band's 30 are the last 7 and 30 × 24 hours, as they say.)
+  const inSpan = $derived.by(whileShown("sales", () => span === "all" ? sales : since(chart.bars[0].at)));
   const top = $derived(
     [...inSpan.reduce((m, s) => m.set(s.item, { item: s.item, qty: (m.get(s.item)?.qty ?? 0) + s.quantity, plat: (m.get(s.item)?.plat ?? 0) + s.quantity * s.platinum }), new Map<string, { item: string; qty: number; plat: number }>()).values()]
       .sort((a, b) => b.plat - a.plat)
@@ -235,7 +237,7 @@
     return ref ? got / ref : null;
   });
   const underCount = $derived(month.filter((s) => (ratio(s) ?? 1) < UNDER).length);
-  // What sold three or more times in 30 days: worth keeping listed, and listing more copies of.
+  // What sold three or more copies in the last 30 × 24 hours: worth keeping listed, and listing more of.
   /** Listings for more than you hold now: Orders asks "Sold?" under each, and a Yes logs the sale here. */
   const over = $derived.by(whileShown("sales", () => overListed(mkt.orders, (o) => { const it = mkt.item(o.itemId); return it ? heldFor(model, it, o) : null; })));
   const maybeSold = $derived(over.shown.length + over.hidden.length);
@@ -248,8 +250,8 @@
   <PageHead title="Sales" brief="What you've sold, and the platinum it made." blurb="What you've sold, and the platinum it made." band={sales.length ? band : undefined} hero={ticker} help={{ band: "sales.band", hero: "sales.ticker" }} />
     {#snippet ticker()}<Ticker id="sales" label="Your sales, live" items={tape} />{/snippet}
     {#snippet band()}
-      <Stat label="Last 30 days" note={`${trades(month)} sold`}><P v={plat(month)} big tick /></Stat>
-      {#if vsMonth != null}<Stat label="Vs median, 30 days" tone={vsMonth < UNDER ? "gold" : "platinum"} note={underCount ? `${underCount} sale${underCount === 1 ? "" : "s"} under ${Math.round(UNDER * 100)}% of the median` : "Every sale near the daily median or better"}><Count value={Math.round(vsMonth * 100)} format={(n) => `${Math.round(n)}%`} /></Stat>{/if}
+      <Stat label="Last 30 days" title="The last 30 × 24 hours (the chart's 30 days are calendar days, today's included)" note={`${trades(month)} sold`}><P v={plat(month)} big tick /></Stat>
+      {#if vsMonth != null}<Stat label="Vs median, 30 days" title="What your sales of the last 30 × 24 hours made against the daily median when each sold: a ranked mod or arcane (any rank above 0) against the maxed price" tone={vsMonth < UNDER ? "gold" : "platinum"} note={underCount ? `${underCount} sale${underCount === 1 ? "" : "s"} under ${Math.round(UNDER * 100)}% of the median` : "Every sale near the daily median or better"}><Count value={Math.round(vsMonth * 100)} format={(n) => `${Math.round(n)}%`} /></Stat>{/if}
       <Stat label="All logged" note={sales.length ? `since ${new Date(Math.min(...sales.map((s) => s.at))).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" })}` : "Nothing yet"}><P v={plat(sales)} big tick /></Stat>
     {/snippet}
 
@@ -272,7 +274,7 @@
     <div class="reveal" transition:reveal><div>
     <div class="grid">
       <section class="chart">
-        <div class="head"><span class="register">Platinum per {unit}</span>{#if chart.best > 0}<span class="dim small">best {unit} <P v={chart.best} tick /></span>{/if}<span class="grow"></span><Seg bind:value={span} label="Span" onchange={() => picks++} options={[{ v: "7", label: "7 days", title: "The chart and best sellers over the last 7 days" }, { v: "30", label: "30 days", title: "The chart and best sellers over the last 30 days" }, { v: "all", label: "All", title: "The chart and best sellers over everything logged: every day since the first sale, a bar a week or more past three months" }]} /><HelpMark part="sales.chart" /></div>
+        <div class="head"><span class="register">Platinum per {unit}</span>{#if chart.best > 0}<span class="dim small">best {unit} <P v={chart.best} tick /></span>{/if}<span class="grow"></span><Seg bind:value={span} label="Span" onchange={() => picks++} options={[{ v: "7", label: "7 days", title: "The chart and best sellers over the last 7 calendar days, today's included" }, { v: "30", label: "30 days", title: "The chart and best sellers over the last 30 calendar days, today's included" }, { v: "all", label: "All", title: "The chart and best sellers over everything logged: every day since the first sale, a bar a week or more past three months" }]} /><HelpMark part="sales.chart" /></div>
         <!-- The scale (round values, none with nothing sold), then the bars with the average as a
              dashed line across them. -->
         <div class="plot">
@@ -296,7 +298,7 @@
       <section class="top">
         <div class="head"><span class="register">Best sellers</span><span class="grow"></span><HelpMark part="sales.best" /></div>
         {#each top as t (t.item)}
-          <div class="trow"><Named file={image(t.item)} name={t.item} size={30}>{#if fast.has(t.item)}<span class="tag fast" title="Sold {OFTEN} or more times in the last 30 days: keep it listed, and list more copies if you have them">sells often</span>{/if}</Named><span class="dim small n">{t.qty}×</span><P v={t.plat} /></div>
+          <div class="trow"><Named file={image(t.item)} name={t.item} size={30}>{#if fast.has(t.item)}<span class="tag fast" title="{OFTEN} or more copies sold in the last 30 days (30 × 24 hours): keep it listed, and list more copies if you have them">sells often</span>{/if}</Named><span class="dim small n">{t.qty}×</span><P v={t.plat} /></div>
         {:else}
           <p class="dim small">Nothing sold in this span.</p>
         {/each}

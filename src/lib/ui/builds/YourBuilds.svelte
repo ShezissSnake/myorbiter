@@ -9,6 +9,8 @@
     have: number;
     of: number;
     todo: number;
+    /** Lines MyOrbiter couldn't check: not counted in have or of. */
+    unchecked: number;
     /** Endo and credits to rank its mods (partial when a mod's rarity isn't covered). */
     endo: number;
     credits: number;
@@ -27,7 +29,7 @@
   // changed last first; each with its tier, what it is missing against the inventory, and the Endo
   // and credits ranking its mods takes against what the last inventory read holds. New build sits
   // in its head.
-  import { ageLine, sourceName, tierWord, UNSURE_TIP, type Wallet } from "../../core/buildsPage";
+  import { ageLine, buildStatus, sourceName, tierWord, UNSURE_TIP, type Wallet } from "../../core/buildsPage";
   import HelpMark from "../HelpMark.svelte";
   import Icon from "../Icon.svelte";
   import Kind from "../Kind.svelte";
@@ -70,7 +72,7 @@
             <tr>
               <td><button type="button" class="link rb" title="Open {titleOf(r.b)} on {g.item.name}" onclick={() => onopen(r.b)}>{titleOf(r.b)}</button><span class="src dim">{sourceName(r.b.source)}</span></td>
               <td class="c-tier"><span class="tag" title={r.tier.unsure ? UNSURE_TIP : null}>{tierWord(r.tier)}</span></td>
-              <td><span class="inv"><Segments key="build:{r.b.id}:inv" value={r.have} max={Math.max(1, r.of)} fill label="{r.have} of {r.of} things this build takes, against your inventory" /><span class:dim={r.todo > 0}>{r.of && !r.todo ? "Complete" : `${r.todo} missing`}</span></span></td>
+              <td><span class="inv"><Segments key="build:{r.b.id}:inv" value={r.have} max={Math.max(1, r.of)} fill label="{r.have} of {r.of} things this build takes that MyOrbiter could check, against your inventory{r.unchecked ? `; ${r.unchecked} it couldn't check` : ''}" /><span class:dim={r.todo > 0 || r.unchecked > 0} title={r.unchecked ? "Lines MyOrbiter can't see yet (the Helminth, an Arcane Adapter, what's already on your copy) aren't counted as done" : null}>{buildStatus(r)}</span></span></td>
               <td class="right c-endo">{#if r.endo || r.partial}<span class="endo" class:over={wallet.endo != null && r.endo > wallet.endo} title={endoTip(r)}><GameIcon name="endo" size={12} />{fig(r.endo)}{r.partial ? "+" : ""}</span>{:else}<span class="dim">Ranked</span>{/if}</td>
               <td class="right dim c-when">{ageLine(r.b, Date.now()).replace(/^(added|updated) /, "")}</td>
             </tr>
