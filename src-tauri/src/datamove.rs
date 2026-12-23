@@ -386,7 +386,7 @@ fn outcome_line(old: &Path, new: &Path, r: &Result<Moved, String>, overlap: Opti
         Ok(Moved::CopiedSettingAside(aside)) => (log::Level::Info, format!("copied {} to {} (the folder before the rename stays as it was); what a start after an earlier failed copy wrote there is kept in {}", old.display(), new.display(), aside.display())),
         Ok(Moved::Skipped) => return None,
         Ok(Moved::LeftInUse) => (log::Level::Warn, format!("copied nothing from {} to {}: the new folder was written at or after the last change to the old one (or its times can't all be read), so it is left as it is and the old one isn't copied over it (both folders stay as they were); it isn't marked as final (a time in it can't be read, it is a link, or {MARKER} can't be written there), so the next start decides again", old.display(), new.display())),
-        Ok(Moved::LeftInUseForGood) => (log::Level::Warn, format!("copied nothing from {} to {}: the new folder was written at or after the last change to the old one (or its times can't all be read), so it is left as it is and the old one isn't copied over it (both folders stay as they were); this is final now ({MARKER} is in the new folder), and later starts don't compare or copy again, whatever changes in the old folder: copy from it by hand if you want what it holds", old.display(), new.display())),
+        Ok(Moved::LeftInUseForGood) => (log::Level::Warn, format!("copied nothing from {} to {}: the new folder was written at or after the last change to the old one, so it is left as it is and the old one isn't copied over it (both folders stay as they were); this is final now ({MARKER} is in the new folder), and later starts don't compare or copy again, whatever changes in the old folder: copy from it by hand if you want what it holds", old.display(), new.display())),
         Ok(Moved::LeftAfterSettingAside(aside)) => {
             let why = match overlap {
                 Some(Overlap::Same) => "by their real paths they are the same folder, or one holds the other or the new folder's place (a link made by hand, say)",
@@ -2042,5 +2042,18 @@ mod tests {
         assert_eq!(start_pair(&old, &new, May::CopyOnly).unwrap(), Moved::Copied);
         assert!(partial.join("logs/orbiter.log").is_file());
         assert!(aside.join(crate::market::TOKEN_FILE).is_file());
+    }
+
+    #[test]
+    fn the_final_left_in_use_line_gives_only_the_reason_it_can_have() {
+        // Left for good only where every time in both folders was read (`in_use_is_newer`), so an
+        // unreadable time is never the reason there. The line for one decided again keeps it.
+        let (old, new) = (PathBuf::from("/base/dev.orbiter.app"), PathBuf::from("/base/dev.myorbiter.app"));
+        let (level, line) = outcome_line(&old, &new, &Ok(Moved::LeftInUseForGood), None).unwrap();
+        assert_eq!(level, log::Level::Warn);
+        assert!(line.contains("written at or after the last change") && line.contains("this is final now"), "{line}");
+        assert!(!line.contains("can't all be read"), "{line}");
+        let (_, line) = outcome_line(&old, &new, &Ok(Moved::LeftInUse), None).unwrap();
+        assert!(line.contains("can't all be read"), "{line}");
     }
 }
