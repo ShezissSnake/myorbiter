@@ -229,6 +229,22 @@ test("the age filter applies to the list and to opened builds", async () => {
   assert.equal((await nox.listing(CAT.get(MIRAGE)!, { ...later, maxAgeDays: 0 })).hiddenByAge, 0, "0: no limit");
 });
 
+test("a kept page older than the week's cache is given with its age; a fresh one without a note", async () => {
+  const { fetcher } = fakeFetcher();
+  const nox = makeNox(fetcher, () => true);
+  const mirage = CAT.get(MIRAGE)!;
+  const fresh = (await nox.source.builds(mirage, ctx()))[0].note ?? "";
+  assert.doesNotMatch(fresh, /as read on/, "fresh: no age line");
+  // The same page, kept since 3 Aug (three months): cachedOnly serves it, marked stale.
+  const build = fetcher.build.bind(fetcher);
+  fetcher.build = async (path, opts = {}) => {
+    const got = await build(path, opts);
+    return got && opts.cachedOnly ? { ...got, fetchedAt: NOW - 92 * DAY, stale: true } : got;
+  };
+  const [old] = await nox.source.builds(mirage, ctx());
+  assert.equal(old.note, `Nox's Frame's page as read on 3 Aug 2026: it may have changed since. Open it in the list to read it again.\n${fresh}`, "first, before the page's own notes");
+});
+
 // ---------------------------------------------------------------- permission
 
 test("Nox's Frame registers on its terms; a terms record works for no other site", async () => {

@@ -15,7 +15,8 @@
   // the time the give leaves, so a click after the window ended gives nothing.
   // ongiven: records the give; taken at the click, so a parent hands it bound to its trade's key
   // (a closure that reads the offer when called would read it after warframe.market answered).
-  let { partner, text, given = false, ongiven, label = "+rep", named = false, open = () => true }: { partner: string; text: string; given?: boolean; ongiven?: () => void; label?: string; named?: boolean; open?: (now: number) => boolean } = $props();
+  // onreported: records that the review there is a report (left as it is), taken at the click the same way.
+  let { partner, text, given = false, ongiven, onreported, label = "+rep", named = false, open = () => true }: { partner: string; text: string; given?: boolean; ongiven?: () => void; onreported?: () => void; label?: string; named?: boolean; open?: (now: number) => boolean } = $props();
 
   let busy = $state(false);
   let error = $state<string | null>(null);
@@ -28,9 +29,9 @@
   // give still ends for its own). giveAs's parameters stand for the props from here on.
   function give() {
     if (!open(Date.now())) return; // its window is over: nothing given
-    void giveAs(partner, text, open, ongiven);
+    void giveAs(partner, text, open, ongiven, onreported);
   }
-  async function giveAs(partner: string, text: string, open: (now: number) => boolean, done: (() => void) | undefined) {
+  async function giveAs(partner: string, text: string, open: (now: number) => boolean, done: (() => void) | undefined, report: (() => void) | undefined) {
     busy = true;
     error = null;
     try {
@@ -39,8 +40,10 @@
       const r = await giveWhileOpen(open, Date.now, () => mkt.giveRep(partner, text));
       // Its window ended: nothing given (the offer goes on the page's next tick).
       if (r === undefined) return;
-      if (r === "reported") reported = true;
-      else done?.();
+      if (r === "reported") {
+        reported = true;
+        report?.();
+      } else done?.();
     } catch (e) {
       error = e instanceof Error ? e.message : String(e);
     } finally {

@@ -133,6 +133,8 @@ export interface RelicGroup {
 export interface Model {
   observedAt: Date | null;
   priceDate: string | null;
+  /** TennoScope's price file has any item price: none (no file, an empty one) leaves every price blank. */
+  hasPrices: boolean;
   catalogByUnique: Map<string, CatalogItem>;
   inventoryByBase: Map<string, InventoryRow[]>;
   mastered: Set<string>;
@@ -164,6 +166,12 @@ export interface Model {
   saleDays(name: string): number | null;
   /** A relic's price on warframe.market: intact, or radiant when asked (null if unknown). */
   relicPrice(base: string, refinement?: string): number | null;
+  /**
+   * The day relicPrice's figure for it is of, when it came from TennoScope's price file: the file's
+   * date, or for a price carried from an earlier file, that file's date. Null when the figure is
+   * MyOrbiter's own read of what it sold for, when there is none, or when the file has no date.
+   */
+  relicPriceDate(base: string, refinement?: string): string | null;
   /** Copies you hold, counting one being built in the foundry (you'll have it once it's claimed). */
   owned(unique: string): number;
   /** Copies of an item being built in the foundry right now. */
@@ -858,17 +866,27 @@ export function buildModel(bundle: Bundle, live: Live = { fissures: null, resurg
     return t ? t[1] : null;
   };
   /** A relic's price at a refinement (intact when none is named): what it sold for lately on warframe.market, else TennoScope's daily price. */
-  const relicPrice = (base: string, refinement?: string) => {
-    const sold = relicMarket?.[base]?.prices[(refinement ?? "Intact").toLowerCase()];
-    if (sold != null) return sold;
+  const relicSold = (base: string, refinement?: string) => relicMarket?.[base]?.prices[(refinement ?? "Intact").toLowerCase()] ?? null;
+  /** A relic's price from the price file, with the day it's of (a carried one: its own file's day). */
+  const relicFromFile = (base: string, refinement?: string): { price: number; date: string | null } | null => {
     const key = refinement === "Radiant" ? `${base} Relic (Radiant)` : `${base} Relic`;
     if (refinement && refinement !== "Intact" && refinement !== "Radiant") return null;
-    return p.prices?.[key] ?? p.carried_relic_prices?.[key]?.[0] ?? null;
+    const today = p.prices?.[key];
+    if (today != null) return { price: today, date: p.dump_date ?? null };
+    const carried = p.carried_relic_prices?.[key];
+    if (!carried) return null;
+    // A carried price is as old as its own file; a date that isn't a day, or one later than the
+    // file it's carried in, is no date to go by: then it is as old as that file, never newer.
+    const from = carried[1];
+    const day = typeof from === "string" && /^\d{4}-\d{2}-\d{2}$/.test(from) && Number.isFinite(Date.parse(`${from}T00:00:00Z`)) && (!p.dump_date || from <= p.dump_date) ? from : null;
+    return { price: carried[0], date: day ?? p.dump_date ?? null };
   };
+  const relicPrice = (base: string, refinement?: string) => relicSold(base, refinement) ?? relicFromFile(base, refinement)?.price ?? null;
 
   return {
     observedAt: bundle.observed_at ? new Date(bundle.observed_at * 1000) : null,
     priceDate: p.dump_date ?? null,
+    hasPrices: !!p.prices && Object.keys(p.prices).length > 0,
     catalogByUnique,
     inventoryByBase,
     mastered,
@@ -889,6 +907,7 @@ export function buildModel(bundle: Bundle, live: Live = { fissures: null, resurg
     saleDays,
     tradesPerDay,
     relicPrice,
+    relicPriceDate: (base: string, refinement?: string) => (relicSold(base, refinement) != null ? null : (relicFromFile(base, refinement)?.date ?? null)),
     owned,
     craftingPartQty,
     building: (unique) => building.get(unique) ?? 0,

@@ -10,7 +10,8 @@ import { bulkPlan, kindOfItem, noDailyPriceYet, provenSpare, resolve, sellTarget
 import { guardListing, spareNow, UNPLACED_PRIME } from "../src/lib/core/listGuard";
 import { indexItems, type BookOrder, type MarketItem, type MyOrder } from "../src/lib/core/market";
 import { findDeals, watchlist } from "../src/lib/core/deals";
-import { arcaneRows, inventoryRows, modRows } from "../src/lib/core/views";
+import { arcaneRows, inventoryRows, modRows, spareOf } from "../src/lib/core/views";
+import { describe } from "../src/lib/core/describe";
 import { spareRows, defaultSellChoices } from "../src/lib/core/spares";
 import { taxEach } from "../src/lib/core/tradeTax";
 import { defaultSparesRules } from "../src/lib/core/sparesRules";
@@ -266,4 +267,147 @@ test("these already held: trade tax from the market's rarity, matching by path, 
   assert.equal(kindOfItem(m, set), "set");
   assert.equal(provenSpare(ctx(m), "set", set, null, null)?.kept, "one set to build and master");
   assert.equal(taxEach(m, "set", set), 8000);
+});
+
+/** Rauta Prime as the catalog lists it: its parts under the paths it gives them. */
+const RAUTA_PARTS = ["Blueprint", "Barrel", "Receiver", "Stock"];
+const rautaListed = () => cat(RAUTA, "Rauta Prime", "Primary", { masterable: true, isPrime: true, components: RAUTA_PARTS.map((p) => ({ uniqueName: `${RAUTA}${p}`, name: p, ducats: 45, itemCount: 1 })) } as Partial<CatalogItem>);
+const rautaModel = (inventory: InventoryRow[], catalog: CatalogItem[] = [rautaListed()]) =>
+  buildModel({ observed_at: Math.floor(NOW / 1000) - 600, inventory: [inv(LATO, "Lato Prime", "weapon", 1, { mastered: true }), ...inventory], catalog: [cat(LATO, "Lato Prime", "Secondary", { masterable: true }), ...catalog], relics: [], prices: { prices: { "Rauta Prime Barrel": 10 }, trade_rate: { "Rauta Prime Barrel": [5, 7, ""] } } } as unknown as Bundle);
+
+test("a held Prime part under a path the catalog doesn't list, named as a listed part, isn't let go by hand", () => {
+  // warframe.market lists the barrel under a path the catalog doesn't have (a new update's), with
+  // the name of the part the catalog lists under its own path: the copies held there can't be
+  // placed, so neither the copy kept to build Rauta Prime nor any other goes by hand.
+  const NEW_BARREL = "/Lotus/Weapons/Tenno/LongGuns/PrimeRauta/PrimeRautaBarrelNew";
+  const barrel: MarketItem = { id: "nbarrel", slug: "rauta_prime_barrel", gameRef: NEW_BARREL, name: "Rauta Prime Barrel", maxRank: null, subtypes: null, tags: ["prime", "component", "weapon"] };
+  const c = ctx(rautaModel([inv(NEW_BARREL, "Prime Rauta Barrel New", "prime_part", 3)]));
+  for (const quantity of [1, 3]) {
+    const g = guardListing({ ...c, index: indexItems([barrel]) }, { item: barrel, rank: null, subtype: null, quantity, platinum: 20, manual: true });
+    assert.match(!g.ok ? g.why : "", /MyOrbiter can.t place this Prime item/, `${quantity} by hand`);
+  }
+  const auto = guardListing({ ...c, index: indexItems([barrel]) }, { item: barrel, rank: null, subtype: null, quantity: 1, platinum: 20 });
+  assert.equal(auto.ok, false);
+  const now = spareNow({ ...c, index: indexItems([barrel]) }, barrel, null, null, []);
+  assert.deepEqual([now?.free, now?.kept], [0, UNPLACED_PRIME]);
+  // Copies under the catalog's own path as well: the part rule counts them, as before.
+  const both = { ...ctx(rautaModel([inv(NEW_BARREL, "Prime Rauta Barrel New", "prime_part", 1), inv(`${RAUTA}Barrel`, "Rauta Prime Barrel", "prime_part", 4)])), index: indexItems([barrel]) };
+  const ok = guardListing(both, { item: barrel, rank: null, subtype: null, quantity: 3, platinum: 20, manual: true });
+  assert.match(ok.ok ? ok.audit : ok.why, /kept: the copy to build Rauta Prime \(prime part rule\)/);
+  assert.equal(guardListing(both, { item: barrel, rank: null, subtype: null, quantity: 4, platinum: 20, manual: true }).ok, false, "the copy kept to build never goes");
+});
+
+test("a new Prime blueprint whose path is a listed item's own blueprint path goes by hand up to what's held, as before", () => {
+  const NEWP = "/Lotus/Weapons/Tenno/LongGuns/PrimeExample/PrimeExampleRifle";
+  const bp: MarketItem = { id: "nbp", slug: "example_prime_blueprint", gameRef: `${NEWP}Blueprint`, name: "Example Prime Blueprint", maxRank: null, subtypes: null, tags: ["prime", "blueprint", "weapon"] };
+  const m = rautaModel([inv(`${NEWP}Blueprint`, "Prime Example Rifle Blueprint", "prime_part", 2)], [cat(NEWP, "Example Prime", "Primary", { masterable: true, isPrime: true })]);
+  const c = { ...ctx(m), index: indexItems([bp]) };
+  const g = guardListing(c, { item: bp, rank: null, subtype: null, quantity: 2, platinum: 20, manual: true });
+  assert.equal(g.ok, true, g.ok ? "" : g.why);
+  assert.match(!guardListing(c, { item: bp, rank: null, subtype: null, quantity: 3, platinum: 20, manual: true }).ok ? (guardListing(c, { item: bp, rank: null, subtype: null, quantity: 3, platinum: 20, manual: true }) as { why: string }).why : "", /You hold 2/);
+  assert.equal(guardListing(c, { item: bp, rank: null, subtype: null, quantity: 1, platinum: 20 }).ok, false, "nothing automatic: no keep rule");
+});
+
+/** A model of hand-made rows and catalog entries, with Lato Prime mastered so the inventory is trusted. */
+const plainModel = (inventory: InventoryRow[], catalog: CatalogItem[], prices: object = {}, market: ReadonlyMap<string, never> | null = null) =>
+  buildModel({ observed_at: Math.floor(NOW / 1000) - 600, inventory: [inv(LATO, "Lato Prime", "weapon", 1, { mastered: true }), ...inventory], catalog: [cat(LATO, "Lato Prime", "Secondary", { masterable: true }), ...catalog], relics: [], prices } as unknown as Bundle, undefined, null, null, null, null, null, null, market);
+
+test("two new arcanes TennoScope names alike: each one's card shows its own copies", () => {
+  // Before the market list is read, nothing gives them their names: both are "Example Thing".
+  const A1 = "/Lotus/Upgrades/CosmeticEnhancers/Utility/ExampleThing";
+  const A2 = "/Lotus/Upgrades/CosmeticEnhancers/Offensive/ExampleThing";
+  const m = plainModel([inv(A1, "Example Thing", "arcane", 21, { max_rank: 5 }), inv(A2, "Example Thing", "arcane", 3, { max_rank: 5 })], []);
+  assert.deepEqual(arcaneRows(m).map((r) => [r.unique, r.copies]).sort(), [[A1, 21], [A2, 3]].sort());
+  for (const [path, copies] of [[A1, 21], [A2, 3]] as const) {
+    const d = describe(m, "Example Thing", path);
+    assert.equal(d?.kind === "arcane" ? d.row?.copies : null, copies, path);
+  }
+  // And two new mods alike: Sensate Rounds and Sensate Shot, before the market names them.
+  const mods = model({ market: false });
+  for (const [path, total] of [[ROUNDS, 4], [SHOT, 3]] as const) {
+    const d = describe(mods, "Weapon Tau Damage Mod", path);
+    assert.equal(d?.kind === "mod" ? d.row?.total : null, total, path);
+  }
+});
+
+test("the page's spare count finds a mod by warframe.market's path, renamed or not", () => {
+  // A hotfix renamed Caustic Trigger: the catalog still has the old name, warframe.market the new
+  // one, both under the same path.
+  const P = "/Lotus/Upgrades/Mods/Rifle/CorrosiveFireRateRifleMod";
+  const it: MarketItem = { id: "ci", slug: "caustic_trigger", gameRef: P, name: "Caustic Induction", maxRank: 3, subtypes: null, tags: ["mod", "rare"] };
+  const m = plainModel([inv(P, "Caustic Trigger", "mod", 5, { max_rank: 3 })], [cat(P, "Caustic Trigger", "Mods", { maxRank: 3, rarity: "Rare", tradable: true })]);
+  assert.deepEqual(spareOf(m, it.name, it.tags, null, it.gameRef), { rank: 0, quantity: 3 });
+  assert.equal(provenSpare(ctx(m), "mod", it, 0, null)?.spare, 3, "the last check counts the same");
+  // A new arcane, by its path: the market's name isn't the inventory's yet.
+  const trans = items.find((x) => x.id === "trans")!;
+  const a = model({ market: false, inventory: transposition(3) });
+  assert.deepEqual(spareOf(a, trans.name, trans.tags, null, trans.gameRef), { rank: 5, quantity: 2 });
+});
+
+test("a mod the catalog lists under two paths with one name: its copies counted once, under the market's path", () => {
+  const P1 = "/Lotus/Upgrades/Mods/Rifle/ExampleMod";
+  const P2 = "/Lotus/Upgrades/Mods/PvPMods/Rifle/ExampleMod";
+  const it: MarketItem = { id: "ex", slug: "example_mod", gameRef: P1, name: "Example Mod", maxRank: 5, subtypes: null, tags: ["mod", "rare"] };
+  const idx = indexItems([it]);
+  const catalog = [cat(P1, "Example Mod", "Mods", { maxRank: 5, tradable: true }), cat(P2, "Example Mod", "Mods", { maxRank: 5, tradable: true })];
+  const prices = { prices: { "Example Mod": 20 }, trade_rate: { "Example Mod": [5, 7, ""] } };
+  const seller: BookOrder = { id: "b", type: "sell", platinum: 25, quantity: 1, rank: 0, subtype: null, visible: true, user: { id: "u", ingameName: "ExampleSeller", status: "ingame", platform: "pc", crossplay: true } };
+  const rules = defaultSparesRules();
+  // [held under the market's path, held under the other, what may go]
+  for (const [n1, n2, spare] of [[3, 3, 1], [2, 4, 0], [0, 4, 2]] as const) {
+    const held = [...(n1 ? [inv(P1, "Example Mod", "mod", n1, { max_rank: 5 })] : []), inv(P2, "Example Mod", "mod", n2, { max_rank: 5 })];
+    const m = plainModel(held, catalog, prices);
+    const c = { ...ctx(m), index: idx };
+    const label = `${n1} + ${n2}`;
+    const guard = spareNow(c, it, 0, null, [])?.free;
+    assert.equal(guard, spare, `${label}: the last check`);
+    const rows = spareRows(m, idx).filter((r) => r.kind === "mod");
+    assert.deepEqual(rows.map((r) => [r.name, r.quantity, r.spare]), [["Example Mod", n1 + n2, spare]], `${label}: Sell spares`);
+    const targets = sellTargets(m, rules, defaultAdvice(), idx, defaultSellChoices()).filter((t) => t.kind === "mod");
+    assert.equal(targets.reduce((n, t) => n + t.quantity, 0), spare, `${label}: the spares plan`);
+    const plan = bulkPlan({ model: m, index: idx, orders: [], me: { id: "me", platform: "pc", crossplay: true }, books: { example_mod: [seller] }, minPrice: 1, minShare: 0.6, floors: {}, paused: {} }, rules, targets);
+    const made = plan.filter((x) => x.type === "create");
+    assert.deepEqual(made.map((x) => x.type === "create" ? x.quantity : 0), spare ? [spare] : [], `${label}: the plan`);
+    for (const x of made) if (x.type === "create") assert.equal(guardListing(c, { item: it, rank: 0, subtype: null, quantity: x.quantity, platinum: x.platinum }).ok, true, `${label}: the check lets the plan's listing go`);
+    // The page's count finds the same row.
+    assert.equal(spareOf(m, it.name, it.tags, null, it.gameRef)?.quantity, spare, `${label}: the page's count`);
+  }
+});
+
+test("a listed Prime item's blueprint under an odd path: placed by the recipe data, kept until its item is built", () => {
+  // warframe.market's path for the blueprint is neither the item's path + "Blueprint" nor a
+  // component the catalog lists, and its name isn't the catalog's.
+  const ITEM = "/Lotus/Types/Game/CatbrowPet/Collars/PrimeExampleCollar";
+  const BP = "/Lotus/Types/Recipes/Collars/PrimeExampleCollarRecipe";
+  const DUAL = "/Lotus/Types/Game/CatbrowPet/Collars/PrimeExampleDoubleCollar";
+  const bp: MarketItem = { id: "xbp", slug: "example_prime_collar_blueprint", gameRef: BP, name: "Example Prime Collar Blueprint", maxRank: null, subtypes: null, tags: ["prime", "blueprint"] };
+  const recipes = (extra: Record<string, { c: number; i: [string, number][] }> = {}) => ({ checkedAt: 0, recipes: { [ITEM]: { c: 0, i: [[BP, 1]] as [string, number][] }, ...extra }, names: {} });
+  const run = (o: { recipes: ReturnType<typeof recipes> | null; owned?: boolean; dual?: boolean }) => {
+    const m = buildModel({
+      observed_at: Math.floor(NOW / 1000) - 600,
+      inventory: [inv(LATO, "Lato Prime", "weapon", 1, { mastered: true }), inv(BP, "Prime Example Collar Recipe", "prime_part", 2), ...(o.owned ? [inv(ITEM, "Example Prime Collar", "gear", 1)] : [])],
+      catalog: [cat(LATO, "Lato Prime", "Secondary", { masterable: true }), cat(ITEM, "Example Prime Kubrow Collar", "Misc", { isPrime: true }), ...(o.dual ? [cat(DUAL, "Example Prime Double Collar", "Misc", { isPrime: true })] : [])],
+      relics: [],
+      prices: { prices: {} },
+    } as unknown as Bundle, undefined, null, null, null, o.recipes);
+    const c = { ...ctx(m), index: indexItems([bp]) };
+    const by = (quantity: number) => guardListing(c, { item: bp, rank: null, subtype: null, quantity, platinum: 10, manual: true });
+    return { by, now: spareNow(c, bp, null, null, []), auto: guardListing(c, { item: bp, rank: null, subtype: null, quantity: 1, platinum: 10 }) };
+  };
+  const why = (g: ReturnType<typeof guardListing>) => (g.ok ? "" : g.why);
+  // No recipe data (not read yet): refused, as before.
+  for (const owned of [false, true]) assert.match(why(run({ recipes: null, owned }).by(1)), /MyOrbiter can.t place this Prime item/);
+  // The collar not built yet: kept to build it, in the check and the form alike.
+  const unbuilt = run({ recipes: recipes() });
+  assert.match(why(unbuilt.by(1)), /It is kept to build Example Prime Kubrow Collar, which you don't have yet/);
+  assert.deepEqual([unbuilt.now?.free, unbuilt.now?.kept], [0, "it is kept to build Example Prime Kubrow Collar, which you don't have yet"]);
+  // Built: by hand up to what you hold.
+  const built = run({ recipes: recipes(), owned: true });
+  assert.equal(built.by(2).ok, true, why(built.by(2)));
+  assert.match(why(built.by(3)), /You hold 2/);
+  assert.deepEqual([built.now?.free, built.now?.kept], [2, null]);
+  assert.equal(built.auto.ok, false, "nothing automatic: no keep rule");
+  // Built, but something you don't have yet is built from the collar: kept for that.
+  const more = run({ recipes: recipes({ [DUAL]: { c: 0, i: [[ITEM, 2]] } }), owned: true, dual: true });
+  assert.match(why(more.by(1)), /kept to build Example Prime Double Collar/);
 });

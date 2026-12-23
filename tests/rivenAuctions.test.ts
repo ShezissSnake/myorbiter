@@ -171,3 +171,15 @@ test("an Ammo Efficiency riven put up with the old sign still counts as up, so S
   assert.ok("item" in other);
   assert.equal(mayBeAuctionOf(mine, made.item, [other.item]), true);
 });
+
+test("a contract never carries a value MyOrbiter didn't read: a stat its tables lack, or a roll it can't read, refuses", () => {
+  // A stat the market lists that the catalog's riven tables lack: parseRiven gives value 0 and "?".
+  const unknown = auctionItemFor(meta, { ...riven, stats: [{ ...stat("WeaponCritDamageMod", 0), display: "?" }, riven.stats[1]] });
+  assert.ok("error" in unknown && /couldn't read the value of the riven's WeaponCritDamageMod stat/.test(unknown.error));
+  // A roll outside its range: parseRiven makes up a middle value, and no quality.
+  const unread = auctionItemFor(meta, { ...riven, stats: [{ ...stat("WeaponCritDamageMod", 0.5), quality: null }, riven.stats[1]] });
+  assert.ok("error" in unread && /couldn't read the value/.test(unread.error));
+  // Its auction is still found by weapon and name, so the card shows it up and Sell stays shut.
+  const up = parseMyAuctions([{ id: "u", closed: false, item: { type: "riven", weapon_url_name: "okina", name: "cali-acritio", attributes: [] } }]);
+  assert.equal(auctionOf(meta, { ...riven, stats: [{ ...stat("WeaponCritDamageMod", 0), display: "?" }] }, up)?.id, "u");
+});

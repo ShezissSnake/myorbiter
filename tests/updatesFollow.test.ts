@@ -7,8 +7,9 @@
 import "./support/runes";
 import { test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { updater, type UpdateCheck, type UpdateInfo } from "../src/lib/backend";
-import { channelWord, defaultUpdates, followOrder, moreStable, switchAfter, followStep, followWhy, followWords, newInstallStep, newInstallUpdates, sanitizeUpdates, switchOffer, type Channel, type UpdateSettings } from "../src/lib/core/updates";
+import { channelWord, defaultUpdates, emptyWords, followOrder, moreStable, switchAfter, followStep, followWhy, followWords, newInstallStep, newInstallUpdates, sanitizeUpdates, switchOffer, type Channel, type UpdateSettings } from "../src/lib/core/updates";
 
 const { Updates } = await import("../src/lib/updates.svelte");
 
@@ -226,7 +227,7 @@ test("following never moves to a less stable channel by itself: an empty Beta is
   // this check's answers, then Experimental).
   assert.deepEqual(calls, ["stable (GitHub alone)", "beta", "experimental"]);
   assert.equal(settings.channel, "beta", "not moved");
-  assert.deepEqual(u.switchOffer, { from: "beta", to: "experimental", version: RUN });
+  assert.deepEqual(u.switchOffer, { from: "beta", to: "experimental", version: RUN, system: false });
 });
 
 test("a channel on Stable that follows asks nothing more than before", async (t) => {
@@ -250,7 +251,7 @@ test("settings kept from before on an empty Stable: not moved, and offered the s
   await started(t, u, settings);
   assert.deepEqual(calls, ["stable", "beta"], "its own check, then the nearest channel, as on main");
   assert.equal(settings.channel, "stable", "never switched by itself");
-  assert.deepEqual(u.banner, { kind: "switch", from: "stable", to: "beta", version: RUN });
+  assert.deepEqual(u.banner, { kind: "switch", from: "stable", to: "beta", version: RUN, system: false });
   // The click: Beta, picked as Stable was (it doesn't start following).
   answers.push(current());
   u.switchTo("beta");
@@ -266,10 +267,28 @@ test("settings kept from before on an empty Stable: not moved, and offered the s
   assert.equal(settings.channel, "beta");
 });
 
+test("a channel with no build for this system: the banner and the version's panel say so, as Settings does", async (t) => {
+  const settings0 = sanitizeUpdates({ channel: "stable", later: "", lastCheck: null, from: null, picked: true });
+  const { u, settings } = setup(t, settings0, [{ state: "empty", system: true }, current()]);
+  await started(t, u, settings);
+  const b = bannerOf(u);
+  assert.deepEqual(b, { kind: "switch", from: "stable", to: "beta", version: RUN, system: true });
+  assert.equal(b?.kind === "switch" && emptyWords(b.from, b.system), "Stable has no build for this system yet");
+  // The banner's words are the panel's (UpdatesPanel and Settings read emptyWords too).
+  const banner = readFileSync(new URL("../src/lib/UpdateBanner.svelte", import.meta.url), "utf8");
+  assert.match(banner, /<b>\{emptyWords\(b\.from, b\.system\)\}<\/b>, so no update reaches this copy\./);
+  assert.doesNotMatch(banner, /has no build yet/);
+  // The version's panel offers the same switch, in the same words.
+  assert.deepEqual(u.switchOffer, { from: "stable", to: "beta", version: RUN, system: true });
+  const panel = readFileSync(new URL("../src/lib/UpdatesPanel.svelte", import.meta.url), "utf8");
+  assert.match(panel, /<p>\{emptyWords\(sw\.from, sw\.system\)\}\. \{CHANNEL_LABEL\[sw\.to\]\} has/);
+  assert.doesNotMatch(panel, /has no build yet/);
+});
+
 test("a following channel left empty: Switch to keeps it following, and it comes back by itself", async (t) => {
   const { u, settings, calls, answers } = setup(t, { channel: "beta", follows: true }, [EMPTY, EMPTY, current()]);
   await started(t, u, settings);
-  assert.deepEqual(u.banner, { kind: "switch", from: "beta", to: "experimental", version: RUN });
+  assert.deepEqual(u.banner, { kind: "switch", from: "beta", to: "experimental", version: RUN, system: false });
   answers.push(EMPTY, EMPTY, current());
   u.switchTo("experimental");
   await micro();
@@ -289,10 +308,10 @@ test("Later puts the switch away for that build; a newer one on the nearest chan
   u.later();
   assert.equal(settings.later, RUN);
   assert.equal(u.banner, null);
-  assert.deepEqual(u.switchOffer, { from: "stable", to: "beta", version: RUN }, "still there for the place outside Settings");
+  assert.deepEqual(u.switchOffer, { from: "stable", to: "beta", version: RUN, system: false }, "still there for the place outside Settings");
   answers.push(EMPTY, current("0.2.150"));
   await u.checkNow();
-  assert.deepEqual(u.banner, { kind: "switch", from: "stable", to: "beta", version: "0.2.150" });
+  assert.deepEqual(u.banner, { kind: "switch", from: "stable", to: "beta", version: "0.2.150", system: false });
 });
 
 test("a pick by hand ends the following; Follow brings it back, reading what a following check reads", async (t) => {
@@ -320,7 +339,7 @@ test("Follow on an empty Stable follows to nothing less stable (the empty channe
   assert.deepEqual(calls, ["stable", "beta"], "its own channel, then the nearest with a build for the offer, as on main");
   assert.equal(settings.channel, "stable", "never to a less stable channel by itself");
   assert.equal(settings.follows, true);
-  assert.deepEqual(u.banner, { kind: "switch", from: "stable", to: "beta", version: RUN });
+  assert.deepEqual(u.banner, { kind: "switch", from: "stable", to: "beta", version: RUN, system: false });
   // The way on: Switch to Beta keeps it following.
   answers.push(EMPTY, current());
   u.switchTo("beta");

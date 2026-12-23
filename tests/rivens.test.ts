@@ -1,7 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { buildModel } from "../src/lib/core/model";
-import { cycleCost, displayValue, gradeOf, KUVA_NOTE, kuvaLine, kuvaSpent, lastCycle, recordRivens, weaponSlug, parseRiven, priceCheck, rivenName, rivenTables, rollOf, searchFor, statValue, type RivenMeta, type RivenStatDef } from "../src/lib/core/rivens";
+import { checkFor, cycleCost, displayValue, gradeOf, KUVA_NOTE, kuvaLine, kuvaSpent, lastCycle, recordRivens, rivenAuctionsIn, rollChoice, rollKey, weaponSlug, parseRiven, priceCheck, rivenName, rivenTables, rollOf, searchFor, statValue, type Riven, type RivenMeta, type RivenStatDef } from "../src/lib/core/rivens";
+import { auctionsIn } from "../src/lib/backend";
 import type { Bundle, CatalogItem } from "../src/lib/core/types";
 
 const def = (tag: string, value: number, prefix = "", suffix = "", locTag = "|val|% x"): RivenStatDef => ({ tag, value, prefix, suffix, locTag });
@@ -304,4 +305,82 @@ test("two Grimoire rivens: warframe.market names the slug twice, the weapon list
   // Both Grimoires' rivens still find the one slug.
   assert.equal(weaponSlug(meta, "/Lotus/Weapons/Tenno/Grimoire/TnGrimoire", "Grimoire"), "grimoire");
   assert.equal(weaponSlug(meta, "/Lotus/Weapons/Tenno/Grimoire/TnDoppelgangerGrimoire", "Grimoire"), "grimoire");
+});
+
+// ---------------------------------------------------------------- the similar search, and whose check it is
+
+const SEARCH_META: RivenMeta = {
+  weapons: [{ slug: "braton_prime", gameRef: "/Lotus/Weapons/Tenno/Rifle/BratonPrime", name: "Braton Prime", group: "primary", rivenType: "rifle" }],
+  attributes: [
+    { slug: "zoom", gameRef: "WeaponZoomFovMod", name: "Zoom" },
+    { slug: "reload_speed", gameRef: "WeaponReloadSpeedMod", name: "Reload Speed" },
+    { slug: "critical_chance", gameRef: "WeaponCritChanceMod", name: "Critical Chance" },
+    { slug: "critical_damage", gameRef: "WeaponCritDamageMod", name: "Critical Damage" },
+    { slug: "multishot", gameRef: "WeaponFireIterationsMod", name: "Multishot" },
+    { slug: "ammo_maximum", gameRef: "WeaponAmmoMaxMod", name: "Ammo Maximum" },
+  ],
+};
+const st = (tag: string, quality: number | null, buff = true) => ({ tag, label: tag, display: "", value: 0.1, buff, quality, grade: "B", spliced: false });
+const braton = (stats: ReturnType<typeof st>[]): Riven => ({
+  id: "s", type: "LotusRifleRandomModRare", kind: "Rifle", weapon: "Braton Prime", weaponUnique: "/Lotus/Weapons/Tenno/Rifle/BratonPrime", image: null, name: "X", rank: 8, rerolls: 1, mastery: 8, polarity: "madurai", stats, quality: 0.5, grade: "B", spliced: false, companion: false,
+});
+
+test("similar rivens are searched by the two best stats, not the first two as stored", () => {
+  // Zoom and Reload first, as the game stored them; Critical Chance, the one players want, last.
+  const r = braton([st("WeaponZoomFovMod", 0.9), st("WeaponReloadSpeedMod", 0.8), st("WeaponCritChanceMod", 0.1), st("WeaponAmmoMaxMod", 0.5, false)]);
+  const q = searchFor(SEARCH_META, r);
+  assert.deepEqual(q.positive.slice(0, 2), ["critical_chance", "zoom"], "crit first; of the two wanted alike, the better roll");
+  assert.equal(q.negative, "ammo_maximum");
+  // Wanted alike: the better roll first; tied, the riven's own order.
+  assert.deepEqual(searchFor(SEARCH_META, braton([st("WeaponCritDamageMod", 0.2), st("WeaponFireIterationsMod", 0.9), st("WeaponCritChanceMod", 0.2)])).positive, ["multishot", "critical_damage", "critical_chance"]);
+  // A stat the market has no slug for drops out before the two are taken.
+  assert.deepEqual(searchFor(SEARCH_META, braton([st("WeaponSomethingNew", 1), st("WeaponZoomFovMod", 0.5), st("WeaponReloadSpeedMod", 0.5)])).positive, ["zoom", "reload_speed"]);
+});
+
+test("a price check is its roll's: a riven cycled since doesn't take it, one ranked up does", () => {
+  const before = braton([st("WeaponCritChanceMod", 0.4), st("WeaponZoomFovMod", 0.7)]);
+  const check = { auctions: [], roll: rollKey(before) };
+  assert.equal(checkFor(check, before), check);
+  const ranked: Riven = { ...before, rank: 3, stats: before.stats.map((s) => ({ ...s, value: s.value / 2 })) };
+  assert.equal(checkFor(check, ranked), check, "the same roll at another rank");
+  assert.equal(checkFor(check, braton([st("WeaponCritChanceMod", 0.9), st("WeaponZoomFovMod", 0.7)])), undefined, "cycled: the same stats, rolled otherwise");
+  assert.equal(checkFor(check, braton([st("WeaponCritChanceMod", 0.4), st("WeaponReloadSpeedMod", 0.7)])), undefined, "cycled: another stat");
+  assert.equal(checkFor(check, braton([st("WeaponCritChanceMod", 0.4), st("WeaponZoomFovMod", 0.7), st("WeaponAmmoMaxMod", 0.2, false)])), undefined, "a curse now");
+  const noRoll: { auctions: never[]; roll?: string } = { auctions: [] };
+  assert.equal(checkFor(noRoll, before), undefined, "a check that says no roll is no one's");
+  assert.equal(checkFor(undefined, before), undefined);
+});
+
+test("riven search results are shape-checked: one odd listing is dropped, the rest stay", () => {
+  const good = { id: "a", price: 90, starting: 90, name: "visi-critatis", rank: 8, rerolls: 2, mr: 10, polarity: "madurai", attributes: [{ url_name: "critical_chance", value: 120.5, positive: true }], seller: "ExamplePlayer", status: "ingame", updated: "x" };
+  const list = rivenAuctionsIn([
+    good,
+    { ...good, id: "b", attributes: null },
+    { ...good, id: "c", attributes: [{ url_name: "critical_chance", value: "lots", positive: true }] },
+    { ...good, id: "d", attributes: [null] },
+    { ...good, id: "e", price: "90" },
+    { ...good, id: "f", price: null },
+    null,
+    42,
+    { ...good, id: undefined },
+  ]);
+  assert.deepEqual(list.map((a) => a.id), ["a", "f"]);
+  assert.deepEqual(rivenAuctionsIn(null), []);
+  assert.deepEqual(rivenAuctionsIn({ auctions: [good] }), []);
+  // The page's own reader (backend.ts) goes through it.
+  assert.deepEqual(auctionsIn([good, { ...good, id: "b", attributes: null }]).map((a) => a.id), ["a"]);
+});
+
+test("the close-call verdict says what the page shows: asking prices, not sales", () => {
+  const catalog = [
+    { uniqueName: "/Lotus/Upgrades/Mods/Randomized/LotusRifleRandomModRare", name: "Rifle Riven Mod", category: "Mods", rivenStats: RIFLE } as unknown as CatalogItem,
+    { uniqueName: "/Lotus/Weapons/Tenno/Rifle/BratonPrime", name: "Braton Prime", category: "Primary", masterable: true } as CatalogItem,
+  ];
+  const m = buildModel({ observed_at: 1, inventory: [], catalog, relics: [], prices: { prices: {}, max_rank_prices: {} } } as Bundle);
+  const MAX = 0x3fffffff;
+  const buffs = [{ Tag: "WeaponCritChanceMod", Value: Math.round(MAX / 2) }];
+  const c = rollChoice(m, rivenTables(m.catalogByUnique.values()), { type: "/Lotus/Upgrades/Mods/Randomized/LotusRifleRandomModRare", id: "v", fp: { compat: "/Lotus/Weapons/Tenno/Rifle/BratonPrime", lvl: 8, buffs }, pending: { buffs, rerolls: 1 } } as never)!;
+  assert.equal(c.verdict, "close");
+  assert.match(c.why, /listed for decides/);
+  assert.doesNotMatch(c.why, /sell for/);
 });

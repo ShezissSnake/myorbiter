@@ -387,7 +387,8 @@
     {/if}
     <div class="row">
       <ProgressButton job={updates.checkJob} busy={updates.checking} label="Check now" disabled={!checks} sizer={["Up to date · 0.1.9999", "Experimental has 0.1.9999", "Couldn't check"]} title={checks ? `${updates.unsettled ? "Ask the channels now which one to start on, and look for a newer build there" : `Look for a newer build on ${CHANNEL_LABEL[settings.updates.channel]} now${updates.followable && settings.updates.picked && settings.updates.follows && settings.updates.channel !== "stable" ?", also reading the more stable channels' file, to follow the most stable build" : ""}`}. MyOrbiter also looks when it starts and every 6 hours; nothing installs without your click.` : (info ? (installNote(info.install) ?? "") : "")} onclick={() => updates.checkNow()} />
-      <button type="button" class="link out" title="Open this build's release page in your browser: what changed, and its downloads" aria-busy={links.isOpening(releasePage(info?.version ?? "0.1.0"))} onclick={() => openUrl(releasePage(info?.version ?? "0.1.0"))}><Opening url={releasePage(info?.version ?? "0.1.0")}>Release notes<Icon name="external" size={11} /></Opening></button>
+      <!-- Once the build's version is known: before that the page would be another build's, or the list. -->
+      {#if info}<button type="button" class="link out" title="Open this build's release page in your browser: what changed, and its downloads" aria-busy={links.isOpening(releasePage(info.version))} onclick={() => openUrl(releasePage(info.version))}><Opening url={releasePage(info.version)}>Release notes<Icon name="external" size={11} /></Opening></button>{/if}
     </div>
     {#if checks}<p class="hint" class:err={updates.outcome?.kind === "failed" && !updates.checking}>{updates.status(now)}<span class="sr" role="status">{updates.headline}</span></p>{/if}
     {#if empty && !updates.checking}
@@ -450,7 +451,7 @@
 
   {#if dirty}
     <div class="unsaved">
-      <span class="small">The program or folder paths changed. They apply together, then everything reloads.</span>
+      <span class="small">TennoScope's data folder or the EE.log path changed. They apply together, then everything reloads.</span>
       <div class="row">
         <button class="stamp gold" onclick={apply}>Apply and reload</button>
         <button onclick={(e) => { const sheet = e.currentTarget.closest("section, aside, [role=dialog]")?.parentElement ?? null; refocus(e.currentTarget, () => sheet?.querySelector<HTMLElement>("input.path")); revert(); }}>Undo</button>
