@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { defaultMarketSettings } from "../src/lib/backend";
-import { FINISH_LATER_LINE, autoIntro, autoKeys, defaultsTitle, autoOn, defaultsNotice, marketTitles, setAuto, signInState, switchedOffBy, useDefaults, type SignInState } from "../src/lib/core/setupWizard";
+import { FINISH_LATER_LINE, autoIntro, autoKeys, defaultsTitle, offSaid, autoOn, defaultsNotice, marketTitles, setAuto, signInState, switchedOffBy, useDefaults, type SignInState } from "../src/lib/core/setupWizard";
 
 const root = join(import.meta.dirname, "..");
 const src = (f: string) => readFileSync(join(root, f), "utf8");
@@ -68,10 +68,26 @@ test("step 3's intro: Check automatically only reads; the others act on warframe
 
 test("Use defaults on a run again says in the setup itself what it switched off, on the step it goes on to", () => {
   // Read before Use defaults, as the notice the app pops up (behind the setup's shade) and logs.
-  assert.match(wizard, /if \(step === "auto"\) said = rerun \? \(defaultsNotice\(switchedOffBy\(step, settings\.market\)\)\?\.body \?\? null\) : null;\s*const off = switchedOffBy\(step, settings\.market\);\s*useDefaults\(step, settings\.market\);/);
-  // Shown on step 4, where Use defaults on step 3 goes, inside the dialog.
+  assert.match(wizard, /if \(step === "auto"\) saidOff = rerun \? switchedOffBy\(step, settings\.market\) : \[\];\s*const off = switchedOffBy\(step, settings\.market\);\s*useDefaults\(step, settings\.market\);/);
+  // Shown on step 4, where Use defaults on step 3 goes, inside the dialog, while what it names is still off.
+  assert.match(wizard, /const said = \$derived\(offSaid\(saidOff, settings\.market\)\);/);
   assert.match(wizard, /\{:else\}\s*\{#if said\}<p class="prose small" role="status" data-field="setup\.switched-off">\{said\}<\/p>\{\/if\}\s*<div class="field">/);
-  assert.match(wizard, /let said = \$state<string \| null>\(null\);/);
+  assert.match(wizard, /let saidOff = \$state<AutoKey\[\]>\(\[\]\);/);
+});
+
+test("the setup's switched-off line goes once a switch it names is on again: Use defaults, Back, Apply automatically on, Next", () => {
+  const m = defaultMarketSettings();
+  setAuto(m, "auto", true);
+  const off = switchedOffBy("auto", m);
+  useDefaults("auto", m);
+  assert.match(offSaid(off, m)!, /^Use defaults in the setup switched off Check automatically and Apply automatically\./);
+  // Back to step 3, Apply automatically on again (which turns Check on), Next: nothing is said.
+  setAuto(m, "auto", true);
+  assert.equal(offSaid(off, m), null);
+  // Off again by hand: what it said is true again.
+  setAuto(m, "autoCheck", false);
+  assert.ok(offSaid(off, m));
+  assert.equal(offSaid([], m), null);
 });
 
 test("on a console, what Use defaults says it switched off names only the two switches a console shows", () => {

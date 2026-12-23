@@ -179,6 +179,14 @@ export function defaultsNotice(off: AutoKey[]): { title: string; body: string; l
 }
 
 /**
+ * The setup's own line on step 4 after Use defaults on a run again (`defaultsNotice`'s body), while
+ * every switch it names is still off: one turned on again since (Back to step 3) takes it away.
+ */
+export function offSaid(off: AutoKey[], m: Pick<MarketSettings, "auto" | "autoCheck" | "autoTrades" | "autoRep" | "lastCopy">): string | null {
+  return off.every((k) => !autoOn(m, k)) ? (defaultsNotice(off)?.body ?? null) : null;
+}
+
+/**
  * Step 3's intro: Check automatically only reads the order books (it changes nothing, as its own
  * line says); the others act on warframe.market as the player. A console shows two of them.
  */
