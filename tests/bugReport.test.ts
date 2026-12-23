@@ -444,7 +444,7 @@ const shownMore = (line: string) => {
 test("names and chats: no word the names step hides shows, whatever paths the line holds", () => {
   const lines: string[] = [];
   // Every rule's anchor, a name (none, one letter, a list), a mark, a root and what follows it.
-  const anchors = ["traded with ", "sold Ash to ", "Ash Prime Set: 20p from ", "sold Ash: 20p from ", "buyer: ", "\"partner\": \"", "3 people whispered you: ", "3 people whispered you: Kestrel, ", "3 people whispered you (", "/w ", "see https://warframe.market/profile/", "see /profile/"];
+  const anchors = ["traded with ", "sold Ash to ", "Ash Prime Set: 20p from ", "deals: Cheap (Ash Prime Set: 20p from ", "Spares plan (2 spare; cheapest in game: ", "sold Ash: 20p from ", "buyer: ", "\"partner\": \"", "3 people whispered you: ", "3 people whispered you: Kestrel, ", "3 people whispered you (", "/w ", "see https://warframe.market/profile/", "see /profile/"];
   const names = ["", "Vexmora", "X", "Vexmora, X", "Bb"];
   const marks = ["", ".", ",", "-", " ", "="];
   const roots = ["smb://", "file://", "file:///", "SMB://", "M:\\", "M:/", "//", "\\\\", "~/", "~Talqen/", "$HOME/", "${HOME}/", "%USERPROFILE%\\", "/"];
@@ -624,6 +624,16 @@ test("a seller in an alert's log line is hidden whole, whatever the name starts 
       assert.equal(redact(line, { others: ["Example"] }), want, line);
     }
   }
+});
+
+test("the seller a Sell spares price goes by is hidden in the listing's log line", () => {
+  for (const name of ["Seller_X", ...SELLERS])
+    for (const [line, want] of [
+      [`[listing][INFO] Spares plan, prime parts (2 spare; cheapest in game: ${name}): Ash Prime Set: 20p`, "[listing][INFO] Spares plan, prime parts (2 spare; cheapest in game: [player]): Ash Prime Set: 20p"],
+      [`[listing][INFO] Spares plan changed [id] (2 spare; cheapest in game: ${name})`, "[listing][INFO] Spares plan changed [id] (2 spare; cheapest in game: [player])"],
+    ]) assert.equal(redact(line), want, line);
+  // Written as it is read here.
+  assert.ok(readFileSync("src/lib/core/bulk.ts", "utf8").includes('`cheapest in game: ${comp.cheapest?.name ?? "?"}`'));
 });
 
 test("a seller's name that starts with _, - or . is hidden after a price in any line", () => {

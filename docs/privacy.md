@@ -43,12 +43,12 @@ mode, without asking again. With Full mode on:
   rivens, imprints, each copy of your gear, the warframes fed to the Helminth and your Foundry.
 - **When.** When the game's log says an inventory sync finished; when a new game process appears,
   and when TennoScope starts or Full mode is turned on while the game runs; when you press Sync (in
-  MyOrbiter or in TennoScope); and when MyOrbiter asks: by itself in a game session while the last
-  read is older than the session (below), after a trade in the log is marked as a sale, when you
+  MyOrbiter or in TennoScope); and when MyOrbiter asks: by itself in a game session while there
+  is no read or the last is older than the session (below), after a trade in the log is marked as a sale, when you
   press the riven overlay key, and when you press Try again on the setup page. At most one read
   every 15 seconds; an ask inside that time is dropped.
-  By itself, MyOrbiter asks at most three times a game session, and stops once a read from that
-  session arrives. The first ask is 90 seconds after the game started, or 20 seconds after its log
+  By itself, MyOrbiter asks at most three times a game session each time it runs, and stops once a
+  read from that session arrives. The first ask is 90 seconds after the game started, or 20 seconds after its log
   says you signed in, if that is later and already known. The next is 20 seconds after the sign-in
   if the last ask came before it, otherwise five minutes after the first. The third is made only if
   the sign-in came after both others, 20 seconds after it.
@@ -223,7 +223,7 @@ platform (`Platform`), `Crossplay: true` and `Language: en`, except the item and
   again just before closing one; and after each change); your chats (every minute);
   before giving +rep, that player's reviews, to see whether you already gave one; and, if you
   choose a status, a second connection held while MyOrbiter is open, which sends it again every 2
-  minutes (about every 4 seconds until warframe.market confirms it), puts it back if something else
+  minutes (about every 4 seconds until warframe.market confirms or refuses it), puts it back if something else
   changes it (at the third such change within 10 minutes, it leaves the status alone for 10
   minutes), and switches "online in game" to online while the game isn't running.
 - **Changes** go out when you ask (list, change a price or quantity, hide or show, mark sold,
@@ -250,7 +250,7 @@ platform (`Platform`), `Crossplay: true` and `Language: en`, except the item and
   sent, and MyOrbiter says "warframe.market asked us to wait until" that time. A read turned away
   is tried again only after that wait, at most twice; a change turned away that way isn't
   sent again by that request. Some features you turned on do try again later. A +rep that failed, for whatever reason, is tried again 15 minutes
-  later, while its trade is under 24 hours old (the player's reviews are read first, so one already
+  later, while its trade is under 24 hours old (that player's reviews are read first, so one already
   given isn't given twice). A last copy hidden on a whisper that couldn't be shown again is tried
   again after the minutes you set, once an inventory read made since still has the copy.
   Automatic repricing works the prices out anew at each check, and can send a change that failed before once an hour has passed. A new listing that
@@ -425,7 +425,7 @@ it may keep, for one) is github.com's and wasn't audited. Technical details are
 included unless you untick them, and you can read them in full first: the version, commit and build
 date, channel, system and architecture, the page open, TennoScope's state, whether Full mode is on,
 and the last 50 lines of MyOrbiter's log, with sign-ins, e-mail and IP addresses, account ids,
-players' names (those MyOrbiter knows, the sellers its notifications named among them, and others
+players' names (those MyOrbiter knows, the sellers in the notifications it keeps among them, and others
 by the shape of the lines that name them) and, once MyOrbiter has seen it, your user name on this computer (below) hidden.
 Paths are cleaned by their shape: the folder names in the paths of the
 shapes MyOrbiter recognises are hidden, wherever they point (`/mnt/[drive]/[folder]/Warframe/EE.log`).

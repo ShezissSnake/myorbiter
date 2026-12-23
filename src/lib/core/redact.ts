@@ -92,6 +92,8 @@ const NAME_LINES: [RegExp, (...m: string[]) => string][] = [
   // (usually 35p))", "rivens: … (Rubico Vexi-critacan: 300p from Name)". The seller is all that
   // stands up to " (usually" or the line's closing bracket: any letters, spaces too, cut short or not.
   [/(\b(?:deals|rivens): [^\n]*?\b\d+p from )[^\n]+?(?= \(usually |\)?[^\S\n]*$)/gm, (_m, lead) => `${lead}[player]`],
+  // The seller a Sell spares price goes by: "Spares plan, … (2 spare; cheapest in game: Name): …".
+  [/(\bcheapest in game: )[^\n]+?(?=\): |\)?[^\S\n]*$)/gm, (_m, lead) => `${lead}[player]`],
   // A seller, after a price: "Ash Prime Set: 20p from Name", "Rubico Vexi-critacan: 300p from Name"
   [new RegExp(`(\\b\\d+\\s*(?:p|plat|platinum)\\s+from\\s+)(?!\\[)${SELLER}`, "gi"), (_m, lead) => `${lead}[player]`],
   // "sold … to Name", "bought … from Name", "traded with Name", "trade with Name", "for Name"
