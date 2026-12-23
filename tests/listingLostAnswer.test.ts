@@ -233,6 +233,56 @@ test("a typed price that never went up isn't approved", async () => {
   assert.equal(s.changes?.["it||"], undefined);
 });
 
+/** A listing at 40p, approved at 40p, whose price is typed 20p with no answer. */
+async function lostTwenty(up: boolean) {
+  const l = listing(40, 1);
+  h.mine = [l];
+  mkt.items = [h.it];
+  s = settings({ "it||": 40 }, { approvedFor: { [l.id]: { key: "it||", platinum: 40 } } });
+  mkt.rules = s;
+  await mkt.refresh(s);
+  Object.assign(site, { answers: false, goesUp: up });
+  assert.equal(await mkt.update(mkt.orders[0], { platinum: 20 }), false);
+  Object.assign(site, { answers: true, goesUp: true, sent: [] });
+  return l;
+}
+
+test("a typed 20p that a read shows never went up, then 20p set on the website: the approved price stays 40p", async () => {
+  const l = await lostTwenty(false);
+  await mkt.refresh(s);
+  h.mine = [{ ...l, platinum: 20 }];
+  await mkt.refresh(s);
+  assert.equal(s.approved["it||"], 40);
+  h.book = [seller(10), seller(10)];
+  h.now += 2 * 3600e3;
+  await timedPass(s);
+  assert.deepEqual(site.sent, [], "already under 70% of 40p: the timer goes no lower");
+});
+
+test("a typed 20p, lower than the approved 40p, that did go up: approved, and the timer stops at 70% of it", async () => {
+  const l = await lostTwenty(true);
+  await mkt.refresh(s);
+  assert.equal(s.approved["it||"], 20);
+  assert.equal(s.changes?.["it||"]?.length, 1);
+  h.book = [seller(12), seller(12)];
+  h.now += 2 * 3600e3;
+  await timedPass(s);
+  assert.equal(upNow(l.id).platinum, 14);
+});
+
+test("a price typed in the form that its own read shows never went up isn't kept for a later one", async () => {
+  const l = listing(40, 3);
+  s = settings({ "it||": 40 }, { approvedFor: { [l.id]: { key: "it||", platinum: 40 } } });
+  mkt.rules = s;
+  await open([l], 1, 20);
+  Object.assign(site, { answers: false, goesUp: false });
+  await mkt.submitDraft();
+  assert.equal(mkt.draftError, TIMEOUT);
+  h.mine = [{ ...l, platinum: 20 }];
+  await mkt.refresh(s);
+  assert.equal(s.approved["it||"], 40);
+});
+
 // ------------------------------------------------------------------ the pass and the player
 
 test("an automatic price already waiting to go lands before the one typed, never after", async () => {

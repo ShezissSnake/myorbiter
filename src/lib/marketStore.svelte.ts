@@ -153,10 +153,12 @@ class MarketStore {
   /** The pass's price change on its way, by listing: a typed price waits for its answer, so it lands last. */
   private passOut = new Map<string, Promise<unknown>>();
   /**
-   * Prices the player set whose change got no answer, by listing: approved, and counted for the
-   * cooldown, once a read shows the listing at them (refresh).
+   * Prices the player set whose change got no answer, by listing, with the reads started by then.
+   * The first read kept that started after decides (refresh): the listing at that price, it is
+   * approved and counted for the cooldown; anything else, it is let go, so the same number set
+   * later on the website isn't taken for it.
    */
-  private unanswered = new Map<string, number>();
+  private unanswered = new Map<string, { platinum: number; after: number }>();
   /** Sales marked on each listing so far (sold), told apart by count: whether one came between two reads. */
   private salesMarked = new Map<string, number>();
   /** The listing form's change to a listing that got no answer, by listing, until a read settles it (addToListing). */
@@ -529,16 +531,22 @@ class MarketStore {
     this.otherOrders = all.length - this.orders.length;
     this.ordersAt = Date.now();
     if (turn === this.accountTurn && whose === this.whose) this.settleBuy(n, buy, whose);
+    // Prices the player set whose answer was lost: this read, started after, decides each one. Up:
+    // approved below, as if answered. Otherwise let go, also when this read can settle nothing.
+    const up: { o: MyOrder; platinum: number }[] = [];
+    for (const [id, { platinum, after }] of [...this.unanswered]) {
+      if (n <= after) continue;
+      this.unanswered.delete(id);
+      const o = sell.find((x) => x.id === id);
+      if (o?.platinum === platinum) up.push({ o, platinum });
+    }
     // Only a read that succeeded and was kept says a listing is gone (core/approved.ts), and only of
     // the account and platform it was read for: with either not known, or changing or changed
     // while the read was on its way, the read settles nothing (no approval ends, moves or is
     // recorded).
     if (s && whose && turn === this.accountTurn && whose === this.whose) {
       this.settleApprovals(s, sell, whose);
-      // A price the player set whose answer was lost, up after all: approved, as if answered.
-      for (const [id, platinum] of [...this.unanswered]) {
-        const o = sell.find((x) => x.id === id);
-        if (o?.platinum !== platinum) continue;
+      for (const { o, platinum } of up) {
         this.approve(o, platinum, s);
         this.noteChange(o, s);
       }
@@ -1467,6 +1475,7 @@ class MarketStore {
       // Pressed again after no answer, and it went through: carried on below as sent, once.
       let why = first.why;
       let has = cur.quantity;
+      let answered = true;
       if (!same) {
         const checked = this.draftCheck(d, adding, typed ?? cur.platinum, cur);
         if (!checked.ok) throw new Error(checked.why);
@@ -1476,17 +1485,16 @@ class MarketStore {
         // Whether it's shown is left as it is: a hidden listing (hidden by hand, by the last-copy
         // rule, or left after its copies went) stays hidden. Showing it is a new offer, made on
         // Orders and held there to the whole listing's check, not only the copies added here.
-        if (sent.platinum != null || sent.quantity != null) await this.sendAdd(cur, sent, adding, typed);
+        if (sent.platinum != null || sent.quantity != null) answered = await this.sendAdd(cur, sent, adding, typed);
       }
       const price = typed ?? cur.platinum;
       const priceSent = same ? lost!.sent.platinum : sent.platinum;
       // Only a price the player typed is approved, for every copy of the listing: added at its own
-      // price, it keeps the approval it had, so a price the timer lowered never becomes it. One a
-      // read found already is approved and counted by that read (refresh).
-      const byRead = same && priceSent != null && !this.unanswered.has(cur.id);
-      if (typed != null && !byRead) {
+      // price, it keeps the approval it had, so a price the timer lowered never becomes it. One the
+      // read found up was counted for the cooldown by that read (refresh).
+      if (typed != null) {
         this.approve(cur, typed);
-        if (priceSent != null) this.noteChange(cur);
+        if (priceSent != null && answered) this.noteChange(cur);
       }
       if (why) this.audit(`Listing form, added to ${cur.id}`, why);
       const still = cur.visible ? "" : ", still hidden";
@@ -1504,29 +1512,37 @@ class MarketStore {
    * Sends the listing form's change to `cur`. No answer in time doesn't mean it didn't go through:
    * the listing is read again and compared with what was sent. There, it returns as sent; as it
    * was before, it failed; with no read, or a listing changed otherwise meanwhile, it says it may
-   * have gone through. Kept until settled, so a second press never adds the copies twice.
+   * have gone through. Kept until settled, so a second press never adds the copies twice. True when
+   * answered, false when only the read told.
    */
-  private async sendAdd(cur: MyOrder, sent: ListingChange, adding: number, typed: number | null) {
+  private async sendAdd(cur: MyOrder, sent: ListingChange, adding: number, typed: number | null): Promise<boolean> {
     const sales = this.salesMarked.get(cur.id) ?? 0;
     try {
       await market.update(cur.id, sent);
       this.lostAdds.delete(cur.id);
+      return true;
     } catch (e) {
       // A refusal, or not sent (a wait asked for, signed out): said as it is. An earlier one with no
       // answer is still kept: it may go up yet.
       if (soldFailure(clean(e)) !== "unclear") throw e;
       this.lostAdds.set(cur.id, { before: { quantity: cur.quantity, platinum: cur.platinum, updatedAt: cur.updatedAt }, sent, adding, typed, sales });
+      // Its price is decided by the same read; with none, by the next one.
+      if (sent.platinum != null) this.noAnswer(cur.id, sent.platinum);
       const read = await this.readKept().catch(() => false);
       const now = read ? this.orders.find((o) => o.id === cur.id) : undefined;
       const went = now ? this.lostChange(now) : "unclear";
       if (went === "went") {
         this.lostAdds.delete(cur.id);
-        return;
+        return false;
       }
-      if (sent.platinum != null) this.unanswered.set(cur.id, sent.platinum);
       if (went === "not") throw e;
       throw new Error(`${clean(e).replace(/\.$/, "")}. It may have gone through: check the listing on Orders before sending it again`);
     }
+  }
+
+  /** No answer to a price the player set: the first read that starts from here on decides (unanswered). */
+  private noAnswer(id: string, platinum: number) {
+    this.unanswered.set(id, { platinum, after: this.readsStarted });
   }
 
   /** Resolves once the pass's own price change to this listing, if one is on its way, was answered. */
@@ -1805,8 +1821,8 @@ class MarketStore {
       try {
         await market.update(o.id, change);
       } catch (e) {
-        // No answer in time: the price may be up. Approved once a read shows it.
-        if (change.platinum != null && change.platinum !== o.platinum && soldFailure(clean(e)) === "unclear") this.unanswered.set(o.id, change.platinum);
+        // No answer in time: the price may be up. Approved if the next read shows it.
+        if (change.platinum != null && change.platinum !== o.platinum && soldFailure(clean(e)) === "unclear") this.noAnswer(o.id, change.platinum);
         throw e;
       }
       // Shown or hidden by hand: the player's last word, so the last-copy rule leaves it alone
@@ -2635,8 +2651,8 @@ class MarketStore {
           if (isAuthError(e)) throw e;
           failed++;
           refused.add(a);
-          // No answer to a price the plan changed: approved once a read shows it (refresh).
-          if (a.type === "update" && a.platinum !== a.order.platinum && soldFailure(clean(e)) === "unclear") this.unanswered.set(a.order.id, a.platinum);
+          // No answer to a price the plan changed: approved if the next read shows it (refresh).
+          if (a.type === "update" && a.platinum !== a.order.platinum && soldFailure(clean(e)) === "unclear") this.noAnswer(a.order.id, a.platinum);
           this.note(`${a.item.name}: couldn't ${a.type} (${clean(e)})`, "warn");
           // Stopped, and ended below as a sign-in that ran out ends it: the lines not sent stay in the plan.
           if (++writeFailing >= WRITE_FAILS) {
