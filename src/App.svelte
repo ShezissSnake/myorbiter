@@ -162,7 +162,7 @@
   import Crest from "./lib/ui/Crest.svelte";
   import MoreMenu, { type MoreItem } from "./lib/ui/MoreMenu.svelte";
   import { checkDue } from "./lib/core/schedule";
-  import { syncIdleWord, type SyncEnd } from "./lib/core/syncWord";
+  import { SYNC_NO_TENNOSCOPE, syncIdleWord, type SyncEnd } from "./lib/core/syncWord";
   import { fullModeOff, FULL_MODE_OFF, SYNC_FULL_MODE_OFF } from "./lib/core/fullModeOff";
   import { nextStep } from "./lib/nextStep.svelte";
   import IconButton from "./lib/ui/IconButton.svelte";
@@ -2698,6 +2698,8 @@
   const syncMode = $derived(!onConsole && ts.report?.setup.access_mode === "full" && !!ts.report.game_running);
   /** Full mode is off and no inventory was read: no sync can bring one, and Sync says so. */
   const syncFullModeOff = $derived(!onConsole && fullModeOff(mkt.fullMode, noInventory));
+  /** No TennoScope is found: Sync only reloads the saved data, and says that, not Up to date. */
+  const syncNoTennoScope = $derived(fault?.kind === "no_program");
   /** The sync's step in words, for the button's tooltip (the button itself has a word for it). */
   let syncStep = $state<string | null>(null);
   /** How the last sync ended, for its word between syncs (`syncIdleWord`). */
@@ -2783,6 +2785,7 @@
           world.done();
         }
         if (error) throw new JobError("Not read", loadProblem(error));
+        if (syncNoTennoScope) return SYNC_NO_TENNOSCOPE;
         return syncFullModeOff ? SYNC_FULL_MODE_OFF : "Up to date";
       } finally {
         syncStep = null;
@@ -3558,8 +3561,8 @@
         <HelpMark part="rail.foot" corner />
       </div>
       <div class="tools" class:grid={!compact}>
-      <ProgressButton bind:this={syncButton} class="tool sync" stamp={false} picture="refresh-timer" size={20} aside job={syncJob} busy={loading && !bundle} spin label="Sync" working={syncJob.phase ?? "Reading…"} failLabel={syncJob.short ?? "Not synced"} idleWord={syncIdleWord(syncEnd, !!error, !!bundle, syncFullModeOff)} sizer={["Waiting…", "Up to date", "Not synced", SYNC_FULL_MODE_OFF]}
-        title={`${syncStep ? `${syncStep}…\n\n` : ""}${onConsole ? "Reload your warframe.market listings, the fissures and Baro" : syncMode ? "Sync: ask TennoScope to read your inventory from the game now, and wait for the new read" : "Sync: reload TennoScope's last saved read and the live fissures. With Warframe running and TennoScope in Full mode, it asks TennoScope for a fresh read from the game instead"} (Ctrl+R)`}
+      <ProgressButton bind:this={syncButton} class="tool sync" stamp={false} picture="refresh-timer" size={20} aside job={syncJob} busy={loading && !bundle} spin label="Sync" working={syncJob.phase ?? "Reading…"} failLabel={syncJob.short ?? "Not synced"} idleWord={syncNoTennoScope ? SYNC_NO_TENNOSCOPE : syncIdleWord(syncEnd, !!error, !!bundle, syncFullModeOff)} sizer={["Waiting…", "Up to date", "Not synced", SYNC_FULL_MODE_OFF, SYNC_NO_TENNOSCOPE]}
+        title={`${syncNoTennoScope && fault ? `${fault.words}\n\n` : ""}${syncStep ? `${syncStep}…\n\n` : ""}${onConsole ? "Reload your warframe.market listings, the fissures and Baro" : syncMode ? "Sync: ask TennoScope to read your inventory from the game now, and wait for the new read" : "Sync: reload TennoScope's last saved read and the live fissures. With Warframe running and TennoScope in Full mode, it asks TennoScope for a fresh read from the game instead"} (Ctrl+R)`}
         onclick={refreshAll} />
       <button class="tool bell" data-card="notices" class:paused={pausedNow} aria-label={unread ? `Notifications, ${unread} new` : "Notifications"} aria-expanded={showNotices} title={pausedNow ? `Notifications (paused${unread ? `, ${unread} new` : ""}): what MyOrbiter told you lately` : unread ? `Notifications: ${unread} new` : "Notifications: what MyOrbiter told you lately"} onclick={() => openNotices()}><span class="ti"><GameIcon name="mail" size={20} even /></span><span class="lbl">Notifications</span>{#if unread}<span class="count count-tag">{unread > 99 ? "99+" : unread}</span>{/if}</button>
       {#if compact}
@@ -3983,7 +3986,7 @@
   .tools.grid { grid-template-columns: repeat(4, minmax(40px, 1fr)); }
   .tools.grid :global(.tool) { justify-content: center; padding: 0; height: var(--row); }
   .tools.grid :global(.tool .lbls), .tools.grid :global(.tool .lbl) { display: none; }
-  /* Sync takes two cells, so its state ("Waiting…", "Up to date", "Full mode off", "Not synced")
+  /* Sync takes two cells, so its state ("Waiting…", "Up to date", "Full mode off", "No TennoScope", "Not synced")
      reads beside its picture without pointing at it; its name is the picture and the tooltip. */
   .tools.grid > :global(.sync) { grid-column: span 2; justify-content: flex-start; gap: 4px; padding: 0 0 0 6px; }
   .tools.grid :global(.sync .lbls.aside) { display: inline-grid; margin-left: 0; }

@@ -83,3 +83,17 @@ test("H2: with TennoScope missing, the banner over the pages says why there's no
   assert.match(app, /: tsUnsupported \? "No inventory: TennoScope, which reads it from the game, doesn't run on macOS\." : fullModeOff\(mkt\.fullMode, true\) \? FULL_MODE_OFF : fault\?\.kind === "no_program" \? NO_INVENTORY_TS_MISSING : "No inventory yet: your collection fills in as soon as TennoScope reads it from the game\."\}/);
   assert.match(app, /\{#if !noTennoScope\}<button class="link" onclick=\{\(\) => \(showTennoscope = true\)\}>Set up<\/button>\{\/if\}/, "the button the words name");
 });
+
+test("H3: Sync never says Up to date while TennoScope is missing", async () => {
+  const { SYNC_NO_TENNOSCOPE } = await import("../src/lib/core/syncWord");
+  assert.equal(SYNC_NO_TENNOSCOPE, "No TennoScope", "the no_program fault's own short word (readerFault.ts), no wider than Full mode off");
+  const app = src("src/App.svelte");
+  assert.match(app, /const syncNoTennoScope = \$derived\(fault\?\.kind === "no_program"\);/);
+  // The sync itself still reloads the saved data as before, then ends with the word.
+  assert.match(app, /if \(error\) throw new JobError\("Not read", loadProblem\(error\)\);\s*if \(syncNoTennoScope\) return SYNC_NO_TENNOSCOPE;\s*return syncFullModeOff \? SYNC_FULL_MODE_OFF : "Up to date";/);
+  // Between syncs: the word while it lasts, and back to the usual words once TennoScope is found.
+  assert.match(app, /idleWord=\{syncNoTennoScope \? SYNC_NO_TENNOSCOPE : syncIdleWord\(syncEnd, !!error, !!bundle, syncFullModeOff\)\}/);
+  assert.match(app, /sizer=\{\["Waiting…", "Up to date", "Not synced", SYNC_FULL_MODE_OFF, SYNC_NO_TENNOSCOPE\]\}/);
+  // The tooltip gives the fault's words.
+  assert.match(app, /title=\{`\$\{syncNoTennoScope && fault \? `\$\{fault\.words\}\\n\\n` : ""\}\$\{syncStep/);
+});

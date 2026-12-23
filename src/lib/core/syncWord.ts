@@ -7,6 +7,9 @@ import { SYNC_FULL_MODE_OFF } from "./fullModeOff";
 /** How the last sync ended: failed (with the button's short word, if it had one) or done (its word). */
 export type SyncEnd = { failed: true; short: string | null } | { failed: false; note: string | null };
 
+/** Sync's word, at its end and between syncs, while no TennoScope is found (the no_program fault): it can only reload the saved data, so it never says Up to date then. */
+export const SYNC_NO_TENNOSCOPE = "No TennoScope";
+
 /** Done, but without a new read: the button's own words for it, kept until a later sync succeeds. */
 export const SYNC_PARTIAL = ["Old read", "No read"] as const;
 
