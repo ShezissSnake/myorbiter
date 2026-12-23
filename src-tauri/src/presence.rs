@@ -409,8 +409,13 @@ fn update_check_proxy_on(var: impl Fn(&str) -> Option<String>, os: &str) -> Opti
 /// Whether the update check surely reads `value` as an http:// or https:// proxy that it goes
 /// through: the scheme (any case), then at most one login that isn't empty, and a host and port
 /// that read on their own, in plain characters only (no spaces around it, nothing
-/// percent-encoded). Narrower than its own reading on purpose: false says only that this isn't sure.
+/// percent-encoded), and no longer than the http crate reads. Narrower than its own reading on
+/// purpose: false says only that this isn't sure.
 fn takes_as_web_proxy(value: &str) -> bool {
+    // The longest address the http crate reads (its `MAX_LEN`, u16::MAX - 1 bytes).
+    if value.len() > 65534 {
+        return false;
+    }
     let Some((scheme, rest)) = value.split_once("://") else { return false };
     if !scheme.eq_ignore_ascii_case("http") && !scheme.eq_ignore_ascii_case("https") {
         return false;
@@ -420,7 +425,9 @@ fn takes_as_web_proxy(value: &str) -> bool {
         return false;
     }
     let address = match rest.split_once('@') {
-        Some((login, _)) if login.is_empty() => return false,
+        // A ninth colon before the port, the login's included, is refused by the http crate's
+        // authority: a login of user:password at most.
+        Some((login, _)) if login.is_empty() || login.matches(':').count() > 1 => return false,
         Some((_, address)) => address,
         None => rest,
     };
@@ -818,6 +825,25 @@ mod tests {
         for bad in ["https://someone@", "http://someone@:3128", "https://someone@proxy.example:notaport"] {
             assert_eq!(check_through(&[("HTTPS_PROXY", bad)]), None, "{bad}");
         }
+    }
+
+    /// A login with a password (one colon), behind an https:// proxy: the check goes through it. More
+    /// colons in the login than that, or an address longer than the http crate reads (65534 bytes,
+    /// http's `MAX_LEN`): the check may ignore the address and go straight (http's authority
+    /// refuses a ninth colon before the port, the user info's included), so none is named.
+    #[test]
+    fn the_update_check_is_named_only_for_a_plain_login_and_an_address_it_reads_whole() {
+        assert_eq!(check_through(&[("HTTPS_PROXY", "https://someone:secret@proxy.example:3128")]), Some("HTTPS_PROXY"));
+        for colons in ["https://user:a:b:c:d:e:f:g:h@proxy.example:3128", "https://user:a:b@proxy.example:3128"] {
+            let pairs = [("HTTPS_PROXY", colons)];
+            assert_eq!(check_through(&pairs), None, "{colons}");
+        }
+        // 65534 bytes in all is read; one more isn't.
+        let longest = format!("https://{}:3128", "a".repeat(65534 - "https://:3128".len()));
+        assert_eq!(longest.len(), 65534);
+        assert_eq!(check_through(&[("HTTPS_PROXY", longest.as_str())]), Some("HTTPS_PROXY"));
+        let too_long = format!("https://{}:3128", "a".repeat(65535 - "https://:3128".len()));
+        assert_eq!(check_through(&[("HTTPS_PROXY", too_long.as_str())]), None);
     }
 
     /// SOCKS: the update check can't connect through it (it fails before connecting), so nothing
