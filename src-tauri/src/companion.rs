@@ -1816,10 +1816,9 @@ mod tests {
         // A program chosen in Settings that stopped working is still the player's own to fix. Its
         // path is absolute on every system (a drive on Windows), so it is told as gone, not as a
         // path that isn't a full one.
-        let gone = std::env::temp_dir().join(format!("myorbiter-lost-chosen-{}", std::process::id())).join(PROCESS);
-        assert!(gone.is_absolute() && !gone.exists());
-        *lock(&c.custom) = Some(gone.display().to_string());
-        assert_eq!(c.not_found(), chosen_gone_message(&format!("{}: there's no such file", gone.display())));
+        let gone = missing_program("lost");
+        *lock(&c.custom) = Some(gone.clone());
+        assert_eq!(c.not_found(), chosen_gone_message(&format!("{gone}: there's no such file")));
         *lock(&c.custom) = None;
         // The file alone gone, its folder still there: the missing words, as before.
         c.set_bundled(Some(expected.clone()));
