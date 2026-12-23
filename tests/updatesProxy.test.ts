@@ -93,42 +93,49 @@ test("the words while no channel is chosen name the proxy when one set can't be 
 const reason = (name: string, what: string) => `${name} is set to ${what}, so MyOrbiter sends nothing through it or around it, and update checks may not get through such a proxy either: only an http:// proxy works (http://host:port, with user:password@ before the host if it asks for a sign-in). Change or remove ${name}, then start MyOrbiter again.`;
 const PICK = /pick one and MyOrbiter looks for its updates at once/;
 
-test("behind an https:// proxy or a login without a password, the words say picking a channel still works, through the proxy the update check takes", () => {
-  // `through`: the variable whose proxy the update check itself goes through (presence.rs,
-  // `update_check_proxy_from`), never the address.
-  const kinds = [
-    { kind: "https://", problem: reason("HTTPS_PROXY", "an https:// proxy"), through: "HTTPS_PROXY" },
-    { kind: "a login without a password", problem: reason("HTTPS_PROXY", "a proxy address with a user name but no password"), through: "HTTPS_PROXY" },
-    { kind: "https:// in ALL_PROXY", problem: reason("ALL_PROXY", "an https:// proxy"), through: "ALL_PROXY" },
-  ];
-  for (const { kind, problem, through } of kinds) {
-    for (const failed of [false, true]) {
-      const said = unsettledWords("stable", failed, false, problem, through);
-      assert.equal(said, `Stable is shown, but no channel is chosen yet: MyOrbiter finds out which channel to use by reading the channels' files on GitHub, and it can't read them through the proxy set. ${problem} Until a channel is chosen no update is offered: pick one and MyOrbiter looks for its updates at once, through the proxy in ${through} (the check of a chosen channel takes it), and that channel stays.`, kind);
-      const unreadable = unsettledWords("beta", failed, true, problem, through);
-      assert.match(unreadable, /^Beta is shown, but no channel is chosen: MyOrbiter couldn't read your saved settings/, kind);
-      assert.ok(unreadable.includes(`${problem} Until a channel is chosen no update is offered: pick one and MyOrbiter looks for its updates at once, through the proxy in ${through} (the check of a chosen channel takes it).`), `${kind}: ${unreadable}`);
-      assert.match(unreadable, /kept until MyOrbiter restarts/, kind);
-    }
+/**
+ * The words behind a proxy the update check goes through (`through`: the variable whose proxy it
+ * takes, presence.rs `update_check_proxy_from`, never the address): picking a channel still works.
+ */
+function saysPickingWorks(problem: string, through: string) {
+  for (const failed of [false, true]) {
+    const said = unsettledWords("stable", failed, false, problem, through);
+    assert.equal(said, `Stable is shown, but no channel is chosen yet: MyOrbiter finds out which channel to use by reading the channels' files on GitHub, and it can't read them through the proxy set. ${problem} Until a channel is chosen no update is offered: pick one and MyOrbiter looks for its updates at once, as the check of a chosen channel does get through the proxy in ${through}, and that channel stays.`);
+    const unreadable = unsettledWords("beta", failed, true, problem, through);
+    assert.match(unreadable, /^Beta is shown, but no channel is chosen: MyOrbiter couldn't read your saved settings/);
+    assert.ok(unreadable.includes(`${problem} Until a channel is chosen no update is offered: pick one and MyOrbiter looks for its updates at once, as the check of a chosen channel does get through the proxy in ${through}. Nothing is saved`), unreadable);
+    assert.match(unreadable, /kept until MyOrbiter restarts/);
   }
+}
+
+/** The words behind a proxy the update check doesn't go through: as before, nothing of picking. */
+function saysNothingOfPicking(problem: string) {
+  for (const [failed, unreadable] of [[false, false], [true, false], [false, true], [true, true]]) {
+    const said = unsettledWords("stable", failed, unreadable, problem, null);
+    assert.equal(said, unsettledWords("stable", failed, unreadable, problem), "the words as before");
+    assert.doesNotMatch(said, PICK);
+    assert.doesNotMatch(said, /pick a channel/);
+  }
+}
+
+test("behind an https:// proxy, the words say picking a channel still works, through that proxy", () => {
+  saysPickingWorks(reason("HTTPS_PROXY", "an https:// proxy"), "HTTPS_PROXY");
+  saysPickingWorks(reason("ALL_PROXY", "an https:// proxy"), "ALL_PROXY");
 });
 
-test("behind SOCKS or an address that doesn't read, the words say nothing of picking a channel", () => {
-  // The update check fails through SOCKS, and goes straight around an address it can't read:
-  // no proxy it goes through, so `through` is null and the words are T185's.
-  const kinds = [
-    { kind: "SOCKS", problem: SOCKS },
-    { kind: "socks5h://", problem: reason("HTTPS_PROXY", "a SOCKS proxy") },
-    { kind: "an address that doesn't read", problem: reason("https_proxy", "an address MyOrbiter can't read as a proxy") },
-  ];
-  for (const { kind, problem } of kinds) {
-    for (const [failed, unreadable] of [[false, false], [true, false], [false, true], [true, true]]) {
-      const said = unsettledWords("stable", failed, unreadable, problem, null);
-      assert.equal(said, unsettledWords("stable", failed, unreadable, problem), `${kind}: as before`);
-      assert.doesNotMatch(said, PICK, kind);
-      assert.doesNotMatch(said, /pick a channel/, kind);
-    }
-  }
+test("behind a login without a password, the words say picking a channel still works, through that proxy", () => {
+  saysPickingWorks(reason("HTTPS_PROXY", "a proxy address with a user name but no password"), "HTTPS_PROXY");
+});
+
+test("behind SOCKS, the words say nothing of picking a channel", () => {
+  // The update check fails through SOCKS: no proxy it goes through, so `through` is null.
+  saysNothingOfPicking(SOCKS);
+  saysNothingOfPicking(reason("HTTPS_PROXY", "a SOCKS proxy"));
+});
+
+test("behind an address that doesn't read, the words say nothing of picking a channel", () => {
+  // The update check ignores such an address and goes straight: `through` is null.
+  saysNothingOfPicking(reason("https_proxy", "an address MyOrbiter can't read as a proxy"));
   // No proxy problem: the words as before, whatever is passed as `through`.
   assert.equal(unsettledWords("stable", true, false, null, "HTTPS_PROXY"), unsettledWords("stable", true));
 });
@@ -143,9 +150,9 @@ test("a new install behind an https:// proxy: Settings names the proxy and says 
   const { u } = await newInstall(t, problem, [STOPPED("Stable")]);
   const said = u.unsettled ?? "";
   assert.ok(said.includes(problem), said);
-  assert.match(said, /pick one and MyOrbiter looks for its updates at once, through the proxy in HTTPS_PROXY/);
+  assert.match(said, /pick one and MyOrbiter looks for its updates at once, as the check of a chosen channel does get through the proxy in HTTPS_PROXY/);
   await startCheck(t);
-  assert.match(u.unsettled ?? "", /through the proxy in HTTPS_PROXY/, "still said after the check");
+  assert.match(u.unsettled ?? "", /get through the proxy in HTTPS_PROXY/, "still said after the check");
 });
 
 test("a new install behind SOCKS: Settings says nothing of picking a channel", async (t) => {
