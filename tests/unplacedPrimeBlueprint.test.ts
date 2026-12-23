@@ -35,11 +35,14 @@ const item = (id: string, gameRef: string, name: string, tags: string[]): Market
 const odd = item("odd", ODD, "Example Prime Blueprint", ["prime", "blueprint"]);
 /** The same with nothing but its name saying Prime. */
 const oddByName = item("odd", ODD, "Example Prime Blueprint", ["blueprint"]);
+/** The same with nothing but its tags saying Prime. */
+const oddByTag = item("odd", ODD, "Example Collar Blueprint", ["prime", "blueprint"]);
+const ordinary = item("ordinary", "/Lotus/Types/Recipes/Weapons/ExampleRecipe", "Example Rifle Blueprint", ["blueprint"]);
 const known = item("known", KNOWN, "Sample Prime Blueprint", ["prime", "blueprint"]);
 const chassis = item("chassis", CHASSIS, "Sample Prime Chassis Blueprint", ["prime", "component", "blueprint"]);
 
 const inv = (item_id: string, name: string, category: string, quantity: number, mastered = false): InventoryRow => ({ item_id, name, category, quantity, mastered, image_name: null, rank: null, max_rank: null });
-const NAMES = [odd, known, chassis].map((x) => x.name);
+const NAMES = [odd, oddByTag, ordinary, known, chassis].map((x) => x.name);
 function model(held: InventoryRow[]): Model {
   const catalog = [
     { uniqueName: LATO, name: "Lato Prime", category: "Secondary", masterable: true },
@@ -76,7 +79,7 @@ const why = (g: ReturnType<typeof guardListing>) => (g.ok ? `went: ${g.audit}` :
 
 // ------------------------------------------------------------------ Sell spares
 
-for (const [how, it] of [["tagged Prime", odd], ["Prime by its name alone", oddByName]] as const) {
+for (const [how, it] of [["tagged Prime", odd], ["Prime by its name alone", oddByName], ["Prime by its tags alone", oddByTag]] as const) {
   test(`Sell spares offers none of 2 held, and says why (${how})`, () => {
     const m = model([oddHeld()]);
     assert.equal(kindOfItem(m, it), "other", "counted by the rule for everything else");
@@ -105,6 +108,29 @@ test("copies under the catalog's path and an odd one, named alike: none goes by 
     assert.equal(plan(m, known).offered, 0);
     assert.match(why(auto(m, known, 1)), UNPLACED);
   }
+});
+
+test("two names for one listing, one of them under an odd path: none goes by itself", () => {
+  // warframe.market's item has the odd path; the other copies are found by its name.
+  const it = item("two", ODD, "Sample Prime Blueprint", ["prime", "blueprint"]);
+  const rows = [inv(KNOWN, it.name, "blueprint", 3), oddHeld(1)];
+  for (const held of [rows, [...rows].reverse()]) {
+    const m = model(held);
+    assert.equal(plan(m, it).offered, 0);
+    assert.match(why(auto(m, it, 1)), UNPLACED);
+  }
+});
+
+test("filed as a resource, it is refused the same", () => {
+  const m = model([oddHeld(2, "resource")]);
+  assert.equal(plan(m, odd).offered, 0);
+  assert.match(why(auto(m, odd, 1)), UNPLACED);
+});
+
+test("an ordinary blueprint under an odd path goes as before", () => {
+  const m = model([inv(ordinary.gameRef!, "Example Recipe", "blueprint", 2)]);
+  assert.equal(plan(m, ordinary).offered, 2);
+  assert.equal(auto(m, ordinary, 2).ok, true, why(auto(m, ordinary, 2)));
 });
 
 // ------------------------------------------------------------------ the last check
@@ -143,19 +169,22 @@ test("a listed Prime part's blueprint held under an odd path as well: the part r
   // The part rule counts every copy by the part's name and keeps the one to build with.
   const path = `${ODD_ITEM}Blueprint`;
   const it = item("part", path, "Example Prime Blueprint", ["prime", "blueprint"]);
-  const m = buildModel({
-    observed_at: Math.floor(Date.now() / 1000) - 60,
-    inventory: [inv(LATO, "Lato Prime", "weapon", 1, true), inv(path, it.name, "prime_part", 2), inv(ODD, it.name, "blueprint", 1)],
-    catalog: [
-      { uniqueName: LATO, name: "Lato Prime", category: "Secondary", masterable: true },
-      { uniqueName: ODD_ITEM, name: "Example Prime", category: "Primary", masterable: true, isPrime: true, components: [{ uniqueName: path, name: "Blueprint", ducats: 15, itemCount: 1 }] },
-    ],
-    relics: [],
-    prices: { prices: { [it.name]: 20 }, trade_rate: { [it.name]: [5, 7, ""] } },
-  } as unknown as Bundle);
-  assert.equal(kindOfItem(m, it), "part");
-  assert.equal(auto(m, it, 2).ok, true, why(auto(m, it, 2)));
-  assert.match(why(auto(m, it, 3)), /only 2 can go .*the copy to build Example Prime is kept/i);
+  const rows = [inv(path, it.name, "prime_part", 2), inv(ODD, it.name, "blueprint", 1)];
+  for (const held of [rows, [...rows].reverse()]) {
+    const m = buildModel({
+      observed_at: Math.floor(Date.now() / 1000) - 60,
+      inventory: [inv(LATO, "Lato Prime", "weapon", 1, true), ...held],
+      catalog: [
+        { uniqueName: LATO, name: "Lato Prime", category: "Secondary", masterable: true },
+        { uniqueName: ODD_ITEM, name: "Example Prime", category: "Primary", masterable: true, isPrime: true, components: [{ uniqueName: path, name: "Blueprint", ducats: 15, itemCount: 1 }] },
+      ],
+      relics: [],
+      prices: { prices: { [it.name]: 20 }, trade_rate: { [it.name]: [5, 7, ""] } },
+    } as unknown as Bundle);
+    assert.equal(kindOfItem(m, it), "part");
+    assert.equal(auto(m, it, 2).ok, true, why(auto(m, it, 2)));
+    assert.match(why(auto(m, it, 3)), /only 2 can go .*the copy to build Example Prime is kept/i);
+  }
 });
 
 // ------------------------------------------------------------------ what the store sends
