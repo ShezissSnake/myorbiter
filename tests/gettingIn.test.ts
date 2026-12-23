@@ -226,6 +226,17 @@ test("the first question says TennoScope comes inside MyOrbiter, and Rivens no l
   assert.doesNotMatch(rivens, /tennoscope\/<\/code>|ORBITER\.md/);
 });
 
+test("with no rivens read yet, Rivens shows two steps, neither one a build step: TennoScope comes inside MyOrbiter", () => {
+  const rivens = readFileSync(new URL("../src/lib/tabs/Rivens.svelte", import.meta.url), "utf8");
+  const note = rivens.slice(rivens.indexOf("{:else if settings.game.rivens == null}"), rivens.indexOf("{:else if !mine.length}"));
+  assert.match(note, /through TennoScope, which comes inside MyOrbiter\./);
+  const steps = [...note.matchAll(/<li>(.*?)<\/li>/g)].map((m) => m[1].replace(/<[^>]+>/g, ""));
+  assert.deepEqual(steps, [
+    "Full mode on (Settings → TennoScope → Read my inventory).",
+    "A read of your inventory: press Sync while Warframe is running.",
+  ]);
+});
+
 test("during setup the Guide's page links do nothing, F1 from a sheet opens it, and Back returns focus to its button", () => {
   assert.match(app, /\{#snippet pGuide\(\)\}[\s\S]*?go=\{\(t: string\) => \{ if \(!setupShown\) goTo\(t\); \}\}/);
   assert.match(app, /if \(e\.key === "F1"\) \{\s*settings\.tab = "guide";[\s\S]{0,160}if \(setupShown\) setupGuide = true;/);
