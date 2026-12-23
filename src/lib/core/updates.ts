@@ -347,8 +347,17 @@ export function switchOffer(outcome: CheckOutcome | null, current: Channel, runn
  * no channel answered or every channel answered without this build or a newer one; the words are
  * true of both. `unreadable`: the saved settings couldn't be read at this start (backend.ts,
  * loadSettings), so their channel isn't known and nothing chosen now is saved over them.
+ * `proxy`: why a proxy set in the environment can't be used (proxy.svelte.ts), when one is: the
+ * channels' files that settle the channel are read through MyOrbiter's own client, which sends
+ * nothing then (updates.rs, `first_read_stopped`), so asking again changes nothing until the proxy
+ * is changed and MyOrbiter restarted; the words say that instead, with the proxy's own reason.
  */
-export function unsettledWords(shown: Channel, failed: boolean, unreadable = false): string {
+export function unsettledWords(shown: Channel, failed: boolean, unreadable = false, proxy: string | null = null): string {
+  if (proxy) {
+    const cant = "MyOrbiter finds out which channel to use by reading the channels' files on GitHub, and it can't read them through the proxy set.";
+    if (unreadable) return `${CHANNEL_LABEL[shown]} is shown, but no channel is chosen: MyOrbiter couldn't read your saved settings, so the channel saved in them isn't known. ${cant} ${proxy} Until a channel is chosen no update is offered. Nothing is saved while your settings can't be read, so a channel chosen now is kept until MyOrbiter restarts, and your saved settings are read again then.`;
+    return `${CHANNEL_LABEL[shown]} is shown, but no channel is chosen yet: ${cant} ${proxy} Until a channel is chosen no update is offered.`;
+  }
   const asks = failed ? "No channel has answered with this build or a newer one yet, so MyOrbiter asks again at its next check." : "It asks them at its first check.";
   if (unreadable) return `${CHANNEL_LABEL[shown]} is shown, but no channel is chosen: MyOrbiter couldn't read your saved settings, so the channel saved in them isn't known. MyOrbiter finds out which to use for now, as on a new install: the most stable channel with this build or a newer one. ${asks} Until one is chosen no update is offered: pick a channel and MyOrbiter looks for its updates at once. Nothing is saved while your settings can't be read, so the channel chosen now is kept until MyOrbiter restarts, and your saved settings are read again then.`;
   return `${CHANNEL_LABEL[shown]} is shown, but no channel is chosen yet: MyOrbiter is still finding out which to start on, the most stable channel with this build or a newer one. ${asks} Until one is chosen no update is offered: pick a channel and MyOrbiter looks for its updates at once, and that channel stays.`;

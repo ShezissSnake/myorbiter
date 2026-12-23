@@ -27,6 +27,7 @@ import { buildCounts, CHANNEL_LABEL, checkDue, checkHeadline, checkLine, emptyWo
 import { Job, JobError } from "./job.svelte";
 import { whenIdle } from "./pane.svelte";
 import { afterPaint } from "./ui/soon";
+import { proxy } from "./proxy.svelte";
 import { errorText } from "./core/errorText";
 
 /** The longest a check may take, as the page sees it: past the app's own limit (updates.rs, 10 s). */
@@ -388,7 +389,7 @@ export class Updates {
     const u = this.get?.();
     const i = this.info;
     if (!u || u.picked || !i || !settlesByAsking(i.version, installChecks(i.install))) return null;
-    return unsettledWords(u.channel, this.outcome?.kind === "failed", settingsUnreadable());
+    return unsettledWords(u.channel, this.outcome?.kind === "failed", settingsUnreadable(), proxy.problem);
   }
 
   /** The channel follows the most stable build (settled by MyOrbiter, or Follow turned on). */
