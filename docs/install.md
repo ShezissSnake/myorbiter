@@ -132,8 +132,10 @@ How each kind updates:
 
 MyOrbiter installs nothing without a click on *Update and restart*. A step back to an older build
 (switching to a more stable channel that's behind) happens only on a click that names it, and a
-native dialog asks once more. Updates are signed: a copy installs a download only if its signature
-matches the key it was built with.
+native dialog asks once more. Only GitHub's own answer can offer an older build: GitLab's frozen copy
+counts only when it has a newer build than the one running. Updates are signed: a copy installs a
+download only if its signature matches the key it was built with. A download that receives nothing
+for 30 s stops, installs nothing, and can be tried again.
 
 The first install is by hand, like any first install: download the AppImage or the setup.exe of a
 build on the channel you want from *Releases*, then pick the channel in Settings → *Updates*. From
