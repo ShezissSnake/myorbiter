@@ -248,7 +248,7 @@
 
   {#if drawnSets}
     <div class="view swap" class:off={mode !== "sets"} use:fresh={mode === "sets"} in:arrive={{ y: 0 }}>
-      <div class="sets-table"><Table rows={setsRows} columns={crackCols} key={(r) => r.base} tint={(r) => eraTint(r.base)} bind:sort={sortSets} clear={setsAnyFilter ? clear : null} empty="None of your relics drop a missing part." /></div>
+      <div class="sets-table"><Table rows={setsRows} columns={crackCols} key={(r) => r.base} tint={(r) => eraTint(r.base)} bind:sort={sortSets} clear={setsAnyFilter ? clear : null} empty="None of your relics drop a missing part." {why} /></div>
       {#if setsLast.length}
         <div class="hmark"><h2 class="register">One part from a complete set, and your relics drop it</h2><HelpMark part="planner.last" /></div>
         {@render gapList(setsLast, "last")}

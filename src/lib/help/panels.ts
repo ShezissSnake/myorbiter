@@ -348,16 +348,17 @@ const FIRST_RUN: Walkthrough = {
       lines: [
         "Not now: overlay only: reward screen, relic runs, fissures; no inventory.",
         "Read my inventory (Full mode): your items, mastery, Foundry and spares too.",
-        "TennoScope comes inside MyOrbiter: nothing to install. It starts once you answer; Esc answers Not now.",
+        "Full mode's risk stands above its button. TennoScope starts once you answer; Esc is Not now.",
         "Change it in Settings, TennoScope. On a console, prices and Orders work either way.",
       ],
       shot: {
         open: "home",
         startup: "first-run",
-        part: FIRST_Q,
+        // From the question down: with the welcome above it the picture is over its size limit.
+        part: `${FIRST_Q} h3, ${FIRST_Q} footer`,
         marks: [
-          { at: `${FIRST_Q} footer button:nth-child(1)`, is: "n", n: 1, from: "bottom" },
-          { at: `${FIRST_Q} footer button:nth-child(2)`, is: "n", n: 2, from: "bottom" },
+          { at: `${FIRST_Q} footer .choice button`, is: "n", n: 1, from: "right" },
+          { at: `${FIRST_Q} footer .fullchoice > button`, is: "n", n: 2, from: "right" },
         ],
       },
     },
@@ -366,7 +367,7 @@ const FIRST_RUN: Walkthrough = {
       lines: [
         "Inventory: when TennoScope last read it, and the access it has.",
         "Turn Full mode off here, or Read my inventory while it's off.",
-        "Then Home's Start here card lists first steps: sign in to warframe.market, set your rates…",
+        "Then Home's Start here card lists first steps: read your inventory, sign in to warframe.market…",
       ],
       shot: {
         open: "home",
@@ -385,7 +386,7 @@ const FIRST_RUN: Walkthrough = {
         "Each step says where it is: Warframe not running, at sign-in, or signed in.",
         "Finish later or Esc: no inventory yet; automatic actions on go off, with a notification.",
         "Every wait ends at a limit, saying why; Try again starts it over.",
-        "The sidebar waits; the Guide button (F1) opens the Guide meanwhile.",
+        "The sidebar waits only while Warframe runs. F1 opens the Guide meanwhile.",
       ],
       shot: {
         open: "home",
@@ -457,6 +458,7 @@ const SETUP_WIZARD: Walkthrough = {
         "Next keeps them as shown: all off on a new install, until you turn one on.",
         "Use defaults switches every one off; on a run again from Settings, it says which.",
         "The same switches are on Orders and in Settings, Trades.",
+        "Not signed in to warframe.market, with all off, it only says where they are.",
       ],
       shot: wizardAt(2),
     },

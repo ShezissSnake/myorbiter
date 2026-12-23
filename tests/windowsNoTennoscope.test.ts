@@ -92,10 +92,10 @@ test("Sync never says Up to date while TennoScope is missing", async () => {
   const app = src("src/App.svelte");
   assert.match(app, /const syncNoTennoScope = \$derived\(fault\?\.kind === "no_program"\);/);
   // The sync itself still reloads the saved data as before, then ends with the word.
-  assert.match(app, /if \(error\) throw new JobError\("Not read", loadProblem\(error\)\);\s*if \(syncNoTennoScope\) return SYNC_NO_TENNOSCOPE;\s*return syncFullModeOff \? SYNC_FULL_MODE_OFF : "Up to date";/);
+  assert.match(app, /if \(error\) throw new JobError\("Not read", loadProblem\(error\)\);\s*if \(syncNoTennoScope\) return SYNC_NO_TENNOSCOPE;\s*return syncFullModeOff \? SYNC_FULL_MODE_OFF : syncNothingRead \? SYNC_NOTHING_READ : "Up to date";/);
   // Between syncs: the word while it lasts, and back to the usual words once TennoScope is found.
-  assert.match(app, /idleWord=\{syncNoTennoScope \? SYNC_NO_TENNOSCOPE : syncIdleWord\(syncEnd, !!error, !!bundle, syncFullModeOff\)\}/);
-  assert.match(app, /sizer=\{\["Waiting…", "Up to date", "Not synced", SYNC_FULL_MODE_OFF, SYNC_NO_TENNOSCOPE\]\}/);
+  assert.match(app, /idleWord=\{syncNoTennoScope \? SYNC_NO_TENNOSCOPE : syncIdleWord\(syncEnd, !!error, !!bundle, syncFullModeOff, syncNothingRead\)\}/);
+  assert.match(app, /sizer=\{\["Waiting…", "Up to date", "Not synced", SYNC_FULL_MODE_OFF, SYNC_NO_TENNOSCOPE, SYNC_NOTHING_READ\]\}/);
   // The tooltip gives the fault's words.
   assert.match(app, /title=\{`\$\{syncNoTennoScope && fault \? `\$\{fault\.words\}\\n\\n` : ""\}\$\{syncStep/);
 });

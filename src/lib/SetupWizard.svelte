@@ -12,6 +12,8 @@
   import Seg from "./ui/Seg.svelte";
   import HelpMark from "./ui/HelpMark.svelte";
   import FullMode from "./FullMode.svelte";
+  import Opening from "./ui/Opening.svelte";
+  import { links, openUrl } from "./links.svelte";
   import { ts } from "./tennoscopeStore.svelte";
   import { absentWords, copyAbsent } from "./core/tsMissing";
   import { mkt } from "./marketStore.svelte";
@@ -21,7 +23,7 @@
   import { AUTO_CHECK_LINE, AUTO_REP_LINE, AUTO_REP_SHORT, AUTO_TRADES_LINE, AUTO_TRADES_SHORT, LAST_COPY_LINE, autoApplyLine, autoApplyShort, autoCheckShort, lastCopyShort } from "./core/automation";
   import { desktopLine, toastsLine } from "./notices";
   import { hideMinutesOf } from "./core/lastCopy";
-  import { ACCOUNT_LINE, FINISH_LATER_LINE, LAUNCH_LINE, defaultsTitle, offSaid, STEP_TITLE, autoIntro, autoOn, marketTitles, signInState, nextOf, prevOf, setAuto, stepWords, switchedOffBy, useDefaults, type AutoKey, type WizardStep } from "./core/setupWizard";
+  import { ACCOUNT_LINE, FINISH_LATER_LINE, LAUNCH_LINE, MARKET_LINE, MARKET_SITE, defaultsTitle, offSaid, STEP_TITLE, autoIntro, AUTO_LATER_LINE, autoOffered, autoOn, marketTitles, signInState, nextOf, prevOf, setAuto, stepWords, switchedOffBy, useDefaults, type AutoKey, type WizardStep } from "./core/setupWizard";
 
   let {
     settings = $bindable(),
@@ -69,7 +71,17 @@
   /** A sign-in kept from before, read from the keyring at start: until then, no form to sign in again over it. */
   const known = $derived(mkt.account != null || !!mkt.error);
   /** The sign-in as it stands, for step 2's tooltips: only with none is it said that none is sent. */
-  const titles = $derived(marketTitles(signInState({ known, linked: mkt.linked, kept: !!mkt.account?.linked, sending: mkt.op === "Signing in" || mkt.op === "Checking token" })));
+  const signIn = $derived(signInState({ known, linked: mkt.linked, kept: !!mkt.account?.linked, sending: mkt.op === "Signing in" || mkt.op === "Checking token" }));
+  const titles = $derived(marketTitles(signIn));
+
+  /** Step 3's switches: offered with a sign-in to act with, or while one is on. */
+  const offered = $derived(autoOffered(signIn, settings.market));
+  /** Offered since step 3 was opened: switching the last one off doesn't take the switches away. */
+  let keptOffered = $state(false);
+  $effect(() => {
+    if (step !== "auto") keptOffered = false;
+    else if (offered) keptOffered = true;
+  });
 
   /** The forward button's words: Later until signed in on step 2, Done on the last. */
   const forward = $derived(step === "market" && !mkt.linked ? "Later" : next ? "Next" : "Done");
@@ -99,7 +111,7 @@
         {#if !settings.tennoscope.launch}<p class="dim small">Start TennoScope with MyOrbiter is off (the last step), so TennoScope runs only when you start it yourself.</p>{/if}
       {/if}
     {:else if step === "market"}
-      <p class="prose">{ACCOUNT_LINE}</p>
+      <p class="prose">{#if !mkt.linked}{MARKET_LINE}{" "}{/if}{ACCOUNT_LINE}</p>
       {#if mkt.linked}
         <p class="prose">Signed in as <strong>{mkt.me?.ingameName ?? "?"}</strong>. Signing out is on Orders.</p>
       {:else if mkt.account?.linked}
@@ -107,8 +119,7 @@
       {:else if !known}
         <p class="dim small" role="status">Looking for a sign-in kept from before…</p>
       {:else}
-        <p class="prose small">{console ? "MyOrbiter signs in to warframe.market itself." : "MyOrbiter keeps its own sign-in, separate from TennoScope's."} The token goes into your system keyring; the password is sent to warframe.market once and never stored. The same sign-in is on Orders, any time.</p>
-        <Seg label="Sign in with" bind:value={how} options={[{ v: "password", label: "Email & password" }, { v: "token", label: "Paste a token" }]} />
+        <p class="prose small">{console ? "MyOrbiter signs in to warframe.market itself." : "MyOrbiter keeps its own sign-in, separate from TennoScope's."} The token goes into your system keyring; the password is sent to warframe.market once and never stored. The same sign-in is on Orders, any time. No account yet? <button type="button" class="link" title="Open warframe.market in your browser, where an account is made" aria-busy={links.isOpening(MARKET_SITE)} onclick={() => openUrl(MARKET_SITE)}><Opening url={MARKET_SITE}>Make one on warframe.market ↗</Opening></button></p>
         {#if how === "password"}
           <form class="row" onsubmit={(e) => { e.preventDefault(); mkt.signIn(email, password).then(() => (password = "")); }}>
             <input type="email" placeholder="Email" aria-label="warframe.market email" bind:value={email} autocomplete="username" />
@@ -122,20 +133,25 @@
           </form>
           <p class="dim small">In a browser signed in to warframe.market: developer tools → Storage → Cookies → copy the value of <code>JWT</code>.</p>
         {/if}
+        <p class="dim small"><button type="button" class="link" data-field="setup.sign-in-how" title={how === "password" ? "Sign in with the token of a browser already signed in to warframe.market" : "Back to the email and password"} onclick={() => (how = how === "password" ? "token" : "password")}>{how === "password" ? "Paste a token instead" : "Use email and password instead"}</button></p>
         {#if signError}<p class="small err" role="status">{signError}</p>{/if}
       {/if}
     {:else if step === "auto"}
-      <p class="prose">{autoIntro(console)}</p>
-      {#if !noTennoScope}{#if !rerun}<p class="dim small">{FINISH_LATER_LINE}</p>{/if}{/if}
-      <div class="switches">
-        <Switch name="setup.auto-check" title={autoTitle.autoCheck} bind:on={() => autoOn(settings.market, "autoCheck"), (v) => setAuto(settings.market, "autoCheck", v)} label="Check my prices on a timer (Check automatically)">{autoCheckShort(settings.market.every)}</Switch>
-        <Switch name="setup.auto-reprice" title={autoApplyLine(console)} bind:on={() => autoOn(settings.market, "auto"), (v) => setAuto(settings.market, "auto", v)} label="Change my prices on warframe.market by itself (Apply automatically)">{autoApplyShort(console)}</Switch>
-        {#if !console}
-          <Switch name="setup.auto-trades" title={autoTitle.autoTrades} bind:on={() => autoOn(settings.market, "autoTrades"), (v) => setAuto(settings.market, "autoTrades", v)} label="Mark sales sold from the game">{AUTO_TRADES_SHORT}</Switch>
-          <Switch name="setup.auto-rep" title={autoTitle.autoRep} bind:on={() => autoOn(settings.market, "autoRep"), (v) => setAuto(settings.market, "autoRep", v)} label="Give +rep by itself after a trade">{AUTO_REP_SHORT}</Switch>
-          <Switch name="setup.hide-last-copies" title={`Off unless you turn it on. ${LAST_COPY_LINE.replace("after the time below", `after ${hideMinutesOf(settings.market.lastCopy.minutes)} min (Settings, Trades)`)}`} bind:on={() => autoOn(settings.market, "lastCopy"), (v) => setAuto(settings.market, "lastCopy", v)} label="Hide last copies while someone whispers you">{lastCopyShort(hideMinutesOf(settings.market.lastCopy.minutes))}</Switch>
-        {/if}
-      </div>
+      {#if offered || keptOffered}
+        <p class="prose">{autoIntro(console)}</p>
+        {#if !noTennoScope}{#if !rerun}<p class="dim small">{FINISH_LATER_LINE}</p>{/if}{/if}
+        <div class="switches">
+          <Switch name="setup.auto-check" title={autoTitle.autoCheck} bind:on={() => autoOn(settings.market, "autoCheck"), (v) => setAuto(settings.market, "autoCheck", v)} label="Check my prices on a timer (Check automatically)">{autoCheckShort(settings.market.every)}</Switch>
+          <Switch name="setup.auto-reprice" title={autoApplyLine(console)} bind:on={() => autoOn(settings.market, "auto"), (v) => setAuto(settings.market, "auto", v)} label="Change my prices on warframe.market by itself (Apply automatically)">{autoApplyShort(console)}</Switch>
+          {#if !console}
+            <Switch name="setup.auto-trades" title={autoTitle.autoTrades} bind:on={() => autoOn(settings.market, "autoTrades"), (v) => setAuto(settings.market, "autoTrades", v)} label="Mark sales sold from the game">{AUTO_TRADES_SHORT}</Switch>
+            <Switch name="setup.auto-rep" title={autoTitle.autoRep} bind:on={() => autoOn(settings.market, "autoRep"), (v) => setAuto(settings.market, "autoRep", v)} label="Give +rep by itself after a trade">{AUTO_REP_SHORT}</Switch>
+            <Switch name="setup.hide-last-copies" title={`Off unless you turn it on. ${LAST_COPY_LINE.replace("after the time below", `after ${hideMinutesOf(settings.market.lastCopy.minutes)} min (Settings, Trades)`)}`} bind:on={() => autoOn(settings.market, "lastCopy"), (v) => setAuto(settings.market, "lastCopy", v)} label="Hide last copies while someone whispers you">{lastCopyShort(hideMinutesOf(settings.market.lastCopy.minutes))}</Switch>
+          {/if}
+        </div>
+      {:else}
+        <p class="prose" data-field="setup.auto-later">{AUTO_LATER_LINE}</p>
+      {/if}
     {:else}
       {#if said}<p class="prose small" role="status" data-field="setup.switched-off">{said}</p>{/if}
       <div class="field">

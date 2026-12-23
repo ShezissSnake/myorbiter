@@ -1,6 +1,7 @@
 <script lang="ts">
   import { shownPage, whileShown, whileShownEvery } from "../pane.svelte";
   import { links, openUrl } from "../links.svelte";
+  import { MARKET_LINE, MARKET_SITE } from "../core/setupWizard";
   import { proxy } from "../proxy.svelte";
   import Opening from "../ui/Opening.svelte";
   import Fold from "../ui/Fold.svelte";
@@ -34,7 +35,6 @@
   import Named from "../ui/Named.svelte";
   import P from "../ui/P.svelte";
   import Chip from "../ui/Chip.svelte";
-  import Seg from "../ui/Seg.svelte";
   import Presence from "../ui/Presence.svelte";
   import Toggle from "../ui/Toggle.svelte";
   import { sparesSummary } from "../sparesSummary.svelte";
@@ -1114,8 +1114,7 @@
       <HelpMark part="orders.sign-in" corner />
       <h2 class="mark">Sign in to warframe.market</h2>
       <p class="prose">{console ? "MyOrbiter signs in to warframe.market itself." : "MyOrbiter keeps its own sign-in, separate from TennoScope's."} The token goes into your system keyring; the password is sent to warframe.market once and never stored.</p>
-      <p class="prose dim small">You need an account to list, reprice, import sales, trade rivens, give +rep, go online and plan sales on Sell spares. Prices, the reward screen, fissures and the other pages work without one. No account yet? <button type="button" class="link" title="Open warframe.market in your browser, where an account is made" aria-busy={links.isOpening("https://warframe.market/")} onclick={() => openUrl("https://warframe.market/")}><Opening url="https://warframe.market/">Make one on warframe.market ↗</Opening></button></p>
-      <Seg label="Sign in with" bind:value={how} options={[{ v: "password", label: "Email & password" }, { v: "token", label: "Paste a token" }]} />
+      <p class="prose dim small">{MARKET_LINE} You need one to list, reprice, import sales, trade rivens, give +rep, go online and plan sales on Sell spares. Prices, the reward screen, fissures and the other pages work without one. No account yet? <button type="button" class="link" title="Open warframe.market in your browser, where an account is made" aria-busy={links.isOpening(MARKET_SITE)} onclick={() => openUrl(MARKET_SITE)}><Opening url={MARKET_SITE}>Make one on warframe.market ↗</Opening></button></p>
       {#if how === "password"}
         <form class="row" onsubmit={(e) => { e.preventDefault(); mkt.signIn(email, password).then(() => (password = "")); }}>
           <input type="email" placeholder="Email" aria-label="warframe.market email" bind:value={email} autocomplete="username" />
@@ -1129,6 +1128,7 @@
         </form>
         <p class="dim small">In a browser signed in to warframe.market: developer tools → Storage → Cookies → copy the value of <code>JWT</code>.</p>
       {/if}
+      <p class="dim small"><button type="button" class="link" data-field="orders.sign-in-how" title={how === "password" ? "Sign in with the token of a browser already signed in to warframe.market" : "Back to the email and password"} onclick={() => (how = how === "password" ? "token" : "password")}>{how === "password" ? "Paste a token instead" : "Use email and password instead"}</button></p>
     </section>
   {:else}
   <div class="desk">

@@ -7,6 +7,10 @@ import type { Fissure, MissionState } from "./types";
 /** No log line about the fissure for this long (a round is 5 minutes or less): it's over. */
 export const MISSION_STALE_MS = 45 * 60_000;
 
+/** Current fissure's note while no game log is found: Warframe not played here yet, a log in a folder
+ *  MyOrbiter does not look in, or a wrong path in Settings, which this page cannot tell apart. */
+export const NO_LOG_NOTE = "No Warframe log found. Not played here yet, or set its place in Settings, Where things are";
+
 /** When the log last said something about the fissure (Unix ms), when its clock is known. */
 export function lastEventAt(ms: MissionState | null | undefined): number | null {
   if (!ms || ms.session_start == null || ms.last_event == null) return null;

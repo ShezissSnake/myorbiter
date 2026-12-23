@@ -316,9 +316,11 @@ test("Nox's Frame's kept list over an empty page: the copy line names the day it
   // after: `fetchedAt` is the kept list's read time (`readAt`), never the check's.
   const readAt = Date.parse("2026-10-27T10:00:00Z");
   assert.equal(
-    copyLine({ stale: true, error: "the page listed no builds this time", fetchedAt: readAt }),
-    "Showing a copy from 27 Oct 2026: couldn't read Nox's Frame again (the page listed no builds this time)",
+    copyLine({ stale: true, error: "the page listed no builds when last read", fetchedAt: readAt }),
+    "Showing a copy from 27 Oct 2026: couldn't read Nox's Frame again (the page listed no builds when last read)",
   );
+  // The words are the Rust side's own.
+  assert.match(readFileSync(new URL("../src-tauri/src/noxsframe.rs", import.meta.url), "utf8"), /EMPTIED_LIST: &str = "the page listed no builds when last read"/);
 });
 
 test("where to start: your most built gear, two of a kind at most", () => {
