@@ -10,7 +10,7 @@ import { readFileSync } from "node:fs";
 import { test, beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import { market, defaultAdvice, defaultMarketSettings, type MarketSettings } from "../src/lib/backend";
-import { bulkPlan, kindOfItem, sellTargets, sparesPreview, unplacedListing, type BulkContext } from "../src/lib/core/bulk";
+import { bulkPlan, kindOfItem, sellTargets, sparesPreview, unplacedListing, type BulkAction, type BulkContext } from "../src/lib/core/bulk";
 import { guardListing, spareNow } from "../src/lib/core/listGuard";
 import { indexItems, listingKey, type MarketItem, type MyOrder } from "../src/lib/core/market";
 import { buildModel, type Model } from "../src/lib/core/model";
@@ -79,12 +79,14 @@ const sellers = (platinum: number) => [0, 1, 2].map((i) => ({ id: `b${i}`, type:
 const listing = (id: string, itemId: string, quantity: number, platinum = 20, visible = true): MyOrder => ({ id, itemId, type: "sell", platinum, quantity, rank: null, subtype: null, visible, updatedAt: null });
 const context = (m: Model, items: MarketItem[]) => ({ model: m, index: indexItems(items), sell: defaultSellChoices(), advice, rules });
 
-function plan(m: Model, it: MarketItem, orders: MyOrder[] = []) {
-  const index = indexItems([it]);
-  const targets = sellTargets(m, rules, advice, index, defaultSellChoices());
+function plan(m: Model, it: MarketItem, orders: MyOrder[] = [], its = rules, others: MarketItem[] = []) {
+  const index = indexItems([it, ...others]);
+  const targets = sellTargets(m, its, advice, index, defaultSellChoices());
   const c = { model: m, index, orders, me, books: { [it.slug]: sellers(25) }, minPrice: 1, minShare: 0, floors: {}, paused: {}, sell: defaultSellChoices(), advice } as unknown as BulkContext;
-  return { offered: targets.filter((t) => !t.hold).reduce((n, t) => n + t.quantity, 0), actions: bulkPlan(c, rules, targets) };
+  return { offered: targets.filter((t) => !t.hold).reduce((n, t) => n + t.quantity, 0), actions: bulkPlan(c, its, targets) };
 }
+/** What a line of the plan does to a listing: the copies and price it sends, or its kind. */
+const sent = (a: BulkAction) => (a.type === "update" ? [a.quantity, a.platinum] : a.type);
 const auto = (m: Model, it: MarketItem, quantity: number, listed: MyOrder[] = []) => guardListing(context(m, [it]), { item: it, rank: null, subtype: null, quantity, platinum: 25, listed });
 const why = (g: ReturnType<typeof guardListing>) => (g.ok ? `went: ${g.audit}` : g.why);
 
@@ -168,11 +170,15 @@ for (const [how, it, held] of CASES) {
     assert.equal(tally.gear.listings + tally.resources.listings, 0, "nor does its row count one");
   });
 
-  test(`${how}: a listing of it is neither raised nor repriced by Sell spares, only lowered to what is held`, () => {
+  test(`${how}: a listing of it is neither raised nor repriced by Sell spares, only lowered to its spare copies`, () => {
     const m = model([held]);
-    for (const n of [1, 2]) assert.deepEqual(plan(m, it, [listing("a", it.id, n)]).actions.map((a) => a.type), ["skip"], `${n} listed`);
-    const over = plan(m, it, [listing("a", it.id, 3)]).actions;
-    assert.deepEqual(over.map((a) => (a.type === "update" ? [a.quantity, a.platinum] : a.type)), [[2, 20]]);
+    // One another item takes: what that item needs is known, and never stays on sale.
+    const spare = it === shared ? 1 : 2;
+    for (let n = 1; n <= 3; n++) {
+      const got = plan(m, it, [listing("a", it.id, n)]).actions;
+      assert.deepEqual(got.map(sent), n > spare ? [[spare, 20]] : ["skip"], `${n} listed`);
+      if (n <= spare) assert.match(got[0].why, UNPLACED);
+    }
   });
 
   test(`${how}: the last check refuses it for anything not asked for by hand`, () => {
@@ -225,6 +231,36 @@ for (const [how, it, held] of CASES) {
     assert.deepEqual(await reprice(it, m, 25, {}, false), ['update a {"platinum":25}'], "by hand");
   });
 }
+
+test("a listing offering a copy known to be kept is lowered to the spare ones, and the change is sent", async () => {
+  const taken = (n: number) => model([inv(shared.gameRef!, shared.name, "blueprint", n)]);
+  for (const n of [2, 3]) {
+    const [a] = plan(taken(n), shared, [listing("a", "shared", n)]).actions;
+    assert.deepEqual(sent(a), [n - 1, 20], `${n} held, ${n} listed`);
+    assert.match(a.why, /1 kept: For Twin Sample Prime/);
+    const st = standIn([shared], [listing("a", "shared", n)]);
+    mkt.model = taken(n);
+    await mkt.planBulk(mkt.model, settings(), advice);
+    await mkt.applyBulk(mkt.model, settings(), advice);
+    assert.deepEqual(st.listings.map((o) => [o.quantity, o.platinum]), [[n - 1, 20]], "as warframe.market holds it now");
+    assert.equal(st.writes.length, 1);
+  }
+});
+
+test("the copies kept on Sell spares (Keep more) come off a listing of it too", () => {
+  const margin = structuredClone(rules);
+  margin.resources.margin = 1;
+  const m = model([inv(blueprint.gameRef!, blueprint.name, "resource", 3)]);
+  assert.deepEqual(plan(m, blueprint, [listing("a", "bp", 3)], margin).actions.map(sent), [[2, 20]]);
+  assert.deepEqual(plan(m, blueprint, [listing("a", "bp", 2)], margin).actions.map(sent), ["skip"]);
+});
+
+test("copies your listing of the set offers come off a listing of the part, as before", () => {
+  const named = { ...stock, name: listedPart };
+  const set = item("set", PISTOL, "Sample Prime Set", ["prime", "set", "weapon"]);
+  const got = plan(model([heldStock()]), named, [listing("a", "stock", 2), listing("s", "set", 1)], rules, [set]).actions;
+  assert.deepEqual(got.filter((a) => a.type === "update" && a.order.id === "a").map(sent), [[1, 20]]);
+});
 
 test("however it is tagged, or named as a part the catalog lists, the timer leaves a part filed as a resource", async () => {
   // A warframe's part has no rule to count it by at all; the timer still finds what is held.

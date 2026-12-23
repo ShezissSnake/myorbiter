@@ -73,9 +73,10 @@ export interface SellTarget {
   each?: number | null;
   /**
    * Not to be sold, and why: worth more to you as ducats, say. A listing of yours for it comes
-   * down when `takeDown` is set; otherwise it's left as you listed it.
+   * down when `takeDown` is set; otherwise it's left as you listed it. With `lower`, one that offers
+   * more than `quantity` (the copies counted as spare) is lowered to it, its price kept.
    */
-  hold?: { why: string; takeDown: boolean };
+  hold?: { why: string; takeDown: boolean; lower?: true };
   /** Relics: what one crack at this refinement is worth. A price at or under it isn't worth selling for. */
   crack?: number | null;
   /** Its row on Sell spares (worked out from `kind` when absent) and, for mods and resources, its family. */
@@ -390,12 +391,14 @@ export function sellTargets(m: Model, rules: PlanRules, advice: DucatOptions, in
       // Copies that go out inside a whole set (weapon sets, then parts) aren't listed again on their own.
       const loose = spare - (cat === "gear" && r.gear.sellAs === "setsFirst" ? row.inSets : 0);
       if (loose <= 0) continue;
-      // Shown, never sent; a listing of yours for it is left as you listed it.
+      const kept = row.keep + extra;
+      const why = kept ? `${row.quantity} held, ${kept} kept: ${row.why}${extra ? ` (${extra} more on Sell spares)` : ""}` : `${row.quantity} held: ${row.why.charAt(0).toLowerCase()}${row.why.slice(1)}`;
+      // Shown, never put up; a listing of yours for it is left as you listed it, or lowered to the
+      // copies counted as spare when it offers more: what is known to be kept stays off sale.
       if (row.unplaced) {
-        out.push({ kind, cat, family, name: row.name, unique: row.unique, rank: null, subtype: row.subtype, quantity: loose, why: `${row.quantity} held`, hold: { why: UNPLACED_PRIME, takeDown: false }, rule: `${cat}.unplaced`, ruleText: "Can't place it" });
+        out.push({ kind, cat, family, name: row.name, unique: row.unique, rank: null, subtype: row.subtype, quantity: loose, why, hold: { why: UNPLACED_PRIME, takeDown: false, lower: true }, rule: `${cat}.unplaced`, ruleText: "Can't place it" });
         continue;
       }
-      const kept = row.keep + extra;
       // A relic that goes only because relics worth more cracked may go too (or its crack value is unknown).
       const anyway = row.kind === "relic" && relicsAre.crackToo &&(row.crack == null || (row.price != null && row.crack >= row.price));
       const builds = cat === "gear" || family === "gems" || family === "other" || family === "lenses";
@@ -418,7 +421,7 @@ export function sellTargets(m: Model, rules: PlanRules, advice: DucatOptions, in
         quantity: loose,
         // No crack value with "worth more cracked too": nothing then holds the price above it.
         crack: row.kind === "relic" && !relicsAre.crackToo ? row.crack : undefined,
-        why: kept ? `${row.quantity} held, ${kept} kept: ${row.why}${extra ? ` (${extra} more on Sell spares)` : ""}` : `${row.quantity} held: ${row.why.charAt(0).toLowerCase()}${row.why.slice(1)}`,
+        why,
         each: row.price,
         rule: cat === "relics" ? (extra ? "relics.keep" : anyway ? "relics.crackToo" : "relics.crack") : `${cat}.${family ?? "spare"}`,
         ruleText,
@@ -914,9 +917,9 @@ export function bulkPlan(c: BulkContext, rules: PlanRules, targets: SellTarget[]
     }
     // Never sold, whatever the category's rules say: a listing of yours for it stays as listed.
     const nh = never(it);
-    const hold = nh && !(t.hold && t.rule === "never") ? { why: neverWhy(nh), takeDown: false } : t.hold;
+    const hold: SellTarget["hold"] = nh && !(t.hold && t.rule === "never") ? { why: neverWhy(nh), takeDown: false } : t.hold;
     const holdTag = hold && nh ? { ...where, ...PLAN_RULE.never } : own;
-    if (hold) {
+    if (hold && !(hold.lower && existing)) {
       if (existing && hold.takeDown) actions.push({ type: "remove", kind: t.kind, item: it, order: existing, why: hold.why, ...holdTag });
       else if (existing) leaveListed(t.kind, it, existing, hold.why, holdTag);
       else actions.push(skip(hold.why, holdTag));
@@ -943,6 +946,14 @@ export function bulkPlan(c: BulkContext, rules: PlanRules, targets: SellTarget[]
           t.why = `${t.why}; ${across}`;
         }
       }
+    }
+    // Held, but listed: never more than its spare copies, less what your other listings offer of
+    // them; the price stays, and it is never raised.
+    if (hold && existing) {
+      const held = heldFor(c.model, it, existing);
+      if (existing.quantity > t.quantity && (held == null || held > t.quantity)) actions.push({ type: "update", kind: t.kind, item: it, order: existing, quantity: t.quantity, platinum: existing.platinum, why: t.why, priceWhy: "price kept", ...holdTag });
+      else leaveListed(t.kind, it, existing, hold.why, holdTag);
+      continue;
     }
     // The item's own category decides, as repricing, the listing form and the last check judge it.
     const minCat = catOfItem(c.model, it);
