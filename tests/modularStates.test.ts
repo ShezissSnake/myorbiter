@@ -4,9 +4,14 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import "./wikiFiles";
 import { buildModel } from "../src/lib/core/model";
 import { collectionItem } from "../src/lib/core/collection";
 import { foundryBuilds, itemReadyTimes, levelStage, rankingUp } from "../src/lib/core/foundry";
+import { partOfBlueprint } from "../src/lib/core/modular";
+import { defaultPick, planModular } from "../src/lib/core/modularPlan";
+import { platMastery } from "../src/lib/core/platMastery";
+import { recipeItems } from "../src/lib/core/recipes";
 import { inventoryRows, masteryRows } from "../src/lib/core/views";
 import { wishItem } from "../src/lib/core/wishlist";
 import type { GearCopy } from "../src/lib/core/notNeeded";
@@ -97,6 +102,32 @@ test("a part the catalog doesn't list yet: a strike is assembled, a grip gives n
   const r = mastery(m, strike)!;
   assert.deepEqual([r.status, r.step, r.estimated], ["assemble", "assemble", true]);
   for (const u of others) assert.deepEqual([held(m, u).levels, mastery(m, u)], [false, undefined], u);
+});
+
+test("every part the part tables name goes by its blueprint's path, or the catalog lists the blueprint", () => {
+  const real = JSON.parse(readFileSync(new URL("../demo/dev-bundle.json", import.meta.url), "utf8")) as Bundle;
+  const empty = { ...real, inventory: [] };
+  const none = buildModel(empty);
+  let checked = 0;
+  for (const i of recipeItems()) {
+    const pick = defaultPick(i.family, i.unique);
+    const bp = pick && planModular(none, pick)?.parts.find((p) => p.identifying)?.blueprint;
+    if (!bp) continue;
+    const have = buildModel(empty, undefined, { [bp]: 1 }).modular(i.unique);
+    assert.equal(have?.building, 1, `${i.name}: ${bp} (by path: ${partOfBlueprint(bp)})`);
+    checked++;
+  }
+  assert.ok(checked >= 30, `${checked} parts checked`);
+});
+
+test("Buy with plat offers nothing for a part in the Foundry, in hand or built", () => {
+  const f = FAMILIES[5];
+  const priced = (o: Parameters<typeof model>[0]) => {
+    const m = model(o);
+    return platMastery({ ...m, price: (n: string) => (n === "Test hound" ? 20 : null) }, masteryRows(m)).map((r) => r.row.unique);
+  };
+  assert.deepEqual(priced({}), [f.unique], "nothing held: a price is an offer");
+  for (const o of [{ foundry: { [f.bp]: 1 } }, { held: [loose(f)] }, { gear: [copy(f)] }]) assert.deepEqual(priced(o), []);
 });
 
 test("ordinary gear keeps its words: no step on Inventory, building still counts as a row to level", () => {
