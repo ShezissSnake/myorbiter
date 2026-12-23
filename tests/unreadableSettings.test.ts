@@ -171,6 +171,25 @@ test("Settings, Updates says, while no channel is chosen, that a channel chosen 
   assert.equal(u.line, `${RUNNING} · channel not chosen yet`);
 });
 
+test("Check now's words behind a proxy that can't be used say no channel is chosen, without \"yet\", as the note does", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout", "setInterval", "Date"], now: Date.UTC(2026, 10, 20, 9, 0) });
+  unreadable = true;
+  const s = await load(t);
+  const u = new Updates();
+  const { proxy } = await import("../src/lib/proxy.svelte");
+  const before = proxy.problem;
+  t.after(() => {
+    u.stop();
+    proxy.problem = before;
+  });
+  // No check is run here (the clock isn't moved): only what the page shows before the first.
+  u.start(() => s.updates);
+  await micro();
+  proxy.problem = "ALL_PROXY is set to a SOCKS proxy, so MyOrbiter sends nothing through it or around it. Change or remove ALL_PROXY, then start MyOrbiter again.";
+  assert.match(u.unsettled ?? "", /^Stable is shown, but no channel is chosen: /);
+  assert.match(u.stoppedCheck ?? "", /^No channel is chosen, and MyOrbiter can't read the channels' files on GitHub through the proxy set, so a check now ends at once and sends nothing\. ALL_PROXY is set/);
+});
+
 test("still nothing is saved over the file: not the settled channel, not a channel picked in Settings", async (t) => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
   unreadable = true;

@@ -346,10 +346,12 @@ export function switchOffer(outcome: CheckOutcome | null, current: Channel, runn
  * (`proxy`, its reason): the reads that settle it are never sent (updates.rs, `first_read_stopped`),
  * so the check ends at once. `through`: the variable whose proxy the update check of a chosen
  * channel goes through, when there is one (as in `unsettledWords`); only then is picking named.
+ * `unreadable`: the saved settings couldn't be read at this start, so, as in `unsettledWords`, no
+ * "yet" (their channel isn't known, and a channel chosen now lasts until a restart).
  */
-export function stoppedCheckWords(proxy: string, through: string | null = null): string {
+export function stoppedCheckWords(proxy: string, through: string | null = null, unreadable = false): string {
   const pick = through ? ` Pick a channel instead: the check of a chosen channel goes through the proxy in ${through}.` : "";
-  return `No channel is chosen yet, and MyOrbiter can't read the channels' files on GitHub through the proxy set, so a check now ends at once and sends nothing. ${proxy}${pick}`;
+  return `No channel is chosen${unreadable ? "" : " yet"}, and MyOrbiter can't read the channels' files on GitHub through the proxy set, so a check now ends at once and sends nothing. ${proxy}${pick}`;
 }
 
 /**
