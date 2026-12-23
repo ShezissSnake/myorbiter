@@ -1771,7 +1771,9 @@ mod tests {
         assert!(!is_contract(&format!("{V2}/me")));
     }
 
-    /// Held by the tests that switch platform: there is one platform for the whole process.
+    /// Held by the tests that switch platform (there is one platform for the whole process), and by
+    /// the one that sends a change: those tests wait for theirs to show in `WRITES`, and would take
+    /// that one for it.
     static PLATFORM_TEST: Mutex<()> = Mutex::new(());
 
     /// Puts the platform back to "pc" when a test ends, passed or failed.
@@ -1981,6 +1983,7 @@ mod tests {
     /// server on this machine; nothing is sent to warframe.market.
     #[test]
     fn every_warframe_market_request_names_myorbiter() {
+        let _one = PLATFORM_TEST.lock().unwrap_or_else(|e| e.into_inner());
         let ua = Some(crate::user_agent());
         assert!(crate::user_agent().starts_with("MyOrbiter/") && crate::user_agent().ends_with(" (+https://github.com/ShezissSnake/myorbiter)"));
 
