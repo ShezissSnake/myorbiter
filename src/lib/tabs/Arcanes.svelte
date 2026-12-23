@@ -372,7 +372,7 @@
     {#each types as t (t)}<option value={t}>{t}</option>{/each}
   </select>
   <Fold active={(show !== "spares" && owned !== "all" ? 1 : 0) + (collection !== "all" ? 1 : 0)} reset={() => { owned = "all"; collection = "all"; }}>
-  {#if show !== "spares"}<Seg bind:value={owned} options={[{ v: "all", label: "All", title: "Held or not" }, { v: "owned", label: "Started", title: "Arcanes you hold at least one copy of" }, { v: "unowned", label: "None yet", title: "Arcanes you don't have a copy of" }]} />{/if}
+  {#if show !== "spares"}<Seg label="Held" bind:value={owned} options={[{ v: "all", label: "All", title: "Held or not" }, { v: "owned", label: "Started", title: "Arcanes you hold at least one copy of" }, { v: "unowned", label: "None yet", title: "Arcanes you don't have a copy of" }]} />{/if}
   <select bind:value={collection} aria-label="Collection" title="The collection at Loid whose packs hold it">
     <option value="all">All collections</option>
     {#each collections() as c (c.name)}<option value={c.name}>{c.name}</option>{/each}
