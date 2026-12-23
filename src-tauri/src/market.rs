@@ -333,9 +333,20 @@ fn with_retries<T>(mut once: impl FnMut() -> Result<T, MarketError>) -> Result<T
     }
 }
 
-/// A request's path for the log: "/v2/order/abc", without the host.
-fn log_path(url: &str) -> &str {
-    url.split_once("warframe.market").map_or(url, |(_, rest)| rest)
+/// A request's path for the log: "/v2/order/abc", without the host, and without the player a
+/// per-player route names: "/v1/profile/[player]/review", "/v2/user/[player]" ("/v1/profile/auctions"
+/// is your own, and stays).
+fn log_path(url: &str) -> String {
+    let path = url.split_once("warframe.market").map_or(url, |(_, rest)| rest);
+    for (route, last) in [("/profile/", false), ("/user/", true)] {
+        let Some(at) = path.find(route) else { continue };
+        let from = at + route.len();
+        let end = path[from..].find(['/', '?']).map_or(path.len(), |e| from + e);
+        if from < end && (last || path[end..].starts_with('/')) {
+            return format!("{}[player]{}", &path[..from], &path[end..]);
+        }
+    }
+    path.to_string()
 }
 
 /// A request that got no answer, as an error: ureq's text without the address, which ureq writes
@@ -1609,6 +1620,20 @@ mod tests {
             assert!(!text.contains("nope://"), "{text}");
             assert_eq!(text, "warframe.market is unreachable: Unknown Scheme: unknown scheme 'nope'");
         }
+    }
+
+    /// Every +rep writes its request to the log, given or not: the path names no player.
+    #[test]
+    fn the_log_names_no_player_in_a_path() {
+        use super::{log_path, V1, V2};
+        assert_eq!(log_path(&format!("{V1}/profile/ExamplePlayer/review")), "/v1/profile/[player]/review");
+        assert_eq!(log_path(&format!("{V1}/profile/ExamplePlayer/reviews/")), "/v1/profile/[player]/reviews/");
+        assert_eq!(log_path(&format!("{V1}/profile/ExamplePlayer/statistics")), "/v1/profile/[player]/statistics");
+        assert_eq!(log_path(&format!("{V2}/user/ExamplePlayer")), "/v2/user/[player]");
+        assert_eq!(log_path(&format!("{V1}/profile/auctions")), "/v1/profile/auctions");
+        assert_eq!(log_path(&format!("{V2}/orders/item/mesa_prime_set")), "/v2/orders/item/mesa_prime_set");
+        assert_eq!(log_path(&format!("{V1}/items/mesa_prime_set/statistics")), "/v1/items/mesa_prime_set/statistics");
+        assert!(super::is_contract(&format!("{V1}/profile/auctions")));
     }
 
     #[test]
