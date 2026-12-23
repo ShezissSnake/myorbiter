@@ -219,9 +219,12 @@ pub fn relic_data(dir: &Path, force: bool) -> Result<Value, String> {
 fn relic_data_with(dir: &Path, force: bool, get: impl Fn(&str, u64) -> Result<Value, String>) -> Result<Value, String> {
     let path = dir.join(FILE);
     let cached: Option<Value> = fs::read(&path).ok().and_then(|b| serde_json::from_slice(&b).ok());
-    // A cache from before the bounty tables (the open worlds' ones, the Sortie's) were kept is read again, once; it's still what's
-    // used if the tables can't be reached.
-    let complete = cached.as_ref().is_some_and(|c| c["bounties"].as_array().is_some_and(|b| b.iter().any(|t| t["place"] == "cetus" && t["rotation"].is_string())) && c["sortie"].is_array());
+    // A cache from before the bounty tables (the open worlds' ones, the Sortie's) were kept, or one
+    // with no relic drops, is read again; it's still what's used if the tables can't be reached.
+    // The Sortie's table was the last part added, so its key marks a copy of today's shape. What
+    // the tables hold isn't asked for: rows whose wording changed (no Cetus tier read, say) mustn't
+    // make every call read the 7 MB again.
+    let complete = cached.as_ref().is_some_and(|c| usable(c) && c["bounties"].is_array() && c["sortie"].is_array());
     if let Some(c) = cached.as_ref().filter(|_| complete) {
         if !force && fresh(c["checkedAt"].as_u64().unwrap_or(0), now(), FRESH) {
             return Ok(c.clone());
@@ -267,14 +270,24 @@ fn relic_data_with(dir: &Path, force: bool, get: impl Fn(&str, u64) -> Result<Va
         }
         Ok(out)
     })();
+    // An answer with relics but no relic drops (`all.slim.json` as `[]`, `{}` or an error object)
+    // would read as "every relic vaulted": it never replaces a copy that has them, which is kept as
+    // it is, old hash and all, as when a download fails, so the next check reads the tables again.
+    // With no such copy it's what there is, and is kept as before.
+    let kept_usable = cached.as_ref().is_some_and(usable);
     match fetched {
-        Ok(v) if v["relics"].as_array().is_some_and(|a| !a.is_empty()) => {
+        Ok(v) if v["relics"].as_array().is_some_and(|a| !a.is_empty()) && (usable(&v) || !kept_usable) => {
             let _ = crate::write_atomic(&path, &serde_json::to_vec(&v).unwrap_or_default(), false);
             Ok(v)
         }
         Ok(_) => cached.ok_or_else(|| "The drop tables came back empty".to_string()),
         Err(e) => cached.ok_or(e),
     }
+}
+
+/// A copy (or a fresh read) with relics and somewhere they drop.
+fn usable(c: &Value) -> bool {
+    c["relics"].as_array().is_some_and(|a| !a.is_empty()) && c["drops"].as_object().is_some_and(|d| !d.is_empty())
 }
 
 #[cfg(test)]
@@ -303,7 +316,8 @@ mod tests {
             } else if url == format!("{DROPS}/all.slim.json") {
                 Ok(json!([
                     { "place": "Earth/Cetus (<b>Level 5 - 15 Cetus Bounty</b>), Rotation A", "item": "50 Endo", "rarity": "Uncommon", "chance": 20.0 },
-                    { "place": "Sorties", "item": "Forma", "rarity": "Rare", "chance": 2.5 }
+                    { "place": "Sorties", "item": "Forma", "rarity": "Rare", "chance": 2.5 },
+                    { "place": "Mercury/Apollodorus (<b>Survival</b>), Rotation B", "item": "Lith Z9 Relic", "rarity": "Rare", "chance": 7.0 }
                 ]))
             } else if url == WFCD_RELICS {
                 if wfcd_down.get() {
@@ -380,6 +394,104 @@ mod tests {
         assert_eq!(changed["hash"], "h2");
         assert_eq!(changed["paths"][path], "Lith Z9 Intact");
         assert_eq!(cached(&dir).unwrap()["paths"][path], "Lith Z9 Intact");
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    /// A folder of its own for one test, empty.
+    fn scratch(name: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("myorbiter-relic-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    /// The drop tables change (a new hash) but `all.slim.json` answers with nothing usable: an empty
+    /// list, an empty object, an error object, or rows with no relic drop in them. The copy kept
+    /// from before stays, in the answer and on disk, and keeps its hash, so the next check reads the
+    /// tables again. A good answer after that is kept as before.
+    #[test]
+    fn a_drop_table_with_no_relic_drops_never_replaces_a_good_copy() {
+        let dir = scratch("broken-all");
+        let wfcd_down = std::cell::Cell::new(false);
+        let asked = std::cell::RefCell::new(Vec::new());
+        let first = relic_data_with(&dir, false, downloads(&wfcd_down, &asked)).unwrap();
+        assert_eq!(first["drops"]["Lith Z9"][0]["chance"], 7.0);
+        let broken = [
+            json!([]),
+            json!({}),
+            json!({ "error": "Not Found" }),
+            json!([{ "place": "Sorties", "item": "Forma", "rarity": "Rare", "chance": 2.5 }]),
+        ];
+        for answer in broken {
+            let inner = downloads(&wfcd_down, &asked);
+            let all = answer.clone();
+            let got = relic_data_with(&dir, true, |url: &str, t: u64| {
+                if url == format!("{DROPS}/info.json") {
+                    Ok(json!({ "hash": "h2", "modified": 2 }))
+                } else if url == format!("{DROPS}/all.slim.json") {
+                    Ok(all.clone())
+                } else {
+                    inner(url, t)
+                }
+            })
+            .unwrap();
+            assert_eq!(got, first, "all.slim.json answered {answer}: the copy kept from before");
+            assert_eq!(cached(&dir).unwrap(), first, "all.slim.json answered {answer}: nothing written");
+        }
+        // The next check tries again (the hash kept is the old one), and a good answer is kept.
+        let inner = downloads(&wfcd_down, &asked);
+        asked.borrow_mut().clear();
+        let good = relic_data_with(&dir, true, |url: &str, t: u64| if url == format!("{DROPS}/info.json") { Ok(json!({ "hash": "h2", "modified": 2 })) } else { inner(url, t) }).unwrap();
+        assert_eq!(*asked.borrow(), ["relics.json", "all.slim.json", "Relics.json"]);
+        assert_eq!(good["hash"], "h2");
+        assert_eq!(cached(&dir).unwrap()["hash"], "h2");
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    /// With no copy kept, an `all.slim.json` with no relic drops is handled as it always was: the
+    /// answer is what there is, so it's returned and written, and the next call reads the tables
+    /// again rather than holding it for twelve hours.
+    #[test]
+    fn a_drop_table_with_no_relic_drops_and_no_copy_is_used_and_read_again() {
+        let dir = scratch("broken-all-first");
+        let wfcd_down = std::cell::Cell::new(false);
+        let asked = std::cell::RefCell::new(Vec::new());
+        let get = |url: &str, t: u64| if url == format!("{DROPS}/all.slim.json") { Ok(json!([])) } else { downloads(&wfcd_down, &asked)(url, t) };
+        let first = relic_data_with(&dir, false, get).unwrap();
+        assert_eq!((first["relics"].as_array().map(Vec::len), first["drops"].clone()), (Some(1), json!({})));
+        assert_eq!(cached(&dir).unwrap()["drops"], json!({}), "written, as before");
+        asked.borrow_mut().clear();
+        relic_data_with(&dir, false, get).unwrap();
+        assert_eq!(*asked.borrow(), ["info.json", "relics.json", "Relics.json"], "read again at the next call");
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    /// The bounty rows' wording changes so that no Cetus tier is read: the copy still holds for its
+    /// twelve hours, and a check with the same hash asks only `info.json`, not the 7 MB again.
+    #[test]
+    fn a_copy_with_no_cetus_bounty_still_holds() {
+        let dir = scratch("no-cetus");
+        let wfcd_down = std::cell::Cell::new(false);
+        let asked = std::cell::RefCell::new(Vec::new());
+        let inner = downloads(&wfcd_down, &asked);
+        let get = |url: &str, t: u64| {
+            if url == format!("{DROPS}/all.slim.json") {
+                Ok(json!([
+                    { "place": "Earth/Plains of Eidolon (<b>Tier 1 Ostron Job</b>), Rotation A", "item": "50 Endo", "rarity": "Uncommon", "chance": 20.0 },
+                    { "place": "Sorties", "item": "Forma", "rarity": "Rare", "chance": 2.5 },
+                    { "place": "Mercury/Apollodorus (<b>Survival</b>), Rotation B", "item": "Lith Z9 Relic", "rarity": "Rare", "chance": 7.0 }
+                ]))
+            } else {
+                inner(url, t)
+            }
+        };
+        let first = relic_data_with(&dir, false, &get).unwrap();
+        assert_eq!(first["bounties"], json!([]), "no tier read from the new wording");
+        asked.borrow_mut().clear();
+        assert_eq!(relic_data_with(&dir, false, &get).unwrap(), first);
+        assert!(asked.borrow().is_empty(), "within the twelve hours nothing is asked: {:?}", asked.borrow());
+        relic_data_with(&dir, true, &get).unwrap();
+        assert_eq!(*asked.borrow(), ["info.json"], "the same hash: the tables aren't read again");
         let _ = fs::remove_dir_all(dir);
     }
 

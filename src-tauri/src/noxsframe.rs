@@ -326,8 +326,12 @@ pub fn read_list(html: &str) -> Vec<Value> {
 /// the site's list pages carry the address they answer. A page with neither (a consent or error
 /// page served as 200, another page of the site) can't be told from "nobody has posted one", so
 /// it is an error, and not kept. Not caught: the item's own list page with card markup changed
-/// past what `read_list` knows still names the item, so it reads as none.
+/// past what `read_list` knows still names the item, so it reads as none (it never replaces a
+/// kept list with builds, though: see `cached_or_fetch`).
 pub const UNREADABLE_LIST: &str = "the page didn't look like a list of builds; Nox's Frame may have changed it";
+
+/// Why a kept list with builds is shown when the page now reads as none (see `cached_or_fetch`).
+pub const EMPTIED_LIST: &str = "the page listed no builds this time; the list kept from before is shown";
 
 /// An item's builds from its list page (`read_list`), or an error when the page isn't one
 /// MyOrbiter can read (see `UNREADABLE_LIST`).
@@ -525,7 +529,12 @@ pub fn cached_or_fetch(path: &Path, refresh: bool, cached_only: bool, fetch: imp
     if cached_only {
         return Ok(Value::Null);
     }
-    match fetch() {
+    // A list page that reads as no builds where a list with builds is kept is more likely a page
+    // MyOrbiter no longer reads right than every build gone: the kept list stays, as when the page
+    // can't be read. An empty list over an empty one, or over nothing, is kept as before.
+    let had_builds = kept.as_ref().is_some_and(|(_, d)| d.as_array().is_some_and(|a| !a.is_empty()));
+    let fetched = fetch().and_then(|data| if had_builds && data.as_array().is_some_and(Vec::is_empty) { Err(EMPTIED_LIST.to_string()) } else { Ok(data) });
+    match fetched {
         Ok(data) => {
             write_cache(path, now, &data);
             Ok(json!({ "fetchedAt": now, "fromCache": false, "stale": false, "data": data }))
@@ -709,6 +718,34 @@ mod tests {
         write_cache(&path, now_ms() - 8 * 86_400_000, &json!([{ "path": "kept" }]));
         let old = cached_or_fetch(&path, false, false, fetch(NOT_A_LIST)).unwrap();
         assert_eq!((old["stale"].as_bool(), old["error"].as_str(), old["data"][0]["path"].as_str()), (Some(true), Some(UNREADABLE_LIST), Some("kept")));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A list page that reads as "no builds" where a list with builds is kept (card markup the
+    /// reader no longer knows reads that way): the kept list stays on disk and is what's shown, said
+    /// to be old, with the reason, whether the kept list was fresh (refresh pressed) or a week old.
+    /// An empty list over an empty one, or over nothing, is kept as before.
+    #[test]
+    fn a_list_page_with_no_builds_never_replaces_a_kept_list() {
+        let dir = std::env::temp_dir().join(format!("myorbiter-nox-emptied-{}", std::process::id()));
+        let path = cache_file(&dir, "list", "/Lotus/Powersuits/Example/ExampleFrame");
+        let kept = json!([{ "path": "kept" }]);
+        for (at, refresh, what) in [(now_ms(), true, "fresh, refresh pressed"), (now_ms() - 8 * 86_400_000, false, "a week and a day old")] {
+            write_cache(&path, at, &kept);
+            let got = cached_or_fetch(&path, refresh, false, || Ok(json!([]))).unwrap();
+            assert_eq!((got["data"].clone(), got["fromCache"].as_bool(), got["stale"].as_bool()), (kept.clone(), Some(true), Some(true)), "{what}");
+            assert_eq!(got["error"].as_str(), Some(EMPTIED_LIST), "{what}");
+            assert_eq!(read_cache(&path), Some((at, kept.clone())), "{what}: nothing written");
+        }
+        // A list with builds still replaces it.
+        let fresh_list = json!([{ "path": "new" }]);
+        let got = cached_or_fetch(&path, true, false, || Ok(fresh_list.clone())).unwrap();
+        assert_eq!((got["data"].clone(), read_cache(&path).map(|(_, d)| d)), (fresh_list.clone(), Some(fresh_list)));
+        // Empty over empty: kept as before.
+        write_cache(&path, now_ms() - 8 * 86_400_000, &json!([]));
+        let got = cached_or_fetch(&path, false, false, || Ok(json!([]))).unwrap();
+        assert_eq!((got["fromCache"].as_bool(), got["data"].clone()), (Some(false), json!([])));
+        assert!(read_cache(&path).is_some_and(|(at, _)| fresh(at, now_ms())));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
