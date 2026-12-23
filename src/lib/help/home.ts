@@ -24,7 +24,7 @@ const CARDS: Walkthrough = {
     {
       title: "Start here",
       lines: [
-        "Five steps that make the rest work, each ticked once done. Click one to go there.",
+        "The first steps, your inventory first, each ticked once done. Click one to go there.",
         "Not now puts the card away; it goes by itself once every step is done.",
       ],
       shot: {

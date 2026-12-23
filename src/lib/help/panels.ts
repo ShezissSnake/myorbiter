@@ -366,7 +366,7 @@ const FIRST_RUN: Walkthrough = {
       lines: [
         "Inventory: when TennoScope last read it, and the access it has.",
         "Turn Full mode off here, or Read my inventory while it's off.",
-        "Then Home's Start here card lists first steps: sign in to warframe.market, set your rates…",
+        "Then Home's Start here card lists first steps: read your inventory, sign in to warframe.market…",
       ],
       shot: {
         open: "home",

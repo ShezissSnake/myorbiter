@@ -13,6 +13,7 @@
   import { heldFor, overListed, type MyOrder } from "../core/market";
   import { mkt } from "../marketStore.svelte";
   import { noInventoryRead } from "../core/listGuard";
+  import { nextStep } from "../nextStep.svelte";
   import { homeSellRules, listsWorthKind, readyToList } from "../core/readyToList";
   import { fullModeOff, FULL_MODE_OFF, NO_READ_YET } from "../core/fullModeOff";
   import { effortOrder, masteryRows, relicRows, type RelicRow } from "../core/views";
@@ -388,6 +389,8 @@
   // ---------------------------------------------------------------- start here
   // The few things that make the rest of MyOrbiter work, ticked as they're done.
   const startSteps = $derived([
+    // First, since most pages stand on it. Not on macOS, where there's no TennoScope to read it.
+    ...(nextStep.without === "mac" ? [] : [{ label: "Read your inventory", why: "in Full mode, while Warframe runs: most pages show your collection", hint: "Opens the TennoScope panel: Full mode is turned on there, beside what it means for your account", done: !nothingRead, go: () => nextStep.take("tennoscope") }]),
     { label: "Sign in to warframe.market", why: "to list, reprice and see your orders", hint: "On Orders: MyOrbiter keeps its own sign-in", done: mkt.linked, go: () => go("market") },
     { label: "Set your rates", why: "what a ducat is worth to you, and the smallest sale worth a trade", hint: "Prime parts → Your rates", done: settings.advice.platPerDucat !== defaultAdvice().platPerDucat || settings.advice.minPlat !== defaultAdvice().minPlat, go: () => go("parts") },
     { label: "Star what you're after", why: "Wishlist shows the relics for each missing part", hint: "The ☆ on any card in Foundry or Mastery", done: settings.favourites.length > 0, go: () => go("foundry") },
