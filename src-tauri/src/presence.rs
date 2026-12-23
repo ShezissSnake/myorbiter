@@ -425,8 +425,8 @@ fn takes_as_web_proxy(value: &str) -> bool {
         return false;
     }
     let address = match rest.split_once('@') {
-        // A ninth colon before the port, the login's included, is refused by the http crate's
-        // authority: a login of user:password at most.
+        // The http crate's authority refuses a ninth colon in the login (its count starts again
+        // after the '@'): a login of user:password at most, to be sure.
         Some((login, _)) if login.is_empty() || login.matches(':').count() > 1 => return false,
         Some((_, address)) => address,
         None => rest,
@@ -830,7 +830,8 @@ mod tests {
     /// A login with a password (one colon), behind an https:// proxy: the check goes through it. More
     /// colons in the login than that, or an address longer than the http crate reads (65534 bytes,
     /// http's `MAX_LEN`): the check may ignore the address and go straight (http's authority
-    /// refuses a ninth colon before the port, the user info's included), so none is named.
+    /// refuses a ninth colon in the login, its count starting again after the '@'), so none is
+    /// named.
     #[test]
     fn the_update_check_is_named_only_for_a_plain_login_and_an_address_it_reads_whole() {
         assert_eq!(check_through(&[("HTTPS_PROXY", "https://someone:secret@proxy.example:3128")]), Some("HTTPS_PROXY"));
