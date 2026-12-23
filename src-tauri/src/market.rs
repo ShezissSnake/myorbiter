@@ -667,8 +667,14 @@ impl Client {
     /// One call with the current token if `auth`. A renewed token in the reply replaces the one
     /// used, unless you signed out (or in again) while the call was out.
     fn call(&self, method: &str, url: &str, body: Option<&Value>, auth: bool) -> Result<Value, MarketError> {
+        self.call_on(method, url, body, auth, None)
+    }
+
+    /// `call` for a change already asked on a platform (`on`), so a second try names that one too
+    /// (`create`'s fill-in); None: the platform in use when the change is asked (`send`).
+    fn call_on(&self, method: &str, url: &str, body: Option<&Value>, auth: bool, on: Option<&'static str>) -> Result<Value, MarketError> {
         let token = if auth { Some(self.current().ok_or(MarketError::NotLinked)?) } else { None };
-        let (value, renewed) = self.send(method, url, body, token.as_deref())?;
+        let (value, renewed) = self.send(method, url, body, token.as_deref(), on)?;
         if let (Some(used), Some(renewed)) = (token, renewed) {
             self.renew(&used, renewed);
         }
@@ -690,23 +696,26 @@ impl Client {
     /// One request; `token` signs it. Returns the reply and any renewed token it carried. A read
     /// warframe.market turns away for going too fast is tried again after the wait it asked for
     /// (with_retries); a change isn't: it may have gone through.
-    fn send(&self, method: &str, url: &str, body: Option<&Value>, token: Option<&str>) -> Result<(Value, Option<String>), MarketError> {
+    fn send(&self, method: &str, url: &str, body: Option<&Value>, token: Option<&str>, asked_on: Option<&'static str>) -> Result<(Value, Option<String>), MarketError> {
         let contract = is_contract(url);
         let result = if method == "GET" {
             with_retries(|| {
                 if contract {
                     contract_turn();
                 }
-                self.send_once(method, url, body, token)
+                self.send_once(method, url, body, token, None)
             })
         } else {
+            // A change names the platform it was asked on (given, or read now, before it waits): switching
+            // platform while it waits for its turn doesn't move it to the other platform's market.
+            let on = asked_on.unwrap_or_else(platform);
             // A change waits for warframe.market's deadline like a read (or isn't sent, deferred),
             // but is sent once: turned away, it isn't tried again on its own.
             write_turn();
             if contract {
                 contract_turn();
             }
-            deadline_turn().and_then(|()| self.send_once(method, url, body, token))
+            deadline_turn().and_then(|()| self.send_once(method, url, body, token, Some(on)))
         };
         // The log: every change, and every request that failed (method and path, never the sign-in).
         match &result {
@@ -717,12 +726,15 @@ impl Client {
         result
     }
 
-    fn send_once(&self, method: &str, url: &str, body: Option<&Value>, token: Option<&str>) -> Result<(Value, Option<String>), MarketError> {
+    /// `on`: the platform a change was asked on. A read (None) names the one in use when it goes:
+    /// one asked before a switch then brings back the new platform's answers, not the old one's
+    /// prices into books the switch just emptied.
+    fn send_once(&self, method: &str, url: &str, body: Option<&Value>, token: Option<&str>, on: Option<&'static str>) -> Result<(Value, Option<String>), MarketError> {
         wait_turn(is_contract(url))?;
         let mut req = request(method, url)
             .set("Accept", "application/json")
             .set("Language", "en")
-            .set("Platform", platform())
+            .set("Platform", on.unwrap_or_else(platform))
             // Warframe trades across platforms (both players with cross-play on), and the site
             // only shows other platforms' orders and sales when asked. Who can trade with whom is
             // sorted out per seller (market.ts, canTrade).
@@ -731,6 +743,11 @@ impl Client {
         if let Some(t) = &token {
             let scheme = if url.contains("/v1/") { "JWT" } else { "Bearer" };
             req = req.set("Authorization", &format!("{scheme} {t}"));
+        }
+        // Tests answer here, on the thread that set a stand-in, instead of warframe.market.
+        #[cfg(test)]
+        if let Some(answer) = tests::stand_in_send(&req) {
+            return answer;
         }
         let result = match body {
             Some(b) => req.send_json(b.clone()),
@@ -798,7 +815,7 @@ impl Client {
         if token.is_empty() {
             return Err(MarketError::Rejected("empty token".into()));
         }
-        let (v, renewed) = self.send("GET", &format!("{V2}/me"), None, Some(&token))?;
+        let (v, renewed) = self.send("GET", &format!("{V2}/me"), None, Some(&token), None)?;
         let profile = profile_of(v)?;
         self.keep(renewed.unwrap_or(token))?;
         Ok(profile)
@@ -963,9 +980,11 @@ impl Client {
         // bulk-tradable items (arcanes, Ayatan sculptures) how many go per trade, Ayatan
         // sculptures how many stars are socketed. Add what it asks for and try again; a
         // sculpture can ask for both at once, or one after the other.
+        // Every try names the platform the listing was asked on, read once, here.
+        let on = platform();
         let mut tries = 0;
         let v = loop {
-            match self.call("POST", &url, Some(&body), true) {
+            match self.call_on("POST", &url, Some(&body), true, Some(on)) {
                 Err(MarketError::Rejected(why)) if tries < 2 && fill_required(&mut body, &why) => tries += 1,
                 other => break other?,
             }
@@ -1816,8 +1835,121 @@ mod tests {
         assert!(!is_contract(&format!("{V2}/me")));
     }
 
+    /// Held by the tests that switch platform (there is one platform for the whole process), and by
+    /// the one that sends a change: those tests wait for theirs to show in `WRITES`, and would take
+    /// that one for it.
+    static PLATFORM_TEST: Mutex<()> = Mutex::new(());
+
+    /// Puts the platform back to "pc" when a test ends, passed or failed.
+    struct BackToPc;
+    impl Drop for BackToPc {
+        fn drop(&mut self) {
+            let _ = set_platform("pc");
+        }
+    }
+
+    type StandInSend = Box<dyn FnMut(&ureq::Request) -> Result<(Value, Option<String>), MarketError>>;
+    thread_local! {
+        /// What answers a request built on this thread, in place of warframe.market (send_once).
+        static STAND_IN_SEND: std::cell::RefCell<Option<StandInSend>> = std::cell::RefCell::new(None);
+    }
+
+    /// The stand-in's answer, if this thread set one; None sends nothing different.
+    pub(super) fn stand_in_send(req: &ureq::Request) -> Option<Result<(Value, Option<String>), MarketError>> {
+        STAND_IN_SEND.with(|s| s.borrow_mut().as_mut().map(|f| f(req)))
+    }
+
+    #[test]
+    fn a_riven_put_up_while_waiting_for_its_turn_names_the_platform_it_was_asked_on() {
+        let _one = PLATFORM_TEST.lock().unwrap_or_else(|e| e.into_inner());
+        let _back = BackToPc;
+        set_platform("pc").unwrap();
+        let client = std::sync::Arc::new(Client::offline());
+        *client.token.lock().unwrap() = Some("example-token".into());
+        let asked = Instant::now();
+        // The turn is held, as by a request going out: the riven waits for it in wait_turn.
+        let turn = LAST_CALL.lock().unwrap_or_else(|e| e.into_inner());
+        let sender = {
+            let client = client.clone();
+            std::thread::spawn(move || {
+                let named = std::sync::Arc::new(Mutex::new(None::<String>));
+                let seen = named.clone();
+                STAND_IN_SEND.with(|s| {
+                    *s.borrow_mut() = Some(Box::new(move |req: &ureq::Request| {
+                        *seen.lock().unwrap() = req.header("Platform").map(str::to_string);
+                        Ok((serde_json::json!({ "payload": { "auction": { "id": "example" } } }), None))
+                    }))
+                });
+                let auction = serde_json::json!({ "starting_price": 100, "buyout_price": 150, "item": { "type": "riven" } });
+                let made = client.create_auction(&auction);
+                let named = named.lock().unwrap().clone();
+                (made.map(|a| a["id"].clone()), named)
+            })
+        };
+        // Queued: it took its contract slot, and now waits for the turn.
+        let queued_by = Instant::now() + Duration::from_secs(10);
+        while !CONTRACTS.lock().unwrap_or_else(|e| e.into_inner()).back().is_some_and(|t| *t >= asked) {
+            assert!(Instant::now() < queued_by, "the riven never reached the queue");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        // The player switches platform while it waits.
+        set_platform("xbox").unwrap();
+        drop(turn);
+        let (made, named) = sender.join().unwrap();
+        assert_eq!(made.unwrap(), "example");
+        assert_eq!(named.as_deref(), Some("pc"), "the riven goes up on the platform it was put up on");
+    }
+
+    #[test]
+    fn an_arcane_listed_while_waiting_for_its_turn_is_tried_again_on_the_platform_it_was_listed_on() {
+        let _one = PLATFORM_TEST.lock().unwrap_or_else(|e| e.into_inner());
+        let _back = BackToPc;
+        set_platform("pc").unwrap();
+        let client = std::sync::Arc::new(Client::offline());
+        *client.token.lock().unwrap() = Some("example-token".into());
+        let asked = Instant::now();
+        // The turn is held, as by a request going out: the listing waits for it in wait_turn.
+        let turn = LAST_CALL.lock().unwrap_or_else(|e| e.into_inner());
+        let sender = {
+            let client = client.clone();
+            std::thread::spawn(move || {
+                let named = std::sync::Arc::new(Mutex::new(Vec::<Option<String>>::new()));
+                let seen = named.clone();
+                STAND_IN_SEND.with(|s| {
+                    *s.borrow_mut() = Some(Box::new(move |req: &ureq::Request| {
+                        let mut seen = seen.lock().unwrap();
+                        seen.push(req.header("Platform").map(str::to_string));
+                        if seen.len() == 1 {
+                            // An arcane is traded in bulk: warframe.market asks how many go per trade.
+                            return Err(MarketError::Rejected(r#"400 {"error":{"inputs":{"perTrade":"app.field.required"}}}"#.into()));
+                        }
+                        Ok((serde_json::json!({ "data": { "id": "5dbe9b097ea27b0ffe3ca26c" } }), None))
+                    }))
+                });
+                let new = NewOrder { item_id: "5dbe9b097ea27b0ffe3ca26d".into(), platinum: 20, quantity: 1, rank: Some(0), subtype: None, visible: true, kind: None };
+                let made = client.create(&new);
+                let named = named.lock().unwrap().clone();
+                (made.map(|o| o.id), named)
+            })
+        };
+        // Queued: it was counted as a change, and now waits for the turn.
+        let queued_by = Instant::now() + Duration::from_secs(10);
+        while !WRITES.lock().unwrap_or_else(|e| e.into_inner()).back().is_some_and(|t| *t >= asked) {
+            assert!(Instant::now() < queued_by, "the listing never reached the queue");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        // The player switches platform while it waits.
+        set_platform("xbox").unwrap();
+        drop(turn);
+        let (made, named) = sender.join().unwrap();
+        assert_eq!(made.unwrap(), "5dbe9b097ea27b0ffe3ca26c");
+        assert_eq!(named, [Some("pc".to_string()), Some("pc".to_string())], "both tries name the platform it was listed on");
+    }
+
     #[test]
     fn platform_is_one_warframe_market_knows() {
+        let _one = PLATFORM_TEST.lock().unwrap_or_else(|e| e.into_inner());
+        let _back = BackToPc;
         assert_eq!(platform(), "pc");
         set_platform("xbox").unwrap();
         assert_eq!(platform(), "xbox");
@@ -1915,6 +2047,7 @@ mod tests {
     /// server on this machine; nothing is sent to warframe.market.
     #[test]
     fn every_warframe_market_request_names_myorbiter() {
+        let _one = PLATFORM_TEST.lock().unwrap_or_else(|e| e.into_inner());
         let ua = Some(crate::user_agent());
         assert!(crate::user_agent().starts_with("MyOrbiter/") && crate::user_agent().ends_with(" (+https://github.com/ShezissSnake/myorbiter)"));
 
@@ -1927,7 +2060,7 @@ mod tests {
         for method in ["GET", "PATCH"] {
             let (addr, served) = crate::test_http::serve_once("{}");
             let body = (method != "GET").then(|| serde_json::json!({ "platinum": 7 }));
-            client.send(method, &format!("{addr}/v2/order/abc"), body.as_ref(), Some("token")).expect("answered");
+            client.send(method, &format!("{addr}/v2/order/abc"), body.as_ref(), Some("token"), None).expect("answered");
             let head = served.join().unwrap();
             assert!(head.starts_with(&format!("{method} /v2/order/abc ")), "{head}");
             assert_eq!(crate::test_http::header(&head, "user-agent"), ua, "{method}: {head}");
