@@ -23,6 +23,7 @@ import {
   type Polarity,
   type Suggestion,
 } from "../src/lib/core/builds/suggest";
+import { combineElements, elementOfMod, ELEMENT_LABEL, type BaseElement, type CombinedElement } from "../src/lib/core/builds/element";
 import { suggestAll, suggestVariants } from "./support/builds";
 import type { CatalogItem, InventoryRow } from "../src/lib/core/types";
 
@@ -472,6 +473,85 @@ test(`inventory (${from}): every suggestable item at every tier fits, from owned
     n++;
   }
   assert.ok(n > 500, `${n} items`);
+});
+
+// ---------------------------------------------------------------- the elements a weapon's mods make
+
+const demoIndex = modIndex(bundle.catalog);
+const demoAll: Owned = new Map([...demoIndex.byName.values()].map((m) => [m.uniqueName, m.maxRank ?? 0]));
+const WEAPON_KINDS = ["primary", "secondary", "melee", "companionWeapon", "archgun", "archmelee"];
+
+/** What a suggestion's mods make, read from the mods' own stats in slot order, then the weapon's own elements. */
+function elementsOf(x: CatalogItem, s: Suggestion) {
+  const slots = s.mods.map((m) => (m ? elementOfMod(demoIndex.byPath.get(m.path)) : null));
+  const own = (es: string[]) => es.filter((e) => (x.damage?.[e] ?? 0) > 0);
+  const base = [...slots.filter((e): e is BaseElement => !!e), ...(own(["heat", "cold", "electricity", "toxin"]) as BaseElement[])];
+  const fromBase = combineElements(base);
+  const made = combineElements(base, own(["blast", "corrosive", "gas", "magnetic", "radiation", "viral"]) as CombinedElement[]);
+  // The element each base one ends up in: itself, or the pair it is half of.
+  const endsAs = (e: BaseElement) => (fromBase.includes(e) ? e : fromBase.find((r) => base.some((o) => o !== e && combineElements([e, o])[0] === r))!);
+  return { slots, made, endsAs };
+}
+
+for (const [whose, owned] of [["every mod owned", demoAll], ["the inventory's mods", ownedFrom(bundle.inventory)]] as [string, Owned][]) {
+  test(`catalog (${from}), ${whose}: each suggested weapon build's words name the elements its mods make in their slots`, () => {
+    const wrong: string[] = [];
+    let builds = 0;
+    for (const x of bundle.catalog) {
+      if (x.category === "Mods" || x.category === "Arcanes" || !canSuggest(x)) continue;
+      for (const tier of TIERS) {
+        const s = suggest(x, tier, owned, demoIndex);
+        if (!WEAPON_KINDS.includes(s.kind)) continue;
+        builds++;
+        const { slots, made, endsAs } = elementsOf(x, s);
+        slots.forEach((e, i) => {
+          if (!e) return;
+          const into = endsAs(e);
+          const why = s.reasons.mods[i]!;
+          if (!(into === e ? why.startsWith(`${ELEMENT_LABEL[e]} on its own`) : why.includes(`makes ${ELEMENT_LABEL[into]}`))) wrong.push(`${x.name} ${tier}, ${s.names.mods[i]} (${into}): ${why}`);
+        });
+        const said = made.map((e) => ELEMENT_LABEL[e]);
+        const words = said.length > 1 ? `${said.slice(0, -1).join(", ")} and ${said[said.length - 1]}` : said[0];
+        if (!s.note.includes(words ? `Its elements, in slot order: ${words}.` : "No elemental mods in it yet.")) wrong.push(`${x.name} ${tier}, the note, for ${words}`);
+      }
+    }
+    assert.ok(builds > 500, `${builds} builds`);
+    assert.equal(wrong.length, 0, `${wrong.length} wrong in ${builds} builds, such as ${wrong.slice(0, 5).join(" | ")}`);
+  });
+}
+
+test(`catalog (${from}): a build with a Toxin and a Cold mod makes Viral, whatever other elements it has`, () => {
+  const apart: string[] = [];
+  for (const x of bundle.catalog) {
+    if (x.category === "Mods" || x.category === "Arcanes" || !canSuggest(x)) continue;
+    for (const tier of TIERS) {
+      const s = suggest(x, tier, demoAll, demoIndex);
+      const { slots, made } = elementsOf(x, s);
+      if (slots.includes("toxin") && slots.includes("cold") && !made.includes("viral")) apart.push(`${x.name} ${tier}: ${made.join(", ")}`);
+    }
+  }
+  assert.deepEqual(apart, []);
+});
+
+test("a pair whose other mod isn't held isn't named: Toxin and Heat without a Cold mod make Gas", () => {
+  const x = bundle.catalog.find((c) => c.name === "Soma Prime" && c.category !== "Mods")!;
+  const owned = new Map([...demoAll].filter(([p]) => elementOfMod(demoIndex.byPath.get(p)) !== "cold"));
+  const s = suggest(x, "high", owned, demoIndex);
+  const { slots, made } = elementsOf(x, s);
+  assert.deepEqual(made, ["gas"]);
+  slots.forEach((e, i) => {
+    if (e) assert.doesNotMatch(s.reasons.mods[i]!, /Viral/);
+  });
+  assert.match(s.note, /Its elements, in slot order: Gas\./);
+});
+
+test("the weapon's own element counts, after the mods'", () => {
+  const x = { ...bundle.catalog.find((c) => c.name === "Soma Prime" && c.category !== "Mods")!, damage: { slash: 10, cold: 5 } };
+  const owned = new Map([...demoAll].filter(([p]) => !["cold", "heat", "electricity"].includes(elementOfMod(demoIndex.byPath.get(p)) ?? "")));
+  const s = suggest(x, "high", owned, demoIndex);
+  const { slots, made } = elementsOf(x, s);
+  assert.deepEqual(made, ["viral"]);
+  assert.match(s.reasons.mods[slots.indexOf("toxin")]!, /^Toxin: with the weapon's own Cold it makes Viral/);
 });
 
 // ---------------------------------------------------------------- the aura, stance and exilus slots
