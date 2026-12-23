@@ -812,12 +812,13 @@ async fn discord_confirm(app: tauri::AppHandle, url: String) -> Result<bool, Str
     .await
     // A dialog that couldn't be shown isn't a no: asked again next time.
     .map_err(|e| format!("couldn't ask about the Discord address: {e}"))?;
+    // The log says what was answered, never which webhook: its id stays in the dialog.
     if yes {
         write_atomic(&file, url.as_bytes(), true).map_err(|e| format!("couldn't keep the Discord address: {e}"))?;
-        log::info!(target: "myorbiter::notify", "Discord webhook {id} confirmed");
+        log::info!(target: "myorbiter::notify", "Discord webhook confirmed");
     } else {
         DISCORD_DECLINED.store(true, Ordering::SeqCst);
-        log::info!(target: "myorbiter::notify", "Discord webhook {id} turned down; no other new one is asked about until MyOrbiter restarts");
+        log::info!(target: "myorbiter::notify", "Discord webhook turned down; no other new one is asked about until MyOrbiter restarts");
     }
     Ok(yes)
 }
@@ -2303,6 +2304,21 @@ mod tests {
         assert_eq!(status(ask(&agent, format!("http://127.0.0.1:{d}/x"))).0, 301);
         assert_eq!(at_b.join().unwrap().len(), 1, "B asked once, by A's redirect");
         assert!(at_c.join().unwrap().is_empty(), "C never asked");
+    }
+
+    /// The log never holds a Discord webhook's id: no line `discord_confirm` writes names it (or the
+    /// address). The dialog does, for the player to check.
+    #[test]
+    fn the_log_never_names_a_discord_webhook() {
+        let all = fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("src/lib.rs")).unwrap().replace("\r\n", "\n");
+        let from = all.find("async fn discord_confirm(").expect("discord_confirm");
+        let body = &all[from..];
+        let body = &body[..body.find("\n}\n").expect("its end")];
+        let lines: Vec<&str> = body.lines().map(str::trim).filter(|l| l.starts_with("log::")).collect();
+        assert_eq!(lines.len(), 2, "a yes and a no are logged");
+        for line in lines {
+            assert!(!line.contains("{id") && !line.contains("{url") && !line.contains(", id") && !line.contains(", url"), "{line}");
+        }
     }
 
     /// Every request goes through `request` (and every warframe.market socket through

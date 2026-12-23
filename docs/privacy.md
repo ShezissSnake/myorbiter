@@ -43,10 +43,15 @@ mode, without asking again. With Full mode on:
   rivens, imprints, each copy of your gear, the warframes fed to the Helminth and your Foundry.
 - **When.** When the game's log says an inventory sync finished; when a new game process appears,
   and when TennoScope starts or Full mode is turned on while the game runs; when you press Sync (in
-  MyOrbiter or in TennoScope); and when MyOrbiter asks: 90 seconds into a game session if the last
-  read is older than the session, once more five minutes later if that read didn't arrive, after a
-  trade in the log is marked as a sale, and when you press the riven overlay key. At most one read
+  MyOrbiter or in TennoScope); and when MyOrbiter asks: by itself in a game session while there
+  is no read or the last is older than the session (below), after a trade in the log is marked as a sale, when you
+  press the riven overlay key, and when you press Try again on the setup page. At most one read
   every 15 seconds; an ask inside that time is dropped.
+  By itself, MyOrbiter asks at most three times a game session each time it runs, and stops once a
+  read from that session arrives. The first ask is 90 seconds after the game started, or 20 seconds after its log
+  says you signed in, if that is later and already known. The next is 20 seconds after the sign-in
+  if the last ask came before it, otherwise five minutes after the first. The third is made only if
+  the sign-in came after both others, 20 seconds after it.
 - **Nothing is written into the game's memory or folder.** No keys, no clicks, no input of any kind.
   On Linux, memory is opened for reading only: `/proc/<pid>/mem` opened read-only. On Windows it
   reads through `ReadProcessMemory` and `VirtualQueryEx`, with handles that two libraries open. What
@@ -139,7 +144,8 @@ From the log MyOrbiter takes:
 
 The log's first 4 KB (which hold the game's command line, your user name and computer name) stay in
 memory to notice a new game session; they're never saved or sent. The log's location goes into
-MyOrbiter's own log with your home folder written `~`, so without your user name.
+MyOrbiter's own log with your home folder written `~`; your user name stays in it when a folder
+outside your home is named after you (`/run/media/<your name>/Games`).
 
 What is kept: every trade (partner, items, platinum) in your trade history, up to 2000; the names of
 players who whispered you, up to 300; and the sale and whisper notifications, with names, in the
@@ -190,7 +196,7 @@ platform (`Platform`), `Crossplay: true` and `Language: en`, except the item and
     read goes when a page next asks after the wait, so it can be later (Try now on Rivens asks
     at once; a trade's tries keep their own pace, above);
   - order books: when you open an item, price or list something, post a buy order, plan Sell spares
-    or reprice; every 10 minutes on PC, once your inventory is read, for cheap buys (up to 20 things
+    or reprice, or press Find seller on a build's missing mod or arcane; every 10 minutes on PC, once your inventory is read, for cheap buys (up to 20 things
     you're missing, plus one per price alert you set), while the Cheap parts and arcanes
     notification is on (off unless you turn it on), or Home's Cheap buys card is on and the window
     isn't hidden; and, if you turn on automatic checking or repricing, each of your listings' books every 5 minutes or the
@@ -218,8 +224,9 @@ platform (`Platform`), `Crossplay: true` and `Language: en`, except the item and
   again just before closing one; and after each change); your chats (every minute);
   before giving +rep, that player's reviews, to see whether you already gave one; and, if you
   choose a status, a second connection held while MyOrbiter is open, which sends it again every 2
-  minutes, puts it back if something else changes it, and switches "online in game" to online
-  while the game isn't running.
+  minutes (about every 4 seconds until warframe.market confirms or refuses it), puts it back if something else
+  changes it (at the third such change within 10 minutes, it leaves the status alone for 10
+  minutes), and switches "online in game" to online while the game isn't running.
 - **Changes** go out when you ask (list, change a price or quantity, hide or show, mark sold,
   remove one listing or all, reprice, post a buy order, apply a Sell spares plan, give +rep, put up,
   reprice or close a riven auction); when a trade in the game's log in the last half hour shows you
@@ -242,7 +249,13 @@ platform (`Platform`), `Crossplay: true` and `Language: en`, except the item and
   "too many requests", nothing more goes to it before the time its reply gives (Retry-After, in
   full; a minute when it gives none): a read or change that would wait more than 10 seconds isn't
   sent, and MyOrbiter says "warframe.market asked us to wait until" that time. A read turned away
-  is tried again only after that wait, at most twice; a change is never sent again on its own.
+  is tried again only after that wait, at most twice; a change turned away that way isn't
+  sent again by that request. Some features you turned on do try again later. A +rep that failed, for whatever reason, is tried again 15 minutes
+  later, while its trade is under 24 hours old (that player's reviews are read first, so one already
+  given isn't given twice). A last copy hidden on a whisper that couldn't be shown again is tried
+  again after the minutes you set, once an inventory read made since still has the copy.
+  Automatic repricing works the prices out anew at each check, and can send a change that failed before once an hour has passed. A new listing that
+  warframe.market refuses because a field is missing is sent again with that field, at most twice.
 
 TennoScope talks to warframe.market too, on its own clock (at least a third of a second between
 requests), naming itself `TennoScope/<version> (+https://github.com/Deftera186/tennoscope)` on its
@@ -278,10 +291,14 @@ web requests; its status connection sends no User-Agent.
   in a row are refused (the rest are left empty). When it doesn't answer, or leaves out fissures, Baro, Varzia, a cycle, the Sortie,
   Archon Hunt or bounties, MyOrbiter reads the game's own world state (`api.warframe.com`, then
   `content.warframe.com`) and WFCD's tables that name its places (four files on
-  `raw.githubusercontent.com`, kept a week).
+  `raw.githubusercontent.com`, kept a week; a copy that lacks the Sortie's bosses or the bounties'
+  names is read again at the next use).
 - **Drop tables**: `drops.warframestat.us` is asked whether they changed at start and every 3 hours,
   once the last successful check is 12 hours old (a failed check is tried again 3 hours later); the
-  tables and WFCD's relic list (`raw.githubusercontent.com`) are downloaded only when they changed.
+  tables and WFCD's relic list (`raw.githubusercontent.com`) are downloaded when they changed. The
+  relic list alone is also downloaded at such a check while it lacks a relic the tables drop (or
+  none of it was saved), and a saved copy of the tables without the newer parts (the bounties, the
+  Sortie) is read again whatever its age.
 - **Foundry recipes**: warframe-public-export-plus on `raw.githubusercontent.com`, three files, once
   a week (a failed download is tried again at the next start or 3 hours later).
 - **Last week's riven trades** for your platform: `www-static.warframe.com`, when you open Rivens,
@@ -409,7 +426,8 @@ it may keep, for one) is github.com's and wasn't audited. Technical details are
 included unless you untick them, and you can read them in full first: the version, commit and build
 date, channel, system and architecture, the page open, TennoScope's state, whether Full mode is on,
 and the last 50 lines of MyOrbiter's log, with sign-ins, e-mail and IP addresses, account ids,
-players' names and, once MyOrbiter has seen it, your user name on this computer (below) hidden.
+players' names (those MyOrbiter knows, the sellers in the notifications it keeps among them, and others
+by the shape of the lines that name them) and, once MyOrbiter has seen it, your user name on this computer (below) hidden.
 Paths are cleaned by their shape: the folder names in the paths of the
 shapes MyOrbiter recognises are hidden, wherever they point (`/mnt/[drive]/[folder]/Warframe/EE.log`).
 Those shapes are `/a/b`, `\a\b`, `~/a`, `~name/a`, `$HOME/a` and `%USERPROFILE%\a` (any variable),
@@ -706,8 +724,9 @@ by you, and offers it to the desktop again the next time *Allow screen capture* 
   to its closing bracket, on whatever line, or with none to the end of what is written; a bracket
   inside its strings not counted), whose key contains token,
   password, passwd, secret, cookie, session, nonce or jwt; and a Discord webhook address, its
-  slashes escaped (`\/`) or not. A secret written another way (`password: x` in plain text, a key such as `api_key`,
-  another site's webhook address) isn't caught (nothing MyOrbiter writes there is meant to hold one, though another player's chat line in a notification can), and your home folder is written `~` (so paths carry no user name). Its last lines leave your PC only in a bug report you paste into
+  slashes escaped (`\/`) or not (the lines that say you confirmed or turned down a webhook don't
+  give its id number). A secret written another way (`password: x` in plain text, a key such as `api_key`,
+  another site's webhook address) isn't caught (nothing MyOrbiter writes there is meant to hold one, though another player's chat line in a notification can), and your home folder is written `~`. Nothing else in a path is replaced in the log: a folder outside your home that is named after you, as a drive mounted at `/run/media/<your name>/Games`, keeps your user name there (a bug report made in the app hides it). Its last lines leave your PC only in a bug report you paste into
   GitHub (or copy and send another way).
 - Record timings (Settings, Logs; off unless you turn it on) writes how long clicks, page switches, opening and closing panels, scrolling, frames and MyOrbiter's own work take into that log each minute, and Copy timing report saves a `timings-<date>.txt` beside it (the ten newest kept): numbers, MyOrbiter's version, the system and its architecture, the web view's version, how frames reach the window (the rendering line) and the graphics card's maker, never a name or a price; it sends nothing.
 - Copy diagnostics (Settings, Developer options) puts a short text on the clipboard at your click
