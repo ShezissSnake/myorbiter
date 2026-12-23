@@ -1,8 +1,9 @@
 // Trades read from EE.log, turned into sales: you gave items and got only platinum back. Each item
 // is matched to your warframe.market listing for it, so MyOrbiter can mark that listing sold.
 import { findItem, type MarketIndex, type MarketItem, type MyOrder } from "./market";
-import { eraOfName, gearSetParts, type Model } from "./model";
+import { baseId, eraOfName, gearSetParts, type Model } from "./model";
 import { imprintSale, type ImprintNaming, type ImprintRaw } from "./imprints";
+import type { RivenRaw } from "./rivens";
 import type { Trade, TradeItem } from "./types";
 import type { Sale, TradeLogEntry } from "../backend";
 import { RETRY_PAST } from "./repRetry";
@@ -36,10 +37,11 @@ export interface TradeSale {
   /** A riven (the game's `RIVEN RANK` tag): never a listing's; its auction is decided apart (core/rivenSold.ts). */
   riven?: boolean;
   /**
-   * A riven named by its kind alone that the log doesn't tell apart: listed, but not surely the copy
-   * traded, or ranked, which no veiled one's listing is. No listing is closed, and the player is told.
+   * A riven named by its kind alone, with a veiled one of that kind listed, that isn't surely the
+   * copy listed. No listing is closed, and the player is told. "ranked": the log gives it a rank,
+   * which no veiled one's listing has, so Sold on the listing wouldn't take it for this sale.
    */
-  unsure?: true;
+  unsure?: "variant" | "ranked";
 }
 
 /** The market's imprints and the inventory's imprint rows, for `imprintSaleName`. */
@@ -52,8 +54,10 @@ export function imprintNaming(index: MarketIndex, rows: ImprintRaw[] | null): Im
 /**
  * The sales in a trade, or null when it wasn't one (you paid platinum, swapped items, or got
  * nothing). Platinum is shared out by your listing prices when every item was listed, else evenly.
+ * `m` and `rivens` (the unveiled ones): the last inventory read, which a veiled riven's listing is
+ * closed by (surelyUnrevealed); without it none is.
  */
-export function salesFromTrade(t: Trade, orders: MyOrder[], index: MarketIndex, m: Model | null = null, imprints: ImprintRaw[] | null = null): TradeSale[] | null {
+export function salesFromTrade(t: Trade, orders: MyOrder[], index: MarketIndex, m: Model | null = null, imprints: ImprintRaw[] | null = null, rivens: RivenRaw[] | null = null): TradeSale[] | null {
   if (t.platinum_received <= 0 || t.received.length > 0 || !t.offered.length || t.platinum_offered > 0) return null;
   const listed = (name: string) => {
     const it = findItem(index, name, null);
@@ -72,7 +76,9 @@ export function salesFromTrade(t: Trade, orders: MyOrder[], index: MarketIndex, 
     // What one copy went for is known only when the trade was this item alone: it picks between
     // several listings of it at different prices (listingFor).
     const paidEach = folded.length === 1 ? t.platinum_received / x.count : null;
-    const order = it && (!imprint || imprint.by === "inventory") ? listingFor(it, x.rank, subtype, orders, paidEach) : null;
+    // Every copy of that kind in the trade counts, on whichever line.
+    const told = !it || !isVeiledRiven(it.name) || surelyUnrevealed(it.name, folded.reduce((n, y) => n + (!y.riven && tradedName(y.name, y.rank) === tradedName(x.name, x.rank) ? y.count : 0), 0), t.at, m, rivens);
+    const order = it && told && (!imprint || imprint.by === "inventory") ? listingFor(it, x.rank, subtype, orders, paidEach) : null;
     // The log can write "RANK 0" on a veiled riven; warframe.market gives it no ranks: logged with none.
     const rank = it && isVeiledRiven(it.name) ? null : x.rank;
     return { name: it?.name ?? x.name, rank, count: x.count, subtype, platinumEach: 0, order, ...(x.riven ? { riven: true } : {}) };
@@ -91,8 +97,33 @@ export function salesFromTrade(t: Trade, orders: MyOrder[], index: MarketIndex, 
     const asked = sales.reduce((n, s) => n + s.order!.platinum * s.count, 0);
     if (t.platinum_received * 2 < asked || t.platinum_received > asked * 2) for (const s of sales) s.order = null;
   }
-  for (const s of sales) if (!s.riven && !s.order && (isVeiledRiven(s.name) ? listed(s.name) : isRivenKind(s.name) && !!s.rank)) s.unsure = true;
+  for (const s of sales) {
+    if (s.riven || s.order) continue;
+    if (isVeiledRiven(s.name)) {
+      if (listed(s.name)) s.unsure = "variant";
+    } else if (isRivenKind(s.name) && s.rank && listed(tradedName(s.name))) s.unsure = "ranked";
+  }
   return sales;
+}
+
+/**
+ * Whether `count` copies of a veiled riven traded at `at` (unix seconds) were surely unrevealed ones.
+ * The log doesn't say, but the last inventory read can: read before the trade, it holds that many
+ * unrevealed ones of the kind and no revealed one. Unrevealed ones are held under
+ * `/Randomized/Raw…`; revealed and unveiled ones share the kind's other `/Randomized/` path, so the
+ * copies there beyond the unveiled ones (`rivens`) are revealed. A read from after the trade no
+ * longer holds the copy sold, so it can't tell. One revealed or got since the read isn't seen.
+ */
+export function surelyUnrevealed(marketName: string, count: number, at: number | null, m: Model | null, rivens: RivenRaw[] | null): boolean {
+  if (!m?.observedAt || !at || +m.observedAt >= at * 1000) return false;
+  const rows = (m.inventoryByName.get(marketName.replace(/ \(Veiled\)$/i, "")) ?? []).filter((r) => r.item_id.includes("/Randomized/"));
+  const isRaw = (r: { item_id: string }) => r.item_id.includes("/Randomized/Raw");
+  const copies = (list: typeof rows) => list.reduce((n, r) => n + r.quantity, 0);
+  if (copies(rows.filter(isRaw)) < count) return false;
+  const rest = rows.filter((r) => !isRaw(r));
+  if (!copies(rest)) return true;
+  const paths = new Set(rest.map((r) => baseId(r.item_id)));
+  return !!rivens && copies(rest) <= rivens.filter((r) => paths.has(r.type)).length;
 }
 
 /**
@@ -165,7 +196,7 @@ export function listingFor(it: MarketItem, rank: number | null, subtype: string 
     const def = it.subtypes[0];
     const first = mine.filter((o) => (o.subtype ?? def) === def);
     // A veiled riven's (its challenge unrevealed or revealed) are both sold: with a listing of the
-    // second one too, it isn't known which was traded.
+    // second one too, none is closed (surelyUnrevealed has the inventory's word on what was sold).
     mine = isVeiledRiven(it.name) && first.length < mine.length ? [] : first;
   }
   if (new Set(mine.map((o) => o.platinum)).size > 1) mine = paidEach == null ? [] : mine.filter((o) => o.platinum === paidEach);
@@ -333,7 +364,7 @@ export async function markTrades(trades: Trade[], session: number | null, io: Tr
             // Whole platinum each, adding up to the line's share (linePriced): the first carries the marking.
             const priced = linePriced(sale, s.extra);
             io.setSales([...priced, ...io.sales()].slice(0, 2000));
-            lines.push({ name: s.name, rank: s.rank, count: s.count, outcome: s.riven ? "riven" : s.unsure ? "unsure" : "not listed" });
+            lines.push({ name: s.name, rank: s.rank, count: s.count, outcome: s.riven ? "riven" : s.unsure === "ranked" ? "unsure ranked" : s.unsure ? "unsure" : "not listed" });
             if (s.order) toMark.push({ line: lines.length - 1, s, left: placed.left, at, logged: priced[0] });
             else done++;
           }

@@ -1803,7 +1803,7 @@
           tradesHandling.delete(key);
           settings.market.tradesSeen = keepSeen([key], settings.market.tradesSeen, 300, session == null ? "?" : String(session));
         },
-        salesOf: (t) => salesFromTrade(t, mkt.orders, mkt.index, model, settings.game.imprints),
+        salesOf: (t) => salesFromTrade(t, mkt.orders, mkt.index, model, settings.game.imprints, settings.game.rivens),
         orders: () => mkt.orders,
         sold: (o, n, failed) => mkt.sold(o, n, { quiet: true, failed }),
         outcome: saleOutcome,
