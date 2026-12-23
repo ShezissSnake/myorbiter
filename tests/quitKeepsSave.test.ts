@@ -154,6 +154,23 @@ test("a change made while a quit waits for the save before it is saved too", asy
   assert.deepEqual(asked, ["save", "save", "quit"]);
 });
 
+test("two waiting for the same save: a change one of them saves is waited for by the other too", async () => {
+  await writing("sales");
+  const first = flushSettings();
+  let answer: boolean | null = null;
+  const second = flushSettings().then((ok) => (answer = ok));
+  await settle();
+  saveSettings(on("market"));
+  saves[0].done();
+  await settle();
+  assert.deepEqual(tabs(), ["sales", "market"], "saved once");
+  assert.equal(answer, null, "no answer while it is being written");
+  saves[1].done();
+  assert.equal(await first, true);
+  await second;
+  assert.equal(answer, true);
+});
+
 test("a save that never ends holds a quit no longer than the cap", async () => {
   await writing("sales");
   const end = Date.now() + LEAVE_CAP;

@@ -1363,9 +1363,11 @@ export async function flushSettings(): Promise<boolean> {
   const get = pendingSave;
   pendingSave = null;
   if (!get) {
+    const was = writing;
     const onDisk = await written();
-    // Changed meanwhile, or that save failed and is to be tried again: saved now, not on its timer.
-    if (pendingSave) return flushSettings();
+    // Changed meanwhile, or that save failed and is to be tried again: saved now, not on its timer,
+    // or waited for when another caller has handed it over already.
+    if (pendingSave || writing !== was) return flushSettings();
     return onDisk && loadFailed == null && !saveFailed;
   }
   // Your saved settings couldn't be read: saving now would replace them (sales, floors) with these.
