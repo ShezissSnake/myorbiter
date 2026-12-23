@@ -175,6 +175,7 @@ test("Home names each part of the world state it couldn't read, where that part 
     nightwave: { activeChallenges: [] } as unknown as Live["nightwave"], steelPath: { currentReward: { name: "Umbra Forma", cost: 150 } } as unknown as Live["steelPath"],
     duviriCycle: { choices: [] } as unknown as Live["duviriCycle"],
     cycles: [{ key: "zariman", state: "corpus", expiry: "2099-01-01T00:00:00Z" }, { key: "duviri", state: "joy", expiry: "2099-01-01T00:00:00Z" }],
+    archimedeas: [], calendar: {} as Live["calendar"], descendia: {} as Live["descendia"],
   });
   assert.deepEqual(unreadParts(all, read(T0)), { needs: [], today: [], events: [], clocks: [] }, "everything read");
   assert.deepEqual(unreadParts({ ...all, nightwave: null }, read(T0)).today, ["Nightwave"], "Nightwave alone missing");
@@ -184,7 +185,7 @@ test("Home names each part of the world state it couldn't read, where that part 
 
 test("Worth doing today's parts that ended (Darvo's deal at its rollover) aren't called unreadable", () => {
   const l = pruneLive(live({ darvo: { item: "Lato", originalPrice: 10, salePrice: 5, expiry: new Date(T0 - MIN).toISOString() } }), T0);
-  const today = unreadParts({ ...l, nightwave: { activeChallenges: [] } as unknown as Live["nightwave"], steelPath: {} as Live["steelPath"], duviriCycle: {} as Live["duviriCycle"] }, read(T0 - 2 * MIN)).today;
+  const today = unreadParts({ ...l, nightwave: { activeChallenges: [] } as unknown as Live["nightwave"], steelPath: {} as Live["steelPath"], duviriCycle: {} as Live["duviriCycle"], archimedeas: [], calendar: {} as Live["calendar"], descendia: {} as Live["descendia"] }, read(T0 - 2 * MIN)).today;
   assert.deepEqual(today, ["Darvo's deal"]);
   assert.equal(notInWorld(today), "Darvo's deal isn't in the worldstate right now.");
   assert.equal(notInWorld(["Darvo's deal", "Nightwave"]), "Darvo's deal and Nightwave aren't in the worldstate right now.");

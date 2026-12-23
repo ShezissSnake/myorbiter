@@ -537,7 +537,7 @@ demo's files hold no settings: the pictures and the sweep put the demo's saved b
 | Files and flags shared with TennoScope | `src-tauri/src/bridge.rs`, `companion.rs`, `tennoscope/ORBITER.md` |
 | warframe.market pacing or sign-in | `src-tauri/src/market.rs` |
 | Status on warframe.market, the live feed | `presence.rs`, `feed.rs`, `src/lib/marketStore.svelte.ts` |
-| Fissures, Baro, Varzia | `fissures.rs`, `lib.rs` (`worldstate`), `core/types.ts` (`Live`); what a new read keeps of the last one, and what a kept read drops at its end: `core/live.ts` (`mergeLive`, `pruneLive`, `restoreLive`, called by `App.svelte`; `backend.ts` re-exports them, and `loadLive` there reads Baro's and Varzia's stock with its `baroOf` and `stockOf`) |
+| Fissures, Baro, Varzia, and what the game's own file fills in when api.warframestat.us doesn't answer | `fissures.rs`, `lib.rs` (`worldstate`, `fill_from_game`), `core/types.ts` (`Live`); what a new read keeps of the last one, and what a kept read drops at its end: `core/live.ts` (`mergeLive`, `pruneLive`, `restoreLive`, called by `App.svelte`; `backend.ts` re-exports them, and `loadLive` there reads Baro's and Varzia's stock with its `baroOf` and `stockOf`) |
 | A modular item's parts, numbers and what it still takes (Modular) | `src/lib/tabs/Modular.svelte`, `core/modularPlan.ts`; the numbers and part tables in `core/recipes.ts`, the families in `core/modular.ts`, the resource totals as in `core/buildPlan.ts` |
 | Relic and recipe data; item pictures (the `img://` scheme) | `relicdata.rs`, `recipes.rs`, `core/relicData.ts`, `core/recipes.ts`; `images.rs` |
 | Where a setting lives, or a new one | `Settings` in `src/lib/backend.ts`, `persist.svelte.ts` |

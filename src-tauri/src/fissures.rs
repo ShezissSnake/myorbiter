@@ -1,4 +1,5 @@
-//! Void fissures, Baro, Varzia, the Sortie, bounties and the open worlds' clocks straight from the game's own worldstate (api.warframe.com), for when
+//! Void fissures, Baro, Varzia, the Sortie, bounties, the open worlds' clocks, invasions, Darvo's
+//! deal, Nightwave, the Circuit's week and events straight from the game's own worldstate (api.warframe.com), for when
 //! api.warframestat.us can't answer: it was down for hours on 1 Nov 2026 ("WorldState Not
 //! Found"), and Home then showed no fissures at all. The game's file names nodes and mission types
 //! by their internal ids ("SolNode125", "MT_DEFENSE"); WFCD's node and mission-type tables turn
@@ -35,8 +36,8 @@ fn tables_with(dir: &Path, get: impl Fn(&str) -> Result<Value, String>) -> Resul
     let cached: Option<Value> = fs::read(&path).ok().and_then(|b| serde_json::from_slice(&b).ok());
     if let Some(c) = &cached {
         // A copy saved without the sortie table or the bounty names (they failed to download, or
-        // it's from before bounties were read) is read again next time.
-        if fresh(c["at"].as_u64().unwrap_or(0), now(), TABLES_FRESH) && c["sorties"]["bosses"].is_object() && c["jobs"].is_object() {
+        // it's from before bounties, or the other names, were read) is read again next time.
+        if fresh(c["at"].as_u64().unwrap_or(0), now(), TABLES_FRESH) && c["sorties"]["bosses"].is_object() && c["jobs"].is_object() && c["names"].is_object() {
             return Ok(c.clone());
         }
     }
@@ -52,10 +53,13 @@ fn tables_with(dir: &Path, get: impl Fn(&str) -> Result<Value, String>) -> Resul
             let kept = |part: &str| cached.as_ref().map(|c| c[part].clone()).filter(Value::is_object);
             let sorties = get(SORTIES).ok();
             let sorties = sorties.clone().filter(|s| s["bosses"].as_object().is_some_and(|b| !b.is_empty())).or_else(|| kept("sorties")).or(sorties).unwrap_or_else(|| json!({}));
-            // Only the bounties' names are kept from the (large) language table.
-            let jobs = get(LANGUAGES).ok().map(|l| job_names(&l));
-            let jobs = jobs.clone().filter(|j| j.as_object().is_some_and(|o| !o.is_empty())).or_else(|| kept("jobs")).or(jobs).unwrap_or(Value::Null);
-            let v = json!({ "at": now(), "nodes": nodes, "missions": missions, "sorties": sorties, "jobs": jobs });
+            // The bounties' names from the language table, and apart from them everything else's.
+            let languages = get(LANGUAGES).ok();
+            let part = |read: Option<Value>, name: &str| read.clone().filter(|j| j.as_object().is_some_and(|o| !o.is_empty())).or_else(|| kept(name)).or(read).unwrap_or(Value::Null);
+            let jobs = part(languages.as_ref().map(job_names), "jobs");
+            let names = part(languages.as_ref().map(other_names), "names");
+            let tasks = part(languages.as_ref().map(task_words), "tasks");
+            let v = json!({ "at": now(), "nodes": nodes, "missions": missions, "sorties": sorties, "jobs": jobs, "names": names, "tasks": tasks });
             let _ = fs::create_dir_all(dir);
             let _ = crate::write_atomic(&path, &serde_json::to_vec(&v).unwrap_or_default(), false);
             Ok(v)
@@ -88,6 +92,31 @@ fn job_names(languages: &Value) -> Value {
         .filter_map(|(k, v)| Some((k.clone(), json!(v["value"].as_str()?))))
         .collect();
     Value::Object(names)
+}
+
+/// Everything else's names from WFCD's language table (rewards, Darvo's items, Nightwave's
+/// challenges, events), by their lowercased path.
+fn other_names(languages: &Value) -> Value {
+    by_path(languages, "value", |k| !k.contains("/jobs/"))
+}
+
+/// What each Nightwave challenge asks for, by its lowercased path.
+fn task_words(languages: &Value) -> Value {
+    by_path(languages, "desc", |k| k.contains("/challenges/seasons/"))
+}
+
+/// One field of the language table by lowercased path. Some of its keys keep their capitals; where
+/// it has a path both ways, the lowercase one is what the API goes by.
+fn by_path(languages: &Value, field: &str, wanted: impl Fn(&str) -> bool) -> Value {
+    let mut out = Map::new();
+    for (k, v) in languages.as_object().into_iter().flatten() {
+        let low = k.to_lowercase();
+        let Some(text) = v[field].as_str().filter(|_| wanted(&low)) else { continue };
+        if low == *k || !out.contains_key(&low) {
+            out.insert(low, json!(text));
+        }
+    }
+    Value::Object(out)
 }
 
 /// `{"$date": {"$numberLong": "1700000000000"}}` (or a plain number) as milliseconds.
@@ -201,18 +230,198 @@ fn cycles(ws: &Value, now_ms: i64) -> Map<String, Value> {
     out
 }
 
-/// What the game's own worldstate gives for the parts api.warframestat.us couldn't: fissures,
-/// Baro, Varzia and the open worlds' clocks, by the API's names.
+/// What the game's own worldstate gives for the parts api.warframestat.us couldn't, by the API's names.
 pub fn from_game(dir: &Path) -> Result<Map<String, Value>, String> {
     let t = tables(dir)?;
     let ws = get(WORLDSTATE[0]).or_else(|_| get(WORLDSTATE[1]))?;
-    let mut p = parts(&ws, &t["nodes"], &t["missions"], (now() * 1000) as i64);
-    p.extend(sorties(&ws, &t["nodes"], &t["missions"], &t["sorties"]));
-    let bounties = syndicates(&ws, &t["jobs"], (now() * 1000) as i64);
+    Ok(read(&ws, &t, (now() * 1000) as i64))
+}
+
+/// `from_game`, of the file `ws` and WFCD's tables `t`.
+fn read(ws: &Value, t: &Value, now_ms: i64) -> Map<String, Value> {
+    let mut p = parts(ws, &t["nodes"], &t["missions"], now_ms);
+    p.extend(sorties(ws, &t["nodes"], &t["missions"], &t["sorties"]));
+    let bounties = syndicates(ws, &t["jobs"], now_ms);
     if !bounties.is_empty() {
         p.insert("syndicateMissions".into(), Value::Array(bounties));
     }
-    Ok(p)
+    if let Some(c) = circuit(ws, now_ms) {
+        p.insert("duviriCycle".into(), c);
+    }
+    // The file names rewards, items and challenges by path only. Without WFCD's names for them
+    // these parts stay unread, rather than shown under a name made from the path.
+    if t["names"].is_object() {
+        let named = [
+            ("invasions", invasions(ws, t)),
+            ("dailyDeals", daily_deals(ws, t, now_ms)),
+            ("nightwave", nightwave(ws, t, now_ms)),
+            ("events", events(ws, t, now_ms)),
+        ];
+        p.extend(named.into_iter().filter_map(|(k, v)| Some((k.to_string(), v?))));
+    }
+    p
+}
+
+/// Begun, and not over yet.
+fn running(x: &Value, now_ms: i64) -> bool {
+    millis(&x["Expiry"]).is_some_and(|e| e > now_ms) && millis(&x["Activation"]).map_or(true, |a| a <= now_ms)
+}
+
+/// A list of the game's file, each entry as `read` gives it. None when the file has no such list, or
+/// when it has entries and none of them reads (another layout): that is unread, not "none now".
+fn list(raw: &Value, read: impl Fn(&Value) -> Option<Value>) -> Option<Vec<Value>> {
+    let raw = raw.as_array()?;
+    let out: Vec<Value> = raw.iter().filter_map(read).collect();
+    (raw.is_empty() || !out.is_empty()).then_some(out)
+}
+
+/// The name WFCD's table has for a path (`names`).
+fn known<'a>(t: &'a Value, path: &str) -> Option<&'a str> {
+    t["names"][path.to_lowercase()].as_str()
+}
+
+/// A path's name; one the table lacks (new in the game) by the end of its path, in words, as the
+/// API does it.
+fn name_of(t: &Value, path: &str) -> String {
+    known(t, path).map_or_else(|| words(path.rsplit('/').next().unwrap_or(path)), str::to_string)
+}
+
+fn node_name(t: &Value, node: &str) -> String {
+    t["nodes"][node]["value"].as_str().unwrap_or(node).to_string()
+}
+
+/// WFCD's names for the factions that fight invasions; another keeps the game's own key, as in the API.
+fn faction(key: &str) -> &str {
+    match key {
+        "FC_GRINEER" => "Grineer",
+        "FC_CORPUS" => "Corpus",
+        "FC_INFESTATION" => "Infested",
+        _ => key,
+    }
+}
+
+/// A reward in the API's shape (its `items` counted once each); None when it pays nothing.
+fn reward(r: &Value, t: &Value) -> Option<Value> {
+    let one = |path: &str, count: u64| json!({ "uniqueName": path, "type": name_of(t, path), "count": count });
+    let items: Vec<&str> = r["items"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
+    let mut counted: Vec<Value> = items.iter().map(|p| one(p, 1)).collect();
+    counted.extend(r["countedItems"].as_array().into_iter().flatten().filter_map(|c| Some(one(c["ItemType"].as_str()?, c["ItemCount"].as_u64().unwrap_or(1)))));
+    let credits = r["credits"].as_u64().unwrap_or(0);
+    let names: Vec<String> = items.iter().map(|p| name_of(t, p)).collect();
+    (!counted.is_empty() || credits > 0).then(|| json!({ "items": names, "countedItems": counted, "credits": credits }))
+}
+
+/// The invasions in the API's shape. `Count` runs from -`Goal` (the defenders won) to `Goal` (the
+/// attackers did), starting at 0; the API gives the attackers' share of that way, and against the
+/// Infested what is left of theirs.
+fn invasions(ws: &Value, t: &Value) -> Option<Value> {
+    let out = list(&ws["Invasions"], |i| {
+        let id = i["_id"]["$oid"].as_str()?;
+        let node = i["Node"].as_str()?;
+        // Each side's `MissionInfo` names who is fought when helping it: the other side.
+        let side = |own: &str, foe: &str| i[foe]["faction"].as_str().or_else(|| i[own].as_str());
+        let attacker = side("Faction", "DefenderMissionInfo");
+        let defender = side("DefenderFaction", "AttackerMissionInfo");
+        let infested = attacker == Some("FC_INFESTATION");
+        let (count, goal) = (i["Count"].as_f64(), i["Goal"].as_f64().filter(|g| *g > 0.0));
+        let completion = count.zip(goal).map(|(c, g)| (1.0 + c / g) * if infested { 100.0 } else { 50.0 });
+        Some(json!({
+            "id": id,
+            "node": node_name(t, node),
+            "desc": i["LocTag"].as_str().map(|d| name_of(t, d)),
+            "activation": millis(&i["Activation"]).map(iso),
+            "completed": i["Completed"].as_bool().unwrap_or(false),
+            "completion": completion,
+            "vsInfestation": infested,
+            "attacker": { "faction": attacker.map(faction), "reward": reward(&i["AttackerReward"], t) },
+            "defender": { "faction": defender.map(faction), "reward": reward(&i["DefenderReward"], t) },
+        }))
+    })?;
+    Some(Value::Array(out))
+}
+
+/// Darvo's deal running now, in the API's shape.
+fn daily_deals(ws: &Value, t: &Value, now_ms: i64) -> Option<Value> {
+    let out = list(&ws["DailyDeals"], |d| {
+        let path = d["StoreItem"].as_str().filter(|_| running(d, now_ms))?;
+        Some(json!({
+            "item": name_of(t, path),
+            "uniqueName": path,
+            "activation": millis(&d["Activation"]).map(iso),
+            "expiry": iso(millis(&d["Expiry"])?),
+            "originalPrice": d["OriginalPrice"].as_u64()?,
+            "salePrice": d["SalePrice"].as_u64()?,
+            "discount": d["Discount"].as_u64(),
+            "total": d["AmountTotal"].as_u64(),
+            "sold": d["AmountSold"].as_u64(),
+        }))
+    })?;
+    Some(Value::Array(out))
+}
+
+/// Nightwave's challenges in the API's shape, with the standing it works out for each: 1,000 a day's,
+/// 4,500 a week's, 7,000 an elite week's.
+fn nightwave(ws: &Value, t: &Value, now_ms: i64) -> Option<Value> {
+    let s = Some(&ws["SeasonInfo"]).filter(|s| running(s, now_ms))?;
+    let challenges = list(&s["ActiveChallenges"], |c| {
+        let path = c["Challenge"].as_str()?;
+        let daily = c["Daily"].as_bool().unwrap_or(false);
+        let elite = path.to_lowercase().contains("hard");
+        Some(json!({
+            "id": c["_id"]["$oid"].as_str().unwrap_or(path),
+            "title": name_of(t, path),
+            // What a challenge the table lacks asks for isn't known: nothing is said of it.
+            "desc": t["tasks"][path.to_lowercase()].as_str().unwrap_or(""),
+            "reputation": 1000 + if daily { 0 } else { 3500 } + if elite { 2500 } else { 0 },
+            "isDaily": daily,
+            "isElite": elite,
+            "activation": millis(&c["Activation"]).map(iso),
+            "expiry": iso(millis(&c["Expiry"])?),
+        }))
+    })?;
+    Some(json!({ "activation": millis(&s["Activation"]).map(iso), "expiry": iso(millis(&s["Expiry"])?), "season": s["Season"], "phase": s["Phase"], "activeChallenges": challenges }))
+}
+
+/// The Circuit's picks this week, in the shape of the API's Duviri cycle. Without a `state`: the
+/// file has the week, not Duviri's mood, so there is no clock to draw from it.
+fn circuit(ws: &Value, now_ms: i64) -> Option<Value> {
+    let week = ws["EndlessXpSchedule"].as_array()?.iter().find(|w| running(w, now_ms))?;
+    let choices = list(&week["CategoryChoices"], |c| {
+        let key = c["Category"].as_str()?;
+        let category = match key {
+            "EXC_NORMAL" => "normal",
+            "EXC_HARD" => "hard",
+            _ => return None,
+        };
+        Some(json!({ "category": category, "categoryKey": key, "choices": c["Choices"].as_array()? }))
+    })
+    .filter(|c| !c.is_empty())?;
+    Some(json!({ "activation": iso(millis(&week["Activation"])?), "expiry": iso(millis(&week["Expiry"])?), "choices": choices }))
+}
+
+/// Events (the file's `Goals`; its `Events` are the news) not over yet, in the API's shape.
+fn events(ws: &Value, t: &Value, now_ms: i64) -> Option<Value> {
+    let mut out = list(&ws["Goals"], |g| {
+        // Every reward the entry has, whatever it's for ("Reward", "BonusReward"…).
+        let rewards: Vec<Value> = g.as_object()?.iter().filter(|(k, _)| k.to_lowercase().contains("reward")).filter_map(|(_, r)| reward(r, t)).filter(|r| r["countedItems"].as_array().is_some_and(|c| !c.is_empty())).collect();
+        let steps: Vec<Value> = g["InterimRewards"].as_array().into_iter().flatten().enumerate().map(|(i, r)| json!({ "goal": g["InterimGoals"][i].as_i64(), "reward": reward(r, t) })).collect();
+        Some(json!({
+            "id": g["_id"]["$oid"].as_str()?,
+            "description": name_of(t, g["Desc"].as_str()?),
+            // Without words for it, nothing is said rather than its key.
+            "tooltip": g["ToolTip"].as_str().and_then(|x| known(t, x)),
+            "node": g["Node"].as_str().map(|n| node_name(t, n)),
+            "activation": millis(&g["Activation"]).map(iso),
+            "expiry": iso(millis(&g["Expiry"])?),
+            "maximumScore": g["Goal"].as_i64(),
+            "currentScore": g["Count"].as_i64(),
+            "rewards": rewards,
+            "interimSteps": steps,
+        }))
+    })?;
+    let now = iso(now_ms);
+    out.retain(|e| e["expiry"].as_str().is_some_and(|x| x > now.as_str()));
+    Some(Value::Array(out))
 }
 
 /// A syndicate's bounties running now. The game's file also lists the next rotation ahead of time
@@ -222,7 +431,7 @@ fn current<'a>(ws: &'a Value, tag: &str, now_ms: i64) -> Option<&'a Value> {
         .as_array()
         .into_iter()
         .flatten()
-        .filter(|m| m["Tag"] == tag && millis(&m["Expiry"]).is_some_and(|e| e > now_ms) && millis(&m["Activation"]).map_or(true, |a| a <= now_ms))
+        .filter(|m| m["Tag"] == tag && running(m, now_ms))
         .min_by_key(|m| millis(&m["Expiry"]))
 }
 
@@ -236,11 +445,33 @@ const SYNDICATES: [(&str, &str); 6] = [
     ("HexSyndicate", "The Hex"),
 ];
 
+/// Logs the syndicates with bounties MyOrbiter has no place for, once per change.
+fn log_new(tags: Vec<String>) {
+    static LAST: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+    let Ok(mut last) = LAST.lock() else { return };
+    if *last == tags {
+        return;
+    }
+    if !tags.is_empty() {
+        log::info!(target: "myorbiter::app", "worldstate: bounties from a syndicate MyOrbiter doesn't know yet: {}", tags.join(", "));
+    }
+    *last = tags;
+}
+
 /// The open worlds' bounties in the API's shape, without the reward pools: those come from the drop
-/// tables by level (as the API itself does), on the page.
+/// tables by level (as the API itself does), on the page. A syndicate the game adds comes after the
+/// known ones under its own tag, as in the API, once it has bounties.
 fn syndicates(ws: &Value, jobs: &Value, now_ms: i64) -> Vec<Value> {
+    let mut places: Vec<(&str, &str)> = SYNDICATES.to_vec();
+    for m in ws["SyndicateMissions"].as_array().into_iter().flatten() {
+        let Some(tag) = m["Tag"].as_str().filter(|t| !places.iter().any(|(k, _)| k == t)) else { continue };
+        if current(ws, tag, now_ms).is_some_and(|m| m["Jobs"].as_array().is_some_and(|j| !j.is_empty())) {
+            places.push((tag, tag));
+        }
+    }
+    log_new(places[SYNDICATES.len()..].iter().map(|(tag, _)| tag.to_string()).collect());
     let mut out = Vec::new();
-    for (tag, name) in SYNDICATES {
+    for (tag, name) in places {
         let Some(m) = current(ws, tag, now_ms) else { continue };
         let Some(expiry) = millis(&m["Expiry"]) else { continue };
         let list: Vec<Value> = m["Jobs"]
@@ -347,7 +578,7 @@ mod tests {
     fn tables_stamped_ahead_of_the_clock_are_not_fresh() {
         let dir = scratch("ahead");
         // Saved while the clock ran an hour ahead, then set right: read again now, not in a week and an hour.
-        let ahead = json!({ "at": now() + 3600, "nodes": { "SolNode1": { "value": "Old Node" } }, "missions": {}, "sorties": { "bosses": {} }, "jobs": {} });
+        let ahead = json!({ "at": now() + 3600, "nodes": { "SolNode1": { "value": "Old Node" } }, "missions": {}, "sorties": { "bosses": {} }, "jobs": {}, "names": {} });
         fs::write(dir.join(TABLES), serde_json::to_vec(&ahead).unwrap()).unwrap();
         let asked = std::cell::RefCell::new(Vec::new());
         let t = tables_with(&dir, downloads(&[], &asked)).unwrap();
@@ -376,7 +607,7 @@ mod tests {
         let dir = scratch("partial");
         // A whole copy, a week and a day old: due to be read again.
         let old = json!({ "at": now() - 8 * 24 * 3600, "nodes": { "SolNode1": { "value": "Old Node" } }, "missions": {},
-                          "sorties": { "bosses": { "SORTIE_BOSS_OLD": { "name": "Old Boss" } } }, "jobs": { "/old/jobs/oldjob": "Old Job" } });
+                          "sorties": { "bosses": { "SORTIE_BOSS_OLD": { "name": "Old Boss" } } }, "jobs": { "/old/jobs/oldjob": "Old Job" }, "names": { "/old/item": "Old Item" } });
         fs::write(dir.join(TABLES), serde_json::to_vec(&old).unwrap()).unwrap();
         let asked = std::cell::RefCell::new(Vec::new());
         // The sortie table fails: its part is carried over, the rest is new.
@@ -417,7 +648,7 @@ mod tests {
     /// A whole copy a week and a day old: due to be read again.
     fn old_copy() -> Value {
         json!({ "at": now() - 8 * 24 * 3600, "nodes": { "SolNode1": { "value": "Old Node" } }, "missions": { "MT_DEFENSE": { "value": "Defense" } },
-                "sorties": { "bosses": { "SORTIE_BOSS_OLD": { "name": "Old Boss" } } }, "jobs": { "/old/jobs/oldjob": "Old Job" } })
+                "sorties": { "bosses": { "SORTIE_BOSS_OLD": { "name": "Old Boss" } } }, "jobs": { "/old/jobs/oldjob": "Old Job" }, "names": { "/old/item": "Old Item" } })
     }
 
     /// The node or mission-type table answers with nothing usable (empty, a list, an error object):
@@ -598,5 +829,188 @@ mod tests {
         assert_eq!(fs[0]["expiry"], "2026-11-01T01:40:00.000Z");
         assert_eq!((fs[1]["id"].as_str(), fs[1]["tier"].as_str(), fs[1]["tierNum"].as_u64()), (Some("x"), Some("VoidT9"), Some(0)));
         assert_eq!((fs[2]["missionType"].as_str(), fs[2]["isStorm"].as_bool(), fs[2]["tier"].as_str()), (Some("Skirmish"), Some(true), Some("Lith")));
+    }
+
+    /// A time as the game's file writes it.
+    fn at(ms: i64) -> Value {
+        json!({ "$date": { "$numberLong": ms.to_string() } })
+    }
+
+    const HOUR: i64 = 3_600_000;
+    /// 2026-11-04 12:00 UTC, a Wednesday; its week began on Monday the 2nd.
+    const NOON: i64 = 1_793_793_600_000;
+    const MONDAY: i64 = 1_793_577_600_000;
+
+    /// WFCD's tables as `tables_with` keeps them, from a made-up language table.
+    fn made_up_tables() -> Value {
+        let dir = scratch("made-up");
+        let asked = std::cell::RefCell::new(Vec::new());
+        let languages = json!({
+            "/lotus/language/menu/examplesiege": { "value": "Example Siege" },
+            "/lotus/types/recipes/weapons/weaponparts/examplestock": { "value": "Example Stock" },
+            "/lotus/types/items/research/examplecomponent": { "value": "Fieldthing" },
+            "/lotus/storeitems/weapons/tenno/pistol/examplepistol": { "value": "Example Vandal" },
+            "/lotus/types/challenges/seasons/daily/seasondailyexample": { "value": "Swift Example", "desc": "Do 5 examples" },
+            // Some of WFCD's keys keep their capitals.
+            "/Lotus/Types/Challenges/Seasons/WeeklyHard/SeasonWeeklyHardExample": { "value": "Example Expert", "desc": "Do 500 examples" },
+            "/lotus/language/g1quests/exampleeventname": { "value": "Operation: Example" },
+            "/lotus/language/g1quests/exampleeventdesc": { "value": "Hold the example" }
+        });
+        let t = tables_with(&dir, answering(LANGUAGES, languages, &asked)).unwrap();
+        let _ = fs::remove_dir_all(dir);
+        t
+    }
+
+    #[test]
+    fn invasions_from_the_game() {
+        let ws = json!({ "Invasions": [
+            { "_id": { "$oid": "inv1" }, "Faction": "FC_CORPUS", "DefenderFaction": "FC_GRINEER", "Node": "SolNode1", "Count": -250, "Goal": 1000, "Completed": false,
+              "LocTag": "/Lotus/Language/Menu/ExampleSiege", "Activation": at(NOON - HOUR),
+              "AttackerReward": { "countedItems": [{ "ItemType": "/Lotus/Types/Recipes/Weapons/WeaponParts/ExampleStock", "ItemCount": 1 }] }, "AttackerMissionInfo": { "faction": "FC_GRINEER" },
+              "DefenderReward": { "countedItems": [{ "ItemType": "/Lotus/Types/Items/Research/ExampleComponent", "ItemCount": 3 }] }, "DefenderMissionInfo": { "faction": "FC_CORPUS" } },
+            { "_id": { "$oid": "inv2" }, "Faction": "FC_INFESTATION", "DefenderFaction": "FC_CORPUS", "Node": "SolNodeNew", "Count": -400, "Goal": 1000, "Completed": false,
+              "AttackerReward": [], "AttackerMissionInfo": { "faction": "FC_CORPUS" },
+              "DefenderReward": { "countedItems": [{ "ItemType": "/Lotus/Types/Recipes/Weapons/BrandNewBlueprint", "ItemCount": 1 }] }, "DefenderMissionInfo": { "faction": "FC_INFESTATION" } },
+            { "_id": { "$oid": "inv3" }, "Faction": "FC_GRINEER", "DefenderFaction": "FC_CORPUS", "Node": "SolNode1", "Count": 1001, "Goal": 1000, "Completed": true }
+        ] });
+        let p = read(&ws, &made_up_tables(), NOON);
+        let inv = &p.get("invasions").expect("read")[0];
+        assert_eq!((inv["id"].as_str(), inv["node"].as_str(), inv["desc"].as_str()), (Some("inv1"), Some("Fresh Node (Mercury)"), Some("Example Siege")));
+        // The side attacking is the one its own missions are flown for: the defenders are fought there.
+        assert_eq!((inv["attacker"]["faction"].as_str(), inv["defender"]["faction"].as_str()), (Some("Corpus"), Some("Grineer")));
+        let paid = &inv["attacker"]["reward"]["countedItems"][0];
+        // The path as the API writes it: it is part of what a notice is sent once for.
+        assert_eq!(*paid, json!({ "uniqueName": "/Lotus/Types/Recipes/Weapons/WeaponParts/ExampleStock", "type": "Example Stock", "count": 1 }));
+        assert_eq!((inv["defender"]["reward"]["countedItems"][0]["type"].as_str(), inv["defender"]["reward"]["countedItems"][0]["count"].as_u64()), (Some("Fieldthing"), Some(3)));
+        assert_eq!((inv["completion"].as_f64(), inv["completed"].as_bool(), inv["vsInfestation"].as_bool()), (Some(37.5), Some(false), Some(false)));
+        // Against the Infested the defenders start with all of it, and the attackers pay nothing.
+        let inf = &p["invasions"][1];
+        assert_eq!((inf["completion"].as_f64(), inf["vsInfestation"].as_bool(), inf["attacker"]["faction"].as_str()), (Some(60.0), Some(true), Some("Infested")));
+        assert!(inf["attacker"]["reward"].is_null());
+        assert_eq!((inf["node"].as_str(), inf["defender"]["reward"]["countedItems"][0]["type"].as_str()), (Some("SolNodeNew"), Some("Brand New Blueprint")), "what the tables lack keeps its own name");
+        assert_eq!(p["invasions"][2]["completed"], true);
+    }
+
+    #[test]
+    fn darvos_deal_from_the_game() {
+        let deal = |from: i64, to: i64, price: u64| json!({ "StoreItem": "/Lotus/StoreItems/Weapons/Tenno/Pistol/ExamplePistol", "Activation": at(from), "Expiry": at(to), "Discount": 30, "OriginalPrice": 190, "SalePrice": price, "AmountTotal": 150, "AmountSold": 22 });
+        // Yesterday's and tomorrow's beside it: only the one running is Darvo's deal.
+        let ws = json!({ "DailyDeals": [deal(NOON - 50 * HOUR, NOON - 24 * HOUR, 1), deal(NOON + 2 * HOUR, NOON + 28 * HOUR, 2), deal(NOON - 24 * HOUR, NOON + 2 * HOUR, 133)] });
+        let p = read(&ws, &made_up_tables(), NOON);
+        assert_eq!(p.get("dailyDeals"), Some(&json!([{
+            "item": "Example Vandal", "uniqueName": "/Lotus/StoreItems/Weapons/Tenno/Pistol/ExamplePistol", "activation": "2026-11-03T12:00:00.000Z", "expiry": "2026-11-04T14:00:00.000Z",
+            "originalPrice": 190, "salePrice": 133, "discount": 30, "total": 150, "sold": 22
+        }])));
+    }
+
+    #[test]
+    fn nightwave_from_the_game() {
+        let act = |id: &str, path: &str, daily: bool| {
+            let mut c = json!({ "_id": { "$oid": id }, "Activation": at(MONDAY), "Expiry": at(MONDAY + 168 * HOUR), "Challenge": path });
+            if daily { c["Daily"] = json!(true); }
+            c
+        };
+        let mut ws = json!({ "SeasonInfo": { "Activation": at(MONDAY - 999 * HOUR), "Expiry": at(MONDAY + 999 * HOUR), "AffiliationTag": "ExampleSyndicate", "Season": 99, "Phase": 0, "Params": "", "ActiveChallenges": [
+            act("c1", "/Lotus/Types/Challenges/Seasons/Daily/SeasonDailyExample", true),
+            act("c2", "/Lotus/Types/Challenges/Seasons/Weekly/SeasonWeeklyBrandNew", false),
+            act("c3", "/Lotus/Types/Challenges/Seasons/WeeklyHard/SeasonWeeklyHardExample", false)
+        ] } });
+        let p = read(&ws, &made_up_tables(), NOON);
+        let nw = p.get("nightwave").expect("read");
+        assert_eq!(nw["expiry"], iso(MONDAY + 999 * HOUR));
+        let c = &nw["activeChallenges"];
+        assert_eq!(c[0], json!({ "id": "c1", "title": "Swift Example", "desc": "Do 5 examples", "reputation": 1000, "isDaily": true, "isElite": false, "activation": "2026-11-02T00:00:00.000Z", "expiry": "2026-11-09T00:00:00.000Z" }));
+        assert_eq!((c[1]["title"].as_str(), c[1]["desc"].as_str(), c[1]["reputation"].as_u64()), (Some("Season Weekly Brand New"), Some(""), Some(4500)), "not in the table yet: its own name, and no made-up task");
+        assert_eq!((c[2]["title"].as_str(), c[2]["desc"].as_str(), c[2]["reputation"].as_u64(), c[2]["isElite"].as_bool()), (Some("Example Expert"), Some("Do 500 examples"), Some(7000), Some(true)));
+        // Between two seasons there is none.
+        ws["SeasonInfo"]["Expiry"] = at(NOON - HOUR);
+        assert!(!read(&ws, &made_up_tables(), NOON).contains_key("nightwave"));
+    }
+
+    #[test]
+    fn the_circuits_week_from_the_game() {
+        let week = |from: i64, frame: &str| json!({ "Activation": at(from), "Expiry": at(from + 168 * HOUR), "CategoryChoices": [{ "Category": "EXC_NORMAL", "Choices": [frame, "Mag"] }, { "Category": "EXC_HARD", "Choices": ["Braton"] }] });
+        let ws = json!({ "EndlessXpSchedule": [week(MONDAY - 168 * HOUR, "Last"), week(MONDAY, "This"), week(MONDAY + 168 * HOUR, "Next")] });
+        let p = read(&ws, &made_up_tables(), NOON);
+        let c = p.get("duviriCycle").expect("read");
+        assert_eq!(c["choices"], json!([{ "category": "normal", "categoryKey": "EXC_NORMAL", "choices": ["This", "Mag"] }, { "category": "hard", "categoryKey": "EXC_HARD", "choices": ["Braton"] }]));
+        assert_eq!((c["activation"].as_str(), c["expiry"].as_str()), (Some("2026-11-02T00:00:00.000Z"), Some("2026-11-09T00:00:00.000Z")));
+        assert!(c.get("state").is_none(), "the file says nothing of Duviri's mood");
+        assert!(!read(&ws, &made_up_tables(), MONDAY + 999 * HOUR).contains_key("duviriCycle"), "an old week is no reading");
+    }
+
+    #[test]
+    fn events_from_the_game() {
+        let ws = json!({ "Events": [{ "Messages": [] }], "Goals": [
+            { "_id": { "$oid": "ev1" }, "Activation": at(NOON - HOUR), "Expiry": at(NOON + HOUR), "Count": 40, "Goal": 100, "Node": "SolNode1",
+              "Desc": "/Lotus/Language/G1Quests/ExampleEventName", "ToolTip": "/Lotus/Language/G1Quests/ExampleEventDesc",
+              "Reward": { "credits": 5000, "items": ["/Lotus/StoreItems/Weapons/Tenno/Pistol/ExamplePistol"] },
+              "InterimGoals": [10], "InterimRewards": [{ "countedItems": [{ "ItemType": "/Lotus/Types/Items/Research/ExampleComponent", "ItemCount": 2 }] }] },
+            { "_id": { "$oid": "ev2" }, "Activation": at(NOON - HOUR), "Expiry": at(NOON + HOUR), "Desc": "/Lotus/Language/G1Quests/RoadToNowhereEventName", "ToolTip": "/Lotus/Language/G1Quests/RoadToNowhereTip" },
+            { "_id": { "$oid": "ev3" }, "Expiry": at(NOON - HOUR), "Desc": "/Lotus/Language/G1Quests/ExampleEventName" }
+        ] });
+        let p = read(&ws, &made_up_tables(), NOON);
+        let ev = p.get("events").expect("read").as_array().unwrap();
+        assert_eq!(ev.len(), 2, "one that is over is left out");
+        assert_eq!((ev[0]["id"].as_str(), ev[0]["description"].as_str(), ev[0]["tooltip"].as_str(), ev[0]["node"].as_str()), (Some("ev1"), Some("Operation: Example"), Some("Hold the example"), Some("Fresh Node (Mercury)")));
+        assert_eq!((ev[0]["currentScore"].as_i64(), ev[0]["maximumScore"].as_i64(), ev[0]["expiry"].as_str()), (Some(40), Some(100), Some("2026-11-04T13:00:00.000Z")));
+        assert_eq!((ev[0]["rewards"][0]["countedItems"][0]["type"].as_str(), ev[0]["rewards"][0]["credits"].as_u64()), (Some("Example Vandal"), Some(5000)));
+        assert_eq!((ev[0]["interimSteps"][0]["goal"].as_i64(), ev[0]["interimSteps"][0]["reward"]["countedItems"][0]["type"].as_str()), (Some(10), Some("Fieldthing")));
+        assert_eq!((ev[1]["description"].as_str(), ev[1]["tooltip"].is_null(), ev[1]["maximumScore"].is_null()), (Some("Road To Nowhere Event Name"), true, true), "no words for it: nothing made up");
+    }
+
+    /// Each part only when the file has it, and only when it reads: an empty list is "none now", a
+    /// missing or garbled one is unread.
+    #[test]
+    fn a_part_the_game_file_lacks_is_left_out() {
+        const PARTS: [&str; 5] = ["invasions", "dailyDeals", "nightwave", "duviriCycle", "events"];
+        let has = |ws: Value, t: &Value| PARTS.into_iter().filter(|k| read(&ws, t, NOON).contains_key(*k)).collect::<Vec<_>>();
+        let t = made_up_tables();
+        assert_eq!(has(json!({}), &t), [""; 0]);
+        let odd = json!({ "Invasions": [{ "New": 1 }], "DailyDeals": {}, "SeasonInfo": { "ActiveChallenges": 3 }, "EndlessXpSchedule": [{ "CategoryChoices": [] }], "Goals": [{ "New": 1 }] });
+        assert_eq!(has(odd, &t), [""; 0], "another layout");
+        assert_eq!(has(json!({ "Invasions": [], "Goals": [] }), &t), ["invasions", "events"], "none running, and known to be");
+        // Without the table that names things, a reward or a deal would be a guess: only the
+        // Circuit, whose picks the file itself names.
+        let whole = json!({
+            "Invasions": [{ "_id": { "$oid": "i" }, "Node": "SolNode1", "Count": 0, "Goal": 10 }], "Goals": [],
+            "DailyDeals": [{ "StoreItem": "/Lotus/X", "Activation": at(NOON - HOUR), "Expiry": at(NOON + HOUR), "OriginalPrice": 2, "SalePrice": 1 }],
+            "SeasonInfo": { "Expiry": at(NOON + HOUR), "ActiveChallenges": [] },
+            "EndlessXpSchedule": [{ "Activation": at(MONDAY), "Expiry": at(MONDAY + 168 * HOUR), "CategoryChoices": [{ "Category": "EXC_NORMAL", "Choices": ["Mag"] }] }]
+        });
+        assert_eq!(has(whole.clone(), &t), PARTS);
+        let mut unnamed = t.clone();
+        unnamed["names"] = Value::Null;
+        assert_eq!(has(whole, &unnamed), ["duviriCycle"]);
+    }
+
+    #[test]
+    fn a_syndicate_not_known_yet_keeps_its_own_name() {
+        let run = |tag: &str, jobs: Value| json!({ "Tag": tag, "Activation": at(NOON - HOUR), "Expiry": at(NOON + HOUR), "Jobs": jobs });
+        let job = json!([{ "jobType": "/Lotus/Types/Gameplay/New/Jobs/Fresh", "minEnemyLevel": 70, "maxEnemyLevel": 75, "xpAmounts": [10, 20] }]);
+        let mut next = run("BrandNewSyndicate", job.clone());
+        next["Activation"] = at(NOON + HOUR);
+        next["Expiry"] = at(NOON + 3 * HOUR);
+        let ws = json!({ "SyndicateMissions": [run("BrandNewSyndicate", job.clone()), next, run("QuietSyndicate", json!([])), run("CetusSyndicate", job)] });
+        let s = syndicates(&ws, &json!({}), NOON);
+        assert_eq!(s.iter().map(|x| x["syndicate"].as_str().unwrap()).collect::<Vec<_>>(), ["Ostrons", "BrandNewSyndicate"], "once, the rotation running; one with no jobs has no board");
+        assert_eq!((s[1]["expiry"].as_str(), s[1]["jobs"][0]["enemyLevels"].clone()), (Some("2026-11-04T13:00:00.000Z"), json!([70, 75])));
+    }
+
+    /// A copy kept from before the names were is read again once, and holds after that.
+    #[test]
+    fn a_copy_without_the_names_is_read_again() {
+        let dir = scratch("names");
+        let asked = std::cell::RefCell::new(Vec::new());
+        let mut before = old_copy();
+        before["at"] = json!(now());
+        before.as_object_mut().unwrap().remove("names");
+        fs::write(dir.join(TABLES), serde_json::to_vec(&before).unwrap()).unwrap();
+        let t = tables_with(&dir, downloads(&[], &asked)).unwrap();
+        assert!(t["names"].is_object());
+        asked.borrow_mut().clear();
+        tables_with(&dir, downloads(&[], &asked)).unwrap();
+        assert!(asked.borrow().is_empty(), "{:?}", asked.borrow());
+        let _ = fs::remove_dir_all(dir);
     }
 }
