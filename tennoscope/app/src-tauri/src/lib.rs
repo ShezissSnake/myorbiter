@@ -31,26 +31,20 @@ use warframe_acquisition::LinuxProc as GameMemory;
 #[cfg(windows)]
 use warframe_acquisition::WindowsProc as GameMemory;
 
-pub mod access;
-pub mod host;
 #[cfg(target_os = "linux")]
 pub mod linux_renderer;
 pub mod market_account;
-pub mod monitor;
 mod monitor_loop;
 mod orbiter_bridge;
 mod overlay_tauri;
-pub mod overlay_window;
 mod preferences;
 pub mod report;
-pub mod reward_capture;
 mod reader_log;
-pub mod reward_cards;
-pub mod reward_log;
-pub mod reward_observer;
-pub mod reward_ocr;
-pub mod reward_recognition;
-pub mod reward_source;
+// The game watcher lives in the game-watch crate; its modules keep the paths they had here.
+pub use game_watch::{
+    access, host, monitor, overlay_window, reward_capture, reward_cards, reward_log,
+    reward_observer, reward_ocr, reward_recognition, reward_source,
+};
 // The updater serves desktop bundles only (AppImage, NSIS); its dependency
 // is likewise absent on mobile, so everything referencing it gates together.
 #[cfg(not(any(target_os = "android", target_os = "ios")))]

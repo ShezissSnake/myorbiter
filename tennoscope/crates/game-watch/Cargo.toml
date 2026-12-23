@@ -1,0 +1,54 @@
+[package]
+name = "game-watch"
+version.workspace = true
+description = "Watching the game: screen capture, reward-card reading and the game log's state"
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+# Internal workspace crate: the shipped artifact is the TennoScope bundle, not a crates.io release.
+publish = false
+
+# The requirements are the ones the app declared for this code before it moved here.
+[dependencies]
+log.workspace = true
+serde.workspace = true
+serde_json = "1.0"
+image = { version = "0.25", default-features = false, features = ["png", "pnm"] }
+xcap = { version = "0.9.7", features = ["image"] }
+time = { version = "0.3", features = ["formatting"] }
+# Only the catalog and log types: the transports behind `http` stay with the app.
+warframe-acquisition = { path = "../warframe-acquisition", default-features = false }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+xcb = "=1.7.1"
+# Direct native-Wayland capture for wlroots compositors. Exact pins keep the protocol probe and
+# capture implementation on the versions audited together here.
+libwayshot-xcap = "=0.3.3"
+wayland-client = "=0.31.15"
+# KWin's ScreenShot2 path: a D-Bus call that hands back raw pixels over a pipe. `zbus` is already
+# in the tree via `ashpd`; pinning it here makes the direct dependency explicit. `wayland-protocols`
+# supplies xdg-output, which is the only source of per-output logical geometry and connector names.
+zbus = "=5.19.0"
+wayland-protocols = { version = "=0.32.13", features = ["client", "unstable"] }
+rustix = { version = "=1.1.6", features = ["event", "pipe"] }
+# The portal ScreenCast path. `ashpd` needs both `tokio` and `screencast`: without `screencast`
+# the module is compiled out entirely. Linux-gated so a Windows build never sees D-Bus/PipeWire.
+ashpd = { version = "0.13.13", default-features = false, features = ["tokio", "screencast"] }
+pipewire = "0.10.0"
+libspa = "0.10.0"
+# `net` is for the IO driver `enable_all()` turns on. It arrives via ashpd/zbus by feature
+# unification anyway, so declaring it changes nothing today and keeps a dependency bump from
+# silently removing it.
+tokio = { version = "1", default-features = false, features = [
+    "rt",
+    "rt-multi-thread",
+    "time",
+    "net",
+] }
+
+[target."cfg(windows)".dependencies]
+win-capture = { path = "../win-capture" }
+
+[dev-dependencies]
+tempfile = "3"

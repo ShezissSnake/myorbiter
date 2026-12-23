@@ -1685,6 +1685,31 @@ dependencies = [
 ]
 
 [[package]]
+name = "game-watch"
+version = "0.14.0"
+dependencies = [
+ "ashpd",
+ "image",
+ "libspa",
+ "libwayshot-xcap",
+ "log",
+ "pipewire",
+ "rustix 1.1.6",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "time",
+ "tokio",
+ "warframe-acquisition",
+ "wayland-client",
+ "wayland-protocols",
+ "win-capture",
+ "xcap",
+ "xcb",
+ "zbus",
+]
+
+[[package]]
 name = "gbm"
 version = "0.18.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5767,17 +5792,13 @@ name = "tennoscope"
 version = "0.14.0"
 dependencies = [
  "app-core",
- "ashpd",
  "atomicwrites",
+ "game-watch",
  "gtk",
  "image",
- "libspa",
- "libwayshot-xcap",
  "local-store",
  "log",
- "pipewire",
  "regex",
- "rustix 1.1.6",
  "semver",
  "serde",
  "serde_json",
@@ -5791,18 +5812,12 @@ dependencies = [
  "tauri-plugin-updater",
  "tempfile",
  "time",
- "tokio",
  "url",
  "warframe-acquisition",
  "warframe-domain",
  "warframe-market",
  "warframe-status",
- "wayland-client",
- "wayland-protocols",
  "win-capture",
- "xcap",
- "xcb",
- "zbus",
 ]
 
 [[package]]
