@@ -14,8 +14,9 @@
 //! is and nothing is copied; the marker then goes into it, so that is final: no later change to the
 //! old folder sets it aside (where the marker can't be written, or a time in the folder in use
 //! couldn't be read, the next start decides again).
-//! An old folder that is, by its real path, the new folder itself, or lies inside it or holds it (a
-//! link made by hand, say), is never copied: both are left as they are, unmarked.
+//! An old folder that is, by its real path, the new folder itself, or lies inside it or holds it or
+//! (with no new folder yet) its place (a link made by hand, say), is never copied: both are left as
+//! they are, unmarked.
 //! Only one older than that last change (the old version run again since)
 //! is set aside for the copy: kept beside it, renamed (`<id>.before-copy-<n>`), never removed.
 //! Where there is no old folder the marker is written too, so an old folder that turns up
@@ -217,22 +218,32 @@ fn start_pair_noting(old: &Path, new: &Path, may: May, overlap: &mut Option<Over
 /// Why a pair was left without comparing times: where the two folders lie.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Overlap {
-    /// By their real paths, the old folder is the new one, or one holds the other.
+    /// By their real paths, the old folder is the new one, or one holds the other, or the old
+    /// folder holds the place of a new one that isn't there yet.
     Same,
     /// A real path couldn't be read (other than not being there), so whether they overlap isn't
     /// known.
     Unknown,
 }
 
-/// Where `old` and `new` lie by their real paths: None when they are apart, or either isn't there
-/// (a missing new folder is copied into, as before).
+/// Where `old` and `new` lie by their real paths: None when they are apart, or the old folder isn't
+/// there. A new folder that isn't there yet counts by its place, its parent's real path joined with
+/// its name, where the temporary copy goes beside it: a missing new folder is copied into, as
+/// before, unless that place lies inside the old folder (or the parent's real path can't be read).
 fn overlap(old: &Path, new: &Path) -> Option<Overlap> {
     let real = |p: &Path| match fs::canonicalize(p) {
         Ok(r) => Ok(Some(r)),
         Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
         Err(_) => Err(()),
     };
-    match (real(old), real(new)) {
+    let place = match real(new) {
+        Ok(None) => match (new.parent(), new.file_name()) {
+            (Some(parent), Some(name)) => fs::canonicalize(parent).map(|p| Some(p.join(name))).map_err(|_| ()),
+            _ => Err(()),
+        },
+        r => r,
+    };
+    match (real(old), place) {
         (Ok(Some(o)), Ok(Some(n))) => (o.starts_with(&n) || n.starts_with(&o)).then_some(Overlap::Same),
         (Ok(_), Ok(_)) => None,
         _ => Some(Overlap::Unknown),
@@ -336,7 +347,7 @@ pub fn clear_partials(new: &Path) {
 pub fn log_outcome() {
     for (old, new, r, overlap) in OUTCOME.get().map(Vec::as_slice).unwrap_or(&[]) {
         match r {
-            Ok(Moved::LeftInUse) if *overlap == Some(Overlap::Same) => log::warn!(target: "myorbiter::app", "copied nothing from {} to {}: by their real paths they are the same folder, or one holds the other (a link made by hand, say), so a copy would go onto the folder in use itself, or into the old folder; both are left as they are, nothing is set aside or marked, and the next start looks again", old.display(), new.display()),
+            Ok(Moved::LeftInUse) if *overlap == Some(Overlap::Same) => log::warn!(target: "myorbiter::app", "copied nothing from {} to {}: by their real paths they are the same folder, or one holds the other or the new folder's place (a link made by hand, say), so a copy would go onto the folder in use itself, or into the old folder; both are left as they are, nothing is set aside or marked, and the next start looks again", old.display(), new.display()),
             Ok(Moved::LeftInUse) if *overlap == Some(Overlap::Unknown) => log::warn!(target: "myorbiter::app", "copied nothing from {} to {}: the real path of one of them can't be read, so whether they are the same folder (or one holds the other) isn't known; both are left as they are, nothing is set aside or marked, and the next start decides again", old.display(), new.display()),
             Ok(Moved::Copied) => log::info!(target: "myorbiter::app", "copied {} to {} (the folder before the rename stays as it was)", old.display(), new.display()),
             Ok(Moved::CopiedSettingAside(aside)) => log::info!(target: "myorbiter::app", "copied {} to {} (the folder before the rename stays as it was); what a start after an earlier failed copy wrote there is kept in {}", old.display(), new.display(), aside.display()),
@@ -423,10 +434,11 @@ fn copy_once(old: &Path, new: &Path, may_set_aside: bool, aside_out: &mut Option
         }
         return Ok(Moved::Skipped);
     }
-    // An old folder that is, by its real path, the new one, or lies inside it or holds it (a link
-    // made by hand, say): a copy would go onto the folder in use itself, or into the old folder, and
-    // set the folder in use aside. Both are left as they are, before any time is compared, and so
-    // is a pair whose real paths can't be read. Not marked: the next start decides again.
+    // An old folder that is, by its real path, the new one, or lies inside it or holds it or, with
+    // no new folder yet, its place (a link made by hand, say): a copy would go onto the folder in
+    // use itself, or into the old folder, and set the folder in use aside. Both are left as they
+    // are, before any time is compared, and so is a pair whose real paths can't be read. Not
+    // marked: the next start decides again.
     if let Some(o) = overlap(old, new) {
         *overlap_out = Some(o);
         return Ok(Moved::LeftInUse);
@@ -1623,5 +1635,67 @@ mod tests {
         let b = PathBuf::from("/base/b");
         let p = pairs(&[a.clone(), b.clone(), a.clone()]);
         assert_eq!(p, vec![(a.join(OLD_ID), a.join(ID)), (b.join(OLD_ID), b.join(ID))]);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_missing_folder_in_use_whose_place_lies_inside_the_old_folder_is_never_copied_into() {
+        // No new folder yet, and the old folder a link to the folder that holds the new one's
+        // place: a temporary copy beside that place would land inside the old folder, and copy
+        // into itself.
+        for may in [May::SetAside, May::CopyOnly] {
+            let t = Temp::new(if may == May::SetAside { "place-in-old" } else { "place-in-old-copy-only" });
+            fs::write(t.0.join("settings.json"), r#"{"a":1}"#).unwrap();
+            let old = t.0.join(OLD_ID);
+            std::os::unix::fs::symlink(&t.0, &old).unwrap();
+            let new = t.0.join(ID);
+            let (before, names) = (snapshot(&t.0), t.names());
+            let mut why = None;
+            assert_eq!(start_pair_noting(&old, &new, may, &mut why).unwrap(), Moved::LeftInUse, "{may:?}");
+            assert_eq!(why, Some(Overlap::Same), "{may:?}");
+            assert_eq!(snapshot(&t.0), before, "{may:?}");
+            assert_eq!(t.names(), names, "{may:?}");
+            assert!(fs::symlink_metadata(&new).is_err(), "{may:?}");
+        }
+        // By its path as given: the new folder's place inside a plain old folder.
+        let t = Temp::new("place-in-old-plain");
+        let old = fill_old(&t.0);
+        let new = old.join("inner");
+        let (before, names) = (snapshot(&old), t.names());
+        let mut why = None;
+        assert_eq!(start_pair_noting(&old, &new, May::SetAside, &mut why).unwrap(), Moved::LeftInUse);
+        assert_eq!(why, Some(Overlap::Same));
+        assert_eq!(snapshot(&old), before);
+        assert_eq!(t.names(), names);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_missing_folder_in_use_beside_an_unrelated_old_folder_is_copied_into_as_before() {
+        // A plain old folder: the first start copies.
+        let t = Temp::new("place-apart");
+        let old = fill_old(&t.0);
+        let new = t.0.join(ID);
+        assert_eq!(overlap(&old, &new), None);
+        let mut why = None;
+        assert_eq!(start_pair_noting(&old, &new, May::SetAside, &mut why).unwrap(), Moved::Copied);
+        assert_eq!(why, None);
+        assert_eq!(fs::read_to_string(new.join("settings.json")).unwrap(), r#"{"a":1}"#);
+        assert_eq!(fs::read_to_string(new.join(MARKER)).unwrap(), MARKER_TEXT);
+        assert_old_unchanged(&old);
+        assert_eq!(t.names(), sorted(&[OLD_ID, ID]));
+        // An old folder that is a link to a folder elsewhere, beside the new one's place: copied
+        // too, without the locks as well.
+        let t = Temp::new("place-apart-link");
+        let real = t.0.join("elsewhere");
+        fs::create_dir_all(&real).unwrap();
+        fs::write(real.join("settings.json"), r#"{"a":1}"#).unwrap();
+        let old = t.0.join(OLD_ID);
+        std::os::unix::fs::symlink(&real, &old).unwrap();
+        let new = t.0.join(ID);
+        assert_eq!(overlap(&old, &new), None);
+        assert_eq!(start_pair(&old, &new, May::CopyOnly).unwrap(), Moved::Copied);
+        assert_eq!(fs::read_to_string(new.join("settings.json")).unwrap(), r#"{"a":1}"#);
+        assert!(!real.join(MARKER).exists());
     }
 }
