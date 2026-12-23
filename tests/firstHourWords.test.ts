@@ -65,6 +65,11 @@ test("both warframe.market sign-ins say what the site is and link it, with the t
   }
 });
 
+test("the setup's warframe.market step keeps the space between the two lines", () => {
+  // Svelte drops a plain space at the end of an {#if} block, so the two sentences ran together.
+  assert.match(src("src/lib/SetupWizard.svelte"), /\{#if !mkt\.linked\}\{MARKET_LINE\}\{" "\}\{\/if\}\{ACCOUNT_LINE\}/);
+});
+
 test("the first screen says what MyOrbiter is before anything else, and keeps the risk with the button that takes it", () => {
   const first = src("src/lib/FirstRun.svelte");
   const page = first.slice(first.indexOf('<div class="dialog"'), first.indexOf("<style>"));

@@ -111,7 +111,7 @@
         {#if !settings.tennoscope.launch}<p class="dim small">Start TennoScope with MyOrbiter is off (the last step), so TennoScope runs only when you start it yourself.</p>{/if}
       {/if}
     {:else if step === "market"}
-      <p class="prose">{#if !mkt.linked}{MARKET_LINE} {/if}{ACCOUNT_LINE}</p>
+      <p class="prose">{#if !mkt.linked}{MARKET_LINE}{" "}{/if}{ACCOUNT_LINE}</p>
       {#if mkt.linked}
         <p class="prose">Signed in as <strong>{mkt.me?.ingameName ?? "?"}</strong>. Signing out is on Orders.</p>
       {:else if mkt.account?.linked}
