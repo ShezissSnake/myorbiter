@@ -42,8 +42,8 @@ test("Finish later, Esc and the overlay step go through leaveSetup, and the log 
   // Esc is Finish later; the overlay step is its own way out.
   assert.match(app, /setupOpen && e\.key === "Escape"\) \{\s*e\.preventDefault\(\);\s*finishLater\(\);/);
   assert.match(app, /else if \(a === "overlay"\) \{\s*void ts\.ask\("--access=overlay"\);\s*finishLater\("overlay"\);/);
-  // The button's words are then true.
-  assert.match(app, /data-field="setup\.later" title="[^"]*Automatic actions go off; a notification names those that were on\. \(Esc\)"/);
+  // The button's words are then true: said while one is on, from the same rule.
+  assert.match(app, /data-field="setup\.later" title=\{`[^\n]*leaveSetup\("later", settings\.market, true\)\.off\.length \? " Automatic actions go off; a notification names those that were on\." : ""\} \(Esc\)`\}/);
 });
 
 test("leaving the setup page names exactly the automatic actions it switched off, and where they go on again", () => {

@@ -192,7 +192,7 @@
   import SetupWizard from "./lib/SetupWizard.svelte";
   import { defaultsNotice, openAt, setupDue, stepWords, type AutoKey, type WizardStep } from "./lib/core/setupWizard";
   import { gameStepTitle } from "./lib/core/firstStart";
-  import { firstStart, gameLine, inventoryLine, LIMITS, logLine as firstStartLine, tryAgain, type Action, type Signs } from "./lib/core/firstStart";
+  import { countsDown, firstStart, gameLine, inventoryLine, LIMITS, logLine as firstStartLine, tryAgain, type Action, type Signs } from "./lib/core/firstStart";
   import { readerFault, REPORT_GRACE_MS, signedInAt, syncFault, type FaultSigns } from "./lib/core/readerFault";
   import { carryOnEmpty, dataMissing, leaveSetup, leftSetupNotice, missingWords, movedAsideWords, notReadYet, saveTroubleWords, stillWithout, systemOf, type SaveTrouble } from "./lib/core/gettingIn";
   import { takeAccountFacts } from "./lib/core/tsReport";
@@ -3634,7 +3634,7 @@
               <li class:done={at > i} class:now={at === i} data-step={st.id}>
                 <strong>{st.title}</strong>
                 {#if at === i}
-                  <span class="stage" class:stuck={setup.stuck} role="status">{setup.stage}{#if setup.waitingFor && !setup.stuck && setup.limit}<span class="dim" title={`Waiting for ${setup.waitingFor}; past this, the step says what's missing`}>{` · ${Math.max(1, Math.ceil((setup.limit.since + setup.limit.ms - setupNow) / 1000))} s left`}</span>{/if}</span>
+                  <span class="stage" class:stuck={setup.stuck} role="status">{setup.stage}{#if countsDown(setup) && setup.limit}<span class="dim" title={`Waiting for ${setup.waitingFor}; past this, the step says what's missing`}>{` · ${Math.max(1, Math.ceil((setup.limit.since + setup.limit.ms - setupNow) / 1000))} s left`}</span>{/if}</span>
                   {#if setup.stuck && setup.reason}<span class="err small why">Why: {setup.reason}</span>{/if}
                   {#if st.id === "access"}<span class="prose">Off unless you turn it on. Without it, MyOrbiter still has the reward overlay, your warframe.market listings and sales, fissures and the world's clocks; with it, your collection too.</span>{/if}
                   {#if st.id === "access" && !setup.waitingFor}<FullMode />{/if}
@@ -3654,7 +3654,7 @@
             {/each}
           </ol>
           <div class="row">
-            <button data-field="setup.later" title="Use MyOrbiter without your inventory for now: it fills in as soon as TennoScope reads it. Automatic actions go off; a notification names those that were on. (Esc)" onclick={() => finishLater()}>Finish later</button>
+            <button data-field="setup.later" title={`Use MyOrbiter without your inventory for now: it fills in as soon as TennoScope reads it.${leaveSetup("later", settings.market, true).off.length ? " Automatic actions go off; a notification names those that were on." : ""} (Esc)`} onclick={() => finishLater()}>Finish later</button>
             <button data-field="setup.guide" title="How to use MyOrbiter, while you set up (F1)" onclick={() => (setupGuide = true)}>Guide</button>
             <button onclick={() => (showSettings = true)}>Settings</button>
           </div>

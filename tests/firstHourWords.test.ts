@@ -7,6 +7,8 @@ import { join } from "node:path";
 import * as missionWords from "../src/lib/core/mission";
 import * as setupWords from "../src/lib/core/setupWizard";
 import { openable } from "../src/lib/core/links";
+import * as firstStartWords from "../src/lib/core/firstStart";
+import type { Signs } from "../src/lib/core/firstStart";
 
 const root = join(import.meta.dirname, "..");
 const src = (f: string) => readFileSync(join(root, f), "utf8");
@@ -83,4 +85,36 @@ test("the first screen says what MyOrbiter is before anything else, and keeps th
   // The warning is the Full mode button's: in its block, just above it, and read out with it.
   assert.match(page, /<div class="fullchoice">\s*<p class="warn" id="first-run-warning">[^\n]*<\/p>\s*<button class="stamp" aria-describedby="first-run-warning" [^\n]*onanswer\("--access=full"\)\}>/);
   assert.match(page, /aria-describedby="first-run-what" tabindex/, "the dialog itself opens on what MyOrbiter is");
+});
+
+/** Getting set up with Full mode on and TennoScope reporting; the game running or not. */
+const settingUp = (game_running: boolean): Signs => ({
+  now: 1_000,
+  status: { supported: true, running: true, binary: "/opt/tennoscope", report: { game_running, setup: { access_mode: "full" }, health: { game_reader: { state: "ready", message: "Ready" } }, last_error: null } },
+  tsError: null, since: 0, runningSince: 0, asked: null, gameSince: game_running ? 0 : null, signedInSince: null,
+  log: { found: false, signedIn: false }, pickup: { error: "not found", entries: 0, observedAt: null }, ptraceScope: null,
+});
+
+test("Getting set up without the game: Finish later is said to be fine, and no seconds are counted down at the player", () => {
+  const { firstStart, countsDown } = firstStartWords;
+  const none = firstStart(settingUp(false));
+  assert.equal(none.stage, "Warframe isn't running");
+  assert.equal(none.todo, "Start Warframe and sign in; this page turns into your collection by itself. Not playing now, or Warframe isn't on this PC? Finish later is fine: the pages that don't need your inventory all work, and it fills in once you play here.");
+  // The player's own step, before the game is up and at its sign-in: its limit stays, its seconds aren't shown.
+  assert.equal(countsDown(none), false);
+  const login = firstStart(settingUp(true));
+  assert.equal(login.waitingFor, "you to sign in");
+  assert.ok(login.limit);
+  assert.equal(countsDown(login), false);
+  // TennoScope's own waits still show theirs, until they are past.
+  const starting = firstStart({ ...settingUp(false), status: { supported: true, running: true, binary: "/opt/tennoscope", report: null } });
+  assert.equal(countsDown(starting), true);
+  assert.equal(countsDown({ ...starting, stuck: true }), false);
+  const app = src("src/App.svelte");
+  assert.match(app, /role="status">\{setup\.stage\}\{#if countsDown\(setup\) && setup\.limit\}/);
+});
+
+test("Finish later's tooltip speaks of automatic actions only while one is on", () => {
+  const app = src("src/App.svelte");
+  assert.match(app, /data-field="setup\.later" title=\{`Use MyOrbiter without your inventory for now: it fills in as soon as TennoScope reads it\.\$\{leaveSetup\("later", settings\.market, true\)\.off\.length \? " Automatic actions go off; a notification names those that were on\." : ""\} \(Esc\)`\}/);
 });

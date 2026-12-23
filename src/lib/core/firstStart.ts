@@ -154,7 +154,7 @@ export function firstStart(s: Signs): StepState {
   const trouble = readerTrouble(r);
   if (!gameRunning(s)) {
     const stuck = waited(s, s.since, LIMITS.signIn);
-    return { step: "game", stage: "Warframe isn't running", waitingFor: "Warframe to start", stuck, reason: stuck ? `neither TennoScope nor the game's log has seen Warframe in ${LIMITS.signIn / 60_000} minutes${s.log && !s.log.found ? " (MyOrbiter hasn't found the game's log either)" : ""}` : null, todo: "Start Warframe and sign in; this page turns into your collection by itself.", actions: [], limit: { since: s.since, ms: LIMITS.signIn } };
+    return { step: "game", stage: "Warframe isn't running", waitingFor: "Warframe to start", stuck, reason: stuck ? `neither TennoScope nor the game's log has seen Warframe in ${LIMITS.signIn / 60_000} minutes${s.log && !s.log.found ? " (MyOrbiter hasn't found the game's log either)" : ""}` : null, todo: "Start Warframe and sign in; this page turns into your collection by itself. Not playing now, or Warframe isn't on this PC? Finish later is fine: the pages that don't need your inventory all work, and it fills in once you play here.", actions: [], limit: { since: s.since, ms: LIMITS.signIn } };
   }
   if (!signedIn(s)) {
     const login = !!trouble && atLogin(trouble.message);
@@ -173,6 +173,12 @@ export function firstStart(s: Signs): StepState {
   const why = trouble ? `TennoScope: ${trouble.message}` : r.health.catalog?.state === "failed" ? `TennoScope has no item data: ${r.health.catalog.message}` : read ? "TennoScope read it, but MyOrbiter found nothing to load" : "TennoScope hasn't read it, and doesn't say why";
   return { ...base, stage: stuck ? "Signed in, but no inventory yet" : "Signed in: reading your inventory", waitingFor: "TennoScope to read your inventory", stuck, reason: stuck ? why : null, todo: stuck ? "Try again, and MyOrbiter asks TennoScope to read now." : "TennoScope reads it in a moment; this page turns into your collection by itself.", actions: ["retry"] };
 }
+
+/**
+ * Whether the page counts a wait's seconds down: TennoScope's waits do, the player's own step
+ * (starting the game, signing in) doesn't hurry them. Its limit still ends it, saying why.
+ */
+export const countsDown = (x: Pick<StepState, "step" | "waitingFor" | "stuck" | "limit">): boolean => !!x.waitingFor && !x.stuck && !!x.limit && x.step !== "game";
 
 /** The setup page's third step, named for what its stage still needs: once signed in, the inventory read. */
 export function gameStepTitle(x: Pick<StepState, "step" | "waitingFor">): string {
