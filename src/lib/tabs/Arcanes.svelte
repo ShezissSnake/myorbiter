@@ -27,6 +27,7 @@
   import Thumb from "../ui/Thumb.svelte";
   import WikiCredit from "../ui/WikiCredit.svelte";
   import type { AdviceSettings } from "../backend";
+  import { sellWhy } from "../core/arcaneText";
   import { collections, packValues, spareArcanes, vosforHeld, vosforWorth, type SpareArcane } from "../core/vosfor";
   import { info } from "../hover.svelte";
   import { arcanesWorthSelling, worthTotal } from "../core/worthSelling";
@@ -192,9 +193,6 @@
     // Still collecting has nothing spare, so nothing to list.
     ...(show !== "all" ? [] : [{ key: "list", label: "", value: () => null, cell: listCell, sortable: false, align: "right" }] as Column<ArcaneRow>[]),
   ] as Column<ArcaneRow>[]));
-  /** How the sale price adds up, for its tooltip. */
-  const sellWhy = (x: SpareArcane) =>
-    [x.maxed ? `${x.maxed} maxed at ${x.row.priceMax ?? "?"}p` : "", x.unranked ? `${x.unranked} loose at ${x.each == null ? "?" : Math.round(x.each * 10) / 10}p each (${x.row.price != null ? `the lower of its own ${x.row.price}p and ` : ""}1/${x.row.needed} of a maxed one)` : ""].filter(Boolean).join(" + ");
   const things = (n: number, one = "thing", many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 </script>
 
