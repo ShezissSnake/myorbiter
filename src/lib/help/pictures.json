@@ -707,6 +707,30 @@
     "h": 76,
     "bytes": 17004
   },
+  "setup-wizard-1.webp": {
+    "hash": "9292047aa8332056",
+    "w": 704,
+    "h": 375,
+    "bytes": 32476
+  },
+  "setup-wizard-2.webp": {
+    "hash": "56fc026a7097a6e6",
+    "w": 704,
+    "h": 320,
+    "bytes": 27276
+  },
+  "setup-wizard-3.webp": {
+    "hash": "b279405e9f5bcdea",
+    "w": 704,
+    "h": 680,
+    "bytes": 57674
+  },
+  "setup-wizard-4.webp": {
+    "hash": "cd0c8f92e76de2de",
+    "w": 704,
+    "h": 609,
+    "bytes": 60444
+  },
   "spares-1.webp": {
     "hash": "285fee3d0408d891",
     "w": 1009,
