@@ -189,3 +189,52 @@ test("an arcane that can't be dissolved and sells slowly is still Sell: there's 
   assert.equal(s.verdict, "sell");
   assert.equal(s.why, "Can't be dissolved");
 });
+
+// Vosfor the Arcanes tab shows as "≈ 0p" (Math.round under 0.5p) counts as nothing, like 0p itself.
+const graceBundle = (perDay: number | null): Bundle => {
+  const b: Bundle = {
+    observed_at: 1_700_000_000,
+    inventory: [inv("/A/Grace", "Arcane Grace", "arcane", 3, { rank: 5 })],
+    catalog: [arcane("/A/Grace", "Arcane Grace")],
+    relics: [],
+    prices: { prices: { "Arcane Grace": 30 }, max_rank_prices: { "Arcane Grace": 150 }, trade_rate: {} },
+  };
+  if (perDay != null) rate(b, { "Arcane Grace": perDay });
+  return b;
+};
+
+test("a slow seller whose Vosfor shows as ≈ 0p stays Sell: two maxed Grace, 4116 Vosfor at 0.0001p each against 300p", () => {
+  const m = buildModel(graceBundle(0.2)); // once in five days: two copies may not both go this week
+  const [s] = spareArcanes(m, arcaneRows(m), 0.0001, { lens: "need", minPrice: 5 });
+  assert.deepEqual([s.maxed, s.vosfor, s.sellPlat], [2, 4116, 300]);
+  assert.ok(s.dissolvePlat! > 0.4 && s.dissolvePlat! < 0.42, "worth 0.41p");
+  assert.equal(Math.round(s.dissolvePlat!), 0, "the cell reads ≈ 0p");
+  assert.equal(s.verdict, "sell");
+  assert.match(s.why, /Sells slowly/);
+});
+
+test("the line is what the cell shows: 0.49p of Vosfor is nothing (Sell), 0.5p and 0.51p show ≈ 1p and keep the old rule (Dissolve)", () => {
+  const m = buildModel(graceBundle(0.2));
+  const rows = arcaneRows(m);
+  for (const [plat, verdict, shown] of [[0.49, "sell", 0], [0.5, "dissolve", 1], [0.51, "dissolve", 1]] as const) {
+    const [s] = spareArcanes(m, rows, plat / 4116, { lens: "need", minPrice: 5 });
+    assert.equal(s.dissolvePlat, plat);
+    assert.equal(Math.round(s.dissolvePlat!), shown, `${plat}p shows as ≈ ${shown}p`);
+    assert.equal(s.verdict, verdict, `${plat}p of Vosfor against 300p`);
+  }
+});
+
+test("a trade rate that isn't known and Vosfor worth 0p: Sell, and the reason doesn't claim it sells slowly", () => {
+  // No trade_rate entry at all: tradesPerDay is null, which the rules read as 0 a day.
+  const m = buildModel(graceBundle(null));
+  const [a] = arcaneRows(m);
+  assert.equal(a.tradesPerDay, null);
+  for (const perVosfor of [0, 0.0001]) {
+    const [s] = spareArcanes(m, [a], perVosfor, { lens: "need", minPrice: 5 });
+    assert.equal(s.verdict, "sell", `Vosfor worth ${perVosfor}p a unit never beats a sale`);
+    assert.equal(s.why, "Sells for more than its Vosfor is worth");
+  }
+  // Unchanged: with Vosfor worth something, an unknown rate still goes to Vosfor.
+  const [paid] = spareArcanes(m, [a], 0.01, { lens: "need", minPrice: 5 });
+  assert.equal(paid.verdict, "dissolve");
+});
