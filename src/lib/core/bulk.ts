@@ -4,7 +4,7 @@
 // applyBulk); the page shows each row's numbers (sparesPreview) and the plan.
 import { decide, type DucatOptions } from "./advice";
 import { competitor, findItem, heldFor, marketValue, overAsked, overAskedReference, type BookOrder, type FloorRule, type Me, type MarketIndex, type MarketItem, type MyOrder, hasStars, isPaused, ownFloor, referencePrice, dailyReferenceOld } from "./market";
-import { aboveCrack, allSetRows, gearSetRows, RELIC_CHOICE_LABEL, RELIC_GROUPS, relicChoicesIn, relicChoicesOf, spareRows, type RelicGroupTick, type RelicHold, type SellChoices, type SpareRow } from "./spares";
+import { aboveCrack, allSetRows, gearSetRows, placedByPath, RELIC_CHOICE_LABEL, RELIC_GROUPS, relicChoicesIn, relicChoicesOf, saysPrime, spareRows, type RelicGroupTick, type RelicHold, type SellChoices, type SpareRow } from "./spares";
 import type { Model } from "./model";
 import { ANTIVIRUS_MOD, arcaneRowFor, arcaneRows, copiesForRank, countsForListing, inventoryRows, LICH_KEEP_ALL, MOD_KEEP, modRowFor, modRows, modSpares, partRows, REQUIEM_MOD, saveForSets, savedLine, setRows, type ArcaneRow, type ModRow } from "./views";
 import { allOn, CATEGORY_WORD, LICH_FAMILIES, minimumFor, rulesV2, SPARE_CATEGORIES, type MinByCategory, type ModFamily, type PlanRules, type ResourceFamily, type SpareCategory, type SparesRules } from "./sparesRules";
@@ -90,6 +90,9 @@ export interface SellTarget {
 export function otherSpare(r: SpareRow): boolean {
   return r.kind === "resource" || r.kind === "blueprint" || r.kind === "relic" || r.type === "Veiled riven";
 }
+
+/** Why a Prime item the item catalog can't place doesn't go. */
+export const UNPLACED_PRIME = "MyOrbiter can't place this Prime item (a new one the item catalog doesn't list yet), so it can't count the copies kept to build it";
 
 /** The row a kind of target belongs to when it doesn't say (an older caller's target). */
 const CAT_OF_KIND: Record<BulkKind, SpareCategory> = { set: "prime", part: "prime", mod: "mods", arcane: "arcanes", imprint: "imprints", other: "resources" };
@@ -387,6 +390,11 @@ export function sellTargets(m: Model, rules: PlanRules, advice: DucatOptions, in
       // Copies that go out inside a whole set (weapon sets, then parts) aren't listed again on their own.
       const loose = spare - (cat === "gear" && r.gear.sellAs === "setsFirst" ? row.inSets : 0);
       if (loose <= 0) continue;
+      // Shown, never sent; a listing of yours for it is left as you listed it.
+      if (row.unplaced) {
+        out.push({ kind, cat, family, name: row.name, unique: row.unique, rank: null, subtype: row.subtype, quantity: loose, why: `${row.quantity} held`, hold: { why: UNPLACED_PRIME, takeDown: false }, rule: `${cat}.unplaced`, ruleText: "Can't place it" });
+        continue;
+      }
       const kept = row.keep + extra;
       // A relic that goes only because relics worth more cracked may go too (or its crack value is unknown).
       const anyway = row.kind === "relic" && relicsAre.crackToo &&(row.crack == null || (row.price != null && row.crack >= row.price));
@@ -741,18 +749,6 @@ export function hasDailyPrice(m: Model, it: MarketItem): boolean {
   return m.price(it.name) != null || m.priceMax(it.name) != null;
 }
 
-/** The paths of every catalog item's components (parts and blueprints), once per catalog. */
-const componentPaths = new WeakMap<Model["catalogByUnique"], Set<string>>();
-function componentPathsOf(m: Model): Set<string> {
-  let set = componentPaths.get(m.catalogByUnique);
-  if (!set) {
-    set = new Set();
-    for (const item of m.catalogByUnique.values()) for (const c of item.components ?? []) if (c?.uniqueName) set.add(c.uniqueName);
-    componentPaths.set(m.catalogByUnique, set);
-  }
-  return set;
-}
-
 /**
  * Whether the item catalog lists a market item: by its game path (a set's is its item's), as a
  * component of an item it lists, as an item's own blueprint, or by its name or a Prime part's trade
@@ -761,11 +757,6 @@ function componentPathsOf(m: Model): Set<string> {
 export function inItemCatalog(m: Model, it: MarketItem): boolean {
   if (it.gameRef && placedByPath(m, it.gameRef)) return true;
   return m.catalogNames.has(it.name) || m.partByName.has(it.name);
-}
-
-/** Whether the item catalog lists a game path: as an item, an item's own blueprint, or a component. */
-export function placedByPath(m: Model, ref: string): boolean {
-  return m.catalogByUnique.has(ref) || m.catalogByUnique.has(ref.replace(/Blueprint$/, "")) || componentPathsOf(m).has(ref);
 }
 
 /**
@@ -1150,6 +1141,16 @@ function heldRequiem(m: Model, it: MarketItem): boolean {
   return rows.some((r) => r.quantity > 0 && REQUIEM_MOD.test(baseId(r.item_id)));
 }
 
+/** The spare rows the "other" rule counts by. The relic choices only while they decide: not on a console, nor with the Relics row unticked. */
+const otherRows = (c: SpareContext) => spareRows(c.model, c.index, c.sell, c.advice?.platPerDucat ?? 0, c.advice?.squad ?? 1, c.drops, relicChoicesIn(c.rules?.relics, c.platform)).filter(otherSpare);
+
+/**
+ * Whether you hold copies of a Prime blueprint the item catalog can't place (SpareRow.unplaced):
+ * the "other" rule finds nothing that needs them and calls every copy spare, the one kept to build
+ * its item too, so MyOrbiter lists, raises, shows again and reprices none by itself.
+ */
+export const unplacedBlueprint = (c: SpareContext, it: MarketItem): boolean => saysPrime(it) && kindOfItem(c.model, it) === "other" && otherRows(c).some((r) => r.name === it.name && r.unplaced);
+
 /**
  * What the keep rules leave you to sell of an item at a rank and variant, or null when no rule
  * applies (MyOrbiter can't count it): a set and the parts to build anything unbuilt, two copies of
@@ -1204,8 +1205,7 @@ export function provenSpare(c: SpareContext, kind: BulkKind, it: MarketItem, ran
     return keepN ? { spare: Math.max(0, held - keepN), kept: `${keepN} of the breed`, short: `${keepN} of each breed are kept (Sell spares)`, cap: null } : { spare: held, kept: "nothing", short: "imprints are all spare", cap: null };
   }
   if (kind === "other") {
-    // The relic choices only while they decide: on a console, or with the Relics row unticked, as on main before them.
-    const rows = spareRows(m, c.index, c.sell, c.advice?.platPerDucat ?? 0, c.advice?.squad ?? 1, c.drops, relicChoicesIn(c.rules?.relics, c.platform)).filter(otherSpare);
+    const rows = otherRows(c);
     const r = rows.find((x) => x.name === it.name && (x.subtype ?? "") === (subtype ?? it.subtypes?.[0] ?? "")) ?? rows.find((x) => x.name === it.name && !x.subtype);
     if (!r) return null;
     const extra = c.rules ? extraKeepOf(c.rules, r) : 0;

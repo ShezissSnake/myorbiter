@@ -26,7 +26,7 @@ import { dealFromOrder, findDeals, watchItem, type Deal, type FeedOrder, type Wa
 import { recentPrice, type PricePoint } from "./core/priceTrend";
 import type { RelicMarket } from "./core/model";
 import { aboveCrack, relicChoicesIn, relicCrackFor, type RelicChoices } from "./core/spares";
-import { KIND_LABEL, LISTING_LIMIT, aboveDucats, bulkPlan, orderLimit, type BulkContext, cheapByMedian, ducatWorth, minimumForItem, noDailyPriceYet, noRoomWords, planSignature, resolve, sellTargets, neverTest, toApply, type BulkAction, type Listed } from "./core/bulk";
+import { KIND_LABEL, LISTING_LIMIT, aboveDucats, bulkPlan, orderLimit, type BulkContext, cheapByMedian, ducatWorth, minimumForItem, noDailyPriceYet, noRoomWords, planSignature, resolve, sellTargets, neverTest, toApply, type BulkAction, type Listed, unplacedBlueprint, UNPLACED_PRIME } from "./core/bulk";
 import type { DucatOptions } from "./core/advice";
 import { backoff } from "./core/upkeep";
 import { NOT_SIGNED_IN_WORDS, SIGNED_OUT, repFailureWords } from "./core/marketErrors";
@@ -830,6 +830,8 @@ class MarketStore {
   }
   /** Listings (by order id) whose 70% floor was told, with the price it was 70% of: told once, not every pass. */
   private floorTold = new Set<string>();
+  /** Listings a pass on the timer left as they are (unplacedBlueprint), told once each. */
+  private unplacedTold = new Set<string>();
   /** When warframe.market refused a raise up to a floor, by order id: tried again after the hour. */
   private floorRefused = new Map<string, number>();
 
@@ -989,6 +991,16 @@ class MarketStore {
           let toFloor = false;
           if (timed) {
             const tag = `${it.name}${o.rank != null ? ` R${o.rank}` : ""}`;
+            // A Prime blueprint the catalog can't place may be the copy kept to build its item:
+            // left as you listed it, for you to price (Reprice, or a price typed on Orders).
+            if (unplacedBlueprint(this.guardContext(m), it)) {
+              held++;
+              if (!this.unplacedTold.has(o.id)) {
+                this.unplacedTold.add(o.id);
+                this.note(`${tag}: left at ${o.platinum}p; ${UNPLACED_PRIME}. Press Reprice to change it, or set a new price`, "warn");
+              }
+              continue;
+            }
             // Never lowered under 70% of the price you last set or approved for this listing (a
             // listing with none, new, starts from what it's listed at now; core/approved.ts).
             const key = this.approvalKey(o);

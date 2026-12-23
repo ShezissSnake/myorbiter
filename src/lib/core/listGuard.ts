@@ -3,7 +3,8 @@
 // from the inventory as it is now, whatever path asked (the spares plan, the listing form, Orders,
 // the last-copy timer), and refuses anything it can't prove is spare. Pure: the store sends or
 // doesn't, and writes the line it returns to the log.
-import { KIND_LABEL, ducatWorth, ducatsBeat, freeToList, inItemCatalog, kindOfItem, neverHeld, neverNames, neverWhy, placedByPath, platToBeat, provenSpare, type Listed, type SpareContext } from "./bulk";
+import { KIND_LABEL, ducatWorth, ducatsBeat, freeToList, inItemCatalog, kindOfItem, neverHeld, neverNames, neverWhy, platToBeat, provenSpare, unplacedBlueprint, UNPLACED_PRIME, type Listed, type SpareContext } from "./bulk";
+import { placedByPath } from "./spares";
 import { heldFor, type MarketItem } from "./market";
 import { baseId, heldCount, type Model } from "./model";
 import type { CatalogItem } from "./types";
@@ -139,7 +140,7 @@ export interface SpareNow {
  */
 const unplacedPrime = (m: Model, item: MarketItem) => !!item.tags?.includes("prime") && (!inItemCatalog(m, item) || heldUnplaced(m, item));
 const heldUnplaced = (m: Model, item: MarketItem) => !!item.gameRef && (m.inventoryByBase.get(item.gameRef) ?? []).some((r) => r.quantity > 0) && !placedByPath(m, item.gameRef);
-export const UNPLACED_PRIME = "MyOrbiter can't place this Prime item (a new one the item catalog doesn't list yet), so it can't count the copies kept to build it";
+export { UNPLACED_PRIME };
 
 /**
  * Why a Prime item by hand can't go (unplacedPrime), or null when it can. A Prime blueprint under a
@@ -311,6 +312,8 @@ export function guardListing(c: GuardContext, r: GuardRequest): GuardResult {
   }
   const trust = inventoryTrust(m, c.now ?? Date.now(), c.fullMode ?? null);
   if (!trust.ok && !r.manual) return refuse(`MyOrbiter can't prove it's spare: ${trust.why}`);
+  // Counted as spare to the last copy, by a rule that can't tell what needs it: by hand only.
+  if (!r.manual && unplacedBlueprint(c, r.item)) return refuse(UNPLACED_PRIME);
   const kind = kindOfItem(m, r.item);
   const held = heldFor(m, r.item, { rank: r.rank, subtype: r.subtype });
   const proven = kind ? provenSpare(c, kind, r.item, r.rank, r.subtype, r.manual === true) : null;
