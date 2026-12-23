@@ -55,7 +55,15 @@ impl KeyringStore {
     /// a first launch looks like. Anything else means this application cannot rely on it, and the
     /// database fallback exists precisely for that.
     pub fn available() -> Option<Self> {
-        let entry = keyring::Entry::new(KEYRING_SERVICE, KEYRING_ENTRY).ok()?;
+        Self::available_under(KEYRING_SERVICE)
+    }
+
+    /// The same probe under another service name. Only the tests call it, each with a throwaway
+    /// name of its own, so that a test run never reads, writes or deletes the player's entry under
+    /// [`KEYRING_SERVICE`].
+    #[doc(hidden)]
+    pub fn available_under(service: &str) -> Option<Self> {
+        let entry = keyring::Entry::new(service, KEYRING_ENTRY).ok()?;
         match entry.get_password() {
             Ok(_) | Err(keyring::Error::NoEntry) => Some(Self { entry }),
             Err(_) => None,
@@ -148,8 +156,18 @@ impl CredentialStore for DatabaseStore {
 /// This never fails: a machine with no keyring still links, which is the reason the fallback
 /// exists at all.
 pub fn open_credential_store(database: PathBuf) -> Box<dyn CredentialStore + Send + Sync> {
+    open_credential_store_under(database, KEYRING_SERVICE)
+}
+
+/// [`open_credential_store`] with the keyring entry under another service name. Only the tests call
+/// it, with a throwaway name, so that a test run never touches the player's entry.
+#[doc(hidden)]
+pub fn open_credential_store_under(
+    database: PathBuf,
+    service: &str,
+) -> Box<dyn CredentialStore + Send + Sync> {
     let database = DatabaseStore::new(database);
-    KeyringStore::available().map_or_else(
+    KeyringStore::available_under(service).map_or_else(
         || Box::new(database.clone()) as Box<dyn CredentialStore + Send + Sync>,
         |keyring| {
             Box::new(FallbackReadStore {

@@ -1,9 +1,50 @@
 use std::sync::Mutex;
 
 use warframe_market::DatabaseStore;
-use warframe_market::{CredentialBacking, CredentialStore, MarketError, MarketToken};
+use warframe_market::{
+    CredentialBacking, CredentialStore, KEYRING_ENTRY, KEYRING_SERVICE, MarketError, MarketToken,
+};
 
 const FAKE_TOKEN: &str = "eyJhbGciOiJub25lIn0.eyJzdWIiOiJ0ZXN0In0.";
+
+/// A keyring service name of the test's own, never the program's ([`KEYRING_SERVICE`]).
+///
+/// Unique per test and per run (the test's name, the process id and the time), so a test only ever
+/// meets the entry it made itself. Dropping it deletes that entry, whatever the test did before,
+/// panicking included; the program's entry is never named, so it is never read, written or
+/// deleted.
+struct ThrowawayService(String);
+
+impl ThrowawayService {
+    fn new(test: &str) -> Self {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |since| since.as_nanos());
+        let name = format!(
+            "test-only.throwaway.warframe-market.{test}.{}.{nanos}",
+            std::process::id()
+        );
+        assert_ne!(name, KEYRING_SERVICE, "a test must never use the program's keyring entry");
+        assert!(
+            !name.contains(KEYRING_SERVICE),
+            "a test's keyring name must not even contain the program's"
+        );
+        Self(name)
+    }
+
+    fn name(&self) -> &str {
+        &self.0
+    }
+}
+
+impl Drop for ThrowawayService {
+    fn drop(&mut self) {
+        // Only this test's own entry: the name above, which differs from the program's.
+        if let Ok(entry) = keyring::Entry::new(&self.0, KEYRING_ENTRY) {
+            let _ = entry.delete_credential();
+        }
+    }
+}
 
 /// A store that holds one token in memory, standing in for whichever backend won.
 ///
@@ -106,12 +147,15 @@ fn the_backing_is_reported() {
 /// it must not answer differently between two calls a moment apart, because the credential store
 /// is chosen once from this answer and a store that changed identity mid-session would look for a
 /// token where it never put one.
+///
+/// Probed under a throwaway service name, so the player's own entry is never read.
 #[test]
 fn probing_the_keyring_is_cheap_and_repeatable() {
+    let service = ThrowawayService::new("probing");
     let started = std::time::Instant::now();
-    let first = warframe_market::KeyringStore::available().is_some();
+    let first = warframe_market::KeyringStore::available_under(service.name()).is_some();
     let elapsed = started.elapsed();
-    let second = warframe_market::KeyringStore::available().is_some();
+    let second = warframe_market::KeyringStore::available_under(service.name()).is_some();
 
     assert_eq!(
         first, second,
@@ -196,11 +240,15 @@ fn a_token_outlives_the_store_that_wrote_it() {
 /// Asserted by round-tripping a token rather than by checking which backing was chosen: that
 /// varies by machine, and an enum match over both variants would be true however broken the
 /// store was.
+///
+/// The keyring side uses a throwaway service name, so the token is written to and removed from the
+/// test's own entry, never the player's.
 #[test]
 fn opening_a_store_produces_one_that_works() {
+    let service = ThrowawayService::new("opening");
     let (_directory, path) = database_path();
 
-    let store = warframe_market::open_credential_store(path);
+    let store = warframe_market::open_credential_store_under(path, service.name());
     store
         .store(&MarketToken::new(FAKE_TOKEN.to_owned()))
         .expect("the chosen store accepts a token");
@@ -214,6 +262,6 @@ fn opening_a_store_produces_one_that_works() {
         FAKE_TOKEN
     );
 
-    // Left as it was found, so a developer's real keyring does not keep a test token.
+    // The test's own entry is removed again here, and by `service` when it is dropped.
     store.clear().expect("the chosen store clears");
 }

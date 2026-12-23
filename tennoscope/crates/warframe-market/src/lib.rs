@@ -25,7 +25,7 @@ pub use auth::{MarketToken, renewed_token, sign_in, verify_token};
 mod credential_store;
 pub use credential_store::{
     CredentialBacking, CredentialStore, DatabaseStore, KEYRING_ENTRY, KEYRING_SERVICE,
-    KeyringStore, open_credential_store,
+    KeyringStore, open_credential_store, open_credential_store_under,
 };
 
 mod items;
