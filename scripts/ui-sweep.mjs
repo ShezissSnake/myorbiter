@@ -1505,10 +1505,21 @@ async function setupStops(size, lookAt, keys) {
     await pause(p, 700);
   };
   // 1. A new install's first start, signed out: the question, then steps 2 to 4.
-  const p = await open(size, { firstRun: true, setup: { fresh: true, signedOut: true } });
+  const firstStart = { firstRun: true, setup: { fresh: true, signedOut: true } };
+  let p = await open(size, firstStart);
   const kicker = (await p.locator(".kicker").first().textContent({ timeout: 2000 }).catch(() => ""))?.trim() ?? "";
   if (!kicker.includes("First start · Step 1 of 4")) setupFindings.push(`${at} Setup 1 of 4, the question: its kicker reads "${kicker}"`);
   await look(p, size, "Setup 1 of 4: the first start's question");
+  // The keyboard walk reads each focused element's accessible name over the DevTools protocol,
+  // which leaves the page's accessibility tree on; Chromium's renderer then crashes ("Page
+  // crashed", no memory limit reached) as the question closes and the setup opens over it. The
+  // rest goes on in a fresh page, the question not tabbed through. The clipping walk keeps the one
+  // page, so the question's answer leading into step 2 is still checked there. (`keys` is true on
+  // the clipping walk, whose look doesn't tab.)
+  if (!keys) {
+    await p.close();
+    p = await open(size, firstStart);
+  }
   const trace = (w) => process.env.SWEEP_TRACE && console.log(`    setup: ${w}`);
   trace("click Not now");
   await p.getByRole("button", { name: /not now/i }).first().click();
