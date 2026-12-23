@@ -1408,6 +1408,17 @@ async fn notify(app: tauri::AppHandle, summary: String, body: String, id: Option
     tauri::async_runtime::spawn_blocking(move || desktop::sent(&answer, desktop::SEND_WAIT)).await.map_err(|e| e.to_string())?
 }
 
+/// What every way out does before the process ends: closes the status connection (warframe.market
+/// then shows you offline) and the TennoScope MyOrbiter started (never one you started yourself),
+/// and waits for a settings save still being written, which would otherwise be lost.
+pub(crate) fn close_down(app: &tauri::AppHandle) {
+    // Counted from here: the save goes on while TennoScope is being stopped, which can take as long.
+    let until = Instant::now() + settings::WRITE_GRACE;
+    app.state::<presence::Presence>().close();
+    app.state::<companion::Companion>().stop();
+    settings::finish_writing(until);
+}
+
 /// Ctrl+Q, and the window's X once the page has saved: quit, stopping the TennoScope MyOrbiter
 /// started (see `RunEvent::Exit` in `run`).
 #[tauri::command]
@@ -1732,8 +1743,7 @@ pub fn run() {
                     std::thread::spawn(move || {
                         if signals.forever().next().is_some() {
                             rendering::stood_up();
-                            handle.state::<presence::Presence>().close();
-                            handle.state::<companion::Companion>().stop();
+                            close_down(&handle);
                             std::process::exit(0);
                         }
                     });
@@ -1877,14 +1887,12 @@ pub fn run() {
         .build(updates::context(tauri::generate_context!()))
         .expect("error while starting MyOrbiter")
         .run(|app, event| {
-            // Closing MyOrbiter closes the TennoScope it started (never one you started yourself).
+            // Quit, the window's X and an update's restart all end here.
             // On Windows this also runs inside WM_ENDSESSION while the session ends (tao exits the
             // loop there): nothing here may start a program, which would fail with 0xc0000142.
             if let tauri::RunEvent::Exit = event {
                 rendering::stood_up();
-                // Quitting closes the status connection: warframe.market then shows you offline.
-                app.state::<presence::Presence>().close();
-                app.state::<companion::Companion>().stop();
+                close_down(app);
             }
         });
 }

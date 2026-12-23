@@ -125,7 +125,7 @@ Where each thing enters, where it is kept, what reads it, and how often. Timers 
 | Drop tables, recipes | `relic_data`, `recipe_data` (`relicdata.rs`, `recipes.rs`) | Config folder; fresh for 12 h and 7 days | Page asks every 3 h; Rust decides whether to fetch | `relicTables`, `recipes` |
 | warframe.market | `market_*` commands (`market.rs`), sockets (`presence.rs`, `feed.rs`) | Token in the keyring or `market-token`; items in the cache folder (1 day) | Listings every 30 s (120 s hidden, backoff to 10 min), repricing per the player's timer | `mkt` in `marketStore.svelte.ts` |
 | Bundled data | `import` or `fetch("/data/...")` (`core/wikiData.ts`) | In the build | Once | The files' own types |
-| The player's settings | `load_settings`, `save_settings` (`settings.rs`) | `settings.json` in the config folder | Loaded once; saved 300 ms after a change | `settings` in `App.svelte` |
+| The player's settings | `load_settings`, `save_settings` (`settings.rs`) | `settings.json` in the config folder | Loaded once; saved 300 ms after a change; a save still being written as MyOrbiter quits, reloads or updates is waited for: by the page (`flushSettings` in `backend.ts`; the window's X gives it 2 s), then up to 2 s more by the app as it exits (`close_down` in `lib.rs`) | `settings` in `App.svelte` |
 
 ### 2.1 From the game to a page
 
