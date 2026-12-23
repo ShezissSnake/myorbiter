@@ -35,11 +35,13 @@ pub const OLD_ID: &str = "dev.orbiter.app";
 /// The bundle identifier now: the same as `identifier` in tauri.conf.json (a test checks it).
 pub const ID: &str = "dev.myorbiter.app";
 /// The file in a new folder that says its copy is settled: copied, nothing to copy, or left in use
-/// for good. Only whether it is there counts, never what it says.
+/// for good. Whether it is there is what settles a folder; only `marker_says_left` reads what it
+/// says.
 pub const MARKER: &str = ".copied-from-dev.orbiter.app";
 const MARKER_TEXT: &str = "MyOrbiter copied this folder from dev.orbiter.app, its folder before the rename, or found nothing to copy.\nWhile this file is here it doesn't copy again. The old folder was left as it was.\n";
-/// The marker's text in a folder in use that was left as it was.
-const MARKER_LEFT_TEXT: &str = "MyOrbiter didn't copy dev.orbiter.app, its folder before the rename, into this folder: this one was already in use, written at or after the old one's last change, so it was left as it was.\nWhile this file is here it doesn't compare or copy again, whatever later changes in the old folder. The old folder was left as it was: copy from it by hand if you want what it holds.\n";
+/// The marker's text in a folder in use that was left as it was. Its first line, `LEFT_LINE`, is
+/// what `marker_says_left` reads: keep it as it is.
+const MARKER_LEFT_TEXT: &str = "left-in-use\nMyOrbiter didn't copy dev.orbiter.app, its folder before the rename, into this folder: this one was already in use, written at or after the old one's last change, so it was left as it was.\nWhile this file is here it doesn't compare or copy again, whatever later changes in the old folder. The old folder was left as it was: copy from it by hand if you want what it holds.\n";
 
 /// What happened to one folder.
 #[derive(Debug, PartialEq, Eq)]
@@ -198,6 +200,25 @@ fn start_pair(old: &Path, new: &Path, may: May) -> io::Result<Moved> {
         Ok(Moved::LeftInUse) if in_use_is_newer(old, new) && mark_left(old, new).is_ok() => Ok(Moved::LeftInUseForGood),
         r => r,
     }
+}
+
+/// The first line of `MARKER_LEFT_TEXT` (a test checks it): what says a folder was left in use,
+/// not copied.
+const LEFT_LINE: &str = "left-in-use";
+
+/// Whether the marker in `dir` says the folder was left in use rather than copied, by its first
+/// line (read only that far). False when there is no marker, it can't be read, it is empty (a
+/// start stopped while writing it) or it says anything else, the copy's marker included.
+#[cfg_attr(not(test), allow(dead_code))]
+pub fn marker_says_left(dir: &Path) -> bool {
+    use std::io::Read;
+    let mut start = Vec::new();
+    let read = fs::File::open(dir.join(MARKER)).and_then(|f| f.take(LEFT_LINE.len() as u64 + 2).read_to_end(&mut start));
+    if read.is_err() {
+        return false;
+    }
+    let line = start.split(|&b| b == b'\n').next().unwrap_or_default();
+    line.strip_suffix(b"\r").unwrap_or(line) == LEFT_LINE.as_bytes()
 }
 
 /// Whether the folder in use was written at or after the old folder's last change, by times that
@@ -1276,6 +1297,29 @@ mod tests {
             }
             assert_eq!(snapshot(&old), old_before);
         }
+    }
+
+    #[test]
+    fn the_marker_says_whether_the_folder_was_left_or_copied() {
+        let t = Temp::new("says");
+        let dir = t.0.join("x");
+        fs::create_dir_all(&dir).unwrap();
+        assert!(!marker_says_left(&dir), "no marker");
+        for (text, left) in [(MARKER_LEFT_TEXT, true), (MARKER_TEXT, false), ("", false), ("left-in-use\r\nWindows line end\r\n", true), ("left-in-use", true), ("left-in-use-not\n", false), ("left-in\n", false), ("x\nleft-in-use\n", false)] {
+            fs::write(dir.join(MARKER), text).unwrap();
+            assert_eq!(marker_says_left(&dir), left, "{text:?}");
+        }
+        // What a start that leaves the folder in use writes, and what a copy writes.
+        let t = Temp::new("says-start");
+        let (old, new) = folder_in_use_written_since(&t);
+        assert_eq!(start_pair(&old, &new, May::SetAside).unwrap(), Moved::LeftInUseForGood);
+        assert!(marker_says_left(&new));
+        let t = Temp::new("says-copy");
+        let old = fill_old(&t.0);
+        let new = t.0.join(ID);
+        assert_eq!(start_pair(&old, &new, May::SetAside).unwrap(), Moved::Copied);
+        assert!(!marker_says_left(&new));
+        assert!(!marker_says_left(&old));
     }
 
     #[test]
