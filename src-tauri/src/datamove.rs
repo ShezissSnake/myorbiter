@@ -14,6 +14,8 @@
 //! is and nothing is copied; the marker then goes into it, so that is final: no later change to the
 //! old folder sets it aside (where the marker can't be written, or a time in the folder in use
 //! couldn't be read, the next start decides again).
+//! An old folder that is, by its real path, the new folder itself, or lies inside it or holds it (a
+//! link made by hand, say), is never copied: both are left as they are, unmarked.
 //! Only one older than that last change (the old version run again since)
 //! is set aside for the copy: kept beside it, renamed (`<id>.before-copy-<n>`), never removed.
 //! Where there is no old folder the marker is written too, so an old folder that turns up
@@ -55,17 +57,19 @@ pub enum Moved {
     Skipped,
     /// Nothing copied: the new folder, unmarked, was written at or after the old folder's last
     /// change, so the copy would put older settings and data in place of newer ones. The new folder
-    /// is left as it is. From a start (`start_pair`): not marked (a time in it couldn't be read, it
-    /// is a link or the old folder itself, or the marker couldn't be written), so the next start
-    /// looks again.
+    /// is left as it is. Also when, by their real paths, the old folder is the new one, or one holds
+    /// the other, or a real path couldn't be read: nothing is compared or copied then. From a start
+    /// (`start_pair`): not marked (a time in it couldn't be read, it is a link or the old folder
+    /// itself, or the marker couldn't be written), so the next start looks again.
     LeftInUse,
     /// As `LeftInUse`, and the marker is in the folder in use now, so the decision is final: later
     /// starts skip it, whatever later changes in the old folder.
     LeftInUseForGood,
 }
 
-/// What the start's copy did, for the log once it is open: (old folder, new folder, outcome).
-static OUTCOME: OnceLock<Vec<(PathBuf, PathBuf, Result<Moved, String>)>> = OnceLock::new();
+/// What the start's copy did, for the log once it is open: (old folder, new folder, outcome, and
+/// for a pair left because of where the folders lie, why).
+static OUTCOME: OnceLock<Vec<(PathBuf, PathBuf, Result<Moved, String>, Option<Overlap>)>> = OnceLock::new();
 
 /// The running lock, kept open (and so locked) until the app exits.
 static RUNNING: OnceLock<fs::File> = OnceLock::new();
@@ -168,37 +172,70 @@ pub fn run() {
     let outcome = pairs
         .into_iter()
         .map(|(old, new)| {
-            let r = start_pair(&old, &new, may);
-            (old, new, r.map_err(|e| e.to_string()))
+            let mut overlap = None;
+            let r = start_pair_noting(&old, &new, may, &mut overlap);
+            (old, new, r.map_err(|e| e.to_string()), overlap)
         })
         .collect();
     let _ = OUTCOME.set(outcome);
     drop(copying);
 }
 
-/// What one start does to one pair of folders, once `run` has decided what it may do (`SetAside`
-/// or `CopyOnly`).
+/// What one start does to one pair of folders, for the tests (`run` notes why a pair was left).
+#[cfg(test)]
 fn start_pair(old: &Path, new: &Path, may: May) -> io::Result<Moved> {
+    start_pair_noting(old, new, may, &mut None)
+}
+
+/// What one start does to one pair of folders, once `run` has decided what it may do (`SetAside`
+/// or `CopyOnly`). `overlap` is set when the pair is left because of where the folders lie.
+fn start_pair_noting(old: &Path, new: &Path, may: May, overlap: &mut Option<Overlap>) -> io::Result<Moved> {
     if may == May::SetAside {
         clear_partials(new);
     }
     let set_aside = may == May::SetAside;
     let mut aside = None;
-    let mut r = copy_once(old, new, set_aside, &mut aside);
+    let mut r = copy_once(old, new, set_aside, &mut aside, overlap);
     for _ in 0..2 {
         if r.is_ok() {
             break;
         }
         std::thread::sleep(Duration::from_millis(500));
-        r = copy_once(old, new, set_aside, &mut aside);
+        r = copy_once(old, new, set_aside, &mut aside, overlap);
     }
     match settle(r, aside) {
         // Left in use: recorded with the marker, so no later change to the old folder can set the
         // folder in use aside, and later starts don't walk either folder again. Without it the
         // next start decides again. Only when every time in both folders was read and the folder
         // in use is the newer: one left because a time in it couldn't be read is decided again.
-        Ok(Moved::LeftInUse) if in_use_is_newer(old, new) && mark_left(old, new).is_ok() => Ok(Moved::LeftInUseForGood),
+        // Never for a pair left because of where the folders lie, nor without both locks.
+        Ok(Moved::LeftInUse) if overlap.is_none() && may == May::SetAside && in_use_is_newer(old, new) && mark_left(old, new).is_ok() => Ok(Moved::LeftInUseForGood),
         r => r,
+    }
+}
+
+/// Why a pair was left without comparing times: where the two folders lie.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Overlap {
+    /// By their real paths, the old folder is the new one, or one holds the other.
+    Same,
+    /// A real path couldn't be read (other than not being there), so whether they overlap isn't
+    /// known.
+    Unknown,
+}
+
+/// Where `old` and `new` lie by their real paths: None when they are apart, or either isn't there
+/// (a missing new folder is copied into, as before).
+fn overlap(old: &Path, new: &Path) -> Option<Overlap> {
+    let real = |p: &Path| match fs::canonicalize(p) {
+        Ok(r) => Ok(Some(r)),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(_) => Err(()),
+    };
+    match (real(old), real(new)) {
+        (Ok(Some(o)), Ok(Some(n))) => (o.starts_with(&n) || n.starts_with(&o)).then_some(Overlap::Same),
+        (Ok(_), Ok(_)) => None,
+        _ => Some(Overlap::Unknown),
     }
 }
 
@@ -297,8 +334,10 @@ pub fn clear_partials(new: &Path) {
 /// Writes what `run` did to the app's log: one line per folder copied, left as it is or failed,
 /// none otherwise (a folder left for good is logged at that start only, then skipped).
 pub fn log_outcome() {
-    for (old, new, r) in OUTCOME.get().map(Vec::as_slice).unwrap_or(&[]) {
+    for (old, new, r, overlap) in OUTCOME.get().map(Vec::as_slice).unwrap_or(&[]) {
         match r {
+            Ok(Moved::LeftInUse) if *overlap == Some(Overlap::Same) => log::warn!(target: "myorbiter::app", "copied nothing from {} to {}: by their real paths they are the same folder, or one holds the other (a link made by hand, say), so a copy would go onto the folder in use itself; both are left as they are, nothing is set aside or marked, and the next start looks again", old.display(), new.display()),
+            Ok(Moved::LeftInUse) if *overlap == Some(Overlap::Unknown) => log::warn!(target: "myorbiter::app", "copied nothing from {} to {}: the real path of one of them can't be read, so whether they are the same folder (or one holds the other) isn't known; both are left as they are, nothing is set aside or marked, and the next start decides again", old.display(), new.display()),
             Ok(Moved::Copied) => log::info!(target: "myorbiter::app", "copied {} to {} (the folder before the rename stays as it was)", old.display(), new.display()),
             Ok(Moved::CopiedSettingAside(aside)) => log::info!(target: "myorbiter::app", "copied {} to {} (the folder before the rename stays as it was); what a start after an earlier failed copy wrote there is kept in {}", old.display(), new.display(), aside.display()),
             Ok(Moved::Skipped) => {}
@@ -354,7 +393,7 @@ pub fn pairs(bases: &[PathBuf]) -> Vec<(PathBuf, PathBuf)> {
 #[cfg(test)]
 pub fn copy_if_needed(old: &Path, new: &Path, may_set_aside: bool) -> io::Result<Moved> {
     let mut aside = None;
-    let r = copy_once(old, new, may_set_aside, &mut aside);
+    let r = copy_once(old, new, may_set_aside, &mut aside, &mut None);
     settle(r, aside)
 }
 
@@ -362,8 +401,9 @@ pub fn copy_if_needed(old: &Path, new: &Path, may_set_aside: bool) -> io::Result
 /// `old`. A `new` that holds anything without the marker is left as it is when it was written at or
 /// after `old`'s last change, and otherwise renamed aside (see the module's notes), only once the
 /// copy is complete and only when `may_set_aside`; if anything fails, `new` is left
-/// as it was. `aside_out` is set when it renames `new` aside, and cleared if it puts it back.
-fn copy_once(old: &Path, new: &Path, may_set_aside: bool, aside_out: &mut Option<PathBuf>) -> io::Result<Moved> {
+/// as it was. `aside_out` is set when it renames `new` aside, and cleared if it puts it back;
+/// `overlap_out` when both are left because of where they lie.
+fn copy_once(old: &Path, new: &Path, may_set_aside: bool, aside_out: &mut Option<PathBuf>, overlap_out: &mut Option<Overlap>) -> io::Result<Moved> {
     if fs::symlink_metadata(new.join(MARKER)).is_ok() {
         return Ok(Moved::Skipped);
     }
@@ -382,6 +422,14 @@ fn copy_once(old: &Path, new: &Path, may_set_aside: bool, aside_out: &mut Option
             let _ = fs::write(new.join(MARKER), MARKER_TEXT);
         }
         return Ok(Moved::Skipped);
+    }
+    // An old folder that is, by its real path, the new one, or lies inside it or holds it (a link
+    // made by hand, say): a copy would go onto the folder in use itself, or into the old folder, and
+    // set the folder in use aside. Both are left as they are, before any time is compared, and so
+    // is a pair whose real paths can't be read. Not marked: the next start decides again.
+    if let Some(o) = overlap(old, new) {
+        *overlap_out = Some(o);
+        return Ok(Moved::LeftInUse);
     }
     let held = match fs::read_dir(new) {
         Ok(mut entries) => entries.next().is_some(),
@@ -1320,6 +1368,195 @@ mod tests {
         assert_eq!(start_pair(&old, &new, May::SetAside).unwrap(), Moved::Copied);
         assert!(!marker_says_left(&new));
         assert!(!marker_says_left(&old));
+    }
+
+    /// Dates everything in `dir` an hour back, the folder itself last (a link left as it is).
+    #[cfg(unix)]
+    fn date_tree_back(dir: &Path) {
+        let hour = std::time::SystemTime::now() - Duration::from_secs(3600);
+        for entry in fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            let meta = fs::symlink_metadata(&path).unwrap();
+            if meta.is_dir() {
+                date_tree_back(&path);
+            } else if meta.is_file() {
+                fs::OpenOptions::new().write(true).open(&path).unwrap().set_modified(hour).unwrap();
+            }
+        }
+        fs::File::open(dir).unwrap().set_modified(hour).unwrap();
+    }
+
+    /// A folder in use with settings, a sign-in and a subfolder `inner` holding a file, all dated
+    /// an hour back.
+    #[cfg(unix)]
+    fn folder_in_use_dated_back(new: &Path) {
+        fs::create_dir_all(new.join("inner")).unwrap();
+        fs::write(new.join("settings.json"), r#"{"b":2}"#).unwrap();
+        fs::write(new.join(crate::market::TOKEN_FILE), "token").unwrap();
+        fs::write(new.join("inner/data.json"), "[1]").unwrap();
+        date_tree_back(new);
+    }
+
+    /// Runs one start on a pair that must be left exactly as it is: nothing copied, set aside or
+    /// marked, and nothing in either folder, or beside them, changed.
+    #[cfg(unix)]
+    fn left_untouched(t: &Temp, old: &Path, new: &Path, may: May) {
+        let (old_before, new_before, names) = (snapshot(old), snapshot(new), t.names());
+        assert_eq!(start_pair(old, new, may).unwrap(), Moved::LeftInUse, "{may:?}");
+        assert_eq!(snapshot(old), old_before, "the old folder changed ({may:?})");
+        assert_eq!(snapshot(new), new_before, "the folder in use changed ({may:?})");
+        assert_eq!(t.names(), names, "something set aside or left beside them ({may:?})");
+        assert!(!new.join(MARKER).exists() && !old.join(MARKER).exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_old_folder_that_is_a_link_to_the_folder_in_use_is_never_copied_onto_it() {
+        // The folder in use, last written an hour ago, and the old folder made since as a link to
+        // it: by its own time the link is newer than everything in the folder.
+        let t = Temp::new("old-is-new");
+        let new = t.0.join(ID);
+        folder_in_use_dated_back(&new);
+        let old = t.0.join(OLD_ID);
+        std::os::unix::fs::symlink(&new, &old).unwrap();
+        left_untouched(&t, &old, &new, May::SetAside);
+        left_untouched(&t, &old, &new, May::CopyOnly);
+        assert_eq!(fs::read_to_string(new.join(crate::market::TOKEN_FILE)).unwrap(), "token", "signed out");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_old_folder_inside_the_folder_in_use_is_never_copied_onto_it() {
+        // By its real path: the old folder a link, made since, to a folder inside the one in use.
+        let t = Temp::new("old-in-new");
+        let new = t.0.join(ID);
+        folder_in_use_dated_back(&new);
+        let old = t.0.join(OLD_ID);
+        std::os::unix::fs::symlink(new.join("inner"), &old).unwrap();
+        left_untouched(&t, &old, &new, May::SetAside);
+        left_untouched(&t, &old, &new, May::CopyOnly);
+        // And by its path as given: a real folder inside the one in use.
+        let t = Temp::new("old-in-new-plain");
+        let new = t.0.join(ID);
+        folder_in_use_dated_back(&new);
+        left_untouched(&t, &new.join("inner"), &new, May::SetAside);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_folder_in_use_inside_the_old_folder_is_never_copied_onto() {
+        // By its real path: the folder in use a link to a folder inside the old one, and the old
+        // one changed since (a file dated an hour ahead).
+        let t = Temp::new("new-in-old");
+        let old = fill_old(&t.0);
+        fs::create_dir_all(old.join("inner")).unwrap();
+        fs::write(old.join("inner/data.json"), "[1]").unwrap();
+        let new = t.0.join(ID);
+        std::os::unix::fs::symlink(old.join("inner"), &new).unwrap();
+        make_old_newer(&old);
+        left_untouched(&t, &old, &new, May::SetAside);
+        left_untouched(&t, &old, &new, May::CopyOnly);
+        // And by its path as given: a real folder inside the old one, which a copy would have
+        // copied into itself, inside the old folder.
+        let t = Temp::new("new-in-old-plain");
+        let old = fill_old(&t.0);
+        let new = old.join("inner");
+        fs::create_dir_all(&new).unwrap();
+        fs::write(new.join("data.json"), "[1]").unwrap();
+        make_old_newer(&old);
+        left_untouched(&t, &old, &new, May::SetAside);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_start_notes_why_a_pair_was_left_where_the_folders_lie() {
+        let t = Temp::new("why-same");
+        let new = t.0.join(ID);
+        folder_in_use_dated_back(&new);
+        let old = t.0.join(OLD_ID);
+        std::os::unix::fs::symlink(&new, &old).unwrap();
+        let mut why = None;
+        assert_eq!(start_pair_noting(&old, &new, May::SetAside, &mut why).unwrap(), Moved::LeftInUse);
+        assert_eq!(why, Some(Overlap::Same));
+        // A pair apart, left in use because the folder in use is the newer: no such note, and
+        // marked as before.
+        let t = Temp::new("why-apart");
+        let (old, new) = folder_in_use_written_since(&t);
+        let mut why = None;
+        assert_eq!(start_pair_noting(&old, &new, May::SetAside, &mut why).unwrap(), Moved::LeftInUseForGood);
+        assert_eq!(why, None);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_pair_apart_is_copied_and_set_aside_as_before() {
+        // Two real folders side by side, the old one changed since: set aside and copied.
+        let t = Temp::new("apart");
+        let old = fill_old(&t.0);
+        let new = t.0.join(ID);
+        folder_in_use_dated_back(&new);
+        make_old_newer(&old);
+        assert_eq!(overlap(&old, &new), None);
+        let before = snapshot(&old);
+        let aside = t.0.join(format!("{ID}.before-copy-1"));
+        assert_eq!(start_pair(&old, &new, May::SetAside).unwrap(), Moved::CopiedSettingAside(aside.clone()));
+        assert_eq!(fs::read_to_string(new.join("settings.json")).unwrap(), r#"{"a":1}"#);
+        assert_eq!(fs::read_to_string(aside.join("settings.json")).unwrap(), r#"{"b":2}"#);
+        assert_eq!(snapshot(&old), before);
+        // Names that share a beginning aren't one inside the other.
+        let t = Temp::new("apart-prefix");
+        let old = fill_old(&t.0);
+        let new = t.0.join(format!("{OLD_ID}x"));
+        fs::create_dir_all(&new).unwrap();
+        assert_eq!(overlap(&old, &new), None);
+        // A missing folder in use: copied into, as before.
+        assert_eq!(overlap(&old, &t.0.join(ID)), None);
+        assert_eq!(start_pair(&old, &t.0.join(ID), May::SetAside).unwrap(), Moved::Copied);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_pair_whose_real_paths_cannot_be_read_is_left_alone_and_decided_again() {
+        use std::os::unix::fs::PermissionsExt;
+        // Root searches every folder, so the closed one below wouldn't refuse it.
+        if is_root() {
+            return;
+        }
+        // The folder in use a link into a folder that can't be searched, the old folder changed
+        // since: its real path can't be read.
+        let t = Temp::new("real-unknown");
+        let old = fill_old(&t.0);
+        let inner = t.0.join("closed/inner");
+        fs::create_dir_all(&inner).unwrap();
+        fs::write(inner.join("settings.json"), r#"{"b":2}"#).unwrap();
+        let new = t.0.join(ID);
+        std::os::unix::fs::symlink(&inner, &new).unwrap();
+        make_old_newer(&old);
+        let (old_before, new_before, names) = (snapshot(&old), snapshot(&new), t.names());
+        let closed = t.0.join("closed");
+        let closed_before = snapshot(&closed);
+        let mode = fs::metadata(&closed).unwrap().permissions().mode();
+        fs::set_permissions(&closed, fs::Permissions::from_mode(0o000)).unwrap();
+        let found = overlap(&old, &new);
+        let mut why = None;
+        let r = start_pair_noting(&old, &new, May::SetAside, &mut why);
+        let r2 = start_pair(&old, &new, May::CopyOnly);
+        fs::set_permissions(&closed, fs::Permissions::from_mode(mode)).unwrap();
+        assert_eq!(found, Some(Overlap::Unknown));
+        assert_eq!(r.unwrap(), Moved::LeftInUse);
+        assert_eq!(why, Some(Overlap::Unknown));
+        assert_eq!(r2.unwrap(), Moved::LeftInUse);
+        assert_eq!(snapshot(&old), old_before);
+        assert_eq!(snapshot(&new), new_before);
+        assert_eq!(snapshot(&closed), closed_before);
+        assert_eq!(t.names(), names);
+        assert!(!inner.join(MARKER).exists());
+        // Readable again: the next start decides from the times, as before (the link set aside,
+        // where it points left alone).
+        assert_eq!(overlap(&old, &new), None);
+        assert_eq!(start_pair(&old, &new, May::SetAside).unwrap(), Moved::CopiedSettingAside(t.0.join(format!("{ID}.before-copy-1"))));
+        assert_eq!(snapshot(&closed), closed_before);
+        assert_eq!(snapshot(&old), old_before);
     }
 
     #[test]
