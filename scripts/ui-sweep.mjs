@@ -1532,8 +1532,8 @@ async function setupStops(size, lookAt, keys) {
   if (keys) await setupFocus(p, size, "Setup 2 of 4: warframe.market, signed out");
   await next(p);
   const auto = await step(p, "Automatic actions", "First start · Step 3 of 4");
-  if (auto && (auto.sw.length !== 5 || auto.sw.some((x) => x.endsWith("=on")))) setupFindings.push(`${at} Setup 3 of 4: the switches are ${auto.sw.join(", ") || "none"}, not five off`);
-  await look(p, size, "Setup 3 of 4: automatic actions");
+  if (auto && (auto.sw.length || !/Once you're signed in to warframe\.market/.test(auto.text))) setupFindings.push(`${at} Setup 3 of 4, signed out: the switches are ${auto.sw.join(", ") || "none"}, not one line in their place`);
+  await look(p, size, "Setup 3 of 4: automatic actions, signed out");
   await next(p);
   await step(p, "Basics", "First start · Step 4 of 4");
   await look(p, size, "Setup 4 of 4: basics");
@@ -1548,6 +1548,11 @@ async function setupStops(size, lookAt, keys) {
   const looking = await step(q, "warframe.market");
   if (looking && !/Looking for a sign-in kept from before/.test(looking.text)) setupFindings.push(`${at} Setup 2 of 4: not "Looking for a sign-in kept from before…" while the account hasn't answered`);
   await look(q, size, "Setup 2 of 4: looking for a sign-in");
+  // A sign-in may still be there: step 3 offers its switches, all off.
+  await next(q);
+  const offered = await step(q, "Automatic actions", "First start · Step 3 of 4");
+  if (offered && (offered.sw.length !== 5 || offered.sw.some((x) => x.endsWith("=on")))) setupFindings.push(`${at} Setup 3 of 4: the switches are ${offered.sw.join(", ") || "none"}, not five off`);
+  await look(q, size, "Setup 3 of 4: automatic actions");
   // Esc closes it, and nothing stays focused outside it.
   await q.keyboard.press("Escape");
   await pause(q, 700);

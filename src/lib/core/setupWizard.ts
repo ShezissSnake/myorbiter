@@ -6,7 +6,8 @@
 // 1. Game access: the first start's question (FirstRun.svelte) when it is asked, else Full mode's
 //    own button with its warning (FullMode.svelte), or why TennoScope doesn't run here.
 // 2. warframe.market: the same sign-in as Orders', now or Later (Later is the default).
-// 3. Automatic actions: each off, as for every new install, with its line from Orders.
+// 3. Automatic actions: each off, as for every new install, with its line from Orders; with no
+//    sign-in and none on, one line on where they are later.
 // 4. Basics: the update channel, how notifications reach you, starting TennoScope with MyOrbiter.
 
 import { defaultMarketSettings, defaultNotifyOptions, defaultSettings, type MarketSettings } from "../backend";
@@ -196,6 +197,18 @@ export function defaultsNotice(off: AutoKey[]): { title: string; body: string; l
 export function offSaid(off: AutoKey[], m: Pick<MarketSettings, "auto" | "autoCheck" | "autoTrades" | "autoRep" | "lastCopy">): string | null {
   return off.every((k) => !autoOn(m, k)) ? (defaultsNotice(off)?.body ?? null) : null;
 }
+
+/**
+ * Whether step 3 offers its switches: every one acts with the warframe.market sign-in, so with none
+ * (`signInState`) and nothing on, `AUTO_LATER_LINE` stands in their place. One that is on and
+ * shown on this platform keeps them there, to be seen and switched off.
+ */
+export function autoOffered(s: SignInState, m: Pick<MarketSettings, "platform" | "auto" | "autoCheck" | "autoTrades" | "autoRep" | "lastCopy">): boolean {
+  return s !== "none" || autoKeys(m.platform !== "pc").some((k) => autoOn(m, k));
+}
+
+/** Step 3 with no sign-in and nothing on. */
+export const AUTO_LATER_LINE = "Once you're signed in to warframe.market, MyOrbiter can act there by itself, such as keeping your prices in line. Every such action is off until you turn it on, on Orders or in Settings, Trades.";
 
 /**
  * Step 3's intro: Check automatically only reads the order books (it changes nothing, as its own

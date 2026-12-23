@@ -457,6 +457,7 @@ const SETUP_WIZARD: Walkthrough = {
         "Next keeps them as shown: all off on a new install, until you turn one on.",
         "Use defaults switches every one off; on a run again from Settings, it says which.",
         "The same switches are on Orders and in Settings, Trades.",
+        "Not signed in to warframe.market, with all off, it only says where they are.",
       ],
       shot: wizardAt(2),
     },

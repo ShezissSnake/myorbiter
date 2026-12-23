@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { defaultMarketSettings } from "../src/lib/backend";
-import { FINISH_LATER_LINE, autoIntro, autoKeys, defaultsTitle, offSaid, autoOn, defaultsNotice, marketTitles, setAuto, signInState, switchedOffBy, useDefaults, type SignInState } from "../src/lib/core/setupWizard";
+import { AUTO_LATER_LINE, autoOffered, FINISH_LATER_LINE, autoIntro, autoKeys, defaultsTitle, offSaid, autoOn, defaultsNotice, marketTitles, setAuto, signInState, switchedOffBy, useDefaults, type SignInState } from "../src/lib/core/setupWizard";
 
 const root = join(import.meta.dirname, "..");
 const src = (f: string) => readFileSync(join(root, f), "utf8");
@@ -138,4 +138,28 @@ test("step 3's first-start line names the setup page by the heading the player s
   // That page never shows on a console or macOS, so neither does the line.
   assert.match(app, /const setupShown = \$derived\(!model && notYet && !noTennoScope\);/);
   assert.match(wizard, /\{#if !noTennoScope\}\{#if !rerun\}<p class="dim small">\{FINISH_LATER_LINE\}<\/p>\{\/if\}\{\/if\}/);
+});
+
+test("step 3 offers the automatic actions only with a warframe.market sign-in, or while one is on", () => {
+  const m = defaultMarketSettings();
+  assert.equal(autoOffered("none", m), false, "no account: nothing they could act with");
+  // One that may still turn out to be there, or is: offered.
+  for (const s of STATES) if (s !== "none") assert.equal(autoOffered(s, m), true, s);
+  // Signed out with one on (a run again): shown, so that it can be seen and switched off.
+  for (const k of autoKeys(false)) {
+    const on = defaultMarketSettings();
+    setAuto(on, k, true);
+    assert.equal(autoOffered("none", on), true, k);
+  }
+  // On a console, one it doesn't show isn't a reason to show the others.
+  const box = defaultMarketSettings();
+  box.platform = "xbox";
+  setAuto(box, "autoRep", true);
+  assert.equal(autoOffered("none", box), false);
+  // In their place: what they are, that all are off, and where they are later.
+  assert.equal(AUTO_LATER_LINE, "Once you're signed in to warframe.market, MyOrbiter can act there by itself, such as keeping your prices in line. Every such action is off until you turn it on, on Orders or in Settings, Trades.");
+  assert.match(wizard, /\{#if offered \|\| keptOffered\}\s*<p class="prose">\{autoIntro\(console\)\}<\/p>/);
+  assert.match(wizard, /\{:else\}\s*<p class="prose" data-field="setup\.auto-later">\{AUTO_LATER_LINE\}<\/p>\s*\{\/if\}\s*\{:else\}/);
+  // Switching the last one off there doesn't take the switches away under the pointer.
+  assert.match(wizard, /if \(step !== "auto"\) keptOffered = false;\s*else if \(offered\) keptOffered = true;/);
 });
