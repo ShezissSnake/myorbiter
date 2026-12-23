@@ -272,3 +272,26 @@ test("both Check now buttons name the more stable channels' reads only where the
   assert.match(checkNowLine("src/lib/SettingsSheet.svelte"), /updates\.followable && !updates\.firstReadsStopped && settings\.updates\.picked && settings\.updates\.follows && settings\.updates\.channel !== "stable" \?", also reading the more stable channels' file, to follow the most stable build" : ""/);
   assert.match(checkNowLine("src/lib/UpdatesPanel.svelte"), /!updates\.firstReadsStopped && u\.picked && u\.follows && u\.channel !== "stable" \? ", and on the more stable channels" : ""/);
 });
+
+/** Check now's own words while no channel is chosen and the channels can be asked (`settle`). */
+const ASK_TO_START = '"Ask the channels now which one to start on, and look for a newer build there"';
+
+test("both Check now buttons, while no channel is chosen, say the press asks the channels which one to start on", () => {
+  const tip = new RegExp(`title=\\{updates\\.stoppedCheck \\?\\? .*updates\\.unsettled \\? ${ASK_TO_START} : \`Look for a newer build on \\$\\{CHANNEL_LABEL\\[`);
+  assert.match(checkNowLine("src/lib/SettingsSheet.svelte"), tip, "Settings, as before");
+  assert.match(checkNowLine("src/lib/UpdatesPanel.svelte"), tip, "the version's panel: not \"Look for a newer build on Stable now\" with no channel chosen");
+});
+
+test("a new install with no proxy problem: a press asks Stable, then Beta and Experimental as need be, and looks for a newer build on the one settled", async (t) => {
+  const { u, settings, calls } = await newInstall(t, null, [{ state: "empty", system: false }, { state: "empty", system: false }, { state: "newer", version: "0.2.105", notes: null, date: null }]);
+  assert.ok(u.unsettled);
+  assert.equal(u.stoppedCheck, null, "the buttons' own words");
+  await u.checkNow();
+  assert.deepEqual(calls, [
+    { channel: "stable", firstOnly: true },
+    { channel: "beta", firstOnly: true },
+    { channel: "experimental", firstOnly: true },
+  ]);
+  assert.deepEqual({ channel: settings.channel, picked: settings.picked }, { channel: "experimental", picked: true });
+  assert.equal(u.offer?.version, "0.2.105", "the newer build there, from the read that settled it");
+});

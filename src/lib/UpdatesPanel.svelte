@@ -84,7 +84,7 @@
         </Switch>
       {/if}
       <div class="row">
-        <ProgressButton job={updates.checkJob} busy={updates.checking} label="Check now" sizer={["Up to date · 0.1.9999", "Experimental has 0.1.9999", "Couldn't check"]} title={updates.stoppedCheck ?? `Look for a newer build on ${CHANNEL_LABEL[u.channel]} now${!updates.firstReadsStopped && u.picked && u.follows && u.channel !== "stable" ? ", and on the more stable channels" : ""}. MyOrbiter also looks when it starts and every 6 hours; nothing installs without your click.`} onclick={() => updates.checkNow()} />
+        <ProgressButton job={updates.checkJob} busy={updates.checking} label="Check now" sizer={["Up to date · 0.1.9999", "Experimental has 0.1.9999", "Couldn't check"]} title={updates.stoppedCheck ?? `${updates.unsettled ? "Ask the channels now which one to start on, and look for a newer build there" : `Look for a newer build on ${CHANNEL_LABEL[u.channel]} now${!updates.firstReadsStopped && u.picked && u.follows && u.channel !== "stable" ? ", and on the more stable channels" : ""}`}. MyOrbiter also looks when it starts and every 6 hours; nothing installs without your click.`} onclick={() => updates.checkNow()} />
       </div>
       <p class="hint" class:err={updates.outcome?.kind === "failed" && !updates.checking}>{updates.status(now)}</p>
       {#if offer && !updates.checking && updates.outcome?.kind !== "failed"}
