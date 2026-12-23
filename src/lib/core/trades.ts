@@ -545,6 +545,11 @@ export interface AutoRepRun {
   mark: (key: string, how: "given" | "skipped") => void;
   /** A lookup or a give failed: kept, told once per trade, tried again later. `first`: not failed before. */
   failed: (t: TradeLogEntry, why: string, first: boolean) => void;
+  /**
+   * A trade whose retry was due when warframe.market asked to wait: its retry time starts again from
+   * now, untried and untold, so that no run tries it right after.
+   */
+  hold: (key: string) => void;
   /** warframe.market asked to wait: the rest of the run waits for a later run too. */
   waitAsked: (why: string) => boolean;
   errorText: (e: unknown) => string;
@@ -587,7 +592,15 @@ export async function autoRepRun(list: TradeLogEntry[], r: AutoRepRun): Promise<
     }
     // warframe.market asked to wait (a 429, which comes as "asked us to wait until …"): the rest wait
     // for a later run too, rather than be refused in turn. Any other failure goes on to the next trade.
-    if (why != null && r.waitAsked(why)) break;
+    if (why != null && r.waitAsked(why)) {
+      // Those whose own retry is due by now would have the next run start at once, for them: they wait
+      // a retry time from here, as this one does. One still inside its wait keeps the time it has.
+      for (const x of list) {
+        const at = r.failedAt(x.key);
+        if (x.key !== t.key && at != null && r.now() - at >= r.retryAfter) r.hold(x.key);
+      }
+      break;
+    }
     // warframe.market asks for some room between requests.
     await r.pause();
   }

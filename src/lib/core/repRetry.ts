@@ -1,6 +1,8 @@
 // Automatic +rep that failed is tried again after a wait (App.svelte's REP_RETRY). One timer serves
 // every failure: after each run it is set for the soonest of them, so a second failure in the same
-// run (or one whose retry failed again) is never left for the next trade, sign-in or restart.
+// run (or one whose retry failed again) is never left for the next trade, sign-in or restart. When
+// warframe.market asks to wait, the trades due by then count from that moment too (autoRepRun's
+// `hold`), so the timer isn't set for them at once.
 
 /**
  * How long until the soonest retry of automatic +rep is due, a second past its wait so the run

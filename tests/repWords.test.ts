@@ -8,7 +8,7 @@
 //
 // The real RepButton is mounted on a stand-in DOM (support/dom.ts) and clicked; it gives through
 // the real `mkt` store, whose backend (`market`) is faked here. App.svelte's own `repFromNotice`,
-// `runAutoRep`, `autoRepOnce`, `markRep` and its notification's RepButton tag are taken from its
+// `runAutoRep`, `planRepRetry`, `autoRepOnce`, `markRep` and its notification's RepButton tag are taken from its
 // source into a small component with the state they read (the settings, a `tell` that keeps what
 // it is told, a `setTimeout` that runs the pause between trades at once and keeps the retry).
 import "./support/dom";
@@ -46,6 +46,7 @@ const harness = `<script module lang="ts">
   import { mkt } from "${src("lib/marketStore.svelte")}";
   import { offerTime, repOffered } from "${src("lib/core/saleNotice")}";
   import { autoRepRun, repCandidates } from "${src("lib/core/trades")}";
+  import { repRetryIn } from "${src("lib/core/repRetry")}";
   import { WAIT_ASKED } from "${src("lib/core/marketErrors")}";
   import { errorText } from "${src("lib/core/errorText")}";
   let { page }: { page: any } = $props();
@@ -66,6 +67,7 @@ ${line(/^ {2}let repRetry: .*$/m)}
 ${line(/^ {2}let repRunning = false;$/m)}
 ${line(/^ {2}let repAgain = false;$/m)}
 ${piece("  async function runAutoRep() {", "\n  }\n")}
+${piece("  function planRepRetry() {", "\n  }\n")}
 ${piece("  async function autoRepOnce() {", "\n  }\n")}
 ${line(/^ {2}const repWhyLogged = .*$/m)}
 ${piece("  function repFailureLogged(", "\n  }\n")}
@@ -290,5 +292,82 @@ test("automatic +rep: a failed trade is not told again on a later run, and a tra
   await o.page.run!.autoRepOnce(); // inside the retry time: Alpha is not tried at all
   assert.deepEqual(given, ["Alpha"]);
   assert.equal(o.page.told.length, 1, "told once");
+  o.close();
+});
+
+const RETRY = 15 * 60_000;
+/** A page whose trades with Alpha and Bravo both failed at START, now a second past their retry time. */
+async function bothDue() {
+  fails = { Alpha: FORBIDDEN, Bravo: FORBIDDEN };
+  const o = open([trade("t1", "Alpha", START - 2 * HOUR), trade("t2", "Bravo", START - HOUR)], true);
+  await o.page.run!.runAutoRep();
+  assert.equal(o.page.retries.at(-1), RETRY + 1_000);
+  mock.timers.setTime(START + RETRY + 1_000);
+  given = [];
+  return o;
+}
+
+test("automatic +rep: after a wait asked for, a trade already due is not tried by a run a second later, but with the next retry", async () => {
+  const o = await bothDue();
+  fails = { Alpha: WAIT };
+  await o.page.run!.runAutoRep();
+  assert.deepEqual(given, ["Alpha"], "the wait stops the run before Bravo");
+  assert.equal(o.page.retries.at(-1), RETRY + 1_000, "the next run is a retry time away, not at once");
+  assert.equal(o.page.told.length, 2, "nothing more is told: both failures were told on the first run");
+  // A trade made meanwhile gets its own run: it is tried, Bravo's still waits.
+  mock.timers.setTime(Date.now() + 2 * 60_000);
+  o.page.settings.market.trades = [trade("t3", "Cid", Date.now()), ...o.page.settings.market.trades];
+  given = [];
+  await o.page.run!.runAutoRep();
+  assert.deepEqual(given, ["Cid"], "the new trade's run doesn't try Bravo early");
+  assert.equal(o.page.retries.at(-1), RETRY + 1_000 - 2 * 60_000, "the retry stays when it was");
+  mock.timers.setTime(Date.now() + o.page.retries.at(-1)!);
+  given = [];
+  fails = {};
+  await o.page.run!.runAutoRep();
+  assert.deepEqual(given, ["Alpha", "Bravo"], "both on the retry");
+  assert.deepEqual(o.page.settings.market.rep, { t1: "given", t2: "given", t3: "given" });
+  o.close();
+});
+
+test("automatic +rep: a trade that comes in during a run a wait stops doesn't get the due ones tried at once", async () => {
+  const o = await bothDue();
+  fails = { Alpha: WAIT };
+  const give = market.giveRep;
+  market.giveRep = (async (name: string, text: string) => {
+    if (name === "Alpha") {
+      o.page.settings.market.trades = [trade("t3", "Cid", Date.now()), ...o.page.settings.market.trades];
+      void o.page.run!.runAutoRep(); // the new trade's run, asked for while this one goes
+    }
+    return give(name, text);
+  }) as never;
+  await o.page.run!.runAutoRep();
+  assert.deepEqual(given, ["Alpha", "Cid"], "the run after it tries the new trade only");
+  assert.equal(o.page.retries.at(-1), RETRY + 1_000);
+  o.close();
+});
+
+test("automatic +rep: after a wait asked for, a trade not yet due keeps its own retry time", async () => {
+  fails = { Alpha: FORBIDDEN, Bravo: FORBIDDEN, Cid: FORBIDDEN };
+  const o = open([trade("t1", "Alpha", START - 2 * HOUR), trade("t2", "Bravo", START - HOUR)], true);
+  await o.page.run!.runAutoRep();
+  // Cid's trade fails five minutes before Alpha's and Bravo's are tried again.
+  mock.timers.setTime(START + RETRY - 5 * 60_000);
+  o.page.settings.market.trades = [trade("t3", "Cid", Date.now()), ...o.page.settings.market.trades];
+  given = [];
+  await o.page.run!.runAutoRep();
+  assert.deepEqual(given, ["Cid"]);
+  mock.timers.setTime(START + RETRY + 1_000);
+  given = [];
+  fails = { Alpha: WAIT };
+  await o.page.run!.runAutoRep();
+  assert.deepEqual(given, ["Alpha"]);
+  assert.equal(o.page.retries.at(-1), 10 * 60_000, "Cid's retry, a second past its own 15 minutes");
+  mock.timers.setTime(Date.now() + 10 * 60_000);
+  given = [];
+  fails = {};
+  await o.page.run!.runAutoRep();
+  assert.deepEqual(given, ["Cid"], "Alpha and Bravo wait out theirs");
+  assert.equal(o.page.retries.at(-1), 5 * 60_000 + 1_000);
   o.close();
 });
