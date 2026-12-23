@@ -405,6 +405,13 @@ export interface Nox {
 
 const OFF = "Reading builds from Nox's Frame is off (Settings)";
 
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+/** "Nox's Frame's page as read on 3 Sep 2026: it may have changed since. Open it in the list to read it again." */
+export function keptCopyNote(fetchedAt: number): string {
+  const d = new Date(fetchedAt);
+  return `Nox's Frame's page as read on ${d.getUTCDate()} ${MONTHS[d.getUTCMonth()]} ${d.getUTCFullYear()}: it may have changed since. Open it in the list to read it again.`;
+}
+
 /** Whether a listed build passes the age filter (settings.buildsMaxAgeDays, 0: no limit) by its card's date (no date: kept). */
 export const noxListedWithinAge = (l: Pick<NoxListing, "date">, maxAgeDays: number, now: number): boolean => {
   if (!(maxAgeDays > 0) || !l.date) return true;
@@ -492,7 +499,11 @@ export function makeNox(fetcher: NoxFetcher, enabled: () => boolean): Nox {
       for (const l of got.all) {
         const answer = kept.get(l.path);
         const mapped = answer && noxToBuild(answer.data.build, item, ctx.catalog, { page: answer.data, now: ctx.now });
-        if (mapped && withinAge(mapped.build, ctx.maxAgeDays, ctx.now)) out.push(mapped.build);
+        if (!mapped || !withinAge(mapped.build, ctx.maxAgeDays, ctx.now)) continue;
+        // A copy older than the week's cache (kept, never read again since): said with its age, first
+        // in its note, as the page may have changed since.
+        const b = mapped.build;
+        out.push(answer.stale ? { ...b, note: b.note ? `${keptCopyNote(answer.fetchedAt)}\n${b.note}` : keptCopyNote(answer.fetchedAt) } : b);
       }
       return out;
     },

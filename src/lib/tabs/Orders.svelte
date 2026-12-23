@@ -5,7 +5,7 @@
   import Opening from "../ui/Opening.svelte";
   import Fold from "../ui/Fold.svelte";
   import GameIcon from "../ui/GameIcon.svelte";
-  import { MAX_PLAT, MAX_QTY, wholeIn } from "../core/amounts";
+  import { MAX_PLAT, MAX_QTY, rowChange, typedQuantity, wholeIn, type RowEdit } from "../core/amounts";
   import { tradeAllowance, tradesADay } from "../core/tradeLimit";
   import { until } from "../core/traders";
   import { hideMinutesOf } from "../core/lastCopy";
@@ -200,7 +200,7 @@
       .filter((x) => x.it.name.toLowerCase().includes(q))
       .sort((a, b) => Number(b.it.name.toLowerCase().startsWith(q)) - Number(a.it.name.toLowerCase().startsWith(q)) || b.held - a.held)
       .slice(0, 40)
-      .map((x) => ({ ...x, spare: spareOf(model, x.it.name, x.it.tags, saveForSets(settings.sellable, advice.platPerDucat, drops.recent)) }))
+      .map((x) => ({ ...x, spare: spareOf(model, x.it.name, x.it.tags, saveForSets(settings.sellable, advice.platPerDucat, drops.recent), x.it.gameRef) }))
       // Things you can actually spare first.
       .sort((a, b) => Number((b.spare?.quantity ?? b.held) > 0) - Number((a.spare?.quantity ?? a.held) > 0))
       .slice(0, 10)
@@ -297,7 +297,9 @@
   }
   // Quantity and price change a live listing, so an edit is held (gold) until you press Enter or
   // Save; Esc or Undo puts the listing's value back.
-  let edits = $state<Record<string, { quantity?: string; platinum?: string }>>({});
+  // A quantity typed before the listing's own changed under it (a sale marked meanwhile) is dropped
+  // (core/amounts › typedQuantity): the box shows the listing's again, and Save doesn't send it.
+  let edits = $state<Record<string, RowEdit>>({});
   /** A whole number from 1 to `max` (core/amounts), as the dialogs take; anything else isn't a change. */
   const whole = (v: string | undefined, max: number) => {
     const n = v == null || v.trim() === "" ? NaN : Number(v);
@@ -308,22 +310,15 @@
     const e = edits[o.id];
     if (!e) return null;
     const off = (v: string | undefined, max: number) => v != null && v.trim() !== "" && whole(v, max) == null;
-    if (off(e.quantity, MAX_QTY)) return `Quantity: a whole number from 1 to ${MAX_QTY.toLocaleString("en")}`;
+    if (off(typedQuantity(e, o.quantity), MAX_QTY)) return `Quantity: a whole number from 1 to ${MAX_QTY.toLocaleString("en")}`;
     if (off(e.platinum, MAX_PLAT)) return `Price: whole platinum from 1 to ${MAX_PLAT.toLocaleString("en")}`;
     return null;
   }
   function changeOf(o: MyOrder): { quantity?: number; platinum?: number } | null {
-    const e = edits[o.id];
-    if (!e) return null;
-    const out: { quantity?: number; platinum?: number } = {};
-    const q = whole(e.quantity, MAX_QTY);
-    const pr = whole(e.platinum, MAX_PLAT);
-    if (q != null && q !== o.quantity) out.quantity = q;
-    if (pr != null && pr !== o.platinum) out.platinum = pr;
-    return Object.keys(out).length ? out : null;
+    return rowChange(edits[o.id], o);
   }
   function edit(o: MyOrder, field: "quantity" | "platinum", v: string) {
-    edits[o.id] = { ...edits[o.id], [field]: v };
+    edits[o.id] = field === "quantity" ? { ...edits[o.id], quantity: v, quantityOf: o.quantity } : { ...edits[o.id], platinum: v };
     // Held back from the repricer only while there's an actual change waiting.
     if (changeOf(o)) mkt.editing.add(o.id);
     else mkt.editing.delete(o.id);
@@ -547,11 +542,14 @@
   /** A quantity over what you hold can't be delivered: refused, as the List form refuses it. */
   /**
    * What it really goes for, when every seller online or in game asks more than twice that (the
-   * listing follows it instead): judged by the cheapest of them, as plan() judges it.
+   * listing follows it instead): judged by the cheapest of them, as plan() judges it. Never from a
+   * daily price too old to set the price (Plan.referenceOld): then only from what stood in for it
+   * (a relic's ask level, Plan.askedValue), else the listing follows the sellers.
    */
   function goesFor(p: Plan): number | null {
     const cheapest = p.competitor.lowest?.platinum ?? p.competitor.price;
-    return cheapest != null && p.value != null && overAsked(cheapest, p.value) != null ? Math.round(p.value * 10) / 10 : null;
+    const ref = p.referenceOld ? (p.askedValue ?? null) : p.value;
+    return cheapest != null && ref != null && overAsked(cheapest, ref) != null ? Math.round(ref * 10) / 10 : null;
   }
 
   /** A relic held up by what a crack of it is worth: what that crack is worth. */
@@ -589,6 +587,15 @@
       revert(o);
     }
   }
+  // A row whose only change was a quantity dropped as stale (the listing's quantity changed under
+  // it) no longer holds the repricer back.
+  $effect(() => {
+    const byId = new Map(mkt.orders.map((o) => [o.id, o]));
+    for (const id of Object.keys(edits)) {
+      const o = byId.get(id);
+      if (o && !changeOf(o)) untrack(() => mkt.editing.delete(id));
+    }
+  });
   // Edits that never got saved don't hold the repricer back once the page is gone.
   $effect(() => () => {
     for (const id of Object.keys(edits)) mkt.editing.delete(id);
@@ -716,7 +723,7 @@
    * that a trade's copies not marked sold wait for (`unmarked`), or both: it may be that sale, so
    * it asks before lowering the listing again (soldQuestion).
    */
-  let askSold = $state<{ id: string; n: number; marked: { count: number; partner: string | null } | null; unmarked: { count: number; partner: string | null; trades: number; guess: boolean } | null } | null>(null);
+  let askSold = $state<{ id: string; n: number; marked: { count: number; partner: string | null } | null; unmarked: { count: number; partner: string | null; trades: number; guess: boolean; unclear: boolean } | null } | null>(null);
   /** Trades with a "that sale" out (claimTradeSale): none is sent twice for their copies. */
   const thatOut = new SvelteSet<string>();
   /** A listing as the trade's-sale question compares it (soldAfterUnmarked). */
@@ -735,7 +742,7 @@
     const q = sure ? null : soldQuestion(soldListing(o), settings.sales, settings.trades, Date.now(), thatOut);
     if (q) {
       const u = q.unmarked;
-      askSold = { id: o.id, n, marked: q.marked, unmarked: u && { count: u.count, partner: u.partner, trades: u.trades, guess: u.guess } };
+      askSold = { id: o.id, n, marked: q.marked, unmarked: u && { count: u.count, partner: u.partner, trades: u.trades, guess: u.guess, unclear: !!u.unclear } };
       return;
     }
     clickedAt.set(o.id, Date.now());
@@ -914,6 +921,11 @@
         now: Date.now,
         close: (n, failed) => soldOut(o, n, failed, true).then((sale) => sale ?? null),
         phase: (w) => (rowBusy.get(o.id).phase = w),
+        // A trade's marking that may have gone through: the routine read of the listings after
+        // this answer settles it before anything is sent (core/soldMarks.ts › unclearWent).
+        read: () => nextRead(mkt.whose),
+        orders: () => mkt.orders,
+        unclear: (why) => soldFailure(why) === "unclear",
       }),
     );
   }
@@ -1102,6 +1114,7 @@
       <HelpMark part="orders.sign-in" corner />
       <h2 class="mark">Sign in to warframe.market</h2>
       <p class="prose">{console ? "MyOrbiter signs in to warframe.market itself." : "MyOrbiter keeps its own sign-in, separate from TennoScope's."} The token goes into your system keyring; the password is sent to warframe.market once and never stored.</p>
+      <p class="prose dim small">You need an account to list, reprice, import sales, trade rivens, give +rep, go online and plan sales on Sell spares. Prices, the reward screen, fissures and the other pages work without one. No account yet? <button type="button" class="link" title="Open warframe.market in your browser, where an account is made" aria-busy={links.isOpening("https://warframe.market/")} onclick={() => openUrl("https://warframe.market/")}><Opening url="https://warframe.market/">Make one on warframe.market ↗</Opening></button></p>
       <Seg label="Sign in with" bind:value={how} options={[{ v: "password", label: "Email & password" }, { v: "token", label: "Paste a token" }]} />
       {#if how === "password"}
         <form class="row" onsubmit={(e) => { e.preventDefault(); mkt.signIn(email, password).then(() => (password = "")); }}>
@@ -1298,7 +1311,7 @@
               {@render rowStatus(o.id)}
             </td>
             <td class="right c-qty" data-label="Qty">
-              <input type="number" min="1" inputmode="numeric" class:edited={change?.quantity != null} value={edits[o.id]?.quantity ?? o.quantity}
+              <input type="number" min="1" inputmode="numeric" class:edited={change?.quantity != null} value={typedQuantity(edits[o.id], o.quantity) ?? o.quantity}
                 oninput={(e) => edit(o, "quantity", e.currentTarget.value)} onkeydown={(e) => editKey(o, e)} onwheel={(e) => e.currentTarget.blur()} aria-label="Quantity: {nm}" />
             </td>
             <td class="right c-price" data-label="Your price">
@@ -1387,7 +1400,7 @@
                 {@const busy = soldAfterUnmarked(soldListing(o), settings.sales, settings.trades, Date.now(), thatOut)?.busy !== false}
                 <!-- A trade logged this sale but couldn't mark it sold: "That sale" marks those copies and logs nothing more. With a trade's copies also marked on this listing, a third answer: that one, and nothing is sent. -->
                 <div class="fix" role="group" aria-label={ask.marked ? "Which sale?" : "The trade's sale?"}>
-                  <span class="small q"><b class="held">{ask.marked ? `MyOrbiter already marked ${ask.marked.count} sold from your trade${ask.marked.partner ? ` with ${ask.marked.partner}` : ""}; your ${theirs}` : `Your ${theirs}`}, not marked sold.</b> <span class="dim">· This sale?{u.guess ? ` Yes lowers this listing (${o.platinum}p).` : ""}</span></span>
+                  <span class="small q"><b class="held">{ask.marked ? `MyOrbiter already marked ${ask.marked.count} sold from your trade${ask.marked.partner ? ` with ${ask.marked.partner}` : ""}; your ${theirs}` : `Your ${theirs}`}, not marked sold.</b> <span class="dim">· This sale?{u.unclear ? " warframe.market gave no clear answer to MyOrbiter's marking: Yes reads this listing again first, and sends only what it still shows." : ""}{u.guess ? ` Yes lowers this listing (${o.platinum}p).` : ""}</span></span>
                   <!-- The focus starts on the answer that sends least; Esc closes it wherever the focus is, and sends nothing. -->
                   <button class="stamp" use:focusIf={a.focus === "that"} disabled={!rowFree(o.id) || busy} onclick={() => void sendTradeSale(o, a.that)} onkeydown={onEsc(() => (askSold = null))} title="The trade's sale: mark {a.that} sold on warframe.market; no second sale is logged">Yes, that sale: mark {a.that}</button>
                   {#if a.same}

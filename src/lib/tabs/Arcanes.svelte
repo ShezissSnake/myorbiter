@@ -27,6 +27,7 @@
   import Thumb from "../ui/Thumb.svelte";
   import WikiCredit from "../ui/WikiCredit.svelte";
   import type { AdviceSettings } from "../backend";
+  import { collectionLabel, sellWhy } from "../core/arcaneText";
   import { collections, packValues, spareArcanes, vosforHeld, vosforWorth, type SpareArcane } from "../core/vosfor";
   import { info } from "../hover.svelte";
   import { arcanesWorthSelling, worthTotal } from "../core/worthSelling";
@@ -192,16 +193,13 @@
     // Still collecting has nothing spare, so nothing to list.
     ...(show !== "all" ? [] : [{ key: "list", label: "", value: () => null, cell: listCell, sortable: false, align: "right" }] as Column<ArcaneRow>[]),
   ] as Column<ArcaneRow>[]));
-  /** How the sale price adds up, for its tooltip. */
-  const sellWhy = (x: SpareArcane) =>
-    [x.maxed ? `${x.maxed} maxed at ${x.row.priceMax ?? "?"}p` : "", x.unranked ? `${x.unranked} loose at ${x.each == null ? "?" : Math.round(x.each * 10) / 10}p each (${x.row.price != null ? `the lower of its own ${x.row.price}p and ` : ""}1/${x.row.needed} of a maxed one)` : ""].filter(Boolean).join(" + ");
   const things = (n: number, one = "thing", many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 </script>
 
 {#snippet progressCell(r: ArcaneRow)}
   <div class="prog" title="{r.copies} / {r.needed}{r.highestRank != null ? ` · best copy R${r.highestRank}` : ''}">
     <Segments key="arcane:{r.name}" value={Math.min(r.copies, r.needed)} max={r.needed} fill label="{r.copies} of {r.needed} copies to max" />
-    <span class="dim small">{r.complete && r.copies <= r.needed ? "maxed" : `${r.copies}/${r.needed}`}</span>
+    <span class="dim small">{collectionLabel(r)}</span>
   </div>
 {/snippet}
 {#snippet listCell(r: ArcaneRow, labelled = false)}
@@ -372,7 +370,7 @@
     {#each types as t (t)}<option value={t}>{t}</option>{/each}
   </select>
   <Fold active={(show !== "spares" && owned !== "all" ? 1 : 0) + (collection !== "all" ? 1 : 0)} reset={() => { owned = "all"; collection = "all"; }}>
-  {#if show !== "spares"}<Seg bind:value={owned} options={[{ v: "all", label: "All", title: "Held or not" }, { v: "owned", label: "Started", title: "Arcanes you hold at least one copy of" }, { v: "unowned", label: "None yet", title: "Arcanes you don't have a copy of" }]} />{/if}
+  {#if show !== "spares"}<Seg label="Held" bind:value={owned} options={[{ v: "all", label: "All", title: "Held or not" }, { v: "owned", label: "Started", title: "Arcanes you hold at least one copy of" }, { v: "unowned", label: "None yet", title: "Arcanes you don't have a copy of" }]} />{/if}
   <select bind:value={collection} aria-label="Collection" title="The collection at Loid whose packs hold it">
     <option value="all">All collections</option>
     {#each collections() as c (c.name)}<option value={c.name}>{c.name}</option>{/each}
@@ -383,7 +381,7 @@
   {/snippet}
 
   {#if show === "spares"}
-    <Browse {filters} id="arcane-spares" heading="Arcanes to sell or dissolve" bind:opened={spareOpened} rows={spareRows} columns={spareColumns} key={(x) => x.row.unique} bind:sort={spareSort} detail={spareDetail} card={spareCard} title={(x) => x.row.name} min="18rem" clear={filtered ? clear : null} empty={why ? SEE_ABOVE : "Nothing to sell or dissolve: no copies beyond the one you keep, or the extra ones can be neither sold nor dissolved."} />
+    <Browse {filters} id="arcane-spares" heading="Arcanes to sell or dissolve" bind:opened={spareOpened} rows={spareRows} columns={spareColumns} key={(x) => x.row.unique} bind:sort={spareSort} detail={spareDetail} card={spareCard} title={(x) => x.row.name} min="18rem" clear={filtered ? clear : null} empty={why ? SEE_ABOVE : "Nothing to sell or dissolve: no copies beyond the one you keep, or the extra ones are neither worth selling nor can be dissolved."} />
   {:else}
     <Browse {filters} id="arcanes" heading="Arcanes" bind:opened {rows} {columns} key={(r) => r.unique} bind:sort {detail} {card} title={(r) => r.name} min="18rem" clear={filtered ? clear : null} empty={why ? SEE_ABOVE : show === "unfinished" ? "Every arcane maxed: nothing left to collect." : "No arcanes."} />
   {/if}

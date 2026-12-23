@@ -12,7 +12,7 @@
   import { KEEP_UNCHECKED_WARNING, formRoom, keepUnchecked, spareLine, tooManyLine } from "../core/listGuard";
   import { mkt } from "../marketStore.svelte";
   import { proxy } from "../proxy.svelte";
-  import { MAX_PLAT, MAX_QTY, amountProblem, shown, wholeIn } from "../core/amounts";
+  import { MAX_PLAT, MAX_QTY, amountProblem, overQtyCap, shown, wholeIn } from "../core/amounts";
   import Named from "./Named.svelte";
   import P from "./P.svelte";
   import GameIcon from "./GameIcon.svelte";
@@ -117,6 +117,8 @@
 
   // Whole numbers only: warframe.market takes whole platinum and copies, and an empty box isn't 0.
   const badNumber = $derived(d ? amountProblem(d.quantity, d.platinum, merging ? 0 : 1) : null);
+  /** Added to the listing, more copies than one listing can hold (warframe.market's limit). */
+  const overCap = $derived(d && merging && existing && typeof d.quantity === "number" ? overQtyCap(existing.quantity, d.quantity) : null);
   // On the never-sell list (Sell spares), or a set with a part on it, or a part of a set on it:
   // refused by the last check too; Sell again takes the entry off.
   const never = $derived(d && item && market?.spares ? neverHeld(market.spares, model, mkt.index, item) : null);
@@ -129,7 +131,7 @@
   /** Full mode before the first inventory read: the listing goes as typed, nothing can be checked. */
   const unchecked = $derived(keepUnchecked(model, mkt.fullMode));
   const ready = $derived(
-    !!d && wholeIn(d.platinum, 1, MAX_PLAT) && wholeIn(d.quantity, merging ? 0 : 1, MAX_QTY) && !oversell && !underMinimum && !(repriceOnly && existing?.platinum === d.platinum) && !mkt.busy,
+    !!d && wholeIn(d.platinum, 1, MAX_PLAT) && wholeIn(d.quantity, merging ? 0 : 1, MAX_QTY) && !oversell && !overCap && !underMinimum && !(repriceOnly && existing?.platinum === d.platinum) && !mkt.busy,
   );
   /** Enter in the quantity or price box lists it, as Save does on Orders. */
   function enter(e: KeyboardEvent) {
@@ -220,13 +222,14 @@
           </div>
 
           {#if badNumber}<p class="err small">{badNumber}</p>
+          {:else if overCap}<p class="err small">{overCap}</p>
           {:else if noneHere}<p class="err small">You hold none at this {d.maxRank != null ? "rank" : "variant"}: pick one you have.</p>
           {:else if oversell}<p class="err small">You hold {heldHere} at this {d.maxRank != null ? "rank" : "variant"}{merging && existing ? `, ${existing.quantity} listed already` : ""}: you can't list more than that.</p>
           {:else if tooMany && d.available != null && room != null}<p class="warn small">{tooManyLine({ available: d.available, room, quantity: d.quantity, merging, existingQty: existing?.quantity ?? null, now })}</p>{/if}
           {#if repriceOnly && existing}<p class="small dim">{room === 0 ? `All you can spare is listed already (${existing.quantity} at ${existing.platinum}p).` : room != null ? `No copies added (you could add ${room} more).` : "No copies added."} This only changes the price{hiddenListing ? ": the listing stays hidden" : ""}.</p>
           {:else if hiddenListing}<p class="small dim">Your listing is hidden, and stays hidden with these added: show it on Orders when buyers should see it.</p>{/if}
           {#if underMinimum}<p class="err small">Under your {minimum}p {minimumWords} (Sell spares): MyOrbiter never lists under it. <button type="button" class="link" title="Ask {minimum}p, the minimum" onclick={() => { if (d && minimum != null) d.platinum = minimum; }}>Ask {minimum}p</button></p>
-          {:else if underFloor && market}<p class="warn small">Under your {floor}p floor{market.auto ? `: Apply automatically raises it to at least ${floor}p by itself` : " (Floor on Orders, minimums on Sell spares)"}.</p>
+          {:else if underFloor && market}<p class="warn small">Under the {floor}p floor Orders keeps it at (Floor on Orders, minimums on Sell spares, its ducats or crack value, or a share of the market value): it goes up at {d.platinum}p, and {market.auto ? "Apply automatically" : "Reprice on Orders"} raises it toward {floor}p when it next reprices, not now.</p>
           {:else if low}<p class="warn small">Under half the daily median. Check the price before listing.</p>{/if}
           {#if crackBeats != null}<p class="warn small">{anRefinement} crack of it is worth about {crackBeats}p{(advice?.squad ?? 1) > 1 ? " in a radshare" : ""}: cracking beats selling at {d.platinum}p.</p>{/if}
           {#if ducats}<p class="warn small">Worth more as ducats: {ducats.n} ducats are about {ducats.worth}p to you (your rate, on Prime parts). Sell spares keeps it off the market.</p>{/if}

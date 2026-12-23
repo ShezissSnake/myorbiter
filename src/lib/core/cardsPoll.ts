@@ -16,16 +16,20 @@ export interface CardsPollState {
   console: boolean;
   /** TennoScope's report, if one reports now (null: none running, or none reporting yet). */
   report: { game_running: boolean } | null;
+  /** The game's log says the reward screen is open. */
+  screenOpen?: boolean;
 }
 
 /**
  * Whether the cards poll asks for the file on this tick: never on a console account (the game isn't
  * on this computer), at the slow pace while no TennoScope reports or the one that does says the
- * game is closed, else on every tick.
+ * game is closed, else on every tick. While the game's log says the reward screen is open, on every
+ * tick whatever the report says: a report gone stale (one every 15 s) or a game TennoScope doesn't
+ * see running would hold the pick up to 5 s of the screen's 15.
  */
 export function cardsPollDue(s: CardsPollState): boolean {
   if (s.polling || s.console) return false;
-  const slow = !s.report || s.report.game_running === false;
+  const slow = !s.screenOpen && (!s.report || s.report.game_running === false);
   return !(slow && s.now - s.last < CARDS_SLOW_MS);
 }
 

@@ -5,16 +5,20 @@
   import { onMount, tick as settled, untrack } from "svelte";
   import { invasionNeeds, invasionRares } from "./lib/core/invasions";
   import { missingPath } from "./lib/core/tsMissing";
-  import { foldSetSales, markTrades, repCandidates, salesFromTrade, seenAtOnce, tradeKey, tradesToMark } from "./lib/core/trades";
+  import { autoRepRun, foldSetSales, markTrades, repCandidates, salesFromTrade, seenAtOnce, tradeKey, tradesToMark } from "./lib/core/trades";
   import { oneAtATime } from "./lib/core/oneAtATime";
   import { REP_STRIP_WINDOW, offerTime, repDeadlines, repOffered, repStripOpen, saleNotice, salesToTell, type SoldLine } from "./lib/core/saleNotice";
   import { soldToTell } from "./lib/core/soldOut";
+  import { pendingAtStart } from "./lib/core/soldMarks";
+  import { repRetryIn } from "./lib/core/repRetry";
+  import { rankRepairable, ranksFilled } from "./lib/core/rankRepair";
+  import { runSessions } from "./lib/core/runSession";
   import { WAIT_ASKED } from "./lib/core/marketErrors";
   import { keepRivenSold, RIVEN_READS, rivenDecided, rivenRecent, rivenVerdict, setRivenSold, unreadVerdict, verdictKept, stillToClose, type HeldRivens, type RivenSold } from "./lib/core/rivenSold";
   import { RIVEN_LISTS_GAP_MS, RIVEN_LISTS_TRIES, rivenTradeStep } from "./lib/core/rivenLists";
   import { cutChars, discordMessage } from "./lib/core/untrusted";
   import { foundryBuilds } from "./lib/core/foundry";
-  import { matchedFissures, pricesBehind } from "./lib/core/timers";
+  import { matchedFissures, pricesState } from "./lib/core/timers";
   import { dealsScanDue, watchlist } from "./lib/core/deals";
   import { cardsPollDue, clockMoves } from "./lib/core/cardsPoll";
   import { statusPollDue } from "./lib/core/statusPoll";
@@ -29,6 +33,8 @@
   import { today } from "./lib/core/today";
   import { baroNotice, varziaNotice } from "./lib/core/worldNotices";
   import { bestCard, resolveName, scoreCards, vaultWord } from "./lib/core/pick";
+  import { alreadyTold, closeTold, rewardNotice, type ToldScreen } from "./lib/core/rewardNotice";
+  import { writeRetry } from "./lib/core/writeRetry";
   import { LastCopyHiding } from "./lib/lastCopyHiding";
   import { mergeLogged, recordScreen, resolvePicks } from "./lib/core/relicRuns";
   import { dropBuilding, dropCounts, dropRecounted, laterClaims, partialRead, recentDrops, recordRead, sameDrops } from "./lib/core/drops";
@@ -145,7 +151,7 @@
   import { whatsNewOnce } from "./lib/newsOnce.svelte";
   import { openEras, wishlistEras } from "./lib/core/wishlist";
   import { circuitNews, dealNews, tellOnce, wishlistNews } from "./lib/core/worldOnce";
-  import { liveCurrent } from "./lib/core/worldAge";
+  import { fissuresCurrent } from "./lib/core/worldAge";
   import { rivens } from "./lib/rivenStore.svelte";
   import { cycleKey, cycleOverlay, parseRiven, rivenTables, rollChoice, searchFor, weaponSlug, type MyAuction, type RivenMeta, type RivenRaw } from "./lib/core/rivens";
   import { estimateRiven } from "./lib/core/rivenModel";
@@ -455,6 +461,8 @@
       const text = JSON.stringify(next);
       if (text !== missionText) {
         missionText = text;
+        // The reward screen closed: the next reading is told whatever its cards (core/rewardNotice.ts).
+        if (mission?.reward_screen_open && !next?.reward_screen_open) toldScreen = closeTold(toldScreen);
         mission = next;
       }
       missionError = null;
@@ -514,6 +522,16 @@
   const setupShown = $derived(!model && notYet && !noTennoScope);
   /** The first start is open: its question, or the setup page. The rest of the window waits. */
   const setupOpen = $derived(!!firstRun || setupShown);
+  /** The Guide is open over the setup page (its button, or F1): the sidebar waits, the Guide doesn't. */
+  let setupGuide = $state(false);
+  $effect(() => {
+    if (!setupShown) setupGuide = false;
+  });
+  /** Back from the Guide to the setup page: focus returns to the Guide button that opened it. */
+  function backToSetup() {
+    setupGuide = false;
+    setTimeout(() => document.querySelector<HTMLElement>("button[data-field='setup.guide']")?.focus({ preventScroll: true }), 0);
+  }
   /** A clock for the waits' limits, every second while the setup page is up. */
   let setupNow = $state(Date.now());
   $effect(() => {
@@ -666,6 +684,27 @@
     settings.market.soldOut = [];
     settings.market.soldWaiting = [];
   }
+  /**
+   * A trade's marking still on its way when MyOrbiter last stopped (a quit while warframe.market
+   * was answering): it may or may not have gone through, so its sale's copies become unclear
+   * (core/soldMarks.ts › pendingAtStart) and Sold on that listing in the next ten minutes asks
+   * whether it is that sale, reading the listing before it sends anything. Said once, under
+   * Listing problems, whatever that kind's switch (as tellSoldOut), and in the log; nothing is
+   * sent by itself.
+   */
+  function tellTradePending() {
+    const p = pendingAtStart(settings.market.sales, Date.now());
+    if (!p) return;
+    settings.market.sales = p.sales;
+    for (const x of p.told) {
+      const what = `${x.count > 1 ? `${x.count} × ` : ""}${x.item}${x.rank != null && x.rank > 0 ? ` (rank ${x.rank})` : ""}`;
+      const title = `Sale from a trade: ${what} may not be marked sold`;
+      const body = `MyOrbiter logged the sale and had its listing to mark sold on warframe.market when it closed (${new Date(x.at).toLocaleString()}): the mark may not have been sent yet, or it may have gone through. Sold on that listing in Orders in the next ten minutes asks whether it is this sale, and reads the listing again before it sends anything.`;
+      logLine("warn", "market", `${title}: closed before warframe.market answered`);
+      settings.game.notices = logNotice(settings.game.notices, { at: Date.now(), kind: "market", title, body });
+      void popUp(settings.game.notices[0], "market", { keepOut: true });
+    }
+  }
   /** This start began with the first start's question: a new install's first run. */
   let firstStartRun = false;
   // A hidden page keeps the collection it was drawn with: a sync redraws the page on screen at
@@ -789,8 +828,18 @@
   });
   /** A page that threw (its boundary shows "This page hit an error"): what went wrong goes to the log. */
   const pageError = (id: string, e: unknown) => console.error(`The ${id} page hit an error:`, e);
-  /** TennoScope's item prices: days out of date, when a day or more (see pricesBehind). */
-  const pricesOld = $derived(onConsole ? null : pricesBehind(model?.priceDate, tick));
+  /**
+   * TennoScope's item prices: days out of date when a day or more, none at all, or of a date that
+   * can't be read (see pricesState). "None" is said only with an inventory read: without one, the
+   * banner above says that already.
+   */
+  const pricesNow = $derived.by(() => {
+    if (onConsole || !model) return null;
+    const st = pricesState(model.hasPrices, model.priceDate, tick);
+    return st && "none" in st && (noInventory || noTennoScope) ? null : st;
+  });
+  /** What the price banner was dismissed for: the price date it showed, or "none" for no prices. */
+  const pricesKey = $derived(model?.hasPrices ? (model.priceDate ?? "undated") : "none");
   let pricesOldDismissed = $state<string | null>(null);
 
   // The reward screen: the cards a patched TennoScope read off it, scored here, and the pick
@@ -801,11 +850,13 @@
   const freshCards = $derived(screenCards && screenCards.cards.length && clock - screenCards.at < CARDS_FRESH_MS ? screenCards : null);
   let cardsPolling = false;
   let lastCardsPoll = 0;
+  /** Why no cards can be had, when the card poll knows: no private folder, or a card file it can't read. */
+  let cardsTrouble = $state<string | null>(null);
   /** The overlay's files: the reward screen's cards (named for Record timings while it runs). */
   const pollCards = () => timing.tick("overlay files", pollCardsNow);
   async function pollCardsNow() {
     const now = Date.now();
-    const due = cardsPollDue({ now, last: lastCardsPoll, polling: cardsPolling, console: onConsole, report: ts.report });
+    const due = cardsPollDue({ now, last: lastCardsPoll, polling: cardsPolling, console: onConsole, report: ts.report, screenOpen: !!mission?.reward_screen_open });
     // `clock` moves with the poll, and at the slow pace when there's none (a console account):
     // what reads it (fresh cards, the +rep offer) isn't worked out again on every 0.8 s tick. A +rep
     // offer's window still ends on time: the clock moves on the tick that passes its end.
@@ -814,20 +865,26 @@
     lastCardsPoll = now;
     cardsPolling = true;
     try {
-      const next = await rewardCards();
+      const read = await rewardCards();
+      cardsTrouble = read.trouble ?? null;
+      const next = read.cards;
       // The same screen comes again once its live prices are in: that's a change too.
       if (next?.at !== screenCards?.at || next?.cards.join("|") !== screenCards?.cards.join("|") || JSON.stringify(next?.prices ?? {}) !== JSON.stringify(screenCards?.prices ?? {})) screenCards = next;
     } catch {
       // No file, or TennoScope isn't patched: the pool ranking still works.
+      cardsTrouble = null;
     } finally {
       cardsPolling = false;
     }
   }
   let lastWritten = "";
   // A failed write of the pick or the overlay settings (a file briefly locked, say by an antivirus
-  // scan) is tried again a few times, a little later each time: nothing else would trigger it.
+  // scan) is tried again a few times, a little later each time: nothing else would trigger it. The
+  // pick's tries are counted per pick written (core/writeRetry.ts), so the next screen's gets its
+  // own; each bump of these reruns its effect.
   let pickRetry = $state(0);
   let overlayRetry = $state(0);
+  const pickRetries = writeRetry();
   const retryLater = (n: number, again: () => void) => {
     if (n < 5) setTimeout(again, 1000 * 2 ** n);
   };
@@ -853,26 +910,25 @@
     const key = JSON.stringify(file);
     if (key === lastWritten) return;
     lastWritten = key;
-    const tries = untrack(() => pickRetry);
     writeRewardPick(file).then(
-      () => untrack(() => pickRetry) && (pickRetry = 0),
+      () => pickRetries.ok(key),
       (e) => {
         console.error("writing the reward pick failed", e);
         if (lastWritten === key) lastWritten = "";
-        retryLater(tries, () => pickRetry++);
+        pickRetries.failed(key, () => pickRetry++);
       },
     );
-    // Once per reward screen, for a second monitor: the card to take and why.
-    const best = file.best == null ? null : cards[file.best];
-    if (best && settings.notify.reward && notifiedScreen !== freshCards.at) {
-      notifiedScreen = freshCards.at;
-      const why = [best.price != null ? `${best.price}p` : null, best.needed ? `you need it${best.neededFor ? ` for ${best.neededFor}` : ""}` : null, best.ducats ? `${best.ducats} ducats` : null, best.set === 1 ? "completes a set" : null].filter(Boolean).join(", ");
-      const of = cards.length > 1 ? `(best of the ${["", "", "two", "three", "four"][cards.length] ?? cards.length})` : "(the only card read)";
+    // Once per reward screen, for a second monitor: the card to take and why. A reading of the
+    // same screen again (its own time, the same cards) tells nothing new (core/rewardNotice.ts).
+    const names = cards.map((c) => c.name);
+    if (file.best != null && settings.notify.reward && !alreadyTold(toldScreen, freshCards.at, names)) {
+      toldScreen = { at: freshCards.at, cards: names };
+      const n = rewardNotice(cards, file.best);
       // Untracked: what decides its pop-up (the page, the pop-ups up, the collection) doesn't rerun the scoring.
-      untrack(() => tell("reward", `Take ${best.name}`, why ? `${why} ${of}` : of));
+      untrack(() => tell("reward", n.title, n.body));
     }
   });
-  let notifiedScreen = 0;
+  let toldScreen: ToldScreen | null = null;
 
   // The riven key: set when it changes (and at start); a press asks TennoScope to read the
   // inventory, and a riven waiting for keep-or-take then shows over the game (see the cycle effect).
@@ -1522,44 +1578,56 @@
       } while (repAgain && settings.market.autoRep && mkt.linked);
     } finally {
       repRunning = false;
+      planRepRetry();
     }
   }
+  /** Why each trade's automatic +rep last failed, as written to the log. */
+  const repWhyLogged = new Map<string, string>();
+  /**
+   * A failed automatic +rep in the app's log (so it is on record when "Something sold" is off), by
+   * the trade's key as the other trade lines, not the player: once, and again only when why changes.
+   */
+  function repFailureLogged(key: string, why: string) {
+    if (repWhyLogged.get(key) === why) return;
+    repWhyLogged.set(key, why);
+    logLine("warn", "rep", `Automatic +rep for trade ${key} failed (tried again in 15 min): ${why}`);
+  }
+  /**
+   * After each run: the retry timer set for the soonest failure still waiting for +rep
+   * (core/repRetry.ts), so every failure gets its retry, not only the first of a run.
+   */
+  function planRepRetry() {
+    const wait = repRetryIn(repCandidates(settings.market.trades, settings.market.rep, Date.now()), (key) => repFailed.get(key), Date.now(), REP_RETRY);
+    if (repRetry) clearTimeout(repRetry);
+    repRetry = wait == null ? null : setTimeout(() => {
+      repRetry = null;
+      void runAutoRep();
+    }, wait);
+  }
   async function autoRepOnce() {
-    for (const t of repCandidates(settings.market.trades, settings.market.rep, Date.now())) {
-      const failedAt = repFailed.get(t.key);
-      if (failedAt != null && Date.now() - failedAt < REP_RETRY) continue;
-      // Turned off, or signed out, part way through: stop there.
-      if (!settings.market.autoRep || !mkt.linked) break;
-      let u: Awaited<ReturnType<typeof mkt.user>>;
-      try {
-        u = await mkt.user(t.partner);
-      } catch {
-        continue; // warframe.market didn't answer: next run
-      }
-      if (u === null) {
-        markRep(t.key, "skipped"); // not on warframe.market: nothing to rate
-        continue;
-      }
-      try {
-        const r = await mkt.giveRep(t.partner, settings.market.repText);
-        markRep(t.key, r === "reported" ? "skipped" : "given");
-      } catch (e) {
-        const why = errorText(e);
+    await autoRepRun(repCandidates(settings.market.trades, settings.market.rep, Date.now()), {
+      on: () => settings.market.autoRep && mkt.linked,
+      failedAt: (key) => repFailed.get(key),
+      lookup: (name) => mkt.user(name),
+      give: (name) => mkt.giveRep(name, settings.market.repText),
+      mark: markRep,
+      failed: (t, why, first) => {
         // Said once per trade, however many times it's tried again.
-        if (failedAt == null) tell("sold", `Couldn't give ${t.partner} +rep`, `${why}. MyOrbiter tries again later; Stats has a +rep button for that trade.`);
+        if (first) tell("sold", `Couldn't give ${t.partner} +rep`, `${why}. MyOrbiter tries again later; Stats has a +rep button for that trade.`);
         repFailed.set(t.key, Date.now());
+        repFailureLogged(t.key, why);
         // One timer for every failure: the retry doesn't wait for the next trade.
         repRetry ??= setTimeout(() => {
           repRetry = null;
           void runAutoRep();
         }, REP_RETRY + 1_000);
-        // warframe.market asked to wait (a 429, which comes as "asked us to wait until …"): the rest wait for a
-        // later run too, rather than be refused in turn. Any other failure goes on to the next trade.
-        if (WAIT_ASKED.test(why)) break;
-      }
-      // warframe.market asks for some room between requests.
-      await new Promise((r) => setTimeout(r, 1500));
-    }
+      },
+      waitAsked: (why) => WAIT_ASKED.test(why),
+      errorText,
+      pause: () => new Promise((r) => setTimeout(r, 1500)),
+      now: () => Date.now(),
+      retryAfter: REP_RETRY,
+    });
   }
   // On start and on signing in: trades read while signed out, or while MyOrbiter was closed.
   $effect(() => {
@@ -1577,9 +1645,10 @@
   /**
    * A +rep button's record of its give, bound to its trade's key when the button takes it (at the
    * click): the give is recorded for the trade clicked, whatever the offer has become by the time
-   * warframe.market answers (its window over, a newer trade in its place).
+   * warframe.market answers (its window over, a newer trade in its place). With "skipped": the
+   * review there is a report, left as it is, so the trade asks for +rep no more.
    */
-  const givenFor = (key: string) => () => markRep(key, "given");
+  const givenFor = (key: string, how: "given" | "skipped" = "given") => () => markRep(key, how);
 
   // Whole sets sold in one trade before MyOrbiter logged them as sets: one sale per part becomes one
   // set sale. Runs when the data loads; does nothing once they're folded.
@@ -1604,10 +1673,10 @@
       let changed = false;
       const offered = e.offered.map((x, i) => {
         const now = t.offered[i];
-        if (x.rank != null || !now || now.name !== x.name || now.rank == null) return x;
+        if (x.rank != null || !now || now.name !== x.name || !rankRepairable(t.offered, i)) return x;
         changed = true;
-        fixes.push({ name: x.name, rank: now.rank, at: e.at });
-        return { ...x, rank: now.rank };
+        fixes.push({ name: x.name, rank: now.rank!, at: e.at });
+        return { ...x, rank: now.rank! };
       });
       return changed ? { ...e, offered } : e;
     });
@@ -1625,31 +1694,36 @@
   $effect(() => {
     const trades = mission?.trades ?? [];
     const session = mission?.session_start ?? null;
+    // A read of the session's log with no trade yet: a trade with no time read later in this run
+    // was made since (tradesToMark's `untimed`).
+    // This run's key for the session (core/runSession.ts): a session with no clock line has its own.
+    const read = mission ? untrack(() => runSession.of(mission!)) : null;
+    if (mission && !trades.length) untrack(() => tradeSessionsEmpty.add(read!));
     // Not before your listings are read (MyOrbiter starting, or back after an outage): matched
     // against none, every sale would log as "not listed" and its listing would stay up.
     if (!trades.length || !mkt.linked || mkt.ordersAt == null || !mkt.items.length) return;
     untrack(() => {
       // A sale logged from one of these trades before MyOrbiter could read its rank (an arcane's
       // pips): the rank is filled in now, so it's compared with the right price.
+      // Not when the trade has the item unranked too: that sale may be the unranked copy's.
       for (const t of trades) {
-        const key = tradeKey(session, t);
-        for (const x of t.offered) {
-          if (x.rank == null) continue;
-          const i = settings.market.sales.findIndex((s) => s.trade === key && s.rank == null && (s.item === x.name || s.item === mkt.index.byName.get(x.name.toLowerCase())?.name));
-          if (i >= 0) settings.market.sales[i] = { ...settings.market.sales[i], rank: x.rank };
-        }
+        const sales = ranksFilled(settings.market.sales, tradeKey(session, t), t.offered, (name) => mkt.index.byName.get(name.toLowerCase())?.name);
+        if (sales !== settings.market.sales) settings.market.sales = sales;
       }
       // Only trades from the last half hour are acted on. Older ones turn up when MyOrbiter first
       // reads a log (just installed, or settings reset) or was closed at the time: by now that
       // listing may have been put back up, and closing it again would be wrong.
       // A trade with no time (the log's session start wasn't seen) is acted on only once it turns
       // up new after this run's first read of that session: the first read can be hours late.
-      const firstRead = !tradeSessionsRead.has(session ?? "?");
+      const firstRead = !tradeSessionsRead.has(read!);
       // Trades being handled count as seen: their keys are recorded as their sales are logged.
-      const { fresh, recent } = tradesToMark(trades, session, [...settings.market.tradesSeen, ...tradesHandling], Date.now(), firstRead);
+      // Unless this run read that session's log empty before: then its sale is logged, and its
+      // listing left as it is (markTrades' `leave`).
+      const { fresh, recent, untimed } = tradesToMark(trades, session, [...settings.market.tradesSeen, ...tradesHandling], Date.now(), firstRead, tradeSessionsEmpty.has(read!));
       if (!fresh.length) return;
-      tradeSessionsRead.add(session ?? "?");
-      const acting = settings.market.autoTrades ? recent : [];
+      tradeSessionsRead.add(read!);
+      const acting = settings.market.autoTrades ? [...recent, ...untimed] : [];
+      const leave = new Set(untimed.map((t) => tradeKey(session, t)));
       // Those not acted on are recorded now. Those acted on are recorded by markTrades in the same
       // step as their sales go into the log, so that a quit in between leaves both or neither.
       // This session's keys stay however many there are: the log shows its trades on every read.
@@ -1657,14 +1731,21 @@
       if (atOnce.length) settings.market.tradesSeen = keepSeen(atOnce, settings.market.tradesSeen, 300, session == null ? "?" : String(session));
       if (!acting.length) return;
       for (const t of acting) tradesHandling.add(tradeKey(session, t));
-      void handleTrades(acting, session);
+      void handleTrades(acting, session, leave);
     });
   });
-  /** Game sessions whose trade log this run has read once (see the trade effect). */
+  /** Game sessions whose trade log this run has read once (see the trade effect), by this run's key for them. */
   const tradeSessionsRead = new Set<number | string>();
+  /**
+   * This run's key for a read's game session (core/runSession.ts): its start, or for a session with no
+   * clock line an id of this run's own, so two such sessions never share what was read of them.
+   */
+  const runSession = runSessions();
+  /** Game sessions whose log this run has read with no trade in it. */
+  const tradeSessionsEmpty = new Set<number | string>();
   /** Keys of the trades handleTrades has and hasn't reached yet: not in tradesSeen, and not handled twice. */
   const tradesHandling = new Set<string>();
-  async function handleTrades(trades: NonNullable<MissionState["trades"]>, session: number | null) {
+  async function handleTrades(trades: NonNullable<MissionState["trades"]>, session: number | null, leave: ReadonlySet<string> = new Set()) {
     // Each trade's sale notification waits for what this makes of it (saleOutcome).
     for (const t of trades) marking.add(tradeKey(session, t));
     let done = 0;
@@ -1682,11 +1763,11 @@
         },
         salesOf: (t) => salesFromTrade(t, mkt.orders, mkt.index, model, settings.game.imprints),
         orders: () => mkt.orders,
-        sold: (o, n) => mkt.sold(o, n, { quiet: true }),
+        sold: (o, n, failed) => mkt.sold(o, n, { quiet: true, failed }),
         outcome: saleOutcome,
         failed: (key, e) => logLine("warn", "trades", `A sale from the game's trade ${key} hit an error: ${e instanceof Error ? e.message : String(e)}`),
         now: () => Date.now(),
-      });
+      }, leave);
     } finally {
       // Whatever went wrong part way: the notifications waiting on the rest go without it, and a
       // trade not reached is read again (nothing of it was logged or sent).
@@ -1708,13 +1789,16 @@
   $effect(() => {
     const trades = mission?.trades ?? [];
     const session = mission?.session_start ?? null;
+    // Read with no trade yet: the next read's trades, with a time or without, were made since.
+    const read = mission ? untrack(() => runSession.of(mission!)) : null;
+    if (mission && !trades.length) untrack(() => toldSessionsRead.add(read!));
     if (!trades.length) return;
     untrack(() => {
       const key = (t: (typeof trades)[number]) => tradeKey(session, t);
       const had = new Set(settings.market.tradesTold);
       if (trades.every((t) => had.has(key(t)))) return;
-      const firstRead = !toldSessionsRead.has(session ?? "?");
-      toldSessionsRead.add(session ?? "?");
+      const firstRead = !toldSessionsRead.has(read!);
+      toldSessionsRead.add(read!);
       const { tell: due, fresh } = salesToTell(trades, key, had, Date.now(), firstRead);
       settings.market.tradesTold = keepSeen(fresh, settings.market.tradesTold, 300, session == null ? "?" : String(session));
       for (const t of due) void tellSale(t, key(t));
@@ -1752,8 +1836,9 @@
       // itself (rivenRecent). Every read marks its session, a read with no trades too (signed in
       // or not), so a trade that turns up later was made while MyOrbiter ran. Fixed when a trade
       // is first seen, so a later run doesn't change it.
-      const firstRead = !rivenSessionsRead.has(session ?? "?");
-      if (firstRead) rivenSessionsRead.set(session ?? "?", Date.now());
+      const read = runSession.of(mission!);
+      const firstRead = !rivenSessionsRead.has(read);
+      if (firstRead) rivenSessionsRead.set(read, Date.now());
       for (const t of trades) {
         if (rivenFirstSeen.has(tradeKey(session, t))) continue;
         rivenFirstSeen.set(tradeKey(session, t), firstRead);
@@ -1770,7 +1855,7 @@
       if (step.do === "lists") return void askRivenLists(step.due.map((t) => tradeKey(session, t)));
       if (Date.now() < rivenReadAgainAt) return;
       for (const t of step.due) rivenHandling.add(tradeKey(session, t));
-      void decideRivens(step.due, session, step.meta);
+      void decideRivens(step.due, session, step.meta, read);
     });
   });
   /**
@@ -1841,13 +1926,13 @@
   }
   /** Fixed words for a riven sale's log lines: the trade, then what became of its auction. */
   const rivenLog = (key: string, what: string) => `A riven given in trade ${key}: ${what}`;
-  async function decideRivens(trades: NonNullable<MissionState["trades"]>, session: number | null, meta: RivenMeta) {
+  async function decideRivens(trades: NonNullable<MissionState["trades"]>, session: number | null, meta: RivenMeta, read: number | string) {
     try {
       const now = Date.now();
       const keyOf = (t: (typeof trades)[number]) => tradeKey(session, t);
       // A trade not seen before (it can't be: the effect marks each one) counts as already in the log.
       // A session not read yet (it can't be either) counts as read now.
-      const recentOf = (t: (typeof trades)[number]) => rivenRecent(t, now, { at: rivenSeenAt.get(keyOf(t)) ?? now, firstRead: rivenFirstSeen.get(keyOf(t)) ?? true }, rivenSessionsRead.get(session ?? "?") ?? now);
+      const recentOf = (t: (typeof trades)[number]) => rivenRecent(t, now, { at: rivenSeenAt.get(keyOf(t)) ?? now, firstRead: rivenFirstSeen.get(keyOf(t)) ?? true }, rivenSessionsRead.get(read) ?? now);
       // The trades with reads left: the auctions are read for them now.
       const readFor = trades.filter((t) => (rivenReads.get(keyOf(t)) ?? 0) < RIVEN_READS);
       let fresh: MyAuction[] | null = null;
@@ -2204,7 +2289,7 @@
       // The wishlist's relics by era, worked out only when an era opens.
       let eras: ReturnType<typeof wishlistEras> | null = null;
       const wished = () => (eras ??= settings.favourites.length ? wishlistEras(m, settings.favourites) : new Map());
-      const { baseline, fresh } = wishlistNews(erasOpenBefore, fs, now, liveCurrent({ at: liveAt, error: liveError, read: liveRead }, now), { has: (e) => wished().has(e) });
+      const { baseline, fresh } = wishlistNews(erasOpenBefore, fs, now, fissuresCurrent({ at: liveAt, error: liveError, read: liveRead, fissuresUnread: live.fissuresUnread }, now), { has: (e) => wished().has(e) });
       erasOpenBefore = baseline;
       if (!fresh.length || onConsole || !settings.favourites.length || !settings.notify.wishlist) return;
       // An era with no fissure of its own open is crackable in an Omnia one.
@@ -2736,13 +2821,27 @@
       e.preventDefault();
       showNotices = showTennoscope = showNews = false;
       showSettings = e.key !== "F1";
-      if (e.key === "F1") settings.tab = "guide";
+      if (e.key === "F1") {
+        settings.tab = "guide";
+        // On the setup page the Guide is drawn over it (the pages aren't there yet).
+        if (setupShown) setupGuide = true;
+      }
       return;
     }
     // A dialog or panel is open: it owns the keyboard (Esc closes it).
     if (document.querySelector('[aria-modal="true"]')) return;
     // The setup page: Esc is Finish later, and the sidebar's shortcuts wait with the sidebar.
     if (setupShown && !sheetOpen) {
+      if (e.key === "F1" && !e.shiftKey) {
+        e.preventDefault();
+        setupGuide = true;
+        return;
+      }
+      if (setupGuide && e.key === "Escape") {
+        e.preventDefault();
+        backToSetup();
+        return;
+      }
       if (setupOpen && e.key === "Escape") {
         e.preventDefault();
         finishLater();
@@ -3020,6 +3119,7 @@
       settings.tab = migrateTab(settings.startPage !== "last" ? settings.startPage : settings.tab);
       settingsReady = true;
       tellSoldOut();
+      tellTradePending();
       // A Discord address saved before MyOrbiter asked about them: asked now, while the player is
       // here, rather than at the first notification, which may come while they're away. None saved
       // in settings read whole: the confirmed address's file an older MyOrbiter left is removed
@@ -3343,6 +3443,9 @@
   });
 </script>
 
+{#snippet pageFailed(_e: unknown, reset: () => void)}<div class="page-inner"><p class="pagefail dim" role="alert">This page hit an error · <button class="link" title="Draw the page again (the log has what went wrong)" onclick={reset}>Try again</button></p></div>{/snippet}
+{#snippet pGuide()}{#await loadGuide(lazyTry)}<p class="lazyload register" role="status">Loading…</p>{:then { default: Page }}<svelte:boundary failed={pageFailed} onerror={(e) => pageError("guide", e)}><Page console={onConsole} platform={PLATFORM_LABEL[settings.market.platform]} hidden={settings.pagesHidden} go={(t: string) => { if (!setupShown) goTo(t); }} bind:plannerMode={settings.plannerMode} /></svelte:boundary>{:catch}<p class="lazyfail dim">This page didn\'t load. <button class="link" onclick={() => lazyTry++}>Try again</button></p>{/await}{/snippet}
+
 <svelte:window onkeydown={onKey} oncontextmenu={onContextMenu} bind:innerWidth={width} />
 
 <!-- Keyboard: the first Tab offers to jump past the sidebar to the page. -->
@@ -3462,6 +3565,13 @@
     <UpdateBanner />
     {#if !model && error && notYet}
       <!-- First start: nothing read yet. What TennoScope needs, step by step. -->
+      {#if setupGuide}
+        <div class="stale" role="status">
+          <span>The Guide, while you set up. Its links to pages open once you're set up.</span>
+          <button class="link" data-field="setup.back" onclick={backToSetup}>Back to setup</button>
+        </div>
+        {@render pGuide()}
+      {:else}
       <div class="page"><div class="page-inner"><div class="notice">
         <h2 class="mark">Getting set up{#if !noTennoScope}<HelpMark part="setup.steps" />{/if}</h2>
         {#if noTennoScope}
@@ -3497,10 +3607,12 @@
           </ol>
           <div class="row">
             <button data-field="setup.later" title="Use MyOrbiter without your inventory for now: it fills in as soon as TennoScope reads it. Automatic actions go off; a notification names those that were on. (Esc)" onclick={() => finishLater()}>Finish later</button>
+            <button data-field="setup.guide" title="How to use MyOrbiter, while you set up (F1)" onclick={() => (setupGuide = true)}>Guide</button>
             <button onclick={() => (showSettings = true)}>Settings</button>
           </div>
         {/if}
       </div></div></div>
+      {/if}
     {:else if !model && built.error}
       <div class="page"><div class="page-inner"><div class="notice" role="alert">
         <h2 class="mark">Can't make sense of TennoScope's data</h2>
@@ -3548,12 +3660,12 @@
           <button class="link" onclick={retry} disabled={loading}>{loading ? "Trying…" : "Try again"}</button>
         </div>
       {/if}
-      {#if pricesOld != null && model.priceDate !== pricesOldDismissed}
+      {#if pricesNow != null && pricesKey !== pricesOldDismissed}
         <!-- Short: a warning on every page that reads like a paragraph teaches you to skip warnings. -->
         <!-- Dismissed, or gone by itself (a +rep window running out, a chat read elsewhere): it folds away (motion.ts), so the page slides up rather than jumping. -->
-        <div class="bannerfold reveal" out:unfold={{ always: true }}><div><div class="stale slim" role="status" title="Item prices on every page (prime parts, sets, mods, relics…) come from warframe.market's daily figures for {new Date(`${model.priceDate}T12:00:00Z`).toLocaleDateString(undefined, { day: 'numeric', month: 'short' })}, which TennoScope downloads when it starts: starting TennoScope again gets newer ones">
-          <span><b>Prices {pricesOld === 1 ? "a day" : `${pricesOld} days`} old</b> <span class="dim">· TennoScope updates them when it starts</span></span>
-          <IconButton icon="close" tone="quiet" label="Dismiss" onclick={() => (pricesOldDismissed = model?.priceDate ?? null)} />
+        <div class="bannerfold reveal" out:unfold={{ always: true }}><div><div class="stale slim" role="status" title={"behind" in pricesNow ? `Item prices on every page (prime parts, sets, mods, relics…) come from warframe.market's daily figures for ${new Date(`${model.priceDate}T12:00:00Z`).toLocaleDateString(undefined, { day: "numeric", month: "short" })}, which TennoScope downloads when it starts: starting TennoScope again gets newer ones` : "none" in pricesNow ? "Item prices on every page (prime parts, sets, mods, relics…) come from warframe.market's daily figures, which TennoScope downloads when it starts: it has none yet, so prices are blank. Starting TennoScope again while online gets them" : `TennoScope's price file gives its date as "${cutChars(model.priceDate ?? "", 40)}", which isn't a day MyOrbiter can read, so how old the prices are isn't known. Starting TennoScope again gets newer ones`}>
+          <span><b>{"behind" in pricesNow ? `Prices ${pricesNow.behind === 1 ? "a day" : `${pricesNow.behind} days`} old` : "none" in pricesNow ? "No item prices yet" : "Prices of an unknown date"}</b> <span class="dim">· TennoScope {"none" in pricesNow ? "downloads" : "updates"} them when it starts</span></span>
+          <IconButton icon="close" tone="quiet" label="Dismiss" onclick={() => (pricesOldDismissed = pricesKey)} />
         </div></div></div>
       {/if}
       {#if chatsDue.length}
@@ -3569,18 +3681,17 @@
           <span>Traded with <b>{repDue.t.partner}</b>, who's on warframe.market ({repDue.u.reputation} reputation).</span>
           <!-- One button per trade: a newer trade gets a fresh one, so nothing said about the earlier
                partner (Giving…, You reported them, an error) stands beside the newer one's name. -->
-          {#key repDue.t.key}<RepButton partner={repDue.t.partner} text={settings.market.repText} open={(now) => !!repDue && repStripOpen(repDue.t.at, now)} ongiven={givenFor(repDue.t.key)} />{/key}
+          {#key repDue.t.key}<RepButton partner={repDue.t.partner} text={settings.market.repText} open={(now) => !!repDue && repStripOpen(repDue.t.at, now)} ongiven={givenFor(repDue.t.key)} onreported={givenFor(repDue.t.key, "skipped")} />{/key}
           <IconButton icon="close" tone="quiet" label="Not now" title="Not now: no +rep for this trade" onclick={() => markRep(repDue.t.key, "skipped")} />
         </div></div></div>
       {/if}
       <!-- A page that throws says so, with Try again, instead of staying blank or loading for good.
            Pages loaded on first visit get their own boundary inside {:then}: one around the
            {#await} doesn't catch what throws once it has resolved. -->
-      {#snippet pageFailed(_e: unknown, reset: () => void)}<div class="page-inner"><p class="pagefail dim" role="alert">This page hit an error · <button class="link" title="Draw the page again (the log has what went wrong)" onclick={reset}>Try again</button></p></div>{/snippet}
       {#snippet pane(id: string, body: import("svelte").Snippet)}
         {#if visited[id] && available.some((p) => p.id === id)}<div class="pane" class:shown={settings.tab === id} data-section={pageById[id as PageId]?.group || undefined}><svelte:boundary failed={pageFailed} onerror={(e) => pageError(id, e)}><PaneId {id}>{@render body()}</PaneId></svelte:boundary></div>{/if}
       {/snippet}
-      {#snippet pMission()}{#await loadMission(lazyTry)}<p class="lazyload register" role="status">Loading…</p>{:then { default: Page }}<svelte:boundary failed={pageFailed} onerror={(e) => pageError("mission", e)}><Page model={modelFor("mission")} masteryRank={settings.game.masteryRank} state={mission} error={missionError} cards={freshCards} bind:weights={settings.pick} {windowMode} tennoscopeRunning={!!ts.status?.running} fissures={live.fissures} onsettings={() => (showSettings = true)} /></svelte:boundary>{:catch}<p class="lazyfail dim">This page didn\'t load. <button class="link" onclick={() => lazyTry++}>Try again</button></p>{/await}{/snippet}
+      {#snippet pMission()}{#await loadMission(lazyTry)}<p class="lazyload register" role="status">Loading…</p>{:then { default: Page }}<svelte:boundary failed={pageFailed} onerror={(e) => pageError("mission", e)}><Page model={modelFor("mission")} masteryRank={settings.game.masteryRank} state={mission} error={missionError} cards={freshCards} {cardsTrouble} bind:weights={settings.pick} {windowMode} tennoscopeRunning={!!ts.status?.running} fissures={live.fissures} onsettings={() => (showSettings = true)} /></svelte:boundary>{:catch}<p class="lazyfail dim">This page didn\'t load. <button class="link" onclick={() => lazyTry++}>Try again</button></p>{/await}{/snippet}
       {#snippet pSets()}{#await loadSets(lazyTry)}<p class="lazyload register" role="status">Loading…</p>{:then { default: Page }}<svelte:boundary failed={pageFailed} onerror={(e) => pageError("sets", e)}><Page model={modelFor("sets")} advice={settings.advice} sell={settings.market.sellable} /></svelte:boundary>{:catch}<p class="lazyfail dim">This page didn\'t load. <button class="link" onclick={() => lazyTry++}>Try again</button></p>{/await}{/snippet}
       {#snippet pParts()}{#await loadParts(lazyTry)}<p class="lazyload register" role="status">Loading…</p>{:then { default: Page }}<svelte:boundary failed={pageFailed} onerror={(e) => pageError("parts", e)}><Page model={modelFor("parts")} bind:advice={settings.advice} sell={settings.market.sellable} /></svelte:boundary>{:catch}<p class="lazyfail dim">This page didn\'t load. <button class="link" onclick={() => lazyTry++}>Try again</button></p>{/await}{/snippet}
       {#snippet pMastery()}{#await loadMastery(lazyTry)}<p class="lazyload register" role="status">Loading…</p>{:then { default: Page }}<svelte:boundary failed={pageFailed} onerror={(e) => pageError("mastery", e)}><Page model={modelFor("mastery")} masteryRank={settings.game.masteryRank} bind:wishlist={settings.favourites} foundryReady={settings.game.foundryReady} /></svelte:boundary>{:catch}<p class="lazyfail dim">This page didn\'t load. <button class="link" onclick={() => lazyTry++}>Try again</button></p>{/await}{/snippet}
@@ -3592,7 +3703,6 @@
       {#snippet pSales()}{#await loadSales(lazyTry)}<p class="lazyload register" role="status">Loading…</p>{:then { default: Page }}<svelte:boundary failed={pageFailed} onerror={(e) => pageError("sales", e)}><Page model={modelFor("sales")} bind:settings={settings} go={(t: string) => (settings.tab = t)} /></svelte:boundary>{:catch}<p class="lazyfail dim">This page didn\'t load. <button class="link" onclick={() => lazyTry++}>Try again</button></p>{/await}{/snippet}
       {#snippet pSpares()}{#await loadSpares(lazyTry)}<p class="lazyload register" role="status">Loading…</p>{:then { default: Page }}<svelte:boundary failed={pageFailed} onerror={(e) => pageError("spares", e)}><Page model={modelFor("spares")} bind:settings={settings.market} advice={settings.advice} masteryRank={settings.game.masteryRank} credits={settings.game.credits} go={(t: string) => goTo(t)} /></svelte:boundary>{:catch}<p class="lazyfail dim">This page didn\'t load. <button class="link" onclick={() => lazyTry++}>Try again</button></p>{/await}{/snippet}
       {#snippet pMarket()}{#await loadOrders(lazyTry)}<p class="lazyload register" role="status">Loading…</p>{:then { default: Page }}<svelte:boundary failed={pageFailed} onerror={(e) => pageError("market", e)}><Page model={modelFor("market")} console={onConsole} whispers={mission?.whispers ?? []} bind:settings={settings.market} advice={settings.advice} masteryRank={settings.game.masteryRank} go={(t: string) => goTo(t)} /></svelte:boundary>{:catch}<p class="lazyfail dim">This page didn\'t load. <button class="link" onclick={() => lazyTry++}>Try again</button></p>{/await}{/snippet}
-      {#snippet pGuide()}{#await loadGuide(lazyTry)}<p class="lazyload register" role="status">Loading…</p>{:then { default: Page }}<svelte:boundary failed={pageFailed} onerror={(e) => pageError("guide", e)}><Page console={onConsole} platform={PLATFORM_LABEL[settings.market.platform]} hidden={settings.pagesHidden} go={(t: string) => goTo(t)} bind:plannerMode={settings.plannerMode} /></svelte:boundary>{:catch}<p class="lazyfail dim">This page didn\'t load. <button class="link" onclick={() => lazyTry++}>Try again</button></p>{/await}{/snippet}
       {#snippet pFoundry()}{#await loadFoundry(lazyTry)}<p class="lazyload register" role="status">Loading…</p>{:then { default: Page }}<svelte:boundary failed={pageFailed} onerror={(e) => pageError("foundry", e)}><Page model={modelFor("foundry")} bind:settings={settings} /></svelte:boundary>{:catch}<p class="lazyfail dim">This page didn\'t load. <button class="link" onclick={() => lazyTry++}>Try again</button></p>{/await}{/snippet}
       {#snippet pModular()}{#await loadModular(lazyTry)}<p class="lazyload register" role="status">Loading…</p>{:then { default: Page }}<svelte:boundary failed={pageFailed} onerror={(e) => pageError("modular", e)}><Page model={modelFor("modular")} /></svelte:boundary>{:catch}<p class="lazyfail dim">This page didn\'t load. <button class="link" onclick={() => lazyTry++}>Try again</button></p>{/await}{/snippet}
       {#snippet pBuilds()}{#await loadBuilds(lazyTry)}<p class="lazyload register" role="status">Loading…</p>{:then { default: Page }}<svelte:boundary failed={pageFailed} onerror={(e) => pageError("builds", e)}><Page model={modelFor("builds")} bind:settings={settings} /></svelte:boundary>{:catch}<p class="lazyfail dim">This page didn\'t load. <button class="link" onclick={() => lazyTry++}>Try again</button></p>{/await}{/snippet}
@@ -3648,7 +3758,7 @@
 {#snippet noticeActs(n: Notice)}
   {@const r = repShown(n)}
   {#if r}
-    <RepButton partner={r.partner} text={settings.market.repText} named given={r.given} open={(now) => repShown(n, now)?.given === false} ongiven={givenFor(r.key)} />
+    <RepButton partner={r.partner} text={settings.market.repText} named given={r.given} open={(now) => repShown(n, now)?.given === false} ongiven={givenFor(r.key)} onreported={givenFor(r.key, "skipped")} />
     {#if !r.given}<button class="link quiet" title="No +rep for this trade (the reminder at the top goes too)" onclick={() => markRep(r.key, "skipped")}>Not now</button>{/if}
   {/if}
 {/snippet}

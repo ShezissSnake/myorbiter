@@ -234,7 +234,7 @@ const SALES: Walkthrough = {
       title: "What your sales made",
       lines: [
         "The tape: today, the last 7 days and your best sale.",
-        "Under it: the last 30 days against the daily median, and everything logged.",
+        "Under it: 30 days against the daily median (ranked: the maxed price), and all logged.",
       ],
       shot: {
         open: "sales",
@@ -249,7 +249,7 @@ const SALES: Walkthrough = {
       title: "Platinum per day, best sellers",
       lines: [
         "Platinum per day over 7 days, 30, or All: every day since your first sale.",
-        "Best sellers: what made the most. Sells often marks what's worth listing more of.",
+        "Best sellers: what made the most. Sells often: 3 or more copies in 30 days.",
         "Dashed: the average, empty days counted. Past three months, a bar is a week or more.",
       ],
       shot: {

@@ -238,3 +238,25 @@ test("a trade rate that isn't known and Vosfor worth 0p: Sell, and the reason do
   const [paid] = spareArcanes(m, [a], 0.01, { lens: "need", minPrice: 5 });
   assert.equal(paid.verdict, "dissolve");
 });
+
+test("a trade rate that isn't known and Vosfor worth 0.5p or more: still Dissolve, and the reason says the rate isn't known, not that it trades under 5 a day", () => {
+  const m = buildModel(graceBundle(null));
+  const [a] = arcaneRows(m);
+  assert.equal(a.tradesPerDay, null);
+  for (const perVosfor of [0.01, 0.5 / 4116]) {
+    const [s] = spareArcanes(m, [a], perVosfor, { lens: "need", minPrice: 5 });
+    assert.ok(s.dissolvePlat! >= 0.5, "Vosfor that shows as something");
+    assert.equal(s.verdict, "dissolve", "no more Sell, no more Dissolve than before: the Vosfor is the certain thing");
+    assert.equal(s.why, "Its trade rate isn't known: Vosfor is the sure thing");
+  }
+  // A known slow rate keeps its own words, and so does a known rate of none a day.
+  for (const perDay of [0.2, 0]) {
+    const k = buildModel(graceBundle(perDay));
+    const [s] = spareArcanes(k, arcaneRows(k), 0.01, { lens: "need", minPrice: 5 });
+    assert.equal(s.verdict, "dissolve");
+    assert.equal(s.why, "Trades under 5 times a day: Vosfor is the sure thing");
+  }
+  // A fast seller is not touched.
+  const fast = buildModel(graceBundle(50));
+  assert.equal(spareArcanes(fast, arcaneRows(fast), 0.01, { lens: "need", minPrice: 5 })[0].verdict, "sell");
+});

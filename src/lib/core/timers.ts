@@ -189,3 +189,33 @@ export function pricesBehind(dumpDate: string | null | undefined, now = Date.now
   const behind = Math.round((today - day) / 86_400_000) - 1;
   return behind >= 1 ? behind : null;
 }
+
+/**
+ * Past this many days behind (pricesBehind's count, the banner's), TennoScope's daily price no
+ * longer sets a listing's price when every seller asks far more (market.ts › plan, bulk.ts ›
+ * priceFor), nor counts as a cheap buy's usual price (deals.ts). Two days behind still does.
+ */
+export const DAILY_PRICE_MAX_DAYS = 2;
+
+/**
+ * TennoScope's daily prices are too old to set a price on their own: more than
+ * DAILY_PRICE_MAX_DAYS behind. A date that isn't there or isn't a day ("2026-10-28") says nothing
+ * of their age, so they are not called too old (the banner says the date is unknown).
+ */
+export function dailyPricesTooOld(dumpDate: string | null | undefined, now = Date.now()): boolean {
+  const behind = pricesBehind(dumpDate, now);
+  return behind != null && behind > DAILY_PRICE_MAX_DAYS;
+}
+
+/**
+ * What the pages' price banner says: days behind (a day or more), no prices at all (TennoScope
+ * wrote no price file, or an empty one: every price is blank), or prices whose date isn't a day
+ * it can read. Null while they are current.
+ */
+export type PricesState = { behind: number } | { none: true } | { undated: true };
+export function pricesState(hasPrices: boolean, dumpDate: string | null | undefined, now = Date.now()): PricesState | null {
+  if (!hasPrices) return { none: true };
+  if (!dumpDate || !/^\d{4}-\d{2}-\d{2}$/.test(dumpDate) || !Number.isFinite(Date.parse(`${dumpDate}T00:00:00Z`))) return { undated: true };
+  const behind = pricesBehind(dumpDate, now);
+  return behind == null ? null : { behind };
+}

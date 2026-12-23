@@ -2,7 +2,7 @@
   // The bounties on offer in each open world and hub, one place at a time: each bounty's level,
   // the reward worth naming (something you need, else the rarest), and the standing it pays.
   // Hovering or focusing a bounty lists everything it can pay, rarest first, with the chances.
-  import type { BountyBoard } from "../core/board";
+  import { boardRotated, type BountyBoard } from "../core/board";
   import { until } from "../core/traders";
   import Seg from "./Seg.svelte";
   import Thumb from "./Thumb.svelte";
@@ -23,7 +23,7 @@
 {:else if board}
   <Seg value={board.key} onchange={(v) => (picked = v)} label="Where" options={boards.map((b) => ({ v: b.key, label: b.label, game: SIGIL[b.key], title: `${b.label}: ${b.where}${SYNDICATE[b.key] ? ` (${SYNDICATE[b.key]})` : ""}` }))} />
   <p class="sub dim small">
-    {#if board.expiry && !board.rotating && Date.parse(board.expiry) <= now}
+    {#if boardRotated(board, now)}
       {board.where} · these have rotated since: the new ones show once api.warframestat.us answers again
     {:else}
       {[board.where, board.expiry && Date.parse(board.expiry) > now ? `new bounties in ${until(board.expiry, now)}` : "", board.rotating ? "the missions rotate in game; each level pays from the table shown" : ""].filter(Boolean).join(" · ")}

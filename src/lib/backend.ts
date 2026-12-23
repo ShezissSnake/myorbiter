@@ -14,7 +14,7 @@ import { defaultBulkRules, type BulkRules } from "./core/bulk";
 import { defaultMinByCategory, defaultSparesRules, minByCategoryOf, minimumFor, sparesSettingsOf, toStored, type MinByCategory, type SparesRules } from "./core/sparesRules";
 import type { BuyAlert } from "./core/deals";
 import { normalizeRule, type FissureRule } from "./core/timers";
-import type { RivenAuction, RivenMeta, RivenRaw, RivenSnap } from "./core/rivens";
+import { rivenAuctionsIn, type RivenAuction, type RivenMeta, type RivenRaw, type RivenSnap } from "./core/rivens";
 import { rivenSoldOf, type RivenSold } from "./core/rivenSold";
 import { soldOutOf, type SoldOut } from "./core/soldOut";
 import type { ImprintRaw } from "./core/imprints";
@@ -364,8 +364,14 @@ export interface Sale {
    * the refinement the trade's line names (a relic's, when the log gives it). A Sold click on that
    * listing soon after (or, with none, on a listing of that item, rank and refinement) asks
    * whether it is this sale (soldAfterUnmarked).
+   * `unclear`: the marking may have gone through all the same (no clear answer from warframe.market,
+   * or MyOrbiter stopped before one came): the listing's copies as it was sent (`from`) and when.
+   * "That sale" reads the listing again before it sends anything (core/soldMarks.ts ›
+   * unclearWent). `pending`: the marking is still on its way in this run; a Sold click asks nothing
+   * about it yet, and a record still pending when MyOrbiter starts is told and becomes unclear
+   * (core/soldMarks.ts › pendingAtStart).
    */
-  unmarked?: { listing: string | null; count: number; at: number; subtype?: string };
+  unmarked?: { listing: string | null; count: number; at: number; subtype?: string; unclear?: { from: number; at: number }; pending?: true };
 }
 
 export interface GameState {
@@ -790,6 +796,9 @@ const obj = <T,>(v: unknown, key: string): T | null => (v && typeof v === "objec
 
 export { circuitEnds, mergeLive, pruneLive, restoreLive, type SavedLive } from "./core/live";
 
+/** Parts of the worldstate only api.warframestat.us gives (the game's own file has none of them). */
+const API_ONLY = ["alerts", "invasions", "dailyDeals", "nightwave", "steelPath", "duviriCycle", "zarimanCycle", "events"];
+
 export async function loadLive(): Promise<Live> {
   let raw: Record<string, unknown> | null = null;
   try {
@@ -810,8 +819,13 @@ export async function loadLive(): Promise<Live> {
   // rather than showing no fissures, no Baro and no cycles until the next read.
   if (!raw || Object.values(raw).every((v) => v == null)) throw new Error("The worldstate couldn't be read");
   const vt = (raw?.vaultTrader ?? null) as { inventory?: VaultTraderItem[]; expiry?: string } | null;
+  // Fissures are always open somewhere: an empty list is one that wasn't read (the Rust side asks
+  // the game's own file for it), so the last list is kept (mergeLive) and said as old, never as
+  // none open.
+  const fissuresUnread = !Array.isArray(raw?.fissures) || raw!.fissures.length === 0;
   return {
-    fissures: Array.isArray(raw?.fissures) ? (raw!.fissures as Fissure[]) : null,
+    fissures: fissuresUnread ? null : (raw!.fissures as Fissure[]),
+    fissuresUnread,
     resurgence: stockOf<VaultTraderItem>(vt?.inventory),
     resurgenceExpiry: vt?.expiry ?? null,
     invasions: Array.isArray(raw?.invasions) ? (raw!.invasions as Invasion[]) : null,
@@ -819,6 +833,7 @@ export async function loadLive(): Promise<Live> {
     syndicates: Array.isArray(raw?.syndicateMissions) ? (raw!.syndicateMissions as SyndicateMission[]) : null,
     events: Array.isArray(raw?.events) ? (raw!.events as WorldEvent[]).filter((e) => e && typeof e.description === "string" && typeof e.expiry === "string") : null,
     fromGame: raw?.fromGame === true,
+    apiAnswered: API_ONLY.some((k) => raw?.[k] != null),
     nightwave: obj<Nightwave>(raw?.nightwave, "activeChallenges"),
     sortie: obj<SortieLike>(raw?.sortie, "boss"),
     archonHunt: obj<SortieLike>(raw?.archonHunt, "boss"),
@@ -1024,7 +1039,7 @@ function adviceOf(raw: unknown, base: AdviceSettings): AdviceSettings {
     slowBelow: numIn(r.slowBelow, 0, 10_000, base.slowBelow),
     // The page's choices are solo (1) or a squad of four (4); a hand-edited 2 or 3 would split the pages from Sell spares.
     squad: numIn(r.squad, 1, 4, base.squad) > 1 ? 4 : 1,
-    maxMissing: Math.round(numIn(r.maxMissing, 0, 50, base.maxMissing)),
+    maxMissing: Math.min(4, Math.max(1, Math.round(numIn(r.maxMissing, 0, 50, base.maxMissing)))), // Planner's choices: 1 to 4 parts away
     vosforLens: r.vosforLens === "market" ? "market" : "need",
   } as AdviceSettings;
 }
@@ -1943,10 +1958,15 @@ export async function setRivenKey(key: string, onpress: () => void): Promise<str
   }
 }
 
-export async function rewardCards(): Promise<ScreenCards | null> {
-  if (inTauri) return invoke<ScreenCards | null>("reward_cards");
+/**
+ * The reward screen's cards as TennoScope read them, if it wrote any, and why there are none when
+ * that's known: no private folder for the shared files (the overlay is off), or a card file that
+ * can't be read (bridge.rs, `CardsPoll`).
+ */
+export async function rewardCards(): Promise<{ cards: ScreenCards | null; trouble?: string | null }> {
+  if (inTauri) return invoke<{ cards: ScreenCards | null; trouble?: string | null }>("reward_cards");
   const res = await fetch("/dev-reward-screen.json").catch(() => null);
-  return res?.ok && res.headers.get("content-type")?.includes("json") ? res.json() : null;
+  return { cards: res?.ok && res.headers.get("content-type")?.includes("json") ? await res.json() : null };
 }
 
 /** MyOrbiter's pick, for TennoScope's overlay. Only the desktop app writes it. */
@@ -2142,7 +2162,8 @@ export const feedOrderIn = (o: import("./core/deals").FeedOrder): import("./core
 /** A player's profile, as the page keeps it. */
 export const marketUserIn = (u: MarketUser | null): MarketUser | null => (u ? userIn(u) : u);
 /** Riven auctions, as the page keeps them: the seller's name and the riven's. */
-export const auctionsIn = (list: RivenAuction[]): RivenAuction[] => (Array.isArray(list) ? list.map((a) => ({ ...a, seller: cleanName(a.seller), name: cleanName(a.name) })) : list);
+// Shape-checked first (core/rivens.ts, rivenAuctionsIn): a listing MyOrbiter can't read is dropped.
+export const auctionsIn = (list: unknown): RivenAuction[] => rivenAuctionsIn(list).map((a) => ({ ...a, seller: cleanName(a.seller), name: cleanName(a.name) }));
 
 /** warframe.market's live feed of new orders (src-tauri/src/feed.rs). */
 export interface FeedState {

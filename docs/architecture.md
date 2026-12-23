@@ -120,7 +120,7 @@ Where each thing enters, where it is kept, what reads it, and how often. Timers 
 | This machine, for Copy diagnostics: the system, its kernel release (Linux: the kernel's osrelease file), the game log's path with the home folder as `~` and the account name as `<user>` elsewhere (`applog::path_for_diagnostics`) | `diagnostics_env` (`lib.rs`, `timing.rs`, `applog.rs`) | Nowhere | When Settings › Developer options is opened | Settings › Developer options (`ui/DeveloperOptions.svelte`), worded by `core/diagnostics.ts` with TennoScope's report (its health and `sign_in_scan`) |
 | Game log, the newest 10 trades' own lines | `recent_trades` (the same `LogFollower`'s state; the lines are never in `mission`; the other player's name becomes `PLAYER`) | Nowhere | While Settings › Developer options is open, every 10 s | Settings › Developer options (`ui/DeveloperOptions.svelte`), worded by `core/recentTrades.ts` |
 | TennoScope's log folder | `reward_screens` (`reward_log.rs`) | TennoScope's folder | Every 10 min (`importScreens`) | Relic runs in `settings.game.relicRuns` |
-| TennoScope's runtime files | `tennoscope_status`, `reward_cards` (`companion.rs`, `bridge.rs`) | The runtime folder | Status every 15 s (3 s on the setup page); cards every 0.8 s, 5 s while no game runs (`core/cardsPoll.ts`) | `tennoscopeStore`, `screenCards` |
+| TennoScope's runtime files | `tennoscope_status`, `reward_cards` (`companion.rs`, `bridge.rs`) | The runtime folder | Status every 15 s (3 s on the setup page); cards every 0.8 s, 5 s while no game runs unless the game's log says the reward screen is open (`core/cardsPoll.ts`) | `tennoscopeStore`, `screenCards` (and `cardsTrouble`: no private folder, or a card file that stays unreadable) |
 | World state | `worldstate` (`lib.rs`, `fissures.rs`) | Cache folder `worldstate.json` (`saved_write`) | Every 5 min (`refreshLive`) | `live` |
 | Drop tables, recipes | `relic_data`, `recipe_data` (`relicdata.rs`, `recipes.rs`) | Config folder; fresh for 12 h and 7 days | Page asks every 3 h; Rust decides whether to fetch | `relicTables`, `recipes` |
 | warframe.market | `market_*` commands (`market.rs`), sockets (`presence.rs`, `feed.rs`) | Token in the keyring or `market-token`; items in the cache folder (1 day) | Listings every 30 s (120 s hidden, backoff to 10 min), repricing per the player's timer | `mkt` in `marketStore.svelte.ts` |
@@ -185,7 +185,14 @@ one gate in `market.rs`; the sockets use `market::socket_request` and `presence:
 that the game log shows marks its listing sold and logs the sale (`autoTrades`, off unless the
 player turns it on); a riven given in one is looked at on its own (`core/rivenSold.ts`, in
 `App.svelte`): its auction is closed through `rivenStore.closeIfStill` when sure, and otherwise
-the player is told (`ui/RivenSoldBand.svelte` on Orders and Rivens). A Sold clicked on Orders waits
+the player is told (`ui/RivenSoldBand.svelte` on Orders and Rivens). A trade's sale is logged with
+its marking pending (`unmarked.pending`) before the close goes, and given what the close did once
+warframe.market answers: marked, still listed when it was refused or not sent, or unclear when no
+answer says (`soldFailure`), with the listing's copies as it went; a pending one left by a quit is
+told at the next start and becomes unclear (`pendingAtStart`). "Yes, that sale" on an unclear one
+waits for the next read of the listings and sends only the copies its fall doesn't account for
+(`unclearWent`, `markTradeSale` in `core/soldMarks.ts`). A trade's platinum is shared out in whole
+platinum that adds up to what was received (`shareOut`, `linePriced`). A Sold clicked on Orders waits
 4 s with Undo (`soldWait.svelte.ts`); quitting, the window's X, Reload the window and Update and
 restart send a waiting one first and wait a moment for warframe.market's answer (`beforeLeaving`
 and `beforeUpdating` in `backend.ts`; a Sold or Undo removal clicked while leaving is made at once,
@@ -280,8 +287,9 @@ flowchart LR
 ```
 
 Rests on: `src-tauri/src/bridge.rs` (`CARDS_FILE`, `PICK_FILE`), `src/lib/core/pick.ts`,
-`core/cardsPoll.ts`, `src/App.svelte`. The overlay's settings and a riven cycle go out the same way
-(`write_overlay_prefs`, `write_riven_cycle`).
+`core/cardsPoll.ts`, `src/App.svelte`. The "Take …" pop-up goes once per screen
+(`core/rewardNotice.ts`), and a failed write of the pick is tried again by `core/writeRetry.ts`. The overlay's
+settings and a riven cycle go out the same way (`write_overlay_prefs`, `write_riven_cycle`).
 
 ## 3. The data model
 
@@ -414,7 +422,7 @@ Wishlist, Sell spares) or through the `why` prop of `Browse`, `Table` and
 | warframe.market's riven lists | Kept for the run once read; after a failed read no page asks again for a minute, doubling to 10 minutes while the failures go on (`RivenListsWait`; Rivens' Try now skips it); a riven trade's own tries, three a minute apart (`RivenListsTries`) | `src/lib/rivenStore.svelte.ts`, `core/rivenLists.ts` |
 | Automatic repricing | Per listing: a dead band, at most one change an hour and six a day; never under `AUTO_FLOOR_SHARE` (0.7) of the approved price | `src/lib/core/drift.ts`, `core/approved.ts` |
 | Nox's Frame | `Spacer`, 3 s apart, a 15 min cool-off, a week's cache | `src-tauri/src/noxsframe.rs` |
-| Cached reads | Relic tables 12 h, recipes 7 days, market items 1 day; riven auctions a few minutes per search. A table stamped later than the clock is old (`fresh` in `tablecache.rs`) | `relicdata.rs`, `recipes.rs`, `tablecache.rs`, `market.rs`, `src/lib/rivenStore.svelte.ts` |
+| Cached reads | Relic tables 12 h, recipes 7 days, market items 1 day; riven auctions a few minutes per search, all dropped on a platform switch (`rivens.platformChanged`, called by `marketStore`), with the list of your own auctions, which a sign-out drops too. A table stamped later than the clock is old (`fresh` in `tablecache.rs`) | `relicdata.rs`, `recipes.rs`, `tablecache.rs`, `market.rs`, `src/lib/rivenStore.svelte.ts` |
 
 ### How a host is asked
 
@@ -471,7 +479,8 @@ decides whether copies go up on warframe.market, at what price, and whether a sa
   shown, in which order, and what is saved); `core/hideUnder.ts` (Orders' Hide under a price: which
   listings one press hides, and which of them the press that shows them again may show);
   `core/trades.ts`, `core/sameSale.ts`,
-  `core/soldMarks.ts` (marking and logging sales).
+  `core/soldMarks.ts` (marking and logging sales), `core/rankRepair.ts` (a sale's rank filled in
+  from the log), `core/repRetry.ts` (when automatic +rep that failed is tried again).
 - The store that sends: `marketStore.svelte.ts` (`allowed` before each listing); only it calls
   `market.create`, `update`, `remove` and `close`. Riven auctions are put up and repriced by
   hand only, in `rivenStore.svelte.ts`, with its own check against a second auction of the same
@@ -481,8 +490,9 @@ decides whether copies go up on warframe.market, at what price, and whether a sa
   trade, recorded before the close) and `rivenStore.closeIfStill` reads the auctions again and
   closes only one still open and still fitting; anything short of that closes nothing and is told.
 - `src/App.svelte`, which starts and orders them: marking trades (`markTrades`), the riven close
-  (`rivenTradeStep`, `closeIfStill`), automatic +rep (`autoRepOnce`) and last-copy hiding
-  (`lastCopyHiding.hide` on a whisper, `showDue` on its timer).
+  (`rivenTradeStep`, `closeIfStill`), automatic +rep (`autoRepOnce`, whose run is `autoRepRun` in
+  `core/trades.ts`) and last-copy hiding (`lastCopyHiding.hide` on a whisper, `showDue` on its
+  timer).
 - `src-tauri/src/market.rs` (the gate, the sign-in); `bridge.rs`, `companion.rs` (shared files, flags).
 
 The pattern: the rule is pure and in `core/`, the store asks it at one point and sends only on yes,

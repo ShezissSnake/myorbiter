@@ -310,6 +310,17 @@ test("Nox's Frame's list in words: days, card dates, a stale copy, the saved bui
   assert.equal(savedFrom([build()], url), undefined);
 });
 
+test("Nox's Frame's kept list over an empty page: the copy line names the day its builds were read", async () => {
+  const { copyLine } = await import("../src/lib/core/buildsPage");
+  // The answer the Rust side gives on the open that checked and on every open within the week
+  // after: `fetchedAt` is the kept list's read time (`readAt`), never the check's.
+  const readAt = Date.parse("2026-10-27T10:00:00Z");
+  assert.equal(
+    copyLine({ stale: true, error: "the page listed no builds this time", fetchedAt: readAt }),
+    "Showing a copy from 27 Oct 2026: couldn't read Nox's Frame again (the page listed no builds this time)",
+  );
+});
+
 test("where to start: your most built gear, two of a kind at most", () => {
   const it = (name: string, kind: BuildableItem["kind"], owned = true, modular = false): BuildableItem => ({ unique: `/${name}`, name, kind, label: kind, owned, modular });
   const items = [it("Ash", "warframe"), it("Saryn Prime", "warframe"), it("Rhino", "warframe"), it("Soma Prime", "primary"), it("Braton", "primary", false), it("Catchmoon", "secondary", true, true), it("Lex", "secondary"), it("Voidrig", "necramech")];

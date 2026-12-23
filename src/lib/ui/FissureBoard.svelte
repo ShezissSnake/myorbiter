@@ -18,7 +18,7 @@
   import { recruitLine } from "../core/recruit";
   import CopyButton from "./CopyButton.svelte";
   import { reveal } from "../motion";
-  import { fissuresOutOfDate, type WorldRead } from "../core/worldAge";
+  import { fissuresOutOfDate, keptFissuresNote, type WorldRead } from "../core/worldAge";
   import { checkedWhen } from "../core/timers";
   // Only an era with relics of its own goes to Relics: not Omnia, nor a tier the game adds.
   import { ERAS } from "../core/model";
@@ -60,6 +60,8 @@
   const eras = $derived(mine ? fissuresByEra((fissures ?? []).filter((f) => watched.has(f.id)), "all", now) : fissuresByEra(fissures, mode, now));
   /** None open, and the list is old (every fissure read has closed, or the read is stale: a sleep, failed reads), not a quiet hour. */
   const outOfDate = $derived(fissuresOutOfDate(fissures, read, now));
+  /** Some open, but from an earlier read: shown, with that said over them. */
+  const kept = $derived(keptFissuresNote(fissures, read, now));
   /** "A, B and 3 more" */
   const some = (xs: string[], n = 4) => (xs.length <= n ? xs.join(", ") : `${xs.slice(0, n).join(", ")} and ${xs.length - n} more`);
   const left = (f: Fissure) => until(f.expiry, now).replace("under a minute", "<1 min");
@@ -78,8 +80,9 @@
   {#if alerts > 0}<Chip bind:on={only} label="Only my alerts" title="Show only the fissures your fissure alerts (below) match, normal, Steel Path and Void Storms together. Off: every fissure of the kind you pick" />{/if}
 </div>
 
+{#if kept}<p class="dim small">{kept}</p>{/if}
 {#if outOfDate}
-  <p class="dim small">The fissure list is out of date: every fissure MyOrbiter last read{read.at != null ? ` (${checkedWhen(read.at, now)})` : ""} has closed{read.error ? ", and the worldstate can't be read right now (api.warframestat.us and the game's own list)" : ""}. {proxy.problem ?? (read.error ? "MyOrbiter tries again every few minutes." : "The next read brings the fissures open now.")}</p>
+  <p class="dim small">The fissure list is out of date: every fissure MyOrbiter last read{read.at != null ? ` (${checkedWhen(read.at, now)})` : ""} has closed{read.error ? ", and the worldstate can't be read right now (api.warframestat.us and the game's own list)" : read.fissuresUnread ? ", and the last read had no fissures (none from api.warframestat.us, nor from the game's own list)" : ""}. {proxy.problem ?? (read.error || read.fissuresUnread ? "MyOrbiter tries again every few minutes." : "The next read brings the fissures open now.")}</p>
 {:else if !eras.length}
   <p class="dim small">{mine ? "None of the fissures open right now match your alerts." : `No ${mode === "steel" ? "Steel Path fissures" : mode === "storm" ? "Void Storms" : "fissures"} open right now.`}</p>
 {:else}

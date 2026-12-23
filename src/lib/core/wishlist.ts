@@ -276,6 +276,13 @@ export function openEras(fissures: Fissure[] | null, now = Date.now()): Record<s
  */
 export const crackableIn = (era: string, open: Record<string, Fissure[]>) => (open[era]?.length ?? 0) + (era === "Requiem" ? 0 : (open.Omnia?.length ?? 0)) > 0;
 
+/**
+ * The hover text of a relic's "no fissure now" (Planner): its own era has none open. An Omnia one
+ * takes any relic but a Requiem one (crackableIn), so a Requiem relic is only told to wait.
+ */
+export const noFissureTitle = (era: string) =>
+  era === "Requiem" ? "No Requiem fissure is open right now, and an Omnia one doesn't take a Requiem relic: wait for the next" : `No ${era} fissure is open right now: an Omnia one takes it, or wait for the next`;
+
 /** The relics you hold for a wished-for item whose era has a fissure open now (an Omnia one takes any but Requiem). */
 export function crackableNow(w: WishItem, open: Record<string, Fissure[]>): string[] {
   return [...new Set(w.missing.flatMap((p) => p.yours.filter((r) => crackableIn(r.era, open)).map((r) => r.base)))];

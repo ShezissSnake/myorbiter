@@ -4,7 +4,11 @@
 import type { Trade, TradeItem } from "./types";
 
 /** What became of one item of a sale on warframe.market, when MyOrbiter marked sales from the game. */
-export type SaleOutcome = "marked" | "still listed" | "not listed" | "hand" | "riven";
+/**
+ * "unclear": warframe.market gave no answer that says whether the marking went through. "left":
+ * logged without marking, as the game's log gave the trade no time (see App.svelte's trade effect).
+ */
+export type SaleOutcome = "marked" | "still listed" | "unclear" | "left" | "not listed" | "hand" | "riven";
 
 /** One line of a sale: an item (a whole set when the trade was one), with what became of its listing. */
 export interface SoldLine extends TradeItem {
@@ -34,6 +38,8 @@ const outcomeLine = (o: SaleOutcome, many: boolean) =>
   ({
     marked: "Marked sold on warframe.market and logged.",
     "still listed": `Logged, but still listed on warframe.market: ${many ? "they" : "it"} couldn't be marked sold (see Orders).`,
+    unclear: `Logged; warframe.market didn't answer clearly, so ${many ? "they" : "it"} may or may not be marked sold there. Sold on it in Orders in the next ten minutes reads the listing again before marking anything.`,
+    left: `Logged, and left listed on warframe.market: the game's log gave this trade no time, so MyOrbiter didn't mark it sold by itself: Sold on it in Orders in the next ten minutes asks whether it is this sale.`,
     "not listed": `Logged; ${many ? "they weren't" : "it wasn't"} listed on warframe.market.`,
     hand: "Already in your sales log.",
     riven: `Logged. A riven's auction on warframe.market is looked at on its own: if one fits, a notification says what became of it.`,
@@ -41,6 +47,8 @@ const outcomeLine = (o: SaleOutcome, many: boolean) =>
 const OUTCOME_WORD: Record<SaleOutcome, string> = {
   marked: "marked sold",
   "still listed": "still listed",
+  unclear: "may or may not be marked sold",
+  left: "left listed",
   "not listed": "not listed",
   hand: "logged by hand",
   riven: "riven, its auction looked at on its own",
