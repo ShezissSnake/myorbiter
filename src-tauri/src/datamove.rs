@@ -211,7 +211,7 @@ fn start_pair_pausing(old: &Path, new: &Path, may: May, overlap: &mut Option<Ove
     // where the old folder holds the new one's place, those leftovers lie inside the old folder,
     // and a pair whose real paths can't be read is left as it is too.
     if may == May::SetAside && self::overlap(old, new).is_none() {
-        clear_partials(new);
+        clear_partials(old, new);
     }
     let set_aside = may == May::SetAside;
     let mut aside = None;
@@ -348,22 +348,51 @@ fn settle(r: io::Result<Moved>, aside: Option<PathBuf>) -> io::Result<Moved> {
 
 /// Removes the temporary copies (`<new>.partial-<pid>`) a start that was stopped mid-copy left
 /// beside `new`, and takes the credentials out of every `<new>.before-copy-<n>`: a start stopped
-/// between setting `new` aside and putting the copy in its place left one holding them (never
-/// through a link: see `strip_credentials`). Only called with both locks held, when no other start
-/// can be copying, and only for a pair that lies apart (`overlap` is None).
-pub fn clear_partials(new: &Path) {
+/// between setting `new` aside and putting the copy in its place left one holding them. Real folders
+/// only, as a start leaves them: a link under such a name is left alone. Never one the old folder may
+/// be part of (an old folder made by hand as a link to a leftover, say): see `beside_a_plain_old`
+/// and `apart_by_real_path`. Only called with both locks held, when no other start can be copying,
+/// and only for a pair that lies apart (`overlap` is None).
+pub fn clear_partials(old: &Path, new: &Path) {
     let (Some(parent), Some(name)) = (new.parent(), new.file_name()) else { return };
     let name = name.to_string_lossy();
     let partial = format!("{name}.partial-");
     let aside = format!("{name}.before-copy-");
+    let plain = beside_a_plain_old(old, new);
     let Ok(entries) = fs::read_dir(parent) else { return };
     for entry in entries.flatten() {
         let entry_name = entry.file_name().to_string_lossy().into_owned();
-        if entry_name.starts_with(&partial) {
+        let (is_partial, is_aside) = (entry_name.starts_with(&partial), entry_name.starts_with(&aside));
+        if !(is_partial || is_aside) || !entry.file_type().is_ok_and(|t| t.is_dir()) {
+            continue;
+        }
+        if !plain && !apart_by_real_path(old, &entry.path()) {
+            continue;
+        }
+        if is_partial {
             let _ = fs::remove_dir_all(entry.path());
-        } else if entry_name.starts_with(&aside) && entry.file_type().is_ok_and(|t| t.is_dir()) {
+        } else {
             strip_credentials(&entry.path());
         }
+    }
+}
+
+/// Whether no real folder beside `new` can be part of the old folder, without reading a real path:
+/// there is no old folder, or it is a real folder (not a link, nor a junction on Windows) in the
+/// same parent, so the folders beside it are its siblings. False when that can't be read.
+fn beside_a_plain_old(old: &Path, new: &Path) -> bool {
+    match fs::symlink_metadata(old) {
+        Ok(m) => m.is_dir() && old.parent() == new.parent(),
+        Err(e) => e.kind() == io::ErrorKind::NotFound,
+    }
+}
+
+/// Whether `old` and `leftover` are, by their real paths, two folders neither of which holds the
+/// other. False when either can't be read, or isn't there.
+fn apart_by_real_path(old: &Path, leftover: &Path) -> bool {
+    match (fs::canonicalize(old), fs::canonicalize(leftover)) {
+        (Ok(o), Ok(l)) => !o.starts_with(&l) && !l.starts_with(&o),
+        _ => false,
     }
 }
 
@@ -875,7 +904,7 @@ mod tests {
         assert_eq!(fs::read_to_string(real.join("settings.json")).unwrap(), settings);
         assert!(real.join(crate::market::TOKEN_FILE).is_file());
         assert!(real.join(crate::DISCORD_FILE).is_file());
-        clear_partials(&new);
+        clear_partials(&old, &new);
         assert_eq!(fs::read_to_string(real.join("settings.json")).unwrap(), settings);
         assert!(real.join(crate::market::TOKEN_FILE).is_file());
     }
@@ -1052,7 +1081,7 @@ mod tests {
         fs::create_dir_all(t.0.join(OLD_ID)).unwrap();
         fs::create_dir_all(&new).unwrap();
         fs::write(new.join(crate::market::TOKEN_FILE), "token").unwrap();
-        clear_partials(&new);
+        clear_partials(&t.0.join(OLD_ID), &new);
         assert_eq!(t.names(), sorted(&[OLD_ID, ID, &format!("{ID}.before-copy-1")]));
         // A folder set aside by a start stopped before the copy took its place loses its credentials.
         assert!(!aside.join(crate::market::TOKEN_FILE).exists());
@@ -2119,5 +2148,74 @@ mod tests {
         assert_eq!(snapshot(&base), before, "the leftovers changed; the start gave {r:?}");
         assert_eq!(snapshot(&real), real_before);
         assert_eq!(r.unwrap(), Moved::LeftInUse);
+    }
+
+    /// One start on a folder in use written since, beside leftovers of earlier starts, where the
+    /// old folder is a link made by hand to `target`, one of those leftovers or a folder in one.
+    /// The old folder's real tree stays exactly as it was, and an unrelated leftover is cleared.
+    #[cfg(unix)]
+    fn old_folder_linked_to_a_leftover(tag: &str, target: &str) {
+        let t = Temp::new(tag);
+        let new = t.0.join(ID);
+        leave_leftovers(&new);
+        fs::write(t.0.join(format!("{ID}.partial-12345/settings.json")), r#"{"a":1}"#).unwrap();
+        let other = beside(&new, "before-copy-2").unwrap();
+        fs::create_dir_all(&other).unwrap();
+        fs::write(other.join(crate::market::TOKEN_FILE), "token").unwrap();
+        let stray = beside(&new, "partial-777").unwrap();
+        fs::create_dir_all(&stray).unwrap();
+        let old = t.0.join(OLD_ID);
+        std::os::unix::fs::symlink(t.0.join(target), &old).unwrap();
+        fs::create_dir_all(&new).unwrap();
+        fs::write(new.join("settings.json"), r#"{"b":2}"#).unwrap();
+        date_file(&new.join("settings.json"), Duration::from_secs(3600), false);
+        let real_old = fs::canonicalize(&old).unwrap();
+        assert_eq!(overlap(&old, &new), None, "{tag}");
+        let before = snapshot(&real_old);
+        let r = start_pair(&old, &new, May::SetAside);
+        assert!(real_old.is_dir(), "{tag}: the old folder's real folder is gone; the start gave {r:?}");
+        assert_eq!(snapshot(&real_old), before, "{tag}: the old folder's real tree changed; the start gave {r:?}");
+        assert_eq!(r.unwrap(), Moved::LeftInUseForGood, "{tag}");
+        assert!(!other.join(crate::market::TOKEN_FILE).exists(), "{tag}: an unrelated folder set aside kept its sign-in");
+        assert!(!stray.exists(), "{tag}: an unrelated temporary copy left");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_old_folder_that_is_a_link_to_a_folder_set_aside_keeps_all_it_holds() {
+        old_folder_linked_to_a_leftover("old-is-aside", &format!("{ID}.before-copy-1"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_old_folder_that_is_a_link_to_a_temporary_copy_keeps_all_it_holds() {
+        old_folder_linked_to_a_leftover("old-is-partial", &format!("{ID}.partial-12345"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_old_folder_that_is_a_link_into_a_temporary_copy_keeps_all_it_holds() {
+        old_folder_linked_to_a_leftover("old-in-partial", &format!("{ID}.partial-12345/logs"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_leftover_that_is_a_link_is_left_alone() {
+        // Starts leave real folders only, so a link under such a name was made by hand.
+        let t = Temp::new("leftover-link");
+        let (old, new) = folder_in_use_written_since(&t);
+        let elsewhere = t.0.join("elsewhere");
+        fs::create_dir_all(&elsewhere).unwrap();
+        fs::write(elsewhere.join(crate::market::TOKEN_FILE), "token").unwrap();
+        let links = [beside(&new, "partial-777").unwrap(), beside(&new, "before-copy-1").unwrap()];
+        for link in &links {
+            std::os::unix::fs::symlink(&elsewhere, link).unwrap();
+        }
+        let before = snapshot(&elsewhere);
+        assert_eq!(start_pair(&old, &new, May::SetAside).unwrap(), Moved::LeftInUseForGood);
+        assert_eq!(snapshot(&elsewhere), before);
+        for link in &links {
+            assert!(fs::symlink_metadata(link).is_ok_and(|m| m.file_type().is_symlink()), "{link:?} removed");
+        }
     }
 }
