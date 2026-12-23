@@ -97,3 +97,22 @@ test("gear the catalog doesn't list shows its mastery points as an estimate; lis
   assert.equal(pointsText(rows.get("Listed Rifle")!), "3,000");
   assert.match(src("src/lib/tabs/Mastery.svelte"), /pointsText\(r\)/);
 });
+
+// ---------------------------------------------------------------- Mastery: Ranking up
+import { rankingUp } from "../src/lib/core/foundry";
+
+test("Ranking up counts what is in your arsenal, not an item still in the Foundry", () => {
+  const item = (uniqueName: string, name: string, extra: Partial<CatalogItem> = {}) => ({ uniqueName, name, category: "Warframes", masterable: true, ...extra }) as CatalogItem;
+  const catalog = [
+    item("/W/Rhino", "Rhino"),
+    item("/W/Nidus", "Nidus", { components: [{ uniqueName: "/Lotus/Types/Recipes/Nidus/Blueprint", name: "Blueprint", itemCount: 1 }] } as Partial<CatalogItem>),
+    item("/W/Mesa", "Mesa", { components: [{ uniqueName: "/Lotus/Types/Recipes/Mesa/Blueprint", name: "Blueprint", itemCount: 1 }] } as Partial<CatalogItem>),
+  ];
+  // Rhino held; Nidus building; Mesa held and a second one building (it is in the arsenal too).
+  const foundry = { "/Lotus/Types/Recipes/Nidus/Blueprint": 1, "/Lotus/Types/Recipes/Mesa/Blueprint": 1 };
+  const m = buildModel(bundleOf([inv("/W/Rhino", "Rhino", "frame", 1), inv("/W/Mesa", "Mesa", "frame", 1)], catalog), undefined, foundry);
+  const open = masteryRows(m);
+  assert.deepEqual(open.filter((r) => r.acq.difficulty === 0).map((r) => r.name).sort(), ["Mesa", "Nidus", "Rhino"], "all three are rows to level, the Foundry's one with its stage tag");
+  assert.deepEqual(rankingUp(m, open).map((r) => r.name).sort(), ["Mesa", "Rhino"], "Nidus can't be ranked until it is built");
+  assert.match(src("src/lib/tabs/Mastery.svelte"), /const levelRows = \$derived\(rankingUp\(model, open\)\)/);
+});

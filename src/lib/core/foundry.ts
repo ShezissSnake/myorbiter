@@ -75,3 +75,12 @@ export function levelStage(m: Model, unique: string, readyAt: Map<string, number
   const at = readyAt.get(unique) ?? null;
   return at != null && at <= now ? { stage: "claim" } : { stage: "building", readyAt: at };
 }
+
+/**
+ * The mastery rows you can rank up now: ones that take no getting and that you hold. One still
+ * building in the Foundry, or built and waiting to be claimed, is a row to level too (levelStage),
+ * but can't be ranked until it is claimed.
+ */
+export function rankingUp<T extends { unique: string; acq: { difficulty: number } }>(m: Model, open: T[]): T[] {
+  return open.filter((r) => r.acq.difficulty === 0 && levelStage(m, r.unique, new Map()).stage === "level");
+}

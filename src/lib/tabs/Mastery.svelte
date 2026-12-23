@@ -34,7 +34,7 @@
   import HelpMark from "../ui/HelpMark.svelte";
   import { matches, type Column } from "../ui/table";
   import { marketUrl, wikiUrl } from "../backend";
-  import { itemReadyTimes, levelStage } from "../core/foundry";
+  import { itemReadyTimes, levelStage, rankingUp } from "../core/foundry";
   import { until } from "../core/traders";
   import PlatMastery from "../ui/PlatMastery.svelte";
   import AdversaryView from "../ui/AdversaryView.svelte";
@@ -137,7 +137,7 @@
   const effortRows = $derived.by(keepWhile(() => view === "effort", () => rows));
   const open = $derived(all.filter((r) => r.acq.available));
   const pts = (rs: MasteryRow[]) => rs.reduce((n, r) => n + r.points, 0);
-  const levelRows = $derived(open.filter((r) => r.acq.difficulty === 0));
+  const levelRows = $derived(rankingUp(model, open));
   const easyRows = $derived(open.filter((r) => r.acq.difficulty >= 1 && r.acq.difficulty <= 2));
 
   const columns: Column<MasteryRow>[] = [
