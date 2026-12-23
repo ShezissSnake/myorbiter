@@ -227,7 +227,8 @@ export function worthATrade(each: number | null | undefined, copies: number, min
 /**
  * Plat or ducats for a part (or set) at `plat` each. `copies`: how many you have to sell. The
  * smallest sale worth a trade is judged on the trade, not the copy: five barrels at 3p go in one
- * 15p trade.
+ * 15p trade. With no price it answers "ducats": Sell spares holds such a part back by it. Advice to
+ * the player asks for the price first (worthSelling.ts bestAs, partsForDucats).
  */
 export function decide(plat: number | null, ducats: number, trades: number | null, o: DucatOptions, copies = 1): { verdict: Verdict; reason: string; slow: boolean } {
   const slow = trades != null && trades < o.slowBelow;

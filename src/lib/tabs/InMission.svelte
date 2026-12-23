@@ -16,8 +16,8 @@
   import Avail from "../ui/Avail.svelte";
   import ListButton from "../ui/ListButton.svelte";
   import { shareCheck } from "../core/radshare";
-  import { theCards } from "../core/rewardNotice";
-  import { bestCard, resolveName, scoreCards, type PickCard, type PickWeights, type WeightKey } from "../core/pick";
+  import { pickLine, theCards } from "../core/rewardNotice";
+  import { bestCard, noPriceWords, resolveName, scoreCards, unpricedNames, type PickCard, type PickWeights, type WeightKey } from "../core/pick";
   import { onWindows, type ScreenCards } from "../backend";
   import { info } from "../hover.svelte";
   import { inFissure } from "../core/mission";
@@ -88,6 +88,10 @@
   const onScreen = $derived(reading?.rows ?? null);
   const pick = $derived(onScreen ? bestCard(onScreen) : null);
   const ranked = $derived.by(whileShown("mission", () => scoreCards(model, pool.map((x) => x.name), weights).map((c, i) => ({ ...c, from: pool[i].from, owned: pool[i].owned, rarity: pool[i].rarity })).sort((a, b) => b.score - a.score || (b.price ?? 0) - (a.price ?? 0))));
+  /** Drops of the squad's relics whose price isn't known: their place in the list leaves it out. */
+  const poolUnpriced = $derived(unpricedNames(ranked).length);
+  /** The score is a floor: the card's price isn't known, and platinum counts. */
+  const atLeast = (c: PickCard) => !!c.unpriced && c.scoreRange.high > c.score;
   /** Your own relic's reward, which the log names as soon as the screen opens. */
   const yours = $derived.by(whileShown("mission", () => new Set((ms?.reward_screen_open ? ms.rewards_given : []).map((p) => resolveName(model, model.nameOf(p))))));
   const WEIGHTS: { k: WeightKey; label: string; title: string; bar: string }[] = [
@@ -147,7 +151,7 @@
 </script>
 
 {#snippet bars(c: PickCard)}
-  <span class="bars" title="Plat {Math.round(c.marks.plat * 100)} · unmastered {c.marks.needed * 100} · ducats {Math.round(c.marks.ducats * 100)} · set {c.marks.set * 100}">
+  <span class="bars" title="Plat {c.unpriced ? "not known" : Math.round(c.marks.plat * 100)} · unmastered {c.marks.needed * 100} · ducats {Math.round(c.marks.ducats * 100)} · set {c.marks.set * 100}">
     <i class="b-plat" style:--v={c.marks.plat}></i><i class="b-need" style:--v={c.marks.needed}></i><i class="b-ducat" style:--v={c.marks.ducats}></i><i class="b-set" style:--v={c.marks.set}></i>
   </span>
 {/snippet}
@@ -199,7 +203,7 @@
     <div class="rc-art" use:info={c.name}><Art file={model.imageOf(c.name)} size={136} fallback={/Blueprint$/.test(c.name) ? "foundry" : null} /></div>
     <h3 class="rc-name" title={c.name}>{c.name}</h3>
     <div class="rc-val">
-      {#if c.price != null}<span title={c.priceIsYours ? "What a Forma Blueprint is worth to you (Settings → Fissures)" : c.priceIsLive ? "Its price on warframe.market, as TennoScope's overlay shows it" : "Its daily median on warframe.market"}><P v={c.price} /></span>{:else}<span class="dim small" title="Not traded on warframe.market">no price</span>{/if}
+      {#if c.price != null}<span title={c.priceIsYours ? "What a Forma Blueprint is worth to you (Settings → Fissures)" : c.priceIsLive ? "Its price on warframe.market, as TennoScope's overlay shows it" : "Its daily median on warframe.market"}><P v={c.price} /></span>{:else}{@const none = noPriceWords(c)}<span class="dim small" title={none.title}>{none.word}</span>{/if}
       {#if c.ducats}<span title="Ducats at a Ducat Kiosk"><P v={c.ducats} d /></span>{/if}
     </div>
     <div class="rc-marks">
@@ -209,7 +213,7 @@
     </div>
     <div class="rc-foot">
       <span class="rar" title={rar ? `A ${rar.toLowerCase()} reward` : "Rarity unknown"}>{rar ?? "–"}</span>
-      <span class="rc-score" title={`Its score, 0–100, from plat, unmastered, ducats and sets: ${c.reasons.join(" · ") || "nothing it's worth to you"}`}>{@render bars(c)}<b>{c.score}</b></span>
+      <span class="rc-score" title={`Its score, 0–100, from ${atLeast(c) ? "unmastered, ducats and sets, and more with its price, which isn't known" : "plat, unmastered, ducats and sets"}: ${c.reasons.join(" · ") || "nothing it's worth to you"}`}>{@render bars(c)}<b>{c.score}{atLeast(c) ? "+" : ""}</b></span>
     </div>
   </article>
 {/snippet}
@@ -221,7 +225,7 @@
     {#if onScreen}
       <div class="row" class:few={onScreen.length < 4} style:--n={onScreen.length}>{#each onScreen as c, i (i + c.name)}{@render rewardCard(c, i)}{/each}</div>
       <div class="screen-foot">
-        <span class="dim small">Read by TennoScope at {readAt(reading?.at ?? 0)} · {pick != null ? "the same pick is marked on its overlay" : "nothing here has a price or a score, so no pick"}</span>
+        <span class="dim small">Read by TennoScope at {readAt(reading?.at ?? 0)} · {pickLine(onScreen, pick)}</span>
         <CopyButton text={chatLine} label="Copy for squad chat" title="Copy {theCards(onScreen.length)} with {onScreen.length > 1 ? "their prices" : "its price"}, to paste in squad chat: {chatLine}" />
       </div>
       {@render weightControls()}
@@ -280,7 +284,7 @@
     {#if ranked.length}
       <div class="pool-head">
         <div class="hmark"><h2 class="register">{onScreen ? "Everything the squad's relics can drop" : "Possible rewards, best pick first"}</h2><HelpMark part="mission.pool" /></div>
-        {#if !onScreen}<span class="dim small" title="Plat is scored against the most valuable drop on this list; on the reward screen it's scored against the four cards, so close calls can change. With TennoScope, MyOrbiter reads your four cards and picks for you (see the Guide).">On the reward screen, your card highest here is the likely pick.</span>{/if}
+        {#if !onScreen}<span class="dim small" title="Plat is scored against the most valuable drop on this list; on the reward screen it's scored against the four cards, so close calls can change. With TennoScope, MyOrbiter reads your four cards and picks for you (see the Guide).">On the reward screen, your card highest here is the likely pick.{#if poolUnpriced}{" "}{poolUnpriced === 1 ? "One reward here has no known price: its place leaves that out, and it" : `${poolUnpriced} rewards here have no known price: their places leave that out, and they`} may be worth more.{/if}</span>{/if}
       </div>
       {#if !onScreen}{@render weightControls()}{/if}
       <table class="pool">
@@ -290,7 +294,7 @@
             <tr class="rar-{x.rarity}" class:need={x.needed} class:yours={yours.has(x.name)} in:arrive>
               <td class="rank" title={x.rarity ? `${x.rarity} reward` : undefined}>{i + 1}</td>
               {#if !onScreen}
-                <td class="sc">{x.score}</td>
+                <td class="sc" title={atLeast(x) ? "At least this: its price isn't known" : undefined}>{x.score}{atLeast(x) ? "+" : ""}</td>
                 <td class="bc">{@render bars(x)}</td>
               {/if}
               <td><div class="rw"><span class="rw-name" use:info={x.name}><Thumb file={model.imageOf(x.name)} size={24} /><span>{x.name}</span></span>{#if yours.has(x.name)}<span class="tag">your relic gave this</span>{/if}{#if x.needed}<span class="tag warn">need</span>{/if}{#if x.set === 1}<span class="tag good">completes set</span>{/if}</div></td>
