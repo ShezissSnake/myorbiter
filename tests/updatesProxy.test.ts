@@ -241,3 +241,34 @@ test("both Check now buttons take the stopped words first, before their own", ()
     assert.match(button, /title=\{updates\.stoppedCheck \?\? /, f);
   }
 });
+
+/** A Check now button's line in a component's source. */
+const checkNowLine = (f: string) =>
+  readFileSync(join(import.meta.dirname, "..", f), "utf8")
+    .split("\n")
+    .find((l) => l.includes('label="Check now"')) ?? "";
+
+test("a following Beta install behind a proxy that can't be used: the more stable channels' reads are stopped, and the store says so", async (t) => {
+  const { u, settings, calls } = await newInstall(t, SOCKS, [STOPPED("Stable"), { state: "current", version: "0.2.104" }]);
+  Object.assign(settings, { channel: "beta", picked: true, follows: true });
+  assert.equal(u.firstReadsStopped, true, "the reads of GitHub alone are never sent behind such a proxy");
+  await u.checkNow();
+  // Stable's read of GitHub alone is the one the app stops unsent (updates.rs, `first_read_stopped`);
+  // the check goes on with Beta's own read, through the updater.
+  assert.deepEqual(calls, [
+    { channel: "stable", firstOnly: true },
+    { channel: "beta", firstOnly: false },
+  ]);
+  assert.equal(settings.channel, "beta", "nothing moves");
+});
+
+test("a following Beta install with no proxy problem: the more stable channels' reads are sent", async (t) => {
+  const { u, settings } = await newInstall(t, null, []);
+  Object.assign(settings, { channel: "beta", picked: true, follows: true });
+  assert.equal(u.firstReadsStopped, false);
+});
+
+test("both Check now buttons name the more stable channels' reads only where they are sent", () => {
+  assert.match(checkNowLine("src/lib/SettingsSheet.svelte"), /updates\.followable && !updates\.firstReadsStopped && settings\.updates\.picked && settings\.updates\.follows && settings\.updates\.channel !== "stable" \?", also reading the more stable channels' file, to follow the most stable build" : ""/);
+  assert.match(checkNowLine("src/lib/UpdatesPanel.svelte"), /!updates\.firstReadsStopped && u\.picked && u\.follows && u\.channel !== "stable" \? ", and on the more stable channels" : ""/);
+});

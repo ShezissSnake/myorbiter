@@ -402,6 +402,16 @@ export class Updates {
     return this.unsettled && proxy.problem ? stoppedCheckWords(proxy.problem, proxy.through) : null;
   }
 
+  /**
+   * Whether the reads of GitHub alone (`askFirst`: a new install's settling, and a following
+   * channel's reads of the more stable channels) are stopped unsent, behind a proxy set that
+   * MyOrbiter can't use (updates.rs, `first_read_stopped`). A following channel's check then reads
+   * its own channel alone, so Check now's words don't promise the more stable channels.
+   */
+  get firstReadsStopped(): boolean {
+    return !!proxy.problem;
+  }
+
   /** The channel follows the most stable build (settled by MyOrbiter, or Follow turned on). */
   get follows(): boolean {
     const u = this.get?.();
