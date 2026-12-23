@@ -572,9 +572,29 @@ The update check and its download, and TennoScope's web requests, choose for the
 the reads of a channel's file on github.com that settle or follow the channel, which go MyOrbiter's way, by
 the paragraph above: no system proxy settings, `HTTP_PROXY` read, `NO_PROXY` not): they use
 `HTTPS_PROXY`, else (on Windows and macOS) the system's own proxy settings, else `ALL_PROXY`, and
-never `HTTP_PROXY`, their addresses all being https. They take an `https://` proxy too, skip the
-proxy for the hosts `NO_PROXY` names, and go straight when the address set can't be read and no
-other is set. TennoScope's status connection never goes through a proxy. It opens only when you
+never `HTTP_PROXY`, their addresses all being https. They take an `https://` proxy too, and an
+address with a user name but no password.
+
+The update check and its download go straight, around a proxy you set, in these cases:
+
+- the address can't be read by the check (`ftp://…`, `socks://…`, a scheme in capitals other than
+  `HTTP` or `HTTPS`, or spaces around the address, which MyOrbiter's own requests trim and use):
+  it is ignored, and they go straight unless another proxy they read is set;
+- only `HTTP_PROXY` (or `http_proxy`) is set, which they never read (on Windows and macOS, unless
+  the system's own proxy settings name one);
+- the host is one `NO_PROXY` names (MyOrbiter's own requests don't read `NO_PROXY`);
+- `REQUEST_METHOD` is set in the environment: the check then takes no proxy at all, neither the
+  variables nor the system's settings;
+- an upper-case variable is set but empty (`HTTPS_PROXY=`, `ALL_PROXY=`): the check reads it as no
+  proxy and never reads the lower-case one beside it, which MyOrbiter's own requests use; they go
+  straight unless another proxy they read is set;
+- a variable holds something that isn't Unicode text: the check reads it as not set, and goes
+  straight unless another proxy it reads is set, where MyOrbiter's own requests count it as a
+  proxy they can't use.
+
+Through a SOCKS proxy (`socks4://`, `socks4a://`, `socks5://`, `socks5h://`) the check fails
+before it connects, and sends nothing. TennoScope's web requests weren't checked against this list.
+TennoScope's status connection never goes through a proxy. It opens only when you
 switch your status in TennoScope's own window, or start TennoScope with `--presence=`; never at
 MyOrbiter's request, and never while MyOrbiter holds your status.
 
