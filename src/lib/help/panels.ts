@@ -348,7 +348,7 @@ const FIRST_RUN: Walkthrough = {
       lines: [
         "Not now: overlay only: reward screen, relic runs, fissures; no inventory.",
         "Read my inventory (Full mode): your items, mastery, Foundry and spares too.",
-        "TennoScope comes inside MyOrbiter: nothing to install. It starts once you answer; Esc answers Not now.",
+        "Full mode's risk stands above its button. TennoScope starts once you answer; Esc is Not now.",
         "Change it in Settings, TennoScope. On a console, prices and Orders work either way.",
       ],
       shot: {

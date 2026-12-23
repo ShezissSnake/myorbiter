@@ -63,3 +63,24 @@ test("both warframe.market sign-ins say what the site is and link it, with the t
     assert.match(s, /<button type="button" class="link" data-field="(?:setup|orders)\.sign-in-how"[^\n]*onclick=\{\(\) => \(how = how === "password" \? "token" : "password"\)\}>\{how === "password" \? "Paste a token instead" : "Use email and password instead"\}<\/button>/, f);
   }
 });
+
+test("the first screen says what MyOrbiter is before anything else, and keeps the risk with the button that takes it", () => {
+  const first = src("src/lib/FirstRun.svelte");
+  const page = first.slice(first.indexOf('<div class="dialog"'), first.indexOf("<style>"));
+  const at = (s: string) => {
+    const i = page.indexOf(s);
+    assert.ok(i >= 0, s);
+    return i;
+  };
+  const title = at('<h2 class="mark" id="first-run-title">Welcome to MyOrbiter</h2>');
+  const what = at("<p>MyOrbiter is a companion app for Warframe: fissures, prices, your warframe.market listings and, if you let it, your own collection.</p>");
+  const question = at("<h3>Should TennoScope read your inventory?</h3>");
+  const tennoscope = at("TennoScope comes inside MyOrbiter");
+  const overlay = at("Not now: overlay only</button>");
+  const warning = at("<FullModeWarning");
+  const full = at("Read my inventory (Full mode)</button>");
+  assert.deepEqual([title, what, question, tennoscope, overlay, warning, full], [title, what, question, tennoscope, overlay, warning, full].sort((a, b) => a - b), "in this order");
+  // The warning is the Full mode button's: in its block, just above it, and read out with it.
+  assert.match(page, /<div class="fullchoice">\s*<p class="warn" id="first-run-warning">[^\n]*<\/p>\s*<button class="stamp" aria-describedby="first-run-warning" [^\n]*onanswer\("--access=full"\)\}>/);
+  assert.match(page, /aria-describedby="first-run-what" tabindex/, "the dialog itself opens on what MyOrbiter is");
+});
