@@ -263,6 +263,18 @@ pub(crate) enum Route {
     Unusable(String),
 }
 
+impl Route {
+    /// Why the route stops everything (`Unusable`), as the log and the page give it; none on a
+    /// route the client takes. The one decision `proxy_problem` (lib.rs) and the first read of a
+    /// channel's file (updates.rs, `first_read_stopped`) both go by.
+    pub(crate) fn stop_reason(&self) -> Option<&str> {
+        match self {
+            Route::Unusable(why) => Some(why),
+            _ => None,
+        }
+    }
+}
+
 const PROXY_VARS: [&str; 6] = ["ALL_PROXY", "all_proxy", "HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy"];
 
 /// Why an address set can't be used: a few fixed words, never the address itself (it may carry a
@@ -332,6 +344,11 @@ fn read_proxy(value: &str) -> Result<Route, Unfit> {
 /// where this takes them; an empty value it took as a proxy with no host, and one of only spaces
 /// as a proxy whose host is the spaces, where this reads both as not set.
 pub(crate) fn route_from(var: impl Fn(&str) -> Option<String>) -> Route {
+    route_and_stop_from(var).0
+}
+
+/// `route_from`, with the variable the route stops on when it does (the one its reason names).
+fn route_and_stop_from(var: impl Fn(&str) -> Option<String>) -> (Route, Option<&'static str>) {
     let mut first_unfit = None;
     for name in PROXY_VARS {
         let Some(value) = var(name) else { continue };
@@ -340,22 +357,101 @@ pub(crate) fn route_from(var: impl Fn(&str) -> Option<String>) -> Route {
             continue;
         }
         match read_proxy(value) {
-            Ok(route) => return route,
-            Err(Unfit::Socks) => return Route::Unusable(unusable(name, Unfit::Socks)),
+            Ok(route) => return (route, None),
+            Err(Unfit::Socks) => return (Route::Unusable(unusable(name, Unfit::Socks)), Some(name)),
             Err(unfit) => {
                 first_unfit.get_or_insert((name, unfit));
             }
         }
     }
-    first_unfit.map_or(Route::Direct, |(name, unfit)| Route::Unusable(unusable(name, unfit)))
+    first_unfit.map_or((Route::Direct, None), |(name, unfit)| (Route::Unusable(unusable(name, unfit)), Some(name)))
+}
+
+/// The variable whose proxy the update check goes through, for the page's words behind a proxy
+/// MyOrbiter can't use: the check (the updater plugin) reads the environment its own way, not as
+/// `route_from` does, and goes through an https:// proxy or a login without a password, which
+/// MyOrbiter can't use. Its reading (reqwest through hyper-util's `Matcher::from_system`), for its
+/// addresses, all https: HTTPS_PROXY, else https_proxy (the first one set, even empty), and, when
+/// that one doesn't read as an address, ALL_PROXY, else all_proxy; HTTP_PROXY never, and none at
+/// all while REQUEST_METHOD is set; the hosts NO_PROXY names, straight. An address it doesn't read
+/// is ignored, so it goes straight; a SOCKS one it can't connect through (no SOCKS in its build).
+/// None in those cases, whenever NO_PROXY is set, whenever the check would take another variable
+/// than the one MyOrbiter stopped on (the one the page's reason names), and wherever this isn't
+/// sure the check reads the address as an http:// or https:// proxy, so the page never suggests
+/// picking a channel when its check would go around the proxy or fail. On macOS the system's own
+/// proxy settings come before ALL_PROXY: not read here, so none then. On Windows never any: with
+/// the system's proxy turned on and NO_PROXY not set, the check skips the proxy for the hosts the
+/// system's bypass list names (Internet Options), even with HTTPS_PROXY set, and that list isn't
+/// read here.
+pub(crate) fn update_check_proxy_from(var: impl Fn(&str) -> Option<String>) -> Option<&'static str> {
+    update_check_proxy_on(var, std::env::consts::OS)
+}
+
+/// `update_check_proxy_from` on the system `os` names (`std::env::consts::OS`), so each system's
+/// rule is tested on any.
+fn update_check_proxy_on(var: impl Fn(&str) -> Option<String>, os: &str) -> Option<&'static str> {
+    let (_, Some(stopped)) = route_and_stop_from(&var) else { return None };
+    if os == "windows" || var("REQUEST_METHOD").is_some() || ["NO_PROXY", "no_proxy"].iter().find_map(|n| var(n)).is_some_and(|v| !v.is_empty()) {
+        return None;
+    }
+    let groups: &[[&'static str; 2]] = if os == "macos" { &[["HTTPS_PROXY", "https_proxy"]] } else { &[["HTTPS_PROXY", "https_proxy"], ["ALL_PROXY", "all_proxy"]] };
+    for names in groups {
+        let Some((name, value)) = names.iter().find_map(|&n| var(n).map(|v| (n, v))) else { continue };
+        // Empty: surely not read, so the next variable is.
+        if value.is_empty() {
+            continue;
+        }
+        return (takes_as_web_proxy(&value) && name == stopped).then_some(name);
+    }
+    None
+}
+
+/// Whether the update check surely reads `value` as an http:// or https:// proxy that it goes
+/// through: the scheme (any case), then at most one login that isn't empty, and a host and port
+/// that read on their own, in plain characters only (no spaces around it, nothing
+/// percent-encoded), and no longer than the http crate reads. Narrower than its own reading on
+/// purpose: false says only that this isn't sure.
+fn takes_as_web_proxy(value: &str) -> bool {
+    // The longest address the http crate reads (its `MAX_LEN`, u16::MAX - 1 bytes).
+    if value.len() > 65534 {
+        return false;
+    }
+    let Some((scheme, rest)) = value.split_once("://") else { return false };
+    if !scheme.eq_ignore_ascii_case("http") && !scheme.eq_ignore_ascii_case("https") {
+        return false;
+    }
+    let rest = rest.trim_end_matches('/');
+    if rest.matches('@').count() > 1 || !rest.bytes().all(|b| b.is_ascii_alphanumeric() || b"-._~:@!$&'()*+,;=".contains(&b)) {
+        return false;
+    }
+    let address = match rest.split_once('@') {
+        // The http crate's authority refuses a ninth colon in the login (its count starts again
+        // after the '@'): a login of user:password at most, to be sure.
+        Some((login, _)) if login.is_empty() || login.matches(':').count() > 1 => return false,
+        Some((_, address)) => address,
+        None => rest,
+    };
+    matches!(read_proxy(&format!("http://{address}")), Ok(Route::Http { login: None, .. }))
+}
+
+/// `update_check_proxy_from` for the environment as it was at start, behind a proxy MyOrbiter
+/// can't use; none otherwise.
+pub(crate) fn update_check_proxy() -> Option<&'static str> {
+    static THROUGH: std::sync::OnceLock<Option<&'static str>> = std::sync::OnceLock::new();
+    route().stop_reason()?;
+    *THROUGH.get_or_init(|| update_check_proxy_from(env_value))
+}
+
+/// One variable from the environment. A value that isn't Unicode is set all the same: read as one
+/// that can't be used ("\0" never reads as an address), not as none.
+fn env_value(name: &str) -> Option<String> {
+    std::env::var_os(name).map(|v| v.into_string().unwrap_or_else(|_| "\0".into()))
 }
 
 /// The route as the environment had it at start: the HTTP agent's and the sockets'.
 pub(crate) fn route() -> Route {
     static ROUTE: std::sync::OnceLock<Route> = std::sync::OnceLock::new();
-    // A value that isn't Unicode is set all the same: read as one that can't be used ("\0" never
-    // reads as an address), not as none.
-    ROUTE.get_or_init(|| route_from(|name| std::env::var_os(name).map(|v| v.into_string().unwrap_or_else(|_| "\0".into())))).clone()
+    ROUTE.get_or_init(|| route_from(env_value)).clone()
 }
 
 /// Opens a WebSocket with time limits: `tungstenite::connect` has none, so a connection or TLS
@@ -668,6 +764,129 @@ mod tests {
         // An empty value counts as not set.
         assert_eq!(route_from(env(&[("HTTPS_PROXY", "")])), Route::Direct);
         assert_eq!(route_from(env(&[("ALL_PROXY", ""), ("HTTP_PROXY", "http://b:2")])), Route::Http { host: "b".into(), port: 2, login: None });
+    }
+
+    /// `update_check_proxy_from` for a made-up environment that MyOrbiter can't use: the variable
+    /// whose proxy the update check itself goes through, if the page may name one.
+    /// On Linux, whatever system the tests run on (`check_through_on` for the others).
+    fn check_through(pairs: &[(&str, &str)]) -> Option<&'static str> {
+        check_through_on(pairs, "linux")
+    }
+
+    fn check_through_on(pairs: &[(&str, &str)], os: &str) -> Option<&'static str> {
+        let env = |name: &str| pairs.iter().find(|(k, _)| *k == name).map(|(_, v)| v.to_string());
+        assert!(stops(route_from(env)).is_some(), "{pairs:?}: a proxy MyOrbiter can't use");
+        update_check_proxy_on(env, os)
+    }
+
+    /// Windows: with the system's proxy turned on and NO_PROXY not set, the update check takes the
+    /// hosts the system's bypass list names (Internet Options) as NO_PROXY, even with HTTPS_PROXY
+    /// set, and that list isn't read here: no variable is ever named there. macOS: HTTPS_PROXY as on
+    /// Linux; ALL_PROXY never, the system's own proxy settings coming before it.
+    #[test]
+    fn the_update_check_is_never_named_on_windows() {
+        let https: &[(&str, &str)] = &[("HTTPS_PROXY", "https://proxy.example:3128")];
+        let login: &[(&str, &str)] = &[("HTTPS_PROXY", "http://someone@proxy.example:8080")];
+        let all: &[(&str, &str)] = &[("ALL_PROXY", "https://proxy.example:3128")];
+        for pairs in [https, login, all] {
+            assert_eq!(check_through_on(pairs, "windows"), None, "{pairs:?}");
+        }
+        assert_eq!(check_through_on(https, "macos"), Some("HTTPS_PROXY"));
+        assert_eq!(check_through_on(login, "macos"), Some("HTTPS_PROXY"));
+        assert_eq!(check_through_on(all, "macos"), None);
+        assert_eq!(check_through_on(https, "linux"), Some("HTTPS_PROXY"));
+        assert_eq!(check_through_on(all, "linux"), Some("ALL_PROXY"));
+        // The system the tests run on gets its own rule.
+        let here = if cfg!(target_os = "windows") { None } else { Some("HTTPS_PROXY") };
+        assert_eq!(update_check_proxy_from(|name: &str| https.iter().find(|(k, _)| *k == name).map(|(_, v)| v.to_string())), here);
+    }
+
+    /// An https:// proxy: the update check goes through it, so the page may say picking a
+    /// channel still works.
+    #[test]
+    fn the_update_check_goes_through_an_https_proxy() {
+        assert_eq!(check_through(&[("HTTPS_PROXY", "https://proxy.example:3128")]), Some("HTTPS_PROXY"));
+        assert_eq!(check_through(&[("https_proxy", "HTTPS://proxy.example")]), Some("https_proxy"));
+        assert_eq!(check_through(&[("HTTPS_PROXY", "https://proxy.example:3128/")]), Some("HTTPS_PROXY"));
+        // ALL_PROXY when no HTTPS_PROXY is set (on Linux: `the_update_check_is_never_named_on_windows`
+        // for Windows and macOS).
+        let all = Some("ALL_PROXY");
+        assert_eq!(check_through(&[("ALL_PROXY", "https://proxy.example:3128")]), all);
+    }
+
+    /// A login without a password: the update check sends it (`Basic user:`) and goes through.
+    /// Only with a host and port that read after the `@`: with none, the check ignores the address.
+    #[test]
+    fn the_update_check_goes_through_a_login_without_a_password() {
+        assert_eq!(check_through(&[("HTTPS_PROXY", "http://someone@proxy.example:8080")]), Some("HTTPS_PROXY"));
+        assert_eq!(check_through(&[("HTTPS_PROXY", "https://someone@proxy.example:8080/")]), Some("HTTPS_PROXY"));
+        let all = Some("ALL_PROXY");
+        assert_eq!(check_through(&[("HTTPS_PROXY", ""), ("ALL_PROXY", "http://someone@proxy.example:8080")]), all);
+        for bad in ["https://someone@", "http://someone@:3128", "https://someone@proxy.example:notaport"] {
+            assert_eq!(check_through(&[("HTTPS_PROXY", bad)]), None, "{bad}");
+        }
+    }
+
+    /// A login with a password (one colon), behind an https:// proxy: the check goes through it. More
+    /// colons in the login than that, or an address longer than the http crate reads (65534 bytes,
+    /// http's `MAX_LEN`): the check may ignore the address and go straight (http's authority
+    /// refuses a ninth colon in the login, its count starting again after the '@'), so none is
+    /// named.
+    #[test]
+    fn the_update_check_is_named_only_for_a_plain_login_and_an_address_it_reads_whole() {
+        assert_eq!(check_through(&[("HTTPS_PROXY", "https://someone:secret@proxy.example:3128")]), Some("HTTPS_PROXY"));
+        // Eight colons in the login (the http crate still reads it), nine (it refuses), and two.
+        for colons in ["https://user:a:b:c:d:e:f:g:h@proxy.example:3128", "https://user:a:b:c:d:e:f:g:h:i@proxy.example:3128", "https://user:a:b@proxy.example:3128"] {
+            let pairs = [("HTTPS_PROXY", colons)];
+            assert_eq!(check_through(&pairs), None, "{colons}");
+        }
+        // 65534 bytes in all is read; one more isn't.
+        let longest = format!("https://{}:3128", "a".repeat(65534 - "https://:3128".len()));
+        assert_eq!(longest.len(), 65534);
+        assert_eq!(check_through(&[("HTTPS_PROXY", longest.as_str())]), Some("HTTPS_PROXY"));
+        let too_long = format!("https://{}:3128", "a".repeat(65535 - "https://:3128".len()));
+        assert_eq!(check_through(&[("HTTPS_PROXY", too_long.as_str())]), None);
+    }
+
+    /// SOCKS: the update check can't connect through it (it fails before connecting), so nothing
+    /// is said of picking a channel; `socks://` it doesn't read at all.
+    #[test]
+    fn the_update_check_never_goes_through_socks() {
+        for socks in ["socks5://127.0.0.1:1080", "socks5h://proxy.example:1080", "socks4://proxy.example:1080", "socks4a://proxy.example:1080", "socks://proxy.example:1080", "SOCKS5://proxy.example:1080"] {
+            assert_eq!(check_through(&[("HTTPS_PROXY", socks)]), None, "{socks}");
+            assert_eq!(check_through(&[("ALL_PROXY", socks)]), None, "{socks}");
+        }
+    }
+
+    /// An address that doesn't read: the update check ignores it and goes straight, so nothing is
+    /// said of picking a channel.
+    #[test]
+    fn the_update_check_never_goes_through_an_address_that_doesnt_read() {
+        for bad in ["ftp://proxy.example", "proxy.example:notaport", " https://proxy.example:3128", "https://proxy.example:3128 ", "https://pro xy.example:3128", "\0"] {
+            assert_eq!(check_through(&[("HTTPS_PROXY", bad)]), None, "{bad:?}");
+        }
+    }
+
+    /// Only where the update check surely goes through the very proxy MyOrbiter stopped on is one
+    /// named: HTTP_PROXY it never reads for its https addresses, REQUEST_METHOD set turns every
+    /// variable off for it, an empty upper-case variable hides the lower-case one from it, NO_PROXY
+    /// may send it straight, and a proxy other than the one the page's reason names isn't offered.
+    #[test]
+    fn the_update_check_is_named_only_through_the_proxy_the_reason_names() {
+        assert_eq!(check_through(&[("HTTP_PROXY", "https://proxy.example:3128")]), None);
+        assert_eq!(check_through(&[("http_proxy", "http://someone@proxy.example:8080")]), None);
+        assert_eq!(check_through(&[("REQUEST_METHOD", "GET"), ("HTTPS_PROXY", "https://proxy.example:3128")]), None);
+        assert_eq!(check_through(&[("HTTPS_PROXY", ""), ("https_proxy", "https://proxy.example:3128")]), None);
+        assert_eq!(check_through(&[("NO_PROXY", "localhost"), ("HTTPS_PROXY", "https://proxy.example:3128")]), None);
+        assert_eq!(check_through(&[("no_proxy", "github.com"), ("HTTPS_PROXY", "https://proxy.example:3128")]), None);
+        assert_eq!(check_through(&[("NO_PROXY", ""), ("HTTPS_PROXY", "https://proxy.example:3128")]), Some("HTTPS_PROXY"));
+        // MyOrbiter stops on ALL_PROXY (SOCKS, or https:// before a socks5h:// HTTPS_PROXY), the check
+        // takes HTTPS_PROXY: the reason names ALL_PROXY, so no picking is offered beside it.
+        assert_eq!(check_through(&[("ALL_PROXY", "socks5://127.0.0.1:1080"), ("HTTPS_PROXY", "https://proxy.example:3128")]), None);
+        assert_eq!(check_through(&[("ALL_PROXY", "ftp://proxy.example"), ("HTTPS_PROXY", "https://proxy.example:3128")]), None);
+        assert_eq!(check_through(&[("ALL_PROXY", "https://proxy.example:3128"), ("HTTPS_PROXY", "socks5h://proxy.example:1080")]), None);
+        // Nothing set: nothing to name.
+        assert_eq!(update_check_proxy_from(|_: &str| None), None);
     }
 
     /// A stand-in proxy on 127.0.0.1: answers each CONNECT with `answer` and, on 200, joins the

@@ -289,12 +289,10 @@ fn first_read(url: &str, limit: Duration) -> ureq::Request {
 /// reason, as the page and the log give it; none on a route the client takes (straight, or an
 /// http:// proxy), where the read goes out as before. The check then ends before anything is
 /// asked (`proxy_failure`), rather than as a read of GitHub that failed: the read was never sent,
-/// and is not sent another way either.
+/// and is not sent another way either. The same decision as `proxy_problem` (lib.rs), which the
+/// page's words go by: `Route::stop_reason`.
 fn first_read_stopped(route: &crate::presence::Route) -> Option<&str> {
-    match route {
-        crate::presence::Route::Unusable(why) => Some(why),
-        _ => None,
-    }
+    route.stop_reason()
 }
 
 /// The words for a check of the first address alone that `first_read_stopped` ended: it can't
@@ -1578,9 +1576,10 @@ mod tests {
         }
         // The read the stop replaces would have been refused before it left: the client for that
         // route sends nothing (the same refusal, with the same reason), so skipping it sends
-        // nothing less and nothing more than before.
+        // nothing less and nothing more than before. A local address nothing answers on (port 9,
+        // discard), so the proof holds without any way off the machine even were the refusal gone.
         let route = crate::presence::route_from(env(&[("ALL_PROXY", "socks5://127.0.0.1:1080")]));
-        let says = first_says(crate::agent_for(&route).get("https://github.com/ShezissSnake/myorbiter/releases/download/stable/latest.json").set("User-Agent", UPDATER_AGENT).call());
+        let says = first_says(crate::agent_for(&route).get("http://127.0.0.1:9/").set("User-Agent", UPDATER_AGENT).call());
         let FirstSays::Failed { late: false, why } = says else { panic!("refused: {says:?}") };
         assert!(why.contains("ALL_PROXY is set to a SOCKS proxy"), "{why}");
     }

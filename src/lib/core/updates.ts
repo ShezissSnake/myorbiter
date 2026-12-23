@@ -351,12 +351,17 @@ export function switchOffer(outcome: CheckOutcome | null, current: Channel, runn
  * channels' files that settle the channel are read through MyOrbiter's own client, which sends
  * nothing then (updates.rs, `first_read_stopped`), so asking again changes nothing until the proxy
  * is changed and MyOrbiter restarted; the words say that instead, with the proxy's own reason.
+ * `through`: then, the variable whose proxy the update check itself goes through (an https://
+ * proxy, or a login without a password: presence.rs, `update_check_proxy_from`), so a channel
+ * picked by hand is still looked for, and the words say so; null when that check would fail (SOCKS)
+ * or go straight around the proxy (an address it doesn't read), where they say nothing of picking.
  */
-export function unsettledWords(shown: Channel, failed: boolean, unreadable = false, proxy: string | null = null): string {
+export function unsettledWords(shown: Channel, failed: boolean, unreadable = false, proxy: string | null = null, through: string | null = null): string {
   if (proxy) {
     const cant = "MyOrbiter finds out which channel to use by reading the channels' files on GitHub, and it can't read them through the proxy set.";
-    if (unreadable) return `${CHANNEL_LABEL[shown]} is shown, but no channel is chosen: MyOrbiter couldn't read your saved settings, so the channel saved in them isn't known. ${cant} ${proxy} Until a channel is chosen no update is offered. Nothing is saved while your settings can't be read, so a channel chosen now is kept until MyOrbiter restarts, and your saved settings are read again then.`;
-    return `${CHANNEL_LABEL[shown]} is shown, but no channel is chosen yet: ${cant} ${proxy} Until a channel is chosen no update is offered.`;
+    const pick = through ? `: pick one and MyOrbiter looks for its updates at once, as the check of a chosen channel goes through the proxy in ${through}` : "";
+    if (unreadable) return `${CHANNEL_LABEL[shown]} is shown, but no channel is chosen: MyOrbiter couldn't read your saved settings, so the channel saved in them isn't known. ${cant} ${proxy} Until a channel is chosen no update is offered${pick}. Nothing is saved while your settings can't be read, so a channel chosen now is kept until MyOrbiter restarts, and your saved settings are read again then.`;
+    return `${CHANNEL_LABEL[shown]} is shown, but no channel is chosen yet: ${cant} ${proxy} Until a channel is chosen no update is offered${pick}${through ? ", and that channel stays" : ""}.`;
   }
   const asks = failed ? "No channel has answered with this build or a newer one yet, so MyOrbiter asks again at its next check." : "It asks them at its first check.";
   if (unreadable) return `${CHANNEL_LABEL[shown]} is shown, but no channel is chosen: MyOrbiter couldn't read your saved settings, so the channel saved in them isn't known. MyOrbiter finds out which to use for now, as on a new install: the most stable channel with this build or a newer one. ${asks} Until one is chosen no update is offered: pick a channel and MyOrbiter looks for its updates at once. Nothing is saved while your settings can't be read, so the channel chosen now is kept until MyOrbiter restarts, and your saved settings are read again then.`;

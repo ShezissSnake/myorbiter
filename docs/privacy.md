@@ -346,8 +346,9 @@ else (no connection, a time-out, another status) is no answer: nothing is chosen
 asks again, and a less stable channel is never chosen in its place. The same when Experimental too
 has no build yours or newer, as when github.com answers 404 for every channel. A channel you pick
 meanwhile stays, and its updates are looked for at once. That first read goes the way MyOrbiter's
-own requests go about a proxy (below), not the updater's way: behind a proxy only the updater can
-use, it gets no answer, and such an install has a channel only once you pick one. A local build
+own requests go about a proxy (below), not the updater's way: behind a proxy MyOrbiter can't use,
+it isn't made at all (Settings says why), and such an install has a channel only once you pick
+one. A local build
 starts on Stable and a copy that doesn't check on Experimental, without reading anything for it;
 a local build given a version other than 0.1.0 reads the channels' files as a published build does.
 A channel settled so follows the most stable build: each later check first reads the more stable
@@ -574,9 +575,36 @@ the paragraph above: no system proxy settings, `HTTP_PROXY` read, `NO_PROXY` not
 `HTTPS_PROXY`, else (on Windows and macOS) the system's own proxy settings, else `ALL_PROXY`, and
 never `HTTP_PROXY`, their addresses all being https. They take an `https://` proxy too, skip the
 proxy for the hosts `NO_PROXY` names, and go straight when the address set can't be read and no
-other is set. TennoScope's status connection never goes through a proxy. It opens only when you
-switch your status in TennoScope's own window, or start TennoScope with `--presence=`; never at
-MyOrbiter's request, and never while MyOrbiter holds your status.
+other is set. The update check and its download also take an address with a user name but no
+password.
+
+The update check and its download go straight, around a proxy you set, in these cases
+(TennoScope's web requests weren't checked for them):
+
+- the address can't be read by the check (`ftp://…`, `socks://…`, a scheme in capitals other than
+  `HTTP` or `HTTPS`, spaces around the address, which MyOrbiter's own requests trim and use, a
+  login with nine or more colons, or an address longer than 65534 bytes): it is ignored, and they
+  go straight unless another proxy they read is set;
+- only `HTTP_PROXY` (or `http_proxy`) is set, which they never read (on Windows and macOS, unless
+  the system's own proxy settings name one);
+- the host is one `NO_PROXY` names (MyOrbiter's own requests don't read `NO_PROXY`);
+- on Windows, with the system's proxy turned on (Internet Options) and `NO_PROXY` not set or
+  empty, the host is one the system's bypass list names, even with `HTTPS_PROXY` set;
+- `REQUEST_METHOD` is set in the environment: the check then takes no proxy at all, neither the
+  variables nor the system's settings;
+- an upper-case variable is set but empty (`HTTPS_PROXY=`, `ALL_PROXY=`): the check reads it as no
+  proxy and never reads the lower-case one beside it, which MyOrbiter's own requests use; they go
+  straight unless another proxy they read is set;
+- a variable holds something that isn't Unicode text: the check reads it as not set, and goes
+  straight unless another proxy it reads is set, where MyOrbiter's own requests count it as a
+  proxy they can't use.
+
+Through a SOCKS proxy (`socks4://`, `socks4a://`, `socks5://`, `socks5h://`) the check fails
+before it connects, and sends nothing.
+
+TennoScope's status connection never goes through a proxy. It opens only when you switch your
+status in TennoScope's own window, or start TennoScope with `--presence=`; never at MyOrbiter's
+request, and never while MyOrbiter holds your status.
 
 This page covers what MyOrbiter's and TennoScope's code does; what the system's web view
 (WebView2, WebKitGTK) does on its own wasn't audited. No telemetry, analytics or crash reporting
