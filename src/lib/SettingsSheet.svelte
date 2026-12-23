@@ -438,7 +438,7 @@
   </section>
 
   <section id="settings-setup">
-    <div class="hmark"><h3 class="register">Setup</h3></div>
+    <div class="hmark"><h3 class="register">Setup</h3><HelpMark part="settings.setup" /></div>
     <p class="hint">The first start's four steps again: game access, warframe.market, automatic actions and the basics, each showing what is set now. Nothing changes unless you change it there, or press Use defaults on the automatic actions, which switches those off and says which; close it at any step.</p>
     <div class="row"><button class="stamp" data-field="settings.setup-again" title="Open the setup's four steps over MyOrbiter" onclick={() => { open = false; onsetup(); }}>Run setup again</button></div>
   </section>

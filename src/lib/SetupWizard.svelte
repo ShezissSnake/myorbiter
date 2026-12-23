@@ -10,6 +10,7 @@
   import { opens, shade } from "./motion";
   import Switch from "./ui/Switch.svelte";
   import Seg from "./ui/Seg.svelte";
+  import HelpMark from "./ui/HelpMark.svelte";
   import FullMode from "./FullMode.svelte";
   import { mkt } from "./marketStore.svelte";
   import { updates } from "./updates.svelte";
@@ -71,7 +72,10 @@
     <header>
       <span class="register kicker">{rerun ? "Setup" : "First start"} · {stepWords(step)}</span>
       <h2 class="mark" id="setup-title">{STEP_TITLE[step]}</h2>
-      <button type="button" class="link quiet close" data-field="setup.close" title="Close the setup (Esc): everything stays as it is now. Settings, Run setup again opens it later" onclick={onclose}>Close</button>
+      <span class="ends">
+        <button type="button" class="link quiet" data-field="setup.close" title="Close the setup (Esc): everything stays as it is now. Settings, Run setup again opens it later" onclick={onclose}>Close</button>
+        {#if step === "access"}<HelpMark part="setup-wizard.access" />{:else if step === "market"}<HelpMark part="setup-wizard.market" />{:else if step === "auto"}<HelpMark part="setup-wizard.auto" />{:else}<HelpMark part="setup-wizard.basics" />{/if}
+      </span>
     </header>
 
     {#if step === "access"}
@@ -147,8 +151,9 @@
 <style>
   .scrim { position: fixed; inset: 0; z-index: 50; background: rgb(6 7 9 / 72%); display: grid; place-items: center; padding: 1rem; }
   .dialog { clip-path: var(--cut); width: min(42rem, 100%); max-height: calc(100vh - 2rem); overflow: auto; background: var(--plate); border: 1px solid var(--rule-bright); box-shadow: 0 1.5rem 4rem rgb(0 0 0 / 50%), inset 3px 0 0 var(--gold-dim); padding: 1.3rem 1.5rem 1.1rem; display: grid; gap: .9rem; outline: none; }
-  header { display: grid; gap: .3rem; position: relative; padding-right: 4rem; }
-  .close { position: absolute; top: 0; right: 0; }
+  header { display: grid; gap: .3rem; position: relative; padding-right: 6rem; }
+  /* Close and the step's "?" at the top right. */
+  .ends { position: absolute; top: 0; right: 0; display: flex; gap: .5rem; align-items: center; }
   .kicker { color: var(--gold); }
   h2 { font-size: 1.7rem; margin: 0; }
   p { margin: 0; }
