@@ -1843,6 +1843,26 @@ mod tests {
         assert_eq!(watch(steps), Some(Ok(10)));
     }
 
+    /// With the app's own nap (a sleep on a blocking thread), in milliseconds: the watch wakes by
+    /// itself and ends a download that never sends, and lets one that keeps sending finish.
+    #[test]
+    fn the_apps_own_nap_wakes_the_watch() {
+        let ms = Duration::from_millis;
+        let arrived = Arrived::default();
+        let started = Instant::now();
+        let stalled = tauri::async_runtime::block_on(unless_stalled(std::future::pending::<()>(), &arrived, ms(60), ms(10), nap));
+        assert_eq!(stalled, Err(Stalled));
+        assert!(started.elapsed() >= ms(60), "not before the limit");
+        let moving = async {
+            for _ in 0..30 {
+                nap(ms(15)).await;
+                arrived.chunk(1);
+            }
+            arrived.bytes()
+        };
+        assert_eq!(tauri::async_runtime::block_on(unless_stalled(moving, &arrived, ms(150), ms(10), nap)), Ok(30), "450 ms in all, three times the limit, but moving");
+    }
+
     /// The limit and the words the page shows (after "Not installed"): the install button and
     /// Later come back once the install fails (the page's install job ends).
     #[test]
