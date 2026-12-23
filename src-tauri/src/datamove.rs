@@ -207,7 +207,10 @@ fn start_pair_noting(old: &Path, new: &Path, may: May, overlap: &mut Option<Over
 /// `start_pair_noting` with the pause between two looks taken from `pause`, which the tests replace
 /// so that nothing waits on a clock.
 fn start_pair_pausing(old: &Path, new: &Path, may: May, overlap: &mut Option<Overlap>, pause: &mut dyn FnMut()) -> io::Result<Moved> {
-    if may == May::SetAside {
+    // What an earlier start left beside the new folder is cleared only where the folders lie apart:
+    // where the old folder holds the new one's place, those leftovers lie inside the old folder,
+    // and a pair whose real paths can't be read is left as it is too.
+    if may == May::SetAside && self::overlap(old, new).is_none() {
         clear_partials(new);
     }
     let set_aside = may == May::SetAside;
@@ -347,7 +350,7 @@ fn settle(r: io::Result<Moved>, aside: Option<PathBuf>) -> io::Result<Moved> {
 /// beside `new`, and takes the credentials out of every `<new>.before-copy-<n>`: a start stopped
 /// between setting `new` aside and putting the copy in its place left one holding them (never
 /// through a link: see `strip_credentials`). Only called with both locks held, when no other start
-/// can be copying.
+/// can be copying, and only for a pair that lies apart (`overlap` is None).
 pub fn clear_partials(new: &Path) {
     let (Some(parent), Some(name)) = (new.parent(), new.file_name()) else { return };
     let name = name.to_string_lossy();
@@ -1971,5 +1974,73 @@ mod tests {
         assert_eq!(fs::read_to_string(new.join("settings.json")).unwrap(), r#"{"a":1}"#);
         assert_eq!(snapshot(&real), old_before);
         assert_eq!(snapshot(&drive), drive_before);
+    }
+
+    /// What a start stopped mid-copy leaves beside `new`: a temporary copy and a folder set aside
+    /// that still holds the sign-in, the Discord webhook and its address in the settings.
+    #[cfg(unix)]
+    fn leave_leftovers(new: &Path) -> (PathBuf, PathBuf) {
+        let partial = beside(new, "partial-12345").unwrap();
+        fs::create_dir_all(partial.join("logs")).unwrap();
+        fs::write(partial.join("logs/orbiter.log"), "a line\n").unwrap();
+        let aside = beside(new, "before-copy-1").unwrap();
+        fs::create_dir_all(&aside).unwrap();
+        fs::write(aside.join(crate::market::TOKEN_FILE), "token").unwrap();
+        fs::write(aside.join(crate::DISCORD_FILE), "https://discord.com/api/webhooks/1/x").unwrap();
+        fs::write(aside.join(".settings.json.123.6.tmp"), "{}").unwrap();
+        fs::write(aside.join("settings.json"), r#"{"notifyOptions":{"discord":{"url":"https://discord.com/api/webhooks/1/x"}}}"#).unwrap();
+        (partial, aside)
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_pair_left_where_the_folders_lie_clears_nothing_inside_the_old_folder() {
+        // Leftovers from an earlier start, before the old folder was made a link to the base: by
+        // its real path they lie inside the old folder, and a pair left as it is changes nothing
+        // there.
+        for (tag, in_use) in [("leftovers-in-old", true), ("leftovers-in-old-missing", false)] {
+            let t = Temp::new(tag);
+            let new = t.0.join(ID);
+            if in_use {
+                folder_in_use_dated_back(&new);
+            }
+            leave_leftovers(&new);
+            let old = t.0.join(OLD_ID);
+            std::os::unix::fs::symlink(&t.0, &old).unwrap();
+            date_dir_back(&t.0);
+            let before = snapshot(&t.0);
+            let mut why = None;
+            let r = start_pair_pausing(&old, &new, May::SetAside, &mut why, &mut || panic!("looked at again"));
+            assert_eq!(snapshot(&t.0), before, "{tag}: the old folder's real tree changed; the start gave {r:?}");
+            assert_eq!(r.unwrap(), Moved::LeftInUse, "{tag}");
+            assert_eq!(why, Some(Overlap::Same), "{tag}");
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn leftovers_beside_a_pair_apart_are_still_cleared_by_a_start() {
+        // Two real folders side by side, the folder in use written since: left for good, and what an
+        // earlier start left beside it cleared as before.
+        let t = Temp::new("leftovers-apart");
+        let (old, new) = folder_in_use_written_since(&t);
+        let (partial, aside) = leave_leftovers(&new);
+        let before = snapshot(&old);
+        assert_eq!(start_pair(&old, &new, May::SetAside).unwrap(), Moved::LeftInUseForGood);
+        assert!(!partial.exists(), "the temporary copy left");
+        for gone in [crate::market::TOKEN_FILE, crate::DISCORD_FILE, ".settings.json.123.6.tmp"] {
+            assert!(!aside.join(gone).exists(), "{gone}");
+        }
+        let settings: serde_json::Value = serde_json::from_str(&fs::read_to_string(aside.join("settings.json")).unwrap()).unwrap();
+        assert_eq!(settings["notifyOptions"]["discord"]["url"], "");
+        assert_eq!(snapshot(&old), before);
+        // Without the locks, nothing is cleared.
+        let t = Temp::new("leftovers-apart-nolock");
+        let old = fill_old(&t.0);
+        let new = t.0.join(ID);
+        let (partial, aside) = leave_leftovers(&new);
+        assert_eq!(start_pair(&old, &new, May::CopyOnly).unwrap(), Moved::Copied);
+        assert!(partial.join("logs/orbiter.log").is_file());
+        assert!(aside.join(crate::market::TOKEN_FILE).is_file());
     }
 }
