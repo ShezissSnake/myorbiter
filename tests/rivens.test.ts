@@ -164,14 +164,56 @@ test("DE's weekly riven trades: the file reads, and a riven finds its weapon's l
   assert.deepEqual([t[1].kind, t[1].weapon, t[1].median], ["Rifle", "Rubico", 25]);
   assert.equal(t[3].weapon, "Vinquibus", "the melee Vinquibus is listed as 'Vinquibus (Melee)'");
   assert.equal(t[3].median, null, "no median given");
-  const r = tradesFor(t, "Rifle", "Rubico Prime", true);
-  assert.equal(r.same?.median, 100, "a cycled Rubico Prime riven compares with cycled Rubico ones");
+  const r = tradesFor(t, "Rifle", "Rubico", true, null, null);
+  assert.equal(r.same?.median, 100, "a cycled Rubico riven compares with cycled Rubico ones");
   assert.equal(r.other?.median, 25);
-  assert.equal(tradesFor(t, "Melee", "Ack & Brunt", false).same?.median, 30);
-  assert.equal(tradesFor(t, "Pistol", "Rubico", false).same, null, "another kind's line doesn't count");
+  assert.equal(tradesFor(t, "Melee", "Ack & Brunt", false, null, null).same?.median, 30);
+  assert.equal(tradesFor(t, "Pistol", "Rubico", false, null, null).same, null, "another kind's line doesn't count");
   assert.equal(tradeUrl("xbox"), "https://www-static.warframe.com/repos/weeklyRivensXB1.json");
   // The real file's shape, if it ever becomes plain JSON.
   assert.equal(parseWeeklyRivens(JSON.stringify([{ itemType: "Zaw Riven Mod", compatibility: "Balla", rerolled: false, avg: 1, stddev: 0, min: 1, max: 1, pop: 1, median: 1 }]))[0].weapon, "Balla");
+});
+
+/** Lines of DE's weekly file, and warframe.market's riven weapons (the ones with rivens of their own). */
+const weekly = (rows: [string, string, boolean, number][]) =>
+  rows.map(([kind, weapon, rerolled, median]) => ({ kind, weapon, rerolled, median, avg: median, min: median, max: median, pop: 1 }));
+const listedWeapons = (...names: string[]): RivenMeta => ({
+  weapons: names.map((name) => ({ slug: name.toLowerCase().replace(/ /g, "_"), gameRef: `/Example/${name.replace(/ /g, "")}`, name, group: "primary", rivenType: "rifle" })),
+  attributes: [],
+});
+
+test("a weapon with rivens of its own never shows another weapon's trades", async () => {
+  const { tradesFor } = await import("../src/lib/core/rivens");
+  // Each of these has its own rivens and no line this week; the weapon its name starts or ends with has.
+  const meta = listedWeapons("Quanta", "Mutalist Quanta", "Kamas", "Dual Kamas");
+  const t = weekly([["Rifle", "Quanta", false, 40], ["Rifle", "Quanta", true, 90], ["Melee", "Kamas", false, 30]]);
+  for (const [kind, weapon] of [["Rifle", "Mutalist Quanta"], ["Melee", "Dual Kamas"]]) {
+    const own = listedWeapons(weapon).weapons[0].gameRef;
+    for (const rerolled of [false, true]) {
+      assert.deepEqual(tradesFor(t, kind, weapon, rerolled, meta, own), { same: null, other: null }, `${weapon}: no trades of its own`);
+      assert.deepEqual(tradesFor(t, kind, weapon, rerolled, meta, null), { same: null, other: null }, `${weapon}, known by name`);
+    }
+  }
+  // The list knows it by its game path, whatever the catalog calls it.
+  const renamed: RivenMeta = { weapons: [...meta.weapons, { slug: "example", gameRef: "/Example/Own", name: "Quanta Example", group: "primary", rivenType: "rifle" }], attributes: [] };
+  assert.equal(tradesFor(t, "Rifle", "Mutalist Quanta", false, renamed, "/Example/Own").same, null);
+  // Without the list, only the weapon's own lines count.
+  assert.deepEqual(tradesFor(t, "Rifle", "Mutalist Quanta", false, null, null), { same: null, other: null });
+  // Its own line, when it has one, is the one shown.
+  const own = tradesFor(weekly([["Rifle", "Quanta", false, 40], ["Rifle", "Mutalist Quanta", false, 12]]), "Rifle", "Mutalist Quanta", false, meta, null);
+  assert.deepEqual([own.same?.weapon, own.same?.median, own.other], ["Mutalist Quanta", 12, null]);
+});
+
+test("a variant with no rivens of its own shows its family's trades", async () => {
+  const { tradesFor } = await import("../src/lib/core/rivens");
+  // Neither variant is in the list of weapons with rivens of their own.
+  const meta = listedWeapons("Rubico", "Quanta", "Mutalist Quanta");
+  const t = weekly([["Rifle", "Rubico", false, 25], ["Rifle", "Rubico", true, 100], ["Rifle", "Quanta", false, 40], ["Rifle", "Mutalist Quanta", false, 12]]);
+  const prime = tradesFor(t, "Rifle", "Rubico Prime", true, meta, "/Example/RubicoPrime");
+  assert.deepEqual([prime.same?.weapon, prime.same?.median, prime.other?.median], ["Rubico", 100, 25]);
+  assert.equal(tradesFor(t, "Rifle", "Quanta Vandal", false, meta, "/Example/QuantaVandal").same?.median, 40);
+  // Its family had no trade either: none.
+  assert.deepEqual(tradesFor(weekly([["Rifle", "Rubico", false, 25]]), "Rifle", "Quanta Vandal", false, meta, null), { same: null, other: null });
 });
 
 test("keep or take a cycled riven: crit and multishot beat reload and zoom, a zoom curse costs nothing", async () => {
