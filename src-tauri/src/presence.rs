@@ -378,14 +378,23 @@ fn route_and_stop_from(var: impl Fn(&str) -> Option<String>) -> (Route, Option<&
 /// None in those cases, whenever NO_PROXY is set, whenever the check would take another variable
 /// than the one MyOrbiter stopped on (the one the page's reason names), and wherever this isn't
 /// sure the check reads the address as an http:// or https:// proxy, so the page never suggests
-/// picking a channel when its check would go around the proxy or fail. On Windows and macOS the
-/// system's own proxy settings come before ALL_PROXY: not read here, so none then.
+/// picking a channel when its check would go around the proxy or fail. On macOS the system's own
+/// proxy settings come before ALL_PROXY: not read here, so none then. On Windows never any: with
+/// the system's proxy turned on and NO_PROXY not set, the check skips the proxy for the hosts the
+/// system's bypass list names (Internet Options), even with HTTPS_PROXY set, and that list isn't
+/// read here.
 pub(crate) fn update_check_proxy_from(var: impl Fn(&str) -> Option<String>) -> Option<&'static str> {
+    update_check_proxy_on(var, std::env::consts::OS)
+}
+
+/// `update_check_proxy_from` on the system `os` names (`std::env::consts::OS`), so each system's
+/// rule is tested on any.
+fn update_check_proxy_on(var: impl Fn(&str) -> Option<String>, os: &str) -> Option<&'static str> {
     let (_, Some(stopped)) = route_and_stop_from(&var) else { return None };
-    if var("REQUEST_METHOD").is_some() || ["NO_PROXY", "no_proxy"].iter().find_map(|n| var(n)).is_some_and(|v| !v.is_empty()) {
+    if os == "windows" || var("REQUEST_METHOD").is_some() || ["NO_PROXY", "no_proxy"].iter().find_map(|n| var(n)).is_some_and(|v| !v.is_empty()) {
         return None;
     }
-    let groups: &[[&'static str; 2]] = if cfg!(any(target_os = "windows", target_os = "macos")) { &[["HTTPS_PROXY", "https_proxy"]] } else { &[["HTTPS_PROXY", "https_proxy"], ["ALL_PROXY", "all_proxy"]] };
+    let groups: &[[&'static str; 2]] = if os == "macos" { &[["HTTPS_PROXY", "https_proxy"]] } else { &[["HTTPS_PROXY", "https_proxy"], ["ALL_PROXY", "all_proxy"]] };
     for names in groups {
         let Some((name, value)) = names.iter().find_map(|&n| var(n).map(|v| (n, v))) else { continue };
         // Empty: surely not read, so the next variable is.
@@ -752,10 +761,37 @@ mod tests {
 
     /// `update_check_proxy_from` for a made-up environment that MyOrbiter can't use: the variable
     /// whose proxy the update check itself goes through, if the page may name one.
+    /// On Linux, whatever system the tests run on (`check_through_on` for the others).
     fn check_through(pairs: &[(&str, &str)]) -> Option<&'static str> {
+        check_through_on(pairs, "linux")
+    }
+
+    fn check_through_on(pairs: &[(&str, &str)], os: &str) -> Option<&'static str> {
         let env = |name: &str| pairs.iter().find(|(k, _)| *k == name).map(|(_, v)| v.to_string());
         assert!(stops(route_from(env)).is_some(), "{pairs:?}: a proxy MyOrbiter can't use");
-        update_check_proxy_from(env)
+        update_check_proxy_on(env, os)
+    }
+
+    /// Windows: with the system's proxy turned on and NO_PROXY not set, the update check takes the
+    /// hosts the system's bypass list names (Internet Options) as NO_PROXY, even with HTTPS_PROXY
+    /// set, and that list isn't read here: no variable is ever named there. macOS: HTTPS_PROXY as on
+    /// Linux; ALL_PROXY never, the system's own proxy settings coming before it.
+    #[test]
+    fn the_update_check_is_never_named_on_windows() {
+        let https: &[(&str, &str)] = &[("HTTPS_PROXY", "https://proxy.example:3128")];
+        let login: &[(&str, &str)] = &[("HTTPS_PROXY", "http://someone@proxy.example:8080")];
+        let all: &[(&str, &str)] = &[("ALL_PROXY", "https://proxy.example:3128")];
+        for pairs in [https, login, all] {
+            assert_eq!(check_through_on(pairs, "windows"), None, "{pairs:?}");
+        }
+        assert_eq!(check_through_on(https, "macos"), Some("HTTPS_PROXY"));
+        assert_eq!(check_through_on(login, "macos"), Some("HTTPS_PROXY"));
+        assert_eq!(check_through_on(all, "macos"), None);
+        assert_eq!(check_through_on(https, "linux"), Some("HTTPS_PROXY"));
+        assert_eq!(check_through_on(all, "linux"), Some("ALL_PROXY"));
+        // The system the tests run on gets its own rule.
+        let here = if cfg!(target_os = "windows") { None } else { Some("HTTPS_PROXY") };
+        assert_eq!(update_check_proxy_from(|name: &str| https.iter().find(|(k, _)| *k == name).map(|(_, v)| v.to_string())), here);
     }
 
     /// An https:// proxy: the update check goes through it, so the page may say picking a
@@ -765,9 +801,9 @@ mod tests {
         assert_eq!(check_through(&[("HTTPS_PROXY", "https://proxy.example:3128")]), Some("HTTPS_PROXY"));
         assert_eq!(check_through(&[("https_proxy", "HTTPS://proxy.example")]), Some("https_proxy"));
         assert_eq!(check_through(&[("HTTPS_PROXY", "https://proxy.example:3128/")]), Some("HTTPS_PROXY"));
-        // ALL_PROXY when no HTTPS_PROXY is set; on Windows and macOS the system's own proxy settings
-        // come before it, so none is named there.
-        let all = if cfg!(any(target_os = "windows", target_os = "macos")) { None } else { Some("ALL_PROXY") };
+        // ALL_PROXY when no HTTPS_PROXY is set (on Linux: `the_update_check_is_never_named_on_windows`
+        // for Windows and macOS).
+        let all = Some("ALL_PROXY");
         assert_eq!(check_through(&[("ALL_PROXY", "https://proxy.example:3128")]), all);
     }
 
@@ -777,7 +813,7 @@ mod tests {
     fn the_update_check_goes_through_a_login_without_a_password() {
         assert_eq!(check_through(&[("HTTPS_PROXY", "http://someone@proxy.example:8080")]), Some("HTTPS_PROXY"));
         assert_eq!(check_through(&[("HTTPS_PROXY", "https://someone@proxy.example:8080/")]), Some("HTTPS_PROXY"));
-        let all = if cfg!(any(target_os = "windows", target_os = "macos")) { None } else { Some("ALL_PROXY") };
+        let all = Some("ALL_PROXY");
         assert_eq!(check_through(&[("HTTPS_PROXY", ""), ("ALL_PROXY", "http://someone@proxy.example:8080")]), all);
         for bad in ["https://someone@", "http://someone@:3128", "https://someone@proxy.example:notaport"] {
             assert_eq!(check_through(&[("HTTPS_PROXY", bad)]), None, "{bad}");
