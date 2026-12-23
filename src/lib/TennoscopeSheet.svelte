@@ -9,9 +9,11 @@
   import { Job } from "./job.svelte";
   import FullMode from "./FullMode.svelte";
   import type { ReaderFault } from "./core/readerFault";
-  import { MISSING_LEAD, MISSING_TAIL, missingPath } from "./core/tsMissing";
+  import { lostCopy, lostTailFor, LOST_LEAD, LOST_NO_PLACE, MISSING_LEAD, MISSING_TAIL, missingPath } from "./core/tsMissing";
   /** Where the TennoScope inside MyOrbiter should be, when it is gone. */
   const gone = $derived(missingPath(ts.status));
+  /** A build installed with a TennoScope has none at all: where it was installed, when known. */
+  const lost = $derived(ts.status ? lostCopy(ts.status) : null);
 
   // `onsync` is the sidebar's Sync: TennoScope reads the inventory, then MyOrbiter reloads it; `job`
   // is that sync's progress, shown here as on the sidebar's button.
@@ -100,7 +102,7 @@
     {:else if !ts.running}
       <div class="line"><i class="dot failed"></i><strong>Not running</strong></div>
       <p class="prose">
-        {#if ts.status.binary}{#if ts.status.restart?.gave_up}It kept failing to start or stopping soon after, so MyOrbiter has stopped starting it by itself. Start it now to try again.{:else if ts.launch}MyOrbiter starts it in the background when it opens. Start it now, or check Settings if it keeps stopping.{:else if ts.onConsole}MyOrbiter doesn't start it by itself: your warframe.market platform is a console one, and TennoScope reads Warframe on a PC only.{:else}MyOrbiter doesn't start it by itself: Start TennoScope with MyOrbiter is off in Settings. Start it now.{/if}{:else if gone}{MISSING_LEAD} <code class="path">{gone}</code> {MISSING_TAIL}{:else if ts.status.custom}The program chosen in Settings isn't there any more: <code class="path">{ts.status.custom}</code>. Choose it again in Settings, or press Find it there to use the one MyOrbiter finds.{:else}MyOrbiter couldn't find TennoScope. Set its program in Settings.{/if}
+        {#if ts.status.binary}{#if ts.status.restart?.gave_up}It kept failing to start or stopping soon after, so MyOrbiter has stopped starting it by itself. Start it now to try again.{:else if ts.launch}MyOrbiter starts it in the background when it opens. Start it now, or check Settings if it keeps stopping.{:else if ts.onConsole}MyOrbiter doesn't start it by itself: your warframe.market platform is a console one, and TennoScope reads Warframe on a PC only.{:else}MyOrbiter doesn't start it by itself: Start TennoScope with MyOrbiter is off in Settings. Start it now.{/if}{:else if lost}{#if lost.path}{LOST_LEAD} <code class="path">{lost.path}</code>.{:else}{LOST_NO_PLACE}{/if} {lostTailFor(onWindows)}{:else if gone}{MISSING_LEAD} <code class="path">{gone}</code> {MISSING_TAIL}{:else if ts.status.custom}The program chosen in Settings isn't there any more: <code class="path">{ts.status.custom}</code>. Choose it again in Settings, or press Find it there to use the one MyOrbiter finds.{:else}MyOrbiter couldn't find TennoScope. Set its program in Settings.{/if}
       </p>
       {#if ts.status.binary}<div><ProgressButton job={startJob} label="Start TennoScope" working="Starting…" failLabel="Didn't start" status title="Start TennoScope in the background now" onclick={start} /></div>{/if}
     {:else}

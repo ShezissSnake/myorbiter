@@ -15,7 +15,7 @@
 // ago and MyOrbiter asked TennoScope for a read since.
 
 import type { AcquisitionStage, NoReportKind } from "../backend";
-import { missingWords } from "./tsMissing";
+import { lostWords, missingWords, type LostCopy } from "./tsMissing";
 
 /** The status file's shape this MyOrbiter reads (TennoScope's `orbiter_bridge::BRIDGE`). */
 export const BRIDGE = 1;
@@ -61,7 +61,7 @@ export interface FaultReport {
 export interface FaultSigns {
   now: number;
   /** TennoScope's status: null before the first look, or outside the desktop app. */
-  status: { supported: boolean; running: boolean; binary: string | null; /** The path of the TennoScope inside MyOrbiter when it is missing (core/tsMissing.ts). */ bundledMissing?: string | null; gaveUp: boolean; noReport: NoReportKind | null; report: FaultReport | null; /** The TennoScope running is the one MyOrbiter started. */ ours?: boolean } | null;
+  status: { supported: boolean; running: boolean; binary: string | null; /** The path of the TennoScope inside MyOrbiter when it is missing (core/tsMissing.ts). */ bundledMissing?: string | null; /** A build installed with a TennoScope has none at all (core/tsMissing.ts `lostCopy`). */ bundledLost?: LostCopy | null; gaveUp: boolean; noReport: NoReportKind | null; report: FaultReport | null; /** The TennoScope running is the one MyOrbiter started. */ ours?: boolean } | null;
   /** When TennoScope was first seen running, this run of it. */
   runningSince: number | null;
   /** When the game's log says the player signed in this session (ms); null when it hasn't. */
@@ -165,8 +165,9 @@ const allReady = (stages: AcquisitionStage[] | undefined) => !!stages?.length &&
 function make(kind: FaultKind, s: FaultSigns, details: string | null = null): ReaderFault {
   const w = WORDS[kind];
   const gone = kind === "no_program" ? s.status?.bundledMissing : null;
-  const words = kind === "not_allowed" && s.ptraceScope ? PTRACE_WORDS : kind === "silent" && s.status?.ours ? SILENT_OURS : gone ? missingWords(gone) : w.words;
-  return { kind, short: gone ? "TennoScope missing" : w.short, words, tone: w.tone, sidebar: !NOT_ON_SIDEBAR.includes(kind), banner: !NO_BANNER.includes(kind), notice: !NO_NOTICE.includes(kind), details: details ? details.slice(0, 300) : null };
+  const lost = kind === "no_program" && !gone ? s.status?.bundledLost : null;
+  const words = kind === "not_allowed" && s.ptraceScope ? PTRACE_WORDS : kind === "silent" && s.status?.ours ? SILENT_OURS : gone ? missingWords(gone) : lost ? lostWords(lost) : w.words;
+  return { kind, short: gone || lost ? "TennoScope missing" : w.short, words, tone: w.tone, sidebar: !NOT_ON_SIDEBAR.includes(kind), banner: !NO_BANNER.includes(kind), notice: !NO_NOTICE.includes(kind), details: details ? details.slice(0, 300) : null };
 }
 
 /**

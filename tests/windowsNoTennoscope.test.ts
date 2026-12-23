@@ -1,0 +1,76 @@
+// A Windows player whose TennoScope is gone (core/tsMissing.ts): every place says where it was looked
+// for and the way on that works on an installed build (install MyOrbiter again, after allowing it in
+// Windows Security), never "choose its program in Settings", which only a development build can do.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { LOST_LEAD, LOST_NO_PLACE, LOST_TAIL_ELSEWHERE, LOST_TAIL_WINDOWS, lostCopy, lostWords, MISSING_TAIL, MISSING_TAIL_ELSEWHERE, MISSING_TAIL_WINDOWS, missingTailFor, missingWords } from "../src/lib/core/tsMissing";
+import { readerFault, type FaultSigns } from "../src/lib/core/readerFault";
+import { firstStart, type Signs } from "../src/lib/core/firstStart";
+
+const src = (f: string) => readFileSync(new URL(`../${f}`, import.meta.url), "utf8");
+const PATH = "C:\\Users\\ExamplePlayer\\AppData\\Local\\myorbiter\\tennoscope\\tennoscope.exe";
+const NONE = { binary: null, custom: null, bundled_missing: false, bundled_path: PATH };
+
+test("H1: a build installed with a TennoScope that has none at all is told apart from a development build", () => {
+  assert.deepEqual(lostCopy({ ...NONE, bundled_expected: true }), { path: PATH });
+  assert.deepEqual(lostCopy({ ...NONE, bundled_expected: true, bundled_path: null }), { path: null }, "MyOrbiter couldn't tell its own folder");
+  assert.equal(lostCopy({ ...NONE, bundled_expected: false }), null, "a development build keeps the words that point to Settings");
+  assert.equal(lostCopy(NONE), null, "a status from an older MyOrbiter side");
+  assert.equal(lostCopy({ ...NONE, bundled_expected: true, bundled_missing: true }), null, "the file alone is gone: the missing words say it");
+  assert.equal(lostCopy({ ...NONE, bundled_expected: true, binary: "C:\\x\\tennoscope.exe" }), null, "one was found");
+  assert.equal(lostCopy({ ...NONE, bundled_expected: true, custom: "C:\\x\\tennoscope.exe" }), null, "a program chosen in Settings is the player's own to fix");
+  assert.equal(lostCopy(null), null);
+});
+
+test("H1: the words name where it was looked for and say to install again, allowing it in Windows Security first", () => {
+  const win = lostWords({ path: PATH }, true);
+  assert.equal(win, `${LOST_LEAD} ${PATH}. ${LOST_TAIL_WINDOWS}`);
+  for (const part of [PATH, "Run MyOrbiter's installer again", "Windows Security", "allow it there first", "Virus & threat protection, then Protection history"]) assert.ok(win.includes(part), part);
+  assert.doesNotMatch(win, /Settings|Choose|program/);
+  assert.equal(lostWords({ path: null }, true), `${LOST_NO_PLACE} ${LOST_TAIL_WINDOWS}`);
+  assert.equal(lostWords({ path: PATH }, false), `${LOST_LEAD} ${PATH}. ${LOST_TAIL_ELSEWHERE}`);
+  assert.doesNotMatch(lostWords({ path: PATH }, false), /Windows/);
+});
+
+test("H1: the reader fault, the first start and the TennoScope panel say it, and only the old place keeps the Settings words", () => {
+  const fs: FaultSigns = { now: 1, status: { supported: true, running: false, binary: null, bundledLost: { path: PATH }, gaveUp: false, noReport: null, report: null }, runningSince: null, signedInAt: null, askedAt: null, readAt: null, ptraceScope: null };
+  const f = readerFault(fs)!;
+  assert.equal(f.kind, "no_program");
+  assert.equal(f.short, "TennoScope missing");
+  assert.equal(f.words, lostWords({ path: PATH }));
+  assert.doesNotMatch(f.words, /Choose its program/);
+  const s: Signs = { now: 1, status: { supported: true, running: false, binary: null, bundledLost: { path: PATH }, report: null }, tsError: null, since: 1, runningSince: null, asked: null, gameSince: null, signedInSince: null, log: { found: true, signedIn: false }, pickup: { error: null, entries: 0, observedAt: null }, ptraceScope: null };
+  const st = firstStart(s);
+  assert.equal(st.stage, "TennoScope is missing");
+  assert.equal(st.reason, `${LOST_LEAD} ${PATH}`);
+  assert.match(st.todo, /Reinstall MyOrbiter to put it back\. Then try again, or finish later/);
+  assert.deepEqual(st.actions, ["retry", "settings"], "the same ways on as a missing file");
+  assert.doesNotMatch(st.todo, /Choose it in Settings/);
+  assert.equal(firstStart({ ...s, status: { ...s.status!, bundledLost: { path: null } } }).reason, LOST_NO_PLACE.replace(/\.$/, ""));
+  const app = src("src/App.svelte");
+  assert.equal(app.match(/binary: ts\.status\.binary, bundledLost: lostCopy\(ts\.status\), bundledMissing: missingPath\(ts\.status\),/g)?.length, 2, "both the setup's signs and the fault's");
+  const sheet = src("src/lib/TennoscopeSheet.svelte");
+  assert.match(sheet, /\{:else if lost\}\{#if lost\.path\}\{LOST_LEAD\} <code class="path">\{lost\.path\}<\/code>\.\{:else\}\{LOST_NO_PLACE\}\{\/if\} \{lostTailFor\(onWindows\)\}\{:else if gone\}/);
+});
+
+test("M4: the missing words name Windows Security's Protection history on Windows, and the reinstall comes after allowing it", () => {
+  assert.equal(missingTailFor(true), MISSING_TAIL_WINDOWS);
+  assert.equal(missingTailFor(false), MISSING_TAIL_ELSEWHERE);
+  assert.equal(MISSING_TAIL, MISSING_TAIL_ELSEWHERE, "these tests run off Windows");
+  for (const part of ["antivirus may have removed it", "quarantine", "Windows Security: Virus & threat protection, then Protection history", "allow it there and reinstall MyOrbiter by running its installer again"]) assert.ok(MISSING_TAIL_WINDOWS.includes(part), part);
+  assert.ok(missingWords(PATH, true).includes(PATH) && missingWords(PATH, true).endsWith(MISSING_TAIL_WINDOWS));
+  assert.match(src("src/lib/help/settings.ts"), /Missing: restore or allow it in your antivirus, or reinstall\./);
+});
+
+test("H1 and M4: the Rust side's words are the page's, on both systems", () => {
+  const rs = src("src-tauri/src/companion.rs");
+  assert.ok(rs.includes(`"The TennoScope inside MyOrbiter is missing: {}. ${MISSING_TAIL_WINDOWS}"`));
+  assert.ok(rs.includes(`"The TennoScope inside MyOrbiter is missing: {}. ${MISSING_TAIL_ELSEWHERE}"`));
+  assert.ok(rs.includes(`"${LOST_LEAD} {}."`));
+  assert.ok(rs.includes(`"${LOST_NO_PLACE}"`));
+  assert.ok(rs.includes(`"${LOST_TAIL_WINDOWS}"`));
+  assert.ok(rs.includes(`"${LOST_TAIL_ELSEWHERE}"`));
+  // Set from what the build is, as MyOrbiter opens.
+  assert.match(src("src-tauri/src/lib.rs"), /expect_bundled\(companion::carries_copy\(cfg!\(debug_assertions\), std::env::consts::OS, tauri::utils::platform::bundle_type\(\)\.is_some\(\), app\.config\(\)\.bundle\.resources\.as_ref\(\)\)\)/);
+});

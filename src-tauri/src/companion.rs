@@ -61,6 +61,9 @@ pub struct Companion {
     bundled: Mutex<Option<PathBuf>>,
     /// The last look found the expected copy missing (see `bundled_gone`), so the log says it once.
     bundled_gone_logged: AtomicBool,
+    /// This build was installed with a TennoScope inside it (`carries_copy`), so a copy is expected
+    /// even when its whole folder is gone or MyOrbiter couldn't tell its own folder.
+    bundled_expected: AtomicBool,
     /// The program you chose in Settings, if any, and the file that keeps it (see `set_custom`).
     /// It lives here, not in the page's settings: the page can ask to change it, but can't make
     /// MyOrbiter start a program by naming it in a request.
@@ -264,11 +267,50 @@ fn signal_of(_: &std::process::ExitStatus) -> Option<i32> {
 const NOT_FOUND: &str = "TennoScope wasn't found. Choose it in Settings, TennoScope, Program.";
 
 /// What the player is told when the TennoScope inside MyOrbiter is gone from where it was installed.
+/// On Windows it names where Windows Security keeps what it removed (as docs/install.md does).
 pub fn missing_message(path: &Path) -> String {
-    format!(
-        "The TennoScope inside MyOrbiter is missing: {}. An antivirus may have removed it. Restore it from the antivirus's quarantine or allow it, or reinstall MyOrbiter.",
-        path.display()
-    )
+    if cfg!(windows) {
+        format!(
+            "The TennoScope inside MyOrbiter is missing: {}. An antivirus may have removed it. Restore it from the antivirus's quarantine (in Windows Security: Virus & threat protection, then Protection history), or allow it there and reinstall MyOrbiter by running its installer again.",
+            path.display()
+        )
+    } else {
+        format!(
+            "The TennoScope inside MyOrbiter is missing: {}. An antivirus may have removed it. Restore it from the antivirus's quarantine or allow it, or reinstall MyOrbiter.",
+            path.display()
+        )
+    }
+}
+
+/// What the player is told when a build installed with a TennoScope has none at all: the copy's
+/// whole folder is gone (`path`, where it was looked for), or MyOrbiter couldn't tell its own folder
+/// (none). Choosing a program in Settings is no help there: the player has no other TennoScope.
+pub fn lost_message(path: Option<&Path>) -> String {
+    let lead = match path {
+        Some(p) => format!("The TennoScope that comes with MyOrbiter isn't where it was installed: {}.", p.display()),
+        None => "MyOrbiter can't find the TennoScope that comes with it.".to_string(),
+    };
+    let tail = if cfg!(windows) {
+        "Run MyOrbiter's installer again to put it back. If Windows Security removed it, allow it there first (Virus & threat protection, then Protection history)."
+    } else {
+        "Reinstall MyOrbiter to put it back."
+    };
+    format!("{lead} {tail}")
+}
+
+/// Whether a build carries a TennoScope inside it: a release build installed by its installer, as
+/// an AppImage or as a package (`bundled`: the bundle it was made as is known), made with the
+/// resources that put one in its `tennoscope` folder (`resources`: src-tauri/tauri.bundle.json),
+/// on a system TennoScope runs on. A development build, one run straight from its folder, or one
+/// bundled without those resources doesn't.
+pub fn carries_copy(debug: bool, os: &str, bundled: bool, resources: Option<&tauri::utils::config::BundleResources>) -> bool {
+    use tauri::utils::config::BundleResources;
+    let named = match resources {
+        Some(BundleResources::List(l)) => l.iter().any(|p| p.trim_end_matches('/').ends_with("tennoscope")),
+        Some(BundleResources::Map(m)) => m.values().any(|to| to.trim_end_matches('/') == "tennoscope"),
+        None => false,
+    };
+    !debug && bundled && named && matches!(os, "linux" | "windows")
 }
 
 /// What the player is told when the program chosen in Settings can't be started any more (`why`,
@@ -321,6 +363,9 @@ pub struct Status {
     /// Nothing was found, no program is chosen in Settings, and the copy inside MyOrbiter is gone
     /// from a folder that is still there: most likely removed after the install.
     pub bundled_missing: bool,
+    /// This build was installed with a TennoScope inside it (`carries_copy`): with none found and no
+    /// program chosen, the page says to install MyOrbiter again rather than to choose one.
+    pub bundled_expected: bool,
     /// TennoScope runs on this system (not on macOS).
     pub supported: bool,
     pub running: bool,
@@ -984,6 +1029,11 @@ impl Companion {
         self.bundled_gone();
     }
 
+    /// Notes whether this build was installed with a TennoScope inside it (`carries_copy`).
+    pub fn expect_bundled(&self, yes: bool) {
+        self.bundled_expected.store(yes, Ordering::Relaxed);
+    }
+
     /// Where the copy inside MyOrbiter is expected, if it is gone (`bundled_gone_at`). The log says
     /// so once when it goes missing, and once when it is back.
     fn bundled_gone(&self) -> Option<PathBuf> {
@@ -1008,7 +1058,8 @@ impl Companion {
 
     /// The error for no TennoScope found: why the program chosen in Settings can't be started
     /// (it was removed or moved since), the missing-copy message when the copy inside MyOrbiter is
-    /// gone and no program is chosen, else the one that points to Settings.
+    /// gone and no program is chosen, the one that says to install MyOrbiter again when a build
+    /// installed with a copy has none at all, else the one that points to Settings.
     fn not_found(&self) -> String {
         let chosen = lock(&self.custom).clone().filter(|c| !c.trim().is_empty());
         if let Some(Err(why)) = chosen.as_deref().map(check_custom) {
@@ -1016,6 +1067,7 @@ impl Companion {
         }
         match self.bundled_gone() {
             Some(p) if self.bundled_view(false).1 => missing_message(&p),
+            _ if chosen.is_none() && self.bundled_expected.load(Ordering::Relaxed) => lost_message(lock(&self.bundled).as_deref()),
             _ => NOT_FOUND.into(),
         }
     }
@@ -1112,6 +1164,7 @@ impl Companion {
             binary: found.as_ref().map(|(p, _)| p.display().to_string()),
             bundled_path,
             bundled_missing,
+            bundled_expected: self.bundled_expected.load(Ordering::Relaxed),
             custom: lock(&self.custom).clone(),
             bundled: found.is_some_and(|(_, b)| b),
             supported: SUPPORTED,
@@ -1730,6 +1783,64 @@ mod tests {
         assert_eq!(c.bundled_gone(), None);
         assert_eq!(c.not_found(), NOT_FOUND);
         fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn an_installed_build_with_no_copy_at_all_says_to_install_again_not_to_choose_a_program() {
+        let dir = std::env::temp_dir().join(format!("myorbiter-lost-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        // The whole tennoscope folder is gone: nothing says the file alone is missing.
+        let expected = dir.join("tennoscope").join(PROCESS);
+        let c = Companion::default();
+        c.set_bundled(Some(expected.clone()));
+        c.expect_bundled(true);
+        assert_eq!(c.bundled_gone(), None);
+        let said = c.not_found();
+        assert_eq!(said, lost_message(Some(&expected)));
+        assert!(said.contains(expected.to_str().unwrap()), "{said}");
+        assert!(!said.contains("Choose it in Settings") && !said.contains("Settings"), "{said}");
+        assert!(if cfg!(windows) { said.contains("installer again") && said.contains("Windows Security") && said.contains("Protection history") } else { said.contains("Reinstall MyOrbiter") }, "{said}");
+        // MyOrbiter couldn't tell its own folder: no place to name, the same way on.
+        c.set_bundled(None);
+        assert_eq!(c.not_found(), lost_message(None));
+        assert!(!c.not_found().contains("Settings"));
+        // A program chosen in Settings that stopped working is still the player's own to fix.
+        *lock(&c.custom) = Some("/definitely/not/here/tennoscope".into());
+        assert_eq!(c.not_found(), chosen_gone_message("/definitely/not/here/tennoscope: there's no such file"));
+        *lock(&c.custom) = None;
+        // The file alone gone, its folder still there: the missing words, as before.
+        c.set_bundled(Some(expected.clone()));
+        fs::create_dir_all(expected.parent().unwrap()).unwrap();
+        assert_eq!(c.not_found(), missing_message(&expected));
+        // A build that carries no copy (a development build): the words that point to Settings.
+        c.expect_bundled(false);
+        fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(c.not_found(), NOT_FOUND);
+    }
+
+    #[test]
+    fn only_a_release_build_bundled_with_its_tennoscope_on_linux_or_windows_carries_a_copy() {
+        use tauri::utils::config::BundleResources;
+        // As src-tauri/tauri.bundle.json has it.
+        let ours = BundleResources::Map([("../vendor/tennoscope/".to_string(), "tennoscope/".to_string())].into_iter().collect());
+        let r = Some(&ours);
+        assert!(carries_copy(false, "windows", true, r));
+        assert!(carries_copy(false, "linux", true, r));
+        assert!(!carries_copy(true, "windows", true, r), "a debug build");
+        assert!(!carries_copy(false, "windows", false, r), "run straight from its folder");
+        assert!(!carries_copy(false, "macos", true, r), "TennoScope doesn't run on macOS");
+        assert!(!carries_copy(false, "windows", true, None), "bundled without tauri.bundle.json");
+        let other = BundleResources::Map([("../x/".to_string(), "x/".to_string())].into_iter().collect());
+        assert!(!carries_copy(false, "windows", true, Some(&other)));
+        assert!(carries_copy(false, "linux", true, Some(&BundleResources::List(vec!["../vendor/tennoscope/".into()]))));
+    }
+
+    #[test]
+    fn the_missing_words_name_windows_security_on_windows_only() {
+        let said = missing_message(Path::new("/x/tennoscope/tennoscope.exe"));
+        assert!(said.contains("antivirus") && said.contains("quarantine") && said.contains("reinstall"), "{said}");
+        assert_eq!(said.contains("Windows Security: Virus & threat protection, then Protection history"), cfg!(windows), "{said}");
+        assert_eq!(said.contains("allow it there and reinstall MyOrbiter by running its installer again"), cfg!(windows), "{said}");
     }
 
     #[test]

@@ -1763,6 +1763,7 @@ pub fn run() {
                 }
             };
             app.state::<companion::Companion>().set_bundled(bundled);
+            app.state::<companion::Companion>().expect_bundled(companion::carries_copy(cfg!(debug_assertions), std::env::consts::OS, tauri::utils::platform::bundle_type().is_some(), app.config().bundle.resources.as_ref()));
             // The program chosen in Settings' file dialog, kept beside the settings.
             app.state::<companion::Companion>().load_custom(config.join("tennoscope-program"));
             fit_first_window(app);
