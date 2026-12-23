@@ -36,6 +36,7 @@ import { ducatRefusal, guardListing, inventoryTrust, listingTag, minimumRefusal,
 import { AUTO_FLOOR_SHARE, approvedForOf, approvedGoneOf, cutTooFar, goneAfter, goneOf, sameEntries, settleApprovals, unattendedMove, whoseRead, type Approval, type ApprovedFor, type UpListing, type WithApprovedFor } from "./core/approved";
 import { DRIFT, cooldown, drifted, every, noteChange } from "./core/drift";
 import { forget } from "./core/lastCopy";
+import { changeWent, type ListingChange, type ListingSeen } from "./core/listingAdd";
 import { forgetUnder, hiddenUnderNow, hidUnder, leftWords, underPrice, whyLeft, type HiddenUnder, type LeftUnder } from "./core/hideUnder";
 import { NO_LONGER_LISTED, soldFailure } from "./core/soldOut";
 import { errorText } from "./core/errorText";
@@ -46,6 +47,10 @@ export interface Draft {
   name: string;
   slug: string;
   platinum: number | null;
+  /** The price the form itself last put in the box: another one there is the player's (marketStore › priceTyped). */
+  filled?: number | null;
+  /** The price worked out from the order book, for a listing of its own; null until it's read, or with nobody in game. */
+  market?: number | null;
   quantity: number;
   rank: number | null;
   subtype: string | null;
@@ -139,6 +144,23 @@ class MarketStore {
   op = $state<string | null>(null);
   /** Listings with an unsaved edit on Orders: the repricer leaves them alone until it's saved or undone. */
   editing = new Set<string>();
+  /**
+   * Listings with a Sold clicked and not answered yet: waiting out its Undo, or on its way
+   * (soldWait.svelte.ts). The repricer leaves them alone, so the sale is logged at the price it
+   * was clicked at.
+   */
+  readonly selling = new Set<string>();
+  /** The pass's price change on its way, by listing: a typed price waits for its answer, so it lands last. */
+  private passOut = new Map<string, Promise<unknown>>();
+  /**
+   * Prices the player set whose change got no answer, by listing: approved, and counted for the
+   * cooldown, once a read shows the listing at them (refresh).
+   */
+  private unanswered = new Map<string, number>();
+  /** Sales marked on each listing so far (sold), told apart by count: whether one came between two reads. */
+  private salesMarked = new Map<string, number>();
+  /** The listing form's change to a listing that got no answer, by listing, until a read settles it (addToListing). */
+  private lostAdds = new Map<string, { before: ListingSeen; sent: ListingChange; adding: number; typed: number | null; sales: number }>();
   /** Listings (by order id) with a change of their shown state on its way to warframe.market: a second change waits for its answer. */
   private shownBusy = new Map<string, Promise<void>>();
   /** Listings that left Hide under a price's memory on a read (changed, sold out, removed, shown), told at its next show-again press. */
@@ -513,6 +535,13 @@ class MarketStore {
     // recorded).
     if (s && whose && turn === this.accountTurn && whose === this.whose) {
       this.settleApprovals(s, sell, whose);
+      // A price the player set whose answer was lost, up after all: approved, as if answered.
+      for (const [id, platinum] of [...this.unanswered]) {
+        const o = sell.find((x) => x.id === id);
+        if (o?.platinum !== platinum) continue;
+        this.approve(o, platinum, s);
+        this.noteChange(o, s);
+      }
       // Under the same conditions: a listing Hide under a price hid that this read has shown,
       // changed or gone leaves its memory (core/hideUnder.ts).
       const hu = s.hideUnder;
@@ -806,6 +835,7 @@ class MarketStore {
    * item, rank and variant as older builds read it.
    */
   approve(o: Pick<MyOrder, "id" | "itemId" | "rank" | "subtype" | "amberStars" | "cyanStars">, platinum: number, s: MarketSettings | null = this.rules) {
+    this.unanswered.delete(o.id);
     if (!s || !Number.isInteger(platinum) || platinum < 1) return;
     const key = this.approvalKey(o);
     if (s.approved?.[key] !== platinum) s.approved = { ...(s.approved ?? {}), [key]: platinum };
@@ -966,8 +996,9 @@ class MarketStore {
           const now = this.orders.find((x) => x.id === o.id);
           if (!now || !now.visible || now.platinum !== o.platinum) continue;
           // You're editing or removing something right now: leave the listings alone this pass
-          // rather than race your change (the next pass picks them up).
-          if (this.op || this.editing.has(o.id)) {
+          // rather than race your change (the next pass picks them up). The same while a Sold on it
+          // waits out its Undo or is on its way: the sale is at the price it was clicked at.
+          if (this.op || this.editing.has(o.id) || this.selling.has(o.id)) {
             deferred++;
             continue;
           }
@@ -1042,7 +1073,15 @@ class MarketStore {
           // hour after either, and a change warframe.market refused isn't tried again every pass.
           s.changes = noteChange(s.changes, this.approvalKey(o), Date.now());
           try {
-            await market.update(o.id, { platinum: target });
+            // From here the listing's price is the pass's: a player's price still not answered isn't it.
+            this.unanswered.delete(o.id);
+            const out = market.update(o.id, { platinum: target });
+            this.passOut.set(o.id, out);
+            try {
+              await out;
+            } finally {
+              this.passOut.delete(o.id);
+            }
             this.floorRefused.delete(o.id);
             writeFailing = 0;
             changed++;
@@ -1077,7 +1116,7 @@ class MarketStore {
       if (unseen) this.note(`${unseen} listing${unseen === 1 ? "" : "s"} left as ${unseen === 1 ? "it was" : "they were"}: ${unseen === 1 ? "it" : "they"} needed no change when you checked, and do now; check again`, "info");
       if (moved) this.note(`${moved} listing${moved === 1 ? "" : "s"} left as ${moved === 1 ? "it was" : "they were"}: the price went lower since you checked; check again`, "info");
       if (cooling) this.note(`${cooling} listing${cooling === 1 ? "" : "s"} left as ${cooling === 1 ? "it was" : "they were"} for now: changed ${every(DRIFT.cooldownMs) === "an hour" ? "within the hour" : `less than ${every(DRIFT.cooldownMs).replace(/^every /, "")} ago`}, or ${DRIFT.perDay} times today`, "info", true);
-      if (deferred) this.note(`${deferred} listing${deferred === 1 ? "" : "s"} left for the next pass: you were editing`, "info");
+      if (deferred) this.note(`${deferred} listing${deferred === 1 ? "" : "s"} left for the next pass: you were editing, or a Sold was waiting`, "info");
       if (stopped) this.note("warframe.market stopped answering, so this pass stopped early; the rest are checked next pass", read ? "warn" : tone());
       else {
         const unread = failed - rejected;
@@ -1182,6 +1221,8 @@ class MarketStore {
       name: it.name,
       slug: it.slug,
       platinum: null,
+      filled: null,
+      market: null,
       quantity: Math.max(1, Math.min(available ?? 1, 999)),
       rank,
       subtype,
@@ -1197,6 +1238,10 @@ class MarketStore {
       asked: { rank, subtype, available: page },
     };
     this.drafting = null;
+    // A change with no answer from an earlier form, on a listing this one shows as it is since: told
+    // by what it shows. Still as it was before that change, it may go up yet, and is kept.
+    const listing = this.existingFor(this.draft);
+    if (listing && this.lostChange(listing) !== "not") this.lostAdds.delete(listing.id);
     await this.priceDraft();
   }
 
@@ -1218,7 +1263,7 @@ class MarketStore {
     d.spareWhy = spare.why;
     d.quantity = Math.min(available ?? 1, 999);
     // Another rank or variant sells at another price: the old one doesn't carry over.
-    d.platinum = null;
+    d.platinum = d.filled = d.market = null;
     await this.priceDraft();
   }
 
@@ -1231,9 +1276,27 @@ class MarketStore {
     return this.orders.find((o) => o.itemId === d.itemId && (o.rank ?? null) === (d.rank ?? null) && (o.subtype ?? def) === (d.subtype ?? def) && !hasStars(o)) ?? null;
   }
 
+  /** The price in the form is the player's own, not one the form put there. */
+  private priceTyped(d: Draft): boolean {
+    return (d.platinum ?? null) !== (d.filled ?? null);
+  }
+
+  /**
+   * The form's price until the player types one: added to a listing, that listing's own (its
+   * copies keep their price); for a listing of its own, the one worked out from the order book.
+   */
+  fillDraftPrice() {
+    const d = this.draft;
+    if (!d || this.priceTyped(d)) return;
+    const existing = d.addToExisting ? this.existingFor(d) : null;
+    d.platinum = d.filled = existing ? existing.platinum : (d.market ?? null);
+  }
+
   async priceDraft() {
     const d = this.draft;
-    if (!d || !this.me) return;
+    if (!d) return;
+    this.fillDraftPrice();
+    if (!this.me) return;
     d.priced = false;
     this.draftError = null;
     try {
@@ -1265,7 +1328,8 @@ class MarketStore {
         })(),
       );
       if (this.draft !== d) return;
-      d.platinum = p.competitor.price == null ? d.platinum : p.target;
+      d.market = p.competitor.price == null ? null : p.target;
+      this.fillDraftPrice();
       d.inGame = p.competitor.sellers;
       d.ladder = p.competitor.ladder;
       d.priced = true;
@@ -1279,78 +1343,195 @@ class MarketStore {
     const existing = d?.addToExisting ? this.existingFor(d) : null;
     // Whole numbers in range only (the form checks too): warframe.market refuses anything else.
     if (!d || !wholeIn(d.platinum, 1, MAX_PLAT) || !wholeIn(d.quantity, existing ? 0 : 1, MAX_QTY)) return;
-    // Added to a listing: never past the most copies one listing holds (market.rs refuses it).
-    const overCap = existing ? overQtyCap(existing.quantity, d.quantity) : null;
-    if (overCap) {
-      this.draftError = `Not listed: ${overCap}`;
+    if (existing) return this.addToListing(d, existing);
+    const checked = this.draftCheck(d, d.quantity, d.platinum, null);
+    if (!checked.ok) {
+      this.draftError = checked.why;
       return;
     }
-    const it = this.item(d.itemId);
-    let why = "";
-    // Never under the item's minimum, a price typed in included (the form says so before you send).
-    const minimum = it && this.rules ? minimumForItem(this.rules, this.model ?? this.draftModel, it) : undefined;
-    const cheap = it ? minimumRefusal(d.platinum, minimum) : null;
-    if (cheap) {
-      const line = `Didn't list ${listingTag(it!, d.rank, d.subtype)}: ${cheap}`;
-      this.note(line, "warn");
-      logLine("warn", "listing", line);
-      this.draftError = line;
-      return;
-    }
-    // The keep rules, checked again: what the form offers can be more than you can spare. Against
-    // the newest inventory read, not the one the form opened with: copies traded away since are gone.
-    if (it && d.quantity > 0 && !this.allowed(this.model ?? this.draftModel, { item: it, rank: d.rank, subtype: d.subtype, quantity: d.quantity, platinum: d.platinum, listedElsewhere: this.listedOf(it, d.rank, d.subtype), listed: this.orders, manual: true, minimum }, (l) => (why = l))) {
-      this.draftError = this.log[0]?.text ?? "Not listed";
-      return;
-    }
+    const why = checked.why;
     await this.guard("Listing", async () => {
-      const tag = `${d.name}${d.rank != null ? ` R${d.rank}` : ""}${d.subtype ? ` (${d.subtype})` : ""}`;
-      if (existing) {
-        // Whether it's shown is left as it is: a hidden listing (hidden by hand, by the last-copy
-        // rule, or left after its copies went) stays hidden. Showing it is a new offer, made on
-        // Orders and held there to the whole listing's check, not only the copies added here.
-        await market.update(existing.id, { platinum: d.platinum!, quantity: existing.quantity + d.quantity });
-        if (d.platinum !== existing.platinum) this.noteChange(existing);
-        if (why) this.audit(`Listing form, added to ${existing.id}`, why);
-        const still = existing.visible ? "" : ", still hidden";
-        this.note(
-          d.quantity ? `Added ${d.quantity}× ${tag} to your listing: now ${existing.quantity + d.quantity} at ${d.platinum}p${still}` : `${tag}: listing set to ${d.platinum}p${still}`,
-          "ok",
-        );
-      } else {
-        if (this.room <= 0) throw new Error(`${noRoomWords(this.orders.length, this.otherOrders, this.buyHeld)}: add to an existing listing, or take a listing or a buy order down first`);
-        const before = this.ordersAt != null ? new Set(this.orders.map((o) => o.id)) : null;
-        try {
-          await market.create({ itemId: d.itemId, platinum: d.platinum!, quantity: d.quantity, rank: d.rank, subtype: d.subtype, visible: true });
-        } catch (e) {
-          // A refusal, or not sent (a wait asked for, signed out): not listed, said as it is (as a
-          // buy order's post, placeBuy).
-          if (soldFailure(clean(e)) !== "unclear") throw e;
-          // No answer in time doesn't mean it wasn't made: look before letting you send it again. A
-          // read dropped for a change made meanwhile (a sale marked) is read again; with no read
-          // kept, or none before to tell a new listing by, it isn't said to have failed.
-          const read = await this.readKept().catch(() => false);
-          const mine = (o: MyOrder) => o.itemId === d.itemId && (!before || !before.has(o.id));
-          if (read && this.orders.some(mine) && before) {
-            // Made after all: carried on below as listed.
-          } else if (read && !this.orders.some(mine)) {
-            throw e;
-          } else {
-            throw new Error(`${clean(e).replace(/\.$/, "")}. It may have been listed: check Orders before listing it again`);
-          }
+      const tag = this.draftTag(d);
+      if (this.room <= 0) throw new Error(`${noRoomWords(this.orders.length, this.otherOrders, this.buyHeld)}: add to an existing listing, or take a listing or a buy order down first`);
+      const before = this.ordersAt != null ? new Set(this.orders.map((o) => o.id)) : null;
+      try {
+        await market.create({ itemId: d.itemId, platinum: d.platinum!, quantity: d.quantity, rank: d.rank, subtype: d.subtype, visible: true });
+      } catch (e) {
+        // A refusal, or not sent (a wait asked for, signed out): not listed, said as it is (as a
+        // buy order's post, placeBuy).
+        if (soldFailure(clean(e)) !== "unclear") throw e;
+        // No answer in time doesn't mean it wasn't made: look before letting you send it again. A
+        // read dropped for a change made meanwhile (a sale marked) is read again; with no read
+        // kept, or none before to tell a new listing by, it isn't said to have failed.
+        const read = await this.readKept().catch(() => false);
+        const mine = (o: MyOrder) => o.itemId === d.itemId && (!before || !before.has(o.id));
+        if (read && this.orders.some(mine) && before) {
+          // Made after all: carried on below as listed.
+        } else if (read && !this.orders.some(mine)) {
+          throw e;
+        } else {
+          throw new Error(`${clean(e).replace(/\.$/, "")}. It may have been listed: check Orders before listing it again`);
         }
-        this.audit("Listing form", why || tag);
-        this.note(`Listed ${d.quantity}× ${tag} at ${d.platinum}p`, "ok");
       }
-      // The price you listed at is the one you approved: for the listing this added to, now; a new
-      // listing's from the read below, which tells its order id (core/approved.ts).
-      if (existing) this.approve(existing, d.platinum!);
-      else this.approveMade(d, d.platinum!);
+      this.audit("Listing form", why || tag);
+      this.note(`Listed ${d.quantity}× ${tag} at ${d.platinum}p`, "ok");
+      // The price you listed at is the one you approved: from the read below, which tells its order
+      // id (core/approved.ts).
+      this.approveMade(d, d.platinum!);
       this.draftDone = this.log[0]?.text ?? null;
       this.draft = null;
       await this.refresh();
     });
     if (this.draft === d && this.error) this.draftError = this.error;
+  }
+
+  /** "Khra R0", as the listing form's lines name what it lists. */
+  private draftTag(d: Draft): string {
+    return `${d.name}${d.rank != null ? ` R${d.rank}` : ""}${d.subtype ? ` (${d.subtype})` : ""}`;
+  }
+
+  /**
+   * The checks before the listing form sends `quantity` copies at `platinum`, on a listing of their
+   * own or added to `to`: what made it fine (for the log), or why it doesn't go.
+   */
+  private draftCheck(d: Draft, quantity: number, platinum: number, to: MyOrder | null): { ok: boolean; why: string } {
+    // Added to a listing: never past the most copies one listing holds (market.rs refuses it).
+    const overCap = to ? overQtyCap(to.quantity, quantity) : null;
+    if (overCap) return { ok: false, why: `Not listed: ${overCap}` };
+    const it = this.item(d.itemId);
+    if (!it) return { ok: true, why: "" };
+    // Never under the item's minimum, a price typed in included (the form says so before you send).
+    const minimum = this.rules ? minimumForItem(this.rules, this.model ?? this.draftModel, it) : undefined;
+    const cheap = minimumRefusal(platinum, minimum);
+    if (cheap) {
+      const line = `Didn't list ${listingTag(it, d.rank, d.subtype)}: ${cheap}`;
+      this.note(line, "warn");
+      logLine("warn", "listing", line);
+      return { ok: false, why: line };
+    }
+    // The keep rules, checked again: what the form offers can be more than you can spare. Against
+    // the newest inventory read, not the one the form opened with: copies traded away since are gone.
+    let why = "";
+    if (quantity > 0 && !this.allowed(this.model ?? this.draftModel, { item: it, rank: d.rank, subtype: d.subtype, quantity, platinum, listedElsewhere: this.listedOf(it, d.rank, d.subtype), listed: this.orders, manual: true, minimum }, (l) => (why = l)))
+      return { ok: false, why: this.log[0]?.text ?? "Not listed" };
+    return { ok: true, why };
+  }
+
+  /** What became of the form's last change to this listing with no answer, by the listing as it is now; null when there's none. */
+  private lostChange(now: MyOrder): "went" | "not" | "unclear" | null {
+    const lost = this.lostAdds.get(now.id);
+    return lost ? changeWent(lost.before, lost.sent, now, (this.salesMarked.get(now.id) ?? 0) !== lost.sales) : null;
+  }
+
+  /**
+   * The listing form's press on a listing already up: copies added to it, its price changed, or
+   * both. It keeps its own price unless the player typed another, which sets every copy. The count
+   * sent is worked out from a read made just before; with no such read, nothing is sent. A
+   * change with no answer is looked for before anything is sent again: found, it counts as sent.
+   */
+  private async addToListing(d: Draft, seen: MyOrder) {
+    // As pressed: the boxes can be typed in while the listings are read.
+    const adding = d.quantity;
+    const typed = this.priceTyped(d) ? d.platinum! : null;
+    const { rank, subtype } = d;
+    // After a change with no answer the copies may be up already: the read below tells first.
+    const first = this.lostAdds.has(seen.id) ? { ok: true, why: "" } : this.draftCheck(d, adding, typed ?? seen.platinum, seen);
+    if (!first.ok) {
+      this.draftError = first.why;
+      return;
+    }
+    await this.guard("Listing", async () => {
+      const tag = this.draftTag(d);
+      // An automatic price already on its way lands first, never over the typed one.
+      if (typed != null) await this.passAnswered(seen.id);
+      const kept = await this.readKept().catch((e) => {
+        if (isAuthError(e)) throw e;
+        throw new Error(`Nothing sent: your listings couldn't be read first (${clean(e)}). Try again in a minute`);
+      });
+      if (!kept) throw new Error("Nothing sent: your listings kept changing while they were read (sales being marked). Try again in a minute");
+      if (this.draft !== d) {
+        this.note(`${tag}: nothing sent, the form was closed first`, "info");
+        return;
+      }
+      if (d.rank !== rank || d.subtype !== subtype || !d.addToExisting) throw new Error("Nothing sent: the form changed while your listings were read. Press again");
+      const cur = this.orders.find((o) => o.id === seen.id);
+      if (!cur) throw new Error("Nothing sent: the listing is gone (sold or taken down)");
+      const sent: ListingChange = { ...(typed != null && typed !== cur.platinum ? { platinum: typed } : {}), ...(adding ? { quantity: cur.quantity + adding } : {}) };
+      const lost = this.lostAdds.get(cur.id);
+      const last = this.lostChange(cur);
+      const at = `${cur.quantity} at ${cur.platinum}p`;
+      if (last === "went" || last === "unclear") this.lostAdds.delete(cur.id);
+      if (last === "unclear") throw new Error(`Nothing sent: the last change got no answer, and the listing has changed since (${at} now). It may have gone through: check the listing before sending it again`);
+      const same = last === "went" && lost!.adding === adding && lost!.typed === typed;
+      if (last === "went" && !same) throw new Error(`Nothing sent: the last change got no answer but went through (${at} now). Press again to send this one too`);
+      // Pressed again after no answer, and it went through: carried on below as sent, once.
+      let why = first.why;
+      let has = cur.quantity;
+      if (!same) {
+        const checked = this.draftCheck(d, adding, typed ?? cur.platinum, cur);
+        if (!checked.ok) throw new Error(checked.why);
+        why = checked.why;
+        has = sent.quantity ?? cur.quantity;
+        if (typed == null && !adding) throw new Error(`Nothing to change: the listing is at ${cur.platinum}p already`);
+        // Whether it's shown is left as it is: a hidden listing (hidden by hand, by the last-copy
+        // rule, or left after its copies went) stays hidden. Showing it is a new offer, made on
+        // Orders and held there to the whole listing's check, not only the copies added here.
+        if (sent.platinum != null || sent.quantity != null) await this.sendAdd(cur, sent, adding, typed);
+      }
+      const price = typed ?? cur.platinum;
+      const priceSent = same ? lost!.sent.platinum : sent.platinum;
+      // Only a price the player typed is approved, for every copy of the listing: added at its own
+      // price, it keeps the approval it had, so a price the timer lowered never becomes it. One a
+      // read found already is approved and counted by that read (refresh).
+      const byRead = same && priceSent != null && !this.unanswered.has(cur.id);
+      if (typed != null && !byRead) {
+        this.approve(cur, typed);
+        if (priceSent != null) this.noteChange(cur);
+      }
+      if (why) this.audit(`Listing form, added to ${cur.id}`, why);
+      const still = cur.visible ? "" : ", still hidden";
+      this.note(adding ? `Added ${adding}× ${tag} to your listing: now ${has} at ${price}p${still}` : `${tag}: listing set to ${price}p${still}`, "ok");
+      if (this.draft === d) {
+        this.draftDone = this.log[0]?.text ?? null;
+        this.draft = null;
+      }
+      await this.refresh();
+    });
+    if (this.draft === d && this.error) this.draftError = this.error;
+  }
+
+  /**
+   * Sends the listing form's change to `cur`. No answer in time doesn't mean it didn't go through:
+   * the listing is read again and compared with what was sent. There, it returns as sent; as it
+   * was before, it failed; with no read, or a listing changed otherwise meanwhile, it says it may
+   * have gone through. Kept until settled, so a second press never adds the copies twice.
+   */
+  private async sendAdd(cur: MyOrder, sent: ListingChange, adding: number, typed: number | null) {
+    const sales = this.salesMarked.get(cur.id) ?? 0;
+    try {
+      await market.update(cur.id, sent);
+      this.lostAdds.delete(cur.id);
+    } catch (e) {
+      // A refusal, or not sent (a wait asked for, signed out): said as it is. An earlier one with no
+      // answer is still kept: it may go up yet.
+      if (soldFailure(clean(e)) !== "unclear") throw e;
+      this.lostAdds.set(cur.id, { before: { quantity: cur.quantity, platinum: cur.platinum, updatedAt: cur.updatedAt }, sent, adding, typed, sales });
+      const read = await this.readKept().catch(() => false);
+      const now = read ? this.orders.find((o) => o.id === cur.id) : undefined;
+      const went = now ? this.lostChange(now) : "unclear";
+      if (went === "went") {
+        this.lostAdds.delete(cur.id);
+        return;
+      }
+      if (sent.platinum != null) this.unanswered.set(cur.id, sent.platinum);
+      if (went === "not") throw e;
+      throw new Error(`${clean(e).replace(/\.$/, "")}. It may have gone through: check the listing on Orders before sending it again`);
+    }
+  }
+
+  /** Resolves once the pass's own price change to this listing, if one is on its way, was answered. */
+  private async passAnswered(id: string) {
+    await this.passOut.get(id)?.catch(() => {});
   }
 
   closeDraft() {
@@ -1619,7 +1800,15 @@ class MarketStore {
       }
     }
     return this.guard("Saving", async () => {
-      await market.update(o.id, change);
+      // An automatic price already on its way lands first, never over the one typed here.
+      if (change.platinum != null && this.passOut.has(o.id)) await this.passAnswered(o.id);
+      try {
+        await market.update(o.id, change);
+      } catch (e) {
+        // No answer in time: the price may be up. Approved once a read shows it.
+        if (change.platinum != null && change.platinum !== o.platinum && soldFailure(clean(e)) === "unclear") this.unanswered.set(o.id, change.platinum);
+        throw e;
+      }
       // Shown or hidden by hand: the player's last word, so the last-copy rule leaves it alone
       // until a later whisper hides it again.
       if (change.visible != null) this.forgetWhisperHides([o.id]);
@@ -1655,6 +1844,7 @@ class MarketStore {
     const all = n >= cur.quantity;
     const at = this.orders.indexOf(cur);
     this.localEdits++;
+    this.salesMarked.set(cur.id, (this.salesMarked.get(cur.id) ?? 0) + 1);
     this.orders = all ? this.orders.filter((x) => x.id !== cur.id) : this.orders.map((x) => (x.id === cur.id ? { ...x, quantity: x.quantity - n } : x));
     try {
       await market.close(cur.id, n);
@@ -2445,6 +2635,8 @@ class MarketStore {
           if (isAuthError(e)) throw e;
           failed++;
           refused.add(a);
+          // No answer to a price the plan changed: approved once a read shows it (refresh).
+          if (a.type === "update" && a.platinum !== a.order.platinum && soldFailure(clean(e)) === "unclear") this.unanswered.set(a.order.id, a.platinum);
           this.note(`${a.item.name}: couldn't ${a.type} (${clean(e)})`, "warn");
           // Stopped, and ended below as a sign-in that ran out ends it: the lines not sent stay in the plan.
           if (++writeFailing >= WRITE_FAILS) {
@@ -2466,9 +2658,10 @@ class MarketStore {
     }
     if (this.error || stopped) {
       // Stopped part way (the sign-in expired, or warframe.market refused changes in a row): keep
-      // only what wasn't sent, refused lines included, so a second Apply lists nothing twice.
+      // only what wasn't sent, refused lines included, so a second Apply lists nothing twice. As old
+      // as it was: its prices weren't read again.
       const left = shown.actions.filter((a) => !sent.has(a));
-      this.bulk = left.some((a) => a.type !== "skip") ? { actions: left, at: Date.now(), books: shown.books, skipped: shown.skipped } : null;
+      this.bulk = left.some((a) => a.type !== "skip") ? { actions: left, at: shown.at, books: shown.books, skipped: shown.skipped } : null;
       this.note(`Stopped after ${sent.size} of ${todo.length} changes: ${this.error ?? stopped}`, "warn");
       this.applying = null;
       return { sent: sent.size, failed, outcome: "stopped" };

@@ -57,6 +57,9 @@ beforeEach(() => {
   mkt.madeHere.clear();
   (mkt as unknown as { floorRefused: Map<string, number>; floorTold: Set<string> }).floorRefused.clear();
   (mkt as unknown as { floorRefused: Map<string, number>; floorTold: Set<string> }).floorTold.clear();
+  // What an earlier test's lost answers or waiting Solds left, by listing id.
+  const kept = mkt as unknown as { unanswered: Map<string, number>; lostAdds: Map<string, unknown>; selling: Set<string> };
+  for (const m of [kept.unanswered, kept.lostAdds, kept.selling]) m?.clear();
   mkt.model = null;
   mkt.draft = null;
   market.items = async () => [h.it];
