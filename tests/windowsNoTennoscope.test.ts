@@ -74,3 +74,12 @@ test("H1 and M4: the Rust side's words are the page's, on both systems", () => {
   // Set from what the build is, as MyOrbiter opens.
   assert.match(src("src-tauri/src/lib.rs"), /expect_bundled\(companion::carries_copy\(cfg!\(debug_assertions\), std::env::consts::OS, tauri::utils::platform::bundle_type\(\)\.is_some\(\), app\.config\(\)\.bundle\.resources\.as_ref\(\)\)\)/);
 });
+
+test("H2: with TennoScope missing, the banner over the pages says why there's no inventory, not that it fills in soon", async () => {
+  const { NO_INVENTORY_TS_MISSING } = await import("../src/lib/core/tsMissing");
+  assert.equal(NO_INVENTORY_TS_MISSING, "No inventory: TennoScope is missing, so nothing reads it until it's back. Set up says how to get it back.");
+  const app = src("src/App.svelte");
+  // The no_program fault raises no banner of its own (readerFault.ts NO_BANNER), so the plain one says it.
+  assert.match(app, /: tsUnsupported \? "No inventory: TennoScope, which reads it from the game, doesn't run on macOS\." : fullModeOff\(mkt\.fullMode, true\) \? FULL_MODE_OFF : fault\?\.kind === "no_program" \? NO_INVENTORY_TS_MISSING : "No inventory yet: your collection fills in as soon as TennoScope reads it from the game\."\}/);
+  assert.match(app, /\{#if !noTennoScope\}<button class="link" onclick=\{\(\) => \(showTennoscope = true\)\}>Set up<\/button>\{\/if\}/, "the button the words name");
+});

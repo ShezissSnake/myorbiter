@@ -4,7 +4,7 @@
   import { discordSent } from "./lib/discordStatus.svelte";
   import { onMount, tick as settled, untrack } from "svelte";
   import { invasionNeeds, invasionRares } from "./lib/core/invasions";
-  import { lostCopy, missingPath } from "./lib/core/tsMissing";
+  import { lostCopy, missingPath, NO_INVENTORY_TS_MISSING } from "./lib/core/tsMissing";
   import { autoRepRun, foldSetSales, markTrades, repCandidates, salesFromTrade, seenAtOnce, tradeKey, tradesToMark } from "./lib/core/trades";
   import { oneAtATime } from "./lib/core/oneAtATime";
   import { REP_STRIP_WINDOW, offerTime, repDeadlines, repOffered, repStripOpen, saleNotice, salesToTell, type SoldLine } from "./lib/core/saleNotice";
@@ -3687,7 +3687,7 @@
     {:else}
       {#if noInventory && !onConsole && !fault?.banner}
         <div class="stale" role="status">
-          <span>{onConsole ? `No inventory: TennoScope only reads Warframe on a PC, and you play on ${PLATFORM_LABEL[settings.market.platform]}. Listings, prices and sales use the ${PLATFORM_LABEL[settings.market.platform]} market.` : tsUnsupported ? "No inventory: TennoScope, which reads it from the game, doesn't run on macOS." : fullModeOff(mkt.fullMode, true) ? FULL_MODE_OFF : "No inventory yet: your collection fills in as soon as TennoScope reads it from the game."}</span>
+          <span>{onConsole ? `No inventory: TennoScope only reads Warframe on a PC, and you play on ${PLATFORM_LABEL[settings.market.platform]}. Listings, prices and sales use the ${PLATFORM_LABEL[settings.market.platform]} market.` : tsUnsupported ? "No inventory: TennoScope, which reads it from the game, doesn't run on macOS." : fullModeOff(mkt.fullMode, true) ? FULL_MODE_OFF : fault?.kind === "no_program" ? NO_INVENTORY_TS_MISSING : "No inventory yet: your collection fills in as soon as TennoScope reads it from the game."}</span>
           {#if !noTennoScope}<button class="link" onclick={() => (showTennoscope = true)}>Set up</button>{/if}
         </div>
       {/if}

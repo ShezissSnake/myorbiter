@@ -63,5 +63,8 @@ export const lostLead = (lost: LostCopy) => (lost.path ? `${LOST_LEAD} ${lost.pa
 /** What to do, on the system given. */
 export const lostTailFor = (windows: boolean) => (windows ? LOST_TAIL_WINDOWS : LOST_TAIL_ELSEWHERE);
 
+/** The banner over the pages with no inventory while no TennoScope is found (the no_program fault, which has no banner of its own); its button, Set up, opens the TennoScope panel. */
+export const NO_INVENTORY_TS_MISSING = "No inventory: TennoScope is missing, so nothing reads it until it's back. Set up says how to get it back.";
+
 /** The whole message. */
 export const lostWords = (lost: LostCopy, windows = onWindows) => `${lostLead(lost)} ${lostTailFor(windows)}`;
