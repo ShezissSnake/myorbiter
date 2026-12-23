@@ -383,7 +383,7 @@
   {/snippet}
 
   {#if show === "spares"}
-    <Browse {filters} id="arcane-spares" heading="Arcanes to sell or dissolve" bind:opened={spareOpened} rows={spareRows} columns={spareColumns} key={(x) => x.row.unique} bind:sort={spareSort} detail={spareDetail} card={spareCard} title={(x) => x.row.name} min="18rem" clear={filtered ? clear : null} empty={why ? SEE_ABOVE : "Nothing to sell or dissolve: no copies beyond the one you keep, or the extra ones can be neither sold nor dissolved."} />
+    <Browse {filters} id="arcane-spares" heading="Arcanes to sell or dissolve" bind:opened={spareOpened} rows={spareRows} columns={spareColumns} key={(x) => x.row.unique} bind:sort={spareSort} detail={spareDetail} card={spareCard} title={(x) => x.row.name} min="18rem" clear={filtered ? clear : null} empty={why ? SEE_ABOVE : "Nothing to sell or dissolve: no copies beyond the one you keep, or the extra ones are neither worth selling nor can be dissolved."} />
   {:else}
     <Browse {filters} id="arcanes" heading="Arcanes" bind:opened {rows} {columns} key={(r) => r.unique} bind:sort {detail} {card} title={(r) => r.name} min="18rem" clear={filtered ? clear : null} empty={why ? SEE_ABOVE : show === "unfinished" ? "Every arcane maxed: nothing left to collect." : "No arcanes."} />
   {/if}
