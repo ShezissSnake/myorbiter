@@ -162,7 +162,7 @@
   import Crest from "./lib/ui/Crest.svelte";
   import MoreMenu, { type MoreItem } from "./lib/ui/MoreMenu.svelte";
   import { checkDue } from "./lib/core/schedule";
-  import { SYNC_NO_TENNOSCOPE, syncIdleWord, type SyncEnd } from "./lib/core/syncWord";
+  import { SYNC_NO_TENNOSCOPE, SYNC_NOTHING_READ, syncIdleWord, type SyncEnd } from "./lib/core/syncWord";
   import { fullModeOff, FULL_MODE_OFF, SYNC_FULL_MODE_OFF } from "./lib/core/fullModeOff";
   import { nextStep } from "./lib/nextStep.svelte";
   import IconButton from "./lib/ui/IconButton.svelte";
@@ -2700,6 +2700,8 @@
   const syncFullModeOff = $derived(!onConsole && fullModeOff(mkt.fullMode, noInventory));
   /** No TennoScope is found: Sync only reloads the saved data, and says that, not Up to date. */
   const syncNoTennoScope = $derived(fault?.kind === "no_program");
+  /** No inventory was ever read here, where TennoScope could read one: Sync says that, not Up to date. */
+  const syncNothingRead = $derived(noInventory && !noTennoScope);
   /** The sync's step in words, for the button's tooltip (the button itself has a word for it). */
   let syncStep = $state<string | null>(null);
   /** How the last sync ended, for its word between syncs (`syncIdleWord`). */
@@ -2786,7 +2788,7 @@
         }
         if (error) throw new JobError("Not read", loadProblem(error));
         if (syncNoTennoScope) return SYNC_NO_TENNOSCOPE;
-        return syncFullModeOff ? SYNC_FULL_MODE_OFF : "Up to date";
+        return syncFullModeOff ? SYNC_FULL_MODE_OFF : syncNothingRead ? SYNC_NOTHING_READ : "Up to date";
       } finally {
         syncStep = null;
       }
@@ -3561,7 +3563,7 @@
         <HelpMark part="rail.foot" corner />
       </div>
       <div class="tools" class:grid={!compact}>
-      <ProgressButton bind:this={syncButton} class="tool sync" stamp={false} picture="refresh-timer" size={20} aside job={syncJob} busy={loading && !bundle} spin label="Sync" working={syncJob.phase ?? "Reading…"} failLabel={syncJob.short ?? "Not synced"} idleWord={syncNoTennoScope ? SYNC_NO_TENNOSCOPE : syncIdleWord(syncEnd, !!error, !!bundle, syncFullModeOff)} sizer={["Waiting…", "Up to date", "Not synced", SYNC_FULL_MODE_OFF, SYNC_NO_TENNOSCOPE]}
+      <ProgressButton bind:this={syncButton} class="tool sync" stamp={false} picture="refresh-timer" size={20} aside job={syncJob} busy={loading && !bundle} spin label="Sync" working={syncJob.phase ?? "Reading…"} failLabel={syncJob.short ?? "Not synced"} idleWord={syncNoTennoScope ? SYNC_NO_TENNOSCOPE : syncIdleWord(syncEnd, !!error, !!bundle, syncFullModeOff, syncNothingRead)} sizer={["Waiting…", "Up to date", "Not synced", SYNC_FULL_MODE_OFF, SYNC_NO_TENNOSCOPE, SYNC_NOTHING_READ]}
         title={`${syncNoTennoScope && fault ? `${fault.words}\n\n` : ""}${syncStep ? `${syncStep}…\n\n` : ""}${onConsole ? "Reload your warframe.market listings, the fissures and Baro" : syncMode ? "Sync: ask TennoScope to read your inventory from the game now, and wait for the new read" : "Sync: reload TennoScope's last saved read and the live fissures. With Warframe running and TennoScope in Full mode, it asks TennoScope for a fresh read from the game instead"} (Ctrl+R)`}
         onclick={refreshAll} />
       <button class="tool bell" data-card="notices" class:paused={pausedNow} aria-label={unread ? `Notifications, ${unread} new` : "Notifications"} aria-expanded={showNotices} title={pausedNow ? `Notifications (paused${unread ? `, ${unread} new` : ""}): what MyOrbiter told you lately` : unread ? `Notifications: ${unread} new` : "Notifications: what MyOrbiter told you lately"} onclick={() => openNotices()}><span class="ti"><GameIcon name="mail" size={20} even /></span><span class="lbl">Notifications</span>{#if unread}<span class="count count-tag">{unread > 99 ? "99+" : unread}</span>{/if}</button>

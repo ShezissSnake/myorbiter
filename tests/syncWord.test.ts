@@ -41,3 +41,18 @@ test("a later sync that succeeds puts it back to up to date", () => {
   last = done("Synced");
   assert.equal(syncIdleWord(last, false, true), "Up to date");
 });
+
+test("no inventory was ever read: never up to date, but the word for it (the player pressed Finish later, the game not up)", () => {
+  const nothing = (last: SyncEnd | null, readFailed = false, fullOff = false) => syncIdleWord(last, readFailed, true, fullOff, true);
+  assert.equal(nothing(null), "No read yet");
+  // A sync that only reloaded the empty data went through, and still brought nothing.
+  assert.equal(nothing(done("Up to date")), "No read yet");
+  assert.equal(nothing(done("No read yet")), "No read yet");
+  // What says more stays: a failure, Full mode off, a read that didn't come, data that couldn't be read.
+  assert.equal(nothing(failed("Not read")), "Not read");
+  assert.equal(nothing(done("Up to date"), false, true), "Full mode off");
+  assert.equal(nothing(done("No read")), "No read");
+  assert.equal(nothing(null, true), "Not synced");
+  // Once a read is in: up to date, as before.
+  assert.equal(syncIdleWord(done("No read yet"), false, true, false, false), "Up to date");
+});

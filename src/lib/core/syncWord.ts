@@ -10,6 +10,9 @@ export type SyncEnd = { failed: true; short: string | null } | { failed: false; 
 /** Sync's word, at its end and between syncs, while no TennoScope is found (the no_program fault): it can only reload the saved data, so it never says Up to date then. */
 export const SYNC_NO_TENNOSCOPE = "No TennoScope";
 
+/** Sync's word, at its end and between syncs, while no inventory was ever read (TennoScope is there, Full mode isn't off): nothing is up to date yet. */
+export const SYNC_NOTHING_READ = "No read yet";
+
 /** Done, but without a new read: the button's own words for it, kept until a later sync succeeds. */
 export const SYNC_PARTIAL = ["Old read", "No read"] as const;
 
@@ -18,11 +21,13 @@ export const SYNC_PARTIAL = ["Old read", "No read"] as const;
  * when it had none) until a later sync succeeds; so does saved data that couldn't be read.
  * "Up to date" only once the data is in and nothing since says otherwise. `fullOff`: Full mode is
  * off and no inventory was ever read (core/fullModeOff.ts), so no sync can bring one: it says so.
+ * `nothingRead`: no inventory was ever read, where TennoScope could read one.
  */
-export function syncIdleWord(last: SyncEnd | null, readFailed: boolean, loaded: boolean, fullOff = false): string {
+export function syncIdleWord(last: SyncEnd | null, readFailed: boolean, loaded: boolean, fullOff = false, nothingRead = false): string {
   if (last?.failed) return last.short ?? "Not synced";
   if (fullOff) return SYNC_FULL_MODE_OFF;
   if (last && (SYNC_PARTIAL as readonly (string | null)[]).includes(last.note)) return last.note!;
   if (readFailed) return "Not synced";
+  if (loaded && nothingRead) return SYNC_NOTHING_READ;
   return loaded ? "Up to date" : "Waiting…";
 }
