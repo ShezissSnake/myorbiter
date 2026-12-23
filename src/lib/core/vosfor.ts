@@ -154,7 +154,10 @@ export interface SpareOptions {
 /** These trades (one per maxed copy, one for the loose copies) would go within a week at this rate. */
 const sellsSoon = (perDay: number | null | undefined, trades: number) => trades <= (perDay ?? 0) * 7;
 
-/** Every arcane you hold more of than you need, with the better of selling and dissolving. */
+/**
+ * Every arcane you hold more of than you need, with the better of selling and dissolving; not the
+ * ones that can be neither (no yield, and no sale worth a trade).
+ */
 export function spareArcanes(m: Model, rows: ArcaneRow[], perVosfor: number, opts: SpareOptions): SpareArcane[] {
   const out: SpareArcane[] = [];
   for (const r of rows) {
@@ -175,22 +178,29 @@ export function spareArcanes(m: Model, rows: ArcaneRow[], perVosfor: number, opt
 
     let verdict: SpareArcane["verdict"] = "sell";
     let why = "";
-    if (vosfor == null) why = "Can't be dissolved";
-    else if (sellPlat == null) {
+    // An arcane with no yield can't be dissolved, but still has to be worth a trade to be marked
+    // Sell. If it can't be sold either (no price, can't be traded, under a trade's worth), there's
+    // nothing to advise: it's left out.
+    if (sellPlat == null) {
+      if (vosfor == null) continue;
       verdict = "dissolve";
       why = r.tradable ? "No market price" : "Can't be traded";
     } else if (eachTrade != null && eachTrade < opts.minPrice) {
+      if (vosfor == null) continue;
       verdict = "dissolve";
       why = `Sells for under ${opts.minPrice}p a trade`;
-    } else if ((r.tradesPerDay ?? 0) < SELLS_DAILY && !(sellsSoon(r.tradesPerDay, maxed + (unranked ? 1 : 0)) && (dissolvePlat == null || sellPlat >= 2 * dissolvePlat))) {
+    } else if (dissolvePlat != null && dissolvePlat > 0 && (r.tradesPerDay ?? 0) < SELLS_DAILY && !(sellsSoon(r.tradesPerDay, maxed + (unranked ? 1 : 0)) && sellPlat >= 2 * dissolvePlat)) {
       // A slow seller goes for Vosfor, unless it would still sell within the week for at least
-      // twice what its Vosfor is worth (two maxed Virtuos Trojans: 120p against 17p).
+      // twice what its Vosfor is worth (two maxed Virtuos Trojans: 120p against 17p). Only for
+      // Vosfor worth more than 0p: when there's none to get, or the packs hold nothing the player
+      // still collects, a slow sale still beats it.
       verdict = "dissolve";
       why = `Trades under ${SELLS_DAILY} times a day: Vosfor is the sure thing`;
     } else if (dissolvePlat != null && dissolvePlat > sellPlat) {
       verdict = "dissolve";
       why = opts.lens === "need" ? "Worth more as packs toward arcanes you're collecting" : "Worth more as Vosfor packs";
-    } else why = (r.tradesPerDay ?? 0) < SELLS_DAILY ? "Sells slowly, but for well over what its Vosfor is worth" : "Sells for more than its Vosfor is worth";
+    } else if (vosfor == null) why = "Can't be dissolved";
+    else why = (r.tradesPerDay ?? 0) < SELLS_DAILY ? "Sells slowly, but for well over what its Vosfor is worth" : "Sells for more than its Vosfor is worth";
     out.push({ row: r, maxed, unranked, sellPlat, each, vosfor, dissolvePlat, verdict, why });
   }
   return out;
