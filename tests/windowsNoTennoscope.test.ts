@@ -108,7 +108,7 @@ test("the first start's question and the setup's first step don't say there's no
   assert.equal(absentWords({ path: null }), "The TennoScope that comes inside MyOrbiter is missing.");
   const first = src("src/lib/FirstRun.svelte");
   assert.match(first, /const absent = \$derived\(copyAbsent\(ts\.status\)\);/);
-  assert.match(first, /<p>\{#if absent\}\{absentWords\(absent\)\} You can still choose now: the Getting set up page after this says how to get it back\.\{:else\}TennoScope comes inside MyOrbiter: there is nothing to download or install\.\{\/if\} It reads the game for MyOrbiter, and each choice is what it may read\.<\/p>/);
+  assert.match(first, /<p>\{#if absent\}\{absentWords\(absent\)\} You can still choose now: the TennoScope panel says how to get it back\.\{:else\}TennoScope comes inside MyOrbiter: there is nothing to download or install\.\{\/if\} It reads the game for MyOrbiter, and each choice is what it may read\.<\/p>/);
   const wizard = src("src/lib/SetupWizard.svelte");
   assert.match(wizard, /<p class="prose">\{#if absent\}\{absentWords\(absent\)\} The TennoScope panel says how to get it back\.\{:else\}TennoScope comes inside MyOrbiter: there is nothing to download or install\.\{\/if\} It reads the game for MyOrbiter\./);
 });

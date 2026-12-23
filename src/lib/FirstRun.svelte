@@ -42,7 +42,7 @@
       <HelpMark part="first-run" corner />
     </header>
     <div class="prose" id="first-run-what">
-      <p>{#if absent}{absentWords(absent)} You can still choose now: the Getting set up page after this says how to get it back.{:else}TennoScope comes inside MyOrbiter: there is nothing to download or install.{/if} It reads the game for MyOrbiter, and each choice is what it may read.</p>
+      <p>{#if absent}{absentWords(absent)} You can still choose now: the TennoScope panel says how to get it back.{:else}TennoScope comes inside MyOrbiter: there is nothing to download or install.{/if} It reads the game for MyOrbiter, and each choice is what it may read.</p>
       <ul>
         <li><b>Overlay only</b> gives you the reward screen (the best item to take, drawn over it), relic runs, fissures, alerts and the world's clocks, prices and your warframe.market listings: everything that doesn't need your inventory.</li>
         <li><b>Full mode</b> adds your own collection, read from the running game: what your items are worth, your mastery, your Foundry and the spares to sell.</li>
