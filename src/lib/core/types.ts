@@ -200,8 +200,19 @@ export interface Live {
   invasions?: Invasion[] | null;
   /** Running alerts, from the worldstate. */
   alerts?: WorldAlert[] | null;
-  /** Some parts came from the game's own worldstate: api.warframestat.us couldn't give them. */
+  /**
+   * The fissures came from the game's own worldstate: api.warframestat.us gave none (it may have
+   * given the rest: `apiAnswered`).
+   */
   fromGame?: boolean;
+  /** api.warframestat.us gave this read parts only it has (alerts, Nightwave, the Circuit…). */
+  apiAnswered?: boolean;
+  /**
+   * This read had no fissure list (an empty or missing one: api.warframestat.us gave none, and
+   * neither did the game's own file). `fissures` is then the list kept from before, if any: not a
+   * current one, so not "none open" (worldAge.ts › fissuresOutOfDate).
+   */
+  fissuresUnread?: boolean;
   /** Each syndicate's bounties (Cetus, Fortuna, the Necralisk), see board.ts. */
   syndicates?: SyndicateMission[] | null;
   /** The rest of today's worldstate, for the "worth doing today" card (see today.ts). */

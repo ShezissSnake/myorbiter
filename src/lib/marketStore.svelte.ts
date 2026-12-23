@@ -9,6 +9,7 @@ import {
   listingKey,
   plan,
   referencePrice,
+  dailyReferenceOld,
   hasStars,
   isPaused,
   ownFloor,
@@ -850,6 +851,7 @@ class MarketStore {
       minShare: s.minShare,
       // The daily price is for an empty sculpture: one with stars in has none.
       reference: hasStars(o) ? null : referencePrice(m, it, o.rank, o.subtype ?? def),
+      referenceOld: dailyReferenceOld(m, it, Date.now(), o.subtype ?? def),
       defaultSubtype: def,
       min: minimumForItem(s, m, it),
       capByAsks: !!it.tags?.includes("relic"),
@@ -1049,7 +1051,7 @@ class MarketStore {
             const why = atFloor
               ? `${Math.round(AUTO_FLOOR_SHARE * 100)}% of the ${this.approvedPrice(o, s) ?? "?"}p you last set; it goes no lower by itself (the market says ${p.target}p)`
               : p.reason === "floor" ? `held at your floor (${p.floor}p)`
-              : p.reason === "median" ? `what it sells for: every seller online or in game asks more than twice that`
+              : p.reason === "median" ? (p.referenceOld ? `what sellers on the site ask now: every seller online or in game asks more than twice that` : `what it sells for: every seller online or in game asks more than twice that`)
               // A raise stops at the cheapest seller (core/market.ts): then it's their price.
               : p.competitor.lowest && target === p.competitor.lowest.platinum && p.competitor.lowest.platinum !== p.competitor.price ? `up to the cheapest seller, ${p.competitor.lowest.name ?? "?"}`
               : `the market: ${p.competitor.sellers} seller${p.competitor.sellers === 1 ? "" : "s"} online or in game, the second-cheapest ${p.competitor.cheapest?.name ?? "?"}`;
@@ -1255,6 +1257,7 @@ class MarketStore {
             floor: floors.length ? Math.max(...floors) : null,
             minShare: s?.minShare ?? 0,
             reference: s && it && this.draftModel ? referencePrice(this.draftModel, it, d.rank, d.subtype ?? d.subtypes?.[0] ?? null) : null,
+            referenceOld: !!it && !!this.draftModel && dailyReferenceOld(this.draftModel, it, Date.now(), d.subtype ?? d.subtypes?.[0] ?? null),
             defaultSubtype: d.subtypes?.[0] ?? null,
             min: s && it ? minimumForItem(s, this.draftModel, it) : s?.minPrice,
             capByAsks: !!it?.tags?.includes("relic"),
