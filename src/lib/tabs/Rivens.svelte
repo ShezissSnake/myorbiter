@@ -127,7 +127,7 @@
   $effect(() => {
     void rivens.loadTrades(settings.market.platform);
   });
-  const traded = (r: Riven) => (rivens.trades ? tradesFor(rivens.trades, r.kind, r.weapon, r.rerolls > 0) : null);
+  const traded = (r: Riven) => (rivens.trades ? tradesFor(rivens.trades, r.kind, r.weapon, r.rerolls > 0, rivens.meta, r.weaponUnique) : null);
   const tradeValue = (r: Riven) => traded(r)?.same?.median ?? null;
   const fmtP = (v: number) => `${Math.round(v).toLocaleString("en")}p`;
   const tradeTitle = (r: Riven, t: RivenTrade) =>
@@ -847,7 +847,7 @@
       {#if weaponName && !weapon}<p class="dim small">Pick a weapon from the list.</p>{/if}
       {#if weapon && rivens.trades}
         {@const k = weapon.group === "archgun" ? "Archgun" : weapon.group === "kitgun" ? "Kitgun" : weapon.group === "zaw" ? "Zaw" : weapon.rivenType.charAt(0).toUpperCase() + weapon.rivenType.slice(1)}
-        {@const t = tradesFor(rivens.trades, k, weapon.name, false)}
+        {@const t = tradesFor(rivens.trades, k, weapon.name, false, meta, weapon.gameRef)}
         <p class="small traded">
           {#if t.same || t.other}<span class="dim">{weapon.name} rivens traded in game {rivens.tradesWeek ?? "last week"}:</span>
             {#each [t.same, t.other].filter((x): x is RivenTrade => !!x) as x, i (i)}{i ? " · " : " "}<span title="Digital Extremes' weekly figures for trades completed in game (1p trades left out); they don't say which stats sold"><span class="dim">{x.rerolled ? "cycled" : "unrolled"}</span> <b>~{x.median == null ? "?" : fmtP(x.median)}</b> <span class="dim">({fmtP(x.min)}–{fmtP(x.max)})</span></span>{/each}
