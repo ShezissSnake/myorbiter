@@ -294,7 +294,8 @@ test("Sets / crack: the hover says a held part has no price only when one held h
     ". Worth not known, so not counted: Rhino Prime Systems Blueprint (a part held for its set has no price)");
   // Nothing priced at all: the held parts only matter against a set price.
   assert.equal(textOf({}), own);
-  // Known: nothing said.
+  // Known: nothing said. With no set price the missing part's own price stands in, whatever is held.
+  assert.equal(textOf({ "Rhino Prime Systems Blueprint": 12 }), "");
   assert.equal(textOf({ "Rhino Prime Set": 60, ...held }), "");
 
   // One relic with a part of each kind: each under its own reason.
