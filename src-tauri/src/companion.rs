@@ -1483,15 +1483,13 @@ mod tests {
     #[cfg(target_os = "linux")]
     #[test]
     fn a_helper_that_exits_on_start_is_started_a_few_times_then_left() {
-        use std::os::unix::fs::PermissionsExt;
         let _env = crate::TEST_ENV.lock().unwrap_or_else(|e| e.into_inner());
         let dir = std::env::temp_dir().join(format!("myorbiter-standin-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         let marker = dir.join("starts");
         let program = dir.join(PROCESS);
-        fs::write(&program, format!("#!/bin/sh\necho \"$@\" >> '{}'\nexit 3\n", marker.display())).unwrap();
-        fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).unwrap();
+        write_script(&program, &format!("echo \"$@\" >> '{}'\nexit 3", marker.display()));
         let starts = || fs::read_to_string(&marker).map(|t| t.lines().count()).unwrap_or(0);
 
         let c = Companion::default();
@@ -1816,18 +1814,41 @@ mod tests {
         assert_eq!(envs.get("ORBITER_BUNDLED"), Some(&Some("1".into())));
     }
 
+    /// Writes a shell script that the code under test will run, and makes it startable at once.
+    /// Another test's `fork` can hold the script's write handle until its own `exec` (the handle is
+    /// inherited, then closed there), and starting the script meanwhile fails with ETXTBSY ("Text
+    /// file busy"). That can't happen again once the handle is closed and those children have
+    /// exec'd, so this waits for exactly that: it starts the script with `MYORBITER_TEST_PROBE` set,
+    /// which makes it exit before doing anything, until the start no longer fails with ETXTBSY.
+    /// Everything after this call starts the script as it is, without a retry.
+    #[cfg(target_os = "linux")]
+    fn write_script(program: &Path, body: &str) {
+        use std::os::unix::fs::PermissionsExt;
+        const ETXTBSY: i32 = 26;
+        fs::write(program, format!("#!/bin/sh\nif [ -n \"$MYORBITER_TEST_PROBE\" ]; then exit 0; fi\n{body}\n")).unwrap();
+        fs::set_permissions(program, fs::Permissions::from_mode(0o755)).unwrap();
+        let until = Instant::now() + Duration::from_secs(10);
+        loop {
+            match Command::new(program).env("MYORBITER_TEST_PROBE", "1").status() {
+                Err(e) if e.raw_os_error() == Some(ETXTBSY) && Instant::now() < until => std::thread::sleep(Duration::from_millis(1)),
+                r => {
+                    r.unwrap();
+                    return;
+                }
+            }
+        }
+    }
+
     /// A stand-in TennoScope for the tests below, in a folder of its own: a shell script named as
     /// TennoScope that notes its arguments and then runs `body`.
     #[cfg(target_os = "linux")]
     fn stand_in(tag: &str, body: &str) -> (PathBuf, PathBuf, PathBuf) {
-        use std::os::unix::fs::PermissionsExt;
         let dir = std::env::temp_dir().join(format!("myorbiter-{tag}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         let marker = dir.join("starts");
         let program = dir.join(PROCESS);
-        fs::write(&program, format!("#!/bin/sh\necho \"start $@\" >> '{}'\n{body}\n", marker.display())).unwrap();
-        fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).unwrap();
+        write_script(&program, &format!("echo \"start $@\" >> '{}'\n{body}", marker.display()));
         (dir, program, marker)
     }
 
