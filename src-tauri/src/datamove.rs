@@ -2056,4 +2056,68 @@ mod tests {
         let (_, line) = outcome_line(&old, &new, &Ok(Moved::LeftInUse), None).unwrap();
         assert!(line.contains("can't all be read"), "{line}");
     }
+
+    /// A folder in use, `<base>/dev.myorbiter.app`, that is a link into `<t>/closed`, with leftovers
+    /// of an earlier start beside it. Gives the new folder and the folder to close: once it can't
+    /// be searched, the new folder's real path can't be read.
+    #[cfg(unix)]
+    fn linked_into_a_folder_to_close(t: &Temp, base: &Path) -> (PathBuf, PathBuf) {
+        let closed = t.0.join("closed");
+        fs::create_dir_all(closed.join("inner")).unwrap();
+        fs::create_dir_all(base).unwrap();
+        let new = base.join(ID);
+        std::os::unix::fs::symlink(closed.join("inner"), &new).unwrap();
+        leave_leftovers(&new);
+        (new, closed)
+    }
+
+    /// Runs one start with both locks while `closed` can't be searched. Gives what it did, its note
+    /// and what `overlap` said.
+    #[cfg(unix)]
+    fn start_while_closed(old: &Path, new: &Path, closed: &Path) -> (io::Result<Moved>, Option<Overlap>, Option<Overlap>) {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = fs::metadata(closed).unwrap().permissions();
+        fs::set_permissions(closed, fs::Permissions::from_mode(0o000)).unwrap();
+        let found = overlap(old, new);
+        let mut why = None;
+        let r = start_pair_pausing(old, new, May::SetAside, &mut why, &mut || ());
+        fs::set_permissions(closed, mode).unwrap();
+        (r, why, found)
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_pair_whose_real_paths_cannot_be_read_clears_nothing_beside_a_linked_old_folder() {
+        // Root searches every folder, so the closed one wouldn't refuse it.
+        if is_root() {
+            return;
+        }
+        // The old folder a link to the base, so the leftovers do lie inside it, but the new folder's
+        // real path can't be read, so the start can't say so.
+        let t = Temp::new("unknown-old-link");
+        let base = t.0.join("base");
+        let (new, closed) = linked_into_a_folder_to_close(&t, &base);
+        let old = base.join(OLD_ID);
+        std::os::unix::fs::symlink(&base, &old).unwrap();
+        date_dir_back(&base);
+        let before = snapshot(&base);
+        let (r, why, found) = start_while_closed(&old, &new, &closed);
+        assert_eq!(found, Some(Overlap::Unknown));
+        assert_eq!(snapshot(&base), before, "the old folder's real tree changed; the start gave {r:?}");
+        assert_eq!(r.unwrap(), Moved::LeftInUse);
+        assert_eq!(why, Some(Overlap::Unknown));
+        // A link to a folder elsewhere: nothing proves the leftovers lie outside it, so they stay.
+        let t = Temp::new("unknown-old-link-apart");
+        let base = t.0.join("base");
+        let (new, closed) = linked_into_a_folder_to_close(&t, &base);
+        let real = fill_old(&t.0.join("elsewhere"));
+        let old = base.join(OLD_ID);
+        std::os::unix::fs::symlink(&real, &old).unwrap();
+        let (before, real_before) = (snapshot(&base), snapshot(&real));
+        let (r, _, found) = start_while_closed(&old, &new, &closed);
+        assert_eq!(found, Some(Overlap::Unknown));
+        assert_eq!(snapshot(&base), before, "the leftovers changed; the start gave {r:?}");
+        assert_eq!(snapshot(&real), real_before);
+        assert_eq!(r.unwrap(), Moved::LeftInUse);
+    }
 }
