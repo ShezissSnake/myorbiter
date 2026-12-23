@@ -36,7 +36,7 @@ them and, its address being a pinned WFCD commit, is fetched only when none is s
 under 0.85 rather than the nearest name in the squad's pool, keeps the title strip of
 a reward card it read poorly in `reward-cards` in its data folder while orbiter's developer option
 says so (`keepCardPictures` in orbiter's overlay settings; at most 200, for 7 days, all removed when
-the option goes off; `app/src-tauri/src/reward_cards.rs`), lets its own crates' debug lines into a
+the option goes off; `crates/game-watch/src/reward_cards.rs`), lets its own crates' debug lines into a
 release build's log file while orbiter's Detailed logging is on (`detailedLogging`, off again at
 orbiter's next start and at TennoScope's own start until orbiter writes its settings again; `app/src-tauri/src/reader_log.rs`, the level back as `log_level` in its
 status), makes the overlay visible
@@ -79,6 +79,41 @@ as they do upstream), and `pnpm test` in `app`.
 - This TennoScope never updates itself: its updater stands down whether or not orbiter started it,
   and it never asks upstream's release feed about a newer version (`UPDATES_COME_WITH_ORBITER` in
   `app/src-tauri/src/update.rs`). orbiter brings the next one.
+
+## The game-watch crate
+
+The code that watches the game lives in its own crate, `crates/game-watch`, with no Tauri in it:
+the screen capture (`reward_capture/`), reading and recognising the reward cards (`reward_ocr.rs`,
+`reward_recognition.rs`, `reward_source.rs`, `reward_observer.rs`, `reward_cards.rs`), the game
+log's state machines (`reward_log.rs`, and the `MonitorMachine` half of `monitor.rs`), the overlay
+geometry (the geometry half of `overlay_window.rs`), `access.rs`, and `host.rs`, the one thing it
+asks of the program it runs in (whether orbiter's switch says to keep card pictures). The files
+moved from `app/src-tauri/src/` under the same names and with the same contents.
+
+The app keeps the rest and re-exports the moved modules under their old paths (`app_lib::monitor`,
+`app_lib::reward_ocr`, …):
+- `monitor_loop.rs`: the run loop, the reward session, the relic tables and the price workers,
+  cut from upstream's `monitor.rs`;
+- `overlay_tauri.rs`: showing and hiding the overlays, cut from upstream's `overlay_window.rs`;
+- `orbiter_bridge.rs` (with `OrbiterHost`, which answers `host.rs`), `reader_log.rs` and the rest.
+
+When taking upstream changes:
+- A change to a file that moved whole (`access.rs`, `reward_*.rs`, `reward_capture/**`) follows
+  the rename through `git subtree pull`'s rename detection; check it landed under
+  `crates/game-watch/src/`.
+- A change to upstream's `monitor.rs` or `overlay_window.rs` goes by hand into whichever half it
+  touches. `logical_for_gtk` there is compiled for Linux and for game-watch's own tests
+  (`cfg(any(target_os = "linux", test))`); the app uses it on Linux only.
+- These lines differ from upstream beyond the move: the items the app calls across the crate line
+  are `pub` (in `monitor.rs`, `overlay_window.rs`, `reward_ocr.rs`, `reward_recognition.rs`, and
+  `reward_cards::switch_in`), `reward_cards.rs` asks `host.rs` for the switch, and
+  `reward_cards::empty` and `tidy` are `pub(crate)`.
+- New upstream files under `app/src-tauri/src/` stay in the app until something here moves them.
+
+`crates/game-watch/tests/fixtures/reward-screen-1920x1080.png` is a copy of the app's fixture of
+the same name, for the moved OCR tests; the app's integration tests still read their own. The moved
+code logs under `game_watch::…` rather than `app_lib::…`; TennoScope's log filters and orbiter's
+reward history reader accept both.
 
 ## Looking at upstream changes
 
