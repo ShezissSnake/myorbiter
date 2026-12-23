@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { buildCounts, buildNumber, cameFrom, CHANNELS, CHECK_EVERY, checkDue, checkedAgo, checkHeadline, checkLine, clockTime, compareVersions, defaultUpdates, NEAREST, newInstallStep, newInstallUpdates, newInstallWhy, publishedTo, settleChannel, settlesByAsking, unsettledWords, installChecks, installInstalls, installNote, noteLines, noticeShows, releasePage, sanitizeUpdates, versionLine, type Install } from "../src/lib/core/updates";
+import { buildCounts, buildNumber, cameFrom, CHANNEL_LABEL, CHANNELS, CHECK_EVERY, checkDue, checkedAgo, checkHeadline, checkLine, clockTime, compareVersions, defaultUpdates, emptyWords, NEAREST, newInstallStep, newInstallUpdates, newInstallWhy, publishedTo, settleChannel, settlesByAsking, unsettledWords, installChecks, installInstalls, installNote, noteLines, noticeShows, releasePage, sanitizeUpdates, versionLine, type Install } from "../src/lib/core/updates";
 import { openable } from "../src/lib/core/links";
 import { defaultSettings } from "../src/lib/backend";
 import { NEWS, showMeTarget } from "../src/lib/whatsNew";
@@ -272,9 +272,16 @@ test("a new install, as the settings load it: whenever no settings object was re
 test("an empty channel is said plainly, never as a failure, and the nearest channel comes first", () => {
   const at = Date.UTC(2026, 10, 12, 9, 0);
   const o = { kind: "empty" as const, channel: "stable" as const, system: false, nearest: { channel: "experimental" as const, version: "0.2.127" }, at };
-  assert.equal(checkHeadline(o, false), "Stable has no build yet");
-  assert.equal(checkLine(o, at, false, at), "Stable has no build yet, so there's nothing to update to there (checked just now).");
+  // No manifest served: GitHub's 404, or a short error there the updater can't tell from one, so
+  // the words claim only what this check found.
+  assert.equal(checkHeadline(o, false), "No Stable build found right now");
+  assert.equal(checkLine(o, at, false, at), "No Stable build found right now, so there's nothing to update to there (checked just now).");
   assert.equal(checkHeadline({ ...o, system: true }, false), "Stable has no build for this system yet");
+  // A manifest read with no build for this system is the channel's own answer, said as before.
+  for (const c of ["stable", "beta", "experimental"] as const) {
+    assert.equal(emptyWords(c, false), `No ${CHANNEL_LABEL[c]} build found right now`);
+    assert.equal(emptyWords(c, true), `${CHANNEL_LABEL[c]} has no build for this system yet`);
+  }
   assert.deepEqual(NEAREST.stable, ["beta", "experimental"]);
   assert.deepEqual(NEAREST.beta, ["stable", "experimental"]);
   assert.deepEqual(NEAREST.experimental, ["beta", "stable"]);

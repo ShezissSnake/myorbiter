@@ -597,9 +597,11 @@ pub enum Check {
     Newer { version: String, notes: Option<String>, date: Option<String> },
     /// The channel's build is older than this one (a more stable channel).
     Older { version: String, notes: Option<String>, date: Option<String> },
-    /// The channel has no build yet: no manifest at any address (`system: false`), or one without
-    /// a build for this system (`system: true`). Not a failure: the page names a channel that has
-    /// one and offers the switch; nothing switches by itself.
+    /// No build found on the channel: no manifest at any address, or none from GitHub with
+    /// GitLab's answer set aside (`heard`) (`system: false`; the plugin can't tell GitHub's 404
+    /// from a short error there), or a manifest without a build for this system (`system: true`).
+    /// Not a failure: the page names a channel that has one and offers the switch; nothing
+    /// switches by itself.
     Empty { system: bool },
     /// Nothing to check here (a dev build, a package, macOS): `Info.install` says why.
     Off,
@@ -642,8 +644,10 @@ pub struct Progress {
 /// Why a check failed, in plain words for the line under Check now; the plugin's own wording goes
 /// to the log. A manifest that isn't JSON fails in the request's own decoding (`Reqwest`), one that
 /// is JSON but not a manifest in the plugin's (`Serialization`); answers that aren't a success
-/// (a 404, a 503) from every address leave the plugin with no release (`ReleaseNotFound`). A check
-/// fails only once every address has been asked, so the words name both sites.
+/// (a 404, a 503) from every address leave the plugin with no release (`ReleaseNotFound`). These
+/// words name both sites: for a failure once every address has been asked. A failure that ends a
+/// check of the first address alone, or one whose fallback answer was set aside (`heard`), is
+/// worded by `first_only_failure`, naming GitHub alone.
 fn check_failure(channel: Channel, e: &tauri_plugin_updater::Error) -> String {
     use tauri_plugin_updater::Error as E;
     let ch = channel.label();

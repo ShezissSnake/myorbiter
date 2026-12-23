@@ -23,7 +23,7 @@
 // and the app's log has the details (updates.rs).
 import { tick } from "svelte";
 import { beforeUpdating, flushSettings, logLine, settingsMovedAside, settingsUnreadable, stayed, updater, type UpdateCheck, type UpdateInfo } from "./backend";
-import { buildCounts, buildNumber, CHANNEL_LABEL, checkDue, checkHeadline, checkLine, emptyWords, followOrder, followStep, followWhy, installChecks, installInstalls, NEAREST, newInstallStep, newInstallWhy, noticeShows, SCHEDULE_TICK, settleChannel, settlesByAsking, START_WAIT, switchOffer, unsettledWords, versionLine, type Channel, type ChannelAnswer, type CheckOutcome, type UpdateSettings } from "./core/updates";
+import { buildCounts, CHANNEL_LABEL, checkDue, checkHeadline, checkLine, emptyWords, followOrder, followStep, followWhy, installChecks, installInstalls, NEAREST, newInstallStep, newInstallWhy, noticeShows, releaseBuild, SCHEDULE_TICK, settleChannel, settlesByAsking, START_WAIT, switchOffer, unsettledWords, versionLine, type Channel, type ChannelAnswer, type CheckOutcome, type UpdateSettings } from "./core/updates";
 import { Job, JobError } from "./job.svelte";
 import { whenIdle } from "./pane.svelte";
 import { afterPaint } from "./ui/soon";
@@ -111,7 +111,7 @@ export class Updates {
         // hears back from the channels (`settle`). Saved settings keep theirs.
         const u = this.get?.();
         const checks = installChecks(i.install);
-        if (u && !settlesByAsking(i.version, checks) && settleChannel(u, i.version)) logLine("info", "updates", `${settledWho()}: on ${CHANNEL_LABEL[u.channel]}, ${buildNumber(i.version) == null ? "a local build" : "the channel this build was published to (this copy doesn't check for updates)"}`);
+        if (u && !settlesByAsking(i.version, checks) && settleChannel(u, i.version)) logLine("info", "updates", `${settledWho()}: on ${CHANNEL_LABEL[u.channel]}, ${!releaseBuild(i.version) ? "a local build" : "the channel this build was published to (this copy doesn't check for updates)"}`);
         if (!checks) return;
         // Not before the first frame, and not while the page is busy, so the start stays as quick;
         // but not held back for long either.
@@ -262,7 +262,8 @@ export class Updates {
         const nearest = await this.nearest(channel, known);
         if (this.get?.().channel !== channel) continue;
         this.outcome = { kind: "empty", channel, system: r.system, nearest, at };
-        return `${CHANNEL_LABEL[channel]} is empty`;
+        // The button's note: no more than this check found (`emptyWords`), within its sizer.
+        return "No build found";
       }
       this.outcome = { kind: r.state, channel, version: r.version, at };
       if (r.state === "newer") return `${r.version} is out`;
