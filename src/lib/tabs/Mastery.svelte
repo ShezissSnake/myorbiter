@@ -9,6 +9,7 @@
   import { effortOrder, masteryRows, type MasteryRow } from "../core/views";
   import { missingChip, missingChipTip, switchCounts, viewRows } from "./masteryList";
   import { METHOD_LABEL, rankLabel, rankThreshold } from "../core/acquire";
+  import { pointsText, pointsTitle } from "../core/masteryText";
   import { readyTag } from "../core/buildPlan";
   import Effort from "../ui/Effort.svelte";
   import GameIcon, { kindIcon } from "../ui/GameIcon.svelte";
@@ -186,7 +187,7 @@
   {/if}
 {/snippet}
 {#snippet effortCell(r: MasteryRow)}<span class="ecell"><Effort acq={r.acq} /></span>{/snippet}
-{#snippet pointsCell(r: MasteryRow)}<span class="pts"><GameIcon name="mastery" size={14} />{r.points.toLocaleString("en")}</span>{/snippet}
+{#snippet pointsCell(r: MasteryRow)}<span class="pts" title={r.estimated ? pointsTitle(r) : undefined}><GameIcon name="mastery" size={14} />{pointsText(r)}</span>{/snippet}
 {#snippet buyCell(r: MasteryRow)}{#if r.buyFor != null}<P v={r.buyFor} />{:else}<span class="dim" title={r.isPrime ? "No price for the parts you're missing" : "Only primes' parts are priced here"}>–</span>{/if}{/snippet}
 {#snippet howCell(r: MasteryRow)}
   <span class="how" title={r.acq.how}>
@@ -217,7 +218,7 @@
       {@const o = odds(r)}
       {#if o != null && o > 0}<span class="odds" title="Chance the relics you hold give every missing part, cracking each once">{pct(o)}</span>{/if}
       {#if r.buyFor != null}<span class="dim small">{o != null && o > 0 ? "or" : "parts"}</span><P v={r.buyFor} />{/if}
-      <span class="pts"><GameIcon name="mastery" size={13} />{r.points.toLocaleString("en")}</span>
+      <span class="pts" title={r.estimated ? pointsTitle(r) : undefined}><GameIcon name="mastery" size={13} />{pointsText(r)}</span>
     {/snippet}
   </ItemCard>
 {/snippet}

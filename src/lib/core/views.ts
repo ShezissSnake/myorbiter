@@ -431,6 +431,8 @@ export interface MasteryRow {
   acq: Acquisition;
   /** Mastery points at max rank. */
   points: number;
+  /** The points are a guess from the item's kind: the catalog doesn't list it yet (gear held that it lacks). */
+  estimated?: boolean;
   /** Primes: plat for the parts you're missing, at the daily median. */
   buyFor: number | null;
   /** Every part in hand: how easy building is now (null when not that far, or the recipes aren't read yet). */
@@ -580,6 +582,7 @@ function masteryRowsFresh(m: Model): MasteryRow[] {
       buildShort: "",
       buildNames: [],
       points: masteryPoints({ name: r.name, category: r.category === "frame" ? "Warframes" : r.category === "companion" ? "Pets" : "Primary" }),
+      estimated: true,
     });
   }
   return rows;

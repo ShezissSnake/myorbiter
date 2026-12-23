@@ -74,3 +74,26 @@ test("Mods' Spare copies counts the spares of tradable mods, whatever the filter
   assert.match(page, /const extras = \$derived\(modsSpareCopies\(all\)\)/);
   assert.doesNotMatch(page, /rows\.reduce\(\(n, r\) => n \+ r\.extras/);
 });
+
+// ---------------------------------------------------------------- Mastery: gear the catalog doesn't list
+import { buildModel } from "../src/lib/core/model";
+import { masteryRows } from "../src/lib/core/views";
+import { pointsText } from "../src/lib/core/masteryText";
+import type { Bundle, CatalogItem, InventoryRow } from "../src/lib/core/types";
+
+const inv = (item_id: string, name: string, category: string, quantity: number): InventoryRow => ({ item_id, name, category, quantity, mastered: false, image_name: null, rank: null, max_rank: null });
+const bundleOf = (inventory: InventoryRow[], catalog: CatalogItem[] = []) => ({ observed_at: 1_700_000_000, inventory, catalog, relics: [], prices: { prices: {}, max_rank_prices: {} } }) as unknown as Bundle;
+
+test("gear the catalog doesn't list shows its mastery points as an estimate; listed gear doesn't", () => {
+  const listed = { uniqueName: "/Lotus/Weapons/Tenno/Rifle/ListedRifle", name: "Listed Rifle", category: "Primary", type: "Rifle", masterable: true } as CatalogItem;
+  const held = [inv("/Lotus/Weapons/Tenno/Rifle/BrandNewRifle", "Brand New Rifle", "weapon", 1), inv("/Lotus/Powersuits/NewFrame/NewFrameSuit", "New Frame", "frame", 1), inv(listed.uniqueName, "Listed Rifle", "weapon", 1)];
+  const rows = new Map(masteryRows(buildModel(bundleOf(held, [listed]))).map((r) => [r.name, r]));
+  assert.equal(rows.get("Brand New Rifle")?.estimated, true);
+  assert.equal(rows.get("New Frame")?.estimated, true);
+  assert.equal(rows.get("Brand New Rifle")?.points, 3000, "the numbers themselves are unchanged");
+  assert.equal(rows.get("New Frame")?.points, 6000);
+  assert.notEqual(rows.get("Listed Rifle")?.estimated, true, "the catalog gives its own");
+  assert.equal(pointsText(rows.get("Brand New Rifle")!), "≈ 3,000");
+  assert.equal(pointsText(rows.get("Listed Rifle")!), "3,000");
+  assert.match(src("src/lib/tabs/Mastery.svelte"), /pointsText\(r\)/);
+});
