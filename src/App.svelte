@@ -447,7 +447,7 @@
   let showNews = $state(false);
   /** Ctrl+K: find anything by name (ui/Lookup.svelte). */
   let showLookup = $state(false);
-  const news = whatsNewOnce(() => settings.newsSeen, () => (showNews = true));
+  const news = whatsNewOnce(() => settings.newsSeen, () => (showNews = true), () => wizard != null);
   let defaultDir = $state("");
   let stamp = 0;
   let mission = $state.raw<MissionState | null>(null);
@@ -3198,7 +3198,8 @@
       // The setup's other steps, over the start that goes on behind them: TennoScope starts as
       // answered, and the setup page's waits begin once the setup closes.
       if (wizardDue) wizard = { from: openAt(askedNow), rerun: false };
-      // What's New, if there's an update not seen: after the first start's question, not over it.
+      // What's New, if there's an update not seen: after the first start's question, not over it,
+      // and on a new install once the setup has closed (held while `wizard` is open).
       news.ready();
       // Awaited: whether TennoScope runs here at all decides what an empty folder means.
       await ts.check(true);

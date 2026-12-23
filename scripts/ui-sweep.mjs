@@ -1473,7 +1473,7 @@ async function setupFocus(p, size, view) {
 
 /**
  * The setup (SetupWizard.svelte), in a new install's state: the first start's question as step 1,
- * the four steps, the sign-in step signed out and still looking, What's New with it, a run again
+ * the four steps, the sign-in step signed out and still looking, What's New held until it closes, a run again
  * from Settings with automatic actions on and Use defaults on step 3, and Esc. `keys` adds the
  * sign-in step's own focus walk (the clipping walk at every size does it; the keyboard walk's
  * `look` already tabs through each view).
@@ -1542,19 +1542,20 @@ async function setupStops(size, lookAt, keys) {
   await pause(q, 700);
   if (await q.locator(SETUP).count()) setupFindings.push(`${at} Setup: Esc didn't close it`);
   await q.close();
-  // 3. What's New not seen yet, on a new install's start: which one is drawn on top.
+  // 3. What's New not seen yet, on a new install's start: held while the setup is open, and opened
+  // once it closes (newsOnce.svelte.ts's `held`).
+  const NEWS_UP = "[role=dialog][aria-labelledby='upd-title'][aria-modal='true']";
   const n = await open(size, { setup: { fresh: true, news: true } });
   await pause(n, 1000);
-  const top = await n.evaluate((sel) => {
+  const top = await n.evaluate(({ sel, news }) => {
     const el = document.elementFromPoint(innerWidth / 2, innerHeight / 2);
-    const setupUp = !!document.querySelector(sel);
-    const newsUp = !!document.querySelector('[aria-modal="true"]:not(' + sel + ")");
-    return { setupUp, newsUp, top: el?.closest(sel) ? "the setup" : el?.closest('[aria-modal="true"]') ? `${el.closest('[aria-modal="true"]').getAttribute("aria-label") ?? "another dialog"}` : "neither" };
-  }, SETUP);
+    return { setupUp: !!document.querySelector(sel), newsUp: !!document.querySelector(news), top: el?.closest(sel) ? "the setup" : el?.closest(news) ? "What's New" : "neither" };
+  }, { sel: SETUP, news: NEWS_UP });
   setupNotes.push(`${at}: setup ${top.setupUp ? "open" : "not open"}, What's New ${top.newsUp ? "open" : "not open"}, on top: ${top.top}`);
   if (!top.setupUp) setupFindings.push(`${at} Setup with What's New: the setup isn't open`);
-  // The keyboard with both open: Tab goes through the one drawn on top, never the one under it.
-  if (keys && top.setupUp && top.newsUp) {
+  if (top.newsUp) setupFindings.push(`${at} Setup with What's New: What's New is open under the setup, not held until it closes`);
+  // The keyboard: Tab stays in the setup, with nothing under it holding the focus.
+  if (keys && top.setupUp) {
     for (let i = 0; i < 4; i++) {
       await n.keyboard.press("Tab");
       const where = await n.evaluate((sel) => {
@@ -1563,13 +1564,21 @@ async function setupStops(size, lookAt, keys) {
         return el.closest(sel) ? "" : `${el.tagName.toLowerCase()}${typeof el.className === "string" && el.className ? `.${el.className.split(/\s+/).filter((c) => c && !c.startsWith("svelte-")).slice(0, 2).join(".")}` : ""} in ${el.closest('[aria-modal="true"]')?.getAttribute("aria-label") ?? "the page"}`;
       }, SETUP);
       if (where) {
-        keyFindings.push({ size: at, view: "Setup with What's New", element: where, reason: "focus is under the setup, drawn on top (What's New's trap holds it)" });
+        keyFindings.push({ size: at, view: "Setup with What's New held", element: where, reason: "focus is outside the setup, drawn on top" });
         break;
       }
     }
     await n.evaluate(() => document.activeElement?.blur?.());
   }
-  await look(n, size, "Setup with What's New");
+  await look(n, size, "Setup with What's New held");
+  // Esc closes the setup: What's New opens then, once.
+  await n.keyboard.press("Escape");
+  await pause(n, 1500);
+  const after = await n.evaluate(({ sel, news }) => ({ setupUp: !!document.querySelector(sel), newsUp: !!document.querySelector(news) }), { sel: SETUP, news: NEWS_UP });
+  setupNotes.push(`${at}: after Esc, setup ${after.setupUp ? "open" : "not open"}, What's New ${after.newsUp ? "open" : "not open"}`);
+  if (after.setupUp) setupFindings.push(`${at} Setup with What's New: Esc didn't close the setup`);
+  else if (!after.newsUp) setupFindings.push(`${at} Setup with What's New: What's New didn't open once the setup closed`);
+  else await look(n, size, "What's New once the setup closed");
   await n.close();
   // 4. Run again from Settings, two automatic actions on: Use defaults on step 3 switches them off and says so.
   const r = await open(size, { setup: { autoOn: true } });
