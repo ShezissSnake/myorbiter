@@ -2355,4 +2355,26 @@ mod tests {
             assert_eq!(snapshot(&old), old_before, "{tag}");
         }
     }
+
+    #[cfg(unix)]
+    #[test]
+    fn unreadable_real_paths_clear_nothing_beside_a_new_folder_elsewhere_than_the_old_one() {
+        // Root searches every folder, so the closed one wouldn't refuse it.
+        if is_root() {
+            return;
+        }
+        // A real old folder, but the new folder's parent is a link into it, so the leftovers beside
+        // the new folder do lie inside the old one: only one in the same parent proves they don't.
+        let t = Temp::new("unknown-other-parent");
+        let old = fill_old(&t.0);
+        fs::create_dir_all(old.join("inner")).unwrap();
+        let link = t.0.join("link");
+        std::os::unix::fs::symlink(old.join("inner"), &link).unwrap();
+        let (new, closed) = linked_into_a_folder_to_close(&t, &link);
+        let before = snapshot(&old);
+        let (r, _, found) = start_while_closed(&old, &new, &closed);
+        assert_eq!(found, Some(Overlap::Unknown));
+        assert_eq!(snapshot(&old), before, "the old folder's real tree changed; the start gave {r:?}");
+        assert_eq!(r.unwrap(), Moved::LeftInUse);
+    }
 }
