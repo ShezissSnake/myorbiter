@@ -151,6 +151,9 @@ export interface SpareOptions {
   minPrice: number;
 }
 
+/** Vosfor worth less than this in platinum shows as "≈ 0p" (Arcanes rounds to whole platinum), and counts as nothing. */
+const SHOWN_AS_NOTHING = 0.5;
+
 /** These trades (one per maxed copy, one for the loose copies) would go within a week at this rate. */
 const sellsSoon = (perDay: number | null | undefined, trades: number) => trades <= (perDay ?? 0) * 7;
 
@@ -189,18 +192,18 @@ export function spareArcanes(m: Model, rows: ArcaneRow[], perVosfor: number, opt
       if (vosfor == null) continue;
       verdict = "dissolve";
       why = `Sells for under ${opts.minPrice}p a trade`;
-    } else if (dissolvePlat != null && dissolvePlat > 0 && (r.tradesPerDay ?? 0) < SELLS_DAILY && !(sellsSoon(r.tradesPerDay, maxed + (unranked ? 1 : 0)) && sellPlat >= 2 * dissolvePlat)) {
+    } else if (dissolvePlat != null && dissolvePlat >= SHOWN_AS_NOTHING && (r.tradesPerDay ?? 0) < SELLS_DAILY && !(sellsSoon(r.tradesPerDay, maxed + (unranked ? 1 : 0)) && sellPlat >= 2 * dissolvePlat)) {
       // A slow seller goes for Vosfor, unless it would still sell within the week for at least
       // twice what its Vosfor is worth (two maxed Virtuos Trojans: 120p against 17p). Only for
-      // Vosfor worth more than 0p: when there's none to get, or the packs hold nothing the player
-      // still collects, a slow sale still beats it.
+      // Vosfor that shows as something: when there's none to get, the packs hold nothing the player
+      // still collects, or it shows as "≈ 0p", a slow sale still beats it.
       verdict = "dissolve";
       why = `Trades under ${SELLS_DAILY} times a day: Vosfor is the sure thing`;
     } else if (dissolvePlat != null && dissolvePlat > sellPlat) {
       verdict = "dissolve";
       why = opts.lens === "need" ? "Worth more as packs toward arcanes you're collecting" : "Worth more as Vosfor packs";
     } else if (vosfor == null) why = "Can't be dissolved";
-    else why = (r.tradesPerDay ?? 0) < SELLS_DAILY ? "Sells slowly, but for well over what its Vosfor is worth" : "Sells for more than its Vosfor is worth";
+    else why = r.tradesPerDay != null && r.tradesPerDay < SELLS_DAILY ? "Sells slowly, but for well over what its Vosfor is worth" : "Sells for more than its Vosfor is worth";
     out.push({ row: r, maxed, unranked, sellPlat, each, vosfor, dissolvePlat, verdict, why });
   }
   return out;
