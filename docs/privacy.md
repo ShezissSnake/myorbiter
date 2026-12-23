@@ -742,9 +742,10 @@ by you, and offers it to the desktop again the next time *Allow screen capture* 
   it points). On Linux, an empty new folder that is a link isn't copied into: that start's copy
   fails, with nothing changed, and the log says so. An old folder that is a link to the new one, or
   lies inside it or holds it or the place where it goes, is never copied: both are left as they are. A
-  start stopped midway can leave a temporary copy, `dev.myorbiter.app.partial-<number>`, or a folder
-  set aside with its sign-in and webhook address still in it. A later start removes the first and
-  takes those out of the second, but only where they can't be part of the old folder. They stay as
+  start stopped midway can leave a temporary copy, `dev.myorbiter.app.partial-<number>` (sometimes
+  with a second number), or a folder set aside with its sign-in and webhook address still in it. A
+  later start that could take both lock files (below) removes the first and takes those out of the
+  second, but only where they can't be part of the old folder. They stay as
   they are, with what they hold, beside such a pair that is never copied, where the old folder is a
   link to one of them or into it, and where the old folder is a link and a real path can't be read.
   The old folders are only read, never changed or removed. Two empty lock files beside the config
