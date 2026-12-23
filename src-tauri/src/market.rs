@@ -166,7 +166,7 @@ const CONTRACT_SENT_WINDOW: Duration = Duration::from_secs(60);
 
 /// Whether a request is a contract request, by its path.
 fn is_contract(url: &str) -> bool {
-    log_path(url).contains("/auctions")
+    path_of(url).contains("/auctions")
 }
 
 /// The contract requests of the last minute, by when each went or is due to go, oldest first. A
@@ -333,11 +333,16 @@ fn with_retries<T>(mut once: impl FnMut() -> Result<T, MarketError>) -> Result<T
     }
 }
 
-/// A request's path for the log: "/v2/order/abc", without the host, and without the player a
-/// per-player route names: "/v1/profile/[player]/review", "/v2/user/[player]" ("/v1/profile/auctions"
-/// is your own, and stays).
+/// A request's path: "/v2/order/abc", without the host.
+fn path_of(url: &str) -> &str {
+    url.split_once("warframe.market").map_or(url, |(_, rest)| rest)
+}
+
+/// A request's path for the log, without the player a per-player route names:
+/// "/v1/profile/[player]/review", "/v2/user/[player]" ("/v1/profile/auctions" is your own, and
+/// stays).
 fn log_path(url: &str) -> String {
-    let path = url.split_once("warframe.market").map_or(url, |(_, rest)| rest);
+    let path = path_of(url);
     for (route, last) in [("/profile/", false), ("/user/", true)] {
         let Some(at) = path.find(route) else { continue };
         let from = at + route.len();
@@ -356,6 +361,8 @@ fn unreachable(e: &ureq::Error) -> MarketError {
     let text = e.to_string();
     let text = match e {
         ureq::Error::Transport(t) => t.url().and_then(|u| text.strip_prefix(&format!("{u}: "))).unwrap_or(&text).to_string(),
+        // Not reached from `send_once`, which answers every status before; its text names the
+        // address too.
         ureq::Error::Status(code, _) => format!("status code {code}"),
     };
     MarketError::Unreachable(text)
@@ -1634,6 +1641,8 @@ mod tests {
         assert_eq!(log_path(&format!("{V2}/orders/item/mesa_prime_set")), "/v2/orders/item/mesa_prime_set");
         assert_eq!(log_path(&format!("{V1}/items/mesa_prime_set/statistics")), "/v1/items/mesa_prime_set/statistics");
         assert!(super::is_contract(&format!("{V1}/profile/auctions")));
+        // Pacing goes by the path as sent, not as logged.
+        assert!(super::is_contract(&format!("{V2}/user/auctions_fan")));
     }
 
     #[test]
