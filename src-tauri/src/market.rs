@@ -637,8 +637,14 @@ impl Client {
     /// One call with the current token if `auth`. A renewed token in the reply replaces the one
     /// used, unless you signed out (or in again) while the call was out.
     fn call(&self, method: &str, url: &str, body: Option<&Value>, auth: bool) -> Result<Value, MarketError> {
+        self.call_on(method, url, body, auth, None)
+    }
+
+    /// `call` for a change already asked on a platform (`on`), so a second try names that one too
+    /// (`create`'s fill-in); None: the platform in use when the change is asked (`send`).
+    fn call_on(&self, method: &str, url: &str, body: Option<&Value>, auth: bool, on: Option<&'static str>) -> Result<Value, MarketError> {
         let token = if auth { Some(self.current().ok_or(MarketError::NotLinked)?) } else { None };
-        let (value, renewed) = self.send(method, url, body, token.as_deref())?;
+        let (value, renewed) = self.send(method, url, body, token.as_deref(), on)?;
         if let (Some(used), Some(renewed)) = (token, renewed) {
             self.renew(&used, renewed);
         }
@@ -660,7 +666,7 @@ impl Client {
     /// One request; `token` signs it. Returns the reply and any renewed token it carried. A read
     /// warframe.market turns away for going too fast is tried again after the wait it asked for
     /// (with_retries); a change isn't: it may have gone through.
-    fn send(&self, method: &str, url: &str, body: Option<&Value>, token: Option<&str>) -> Result<(Value, Option<String>), MarketError> {
+    fn send(&self, method: &str, url: &str, body: Option<&Value>, token: Option<&str>, asked_on: Option<&'static str>) -> Result<(Value, Option<String>), MarketError> {
         let contract = is_contract(url);
         let result = if method == "GET" {
             with_retries(|| {
@@ -670,9 +676,9 @@ impl Client {
                 self.send_once(method, url, body, token, None)
             })
         } else {
-            // A change names the platform it was asked on, read now, before it waits: switching
+            // A change names the platform it was asked on (given, or read now, before it waits): switching
             // platform while it waits for its turn doesn't move it to the other platform's market.
-            let on = platform();
+            let on = asked_on.unwrap_or_else(platform);
             // A change waits for warframe.market's deadline like a read (or isn't sent, deferred),
             // but is sent once: turned away, it isn't tried again on its own.
             write_turn();
@@ -779,7 +785,7 @@ impl Client {
         if token.is_empty() {
             return Err(MarketError::Rejected("empty token".into()));
         }
-        let (v, renewed) = self.send("GET", &format!("{V2}/me"), None, Some(&token))?;
+        let (v, renewed) = self.send("GET", &format!("{V2}/me"), None, Some(&token), None)?;
         let profile = profile_of(v)?;
         self.keep(renewed.unwrap_or(token))?;
         Ok(profile)
@@ -944,9 +950,11 @@ impl Client {
         // bulk-tradable items (arcanes, Ayatan sculptures) how many go per trade, Ayatan
         // sculptures how many stars are socketed. Add what it asks for and try again; a
         // sculpture can ask for both at once, or one after the other.
+        // Every try names the platform the listing was asked on, read once, here.
+        let on = platform();
         let mut tries = 0;
         let v = loop {
-            match self.call("POST", &url, Some(&body), true) {
+            match self.call_on("POST", &url, Some(&body), true, Some(on)) {
                 Err(MarketError::Rejected(why)) if tries < 2 && fill_required(&mut body, &why) => tries += 1,
                 other => break other?,
             }
@@ -1827,6 +1835,52 @@ mod tests {
     }
 
     #[test]
+    fn an_arcane_listed_while_waiting_for_its_turn_is_tried_again_on_the_platform_it_was_listed_on() {
+        let _one = PLATFORM_TEST.lock().unwrap_or_else(|e| e.into_inner());
+        let _back = BackToPc;
+        set_platform("pc").unwrap();
+        let client = std::sync::Arc::new(Client::offline());
+        *client.token.lock().unwrap() = Some("example-token".into());
+        let asked = Instant::now();
+        // The turn is held, as by a request going out: the listing waits for it in wait_turn.
+        let turn = LAST_CALL.lock().unwrap_or_else(|e| e.into_inner());
+        let sender = {
+            let client = client.clone();
+            std::thread::spawn(move || {
+                let named = std::sync::Arc::new(Mutex::new(Vec::<Option<String>>::new()));
+                let seen = named.clone();
+                STAND_IN_SEND.with(|s| {
+                    *s.borrow_mut() = Some(Box::new(move |req: &ureq::Request| {
+                        let mut seen = seen.lock().unwrap();
+                        seen.push(req.header("Platform").map(str::to_string));
+                        if seen.len() == 1 {
+                            // An arcane is traded in bulk: warframe.market asks how many go per trade.
+                            return Err(MarketError::Rejected(r#"400 {"error":{"inputs":{"perTrade":"app.field.required"}}}"#.into()));
+                        }
+                        Ok((serde_json::json!({ "data": { "id": "5dbe9b097ea27b0ffe3ca26c" } }), None))
+                    }))
+                });
+                let new = NewOrder { item_id: "5dbe9b097ea27b0ffe3ca26d".into(), platinum: 20, quantity: 1, rank: Some(0), subtype: None, visible: true, kind: None };
+                let made = client.create(&new);
+                let named = named.lock().unwrap().clone();
+                (made.map(|o| o.id), named)
+            })
+        };
+        // Queued: it was counted as a change, and now waits for the turn.
+        let queued_by = Instant::now() + Duration::from_secs(10);
+        while !WRITES.lock().unwrap_or_else(|e| e.into_inner()).back().is_some_and(|t| *t >= asked) {
+            assert!(Instant::now() < queued_by, "the listing never reached the queue");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        // The player switches platform while it waits.
+        set_platform("xbox").unwrap();
+        drop(turn);
+        let (made, named) = sender.join().unwrap();
+        assert_eq!(made.unwrap(), "5dbe9b097ea27b0ffe3ca26c");
+        assert_eq!(named, [Some("pc".to_string()), Some("pc".to_string())], "both tries name the platform it was listed on");
+    }
+
+    #[test]
     fn platform_is_one_warframe_market_knows() {
         let _one = PLATFORM_TEST.lock().unwrap_or_else(|e| e.into_inner());
         let _back = BackToPc;
@@ -1939,7 +1993,7 @@ mod tests {
         for method in ["GET", "PATCH"] {
             let (addr, served) = crate::test_http::serve_once("{}");
             let body = (method != "GET").then(|| serde_json::json!({ "platinum": 7 }));
-            client.send(method, &format!("{addr}/v2/order/abc"), body.as_ref(), Some("token")).expect("answered");
+            client.send(method, &format!("{addr}/v2/order/abc"), body.as_ref(), Some("token"), None).expect("answered");
             let head = served.join().unwrap();
             assert!(head.starts_with(&format!("{method} /v2/order/abc ")), "{head}");
             assert_eq!(crate::test_http::header(&head, "user-agent"), ua, "{method}: {head}");
