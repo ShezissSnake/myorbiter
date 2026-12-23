@@ -182,7 +182,14 @@ one gate in `market.rs`; the sockets use `market::socket_request` and `presence:
 that the game log shows marks its listing sold and logs the sale (`autoTrades`, off unless the
 player turns it on); a riven given in one is looked at on its own (`core/rivenSold.ts`, in
 `App.svelte`): its auction is closed through `rivenStore.closeIfStill` when sure, and otherwise
-the player is told (`ui/RivenSoldBand.svelte` on Orders and Rivens). A Sold clicked on Orders waits
+the player is told (`ui/RivenSoldBand.svelte` on Orders and Rivens). A trade's sale is logged with
+its marking pending (`unmarked.pending`) before the close goes, and given what the close did once
+warframe.market answers: marked, still listed when it was refused or not sent, or unclear when no
+answer says (`soldFailure`), with the listing's copies as it went; a pending one left by a quit is
+told at the next start and becomes unclear (`pendingAtStart`). "Yes, that sale" on an unclear one
+waits for the next read of the listings and sends only the copies its fall doesn't account for
+(`unclearWent`, `markTradeSale` in `core/soldMarks.ts`). A trade's platinum is shared out in whole
+platinum that adds up to what was received (`shareOut`, `linePriced`). A Sold clicked on Orders waits
 4 s with Undo (`soldWait.svelte.ts`); quitting, the window's X, Reload the window and Update and
 restart send a waiting one first and wait a moment for warframe.market's answer (`beforeLeaving`
 and `beforeUpdating` in `backend.ts`; a Sold or Undo removal clicked while leaving is made at once,
@@ -468,7 +475,8 @@ decides whether copies go up on warframe.market, at what price, and whether a sa
   shown, in which order, and what is saved); `core/hideUnder.ts` (Orders' Hide under a price: which
   listings one press hides, and which of them the press that shows them again may show);
   `core/trades.ts`, `core/sameSale.ts`,
-  `core/soldMarks.ts` (marking and logging sales).
+  `core/soldMarks.ts` (marking and logging sales), `core/rankRepair.ts` (a sale's rank filled in
+  from the log), `core/repRetry.ts` (when automatic +rep that failed is tried again).
 - The store that sends: `marketStore.svelte.ts` (`allowed` before each listing); only it calls
   `market.create`, `update`, `remove` and `close`. Riven auctions are put up and repriced by
   hand only, in `rivenStore.svelte.ts`, with its own check against a second auction of the same

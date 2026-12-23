@@ -67,6 +67,8 @@ ${line(/^ {2}let repRunning = false;$/m)}
 ${line(/^ {2}let repAgain = false;$/m)}
 ${piece("  async function runAutoRep() {", "\n  }\n")}
 ${piece("  async function autoRepOnce() {", "\n  }\n")}
+${line(/^ {2}const repWhyLogged = .*$/m)}
+${piece("  function repFailureLogged(", "\n  }\n")}
 ${piece("  function markRep(", "\n  }\n")}
 ${line(/^ {2}const givenFor = .*$/m)}
 ${piece("  function repShown(", "\n  }\n")}

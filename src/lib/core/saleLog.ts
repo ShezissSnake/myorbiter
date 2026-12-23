@@ -35,6 +35,21 @@ export function salesOf(raw: unknown): Sale[] {
     if (l !== undefined && !(obj(l) && typeof l.listing === "string" && Number.isInteger(l.count) && (l.count as number) >= 1 && fine(l.at))) delete s.lowered;
     const u = s.unmarked as unknown;
     if (u !== undefined && !(obj(u) && (u.listing === null || typeof u.listing === "string") && (u.subtype === undefined || typeof u.subtype === "string") && Number.isInteger(u.count) && (u.count as number) >= 1 && fine(u.at))) delete s.unmarked;
+    else if (obj(u)) {
+      // A marking that may have gone through: kept only whole, with the listing it was sent to. A
+      // damaged one reads as unclear with nothing to measure by (`from` 0: "that sale" finds no
+      // fall and sends nothing it can't account for, unclearWent), never as plainly not marked.
+      const c = u.unclear;
+      const bad = c !== undefined && !(obj(c) && Number.isInteger(c.from) && (c.from as number) >= 0 && fine(c.at));
+      const next = { ...(u as NonNullable<Sale["unmarked"]>) };
+      if (bad) next.unclear = { from: 0, at: next.at };
+      if (u.pending !== undefined && u.pending !== true) delete next.pending;
+      if ((next.unclear || next.pending) && typeof next.listing !== "string") {
+        delete next.unclear;
+        delete next.pending;
+      }
+      s.unmarked = next;
+    }
     out.push(s);
   }
   return out;
