@@ -194,10 +194,14 @@ fn start_pair(old: &Path, new: &Path, may: May) -> io::Result<Moved> {
     start_pair_noting(old, new, may, &mut None)
 }
 
+/// How long a start waits before it looks at a pair of folders again, after a copy that failed or
+/// a real path that couldn't be read (twice at most, `start_pair_pausing`).
+const LOOK_PAUSE: Duration = Duration::from_millis(500);
+
 /// What one start does to one pair of folders, once `run` has decided what it may do (`SetAside`
 /// or `CopyOnly`). `overlap` is set when the pair is left because of where the folders lie.
 fn start_pair_noting(old: &Path, new: &Path, may: May, overlap: &mut Option<Overlap>) -> io::Result<Moved> {
-    start_pair_pausing(old, new, may, overlap, &mut || std::thread::sleep(Duration::from_millis(500)))
+    start_pair_pausing(old, new, may, overlap, &mut || std::thread::sleep(LOOK_PAUSE))
 }
 
 /// `start_pair_noting` with the pause between two looks taken from `pause`, which the tests replace
