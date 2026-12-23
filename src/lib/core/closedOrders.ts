@@ -21,9 +21,13 @@ const SAME_SALE_MS = 6 * 3_600_000;
 
 /**
  * Your closed sell orders that the sale log doesn't have yet. A sale already logged for the same
- * item (and rank) within six hours is the same sale (one of the same quantity first, then the
- * nearest): it gets the order's id, so it's never imported twice, and keeps the platinum you
- * actually got.
+ * item (and rank) within six hours is the same sale: it gets the order's id, so it's never
+ * imported twice, and keeps the platinum you actually got. An order takes the logged sales it
+ * covers, in three passes over all the orders: two or more unmatched sales of one trade, item, rank
+ * and time whose copies add up to the order's (core/trades.ts › linePriced logs a line as two
+ * sales a platinum apart); then one sale of the order's quantity; then the nearest sale left. Only
+ * the sales an order covers get its id, so two lines of one trade (two refinements of a relic) or
+ * a line closed in two orders keep one id each.
  *
  * A part's closed order that no sale of that part takes (orders of a sale's own quantity are
  * placed first) is matched to a set sale, the nearest first, when: the order has no rank (a
@@ -75,15 +79,39 @@ export function importClosed(sales: Sale[], closed: ClosedOrder[], setParts: (se
   let added = 0;
   let matched = 0;
   const addedSales: Sale[] = [];
-  // Two passes: orders that match a logged sale of the same quantity take theirs first, so a sale
-  // of 1 logged after a trade isn't taken by 2 marked sold on the website the same day. Then the
-  // rest, by the nearest logged sale left.
+  // A trade's sales of one item, rank and time (a line logged as two sales, or two refinements of
+  // a relic), by trade.
+  const groups = new Map<string, Sale[]>();
+  for (const s of out) {
+    if (s.trade == null) continue;
+    const k = `${s.trade}|${s.item.toLowerCase()}|${s.rank ?? ""}|${s.at}`;
+    groups.set(k, [...(groups.get(k) ?? []), s]);
+  }
+  const near = (c: ClosedOrder, s: Sale, at: number) => s.item.toLowerCase() === c.name.toLowerCase() && (c.rank == null || s.rank == null || s.rank === c.rank) && Math.abs(s.at - at) < SAME_SALE_MS;
+  // Three passes, each over every order the one before left: an order whose copies are a trade's
+  // unmatched sales of one item together takes them all, so a website sale of 1 isn't taken by the
+  // 1-copy sale of a line of 3 logged as 2 and 1. Then orders that match an unmatched sale of the
+  // same quantity, so a sale of 1 logged after a trade isn't taken by 2 marked sold on the website
+  // the same day. Then the rest, by the nearest unmatched sale.
+  const single: { c: ClosedOrder; at: number }[] = [];
+  for (const f of fresh) {
+    const { c, at } = f;
+    const group = [...groups.values()]
+      .map((g) => g.filter((s) => !s.wfm))
+      .filter((g) => g.length > 1 && near(c, g[0], at) && g.reduce((n, s) => n + s.quantity, 0) === Math.max(1, c.quantity))
+      .sort((a, b) => Math.abs(a[0].at - at) - Math.abs(b[0].at - at))[0];
+    if (!group) single.push(f);
+    else {
+      for (const s of group) s.wfm = c.id;
+      matched++;
+    }
+  }
   const left: { c: ClosedOrder; at: number }[] = [];
   for (const exact of [true, false]) {
-    for (const f of exact ? fresh : left) {
+    for (const f of exact ? single : left) {
       const { c, at } = f;
       const same = out
-        .filter((s) => !s.wfm && s.item.toLowerCase() === c.name.toLowerCase() && (c.rank == null || s.rank == null || s.rank === c.rank) && Math.abs(s.at - at) < SAME_SALE_MS && (!exact || s.quantity === Math.max(1, c.quantity)))
+        .filter((s) => !s.wfm && near(c, s, at) && (!exact || s.quantity === Math.max(1, c.quantity)))
         .sort((a, b) => Math.abs(a.at - at) - Math.abs(b.at - at))[0];
       const name = saleName(c.name);
       const set = same || exact || c.rank != null ? null : out
