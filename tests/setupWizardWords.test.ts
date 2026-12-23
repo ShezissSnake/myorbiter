@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { defaultMarketSettings } from "../src/lib/backend";
-import { autoIntro, autoKeys, autoOn, defaultsNotice, marketTitles, setAuto, signInState, switchedOffBy, useDefaults, type SignInState } from "../src/lib/core/setupWizard";
+import { autoIntro, autoKeys, defaultsTitle, autoOn, defaultsNotice, marketTitles, setAuto, signInState, switchedOffBy, useDefaults, type SignInState } from "../src/lib/core/setupWizard";
 
 const root = join(import.meta.dirname, "..");
 const src = (f: string) => readFileSync(join(root, f), "utf8");
@@ -93,4 +93,21 @@ test("on a console, what Use defaults says it switched off names only the two sw
   const pc = defaultMarketSettings();
   for (const k of autoKeys(false)) setAuto(pc, k, true);
   assert.deepEqual(switchedOffBy("auto", pc), autoKeys(false));
+});
+
+test("Use defaults' tooltip on steps 1 and 4 names Full mode and TennoScope's start only where the step shows them", () => {
+  // A console or macOS: no Full mode on step 1, no "Start TennoScope with MyOrbiter" on step 4.
+  assert.doesNotMatch(defaultsTitle("access", true), /Full mode/);
+  assert.doesNotMatch(defaultsTitle("basics", true), /TennoScope/);
+  assert.match(defaultsTitle("basics", true), /notifications pop up unless you turned them off, and the update channel stays as it is/);
+  // A PC with TennoScope: as before.
+  assert.match(defaultsTitle("access", false), /Leave Full mode as it is and go on/);
+  assert.match(defaultsTitle("basics", false), /TennoScope starts with MyOrbiter/);
+  for (const t of [true, false]) {
+    assert.equal(defaultsTitle("auto", t), "Every automatic action off, as for a new install, and go on");
+    assert.equal(defaultsTitle("market", t), marketTitles("none").defaults);
+  }
+  // The dialog asks with its own platform: noTennoScope is a console or macOS.
+  assert.match(wizard, /title=\{step === "market" \? titles\.defaults : defaultsTitle\(step, noTennoScope\)\}/);
+  assert.match(wizard, /const noTennoScope = \$derived\(console \|\| mac\);/);
 });

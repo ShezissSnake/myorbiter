@@ -112,13 +112,25 @@ export function marketTitles(s: SignInState): { next: string; defaults: string }
   }
 }
 
-/** Use defaults' tooltip on each step: what it does there, in a line. */
-export const DEFAULTS_TITLE: Record<WizardStep, string> = {
-  access: "Leave Full mode as it is and go on (it is off for a new install; it changes only by its own button, beside its warning)",
-  market: marketTitles("none").defaults,
-  auto: "Every automatic action off, as for a new install, and go on",
-  basics: "Keep these as they are and finish: TennoScope starts with MyOrbiter and notifications pop up unless you turned them off, and the update channel stays as it is",
-};
+/**
+ * Use defaults' tooltip on each step: what it does there, in a line. `noTennoScope`: a console or
+ * macOS, where step 1 has no Full mode and step 4 no "Start TennoScope with MyOrbiter". Step 2's
+ * follows the sign-in's state in the dialog (`marketTitles`); this is its word with none.
+ */
+export function defaultsTitle(step: WizardStep, noTennoScope: boolean): string {
+  switch (step) {
+    case "access":
+      return noTennoScope ? "Nothing to set on this step: go on" : "Leave Full mode as it is and go on (it is off for a new install; it changes only by its own button, beside its warning)";
+    case "market":
+      return marketTitles("none").defaults;
+    case "auto":
+      return "Every automatic action off, as for a new install, and go on";
+    case "basics":
+      return noTennoScope
+        ? "Keep these as they are and finish: notifications pop up unless you turned them off, and the update channel stays as it is"
+        : "Keep these as they are and finish: TennoScope starts with MyOrbiter and notifications pop up unless you turned them off, and the update channel stays as it is";
+  }
+}
 
 /** The basics' defaults, as a new install has them (for the test, and the step's words). */
 export const basicsDefaults = () => ({ launch: defaultSettings().tennoscope.launch, toasts: defaultNotifyOptions().toasts, desktop: defaultNotifyOptions().desktop });
