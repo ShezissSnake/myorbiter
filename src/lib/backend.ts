@@ -1260,20 +1260,29 @@ export function lightSettings(s: Settings) {
 }
 
 /**
- * Puts the settings back together from their serialized parts. `kept`: each long log as last read
- * back from its text, read back again only once its text changed. A save follows every change (a
- * page switch saves the page), and reading every log back each time made thousands of objects
- * per switch for the garbage collector. What's read back is only serialized, never changed.
+ * Serialized settings without any half of a surrogate pair (an emoji cut in two): no character at
+ * all, and the app's JSON reader refuses the whole save over one. JSON.stringify writes such a half
+ * as an escape and a whole pair as itself; every escape is stepped over, so `\\ud83d` typed out as
+ * text stays.
+ */
+const wholeText = (json: string) => (json.includes("\\ud") ? json.replace(/\\(?:ud[89a-f][0-9a-f]{2}|.)/g, (e) => (e.length > 2 ? "" : e)) : json);
+
+/**
+ * Puts the settings back together from their serialized parts, without any half an emoji in them
+ * (wholeText), so one such text never stops the settings from being saved. `kept`: each long log as
+ * last read back from its text, read back again only once its text changed. A save follows every
+ * change (a page switch saves the page), and reading every log back each time made thousands of
+ * objects per switch for the garbage collector. What's read back is only serialized, never changed.
  */
 export function joinSettings(light: string, heavy: Partial<Record<HeavyKey, string>>, kept?: Map<HeavyKey, { text: string; value: unknown }>): Settings {
-  const s = JSON.parse(light) as Record<string, Record<string, unknown>>;
+  const s = JSON.parse(wholeText(light)) as Record<string, Record<string, unknown>>;
   for (const [a, b] of HEAVY_SETTINGS) {
     const key: HeavyKey = `${a}.${b}`;
     const text = heavy[key];
     if (text === undefined) continue;
     let hit = kept?.get(key);
     if (!hit || hit.text !== text) {
-      hit = { text, value: JSON.parse(text) };
+      hit = { text, value: JSON.parse(wholeText(text)) };
       kept?.set(key, hit);
     }
     s[a][b] = hit.value;
@@ -1299,6 +1308,21 @@ export function saveSettings(s: Settings | (() => Settings)) {
 
 /** The latest save handed to the app, once one is (never cleared: a finished one is settled). */
 let writing: Promise<void> | null = null;
+/** When flushSettings stops waiting for `writing`, if it hangs: LEAVE_CAP after it was handed over, however often it is asked. */
+let writingEnds = 0;
+/** Waits for the latest save handed to the app, while it is being written: whether it is on disk (true with none). */
+async function written(): Promise<boolean> {
+  if (!writing) return true;
+  let ok = false;
+  await heldAtMost(
+    writing.then(
+      () => void (ok = true),
+      () => {},
+    ),
+    writingEnds - Date.now(),
+  );
+  return ok;
+}
 /** The most saveSoon holds what follows it, if a save hangs. */
 export const SAVE_SOON_CAP = 500;
 /**
@@ -1320,9 +1344,11 @@ export async function saveSoon(after = 0, cap = SAVE_SOON_CAP): Promise<void> {
 }
 
 /**
- * Saves now what's waiting to be saved (before quitting). Never rejects: says whether the settings
- * are on disk as they are now, false when this save failed, when the last one failed and none came
- * since, or when the saved settings couldn't be read at start (nothing is saved then).
+ * Saves now what's waiting to be saved (before quitting). With nothing new waiting, a save still
+ * being written is waited for (written): quitting before it is done would lose it. Never rejects:
+ * says whether the settings are on disk as they are now, false when this save failed or hangs, when
+ * the last one failed and none came since, or when the saved settings couldn't be read at start
+ * (nothing is saved then).
  */
 export async function flushSettings(): Promise<boolean> {
   // A listener that throws is logged: it changes neither whether the save reached the disk nor the answer.
@@ -1336,7 +1362,12 @@ export async function flushSettings(): Promise<boolean> {
   clearTimeout(saveTimer);
   const get = pendingSave;
   pendingSave = null;
-  if (!get) return loadFailed == null && !saveFailed;
+  if (!get) {
+    const onDisk = await written();
+    // Changed meanwhile, or that save failed and is to be tried again: saved now, not on its timer.
+    if (pendingSave) return flushSettings();
+    return onDisk && loadFailed == null && !saveFailed;
+  }
   // Your saved settings couldn't be read: saving now would replace them (sales, floors) with these.
   if (loadFailed) {
     saveFailed = true;
@@ -1345,6 +1376,7 @@ export async function flushSettings(): Promise<boolean> {
   }
   try {
     const s = get();
+    writingEnds = Date.now() + LEAVE_CAP;
     if (inTauri) await (writing = invoke("save_settings", { settings: s, page: savePage, rev: ++saveRev }).then(() => {}));
     else localStorage.setItem("orbiter-settings", JSON.stringify(s));
     if (saveFailed) {
@@ -1796,7 +1828,8 @@ export const LEAVE_WAIT = 1200;
 /**
  * The most a second quit (Ctrl+Q, then the window's X) or an update's install or restart is held by leaving,
  * counted from when leaving began: the wait, and room for the saves around it. Still inside the
- * X's 2 s. The first quit or reload waits for its own save, as it always did.
+ * X's 2 s. The first quit or reload waits for its own save, as it always did; a save handed to the
+ * app before it is waited for until this long after that (flushSettings).
  */
 export const LEAVE_CAP = LEAVE_WAIT + 500;
 const aTurn = () => new Promise((r) => setTimeout(r, 0));

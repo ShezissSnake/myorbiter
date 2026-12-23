@@ -4,6 +4,8 @@
 // editor, MyOrbiter's suggestions, or later a permitted fetcher (see source.ts). Paths are the
 // game's unique names, as the catalog has them.
 
+import { cutChars } from "../untrusted";
+
 /**
  * Slot polarities, in the catalog's words. "universal" is Omni (Aura Forma, Stance Forma): it
  * matches every mod but Umbra ones. The catalog also writes "aura" for a few slots; that is read
@@ -139,7 +141,7 @@ export function newBuildId(now = Date.now()): string {
 
 const MAX_BUILDS = 2000;
 const MAX_TEXT = 4000;
-const str = (v: unknown, max = 200): string | undefined => (typeof v === "string" && v.trim() ? v.slice(0, max) : undefined);
+const str = (v: unknown, max = 200): string | undefined => (typeof v === "string" && v.trim() ? cutChars(v, max) : undefined);
 const num = (v: unknown): number | null => (typeof v === "number" && Number.isFinite(v) ? v : null);
 const rankOf = (v: unknown): number | null => {
   const n = num(v);
@@ -222,7 +224,7 @@ export function sanitizeBuild(v: unknown): Build | null {
     for (const k of ["aura", "exilus", "stance"] as const) if (k in pol) b.polarities[k] = polarityOf(pol[k]);
     if (Array.isArray(pol.mods)) b.polarities.mods = pol.mods.slice(0, 12).map(polarityOf);
   }
-  if (helminth && typeof helminth === "object" && typeof helminth.ability === "string" && typeof helminth.replaces === "string") b.helminth = { ability: helminth.ability.slice(0, 80), replaces: helminth.replaces.slice(0, 80) };
+  if (helminth && typeof helminth === "object" && typeof helminth.ability === "string" && typeof helminth.replaces === "string") b.helminth = { ability: cutChars(helminth.ability, 80), replaces: cutChars(helminth.replaces, 80) };
   if (typeof o.catalyst === "boolean") b.catalyst = o.catalyst;
   if (adapters && typeof adapters === "object") b.adapters = { ...(typeof adapters.exilus === "boolean" ? { exilus: adapters.exilus } : {}), ...(typeof adapters.arcane === "boolean" ? { arcane: adapters.arcane } : {}) };
   const forma = num(o.forma);

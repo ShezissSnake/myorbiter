@@ -106,6 +106,24 @@ test("a Nox's Frame warframe build becomes MyOrbiter's, with what it can't carry
   assert.deepEqual(sanitizeBuilds([b])[0], b);
 });
 
+test("a build's title, author and notes are cut between characters, never inside an emoji, and stay so when read back", () => {
+  // Half an emoji is text the desktop app can't read, so a save holding one would fail.
+  const half = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
+  const long = (n: number) => `a${"\u{1F600}".repeat(n)}`;
+  // As cleanNoxPage hands them over: capped by characters, so longer than the cap in UTF-16 units.
+  const page = cleanNoxPage({ ...READ.mirage, title: long(180), author: long(79), description: long(3000) }, READ.mirage.path);
+  const b = noxToBuild(READ.mirage.build, CAT.get(MIRAGE)!, CAT, { page, now: NOW })!.build;
+  assert.equal(b.title, long(119), "120 characters");
+  assert.equal(b.author, long(79), "80 characters");
+  assert.match(b.note!, /\u{1F600}…/u, "the author's words, cut short");
+  assert.doesNotMatch(b.note!, half);
+  // A pasted code's name, and a note longer than its cap.
+  const pasted = noxToBuild({ ...(READ.mirage.build as object), name: long(300), notes: "" }, CAT.get(MIRAGE)!, CAT, { now: NOW })!.build;
+  assert.equal(pasted.title, long(119));
+  const back = sanitizeBuilds([{ ...b, note: long(5000) }])[0];
+  assert.deepEqual([back.title, back.author, back.note], [b.title, b.author, long(3999)]);
+});
+
 test("a Helminth ability id of two words run together is named when the catalog has it", () => {
   // The site writes ids without spaces ("BrokenRotAbility"); a frame in the catalog with a "Broken Rot" names it.
   const cat = new Map(CAT);
