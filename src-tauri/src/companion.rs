@@ -1782,7 +1782,7 @@ mod tests {
     }
 
     #[test]
-    fn an_installed_build_with_no_copy_at_all_says_to_install_again_not_to_choose_a_program() {
+    fn an_installed_build_with_no_copy_at_all_says_to_install_again_or_choose_a_program() {
         let dir = std::env::temp_dir().join(format!("myorbiter-lost-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         // The whole tennoscope folder is gone: nothing says the file alone is missing.
@@ -1801,9 +1801,13 @@ mod tests {
         c.set_bundled(None);
         assert_eq!(c.not_found(), lost_message(None));
         assert!(c.not_found().contains("or choose its program in Settings, TennoScope"));
-        // A program chosen in Settings that stopped working is still the player's own to fix.
-        *lock(&c.custom) = Some("/definitely/not/here/tennoscope".into());
-        assert_eq!(c.not_found(), chosen_gone_message("/definitely/not/here/tennoscope: there's no such file"));
+        // A program chosen in Settings that stopped working is still the player's own to fix. Its
+        // path is absolute on every system (a drive on Windows), so it is told as gone, not as a
+        // path that isn't a full one.
+        let gone = std::env::temp_dir().join(format!("myorbiter-lost-chosen-{}", std::process::id())).join(PROCESS);
+        assert!(gone.is_absolute() && !gone.exists());
+        *lock(&c.custom) = Some(gone.display().to_string());
+        assert_eq!(c.not_found(), chosen_gone_message(&format!("{}: there's no such file", gone.display())));
         *lock(&c.custom) = None;
         // The file alone gone, its folder still there: the missing words, as before.
         c.set_bundled(Some(expected.clone()));
