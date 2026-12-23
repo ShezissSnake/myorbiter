@@ -135,3 +135,53 @@ test("a new install of the local build still settles on Stable at once", async (
   assert.equal(u.line, `${CHECKED_IN} · local build`);
   assert.deepEqual(calls, []);
 });
+
+// Follow, which a 0.3.x or 1.0.x release build now has as a 0.2.x one does: it moves only to a more
+// stable channel whose build is the running one or newer, never back to an older build.
+
+/** A store on saved settings (Experimental, following) of `version`, whose checks answer `answers`. */
+async function following(t: TestContext, version: string, answers: UpdateCheck[]) {
+  t.mock.timers.enable({ apis: ["setTimeout", "setInterval", "Date"], now: Date.UTC(2026, 11, 23, 1, 0) });
+  const real = { ...updater };
+  const calls: string[] = [];
+  updater.info = async () => ({ version, install: { how: "appImage", path: "/home/user/Apps/myorbiter.AppImage" } });
+  updater.check = async (c: Channel, firstOnly = false) => {
+    calls.push(firstOnly ? `${c} (GitHub alone)` : c);
+    const a = answers.shift();
+    if (!a) throw new Error("no answer stubbed");
+    return a;
+  };
+  const settings: UpdateSettings = { ...defaultUpdates(), channel: "experimental", follows: true };
+  const u = new Updates();
+  t.after(() => {
+    u.stop();
+    Object.assign(updater, real);
+  });
+  u.start(() => settings);
+  await micro();
+  t.mock.timers.tick(0);
+  t.mock.timers.tick(300);
+  await micro(40);
+  return { u, settings, calls };
+}
+
+test("a 0.3.x or 1.0.x build following on Experimental never steps back to Stable's or Beta's older build", async (t) => {
+  for (const v of MOVED_ON) {
+    await t.test(v, async (t2) => {
+      const { u, settings, calls } = await following(t2, v, [OLDER("0.2.150"), OLDER("0.2.160"), { state: "current", version: v }]);
+      assert.equal(u.followable, true, "Follow is offered, as to a 0.2.x build");
+      assert.deepEqual(calls, ["stable (GitHub alone)", "beta (GitHub alone)", "experimental"]);
+      assert.equal(settings.channel, "experimental", "stays: no more stable channel has this build or a newer one");
+      assert.equal(settings.follows, true);
+      assert.equal(u.offer, null, "no older build offered");
+      assert.equal(u.banner, null);
+    });
+  }
+});
+
+test("a 0.3.x build following on Experimental moves to Beta once Beta has it", async (t) => {
+  const { u, settings, calls } = await following(t, "0.3.0", [OLDER("0.2.150"), { state: "current", version: "0.3.0" }]);
+  assert.deepEqual(calls, ["stable (GitHub alone)", "beta (GitHub alone)"]);
+  assert.equal(settings.channel, "beta");
+  assert.equal(u.offer, null);
+});
