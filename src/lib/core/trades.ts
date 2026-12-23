@@ -37,7 +37,7 @@ export interface TradeSale {
   riven?: boolean;
   /**
    * A riven named by its kind alone that the log doesn't tell apart: listed, but not surely the copy
-   * traded, or ranked, so not a veiled one. No listing is closed, and the player is told.
+   * traded, or ranked, which no veiled one's listing is. No listing is closed, and the player is told.
    */
   unsure?: true;
 }
@@ -73,7 +73,7 @@ export function salesFromTrade(t: Trade, orders: MyOrder[], index: MarketIndex, 
     // several listings of it at different prices (listingFor).
     const paidEach = folded.length === 1 ? t.platinum_received / x.count : null;
     const order = it && (!imprint || imprint.by === "inventory") ? listingFor(it, x.rank, subtype, orders, paidEach) : null;
-    // The log writes "RANK 0" on a veiled riven, which has no ranks: logged with none, as its listing has.
+    // The log can write "RANK 0" on a veiled riven; warframe.market gives it no ranks: logged with none.
     const rank = it && isVeiledRiven(it.name) ? null : x.rank;
     return { name: it?.name ?? x.name, rank, count: x.count, subtype, platinumEach: 0, order, ...(x.riven ? { riven: true } : {}) };
   });

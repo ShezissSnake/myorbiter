@@ -63,7 +63,7 @@ test("every kind of veiled riven finds its listing, with (Veiled) in the log or 
         assert.deepEqual(r.sent, [["o", 1]], name);
         assert.equal(r.sales.length, 1);
         assert.equal(r.sales[0].item, `${k} Riven Mod (Veiled)`);
-        assert.equal(r.sales[0].rank, null, "a veiled riven has no rank, as its listing has none");
+        assert.equal(r.sales[0].rank, null, "no rank, as its listing has none");
         assert.equal(r.lines![0].outcome, "marked");
       }
 });
@@ -84,7 +84,7 @@ test("an unveiled riven never closes a veiled listing, whatever its name", async
   }
 });
 
-test("a riven of the kind's name with a rank isn't a veiled one: nothing is closed, and the player is told", async () => {
+test("a riven of the kind's name with a rank isn't taken for a veiled one: nothing is closed, and the player is told", async () => {
   const r = await mark(trade([line("Rifle Riven Mod", 1, 3)], 30), [order("o", "Rifle", 30)]);
   assert.deepEqual(r.sent, []);
   assert.equal(r.sales[0].item, "Rifle Riven Mod", "not given the veiled one's name");
