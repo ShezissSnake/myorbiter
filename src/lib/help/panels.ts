@@ -445,7 +445,8 @@ const SETUP_WIZARD: Walkthrough = {
     {
       title: "warframe.market",
       lines: [
-        "Later skips signing in: nothing is sent to warframe.market. Signed in, it says Next.",
+        "Later skips signing in; with no sign-in kept from before, MyOrbiter sends no password or token.",
+        "Signed in, it says Next.",
         "The same sign-in is on Orders, any time; the password is never stored.",
       ],
       shot: wizardAt(1),

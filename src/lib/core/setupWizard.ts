@@ -78,13 +78,60 @@ export function useDefaults(step: WizardStep, m: Pick<MarketSettings, "auto" | "
   for (const k of Object.keys(d) as AutoKey[]) if (d[k] === false) setAuto(m, k, false);
 }
 
-/** Use defaults' tooltip on each step: what it does there, in a line. */
-export const DEFAULTS_TITLE: Record<WizardStep, string> = {
-  access: "Leave Full mode as it is and go on (it is off for a new install; it changes only by its own button, beside its warning)",
-  market: "Sign in later and go on: nothing is sent to warframe.market",
-  auto: "Every automatic action off, as for a new install, and go on",
-  basics: "Keep these as they are and finish: TennoScope starts with MyOrbiter and notifications pop up unless you turned them off, and the update channel stays as it is",
-};
+/**
+ * Step 2's sign-in, as the step finds it: signed in; a sign-in on its way (the email and password,
+ * or the token, already sent: it isn't stopped by going on); one kept from before that
+ * warframe.market hasn't answered for yet (MyOrbiter keeps trying with it, marketStore
+ * `retryIfDisconnected`); the keyring not read yet (a sign-in kept there is used at start); or none.
+ */
+export type SignInState = "none" | "looking" | "sending" | "kept" | "signedIn";
+export function signInState(o: { known: boolean; linked: boolean; kept: boolean; sending: boolean }): SignInState {
+  if (o.linked) return "signedIn";
+  if (o.sending) return "sending";
+  if (o.kept) return "kept";
+  return o.known ? "none" : "looking";
+}
+
+/**
+ * Step 2's tooltips, Later's (or Next's) and Use defaults', by the sign-in's state. Only with no
+ * sign-in at all do they say MyOrbiter sends none (TennoScope can keep a sign-in of its own).
+ * MyOrbiter still reads the item list and prices from warframe.market without an account, so the
+ * line is about the account, not every request.
+ */
+export function marketTitles(s: SignInState): { next: string; defaults: string } {
+  switch (s) {
+    case "none":
+      return { next: "Sign in later, on Orders: MyOrbiter sends no email, password or token to warframe.market", defaults: "Sign in later and go on: MyOrbiter sends no email, password or token to warframe.market" };
+    case "looking":
+      return { next: "Go on without signing in here: a sign-in kept from before, if the keyring holds one, is still used with warframe.market, as at every start", defaults: "Go on without signing in here: a sign-in kept from before, if the keyring holds one, is still used with warframe.market" };
+    case "sending":
+      return { next: "Go on: the sign-in is already sent to warframe.market and finishes by itself; Orders says how it went", defaults: "Go on: the sign-in already sent to warframe.market finishes by itself (Orders says how it went)" };
+    case "kept":
+      return { next: "Go on with the sign-in kept from before: MyOrbiter keeps trying warframe.market with it, as at every start; Orders says how it stands", defaults: "Go on with the sign-in kept from before: MyOrbiter keeps trying warframe.market with it (Orders says how it stands)" };
+    case "signedIn":
+      return { next: "Keep this step as it is and go on: you stay signed in to warframe.market", defaults: "Go on signed in as you are: Use defaults doesn't sign you out of warframe.market" };
+  }
+}
+
+/**
+ * Use defaults' tooltip on each step: what it does there, in a line. `noTennoScope`: a console or
+ * macOS, where step 1 has no Full mode and step 4 no "Start TennoScope with MyOrbiter". Step 2's
+ * follows the sign-in's state in the dialog (`marketTitles`); this is its word with none.
+ */
+export function defaultsTitle(step: WizardStep, noTennoScope: boolean): string {
+  switch (step) {
+    case "access":
+      return noTennoScope ? "Nothing to set on this step: go on" : "Leave Full mode as it is and go on (it is off for a new install; it changes only by its own button, beside its warning)";
+    case "market":
+      return marketTitles("none").defaults;
+    case "auto":
+      return "Every automatic action off, as for a new install, and go on";
+    case "basics":
+      return noTennoScope
+        ? "Keep these as they are and finish: notifications pop up unless you turned them off, and the update channel stays as it is"
+        : "Keep these as they are and finish: TennoScope starts with MyOrbiter and notifications pop up unless you turned them off, and the update channel stays as it is";
+  }
+}
 
 /** The basics' defaults, as a new install has them (for the test, and the step's words). */
 export const basicsDefaults = () => ({ launch: defaultSettings().tennoscope.launch, toasts: defaultNotifyOptions().toasts, desktop: defaultNotifyOptions().desktop });
@@ -104,10 +151,14 @@ export const AUTO_LABEL: Record<AutoKey, { orders: string; settings: string }> =
   lastCopy: { orders: "Hide last copies while someone whispers you", settings: "Hide last copies while someone whispers you" },
 };
 
-/** What Use defaults on `step` would switch off in `m`: the automatic actions on now, in Orders' order. */
-export function switchedOffBy(step: WizardStep, m: Pick<MarketSettings, "auto" | "autoCheck" | "autoTrades" | "autoRep" | "lastCopy">): AutoKey[] {
+/**
+ * What Use defaults on `step` would switch off in `m` that the player is told of: the automatic
+ * actions on now, in Orders' order, of those this platform shows (a console's Orders and Settings
+ * show two). Use defaults still switches the hidden ones off too (`useDefaults`).
+ */
+export function switchedOffBy(step: WizardStep, m: Pick<MarketSettings, "platform" | "auto" | "autoCheck" | "autoTrades" | "autoRep" | "lastCopy">): AutoKey[] {
   const d = defaultsFor(step);
-  return autoKeys(false).filter((k) => d[k] === false && autoOn(m, k));
+  return autoKeys(m.platform !== "pc").filter((k) => d[k] === false && autoOn(m, k));
 }
 
 /**
@@ -128,5 +179,26 @@ export function defaultsNotice(off: AutoKey[]): { title: string; body: string; l
   };
 }
 
-/** Step 3's line on a first start: the setup page's Finish later switches three of these off again (core/gettingIn.ts `leaveSetup`). */
-export const FINISH_LATER_LINE = "If the setup page is still up after this, its Finish later (or Esc) switches Apply automatically, Mark sales sold from the game and Give +rep by itself off again, and says so: turn them on afterwards on Orders or in Settings, Trades.";
+/**
+ * The setup's own line on step 4 after Use defaults on a run again (`defaultsNotice`'s body), while
+ * every switch it names is still off: one turned on again since (Back to step 3) takes it away.
+ */
+export function offSaid(off: AutoKey[], m: Pick<MarketSettings, "auto" | "autoCheck" | "autoTrades" | "autoRep" | "lastCopy">): string | null {
+  return off.every((k) => !autoOn(m, k)) ? (defaultsNotice(off)?.body ?? null) : null;
+}
+
+/**
+ * Step 3's intro: Check automatically only reads the order books (it changes nothing, as its own
+ * line says); the others act on warframe.market as the player. A console shows two of them.
+ */
+export const autoIntro = (console: boolean) =>
+  console
+    ? "These run by themselves while MyOrbiter is open. Check automatically only reads the order books and changes nothing; Apply automatically changes your prices on warframe.market. Both are off for a new install and stay off until you turn them on: here, on Orders or in Settings, Trades."
+    : "These run by themselves while MyOrbiter is open. Check automatically only reads the order books and changes nothing; the others act on warframe.market as you. Every one is off for a new install and stays off until you turn it on: here, on Orders or in Settings, Trades.";
+
+/**
+ * Step 3's line on a first start: the setup page's Finish later switches three of these off again
+ * (core/gettingIn.ts `leaveSetup`). Named by its heading, "Getting set up" (App.svelte): a new
+ * player hasn't seen it yet, as it waits behind the setup or doesn't show at all.
+ */
+export const FINISH_LATER_LINE = "If MyOrbiter shows its Getting set up page (TennoScope's steps) after this setup, that page's Finish later (or Esc) switches Apply automatically, Mark sales sold from the game and Give +rep by itself off again, and says so: turn them on afterwards on Orders or in Settings, Trades.";
