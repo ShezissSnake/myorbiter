@@ -40,7 +40,7 @@
     helminth?: { ability: string; replaces: string; reason: string | null; owned: boolean | null } | null;
   } = $props();
 
-  const layout = $derived(slotLayout(build.kind));
+  const layout = $derived(slotLayout(build.kind, model.catalogByUnique.get(build.item)));
   const haveOf = (path: string, kind: "mod" | "arcane"): Have | null => report?.lines.find((l) => l.kind === kind && l.path === path)?.have ?? null;
   const lineOf = (path: string, kind: "mod" | "arcane") => report?.lines.find((l) => l.kind === kind && l.path === path) ?? null;
 
@@ -91,6 +91,7 @@
 
   const top = $derived([
     ...(layout.aura ? [tile("aura", "Aura", build.aura, why?.aura)] : []),
+    ...(layout.aura2 || build.aura2 ? [tile("aura2", "Second aura", build.aura2, null)] : []),
     ...(layout.stance ? [tile("stance", "Stance", build.stance, why?.stance)] : []),
     ...(layout.exilus ? [tile("exilus", "Exilus", build.exilus, why?.exilus)] : []),
   ]);

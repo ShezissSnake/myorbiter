@@ -101,7 +101,7 @@
     let b = read.build;
     const why: Record<string, string> = {};
     for (const p of picks) {
-      const r = placeIn(b, p.path, model.catalogByUnique.get(p.path), p.as ?? null);
+      const r = placeIn(b, p.path, model.catalogByUnique.get(p.path), p.as ?? null, item);
       if (r.why) why[p.text] = r.why;
       else b = r.build;
     }
@@ -122,7 +122,7 @@
   /** The unmatched names without a pick put in: none picked, or the pick found no room (said with it). */
   const left = $derived(read ? read.unmatched.filter((u) => !picks.some((p) => p.text === u.text) || !!placing?.why[u.text]) : []);
   const placedPicks = $derived(picks.filter((p) => !placing?.why[p.text]));
-  const found = $derived(draft ? [draft.aura, draft.exilus, draft.stance, ...draft.mods, ...draft.arcanes].filter(Boolean).length : 0);
+  const found = $derived(draft ? [draft.aura, draft.aura2, draft.exilus, draft.stance, ...draft.mods, ...draft.arcanes].filter(Boolean).length : 0);
 
   function pick(u: Unmatched, path: string) {
     picks = [...picks.filter((p) => p.text !== u.text), { text: u.text, path, as: u.as ?? null }];
@@ -147,7 +147,7 @@
     void tick().then(() => cancelButton?.focus());
   }
   const focusIt = (node: HTMLButtonElement) => node.focus();
-  const ROLE: Record<string, string> ={ aura: "Aura", exilus: "Exilus", stance: "Stance", mod: "Mod", arcane: "Arcane" };
+  const ROLE: Record<string, string> ={ aura: "Aura", aura2: "Second aura", exilus: "Exilus", stance: "Stance", mod: "Mod", arcane: "Arcane" };
 </script>
 
 <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
@@ -174,7 +174,7 @@
         <div class="found">
           <span class="register">Nox's Frame build code · read {found} name{found === 1 ? "" : "s"}</span>
           <ul class="chips">
-            {#each [["aura", draft.aura], ["exilus", draft.exilus], ["stance", draft.stance]] as const as [role, m] (role)}
+            {#each [["aura", draft.aura], ["aura2", draft.aura2], ["exilus", draft.exilus], ["stance", draft.stance]] as const as [role, m] (role)}
               {#if m}<li class="chip" title="{ROLE[role]}: {model.nameOf(m.path)}"><span class="role">{ROLE[role]}</span>{model.nameOf(m.path)}{#if m.rank != null}<span class="rk">R{m.rank}</span>{/if}</li>{/if}
             {/each}
             {#each draft.mods as m, i (i)}

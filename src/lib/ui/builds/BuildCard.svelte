@@ -215,7 +215,7 @@
 
       <section class="miss" aria-label="What you're missing">
         <h4 class="register">
-          {#if todo.length}What you're missing · <span class="cnt">{todo.length} to get</span>{:else}<span class="good">{haveAllWord(emptySlots(b))}</span>{/if}
+          {#if todo.length}What you're missing · <span class="cnt">{todo.length} to get</span>{:else}<span class="good">{haveAllWord(emptySlots(b, model.catalogByUnique.get(b.item)))}</span>{/if}
           {#if report.endo}<span class="endoall" class:over={!!cost?.endo.short} title="Endo to rank every mod as the build wants{cost?.partial ? ' (partial)' : ''}. {heldTip(report.endo, wallet.endo, 'Endo')}"><GameIcon name="endo" size={12} />{fig(report.endo)} Endo</span>{/if}
           {#if report.credits}<span class="endoall" class:over={!!cost?.credits.short} title="Credits to rank every mod as the build wants{cost?.partial ? ' (partial)' : ''}. {heldTip(report.credits, wallet.credits, 'credits')}"><GameIcon name="credits" size={12} />{fig(report.credits)} credits</span>{/if}
         </h4>

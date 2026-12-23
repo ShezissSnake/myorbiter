@@ -234,11 +234,13 @@ export function missing(build: Build, m: Model, opts: { tier?: TierResult } = {}
     lines.push({ kind: "part", name, path: p, held, have: held > 0 || inBuild ? "ok" : "missing", text: inBuild ? "In a build of yours." : held > 0 ? `${plural(held, "held")}.` : "Not held." });
   }
 
-  // Mods, at their rank. Mods past the item's mod slots aren't in the build (its reasons say so).
+  // Mods, at their rank. Mods past the item's mod slots, or a second aura on an item with one aura
+  // slot, aren't in the build (its reasons say so).
   let endo = 0;
   let credits = 0;
   const costUnknown: string[] = [];
-  const mods = [build.aura, build.stance, ...build.mods.slice(0, slotLayout(build.kind).mods), build.exilus].filter((x): x is NonNullable<typeof x> => !!x);
+  const layout = slotLayout(build.kind, item);
+  const mods = [build.aura, !item || layout.aura2 ? build.aura2 : null, build.stance, ...build.mods.slice(0, layout.mods), build.exilus].filter((x): x is NonNullable<typeof x> => !!x);
   for (const x of mods) {
     const c = m.catalogByUnique.get(x.path);
     if (!c) {
