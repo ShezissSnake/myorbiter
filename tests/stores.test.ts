@@ -733,9 +733,9 @@ test("adding to a listing counts the copies already listed, hidden ones too, and
   mkt.draft!.quantity = 1;
   await mkt.submitDraft();
   // Becoming visible is the player's own step on Orders (held to the whole listing's check there).
-  assert.deepEqual(sent.update, [["old", { platinum: 20, quantity: 3 }]]);
+  assert.deepEqual(sent.update, [["old", { quantity: 3 }]], "at the listing's own price: none is sent");
   assert.deepEqual(sent.create, []);
-  assert.match(mkt.draftDone ?? "", /^Added 1× Serration R0 to your listing: now 3 at 20p, still hidden/);
+  assert.match(mkt.draftDone ?? "", /^Added 1× Serration R0 to your listing: now 3 at 25p, still hidden/);
   formDone();
   mkt.orders = [];
 });
@@ -744,8 +744,8 @@ test("adding to a shown listing leaves it shown, and sends nothing about whether
   mkt.orders = [{ ...order("old", 2, 25), rank: 0 }];
   const sent = await serrationForm(1);
   await mkt.submitDraft();
-  assert.deepEqual(sent.update, [["old", { platinum: 20, quantity: 3 }]]);
-  assert.match(mkt.draftDone ?? "", /^Added 1× Serration R0 to your listing: now 3 at 20p\.?$/);
+  assert.deepEqual(sent.update, [["old", { quantity: 3 }]], "at the listing's own price: none is sent");
+  assert.match(mkt.draftDone ?? "", /^Added 1× Serration R0 to your listing: now 3 at 25p\.?$/);
   formDone();
   mkt.orders = [];
 });
@@ -760,7 +760,7 @@ test("a price-only change in the listing form never shows a hidden listing: on n
   mkt.draft!.platinum = 30;
   await mkt.submitDraft();
   assert.ok(!(sent.update as [string, { visible?: boolean }][]).some(([, c]) => c.visible === true), "no {visible: true} sent");
-  assert.deepEqual(sent.update, [["old", { platinum: 30, quantity: 2 }]]);
+  assert.deepEqual(sent.update, [["old", { platinum: 30 }]]);
   assert.match(mkt.draftDone ?? "", /^Serration R0: listing set to 30p, still hidden/);
   formDone();
   // Five listed against three spare (two traded away since it was hidden): the same.
@@ -770,7 +770,7 @@ test("a price-only change in the listing form never shows a hidden listing: on n
   mkt.draft!.quantity = 0;
   mkt.draft!.platinum = 30;
   await mkt.submitDraft();
-  assert.deepEqual(sent.update, [["old", { platinum: 30, quantity: 5 }]]);
+  assert.deepEqual(sent.update, [["old", { platinum: 30 }]]);
   assert.deepEqual(mkt.orders.map((o) => o.visible), [false]);
   formDone();
   mkt.orders = [];
@@ -792,7 +792,10 @@ test("the listing form: priced at least at the Mods minimum, and never sent unde
 test("the listing form: with no Mods minimum the global one holds, and a price only changed is held to it too", async () => {
   mkt.orders = [{ ...order("old", 3, 30), rank: 0 }];
   const sent = await serrationForm(0, 5, { minPrice: 22, minByCategory: { relics: 3 } });
-  assert.equal(mkt.draft?.platinum, 22, "20p in game, raised to the 22p global minimum");
+  assert.equal(mkt.draft?.platinum, 30, "added to the listing: its own price");
+  mkt.draft!.addToExisting = false;
+  mkt.fillDraftPrice();
+  assert.equal(mkt.draft?.platinum, 22, "on its own: 20p in game, raised to the 22p global minimum");
   mkt.draft!.addToExisting = true;
   mkt.draft!.quantity = 0;
   mkt.draft!.platinum = 21;
