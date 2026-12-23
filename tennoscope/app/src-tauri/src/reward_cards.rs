@@ -56,6 +56,9 @@ pub fn switch_in(prefs: Option<&serde_json::Value>) -> Option<bool> {
 
 /// Set once at start from TennoScope's data folder, then tidied: emptied when orbiter's switch is
 /// off, otherwise rid of pictures older than [`MAX_AGE`].
+///
+/// `app_data` must be the program's own data folder: the pictures live in its [`FOLDER`]
+/// subfolder, which this may remove whole. Only the first call's folder is remembered.
 pub fn start(app_data: &Path) {
     let folder = app_data.join(FOLDER);
     let _ = FOLDER_PATH.set(folder.clone());
@@ -99,7 +102,7 @@ pub fn keep_if_on(crop: &Path, read: &CardRead<'_>) -> Option<PathBuf> {
 }
 
 /// Removes the folder and everything in it.
-pub fn empty(folder: &Path) {
+pub(crate) fn empty(folder: &Path) {
     if folder.exists() {
         match fs::remove_dir_all(folder) {
             Ok(()) => log::info!("reward cards: the kept pictures were removed (switch off)"),
@@ -205,7 +208,7 @@ fn stamp(now: SystemTime) -> String {
 
 /// Removes every file older than [`MAX_AGE`], then the oldest pictures (and their text files)
 /// past [`MAX_KEPT`]. The names start with the UTC time, so their order is the pictures' age.
-pub fn tidy(folder: &Path, now: SystemTime) {
+pub(crate) fn tidy(folder: &Path, now: SystemTime) {
     let Ok(entries) = fs::read_dir(folder) else {
         return;
     };

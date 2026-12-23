@@ -828,6 +828,10 @@ static TESSERACT: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
 
 /// Point the OCR path at the bundled engine. Called once from Tauri's `setup`; later calls lose,
 /// which is what makes this safe to call from a test that only wants the default.
+///
+/// `resource_dir` must be the program's own resource folder: the executable at
+/// `tesseract/<TESSERACT_EXECUTABLE>` under it, when it is a file, is what every later read runs;
+/// otherwise `tesseract` is looked up on `PATH`.
 pub fn use_bundled_tesseract(resource_dir: &Path) {
     let _ = TESSERACT.set(tesseract_program(resource_dir));
 }

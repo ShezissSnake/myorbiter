@@ -24,7 +24,6 @@ use std::{
     sync::{Arc, mpsc},
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
-
 use tauri::{AppHandle, Emitter};
 #[cfg(target_os = "linux")]
 use warframe_acquisition::LinuxProc as ProcessObserver;
