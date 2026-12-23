@@ -64,3 +64,11 @@ test("step 3's intro: Check automatically only reads; the others act on warframe
   assert.doesNotMatch(autoIntro(true), /others|Each of these/);
   assert.match(wizard, /<p class="prose">\{autoIntro\(console\)\}<\/p>/);
 });
+
+test("Use defaults on a run again says in the setup itself what it switched off, on the step it goes on to", () => {
+  // Read before Use defaults, as the notice the app pops up (behind the setup's shade) and logs.
+  assert.match(wizard, /if \(step === "auto"\) said = rerun \? \(defaultsNotice\(switchedOffBy\(step, settings\.market\)\)\?\.body \?\? null\) : null;\s*const off = switchedOffBy\(step, settings\.market\);\s*useDefaults\(step, settings\.market\);/);
+  // Shown on step 4, where Use defaults on step 3 goes, inside the dialog.
+  assert.match(wizard, /\{:else\}\s*\{#if said\}<p class="prose small" role="status" data-field="setup\.switched-off">\{said\}<\/p>\{\/if\}\s*<div class="field">/);
+  assert.match(wizard, /let said = \$state<string \| null>\(null\);/);
+});

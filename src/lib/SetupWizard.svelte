@@ -19,7 +19,7 @@
   import { AUTO_CHECK_LINE, AUTO_REP_LINE, AUTO_REP_SHORT, AUTO_TRADES_LINE, AUTO_TRADES_SHORT, LAST_COPY_LINE, autoApplyLine, autoApplyShort, autoCheckShort, lastCopyShort } from "./core/automation";
   import { desktopLine, toastsLine } from "./notices";
   import { hideMinutesOf } from "./core/lastCopy";
-  import { ACCOUNT_LINE, DEFAULTS_TITLE, FINISH_LATER_LINE, LAUNCH_LINE, STEP_TITLE, autoIntro, autoOn, marketTitles, signInState, nextOf, prevOf, setAuto, stepWords, switchedOffBy, useDefaults, type AutoKey, type WizardStep } from "./core/setupWizard";
+  import { ACCOUNT_LINE, DEFAULTS_TITLE, FINISH_LATER_LINE, LAUNCH_LINE, defaultsNotice, STEP_TITLE, autoIntro, autoOn, marketTitles, signInState, nextOf, prevOf, setAuto, stepWords, switchedOffBy, useDefaults, type AutoKey, type WizardStep } from "./core/setupWizard";
 
   let {
     settings = $bindable(),
@@ -43,8 +43,11 @@
     if (to) step = to;
     else onclose();
   }
+  /** On a run again, what Use defaults on step 3 switched off, said on step 4: the app's pop-up of it waits behind the setup's shade. */
+  let said = $state<string | null>(null);
   function defaults() {
-    // On a run again from Settings, what was on before the setup: said and logged once it is off.
+    // On a run again from Settings, what was on before the setup: said here, and logged and kept under the bell once it is off.
+    if (step === "auto") said = rerun ? (defaultsNotice(switchedOffBy(step, settings.market))?.body ?? null) : null;
     const off = switchedOffBy(step, settings.market);
     useDefaults(step, settings.market);
     if (rerun && off.length) onswitchedoff(off);
@@ -129,6 +132,7 @@
         {/if}
       </div>
     {:else}
+      {#if said}<p class="prose small" role="status" data-field="setup.switched-off">{said}</p>{/if}
       <div class="field">
         <Seg label="Update channel" value={settings.updates.channel} options={CHANNELS.map((c) => ({ ...c }))} manual onchange={(c) => updates.setChannel(c)} />
         <p class="dim small">{CHANNELS.find((c) => c.v === settings.updates.channel)?.title}. {updates.unsettled ?? "MyOrbiter looks for a newer build when it starts and every 6 hours, and installs nothing without your click."} The rest is in Settings, Updates.</p>
