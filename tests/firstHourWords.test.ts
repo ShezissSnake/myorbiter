@@ -5,6 +5,8 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import * as missionWords from "../src/lib/core/mission";
+import * as setupWords from "../src/lib/core/setupWizard";
+import { openable } from "../src/lib/core/links";
 
 const root = join(import.meta.dirname, "..");
 const src = (f: string) => readFileSync(join(root, f), "utf8");
@@ -43,4 +45,21 @@ test("Home's Start here begins with reading the inventory: ticked by a read, it 
   // The help counts nothing (macOS has one step fewer) and names the first step.
   assert.doesNotMatch(src("src/lib/help/home.ts"), /Five steps/);
   assert.match(src("src/lib/help/panels.ts"), /Start here card lists first steps: read your inventory, sign in to warframe\.market…/);
+});
+
+test("both warframe.market sign-ins say what the site is and link it, with the token behind a second step", () => {
+  const { MARKET_LINE, MARKET_SITE } = setupWords;
+  assert.equal(MARKET_LINE, "warframe.market is the players' trading site: what people buy and sell for platinum is listed there and traded in the game. An account is free.");
+  // The one address both open, which links could open before.
+  assert.equal(MARKET_SITE, "https://warframe.market/");
+  assert.equal(openable(MARKET_SITE), MARKET_SITE);
+  for (const f of ["src/lib/tabs/Orders.svelte", "src/lib/SetupWizard.svelte"]) {
+    const s = src(f);
+    assert.match(s, /\{MARKET_LINE\}/, f);
+    assert.match(s, /onclick=\{\(\) => openUrl\(MARKET_SITE\)\}><Opening url=\{MARKET_SITE\}>Make one on warframe\.market ↗<\/Opening><\/button>/, f);
+    // Email and password first; the token's form only after its link, one button that keeps the focus as it swaps.
+    assert.match(s, /let how = \$state<"password" \| "token">\("password"\);/, f);
+    assert.doesNotMatch(s, /label: "Paste a token"|label="Sign in with"/, f);
+    assert.match(s, /<button type="button" class="link" data-field="(?:setup|orders)\.sign-in-how"[^\n]*onclick=\{\(\) => \(how = how === "password" \? "token" : "password"\)\}>\{how === "password" \? "Paste a token instead" : "Use email and password instead"\}<\/button>/, f);
+  }
 });

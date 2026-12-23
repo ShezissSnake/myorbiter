@@ -1434,7 +1434,7 @@ function setupNow(sel) {
 
 /**
  * The sign-in step with the keyboard: Tab from the dialog round and back, each stop inside the
- * dialog (the trap), drawn with a focus ring, and the form's order Seg, email, password, Sign in.
+ * dialog (the trap), drawn with a focus ring, and the form's order email, password, Sign in, the token's link.
  * Findings go with the keyboard's (KEYBOARD lines).
  */
 async function setupFocus(p, size, view) {
@@ -1448,7 +1448,7 @@ async function setupFocus(p, size, view) {
       const cs = getComputedStyle(el);
       const ring = (cs.outlineStyle !== "none" && parseFloat(cs.outlineWidth) > 0) || cs.boxShadow !== "none";
       const what = el.getAttribute("aria-label") || el.getAttribute("role") || "";
-      return { inside: !!el.closest(sel), tag: `${el.tagName.toLowerCase()}${el.getAttribute("type") ? `[type=${el.getAttribute("type")}]` : ""}${what ? ` "${what}"` : ""} ${(el.textContent ?? "").trim().slice(0, 30)}`.trim(), kind: el.matches("[role=radio]") ? "seg" : el.matches("input[type=email]") ? "email" : el.matches("input[type=password]") ? "password" : el.matches("button.stamp") && /Sign in/.test(el.textContent ?? "") ? "signin" : "", visible: el.matches(":focus-visible"), ring };
+      return { inside: !!el.closest(sel), tag: `${el.tagName.toLowerCase()}${el.getAttribute("type") ? `[type=${el.getAttribute("type")}]` : ""}${what ? ` "${what}"` : ""} ${(el.textContent ?? "").trim().slice(0, 30)}`.trim(), kind: el.matches("[data-field='setup.sign-in-how']") ? "token" : el.matches("input[type=email]") ? "email" : el.matches("input[type=password]") ? "password" : el.matches("button.stamp") && /Sign in/.test(el.textContent ?? "") ? "signin" : "", visible: el.matches(":focus-visible"), ring };
     }, SETUP);
     if (at.none) {
       keyFindings.push({ size: `${size.w}×${size.h}`, view, element: "the setup dialog", reason: "focus went to the page's body" });
@@ -1461,11 +1461,11 @@ async function setupFocus(p, size, view) {
   }
   const order = stops.map((x) => x.kind).filter(Boolean);
   // Sign in waits, disabled, until both fields hold something (nothing is typed here): then it is
-  // no Tab stop, and the order is Seg, email, password.
+  // no Tab stop, and the order is email, password, the token's link.
   const signIn = p.locator(`${SETUP} button.stamp`, { hasText: "Sign in" }).first();
   const waits = (await signIn.count()) && (await signIn.isDisabled());
   if (!(await signIn.count())) setupFindings.push(`${size.w}×${size.h} ${view}: no Sign in button`);
-  const want = waits ? ["seg", "email", "password"] : ["seg", "email", "password", "signin"];
+  const want = waits ? ["email", "password", "token"] : ["email", "password", "signin", "token"];
   const firsts = want.map((k) => order.indexOf(k));
   if (firsts.some((i) => i < 0) || firsts.some((i, k) => k && i < firsts[k - 1])) setupFindings.push(`${size.w}×${size.h} ${view}: Tab order through the form is ${order.join(" → ") || "nothing"}, not ${want.join(" → ")}`);
   return stops.length;

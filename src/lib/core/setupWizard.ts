@@ -143,6 +143,12 @@ export const basicsDefaults = () => ({ launch: defaultSettings().tennoscope.laun
 /** Step 4's line under Start TennoScope with MyOrbiter: Settings, TennoScope says the same. */
 export const LAUNCH_LINE = "In the background, with no window of its own, and closed again when you close MyOrbiter. A TennoScope you start yourself is left alone.";
 
+/** What warframe.market is, for a player who has never seen it: said where MyOrbiter signs in to it (step 2, and Orders). */
+export const MARKET_LINE = "warframe.market is the players' trading site: what people buy and sell for platinum is listed there and traded in the game. An account is free.";
+
+/** Where an account is made: the site itself, as Orders linked it already. */
+export const MARKET_SITE = "https://warframe.market/";
+
 /** Step 2's line: what an account is for, and that the rest works without one. */
 export const ACCOUNT_LINE = "An account is needed only to list, reprice, import your sales and go online on warframe.market. Prices, the reward screen, fissures and every other page work without one.";
 

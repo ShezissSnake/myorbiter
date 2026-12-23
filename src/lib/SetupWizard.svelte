@@ -12,6 +12,8 @@
   import Seg from "./ui/Seg.svelte";
   import HelpMark from "./ui/HelpMark.svelte";
   import FullMode from "./FullMode.svelte";
+  import Opening from "./ui/Opening.svelte";
+  import { links, openUrl } from "./links.svelte";
   import { ts } from "./tennoscopeStore.svelte";
   import { absentWords, copyAbsent } from "./core/tsMissing";
   import { mkt } from "./marketStore.svelte";
@@ -21,7 +23,7 @@
   import { AUTO_CHECK_LINE, AUTO_REP_LINE, AUTO_REP_SHORT, AUTO_TRADES_LINE, AUTO_TRADES_SHORT, LAST_COPY_LINE, autoApplyLine, autoApplyShort, autoCheckShort, lastCopyShort } from "./core/automation";
   import { desktopLine, toastsLine } from "./notices";
   import { hideMinutesOf } from "./core/lastCopy";
-  import { ACCOUNT_LINE, FINISH_LATER_LINE, LAUNCH_LINE, defaultsTitle, offSaid, STEP_TITLE, autoIntro, autoOn, marketTitles, signInState, nextOf, prevOf, setAuto, stepWords, switchedOffBy, useDefaults, type AutoKey, type WizardStep } from "./core/setupWizard";
+  import { ACCOUNT_LINE, FINISH_LATER_LINE, LAUNCH_LINE, MARKET_LINE, MARKET_SITE, defaultsTitle, offSaid, STEP_TITLE, autoIntro, autoOn, marketTitles, signInState, nextOf, prevOf, setAuto, stepWords, switchedOffBy, useDefaults, type AutoKey, type WizardStep } from "./core/setupWizard";
 
   let {
     settings = $bindable(),
@@ -99,7 +101,7 @@
         {#if !settings.tennoscope.launch}<p class="dim small">Start TennoScope with MyOrbiter is off (the last step), so TennoScope runs only when you start it yourself.</p>{/if}
       {/if}
     {:else if step === "market"}
-      <p class="prose">{ACCOUNT_LINE}</p>
+      <p class="prose">{#if !mkt.linked}{MARKET_LINE} {/if}{ACCOUNT_LINE}</p>
       {#if mkt.linked}
         <p class="prose">Signed in as <strong>{mkt.me?.ingameName ?? "?"}</strong>. Signing out is on Orders.</p>
       {:else if mkt.account?.linked}
@@ -107,8 +109,7 @@
       {:else if !known}
         <p class="dim small" role="status">Looking for a sign-in kept from before…</p>
       {:else}
-        <p class="prose small">{console ? "MyOrbiter signs in to warframe.market itself." : "MyOrbiter keeps its own sign-in, separate from TennoScope's."} The token goes into your system keyring; the password is sent to warframe.market once and never stored. The same sign-in is on Orders, any time.</p>
-        <Seg label="Sign in with" bind:value={how} options={[{ v: "password", label: "Email & password" }, { v: "token", label: "Paste a token" }]} />
+        <p class="prose small">{console ? "MyOrbiter signs in to warframe.market itself." : "MyOrbiter keeps its own sign-in, separate from TennoScope's."} The token goes into your system keyring; the password is sent to warframe.market once and never stored. The same sign-in is on Orders, any time. No account yet? <button type="button" class="link" title="Open warframe.market in your browser, where an account is made" aria-busy={links.isOpening(MARKET_SITE)} onclick={() => openUrl(MARKET_SITE)}><Opening url={MARKET_SITE}>Make one on warframe.market ↗</Opening></button></p>
         {#if how === "password"}
           <form class="row" onsubmit={(e) => { e.preventDefault(); mkt.signIn(email, password).then(() => (password = "")); }}>
             <input type="email" placeholder="Email" aria-label="warframe.market email" bind:value={email} autocomplete="username" />
@@ -122,6 +123,7 @@
           </form>
           <p class="dim small">In a browser signed in to warframe.market: developer tools → Storage → Cookies → copy the value of <code>JWT</code>.</p>
         {/if}
+        <p class="dim small"><button type="button" class="link" data-field="setup.sign-in-how" title={how === "password" ? "Sign in with the token of a browser already signed in to warframe.market" : "Back to the email and password"} onclick={() => (how = how === "password" ? "token" : "password")}>{how === "password" ? "Paste a token instead" : "Use email and password instead"}</button></p>
         {#if signError}<p class="small err" role="status">{signError}</p>{/if}
       {/if}
     {:else if step === "auto"}
