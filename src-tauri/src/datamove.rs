@@ -59,9 +59,10 @@ pub enum Moved {
     /// Nothing copied: the new folder, unmarked, was written at or after the old folder's last
     /// change, so the copy would put older settings and data in place of newer ones. The new folder
     /// is left as it is. Also when, by their real paths, the old folder is the new one, or one holds
-    /// the other, or a real path couldn't be read: nothing is compared or copied then. From a start
-    /// (`start_pair`): not marked (a time in it couldn't be read, it is a link or the old folder
-    /// itself, or the marker couldn't be written), so the next start looks again.
+    /// the other or the new one's place, or a real path couldn't be read: nothing is compared,
+    /// copied or marked then. From a start (`start_pair_noting`): not marked (where the folders
+    /// lie, or a time in it couldn't be read, it is a link, or the marker couldn't be written), so
+    /// the next start looks again.
     LeftInUse,
     /// As `LeftInUse`, and the marker is in the folder in use now, so the decision is final: later
     /// starts skip it, whatever later changes in the old folder.
@@ -369,7 +370,7 @@ fn outcome_line(old: &Path, new: &Path, r: &Result<Moved, String>, overlap: Opti
         Ok(Moved::Copied) => (log::Level::Info, format!("copied {} to {} (the folder before the rename stays as it was)", old.display(), new.display())),
         Ok(Moved::CopiedSettingAside(aside)) => (log::Level::Info, format!("copied {} to {} (the folder before the rename stays as it was); what a start after an earlier failed copy wrote there is kept in {}", old.display(), new.display(), aside.display())),
         Ok(Moved::Skipped) => return None,
-        Ok(Moved::LeftInUse) => (log::Level::Warn, format!("copied nothing from {} to {}: the new folder was written at or after the last change to the old one (or its times can't all be read), so it is left as it is and the old one isn't copied over it (both folders stay as they were); it isn't marked as final (a time in it can't be read, it is a link or the old folder itself, or {MARKER} can't be written there), so the next start decides again", old.display(), new.display())),
+        Ok(Moved::LeftInUse) => (log::Level::Warn, format!("copied nothing from {} to {}: the new folder was written at or after the last change to the old one (or its times can't all be read), so it is left as it is and the old one isn't copied over it (both folders stay as they were); it isn't marked as final (a time in it can't be read, it is a link, or {MARKER} can't be written there), so the next start decides again", old.display(), new.display())),
         Ok(Moved::LeftInUseForGood) => (log::Level::Warn, format!("copied nothing from {} to {}: the new folder was written at or after the last change to the old one (or its times can't all be read), so it is left as it is and the old one isn't copied over it (both folders stay as they were); this is final now ({MARKER} is in the new folder), and later starts don't compare or copy again, whatever changes in the old folder: copy from it by hand if you want what it holds", old.display(), new.display())),
         Ok(Moved::LeftAfterSettingAside(aside)) => {
             let why = match overlap {
@@ -1819,5 +1820,15 @@ mod tests {
         let (_, line) = outcome_line(&old, &new, &Ok(Moved::LeftInUse), Some(Overlap::Same)).unwrap();
         assert!(line.contains("nothing is set aside"), "{line}");
         assert!(outcome_line(&old, &new, &Ok(Moved::Skipped), None).is_none());
+    }
+
+    #[test]
+    fn the_general_left_in_use_line_gives_only_reasons_a_start_can_have() {
+        // The old folder itself, or one inside the other, gets its own line before this one.
+        let (old, new) = (PathBuf::from("/base/dev.orbiter.app"), PathBuf::from("/base/dev.myorbiter.app"));
+        let (level, line) = outcome_line(&old, &new, &Ok(Moved::LeftInUse), None).unwrap();
+        assert_eq!(level, log::Level::Warn);
+        assert!(!line.contains("the old folder itself"), "{line}");
+        assert!(line.contains("a time in it can't be read") && line.contains("it is a link") && line.contains(MARKER), "{line}");
     }
 }
