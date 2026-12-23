@@ -1584,7 +1584,10 @@
   let repRunning = false;
   /** A trade came in while a run was going: one more run once it ends. */
   let repAgain = false;
-  /** When +rep for a trade last failed: it's tried again on a later run, after REP_RETRY. */
+  /**
+   * When +rep for a trade last failed, or would have been tried again just after warframe.market
+   * asked to wait (`hold`; it can be a moment to come): it's tried on a later run, after REP_RETRY.
+   */
   const repFailed = new Map<string, number>();
   const REP_RETRY = 15 * 60_000;
   let repRetry: ReturnType<typeof setTimeout> | null = null;
@@ -1646,6 +1649,7 @@
           void runAutoRep();
         }, REP_RETRY + 1_000);
       },
+      hold: (key, from) => repFailed.set(key, from),
       waitAsked: (why) => WAIT_ASKED.test(why),
       errorText,
       pause: () => new Promise((r) => setTimeout(r, 1500)),
