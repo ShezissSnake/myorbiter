@@ -97,3 +97,18 @@ test("H3: Sync never says Up to date while TennoScope is missing", async () => {
   // The tooltip gives the fault's words.
   assert.match(app, /title=\{`\$\{syncNoTennoScope && fault \? `\$\{fault\.words\}\\n\\n` : ""\}\$\{syncStep/);
 });
+
+test("M1: the first start's question and the setup's first step don't say there's nothing to install while the copy is known missing", async () => {
+  const { copyAbsent, absentWords } = await import("../src/lib/core/tsMissing");
+  assert.deepEqual(copyAbsent({ ...NONE, bundled_missing: true }), { path: PATH }, "the file alone is gone");
+  assert.deepEqual(copyAbsent({ ...NONE, bundled_expected: true }), { path: PATH }, "its whole folder is gone");
+  assert.equal(copyAbsent({ ...NONE, binary: PATH }), null, "there");
+  assert.equal(copyAbsent(NONE), null, "a development build: nothing known missing");
+  assert.equal(absentWords({ path: PATH }), `The TennoScope that comes inside MyOrbiter is missing from ${PATH}.`);
+  assert.equal(absentWords({ path: null }), "The TennoScope that comes inside MyOrbiter is missing.");
+  const first = src("src/lib/FirstRun.svelte");
+  assert.match(first, /const absent = \$derived\(copyAbsent\(ts\.status\)\);/);
+  assert.match(first, /<p>\{#if absent\}\{absentWords\(absent\)\} You can still choose now: the Getting set up page after this says how to get it back\.\{:else\}TennoScope comes inside MyOrbiter: there is nothing to download or install\.\{\/if\} It reads the game for MyOrbiter, and each choice is what it may read\.<\/p>/);
+  const wizard = src("src/lib/SetupWizard.svelte");
+  assert.match(wizard, /<p class="prose">\{#if absent\}\{absentWords\(absent\)\} The TennoScope panel says how to get it back\.\{:else\}TennoScope comes inside MyOrbiter: there is nothing to download or install\.\{\/if\} It reads the game for MyOrbiter\./);
+});

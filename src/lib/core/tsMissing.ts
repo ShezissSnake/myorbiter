@@ -63,6 +63,15 @@ export const lostLead = (lost: LostCopy) => (lost.path ? `${LOST_LEAD} ${lost.pa
 /** What to do, on the system given. */
 export const lostTailFor = (windows: boolean) => (windows ? LOST_TAIL_WINDOWS : LOST_TAIL_ELSEWHERE);
 
+/** The copy inside MyOrbiter is known missing: the file alone (`missingPath`) or its whole folder on an installed build (`lostCopy`). */
+export const copyAbsent = (st: Parameters<typeof lostCopy>[0]): LostCopy | null => {
+  const path = missingPath(st);
+  return path ? { path } : lostCopy(st);
+};
+
+/** Said where the first start would say there's nothing to download or install. */
+export const absentWords = (absent: LostCopy) => `The TennoScope that comes inside MyOrbiter is missing${absent.path ? ` from ${absent.path}` : ""}.`;
+
 /** The banner over the pages with no inventory while no TennoScope is found (the no_program fault, which has no banner of its own); its button, Set up, opens the TennoScope panel. */
 export const NO_INVENTORY_TS_MISSING = "No inventory: TennoScope is missing, so nothing reads it until it's back. Set up says how to get it back.";
 

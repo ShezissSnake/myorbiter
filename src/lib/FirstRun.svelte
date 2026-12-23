@@ -10,6 +10,8 @@
   import { opens, shade } from "./motion";
   import FullModeWarning from "./FullModeWarning.svelte";
   import type { TennoscopeAccess } from "./backend";
+  import { ts } from "./tennoscopeStore.svelte";
+  import { absentWords, copyAbsent } from "./core/tsMissing";
 
   // `step`: "Step 1 of 4" when the question opens the setup (SetupWizard.svelte follows it), with
   // its Use defaults, which is the safe answer too.
@@ -23,6 +25,8 @@
   }
   // It opens by itself during start-up: a click meant for the page behind doesn't answer it.
   let ready = $state(false);
+  // The status is read before the question is asked (App.svelte): a copy known missing is said here.
+  const absent = $derived(copyAbsent(ts.status));
   $effect(() => {
     const t = setTimeout(() => (ready = true), 600);
     return () => clearTimeout(t);
@@ -38,7 +42,7 @@
       <HelpMark part="first-run" corner />
     </header>
     <div class="prose" id="first-run-what">
-      <p>TennoScope comes inside MyOrbiter: there is nothing to download or install. It reads the game for MyOrbiter, and each choice is what it may read.</p>
+      <p>{#if absent}{absentWords(absent)} You can still choose now: the Getting set up page after this says how to get it back.{:else}TennoScope comes inside MyOrbiter: there is nothing to download or install.{/if} It reads the game for MyOrbiter, and each choice is what it may read.</p>
       <ul>
         <li><b>Overlay only</b> gives you the reward screen (the best item to take, drawn over it), relic runs, fissures, alerts and the world's clocks, prices and your warframe.market listings: everything that doesn't need your inventory.</li>
         <li><b>Full mode</b> adds your own collection, read from the running game: what your items are worth, your mastery, your Foundry and the spares to sell.</li>

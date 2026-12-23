@@ -12,6 +12,8 @@
   import Seg from "./ui/Seg.svelte";
   import HelpMark from "./ui/HelpMark.svelte";
   import FullMode from "./FullMode.svelte";
+  import { ts } from "./tennoscopeStore.svelte";
+  import { absentWords, copyAbsent } from "./core/tsMissing";
   import { mkt } from "./marketStore.svelte";
   import { updates } from "./updates.svelte";
   import { PLATFORM_LABEL, type Settings } from "./backend";
@@ -35,6 +37,8 @@
   let step = $state<WizardStep>(from);
   /** No TennoScope here: a console player, or macOS. */
   const noTennoScope = $derived(console || mac);
+  /** The copy inside MyOrbiter is known missing: said instead of "nothing to download or install". */
+  const absent = $derived(copyAbsent(ts.status));
   /** The step before, within this run: a first start that began at the question has none before step 2. */
   const back = $derived(step === from && !rerun ? null : prevOf(step));
   const next = $derived(nextOf(step));
@@ -84,7 +88,7 @@
       {:else if mac}
         <p class="prose">TennoScope, which reads your inventory from the game, doesn't run on macOS, so MyOrbiter works here without it: your warframe.market listings and sales, prices, fissures, Baro and Varzia, the world's clocks and the riven finder.</p>
       {:else}
-        <p class="prose">TennoScope comes inside MyOrbiter: there is nothing to download or install. It reads the game for MyOrbiter. In Overlay mode it reads the reward screen and the game's log; in Full mode it also reads your inventory, for what your things are worth, your mastery, your Foundry and the spares to sell.</p>
+        <p class="prose">{#if absent}{absentWords(absent)} The TennoScope panel says how to get it back.{:else}TennoScope comes inside MyOrbiter: there is nothing to download or install.{/if} It reads the game for MyOrbiter. In Overlay mode it reads the reward screen and the game's log; in Full mode it also reads your inventory, for what your things are worth, your mastery, your Foundry and the spares to sell.</p>
         <FullMode />
         {#if !settings.tennoscope.launch}<p class="dim small">Start TennoScope with MyOrbiter is off (the last step), so TennoScope runs only when you start it yourself.</p>{/if}
       {/if}
