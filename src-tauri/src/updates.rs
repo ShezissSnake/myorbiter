@@ -283,6 +283,27 @@ fn first_read(url: &str, limit: Duration) -> ureq::Request {
     crate::request("GET", url).set("User-Agent", UPDATER_AGENT).timeout(limit)
 }
 
+/// Why `first_read` can't be sent at all: it goes through MyOrbiter's own HTTP client, which
+/// refuses every request while a proxy set is one it can't use (presence.rs, `Route::Unusable`),
+/// and asking again changes nothing until the proxy is changed and MyOrbiter restarted. The
+/// reason, as the page and the log give it; none on a route the client takes (straight, or an
+/// http:// proxy), where the read goes out as before. The check then ends before anything is
+/// asked (`proxy_failure`), rather than as a read of GitHub that failed: the read was never sent,
+/// and is not sent another way either.
+fn first_read_stopped(route: &crate::presence::Route) -> Option<&str> {
+    match route {
+        crate::presence::Route::Unusable(why) => Some(why),
+        _ => None,
+    }
+}
+
+/// The words for a check of the first address alone that `first_read_stopped` ended: it can't
+/// read the channel's file through the proxy set (the proxy's own reason is on the page and in
+/// the log).
+fn proxy_failure(channel: Channel) -> String {
+    format!("Can't read the {} channel's manifest on GitHub through the proxy set", channel.label())
+}
+
 /// Why a check of the first address alone failed, in plain words: GitHub only, since GitLab isn't
 /// asked. `late`: it ran out of time.
 fn first_failure(channel: Channel, late: bool) -> String {
@@ -739,6 +760,12 @@ async fn check(app: &AppHandle, pending: &Pending, channel: Channel, first_only:
     // channel): what the first address itself says, before the plugin reads anything.
     let mut limit = CHECK_TIMEOUT;
     if first_only {
+        // A proxy set that MyOrbiter's client can't use: the read would be refused before it left,
+        // so it isn't made, and the check says why instead of "couldn't read".
+        if let Some(why) = first_read_stopped(&crate::presence::route()) {
+            log::warn!(target: "myorbiter::updates", "{} check (GitHub only) not sent: {why}", channel.name());
+            return Err(proxy_failure(channel));
+        }
         let url = urls[0].to_string();
         let says = tauri::async_runtime::spawn_blocking(move || first_says(first_read(&url, CHECK_TIMEOUT).call())).await.map_err(|e| e.to_string())?;
         match says {
@@ -1521,6 +1548,52 @@ mod tests {
         assert_eq!(req.all("User-Agent").len(), 1, "sent once");
         assert_eq!(req.method(), "GET");
         assert_eq!(req.url(), "https://github.com/ShezissSnake/myorbiter/releases/download/stable/latest.json");
+    }
+
+    /// A proxy set that MyOrbiter's client can't use (SOCKS, https://, socks5h://, a login with no
+    /// password, an address that doesn't read), from the environment as `presence::route` reads
+    /// it: a new install's or a following install's first read isn't made, and the check ends at
+    /// once with words that name the proxy, never as GitHub failing to answer. No real proxy and
+    /// no network: the variables are made up, and nothing is sent.
+    #[test]
+    fn a_proxy_set_that_cant_be_used_ends_the_first_read_before_it_is_sent() {
+        let env = |pairs: &'static [(&'static str, &'static str)]| move |name: &str| pairs.iter().find(|(k, _)| *k == name).map(|(_, v)| v.to_string());
+        let unusable: [&'static [(&'static str, &'static str)]; 6] = [
+            &[("ALL_PROXY", "socks5://127.0.0.1:1080")],
+            &[("all_proxy", "socks://proxy.example:1080")],
+            &[("HTTPS_PROXY", "https://proxy.example:3128")],
+            &[("HTTPS_PROXY", "socks5h://proxy.example:1080")],
+            &[("HTTP_PROXY", "http://someone@proxy.example:8080")],
+            &[("https_proxy", "ftp://proxy.example")],
+        ];
+        for pairs in unusable {
+            let route = crate::presence::route_from(env(pairs));
+            let crate::presence::Route::Unusable(why) = &route else { panic!("{pairs:?}: {route:?} is a route the client takes") };
+            assert_eq!(first_read_stopped(&route), Some(why.as_str()), "{pairs:?}: the read isn't made, for the proxy's own reason");
+        }
+        for channel in [Channel::Stable, Channel::Beta, Channel::Experimental] {
+            let words = proxy_failure(channel);
+            assert_eq!(words, format!("Can't read the {} channel's manifest on GitHub through the proxy set", channel.label()));
+            assert_ne!(words, first_failure(channel, false), "not the words of a read that failed");
+        }
+        // The read the stop replaces would have been refused before it left: the client for that
+        // route sends nothing (the same refusal, with the same reason), so skipping it sends
+        // nothing less and nothing more than before.
+        let route = crate::presence::route_from(env(&[("ALL_PROXY", "socks5://127.0.0.1:1080")]));
+        let says = first_says(crate::agent_for(&route).get("https://github.com/ShezissSnake/myorbiter/releases/download/stable/latest.json").set("User-Agent", UPDATER_AGENT).call());
+        let FirstSays::Failed { late: false, why } = says else { panic!("refused: {says:?}") };
+        assert!(why.contains("ALL_PROXY is set to a SOCKS proxy"), "{why}");
+    }
+
+    /// Straight, or through an http:// proxy (the one kind MyOrbiter's client takes): the first
+    /// read goes out as before.
+    #[test]
+    fn a_route_the_client_takes_leaves_the_first_read_as_it_was() {
+        for pairs in [&[][..], &[("HTTPS_PROXY", "http://proxy.example:3128")][..], &[("ALL_PROXY", "http://someone:secret@proxy.example:8080")][..], &[("HTTPS_PROXY", "https://proxy.example:3128"), ("HTTP_PROXY", "http://proxy.example:8080")][..]] {
+            let route = crate::presence::route_from(|name: &str| pairs.iter().find(|(k, _)| *k == name).map(|(_, v)| v.to_string()));
+            assert!(!matches!(route, crate::presence::Route::Unusable(_)), "{pairs:?}");
+            assert_eq!(first_read_stopped(&route), None, "{pairs:?}");
+        }
     }
 
     #[test]
