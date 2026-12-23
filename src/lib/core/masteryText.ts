@@ -7,5 +7,5 @@ export function pointsText(r: { points: number; estimated?: boolean }): string {
 
 /** What hovering a row's points says. */
 export function pointsTitle(r: { estimated?: boolean }): string {
-  return r.estimated ? "An estimate: the item catalog doesn't list it yet, so its mastery points go by its kind (a frame or companion 6,000, a weapon 3,000), and a Necramech or a Kuva, Tenet or Coda weapon gives more" : "Mastery points at max rank";
+  return r.estimated ? "An estimate, worked out from the item's name and kind rather than the game's own figure, so it may be off" : "Mastery points at max rank";
 }

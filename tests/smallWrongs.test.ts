@@ -122,3 +122,12 @@ test("Home's to rank up is Mastery's Ranking up: the same function, so a Foundry
   assert.match(home, /const toLevel = \$derived\(rankingUp\(model, rows\)\.sort\(/);
   assert.match(home, /import \{[^}]*\brankingUp\b[^}]*\} from "\.\.\/core\/foundry"/);
 });
+
+import { pointsTitle } from "../src/lib/core/masteryText";
+
+test("the ≈ hover says the figure is an estimate, without claiming why or what a kind gives", () => {
+  const t = pointsTitle({ estimated: true });
+  assert.match(t, /^An estimate/);
+  assert.doesNotMatch(t, /catalog|lists it|3,000|6,000|a weapon/i, t);
+  assert.equal(pointsTitle({}), "Mastery points at max rank");
+});
