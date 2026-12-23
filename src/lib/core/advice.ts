@@ -47,22 +47,32 @@ export interface RadiantRow {
   seller: string | null;
   vaulted: boolean;
   owned: Record<string, number>;
-  /** Copies not yet Radiant, and what refining one of each would cost. */
+  /** Copies not yet Radiant. */
   refinable: number;
-  cheapestTraces: number;
   rare: { name: string; price: number | null; ducats: number | null; chanceIntact: number; chanceRadiant: number } | null;
-  /** Expected value of a crack (best of the squad) at Intact and at Radiant, in the chosen metric. */
-  intact: number;
-  radiant: number;
-  gain: number;
-  /** Gain per Void Trace when refining from Intact. */
-  perTrace: number;
-  /** Each refinement you hold short of Radiant: copies, traces to take one to Radiant, and what that adds. */
-  upgrades: { refinement: string; count: number; traces: number; gain: number }[];
+  /**
+   * Expected value of a crack (best of the squad) at Intact and at Radiant, in the chosen metric.
+   * Null in platinum when a Prime part it drops has no price yet, as on Relics (views.ts relicRows).
+   */
+  intact: number | null;
+  radiant: number | null;
+  /**
+   * What refining one copy adds: from the lowest refinement you hold (upgrades[0]), at its own
+   * traces and odds. A relic held only as Flawless gains what's left between Flawless and Radiant.
+   */
+  gain: number | null;
+  /** Each refinement you hold short of Radiant, lowest first: copies, traces to take one to Radiant, and what that adds. */
+  upgrades: { refinement: string; count: number; traces: number; gain: number | null }[];
   neededNames: string[];
 }
 
 const ERA_ORDER = ["Lith", "Meso", "Neo", "Axi", "Requiem", "Vanguard"];
+
+/**
+ * A Prime part with no price yet makes a platinum average meaningless: its ducats alone could make
+ * a valuable relic look cheap. Relics shows no figure for it (views.ts relicRows), nor does this.
+ */
+const unpricedPart = (m: Model, entry: RelicEntry) => entry.rewards.some((rw) => m.price(rw.name) == null && m.partByName.has(rw.name));
 
 function outcomes(m: Model, entry: RelicEntry | undefined, metric: RadiantMetric, platPerDucat = 0): Outcome[] {
   if (!entry) return [];
@@ -99,9 +109,9 @@ export function radiantRows(m: Model, opts: { squad: number; metric: RadiantMetr
     const radiantEntry = group?.byRefinement.Radiant;
     if (!group || !intactEntry || !radiantEntry) continue;
     const refinable = (owned.Intact ?? 0) + (owned.Exceptional ?? 0) + (owned.Flawless ?? 0);
-    const cheapestTraces = owned.Flawless ? 50 : owned.Exceptional ? 75 : 100;
-    const intact = expectedBest(outcomes(m, intactEntry, opts.metric, opts.platPerDucat), opts.squad);
-    const radiant = expectedBest(outcomes(m, radiantEntry, opts.metric, opts.platPerDucat), opts.squad);
+    const worth = (entry: RelicEntry) => (opts.metric === "plat" && unpricedPart(m, entry) ? null : expectedBest(outcomes(m, entry, opts.metric, opts.platPerDucat), opts.squad));
+    const intact = worth(intactEntry);
+    const radiant = worth(radiantEntry);
     const rareI = intactEntry.rewards.find((r) => r.rarity === "Rare");
     const rareR = radiantEntry.rewards.find((r) => r.name === rareI?.name);
     const part = rareI ? m.partByName.get(rareI.name)?.[0] : undefined;
@@ -114,8 +124,8 @@ export function radiantRows(m: Model, opts: { squad: number; metric: RadiantMetr
       .filter((ref) => (owned[ref] ?? 0) > 0)
       .map((ref) => {
         const entry = group.byRefinement[ref] ?? intactEntry;
-        const from = ref === "Intact" ? intact : expectedBest(outcomes(m, entry, opts.metric, opts.platPerDucat), opts.squad);
-        return { refinement: ref, count: owned[ref] ?? 0, traces: TRACES_TO_RADIANT[ref], gain: radiant - from };
+        const from = ref === "Intact" ? intact : worth(entry);
+        return { refinement: ref, count: owned[ref] ?? 0, traces: TRACES_TO_RADIANT[ref], gain: radiant == null || from == null ? null : radiant - from };
       });
     out.push({
       base,
@@ -125,7 +135,6 @@ export function radiantRows(m: Model, opts: { squad: number; metric: RadiantMetr
       vaulted: group.vaulted,
       owned,
       refinable,
-      cheapestTraces,
       rare: rareI
         ? {
             name: rareI.name,
@@ -137,13 +146,35 @@ export function radiantRows(m: Model, opts: { squad: number; metric: RadiantMetr
         : null,
       intact,
       radiant,
-      gain: radiant - intact,
-      perTrace: (radiant - intact) / 100,
+      gain: upgrades[0]?.gain ?? null,
       neededNames: needed,
       upgrades,
     });
   }
-  return out.sort((a, b) => b.gain - a.gain || ERA_ORDER.indexOf(a.era) - ERA_ORDER.indexOf(b.era));
+  // Unknown gains after the known ones, as a table sorts its blanks.
+  return out.sort((a, b) => (a.gain == null ? 1 : 0) - (b.gain == null ? 1 : 0) || (b.gain ?? 0) - (a.gain ?? 0) || ERA_ORDER.indexOf(a.era) - ERA_ORDER.indexOf(b.era));
+}
+
+/**
+ * Your traces spent where each one gains the most (gain per trace, greedily): how many copies that
+ * refines and what it adds altogether. `gaining`: upgrades with a known gain above 0; `unknown`:
+ * ones whose gain isn't known (a Prime part with no price), so the page can tell "not enough
+ * traces" from "nothing gains".
+ */
+export function spendTraces(rows: RadiantRow[], traces: number): { total: number; copies: number; gaining: number; unknown: number } {
+  const all = rows.flatMap((r) => r.upgrades);
+  const options = all.filter((u): u is typeof u & { gain: number } => u.gain != null && u.gain > 0).sort((a, b) => b.gain / b.traces - a.gain / a.traces);
+  let left = traces;
+  let total = 0;
+  let copies = 0;
+  for (const u of options) {
+    const n = Math.min(u.count, Math.floor(left / u.traces));
+    if (n <= 0) continue;
+    total += n * u.gain;
+    copies += n;
+    left -= n * u.traces;
+  }
+  return { total, copies, gaining: options.length, unknown: all.filter((u) => u.gain == null).length };
 }
 
 // ---------------------------------------------------------------- plat or ducats
@@ -232,15 +263,23 @@ export interface CrackRow {
   /** The refinement you hold most of (the reward list's odds are its). */
   refinement: string;
   /** Each refinement you hold, its copies and what one crack of it gives toward sets. */
-  perRefinement: { refinement: string; copies: number; chance: number; value: number }[];
+  perRefinement: { refinement: string; copies: number; chance: number; value: number | null; unknown: string[] }[];
   hits: SetHit[];
   /**
    * Chance one crack gives you a part a near-complete set is missing: the average over the copies
    * you hold (one radiant among 18 intact barely moves it), solo or in a radshare (best of the squad's).
    */
   chance: number;
-  /** Expected platinum one crack adds toward sets, on the same footing: each missing part at what it adds to its set (SetGap.partValue). */
-  value: number;
+  /**
+   * Expected platinum one crack adds toward sets, on the same footing: each missing part at what it
+   * adds to its set (SetGap.partValue). When some of those aren't known (`unknown`), the known ones
+   * alone: a floor, "at least" (`atLeast`), and the table sorts by it. Null when none is known.
+   */
+  value: number | null;
+  /** The parts it drops whose worth toward their set isn't known (a part held for it has no price). */
+  unknown: string[];
+  /** `value` counts only the parts whose worth is known: the relic is worth at least that. */
+  atLeast: boolean;
   sets: string[];
 }
 
@@ -253,9 +292,11 @@ export interface SetGap {
   /**
    * What one missing part adds: the set's price over what the parts you hold already sell for
    * loose, shared between the parts still missing. A 70p set whose other parts sell for 50p
-   * loose gains 20p from its last part, not 70p. Never under the part's own price.
+   * loose gains 20p from its last part, not 70p. Never under the part's own price. With no set
+   * price, the part's own price (null when it has none either). Null (not known) when a part you
+   * hold has no price: never the whole set's price.
    */
-  partValue: Map<string, number>;
+  partValue: Map<string, number | null>;
   mastered: boolean;
   /** Relics you own that drop a missing part. */
   relicsOwned: number;
@@ -265,21 +306,39 @@ export function setGaps(m: Model, maxMissing: number): SetGap[] {
   return setRows(m)
     .map((s) => {
       const missingCount = s.missing.reduce((n, x) => n + x.count, 0);
-      const missingLoose = s.missing.every((x) => x.price != null) ? s.missing.reduce((n, x) => n + (x.price as number) * x.count, 0) : null;
-      const heldLoose = s.partsPrice != null && missingLoose != null ? s.partsPrice - missingLoose : null;
-      const share = s.setPrice == null || !missingCount ? 0 : Math.max(0, s.setPrice - (heldLoose ?? 0)) / missingCount;
+      // What the parts held toward the next set sell for loose; null when one of them has no price.
+      const short = new Map(s.missing.map((x) => [x.name, x.count]));
+      let heldLoose: number | null = 0;
+      for (const p of m.partsByParent.get(s.unique) ?? []) {
+        const held = p.required - (short.get(p.fullName) ?? 0);
+        if (held <= 0) continue;
+        const price = m.price(p.fullName);
+        if (price == null) {
+          heldLoose = null;
+          break;
+        }
+        heldLoose += price * held;
+      }
+      const share = s.setPrice == null || heldLoose == null || !missingCount ? null : Math.max(0, s.setPrice - heldLoose) / missingCount;
       return {
         set: s.name,
         unique: s.unique,
         missing: s.missing.map((x) => ({ name: x.name, count: x.count })),
         missingCount,
         setPrice: s.setPrice,
-        partValue: new Map(s.missing.map((x) => [x.name, Math.max(x.price ?? 0, share)])),
+        partValue: new Map(s.missing.map((x) => [x.name, s.setPrice == null ? x.price : share == null ? null : Math.max(x.price ?? 0, share)])),
         mastered: s.mastered,
         relicsOwned: 0,
       };
     })
     .filter((g) => g.missingCount > 0 && g.missingCount <= maxMissing);
+}
+
+/** A relic's Sets / crack over its copies: null when no part's worth is known, else at least the known ones' average. */
+function worthOf(per: CrackRow["perRefinement"], total: number): Pick<CrackRow, "value" | "unknown" | "atLeast"> {
+  const unknown = [...new Set(per.flatMap((x) => x.unknown))];
+  if (per.every((x) => x.value == null)) return { value: null, unknown, atLeast: false };
+  return { value: per.reduce((n, x) => n + (x.value ?? 0) * x.copies, 0) / total, unknown, atLeast: unknown.length > 0 };
 }
 
 export function crackRows(m: Model, maxMissing: number, squad = 1): { relics: CrackRow[]; gaps: SetGap[] } {
@@ -313,12 +372,21 @@ export function crackRows(m: Model, maxMissing: number, squad = 1): { relics: Cr
       const entry = copies ? group.byRefinement[refinement] : undefined;
       if (!entry) continue;
       const hits: SetHit[] = [];
+      // What the parts of known worth add; the others are named, not counted as 0.
       let value = 0;
+      let known = 0;
+      const unknown: string[] = [];
       for (const rw of entry.rewards) {
         for (const { gap } of wanted.get(rw.name) ?? []) {
           const chance = (rw.chance ?? 0) / 100;
           hits.push({ reward: rw.name, set: gap.set, last: gap.missingCount === 1, chance });
-          value += chance * (gap.partValue.get(rw.name) ?? 0);
+          const worth = gap.partValue.get(rw.name);
+          if (worth == null) {
+            if (!unknown.includes(rw.name)) unknown.push(rw.name);
+          } else {
+            value += chance * worth;
+            known++;
+          }
         }
       }
       if (!hits.length) continue;
@@ -326,7 +394,7 @@ export function crackRows(m: Model, maxMissing: number, squad = 1): { relics: Cr
       // radshare you take the best of the squad's: a wanted part comes if any of them gives one.
       const one = Math.min(1, [...new Set(hits.map((h) => h.reward))].reduce((p, name) => p + hits.find((h) => h.reward === name)!.chance, 0));
       const chance = 1 - (1 - one) ** k;
-      per.push({ refinement, copies, chance, value: one > 0 ? (value * chance) / one : 0 });
+      per.push({ refinement, copies, chance, value: !known ? null : one > 0 ? (value * chance) / one : 0, unknown });
       if (copies > most) {
         most = copies;
         mostHits = hits;
@@ -351,20 +419,22 @@ export function crackRows(m: Model, maxMissing: number, squad = 1): { relics: Cr
       perRefinement: per,
       hits: mostHits,
       chance: per.reduce((n, x) => n + x.chance * x.copies, 0) / total,
-      value: per.reduce((n, x) => n + x.value * x.copies, 0) / total,
+      ...worthOf(per, total),
       sets: [...new Set(mostHits.map((h) => h.set))],
     });
   }
   for (const g of gaps) g.relicsOwned = counted.get(g.set)?.size ?? 0;
-  relics.sort((a, b) => b.value - a.value || b.chance - a.chance);
+  // A floor ("at least") sorts by what is known; unknown values after the known ones, as a table sorts its blanks.
+  relics.sort((a, b) => (a.value == null ? 1 : 0) - (b.value == null ? 1 : 0) || (b.value ?? 0) - (a.value ?? 0) || b.chance - a.chance);
   return { relics, gaps };
 }
 
 /**
- * The near-complete sets that go with the Planner's filters, the same ones its table takes: a set
- * matches the search by its name, a missing part, or a relic of yours that drops one; "vaulted
- * only" keeps sets a vaulted relic of yours helps finish, or, with no relic of yours for them,
- * whose missing parts only come from vaulted relics.
+ * The near-complete sets that go with the Planner's search and "Vaulted only" (the wishlist and
+ * fissure filters narrow the relics only: a set has neither): a set matches the search by its
+ * name, a missing part, or a relic of yours that drops one; "vaulted only" keeps sets a vaulted
+ * relic of yours helps finish, or, with no relic of yours for them, whose missing parts only come
+ * from vaulted relics.
  */
 export function filterGaps(m: Model, plan: { relics: CrackRow[]; gaps: SetGap[] }, vaultedOnly: boolean, match: (...fields: string[]) => boolean): SetGap[] {
   return plan.gaps.filter((g) => {

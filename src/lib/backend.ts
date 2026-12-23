@@ -1039,7 +1039,7 @@ function adviceOf(raw: unknown, base: AdviceSettings): AdviceSettings {
     slowBelow: numIn(r.slowBelow, 0, 10_000, base.slowBelow),
     // The page's choices are solo (1) or a squad of four (4); a hand-edited 2 or 3 would split the pages from Sell spares.
     squad: numIn(r.squad, 1, 4, base.squad) > 1 ? 4 : 1,
-    maxMissing: Math.round(numIn(r.maxMissing, 0, 50, base.maxMissing)),
+    maxMissing: Math.min(4, Math.max(1, Math.round(numIn(r.maxMissing, 0, 50, base.maxMissing)))), // Planner's choices: 1 to 4 parts away
     vosforLens: r.vosforLens === "market" ? "market" : "need",
   } as AdviceSettings;
 }
