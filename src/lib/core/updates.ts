@@ -320,11 +320,14 @@ export function channelWord(version: string, u: UpdateSettings): string {
 /**
  * How the channel is kept, in a sentence: following (and where it may go next), or picked by
  * hand. Null for a local build, and while a new install hasn't settled (`unsettledWords` says that).
+ * `proxy`: why a proxy set in the environment can't be used (proxy.svelte.ts), when one is: the more
+ * stable channels are then never read (updates.rs, `first_read_stopped`), so no move is promised.
  */
-export function followWords(version: string, u: UpdateSettings): string | null {
+export function followWords(version: string, u: UpdateSettings, proxy: string | null = null): string | null {
   if (!releaseBuild(version) || !u.picked) return null;
   if (!u.follows) return `${CHANNEL_LABEL[u.channel]} stays as chosen: MyOrbiter never switches it by itself.`;
   if (u.channel === "stable") return "Following the most stable build: Stable is the most stable channel, so there is nothing to move to.";
+  if (proxy) return `Following the most stable build, but MyOrbiter can't read the more stable channels' files on GitHub through the proxy set, so it stays on ${CHANNEL_LABEL[u.channel]} until that changes. ${proxy}`;
   const up = followOrder(u.channel).map((c) => CHANNEL_LABEL[c]);
   const when = up.length === 1 ? `once ${up[0]} has` : "once one of them has";
   return `Following the most stable build: MyOrbiter moves to ${up.join(" or ")} by itself ${when} this build or a newer one, never to a less stable channel or an older build.`;
