@@ -230,8 +230,8 @@ enum Overlap {
     /// By their real paths, the old folder is the new one, or one holds the other, or the old
     /// folder holds the place of a new one that isn't there yet.
     Same,
-    /// A real path couldn't be read (other than not being there) at any of the start's three
-    /// looks, so whether they overlap isn't known.
+    /// A real path couldn't be read (other than not being there) at the start's last look, of up
+    /// to three, so whether they overlap isn't known.
     Unknown,
 }
 
@@ -366,7 +366,7 @@ pub fn log_outcome() {
 fn outcome_line(old: &Path, new: &Path, r: &Result<Moved, String>, overlap: Option<Overlap>) -> Option<(log::Level, String)> {
     Some(match r {
         Ok(Moved::LeftInUse) if overlap == Some(Overlap::Same) => (log::Level::Warn, format!("copied nothing from {} to {}: by their real paths they are the same folder, or one holds the other or the new folder's place (a link made by hand, say), so a copy would go onto the folder in use itself, or into the old folder; both are left as they are, nothing is set aside or marked, and the next start looks again", old.display(), new.display())),
-        Ok(Moved::LeftInUse) if overlap == Some(Overlap::Unknown) => (log::Level::Warn, format!("copied nothing from {} to {}: the real path of one of them (or of the folder the new one goes in) couldn't be read, three times half a second apart, so whether they are the same folder (or one holds the other) isn't known; both are left as they are, nothing is set aside or marked, and the next start decides again", old.display(), new.display())),
+        Ok(Moved::LeftInUse) if overlap == Some(Overlap::Unknown) => (log::Level::Warn, format!("copied nothing from {} to {}: the real path of one of them (or of the folder the new one goes in) couldn't be read at the last of up to three looks, half a second apart, so whether they are the same folder (or one holds the other) isn't known; both are left as they are, nothing is set aside or marked, and the next start decides again", old.display(), new.display())),
         Ok(Moved::Copied) => (log::Level::Info, format!("copied {} to {} (the folder before the rename stays as it was)", old.display(), new.display())),
         Ok(Moved::CopiedSettingAside(aside)) => (log::Level::Info, format!("copied {} to {} (the folder before the rename stays as it was); what a start after an earlier failed copy wrote there is kept in {}", old.display(), new.display(), aside.display())),
         Ok(Moved::Skipped) => return None,
@@ -375,7 +375,7 @@ fn outcome_line(old: &Path, new: &Path, r: &Result<Moved, String>, overlap: Opti
         Ok(Moved::LeftAfterSettingAside(aside)) => {
             let why = match overlap {
                 Some(Overlap::Same) => "by their real paths they are the same folder, or one holds the other or the new folder's place (a link made by hand, say)",
-                Some(Overlap::Unknown) => "the real path of one of them (or of the folder the new one goes in) couldn't be read, three times half a second apart",
+                Some(Overlap::Unknown) => "the real path of one of them (or of the folder the new one goes in) couldn't be read at the last of up to three looks, half a second apart",
                 None => "the new folder was written at or after the last change to the old one (or its times can't all be read)",
             };
             (log::Level::Warn, format!("copied nothing from {} to {}: {why}; an earlier attempt had set the new folder aside and couldn't put it back, so what it held is kept in {}, its credentials taken out; the old folder stays as it was, nothing is marked, and the next start looks again", old.display(), new.display(), aside.display()))
@@ -1830,5 +1830,17 @@ mod tests {
         assert_eq!(level, log::Level::Warn);
         assert!(!line.contains("the old folder itself"), "{line}");
         assert!(line.contains("a time in it can't be read") && line.contains("it is a link") && line.contains(MARKER), "{line}");
+    }
+
+    #[test]
+    fn the_unreadable_line_claims_only_the_last_look() {
+        // Earlier attempts can have failed otherwise (a file held open), so only the last look is
+        // known to have found the real path unreadable.
+        let (old, new) = (PathBuf::from("/base/dev.orbiter.app"), PathBuf::from("/base/dev.myorbiter.app"));
+        let aside = PathBuf::from("/base/dev.myorbiter.app.before-copy-1");
+        for r in [Ok(Moved::LeftInUse), Ok(Moved::LeftAfterSettingAside(aside))] {
+            let (_, line) = outcome_line(&old, &new, &r, Some(Overlap::Unknown)).unwrap();
+            assert!(!line.contains("three times") && line.contains("the last of up to three looks"), "{line}");
+        }
     }
 }
