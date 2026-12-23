@@ -207,12 +207,19 @@ fn start_pair_noting(old: &Path, new: &Path, may: May, overlap: &mut Option<Over
 /// `start_pair_noting` with the pause between two looks taken from `pause`, which the tests replace
 /// so that nothing waits on a clock.
 fn start_pair_pausing(old: &Path, new: &Path, may: May, overlap: &mut Option<Overlap>, pause: &mut dyn FnMut()) -> io::Result<Moved> {
-    // What an earlier start left beside the new folder is cleared only where the folders lie apart:
-    // where the old folder holds the new one's place, those leftovers lie inside the old folder.
-    // Where a real path can't be read, this start clears nothing either. That is decided by this
-    // first look alone: a later look in the same start may read them and copy, and what is left
-    // then waits for the next start.
-    if may == May::SetAside && self::overlap(old, new).is_none() {
+    // What an earlier start left beside the new folder is cleared only where it can't be part of the
+    // old folder. Where the old folder holds the new one's place, those leftovers lie inside it:
+    // nothing is cleared. Where a real path can't be read, they are cleared only beside an old folder
+    // that is a real one or isn't there, which needs no real path; beside a link they are left. That
+    // is decided by this first look alone: a later look in the same start may read the real paths
+    // and copy, and what is left then waits for the next start.
+    let clear = may == May::SetAside
+        && match self::overlap(old, new) {
+            None => true,
+            Some(Overlap::Same) => false,
+            Some(Overlap::Unknown) => beside_a_plain_old(old, new),
+        };
+    if clear {
         clear_partials(old, new);
     }
     let set_aside = may == May::SetAside;
@@ -354,7 +361,8 @@ fn settle(r: io::Result<Moved>, aside: Option<PathBuf>) -> io::Result<Moved> {
 /// only, as a start leaves them: a link under such a name is left alone. Never one the old folder may
 /// be part of (an old folder made by hand as a link to a leftover, say): see `beside_a_plain_old`
 /// and `apart_by_real_path`. Only called with both locks held, when no other start can be copying,
-/// and only for a pair that lies apart (`overlap` is None).
+/// and only for a pair that lies apart (`overlap` is None) or whose real paths can't be read beside
+/// a plain old folder or none.
 pub fn clear_partials(old: &Path, new: &Path) {
     let (Some(parent), Some(name)) = (new.parent(), new.file_name()) else { return };
     let name = name.to_string_lossy();
@@ -2266,5 +2274,48 @@ mod tests {
     #[test]
     fn a_start_with_both_locks_never_removes_an_old_folder_under_its_own_temporary_name() {
         old_folder_under_this_starts_temporary_name("own-name", May::SetAside);
+    }
+
+    /// One start on a pair whose new folder's real path can't be read, beside an old folder that is
+    /// a real one (`filled`) or isn't there: the leftovers can't lie inside it, so they are cleared,
+    /// and nothing else changes.
+    #[cfg(unix)]
+    fn leftovers_cleared_though_unreadable(tag: &str, filled: bool, outcome: Moved) {
+        // Root searches every folder, so the closed one wouldn't refuse it.
+        if is_root() {
+            return;
+        }
+        let t = Temp::new(tag);
+        let base = t.0.join("base");
+        let (new, closed) = linked_into_a_folder_to_close(&t, &base);
+        let old = base.join(OLD_ID);
+        if filled {
+            fill_old(&base);
+        }
+        let (partial, aside) = (beside(&new, "partial-12345").unwrap(), beside(&new, "before-copy-1").unwrap());
+        let before = filled.then(|| snapshot(&old));
+        let closed_before = snapshot(&closed);
+        let (r, _, found) = start_while_closed(&old, &new, &closed);
+        assert_eq!(found, Some(Overlap::Unknown), "{tag}");
+        assert_eq!(filled.then(|| snapshot(&old)), before, "{tag}: the old folder changed");
+        assert_eq!(snapshot(&closed), closed_before, "{tag}: the folder in use changed");
+        assert_eq!(r.unwrap(), outcome, "{tag}");
+        assert!(!partial.exists(), "{tag}: the temporary copy left");
+        for gone in [crate::market::TOKEN_FILE, crate::DISCORD_FILE, ".settings.json.123.6.tmp"] {
+            assert!(!aside.join(gone).exists(), "{tag}: {gone} left");
+        }
+        assert!(!fs::read_to_string(aside.join("settings.json")).unwrap().contains("webhooks"), "{tag}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn unreadable_real_paths_still_clear_leftovers_beside_a_real_old_folder() {
+        leftovers_cleared_though_unreadable("unknown-old-real", true, Moved::LeftInUse);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn unreadable_real_paths_still_clear_leftovers_where_there_is_no_old_folder() {
+        leftovers_cleared_though_unreadable("unknown-old-missing", false, Moved::Skipped);
     }
 }
