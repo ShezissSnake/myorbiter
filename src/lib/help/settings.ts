@@ -170,7 +170,7 @@ const SETTINGS_GAME: Walkthrough = {
       lines: [
         "Start TennoScope with MyOrbiter: in the background, closed again when you close MyOrbiter.",
         "Read my inventory (Full mode): reads Warframe's memory, at your own risk; off to start.",
-        "Program: found by MyOrbiter, or chosen. Missing: restore it from your antivirus.",
+        "Program: found by MyOrbiter, or chosen. Missing: restore or allow it in your antivirus, or reinstall.",
         "Choose only a TennoScope you built or downloaded yourself: it runs at each start.",
       ],
       shot: {

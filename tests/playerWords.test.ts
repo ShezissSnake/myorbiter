@@ -45,7 +45,7 @@ test("Sync with Full mode off and nothing read says so, never Up to date", () =>
   assert.equal(syncIdleWord({ failed: true, short: "Not read" }, false, true, true), "Not read");
   const app = src("src/App.svelte");
   assert.match(app, /syncIdleWord\(syncEnd, !!error, !!bundle, syncFullModeOff\)/);
-  assert.match(app, /sizer=\{\["Waiting…", "Up to date", "Not synced", SYNC_FULL_MODE_OFF\]\}/);
+  assert.match(app, /sizer=\{\["Waiting…", "Up to date", "Not synced", SYNC_FULL_MODE_OFF, SYNC_NO_TENNOSCOPE\]\}/);
   assert.match(app, /return syncFullModeOff \? SYNC_FULL_MODE_OFF : "Up to date";/);
   assert.match(src("src/lib/tabs/Guide.svelte"), /Up to date, or Full mode off, Old read/);
 });

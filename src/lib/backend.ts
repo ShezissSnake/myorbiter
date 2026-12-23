@@ -1419,6 +1419,8 @@ export interface TennoscopeStatus {
   bundled_path?: string | null;
   /** Nothing was found, no program is chosen, and the copy inside MyOrbiter is gone from a folder that is still there (an antivirus may have removed it). */
   bundled_missing?: boolean;
+  /** This build was installed with a TennoScope inside it (companion.rs `carries_copy`), so with none found the page says to install MyOrbiter again; absent from an older MyOrbiter side. */
+  bundled_expected?: boolean;
   /** TennoScope runs on this system (it doesn't on macOS). */
   supported?: boolean;
   running: boolean;

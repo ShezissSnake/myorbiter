@@ -13,6 +13,7 @@
   import { ts } from "./tennoscopeStore.svelte";
   import Switch from "./ui/Switch.svelte";
   import FullModeWarning from "./FullModeWarning.svelte";
+  import { FULL_MODE_NO_TENNOSCOPE } from "./core/tsMissing";
 
   let { kind = "button" }: { kind?: "button" | "switch" } = $props();
   // The warning under the switch describes it, so it's read out with the switch it warns about.
@@ -24,6 +25,8 @@
   /** Asked, and TennoScope's report doesn't show the change yet. */
   const busy = $derived((ts.pending === "--access=full" && !on) || (ts.pending === "--access=overlay" && on));
   const ready = $derived(ts.running && !!ts.report);
+  /** Not running and no program found to start: the greyed-out switch says so, not "has to be running". */
+  const noProgram = $derived(!!ts.status && ts.status.supported !== false && !ts.running && !ts.status.binary);
 
   function set(full: boolean) {
     if (!ready || busy || full === on) return;
@@ -42,7 +45,7 @@
 {#if kind === "switch"}
   <div class="full" class:off={!ready}>
     <Switch name="settings.full-mode" bind:on={() => shown, flip} label="Read my inventory (Full mode)" describedby={warningId}>
-      {#if !ready}<span class="state">TennoScope has to be running to change it.</span>{:else if busy}<span class="state">Changing…</span>{:else if mode && mode !== "full"}<span class="state">{mode === "overlay" ? "Off: in Overlay mode TennoScope watches for the game and reads its log and its screen (through a void fissure mission), not your inventory." : "Off: in Companion mode TennoScope reads nothing of the game."}</span>{/if}
+      {#if !ready}<span class="state">{noProgram ? FULL_MODE_NO_TENNOSCOPE : "TennoScope has to be running to change it."}</span>{:else if busy}<span class="state">Changing…</span>{:else if mode && mode !== "full"}<span class="state">{mode === "overlay" ? "Off: in Overlay mode TennoScope watches for the game and reads its log and its screen (through a void fissure mission), not your inventory." : "Off: in Companion mode TennoScope reads nothing of the game."}</span>{/if}
     </Switch>
     <!-- Under the switch, not in its label: the page's control inside the label would leave the
          switch without a name of its own. It describes the switch instead (aria-describedby). -->
@@ -55,10 +58,10 @@
       <div><button disabled={!ready || busy} onclick={() => set(false)}>{busy ? "Turning it off…" : "Turn Full mode off"}</button></div>
     {:else}
       <div class="choice">
-        <button class="stamp gold" disabled={!ready || busy} onclick={() => set(true)} title={ready ? "TennoScope then reads your inventory from the game" : "TennoScope has to be running first"}>{busy ? "Turning it on…" : "Read my inventory (Full mode)"}</button>
+        <button class="stamp gold" disabled={!ready || busy} onclick={() => set(true)} title={ready ? "TennoScope then reads your inventory from the game" : noProgram ? FULL_MODE_NO_TENNOSCOPE : "TennoScope has to be running first"}>{busy ? "Turning it on…" : "Read my inventory (Full mode)"}</button>
         <p class="warn small"><FullModeWarning /></p>
       </div>
-      {#if !ready}<p class="dim small">TennoScope has to be running first.</p>{/if}
+      {#if !ready}<p class="dim small">{noProgram ? FULL_MODE_NO_TENNOSCOPE : "TennoScope has to be running first."}</p>{/if}
     {/if}
   </div>
 {/if}
