@@ -166,7 +166,7 @@ const CONTRACT_SENT_WINDOW: Duration = Duration::from_secs(60);
 
 /// Whether a request is a contract request, by its path.
 fn is_contract(url: &str) -> bool {
-    log_path(url).contains("/auctions")
+    path_of(url).contains("/auctions")
 }
 
 /// The contract requests of the last minute, by when each went or is due to go, oldest first. A
@@ -333,9 +333,39 @@ fn with_retries<T>(mut once: impl FnMut() -> Result<T, MarketError>) -> Result<T
     }
 }
 
-/// A request's path for the log: "/v2/order/abc", without the host.
-fn log_path(url: &str) -> &str {
+/// A request's path: "/v2/order/abc", without the host.
+fn path_of(url: &str) -> &str {
     url.split_once("warframe.market").map_or(url, |(_, rest)| rest)
+}
+
+/// A request's path for the log, without the player a per-player route names:
+/// "/v1/profile/[player]/review", "/v2/user/[player]" ("/v1/profile/auctions" is your own, and
+/// stays).
+fn log_path(url: &str) -> String {
+    let path = path_of(url);
+    for (route, last) in [("/profile/", false), ("/user/", true)] {
+        let Some(at) = path.find(route) else { continue };
+        let from = at + route.len();
+        let end = path[from..].find(['/', '?']).map_or(path.len(), |e| from + e);
+        if from < end && (last || path[end..].starts_with('/')) {
+            return format!("{}[player]{}", &path[..from], &path[end..]);
+        }
+    }
+    path.to_string()
+}
+
+/// A request that got no answer, as an error: ureq's text without the address, which ureq writes
+/// first. The address of a per-player route holds the player's name (`/v2/user/<name>`,
+/// `/v1/profile/<name>/review`), and this text reaches the log and the page.
+fn unreachable(e: &ureq::Error) -> MarketError {
+    let text = e.to_string();
+    let text = match e {
+        ureq::Error::Transport(t) => t.url().and_then(|u| text.strip_prefix(&format!("{u}: "))).unwrap_or(&text).to_string(),
+        // Not reached from `send_once`, which answers every status before; its text names the
+        // address too.
+        ureq::Error::Status(code, _) => format!("status code {code}"),
+    };
+    MarketError::Unreachable(text)
 }
 
 /// A reply's body as JSON. Read whole first: failing to read it (a connection reset or cut off on
@@ -732,7 +762,7 @@ impl Client {
                 let detail = resp.into_string().unwrap_or_default();
                 Err(MarketError::Rejected(format!("{code} {}", detail.chars().take(300).collect::<String>())))
             }
-            Err(e) => Err(MarketError::Unreachable(e.to_string())),
+            Err(e) => Err(unreachable(&e)),
         }
     }
 
@@ -1581,6 +1611,40 @@ fn riven_search_list(v: &Value) -> Value {
 
 #[cfg(test)]
 mod tests {
+    /// ureq writes the address first in a request that got no answer, and a per-player route
+    /// holds the player's name (+rep, the review read, the user lookup). An unknown scheme fails
+    /// before anything is looked up or sent.
+    #[test]
+    fn a_request_that_got_no_answer_names_no_player() {
+        for url in ["nope://api.warframe.market/v1/profile/ExamplePlayer/review", "nope://api.warframe.market/v1/profile/ExamplePlayer/reviews/", "nope://api.warframe.market/v2/user/ExamplePlayer"] {
+            let e = super::request("POST", url).call().unwrap_err();
+            assert!(matches!(e, ureq::Error::Transport(_)), "{e}");
+            assert!(e.to_string().contains("ExamplePlayer"), "ureq writes the address: {e}");
+            let m = super::unreachable(&e);
+            assert!(matches!(m, super::MarketError::Unreachable(_)));
+            let text = m.to_string();
+            assert!(!text.to_lowercase().contains("exampleplayer"), "{text}");
+            assert!(!text.contains("nope://"), "{text}");
+            assert_eq!(text, "warframe.market is unreachable: Unknown Scheme: unknown scheme 'nope'");
+        }
+    }
+
+    /// Every +rep writes its request to the log, given or not: the path names no player.
+    #[test]
+    fn the_log_names_no_player_in_a_path() {
+        use super::{log_path, V1, V2};
+        assert_eq!(log_path(&format!("{V1}/profile/ExamplePlayer/review")), "/v1/profile/[player]/review");
+        assert_eq!(log_path(&format!("{V1}/profile/ExamplePlayer/reviews/")), "/v1/profile/[player]/reviews/");
+        assert_eq!(log_path(&format!("{V1}/profile/ExamplePlayer/statistics")), "/v1/profile/[player]/statistics");
+        assert_eq!(log_path(&format!("{V2}/user/ExamplePlayer")), "/v2/user/[player]");
+        assert_eq!(log_path(&format!("{V1}/profile/auctions")), "/v1/profile/auctions");
+        assert_eq!(log_path(&format!("{V2}/orders/item/mesa_prime_set")), "/v2/orders/item/mesa_prime_set");
+        assert_eq!(log_path(&format!("{V1}/items/mesa_prime_set/statistics")), "/v1/items/mesa_prime_set/statistics");
+        assert!(super::is_contract(&format!("{V1}/profile/auctions")));
+        // Pacing goes by the path as sent, not as logged.
+        assert!(super::is_contract(&format!("{V2}/user/auctions_fan")));
+    }
+
     #[test]
     fn a_riven_listing_sent_without_its_stats_is_left_out_of_a_search() {
         let v = serde_json::json!({ "payload": { "auctions": [
