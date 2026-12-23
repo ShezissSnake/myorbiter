@@ -11,7 +11,10 @@
 //! new folder without one, the start goes on and writes its defaults there, and the next start
 //! looks again. A new folder written at or after the old folder's last change (any file, folder or
 //! link in either, by its modification time) holds the newer settings and data, so it is left as it
-//! is and nothing is copied. Only one older than that last change (the old version run again since)
+//! is and nothing is copied; the marker then goes into it, so that is final: no later change to the
+//! old folder sets it aside (where the marker can't be written, or a time in the folder in use
+//! couldn't be read, the next start decides again).
+//! Only one older than that last change (the old version run again since)
 //! is set aside for the copy: kept beside it, renamed (`<id>.before-copy-<n>`), never removed.
 //! Where there is no old folder the marker is written too, so an old folder that turns up
 //! later (an older version run after this one) isn't copied over what this one wrote.
@@ -31,9 +34,14 @@ use std::time::Duration;
 pub const OLD_ID: &str = "dev.orbiter.app";
 /// The bundle identifier now: the same as `identifier` in tauri.conf.json (a test checks it).
 pub const ID: &str = "dev.myorbiter.app";
-/// The file in a new folder that says its copy is settled.
+/// The file in a new folder that says its copy is settled: copied, nothing to copy, or left in use
+/// for good. Whether it is there is what settles a folder; only `marker_says_left` reads what it
+/// says.
 pub const MARKER: &str = ".copied-from-dev.orbiter.app";
 const MARKER_TEXT: &str = "MyOrbiter copied this folder from dev.orbiter.app, its folder before the rename, or found nothing to copy.\nWhile this file is here it doesn't copy again. The old folder was left as it was.\n";
+/// The marker's text in a folder in use that was left as it was. Its first line, `LEFT_LINE`, is
+/// what `marker_says_left` reads: keep it as it is.
+const MARKER_LEFT_TEXT: &str = "left-in-use\nMyOrbiter didn't copy dev.orbiter.app, its folder before the rename, into this folder: this one was already in use, written at or after the old one's last change, so it was left as it was.\nWhile this file is here it doesn't compare or copy again, whatever later changes in the old folder. The old folder was left as it was: copy from it by hand if you want what it holds.\n";
 
 /// What happened to one folder.
 #[derive(Debug, PartialEq, Eq)]
@@ -47,8 +55,13 @@ pub enum Moved {
     Skipped,
     /// Nothing copied: the new folder, unmarked, was written at or after the old folder's last
     /// change, so the copy would put older settings and data in place of newer ones. The new folder
-    /// is left as it is.
+    /// is left as it is. From a start (`start_pair`): not marked (a time in it couldn't be read, it
+    /// is a link or the old folder itself, or the marker couldn't be written), so the next start
+    /// looks again.
     LeftInUse,
+    /// As `LeftInUse`, and the marker is in the folder in use now, so the decision is final: later
+    /// starts skip it, whatever later changes in the old folder.
+    LeftInUseForGood,
 }
 
 /// What the start's copy did, for the log once it is open: (old folder, new folder, outcome).
@@ -134,9 +147,9 @@ pub fn run() {
     let pairs = pairs(&bases);
     // Waits while another start copies, so what it copied is settled before this one looks. Past
     // the minute, the other start holds the running lock, so this one does nothing.
-    let copying = lock_waiting(&first.join(format!("{ID}.copy.lock")), Duration::from_secs(60));
+    let (copy_path, running_path) = lock_paths(first);
+    let copying = lock_waiting(&copy_path, Duration::from_secs(60));
     let unsettled = pairs.iter().any(|(_, new)| fs::symlink_metadata(new.join(MARKER)).is_err());
-    let running_path = first.join(format!("{ID}.lock"));
     let (may, running) = decide(copying.is_some(), &running_path, unsettled);
     if let Some(file) = running {
         let _ = RUNNING.set(file);
@@ -155,24 +168,99 @@ pub fn run() {
     let outcome = pairs
         .into_iter()
         .map(|(old, new)| {
-            if may == May::SetAside {
-                clear_partials(&new);
-            }
-            let set_aside = may == May::SetAside;
-            let mut aside = None;
-            let mut r = copy_once(&old, &new, set_aside, &mut aside);
-            for _ in 0..2 {
-                if r.is_ok() {
-                    break;
-                }
-                std::thread::sleep(Duration::from_millis(500));
-                r = copy_once(&old, &new, set_aside, &mut aside);
-            }
-            (old, new, settle(r, aside).map_err(|e| e.to_string()))
+            let r = start_pair(&old, &new, may);
+            (old, new, r.map_err(|e| e.to_string()))
         })
         .collect();
     let _ = OUTCOME.set(outcome);
     drop(copying);
+}
+
+/// What one start does to one pair of folders, once `run` has decided what it may do (`SetAside`
+/// or `CopyOnly`).
+fn start_pair(old: &Path, new: &Path, may: May) -> io::Result<Moved> {
+    if may == May::SetAside {
+        clear_partials(new);
+    }
+    let set_aside = may == May::SetAside;
+    let mut aside = None;
+    let mut r = copy_once(old, new, set_aside, &mut aside);
+    for _ in 0..2 {
+        if r.is_ok() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(500));
+        r = copy_once(old, new, set_aside, &mut aside);
+    }
+    match settle(r, aside) {
+        // Left in use: recorded with the marker, so no later change to the old folder can set the
+        // folder in use aside, and later starts don't walk either folder again. Without it the
+        // next start decides again. Only when every time in both folders was read and the folder
+        // in use is the newer: one left because a time in it couldn't be read is decided again.
+        Ok(Moved::LeftInUse) if in_use_is_newer(old, new) && mark_left(old, new).is_ok() => Ok(Moved::LeftInUseForGood),
+        r => r,
+    }
+}
+
+/// The first line of `MARKER_LEFT_TEXT` (a test checks it): what says a folder was left in use,
+/// not copied.
+const LEFT_LINE: &str = "left-in-use";
+
+/// Whether the marker in `dir` says the folder was left in use rather than copied, by its first
+/// line (read only that far). False when there is no marker, it can't be read, it is empty (a
+/// start stopped while writing it) or it says anything else, the copy's marker included.
+#[cfg_attr(not(test), allow(dead_code))]
+pub fn marker_says_left(dir: &Path) -> bool {
+    use std::io::Read;
+    let mut start = Vec::new();
+    let read = fs::File::open(dir.join(MARKER)).and_then(|f| f.take(LEFT_LINE.len() as u64 + 2).read_to_end(&mut start));
+    if read.is_err() {
+        return false;
+    }
+    let line = start.split(|&b| b == b'\n').next().unwrap_or_default();
+    line.strip_suffix(b"\r").unwrap_or(line) == LEFT_LINE.as_bytes()
+}
+
+/// Whether the folder in use was written at or after the old folder's last change, by times that
+/// could all be read in both; false when any can't.
+fn in_use_is_newer(old: &Path, new: &Path) -> bool {
+    matches!((newest(old), newest(new)), (Ok(source), Ok(in_use)) if in_use >= source)
+}
+
+/// Puts the marker in a folder in use that `copy_once` left as it was, changing nothing already
+/// there: written under a new temporary name in the folder, then renamed to the marker's name,
+/// which isn't taken (`copy_once` found no marker, and both locks are held). Only in a real folder
+/// that isn't the old one or inside it: a new folder that is a link (to the old folder, say) is left
+/// unmarked, so nothing is ever written where the old folder is.
+fn mark_left(old: &Path, new: &Path) -> io::Result<()> {
+    use std::io::Write;
+    if !fs::symlink_metadata(new)?.is_dir() {
+        return Err(io::Error::other("the new folder isn't a real folder"));
+    }
+    let (old_real, new_real) = (fs::canonicalize(old)?, fs::canonicalize(new)?);
+    if new_real.starts_with(&old_real) || old_real.starts_with(&new_real) {
+        return Err(io::Error::other("the new folder is the old one, or one holds the other"));
+    }
+    let marker = new.join(MARKER);
+    let temp = new.join(format!("{MARKER}.{}.tmp", std::process::id()));
+    // A name already taken is left as it is, and nothing is written.
+    let mut file = fs::OpenOptions::new().write(true).create_new(true).open(&temp)?;
+    let written = file.write_all(MARKER_LEFT_TEXT.as_bytes());
+    drop(file);
+    let result = written.and_then(|()| match fs::symlink_metadata(&marker) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => fs::rename(&temp, &marker),
+        _ => Err(io::Error::other("the marker turned up meanwhile")),
+    });
+    if result.is_err() {
+        let _ = fs::remove_file(&temp);
+    }
+    result
+}
+
+/// The two lock files, beside the first base folder (the config folder): `<id>.copy.lock` and
+/// `<id>.lock`. Never inside an old or a new folder.
+fn lock_paths(first: &Path) -> (PathBuf, PathBuf) {
+    (first.join(format!("{ID}.copy.lock")), first.join(format!("{ID}.lock")))
 }
 
 /// The outcome of one folder's attempts, naming a folder an attempt set aside (even one whose
@@ -207,14 +295,15 @@ pub fn clear_partials(new: &Path) {
 }
 
 /// Writes what `run` did to the app's log: one line per folder copied, left as it is or failed,
-/// none otherwise.
+/// none otherwise (a folder left for good is logged at that start only, then skipped).
 pub fn log_outcome() {
     for (old, new, r) in OUTCOME.get().map(Vec::as_slice).unwrap_or(&[]) {
         match r {
             Ok(Moved::Copied) => log::info!(target: "myorbiter::app", "copied {} to {} (the folder before the rename stays as it was)", old.display(), new.display()),
             Ok(Moved::CopiedSettingAside(aside)) => log::info!(target: "myorbiter::app", "copied {} to {} (the folder before the rename stays as it was); what a start after an earlier failed copy wrote there is kept in {}", old.display(), new.display(), aside.display()),
             Ok(Moved::Skipped) => {}
-            Ok(Moved::LeftInUse) => log::warn!(target: "myorbiter::app", "copied nothing from {} to {}: the new folder was written at or after the last change to the old one (or its times can't all be read), so it is left as it is and the old one isn't copied over it (both folders stay as they were)", old.display(), new.display()),
+            Ok(Moved::LeftInUse) => log::warn!(target: "myorbiter::app", "copied nothing from {} to {}: the new folder was written at or after the last change to the old one (or its times can't all be read), so it is left as it is and the old one isn't copied over it (both folders stay as they were); it isn't marked as final (a time in it can't be read, it is a link or the old folder itself, or {MARKER} can't be written there), so the next start decides again", old.display(), new.display()),
+            Ok(Moved::LeftInUseForGood) => log::warn!(target: "myorbiter::app", "copied nothing from {} to {}: the new folder was written at or after the last change to the old one (or its times can't all be read), so it is left as it is and the old one isn't copied over it (both folders stay as they were); this is final now ({MARKER} is in the new folder), and later starts don't compare or copy again, whatever changes in the old folder: copy from it by hand if you want what it holds", old.display(), new.display()),
             Err(e) => log::warn!(target: "myorbiter::app", "copying {} to {} failed: {e}; the next start tries again", old.display(), new.display()),
         }
     }
@@ -978,6 +1067,273 @@ mod tests {
         assert_eq!(r.unwrap(), Moved::LeftInUse);
         assert_eq!(fs::read_to_string(new.join("settings.json")).unwrap(), r#"{"b":2}"#);
         assert_eq!(t.names(), sorted(&[OLD_ID, ID]));
+    }
+
+    /// Everything in a folder, for comparing before and after: each entry's path inside it, its
+    /// kind, its bytes (a file) or target (a link), its modification time and its permissions;
+    /// the folder's own too.
+    fn snapshot(dir: &Path) -> Vec<(PathBuf, String, Vec<u8>, std::time::SystemTime, String)> {
+        fn walk(root: &Path, dir: &Path, out: &mut Vec<(PathBuf, String, Vec<u8>, std::time::SystemTime, String)>) {
+            let mut entries: Vec<_> = fs::read_dir(dir).unwrap().map(|e| e.unwrap().path()).collect();
+            entries.sort();
+            for path in entries {
+                let meta = fs::symlink_metadata(&path).unwrap();
+                let rel = path.strip_prefix(root).unwrap().to_path_buf();
+                let perms = format!("{:?}", meta.permissions());
+                if meta.file_type().is_symlink() {
+                    out.push((rel, "link".into(), fs::read_link(&path).unwrap().into_os_string().into_encoded_bytes(), meta.modified().unwrap(), perms));
+                } else if meta.is_dir() {
+                    out.push((rel, "dir".into(), Vec::new(), meta.modified().unwrap(), perms));
+                    walk(root, &path, out);
+                } else {
+                    out.push((rel, "file".into(), fs::read(&path).unwrap(), meta.modified().unwrap(), perms));
+                }
+            }
+        }
+        let meta = fs::symlink_metadata(dir).unwrap();
+        let mut out = vec![(PathBuf::new(), "top".into(), Vec::new(), meta.modified().unwrap(), format!("{:?}", meta.permissions()))];
+        walk(dir, dir, &mut out);
+        out
+    }
+
+    /// The folder before the rename, last written weeks ago, and a folder in use written since,
+    /// with a sign-in.
+    fn folder_in_use_written_since(t: &Temp) -> (PathBuf, PathBuf) {
+        let old = fill_old(&t.0);
+        let weeks = Duration::from_secs(60 * 60 * 24 * 21);
+        date_file(&old.join("settings.json"), weeks, true);
+        date_file(&old.join("logs/orbiter.log"), weeks, true);
+        let new = t.0.join(ID);
+        fs::create_dir_all(&new).unwrap();
+        fs::write(new.join("settings.json"), r#"{"b":2}"#).unwrap();
+        fs::write(new.join(crate::market::TOKEN_FILE), "token").unwrap();
+        (old, new)
+    }
+
+    #[test]
+    fn a_later_write_to_the_old_folder_does_not_set_the_folder_in_use_aside() {
+        let t = Temp::new("final");
+        let (old, new) = folder_in_use_written_since(&t);
+        let first = snapshot(&old);
+        // A start leaves the folder in use as it is, and marks it: that is final.
+        assert_eq!(start_pair(&old, &new, May::SetAside).unwrap(), Moved::LeftInUseForGood);
+        assert_eq!(fs::read_to_string(new.join("settings.json")).unwrap(), r#"{"b":2}"#);
+        assert_eq!(fs::read_to_string(new.join(MARKER)).unwrap(), MARKER_LEFT_TEXT);
+        assert_eq!(snapshot(&old), first, "the old folder is untouched");
+        // Then something writes to the old folder: an old version run once, a file replaced, a
+        // backup put back, a clock set ahead.
+        make_old_newer(&old);
+        fs::write(old.join("restored.json"), "{}").unwrap();
+        let before = snapshot(&old);
+        // The next starts still leave the folder in use, sign-in and all, and set nothing aside.
+        for _ in 0..2 {
+            assert_eq!(start_pair(&old, &new, May::SetAside).unwrap(), Moved::Skipped);
+            assert_eq!(fs::read_to_string(new.join("settings.json")).unwrap(), r#"{"b":2}"#, "the folder in use replaced by the old one");
+            assert_eq!(fs::read_to_string(new.join(crate::market::TOKEN_FILE)).unwrap(), "token", "signed out");
+            assert_eq!(t.names(), sorted(&[OLD_ID, ID]), "nothing set aside, no temporary copy left");
+        }
+        assert_eq!(snapshot(&old), before, "the old folder is untouched");
+    }
+
+    /// What the folder in use holds, but for its own time and the marker.
+    fn held(new: &Path) -> Vec<(PathBuf, String, Vec<u8>, std::time::SystemTime, String)> {
+        snapshot(new).into_iter().filter(|(p, kind, ..)| kind != "top" && p != Path::new(MARKER)).collect()
+    }
+
+    #[test]
+    fn the_marker_for_a_folder_left_in_use_is_written_after_that_decision_only() {
+        // Left in use: marked, and nothing else in it changed.
+        let t = Temp::new("only-left");
+        let (old, new) = folder_in_use_written_since(&t);
+        let (old_before, new_before) = (snapshot(&old), held(&new));
+        assert_eq!(start_pair(&old, &new, May::SetAside).unwrap(), Moved::LeftInUseForGood);
+        assert_eq!(fs::read_to_string(new.join(MARKER)).unwrap(), MARKER_LEFT_TEXT);
+        assert_eq!(held(&new), new_before);
+        assert_eq!(snapshot(&old), old_before);
+        assert_eq!(t.names(), sorted(&[OLD_ID, ID]));
+        // Copied into a missing folder, or an empty one: the copy's own marker.
+        for (tag, make) in [("only-missing", false), ("only-empty", true)] {
+            let t = Temp::new(tag);
+            let old = fill_old(&t.0);
+            let new = t.0.join(ID);
+            if make {
+                fs::create_dir_all(&new).unwrap();
+            }
+            let before = snapshot(&old);
+            assert_eq!(start_pair(&old, &new, May::SetAside).unwrap(), Moved::Copied);
+            assert_eq!(fs::read_to_string(new.join(MARKER)).unwrap(), MARKER_TEXT, "{tag}");
+            assert_eq!(snapshot(&old), before, "{tag}");
+        }
+        // Set aside and copied (the old folder changed since): the copy's own marker.
+        let t = Temp::new("only-aside");
+        let old = fill_old(&t.0);
+        let new = t.0.join(ID);
+        fs::create_dir_all(&new).unwrap();
+        fs::write(new.join("settings.json"), r#"{"b":2}"#).unwrap();
+        make_old_newer(&old);
+        assert!(matches!(start_pair(&old, &new, May::SetAside).unwrap(), Moved::CopiedSettingAside(_)));
+        assert_eq!(fs::read_to_string(new.join(MARKER)).unwrap(), MARKER_TEXT);
+        // No old folder: the marker that says so.
+        let t = Temp::new("only-none");
+        let new = t.0.join(ID);
+        assert_eq!(start_pair(&t.0.join(OLD_ID), &new, May::SetAside).unwrap(), Moved::Skipped);
+        assert_eq!(fs::read_to_string(new.join(MARKER)).unwrap(), MARKER_TEXT);
+        // Already marked: skipped, the marker as it was.
+        let old = fill_old(&t.0);
+        assert_eq!(start_pair(&old, &new, May::SetAside).unwrap(), Moved::Skipped);
+        assert_eq!(fs::read_to_string(new.join(MARKER)).unwrap(), MARKER_TEXT);
+        // Without the locks, a folder holding something is an error: no marker.
+        let t = Temp::new("only-nolock");
+        let (old, new) = folder_in_use_written_since(&t);
+        let new_before = held(&new);
+        assert!(start_pair(&old, &new, May::CopyOnly).is_err());
+        assert!(!new.join(MARKER).exists());
+        assert_eq!(held(&new), new_before);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_failed_start_writes_no_marker() {
+        // An old folder that can't be reached now: an error, tried again later, never marked.
+        let t = Temp::new("only-err");
+        let old = t.0.join(OLD_ID);
+        std::os::unix::fs::symlink(t.0.join("not-mounted"), &old).unwrap();
+        let new = t.0.join(ID);
+        fs::create_dir_all(&new).unwrap();
+        fs::write(new.join("settings.json"), r#"{"b":2}"#).unwrap();
+        assert!(start_pair(&old, &new, May::SetAside).is_err());
+        assert!(!new.join(MARKER).exists());
+        assert_eq!(fs::read_to_string(new.join("settings.json")).unwrap(), r#"{"b":2}"#);
+        assert_eq!(fs::read_dir(&new).unwrap().count(), 1);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_folder_in_use_that_cannot_take_the_marker_is_left_and_decided_again() {
+        use std::os::unix::fs::PermissionsExt;
+        // Root writes everywhere, so the read-only folder below wouldn't refuse it.
+        if is_root() {
+            return;
+        }
+        let t = Temp::new("readonly-new");
+        let (old, new) = folder_in_use_written_since(&t);
+        let (old_before, new_before) = (snapshot(&old), snapshot(&new));
+        fs::set_permissions(&new, fs::Permissions::from_mode(0o500)).unwrap();
+        let r = start_pair(&old, &new, May::SetAside);
+        let new_after = snapshot(&new);
+        fs::set_permissions(&new, fs::Permissions::from_mode(0o700)).unwrap();
+        assert_eq!(r.unwrap(), Moved::LeftInUse, "left for this start, not final");
+        assert!(!new.join(MARKER).exists());
+        assert_eq!(new_after.len(), new_before.len(), "no marker, no temporary file: {new_after:?}");
+        assert_eq!(new_after[1..], new_before[1..]);
+        assert_eq!(snapshot(&old), old_before);
+        assert_eq!(t.names(), sorted(&[OLD_ID, ID]));
+        // Once it can be written, the next start decides again and marks it.
+        assert_eq!(start_pair(&old, &new, May::SetAside).unwrap(), Moved::LeftInUseForGood);
+        assert_eq!(fs::read_to_string(new.join(MARKER)).unwrap(), MARKER_LEFT_TEXT);
+        assert_eq!(snapshot(&old), old_before);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn nothing_is_marked_where_the_old_folder_is() {
+        // A folder in use that is a link to the old folder: left as it is, unmarked.
+        let t = Temp::new("link-to-old");
+        let old = fill_old(&t.0);
+        let new = t.0.join(ID);
+        std::os::unix::fs::symlink(&old, &new).unwrap();
+        let before = snapshot(&old);
+        assert_eq!(start_pair(&old, &new, May::SetAside).unwrap(), Moved::LeftInUse);
+        assert_eq!(snapshot(&old), before);
+        assert!(!old.join(MARKER).exists());
+        assert_eq!(t.names(), sorted(&[OLD_ID, ID]));
+        // An old folder that is a link to the folder in use: the same folder, unmarked.
+        let t = Temp::new("old-link-to-new");
+        let new = t.0.join(ID);
+        fs::create_dir_all(&new).unwrap();
+        let old = t.0.join(OLD_ID);
+        std::os::unix::fs::symlink(&new, &old).unwrap();
+        // Written after the link was made, so the folder in use is the newer.
+        fs::write(new.join("settings.json"), r#"{"b":2}"#).unwrap();
+        let before = snapshot(&new);
+        assert_eq!(start_pair(&old, &new, May::SetAside).unwrap(), Moved::LeftInUse);
+        assert_eq!(snapshot(&new), before);
+        assert!(!new.join(MARKER).exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_folder_in_use_whose_times_cannot_all_be_read_is_not_marked_and_decided_again() {
+        use std::os::unix::fs::PermissionsExt;
+        // Root reads everything, so the closed folder below wouldn't fail for it.
+        if is_root() {
+            return;
+        }
+        // The folder in use written since, and the old folder changed after it: with a time that
+        // can't be read, the folder in use is left for this start only, unmarked.
+        for old_newer in [false, true] {
+            let t = Temp::new(if old_newer { "closed-mark-older" } else { "closed-mark" });
+            let (old, new) = folder_in_use_written_since(&t);
+            fs::create_dir_all(new.join("closed")).unwrap();
+            if old_newer {
+                make_old_newer(&old);
+            }
+            let old_before = snapshot(&old);
+            fs::set_permissions(new.join("closed"), fs::Permissions::from_mode(0o000)).unwrap();
+            let r = start_pair(&old, &new, May::SetAside);
+            fs::set_permissions(new.join("closed"), fs::Permissions::from_mode(0o700)).unwrap();
+            assert_eq!(r.unwrap(), Moved::LeftInUse, "old newer: {old_newer}");
+            assert!(!new.join(MARKER).exists(), "old newer: {old_newer}");
+            assert_eq!(fs::read_to_string(new.join("settings.json")).unwrap(), r#"{"b":2}"#);
+            assert_eq!(t.names(), sorted(&[OLD_ID, ID]));
+            assert_eq!(snapshot(&old), old_before);
+            // Readable again: the next start decides again, from the times.
+            let r = start_pair(&old, &new, May::SetAside).unwrap();
+            if old_newer {
+                assert_eq!(r, Moved::CopiedSettingAside(t.0.join(format!("{ID}.before-copy-1"))));
+            } else {
+                assert_eq!(r, Moved::LeftInUseForGood);
+                assert_eq!(fs::read_to_string(new.join(MARKER)).unwrap(), MARKER_LEFT_TEXT);
+            }
+            assert_eq!(snapshot(&old), old_before);
+        }
+    }
+
+    #[test]
+    fn the_marker_says_whether_the_folder_was_left_or_copied() {
+        let t = Temp::new("says");
+        let dir = t.0.join("x");
+        fs::create_dir_all(&dir).unwrap();
+        assert!(!marker_says_left(&dir), "no marker");
+        for (text, left) in [(MARKER_LEFT_TEXT, true), (MARKER_TEXT, false), ("", false), ("left-in-use\r\nWindows line end\r\n", true), ("left-in-use", true), ("left-in-use-not\n", false), ("left-in\n", false), ("x\nleft-in-use\n", false)] {
+            fs::write(dir.join(MARKER), text).unwrap();
+            assert_eq!(marker_says_left(&dir), left, "{text:?}");
+        }
+        // What a start that leaves the folder in use writes, and what a copy writes.
+        let t = Temp::new("says-start");
+        let (old, new) = folder_in_use_written_since(&t);
+        assert_eq!(start_pair(&old, &new, May::SetAside).unwrap(), Moved::LeftInUseForGood);
+        assert!(marker_says_left(&new));
+        let t = Temp::new("says-copy");
+        let old = fill_old(&t.0);
+        let new = t.0.join(ID);
+        assert_eq!(start_pair(&old, &new, May::SetAside).unwrap(), Moved::Copied);
+        assert!(!marker_says_left(&new));
+        assert!(!marker_says_left(&old));
+    }
+
+    #[test]
+    fn the_lock_files_are_outside_every_folder_moved() {
+        let bases = [PathBuf::from("/base/config"), PathBuf::from("/base/data"), PathBuf::from("/base/cache")];
+        let (copy, running) = lock_paths(&bases[0]);
+        for lock in [&copy, &running] {
+            assert_eq!(lock.parent(), Some(bases[0].as_path()), "{lock:?}");
+            for (old, new) in pairs(&bases) {
+                assert!(!lock.starts_with(&old) && !lock.starts_with(&new), "{lock:?} in {old:?} or {new:?}");
+            }
+        }
+        assert_eq!(copy, bases[0].join(format!("{ID}.copy.lock")));
+        assert_eq!(running, bases[0].join(format!("{ID}.lock")));
     }
 
     #[test]
