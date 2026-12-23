@@ -336,7 +336,7 @@ pub fn clear_partials(new: &Path) {
 pub fn log_outcome() {
     for (old, new, r, overlap) in OUTCOME.get().map(Vec::as_slice).unwrap_or(&[]) {
         match r {
-            Ok(Moved::LeftInUse) if *overlap == Some(Overlap::Same) => log::warn!(target: "myorbiter::app", "copied nothing from {} to {}: by their real paths they are the same folder, or one holds the other (a link made by hand, say), so a copy would go onto the folder in use itself; both are left as they are, nothing is set aside or marked, and the next start looks again", old.display(), new.display()),
+            Ok(Moved::LeftInUse) if *overlap == Some(Overlap::Same) => log::warn!(target: "myorbiter::app", "copied nothing from {} to {}: by their real paths they are the same folder, or one holds the other (a link made by hand, say), so a copy would go onto the folder in use itself, or into the old folder; both are left as they are, nothing is set aside or marked, and the next start looks again", old.display(), new.display()),
             Ok(Moved::LeftInUse) if *overlap == Some(Overlap::Unknown) => log::warn!(target: "myorbiter::app", "copied nothing from {} to {}: the real path of one of them can't be read, so whether they are the same folder (or one holds the other) isn't known; both are left as they are, nothing is set aside or marked, and the next start decides again", old.display(), new.display()),
             Ok(Moved::Copied) => log::info!(target: "myorbiter::app", "copied {} to {} (the folder before the rename stays as it was)", old.display(), new.display()),
             Ok(Moved::CopiedSettingAside(aside)) => log::info!(target: "myorbiter::app", "copied {} to {} (the folder before the rename stays as it was); what a start after an earlier failed copy wrote there is kept in {}", old.display(), new.display(), aside.display()),
@@ -1465,6 +1465,50 @@ mod tests {
         fs::write(new.join("data.json"), "[1]").unwrap();
         make_old_newer(&old);
         left_untouched(&t, &old, &new, May::SetAside);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_left_in_use_marker_is_refused_where_the_folders_lie_together() {
+        // `mark_left` on its own, past the start's own check: it writes nothing anywhere.
+        fn refused(t: &Temp, old: &Path, new: &Path, case: &str) {
+            let (old_before, new_before, names) = (snapshot(old), snapshot(new), t.names());
+            assert!(mark_left(old, new).is_err(), "{case}");
+            assert_eq!(snapshot(old), old_before, "{case}");
+            assert_eq!(snapshot(new), new_before, "{case}");
+            assert_eq!(t.names(), names, "{case}");
+            for dir in [old, new] {
+                let stray: Vec<_> = fs::read_dir(dir).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).filter(|n| n.starts_with(MARKER)).collect();
+                assert!(stray.is_empty(), "{case}: {stray:?}");
+            }
+        }
+        // The old folder a link to the folder in use.
+        let t = Temp::new("refuse-old-is-new");
+        let new = t.0.join(ID);
+        folder_in_use_dated_back(&new);
+        let old = t.0.join(OLD_ID);
+        std::os::unix::fs::symlink(&new, &old).unwrap();
+        refused(&t, &old, &new, "old a link to new");
+        // The old folder a link to a folder inside the one in use.
+        let t = Temp::new("refuse-old-in-new");
+        let new = t.0.join(ID);
+        folder_in_use_dated_back(&new);
+        let old = t.0.join(OLD_ID);
+        std::os::unix::fs::symlink(new.join("inner"), &old).unwrap();
+        refused(&t, &old, &new, "old a link into new");
+        // The folder in use a real folder inside the old one.
+        let t = Temp::new("refuse-new-in-old");
+        let old = fill_old(&t.0);
+        let new = old.join("inner");
+        fs::create_dir_all(&new).unwrap();
+        fs::write(new.join("data.json"), "[1]").unwrap();
+        refused(&t, &old, &new, "new inside old");
+        // The folder in use a link to the old one.
+        let t = Temp::new("refuse-new-is-old");
+        let old = fill_old(&t.0);
+        let new = t.0.join(ID);
+        std::os::unix::fs::symlink(&old, &new).unwrap();
+        refused(&t, &old, &new, "new a link to old");
     }
 
     #[cfg(unix)]
