@@ -127,3 +127,16 @@ test("Full mode greyed out with no TennoScope found says why and where to look",
   assert.match(fm, /title=\{ready \? "TennoScope then reads your inventory from the game" : noProgram \? FULL_MODE_NO_TENNOSCOPE : "TennoScope has to be running first"\}/);
   assert.match(fm, /\{#if !ready\}<p class="dim small">\{noProgram \? FULL_MODE_NO_TENNOSCOPE : "TennoScope has to be running first\."\}<\/p>\{\/if\}/);
 });
+
+test("the setup's Use defaults says nothing untrue while the copy is known missing", async () => {
+  const { defaultsTitle } = await import("../src/lib/core/setupWizard");
+  const access = defaultsTitle("access", false, true);
+  assert.equal(access, "Leave Full mode as it is and go on (it is off for a new install, and it can't be changed until TennoScope is found)");
+  assert.doesNotMatch(access, /its own button/);
+  const basics = defaultsTitle("basics", false, true);
+  assert.equal(basics, "Keep these as they are and finish: TennoScope starts with MyOrbiter once it is found, notifications pop up unless you turned them off, and the update channel stays as it is");
+  // Unchanged elsewhere: with the copy there, and on a console or macOS.
+  assert.equal(defaultsTitle("access", false, false), defaultsTitle("access", false));
+  assert.equal(defaultsTitle("basics", true, true), defaultsTitle("basics", true));
+  assert.match(src("src/lib/SetupWizard.svelte"), /defaultsTitle\(step, noTennoScope, !!absent\)/);
+});

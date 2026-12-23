@@ -117,16 +117,20 @@ export function marketTitles(s: SignInState): { next: string; defaults: string }
  * Use defaults' tooltip on each step: what it does there, in a line. `noTennoScope`: a console or
  * macOS, where step 1 has no Full mode and step 4 no "Start TennoScope with MyOrbiter". Step 2's
  * follows the sign-in's state in the dialog (`marketTitles`); this is its word with none.
+ * `absent`: the copy inside MyOrbiter is known missing (core/tsMissing.ts `copyAbsent`), so Full
+ * mode is greyed out and TennoScope starts only once it is found.
  */
-export function defaultsTitle(step: WizardStep, noTennoScope: boolean): string {
+export function defaultsTitle(step: WizardStep, noTennoScope: boolean, absent = false): string {
   switch (step) {
     case "access":
+      if (!noTennoScope && absent) return "Leave Full mode as it is and go on (it is off for a new install, and it can't be changed until TennoScope is found)";
       return noTennoScope ? "Nothing to set on this step: go on" : "Leave Full mode as it is and go on (it is off for a new install; it changes only by its own button, beside its warning)";
     case "market":
       return marketTitles("none").defaults;
     case "auto":
       return "Every automatic action off, as for a new install, and go on";
     case "basics":
+      if (!noTennoScope && absent) return "Keep these as they are and finish: TennoScope starts with MyOrbiter once it is found, notifications pop up unless you turned them off, and the update channel stays as it is";
       return noTennoScope
         ? "Keep these as they are and finish: notifications pop up unless you turned them off, and the update channel stays as it is"
         : "Keep these as they are and finish: TennoScope starts with MyOrbiter and notifications pop up unless you turned them off, and the update channel stays as it is";

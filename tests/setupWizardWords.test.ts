@@ -126,7 +126,7 @@ test("Use defaults' tooltip on steps 1 and 4 names Full mode and TennoScope's st
     assert.equal(defaultsTitle("market", t), marketTitles("none").defaults);
   }
   // The dialog asks with its own platform: noTennoScope is a console or macOS.
-  assert.match(wizard, /title=\{step === "market" \? titles\.defaults : defaultsTitle\(step, noTennoScope\)\}/);
+  assert.match(wizard, /title=\{step === "market" \? titles\.defaults : defaultsTitle\(step, noTennoScope, !!absent\)\}/);
   assert.match(wizard, /const noTennoScope = \$derived\(console \|\| mac\);/);
 });
 

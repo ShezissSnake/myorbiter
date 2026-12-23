@@ -151,7 +151,7 @@
     {/if}
 
     <footer>
-      <button type="button" class="link quiet" data-field="setup.defaults" title={step === "market" ? titles.defaults : defaultsTitle(step, noTennoScope)} onclick={defaults}>Use defaults</button>
+      <button type="button" class="link quiet" data-field="setup.defaults" title={step === "market" ? titles.defaults : defaultsTitle(step, noTennoScope, !!absent)} onclick={defaults}>Use defaults</button>
       <span class="grow"></span>
       {#if back}<button type="button" data-field="setup.back-step" onclick={() => go(back)}>Back</button>{/if}
       <button type="button" class="stamp" class:gold={!next} data-field="setup.next" title={step === "market" ? titles.next : next ? "Keep this step as it is and go on" : "Finish the setup"} onclick={() => go(next)}>{forward}</button>
