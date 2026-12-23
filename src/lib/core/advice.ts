@@ -276,8 +276,13 @@ export interface CrackRow {
    * alone: a floor, "at least" (`atLeast`), and the table sorts by it. Null when none is known.
    */
   value: number | null;
-  /** The parts it drops whose worth toward their set isn't known (a part held for it has no price). */
+  /** The parts it drops whose worth toward their set isn't known. */
   unknown: string[];
+  /**
+   * Why, for the hover: `held`, the set has a price but a part held for it has none; `own`, neither
+   * the part nor its set has one. A part missing from two sets can be in both.
+   */
+  unknownWhy: { held: string[]; own: string[] };
   /** `value` counts only the parts whose worth is known: the relic is worth at least that. */
   atLeast: boolean;
   sets: string[];
@@ -341,6 +346,16 @@ function worthOf(per: CrackRow["perRefinement"], total: number): Pick<CrackRow, 
   return { value: per.reduce((n, x) => n + (x.value ?? 0) * x.copies, 0) / total, unknown, atLeast: unknown.length > 0 };
 }
 
+/** The hover's words on the parts left out of a relic's Sets / crack; "" when every worth is known. */
+export function unknownWorthText(r: CrackRow): string {
+  const { held, own } = r.unknownWhy;
+  const parts = [
+    ...(held.length ? [`${held.join(", ")} (a part held for its set has no price)`] : []),
+    ...(own.length ? [`${own.join(", ")} (neither the part nor its set has a price)`] : []),
+  ];
+  return parts.length ? `. Worth not known, so not counted: ${parts.join("; ")}` : "";
+}
+
 export function crackRows(m: Model, maxMissing: number, squad = 1): { relics: CrackRow[]; gaps: SetGap[] } {
   const gaps = setGaps(m, maxMissing);
   const wanted = new Map<string, { gap: SetGap }[]>();
@@ -365,6 +380,7 @@ export function crackRows(m: Model, maxMissing: number, squad = 1): { relics: Cr
     const group = m.relicGroups.get(base);
     if (!group) continue;
     const per: CrackRow["perRefinement"] = [];
+    const unknownWhy: CrackRow["unknownWhy"] = { held: [], own: [] };
     let mostHits: SetHit[] = [];
     let most = -1;
     for (const refinement of REF_RANK) {
@@ -383,6 +399,9 @@ export function crackRows(m: Model, maxMissing: number, squad = 1): { relics: Cr
           const worth = gap.partValue.get(rw.name);
           if (worth == null) {
             if (!unknown.includes(rw.name)) unknown.push(rw.name);
+            // With no set price the part's own price stands in (setGaps), so what's held doesn't matter.
+            const why = gap.setPrice == null ? unknownWhy.own : unknownWhy.held;
+            if (!why.includes(rw.name)) why.push(rw.name);
           } else {
             value += chance * worth;
             known++;
@@ -420,6 +439,7 @@ export function crackRows(m: Model, maxMissing: number, squad = 1): { relics: Cr
       hits: mostHits,
       chance: per.reduce((n, x) => n + x.chance * x.copies, 0) / total,
       ...worthOf(per, total),
+      unknownWhy,
       sets: [...new Set(mostHits.map((h) => h.set))],
     });
   }

@@ -214,7 +214,7 @@ test("worth a trade: judged on one trade of up to six copies against 'Not worth 
 
 // ---------------------------------------------------------------- planner: unknown prices, the refinement held, traces
 
-import { radiantRows as radiantOf, setGaps as gapsOf, spendTraces } from "../src/lib/core/advice";
+import { radiantRows as radiantOf, setGaps as gapsOf, spendTraces, unknownWorthText } from "../src/lib/core/advice";
 
 const rhino4 = [{ uniqueName: "/Rhino", name: "Rhino Prime", category: "Warframes", components: [
   { uniqueName: "/R/Bp", name: "Blueprint", ducats: 100 }, { uniqueName: "/R/Chassis", name: "Chassis", ducats: 15 },
@@ -280,6 +280,33 @@ test("Sets / crack: a relic with some parts of unknown worth is worth at least t
   assert.ok(close(meso.value, 0) && !meso.atLeast);
   assert.deepEqual([axi.value, axi.atLeast, axi.unknown], [null, false, ["Rhino Prime Systems Blueprint"]]);
   assert.ok(axi.chance > meso.chance, "the unknown one sorts last though its chance is higher");
+});
+
+test("Sets / crack: the hover says a held part has no price only when one held has none", () => {
+  const textOf = (prices: Record<string, number>) => unknownWorthText(crack(rhinoModel(prices), 2).relics[0]);
+  const held = { "Rhino Prime Blueprint": 20, "Rhino Prime Chassis Blueprint": 10, "Rhino Prime Neuroptics Blueprint": 15 };
+  // Every held part priced, the set and the Systems not (a new Prime, say).
+  const own = ". Worth not known, so not counted: Rhino Prime Systems Blueprint (neither the part nor its set has a price)";
+  assert.doesNotMatch(textOf(held), /a part held/);
+  assert.equal(textOf(held), own);
+  // The set priced, the Neuroptics held not: that is why the Systems' share isn't known.
+  assert.equal(textOf({ "Rhino Prime Set": 60, "Rhino Prime Blueprint": 20, "Rhino Prime Chassis Blueprint": 10 }),
+    ". Worth not known, so not counted: Rhino Prime Systems Blueprint (a part held for its set has no price)");
+  // Nothing priced at all: the held parts only matter against a set price.
+  assert.equal(textOf({}), own);
+  // Known: nothing said. With no set price the missing part's own price stands in, whatever is held.
+  assert.equal(textOf({ "Rhino Prime Systems Blueprint": 12 }), "");
+  assert.equal(textOf({ "Rhino Prime Set": 60, ...held }), "");
+
+  // One relic with a part of each kind: each under its own reason.
+  const cat = [...rhino4, { uniqueName: "/Nova", name: "Nova Prime", category: "Warframes", components: [{ uniqueName: "/N/Bp", name: "Blueprint", ducats: 100 }, { uniqueName: "/N/Systems", name: "Systems", ducats: 45 }] }];
+  const relic = { uniqueName: "/Relic/L1Bronze", name: "Lith L1 Intact", rewards: [{ name: "Nova Prime Systems Blueprint", rarity: "Rare", chance: 2 }, { name: "Rhino Prime Systems Blueprint", rarity: "Common", chance: 25 }, { name: "Forma Blueprint", rarity: "Common", chance: 73 }] };
+  const m = build({ observed_at: null, catalog: cat, relics: [relic],
+    prices: { prices: { "Rhino Prime Set": 60, "Rhino Prime Blueprint": 20, "Rhino Prime Chassis Blueprint": 10, "Nova Prime Blueprint": 10 } },
+    inventory: [...rhinoHeld, row("/N/Bp", "Nova Prime Blueprint", "prime_part", 1), row(relic.uniqueName, relic.name, "relic", 1)] } as never);
+  const [r] = crack(m, 2).relics;
+  assert.deepEqual(r.unknown, ["Nova Prime Systems Blueprint", "Rhino Prime Systems Blueprint"]);
+  assert.equal(unknownWorthText(r), ". Worth not known, so not counted: Rhino Prime Systems Blueprint (a part held for its set has no price); Nova Prime Systems Blueprint (neither the part nor its set has a price)");
 });
 
 test("Make radiant: a Prime part with no price makes the platinum figures unknown, sorted after the known ones, as Relics shows none", () => {
