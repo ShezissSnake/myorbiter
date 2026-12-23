@@ -1,9 +1,10 @@
 // A TennoScope that doesn't talk to MyOrbiter, and where the reward cards come from: no player is
 // told to build TennoScope from its source. The TennoScope panel is rendered as the app draws it, for
 // each way such a TennoScope comes to be running; each says what is true of it and a way on that is
-// there: Find it (Settings, TennoScope, Program) is only there for a chosen program, and forgetting
-// the choice leaves the running one in place until MyOrbiter is restarted (companion.rs
-// `set_custom`, `start`). The help page and the Guide are read the same way.
+// there: Find it (Settings, TennoScope, Program) is only there for a chosen program. Choosing a
+// program and forgetting the choice both leave the running one in place until MyOrbiter is restarted
+// (companion.rs `set_custom`, `start`), so a chosen program may not be the one running. The help
+// page and the Guide are read the same way.
 import "./support/runes";
 import { registerHooks } from "node:module";
 import { test } from "node:test";
@@ -17,6 +18,7 @@ const { ts } = await import("../src/lib/tennoscopeStore.svelte");
 const { default: Sheet } = await import("../src/lib/TennoscopeSheet.svelte");
 const { default: Guide } = await import("../src/lib/tabs/Guide.svelte");
 const { walkthroughById } = await import("../src/lib/help");
+const { unpatchedWords } = await import("../src/lib/core/readerFault");
 
 const BUILD_IT = /ORBITER\.md|tennoscope\/|[Bb]uild MyOrbiter|built from|unpatched|point Settings at it/;
 const text = (html: string) => html.replace(/<!--.*?-->/g, "").replace(/<[^>]*>/g, "").replace(/&#39;/g, "'").replace(/\s+/g, " ").trim();
@@ -42,17 +44,19 @@ function warning({ ours = true, custom = null, bundled = false, expected = true 
 
 const SO = "so MyOrbiter can't show its state or read the reward cards.";
 
-test("a program chosen in Settings: Find it forgets it, and a restart brings back the one inside MyOrbiter", () => {
+const JUST_CHOSEN = "If you have just chosen another program in Settings, restart MyOrbiter to use it.";
+
+test("a program chosen in Settings: a restart uses one just chosen, and Find it goes back to the one inside MyOrbiter", () => {
   assert.equal(
     warning({ custom: "/home/user/tennoscope" }),
-    `The program chosen in Settings can't talk to MyOrbiter, ${SO} To go back to the one inside MyOrbiter, press Find it (Settings, TennoScope, Program), then restart MyOrbiter.`,
+    `The TennoScope running can't talk to MyOrbiter, ${SO} ${JUST_CHOSEN} To go back to the one inside MyOrbiter, press Find it (Settings, TennoScope, Program), then restart MyOrbiter.`,
   );
 });
 
 test("a chosen program on a build that carries no TennoScope: back to the one MyOrbiter finds", () => {
   assert.equal(
     warning({ custom: "/home/user/tennoscope", expected: false }),
-    `The program chosen in Settings can't talk to MyOrbiter, ${SO} To go back to the one MyOrbiter finds, press Find it (Settings, TennoScope, Program), then restart MyOrbiter.`,
+    `The TennoScope running can't talk to MyOrbiter, ${SO} ${JUST_CHOSEN} To go back to the one MyOrbiter finds, press Find it (Settings, TennoScope, Program), then restart MyOrbiter.`,
   );
 });
 
@@ -69,20 +73,36 @@ test("started outside MyOrbiter: close it, whatever Settings holds", () => {
 test("the copy inside MyOrbiter not found, an installed one started instead: put it back", () => {
   assert.equal(
     warning({}),
-    `MyOrbiter can't find the TennoScope that comes with it, and the one it started instead can't talk to it, ${SO} Reinstall MyOrbiter to put it back, or choose its program in Settings, TennoScope.`,
+    `MyOrbiter can't find the TennoScope that comes with it, and the one it started instead can't talk to it, ${SO} Reinstall MyOrbiter to put it back, or choose its program in Settings, TennoScope. After choosing a program there, restart MyOrbiter.`,
   );
 });
 
 test("a build that carries no TennoScope, with one it found itself: another can be chosen", () => {
   assert.equal(
     warning({ expected: false }),
-    `The TennoScope MyOrbiter found on this computer can't talk to it, ${SO} An installed MyOrbiter comes with one that can, or choose another program in Settings, TennoScope.`,
+    `The TennoScope MyOrbiter found on this computer can't talk to it, ${SO} An installed MyOrbiter comes with one that can, or choose another program in Settings, TennoScope, then restart MyOrbiter.`,
   );
+});
+
+// Choosing a program only saves it: the one running stays until MyOrbiter is restarted.
+test("choosing a program while another still runs: the restart is said before and after the choice", () => {
+  for (const expected of [true, false]) {
+    const before = warning({ expected });
+    assert.match(before, /choose .*restart MyOrbiter\.$|After choosing a program there, restart MyOrbiter\.$/, before);
+    // The new choice is saved and the old program still runs: the chosen one isn't blamed.
+    const after = warning({ custom: "/home/user/TennoScope.AppImage", expected });
+    assert.ok(after.includes(JUST_CHOSEN), after);
+    assert.doesNotMatch(after, /program chosen in Settings can't/);
+  }
+  for (const windows of [true, false]) {
+    const words = unpatchedWords({ started_by_myorbiter: true, custom: null, bundled: false, bundled_expected: true }, windows);
+    assert.match(words, /choose its program in Settings, TennoScope\..* After choosing a program there, restart MyOrbiter\.$/, words);
+  }
 });
 
 test("the help page says how to leave a chosen program that can't talk", () => {
   const lines = walkthroughById.tennoscope.pages.flatMap((p) => p.lines);
-  assert.ok(lines.includes("Chosen program can't talk to MyOrbiter? Find it in Settings, then restart: the inside one returns."), lines.join("\n"));
+  assert.ok(lines.includes("Chosen program can't talk to MyOrbiter? Press Find it in Settings, then restart MyOrbiter."), lines.join("\n"));
   for (const l of lines) assert.doesNotMatch(l, BUILD_IT);
 });
 

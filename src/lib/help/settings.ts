@@ -448,7 +448,7 @@ const TENNOSCOPE: Walkthrough = {
         "Whether it runs; one MyOrbiter started closes with MyOrbiter, one you started is left.",
         "Allow screen capture: your desktop asks once which screen TennoScope may read.",
         "Reward overlay: shows on a fissure's reward screen with two or more cards.",
-        "Chosen program can't talk to MyOrbiter? Find it in Settings, then restart: the inside one returns.",
+        "Chosen program can't talk to MyOrbiter? Press Find it in Settings, then restart MyOrbiter.",
       ],
       shot: {
         open: "home",

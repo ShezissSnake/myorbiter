@@ -231,17 +231,20 @@ export function unpatchedShown(s: { now: number; running: boolean; hasReport: bo
 
 /**
  * That warning's words, by how the TennoScope that doesn't talk came to be running (the status
- * MyOrbiter's side gives). Find it is only there for a chosen program, and forgetting the choice
- * stops nothing, so the way back is Find it and then a restart of MyOrbiter. `bundled`: what
- * MyOrbiter finds now is the copy inside it; `bundled_expected`: the build was installed with one.
+ * MyOrbiter's side gives). Find it is only there for a chosen program. Choosing a program and
+ * forgetting the choice both stop nothing: either way takes a restart of MyOrbiter, and with a
+ * program chosen the one running may still be another, which the status doesn't tell apart. The
+ * restart after a choice is said here and not in `lostTailFor`, which also serves where nothing
+ * runs. `bundled`: what MyOrbiter finds now is the copy inside it; `bundled_expected`: the build
+ * was installed with one.
  */
 export function unpatchedWords(st: { started_by_myorbiter?: boolean; custom?: string | null; bundled?: boolean; bundled_expected?: boolean }, windows: boolean): string {
   const so = "so MyOrbiter can't show its state or read the reward cards.";
   if (!st.started_by_myorbiter) return `This TennoScope was started outside MyOrbiter and can't talk to it, ${so} Close it, so MyOrbiter can start TennoScope itself.`;
-  if (st.custom?.trim()) return `The program chosen in Settings can't talk to MyOrbiter, ${so} To go back to the one ${st.bundled_expected ? "inside MyOrbiter" : "MyOrbiter finds"}, press Find it (Settings, TennoScope, Program), then restart MyOrbiter.`;
+  if (st.custom?.trim()) return `The TennoScope running can't talk to MyOrbiter, ${so} If you have just chosen another program in Settings, restart MyOrbiter to use it. To go back to the one ${st.bundled_expected ? "inside MyOrbiter" : "MyOrbiter finds"}, press Find it (Settings, TennoScope, Program), then restart MyOrbiter.`;
   if (st.bundled) return `The TennoScope running can't talk to MyOrbiter, ${so} Restart MyOrbiter to go back to the one inside it.`;
-  if (st.bundled_expected) return `MyOrbiter can't find the TennoScope that comes with it, and the one it started instead can't talk to it, ${so} ${lostTailFor(windows)}`;
-  return `The TennoScope MyOrbiter found on this computer can't talk to it, ${so} An installed MyOrbiter comes with one that can, or choose another program in Settings, TennoScope.`;
+  if (st.bundled_expected) return `MyOrbiter can't find the TennoScope that comes with it, and the one it started instead can't talk to it, ${so} ${lostTailFor(windows)} After choosing a program there, restart MyOrbiter.`;
+  return `The TennoScope MyOrbiter found on this computer can't talk to it, ${so} An installed MyOrbiter comes with one that can, or choose another program in Settings, TennoScope, then restart MyOrbiter.`;
 }
 
 /**
