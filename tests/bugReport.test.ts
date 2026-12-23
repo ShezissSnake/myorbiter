@@ -6,6 +6,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { buildReport, cleanUserText, detailsText, FIELDS, FORM_ONLY, issueText, NEW_ISSUE, newIssuePage, reportMarkdown, SECTIONS, TEMPLATE, LOG_LINES, type ReportDetails } from "../src/lib/core/bugReport";
+import * as redaction from "../src/lib/core/redact";
 import { hideNames, redact } from "../src/lib/core/redact";
 import { openable } from "../src/lib/core/links";
 
@@ -604,6 +605,48 @@ test("hostile text: tokens, cookies, e-mails, webhooks, ids and IPs in any shape
   assert.equal(redact("meexample said hi to MeExample2 and MEEXAMPLE", { self: ["MeExample"] }), "[you] said hi to MeExample2 and [you]");
   // Ordinary text is left alone.
   assert.equal(redact("Relics page: Nyx Prime shows as farmable at 10:00:00 in 0.1.0 (a1b2c3d)"), "Relics page: Nyx Prime shows as farmable at 10:00:00 in 0.1.0 (a1b2c3d)");
+});
+
+// Sellers of cheap parts and rivens: MyOrbiter names them in its alerts without having met them.
+const SELLERS = ["_ExampleSeller", "-ExampleSeller", ".ExampleSeller", "Example Seller 77", "Ñandu_Example", "例え", "Example (Seller)"];
+
+test("a seller in an alert's log line is hidden whole, whatever the name starts with or holds", () => {
+  for (const name of SELLERS) {
+    for (const [line, want] of [
+      [`[notice][INFO] deals: Cheap: Ash Prime Set for 20p (Ash Prime Set: 20p from ${name} (usually 35p))`, "[notice][INFO] deals: Cheap: Ash Prime Set for 20p (Ash Prime Set: 20p from [player] (usually 35p))"],
+      [`[notice][INFO] rivens: A riven you want is listed (Rubico Vexi-critacan: 300p from ${name})`, "[notice][INFO] rivens: A riven you want is listed (Rubico Vexi-critacan: 300p from [player])"],
+      // The log keeps 200 characters of an alert's line, so a long one can end inside the name.
+      [`[notice][INFO] deals: 2 cheap buys (Ash Prime Set: 20p from ${name.slice(0, -1)})`, "[notice][INFO] deals: 2 cheap buys (Ash Prime Set: 20p from [player])"],
+    ]) {
+      assert.equal(redact(line), want, line);
+      assert.equal(redact(want), want, `a second pass changes nothing: ${want}`);
+      // Part of the name known as another player's: the rest goes too.
+      assert.equal(redact(line, { others: ["Example"] }), want, line);
+    }
+  }
+});
+
+test("a seller's name that starts with _, - or . is hidden after a price in any line", () => {
+  for (const name of ["_ExampleSeller", "-ExampleSeller", ".ExampleSeller", "__x"]) assert.equal(redact(`Ash Prime Set: 20p from ${name} (usually 40p)`), "Ash Prime Set: 20p from [player] (usually 40p)", name);
+  // Dots and dashes alone name no one, and a relative path stays the paths' business.
+  for (const kept of ["20p from ... later", "20p from -- later", "20p from ../x"]) assert.equal(redact(kept), kept, kept);
+});
+
+test("the sellers the saved alerts name are known names for a report, hidden wherever they stand", () => {
+  const body = SELLERS.map((n) => `Ash Prime Set: 20p from ${n} (usually 35p)`).join("\n");
+  const rivens = SELLERS.map((n) => `Rubico Vexi-critacan: 1200p from ${n} II`).join("\n");
+  const sellers = redaction.alertSellers([
+    { kind: "deals", body },
+    { kind: "rivens", body: rivens },
+    { kind: "sold", body: "Ash Prime Set: 20p from the listing" },
+  ]);
+  assert.deepEqual(sellers, [...SELLERS, ...SELLERS.map((n) => `${n} II`)]);
+  for (const name of SELLERS) assert.equal(redact(`I wrote to ${name} twice`, { others: sellers }), "I wrote to [player] twice", name);
+  // The alerts are written as they are read here, and the report is given them.
+  const app = readFileSync("src/App.svelte", "utf8");
+  assert.ok(app.includes("`${d.name}: ${d.price}p from ${d.seller} (usually ${d.usual}p)`"));
+  assert.ok(app.includes("`${w.weaponName} ${a.name}: ${a.price}p from ${a.seller}`"));
+  assert.match(app.slice(app.indexOf("function reportNames(): RedactOptions"), app.indexOf("function typing(")), /others: \[.*\.\.\.alertSellers\(settings\.game\.notices\)/);
 });
 
 test("the player's text: hidden characters and HTML comments go, the rest is kept as typed", () => {
