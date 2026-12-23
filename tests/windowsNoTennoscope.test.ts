@@ -1,6 +1,7 @@
 // A Windows player whose TennoScope is gone (core/tsMissing.ts): every place says where it was looked
 // for and the way on that works on an installed build (install MyOrbiter again, after allowing it in
-// Windows Security), never "choose its program in Settings", which only a development build can do.
+// Windows Security). The Settings way stays beside it, for a build bundled without its copy (a local
+// `npm run tauri build`, a package made the same way), which this can't tell from an install.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -27,26 +28,27 @@ test("the words name where it was looked for and say to install again, allowing 
   const win = lostWords({ path: PATH }, true);
   assert.equal(win, `${LOST_LEAD} ${PATH}. ${LOST_TAIL_WINDOWS}`);
   for (const part of [PATH, "Run MyOrbiter's installer again", "Windows Security", "allow it there first", "Virus & threat protection, then Protection history"]) assert.ok(win.includes(part), part);
-  assert.doesNotMatch(win, /Settings|Choose|program/);
+  assert.ok(win.includes("or choose its program in Settings, TennoScope"), win);
+  assert.ok(lostWords({ path: PATH }, false).includes("or choose its program in Settings, TennoScope"));
   assert.equal(lostWords({ path: null }, true), `${LOST_NO_PLACE} ${LOST_TAIL_WINDOWS}`);
   assert.equal(lostWords({ path: PATH }, false), `${LOST_LEAD} ${PATH}. ${LOST_TAIL_ELSEWHERE}`);
   assert.doesNotMatch(lostWords({ path: PATH }, false), /Windows/);
 });
 
-test("the reader fault, the first start and the TennoScope panel say it, and only the old place keeps the Settings words", () => {
+test("the reader fault, the first start and the TennoScope panel say it, with the Settings way beside it", () => {
   const fs: FaultSigns = { now: 1, status: { supported: true, running: false, binary: null, bundledLost: { path: PATH }, gaveUp: false, noReport: null, report: null }, runningSince: null, signedInAt: null, askedAt: null, readAt: null, ptraceScope: null };
   const f = readerFault(fs)!;
   assert.equal(f.kind, "no_program");
   assert.equal(f.short, "TennoScope missing");
   assert.equal(f.words, lostWords({ path: PATH }));
-  assert.doesNotMatch(f.words, /Choose its program/);
+  assert.match(f.words, /or choose its program in Settings, TennoScope/);
   const s: Signs = { now: 1, status: { supported: true, running: false, binary: null, bundledLost: { path: PATH }, report: null }, tsError: null, since: 1, runningSince: null, asked: null, gameSince: null, signedInSince: null, log: { found: true, signedIn: false }, pickup: { error: null, entries: 0, observedAt: null }, ptraceScope: null };
   const st = firstStart(s);
   assert.equal(st.stage, "TennoScope is missing");
   assert.equal(st.reason, `${LOST_LEAD} ${PATH}`);
-  assert.match(st.todo, /Reinstall MyOrbiter to put it back\. Then try again, or finish later/);
+  assert.match(st.todo, /Reinstall MyOrbiter to put it back, or choose its program in Settings, TennoScope\. Then try again, or finish later/);
   assert.deepEqual(st.actions, ["retry", "settings"], "the same ways on as a missing file");
-  assert.doesNotMatch(st.todo, /Choose it in Settings/);
+  assert.match(st.todo, /or choose its program in Settings, TennoScope/);
   assert.equal(firstStart({ ...s, status: { ...s.status!, bundledLost: { path: null } } }).reason, LOST_NO_PLACE.replace(/\.$/, ""));
   const app = src("src/App.svelte");
   assert.equal(app.match(/binary: ts\.status\.binary, bundledLost: lostCopy\(ts\.status\), bundledMissing: missingPath\(ts\.status\),/g)?.length, 2, "both the setup's signs and the fault's");
@@ -100,12 +102,14 @@ test("Sync never says Up to date while TennoScope is missing", async () => {
 
 test("the first start's question and the setup's first step don't say there's nothing to install while the copy is known missing", async () => {
   const { copyAbsent, absentWords } = await import("../src/lib/core/tsMissing");
-  assert.deepEqual(copyAbsent({ ...NONE, bundled_missing: true }), { path: PATH }, "the file alone is gone");
-  assert.deepEqual(copyAbsent({ ...NONE, bundled_expected: true }), { path: PATH }, "its whole folder is gone");
+  assert.deepEqual(copyAbsent({ ...NONE, bundled_missing: true }), { path: PATH, lost: false }, "the file alone is gone");
+  assert.deepEqual(copyAbsent({ ...NONE, bundled_expected: true }), { path: PATH, lost: true }, "its whole folder is gone");
   assert.equal(copyAbsent({ ...NONE, binary: PATH }), null, "there");
   assert.equal(copyAbsent(NONE), null, "a development build: nothing known missing");
-  assert.equal(absentWords({ path: PATH }), `The TennoScope that comes inside MyOrbiter is missing from ${PATH}.`);
-  assert.equal(absentWords({ path: null }), "The TennoScope that comes inside MyOrbiter is missing.");
+  assert.equal(absentWords({ path: PATH, lost: false }), `The TennoScope that comes inside MyOrbiter is missing from ${PATH}.`);
+  // No copy at all claims no more than the lost-copy words: a build bundled without one gets them too.
+  assert.equal(absentWords({ path: PATH, lost: true }), `${LOST_LEAD} ${PATH}.`);
+  assert.equal(absentWords({ path: null, lost: true }), LOST_NO_PLACE);
   const first = src("src/lib/FirstRun.svelte");
   assert.match(first, /const absent = \$derived\(copyAbsent\(ts\.status\)\);/);
   assert.match(first, /<p>\{#if absent\}\{absentWords\(absent\)\} You can still choose now: the TennoScope panel says how to get it back\.\{:else\}TennoScope comes inside MyOrbiter: there is nothing to download or install\.\{\/if\} It reads the game for MyOrbiter, and each choice is what it may read\.<\/p>/);

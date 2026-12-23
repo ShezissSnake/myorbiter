@@ -51,11 +51,11 @@ export const LOST_LEAD = "The TennoScope that comes with MyOrbiter isn't where i
 /** The first sentence when MyOrbiter couldn't tell where it was installed. */
 export const LOST_NO_PLACE = "MyOrbiter can't find the TennoScope that comes with it.";
 
-/** What to do on Windows: install it again, after allowing it if Windows Security took it. */
-export const LOST_TAIL_WINDOWS = "Run MyOrbiter's installer again to put it back. If Windows Security removed it, allow it there first (Virus & threat protection, then Protection history).";
+/** What to do on Windows: install it again, after allowing it if Windows Security took it. The Settings way stays: a build bundled without its copy (a local `npm run tauri build`) can't be told from an install. */
+export const LOST_TAIL_WINDOWS = "Run MyOrbiter's installer again to put it back, or choose its program in Settings, TennoScope. If Windows Security removed it, allow it there first (Virus & threat protection, then Protection history).";
 
 /** What to do elsewhere. */
-export const LOST_TAIL_ELSEWHERE = "Reinstall MyOrbiter to put it back.";
+export const LOST_TAIL_ELSEWHERE = "Reinstall MyOrbiter to put it back, or choose its program in Settings, TennoScope.";
 
 /** The first sentence, with the place it was looked for when known. */
 export const lostLead = (lost: LostCopy) => (lost.path ? `${LOST_LEAD} ${lost.path}.` : LOST_NO_PLACE);
@@ -63,14 +63,16 @@ export const lostLead = (lost: LostCopy) => (lost.path ? `${LOST_LEAD} ${lost.pa
 /** What to do, on the system given. */
 export const lostTailFor = (windows: boolean) => (windows ? LOST_TAIL_WINDOWS : LOST_TAIL_ELSEWHERE);
 
-/** The copy inside MyOrbiter is known missing: the file alone (`missingPath`) or its whole folder on an installed build (`lostCopy`). */
-export const copyAbsent = (st: Parameters<typeof lostCopy>[0]): LostCopy | null => {
+/** The copy inside MyOrbiter is known missing: the file alone (`missingPath`, `lost` false) or no copy at all on a build bundled as an install (`lostCopy`, `lost` true). */
+export const copyAbsent = (st: Parameters<typeof lostCopy>[0]): (LostCopy & { lost: boolean }) | null => {
   const path = missingPath(st);
-  return path ? { path } : lostCopy(st);
+  if (path) return { path, lost: false };
+  const lost = lostCopy(st);
+  return lost ? { ...lost, lost: true } : null;
 };
 
-/** Said where the first start would say there's nothing to download or install. */
-export const absentWords = (absent: LostCopy) => `The TennoScope that comes inside MyOrbiter is missing${absent.path ? ` from ${absent.path}` : ""}.`;
+/** Said where the first start would say there's nothing to download or install. With no copy at all, no more than the lost-copy words claim (`lostLead`): a build bundled without one gets them too. */
+export const absentWords = (absent: LostCopy & { lost: boolean }) => (absent.lost ? lostLead(absent) : `The TennoScope that comes inside MyOrbiter is missing${absent.path ? ` from ${absent.path}` : ""}.`);
 
 /** Under the Full mode switch or button, greyed out because no TennoScope is found: why, and where to look. */
 export const FULL_MODE_NO_TENNOSCOPE = "TennoScope is missing, so this can't be changed yet: the TennoScope panel says how to get it back.";

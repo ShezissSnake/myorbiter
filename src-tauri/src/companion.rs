@@ -284,16 +284,17 @@ pub fn missing_message(path: &Path) -> String {
 
 /// What the player is told when a build installed with a TennoScope has none at all: the copy's
 /// whole folder is gone (`path`, where it was looked for), or MyOrbiter couldn't tell its own folder
-/// (none). Choosing a program in Settings is no help there: the player has no other TennoScope.
+/// (none). The Settings way stays beside it: a build bundled without its copy (a local
+/// `npm run tauri build`) can't be told from an install (`carries_copy`).
 pub fn lost_message(path: Option<&Path>) -> String {
     let lead = match path {
         Some(p) => format!("The TennoScope that comes with MyOrbiter isn't where it was installed: {}.", p.display()),
         None => "MyOrbiter can't find the TennoScope that comes with it.".to_string(),
     };
     let tail = if cfg!(windows) {
-        "Run MyOrbiter's installer again to put it back. If Windows Security removed it, allow it there first (Virus & threat protection, then Protection history)."
+        "Run MyOrbiter's installer again to put it back, or choose its program in Settings, TennoScope. If Windows Security removed it, allow it there first (Virus & threat protection, then Protection history)."
     } else {
-        "Reinstall MyOrbiter to put it back."
+        "Reinstall MyOrbiter to put it back, or choose its program in Settings, TennoScope."
     };
     format!("{lead} {tail}")
 }
@@ -1793,12 +1794,13 @@ mod tests {
         let said = c.not_found();
         assert_eq!(said, lost_message(Some(&expected)));
         assert!(said.contains(expected.to_str().unwrap()), "{said}");
-        assert!(!said.contains("Choose it in Settings") && !said.contains("Settings"), "{said}");
+        // The Settings way stays beside it: a build bundled without its copy can't be told from an install.
+        assert!(said.contains("or choose its program in Settings, TennoScope"), "{said}");
         assert!(if cfg!(windows) { said.contains("installer again") && said.contains("Windows Security") && said.contains("Protection history") } else { said.contains("Reinstall MyOrbiter") }, "{said}");
         // MyOrbiter couldn't tell its own folder: no place to name, the same way on.
         c.set_bundled(None);
         assert_eq!(c.not_found(), lost_message(None));
-        assert!(!c.not_found().contains("Settings"));
+        assert!(c.not_found().contains("or choose its program in Settings, TennoScope"));
         // A program chosen in Settings that stopped working is still the player's own to fix.
         *lock(&c.custom) = Some("/definitely/not/here/tennoscope".into());
         assert_eq!(c.not_found(), chosen_gone_message("/definitely/not/here/tennoscope: there's no such file"));
