@@ -250,6 +250,15 @@ test("either filed as a Prime part: the timer leaves it, nothing else offers it"
   }
 });
 
+test("an item's own blueprint is held once the item is built and mastered too, and still goes by hand", () => {
+  const m = model([inv(blueprint.gameRef!, blueprint.name, "blueprint", 2)], [RIFLE]);
+  assert.ok(m.owned(RIFLE) > 0 && m.isMastered(RIFLE));
+  assert.equal(plan(m, blueprint).offered, 0);
+  assert.match(why(auto(m, blueprint, 1)), UNPLACED);
+  const byHand = guardListing(context(m, [blueprint]), { item: blueprint, rank: null, subtype: null, quantity: 2, platinum: 25, manual: true });
+  assert.equal(byHand.ok, true, why(byHand));
+});
+
 test("what the catalog places, what isn't Prime and what isn't a part go as before", () => {
   const placed = model([inv(barrel.gameRef!, barrel.name, "resource", 3)]);
   assert.equal(plan(placed, barrel).offered, 2, "one kept to build");
