@@ -15,8 +15,8 @@
 //! old folder sets it aside (where the marker can't be written, or a time in the folder in use
 //! couldn't be read, the next start decides again).
 //! An old folder that is, by its real path, the new folder itself, or lies inside it or holds it or
-//! (with no new folder yet) its place (a link made by hand, say), is never copied: both are left as
-//! they are, unmarked.
+//! its place (its parent's real path and its name, whatever is there: a link made by hand, say),
+//! is never copied: both are left as they are, unmarked.
 //! Only one older than that last change (the old version run again since)
 //! is set aside for the copy: kept beside it, renamed (`<id>.before-copy-<n>`), never removed.
 //! Where there is no old folder the marker is written too, so an old folder that turns up
@@ -238,7 +238,7 @@ fn start_pair_pausing(old: &Path, new: &Path, may: May, overlap: &mut Option<Ove
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Overlap {
     /// By their real paths, the old folder is the new one, or one holds the other, or the old
-    /// folder holds the place of a new one that isn't there yet.
+    /// folder holds the new one's place (its parent's real path and its name, whatever is there).
     Same,
     /// A real path couldn't be read (other than not being there) at the start's last look, of up
     /// to three, so whether they overlap isn't known.
@@ -246,25 +246,27 @@ enum Overlap {
 }
 
 /// Where `old` and `new` lie by their real paths: None when they are apart, or the old folder isn't
-/// there. A new folder that isn't there yet counts by its place, its parent's real path joined with
-/// its name, where the temporary copy goes beside it: a missing new folder is copied into, as
-/// before, unless that place lies inside the old folder (or the parent's real path can't be read).
+/// there. The new folder counts by its real path and also by its place, its parent's real path
+/// joined with its name, there or not: the temporary copy, the folder set aside and the renames all
+/// go beside the new folder's own path, so a new folder that is a link elsewhere still overlaps an
+/// old folder that holds its place. A missing new folder, or one beside an unrelated old folder, is
+/// copied into as before (unless a real path, the parent's included, can't be read).
 fn overlap(old: &Path, new: &Path) -> Option<Overlap> {
     let real = |p: &Path| match fs::canonicalize(p) {
         Ok(r) => Ok(Some(r)),
         Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
         Err(_) => Err(()),
     };
-    let place = match real(new) {
-        Ok(None) => match (new.parent(), new.file_name()) {
-            (Some(parent), Some(name)) => fs::canonicalize(parent).map(|p| Some(p.join(name))).map_err(|_| ()),
-            _ => Err(()),
-        },
-        r => r,
+    let place = match (new.parent(), new.file_name()) {
+        (Some(parent), Some(name)) => fs::canonicalize(parent).map(|p| p.join(name)).map_err(|_| ()),
+        _ => Err(()),
     };
-    match (real(old), place) {
-        (Ok(Some(o)), Ok(Some(n))) => (o.starts_with(&n) || n.starts_with(&o)).then_some(Overlap::Same),
-        (Ok(_), Ok(_)) => None,
+    match (real(old), real(new), place) {
+        (Ok(Some(o)), Ok(n), Ok(p)) => {
+            let together = |n: &Path| o.starts_with(n) || n.starts_with(&o);
+            (together(&p) || n.as_deref().is_some_and(together)).then_some(Overlap::Same)
+        }
+        (Ok(None), Ok(_), Ok(_)) => None,
         _ => Some(Overlap::Unknown),
     }
 }
@@ -471,8 +473,8 @@ fn copy_once(old: &Path, new: &Path, may_set_aside: bool, aside_out: &mut Option
         }
         return Ok(Moved::Skipped);
     }
-    // An old folder that is, by its real path, the new one, or lies inside it or holds it or, with
-    // no new folder yet, its place (a link made by hand, say): a copy would go onto the folder in
+    // An old folder that is, by its real path, the new one, or lies inside it or holds it or its
+    // place, there or not (a link made by hand, say): a copy would go onto the folder in
     // use itself, or into the old folder, and set the folder in use aside. Both are left as they
     // are, before any time is compared, and so is a pair whose real paths can't be read. Not
     // marked: the next start decides again.
@@ -1850,5 +1852,124 @@ mod tests {
             let (_, line) = outcome_line(&old, &new, &r, Some(Overlap::Unknown)).unwrap();
             assert!(!line.contains("three times") && line.contains("the last of up to three looks"), "{line}");
         }
+    }
+
+    /// Dates a folder's own modification time an hour back (what is in it left as it is).
+    #[cfg(unix)]
+    fn date_dir_back(dir: &Path) {
+        fs::File::open(dir).unwrap().set_modified(std::time::SystemTime::now() - Duration::from_secs(3600)).unwrap();
+    }
+
+    /// The folders of one base, `<t>/home/config`, where the folder in use, `dev.myorbiter.app`, was
+    /// moved to another drive, `<t>/drive/data`, and linked back (holding settings dated an hour
+    /// back where `filled`, empty otherwise), and the old folder is a link made by hand to the base
+    /// itself, or to the folder above it where `above`. A file in the base dated an hour ahead makes
+    /// the old folder the newer by its times. Every folder's own time is dated back, so a change
+    /// shows. Gives the old folder, the new one, the old folder's real path and the drive's folder.
+    #[cfg(unix)]
+    fn linked_in_use_beside_an_old_link_above(t: &Temp, above: bool, filled: bool) -> (PathBuf, PathBuf, PathBuf, PathBuf) {
+        let home = t.0.join("home");
+        let base = home.join("config");
+        fs::create_dir_all(&base).unwrap();
+        fs::write(base.join("other.json"), "{}").unwrap();
+        date_file(&base.join("other.json"), Duration::from_secs(3600), false);
+        let drive = t.0.join("drive/data");
+        fs::create_dir_all(&drive).unwrap();
+        if filled {
+            folder_in_use_dated_back(&drive);
+        }
+        let new = base.join(ID);
+        std::os::unix::fs::symlink(&drive, &new).unwrap();
+        let old = base.join(OLD_ID);
+        std::os::unix::fs::symlink(if above { &home } else { &base }, &old).unwrap();
+        for dir in [&base, &home, &drive] {
+            date_dir_back(dir);
+        }
+        let real_old = fs::canonicalize(&old).unwrap();
+        (old, new, real_old, drive)
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_linked_folder_in_use_whose_place_lies_inside_the_old_folder_is_never_copied_into() {
+        // The temporary copy, the folder set aside and the renames all go beside the new folder's
+        // link, in the base, which by its real path lies inside the old folder.
+        for (tag, above, filled, may) in [
+            ("linked-place-base", false, true, May::SetAside),
+            ("linked-place-above", true, true, May::SetAside),
+            ("linked-place-base-empty", false, false, May::SetAside),
+            ("linked-place-above-empty", true, false, May::SetAside),
+            ("linked-place-base-copy-only", false, true, May::CopyOnly),
+            ("linked-place-base-empty-copy-only", false, false, May::CopyOnly),
+        ] {
+            let t = Temp::new(tag);
+            let (old, new, real_old, drive) = linked_in_use_beside_an_old_link_above(&t, above, filled);
+            let (old_before, drive_before) = (snapshot(&real_old), snapshot(&drive));
+            for start in 1..=2 {
+                let mut why = None;
+                let mut pauses = 0;
+                let r = start_pair_pausing(&old, &new, may, &mut why, &mut || pauses += 1);
+                assert_eq!(snapshot(&real_old), old_before, "{tag}, start {start}: the old folder's real tree changed; the start gave {r:?}");
+                assert_eq!(snapshot(&drive), drive_before, "{tag}, start {start}: the folder in use changed; the start gave {r:?}");
+                assert_eq!(r.unwrap(), Moved::LeftInUse, "{tag}, start {start}");
+                assert_eq!(why, Some(Overlap::Same), "{tag}, start {start}");
+                assert_eq!(pauses, 0, "{tag}, start {start}: looked at again");
+                assert_eq!(fs::read_link(&new).unwrap(), drive, "{tag}, start {start}: the link in use replaced");
+                assert!(!drive.join(MARKER).exists() && !real_old.join(MARKER).exists(), "{tag}, start {start}");
+            }
+            assert_eq!(overlap(&old, &new), Some(Overlap::Same), "{tag}");
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_linked_folder_in_use_beside_an_unrelated_old_folder_is_copied_as_before() {
+        // The folder in use moved to another drive and linked back, the old folder a real one
+        // beside it and changed since: the link is set aside as that link, the copy put in its
+        // place, and nothing changes where the link points or in the old folder.
+        let t = Temp::new("linked-apart");
+        let base = t.0.join("home/config");
+        fs::create_dir_all(&base).unwrap();
+        let old = fill_old(&base);
+        let drive = t.0.join("drive/data");
+        folder_in_use_dated_back(&drive);
+        let new = base.join(ID);
+        std::os::unix::fs::symlink(&drive, &new).unwrap();
+        make_old_newer(&old);
+        assert_eq!(overlap(&old, &new), None);
+        let (old_before, drive_before) = (snapshot(&old), snapshot(&drive));
+        let mut why = None;
+        let r = start_pair_pausing(&old, &new, May::SetAside, &mut why, &mut || panic!("looked at again"));
+        let aside = base.join(format!("{ID}.before-copy-1"));
+        assert_eq!(r.unwrap(), Moved::CopiedSettingAside(aside.clone()));
+        assert_eq!(why, None);
+        assert_eq!(fs::read_link(&aside).unwrap(), drive, "the link set aside as that link");
+        assert!(fs::symlink_metadata(&new).unwrap().is_dir(), "a real folder now");
+        assert_eq!(fs::read_to_string(new.join("settings.json")).unwrap(), r#"{"a":1}"#);
+        assert_eq!(snapshot(&old), old_before);
+        assert_eq!(snapshot(&drive), drive_before);
+        // Copied once: the next start skips it.
+        assert_eq!(start_pair(&old, &new, May::SetAside).unwrap(), Moved::Skipped);
+        // An old folder that is a link to a third place: the same.
+        let t = Temp::new("linked-apart-both");
+        let base = t.0.join("home/config");
+        fs::create_dir_all(&base).unwrap();
+        let real = fill_old(&t.0.join("olddrive"));
+        let old = base.join(OLD_ID);
+        std::os::unix::fs::symlink(&real, &old).unwrap();
+        let drive = t.0.join("drive/data");
+        folder_in_use_dated_back(&drive);
+        let new = base.join(ID);
+        std::os::unix::fs::symlink(&drive, &new).unwrap();
+        make_old_newer(&real);
+        assert_eq!(overlap(&old, &new), None);
+        let (old_before, drive_before) = (snapshot(&real), snapshot(&drive));
+        let aside = base.join(format!("{ID}.before-copy-1"));
+        assert_eq!(start_pair(&old, &new, May::SetAside).unwrap(), Moved::CopiedSettingAside(aside.clone()));
+        assert_eq!(fs::read_link(&aside).unwrap(), drive);
+        assert!(fs::symlink_metadata(&new).unwrap().is_dir(), "a real folder now");
+        assert_eq!(fs::read_to_string(new.join("settings.json")).unwrap(), r#"{"a":1}"#);
+        assert_eq!(snapshot(&real), old_before);
+        assert_eq!(snapshot(&drive), drive_before);
     }
 }
