@@ -23,7 +23,8 @@
 //   less on another (rounded down here: MyOrbiter would rather say a build doesn't fit than that it
 //   does). Unverified: no source found gives the rounding for this one. The aura slot's polarity is
 //   the catalog's `aura` (one each on a frame with two aura slots, Jade), the stance slot's its
-//   `stancePolarity` (none when the weapon has none).
+//   `stancePolarity` (none when the weapon has none). Two auras are counted in whichever of the two
+//   slots suit them, as mods are (swapping them is free), and a swap is said; the build keeps its order.
 // - Omni ("universal") matches every mod but Umbra ones. Umbra slots come only from Umbra Forma
 //   (warframes); a non-Umbra mod in one is counted as mismatched (unverified, the cautious reading).
 // - The exilus slot needs an adapter and drains like any slot. Arcanes, shards and Helminth take
@@ -291,11 +292,14 @@ export function capacityOf(build: Build, item: CatalogItem, catalog: ReadonlyMap
   // MyOrbiter's suggestion for Intermediate or Veteran comes with the Catalyst or Reactor.
   const withDoubler = madeForOf(build) === "medium" || madeForOf(build) === "high";
   const innate = (item.polarities ?? []).map(polarityOf).slice(0, layout.mods);
-  const auraPols = Array.isArray(item.aura) ? item.aura : [item.aura];
+  // The aura slots' polarities, for the build's first aura and its second: swapped where that adds more.
+  const [first, last] = (Array.isArray(item.aura) ? item.aura : [item.aura]).map(polarityOf);
+  const aurasAdd = (one: Polarity | null, two: Polarity | null) => (pieces.aura ? bonusIn(pieces.aura.cost, pieces.aura.pol, one) : 0) + (pieces.aura2 ? bonusIn(pieces.aura2.cost, pieces.aura2.pol, two) : 0);
+  const aurasSwapped = layout.aura2 && aurasAdd(last, first) > aurasAdd(first, last);
   const startPlan: Plan = {
     slotPols: Array.from({ length: Math.max(layout.mods, mods.length) }, (_, i) => innate[i] ?? null),
-    aura: polarityOf(auraPols[0]),
-    aura2: polarityOf(auraPols[1]),
+    aura: (aurasSwapped ? last : first) ?? null,
+    aura2: (aurasSwapped ? first : last) ?? null,
     exilus: polarityOf(item.exilusPolarity),
     // The weapon's own stance polarity (the catalog's `stancePolarity`); none when it has none.
     stance: polarityOf(item.stancePolarity),
@@ -346,6 +350,11 @@ export function capacityOf(build: Build, item: CatalogItem, catalog: ReadonlyMap
     if (fortyByForma) out.push(`Rank 40 needs five Forma (two ranks each): ${r.rank} counted.`);
     if (layout.stance && pieces.stance && item.stancePolarity == null) out.push("The stance slot's own polarity isn't in MyOrbiter's data: counted as none.");
     if (unknown.length) out.push(`${plural(unknown.length, "mod")} MyOrbiter doesn't know left out of the count.`);
+    if (aurasSwapped) {
+      const inSlot = (k: "aura" | "aura2") => (pieces[k] ? `${pieces[k].name} in the ${startPlan[k] ? POLARITY_LABEL[startPlan[k]] : "unpolarized"} slot` : "");
+      const both = [inSlot("aura"), inSlot("aura2")].filter(Boolean);
+      out.push(both.length > 1 ? `The auras fit best the other way round: ${both.join(", ")}.` : `The aura fits best in the first aura slot: ${both[0]}.`);
+    }
     out.push(...misplaced);
     if (strayAura) out.push(`${catalog.get(strayAura.path)?.name ?? strayAura.path.split("/").pop()} left out of the count: ${item.name} has no second aura slot.`);
     if (extra.length) out.push(`${plural(extra.length, "mod")} past the ${layout.mods} mod slots left out: ${extra.map((m) => catalog.get(m.path)?.name ?? m.path.split("/").pop()).join(", ")}.`);
@@ -470,7 +479,9 @@ export function tierOf(build: Build, item: CatalogItem, catalog: ReadonlyMap<str
     if (av.level === "new") return;
     add({ kind: kind2, tier: tierOfAvailability(av.level), what: c.name, why: av.why, path: m.path, ...(av.source ? { source: av.source } : {}) });
   };
-  for (const m of [build.aura, build.aura2, build.stance, ...build.mods, build.exilus]) each(m, "mod");
+  // A second aura on an item with one aura slot is left out of the count, so out of the tier too.
+  const second = slotLayout(kind, item).aura2 ? build.aura2 : null;
+  for (const m of [build.aura, second, build.stance, ...build.mods, build.exilus]) each(m, "mod");
   for (const m of build.arcanes) each(m, "arcane");
 
   // Shards (Veteran: Archon hunts), the Helminth (Intermediate; a hard donor's ability Veteran).

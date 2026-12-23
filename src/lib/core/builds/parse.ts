@@ -44,7 +44,7 @@ export interface PasteOptions {
 
 const LABEL = /^\s*(?:[-*•·▪►>]+\s*|\d{1,2}\s*[.)]\s*)?(aura|exilus|stance|arcanes?|mods?|archon\s+shards?|shards?|helminth|subsumed?|slot\s*\d{1,2}|forma|notes?|description|tags?)\s*(?:\([^)]*\)\s*)?[:\-–—=]\s*/i;
 /** How a list for a frame with two aura slots can head them ("Auras:", "Aura 2:", "Second aura:"): read on such a frame only. */
-const AURAS_LABEL = /^\s*(?:[-*•·▪►>]+\s*|\d{1,2}\s*[.)]\s*)?(?:auras|aura\s*[12]|(?:second|2nd)\s+aura)\s*(?:\([^)]*\)\s*)?[:\-–—=]\s*/i;
+const AURAS_LABEL = /^\s*(?:[-*•·▪►>]+\s*|\d{1,2}\s*[.)]\s*)?(auras|aura\s*[12]|(?:second|2nd)\s+aura)\s*(?:\([^)]*\)\s*)?[:\-–—=]\s*/i;
 const BULLET = /^\s*(?:[-*•·▪►>]+|\d{1,2}\s*[.)])\s*/;
 const RANK = /\b(?:r|rank|lvl|lv|level)\s*(?:[:.]\s*)?(\d{1,2})\b|\((\d{1,2})\s*\/\s*\d{1,2}\)|\[(\d{1,2})\]|\b(max(?:ed)?(?:\s+rank)?|unranked)\b/gi;
 const SHARD = /(?:(?<!\b(?:r|rank|lvl|lv|level)\s*[:.]?\s*)\b(\d)\s*(?:[x×]\s*)?)?(tauforged\s+)?(crimson|azure|amber|violet|topaz|emerald)(?:\s+archon)?\s+shards?(?:\s*[x×]\s*(\d))?(?:\s*(?::|=|-|–|—|→|->|\(|\bfor\b)\s*([^,;()\n\s](?:[^,;()\n]*[^,;()\n\s])?))?\)?/gi;
@@ -159,8 +159,9 @@ export function parsePaste(text: string, item: CatalogItem, catalog: ReadonlyMap
   /**
    * `swapFor`: offered in place of that name ("Vitality instead of Redirection"), not part of the
    * build as listed. `swappedOut`: the name a swap is for, which may be listed already.
+   * `second`: read on a line for the second aura slot ("Aura 2:").
    */
-  const read: { m: Matched; role: SlotRole; rank: number | null; swapFor?: string; swappedOut?: boolean }[] = [];
+  const read: { m: Matched; role: SlotRole; rank: number | null; swapFor?: string; swappedOut?: boolean; second?: boolean }[] = [];
   const unmatched: Unmatched[] = [];
   const notes: string[] = [];
   const shards: BuildShard[] = [];
@@ -191,6 +192,7 @@ export function parsePaste(text: string, item: CatalogItem, catalog: ReadonlyMap
     let line = raw;
     if (!line.trim()) continue;
     let label: string | null = null;
+    let second = false;
     const lm = LABEL.exec(line);
     if (lm) {
       label = lm[1].toLowerCase().replace(/^archon\s+/, "").replace(/^(arcane|mod|shard)s$/, "$1").replace(/\s*\d+$/, "");
@@ -199,6 +201,7 @@ export function parsePaste(text: string, item: CatalogItem, catalog: ReadonlyMap
       const am = AURAS_LABEL.exec(line);
       if (am) {
         label = "aura";
+        second = /2|second/i.test(am[1]);
         line = line.slice(am[0].length);
       }
     }
@@ -357,7 +360,7 @@ export function parsePaste(text: string, item: CatalogItem, catalog: ReadonlyMap
           : "mod";
         const swapFor = swappedOut && toks[s.from].start < swapAt ? swappedOut : undefined;
         const out = !!swappedOut && toks[s.from].start > swapAt;
-        read.push({ m: s.m, role: r, rank: rank != null && it.maxRank != null ? Math.min(rank, it.maxRank) : rank, ...(swapFor ? { swapFor } : {}), ...(out ? { swappedOut: true } : {}) });
+        read.push({ m: s.m, role: r, rank: rank != null && it.maxRank != null ? Math.min(rank, it.maxRank) : rank, ...(swapFor ? { swapFor } : {}), ...(out ? { swappedOut: true } : {}), ...(second ? { second } : {}) });
       }
     }
   }
@@ -400,7 +403,8 @@ export function parsePaste(text: string, item: CatalogItem, catalog: ReadonlyMap
     used.add(x.m.path);
     const out = (why: string) => leftOut.push({ name: x.m.name, path: x.m.path, why });
     if (x.role === "aura") {
-      if (layout.aura && !build.aura) place(x, "aura");
+      if (x.second && !build.aura2) place(x, "aura", true);
+      else if (layout.aura && !build.aura) place(x, "aura");
       else if (layout.aura2 && !build.aura2) place(x, "aura", true);
       else out(layout.aura2 ? "only 2 aura slots" : layout.aura ? "a second aura" : "no aura slot");
     }

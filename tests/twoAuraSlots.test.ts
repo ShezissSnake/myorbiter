@@ -47,21 +47,50 @@ test("capacity: both auras add theirs, each by its own slot's polarity", () => {
   assert.equal(both.capacity, 30 + 18 + 14);
   assert.deepEqual(both.slots.map((s) => [s.slot, s.name, s.polarity, s.drain]), [["aura", "Steel Charge", "universal", -18], ["aura2", "Rejuvenation", "vazarin", -14]]);
   assert.ok(both.reasons.some((r) => r.includes("with the Steel Charge aura on its Omni slot and the Rejuvenation aura on its Vazarin slot")), both.reasons.join(" / "));
-  // The other way round: Steel Charge is off its polarity in the Vazarin slot, a fifth less (7).
-  assert.equal(cap({ aura: { path: at("Rejuvenation") }, aura2: { path: at("Steel Charge") } }).capacity, 30 + 14 + 7);
+  // Two auras neither on Vazarin: the bigger one takes the Omni slot, the other a fifth less (7 → 5).
+  assert.equal(cap({ aura: { path: at("Steel Charge") }, aura2: { path: at("Energy Siphon") } }).capacity, 30 + 18 + 5);
   assert.equal(cap({ aura: { path: at("Steel Charge") } }).capacity, 30 + 18, "one aura: as before");
   assert.equal(cap({ aura2: { path: at("Rejuvenation"), rank: 0 } }).capacity, 30 + 4, "the second slot alone, at the rank wanted");
 });
 
+test("capacity: two auras are counted in the slots that suit them, whichever was written first", () => {
+  const swapped = frame(jade, { aura: { path: at("Rejuvenation") }, aura2: { path: at("Steel Charge") } });
+  const t = tierOf(swapped, jade, CAT);
+  assert.equal(t.capacity, 30 + 18 + 14, "Steel Charge on the Omni slot, Rejuvenation on the Vazarin one");
+  // The build's own order stays: each is still named by where the build has it.
+  assert.deepEqual(t.slots.map((s) => [s.slot, s.name, s.polarity, s.drain]), [["aura", "Rejuvenation", "vazarin", -14], ["aura2", "Steel Charge", "universal", -18]]);
+  assert.ok(t.reasons.includes("The auras fit best the other way round: Rejuvenation in the Vazarin slot, Steel Charge in the Omni slot."), t.reasons.join(" / "));
+  assert.ok(!tierOf(frame(jade, { aura: swapped.aura2, aura2: swapped.aura }), jade, CAT).reasons.some((r) => /other way round/.test(r)), "already in the better order: nothing to say");
+  assert.deepEqual(reload(swapped), swapped, "saved as the player wrote it");
+  // One aura, put in the second slot: the Omni slot is free for it.
+  assert.equal(tierOf(frame(jade, { aura2: { path: at("Steel Charge") } }), jade, CAT).capacity, 30 + 18);
+});
+
+test("capacity: no Forma is asked for where swapping the two auras is enough, in every order and pair", () => {
+  // Drains 82 to 92: over what a Reactor and the auras as written give (81), within what they give swapped.
+  const mods = ["Vitality", "Redirection", "Steel Fiber", "Intensify", "Stretch", "Streamline", "Primed Continuity", "Flow"].map((n) => ({ path: at(n) }));
+  const one = tierOf(frame(jade, { mods, aura: { path: at("Rejuvenation") }, aura2: { path: at("Steel Charge") } }), jade, CAT);
+  assert.ok(one.drain > 81 && one.drain <= 92, `drains ${one.drain}`);
+  assert.deepEqual([one.catalyst, one.capacity, one.forma, one.capacityTier], [true, 92, 0, "medium"]);
+  const auras = demo.catalog.filter((c) => c.compatName === "AURA" && c.baseDrain != null).map((c) => ({ path: c.uniqueName }));
+  assert.ok(auras.length > 20);
+  for (const a of auras) for (const b of auras) {
+    if (a === b) continue;
+    const x = tierOf(frame(jade, { mods, aura: a, aura2: b }), jade, CAT);
+    const y = tierOf(frame(jade, { mods, aura: b, aura2: a }), jade, CAT);
+    assert.deepEqual([x.capacity, x.drain, x.forma, x.tier], [y.capacity, y.drain, y.forma, y.tier], `${a.path} and ${b.path}`);
+  }
+});
+
 test("capacity: a Forma can go on the second aura slot, named apart from the first", () => {
   // Ten-rank mods all round: well past what a Reactor gives, so Forma go in, the second aura's among them.
-  const mods = ["Vitality", "Intensify", "Stretch", "Streamline", "Continuity", "Flow", "Steel Fiber", "Redirection"].map((n) => ({ path: at(n) }));
-  const t = tierOf(frame(jade, { mods, aura: { path: at("Rejuvenation"), rank: 0 }, aura2: { path: at("Steel Charge") } }), jade, CAT);
+  const mods = ["Vitality", "Intensify", "Stretch", "Streamline", "Primed Continuity", "Flow", "Steel Fiber", "Redirection"].map((n) => ({ path: at(n) }));
+  const t = tierOf(frame(jade, { mods, aura: { path: at("Steel Charge") }, aura2: { path: at("Energy Siphon") } }), jade, CAT);
   const step = t.formaPlan.find((f) => f.slot === "aura2");
   assert.ok(step, JSON.stringify(t.formaPlan));
-  assert.deepEqual([step.polarity, step.mod, step.gain], ["madurai", "Steel Charge", 18 - 7]);
-  assert.equal(t.slots.find((s) => s.slot === "aura2")?.drain, -18);
-  assert.ok(t.reasons.some((r) => r.includes("Steel Charge (the second aura slot)")), t.reasons.join(" / "));
+  assert.deepEqual([step.polarity, step.mod, step.gain], ["naramon", "Energy Siphon", 14 - 5]);
+  assert.equal(t.slots.find((s) => s.slot === "aura2")?.drain, -14);
+  assert.ok(t.reasons.some((r) => r.includes("Energy Siphon (the second aura slot)")), t.reasons.join(" / "));
   assert.ok(!t.reasons.some((r) => /aura2/.test(r)));
 });
 
@@ -84,6 +113,10 @@ test("the tier and what's missing read the second aura too", () => {
   assert.deepEqual(names(frame(rhino, { aura: b.aura, aura2: b.aura2 })), ["Steel Charge"], "left out of the count, so not to get either");
   const rare = demo.catalog.find((c) => c.compatName === "AURA" && tierOf(frame(jade, { aura: { path: c.uniqueName } }), jade, CAT).tier !== "low")!;
   assert.equal(tierOf(frame(jade, { aura2: { path: rare.uniqueName } }), jade, CAT).tier, tierOf(frame(jade, { aura: { path: rare.uniqueName } }), jade, CAT).tier);
+  // Left out of the count on a frame without the slot, it doesn't raise the tier either.
+  const stray = tierOf(frame(rhino, { aura2: { path: rare.uniqueName } }), rhino, CAT);
+  assert.deepEqual([stray.tier, stray.limits], ["low", []]);
+  assert.ok(!tierOf(frame(rhino, { aura2: { path: "/Lotus/Gone" } }), rhino, CAT).unsure);
 });
 
 // ---------------------------------------------------------------- saved builds
@@ -164,7 +197,7 @@ test("the editor shows a second aura saved for a frame without the slot, so a sa
 
 // ---------------------------------------------------------------- pasted text
 
-test("paste: Jade's two auras go in her two slots, in the order read; a third is said", () => {
+test("paste: Jade's two auras go in her two slots, in the order read unless a label says which; a third is said", () => {
   for (const text of ["Aura: Steel Charge R3\nAura: Rejuvenation\nVitality", "Auras: Steel Charge R3, Rejuvenation\nVitality", "Aura 1: Steel Charge R3\nAura 2: Rejuvenation\nVitality", "Aura: Steel Charge R3\nSecond aura: Rejuvenation\nVitality", "Steel Charge R3, Rejuvenation, Vitality"]) {
     const r = parsePaste(text, jade, CAT);
     assert.deepEqual(r.build.aura, { path: at("Steel Charge"), rank: 3 }, text);
@@ -172,6 +205,14 @@ test("paste: Jade's two auras go in her two slots, in the order read; a third is
     assert.deepEqual(r.matched.map((m) => m.as), ["aura", "aura", "mod"], text);
     assert.deepEqual([r.leftOut, r.unmatched], [[], []], text);
   }
+  // A label that names the second slot is taken at its word, whatever comes first.
+  for (const text of ["Aura 2: Rejuvenation\nAura 1: Steel Charge", "2nd aura: Rejuvenation\nSteel Charge", "Second aura: Rejuvenation\nAura: Steel Charge"]) {
+    const { build: b } = parsePaste(text, jade, CAT);
+    assert.deepEqual([b.aura, b.aura2], [{ path: at("Steel Charge") }, { path: at("Rejuvenation") }], text);
+  }
+  const alone = parsePaste("Second aura: Rejuvenation", jade, CAT).build;
+  assert.ok(!alone.aura);
+  assert.deepEqual(alone.aura2, { path: at("Rejuvenation") });
   const three = parsePaste("Steel Charge, Rejuvenation, Energy Siphon", jade, CAT);
   assert.deepEqual(three.leftOut.map((l) => [l.name, l.why]), [["Energy Siphon", "only 2 aura slots"]]);
   const twice = parsePaste("Steel Charge, Steel Charge", jade, CAT);
