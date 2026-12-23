@@ -1,0 +1,52 @@
+// The setup's words (core/setupWizard.ts, SetupWizard.svelte): each line says only what is true in
+// the state the player is in, and names only what the step shows on this platform.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { marketTitles, signInState, type SignInState } from "../src/lib/core/setupWizard";
+
+const root = join(import.meta.dirname, "..");
+const src = (f: string) => readFileSync(join(root, f), "utf8");
+const wizard = src("src/lib/SetupWizard.svelte");
+
+const STATES: SignInState[] = ["none", "looking", "sending", "kept", "signedIn"];
+const NOTHING = /nothing is sent|no email, password or token is sent/i;
+
+test("step 2's sign-in state: signed in, a sign-in on its way, one kept from before, the keyring not read yet, or none", () => {
+  const base = { known: true, linked: false, kept: false, sending: false };
+  assert.equal(signInState(base), "none");
+  assert.equal(signInState({ ...base, known: false }), "looking");
+  assert.equal(signInState({ ...base, sending: true }), "sending");
+  assert.equal(signInState({ ...base, kept: true }), "kept");
+  assert.equal(signInState({ ...base, kept: true, linked: true }), "signedIn");
+  assert.equal(signInState({ ...base, sending: true, kept: true, linked: true }), "signedIn");
+});
+
+test("step 2 says nothing of the account is sent only when no sign-in is kept, on its way or done", () => {
+  for (const s of STATES) {
+    const t = marketTitles(s);
+    if (s === "none") {
+      assert.match(t.next, /no email, password or token is sent to warframe\.market/, s);
+      assert.match(t.defaults, /no email, password or token is sent to warframe\.market/, s);
+    } else {
+      assert.doesNotMatch(t.next, NOTHING, s);
+      assert.doesNotMatch(t.defaults, NOTHING, s);
+    }
+  }
+  // What was or is sent, said where it is.
+  assert.match(marketTitles("sending").next, /already sent to warframe\.market/);
+  assert.match(marketTitles("kept").next, /kept from before/);
+  assert.match(marketTitles("signedIn").defaults, /signed in/);
+  // The wizard takes its words from the state, and the state from the sign-in's own labels.
+  assert.doesNotMatch(wizard, /nothing is sent to warframe\.market/);
+  assert.match(wizard, /step === "market" \? titles\.defaults/);
+  assert.match(wizard, /step === "market" \? titles\.next/);
+  assert.match(wizard, /sending: mkt\.op === "Signing in" \|\| mkt\.op === "Checking token"/);
+  const store = src("src/lib/marketStore.svelte.ts");
+  assert.match(store, /guard\("Signing in"/);
+  assert.match(store, /guard\("Checking token"/);
+  // The help says it with the same condition.
+  const help = src("src/lib/help/panels.ts");
+  assert.doesNotMatch(help, /Later skips signing in: nothing is sent to warframe\.market/);
+});

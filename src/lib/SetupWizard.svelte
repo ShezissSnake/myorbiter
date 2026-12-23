@@ -3,8 +3,8 @@
   // first start it follows the first start's question (FirstRun.svelte, its step 1); from Settings,
   // Run setup again, it starts at step 1. Every control here is the setting itself, with the words
   // Settings and Orders give it, changed only by a click on it: nothing is chosen for the player,
-  // no automatic action is turned on, and nothing is sent to warframe.market but the sign-in the
-  // player asks for (the same one as Orders'). Esc, or Close, leaves it as it stands.
+  // no automatic action is turned on, and the one thing it sends to warframe.market is the sign-in
+  // the player asks for (the same one as Orders'). Esc, or Close, leaves it as it stands.
   import { scrim } from "./ui/scrim";
   import { trap } from "./ui/trap";
   import { opens, shade } from "./motion";
@@ -19,7 +19,7 @@
   import { AUTO_CHECK_LINE, AUTO_REP_LINE, AUTO_REP_SHORT, AUTO_TRADES_LINE, AUTO_TRADES_SHORT, LAST_COPY_LINE, autoApplyLine, autoApplyShort, autoCheckShort, lastCopyShort } from "./core/automation";
   import { desktopLine, toastsLine } from "./notices";
   import { hideMinutesOf } from "./core/lastCopy";
-  import { ACCOUNT_LINE, DEFAULTS_TITLE, FINISH_LATER_LINE, LAUNCH_LINE, STEP_TITLE, autoOn, nextOf, prevOf, setAuto, stepWords, switchedOffBy, useDefaults, type AutoKey, type WizardStep } from "./core/setupWizard";
+  import { ACCOUNT_LINE, DEFAULTS_TITLE, FINISH_LATER_LINE, LAUNCH_LINE, STEP_TITLE, autoOn, marketTitles, signInState, nextOf, prevOf, setAuto, stepWords, switchedOffBy, useDefaults, type AutoKey, type WizardStep } from "./core/setupWizard";
 
   let {
     settings = $bindable(),
@@ -60,6 +60,8 @@
   const signError = $derived(mkt.errorOf(how === "password" ? "Signing in" : "Checking token"));
   /** A sign-in kept from before, read from the keyring at start: until then, no form to sign in again over it. */
   const known = $derived(mkt.account != null || !!mkt.error);
+  /** The sign-in as it stands, for step 2's tooltips: only with none is it said that none is sent. */
+  const titles = $derived(marketTitles(signInState({ known, linked: mkt.linked, kept: !!mkt.account?.linked, sending: mkt.op === "Signing in" || mkt.op === "Checking token" })));
 
   /** The forward button's words: Later until signed in on step 2, Done on the last. */
   const forward = $derived(step === "market" && !mkt.linked ? "Later" : next ? "Next" : "Done");
@@ -140,10 +142,10 @@
     {/if}
 
     <footer>
-      <button type="button" class="link quiet" data-field="setup.defaults" title={DEFAULTS_TITLE[step]} onclick={defaults}>Use defaults</button>
+      <button type="button" class="link quiet" data-field="setup.defaults" title={step === "market" ? titles.defaults : DEFAULTS_TITLE[step]} onclick={defaults}>Use defaults</button>
       <span class="grow"></span>
       {#if back}<button type="button" data-field="setup.back-step" onclick={() => go(back)}>Back</button>{/if}
-      <button type="button" class="stamp" class:gold={!next} data-field="setup.next" title={step === "market" && !mkt.linked ? "Sign in later, on Orders: nothing is sent to warframe.market" : next ? "Keep this step as it is and go on" : "Finish the setup"} onclick={() => go(next)}>{forward}</button>
+      <button type="button" class="stamp" class:gold={!next} data-field="setup.next" title={step === "market" ? titles.next : next ? "Keep this step as it is and go on" : "Finish the setup"} onclick={() => go(next)}>{forward}</button>
     </footer>
   </div>
 </div>
