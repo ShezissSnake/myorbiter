@@ -112,3 +112,14 @@ test("M1: the first start's question and the setup's first step don't say there'
   const wizard = src("src/lib/SetupWizard.svelte");
   assert.match(wizard, /<p class="prose">\{#if absent\}\{absentWords\(absent\)\} The TennoScope panel says how to get it back\.\{:else\}TennoScope comes inside MyOrbiter: there is nothing to download or install\.\{\/if\} It reads the game for MyOrbiter\./);
 });
+
+test("M2: Full mode greyed out with no TennoScope found says why and where to look", async () => {
+  const { FULL_MODE_NO_TENNOSCOPE } = await import("../src/lib/core/tsMissing");
+  assert.equal(FULL_MODE_NO_TENNOSCOPE, "TennoScope is missing, so this can't be changed yet: the TennoScope panel says how to get it back.");
+  const fm = src("src/lib/FullMode.svelte");
+  assert.match(fm, /const noProgram = \$derived\(!!ts\.status && ts\.status\.supported !== false && !ts\.running && !ts\.status\.binary\);/);
+  // The switch (Settings), the button's tooltip and the line under it (the setup, the TennoScope panel).
+  assert.match(fm, /\{#if !ready\}<span class="state">\{noProgram \? FULL_MODE_NO_TENNOSCOPE : "TennoScope has to be running to change it\."\}<\/span>/);
+  assert.match(fm, /title=\{ready \? "TennoScope then reads your inventory from the game" : noProgram \? FULL_MODE_NO_TENNOSCOPE : "TennoScope has to be running first"\}/);
+  assert.match(fm, /\{#if !ready\}<p class="dim small">\{noProgram \? FULL_MODE_NO_TENNOSCOPE : "TennoScope has to be running first\."\}<\/p>\{\/if\}/);
+});

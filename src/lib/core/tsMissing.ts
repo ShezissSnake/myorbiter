@@ -72,6 +72,9 @@ export const copyAbsent = (st: Parameters<typeof lostCopy>[0]): LostCopy | null 
 /** Said where the first start would say there's nothing to download or install. */
 export const absentWords = (absent: LostCopy) => `The TennoScope that comes inside MyOrbiter is missing${absent.path ? ` from ${absent.path}` : ""}.`;
 
+/** Under the Full mode switch or button, greyed out because no TennoScope is found: why, and where to look. */
+export const FULL_MODE_NO_TENNOSCOPE = "TennoScope is missing, so this can't be changed yet: the TennoScope panel says how to get it back.";
+
 /** The banner over the pages with no inventory while no TennoScope is found (the no_program fault, which has no banner of its own); its button, Set up, opens the TennoScope panel. */
 export const NO_INVENTORY_TS_MISSING = "No inventory: TennoScope is missing, so nothing reads it until it's back. Set up says how to get it back.";
 
