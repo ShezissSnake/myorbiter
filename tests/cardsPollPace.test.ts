@@ -39,10 +39,17 @@ test("while TennoScope says the game runs, the pace stays 0.8 s", () => {
   assert.equal(cardsPollDue({ console: false, report: { game_running: true }, now: START, last: START - 100, polling: true }), false, "never two at once");
 });
 
+test("while the game's log says the reward screen is open, the pace is 0.8 s whatever TennoScope's report says, and never on a console", () => {
+  assert.equal(reads({ console: false, report: null, screenOpen: true }), 75, "no report (stale): full pace");
+  assert.equal(reads({ console: false, report: { game_running: false }, screenOpen: true }), 75, "the game not seen running: full pace");
+  assert.equal(reads({ console: false, report: null, screenOpen: false }), 11, "screen closed: the slow pace again");
+  assert.equal(reads({ console: true, report: null, screenOpen: true }), 0);
+});
+
 test("the page's cards poll goes by the decision, and its clock still runs on a console", () => {
   const app = readFileSync(new URL("../src/App.svelte", import.meta.url), "utf8");
-  const poll = app.slice(app.indexOf("async function pollCardsNow()"), app.indexOf("const next = await rewardCards()"));
-  assert.match(poll, /const due = cardsPollDue\(\{ now, last: lastCardsPoll, polling: cardsPolling, console: onConsole, report: ts\.report \}\);/);
+  const poll = app.slice(app.indexOf("async function pollCardsNow()"), app.indexOf("const read = await rewardCards()"));
+  assert.match(poll, /const due = cardsPollDue\(\{ now, last: lastCardsPoll, polling: cardsPolling, console: onConsole, report: ts\.report, screenOpen: !!mission\?\.reward_screen_open \}\);/);
   // The clock moves with a read, and at least at the slow pace without one (a console account
   // never reads): what reads it isn't worked out again on every 0.8 s tick, and still expires.
   assert.match(poll, /if \(clockMoves\(\{ now, clock: untrack\(\(\) => clock\), due, deadlines: untrack\(\(\) => repEnds\) \}\)\) clock = now;\s*\n\s*if \(!due\) return;/);
