@@ -338,6 +338,18 @@ fn log_path(url: &str) -> &str {
     url.split_once("warframe.market").map_or(url, |(_, rest)| rest)
 }
 
+/// A request that got no answer, as an error: ureq's text without the address, which ureq writes
+/// first. The address of a per-player route holds the player's name (`/v2/user/<name>`,
+/// `/v1/profile/<name>/review`), and this text reaches the log and the page.
+fn unreachable(e: &ureq::Error) -> MarketError {
+    let text = e.to_string();
+    let text = match e {
+        ureq::Error::Transport(t) => t.url().and_then(|u| text.strip_prefix(&format!("{u}: "))).unwrap_or(&text).to_string(),
+        ureq::Error::Status(code, _) => format!("status code {code}"),
+    };
+    MarketError::Unreachable(text)
+}
+
 /// A reply's body as JSON. Read whole first: failing to read it (a connection reset or cut off on
 /// the way) is "unreachable"; a whole body that isn't JSON is "unexpected". ureq's own
 /// `into_json` reports both as invalid data, so it can't tell them apart (and reads with no limit).
@@ -732,7 +744,7 @@ impl Client {
                 let detail = resp.into_string().unwrap_or_default();
                 Err(MarketError::Rejected(format!("{code} {}", detail.chars().take(300).collect::<String>())))
             }
-            Err(e) => Err(MarketError::Unreachable(e.to_string())),
+            Err(e) => Err(unreachable(&e)),
         }
     }
 
@@ -1581,6 +1593,24 @@ fn riven_search_list(v: &Value) -> Value {
 
 #[cfg(test)]
 mod tests {
+    /// ureq writes the address first in a request that got no answer, and a per-player route
+    /// holds the player's name (+rep, the review read, the user lookup). An unknown scheme fails
+    /// before anything is looked up or sent.
+    #[test]
+    fn a_request_that_got_no_answer_names_no_player() {
+        for url in ["nope://api.warframe.market/v1/profile/ExamplePlayer/review", "nope://api.warframe.market/v1/profile/ExamplePlayer/reviews/", "nope://api.warframe.market/v2/user/ExamplePlayer"] {
+            let e = super::request("POST", url).call().unwrap_err();
+            assert!(matches!(e, ureq::Error::Transport(_)), "{e}");
+            assert!(e.to_string().contains("ExamplePlayer"), "ureq writes the address: {e}");
+            let m = super::unreachable(&e);
+            assert!(matches!(m, super::MarketError::Unreachable(_)));
+            let text = m.to_string();
+            assert!(!text.to_lowercase().contains("exampleplayer"), "{text}");
+            assert!(!text.contains("nope://"), "{text}");
+            assert_eq!(text, "warframe.market is unreachable: Unknown Scheme: unknown scheme 'nope'");
+        }
+    }
+
     #[test]
     fn a_riven_listing_sent_without_its_stats_is_left_out_of_a_search() {
         let v = serde_json::json!({ "payload": { "auctions": [
