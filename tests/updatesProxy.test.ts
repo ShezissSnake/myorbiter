@@ -6,6 +6,8 @@
 import "./support/runes";
 import { test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { updater, type UpdateCheck } from "../src/lib/backend";
 import { newInstallUpdates, unsettledWords, type Channel, type UpdateSettings } from "../src/lib/core/updates";
 
@@ -188,4 +190,54 @@ test("at start, nothing is said of the channel until the proxy is known: never t
   assert.ok(said.includes(SOCKS), said);
   await startCheck(t);
   assert.deepEqual(calls, [{ channel: "stable", firstOnly: true }], "the first check as before, once known");
+});
+
+/** Check now's tooltip while unsettled, as before this change: true only where the check can ask. */
+const OLD_TIPS = /Ask the channels now which one to start on|Look for a newer build on/;
+
+test("Check now's tooltip, unsettled behind a proxy that can't be used: the check ends at once, sending nothing, with the proxy's reason", async (t) => {
+  const before = proxy.through;
+  t.after(() => {
+    proxy.through = before;
+  });
+  proxy.through = null;
+  const { u } = await newInstall(t, SOCKS, [STOPPED("Stable")]);
+  const tip = u.stoppedCheck ?? "";
+  assert.equal(tip, `No channel is chosen yet, and MyOrbiter can't read the channels' files on GitHub through the proxy set, so a check now ends at once and sends nothing. ${SOCKS}`);
+  assert.doesNotMatch(tip, OLD_TIPS);
+  assert.doesNotMatch(tip, /pick/i, "nothing of picking where the check of a chosen channel wouldn't go through the proxy");
+  await startCheck(t);
+  assert.equal(u.stoppedCheck, tip, "the same after the check, which ended so");
+});
+
+test("Check now's tooltip, unsettled behind an https:// proxy the check goes through: picking a channel is named", async (t) => {
+  const problem = reason("HTTPS_PROXY", "an https:// proxy");
+  const before = proxy.through;
+  t.after(() => {
+    proxy.through = before;
+  });
+  proxy.through = "HTTPS_PROXY";
+  const { u } = await newInstall(t, problem, [STOPPED("Stable")]);
+  assert.equal(u.stoppedCheck, `No channel is chosen yet, and MyOrbiter can't read the channels' files on GitHub through the proxy set, so a check now ends at once and sends nothing. ${problem} Pick a channel instead: the check of a chosen channel goes through the proxy in HTTPS_PROXY.`);
+});
+
+test("Check now's tooltip keeps its words with no proxy problem", async (t) => {
+  const { u } = await newInstall(t, null, []);
+  assert.ok(u.unsettled, "unsettled, as in the tests above");
+  assert.equal(u.stoppedCheck, null, "no proxy problem: the tooltip as before");
+});
+
+test("Check now's tooltip keeps its words once a channel is picked", async (t) => {
+  const { u, settings } = await newInstall(t, SOCKS, []);
+  assert.ok(u.stoppedCheck);
+  settings.picked = true;
+  assert.equal(u.stoppedCheck, null, "a picked channel's check is the updater's own, not stopped so");
+});
+
+test("both Check now buttons take the stopped words first, before their own", () => {
+  const src = (f: string) => readFileSync(join(import.meta.dirname, "..", f), "utf8");
+  for (const f of ["src/lib/SettingsSheet.svelte", "src/lib/UpdatesPanel.svelte"]) {
+    const button = src(f).split("\n").find((l) => l.includes('label="Check now"')) ?? "";
+    assert.match(button, /title=\{updates\.stoppedCheck \?\? /, f);
+  }
 });
