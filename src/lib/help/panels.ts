@@ -346,10 +346,10 @@ const FIRST_RUN: Walkthrough = {
     {
       title: "One question on the first start",
       lines: [
-        "Not now: overlay only: TennoScope reads the game's log and reward screen, not your inventory.",
-        "Read my inventory (Full mode): your items, mastery and Foundry too, from the running game.",
-        "MyOrbiter starts TennoScope only once you answer; Esc answers Not now.",
-        "Change it any time in Settings, TennoScope.",
+        "Not now: overlay only: reward screen, relic runs, fissures; no inventory.",
+        "Read my inventory (Full mode): your items, mastery, Foundry and spares too.",
+        "TennoScope comes inside MyOrbiter: nothing to install. It starts once you answer; Esc answers Not now.",
+        "Change it in Settings, TennoScope. On a console, prices and Orders work either way.",
       ],
       shot: {
         open: "home",
@@ -385,7 +385,7 @@ const FIRST_RUN: Walkthrough = {
         "Each step says where it is: Warframe not running, at sign-in, or signed in.",
         "Finish later or Esc: no inventory yet; automatic actions on go off, with a notification.",
         "Every wait ends at a limit, saying why; Try again starts it over.",
-        "The sidebar waits meanwhile; its Game and Inventory lines say the same.",
+        "The sidebar waits; the Guide button (F1) opens the Guide meanwhile.",
       ],
       shot: {
         open: "home",

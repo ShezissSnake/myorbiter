@@ -198,6 +198,16 @@
 {:else}
   <PageHead title="Guide" brief="What each page is for." blurb="What each page is for. MyOrbiter runs TennoScope for you in the background." />
 
+  <section class="start" aria-label="Start here">
+    <h2 class="mark">Start here</h2>
+    <ul>
+      <li><b>TennoScope</b> is the part that reads the game. It comes inside MyOrbiter, so there is nothing to download or install, and MyOrbiter starts and stops it for you.</li>
+      <li><b>Overlay only</b> (the first question's other answer) gives you the reward screen, relic runs, fissures, alerts, the world's clocks, prices and your warframe.market listings. <b>Full mode</b> adds your own collection: what it is worth, your mastery, your Foundry and the spares to sell. Change it any time in Settings, TennoScope.</li>
+      <li><b>A warframe.market account</b> is needed to list, reprice, import sales, trade rivens, give +rep, go online and plan sales on Sell spares. Prices, the reward screen, fissures and the other pages work without one. You make an account on warframe.market and sign in on Orders.</li>
+      <li><b>First step:</b> with Full mode on, open <button class="link" onclick={() => go("inventory")}>Inventory</button> to see what you own is worth; otherwise start a void fissure and open <button class="link" onclick={() => go("mission")}>Current fissure</button> to see the squad's relics and the reward to take.</li>
+    </ul>
+  </section>
+
   <section class="walks" aria-label="Walkthroughs" data-card="walks">
     {#each WALKS as w (w.title)}
       <article>
@@ -346,6 +356,9 @@
 </div></div>
 
 <style>
+  .start { margin: 0 0 var(--course); padding: .8rem 1.1rem; border: 1px solid var(--gold-dim); background: var(--plate); }
+  .start h2 { font-size: 1.05rem; margin: 0 0 .5rem; }
+  .start ul { margin: 0; padding-left: 1.1rem; display: grid; gap: .4rem; font-size: .86rem; }
   .walks { display: grid; grid-template-columns: repeat(auto-fit, minmax(15rem, 1fr)); gap: 1rem 1.6rem; margin: 0 0 var(--course); }
   /* Two by two where four won't fit, so no walk sits alone on a row. */
   :global(html[data-room~="lt1100"]) .walks { grid-template-columns: repeat(2, minmax(0, 1fr)); }
