@@ -156,9 +156,10 @@ class MarketStore {
    * Prices the player set whose change got no answer, by listing, with the reads started by then.
    * The first read kept that started after decides (refresh): the listing at that price, it is
    * approved and counted for the cooldown; anything else, it is let go, so the same number set
-   * later on the website isn't taken for it.
+   * later on the website isn't taken for it. `whose`: the account and platform it was sent on, whose
+   * reads alone decide.
    */
-  private unanswered = new Map<string, { platinum: number; after: number }>();
+  private unanswered = new Map<string, { platinum: number; after: number; whose: string | null }>();
   /** Sales marked on each listing so far (sold), told apart by count: whether one came between two reads. */
   private salesMarked = new Map<string, number>();
   /** The listing form's change to a listing that got no answer, by listing, until a read settles it (addToListing). */
@@ -248,32 +249,89 @@ class MarketStore {
   /** The saved settings' platform is in: the one MyOrbiter starts on, not a switch. Only a change
    *  after it is one. */
   private chosen = false;
+  /**
+   * Counts a change of platform beginning, and ending: what was started before it, or while it was
+   * under way, is the other platform's (`moved`). An order book or a read of your listings is then
+   * dropped, a pass or a plan sends nothing more, and an approval goes to the platform its change
+   * was sent on.
+   */
+  private platformTurn = 0;
+  /** Changes of platform under way: from the first word to warframe.market's side until it answered. */
+  private platformChanging = 0;
+  /** `orders` are still the listings of the platform before the switch: nothing is sent for them. */
+  private ordersOld = false;
+  /** A read of your listings was dropped as the platform was changing: read again once it has. */
+  private readAgain = false;
+  /** The platform turn the listings held were read in (`refresh`). */
+  private ordersTurn = 0;
+  private moved(turn: number): boolean {
+    return turn !== this.platformTurn;
+  }
+  /** Why no change to a listing may be sent now, as the platform changed; null when one may. */
+  private platformBlock(turn = this.platformTurn): string | null {
+    if (!this.platformChanging && !this.ordersOld && !this.moved(turn)) return null;
+    return "Nothing sent: the platform changed. Try again once your listings there are read";
+  }
   private async switchPlatform(p: Platform, s?: { lastCheck?: number | null }) {
     const isSwitch = !!s && this.chosen;
     if (s) this.chosen = true;
     if (p === this.platform) return;
-    await this.changingAccount(async () => {
-      await market.setPlatform(p);
-      this.platform = p;
-      // Riven searches and your auctions read so far were the other platform's too.
-      rivens.platformChanged();
-    });
-    this.books = {};
-    this.histories.clear();
-    this.deals = [];
-    this.dealsUnread = [];
-    this.dealsAt = null;
-    this.lastPass = null;
+    const listed = this.ordersAt != null;
+    this.platformTurn++;
+    this.platformChanging++;
+    this.keepMade();
+    try {
+      await this.changingAccount(async () => {
+        await market.setPlatform(p);
+        // From here to the end of this step nothing waits: no one sees the new platform with the
+        // old one's prices.
+        this.platform = p;
+        // Riven searches and your auctions read so far were the other platform's too.
+        rivens.platformChanged();
+        this.books = {};
+        this.histories.clear();
+        this.deals = [];
+        this.dealsUnread = [];
+        this.dealsAt = null;
+        this.lastPass = null;
+        this.feedOld = this.feedOn;
+        // A Sell spares plan was priced from the old platform's books.
+        this.bulk = null;
+        // Your listings stay counted until the new platform's are read (none at all would let more
+        // copies go up), but nothing is sent for them.
+        this.ordersOld = this.orders.length > 0 || this.buys.length > 0;
+        this.ordersAt = null;
+        // The buy form's price came from the old platform's sellers.
+        if (this.buyDraft) {
+          this.closeBuy();
+          this.buyError = "The platform changed while this was open: open it again for a price from the new one.";
+        }
+      });
+    } finally {
+      this.platformChanging--;
+      this.platformTurn++;
+      this.repriceDraft();
+    }
+    // Your listings on the new platform, now rather than at the timer's next read.
+    const again = listed || this.readAgain;
+    this.readAgain = false;
+    if (again && this.linked) void this.refresh().catch(() => {});
     if (isSwitch) {
       this.switched = true;
       s.lastCheck = null;
     }
     // The live feed subscribed to the old platform's new listings: started again if it's on.
-    if (this.feedOn) {
-      await market.feed(false);
-      this.feed = await market.feed(true);
+    try {
+      if (this.feedOn) {
+        await market.feed(false);
+        this.feed = await market.feed(true);
+      }
+    } finally {
+      this.feedOld = false;
     }
   }
+  /** The live feed still sends the old platform's orders: none is taken for a deal. */
+  private feedOld = false;
   get linked() {
     return !!this.account?.linked && !!this.account.profile;
   }
@@ -508,7 +566,8 @@ class MarketStore {
   /**
    * Your listings, read again. `s`: the settings whose approvals the read settles (the app's own
    * by default; a pass gives the ones it runs with). True when the read was kept, false when it was
-   * dropped because a change made on the spot landed while it was on its way.
+   * dropped because a change made on the spot landed while it was on its way, or the platform was
+   * changing as it answered. One the platform changed under is read again, on the new platform.
    */
   async refresh(s: MarketSettings | null = this.rules): Promise<boolean> {
     const edits = this.localEdits;
@@ -518,10 +577,17 @@ class MarketStore {
     const turn = this.accountTurn;
     // Which read this is: a buy order post not known is settled only by a read that started after it.
     const n = ++this.readsStarted;
+    const platformTurn = this.platformTurn;
     const all = await market.myOrders();
     // A sale was marked on the spot while this read was on its way: the read may predate it, and
     // would bring the sold listing back. The next read has it.
     if (edits !== this.localEdits) return false;
+    if (this.platformChanging) {
+      // Which platform's it is can't be told: dropped, and read again as the change ends.
+      this.readAgain = true;
+      return false;
+    }
+    if (this.moved(platformTurn)) return this.refresh(s);
     // Read every 30 s, and most often the same: the lists stay the objects they were unless a listing
     // changed, so nothing that reads them (the sidebar's badge, Home, Orders) redoes its work.
     const sell = all.filter((o) => o.type === "sell");
@@ -530,12 +596,18 @@ class MarketStore {
     if (!sameJson(this.buys, buy)) this.buys = buy;
     this.otherOrders = all.length - this.orders.length;
     this.ordersAt = Date.now();
+    this.ordersTurn = platformTurn;
+    if (this.ordersOld) {
+      this.ordersOld = false;
+      // A form open since before the switch: whether it adds to a listing is known again.
+      this.fillDraftPrice();
+    }
     if (turn === this.accountTurn && whose === this.whose) this.settleBuy(n, buy, whose);
     // Prices the player set whose answer was lost: this read, started after, decides each one. Up:
     // approved below, as if answered. Otherwise let go, also when this read can settle nothing.
     const up: { o: MyOrder; platinum: number }[] = [];
-    for (const [id, { platinum, after }] of [...this.unanswered]) {
-      if (n <= after) continue;
+    for (const [id, { platinum, after, whose: sentOn }] of [...this.unanswered]) {
+      if (n <= after || (sentOn && whose && sentOn !== whose)) continue;
       this.unanswered.delete(id);
       const o = sell.find((x) => x.id === id);
       if (o?.platinum === platinum) up.push({ o, platinum });
@@ -584,17 +656,40 @@ class MarketStore {
   /**
    * A listing made here at `platinum` (the listing form, a Sell spares plan): approved at that
    * price. The key's saved price is set now, as older builds read it; the listing's own approval
-   * comes with the read that finds it, which tells its order id.
+   * comes with the read that finds it, which tells its order id. `whose`, `turn`: the account and
+   * platform it was sent on. When the platform changed since, no read of that one follows: the
+   * approval is recorded now, by the id warframe.market gave it, so the key's price is known as
+   * that listing's and the new platform's listings don't take it for theirs.
    */
-  private approveMade(o: Pick<MyOrder, "itemId" | "rank" | "subtype">, platinum: number, s: MarketSettings | null = this.rules) {
+  private approveMade(o: Pick<MyOrder, "itemId" | "rank" | "subtype">, platinum: number, s: MarketSettings | null, id: string | undefined, whose: string | null, turn: number) {
     if (!s || !Number.isInteger(platinum) || platinum < 1) return;
+    if (this.moved(turn)) {
+      if (id && whose) this.approve({ ...o, id }, platinum, s, whose);
+      return;
+    }
     const key = this.approvalKey(o);
     if (s.approved?.[key] !== platinum) s.approved = { ...(s.approved ?? {}), [key]: platinum };
-    const whose = this.whose;
     if (!whose) return;
     const mine = this.madeHere.get(whose) ?? new Map<string, number>();
     mine.set(key, platinum);
     this.madeHere.set(whose, mine);
+    if (id) this.madeIds.push({ id, key, platinum, whose, s });
+  }
+  /** The order ids of those listings, for a platform change before a read has found them (keepMade). */
+  private madeIds: { id: string; key: string; platinum: number; whose: string; s: MarketSettings }[] = [];
+  /**
+   * The platform is about to change: a listing made here that no read has found yet gets its own
+   * approval now (see approveMade).
+   */
+  private keepMade() {
+    for (const m of this.madeIds) {
+      const mine = this.madeHere.get(m.whose);
+      if (mine?.get(m.key) !== m.platinum) continue;
+      mine.delete(m.key);
+      if (!mine.size) this.madeHere.delete(m.whose);
+      this.record({ id: m.id }, { key: m.key, platinum: m.platinum }, m.s, m.whose);
+    }
+    this.madeIds = [];
   }
   /** Each listing's own approved price after a read of `whose` listings that succeeded (core/approved.ts › settleApprovals). */
   private settleApprovals(s: MarketSettings, sell: readonly MyOrder[], whose: string) {
@@ -614,6 +709,7 @@ class MarketStore {
     // One made here that this read doesn't have yet waits for the next read.
     if (made.size) this.madeHere.set(whose, made);
     else this.madeHere.delete(whose);
+    this.madeIds = this.madeIds.filter((m) => m.whose !== whose || made.has(m.key));
     // Assigned only when something changed: each assignment is a save.
     if (!sameEntries(next.approved, s.approved)) s.approved = next.approved;
     if (!sameEntries(next.owned, w.approvedFor as Record<string, unknown> | undefined)) w.approvedFor = next.owned;
@@ -702,10 +798,16 @@ class MarketStore {
     }
   }
 
+  /** An item's order book, kept up to `maxAge`. One the platform changed under is read again, never kept as the new platform's. */
   async book(slug: string, maxAge = BOOK_TTL): Promise<BookOrder[]> {
     const hit = this.books[slug];
     if (hit && fresh(hit.at, maxAge)) return hit.orders;
+    const turn = this.platformTurn;
     const orders = await market.book(slug);
+    if (this.moved(turn) || this.platformChanging) {
+      await this.switching;
+      return this.book(slug, maxAge);
+    }
     this.books = { ...this.books, [slug]: { at: Date.now(), orders } };
     return orders;
   }
@@ -840,21 +942,21 @@ class MarketStore {
   /**
    * You set or approved `platinum` for this listing (core/approved.ts): automatic repricing never
    * lowers it under 70% of that. Kept in your settings for that listing (by its order id), and by
-   * item, rank and variant as older builds read it.
+   * item, rank and variant as older builds read it. `whose`: the account and platform the change
+   * was sent on, where it waited for an answer.
    */
-  approve(o: Pick<MyOrder, "id" | "itemId" | "rank" | "subtype" | "amberStars" | "cyanStars">, platinum: number, s: MarketSettings | null = this.rules) {
+  approve(o: Pick<MyOrder, "id" | "itemId" | "rank" | "subtype" | "amberStars" | "cyanStars">, platinum: number, s: MarketSettings | null = this.rules, whose: string | null = this.whose) {
     this.unanswered.delete(o.id);
     if (!s || !Number.isInteger(platinum) || platinum < 1) return;
     const key = this.approvalKey(o);
     if (s.approved?.[key] !== platinum) s.approved = { ...(s.approved ?? {}), [key]: platinum };
-    this.record(o, { key, platinum }, s);
+    this.record(o, { key, platinum }, s, whose);
   }
   /** This listing's approval as `a`, for its order id only (the per-key price as it is), marked with whose listing it is. */
-  private record(o: Pick<MyOrder, "id">, a: Approval, s: MarketSettings) {
+  private record(o: Pick<MyOrder, "id">, a: Approval, s: MarketSettings, whose: string | null) {
     if (!o.id) return;
     const w = s as MarketSettings & WithApprovedFor;
     const owned = approvedForOf(w.approvedFor);
-    const whose = this.whose;
     const entry: Approval = { key: a.key, platinum: a.platinum, ...(whose ? { by: whose } : {}), ...(a.legacy ? { legacy: true as const } : {}) };
     if (JSON.stringify(owned[o.id]) !== JSON.stringify(entry)) w.approvedFor = { ...owned, [o.id]: entry } satisfies ApprovedFor;
   }
@@ -920,7 +1022,9 @@ class MarketStore {
   /**
    * One pass over your visible sell orders. With `apply`, changed prices are sent.
    * Only one pass runs at a time; a pass that fails still counts as a pass, so the timer waits
-   * its full interval instead of retrying every few seconds.
+   * its full interval instead of retrying every few seconds. A change of platform ends it: nothing
+   * more is sent for the old platform's listings, and it counts as no pass on the new one, which is
+   * checked at once.
    */
   async reprice(m: Model, s: MarketSettings, apply: boolean, timed = false): Promise<PassSummary | null> {
     if (!this.linked || this.pass) return null;
@@ -936,6 +1040,9 @@ class MarketStore {
     this.passProgress = null;
     const summary: PassSummary = { changed: 0, failed: 0, off: 0, stopped: false, error: null };
     const failuresBefore = this.passFailures;
+    // The platform it runs on: once that changes, nothing more is read or sent.
+    const turn = this.platformTurn;
+    let switched = false;
     // Ended by a refused sign-in: nothing was checked, so it's dated as a missed pass is.
     let refused = false;
     // A check on a timer reads every book at least once a round: never reuse one from before the last round.
@@ -962,7 +1069,8 @@ class MarketStore {
     try {
       await this.ensureItems();
       if (!this.items.length) throw new Error("Couldn't load warframe.market's item list; nothing was checked");
-      await this.refresh(s);
+      if (!this.moved(turn)) await this.refresh(s);
+      const whose = this.whose;
       // What the pass goes through, for its progress: every listing whose order book it reads
       // (Reprice by hand reads them all too, so the button doesn't sit full while it does).
       const looked = this.orders.filter((o) => o.visible && !isPaused(s.paused, o));
@@ -974,6 +1082,7 @@ class MarketStore {
         this.passProgress = { done: ++gone, total: looked.length };
       };
       for (const planned of this.orders) {
+        if (this.platformBlock(turn)) break;
         // The list can change under a pass (you hid or edited something); act on the latest.
         const o = this.orders.find((x) => x.id === planned.id);
         if (!o || !o.visible || isPaused(s.paused, o)) {
@@ -990,9 +1099,11 @@ class MarketStore {
         try {
           try {
             await this.book(it.slug, apply ? APPLY_TTL : checkTtl);
+            if (this.moved(turn)) break;
             read++;
             failing = 0;
           } catch (e) {
+            if (this.moved(turn)) break;
             if (isAuthError(e)) throw e;
             failed++;
             if (++failing >= 3) {
@@ -1048,7 +1159,7 @@ class MarketStore {
             const approved = this.approvedPrice(o, s) ?? o.platinum;
             // Recorded for this listing alone when it has none yet (a read that settled nothing): the
             // per-key price stays as it is, and one taken from it stays a per-key one.
-            if (approvedForOf((s as MarketSettings & WithApprovedFor).approvedFor)[o.id] == null) this.record(o, { key, platinum: approved, ...(s.approved?.[key] === approved ? { legacy: true as const } : {}) }, s);
+            if (approvedForOf((s as MarketSettings & WithApprovedFor).approvedFor)[o.id] == null) this.record(o, { key, platinum: approved, ...(s.approved?.[key] === approved ? { legacy: true as const } : {}) }, s, whose);
             const move = unattendedMove(p.target, o.platinum, approved);
             const mark = `${Math.round(AUTO_FLOOR_SHARE * 100)}% of the ${approved}p you last set`;
             if (!move.go) {
@@ -1108,7 +1219,7 @@ class MarketStore {
             writeFailing = 0;
             changed++;
             // Pressed Reprice: the price you approved.
-            if (!timed) this.approve(o, target, s);
+            if (!timed) this.approve(o, target, s, whose);
             const why = atFloor
               ? `${Math.round(AUTO_FLOOR_SHARE * 100)}% of the ${this.approvedPrice(o, s) ?? "?"}p you last set; it goes no lower by itself (the market says ${p.target}p)`
               : p.reason === "floor" ? `held at your floor (${p.floor}p)`
@@ -1133,6 +1244,14 @@ class MarketStore {
         } finally {
           tick(o.id);
         }
+      }
+      switched = !!this.platformBlock(turn);
+      if (switched) {
+        summary.changed = changed;
+        summary.failed = failed;
+        summary.error = `The platform changed, so this pass stopped${changed ? ` after ${changed} price${changed === 1 ? "" : "s"}` : ""}: nothing more is sent for the old platform's listings`;
+        this.note(summary.error, "info");
+        return summary;
       }
       if (skipped) this.note(`${skipped} listing${skipped === 1 ? "" : "s"} skipped: item not in warframe.market's list`, "warn");
       if (unseen) this.note(`${unseen} listing${unseen === 1 ? "" : "s"} left as ${unseen === 1 ? "it was" : "they were"}: ${unseen === 1 ? "it" : "they"} needed no change when you checked, and do now; check again`, "info");
@@ -1171,6 +1290,8 @@ class MarketStore {
         this.passFailures = 0;
       }
     } catch (e) {
+      // One the platform changed under says nothing of whether warframe.market answers for the new one.
+      switched = this.moved(turn);
       this.error = clean(e);
       summary.error = clean(e);
       if (isAuthError(e) && this.account) {
@@ -1181,12 +1302,13 @@ class MarketStore {
         this.ordersAt = null;
       } else {
         this.note(clean(e), tone());
-        this.passFailures++;
+        if (!switched) this.passFailures++;
       }
     } finally {
       // A pass on the timer counts whether it applied or only checked, so "Check automatically"
       // runs every N minutes too, not on every tick.
-      if (apply || timed) {
+      // One the platform changed under is no check of the new platform's listings.
+      if ((apply || timed) && !switched && !this.moved(turn)) {
         // A pass warframe.market didn't answer, that stopped early, or that a refused sign-in
         // ended, is tried again within the hour on a longer interval, not a whole day or week later.
         const missed = refused || summary.stopped || this.passFailures > failuresBefore;
@@ -1310,13 +1432,25 @@ class MarketStore {
   fillDraftPrice() {
     const d = this.draft;
     if (!d || this.priceTyped(d)) return;
-    const existing = d.addToExisting ? this.existingFor(d) : null;
+    const existing = d.addToExisting && !this.ordersOld ? this.existingFor(d) : null;
     d.platinum = d.filled = existing ? existing.platinum : (d.market ?? null);
+  }
+
+  /** The platform changed (or tried to) with the form open: its price is worked out again; one the player typed stays. */
+  private repriceDraft() {
+    const d = this.draft;
+    if (!d) return;
+    if (!this.priceTyped(d)) d.platinum = d.filled = null;
+    d.market = null;
+    d.inGame = 0;
+    d.ladder = [];
+    void this.priceDraft();
   }
 
   async priceDraft() {
     const d = this.draft;
     if (!d) return;
+    const turn = this.platformTurn;
     this.fillDraftPrice();
     if (!this.me) return;
     d.priced = false;
@@ -1349,14 +1483,15 @@ class MarketStore {
           };
         })(),
       );
-      if (this.draft !== d) return;
+      // Priced from the old platform's book: the switch prices it again as it ends (repriceDraft).
+      if (this.draft !== d || this.moved(turn)) return;
       d.market = p.competitor.price == null ? null : p.target;
       this.fillDraftPrice();
       d.inGame = p.competitor.sellers;
       d.ladder = p.competitor.ladder;
       d.priced = true;
     } catch (e) {
-      if (this.draft === d) this.draftError = clean(e);
+      if (this.draft === d && !this.moved(turn)) this.draftError = clean(e);
     }
   }
 
@@ -1365,6 +1500,11 @@ class MarketStore {
     const existing = d?.addToExisting ? this.existingFor(d) : null;
     // Whole numbers in range only (the form checks too): warframe.market refuses anything else.
     if (!d || !wholeIn(d.platinum, 1, MAX_PLAT) || !wholeIn(d.quantity, existing ? 0 : 1, MAX_QTY)) return;
+    const blocked = this.platformBlock();
+    if (blocked) {
+      this.draftError = blocked;
+      return;
+    }
     if (existing) return this.addToListing(d, existing);
     const checked = this.draftCheck(d, d.quantity, d.platinum, null);
     if (!checked.ok) {
@@ -1376,8 +1516,16 @@ class MarketStore {
       const tag = this.draftTag(d);
       if (this.room <= 0) throw new Error(`${noRoomWords(this.orders.length, this.otherOrders, this.buyHeld)}: add to an existing listing, or take a listing or a buy order down first`);
       const before = this.ordersAt != null ? new Set(this.orders.map((o) => o.id)) : null;
+      // Whose listing it is and on which platform, and what is sent: a platform changed while the
+      // answer is out moves none of it, and the form's price may be worked out again meanwhile.
+      const turn = this.platformTurn;
+      const whose = this.whose;
+      const on = PLATFORM_LABEL[this.platform];
+      const { rank, subtype, quantity } = d;
+      const platinum = d.platinum!;
+      let id: string | undefined;
       try {
-        await market.create({ itemId: d.itemId, platinum: d.platinum!, quantity: d.quantity, rank: d.rank, subtype: d.subtype, visible: true });
+        id = (await market.create({ itemId: d.itemId, platinum, quantity, rank, subtype, visible: true }))?.id;
       } catch (e) {
         // A refusal, or not sent (a wait asked for, signed out): not listed, said as it is (as a
         // buy order's post, placeBuy).
@@ -1385,10 +1533,14 @@ class MarketStore {
         // No answer in time doesn't mean it wasn't made: look before letting you send it again. A
         // read dropped for a change made meanwhile (a sale marked) is read again; with no read
         // kept, or none before to tell a new listing by, it isn't said to have failed.
-        const read = await this.readKept().catch(() => false);
+        // The orders of another platform say nothing of it: with the platform changed by then, it
+        // isn't looked for, and isn't said to have failed.
+        const read = this.moved(turn) ? false : await this.readKept().catch(() => false);
+        if (this.moved(turn)) throw new Error(`${clean(e).replace(/\.$/, "")}. It may have been listed on ${on}, and the platform changed since: check Orders there before listing it again`);
         const mine = (o: MyOrder) => o.itemId === d.itemId && (!before || !before.has(o.id));
         if (read && this.orders.some(mine) && before) {
           // Made after all: carried on below as listed.
+          id = this.orders.find((o) => mine(o) && o.platinum === platinum)?.id;
         } else if (read && !this.orders.some(mine)) {
           throw e;
         } else {
@@ -1396,10 +1548,10 @@ class MarketStore {
         }
       }
       this.audit("Listing form", why || tag);
-      this.note(`Listed ${d.quantity}× ${tag} at ${d.platinum}p`, "ok");
+      this.note(`Listed ${quantity}× ${tag} at ${platinum}p${this.moved(turn) ? ` on ${on}, before the platform changed` : ""}`, "ok");
       // The price you listed at is the one you approved: from the read below, which tells its order
       // id (core/approved.ts).
-      this.approveMade(d, d.platinum!);
+      this.approveMade({ itemId: d.itemId, rank, subtype }, platinum, this.rules, id, whose, turn);
       this.draftDone = this.log[0]?.text ?? null;
       this.draft = null;
       await this.refresh();
@@ -1462,6 +1614,8 @@ class MarketStore {
       this.draftError = first.why;
       return;
     }
+    const turn = this.platformTurn;
+    const whose = this.whose;
     await this.guard("Listing", async () => {
       const tag = this.draftTag(d);
       // An automatic price already on its way lands first, never over the typed one.
@@ -1470,6 +1624,8 @@ class MarketStore {
         if (isAuthError(e)) throw e;
         throw new Error(`Nothing sent: your listings couldn't be read first (${clean(e)}). Try again in a minute`);
       });
+      const blocked = this.platformBlock(turn);
+      if (blocked) throw new Error(blocked);
       if (!kept) throw new Error("Nothing sent: your listings kept changing while they were read (sales being marked). Try again in a minute");
       if (this.draft !== d) {
         this.note(`${tag}: nothing sent, the form was closed first`, "info");
@@ -1507,7 +1663,7 @@ class MarketStore {
       // price, it keeps the approval it had, so a price the timer lowered never becomes it. One the
       // read found up was counted for the cooldown by that read (refresh).
       if (typed != null) {
-        this.approve(cur, typed);
+        this.approve(cur, typed, this.rules, whose);
         if (priceSent != null && answered) this.noteChange(cur);
       }
       if (why) this.audit(`Listing form, added to ${cur.id}`, why);
@@ -1531,6 +1687,9 @@ class MarketStore {
    */
   private async sendAdd(cur: MyOrder, sent: ListingChange, adding: number, typed: number | null): Promise<boolean> {
     const sales = this.salesMarked.get(cur.id) ?? 0;
+    const turn = this.platformTurn;
+    const whose = this.whose;
+    const on = PLATFORM_LABEL[this.platform];
     try {
       await market.update(cur.id, sent);
       this.lostAdds.delete(cur.id);
@@ -1541,8 +1700,10 @@ class MarketStore {
       if (soldFailure(clean(e)) !== "unclear") throw e;
       this.lostAdds.set(cur.id, { before: { quantity: cur.quantity, platinum: cur.platinum, updatedAt: cur.updatedAt }, sent, adding, typed, sales });
       // Its price is decided by the same read; with none, by the next one.
-      if (sent.platinum != null) this.noAnswer(cur.id, sent.platinum);
-      const read = await this.readKept().catch(() => false);
+      if (sent.platinum != null) this.noAnswer(cur.id, sent.platinum, whose);
+      // (Not looked for on another platform's orders, as a new listing isn't: submitDraft.)
+      const read = this.moved(turn) ? false : await this.readKept().catch(() => false);
+      if (this.moved(turn)) throw new Error(`${clean(e).replace(/\.$/, "")}. It may have gone through on ${on}, and the platform changed since: check the listing there before sending it again`);
       const now = read ? this.orders.find((o) => o.id === cur.id) : undefined;
       const went = now ? this.lostChange(now) : "unclear";
       if (went === "went") {
@@ -1555,8 +1716,8 @@ class MarketStore {
   }
 
   /** No answer to a price the player set: the first read that starts from here on decides (unanswered). */
-  private noAnswer(id: string, platinum: number) {
-    this.unanswered.set(id, { platinum, after: this.readsStarted });
+  private noAnswer(id: string, platinum: number, whose: string | null) {
+    this.unanswered.set(id, { platinum, after: this.readsStarted, whose });
   }
 
   /** Resolves once the pass's own price change to this listing, if one is on its way, was answered. */
@@ -1588,11 +1749,21 @@ class MarketStore {
    */
   async setShown(orders: MyOrder[], visible: boolean, reread = true, each?: (o: MyOrder) => void, missed?: (o: MyOrder, why: string) => void, by?: HideHolder): Promise<MyOrder[]> {
     const done: MyOrder[] = [];
+    const turn = this.platformTurn;
+    let blockTold = false;
     for (const asked of orders) {
       // Another change of this listing's shown state on its way (the other rule, or a press): its
       // answer first, then this one from the listing as that left it.
       // (No wait at all when none is on its way: the caller's last look at it still holds.)
       if (this.shownBusy.has(asked.id)) await this.shownSettled(asked.id);
+      // The platform changed before its turn: a listing of the old one is left as it is.
+      const blocked = this.platformBlock(turn);
+      if (blocked) {
+        if (!blockTold) this.note(`Listings not ${visible ? "shown" : "hidden"}: the platform changed before their turn`, "warn");
+        blockTold = true;
+        missed?.(asked, "the platform changed before its turn");
+        continue;
+      }
       const o = this.orders.find((x) => x.id === asked.id) ?? asked;
       if (o.visible === visible) {
         // Already as asked: nothing to send.
@@ -1638,8 +1809,9 @@ class MarketStore {
         done.push(o);
         // Kept here at once: the read below can fail or be skipped, and what's hidden must still be known.
         this.orders = this.orders.map((x) => (x.id === o.id ? { ...x, visible } : x));
-        // A read already on its way predates this: it mustn't bring the old visibility back.
-        this.localEdits++;
+        // A read already on its way predates this: it mustn't bring the old visibility back. (One of
+        // another platform's listings can't.)
+        if (!this.moved(turn)) this.localEdits++;
         // Shown, by whatever asked: no longer one Hide under a price hid.
         if (visible) this.forgetHiddenUnder([o.id]);
         each?.(o);
@@ -1662,8 +1834,14 @@ class MarketStore {
    */
   async showHidden(orders: MyOrder[], step?: (done: number, total: number) => void): Promise<number> {
     let shown = 0;
+    const turn = this.platformTurn;
     await this.guard("Showing hidden listings", async () => {
       for (const [i, o] of orders.entries()) {
+        // The rest are the old platform's: none is sent (the note says so).
+        if (this.platformBlock(turn)) {
+          this.note(`${orders.length - i} hidden listing${orders.length - i === 1 ? "" : "s"} not shown: the platform changed`, "warn");
+          break;
+        }
         const done = await this.setShown([o], true, false);
         shown += done.length;
         // Shown by hand: the last-copy rule leaves it alone until a later whisper hides it again.
@@ -1724,11 +1902,16 @@ class MarketStore {
     if (this.busy || !s || !whose) return null;
     const hidden: MyOrder[] = [];
     const failed: { o: MyOrder; why: string }[] = [];
+    const turn = this.platformTurn;
     await this.guard(HIDING_UNDER, async () => {
       // From the listings as they are at the press, not as a page last drew them.
       const list = underPrice(this.orders, under);
       step?.(0, list.length);
       for (const [i, o] of list.entries()) {
+        if (this.platformBlock(turn)) {
+          failed.push(...list.slice(i).map((x) => ({ o: x, why: "the platform changed before its turn" })));
+          break;
+        }
         // After any change of it on its way, and after the wait for the request before: still
         // under the figure, and still shown or hidden meanwhile by a whisper (then joined). The
         // list may have changed since the press; one hidden by hand meanwhile is left alone.
@@ -1772,7 +1955,13 @@ class MarketStore {
     const shown: MyOrder[] = [];
     const stayed: { o: MyOrder; why: string }[] = [];
     let left: LeftUnder[] = [];
+    const turn = this.platformTurn;
     await this.guard(SHOWING_UNDER, async () => {
+      // The listings held are another platform's: they say nothing of what this one's memory holds.
+      if (this.platformBlock(turn)) {
+        this.note("Listings hidden under a price not shown: the platform changed, and your listings there aren't read yet", "warn");
+        return;
+      }
       const { keep, back } = hiddenUnderNow(s.hideUnder.hidden, this.orders, whose);
       if (keep.length !== s.hideUnder.hidden.length) {
         this.leftUnder(s.hideUnder.hidden.filter((h) => !keep.includes(h)), this.orders);
@@ -1780,6 +1969,11 @@ class MarketStore {
       }
       step?.(0, back.length);
       for (const [i, first] of back.entries()) {
+        // The rest stay hidden and in the memory, for the next press on their own platform.
+        if (this.platformBlock(turn)) {
+          stayed.push(...back.slice(i).map((x) => ({ o: x, why: "the platform changed before its turn" })));
+          break;
+        }
         // As it is now, not as it was at the press: a sale marked or a read meanwhile may have changed it.
         const mine = s.hideUnder.hidden.filter((h) => h.id === first.id && h.whose === whose);
         const o = mine.length ? hiddenUnderNow(mine, this.orders, whose).back[0] : undefined;
@@ -1807,6 +2001,13 @@ class MarketStore {
 
   /** True when warframe.market took the change. */
   async update(o: MyOrder, change: { platinum?: number; quantity?: number; visible?: boolean }): Promise<boolean> {
+    const blocked = this.platformBlock();
+    if (blocked) {
+      this.error = blocked;
+      return false;
+    }
+    const turn = this.platformTurn;
+    const whose = this.whose;
     // More copies, or shown again: the keep rules first (your own change, so an old read doesn't stop it).
     const it = this.item(o.itemId);
     const raising = offersMore(o, change);
@@ -1832,11 +2033,13 @@ class MarketStore {
     return this.guard("Saving", async () => {
       // An automatic price already on its way lands first, never over the one typed here.
       if (change.platinum != null && this.passOut.has(o.id)) await this.passAnswered(o.id);
+      const moved = this.platformBlock(turn);
+      if (moved) throw new Error(moved);
       try {
         await market.update(o.id, change);
       } catch (e) {
         // No answer in time: the price may be up. Approved if the next read shows it.
-        if (change.platinum != null && change.platinum !== o.platinum && soldFailure(clean(e)) === "unclear") this.noAnswer(o.id, change.platinum);
+        if (change.platinum != null && change.platinum !== o.platinum && soldFailure(clean(e)) === "unclear") this.noAnswer(o.id, change.platinum, whose);
         throw e;
       }
       // Shown or hidden by hand: the player's last word, so the last-copy rule leaves it alone
@@ -1845,7 +2048,7 @@ class MarketStore {
       // Shown, hidden or changed by hand: no longer as Hide under a price left it.
       this.forgetHiddenUnder([o.id]);
       // A price you typed is the price you approved, and a change: a pass on the timer leaves it an hour.
-      if (change.platinum != null) this.approve(o, change.platinum);
+      if (change.platinum != null) this.approve(o, change.platinum, this.rules, whose);
       if (change.platinum != null && change.platinum !== o.platinum) this.noteChange(o);
       if (why) this.audit(`Orders, ${o.id} changed`, why);
       await this.refresh();
@@ -1873,6 +2076,7 @@ class MarketStore {
     n = Math.max(1, Math.min(cur.quantity, Math.round(n)));
     const all = n >= cur.quantity;
     const at = this.orders.indexOf(cur);
+    const turn = this.ordersTurn;
     this.localEdits++;
     this.salesMarked.set(cur.id, (this.salesMarked.get(cur.id) ?? 0) + 1);
     this.orders = all ? this.orders.filter((x) => x.id !== cur.id) : this.orders.map((x) => (x.id === cur.id ? { ...x, quantity: x.quantity - n } : x));
@@ -1881,14 +2085,18 @@ class MarketStore {
       this.note(`Sold ${n} × ${name}${cur.rank != null ? ` R${cur.rank}` : ""} for ${cur.platinum}p${all ? ": listing closed" : `: ${cur.quantity - n} left listed`}`, "ok");
       return { at: Date.now(), item: name, rank: cur.rank, quantity: n, platinum: cur.platinum };
     } catch (e) {
+      // Not when another platform's listings were read meanwhile: this one isn't among them (`here`).
+      const here = turn === this.ordersTurn;
       // Only this sale is undone: the copies it took go back, whatever else changed meanwhile (a
       // later sale may have closed the rest on screen: then the listing comes back with these).
       const still = this.orders.find((x) => x.id === cur.id);
       // Putting the copies back is a change on the spot too: a read that left while the close was
       // out may predate warframe.market's handling of it, so it is dropped, and the next read kept
       // started after this failure (Orders waits for one before a Sold that may have gone through).
-      this.localEdits++;
-      if (still) this.orders = this.orders.map((x) => (x === still ? { ...x, quantity: x.quantity + n } : x));
+      if (here) this.localEdits++;
+      if (!here) {
+        // Its own platform's next read tells.
+      } else if (still) this.orders = this.orders.map((x) => (x === still ? { ...x, quantity: x.quantity + n } : x));
       else this.orders = [...this.orders.slice(0, at), { ...cur, quantity: n }, ...this.orders.slice(at)];
       this.note(`${name}: couldn't mark it sold (${clean(e)})`, "warn", quiet);
       failed?.(clean(e));
@@ -2138,7 +2346,7 @@ class MarketStore {
     // A post settled earlier is over: what this press does is said on its own.
     if (p && p.state !== "unknown") this.buyPending = null;
     // Before anything is sent: no room under the 100, or a post not known yet (the form says so before the click).
-    const block = this.buyBlock;
+    const block = this.platformBlock() ?? this.buyBlock;
     if (block) {
       this.error = block;
       return "not posted";
@@ -2155,6 +2363,7 @@ class MarketStore {
     const whose = this.whose;
     // The form that sends it, taken now: one closed or opened while the post is on its way isn't it.
     const turn = this.buyTurn;
+    const platformTurn = this.platformTurn;
     let outcome = "not posted" as BuyOutcome;
     const ok = await this.guard("Posting a buy order", async () => {
       let made: MyOrder | null = null;
@@ -2177,7 +2386,7 @@ class MarketStore {
       // Counted at once, so the room is right even if the read below fails; a read already on its
       // way predates it and mustn't take it off again.
       const up = made as MyOrder | null;
-      if (up && typeof up.id === "string" && !this.buys.some((o) => o.id === up.id)) {
+      if (up && typeof up.id === "string" && !this.moved(platformTurn) && !this.buys.some((o) => o.id === up.id)) {
         this.buys = [...this.buys, { ...up, type: "buy" }];
         this.otherOrders++;
         this.localEdits++;
@@ -2208,6 +2417,8 @@ class MarketStore {
   async remove(o: MyOrder): Promise<boolean> {
     const name = this.item(o.itemId)?.name ?? "order";
     return this.guard("Removing", async () => {
+      const blocked = this.platformBlock();
+      if (blocked) throw new Error(blocked);
       await market.remove(o.id);
       this.note(`Removed ${name}${o.rank != null ? ` R${o.rank}` : ""}`, "info");
       await this.refresh();
@@ -2267,6 +2478,7 @@ class MarketStore {
     const out: RelicMarket = { ...had };
     const unread: string[] = [];
     this.relicUnread = [];
+    const turn = this.platformTurn;
     try {
       await this.ensureItems();
       let failing = 0;
@@ -2277,6 +2489,8 @@ class MarketStore {
         if (!it) continue;
         try {
           const points = await this.history(it.slug);
+          // The old platform's sales: none of this read is the new one's.
+          if (this.moved(turn)) return null;
           const prices: Record<string, number> = {};
           for (const sub of it.subtypes ?? ["intact", "exceptional", "flawless", "radiant"]) {
             // At least two sales in 30 days: one is too thin to decide on.
@@ -2367,7 +2581,7 @@ class MarketStore {
   }
   /** One sell order from the live feed: a deal joins the list (and so gets announced). */
   feedOrder(o: FeedOrder) {
-    if (!this.liveModel || !this.liveWatch.size) return;
+    if (this.feedOld || !this.liveModel || !this.liveWatch.size) return;
     const d = dealFromOrder(this.liveModel, this.index, o, this.liveWatch, this.me);
     if (!d || this.deals.some((x) => x.key === d.key)) return;
     this.deals = [d, ...this.deals].slice(0, 40);
@@ -2376,6 +2590,7 @@ class MarketStore {
   async scanDeals(m: Model, watch: Watch[]) {
     if (this.scanning || this.busy || !watch.length) return;
     this.scanning = true;
+    const turn = this.platformTurn;
     try {
       await this.ensureItems();
       const slugs = [...new Set(watch.map((w) => watchItem(this.index, w)?.slug).filter((x): x is string => !!x))];
@@ -2383,7 +2598,7 @@ class MarketStore {
       // The books read this scan: one whose read failed has no deal now, whatever an older copy says.
       const got = new Set<string>();
       for (const slug of slugs) {
-        if (this.busy) break; // something you asked for comes first
+        if (this.busy || this.moved(turn)) break; // something you asked for comes first
         try {
           await this.book(slug, 5 * 60_000);
           got.add(slug);
@@ -2394,6 +2609,8 @@ class MarketStore {
           if (++failing >= 3) break;
         }
       }
+      // Read partly on the platform before a switch: the next scan reads the new one's.
+      if (this.moved(turn)) return;
       const books = Object.fromEntries(slugs.map((sl) => [sl, got.has(sl) ? this.books[sl]?.orders : undefined]));
       this.dealsChecked = Object.values(books).filter(Boolean).length;
       this.dealsUnread = slugs.filter((sl) => !got.has(sl));
@@ -2446,10 +2663,15 @@ class MarketStore {
     // A timed price check doesn't hold a plan back (it only reads); a change you asked for does.
     if (!this.linked || this.op) return false;
     this.bulk = null;
+    const turn = this.platformTurn;
+    const samePlatform = () => {
+      if (this.platformBlock(turn)) throw new Error("Nothing planned: the platform changed while prices were read. Plan again");
+    };
     await this.guard("Working out what to list", async () => {
       await this.ensureItems();
       if (!this.items.length) throw new Error("Couldn't load warframe.market's item list");
       await this.refresh();
+      samePlatform();
       const me = this.me;
       if (!me) throw new Error(NOT_SIGNED_IN_WORDS);
       // Spares are worked out from your inventory: without a recent, whole read nothing is planned.
@@ -2488,6 +2710,7 @@ class MarketStore {
           // Not answering, or turning MyOrbiter away: no plan from half the prices.
           if (++failing >= 3) throw new Error(`warframe.market stopped answering after ${this.progress.done} of ${slugs.length} prices: try again in a minute`);
         }
+        samePlatform();
         this.progress = { done: this.progress.done + 1, total: slugs.length };
       }
       const books = Object.fromEntries(slugs.map((sl) => [sl, got.has(sl) ? this.books[sl]?.orders : undefined]));
@@ -2533,8 +2756,11 @@ class MarketStore {
     /** Of those, update lines left because their listing changed during the run (a sale marked). */
     let moved = 0;
     let writeFailing = 0;
-    /** Why the run stopped part way when warframe.market refused changes in a row; null otherwise. */
+    /** Why the run stopped part way when warframe.market refused changes in a row, or the platform changed; null otherwise. */
     let stopped: string | null = null;
+    const turn = this.platformTurn;
+    const whose = this.whose;
+    const SWITCHED = "the platform changed, and nothing more is sent for the old one. Plan again";
     await this.guard("Updating your listings", async () => {
       // The copies already listed cap what may go up (listGuard.ts): counted from an older read of
       // your listings, the cap could be too high, so nothing is sent without a fresh one.
@@ -2544,6 +2770,10 @@ class MarketStore {
         if (isAuthError(e)) throw e;
         throw new Error(`Nothing changed: your listings couldn't be read first (${clean(e)}). Try again in a minute.`);
       });
+      if (this.platformBlock(turn)) {
+        stopped = SWITCHED;
+        return;
+      }
       if (!kept) throw new Error("Nothing changed: your listings kept changing while they were read (sales being marked). Try again in a minute.");
       // Priced from the books the plan was priced from: one that failed then isn't priced from an older copy now.
       const fresh = bulkPlan(this.bulkContext(m, s, advice, this.me!, shown.books), s.spares, sellTargets(m, s.spares, advice, this.index, s.sellable, drops.recent, this.masteryRank));
@@ -2570,6 +2800,10 @@ class MarketStore {
         else if (a.type === "remove") live = live.filter((o) => o.id !== a.order.id);
       };
       for (const a of todo) {
+        if (this.platformBlock(turn)) {
+          stopped = SWITCHED;
+          break;
+        }
         this.applying = { now: a, sent: new Set(sent), failed: new Set(refused) };
         const tag = (name: string, rank: number | null) => `${name}${rank != null ? ` R${rank}` : ""}`;
         // An update goes by the listing as it is now, not as the plan saw it: a trade marked sold
@@ -2637,8 +2871,8 @@ class MarketStore {
         try {
           if (a.type === "create") {
             // A new listing is approved at the price it is listed at, from the read at the end (core/approved.ts).
-            await market.create({ itemId: a.item.id, platinum: a.platinum, quantity: a.quantity, rank: a.rank, subtype: a.subtype, visible: true });
-            this.approveMade({ itemId: a.item.id, rank: a.rank, subtype: a.subtype }, a.platinum, s);
+            const up = await market.create({ itemId: a.item.id, platinum: a.platinum, quantity: a.quantity, rank: a.rank, subtype: a.subtype, visible: true });
+            this.approveMade({ itemId: a.item.id, rank: a.rank, subtype: a.subtype }, a.platinum, s, up?.id, whose, turn);
             this.note(`Listed ${a.quantity}× ${tag(a.item.name, a.rank)} at ${a.platinum}p`, "ok");
             this.audit(`Spares plan, ${KIND_LABEL[a.kind].toLowerCase()} (${a.why}; ${a.priceWhy})`, why);
           } else if (a.type === "update") {
@@ -2646,7 +2880,7 @@ class MarketStore {
             // Only a price the plan changes is approved: a line that keeps the price (fewer copies)
             // leaves the approval where it was, so a price the timer lowered never becomes it.
             if (a.platinum !== a.order.platinum) {
-              this.approve(a.order, a.platinum, s);
+              this.approve(a.order, a.platinum, s, whose);
               this.noteChange(a.order, s);
             }
             const was = `${hadQty}× ${a.order.platinum}p`;
@@ -2666,7 +2900,7 @@ class MarketStore {
           failed++;
           refused.add(a);
           // No answer to a price the plan changed: approved if the next read shows it (refresh).
-          if (a.type === "update" && a.platinum !== a.order.platinum && soldFailure(clean(e)) === "unclear") this.noAnswer(a.order.id, a.platinum);
+          if (a.type === "update" && a.platinum !== a.order.platinum && soldFailure(clean(e)) === "unclear") this.noAnswer(a.order.id, a.platinum, whose);
           this.note(`${a.item.name}: couldn't ${a.type} (${clean(e)})`, "warn");
           // Stopped, and ended below as a sign-in that ran out ends it: the lines not sent stay in the plan.
           if (++writeFailing >= WRITE_FAILS) {
@@ -2691,7 +2925,8 @@ class MarketStore {
       // only what wasn't sent, refused lines included, so a second Apply lists nothing twice. As old
       // as it was: its prices weren't read again.
       const left = shown.actions.filter((a) => !sent.has(a));
-      this.bulk = left.some((a) => a.type !== "skip") ? { actions: left, at: shown.at, books: shown.books, skipped: shown.skipped } : null;
+      // (None when the platform changed: its prices are the old one's.)
+      this.bulk = !this.moved(turn) && left.some((a) => a.type !== "skip") ? { actions: left, at: shown.at, books: shown.books, skipped: shown.skipped } : null;
       this.note(`Stopped after ${sent.size} of ${todo.length} changes: ${this.error ?? stopped}`, "warn");
       this.applying = null;
       return { sent: sent.size, failed, outcome: "stopped" };
@@ -2709,11 +2944,16 @@ class MarketStore {
     let done = 0;
     let failed = 0;
     let writeFailing = 0;
+    const turn = this.platformTurn;
     await this.guard("Removing every listing", async () => {
       await this.refresh();
       const all = [...this.orders];
       this.progress = { done: 0, total: all.length };
-      for (const o of all) {
+      for (const [i, o] of all.entries()) {
+        if (this.platformBlock(turn)) {
+          const rest = all.length - i;
+          throw new Error(`${rest} listing${rest === 1 ? "" : "s"} not removed: the platform changed`);
+        }
         try {
           await market.remove(o.id);
           done++;
@@ -2730,6 +2970,7 @@ class MarketStore {
       await this.refresh();
     });
     this.progress = null;
+    if (this.moved(turn) && this.error) this.note(this.error, "warn");
     this.note(`Removed ${done} listing${done === 1 ? "" : "s"} from warframe.market${failed ? `; ${failed} couldn't be removed` : ""}`, failed ? "warn" : "info");
     return { done, failed };
   }
