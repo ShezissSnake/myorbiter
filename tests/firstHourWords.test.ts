@@ -21,17 +21,16 @@ test("the Planner's both tables say why they are empty, not that no relic drops 
   for (const t of tables) assert.match(t, / \{why\} \/>$/, t.slice(0, 40));
 });
 
-test("Current fissure with no game log: says there's none on this PC yet and when the page works, not that EE.log wasn't found", () => {
-  const { NO_LOG_NOTE, NO_LOG_TITLE } = missionWords;
-  assert.equal(NO_LOG_NOTE, "No Warframe log on this PC yet: this page wakes up when you play here");
-  // A log kept in another folder still has its way: on hover, by the name Settings gives the section.
-  assert.equal(NO_LOG_TITLE, `${NO_LOG_NOTE}. A log kept somewhere else is set in Settings, Where things are.`);
+test("Current fissure with no game log: true with Warframe never played here, a log in another folder or a wrong path set, and Settings is named in sight", () => {
+  const { NO_LOG_NOTE } = missionWords;
+  assert.equal(NO_LOG_NOTE, "No Warframe log found. Not played here yet, or set its place in Settings, Where things are");
+  // Playing alone does not help a log MyOrbiter does not find, so nothing promises it.
+  assert.doesNotMatch(NO_LOG_NOTE, /wakes up|on this PC yet/);
   assert.match(src("src/lib/SettingsSheet.svelte"), /Where things are/);
   const page = src("src/lib/tabs/InMission.svelte");
-  assert.doesNotMatch(page, /EE\.log not found/);
-  assert.match(page, /: "Waiting for a fissure"\) : NO_LOG_NOTE\)\}/);
-  // Only with no log and no error of its own: a log that can't be read keeps its reason.
-  assert.match(page, /title=\{!error && !ms \? NO_LOG_TITLE : null\}/);
+  assert.doesNotMatch(page, /EE\.log not found|NO_LOG_TITLE/);
+  // The note itself, drawn with Details off too (`keep`), not words kept for hover.
+  assert.match(page, /<Stat keep label="Status" [^\n]*: "Waiting for a fissure"\) : NO_LOG_NOTE\)\}>/);
 });
 
 test("Home's Start here begins with reading the inventory: ticked by a read, it only opens the TennoScope panel", () => {

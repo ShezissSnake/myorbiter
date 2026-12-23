@@ -20,7 +20,7 @@
   import { bestCard, resolveName, scoreCards, type PickCard, type PickWeights, type WeightKey } from "../core/pick";
   import { onWindows, type ScreenCards } from "../backend";
   import { info } from "../hover.svelte";
-  import { inFissure, NO_LOG_NOTE, NO_LOG_TITLE } from "../core/mission";
+  import { inFissure, NO_LOG_NOTE } from "../core/mission";
   import CopyButton from "../ui/CopyButton.svelte";
   import Art from "../ui/Art.svelte";
   import { arrive, reveal } from "../motion";
@@ -257,7 +257,7 @@
 
 <div class="page"><div class="page-inner">
   {#snippet stats()}
-      <Stat keep label="Status" tone={live ? "gold" : "dim"} note={error ?? (ms ? (ms.reward_screen_open ? "Reward screen open" : live ? `${relics.length} relic${relics.length === 1 ? "" : "s"} in the squad` : paths.length ? "Last fissure round" : "Waiting for a fissure") : NO_LOG_NOTE)} title={!error && !ms ? NO_LOG_TITLE : null}>
+      <Stat keep label="Status" tone={live ? "gold" : "dim"} note={error ?? (ms ? (ms.reward_screen_open ? "Reward screen open" : live ? `${relics.length} relic${relics.length === 1 ? "" : "s"} in the squad` : paths.length ? "Last fissure round" : "Waiting for a fissure") : NO_LOG_NOTE)}>
         {ms ? (live ? "Live" : "Ready") : "Idle"}
       </Stat>
       <Stat label="Most valuable" hover={best?.name ?? null} note={best?.name ?? "No fissure yet"}><P v={best?.price} big /></Stat>
