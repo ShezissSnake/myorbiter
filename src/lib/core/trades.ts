@@ -9,6 +9,7 @@ import { RETRY_PAST } from "./repRetry";
 import { recentTrade, type SoldLine } from "./saleNotice";
 import { handLoggedSale } from "./upkeep";
 import { sameSaleItem } from "./sameSale";
+import { isRivenKind, isVeiledRiven, tradedName } from "./tradedName";
 import { tradeLineSale } from "./soldMarks";
 import { soldFailure } from "./soldOut";
 
@@ -34,6 +35,11 @@ export interface TradeSale {
   order: MyOrder | null;
   /** A riven (the game's `RIVEN RANK` tag): never a listing's; its auction is decided apart (core/rivenSold.ts). */
   riven?: boolean;
+  /**
+   * A riven named by its kind alone that the log doesn't tell apart: listed, but not surely the copy
+   * traded, or ranked, so not a veiled one. No listing is closed, and the player is told.
+   */
+  unsure?: true;
 }
 
 /** The market's imprints and the inventory's imprint rows, for `imprintSaleName`. */
@@ -62,12 +68,14 @@ export function salesFromTrade(t: Trade, orders: MyOrder[], index: MarketIndex, 
     const name = imprint?.item ?? split.name;
     const { subtype } = split;
     // A riven is no market item: never matched to a listing, whatever its name.
-    const it = x.riven ? null : findItem(index, name, null);
+    const it = x.riven ? null : findItem(index, tradedName(name, x.rank), null);
     // What one copy went for is known only when the trade was this item alone: it picks between
     // several listings of it at different prices (listingFor).
     const paidEach = folded.length === 1 ? t.platinum_received / x.count : null;
     const order = it && (!imprint || imprint.by === "inventory") ? listingFor(it, x.rank, subtype, orders, paidEach) : null;
-    return { name: it?.name ?? x.name, rank: x.rank, count: x.count, subtype, platinumEach: 0, order, ...(x.riven ? { riven: true } : {}) };
+    // The log writes "RANK 0" on a veiled riven, which has no ranks: logged with none, as its listing has.
+    const rank = it && isVeiledRiven(it.name) ? null : x.rank;
+    return { name: it?.name ?? x.name, rank, count: x.count, subtype, platinumEach: 0, order, ...(x.riven ? { riven: true } : {}) };
   });
   const weights = sales.every((s) => s.order) ? sales.map((s) => s.order!.platinum * s.count) : sales.map((s) => s.count);
   shareOut(t.platinum_received, weights).forEach((share, i) => {
@@ -83,6 +91,7 @@ export function salesFromTrade(t: Trade, orders: MyOrder[], index: MarketIndex, 
     const asked = sales.reduce((n, s) => n + s.order!.platinum * s.count, 0);
     if (t.platinum_received * 2 < asked || t.platinum_received > asked * 2) for (const s of sales) s.order = null;
   }
+  for (const s of sales) if (!s.riven && !s.order && (isVeiledRiven(s.name) ? listed(s.name) : isRivenKind(s.name) && !!s.rank)) s.unsure = true;
   return sales;
 }
 
@@ -154,7 +163,10 @@ export function listingFor(it: MarketItem, rank: number | null, subtype: string 
     // Other variants (regular or atragraph, a fish's size): the log doesn't say which was traded,
     // so only the first variant, the one a plain name stands for.
     const def = it.subtypes[0];
-    mine = mine.filter((o) => (o.subtype ?? def) === def);
+    const first = mine.filter((o) => (o.subtype ?? def) === def);
+    // A veiled riven's (its challenge unrevealed or revealed) are both sold: with a listing of the
+    // second one too, it isn't known which was traded.
+    mine = isVeiledRiven(it.name) && first.length < mine.length ? [] : first;
   }
   if (new Set(mine.map((o) => o.platinum)).size > 1) mine = paidEach == null ? [] : mine.filter((o) => o.platinum === paidEach);
   return mine[0] ?? null;
@@ -321,7 +333,7 @@ export async function markTrades(trades: Trade[], session: number | null, io: Tr
             // Whole platinum each, adding up to the line's share (linePriced): the first carries the marking.
             const priced = linePriced(sale, s.extra);
             io.setSales([...priced, ...io.sales()].slice(0, 2000));
-            lines.push({ name: s.name, rank: s.rank, count: s.count, outcome: s.riven ? "riven" : "not listed" });
+            lines.push({ name: s.name, rank: s.rank, count: s.count, outcome: s.riven ? "riven" : s.unsure ? "unsure" : "not listed" });
             if (s.order) toMark.push({ line: lines.length - 1, s, left: placed.left, at, logged: priced[0] });
             else done++;
           }
