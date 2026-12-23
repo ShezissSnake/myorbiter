@@ -898,7 +898,7 @@ export function tradesFor(trades: RivenTrade[], kind: string, weapon: string, re
  * rivens of its own (`tradesFor`), so nothing says that none traded.
  */
 export function noTradesWords(weapon: string, week: string, listRead: boolean): { text: string; title: string } {
-  if (!listRead) return { text: `In-game trades of ${weapon} rivens aren't read yet: warframe.market's riven list is needed first`, title: "Until that list is read, MyOrbiter can't tell whether this weapon's rivens go by another weapon's name, as a variant's do" };
+  if (!listRead) return { text: `warframe.market's riven list isn't read yet, so no trade figures for ${weapon} rivens`, title: "Until that list is read, MyOrbiter can't tell whether this weapon's rivens go by another weapon's name, as a variant's do" };
   return { text: `No ${weapon} rivens traded in game ${week}`, title: `Digital Extremes' weekly figures list no in-game trade of a riven for this weapon ${week}: little demand` };
 }
 

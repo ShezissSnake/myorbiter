@@ -434,7 +434,7 @@ test("until warframe.market's riven list is read, a variant's riven says its tra
   // Without the list the variant has no line, whatever its plain weapon's rivens went for.
   assert.deepEqual(tradesFor(t, "Rifle", "Rubico Prime", false, null, "/Example/RubicoPrime"), { same: null, other: null });
   const unread = noTradesWords("Rubico Prime", "last week", false);
-  assert.equal(unread.text, "In-game trades of Rubico Prime rivens aren't read yet: warframe.market's riven list is needed first");
+  assert.equal(unread.text, "warframe.market's riven list isn't read yet, so no trade figures for Rubico Prime rivens");
   assert.doesNotMatch(`${unread.text} ${unread.title}`, /traded|demand/);
   const read = noTradesWords("Rubico Prime", "last week", true);
   assert.equal(read.text, "No Rubico Prime rivens traded in game last week");
