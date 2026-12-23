@@ -6,7 +6,7 @@ import { decide, type DucatOptions } from "./advice";
 import { competitor, findItem, heldFor, marketValue, overAsked, type BookOrder, type FloorRule, type Me, type MarketIndex, type MarketItem, type MyOrder, hasStars, isPaused, ownFloor, referencePrice } from "./market";
 import { aboveCrack, allSetRows, gearSetRows, RELIC_CHOICE_LABEL, RELIC_GROUPS, relicChoicesIn, relicChoicesOf, spareRows, type RelicGroupTick, type RelicHold, type SellChoices, type SpareRow } from "./spares";
 import type { Model } from "./model";
-import { ANTIVIRUS_MOD, arcaneRowByPath, arcaneRows, copiesForRank, inventoryRows, LICH_KEEP_ALL, MOD_KEEP, modRows, modSpares, partRows, REQUIEM_MOD, saveForSets, savedLine, setRows, type ArcaneRow, type ModRow } from "./views";
+import { ANTIVIRUS_MOD, arcaneRowFor, arcaneRows, copiesForRank, countsForListing, inventoryRows, LICH_KEEP_ALL, MOD_KEEP, modRowFor, modRows, modSpares, partRows, REQUIEM_MOD, saveForSets, savedLine, setRows, type ArcaneRow, type ModRow } from "./views";
 import { allOn, CATEGORY_WORD, LICH_FAMILIES, minimumFor, rulesV2, SPARE_CATEGORIES, type MinByCategory, type ModFamily, type PlanRules, type ResourceFamily, type SpareCategory, type SparesRules } from "./sparesRules";
 import { baseId, gearSetParts } from "./model";
 import { packValues, spareArcanes, vosforWorth } from "./vosfor";
@@ -312,6 +312,9 @@ export function sellTargets(m: Model, rules: PlanRules, advice: DucatOptions, in
     for (const mod of modRows(m)) {
       // Rivens aren't kept two to a name: veiled ones go under resources, unveiled ones by auction.
       if (!mod.tradable || / Riven Mod/.test(mod.name)) continue;
+      // A mod the catalog lists under two paths with one name: only the row the last check counts
+      // (modRowFor, the market's path first) is offered, so the plan offers what the check lets go.
+      if (!countsForListing(m, index, mod)) continue;
       const fam = modFamilyOf(mod);
       if (fam && !r.mods.families[fam].on) continue;
       // Common mods at a few platinum hardly ever move: by default, only the ones that trade daily.
@@ -754,9 +757,13 @@ function componentPathsOf(m: Model): Set<string> {
  * name. One it doesn't is a new update's, before the catalog has it.
  */
 export function inItemCatalog(m: Model, it: MarketItem): boolean {
-  const ref = it.gameRef;
-  if (ref && (m.catalogByUnique.has(ref) || m.catalogByUnique.has(ref.replace(/Blueprint$/, "")) || componentPathsOf(m).has(ref))) return true;
+  if (it.gameRef && placedByPath(m, it.gameRef)) return true;
   return m.catalogNames.has(it.name) || m.partByName.has(it.name);
+}
+
+/** Whether the item catalog lists a game path: as an item, an item's own blueprint, or a component. */
+export function placedByPath(m: Model, ref: string): boolean {
+  return m.catalogByUnique.has(ref) || m.catalogByUnique.has(ref.replace(/Blueprint$/, "")) || componentPathsOf(m).has(ref);
 }
 
 /**
@@ -1129,14 +1136,6 @@ function heldRequiem(m: Model, it: MarketItem): boolean {
 }
 
 /**
- * The arcane row that counts a market item's copies: by its game path first (a new arcane the
- * catalog doesn't list yet has a row of its own path), then by name, as mods are found.
- */
-function arcaneOf(m: Model, it: MarketItem): ArcaneRow | undefined {
-  return (it.gameRef ? arcaneRowByPath(m).get(it.gameRef) : undefined) ?? arcaneRows(m).find((r) => r.name === it.name);
-}
-
-/**
  * What the keep rules leave you to sell of an item at a rank and variant, or null when no rule
  * applies (MyOrbiter can't count it): a set and the parts to build anything unbuilt, two copies of
  * each mod (five of a Requiem or Antivirus mod while lich weapons are left, every one while that
@@ -1146,7 +1145,7 @@ function arcaneOf(m: Model, it: MarketItem): ArcaneRow | undefined {
 export function provenSpare(c: SpareContext, kind: BulkKind, it: MarketItem, rank: number | null, subtype: string | null, byHand = false): ProvenSpare | null {
   const m = c.model;
   if (kind === "mod") {
-    const mod = modRows(m).find((r) => r.unique === it.gameRef) ?? modRows(m).find((r) => r.name === it.name);
+    const mod = modRowFor(m, it);
     // A Requiem mod held only as used-up copies has no row (modRows counts the copies that can
     // still be used): still a hard rule, none of it goes, at any rank.
     if (!mod) return heldRequiem(m, it) ? { spare: 0, kept: "every copy: none can still be used", short: REQUIEM_RANKED, cap: 0 } : null;
@@ -1200,7 +1199,7 @@ export function provenSpare(c: SpareContext, kind: BulkKind, it: MarketItem, ran
     const why = `${r.why.charAt(0).toLowerCase()}${r.why.slice(1)}${extra ? `, and ${extra} more (Sell spares)` : ""}`;
     return { spare, kept: kept ? `${kept} (${why})` : "nothing", short: kept ? `${kept} kept: ${why}` : "nothing is kept", cap: null };
   }
-  const a = arcaneOf(m, it);
+  const a = arcaneRowFor(m, it);
   if (!a) return null;
   const r = rank ?? 0;
   const k = c.rules?.arcanes.keepMaxed ?? 1;
@@ -1365,7 +1364,7 @@ export function freeToList(c: SpareContext, kind: BulkKind, it: MarketItem, rank
   const base = proven.spare - same;
   const m = c.model;
   if (kind === "arcane") {
-    const a = arcaneOf(m, it);
+    const a = arcaneRowFor(m, it);
     const r = rank ?? 0;
     const others = listed.filter((o) => o.itemId === it.id && (o.rank ?? 0) !== r && o.quantity > 0);
     if (!a || !others.length) return { free: base, across: null };
