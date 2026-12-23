@@ -46,3 +46,13 @@ test("Settings builds the field's max and its hint from the constant, and cuts a
   assert.match(src, /valueAsNumber > MAX_HIDE_MINUTES[\s\S]{0,200}lastCopy\.minutes = MAX_HIDE_MINUTES/);
   assert.doesNotMatch(src, /a longer time typed in is kept/);
 });
+
+// An emptied or zeroed "Hidden for" field (bind:value gives null or 0 until the
+// next start sanitizes it) is shown on Orders as the time the hiding uses, never "after null min".
+test("Orders shows the time the hiding uses, not the field's raw value", () => {
+  const orders = readFileSync(new URL("../src/lib/tabs/Orders.svelte", import.meta.url), "utf8");
+  assert.doesNotMatch(orders, /\{settings\.lastCopy\.minutes\}/);
+  assert.doesNotMatch(orders, /\$\{settings\.lastCopy\.minutes\}/);
+  assert.equal((orders.match(/hideMinutesOf\(settings\.lastCopy\.minutes\)/g) ?? []).length, 2);
+  for (const v of [null, 0, -3, ""]) assert.equal(hideMinutesOf(v), DEFAULT_HIDE_MINUTES, String(v));
+});

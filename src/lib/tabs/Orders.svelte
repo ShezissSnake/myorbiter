@@ -8,6 +8,7 @@
   import { MAX_PLAT, MAX_QTY, rowChange, typedQuantity, wholeIn, type RowEdit } from "../core/amounts";
   import { tradeAllowance, tradesADay } from "../core/tradeLimit";
   import { until } from "../core/traders";
+  import { hideMinutesOf } from "../core/lastCopy";
   import { onDestroy, untrack } from "svelte";
   import type { Model } from "../core/model";
   import { leaving, MAX_SAVED_PRICE, whenStaying, type AdviceSettings, type Sale, type MarketSettings, type OrderSortKey } from "../backend";
@@ -1243,8 +1244,8 @@
             </section>
             <section class="pg" aria-labelledby="auto-whisper-h">
               <h3 class="register" id="auto-whisper-h">While someone whispers you</h3>
-              <div class="grp"><Chip bind:on={settings.lastCopy.optIn} label="Hide last copies while someone whispers you" title={`Off unless you turn it on. ${LAST_COPY_LINE.replace("after the time below", `after ${settings.lastCopy.minutes} min (Settings, Trades)`)}`} /></div>
-              <p class="dim small why">Off unless you turn it on. Any whisper in game hides each listing you have one copy of; it comes back after {settings.lastCopy.minutes} min if a newer inventory read still has it.</p>
+              <div class="grp"><Chip bind:on={settings.lastCopy.optIn} label="Hide last copies while someone whispers you" title={`Off unless you turn it on. ${LAST_COPY_LINE.replace("after the time below", `after ${hideMinutesOf(settings.lastCopy.minutes)} min (Settings, Trades)`)}`} /></div>
+              <p class="dim small why">Off unless you turn it on. Any whisper in game hides each listing you have one copy of; it comes back after {hideMinutesOf(settings.lastCopy.minutes)} min if a newer inventory read still has it.</p>
             </section>
           {/if}
         </div>

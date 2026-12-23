@@ -1307,17 +1307,29 @@ export async function saveSoon(after = 0, cap = SAVE_SOON_CAP): Promise<void> {
   await heldAtMost(Promise.all([mine, before]).then(() => {}), cap);
 }
 
-/** Saves now what's waiting to be saved (before quitting). */
-export async function flushSettings() {
+/**
+ * Saves now what's waiting to be saved (before quitting). Never rejects: says whether the settings
+ * are on disk as they are now, false when this save failed, when the last one failed and none came
+ * since, or when the saved settings couldn't be read at start (nothing is saved then).
+ */
+export async function flushSettings(): Promise<boolean> {
+  // A listener that throws is logged: it changes neither whether the save reached the disk nor the answer.
+  const tell = (trouble: SaveTrouble | null) => {
+    try {
+      saveListener?.(trouble);
+    } catch (e) {
+      console.error("telling about the settings save failed", e);
+    }
+  };
   clearTimeout(saveTimer);
   const get = pendingSave;
   pendingSave = null;
-  if (!get) return;
+  if (!get) return loadFailed == null && !saveFailed;
   // Your saved settings couldn't be read: saving now would replace them (sales, floors) with these.
   if (loadFailed) {
     saveFailed = true;
-    saveListener?.({ unreadable: true, cause: loadFailed });
-    return;
+    tell({ unreadable: true, cause: loadFailed });
+    return false;
   }
   try {
     const s = get();
@@ -1325,18 +1337,20 @@ export async function flushSettings() {
     else localStorage.setItem("orbiter-settings", JSON.stringify(s));
     if (saveFailed) {
       saveFailed = false;
-      saveListener?.(null);
+      tell(null);
     }
+    return true;
   } catch (e) {
     console.error("saving settings failed", e);
     saveFailed = true;
-    saveListener?.({ unreadable: false, cause: errorText(e) });
+    tell({ unreadable: false, cause: errorText(e) });
     // Tried again shortly (a file briefly locked, a full disk freed up), unless a newer save came in.
     if (!pendingSave) {
       pendingSave = get;
       clearTimeout(saveTimer);
       saveTimer = setTimeout(flushSettings, 15_000);
     }
+    return false;
   }
 }
 
@@ -1783,7 +1797,7 @@ const onStay = new Set<() => void>();
  * short, and is held no longer than the first's cap, even by a save that hangs. `save`: how the
  * settings are saved (flushSettings; a test gives one that hangs or fails).
  */
-export function beforeLeaving(wait = LEAVE_WAIT, save: () => Promise<void> = flushSettings): Promise<void> {
+export function beforeLeaving(wait = LEAVE_WAIT, save: () => Promise<unknown> = flushSettings): Promise<void> {
   // A quit joining a leaving still held (a save that hangs) after the window stayed: leaving again.
   stayedOn = false;
   if (leavingNow) return heldAtMost(leavingNow, leaveEnds - Date.now());
@@ -1832,7 +1846,7 @@ export function stayed() {
  * itself) and again before the restart: what waits is made as quitting does, held no longer than
  * the cap, and the update goes ahead whatever becomes of this step.
  */
-export function beforeUpdating(save: () => Promise<void> = flushSettings): Promise<void> {
+export function beforeUpdating(save: () => Promise<unknown> = flushSettings): Promise<void> {
   let p: Promise<void>;
   try {
     p = beforeLeaving(LEAVE_WAIT, save);
@@ -1857,7 +1871,7 @@ function runHooks(): Promise<unknown>[] {
   }
   return out;
 }
-async function leave(wait: number, save: () => Promise<void>) {
+async function leave(wait: number, save: () => Promise<unknown>) {
   const until = Date.now() + wait;
   lateWork = false;
   // Something removed and then Ctrl+Q within the Undo's five seconds stays removed: the change is
@@ -1992,12 +2006,39 @@ export function writeOverlayPrefs(prefs: OverlaySettings & { keepCardPictures?: 
 
 /**
  * What goes in the overlay settings file. `detailedLogging` always, so the first write after a
- * start turns it off. `keepCardPictures` only once the saved settings were read (`trusted`):
- * before that, or when the file couldn't be read, the default `false` would have TennoScope
- * remove every kept picture, so the key is left out, which TennoScope takes as saying nothing.
+ * start turns it off. `keepCardPictures` only once the saved settings were read whole (`trusted`,
+ * settingsReadWhole): before that, or when the file couldn't be read or was damaged and moved
+ * aside, the default `false` would have TennoScope remove every kept picture, so the key is left
+ * out, which TennoScope takes as saying nothing.
  */
 export function overlayPrefsOf(overlay: OverlaySettings, keepCardPictures: boolean, detailedLogging: boolean, trusted: boolean): OverlaySettings & { keepCardPictures?: boolean; detailedLogging: boolean } {
   return trusted ? { ...overlay, keepCardPictures, detailedLogging } : { ...overlay, detailedLogging };
+}
+
+/** What went to TennoScope's overlay settings file this start (see overlayGoes). */
+export interface OverlayWrites {
+  /** On a start whose saved settings weren't read whole: the overlay settings as loaded, held back. Null once anything may go. */
+  held?: string | null;
+  /** The last ones written (or being written). */
+  last: string;
+}
+
+/**
+ * Whether the overlay settings `key` (overlayPrefsOf, as JSON) are written now. Nothing before the
+ * saved settings are loaded: the defaults would replace the overlay settings the file holds. When
+ * they weren't read whole (`whole` false: the file couldn't be read, or was damaged and moved aside),
+ * the usual settings stand in for them, so the file is left as it is until the player changes
+ * something; from then on every change goes. Detailed logging isn't turned off by such a start
+ * then: a TennoScope started after it turns it off at its own start, but one still running from
+ * before keeps it until the player changes an overlay setting or TennoScope restarts.
+ */
+export function overlayGoes(w: OverlayWrites, loaded: boolean, whole: boolean, key: string): boolean {
+  if (!loaded) return false;
+  if (w.held === undefined) w.held = whole ? null : key;
+  if (key === w.held || key === w.last) return false;
+  w.held = null;
+  w.last = key;
+  return true;
 }
 
 /** A riven cycle for TennoScope to show over the game (see core/rivens.ts, cycleOverlay). */
