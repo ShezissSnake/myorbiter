@@ -7,8 +7,11 @@ import type { Trade, TradeItem } from "./types";
 /**
  * "unclear": warframe.market gave no answer that says whether the marking went through. "left":
  * logged without marking, as the game's log gave the trade no time (see App.svelte's trade effect).
+ * "unsure": the log doesn't say which riven was traded, so no listing was marked (TradeSale.unsure).
+ * "unsure ranked": the same, for one with a rank: Sold on a veiled one's listing wouldn't ask
+ * whether it is this sale and would log it again, so the player is sent to Remove instead.
  */
-export type SaleOutcome = "marked" | "still listed" | "unclear" | "left" | "not listed" | "hand" | "riven";
+export type SaleOutcome = "marked" | "still listed" | "unclear" | "left" | "not listed" | "unsure" | "unsure ranked" | "hand" | "riven";
 
 /** One line of a sale: an item (a whole set when the trade was one), with what became of its listing. */
 export interface SoldLine extends TradeItem {
@@ -41,6 +44,8 @@ const outcomeLine = (o: SaleOutcome, many: boolean) =>
     unclear: `Logged; warframe.market didn't answer clearly, so ${many ? "they" : "it"} may or may not be marked sold there. Sold on it in Orders in the next ten minutes reads the listing again before marking anything.`,
     left: `Logged, and left listed on warframe.market: the game's log gave this trade no time, so MyOrbiter didn't mark it sold by itself: Sold on it in Orders in the next ten minutes asks whether it is this sale.`,
     "not listed": `Logged; ${many ? "they weren't" : "it wasn't"} listed on warframe.market.`,
+    unsure: "Logged, but not marked sold on warframe.market: the game's log doesn't say for sure which riven it was. If it was one of your listings, Sold on it in Orders in the next ten minutes asks whether it is this sale. After that, lower or remove the listing instead: Sold would log the sale a second time.",
+    "unsure ranked": "Logged, but not marked sold on warframe.market: the game's log gives it a rank, and a veiled riven has none. If it was the veiled one you list, lower or remove that listing in Orders. Sold there would log it a second time.",
     hand: "Already in your sales log.",
     riven: `Logged. A riven's auction on warframe.market is looked at on its own: if one fits, a notification says what became of it.`,
   })[o];
@@ -50,6 +55,8 @@ const OUTCOME_WORD: Record<SaleOutcome, string> = {
   unclear: "may or may not be marked sold",
   left: "left listed",
   "not listed": "not listed",
+  unsure: "not marked sold: not sure which",
+  "unsure ranked": "not marked sold: it has a rank, a veiled riven has none",
   hand: "logged by hand",
   riven: "riven, its auction looked at on its own",
 };

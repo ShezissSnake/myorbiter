@@ -2,9 +2,10 @@
 // question the trade marking (handLoggedSale, upkeep.ts) and Stats' revenue
 // (salesCoveredByTrades, market.ts) both ask, each within its own window of time.
 import type { Sale } from "../backend";
+import { tradedName } from "./tradedName";
 
-/** The log and warframe.market sometimes name a thing differently ("… Blueprint", "… Relic"). */
-export const saleName = (n: string) => n.toLowerCase().replace(/ (blueprint|relic)$/, "");
+/** The log and warframe.market sometimes name a thing differently ("… Blueprint", "… Relic", a veiled riven: tradedName). */
+export const saleName = (n: string) => tradedName(n).toLowerCase().replace(/ (blueprint|relic)$/, "");
 
 /**
  * A rank as both sides write it; no rank is rank 0. A Sold click writes the listing's (0 for an
