@@ -208,8 +208,10 @@ fn start_pair_noting(old: &Path, new: &Path, may: May, overlap: &mut Option<Over
 /// so that nothing waits on a clock.
 fn start_pair_pausing(old: &Path, new: &Path, may: May, overlap: &mut Option<Overlap>, pause: &mut dyn FnMut()) -> io::Result<Moved> {
     // What an earlier start left beside the new folder is cleared only where the folders lie apart:
-    // where the old folder holds the new one's place, those leftovers lie inside the old folder,
-    // and a pair whose real paths can't be read is left as it is too.
+    // where the old folder holds the new one's place, those leftovers lie inside the old folder.
+    // Where a real path can't be read, this start clears nothing either. That is decided by this
+    // first look alone: a later look in the same start may read them and copy, and what is left
+    // then waits for the next start.
     if may == May::SetAside && self::overlap(old, new).is_none() {
         clear_partials(old, new);
     }
