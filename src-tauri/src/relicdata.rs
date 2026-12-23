@@ -270,15 +270,23 @@ fn relic_data_with(dir: &Path, force: bool, get: impl Fn(&str, u64) -> Result<Va
         }
         Ok(out)
     })();
-    // An answer with relics but no relic drops (`all.slim.json` as `[]`, `{}` or an error object)
-    // would read as "every relic vaulted": it never replaces a copy that has them, which is kept as
-    // it is, old hash and all, as when a download fails, so the next check reads the tables again.
-    // With no such copy it's what there is, and is kept as before.
+    // An answer with no relics, or relics but no relic drops (`all.slim.json` as `[]`, `{}` or an
+    // error object, which would read as "every relic vaulted"), never replaces a copy that has
+    // them. That copy stays as it was, old hash and all, checked now: the tables are asked for
+    // again after the usual twelve hours, not at every call. With no such copy, an answer with
+    // relics is what there is, and is kept as before.
     let kept_usable = cached.as_ref().is_some_and(usable);
     match fetched {
         Ok(v) if v["relics"].as_array().is_some_and(|a| !a.is_empty()) && (usable(&v) || !kept_usable) => {
             let _ = crate::write_atomic(&path, &serde_json::to_vec(&v).unwrap_or_default(), false);
             Ok(v)
+        }
+        Ok(_) if kept_usable => {
+            log::warn!(target: "myorbiter::app", "relic tables: the drop tables came back with no relic drops; the copy kept from before stays");
+            let mut c = cached.unwrap_or_default();
+            c["checkedAt"] = json!(now());
+            let _ = crate::write_atomic(&path, &serde_json::to_vec(&c).unwrap_or_default(), false);
+            Ok(c)
         }
         Ok(_) => cached.ok_or_else(|| "The drop tables came back empty".to_string()),
         Err(e) => cached.ok_or(e),
@@ -405,10 +413,17 @@ mod tests {
         dir
     }
 
+    /// A copy without the time it was checked at.
+    fn unstamped(c: &Value) -> Value {
+        let mut c = c.clone();
+        c.as_object_mut().map(|o| o.remove("checkedAt"));
+        c
+    }
+
     /// The drop tables change (a new hash) but `all.slim.json` answers with nothing usable: an empty
     /// list, an empty object, an error object, or rows with no relic drop in them. The copy kept
-    /// from before stays, in the answer and on disk, and keeps its hash, so the next check reads the
-    /// tables again. A good answer after that is kept as before.
+    /// from before stays, in the answer and on disk, checked now and with its old hash, so the
+    /// tables are read again at the next check, twelve hours on. A good answer then is kept.
     #[test]
     fn a_drop_table_with_no_relic_drops_never_replaces_a_good_copy() {
         let dir = scratch("broken-all");
@@ -435,12 +450,15 @@ mod tests {
                 }
             })
             .unwrap();
-            assert_eq!(got, first, "all.slim.json answered {answer}: the copy kept from before");
-            assert_eq!(cached(&dir).unwrap(), first, "all.slim.json answered {answer}: nothing written");
+            assert_eq!(unstamped(&got), unstamped(&first), "all.slim.json answered {answer}: the copy kept from before");
+            assert_eq!(unstamped(&cached(&dir).unwrap()), unstamped(&first), "all.slim.json answered {answer}: kept as it was");
         }
-        // The next check tries again (the hash kept is the old one), and a good answer is kept.
-        let inner = downloads(&wfcd_down, &asked);
+        // Checked now: within the twelve hours nothing is asked again.
         asked.borrow_mut().clear();
+        assert_eq!(unstamped(&relic_data_with(&dir, false, downloads(&wfcd_down, &asked)).unwrap()), unstamped(&first));
+        assert!(asked.borrow().is_empty(), "{:?}", asked.borrow());
+        // The next check reads the tables again (the hash kept is the old one), and a good answer is kept.
+        let inner = downloads(&wfcd_down, &asked);
         let good = relic_data_with(&dir, true, |url: &str, t: u64| if url == format!("{DROPS}/info.json") { Ok(json!({ "hash": "h2", "modified": 2 })) } else { inner(url, t) }).unwrap();
         assert_eq!(*asked.borrow(), ["relics.json", "all.slim.json", "Relics.json"]);
         assert_eq!(good["hash"], "h2");

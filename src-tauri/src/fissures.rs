@@ -41,8 +41,8 @@ fn tables_with(dir: &Path, get: impl Fn(&str) -> Result<Value, String>) -> Resul
         }
     }
     // Node and mission-type tables that answer with nothing usable (`{}`, a list, an error object)
-    // never replace a copy that has them: it's kept as it is, as when a download fails. With no
-    // such copy, what came is what there is, and is kept as before.
+    // never replace a copy that has them: it stays as it was, checked now. With no such copy, what
+    // came is what there is, and is kept as before.
     let kept_usable = cached.as_ref().is_some_and(|c| named(&c["nodes"]) && named(&c["missions"]));
     match (get(NODES), get(MISSIONS)) {
         (Ok(nodes), Ok(missions)) if (named(&nodes) && named(&missions)) || !kept_usable => {
@@ -60,7 +60,14 @@ fn tables_with(dir: &Path, get: impl Fn(&str) -> Result<Value, String>) -> Resul
             let _ = crate::write_atomic(&path, &serde_json::to_vec(&v).unwrap_or_default(), false);
             Ok(v)
         }
-        (Ok(_), Ok(_)) => cached.ok_or_else(|| "The node tables came back empty".to_string()),
+        // Checked now: asked for again in a week, as a copy that was read.
+        (Ok(_), Ok(_)) => {
+            log::warn!(target: "myorbiter::app", "worldstate tables: the node or mission-type table came back empty; the copy kept from before stays");
+            let mut c = cached.unwrap_or_default();
+            c["at"] = json!(now());
+            let _ = crate::write_atomic(&path, &serde_json::to_vec(&c).unwrap_or_default(), false);
+            Ok(c)
+        }
         (Err(e), _) | (_, Err(e)) => cached.ok_or(e),
     }
 }
@@ -414,7 +421,7 @@ mod tests {
     }
 
     /// The node or mission-type table answers with nothing usable (empty, a list, an error object):
-    /// the copy on disk stays as it was, and is what's used.
+    /// the copy on disk stays as it was, and is what's used, checked now so it holds its week.
     #[test]
     fn an_empty_or_garbled_table_never_replaces_the_copy_on_disk() {
         let dir = scratch("garbled");
@@ -424,12 +431,23 @@ mod tests {
             for answer in [json!({}), json!([]), json!({ "message": "Not Found" }), json!("404: Not Found")] {
                 fs::write(dir.join(TABLES), serde_json::to_vec(&old).unwrap()).unwrap();
                 let t = tables_with(&dir, answering(url, answer.clone(), &asked)).unwrap();
-                assert_eq!(t, old, "{url} answered {answer}: the copy on disk");
+                assert_eq!(unstamped(&t), unstamped(&old), "{url} answered {answer}: the copy on disk");
                 let saved: Value = serde_json::from_slice(&fs::read(dir.join(TABLES)).unwrap()).unwrap();
-                assert_eq!(saved, old, "{url} answered {answer}: nothing written");
+                assert_eq!(unstamped(&saved), unstamped(&old), "{url} answered {answer}: kept as it was");
+                // Checked now: it holds its week, and the next call asks for nothing.
+                asked.borrow_mut().clear();
+                assert_eq!(unstamped(&tables_with(&dir, downloads(&[], &asked)).unwrap()), unstamped(&old));
+                assert!(asked.borrow().is_empty(), "{url} answered {answer}: {:?}", asked.borrow());
             }
         }
         let _ = fs::remove_dir_all(dir);
+    }
+
+    /// A copy without the time it was read at.
+    fn unstamped(c: &Value) -> Value {
+        let mut c = c.clone();
+        c.as_object_mut().map(|o| o.remove("at"));
+        c
     }
 
     /// A part (the sortie table, the bounties' names) that answers empty is carried over from the

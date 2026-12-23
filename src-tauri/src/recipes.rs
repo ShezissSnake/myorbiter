@@ -84,9 +84,10 @@ fn recipe_data_with(dir: &Path, get: impl Fn(&str) -> Result<Value, String>) -> 
         let dict = get(&format!("{EXPORT}/dict.en.json"))?;
         Ok(compact(&recipes, &resources, &dict))
     })();
-    // Recipes whose resources have no names (the resource list or the names file answered `{}`)
-    // never replace a copy that has them: it's kept as it is, as when a download fails. With no
-    // such copy they're what there is, and are kept as before.
+    // Too few recipes, or recipes whose resources have no names (the resource list or the names
+    // file answered `{}`), never replace a copy that has them: it stays as it was, checked now, so
+    // the exports are asked for again in a week, not at every call. With no such copy, enough
+    // recipes are what there is, and are kept as before.
     let named = |v: &Value| v["names"].as_object().is_some_and(|n| !n.is_empty());
     let kept_usable = cached.as_ref().is_some_and(|c| named(c));
     match fetched {
@@ -94,6 +95,13 @@ fn recipe_data_with(dir: &Path, get: impl Fn(&str) -> Result<Value, String>) -> 
             let _ = fs::create_dir_all(dir);
             let _ = crate::write_atomic(&path, &serde_json::to_vec(&v).unwrap_or_default(), false);
             Ok(v)
+        }
+        Ok(_) if kept_usable => {
+            log::warn!(target: "myorbiter::app", "recipes: the export came back with too few recipes or no names; the copy kept from before stays");
+            let mut c = cached.unwrap_or_default();
+            c["checkedAt"] = json!(now());
+            let _ = crate::write_atomic(&path, &serde_json::to_vec(&c).unwrap_or_default(), false);
+            Ok(c)
         }
         Ok(_) => cached.ok_or_else(|| "The recipes came back empty".to_string()),
         Err(e) => cached.ok_or(e),
@@ -155,7 +163,8 @@ mod tests {
     }
 
     /// The resource list or the names answer empty, so no resource would have a name: the copy on
-    /// disk, a week and a day old, stays as it was and is what's used. A good answer is kept.
+    /// disk, a week and a day old, stays as it was and is what's used, checked now so it holds its
+    /// week. A good answer is kept.
     #[test]
     fn exports_with_no_names_never_replace_the_copy_on_disk() {
         let dir = scratch("no-names");
@@ -164,11 +173,18 @@ mod tests {
         let mut old: Value = serde_json::from_slice(&fs::read(dir.join(FILE)).unwrap()).unwrap();
         assert_eq!(old, good);
         old["checkedAt"] = json!(now() - 8 * 24 * 3600);
+        let unstamped = |c: &Value| {
+            let mut c = c.clone();
+            c.as_object_mut().map(|o| o.remove("checkedAt"));
+            c
+        };
         for bad in ["ExportResources.json", "dict.en.json"] {
             fs::write(dir.join(FILE), serde_json::to_vec(&old).unwrap()).unwrap();
-            assert_eq!(recipe_data_with(&dir, exports(Some(bad))).unwrap(), old, "{bad} answered empty: the copy on disk");
+            assert_eq!(unstamped(&recipe_data_with(&dir, exports(Some(bad))).unwrap()), unstamped(&old), "{bad} answered empty: the copy on disk");
             let saved: Value = serde_json::from_slice(&fs::read(dir.join(FILE)).unwrap()).unwrap();
-            assert_eq!(saved, old, "{bad} answered empty: nothing written");
+            assert_eq!(unstamped(&saved), unstamped(&old), "{bad} answered empty: kept as it was");
+            // Checked now: it holds its week, and the next call asks for nothing.
+            assert_eq!(unstamped(&recipe_data_with(&dir, |url: &str| -> Result<Value, String> { panic!("asked {url} again") }).unwrap()), unstamped(&old), "{bad}");
         }
         let _ = fs::remove_dir_all(dir);
     }

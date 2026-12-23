@@ -529,11 +529,18 @@ pub fn cached_or_fetch(path: &Path, refresh: bool, cached_only: bool, fetch: imp
     if cached_only {
         return Ok(Value::Null);
     }
+    let fetched = fetch();
     // A list page that reads as no builds where a list with builds is kept is more likely a page
-    // MyOrbiter no longer reads right than every build gone: the kept list stays, as when the page
-    // can't be read. An empty list over an empty one, or over nothing, is kept as before.
-    let had_builds = kept.as_ref().is_some_and(|(_, d)| d.as_array().is_some_and(|a| !a.is_empty()));
-    let fetched = fetch().and_then(|data| if had_builds && data.as_array().is_some_and(Vec::is_empty) { Err(EMPTIED_LIST.to_string()) } else { Ok(data) });
+    // MyOrbiter no longer reads right than every build gone: the kept list stays, shown as old with
+    // the reason, and is kept as checked now, so the page is asked for again in a week (or on a
+    // refresh), as an empty list would have been. An empty list over an empty one, or over
+    // nothing, is kept as before.
+    if let (Ok(data), Some((at, kept_data))) = (&fetched, &kept) {
+        if data.as_array().is_some_and(Vec::is_empty) && kept_data.as_array().is_some_and(|a| !a.is_empty()) {
+            write_cache(path, now, kept_data);
+            return Ok(json!({ "fetchedAt": at, "fromCache": true, "stale": true, "error": EMPTIED_LIST, "data": kept_data }));
+        }
+    }
     match fetched {
         Ok(data) => {
             write_cache(path, now, &data);
@@ -724,6 +731,7 @@ mod tests {
     /// A list page that reads as "no builds" where a list with builds is kept (card markup the
     /// reader no longer knows reads that way): the kept list stays on disk and is what's shown, said
     /// to be old, with the reason, whether the kept list was fresh (refresh pressed) or a week old.
+    /// It's kept as checked now, so the page isn't asked for again within the week.
     /// An empty list over an empty one, or over nothing, is kept as before.
     #[test]
     fn a_list_page_with_no_builds_never_replaces_a_kept_list() {
@@ -734,8 +742,13 @@ mod tests {
             write_cache(&path, at, &kept);
             let got = cached_or_fetch(&path, refresh, false, || Ok(json!([]))).unwrap();
             assert_eq!((got["data"].clone(), got["fromCache"].as_bool(), got["stale"].as_bool()), (kept.clone(), Some(true), Some(true)), "{what}");
-            assert_eq!(got["error"].as_str(), Some(EMPTIED_LIST), "{what}");
-            assert_eq!(read_cache(&path), Some((at, kept.clone())), "{what}: nothing written");
+            assert_eq!((got["error"].as_str(), got["fetchedAt"].as_u64()), (Some(EMPTIED_LIST), Some(at)), "{what}");
+            let (stamp, data) = read_cache(&path).unwrap();
+            assert_eq!(data, kept, "{what}: the kept list stays");
+            assert!(fresh(stamp, now_ms()), "{what}: checked now");
+            // It holds its week: the next open asks nothing.
+            let again = cached_or_fetch(&path, false, false, || -> Result<Value, String> { panic!("{what}: asked again") }).unwrap();
+            assert_eq!((again["data"].clone(), again["fromCache"].as_bool()), (kept.clone(), Some(true)), "{what}");
         }
         // A list with builds still replaces it.
         let fresh_list = json!([{ "path": "new" }]);
