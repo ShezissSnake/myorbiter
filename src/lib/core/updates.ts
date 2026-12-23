@@ -359,7 +359,7 @@ export function switchOffer(outcome: CheckOutcome | null, current: Channel, runn
 export function unsettledWords(shown: Channel, failed: boolean, unreadable = false, proxy: string | null = null, through: string | null = null): string {
   if (proxy) {
     const cant = "MyOrbiter finds out which channel to use by reading the channels' files on GitHub, and it can't read them through the proxy set.";
-    const pick = through ? `: pick one and MyOrbiter looks for its updates at once, as the check of a chosen channel does get through the proxy in ${through}` : "";
+    const pick = through ? `: pick one and MyOrbiter looks for its updates at once, as the check of a chosen channel goes through the proxy in ${through}` : "";
     if (unreadable) return `${CHANNEL_LABEL[shown]} is shown, but no channel is chosen: MyOrbiter couldn't read your saved settings, so the channel saved in them isn't known. ${cant} ${proxy} Until a channel is chosen no update is offered${pick}. Nothing is saved while your settings can't be read, so a channel chosen now is kept until MyOrbiter restarts, and your saved settings are read again then.`;
     return `${CHANNEL_LABEL[shown]} is shown, but no channel is chosen yet: ${cant} ${proxy} Until a channel is chosen no update is offered${pick}${through ? ", and that channel stays" : ""}.`;
   }

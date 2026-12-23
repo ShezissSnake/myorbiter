@@ -100,10 +100,10 @@ const PICK = /pick one and MyOrbiter looks for its updates at once/;
 function saysPickingWorks(problem: string, through: string) {
   for (const failed of [false, true]) {
     const said = unsettledWords("stable", failed, false, problem, through);
-    assert.equal(said, `Stable is shown, but no channel is chosen yet: MyOrbiter finds out which channel to use by reading the channels' files on GitHub, and it can't read them through the proxy set. ${problem} Until a channel is chosen no update is offered: pick one and MyOrbiter looks for its updates at once, as the check of a chosen channel does get through the proxy in ${through}, and that channel stays.`);
+    assert.equal(said, `Stable is shown, but no channel is chosen yet: MyOrbiter finds out which channel to use by reading the channels' files on GitHub, and it can't read them through the proxy set. ${problem} Until a channel is chosen no update is offered: pick one and MyOrbiter looks for its updates at once, as the check of a chosen channel goes through the proxy in ${through}, and that channel stays.`);
     const unreadable = unsettledWords("beta", failed, true, problem, through);
     assert.match(unreadable, /^Beta is shown, but no channel is chosen: MyOrbiter couldn't read your saved settings/);
-    assert.ok(unreadable.includes(`${problem} Until a channel is chosen no update is offered: pick one and MyOrbiter looks for its updates at once, as the check of a chosen channel does get through the proxy in ${through}. Nothing is saved`), unreadable);
+    assert.ok(unreadable.includes(`${problem} Until a channel is chosen no update is offered: pick one and MyOrbiter looks for its updates at once, as the check of a chosen channel goes through the proxy in ${through}. Nothing is saved`), unreadable);
     assert.match(unreadable, /kept until MyOrbiter restarts/);
   }
 }
@@ -150,9 +150,9 @@ test("a new install behind an https:// proxy: Settings names the proxy and says 
   const { u } = await newInstall(t, problem, [STOPPED("Stable")]);
   const said = u.unsettled ?? "";
   assert.ok(said.includes(problem), said);
-  assert.match(said, /pick one and MyOrbiter looks for its updates at once, as the check of a chosen channel does get through the proxy in HTTPS_PROXY/);
+  assert.match(said, /pick one and MyOrbiter looks for its updates at once, as the check of a chosen channel goes through the proxy in HTTPS_PROXY/);
   await startCheck(t);
-  assert.match(u.unsettled ?? "", /get through the proxy in HTTPS_PROXY/, "still said after the check");
+  assert.match(u.unsettled ?? "", /goes through the proxy in HTTPS_PROXY/, "still said after the check");
 });
 
 test("a new install behind SOCKS: Settings says nothing of picking a channel", async (t) => {
