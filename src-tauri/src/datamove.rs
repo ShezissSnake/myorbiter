@@ -197,6 +197,12 @@ fn start_pair(old: &Path, new: &Path, may: May) -> io::Result<Moved> {
 /// What one start does to one pair of folders, once `run` has decided what it may do (`SetAside`
 /// or `CopyOnly`). `overlap` is set when the pair is left because of where the folders lie.
 fn start_pair_noting(old: &Path, new: &Path, may: May, overlap: &mut Option<Overlap>) -> io::Result<Moved> {
+    start_pair_pausing(old, new, may, overlap, &mut || std::thread::sleep(Duration::from_millis(500)))
+}
+
+/// `start_pair_noting` with the pause between two looks taken from `pause`, which the tests replace
+/// so that nothing waits on a clock.
+fn start_pair_pausing(old: &Path, new: &Path, may: May, overlap: &mut Option<Overlap>, pause: &mut dyn FnMut()) -> io::Result<Moved> {
     if may == May::SetAside {
         clear_partials(new);
     }
@@ -210,7 +216,7 @@ fn start_pair_noting(old: &Path, new: &Path, may: May, overlap: &mut Option<Over
         if r.is_ok() && *overlap != Some(Overlap::Unknown) {
             break;
         }
-        std::thread::sleep(Duration::from_millis(500));
+        pause();
         r = copy_once(old, new, set_aside, &mut aside, overlap);
     }
     match settle(r, aside) {
@@ -1727,33 +1733,30 @@ mod tests {
     }
 
     /// A first start (no new folder yet) whose new folder's place, `<t>/home`, can't be searched:
-    /// closed while the start runs, and opened again `open_after` it began, or once it is over.
-    /// Gives the old folder, the new one, what the start did, its note and how long it took.
+    /// closed while the start runs, and opened again at its `open_at`th pause (counted from 1), or
+    /// once it is over. The pauses take no time. Gives the old folder, the new one, what the start
+    /// did, its note and how many times it paused.
     #[cfg(unix)]
-    fn first_start_in_a_closed_place(t: &Temp, open_after: Option<Duration>) -> (PathBuf, PathBuf, io::Result<Moved>, Option<Overlap>, Duration) {
+    fn first_start_in_a_closed_place(t: &Temp, open_at: Option<usize>) -> (PathBuf, PathBuf, io::Result<Moved>, Option<Overlap>, usize) {
         use std::os::unix::fs::PermissionsExt;
         let old = fill_old(&t.0);
         let home = t.0.join("home");
         fs::create_dir_all(&home).unwrap();
         let new = home.join(ID);
         fs::set_permissions(&home, fs::Permissions::from_mode(0o000)).unwrap();
-        let open = move |home: &Path| fs::set_permissions(home, fs::Permissions::from_mode(0o700)).unwrap();
-        let opener = open_after.map(|after| {
-            let home = home.clone();
-            std::thread::spawn(move || {
-                std::thread::sleep(after);
-                open(&home);
-            })
-        });
-        let started = std::time::Instant::now();
+        let open = |home: &Path| fs::set_permissions(home, fs::Permissions::from_mode(0o700)).unwrap();
+        let mut pauses = 0;
         let mut why = None;
-        let r = start_pair_noting(&old, &new, May::SetAside, &mut why);
-        let took = started.elapsed();
-        match opener {
-            Some(opener) => opener.join().unwrap(),
-            None => open(&home),
+        let r = start_pair_pausing(&old, &new, May::SetAside, &mut why, &mut || {
+            pauses += 1;
+            if Some(pauses) == open_at {
+                open(&home);
+            }
+        });
+        if open_at.is_none() {
+            open(&home);
         }
-        (old, new, r, why, took)
+        (old, new, r, why, pauses)
     }
 
     #[cfg(unix)]
@@ -1763,10 +1766,11 @@ mod tests {
         if is_root() {
             return;
         }
-        // Unreadable for a moment only: looked at again, half a second later, and copied.
+        // Unreadable for a moment only: looked at again, after the first pause, and copied.
         let t = Temp::new("real-blip");
-        let (old, new, r, why, _) = first_start_in_a_closed_place(&t, Some(Duration::from_millis(150)));
+        let (old, new, r, why, pauses) = first_start_in_a_closed_place(&t, Some(1));
         assert_eq!(r.unwrap(), Moved::Copied);
+        assert_eq!(pauses, 1, "looked at again once, then settled");
         assert_eq!(why, None, "a note from the first look kept");
         assert_eq!(fs::read_to_string(new.join("settings.json")).unwrap(), r#"{"a":1}"#);
         assert_eq!(fs::read_to_string(new.join(MARKER)).unwrap(), MARKER_TEXT);
@@ -1782,10 +1786,10 @@ mod tests {
             return;
         }
         let t = Temp::new("real-stays");
-        let (old, new, r, why, took) = first_start_in_a_closed_place(&t, None);
+        let (old, new, r, why, pauses) = first_start_in_a_closed_place(&t, None);
         assert_eq!(r.unwrap(), Moved::LeftInUse);
         assert_eq!(why, Some(Overlap::Unknown));
-        assert!(took >= Duration::from_secs(1), "looked at once only: {took:?}");
+        assert_eq!(pauses, 2, "not looked at three times");
         assert_old_unchanged(&old);
         assert_eq!(t.names(), sorted(&[OLD_ID, "home"]));
         assert_eq!(fs::read_dir(t.0.join("home")).unwrap().count(), 0, "nothing written where the new folder goes");
