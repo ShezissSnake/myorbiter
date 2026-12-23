@@ -5,7 +5,7 @@
   // the page, never moving it; not modal. Esc, a click elsewhere or the window changing size closes
   // it. Settings, Updates has the same and the release notes.
   import { tick } from "svelte";
-  import { CHANNEL_LABEL, CHANNELS, channelWord, emptyWords, followWords, installChecks, installInstalls, installNote, noteLines, switchAfter, type Channel, type UpdateSettings } from "./core/updates";
+  import { CHANNEL_LABEL, CHANNELS, channelWord, emptyWords, installChecks, installInstalls, installNote, noteLines, switchAfter, type Channel, type UpdateSettings } from "./core/updates";
   import { updates, updatesPanel } from "./updates.svelte";
   import Seg from "./ui/Seg.svelte";
   import Switch from "./ui/Switch.svelte";
@@ -25,7 +25,7 @@
   const installs = $derived(!!info && installInstalls(info.install));
   const offer = $derived(updates.offer);
   const sw = $derived(updates.switchOffer);
-  const follow = $derived(info ? followWords(info.version, u) : null);
+  const follow = $derived(updates.followLine);
 
   const chip = () => document.getElementById("updates-chip");
   // Beside the sidebar, level with its top: the same spot in both widths, and when the sidebar waits.
@@ -84,7 +84,7 @@
         </Switch>
       {/if}
       <div class="row">
-        <ProgressButton job={updates.checkJob} busy={updates.checking} label="Check now" sizer={["Up to date · 0.1.9999", "Experimental has 0.1.9999", "Couldn't check"]} title={updates.stoppedCheck ?? `${updates.unsettled ? "Ask the channels now which one to start on, and look for a newer build there" : `Look for a newer build on ${CHANNEL_LABEL[u.channel]} now${!updates.firstReadsStopped && u.picked && u.follows && u.channel !== "stable" ? ", and on the more stable channels" : ""}`}. MyOrbiter also looks when it starts and every 6 hours; nothing installs without your click.`} onclick={() => updates.checkNow()} />
+        <ProgressButton job={updates.checkJob} busy={updates.checking} label="Check now" sizer={["Up to date · 0.1.9999", "Experimental has 0.1.9999", "Couldn't check"]} title={updates.stoppedCheck ?? `${updates.unsettled ? "Ask the channels now which one to start on, and look for a newer build there" : `Look for a newer build on ${CHANNEL_LABEL[u.channel]} now${updates.checkFollows && !updates.firstReadsStopped && u.picked && u.follows && u.channel !== "stable" ? ", and on the more stable channels" : ""}`}. MyOrbiter also looks when it starts and every 6 hours; nothing installs without your click.`} onclick={() => updates.checkNow()} />
       </div>
       <p class="hint" class:err={updates.outcome?.kind === "failed" && !updates.checking}>{updates.status(now)}</p>
       {#if offer && !updates.checking && updates.outcome?.kind !== "failed"}
