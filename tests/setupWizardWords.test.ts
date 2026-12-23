@@ -4,7 +4,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { marketTitles, signInState, type SignInState } from "../src/lib/core/setupWizard";
+import { autoIntro, marketTitles, signInState, type SignInState } from "../src/lib/core/setupWizard";
 
 const root = join(import.meta.dirname, "..");
 const src = (f: string) => readFileSync(join(root, f), "utf8");
@@ -49,4 +49,18 @@ test("step 2 says nothing of the account is sent only when no sign-in is kept, o
   // The help says it with the same condition.
   const help = src("src/lib/help/panels.ts");
   assert.doesNotMatch(help, /Later skips signing in: nothing is sent to warframe\.market/);
+});
+
+test("step 3's intro: Check automatically only reads; the others act on warframe.market, on a PC and on a console", () => {
+  for (const console of [false, true]) {
+    const t = autoIntro(console);
+    assert.doesNotMatch(t, /Each of these acts on warframe\.market/, String(console));
+    assert.match(t, /Check automatically only reads the order books and changes nothing/, String(console));
+    assert.match(t, /off for a new install/, String(console));
+  }
+  assert.match(autoIntro(false), /the others act on warframe\.market as you/);
+  // A console shows two switches: the intro names the other one and no more.
+  assert.match(autoIntro(true), /Apply automatically changes your prices on warframe\.market/);
+  assert.doesNotMatch(autoIntro(true), /others|Each of these/);
+  assert.match(wizard, /<p class="prose">\{autoIntro\(console\)\}<\/p>/);
 });

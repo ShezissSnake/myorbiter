@@ -162,5 +162,14 @@ export function defaultsNotice(off: AutoKey[]): { title: string; body: string; l
   };
 }
 
+/**
+ * Step 3's intro: Check automatically only reads the order books (it changes nothing, as its own
+ * line says); the others act on warframe.market as the player. A console shows two of them.
+ */
+export const autoIntro = (console: boolean) =>
+  console
+    ? "These run by themselves while MyOrbiter is open. Check automatically only reads the order books and changes nothing; Apply automatically changes your prices on warframe.market. Both are off for a new install and stay off until you turn them on: here, on Orders or in Settings, Trades."
+    : "These run by themselves while MyOrbiter is open. Check automatically only reads the order books and changes nothing; the others act on warframe.market as you. Every one is off for a new install and stays off until you turn it on: here, on Orders or in Settings, Trades.";
+
 /** Step 3's line on a first start: the setup page's Finish later switches three of these off again (core/gettingIn.ts `leaveSetup`). */
 export const FINISH_LATER_LINE = "If the setup page is still up after this, its Finish later (or Esc) switches Apply automatically, Mark sales sold from the game and Give +rep by itself off again, and says so: turn them on afterwards on Orders or in Settings, Trades.";

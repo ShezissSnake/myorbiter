@@ -19,7 +19,7 @@
   import { AUTO_CHECK_LINE, AUTO_REP_LINE, AUTO_REP_SHORT, AUTO_TRADES_LINE, AUTO_TRADES_SHORT, LAST_COPY_LINE, autoApplyLine, autoApplyShort, autoCheckShort, lastCopyShort } from "./core/automation";
   import { desktopLine, toastsLine } from "./notices";
   import { hideMinutesOf } from "./core/lastCopy";
-  import { ACCOUNT_LINE, DEFAULTS_TITLE, FINISH_LATER_LINE, LAUNCH_LINE, STEP_TITLE, autoOn, marketTitles, signInState, nextOf, prevOf, setAuto, stepWords, switchedOffBy, useDefaults, type AutoKey, type WizardStep } from "./core/setupWizard";
+  import { ACCOUNT_LINE, DEFAULTS_TITLE, FINISH_LATER_LINE, LAUNCH_LINE, STEP_TITLE, autoIntro, autoOn, marketTitles, signInState, nextOf, prevOf, setAuto, stepWords, switchedOffBy, useDefaults, type AutoKey, type WizardStep } from "./core/setupWizard";
 
   let {
     settings = $bindable(),
@@ -117,7 +117,7 @@
         {#if signError}<p class="small err" role="status">{signError}</p>{/if}
       {/if}
     {:else if step === "auto"}
-      <p class="prose">Each of these acts on warframe.market by itself while MyOrbiter is open. Every one is off for a new install and stays off until you turn it on: here, on Orders or in Settings, Trades.</p>
+      <p class="prose">{autoIntro(console)}</p>
       {#if !rerun}<p class="dim small">{FINISH_LATER_LINE}</p>{/if}
       <div class="switches">
         <Switch name="setup.auto-check" title={autoTitle.autoCheck} bind:on={() => autoOn(settings.market, "autoCheck"), (v) => setAuto(settings.market, "autoCheck", v)} label="Check my prices on a timer (Check automatically)">{autoCheckShort(settings.market.every)}</Switch>
