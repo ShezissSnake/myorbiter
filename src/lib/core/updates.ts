@@ -3,7 +3,10 @@
 // (asking for and installing updates) is lib/updates.svelte.ts and src-tauri/src/updates.rs.
 //
 // Every build CI makes is version 0.2.<build number>, the number of its `build-<n>` release, and
-// keeps that version when it moves from Experimental to Beta to Stable. A local build is 0.1.0.
+// keeps that version when it moves from Experimental to Beta to Stable. A local build is 0.1.0, the
+// version checked in to tauri.conf.json, which the Release workflow replaces at build time: so a
+// build is told apart as local or released by that version alone (`releaseBuild`), not by the
+// 0.2.<n> form, which holds only until the version's first numbers change.
 
 import { cleanLine } from "./untrusted";
 
@@ -58,9 +61,14 @@ export const NEAREST: Record<Channel, readonly Channel[]> = {
   experimental: ["beta", "stable"],
 };
 
-/** "Stable has no build yet.": an empty channel, in words. */
+/**
+ * An empty channel, in words: "No Stable build found right now" when no manifest was served, which
+ * is GitHub's 404 but also a short error there (a 503, a 429, a file being replaced): the updater
+ * can't tell them apart, so the words claim only what this check found. "Stable has no build for
+ * this system yet" when the channel's manifest was read and names no build for this system.
+ */
 export function emptyWords(channel: Channel, system: boolean): string {
-  return `${CHANNEL_LABEL[channel]} has no build ${system ? "for this system " : ""}yet`;
+  return system ? `${CHANNEL_LABEL[channel]} has no build for this system yet` : `No ${CHANNEL_LABEL[channel]} build found right now`;
 }
 
 /** "19:52", in the computer's own time zone. */
@@ -170,11 +178,11 @@ export const newInstallUpdates = (): UpdateSettings => ({ ...defaultUpdates(), p
 /**
  * The channel a build was published to. Every build the Release workflow makes lands on
  * Experimental first; Beta and Stable get the same files later, by hand, and the files don't say
- * which channel they were downloaded from. So a CI build (0.2.n) says Experimental, and a build
- * made locally (0.1.0), published nowhere, says Stable, as before.
+ * which channel they were downloaded from. So a CI build (`releaseBuild`) says Experimental, and a
+ * build made locally (0.1.0), published nowhere, says Stable, as before.
  */
 export function publishedTo(version: string): Channel {
-  return buildNumber(version) != null ? "experimental" : "stable";
+  return releaseBuild(version) ? "experimental" : "stable";
 }
 
 /**
@@ -194,7 +202,7 @@ export function settleChannel(u: UpdateSettings, version: string): boolean {
  * Whether a new install settles its channel by asking the channels (`newInstallStep`): a CI build
  * that checks for updates. A local build and a copy that doesn't check ask nothing for it.
  */
-export const settlesByAsking = (version: string, checks: boolean) => checks && buildNumber(version) != null;
+export const settlesByAsking = (version: string, checks: boolean) => checks && releaseBuild(version);
 
 /**
  * What a channel answered a new install: its build's version, "empty" (GitHub's own "no build": a
@@ -305,7 +313,7 @@ export function followWhy(running: string, from: Channel, to: Channel, answer: C
  * meanwhile was never chosen); "local build" for a build made here.
  */
 export function channelWord(version: string, u: UpdateSettings): string {
-  if (buildNumber(version) == null) return "local build";
+  if (!releaseBuild(version)) return "local build";
   return u.picked ? CHANNEL_LABEL[u.channel] : "channel not chosen yet";
 }
 
@@ -314,7 +322,7 @@ export function channelWord(version: string, u: UpdateSettings): string {
  * hand. Null for a local build, and while a new install hasn't settled (`unsettledWords` says that).
  */
 export function followWords(version: string, u: UpdateSettings): string | null {
-  if (buildNumber(version) == null || !u.picked) return null;
+  if (!releaseBuild(version) || !u.picked) return null;
   if (!u.follows) return `${CHANNEL_LABEL[u.channel]} stays as chosen: MyOrbiter never switches it by itself.`;
   if (u.channel === "stable") return "Following the most stable build: Stable is the most stable channel, so there is nothing to move to.";
   const up = followOrder(u.channel).map((c) => CHANNEL_LABEL[c]);
@@ -380,7 +388,24 @@ export function compareVersions(a: string, b: string): number {
   return 0;
 }
 
-/** The build number of a CI build ("0.2.52" → 52); null for a local build (0.1.0) or anything else. */
+/**
+ * The version a local build carries: the one checked in to tauri.conf.json (and package.json and
+ * Cargo.toml), which the Release workflow replaces with the build's own at build time.
+ */
+export const LOCAL_VERSION = "0.1.0";
+
+/**
+ * Whether `version` is a build the Release workflow made (published, and on a channel), rather than
+ * one made locally: three numbers, other than the checked-in version. Its first numbers don't
+ * matter, so a 0.3.x or 1.0.x build is told apart as a 0.2.x one is.
+ */
+export const releaseBuild = (version: string) => VERSION.test(version) && version !== LOCAL_VERSION;
+
+/**
+ * The build number of a 0.2.<n> build, as the Release workflow names them today ("0.2.52" → 52),
+ * for its `build-<n>` release page; null for a local build (0.1.0) or any other version. Whether a
+ * build is a release build at all is `releaseBuild`'s question.
+ */
 export function buildNumber(version: string): number | null {
   const m = /^0\.2\.(\d+)$/.exec(version);
   const n = m ? Number(m[1]) : 0;
@@ -409,7 +434,7 @@ export const noticeShows = (version: string, later: string) => !later || compare
  * (a build downloaded by hand doesn't say which channel it was on).
  */
 export function cameFrom(version: string, u: UpdateSettings): Channel | "local" {
-  if (buildNumber(version) == null) return "local";
+  if (!releaseBuild(version)) return "local";
   if (u.from && u.from.version === version) return u.from.channel;
   return u.channel;
 }

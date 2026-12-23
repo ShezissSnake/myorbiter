@@ -277,12 +277,12 @@ test("a channel with no build for this system: the banner and the version's pane
   // The banner's words are the panel's (UpdatesPanel and Settings read emptyWords too).
   const banner = readFileSync(new URL("../src/lib/UpdateBanner.svelte", import.meta.url), "utf8");
   assert.match(banner, /<b>\{emptyWords\(b\.from, b\.system\)\}<\/b>, so no update reaches this copy\./);
-  assert.doesNotMatch(banner, /has no build yet/);
+  assert.doesNotMatch(banner, /has no build yet|build found right now/, "the words come from emptyWords alone");
   // The version's panel offers the same switch, in the same words.
   assert.deepEqual(u.switchOffer, { from: "stable", to: "beta", version: RUN, system: true });
   const panel = readFileSync(new URL("../src/lib/UpdatesPanel.svelte", import.meta.url), "utf8");
   assert.match(panel, /<p>\{emptyWords\(sw\.from, sw\.system\)\}\. \{CHANNEL_LABEL\[sw\.to\]\} has/);
-  assert.doesNotMatch(panel, /has no build yet/);
+  assert.doesNotMatch(panel, /has no build yet|build found right now/, "the words come from emptyWords alone");
 });
 
 test("a following channel left empty: Switch to keeps it following, and it comes back by itself", async (t) => {

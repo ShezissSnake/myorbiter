@@ -348,7 +348,8 @@ has no build yours or newer, as when github.com answers 404 for every channel. A
 meanwhile stays, and its updates are looked for at once. That first read goes the way MyOrbiter's
 own requests go about a proxy (below), not the updater's way: behind a proxy only the updater can
 use, it gets no answer, and such an install has a channel only once you pick one. A local build
-starts on Stable and a copy that doesn't check on Experimental, without reading anything for it.
+starts on Stable and a copy that doesn't check on Experimental, without reading anything for it;
+a local build given a version other than 0.1.0 reads the channels' files as a published build does.
 A channel settled so follows the most stable build: each later check first reads the more stable
 channels' `latest.json` (Stable's, and Beta's too for an install on Experimental, most stable
 first, stopping at the first whose build is yours or newer), from github.com alone and the same way

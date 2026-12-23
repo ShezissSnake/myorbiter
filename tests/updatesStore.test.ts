@@ -285,9 +285,9 @@ test("an empty channel: said plainly, with the nearest channel that has a build,
   assert.equal(await u.checkNow(), true, "not a failure");
   assert.deepEqual(calls, ["stable", "beta", "experimental"], "the nearest first, and only because Stable was empty");
   assert.equal(u.error, null);
-  assert.equal(u.checkJob.note, "Stable is empty");
-  assert.equal(u.status(Date.now()), "Stable has no build yet, so there's nothing to update to there (checked just now).");
-  assert.deepEqual(u.empty, { words: "Stable has no build yet", to: { channel: "experimental", version: "0.2.127" } });
+  assert.equal(u.checkJob.note, "No build found");
+  assert.equal(u.status(Date.now()), "No Stable build found right now, so there's nothing to update to there (checked just now).");
+  assert.deepEqual(u.empty, { words: "No Stable build found right now", to: { channel: "experimental", version: "0.2.127" } });
   assert.equal(settings.channel, "stable", "nothing switches by itself");
   assert.equal(u.offer, null, "and nothing is offered on a channel not chosen");
   assert.equal(u.notice, null);
@@ -614,7 +614,7 @@ test("a new install, the player picks the channel already shown while it asks: k
   // being empty, its nearest channel (Beta) for the Switch to offer. Nothing moves.
   assert.deepEqual(calls, ["stable", "stable", "beta"]);
   assert.equal(settings.channel, "stable");
-  assert.deepEqual(u.empty, { words: "Stable has no build yet", to: { channel: "beta", version: "0.2.104" } });
+  assert.deepEqual(u.empty, { words: "No Stable build found right now", to: { channel: "beta", version: "0.2.104" } });
 });
 
 test("a new install, a pick made while offline and unsettled, then a start online: the pick stays and only it is asked", async (t) => {

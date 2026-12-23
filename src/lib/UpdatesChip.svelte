@@ -4,13 +4,13 @@
   // gold diamond beside it while there is something to do about updates (a newer build on the
   // channel, or an empty channel's switch), put off with Later or not. The channel is in its
   // tooltip; none is named while a new install hasn't settled one.
-  import { CHANNEL_LABEL, buildNumber, type UpdateSettings } from "./core/updates";
+  import { CHANNEL_LABEL, releaseBuild, type UpdateSettings } from "./core/updates";
   import { updates, updatesPanel } from "./updates.svelte";
 
   // `data-card`: the sidebar spot What's New's Show me lights (App.svelte's `goTo`).
   let { compact, settings, "data-card": card }: { compact: boolean; settings: () => UpdateSettings; "data-card"?: string } = $props();
   const info = $derived(updates.info);
-  const ch = $derived(info && buildNumber(info.version) != null && settings().picked ? CHANNEL_LABEL[settings().channel] : null);
+  const ch = $derived(info && releaseBuild(info.version) && settings().picked ? CHANNEL_LABEL[settings().channel] : null);
   const dot = $derived(updates.waiting);
 </script>
 

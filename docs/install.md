@@ -137,8 +137,10 @@ matches the key it was built with.
 
 The first install is by hand, like any first install: download the AppImage or the setup.exe of a
 build on the channel you want from *Releases*, then pick the channel in Settings → *Updates*. From
-then on it updates itself. A build made on your own computer is version 0.1.0 (unless given
-another) and is offered the channel's update like any older build: its AppImage and its Windows
+then on it updates itself. A build made on your own computer is version 0.1.0 and is offered the
+channel's update like any older build (one given another version counts as a published build of
+that version, so one above every channel's build finds no channel with it and reads *Couldn't
+check* until you pick a channel): its AppImage and its Windows
 installer check, and installing the update replaces your build with the published one (an
 AppImage in a folder MyOrbiter can't write to is only told of it). A development build
 (`npm run tauri dev`), the .deb and .rpm, and a build run straight from its folder don't check. A
