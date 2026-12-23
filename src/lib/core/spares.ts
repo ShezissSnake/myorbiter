@@ -84,16 +84,20 @@ export function placedByPath(m: Model, ref: string): boolean {
 export const saysPrime = (it: Pick<MarketItem, "name" | "tags">) => !!it.tags?.includes("prime") || /\bPrime\b/.test(it.name);
 
 /**
- * The names TennoScope gives what is held under a blueprint path the catalog doesn't place: not an
- * item's path + "Blueprint", not a component, nor the blueprint of one (as spareRows reads what
- * needs it). By name, as inventoryRows makes one row of every path with a name.
+ * Whether the catalog places a blueprint's path: an item's path + "Blueprint", a component, or the
+ * blueprint of one (as spareRows reads what needs it).
  */
+export function blueprintPlaced(m: Model, path: string): boolean {
+  const parts = componentPathsOf(m);
+  const stem = path.replace(/Blueprint$/, "");
+  return placedByPath(m, path) || parts.has(stem) || parts.has(`${stem}Component`);
+}
+
+/** The names TennoScope gives what is held under a path blueprintPlaced doesn't place. By name, as inventoryRows makes one row of every path with a name. */
 function unplacedNames(m: Model): Set<string> {
   const out = new Set<string>();
-  const parts = componentPathsOf(m);
   for (const [path, rows] of m.inventoryByBase) {
-    const stem = path.replace(/Blueprint$/, "");
-    if (placedByPath(m, path) || parts.has(stem) || parts.has(`${stem}Component`)) continue;
+    if (blueprintPlaced(m, path)) continue;
     for (const r of rows) if (r.quantity > 0) out.add(r.name);
   }
   return out;

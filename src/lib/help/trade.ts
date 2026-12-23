@@ -458,7 +458,7 @@ const ORDERS_AUTO: Walkthrough = {
   ],
   good: {
     warn: true,
-    text: "warframe.market calls automation like this a grey area and may limit apps that do it.",
+    text: "warframe.market calls automation like this a grey area and may limit apps that do it. A Prime blueprint the catalog can't place is never lowered, only raised to those floors.",
   },
   covers: { "orders.automatic": 1 },
 };

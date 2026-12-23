@@ -4,7 +4,7 @@
 // applyBulk); the page shows each row's numbers (sparesPreview) and the plan.
 import { decide, type DucatOptions } from "./advice";
 import { competitor, findItem, heldFor, marketValue, overAsked, overAskedReference, type BookOrder, type FloorRule, type Me, type MarketIndex, type MarketItem, type MyOrder, hasStars, isPaused, ownFloor, referencePrice, dailyReferenceOld } from "./market";
-import { aboveCrack, allSetRows, gearSetRows, placedByPath, RELIC_CHOICE_LABEL, RELIC_GROUPS, relicChoicesIn, relicChoicesOf, saysPrime, spareRows, type RelicGroupTick, type RelicHold, type SellChoices, type SpareRow } from "./spares";
+import { aboveCrack, allSetRows, blueprintPlaced, gearSetRows, placedByPath, RELIC_CHOICE_LABEL, RELIC_GROUPS, relicChoicesIn, relicChoicesOf, saysPrime, spareRows, type RelicGroupTick, type RelicHold, type SellChoices, type SpareRow } from "./spares";
 import type { Model } from "./model";
 import { ANTIVIRUS_MOD, arcaneRowFor, arcaneRows, copiesForRank, countsForListing, inventoryRows, LICH_KEEP_ALL, MOD_KEEP, modRowFor, modRows, modSpares, partRows, REQUIEM_MOD, saveForSets, savedLine, setRows, type ArcaneRow, type ModRow } from "./views";
 import { allOn, CATEGORY_WORD, LICH_FAMILIES, minimumFor, rulesV2, SPARE_CATEGORIES, type MinByCategory, type ModFamily, type PlanRules, type ResourceFamily, type SpareCategory, type SparesRules } from "./sparesRules";
@@ -1147,9 +1147,25 @@ const otherRows = (c: SpareContext) => spareRows(c.model, c.index, c.sell, c.adv
 /**
  * Whether you hold copies of a Prime blueprint the item catalog can't place (SpareRow.unplaced):
  * the "other" rule finds nothing that needs them and calls every copy spare, the one kept to build
- * its item too, so MyOrbiter lists, raises, shows again and reprices none by itself.
+ * its item too, so MyOrbiter lists, raises and shows again none by itself.
  */
 export const unplacedBlueprint = (c: SpareContext, it: MarketItem): boolean => saysPrime(it) && kindOfItem(c.model, it) === "other" && otherRows(c).some((r) => r.name === it.name && r.unplaced);
+
+/**
+ * Whether a listing of yours is of a Prime blueprint you hold under a path the item catalog can't
+ * place, however TennoScope files it (as a blueprint, a Prime part, a resource) and whatever else
+ * its item is tagged (a warframe's blueprint, which kindOfItem doesn't count). Not one the part
+ * rule counts: it knows the copy to keep. Repricing by itself never lowers one.
+ */
+export function unplacedListing(c: SpareContext, it: MarketItem): boolean {
+  if (!saysPrime(it)) return false;
+  if (unplacedBlueprint(c, it)) return true;
+  if (!it.tags?.includes("blueprint") && !/ Blueprint$/.test(it.name)) return false;
+  const m = c.model;
+  if ((m.ownedPartQty.get(it.name) ?? 0) > 0) return false;
+  const held = [...(it.gameRef ? (m.inventoryByBase.get(it.gameRef) ?? []) : []), ...(m.inventoryByName.get(it.name) ?? [])];
+  return held.some((r) => r.quantity > 0 && !blueprintPlaced(m, baseId(r.item_id)));
+}
 
 /**
  * What the keep rules leave you to sell of an item at a rank and variant, or null when no rule

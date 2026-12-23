@@ -1,16 +1,18 @@
 // A Prime blueprint TennoScope files as a blueprint, held under a path the item catalog doesn't
 // place (not its item's path + "Blueprint", not a component it lists): what is kept to build its
 // item can't be counted, so nothing MyOrbiter does by itself offers a copy of it. Sell spares, a
-// raised listing, a hidden one shown again and a pass on the timer all leave it; by hand it goes as
-// before, and a blueprint the catalog places is counted as before.
+// raised listing and a hidden one shown again all leave it, and a pass on the timer never lowers its
+// price, only raises it to a floor; by hand it goes as before, and a blueprint the catalog places is
+// counted as before.
 // Every market call is replaced; nothing reaches the network.
 import "./support/runes";
+import { readFileSync } from "node:fs";
 import { test, beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import { market, defaultAdvice, defaultMarketSettings, type MarketSettings } from "../src/lib/backend";
-import { bulkPlan, kindOfItem, sellTargets, sparesPreview, type BulkContext } from "../src/lib/core/bulk";
+import { bulkPlan, kindOfItem, sellTargets, sparesPreview, unplacedListing, type BulkContext } from "../src/lib/core/bulk";
 import { guardListing, spareNow } from "../src/lib/core/listGuard";
-import { indexItems, type MarketItem, type MyOrder } from "../src/lib/core/market";
+import { indexItems, listingKey, type MarketItem, type MyOrder } from "../src/lib/core/market";
 import { buildModel, type Model } from "../src/lib/core/model";
 import { defaultSellChoices } from "../src/lib/core/spares";
 import { defaultSparesRules } from "../src/lib/core/sparesRules";
@@ -43,10 +45,11 @@ const chassis = item("chassis", CHASSIS, "Sample Prime Chassis Blueprint", ["pri
 
 const inv = (item_id: string, name: string, category: string, quantity: number, mastered = false): InventoryRow => ({ item_id, name, category, quantity, mastered, image_name: null, rank: null, max_rank: null });
 const NAMES = [odd, oddByTag, ordinary, known, chassis].map((x) => x.name);
-function model(held: InventoryRow[]): Model {
+/** `parts`: more components the catalog lists for the odd blueprint's item. */
+function model(held: InventoryRow[], parts: object[] = []): Model {
   const catalog = [
     { uniqueName: LATO, name: "Lato Prime", category: "Secondary", masterable: true },
-    { uniqueName: ODD_ITEM, name: "Example Prime", category: "Primary", masterable: true, isPrime: true, components: [{ uniqueName: `${ODD_ITEM}Barrel`, name: "Barrel", ducats: 45, itemCount: 1 }] },
+    { uniqueName: ODD_ITEM, name: "Example Prime", category: "Primary", masterable: true, isPrime: true, components: [{ uniqueName: `${ODD_ITEM}Barrel`, name: "Barrel", ducats: 45, itemCount: 1 }, ...parts] },
     { uniqueName: KNOWN_ITEM, name: "Sample Prime", category: "Primary", masterable: true, isPrime: true, components: [{ uniqueName: KNOWN, name: "Blueprint", itemCount: 1 }, { uniqueName: CHASSIS.replace(/Blueprint$/, "Component"), name: "Chassis", itemCount: 1 }] },
   ] as unknown as CatalogItem[];
   return buildModel({
@@ -211,11 +214,11 @@ beforeEach(() => {
 });
 
 /** The stand-in warframe.market: your listings as it holds them, and every write, in order. */
-function standIn(items: MarketItem[], listings: MyOrder[]) {
+function standIn(items: MarketItem[], listings: MyOrder[], asks = 25) {
   const state = { listings: listings.map((o) => ({ ...o })), writes: [] as string[] };
   market.items = async () => items;
   market.myOrders = async () => state.listings.map((o) => ({ ...o }));
-  market.book = (async () => sellers(25)) as never;
+  market.book = (async () => sellers(asks)) as never;
   market.create = (async (c: { itemId: string; quantity: number }) => {
     state.writes.push(`create ${c.itemId} ${c.quantity}`);
     return listing("new", c.itemId, c.quantity);
@@ -254,7 +257,7 @@ test("a hidden listing of it isn't shown again by a rule or Show all hidden", as
   assert.deepEqual(st.writes, []);
 });
 
-test("a pass on the timer leaves its price; Reprice pressed changes it, and a placed one's goes either way", async () => {
+test("a pass on the timer doesn't follow the market with it; Reprice pressed changes it, and a placed one's goes either way", async () => {
   const run = async (it: MarketItem, held: InventoryRow, timed: boolean) => {
     mkt.items = [];
     mkt.books = {};
@@ -268,4 +271,87 @@ test("a pass on the timer leaves its price; Reprice pressed changes it, and a pl
   assert.match(mkt.log.map((l) => l.text).join("\n"), UNPLACED, "and says why");
   assert.deepEqual(await run(odd, oddHeld(), false), ['update a {"platinum":25}']);
   assert.deepEqual(await run(known, inv(KNOWN, known.name, "blueprint", 3), true), ['update a {"platinum":25}']);
+});
+
+const demo = (f: string) => JSON.parse(readFileSync(new URL(`../demo/${f}`, import.meta.url), "utf8"));
+const demoItems: MarketItem[] = (() => {
+  const x = demo("dev-market-items.json");
+  return Array.isArray(x) ? x : x.items;
+})();
+const demoPrimes = demoItems.filter((i) => i.tags?.includes("prime") && i.tags.includes("blueprint"));
+/** Every set of tags warframe.market gives a Prime blueprint: a warframe's, a weapon's, an archwing's, a sentinel's. */
+const TAGS = [...new Map(demoPrimes.map((i) => [[...i.tags!].sort().join(), i.tags!])).values()];
+
+/** One pass on the timer over a listing at 20p, with the market at `asks`: what it sends. */
+async function timed(it: MarketItem, m: Model, asks: number, extra: Partial<MarketSettings> = {}, passes = 1) {
+  mkt.items = [];
+  mkt.books = {};
+  mkt.log = [];
+  const st = standIn([it], [listing("a", it.id, 1, 20)], asks);
+  const s = { ...settings(), ...extra };
+  for (let i = 0; i < passes; i++) await mkt.reprice(m, s, true, true);
+  assert.equal(mkt.error, null);
+  return st.writes;
+}
+
+test("however it is filed, tagged or named, the timer never lowers it, and nothing else offers it", async () => {
+  assert.deepEqual(TAGS.map((t) => t.filter((x) => x !== "prime" && x !== "blueprint").join()).sort(), ["archwing", "sentinel", "warframe", "weapon"]);
+  for (const tags of TAGS) for (const category of ["blueprint", "prime_part", "resource"]) for (const listedPart of [false, true]) {
+    // `listedPart`: the catalog lists a part of this name, under its own path; the copies are under the odd one.
+    const it = item("odd", ODD, "Example Prime Blueprint", tags);
+    const at = `${tags.join("+")}, filed as ${category}${listedPart ? ", named as a listed part" : ""}`;
+    const m = model([oddHeld(2, category)], listedPart ? [{ uniqueName: `${ODD_ITEM}Blueprint`, name: "Blueprint", ducats: 15, itemCount: 1 }] : []);
+    assert.equal(m.partByName.has(it.name), listedPart, at);
+    for (const now of [15, 25]) assert.deepEqual(await timed(it, m, now), [], `${at}: the market at ${now}p`);
+    assert.equal(plan(m, it).offered, 0, `${at}: the plan`);
+    assert.equal(auto(m, it, 1).ok, false, `${at}: the last check`);
+  }
+});
+
+test("the timer finds the copies by the market's name too, and follows the market as before with what isn't one", async () => {
+  // warframe.market lists another path than the one held: the copies are found by its name.
+  const elsewhere = item("odd", `${ODD}Listed`, "Example Prime Blueprint", ["prime", "blueprint", "warframe"]);
+  assert.deepEqual(await timed(elsewhere, model([inv(ODD, elsewhere.name, "prime_part", 2)]), 15), []);
+  // A listed Prime part, some copies under an odd path: the part rule counts it and keeps one to build.
+  const path = `${ODD_ITEM}Blueprint`;
+  const part = item("part", path, "Example Prime Blueprint", ["prime", "blueprint", "weapon"]);
+  const counted = model([inv(path, part.name, "prime_part", 2), inv(ODD, part.name, "blueprint", 1)], [{ uniqueName: path, name: "Blueprint", ducats: 15, itemCount: 1 }]);
+  assert.deepEqual(await timed(part, counted, 15), ['update a {"platinum":15}']);
+  // A Prime part that isn't a blueprint, and a blueprint that isn't Prime.
+  const stock = item("stock", `${ODD}Stock`, "Example Prime Stock", ["prime", "component", "weapon"]);
+  assert.deepEqual(await timed(stock, model([inv(stock.gameRef!, stock.name, "prime_part", 2)]), 15), ['update a {"platinum":15}']);
+  assert.deepEqual(await timed(ordinary, model([inv(ordinary.gameRef!, "Example Recipe", "blueprint", 2)]), 15), ['update a {"platinum":15}']);
+});
+
+test("the timer raises it to your floor or minimum, as it does one the catalog places", async () => {
+  const placed = model([inv(KNOWN, known.name, "blueprint", 3)]);
+  const floors = (it: MarketItem) => ({ floors: { [listingKey(listing("a", it.id, 1))]: 40 } });
+  const justNow = (it: MarketItem) => ({ changes: { [listingKey(listing("a", it.id, 1))]: [Date.now() - 60_000] } }) as Partial<MarketSettings>;
+  const cases: [string, number, (it: MarketItem) => Partial<MarketSettings>, number][] = [
+    ["your floor", 25, floors, 40],
+    ["your minimum", 25, () => ({ minPrice: 30 }), 30],
+    ["your floor, the market under the price", 10, floors, 40],
+    ["your floor, changed a minute ago", 25, (it) => ({ ...floors(it), ...justNow(it) }), 40],
+  ];
+  for (const tags of TAGS) {
+    const it = item("odd", ODD, "Example Prime Blueprint", tags);
+    const m = model([oddHeld()]);
+    for (const [what, now, extra, to] of cases) {
+      // Two passes: raised once, by its price alone, then left.
+      const got = await timed(it, m, now, extra(it), 2);
+      assert.deepEqual(got, [`update a {"platinum":${to}}`], `${tags.join("+")}: ${what}`);
+      assert.deepEqual(got, await timed(known, placed, now, extra(known), 2), `${what}: as a placed one`);
+    }
+  }
+});
+
+test("none of the demo account's Prime blueprints is one, as filed or as blueprints", () => {
+  const bundle = demo("dev-bundle.json") as Bundle;
+  const index = indexItems(demoItems);
+  for (const inventory of [bundle.inventory, bundle.inventory.map((r) => (r.category === "prime_part" ? { ...r, category: "blueprint" } : r))]) {
+    const m = buildModel({ ...bundle, inventory });
+    const c = { model: m, index, sell: defaultSellChoices(), advice, rules };
+    assert.ok(demoPrimes.length > 100);
+    assert.deepEqual(demoPrimes.filter((it) => unplacedListing(c, it)).map((it) => it.name), []);
+  }
 });
