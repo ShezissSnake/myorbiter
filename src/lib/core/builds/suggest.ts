@@ -64,7 +64,7 @@ import frameRoles from "../../data/frame-roles.json";
 import synergies from "../../data/loadout-synergies.json";
 import { idealRiven, rivenFit, rivensFor, type IdealRiven, type RivenFit, type RivenMarketData } from "./riven";
 import { availabilityOf, availabilityRank, hardDonorOf, type Availability } from "./availability";
-import { meleeClassOf, modFits, takesNoBuild } from "./gear";
+import { meleeClassOf, modFits, slotLayout, takesNoBuild } from "./gear";
 import { entryFor } from "./match";
 import { tierOf } from "./capacity";
 import type { Build as SavedBuild } from "./types";
@@ -1015,7 +1015,7 @@ interface Layout {
 function layoutOf(kind: GearKind): Layout {
   switch (kind) {
     case "warframe":
-      // Jade has two aura slots, but a Build holds one aura: the second is left to the player (see the note).
+      // The first aura slot only: a second one (Jade's) is left to the player (see the note).
       return { mods: 8, aura: 1, exilus: true, stance: false, arcanes: 2, arcaneAdapter: false };
     case "necramech":
       return { mods: 12, aura: 0, exilus: false, stance: false, arcanes: 0, arcaneAdapter: false };
@@ -1516,7 +1516,7 @@ function noteFor(item: CatalogItem, kind: GearKind, tier: Tier, info: FrameInfo 
   if (kind === "warframe" && info) {
     parts.push(`MyOrbiter's suggestion: a starting point from ${item.name}'s usual role (${info.roles.join(" and ")}) in MyOrbiter's curated table, not from a player's build.${info.guess ? " MyOrbiter knows this frame only from its ability text, so treat the role as a guess." : ""}`);
     parts.push("Not everything is numbers: how often you cast decides the energy mods, and where you fight decides knockdown protection.");
-    if (Array.isArray(item.aura as unknown)) parts.push(`${item.name} has a second aura slot; MyOrbiter's builds hold one aura for now, so put any other aura you hold there for more capacity.`);
+    if (slotLayout(kind, item).aura2) parts.push(`${item.name} has a second aura slot: MyOrbiter's suggestion leaves it empty, so put any other aura you hold there for more capacity.`);
     if (info.roles.includes("strength")) parts.push("Players often swap a strength mod for range or duration once they know which ability they lean on.");
     else parts.push("Players often trade a utility mod for more survivability on harder missions.");
   } else if (cls) {

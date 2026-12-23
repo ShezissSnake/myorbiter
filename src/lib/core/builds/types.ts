@@ -79,6 +79,8 @@ export interface Build {
   /** The build's own title, if it has one. */
   title?: string;
   aura?: BuildMod | null;
+  /** The second aura, on a frame with two aura slots (Jade). Absent in builds saved before it, and on every other frame. */
+  aura2?: BuildMod | null;
   exilus?: BuildMod | null;
   stance?: BuildMod | null;
   /** Mod slots in order: 8, 10 for companions, 12 for Necramechs. Null: empty. */
@@ -88,7 +90,7 @@ export interface Build {
    * keeps them as they came, and sets none); the tier engine works out its own minimal Forma from
    * the item's innate ones.
    */
-  polarities?: { aura?: Polarity | null; exilus?: Polarity | null; stance?: Polarity | null; mods?: (Polarity | null)[] };
+  polarities?: { aura?: Polarity | null; aura2?: Polarity | null; exilus?: Polarity | null; stance?: Polarity | null; mods?: (Polarity | null)[] };
   arcanes: BuildMod[];
   shards: BuildShard[];
   helminth?: BuildHelminth | null;
@@ -215,13 +217,13 @@ export function sanitizeBuild(v: unknown): Build | null {
   };
   const title = str(o.title, 120);
   if (title) b.title = title;
-  for (const k of ["aura", "exilus", "stance"] as const) {
+  for (const k of ["aura", "aura2", "exilus", "stance"] as const) {
     const m = modOf(o[k]);
     if (m) b[k] = m;
   }
   if (pol && typeof pol === "object") {
     b.polarities = {};
-    for (const k of ["aura", "exilus", "stance"] as const) if (k in pol) b.polarities[k] = polarityOf(pol[k]);
+    for (const k of ["aura", "aura2", "exilus", "stance"] as const) if (k in pol) b.polarities[k] = polarityOf(pol[k]);
     if (Array.isArray(pol.mods)) b.polarities.mods = pol.mods.slice(0, 12).map(polarityOf);
   }
   if (helminth && typeof helminth === "object" && typeof helminth.ability === "string" && typeof helminth.replaces === "string") b.helminth = { ability: cutChars(helminth.ability, 80), replaces: cutChars(helminth.replaces, 80) };

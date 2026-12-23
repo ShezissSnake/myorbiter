@@ -6,7 +6,7 @@
 // The builds core (./builds) does the real work: tiers, what you're missing, parsing, matching.
 
 import type { CatalogItem } from "./types";
-import { against, buildDate, gearKindOf, sanitizeMaxAgeDays, slotLayout, usesReactor, type Against, type Build, type BuildSourceRef, type GearKind, type MissingReport, type ShardColour, type Tier, type TierResult } from "./builds";
+import { against, buildDate, gearKindOf, sanitizeMaxAgeDays, slotLayout, usesReactor, type Against, type Build, type BuildMod, type BuildSourceRef, type GearKind, type MissingReport, type ShardColour, type SlotLayout, type Tier, type TierResult } from "./builds";
 import { kitElementName, type Loadout, type LoadoutPick, type SlotKind } from "./builds/suggest";
 import type { IdealStat } from "./builds/riven";
 import { recipeItem, type RecipeFamily } from "./recipes";
@@ -377,7 +377,7 @@ export function copyOfSuggestion(saved: Build, live: Build): boolean {
   if (saved.source !== "orbiter" || saved.item !== live.item || saved.kind !== live.kind) return false;
   if ((saved.madeFor ?? null) !== (live.madeFor ?? null)) return false;
   const mods = (b: Build) => b.mods.filter(Boolean);
-  return sameMod(saved.aura, live.aura) && sameMod(saved.exilus, live.exilus) && sameMod(saved.stance, live.stance)
+  return sameMod(saved.aura, live.aura) && sameMod(saved.aura2, live.aura2) && sameMod(saved.exilus, live.exilus) && sameMod(saved.stance, live.stance)
     && mods(saved).length === mods(live).length && mods(saved).every((m, i) => sameMod(m, mods(live)[i]))
     && saved.arcanes.length === live.arcanes.length && saved.arcanes.every((a, i) => sameMod(a, live.arcanes[i]));
 }
@@ -482,6 +482,43 @@ export function basedOnLine(b: Build): string | null {
   return b.basedOn.author ? `based on ${b.basedOn.author}'s build on ${b.basedOn.site}` : `based on a build on ${b.basedOn.site}`;
 }
 
+/** One of the editor's slots: its key, the kind of mod it takes, its label and what the build has in it. */
+export interface EditorSlot {
+  key: string;
+  role: "aura" | "stance" | "exilus" | "mod" | "arcane";
+  label: string;
+  mod: BuildMod | null;
+}
+
+/**
+ * The editor's slots for a build, in the order it shows them. A second aura the build holds is shown
+ * even where the item has one aura slot, so saving never drops it unseen.
+ */
+export function editorSlots(b: Build, layout: SlotLayout): EditorSlot[] {
+  const slot = (key: string, role: EditorSlot["role"], label: string, mod: BuildMod | null | undefined): EditorSlot => ({ key, role, label, mod: mod ?? null });
+  return [
+    ...(layout.aura ? [slot("aura", "aura", "Aura", b.aura)] : []),
+    ...(layout.aura2 || b.aura2 ? [slot("aura2", "aura", "Second aura", b.aura2)] : []),
+    ...(layout.stance ? [slot("stance", "stance", "Stance", b.stance)] : []),
+    ...(layout.exilus ? [slot("exilus", "exilus", "Exilus", b.exilus)] : []),
+    ...Array.from({ length: layout.mods }, (_, i) => slot(`m${i}`, "mod", `Slot ${i + 1}`, b.mods[i])),
+    ...Array.from({ length: layout.arcanes }, (_, i) => slot(`a${i}`, "arcane", `Arcane ${i + 1}`, b.arcanes[i])),
+  ];
+}
+
+/** What the editor's slots hold, as the build keeps it. `aura2` only where the editor shows that slot. */
+export function editorBuild(slots: readonly { key: string; mod: BuildMod | null }[], layout: SlotLayout): Pick<Build, "aura" | "aura2" | "stance" | "exilus" | "mods" | "arcanes"> {
+  const at = (key: string) => slots.find((s) => s.key === key)?.mod ?? null;
+  return {
+    aura: at("aura"),
+    ...(slots.some((s) => s.key === "aura2") ? { aura2: at("aura2") } : {}),
+    stance: at("stance"),
+    exilus: at("exilus"),
+    mods: Array.from({ length: layout.mods }, (_, i) => at(`m${i}`)),
+    arcanes: Array.from({ length: layout.arcanes }, (_, i) => at(`a${i}`)).filter((m): m is BuildMod => !!m),
+  };
+}
+
 /** The editor's slot that already holds a name, other than `key`'s own: its label, or null. A mod or arcane goes in one slot only. */
 export function heldElsewhere(slots: readonly { key: string; label: string; path: string | null }[], key: string, path: string): string | null {
   return slots.find((s) => s.key !== key && s.path === path)?.label ?? null;
@@ -581,7 +618,7 @@ export const isOverframe = (b: Pick<Build, "source">): boolean => typeof b.sourc
 
 /** An Overframe build as MyOrbiter may keep it: the link, title, author and dates, none of its contents. */
 export function linkOnly(b: Build): Build {
-  const { aura: _a, exilus: _e, stance: _s, polarities: _p, helminth: _h, parts: _pa, forma: _f, catalyst: _c, adapters: _ad, note: _n, ...rest } = b;
+  const { aura: _a, aura2: _a2, exilus: _e, stance: _s, polarities: _p, helminth: _h, parts: _pa, forma: _f, catalyst: _c, adapters: _ad, note: _n, ...rest } = b;
   return { ...rest, mods: [], arcanes: [], shards: [] };
 }
 
@@ -620,16 +657,17 @@ export interface Placed {
 
 /**
  * A draft with a picked name put in the slot its kind takes, as the paste does: an arcane in the
- * first free arcane slot, an aura in the aura slot, a stance in the stance slot (so capacity counts
+ * first free arcane slot, an aura in the aura slot (or the second one, on an `item` that has two),
+ * a stance in the stance slot (so capacity counts
  * them as the bonus they are), a mod given on an "Exilus:" line (`as`) in the exilus slot while
  * it's free, any other mod in the first empty mod slot (or appended while there's room). A name
  * already in the build, or one with no room, isn't put in, and `why` says so.
  */
-export function placeIn(b: Build, path: string, c: Pick<CatalogItem, "category" | "compatName" | "type"> | null | undefined, as: Placed["slot"] = null): Placed {
-  const layout = slotLayout(b.kind);
+export function placeIn(b: Build, path: string, c: Pick<CatalogItem, "category" | "compatName" | "type"> | null | undefined, as: Placed["slot"] = null, item: Pick<CatalogItem, "aura"> | null = null): Placed {
+  const layout = slotLayout(b.kind, item);
   const no = (why: string): Placed => ({ build: b, slot: null, why });
   const name = (m: { path: string } | null | undefined) => m?.path === path;
-  if (name(b.aura) || name(b.exilus) || name(b.stance) || b.mods.some(name) || b.arcanes.some(name)) return no("it is in the build already");
+  if (name(b.aura) || name(b.aura2) || name(b.exilus) || name(b.stance) || b.mods.some(name) || b.arcanes.some(name)) return no("it is in the build already");
   if (c?.category === "Arcanes") {
     if (!layout.arcanes) return no("this gear takes no arcanes");
     if (b.arcanes.length >= layout.arcanes) return no(`the ${layout.arcanes === 1 ? "arcane slot is" : `${layout.arcanes} arcane slots are`} taken`);
@@ -638,6 +676,7 @@ export function placeIn(b: Build, path: string, c: Pick<CatalogItem, "category" 
   const own = (c?.compatName ?? "").toUpperCase() === "AURA" ? "aura" : c?.type === "Stance Mod" ? "stance" : null;
   if (own) {
     if (!layout[own]) return no(`this gear has no ${own} slot`);
+    if (own === "aura" && layout.aura2 && b.aura) return b.aura2 ? no("the 2 aura slots are taken") : { build: { ...b, aura2: { path } }, slot: own, why: null };
     if (b[own]) return no(`the ${own} slot is taken`);
     return { build: { ...b, [own]: { path } }, slot: own, why: null };
   }
@@ -838,13 +877,14 @@ export interface EmptySlots {
   others: string[];
 }
 
-/** The slots `b` leaves empty: the mod slots (as the suggestion's own sentence counts them), then the rest by name. */
-export function emptySlots(b: Build): EmptySlots {
-  const l = slotLayout(b.kind);
+/** The slots `b` leaves empty on `item`: the mod slots (as the suggestion's own sentence counts them), then the rest by name. */
+export function emptySlots(b: Build, item: Pick<CatalogItem, "aura"> | null = null): EmptySlots {
+  const l = slotLayout(b.kind, item);
   let mods = 0;
   for (let i = 0; i < l.mods; i++) if (!b.mods[i]) mods++;
   const others: string[] = [];
   if (l.aura && !b.aura) others.push("the aura");
+  if (l.aura2 && !b.aura2) others.push("the second aura");
   if (l.stance && !b.stance) others.push("the stance");
   if (l.exilus && !b.exilus) others.push("the exilus");
   const arcanes = Math.max(0, l.arcanes - b.arcanes.length);
