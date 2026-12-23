@@ -324,10 +324,12 @@ export function noxToBuild(raw: unknown, item: CatalogItem, catalog: ReadonlyMap
   if (abilityId) {
     const slotIndex = int(helminth?.slot);
     const replaces = slotIndex != null ? item.abilities?.[slotIndex]?.name : undefined;
-    const wanted = normName(abilityId.replace(/Ability$/, ""));
+    // The site's ids run the words together ("BrokenRotAbility"): compared with the spaces taken out.
+    const bare = (s: string) => normName(s).replace(/ /g, "");
+    const wanted = bare(abilityId.replace(/Ability$/, ""));
     let named: string | undefined;
     for (const c of catalog.values()) {
-      const hit = c.abilities?.find((a) => normName(a.name) === wanted);
+      const hit = wanted ? c.abilities?.find((a) => bare(a.name) === wanted) : undefined;
       if (hit) {
         named = hit.name;
         break;
@@ -364,7 +366,7 @@ export function noxToBuild(raw: unknown, item: CatalogItem, catalog: ReadonlyMap
 // ---------------------------------------------------------------- reading on demand
 
 const DAY = 86_400_000;
-/** At most this many builds listed for an item: the most voted among those within the age limit. */
+/** At most this many builds listed for an item: the most voted among those within the age limit (and as many older ones, for "show"). */
 export const NOX_LISTED = 5;
 
 export interface NoxListed extends NoxListing {
@@ -373,7 +375,10 @@ export interface NoxListed extends NoxListing {
 }
 
 export interface NoxListResult {
+  /** The most voted within the age limit (NOX_LISTED at most), then the most voted older ones (as many), for "show". */
   entries: NoxListed[];
+  /** Every card the list holds, most voted first: the Builds page picks its own from these (noxTopListed) as the age box changes. */
+  all: NoxListed[];
   /** Left out by the age filter (settings.buildsMaxAgeDays), by the card's date. */
   hiddenByAge: number;
   fetchedAt: number;
@@ -408,27 +413,54 @@ export const noxListedWithinAge = (l: Pick<NoxListing, "date">, maxAgeDays: numb
 };
 
 /**
+ * The builds an item's list shows: the NOX_LISTED most voted among those within the age limit, then
+ * the NOX_LISTED most voted older ones, which show only when the player asks for old ones. The age
+ * filter comes first, so newer builds below five old top-voted ones are still offered.
+ */
+export function noxTopListed<T extends Pick<NoxListing, "date" | "votes">>(all: readonly T[], maxAgeDays: number, now: number): { shown: T[]; hiddenByAge: number } {
+  const byVotes = (a: T, b: T) => (b.votes ?? 0) - (a.votes ?? 0);
+  const fresh = all.filter((l) => noxListedWithinAge(l, maxAgeDays, now));
+  const old = all.filter((l) => !noxListedWithinAge(l, maxAgeDays, now));
+  return { shown: [...[...fresh].sort(byVotes).slice(0, NOX_LISTED), ...[...old].sort(byVotes).slice(0, NOX_LISTED)], hiddenByAge: old.length };
+}
+
+/** How long a list read is reused for the same item without asking the Rust side again (the page's read, then its list's). */
+const LIST_REUSE_MS = 60_000;
+
+/**
  * Nox's Frame for the Builds page. `enabled` reads `settings.buildsFromNox` at call time.
  *
  *   const nox = makeNox(noxFetcher, () => settings.buildsFromNox);
  *   registerSource(nox.source);
  */
 export function makeNox(fetcher: NoxFetcher, enabled: () => boolean): Nox {
+  /**
+   * The last list answered, per item: the page's read and its list's read a moment later share it,
+   * so a stale copy served because the site failed (which the Rust side tries the site again for)
+   * costs one request, not two. A refresh always asks.
+   */
+  let last: { item: string; at: number; answer: NoxAnswer<NoxListing[]> } | null = null;
+  async function list(item: string, refresh: boolean): Promise<NoxAnswer<NoxListing[]>> {
+    if (!refresh && last?.item === item && Date.now() - last.at < LIST_REUSE_MS) return last.answer;
+    const answer = await fetcher.list(item, refresh);
+    last = { item, at: Date.now(), answer };
+    return answer;
+  }
   /** The list, and the pages already kept (read from the cache, never the network). */
   async function read(item: CatalogItem, ctx: SourceContext, refresh: boolean): Promise<[NoxListResult, Map<string, NoxAnswer<NoxPage>>]> {
     const kept = new Map<string, NoxAnswer<NoxPage>>();
-    if (!gearKindOf(item)) return [{ entries: [], hiddenByAge: 0, fetchedAt: ctx.now, fromCache: true, stale: false }, kept];
-    const answer = await fetcher.list(item.uniqueName, refresh);
-    const all = (Array.isArray(answer.data) ? answer.data : []).map(cleanNoxListing).filter((l): l is NoxListing => !!l);
-    const fresh = all.filter((l) => noxListedWithinAge(l, ctx.maxAgeDays, ctx.now));
-    const shown = [...fresh].sort((a, b) => (b.votes ?? 0) - (a.votes ?? 0)).slice(0, NOX_LISTED);
-    const entries: NoxListed[] = [];
-    for (const l of shown) {
+    if (!gearKindOf(item)) return [{ entries: [], all: [], hiddenByAge: 0, fetchedAt: ctx.now, fromCache: true, stale: false }, kept];
+    const answer = await list(item.uniqueName, refresh);
+    const cards = (Array.isArray(answer.data) ? answer.data : []).map(cleanNoxListing).filter((l): l is NoxListing => !!l);
+    const all: NoxListed[] = [];
+    for (const l of [...cards].sort((a, b) => (b.votes ?? 0) - (a.votes ?? 0))) {
+      if (all.some((x) => x.path === l.path)) continue;
       const page = await fetcher.build(l.path, { cachedOnly: true });
       if (page) kept.set(l.path, { ...page, data: cleanNoxPage(page.data, l.path) });
-      entries.push({ ...l, opened: !!page });
+      all.push({ ...l, opened: !!page });
     }
-    return [{ entries, hiddenByAge: all.length - fresh.length, fetchedAt: answer.fetchedAt, fromCache: answer.fromCache, stale: answer.stale, ...(answer.error ? { error: answer.error } : {}) }, kept];
+    const top = noxTopListed(all, ctx.maxAgeDays, ctx.now);
+    return [{ entries: top.shown, all, hiddenByAge: top.hiddenByAge, fetchedAt: answer.fetchedAt, fromCache: answer.fromCache, stale: answer.stale, ...(answer.error ? { error: answer.error } : {}) }, kept];
   }
 
   async function listing(item: CatalogItem, ctx: SourceContext, opts: { refresh?: boolean } = {}): Promise<NoxListResult> {
@@ -454,9 +486,10 @@ export function makeNox(fetcher: NoxFetcher, enabled: () => boolean): Nox {
     permission: NOX_PERMISSION,
     async builds(item, ctx) {
       if (!enabled() || !gearKindOf(item)) return [];
-      const [list, kept] = await read(item, ctx, false);
+      // Every build of the list already opened (kept), whatever its place: the page shows the ones the list does.
+      const [got, kept] = await read(item, ctx, false);
       const out: Build[] = [];
-      for (const l of list.entries) {
+      for (const l of got.all) {
         const answer = kept.get(l.path);
         const mapped = answer && noxToBuild(answer.data.build, item, ctx.catalog, { page: answer.data, now: ctx.now });
         if (mapped && withinAge(mapped.build, ctx.maxAgeDays, ctx.now)) out.push(mapped.build);

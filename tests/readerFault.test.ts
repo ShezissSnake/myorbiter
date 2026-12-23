@@ -4,7 +4,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { ASK_GRACE_MS, BRIDGE, readerFault, REPORT_GRACE_MS, signedInAt, SIGN_IN_GRACE_MS, stageKind, syncFault, type FaultKind, type FaultReport, type FaultSigns } from "../src/lib/core/readerFault";
+import { ASK_GRACE_MS, BRIDGE, readerFault, REPORT_GRACE_MS, signedInAt, SIGN_IN_GRACE_MS, stageKind, syncFault, unpatchedShown, type FaultKind, type FaultReport, type FaultSigns } from "../src/lib/core/readerFault";
 import { reportOf, statusOf } from "../src/lib/core/tsReport";
 import type { AcquisitionStage, NoReportKind, TennoscopeReport } from "../src/lib/backend";
 
@@ -152,7 +152,7 @@ test("a missing copy inside MyOrbiter is said with its path and what to do; a bu
   const gone = readerFault(signs({}, { running: false, binary: null, bundledMissing: path, report: null }))!;
   assert.equal(gone.kind, "no_program", "the same kind, so it is said in the same places");
   assert.equal(gone.short, "TennoScope missing");
-  assert.ok(gone.words.includes(path) && /antivirus/.test(gone.words) && /quarantine/.test(gone.words) && /reopen MyOrbiter, or reinstall/.test(gone.words), gone.words);
+  assert.ok(gone.words.includes(path) && /antivirus/.test(gone.words) && /quarantine/.test(gone.words) && /allow it, or reinstall MyOrbiter/.test(gone.words) && !/reopen/.test(gone.words), gone.words);
   assert.ok(!/Choose its program/.test(gone.words), gone.words);
   assert.deepEqual([gone.sidebar, gone.banner, gone.notice], [true, false, false]);
   // No copy expected (no folder, or a path chosen in Settings): the old message.
@@ -316,4 +316,39 @@ test("the demo's TennoScope has nothing to say: its shape, every read fine, neve
   assert.equal(readerFault(signs({ now: at, signedInAt: signedInAt(mission), askedAt: null, readAt: at - 240_000, runningSince: at - 600_000 }, { binary: demo.binary, report: demo.report })), null);
   // The generator writes it the same way.
   assert.match(src("scripts/demo-data.mjs"), /    pid: 4242,\n    bridge: 1,\n/);
+});
+
+test("a silent TennoScope MyOrbiter started isn't met with closing one the player started", () => {
+  const theirs = readerFault(signs({}, { report: null, noReport: "no_file" }))!;
+  assert.equal(theirs.kind, "silent");
+  assert.match(theirs.words, /Close a TennoScope you started yourself/);
+  const ours = readerFault(signs({}, { report: null, noReport: "no_file", ours: true }))!;
+  assert.equal(ours.kind, "silent");
+  assert.doesNotMatch(ours.words, /Close a TennoScope you started yourself/);
+  assert.match(ours.words, /The TennoScope MyOrbiter started runs but doesn't answer it/);
+  assert.match(ours.words, /Report a bug \(Shift\+F1\)/);
+  // The page passes whose it is.
+  assert.match(src("src/App.svelte"), /report: ts\.report, ours: ts\.status\.started_by_myorbiter \}/);
+  // Given up: the panel says why (a refused start's cause, or its log's); no log to go and read.
+  const gave = readerFault(signs({}, { running: false, gaveUp: true, report: null }))!;
+  assert.match(gave.words, /keeps stopping or won't start/);
+  assert.match(gave.words, /Start it from the TennoScope panel, which says why\./);
+});
+
+test("the panel's unpatched-build warning waits for a first report as readerFault does, and never names the copy MyOrbiter started", () => {
+  const base = { now: NOW, running: true, hasReport: false, noReport: "no_file" as NoReportKind | null, runningSince: NOW - REPORT_GRACE_MS, ours: false, bundled: false };
+  assert.equal(unpatchedShown(base), true, "45 s and no report: a build that never reports");
+  // Just started: a TennoScope that hasn't written yet, or an old run's file, isn't a build to replace.
+  for (const noReport of ["no_file", "gone", null] as const) assert.equal(unpatchedShown({ ...base, noReport, runningSince: NOW - REPORT_GRACE_MS + 1 }), false, String(noReport));
+  assert.equal(unpatchedShown({ ...base, runningSince: null }), false);
+  assert.equal(unpatchedShown({ ...base, noReport: "gone" }), true);
+  assert.equal(unpatchedShown({ ...base, noReport: null }), true);
+  // Said as what it is elsewhere, or nothing to say.
+  for (const noReport of ["stale", "unreadable", "no_folder", "ahead"] as const) assert.equal(unpatchedShown({ ...base, noReport }), false, noReport);
+  assert.equal(unpatchedShown({ ...base, hasReport: true }), false);
+  assert.equal(unpatchedShown({ ...base, running: false }), false);
+  // The copy inside MyOrbiter, started by MyOrbiter, is the patched build: its silence is "silent".
+  assert.equal(unpatchedShown({ ...base, ours: true, bundled: true }), false);
+  assert.equal(unpatchedShown({ ...base, ours: true, bundled: false }), true, "a program chosen in Settings may be unpatched");
+  assert.equal(unpatchedShown({ ...base, ours: false, bundled: true }), true, "one the player started may be another build");
 });

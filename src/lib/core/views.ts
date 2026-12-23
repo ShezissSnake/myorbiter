@@ -539,6 +539,8 @@ function levels(m: Model, unique: string, name: string): boolean {
 
 const INVENTORY_KIND: Record<string, string> = { frame: "Warframe", weapon: "Weapon", companion: "Companion" };
 
+/** Easiest first; among equally easy things, the one you're closest to having, then the most mastery. */
+export const effortOrder = (r: MasteryRow) => r.acq.difficulty * 100_000 + (r.partsTotal ? (1 - r.partsOwned / r.partsTotal) * 50_000 : 50_000) - r.points;
 /** Everything left to master, a row each: worked out once per model (Home, Mastery and Varzia's notice all ask). */
 export const masteryRows = perModel(masteryRowsFresh, () => "", (r: MasteryRow) => r.unique);
 function masteryRowsFresh(m: Model): MasteryRow[] {

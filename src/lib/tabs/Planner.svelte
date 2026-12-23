@@ -2,6 +2,7 @@
   import { mkt } from "../marketStore.svelte";
   import { noInventoryRead } from "../core/listGuard";
   import { emptyText, fullModeOff } from "../core/fullModeOff";
+  import { nextStep } from "../nextStep.svelte";
   import { arrive, fresh } from "../motion";
   import Count from "../ui/Count.svelte";
   import PTick from "../ui/PTick.svelte";
@@ -37,6 +38,8 @@
   let { model, settings = $bindable(), mode = $bindable("sets"), fissures = null, wishlist = [], masteryRank = null }: { model: Model; settings: AdviceSettings; mode?: "sets" | "radiant"; fissures?: Fissure[] | null; wishlist?: string[]; masteryRank?: number | null } = $props();
   /** Full mode is off and nothing was read: the empty texts say so instead of "press Sync". */
   const offFull = $derived(fullModeOff(mkt.fullMode, noInventoryRead(model)));
+  /** Why there is nothing to show, and the one step (core/emptyWhy.ts); null once an inventory was read. */
+  const why = $derived(nextStep.why("planner", model));
   const forWish = $derived.by(whileShown("planner", () => wishlistRelics(model, wishlist)));
   let wishOnly = $state(false);
   const wishTitle = (base: string) => `For your wishlist: ${(forWish.get(base) ?? []).map((x) => x.part).join(", ")}`;
@@ -261,7 +264,7 @@
   {/if}
   {#if drawnRadiant}
     <div class="view swap" class:off={mode !== "radiant"} use:fresh={mode === "radiant"} in:arrive={{ y: 0 }}>
-      <Table rows={radRows} columns={radCols} key={(r) => r.base} tint={(r) => eraTint(r.base)} bind:sort={sortRad} clear={radAnyFilter ? clear : null} empty={emptyText("No relics left to refine: every relic you hold is radiant already, or none has been read yet (press Sync while Warframe is running).", offFull)} />
+      <Table rows={radRows} columns={radCols} key={(r) => r.base} tint={(r) => eraTint(r.base)} bind:sort={sortRad} clear={radAnyFilter ? clear : null} empty={emptyText("No relics left to refine: every relic you hold is radiant already, or none has been read yet (press Sync while Warframe is running).", offFull)} {why} />
     </div>
   {/if}
 </div></div>

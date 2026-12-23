@@ -40,22 +40,42 @@ fn tables_with(dir: &Path, get: impl Fn(&str) -> Result<Value, String>) -> Resul
             return Ok(c.clone());
         }
     }
+    // Node and mission-type tables that answer with nothing usable (`{}`, a list, an error object)
+    // never replace a copy that has them: it stays as it was, checked now. With no such copy, what
+    // came is what there is, and is kept as before.
+    let kept_usable = cached.as_ref().is_some_and(|c| named(&c["nodes"]) && named(&c["missions"]));
     match (get(NODES), get(MISSIONS)) {
-        (Ok(nodes), Ok(missions)) => {
-            // A part whose download fails is carried over from the copy on disk, so a whole copy is
-            // never replaced by a partial one. Without one to carry from, the rest still works: the
-            // sortie table only names bosses and conditions.
+        (Ok(nodes), Ok(missions)) if (named(&nodes) && named(&missions)) || !kept_usable => {
+            // A part whose download fails, or answers with nothing in it, is carried over from the
+            // copy on disk, so a whole copy is never replaced by a partial one. Without one to
+            // carry from, the rest still works: the sortie table only names bosses and conditions.
             let kept = |part: &str| cached.as_ref().map(|c| c[part].clone()).filter(Value::is_object);
-            let sorties = get(SORTIES).ok().or_else(|| kept("sorties")).unwrap_or_else(|| json!({}));
+            let sorties = get(SORTIES).ok();
+            let sorties = sorties.clone().filter(|s| s["bosses"].as_object().is_some_and(|b| !b.is_empty())).or_else(|| kept("sorties")).or(sorties).unwrap_or_else(|| json!({}));
             // Only the bounties' names are kept from the (large) language table.
-            let jobs = get(LANGUAGES).ok().map(|l| job_names(&l)).or_else(|| kept("jobs")).unwrap_or(Value::Null);
+            let jobs = get(LANGUAGES).ok().map(|l| job_names(&l));
+            let jobs = jobs.clone().filter(|j| j.as_object().is_some_and(|o| !o.is_empty())).or_else(|| kept("jobs")).or(jobs).unwrap_or(Value::Null);
             let v = json!({ "at": now(), "nodes": nodes, "missions": missions, "sorties": sorties, "jobs": jobs });
             let _ = fs::create_dir_all(dir);
             let _ = crate::write_atomic(&path, &serde_json::to_vec(&v).unwrap_or_default(), false);
             Ok(v)
         }
+        // Checked now: asked for again in a week, as a copy that was read.
+        (Ok(_), Ok(_)) => {
+            log::warn!(target: "myorbiter::app", "worldstate tables: the node or mission-type table came back empty; the copy kept from before stays");
+            let mut c = cached.unwrap_or_default();
+            c["at"] = json!(now());
+            let _ = crate::write_atomic(&path, &serde_json::to_vec(&c).unwrap_or_default(), false);
+            Ok(c)
+        }
         (Err(e), _) | (_, Err(e)) => cached.ok_or(e),
     }
+}
+
+/// A WFCD table keyed by id (`solNodes.json`, `missionTypes.json`): an object with at least one
+/// entry that has a name (`{"SolNode1": {"value": "…"}}`).
+fn named(table: &Value) -> bool {
+    table.as_object().is_some_and(|t| t.values().any(|e| e["value"].is_string()))
 }
 
 /// The bounties' names from WFCD's language table, by their lowercased job path.
@@ -385,6 +405,83 @@ mod tests {
         // The node table failing: the copy on disk, whole, as before.
         fs::write(dir.join(TABLES), serde_json::to_vec(&old).unwrap()).unwrap();
         assert_eq!(tables_with(&dir, downloads(&[NODES], &asked)).unwrap(), old);
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    /// `downloads`, with `url` answering `answer` instead.
+    fn answering<'a>(url: &'static str, answer: Value, asked: &'a std::cell::RefCell<Vec<String>>) -> impl Fn(&str) -> Result<Value, String> + 'a {
+        let inner = downloads(&[], asked);
+        move |u: &str| if u == url { asked.borrow_mut().push(u.to_string()); Ok(answer.clone()) } else { inner(u) }
+    }
+
+    /// A whole copy a week and a day old: due to be read again.
+    fn old_copy() -> Value {
+        json!({ "at": now() - 8 * 24 * 3600, "nodes": { "SolNode1": { "value": "Old Node" } }, "missions": { "MT_DEFENSE": { "value": "Defense" } },
+                "sorties": { "bosses": { "SORTIE_BOSS_OLD": { "name": "Old Boss" } } }, "jobs": { "/old/jobs/oldjob": "Old Job" } })
+    }
+
+    /// The node or mission-type table answers with nothing usable (empty, a list, an error object):
+    /// the copy on disk stays as it was, and is what's used, checked now so it holds its week.
+    #[test]
+    fn an_empty_or_garbled_table_never_replaces_the_copy_on_disk() {
+        let dir = scratch("garbled");
+        let asked = std::cell::RefCell::new(Vec::new());
+        let old = old_copy();
+        for url in [NODES, MISSIONS] {
+            for answer in [json!({}), json!([]), json!({ "message": "Not Found" }), json!("404: Not Found")] {
+                fs::write(dir.join(TABLES), serde_json::to_vec(&old).unwrap()).unwrap();
+                let t = tables_with(&dir, answering(url, answer.clone(), &asked)).unwrap();
+                assert_eq!(unstamped(&t), unstamped(&old), "{url} answered {answer}: the copy on disk");
+                let saved: Value = serde_json::from_slice(&fs::read(dir.join(TABLES)).unwrap()).unwrap();
+                assert_eq!(unstamped(&saved), unstamped(&old), "{url} answered {answer}: kept as it was");
+                // Checked now: it holds its week, and the next call asks for nothing.
+                asked.borrow_mut().clear();
+                assert_eq!(unstamped(&tables_with(&dir, downloads(&[], &asked)).unwrap()), unstamped(&old));
+                assert!(asked.borrow().is_empty(), "{url} answered {answer}: {:?}", asked.borrow());
+            }
+        }
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    /// A copy without the time it was read at.
+    fn unstamped(c: &Value) -> Value {
+        let mut c = c.clone();
+        c.as_object_mut().map(|o| o.remove("at"));
+        c
+    }
+
+    /// A part (the sortie table, the bounties' names) that answers empty is carried over from the
+    /// copy on disk, as one whose download fails is. Good answers are kept, as before.
+    #[test]
+    fn an_empty_part_never_replaces_that_part_of_the_copy_on_disk() {
+        let dir = scratch("garbled-part");
+        let asked = std::cell::RefCell::new(Vec::new());
+        let old = old_copy();
+        for (url, part) in [(SORTIES, "sorties"), (LANGUAGES, "jobs")] {
+            fs::write(dir.join(TABLES), serde_json::to_vec(&old).unwrap()).unwrap();
+            let t = tables_with(&dir, answering(url, json!({}), &asked)).unwrap();
+            assert_eq!(t[part], old[part], "{url} answered empty: that part carried over");
+            assert_eq!(t["nodes"]["SolNode1"]["value"], "Fresh Node (Mercury)", "the rest is new");
+        }
+        // Good answers are kept, as before.
+        fs::write(dir.join(TABLES), serde_json::to_vec(&old).unwrap()).unwrap();
+        let t = tables_with(&dir, downloads(&[], &asked)).unwrap();
+        assert_eq!(t["nodes"]["SolNode1"]["value"], "Fresh Node (Mercury)");
+        let saved: Value = serde_json::from_slice(&fs::read(dir.join(TABLES)).unwrap()).unwrap();
+        assert_eq!(saved, t);
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    /// With no copy on disk, an empty node table is handled as it always was: it's what there is,
+    /// so it's used and written.
+    #[test]
+    fn an_empty_table_with_no_copy_is_used_as_before() {
+        let dir = scratch("garbled-first");
+        let asked = std::cell::RefCell::new(Vec::new());
+        let t = tables_with(&dir, answering(NODES, json!({}), &asked)).unwrap();
+        assert_eq!(t["nodes"], json!({}));
+        let saved: Value = serde_json::from_slice(&fs::read(dir.join(TABLES)).unwrap()).unwrap();
+        assert_eq!(saved, t, "written, as before");
         let _ = fs::remove_dir_all(dir);
     }
 

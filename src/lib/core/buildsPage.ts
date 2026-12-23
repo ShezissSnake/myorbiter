@@ -14,6 +14,8 @@ import { familyOf } from "./modular";
 import { tradeWhisper } from "./whisper";
 import { competitor, type BookOrder, type Me } from "./market";
 import { errorText } from "./errorText";
+import { saveBuild, withinAge } from "./builds/store";
+import { basisOf, newBuildId } from "./builds/types";
 
 export const TIERS: Tier[] = ["low", "medium", "high"];
 /**
@@ -339,6 +341,23 @@ export interface Shown {
   place: Place;
   /** In settings.builds (so it can be deleted or edited in place). */
   saved: boolean;
+  /** MyOrbiter's live suggestion: the copy of it the player saved (or starred), shown beside it. */
+  copy?: Build;
+}
+
+const sameMod = (a: { path: string; rank?: number | null } | null | undefined, b: { path: string; rank?: number | null } | null | undefined) => (a?.path ?? null) === (b?.path ?? null) && (a?.rank ?? null) === (b?.rank ?? null);
+/**
+ * Whether a saved build is a copy of MyOrbiter's live suggestion as it is now: a saved suggestion
+ * for the same item and tier with the same mods and arcanes. A copy saved under the suggestion's id
+ * (as saving did before) counts only while its mods still match: the live one may have moved on.
+ */
+export function copyOfSuggestion(saved: Build, live: Build): boolean {
+  if (saved.source !== "orbiter" || saved.item !== live.item || saved.kind !== live.kind) return false;
+  if ((saved.madeFor ?? null) !== (live.madeFor ?? null)) return false;
+  const mods = (b: Build) => b.mods.filter(Boolean);
+  return sameMod(saved.aura, live.aura) && sameMod(saved.exilus, live.exilus) && sameMod(saved.stance, live.stance)
+    && mods(saved).length === mods(live).length && mods(saved).every((m, i) => sameMod(m, mods(live)[i]))
+    && saved.arcanes.length === live.arcanes.length && saved.arcanes.every((a, i) => sameMod(a, live.arcanes[i]));
 }
 
 const isSite = (s: BuildSourceRef): s is { url: string; site: string } => typeof s === "object" && s !== null;
@@ -348,7 +367,9 @@ const isSite = (s: BuildSourceRef): s is { url: string; site: string } => typeof
  * order: favourites first, then the ones you pasted or made, then a site's (most votes first), then
  * MyOrbiter's suggestion, labelled. `saved`: the item's saved builds, already filtered by age.
  * `site`: builds a network source gave (any already saved are skipped). `suggestions`: MyOrbiter's,
- * by the tier it was made for (it stays in that tab; a saved copy goes by its own tier).
+ * by the tier it was made for (it stays in that tab; a saved copy goes by its own tier). A saved or
+ * starred copy never hides the live suggestion: the live one shows too, with the copy noted
+ * (`copy`), since it changes with the collection and the copy doesn't.
  */
 export function arrange(saved: readonly Build[], site: readonly Build[], suggestions: Partial<Record<Tier, Build>>, tierFor: (b: Build) => TierResult): Record<Tier, Shown[]> {
   const out: Record<Tier, Shown[]> = { low: [], medium: [], high: [] };
@@ -367,8 +388,9 @@ export function arrange(saved: readonly Build[], site: readonly Build[], suggest
   }
   for (const tier of TIERS) {
     const b = suggestions[tier];
-    if (!b || ids.has(b.id)) continue;
-    out[tier].push({ build: b, tier: tierFor(b), place: "orbiter", saved: false });
+    if (!b) continue;
+    const copy = saved.find((x) => copyOfSuggestion(x, b));
+    out[tier].push({ build: b, tier: tierFor(b), place: "orbiter", saved: false, ...(copy ? { copy } : {}) });
   }
   for (const tier of TIERS) {
     // Stable within a place: saved ones keep buildsFor's order (newest first); a site's by votes.
@@ -376,6 +398,80 @@ export function arrange(saved: readonly Build[], site: readonly Build[], suggest
     out[tier].sort((a, b) => rank[a.place] - rank[b.place] || (a.place === "site" && b.place === "site" ? (b.build.votes ?? 0) - (a.build.votes ?? 0) : 0) || at.get(a)! - at.get(b)!);
   }
   return out;
+}
+
+/**
+ * The tier a copy of the item stands at by what the game says is on it, as the tiers count it:
+ * Archon Shards or an Umbra polarity (Umbra Forma) are Veteran; an Orokin Catalyst or Reactor, the
+ * Exilus slot or any Forma, Intermediate; else New player. Null: no copy read.
+ */
+export function copyTier(c: { f: number; p?: number | null; shards?: readonly unknown[]; pol?: readonly (readonly [number, string])[] } | null | undefined): Tier | null {
+  if (!c) return null;
+  if (c.shards?.length || c.pol?.some(([, code]) => code === "AP_UMBRA")) return "high";
+  if (c.f & 1 || c.f & 2 || (c.p ?? 0) > 0) return "medium";
+  return "low";
+}
+
+/**
+ * How many of an item's builds the age filter hides (Nox's Frame's list counts its own): saved
+ * ones, and a site's that aren't saved too (a saved site build is also among the site's).
+ */
+export function hiddenByAge(saved: readonly Build[], site: readonly Build[], maxAgeDays: number, now: number): number {
+  const ids = new Set(saved.map((b) => b.id));
+  return saved.filter((b) => !withinAge(b, maxAgeDays, now)).length + site.filter((b) => !ids.has(b.id) && !withinAge(b, maxAgeDays, now)).length;
+}
+
+/**
+ * A saved build from a site, edited in place and changed, is the player's own: a new id (so it no
+ * longer stands in for the site's build in the list), source "mine", and the site's page, name and
+ * author kept as what it was based on. The site's votes and date go: they were the site's build's.
+ * Unchanged, or a build of any other source, it is kept as it is.
+ */
+export function editedInPlace(b: Build, changed: boolean, now = Date.now()): Build {
+  if (!changed || !isSite(b.source)) return b;
+  const basedOn = basisFrom(b);
+  const out: Build = { ...b, id: newBuildId(now), source: "mine", ...(basedOn ? { basedOn } : {}) };
+  if (basedOn) delete out.author;
+  delete out.votes;
+  delete out.updatedAt;
+  return out;
+}
+
+/**
+ * What a build made from `b` is based on: a site's build, its page, site and author; a build that
+ * was based on one already, that one. Through the saved rule (basisOf), so what is kept now is what
+ * loads after a restart.
+ */
+export function basisFrom(b: Build): Build["basedOn"] | null {
+  if (isSite(b.source)) return basisOf({ url: b.source.url, site: b.source.site, author: b.author });
+  return b.basedOn ? basisOf(b.basedOn) : null;
+}
+
+/** Saves an edited build where the one it was made from stood (`was`: that one's id, when it changed). */
+export function replaceBuild(builds: readonly Build[], was: string, b: Build): Build[] {
+  const i = builds.findIndex((x) => x.id === was);
+  if (i < 0 || was === b.id) return saveBuild(builds, b);
+  return builds.filter((x, j) => j === i || x.id !== b.id).map((x) => (x.id === was ? b : x));
+}
+
+/** "based on <author> (<site>)" for a build edited from a site's, or null. */
+export function basedOnLine(b: Build): string | null {
+  if (!b.basedOn) return null;
+  return b.basedOn.author ? `based on ${b.basedOn.author}'s build on ${b.basedOn.site}` : `based on a build on ${b.basedOn.site}`;
+}
+
+/** The editor's slot that already holds a name, other than `key`'s own: its label, or null. A mod or arcane goes in one slot only. */
+export function heldElsewhere(slots: readonly { key: string; label: string; path: string | null }[], key: string, path: string): string | null {
+  return slots.find((s) => s.key !== key && s.path === path)?.label ?? null;
+}
+
+/** The editor's Helminth line: both parts, or neither; an ability without the one it replaces says so. */
+export function helminthFrom(ability: string, replaces: string): { helminth: { ability: string; replaces: string } | null; problem: string | null } {
+  const a = ability.trim();
+  const r = replaces.trim();
+  if (a && r) return { helminth: { ability: a, replaces: r }, problem: null };
+  if (a) return { helminth: null, problem: "Say which ability it replaces, or clear the Helminth ability" };
+  return { helminth: null, problem: null };
 }
 
 // ---------------------------------------------------------------- words
@@ -490,23 +586,43 @@ export function cheapestSeller(book: readonly BookOrder[], item: string, rank: n
 
 // ---------------------------------------------------------------- the paste's fixes
 
+/** Where a picked name went, or why it didn't (`why`; then `build` is the draft unchanged). */
+export interface Placed {
+  build: Build;
+  slot: "aura" | "exilus" | "stance" | "mod" | "arcane" | null;
+  why: string | null;
+}
+
 /**
- * A draft with a picked name put in: an arcane in the first free arcane slot, a mod in the first
- * empty mod slot (or appended while there's room). Returns the same draft when there's no room.
+ * A draft with a picked name put in the slot its kind takes, as the paste does: an arcane in the
+ * first free arcane slot, an aura in the aura slot, a stance in the stance slot (so capacity counts
+ * them as the bonus they are), a mod given on an "Exilus:" line (`as`) in the exilus slot while
+ * it's free, any other mod in the first empty mod slot (or appended while there's room). A name
+ * already in the build, or one with no room, isn't put in, and `why` says so.
  */
-export function placeIn(b: Build, path: string, arcane: boolean): Build {
+export function placeIn(b: Build, path: string, c: Pick<CatalogItem, "category" | "compatName" | "type"> | null | undefined, as: Placed["slot"] = null): Placed {
   const layout = slotLayout(b.kind);
-  if (arcane) {
-    if (b.arcanes.length >= layout.arcanes || b.arcanes.some((a) => a.path === path)) return b;
-    return { ...b, arcanes: [...b.arcanes, { path }] };
+  const no = (why: string): Placed => ({ build: b, slot: null, why });
+  const name = (m: { path: string } | null | undefined) => m?.path === path;
+  if (name(b.aura) || name(b.exilus) || name(b.stance) || b.mods.some(name) || b.arcanes.some(name)) return no("it is in the build already");
+  if (c?.category === "Arcanes") {
+    if (!layout.arcanes) return no("this gear takes no arcanes");
+    if (b.arcanes.length >= layout.arcanes) return no(`the ${layout.arcanes === 1 ? "arcane slot is" : `${layout.arcanes} arcane slots are`} taken`);
+    return { build: { ...b, arcanes: [...b.arcanes, { path }] }, slot: "arcane", why: null };
   }
-  if (b.mods.some((m) => m?.path === path)) return b;
+  const own = (c?.compatName ?? "").toUpperCase() === "AURA" ? "aura" : c?.type === "Stance Mod" ? "stance" : null;
+  if (own) {
+    if (!layout[own]) return no(`this gear has no ${own} slot`);
+    if (b[own]) return no(`the ${own} slot is taken`);
+    return { build: { ...b, [own]: { path } }, slot: own, why: null };
+  }
+  if (as === "exilus" && layout.exilus && !b.exilus) return { build: { ...b, exilus: { path } }, slot: "exilus", why: null };
   const mods = [...b.mods];
   const free = mods.findIndex((m) => !m);
   if (free >= 0) mods[free] = { path };
   else if (mods.length < layout.mods) mods.push({ path });
-  else return b;
-  return { ...b, mods };
+  else return no(`the ${layout.mods} mod slots are taken`);
+  return { build: { ...b, mods }, slot: "mod", why: null };
 }
 
 // ---------------------------------------------------------------- the suggestion's loadout

@@ -25,6 +25,13 @@ const PROCESS: &str = "tennoscope.exe";
 #[cfg(not(windows))]
 const PROCESS: &str = "tennoscope";
 
+/// A process or program file named as TennoScope: `tennoscope` or `tennoscope.exe`, any case. The
+/// same test says which running processes are TennoScope (`running`) and which chosen programs may
+/// be started (`program_allowed`), so a program MyOrbiter accepts is also seen running.
+fn tennoscope_name(name: &str) -> bool {
+    name.eq_ignore_ascii_case("tennoscope") || name.eq_ignore_ascii_case("tennoscope.exe")
+}
+
 /// Whether TennoScope runs on this system at all (it doesn't on macOS).
 pub const SUPPORTED: bool = cfg!(any(target_os = "linux", windows));
 
@@ -69,6 +76,18 @@ pub struct Companion {
     /// How often the TennoScope MyOrbiter started has ended by itself lately, and so whether
     /// MyOrbiter starts it again (see `Relaunch`). Shared with the thread that waits for it.
     relaunch: Arc<Mutex<Relaunch>>,
+    /// Whether the TennoScope in `started` is the copy inside MyOrbiter (as it was started, not the
+    /// program found now). Shared with the thread that watches a hand-off.
+    started_bundled: Arc<AtomicBool>,
+    /// `stop` is under way (set as it begins, cleared as it returns, whatever the outcome): a
+    /// request isn't passed on then, and a hand-off isn't kept (see `ask`).
+    stopping: Arc<AtomicBool>,
+    /// A TennoScope that was still running `STOP_WAIT` after being asked to stop: a later `stop`
+    /// asks again but doesn't wait for it again.
+    wont_stop: Mutex<Option<Proc>>,
+    /// Why the program chosen in Settings was dropped as MyOrbiter opened (`load_custom`), until a
+    /// program is chosen or forgotten.
+    custom_dropped: Mutex<Option<String>>,
 }
 
 /// A run that lasts this long is a TennoScope that worked: one that ends after it is one more
@@ -76,8 +95,8 @@ pub struct Companion {
 const STEADY: Duration = Duration::from_secs(120);
 /// The wait before the first restart; each one after it waits twice as long.
 const RETRY_FIRST: Duration = Duration::from_secs(15);
-/// After this many starts in a row that each ended within `STEADY`, MyOrbiter stops starting it by
-/// itself until the player starts it (Settings, TennoScope).
+/// After this many starts in a row that each failed or ended within `STEADY`, MyOrbiter stops
+/// starting it by itself until the player starts it (Start TennoScope, in the TennoScope panel).
 const MAX_TRIES: u32 = 4;
 
 /// What MyOrbiter does about a TennoScope that ends by itself (a crash, a kill by the system, a
@@ -89,15 +108,18 @@ struct Relaunch {
     first: Duration,
     /// The run MyOrbiter is keeping track of: its pid and when it began.
     current: Option<(u32, Instant)>,
-    /// Starts in a row that each ended within `STEADY`.
+    /// Starts in a row that each failed or ended within `STEADY`.
     tries: u32,
     wait_until: Option<Instant>,
     gave_up: bool,
+    /// Why the last start failed, while that is the latest end (a run since clears it): the page
+    /// keeps it in its words once MyOrbiter gives up, as TennoScope's own log has nothing then.
+    start_error: Option<String>,
 }
 
 impl Default for Relaunch {
     fn default() -> Self {
-        Self { first: RETRY_FIRST, current: None, tries: 0, wait_until: None, gave_up: false }
+        Self { first: RETRY_FIRST, current: None, tries: 0, wait_until: None, gave_up: false, start_error: None }
     }
 }
 
@@ -121,6 +143,7 @@ impl Relaunch {
     /// into TennoScope).
     fn running(&mut self, pid: u32, now: Instant) {
         self.current = Some((pid, now));
+        self.start_error = None;
     }
 
     /// MyOrbiter stopped it on purpose: its end is not one to count.
@@ -157,17 +180,25 @@ impl Relaunch {
         Some((ran, tries, next))
     }
 
-    /// A start that didn't get as far as running (the program couldn't be started).
-    fn failed(&mut self, now: Instant) -> (u32, Next) {
+    /// A start that didn't get as far as running (the program couldn't be started), and why.
+    fn failed(&mut self, why: String, now: Instant) -> (u32, Next) {
+        self.start_error = Some(why);
         self.ended(Duration::ZERO, now)
     }
 
+    /// Counts an end. A run that lasted `STEADY` isn't one of the quick ends in a row: the count
+    /// starts over at none, and the restart waits the first wait.
     fn ended(&mut self, ran: Duration, now: Instant) -> (u32, Next) {
         // Given up stays given up until the player starts it (a hand-off that became TennoScope can end after).
         if self.gave_up {
             return (self.tries, Next::GiveUp);
         }
-        self.tries = if ran >= STEADY { 1 } else { self.tries + 1 };
+        if ran >= STEADY {
+            self.tries = 0;
+            self.wait_until = Some(now + self.first);
+            return (0, Next::After(self.first));
+        }
+        self.tries += 1;
         if self.tries >= MAX_TRIES {
             self.gave_up = true;
             self.wait_until = None;
@@ -183,6 +214,7 @@ impl Relaunch {
             tries: self.tries,
             gave_up: self.gave_up,
             retry_in_ms: self.wait_until.filter(|_| !self.gave_up).map(|t| t.saturating_duration_since(now).as_millis() as u64).filter(|ms| *ms > 0),
+            start_error: self.start_error.clone(),
         }
     }
 }
@@ -190,8 +222,9 @@ impl Relaunch {
 /// Says in the log what happened to a run that ended and what MyOrbiter does next.
 fn log_end(what: &str, tries: u32, next: &Next) {
     match next {
+        Next::After(wait) if tries == 0 => log::warn!(target: "myorbiter::tennoscope", "{what}; starting it again in {} s", wait.as_secs()),
         Next::After(wait) => log::warn!(target: "myorbiter::tennoscope", "{what}; starting it again in {} s (try {tries} of {MAX_TRIES})", wait.as_secs()),
-        Next::GiveUp => log::error!(target: "myorbiter::tennoscope", "{what}; it has now ended {MAX_TRIES} times in a row within {} s of starting, so MyOrbiter stops starting it by itself (Settings, TennoScope, Start, tries again)", STEADY.as_secs()),
+        Next::GiveUp => log::error!(target: "myorbiter::tennoscope", "{what}; it has now failed to start or ended within {} s of starting {MAX_TRIES} times in a row, so MyOrbiter stops starting it by itself (Start TennoScope, in the TennoScope panel, tries again)", STEADY.as_secs()),
     }
 }
 
@@ -233,9 +266,30 @@ const NOT_FOUND: &str = "TennoScope wasn't found. Choose it in Settings, TennoSc
 /// What the player is told when the TennoScope inside MyOrbiter is gone from where it was installed.
 pub fn missing_message(path: &Path) -> String {
     format!(
-        "The TennoScope inside MyOrbiter is missing: {}. An antivirus may have removed it. Restore it from the antivirus's quarantine or allow it, then reopen MyOrbiter, or reinstall MyOrbiter.",
+        "The TennoScope inside MyOrbiter is missing: {}. An antivirus may have removed it. Restore it from the antivirus's quarantine or allow it, or reinstall MyOrbiter.",
         path.display()
     )
+}
+
+/// What the player is told when the program chosen in Settings can't be started any more (`why`,
+/// from `check_custom`: most likely it was removed or moved while MyOrbiter ran).
+fn chosen_gone_message(why: &str) -> String {
+    format!("The TennoScope chosen in Settings can't be started: {why}. Choose it again in Settings, TennoScope, Program, or press Find it there to use the one MyOrbiter finds.")
+}
+
+/// What a request to a running TennoScope gets when MyOrbiter has no program to pass it on with (a
+/// request is passed on by starting the program again): say a TennoScope the player started runs
+/// while the copy inside MyOrbiter is missing (`missing`).
+fn ask_without_program(missing: Option<&Path>) -> String {
+    let gone = missing.map(|p| format!(" (the one inside MyOrbiter is missing: {})", p.display())).unwrap_or_default();
+    format!("TennoScope is running, but MyOrbiter passes requests to it by starting its program, and has none to start{gone}. Choose the TennoScope you run in Settings, TennoScope, Program.")
+}
+
+/// Whether a hand-off process still up after `HAND_OFF` is TennoScope now (the one it was meant for
+/// closed, so it carries on as TennoScope itself): only when no other TennoScope runs. Beside
+/// another one (the player's own) it is still handing its request over, however slowly.
+fn kept_after_hand_off(child: u32, live: &[u32]) -> bool {
+    live.iter().all(|&p| p == child)
 }
 
 /// The expected copy inside MyOrbiter when it is gone: the file isn't there but its folder is (the
@@ -271,6 +325,10 @@ pub struct Status {
     pub supported: bool,
     pub running: bool,
     pub started_by_myorbiter: bool,
+    /// The TennoScope MyOrbiter started is the copy inside it (as it was started).
+    pub started_bundled: bool,
+    /// The program chosen in Settings was dropped as MyOrbiter opened, and why (the player's words).
+    pub custom_dropped: Option<String>,
     /// What a patched TennoScope last reported (health, account, access setup), while fresh.
     pub report: Option<serde_json::Value>,
     /// Why there is no report, when there isn't one (`NoReport::code`), so the page can say it.
@@ -282,12 +340,14 @@ pub struct Status {
 /// See `Relaunch`.
 #[derive(Debug, Serialize, Default)]
 pub struct Restart {
-    /// Starts in a row that each ended within two minutes.
+    /// Starts in a row that each failed or ended within two minutes.
     pub tries: u32,
     /// Too many of those: MyOrbiter starts it again only when the player does.
     pub gave_up: bool,
     /// The wait before the next start, when there is one.
     pub retry_in_ms: Option<u64>,
+    /// Why the last start failed (the system's words), while that is the latest end.
+    pub start_error: Option<String>,
 }
 
 /// A patched TennoScope writes its state here every few seconds.
@@ -464,7 +524,7 @@ pub fn allowed_ask(arg: &str) -> bool {
 pub fn program_allowed(path: &Path) -> bool {
     let Some(name) = path.file_name().and_then(|n| n.to_str()) else { return false };
     let lower = name.to_ascii_lowercase();
-    lower == "tennoscope" || lower == "tennoscope.exe" || (lower.starts_with("tennoscope") && lower.ends_with(".appimage"))
+    tennoscope_name(name) || (lower.starts_with("tennoscope") && lower.ends_with(".appimage"))
 }
 
 /// The path from Settings as MyOrbiter will use it, if it may: `~/` expanded, absolute, an existing
@@ -537,7 +597,7 @@ pub fn running_in(proc_root: &Path) -> Vec<u32> {
         .filter_map(|e| e.file_name().to_str()?.parse::<u32>().ok())
         .filter(|pid| {
             let dir = proc_root.join(pid.to_string());
-            fs::read_to_string(dir.join("comm")).is_ok_and(|c| c.trim() == PROCESS) && !exited(&dir)
+            fs::read_to_string(dir.join("comm")).is_ok_and(|c| tennoscope_name(c.trim())) && !exited(&dir)
         })
         .collect()
 }
@@ -598,7 +658,7 @@ fn running() -> Vec<u32> {
     let Some(sys) = processes() else { return Vec::new() };
     sys.processes()
         .values()
-        .filter(|p| p.name().eq_ignore_ascii_case(PROCESS))
+        .filter(|p| p.name().to_str().is_some_and(tennoscope_name))
         .map(|p| p.pid().as_u32())
         .collect()
 }
@@ -631,11 +691,13 @@ fn pid_file() -> Option<PathBuf> {
     None
 }
 
-fn remember(p: Option<Proc>) {
+/// Notes the TennoScope MyOrbiter keeps in the pid file (`bundled`: the copy inside MyOrbiter), or
+/// removes the file.
+fn remember(p: Option<Proc>, bundled: bool) {
     let Some(file) = pid_file() else { return };
     match p {
         Some(p) => {
-            let _ = crate::write_atomic(&file, format!("{} {}", p.pid, p.start).as_bytes(), true);
+            let _ = crate::write_atomic(&file, format!("{} {} {}", p.pid, p.start, u8::from(bundled)).as_bytes(), true);
         }
         None => {
             let _ = fs::remove_file(file);
@@ -646,6 +708,31 @@ fn remember(p: Option<Proc>) {
 fn parse_pid_file(text: &str) -> Option<Proc> {
     let mut it = text.split_whitespace();
     Some(Proc { pid: it.next()?.parse().ok()?, start: it.next()?.parse().ok()? })
+}
+
+/// The pid file's third field: the TennoScope noted is the copy inside MyOrbiter (absent from an
+/// older MyOrbiter's file: not known, so not said).
+fn pid_file_bundled(text: &str) -> bool {
+    text.split_whitespace().nth(2) == Some("1")
+}
+
+/// A process's name: `/proc/<pid>/comm` on Linux, the system's process table elsewhere.
+#[cfg(target_os = "linux")]
+fn name_of(pid: u32) -> Option<String> {
+    fs::read_to_string(format!("/proc/{pid}/comm")).ok().map(|n| n.trim().to_owned())
+}
+#[cfg(not(target_os = "linux"))]
+fn name_of(pid: u32) -> Option<String> {
+    let sys = processes()?;
+    sys.process(sysinfo::Pid::from_u32(pid))?.name().to_str().map(str::to_owned)
+}
+
+/// A TennoScope noted in the pid file may be taken over: the same process (pid and start time) and
+/// running under TennoScope's name, so a pid file that outlived a restart of the computer (a
+/// runtime folder under a temp folder that isn't cleared) never names some other process. An
+/// earlier MyOrbiter's TennoScope is long past its AppImage's launcher by now.
+fn adoptable(noted: Proc) -> bool {
+    alive(noted) && name_of(noted.pid).is_some_and(|n| tennoscope_name(&n))
 }
 
 #[cfg(unix)]
@@ -884,6 +971,10 @@ pub fn set_opaque_overlay(on: bool) {
 
 /// How long a second TennoScope has to pass its request over and exit.
 const HAND_OFF: Duration = Duration::from_secs(3);
+/// How long a hand-off still up beside another TennoScope is looked at (`watch_hand_off`).
+const HAND_OFF_WATCH: Duration = Duration::from_secs(120);
+/// What a request gets while `stop` is ending the TennoScope.
+const STOPPING: &str = "TennoScope is being stopped; try again once it has started again.";
 
 impl Companion {
     /// Notes where the TennoScope inside this build is expected (in its resource folder), kept even
@@ -915,9 +1006,14 @@ impl Companion {
         (path, !found && !chosen && self.bundled_gone().is_some())
     }
 
-    /// The error for no TennoScope found: the missing-copy message when the copy inside MyOrbiter
-    /// is gone and no program is chosen, else the one that points to Settings.
+    /// The error for no TennoScope found: why the program chosen in Settings can't be started
+    /// (it was removed or moved since), the missing-copy message when the copy inside MyOrbiter is
+    /// gone and no program is chosen, else the one that points to Settings.
     fn not_found(&self) -> String {
+        let chosen = lock(&self.custom).clone().filter(|c| !c.trim().is_empty());
+        if let Some(Err(why)) = chosen.as_deref().map(check_custom) {
+            return chosen_gone_message(&why);
+        }
         match self.bundled_gone() {
             Some(p) if self.bundled_view(false).1 => missing_message(&p),
             _ => NOT_FOUND.into(),
@@ -928,9 +1024,15 @@ impl Companion {
     /// after a choice in the native file dialog (`tennoscope_choose_program`). Nothing the page
     /// saves names it: older versions' `tennoscope.path` in the page's settings isn't taken over.
     pub fn load_custom(&self, file: PathBuf) {
-        let kept = fs::read_to_string(&file).ok().map(|text| text.trim().to_owned());
+        let kept = fs::read_to_string(&file).ok().map(|text| text.trim().to_owned()).filter(|k| !k.is_empty());
         // Checked again as it's read: only a program named like TennoScope, whatever the file says.
-        *lock(&self.custom) = kept.filter(|k| !k.is_empty() && check_custom(k).is_ok());
+        // One that isn't there any more is dropped, and the status says so (`custom_dropped`).
+        let dropped = kept.as_deref().and_then(|k| check_custom(k).err());
+        if let Some(why) = &dropped {
+            log::warn!(target: "myorbiter::tennoscope", "the program chosen in Settings can't be started, so MyOrbiter finds TennoScope itself: {why}");
+        }
+        *lock(&self.custom_dropped) = dropped;
+        *lock(&self.custom) = kept.filter(|k| check_custom(k).is_ok());
         *lock(&self.custom_file) = Some(file);
     }
 
@@ -949,6 +1051,7 @@ impl Companion {
         // A different program starts over: what the last one did says nothing about it.
         lock(&self.relaunch).reset();
         *lock(&self.custom) = value;
+        *lock(&self.custom_dropped) = None;
         Ok(())
     }
 
@@ -963,18 +1066,20 @@ impl Companion {
     /// Picks up a TennoScope an earlier MyOrbiter started (say MyOrbiter was closed from the terminal).
     /// Only if it is still that same process: a pid reused by something else is never adopted.
     pub fn adopt(&self) {
-        let Some(noted) = pid_file().and_then(|f| fs::read_to_string(f).ok()).and_then(|t| parse_pid_file(&t)) else {
-            remember(None);
+        let text = pid_file().and_then(|f| fs::read_to_string(f).ok()).unwrap_or_default();
+        let Some(noted) = parse_pid_file(&text) else {
+            remember(None, false);
             return;
         };
-        if alive(noted) {
+        if adoptable(noted) {
             log::info!(target: "myorbiter::tennoscope", "adopted the TennoScope an earlier MyOrbiter started (pid {})", noted.pid);
             *lock(&self.started) = Some(noted);
+            self.started_bundled.store(pid_file_bundled(&text), Ordering::SeqCst);
             // Its real start time isn't known; it ran before this MyOrbiter did, so it counts as steady.
             let now = Instant::now();
             lock(&self.relaunch).running(noted.pid, now.checked_sub(STEADY).unwrap_or(now));
         } else {
-            remember(None);
+            remember(None, false);
         }
     }
 
@@ -983,7 +1088,7 @@ impl Companion {
         let mut started = lock(&self.started);
         if let Some(p) = started.filter(|p| !alive(*p)) {
             *started = None;
-            remember(None);
+            remember(None, false);
             // One MyOrbiter didn't start itself (adopted, or a hand-off that became TennoScope) has
             // no thread waiting for it: its end is noticed here.
             let ended = lock(&self.relaunch).exited(p.pid, Instant::now());
@@ -1013,6 +1118,8 @@ impl Companion {
             // The one MyOrbiter just started counts while it's still turning into TennoScope.
             running,
             started_by_myorbiter: started.is_some(),
+            started_bundled: started.is_some() && self.started_bundled.load(Ordering::SeqCst),
+            custom_dropped: lock(&self.custom_dropped).clone(),
             no_report: report.as_ref().err().map(NoReport::code),
             report: report.ok(),
             restart: lock(&self.relaunch).view(Instant::now()),
@@ -1022,14 +1129,14 @@ impl Companion {
     /// Starts TennoScope in the background unless one is already running. Without `force` (the page's
     /// routine check every 15 s) it doesn't start one while MyOrbiter waits out a restart, or once
     /// the TennoScope has ended `MAX_TRIES` times in a row (see `Relaunch`); `force` (the player
-    /// pressed Start) starts it whatever came before, and starts the count over.
+    /// pressed Start) starts it whatever came before, and starts the count over. It waits for a
+    /// `stop` under way (the same lock), so nothing starts while `stop` waits for the old one to go.
     pub fn start(&self, force: bool) -> Result<Status, String> {
         let _one_at_a_time = lock(&self.starting);
         if !SUPPORTED {
             return Err("TennoScope doesn't run on macOS.".into());
         }
-        let ours = lock(&self.started).is_some_and(alive);
-        if running().is_empty() && !ours {
+        if !self.any_running() {
             {
                 let mut relaunch = lock(&self.relaunch);
                 if force {
@@ -1040,59 +1147,86 @@ impl Companion {
                 }
             }
             let (bin, bundled) = self.binary().ok_or_else(|| self.not_found())?;
-            let mut child = match launch(&bin, bundled).arg("--background").spawn() {
-                Ok(child) => child,
-                Err(e) => {
-                    log::error!(target: "myorbiter::tennoscope", "couldn't start {}: {e}", bin.display());
-                    let (tries, next) = lock(&self.relaunch).failed(Instant::now());
-                    log_end("TennoScope didn't start", tries, &next);
-                    return Err(format!("Couldn't start {}: {e}", bin.display()));
-                }
-            };
-            let pid = child.id();
-            log::info!(target: "myorbiter::tennoscope", "started {}{} (pid {pid})", bin.display(), if bundled { ", the one inside MyOrbiter" } else { "" });
-            #[cfg(windows)]
-            win::end_with_myorbiter(&mut child);
-            lock(&self.relaunch).running(pid, Instant::now());
-            let started = proc_of(pid);
-            *lock(&self.started) = started;
-            remember(started);
-            // Waited for in the background, so it never lingers as a zombie, and so how it ended
-            // (a code, or the signal that ended it) is in the log.
-            let slot = Arc::clone(&self.started);
-            let relaunch = Arc::clone(&self.relaunch);
-            std::thread::spawn(move || {
-                let how = match child.wait() {
-                    Ok(status) => describe_exit(status.code(), signal_of(&status)),
-                    Err(e) => format!("couldn't be waited for ({e})"),
-                };
-                let ended = lock(&relaunch).exited(pid, Instant::now());
-                {
-                    let mut slot = lock(&slot);
-                    if slot.is_some_and(|p| p.pid == pid) {
-                        *slot = None;
-                        remember(None);
-                    }
-                }
-                match ended {
-                    Some((ran, tries, next)) => log_end(&format!("TennoScope (pid {pid}) {how} after {} s, and MyOrbiter hadn't stopped it", ran.as_secs()), tries, &next),
-                    None => log::info!(target: "myorbiter::tennoscope", "TennoScope (pid {pid}) {how}"),
-                }
-            });
+            self.spawn_tracked(&bin, bundled, true)?;
         }
         Ok(self.status())
     }
 
-    /// Opens TennoScope's own window: a running TennoScope raises it, otherwise it starts normally.
+    /// A TennoScope runs: one by its name, or the one MyOrbiter started (an AppImage takes a moment
+    /// to carry TennoScope's name).
+    fn any_running(&self) -> bool {
+        !running().is_empty() || lock(&self.started).is_some_and(alive)
+    }
+
+    /// Starts TennoScope as the one MyOrbiter keeps: noted (and its pid file written), in the job on
+    /// Windows, closed when MyOrbiter closes, and waited for so how it ended is counted
+    /// (`Relaunch`). `background`: with `--background`, else with its window. Called with
+    /// `starting` held.
+    fn spawn_tracked(&self, bin: &Path, bundled: bool, background: bool) -> Result<(), String> {
+        let mut cmd = launch(bin, bundled);
+        if background {
+            cmd.arg("--background");
+        }
+        let mut child = match cmd.spawn() {
+            Ok(child) => child,
+            Err(e) => {
+                log::error!(target: "myorbiter::tennoscope", "couldn't start {}: {e}", bin.display());
+                let why = format!("Couldn't start {}: {e}", bin.display());
+                let (tries, next) = lock(&self.relaunch).failed(why.clone(), Instant::now());
+                log_end("TennoScope didn't start", tries, &next);
+                return Err(why);
+            }
+        };
+        let pid = child.id();
+        log::info!(target: "myorbiter::tennoscope", "started {}{}{} (pid {pid})", bin.display(), if bundled { ", the one inside MyOrbiter" } else { "" }, if background { "" } else { ", with its window" });
+        #[cfg(windows)]
+        win::end_with_myorbiter(&mut child);
+        lock(&self.relaunch).running(pid, Instant::now());
+        let started = proc_of(pid);
+        *lock(&self.started) = started;
+        self.started_bundled.store(bundled, Ordering::SeqCst);
+        remember(started, bundled);
+        // Waited for in the background, so it never lingers as a zombie, and so how it ended
+        // (a code, or the signal that ended it) is in the log.
+        let slot = Arc::clone(&self.started);
+        let relaunch = Arc::clone(&self.relaunch);
+        std::thread::spawn(move || {
+            let how = match child.wait() {
+                Ok(status) => describe_exit(status.code(), signal_of(&status)),
+                Err(e) => format!("couldn't be waited for ({e})"),
+            };
+            let ended = lock(&relaunch).exited(pid, Instant::now());
+            {
+                let mut slot = lock(&slot);
+                if slot.is_some_and(|p| p.pid == pid) {
+                    *slot = None;
+                    remember(None, false);
+                }
+            }
+            match ended {
+                Some((ran, tries, next)) => log_end(&format!("TennoScope (pid {pid}) {how} after {} s, and MyOrbiter hadn't stopped it", ran.as_secs()), tries, &next),
+                None => log::info!(target: "myorbiter::tennoscope", "TennoScope (pid {pid}) {how}"),
+            }
+        });
+        Ok(())
+    }
+
+    /// Opens TennoScope's own window: a running TennoScope raises it (the process started for that
+    /// hands over and exits); with none running, TennoScope starts with its window as the one
+    /// MyOrbiter keeps, as Start would, so it too closes with MyOrbiter.
     pub fn show(&self) -> Result<(), String> {
+        let _one_at_a_time = lock(&self.starting);
         let (bin, bundled) = self.binary().ok_or_else(|| self.not_found())?;
         log::info!(target: "myorbiter::tennoscope", "asked to open TennoScope's window");
-        let mut child = launch(&bin, bundled)
+        if !self.any_running() {
+            // The player asked for it: what came before says nothing about this start.
+            lock(&self.relaunch).reset();
+            return self.spawn_tracked(&bin, bundled, false);
+        }
+        let child = launch(&bin, bundled)
             .spawn()
             .map_err(|e| format!("Couldn't start {}: {e}", bin.display()))?;
-        // Either it hands over to the running TennoScope and exits at once, or it is TennoScope;
-        // collect it whenever it exits.
-        std::thread::spawn(move || child.wait());
+        self.watch_hand_off(child, bundled);
         Ok(())
     }
 
@@ -1102,48 +1236,86 @@ impl Companion {
         if !allowed_ask(arg) {
             return Err(format!("Unknown request {arg}"));
         }
-        if running().is_empty() {
+        // While `stop` ends the TennoScope, a hand-off would find it gone and carry on as a new one:
+        // refused at once rather than waiting out `stop` (which holds the start lock).
+        if self.stopping.load(Ordering::SeqCst) {
+            return Err(STOPPING.into());
+        }
+        // With the start lock, so `stop` can't begin between the look and the hand-off.
+        let _one_at_a_time = lock(&self.starting);
+        if !self.any_running() {
             return Err("TennoScope isn't running.".into());
         }
-        let (bin, bundled) = self.binary().ok_or_else(|| self.not_found())?;
-        let mut child = launch(&bin, bundled)
+        let (bin, bundled) = self.binary().ok_or_else(|| ask_without_program(self.bundled_gone().as_deref()))?;
+        let child = launch(&bin, bundled)
             .arg(arg)
             .spawn()
             .map_err(|e| format!("Couldn't reach TennoScope: {e}"))?;
-        // In the job too: if it becomes TennoScope (below), it is one MyOrbiter started.
-        #[cfg(windows)]
-        win::end_with_myorbiter(&mut child);
-        // Normally it hands the request over and exits at once. If the TennoScope it was meant
-        // for closed in the meantime, it becomes TennoScope itself (hidden, carrying out the
-        // request): then it's one MyOrbiter started, and MyOrbiter closes it like the first.
         log::info!(target: "myorbiter::tennoscope", "asked {arg}");
-        let started = Arc::clone(&self.started);
-        let relaunch = Arc::clone(&self.relaunch);
-        std::thread::spawn(move || {
-            let deadline = std::time::Instant::now() + HAND_OFF;
-            while std::time::Instant::now() < deadline {
-                if !matches!(child.try_wait(), Ok(None)) {
-                    return;
-                }
-                std::thread::sleep(Duration::from_millis(100));
-            }
-            if let Some(p) = proc_of(child.id()) {
-                let mut slot = lock(&started);
-                if !slot.is_some_and(alive) {
-                    *slot = Some(p);
-                    remember(Some(p));
-                    lock(&relaunch).running(p.pid, Instant::now());
-                    log::info!(target: "myorbiter::tennoscope", "the TennoScope started to pass on a request stayed up: it is the one MyOrbiter keeps (pid {})", p.pid);
-                }
-            }
-            let _ = child.wait();
-        });
+        self.watch_hand_off(child, bundled);
         Ok(())
     }
 
+    /// Waits for a process started to pass something to the running TennoScope. Normally it hands
+    /// it over and exits at once. If the TennoScope it was meant for closed in the meantime, it
+    /// becomes TennoScope itself (hidden, carrying out the request): then it's one MyOrbiter
+    /// started, and MyOrbiter closes it like the first. Still up after `HAND_OFF` beside another
+    /// TennoScope, it is still handing over (`kept_after_hand_off`): looked at again each second
+    /// until it exits or the other one has closed, for `HAND_OFF_WATCH` at most, and then only
+    /// waited for. Never kept while `stop` is under way (its pid file would be removed as `stop`
+    /// ends): looked at again once `stop` is done.
+    fn watch_hand_off(&self, mut child: std::process::Child, bundled: bool) {
+        // In the job too: if it becomes TennoScope, it is one MyOrbiter started.
+        #[cfg(windows)]
+        win::end_with_myorbiter(&mut child);
+        let started = Arc::clone(&self.started);
+        let started_bundled = Arc::clone(&self.started_bundled);
+        let stopping = Arc::clone(&self.stopping);
+        let relaunch = Arc::clone(&self.relaunch);
+        std::thread::spawn(move || {
+            let me = child.id();
+            let began = Instant::now();
+            loop {
+                if !matches!(child.try_wait(), Ok(None)) {
+                    return;
+                }
+                let now = Instant::now();
+                let after = now.saturating_duration_since(began);
+                if after >= HAND_OFF_WATCH {
+                    log::info!(target: "myorbiter::tennoscope", "a TennoScope started to pass on a request is still up beside another after {} s; MyOrbiter doesn't keep it", after.as_secs());
+                    break;
+                }
+                if after >= HAND_OFF && kept_after_hand_off(me, &running()) {
+                    if let Some(p) = proc_of(me) {
+                        // Under the slot's lock: `stop` sets `stopping` before it takes the slot.
+                        let mut slot = lock(&started);
+                        if !stopping.load(Ordering::SeqCst) {
+                            if !slot.is_some_and(alive) {
+                                *slot = Some(p);
+                                started_bundled.store(bundled, Ordering::SeqCst);
+                                remember(Some(p), bundled);
+                                lock(&relaunch).running(p.pid, Instant::now());
+                                log::info!(target: "myorbiter::tennoscope", "the TennoScope started to pass on a request stayed up: it is the one MyOrbiter keeps (pid {})", p.pid);
+                            }
+                            break;
+                        }
+                    }
+                }
+                std::thread::sleep(Duration::from_millis(if after < HAND_OFF { 100 } else { 1000 }));
+            }
+            let _ = child.wait();
+        });
+    }
+
     /// Stops the TennoScope MyOrbiter started (and only that one): SIGTERM on Unix, so it can quit
-    /// cleanly; on Windows `TerminateProcess`, a hard stop as `taskkill /F` was before.
+    /// cleanly; on Windows `TerminateProcess`, a hard stop as `taskkill /F` was before. It holds the
+    /// start lock, so no start, window or request begins while it waits for the old one to go, and
+    /// `stopping` holds requests and hand-offs off until it returns. One still running after
+    /// `STOP_WAIT` stays noted, pid file and all: the next MyOrbiter adopts it and closes it then,
+    /// and a later `stop` here asks it again without waiting again.
     pub fn stop(&self) {
+        let _one_at_a_time = lock(&self.starting);
+        let _stopping = Flag::raise(&self.stopping);
         // Before anything else: its end from here on is MyOrbiter's doing, not one to count.
         lock(&self.relaunch).stopped();
         let Some(p) = lock(&self.started).take() else { return };
@@ -1153,15 +1325,40 @@ impl Companion {
             // Asking isn't the same as it being gone: on Windows the process ends a moment after
             // TerminateProcess returns, and until then its files are locked. The installer that
             // runs right after this (updates.rs) would stop on "can't write tennoscope.exe".
-            let until = std::time::Instant::now() + STOP_WAIT;
+            let waited = *lock(&self.wont_stop) == Some(p);
+            let until = std::time::Instant::now() + if waited { Duration::ZERO } else { STOP_WAIT };
             while alive(p) && std::time::Instant::now() < until {
                 std::thread::sleep(std::time::Duration::from_millis(50));
             }
             if alive(p) {
-                log::warn!(target: "myorbiter::tennoscope", "TennoScope was still running {} s after being asked to stop", STOP_WAIT.as_secs());
+                if !waited {
+                    log::warn!(target: "myorbiter::tennoscope", "TennoScope (pid {}) was still running {} s after being asked to stop; it stays noted, so the next MyOrbiter closes it", p.pid, STOP_WAIT.as_secs());
+                }
+                *lock(&self.wont_stop) = Some(p);
+                let mut slot = lock(&self.started);
+                if slot.is_none() {
+                    *slot = Some(p);
+                }
+                return;
             }
         }
-        remember(None);
+        remember(None, false);
+    }
+}
+
+/// Raised while it lives, lowered when it is dropped (however the function holding it returns).
+struct Flag<'a>(&'a AtomicBool);
+
+impl<'a> Flag<'a> {
+    fn raise(flag: &'a AtomicBool) -> Self {
+        flag.store(true, Ordering::SeqCst);
+        Flag(flag)
+    }
+}
+
+impl Drop for Flag<'_> {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::SeqCst);
     }
 }
 
@@ -1209,11 +1406,51 @@ mod tests {
         for round in 0..10u32 {
             let at = t0 + secs(u64::from(round) * 4000);
             r.running(round, at);
-            // An hour of running, then it ends by itself: restarted after the first wait, always.
+            // An hour of running, then it ends by itself: restarted after the first wait, always,
+            // and not one of the quick ends in a row.
             let (_, tries, next) = r.exited(round, at + secs(3600)).unwrap();
-            assert_eq!((tries, next), (1, Next::After(secs(15))), "round {round}");
+            assert_eq!((tries, next), (0, Next::After(secs(15))), "round {round}");
         }
         assert!(!r.view(t0 + secs(100_000)).gave_up);
+    }
+
+    #[test]
+    fn after_a_run_that_lasted_it_takes_four_quick_ends_to_give_up() {
+        let t0 = Instant::now();
+        let mut r = Relaunch::default();
+        r.running(1, t0);
+        assert_eq!(r.exited(1, t0 + secs(3600)).map(|(_, t, n)| (t, n)), Some((0, Next::After(secs(15)))));
+        // Then the start keeps failing (a game update broke it): four quick ends, as the words say.
+        let mut at = t0 + secs(3620);
+        for (pid, want) in [(2, Next::After(secs(15))), (3, Next::After(secs(30))), (4, Next::After(secs(60)))] {
+            r.running(pid, at);
+            let (_, tries, next) = r.exited(pid, at + secs(1)).unwrap();
+            assert_eq!(next, want, "try {tries}");
+            assert!(!r.view(at).gave_up);
+            at += secs(100);
+        }
+        r.running(5, at);
+        assert_eq!(r.exited(5, at + secs(1)).map(|(_, t, n)| (t, n)), Some((MAX_TRIES, Next::GiveUp)));
+    }
+
+    #[test]
+    fn a_start_that_fails_keeps_its_cause_until_a_run_or_start() {
+        let t0 = Instant::now();
+        let mut r = Relaunch::default();
+        let why = "Couldn't start /opt/tennoscope: Operation did not complete successfully because the file contains a virus (os error 225)";
+        for n in 1..=MAX_TRIES {
+            let (tries, _) = r.failed(why.into(), t0 + secs(u64::from(n)));
+            assert_eq!(tries, n);
+        }
+        let view = r.view(t0 + secs(10));
+        assert!(view.gave_up);
+        assert_eq!(view.start_error.as_deref(), Some(why), "given up, the cause is still there for the page");
+        // A run since clears it: its end is a crash, not this.
+        r.reset();
+        assert_eq!(r.view(t0).start_error, None, "Start pressed: a new count");
+        r.failed(why.into(), t0);
+        r.running(9, t0 + secs(20));
+        assert_eq!(r.view(t0).start_error, None);
     }
 
     #[test]
@@ -1229,7 +1466,7 @@ mod tests {
         assert!(r.exited(8, t0 + secs(1)).is_none(), "the thread and the status check both see an end: once");
         assert!(r.exited(9, t0 + secs(1)).is_none(), "another process's end isn't this one's");
         // A start that fails counts like a run that ended at once.
-        let (tries, next) = r.failed(t0 + secs(2));
+        let (tries, next) = r.failed("no".into(), t0 + secs(2));
         assert_eq!((tries, next), (2, Next::After(secs(30))));
     }
 
@@ -1301,12 +1538,18 @@ mod tests {
     #[test]
     fn finds_processes_by_name() {
         let root = std::env::temp_dir().join(format!("myorbiter-proc-{}", std::process::id()));
-        for (pid, comm, state) in [("101", "tennoscope\n", "S"), ("102", "myorbiter\n", "S"), ("103", "tennoscope\n", "Z"), ("self", "x\n", "R")] {
+        // A chosen program may be named TennoScope (any case): seen running as it is accepted.
+        for (pid, comm, state) in [("101", "tennoscope\n", "S"), ("102", "myorbiter\n", "S"), ("103", "tennoscope\n", "Z"), ("104", "TennoScope\n", "S"), ("105", "tennoscope-evil\n", "S"), ("self", "x\n", "R")] {
             fs::create_dir_all(root.join(pid)).unwrap();
             fs::write(root.join(pid).join("comm"), comm).unwrap();
             fs::write(root.join(pid).join("stat"), format!("{pid} (tenno scope) {state} 1 2 3")).unwrap();
         }
-        assert_eq!(running_in(&root), vec![101]);
+        let mut found = running_in(&root);
+        found.sort_unstable();
+        assert_eq!(found, vec![101, 104]);
+        for name in ["tennoscope", "TennoScope", "TENNOSCOPE.EXE"] {
+            assert!(tennoscope_name(name) && program_allowed(&Path::new("/x").join(name)), "{name}");
+        }
         assert!(running_in(Path::new("/nonexistent")).is_empty());
         fs::remove_dir_all(&root).unwrap();
     }
@@ -1472,9 +1715,9 @@ mod tests {
         assert!(!said.contains("Choose it in Settings"), "{said}");
         assert_eq!(c.bundled_view(false), (Some(expected.display().to_string()), true));
         assert_eq!(c.bundled_view(true), (Some(expected.display().to_string()), false), "another TennoScope was found: nothing is missing");
-        // A path chosen in Settings that stopped working is the player's own to fix: the old message.
+        // A path chosen in Settings that stopped working is the player's own to fix: said as that.
         *lock(&c.custom) = Some("/definitely/not/here/tennoscope".into());
-        assert_eq!(c.not_found(), NOT_FOUND);
+        assert_eq!(c.not_found(), chosen_gone_message("/definitely/not/here/tennoscope: there's no such file"));
         assert!(!c.bundled_view(false).1);
         *lock(&c.custom) = None;
         // Restored while MyOrbiter runs: found with no new set_bundled call, and no longer missing.
@@ -1493,7 +1736,7 @@ mod tests {
 
     #[test]
     fn only_tennoscope_names_may_start() {
-        for ok in ["/opt/tennoscope", "/x/tennoscope.exe", "/x/TennoScope.exe", "/x/TennoScope_0.14.0_amd64.AppImage", "/x/tennoscope.appimage"] {
+        for ok in ["/opt/tennoscope", "/x/TennoScope", "/x/tennoscope.exe", "/x/TennoScope.exe", "/x/TennoScope_0.14.0_amd64.AppImage", "/x/tennoscope.appimage"] {
             assert!(program_allowed(Path::new(ok)), "{ok}");
         }
         for no in ["/bin/sh", "/x/tennoscope.sh", "/x/tennoscope-evil", "/x/not-tennoscope", "/x/TennoScope.AppImage.sh", "/x/", "tennoscope/.."] {
@@ -1571,5 +1814,299 @@ mod tests {
         assert_eq!(envs.get("MYORBITER_TEST_DIRS"), Some(&Some("/usr/share:/usr/local/share".into())));
         assert_eq!(envs.get("MYORBITER_TEST_ONLY"), Some(&None));
         assert_eq!(envs.get("ORBITER_BUNDLED"), Some(&Some("1".into())));
+    }
+
+    /// A stand-in TennoScope for the tests below, in a folder of its own: a shell script named as
+    /// TennoScope that notes its arguments and then runs `body`.
+    #[cfg(target_os = "linux")]
+    fn stand_in(tag: &str, body: &str) -> (PathBuf, PathBuf, PathBuf) {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("myorbiter-{tag}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let marker = dir.join("starts");
+        let program = dir.join(PROCESS);
+        fs::write(&program, format!("#!/bin/sh\necho \"start $@\" >> '{}'\n{body}\n", marker.display())).unwrap();
+        fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).unwrap();
+        (dir, program, marker)
+    }
+
+    /// A process of the test's own that outlives a SIGTERM (it ignores it), for `bounded` seconds
+    /// at most; the test kills it by the pid it got.
+    #[cfg(target_os = "linux")]
+    fn stubborn(bounded: u32) -> (std::process::Child, Proc) {
+        let child = Command::new("sh").args(["-c", &format!("trap '' TERM; exec sleep {bounded}")]).spawn().unwrap();
+        // The shell has set the trap once it is `sleep`.
+        let until = Instant::now() + Duration::from_secs(5);
+        while fs::read_to_string(format!("/proc/{}/comm", child.id())).map_or(true, |c| c.trim() != "sleep") && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let p = proc_of(child.id()).unwrap();
+        (child, p)
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_program_that_can_not_be_started_says_why_after_giving_up() {
+        use std::os::unix::fs::PermissionsExt;
+        let _env = crate::TEST_ENV.lock().unwrap_or_else(|e| e.into_inner());
+        let (dir, program, _) = stand_in("blocked", "exit 0");
+        let c = Companion::default();
+        lock(&c.relaunch).first = Duration::from_millis(10);
+        c.set_custom(Some(&program.display().to_string())).unwrap();
+        // Blocked as an antivirus or a wrong permission would: the file is there, it won't run.
+        fs::set_permissions(&program, fs::Permissions::from_mode(0o644)).unwrap();
+        let mut checks = 0;
+        while !c.status().restart.gave_up && checks < 200 {
+            let _ = c.start(false);
+            std::thread::sleep(Duration::from_millis(15));
+            checks += 1;
+        }
+        let restart = c.status().restart;
+        assert!(restart.gave_up);
+        let why = restart.start_error.expect("the cause is kept");
+        assert!(why.starts_with(&format!("Couldn't start {}: ", program.display())) && why.contains("os error 13"), "{why}");
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_slow_hand_off_beside_another_tennoscope_is_not_taken_for_one() {
+        assert!(kept_after_hand_off(50, &[]), "nothing else runs: it is TennoScope now");
+        assert!(kept_after_hand_off(50, &[50]), "it is the only one, under TennoScope's name");
+        assert!(!kept_after_hand_off(50, &[40]), "the player's own runs: still handing over");
+        assert!(!kept_after_hand_off(50, &[40, 50]));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_request_reaches_the_one_just_started_and_says_why_without_a_program() {
+        let _env = crate::TEST_ENV.lock().unwrap_or_else(|e| e.into_inner());
+        let (dir, program, marker) = stand_in("ask", "exit 0");
+        let c = Companion::default();
+        assert_eq!(c.ask("--sync"), Err("TennoScope isn't running.".into()));
+        // One MyOrbiter just started, not yet under TennoScope's name (an AppImage mounting).
+        let (mut child, p) = stubborn(20);
+        *lock(&c.started) = Some(p);
+        c.set_custom(Some(&program.display().to_string())).unwrap();
+        c.ask("--sync").unwrap();
+        let until = Instant::now() + Duration::from_secs(5);
+        while !fs::read_to_string(&marker).is_ok_and(|t| t.contains("start --sync")) && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert_eq!(fs::read_to_string(&marker).unwrap().trim(), "start --sync");
+        // No program to pass it on with (the chosen one gone, so nothing else is looked for), and the
+        // copy inside MyOrbiter gone: said as that.
+        *lock(&c.custom) = Some("/definitely/not/here/tennoscope".into());
+        let expected = dir.join("tennoscope-bundled").join(PROCESS);
+        fs::create_dir_all(expected.parent().unwrap()).unwrap();
+        c.set_bundled(Some(expected.clone()));
+        let said = c.ask("--sync").unwrap_err();
+        assert_eq!(said, ask_without_program(Some(&expected)));
+        assert!(said.contains("TennoScope is running") && said.contains(expected.to_str().unwrap()) && said.contains("Settings, TennoScope, Program"), "{said}");
+        assert!(!ask_without_program(None).contains("missing"));
+        *lock(&c.started) = None;
+        child.kill().unwrap();
+        child.wait().unwrap();
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn open_its_window_with_none_running_starts_one_myorbiter_keeps() {
+        let _env = crate::TEST_ENV.lock().unwrap_or_else(|e| e.into_inner());
+        let (dir, program, marker) = stand_in("show", "exec sleep 20");
+        let c = Companion::default();
+        c.set_custom(Some(&program.display().to_string())).unwrap();
+        c.show().unwrap();
+        let until = Instant::now() + Duration::from_secs(5);
+        while !marker.exists() && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let status = c.status();
+        assert!(status.running && status.started_by_myorbiter, "noted as MyOrbiter's, so it closes with MyOrbiter");
+        assert_eq!(fs::read_to_string(&marker).unwrap().trim(), "start", "with its window: no --background");
+        c.stop();
+        assert!(!c.status().running);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Waits until `stop` (on another thread) has begun: it raises `stopping` holding the start lock.
+    fn until_stopping(c: &Companion) {
+        let until = Instant::now() + Duration::from_secs(5);
+        while !c.stopping.load(Ordering::SeqCst) && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        assert!(c.stopping.load(Ordering::SeqCst), "stop began");
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_start_during_stop_waits_for_it_then_starts_one_noted() {
+        let _env = crate::TEST_ENV.lock().unwrap_or_else(|e| e.into_inner());
+        let (dir, program, marker) = stand_in("stop-start", "exec sleep 20");
+        let c = Arc::new(Companion::default());
+        c.set_custom(Some(&program.display().to_string())).unwrap();
+        // The TennoScope being stopped takes its time to go (it ignores SIGTERM until killed below).
+        let (mut old, p) = stubborn(20);
+        *lock(&c.started) = Some(p);
+        let stopping = {
+            let c = Arc::clone(&c);
+            std::thread::spawn(move || c.stop())
+        };
+        until_stopping(&c);
+        // Start pressed while stop waits: no TennoScope is running by name (none in tests) and the
+        // slot is empty, so only the lock holds it back.
+        let starting = {
+            let c = Arc::clone(&c);
+            std::thread::spawn(move || c.start(true).map(|s| s.started_by_myorbiter))
+        };
+        std::thread::sleep(Duration::from_millis(500));
+        assert!(!starting.is_finished() && !marker.exists(), "nothing starts during stop's wait");
+        // The old one goes: stop finishes, and only then the start runs, noting the new one.
+        old.kill().unwrap();
+        old.wait().unwrap();
+        stopping.join().unwrap();
+        assert_eq!(starting.join().unwrap(), Ok(true), "started after stop, and noted as MyOrbiter's");
+        // The stand-in writes its marker a moment after it is spawned.
+        let until = Instant::now() + Duration::from_secs(5);
+        while !marker.exists() && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(marker.exists());
+        let new = lock(&c.started).expect("noted");
+        assert_ne!(new, p);
+        assert!(!c.stopping.load(Ordering::SeqCst), "stop is over");
+        c.stop();
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_request_during_stop_is_refused_and_one_that_will_not_stop_stays_noted_without_a_second_wait() {
+        let _env = crate::TEST_ENV.lock().unwrap_or_else(|e| e.into_inner());
+        let (dir, program, marker) = stand_in("stop-ask", "exit 0");
+        let c = Arc::new(Companion::default());
+        c.set_custom(Some(&program.display().to_string())).unwrap();
+        let (mut old, p) = stubborn(30);
+        *lock(&c.started) = Some(p);
+        let stopping = {
+            let c = Arc::clone(&c);
+            std::thread::spawn(move || c.stop())
+        };
+        until_stopping(&c);
+        // An automatic Sync while stop waits: refused in plain words, nothing started to pass it on.
+        assert_eq!(c.ask("--sync"), Err(STOPPING.into()));
+        assert!(!marker.exists());
+        stopping.join().unwrap();
+        assert_eq!(*lock(&c.started), Some(p), "still running after the wait: kept, to be closed later");
+        assert!(!c.stopping.load(Ordering::SeqCst), "lowered when stop returns, whatever the outcome");
+        // Not a closing for good: MyOrbiter may stay open (an update's installer that didn't run).
+        c.ask("--sync").unwrap();
+        // Asked again, it isn't waited for again.
+        let t = Instant::now();
+        c.stop();
+        assert!(t.elapsed() < Duration::from_secs(1), "{:?}", t.elapsed());
+        assert_eq!(*lock(&c.started), Some(p));
+        *lock(&c.started) = None;
+        old.kill().unwrap();
+        old.wait().unwrap();
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_hand_off_is_not_kept_while_stop_is_under_way() {
+        let _env = crate::TEST_ENV.lock().unwrap_or_else(|e| e.into_inner());
+        let c = Companion::default();
+        // A hand-off that became TennoScope (nothing else runs, in tests) while a stop is under way.
+        c.stopping.store(true, Ordering::SeqCst);
+        let child = Command::new("sleep").arg("20").spawn().unwrap();
+        let pid = child.id();
+        c.watch_hand_off(child, true);
+        std::thread::sleep(HAND_OFF + Duration::from_millis(600));
+        assert_eq!(*lock(&c.started), None, "not kept during stop");
+        // Stop over: kept, as the copy inside MyOrbiter it was started as.
+        c.stopping.store(false, Ordering::SeqCst);
+        let until = Instant::now() + Duration::from_secs(5);
+        while lock(&c.started).is_none() && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert_eq!(lock(&c.started).map(|p| p.pid), Some(pid));
+        assert!(c.status().started_bundled);
+        c.stop();
+        assert_eq!(*lock(&c.started), None, "sleep ends on SIGTERM");
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn only_a_process_named_tennoscope_is_taken_over_from_a_pid_file() {
+        // Both processes are copies of the system's `sleep`, found on PATH (`/usr/bin/sleep` or
+        // `/bin/sleep`), in a temp folder of the test's own.
+        let sleep = ["/usr/bin/sleep", "/bin/sleep"].into_iter().map(Path::new).find(|p| p.is_file()).expect("a sleep program");
+        let dir = std::env::temp_dir().join(format!("myorbiter-adopt-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let plain = dir.join("sleep");
+        fs::copy(sleep, &plain).unwrap();
+        // Some other process with the noted pid and start time (a pid file that outlived a reboot).
+        let mut other = Command::new(&plain).arg("20").spawn().unwrap();
+        let p = proc_of(other.id()).unwrap();
+        assert!(alive(p) && !adoptable(p));
+        // A process named tennoscope: the same copy under that name.
+        let named = dir.join("tennoscope");
+        fs::copy(sleep, &named).unwrap();
+        // Named `sleep` to itself (a multi-call coreutils goes by it), `tennoscope` to the system.
+        let mut ts = std::os::unix::process::CommandExt::arg0(&mut Command::new(&named), "sleep").arg("20").spawn().unwrap();
+        let q = proc_of(ts.id()).unwrap();
+        assert!(adoptable(q));
+        assert!(!adoptable(Proc { pid: q.pid, start: q.start + 1 }), "another start time: a reused pid");
+        for c in [&mut other, &mut ts] {
+            c.kill().unwrap();
+            c.wait().unwrap();
+        }
+        fs::remove_dir_all(&dir).unwrap();
+        // Whether it was the copy inside MyOrbiter is kept in the file; an older file doesn't say.
+        assert!(pid_file_bundled("42 22 1") && !pid_file_bundled("42 22 0") && !pid_file_bundled("42 22"));
+    }
+
+    #[test]
+    fn a_chosen_program_dropped_as_myorbiter_opens_is_said_so() {
+        let dir = std::env::temp_dir().join(format!("myorbiter-dropped-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("tennoscope-program");
+        let gone = dir.join(PROCESS);
+        fs::write(&file, gone.display().to_string()).unwrap();
+        let c = Companion::default();
+        c.load_custom(file.clone());
+        let status = c.status();
+        assert_eq!(status.custom, None, "found by MyOrbiter meanwhile");
+        let why = status.custom_dropped.expect("said");
+        assert!(why.contains(gone.to_str().unwrap()) && why.contains("no such file"), "{why}");
+        // An empty file is no choice: nothing to say.
+        fs::write(&file, "").unwrap();
+        let c2 = Companion::default();
+        c2.load_custom(file.clone());
+        assert_eq!(c2.status().custom_dropped, None);
+        // A choice (or Find it) clears it.
+        c.set_custom(None).unwrap();
+        assert_eq!(c.status().custom_dropped, None);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_chosen_program_that_went_away_is_said_so() {
+        let dir = std::env::temp_dir().join(format!("myorbiter-chosen-gone-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let ts = dir.join(PROCESS);
+        fs::write(&ts, b"").unwrap();
+        let c = Companion::default();
+        c.set_custom(Some(&ts.display().to_string())).unwrap();
+        assert!(c.status().binary.is_some());
+        fs::remove_file(&ts).unwrap();
+        let status = c.status();
+        assert_eq!((status.binary, status.custom.as_deref()), (None, Some(ts.to_str().unwrap())), "the page says it missing from these");
+        let said = c.not_found();
+        assert!(said.starts_with("The TennoScope chosen in Settings can't be started") && said.contains(ts.to_str().unwrap()) && said.contains("Find it"), "{said}");
+        assert_eq!(c.start(false).unwrap_err(), said);
+        fs::remove_dir_all(&dir).unwrap();
     }
 }
