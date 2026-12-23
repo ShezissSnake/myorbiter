@@ -102,10 +102,10 @@
     "bytes": 27392
   },
   "first-run-1.webp": {
-    "hash": "cf6b7d5bbc83f46f",
-    "w": 672,
-    "h": 608,
-    "bytes": 57478
+    "hash": "526a920675137f92",
+    "w": 622,
+    "h": 576,
+    "bytes": 58002
   },
   "first-run-2.webp": {
     "hash": "11b34c82a0e147be",
@@ -117,7 +117,7 @@
     "hash": "6ff5047ea1f2d93a",
     "w": 865,
     "h": 548,
-    "bytes": 40168
+    "bytes": 39590
   },
   "foundry-1.webp": {
     "hash": "ef5765ca3f98c63e",
@@ -146,8 +146,8 @@
   "home-1.webp": {
     "hash": "f2a69b53b08c8237",
     "w": 989,
-    "h": 241,
-    "bytes": 18476
+    "h": 271,
+    "bytes": 22360
   },
   "home-2.webp": {
     "hash": "63d3963a3c3d5b96",

@@ -354,10 +354,11 @@ const FIRST_RUN: Walkthrough = {
       shot: {
         open: "home",
         startup: "first-run",
-        part: FIRST_Q,
+        // From the question down: with the welcome above it the picture is over its size limit.
+        part: `${FIRST_Q} h3, ${FIRST_Q} footer`,
         marks: [
-          { at: `${FIRST_Q} footer button:nth-child(1)`, is: "n", n: 1, from: "bottom" },
-          { at: `${FIRST_Q} footer button:nth-child(2)`, is: "n", n: 2, from: "bottom" },
+          { at: `${FIRST_Q} footer .choice button`, is: "n", n: 1, from: "right" },
+          { at: `${FIRST_Q} footer .fullchoice > button`, is: "n", n: 2, from: "right" },
         ],
       },
     },
