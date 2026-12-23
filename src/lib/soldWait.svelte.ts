@@ -73,19 +73,23 @@ export class SoldWaits {
    * that listing's row works on another action (a Save, Shown), a promise that resolves when that
    * action is over; null when the row is free (Orders: rowWork.svelte.ts). A Sold whose wait ends
    * while its row works is sent once the row is free, never dropped, and its waiting record stays
-   * until then: a stop meanwhile is told at the next start as not sent.
+   * until then: a stop meanwhile is told at the next start as not sent. `selling` holds each
+   * listing from the click until its Sold is undone or answered (marketStore › selling: the
+   * repricer leaves it alone, so the sale keeps the price it was clicked at).
    */
   constructor(
     private send: (id: string, n: number, from: number | undefined) => void | Promise<unknown>,
     private ms = SOLD_WAIT,
     private keep?: SoldKeep,
     private row?: (id: string) => Promise<void> | null,
+    private selling?: Pick<Set<string>, "add" | "delete">,
   ) {}
 
   /** A Sold of `n` copies of listing `id`, which had `quantity` then: sent once the wait is up. Clicked again, the wait restarts. */
   hold(id: string, n: number, quantity: number) {
     clearTimeout(this.timers.get(id));
     this.pending = { ...this.pending, [id]: n };
+    this.selling?.add(id);
     this.from.set(id, quantity);
     this.timers.set(id, setTimeout(() => this.commit(id), this.ms));
     this.quitting ??= whenQuitting(() => this.leave());
@@ -98,6 +102,7 @@ export class SoldWaits {
   undo(id: string) {
     const was = id in this.pending;
     this.drop(id);
+    this.letGo(id);
     this.done();
     if (was) this.kept(() => {});
   }
@@ -124,9 +129,21 @@ export class SoldWaits {
         this.guard(() => this.keep?.over(id));
         return this.send(id, n, from);
       };
-      this.track(busy.then(go));
-    } else if (n) this.track(this.send(id, n, from));
+      this.sending(id, busy.then(go));
+    } else if (n) this.sending(id, this.send(id, n, from));
     this.done();
+  }
+
+  /** Listing `id`'s Sold on its way: held in `selling` until it is answered. */
+  private sending(id: string, p: void | Promise<unknown>) {
+    this.track(p);
+    const end = () => this.letGo(id);
+    if (p) p.then(end, end);
+    else end();
+  }
+  /** Out of `selling`, unless another Sold on it waits by now. */
+  private letGo(id: string) {
+    if (!(id in this.pending) && !(id in this.queued)) this.selling?.delete(id);
   }
 
   /** Every Sold still waiting is sent: leaving the page doesn't lose one. */

@@ -382,7 +382,7 @@ const SELL: Walkthrough = {
       lines: [
         "Price each: the cheapest seller in game, raised to your minimum and floors; else blank.",
         "Sellers' asks in game, the daily median, and how many you can spare.",
-        "Listed already? Add to it, not a second; a hidden one stays hidden.",
+        "Listed already? Add to it at its price; another sets all its copies.",
         "Sending checks again: its minimum, and what's spare, less copies your other listings already offer.",
       ],
       shot: {
@@ -458,7 +458,7 @@ const ORDERS_AUTO: Walkthrough = {
   ],
   good: {
     warn: true,
-    text: "warframe.market calls automation like this a grey area and may limit apps that do it.",
+    text: "warframe.market calls automation like this a grey area and may limit apps that do it. The timer never lowers a Prime blueprint the catalog can't place, only raises it to your floors.",
   },
   covers: { "orders.automatic": 1 },
 };

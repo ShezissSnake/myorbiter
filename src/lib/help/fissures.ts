@@ -22,7 +22,7 @@ const MISSION: Walkthrough = {
     {
       title: "Which reward to take",
       lines: [
-        "The one to take glows, marked Take this.",
+        "The one to take glows, marked Take this; none if an unknown price could change it.",
         "Each card: its plat and ducats, and marks for gear you need and sets it completes.",
         "Copy for squad chat puts the cards and their prices on your clipboard.",
       ],

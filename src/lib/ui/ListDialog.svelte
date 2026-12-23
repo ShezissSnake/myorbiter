@@ -1,8 +1,10 @@
 <script lang="ts">
+  import { untrack } from "svelte";
   import HelpMark from "./HelpMark.svelte";
   import { scrim } from "./scrim";
   // The Sell form, over whatever page you're on: priced at the cheapest seller who is
-  // in game right now, with the quantity set to what you can spare.
+  // in game right now, with the quantity set to what you can spare. Added to a listing already
+  // up, at that listing's own price, unless another is typed: that one sets every copy's.
   import type { Model } from "../core/model";
   import { referencePrice } from "../core/market";
   import type { MarketSettings } from "../backend";
@@ -13,6 +15,7 @@
   import { mkt } from "../marketStore.svelte";
   import { proxy } from "../proxy.svelte";
   import { MAX_PLAT, MAX_QTY, amountProblem, overQtyCap, shown, wholeIn } from "../core/amounts";
+  import { addLabel, addNote, type Adding } from "../core/listingAdd";
   import Named from "./Named.svelte";
   import P from "./P.svelte";
   import GameIcon from "./GameIcon.svelte";
@@ -94,6 +97,16 @@
     sized = key;
     if (existing && room != null) d.quantity = room;
   });
+  // The price box follows the listing it adds to (or the order book, for a listing of its own)
+  // until a price is typed.
+  $effect(() => {
+    if (!d) return;
+    void merging;
+    void existing?.platinum;
+    untrack(() => mkt.fillDraftPrice());
+  });
+  /** The copies and price typed, against the listing they go to: what the button and the line above it say. */
+  const add = $derived<Adding | null>(d && merging && existing ? { adding: d.quantity, platinum: d.platinum, listed: existing.quantity, own: existing.platinum } : null);
   /** Nothing left to add: the form only changes the listing's price. */
   const repriceOnly = $derived(merging && !!d && d.quantity === 0);
   /**
@@ -213,7 +226,7 @@
             {:else if !d.priced}
               <span class="dim">Reading the order book…</span>
             {:else if d.inGame}
-              <span>Matched to the cheapest seller in game: <P v={d.ladder[0]} />{#if d.ladder.length > 1}<span class="dim">{" · "}then {d.ladder.slice(1, 4).map((x) => `${x}p`).join(", ")}</span>{/if}</span>
+              <span>{merging ? "Cheapest seller in game" : "Matched to the cheapest seller in game"}: <P v={d.ladder[0]} />{#if d.ladder.length > 1}<span class="dim">{" · "}then {d.ladder.slice(1, 4).map((x) => `${x}p`).join(", ")}</span>{/if}</span>
             {:else}
               <span class="dim">Nobody is selling this in game right now: set the price yourself.</span>
             {/if}
@@ -243,7 +256,7 @@
           {#if existing}
             <label class="merge small">
               <input type="checkbox" bind:checked={d.addToExisting} />
-              Add to your {existing.visible ? "" : "hidden "}listing ({existing.quantity} at {existing.platinum}p) instead of making a second one
+              Add to your {existing.visible ? "" : "hidden "}listing ({existing.quantity} at {existing.platinum}p) instead of making a second one{add ? addNote(add) : ""}
             </label>
           {/if}
           {#if mkt.draftError && !bookFailed}<p class="err small">{mkt.draftError}</p>{/if}
@@ -251,7 +264,7 @@
           {#if !merging}<p class="dim small foot">It joins your Orders, where Reprice (or Apply automatically) follows the market price: down to the second-cheapest seller online or in game, and a raise goes no higher than the cheapest.</p>{/if}
           <div class="row end">
             <button onclick={() => mkt.closeDraft()}>Cancel</button>
-            <ProgressButton tone="gold" busy={mkt.op === "Listing"} label={repriceOnly ? (d.platinum ? `Set price to ${d.platinum}p` : "Set the price") : `${merging ? "Add" : "Sell"} ${shown(d.quantity)}${d.platinum ? ` at ${d.platinum}p` : ""}`} working={repriceOnly ? "Setting…" : merging ? "Adding…" : "Listing…"}
+            <ProgressButton tone="gold" busy={mkt.op === "Listing"} label={add ? addLabel(add) : `Sell ${shown(d.quantity)}${d.platinum ? ` at ${d.platinum}p` : ""}`} working={repriceOnly ? "Setting…" : merging ? "Adding…" : "Listing…"}
               title={repriceOnly ? `Change your listing's price on warframe.market${hiddenListing ? " (it stays hidden)" : ""}` : merging ? `Add these to your listing on warframe.market${hiddenListing ? " (it stays hidden)" : ""}` : "Put it up for sale on warframe.market"} disabled={!ready} onclick={() => mkt.submitDraft()} />
           </div>
         {/if}

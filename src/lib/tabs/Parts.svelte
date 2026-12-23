@@ -4,7 +4,7 @@
   import Opening from "../ui/Opening.svelte";
   import PTick from "../ui/PTick.svelte";
   import Fold from "../ui/Fold.svelte";
-  import { partsForDucats, partsWorthSelling, worthTotal } from "../core/worthSelling";
+  import { bestAs, partsForDucats, partsWorthSelling, unpricedSpares, worthTotal, type BestAs } from "../core/worthSelling";
   import GameIcon, { kindIcon } from "../ui/GameIcon.svelte";
   import Icon from "../ui/Icon.svelte";
   import type { Model } from "../core/model";
@@ -16,7 +16,7 @@
   import ItemCard from "../ui/ItemCard.svelte";
   import Thumb from "../ui/Thumb.svelte";
   import { details } from "../details.svelte";
-  import { decide, ducatBuys } from "../core/advice";
+  import { ducatBuys } from "../core/advice";
   import type { AdviceSettings } from "../backend";
   import { mkt } from "../marketStore.svelte";
   import { noInventoryRead } from "../core/listGuard";
@@ -57,7 +57,7 @@
   let parent = $state<"all" | "mastered" | "unmastered">("mastered");
   let spareOnly = $state(false);
   let avail = $state<"all" | "farmable" | "vaulted">("all");
-  let best = $state<"all" | Verdict>("all");
+  let best = $state<"all" | BestAs>("all");
   let sort = $state({ key: "value", desc: true });
   const filtered = $derived(!!q.trim() || best !== "all" || spareOnly || parent !== "mastered" || avail !== "all");
   function clear() {
@@ -102,6 +102,8 @@
   const toBaro = $derived.by(whileShown("parts", () => partsForDucats(all, advice)));
   const looseDucats = $derived(new Set(toBaro.map((x) => x.name)));
   const asDucats = $derived(toBaro.reduce((n, x) => n + x.ducats, 0));
+  /** Loose spares in neither total: their price isn't known. */
+  const unpriced = $derived(unpricedSpares(all));
   const heldDucats = $derived((model.inventoryByBase.get("/Lotus/Types/Items/MiscItems/PrimeBucks") ?? []).reduce((n, r) => n + r.quantity, 0));
   const baro = $derived(model.live.baro ?? null);
   const baroHere = $derived(!!baro && Date.now() >= Date.parse(baro.activation) && Date.now() < Date.parse(baro.expiry));
@@ -135,23 +137,17 @@
   // Complete sets you can sell, by item: their parts are better sold as a set.
   const setsFor = $derived.by(whileShown("parts", () => new Map(setRows(model).filter((s) => s.sellable > 0).map((s) => [s.name, s.sellable]))));
 
-  // Keep: copies you need to build and master the item. Save: waiting for a set worth more whole.
-  // Set: part of a complete set you can sell. Otherwise plat or ducats, at your ducat rate and
-  // smallest sale worth a trade.
-  type Verdict = "Keep" | "Save" | "Set" | "Sell" | "Ducats";
-  const verdict = (r: PartRow): Verdict => {
-    if (r.spare <= 0) return r.forSet > 0 && built(r) <= 0 ? "Save" : "Keep";
-    if (r.inSets > 0) return "Set";
-    return decide(r.price, r.ducats, r.tradesPerDay, advice, r.spare).verdict === "ducats" ? "Ducats" : "Sell";
-  };
-  const VERDICT_TITLE: Record<Verdict, string> = {
+  // What each is best used as, decided in core/worthSelling.ts (bestAs).
+  const verdict = (r: PartRow): BestAs => bestAs(r, advice, model.hasPrices);
+  const VERDICT_TITLE: Record<BestAs, string> = {
     Keep: "You need these to build and master the item",
     Save: "Waiting for its set: the set sells for more than its parts one by one, and you can still get the parts it's missing",
     Set: "Part of a complete set you can sell: sell the set",
     Sell: "Sells for more than its ducats are worth to you, and the sale is worth a trade",
-    Ducats: "Better sold for ducats at a Ducat Kiosk: they are worth as much to you as it sells for, it has no price, a sale is under what a trade is worth, or it sells slowly and the ducats come close",
+    Ducats: "Better sold for ducats at a Ducat Kiosk: they are worth as much to you as it sells for, a sale is under what a trade is worth, or it sells slowly and the ducats come close",
+    Unknown: "Its price isn't known, so there's no saying yet whether to sell it or trade it in for ducats",
   };
-  const LABEL: Record<Verdict, string> = { Keep: "Keep", Save: "Save for set", Set: "Sell as set", Sell: "Sell", Ducats: "Ducats" };
+  const LABEL: Record<BestAs, string> = { Keep: "Keep", Save: "Save for set", Set: "Sell as set", Sell: "Sell", Ducats: "Ducats", Unknown: "Price not known" };
 
   const allColumns: Column<PartRow>[] = [
     { key: "name", label: "Part", value: (r) => r.name, defaultDesc: false, cell: nameCell, width: "min(26rem, 32%)" },
@@ -194,8 +190,8 @@
 {#snippet card(r: PartRow, open: () => void)}
   {@const v = verdict(r)}
   {@const parentItem = model.catalogByUnique.get(r.parentUnique)}
-  <ItemCard hover={r.name} title={r.parentName} sub={r.name.replace(`${r.parentName} `, "")} kind={kindIcon(parentItem?.category ?? null, r.parentName)} image={parentItem?.imageName ?? model.imageOf(r.parentName)} artSize={84} owned={r.spare > 0 && v !== "Keep"} ownedNote={v === "Ducats" ? `${r.spare} spare for ducats` : v === "Set" ? `${r.spare} spare, best sold in its set` : v === "Save" ? `${r.spare} spare, saved for its set` : `${r.spare} spare to sell`} onopen={open}>
-    <span class="verdict v-{v}" title={VERDICT_TITLE[v]}>{#if v === "Sell"}<GameIcon name="platinum" size={14} />{:else if v === "Ducats"}<GameIcon name="ducats" size={14} />{:else if v === "Keep"}<Icon name="lock" size={13} />{:else}<Icon name="sets" size={13} />{/if}{LABEL[v]}</span>
+  <ItemCard hover={r.name} title={r.parentName} sub={r.name.replace(`${r.parentName} `, "")} kind={kindIcon(parentItem?.category ?? null, r.parentName)} image={parentItem?.imageName ?? model.imageOf(r.parentName)} artSize={84} owned={r.spare > 0 && v !== "Keep"} ownedNote={v === "Ducats" ? `${r.spare} spare for ducats` : v === "Set" ? `${r.spare} spare, best sold in its set` : v === "Save" ? `${r.spare} spare, saved for its set` : v === "Unknown" ? `${r.spare} spare, price not known` : `${r.spare} spare to sell`} onopen={open}>
+    <span class="verdict v-{v}" title={VERDICT_TITLE[v]}>{#if v === "Sell"}<GameIcon name="platinum" size={14} />{:else if v === "Ducats"}<GameIcon name="ducats" size={14} />{:else if v === "Keep"}<Icon name="lock" size={13} />{:else if v !== "Unknown"}<Icon name="sets" size={13} />{/if}{LABEL[v]}</span>
     <div class="have">
       <Thumb file={model.imageOf(r.name)} name={r.name} size={26} />
       <b class="mark qty" title={spareOnly && spareMatters ? `${r.spare} spare (of ${r.quantity} held)` : `${r.quantity} held${r.keep ? `, ${r.spare} of them spare` : ""}`}>×{qty(r)}</b>
@@ -225,7 +221,7 @@
     <span title={VERDICT_TITLE[v]}><span class="register">Best as</span><b class="v-{v}">{LABEL[v]}</b></span>
   </div>
   <p class="small dim">
-    {built(r) ? `${built(r)} kept to build ${r.parentName}${r.keptFor === r.parentName ? "" : ` for ${r.keptFor}`}` : r.parentMastered ? `${r.parentName} is mastered: every copy is spare` : `${r.parentName} is built: every copy is spare`}{r.inSets ? ` · ${r.inSets} go into ${setsFor.get(r.parentName) ?? 0} complete set${setsFor.get(r.parentName) === 1 ? "" : "s"}` : ""}{r.spare - r.inSets > 0 ? ` · ${r.spare - r.inSets} loose ${looseDucats.has(r.name) ? "for ducats" : "to sell"}` : ""}
+    {built(r) ? `${built(r)} kept to build ${r.parentName}${r.keptFor === r.parentName ? "" : ` for ${r.keptFor}`}` : r.parentMastered ? `${r.parentName} is mastered: every copy is spare` : `${r.parentName} is built: every copy is spare`}{r.inSets ? ` · ${r.inSets} go into ${setsFor.get(r.parentName) ?? 0} complete set${setsFor.get(r.parentName) === 1 ? "" : "s"}` : ""}{r.spare - r.inSets > 0 ? ` · ${r.spare - r.inSets} loose${r.price == null ? ", price not known" : looseDucats.has(r.name) ? " for ducats" : " to sell"}` : ""}
   </p>
   {#if r.saving}<p class="small saving">{savedLine(r.forSet, r.saving)}. Still to get: {r.saving.missing.map((x) => `${x.count > 1 ? `${x.count}× ` : ""}${x.name.replace(`${r.parentName} `, "")}`).join(", ")}.</p>{/if}
   {#if (r.tradesPerDay ?? 1) > 0}<div class="hist"><PriceHistory name={r.name} height={130} known={r.price != null || r.tradesPerDay != null} /></div>{/if}
@@ -250,8 +246,8 @@
       <Showcase items={exhibits} caption={shelf.mode === "held" ? "Nothing to sell: your dearest parts" : "Your most valuable parts to sell"} note={shelf.mode === "held" ? "Each, at the daily median · click one for its details" : "By Worth selling · click one for its details"} empty={emptyText("No prime parts yet: they turn up here from your relics once MyOrbiter has read your inventory (press Sync).", offFull)} {why} />
     {/snippet}
     {#snippet band()}
-      <Stat label="Worth selling" note={`${plural(selling.reduce((n, x) => n + x.copies, 0), "part")} · daily median, no more of each than sells in a month`} title="Worth selling: your spare parts best sold for platinum (Best as Sell, and the loose copies of a part marked Set), at the daily median, no more of each than the market sells in a month. Copies that go out inside a whole set are left out (sell the set, on Sets), as are the ones better sold for ducats or not worth a trade. Counted the same way on Mods, Arcanes and Home"><PTick v={asPlat} /></Stat>
-      <Stat label="Spares for ducats" tone="gold" note={`${plural(toBaro.reduce((n, x) => n + x.copies, 0), "part")}, better traded in`}><PTick v={asDucats} d /></Stat>
+      <Stat label="Worth selling" note={`${plural(selling.reduce((n, x) => n + x.copies, 0), "part")} · daily median, no more of each than sells in a month`} title="Worth selling: your spare parts best sold for platinum (Best as Sell, and the loose copies of a part marked Set), at the daily median, no more of each than the market sells in a month. Copies that go out inside a whole set are left out (sell the set, on Sets), as are the ones better sold for ducats or not worth a trade. Counted the same way on Mods, Arcanes and Home"><PTick v={model.hasPrices ? asPlat : null} /></Stat>
+      <Stat label="Spares for ducats" tone="gold" note={!model.hasPrices ? "No prices yet to tell which" : `${plural(toBaro.reduce((n, x) => n + x.copies, 0), "part")}, better traded in${unpriced ? ` · ${unpriced} more with no known price` : ""}`}><PTick v={model.hasPrices ? asDucats : null} d /></Stat>
       <Stat keep label="Ducats held" tone="gold" note={baro ? (baroHere ? `Baro is here · leaves in ${until(baro.expiry)}` : `Baro arrives in ${until(baro.activation)}`) : "Baro's schedule unavailable"}><PTick v={heldDucats} d /></Stat>
     {/snippet}
   </PageHead>
@@ -324,7 +320,7 @@
   .floor { margin: .4rem 0 .6rem; }
   .baro { display: inline-flex; align-items: center; gap: .4rem; color: var(--gold); border-color: var(--gold-dim); background: transparent; }
   .baro:hover:not(:disabled) { background: var(--gold); border-color: var(--gold); color: var(--slab); }
-  .v-Keep, .v-Save, .v-Set, .v-Sell, .v-Ducats { white-space: nowrap; }
+  .v-Keep, .v-Save, .v-Set, .v-Sell, .v-Ducats, .v-Unknown { white-space: nowrap; }
   .have { display: flex; align-items: center; gap: .55rem; }
   .qty { font-size: 1.05rem; color: var(--platinum-dim); }
   .vline { display: flex; align-items: center; gap: .9rem; font-size: .84rem; }
@@ -344,6 +340,7 @@
   .saving { color: var(--verdigris); margin: .2rem 0 .6rem; }
   .v-Sell { color: var(--platinum); }
   .v-Ducats { color: var(--gold); }
+  .v-Unknown { color: var(--platinum-deep); }
   .figs { display: flex; flex-wrap: wrap; gap: 1.4rem; align-items: end; margin-bottom: .6rem; }
   .figs > span { display: grid; gap: .2rem; }
   .figs .register { font-size: 11px; }

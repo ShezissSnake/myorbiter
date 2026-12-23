@@ -8,7 +8,7 @@
   import ProgressButton from "./ui/ProgressButton.svelte";
   import { Job } from "./job.svelte";
   import FullMode from "./FullMode.svelte";
-  import type { ReaderFault } from "./core/readerFault";
+  import { unpatchedWords, type ReaderFault } from "./core/readerFault";
   import { lostCopy, lostTailFor, LOST_LEAD, LOST_NO_PLACE, MISSING_LEAD, MISSING_TAIL, missingPath } from "./core/tsMissing";
   /** Where the TennoScope inside MyOrbiter should be, when it is gone. */
   const gone = $derived(missingPath(ts.status));
@@ -131,10 +131,10 @@
     </section>
   {/if}
 
-  {#if ts.unpatched}
+  {#if ts.status && ts.unpatched}
     <section class="callout">
       <div class="hmark"><h3 class="register">This TennoScope doesn't talk to MyOrbiter</h3><HelpMark part="tennoscope.unpatched" /></div>
-      <p class="prose">It's an unpatched build, so MyOrbiter can't show its state, read the reward cards or run it without a window. Build MyOrbiter's TennoScope (see <code>tennoscope/ORBITER.md</code> in MyOrbiter's folder) and point Settings at it.</p>
+      <p class="prose">{unpatchedWords(ts.status, onWindows)}</p>
     </section>
   {/if}
 
