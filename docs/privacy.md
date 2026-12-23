@@ -701,8 +701,8 @@ by you, and offers it to the desktop again the next time *Allow screen capture* 
   the old one last changed: once MyOrbiter has written there after a failed copy, the new folder is
   left as it is, nothing is copied over it, and MyOrbiter puts the same `.copied-from-dev.orbiter.app`
   file in it and says so once in its log. That is final: no later start compares or copies again,
-  even if the old folder changes (where the file can't be written, a read-only folder say, the next
-  start decides again). The old folder then stays where it was, not brought over: to have what it
+  even if the old folder changes (where the file can't be written, a read-only folder say, or a
+  time in the new folder can't be read, the next start decides again). The old folder then stays where it was, not brought over: to have what it
   holds, quit MyOrbiter and copy its files into the new folder by hand. Deleting the
   `.copied-from-dev.orbiter.app` file doesn't bring them over either: the next start compares the
   folders again, and only if the old one changed since does it copy, setting the folder in use aside.

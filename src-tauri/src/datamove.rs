@@ -12,7 +12,8 @@
 //! looks again. A new folder written at or after the old folder's last change (any file, folder or
 //! link in either, by its modification time) holds the newer settings and data, so it is left as it
 //! is and nothing is copied; the marker then goes into it, so that is final: no later change to the
-//! old folder sets it aside (where the marker can't be written, the next start decides again).
+//! old folder sets it aside (where the marker can't be written, or a time in the folder in use
+//! couldn't be read, the next start decides again).
 //! Only one older than that last change (the old version run again since)
 //! is set aside for the copy: kept beside it, renamed (`<id>.before-copy-<n>`), never removed.
 //! Where there is no old folder the marker is written too, so an old folder that turns up
@@ -52,8 +53,9 @@ pub enum Moved {
     Skipped,
     /// Nothing copied: the new folder, unmarked, was written at or after the old folder's last
     /// change, so the copy would put older settings and data in place of newer ones. The new folder
-    /// is left as it is. From a start (`start_pair`): the marker couldn't be put in it, so the next
-    /// start looks again.
+    /// is left as it is. From a start (`start_pair`): not marked (a time in it couldn't be read, it
+    /// is a link or the old folder itself, or the marker couldn't be written), so the next start
+    /// looks again.
     LeftInUse,
     /// As `LeftInUse`, and the marker is in the folder in use now, so the decision is final: later
     /// starts skip it, whatever later changes in the old folder.
@@ -191,10 +193,17 @@ fn start_pair(old: &Path, new: &Path, may: May) -> io::Result<Moved> {
     match settle(r, aside) {
         // Left in use: recorded with the marker, so no later change to the old folder can set the
         // folder in use aside, and later starts don't walk either folder again. Without it the
-        // next start decides again.
-        Ok(Moved::LeftInUse) if mark_left(old, new).is_ok() => Ok(Moved::LeftInUseForGood),
+        // next start decides again. Only when every time in both folders was read and the folder
+        // in use is the newer: one left because a time in it couldn't be read is decided again.
+        Ok(Moved::LeftInUse) if in_use_is_newer(old, new) && mark_left(old, new).is_ok() => Ok(Moved::LeftInUseForGood),
         r => r,
     }
+}
+
+/// Whether the folder in use was written at or after the old folder's last change, by times that
+/// could all be read in both; false when any can't.
+fn in_use_is_newer(old: &Path, new: &Path) -> bool {
+    matches!((newest(old), newest(new)), (Ok(source), Ok(in_use)) if in_use >= source)
 }
 
 /// Puts the marker in a folder in use that `copy_once` left as it was, changing nothing already
@@ -1229,6 +1238,44 @@ mod tests {
         assert_eq!(start_pair(&old, &new, May::SetAside).unwrap(), Moved::LeftInUse);
         assert_eq!(snapshot(&new), before);
         assert!(!new.join(MARKER).exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_folder_in_use_whose_times_cannot_all_be_read_is_not_marked_and_decided_again() {
+        use std::os::unix::fs::PermissionsExt;
+        // Root reads everything, so the closed folder below wouldn't fail for it.
+        if is_root() {
+            return;
+        }
+        // The folder in use written since, and the old folder changed after it: with a time that
+        // can't be read, the folder in use is left for this start only, unmarked.
+        for old_newer in [false, true] {
+            let t = Temp::new(if old_newer { "closed-mark-older" } else { "closed-mark" });
+            let (old, new) = folder_in_use_written_since(&t);
+            fs::create_dir_all(new.join("closed")).unwrap();
+            if old_newer {
+                make_old_newer(&old);
+            }
+            let old_before = snapshot(&old);
+            fs::set_permissions(new.join("closed"), fs::Permissions::from_mode(0o000)).unwrap();
+            let r = start_pair(&old, &new, May::SetAside);
+            fs::set_permissions(new.join("closed"), fs::Permissions::from_mode(0o700)).unwrap();
+            assert_eq!(r.unwrap(), Moved::LeftInUse, "old newer: {old_newer}");
+            assert!(!new.join(MARKER).exists(), "old newer: {old_newer}");
+            assert_eq!(fs::read_to_string(new.join("settings.json")).unwrap(), r#"{"b":2}"#);
+            assert_eq!(t.names(), sorted(&[OLD_ID, ID]));
+            assert_eq!(snapshot(&old), old_before);
+            // Readable again: the next start decides again, from the times.
+            let r = start_pair(&old, &new, May::SetAside).unwrap();
+            if old_newer {
+                assert_eq!(r, Moved::CopiedSettingAside(t.0.join(format!("{ID}.before-copy-1"))));
+            } else {
+                assert_eq!(r, Moved::LeftInUseForGood);
+                assert_eq!(fs::read_to_string(new.join(MARKER)).unwrap(), MARKER_LEFT_TEXT);
+            }
+            assert_eq!(snapshot(&old), old_before);
+        }
     }
 
     #[test]
