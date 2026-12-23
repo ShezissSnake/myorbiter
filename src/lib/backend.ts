@@ -14,7 +14,7 @@ import { defaultBulkRules, type BulkRules } from "./core/bulk";
 import { defaultMinByCategory, defaultSparesRules, minByCategoryOf, minimumFor, sparesSettingsOf, toStored, type MinByCategory, type SparesRules } from "./core/sparesRules";
 import type { BuyAlert } from "./core/deals";
 import { normalizeRule, type FissureRule } from "./core/timers";
-import type { RivenAuction, RivenMeta, RivenRaw, RivenSnap } from "./core/rivens";
+import { rivenAuctionsIn, type RivenAuction, type RivenMeta, type RivenRaw, type RivenSnap } from "./core/rivens";
 import { rivenSoldOf, type RivenSold } from "./core/rivenSold";
 import { soldOutOf, type SoldOut } from "./core/soldOut";
 import type { ImprintRaw } from "./core/imprints";
@@ -2101,7 +2101,8 @@ export const feedOrderIn = (o: import("./core/deals").FeedOrder): import("./core
 /** A player's profile, as the page keeps it. */
 export const marketUserIn = (u: MarketUser | null): MarketUser | null => (u ? userIn(u) : u);
 /** Riven auctions, as the page keeps them: the seller's name and the riven's. */
-export const auctionsIn = (list: RivenAuction[]): RivenAuction[] => (Array.isArray(list) ? list.map((a) => ({ ...a, seller: cleanName(a.seller), name: cleanName(a.name) })) : list);
+// Shape-checked first (core/rivens.ts, rivenAuctionsIn): a listing MyOrbiter can't read is dropped.
+export const auctionsIn = (list: unknown): RivenAuction[] => rivenAuctionsIn(list).map((a) => ({ ...a, seller: cleanName(a.seller), name: cleanName(a.name) }));
 
 /** warframe.market's live feed of new orders (src-tauri/src/feed.rs). */
 export interface FeedState {

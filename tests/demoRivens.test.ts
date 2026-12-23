@@ -44,3 +44,13 @@ test("one is listed on warframe.market at its own price; the others can be liste
   // The listings every search answers in the browser: enough priced ones for an Estimate.
   assert.ok(cheap60((read("dev-auctions.json") as { price: number }[]).map((a) => a.price)) != null);
 });
+
+test("every stat in the demo's copy of warframe.market's riven list names the game's stat (a gameRef), as the live list does", () => {
+  assert.equal(meta.attributes.length, 50);
+  assert.deepEqual(meta.attributes.filter((a) => !a.gameRef).map((a) => a.slug), []);
+  const refs = meta.attributes.map((a) => a.gameRef);
+  assert.equal(new Set(refs).size, refs.length, "no two stats name the same one");
+  // The ones the demo's copy once had blank, among them the stats only Riven Splicing gives.
+  const by = Object.fromEntries(meta.attributes.map((a) => [a.slug, a.gameRef]));
+  assert.deepEqual([by.ammo_efficiency, by.status_damage, by.corrosive, by.weak_point_damage], ["WeaponAmmoEfficiency", "WeaponStatusDamage", "WeaponCorrosiveDamageMod", "WeaponWeakpointDamage"]);
+});
