@@ -435,7 +435,7 @@ const SETUP_WIZARD: Walkthrough = {
     {
       title: "Game access",
       lines: [
-        "Use defaults keeps this step's default and goes on; every step has it.",
+        "Use defaults goes on, on every step; it changes nothing but step 3's automatic actions.",
         "Close or Esc ends the setup anywhere: what you set so far stays.",
         "Overlay only or Full mode, as on the first start's question.",
         "Settings, Run setup again opens these steps later, showing what is set now.",
@@ -454,7 +454,7 @@ const SETUP_WIZARD: Walkthrough = {
       title: "Automatic actions",
       lines: [
         "Next keeps them as shown: all off on a new install, until you turn one on.",
-        "Use defaults switches every one off again, and says which it switched off.",
+        "Use defaults switches every one off; on a run again from Settings, it says which.",
         "The same switches are on Orders and in Settings, Trades.",
       ],
       shot: wizardAt(2),
