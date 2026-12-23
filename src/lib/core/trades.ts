@@ -5,6 +5,7 @@ import { eraOfName, gearSetParts, type Model } from "./model";
 import { imprintSale, type ImprintNaming, type ImprintRaw } from "./imprints";
 import type { Trade, TradeItem } from "./types";
 import type { Sale, TradeLogEntry } from "../backend";
+import { RETRY_PAST } from "./repRetry";
 import { recentTrade, type SoldLine } from "./saleNotice";
 import { handLoggedSale } from "./upkeep";
 import { sameSaleItem } from "./sameSale";
@@ -545,6 +546,11 @@ export interface AutoRepRun {
   mark: (key: string, how: "given" | "skipped") => void;
   /** A lookup or a give failed: kept, told once per trade, tried again later. `first`: not failed before. */
   failed: (t: TradeLogEntry, why: string, first: boolean) => void;
+  /**
+   * A trade whose retry was due when warframe.market asked to wait, or within HOLD_WITHIN of it: its
+   * retry time starts again at `from`, untried and untold, so that no run tries it moments later.
+   */
+  hold: (key: string, from: number) => void;
   /** warframe.market asked to wait: the rest of the run waits for a later run too. */
   waitAsked: (why: string) => boolean;
   errorText: (e: unknown) => string;
@@ -553,6 +559,12 @@ export interface AutoRepRun {
   now: () => number;
   retryAfter: number;
 }
+
+/**
+ * How soon after warframe.market asked to wait a trade's retry is held with those already due:
+ * trades that failed in one run come due seconds apart, by the time each one's requests took.
+ */
+const HOLD_WITHIN = 60_000;
 
 /**
  * One run of automatic +rep over `list` (repCandidates). A partner warframe.market has no profile
@@ -587,7 +599,19 @@ export async function autoRepRun(list: TradeLogEntry[], r: AutoRepRun): Promise<
     }
     // warframe.market asked to wait (a 429, which comes as "asked us to wait until …"): the rest wait
     // for a later run too, rather than be refused in turn. Any other failure goes on to the next trade.
-    if (why != null && r.waitAsked(why)) break;
+    if (why != null && r.waitAsked(why)) {
+      // Those due by now, or within HOLD_WITHIN, would have the next run start for them at once or
+      // moments later: they wait a retry time more, from when that run would have come (not from now,
+      // which would try them sooner than a run refused then). One due later keeps the time it has.
+      const now = r.now();
+      for (const x of list) {
+        const at = r.failedAt(x.key);
+        if (x.key === t.key || at == null) continue;
+        const due = Math.max(now, at + r.retryAfter);
+        if (due - now <= HOLD_WITHIN) r.hold(x.key, due + RETRY_PAST);
+      }
+      break;
+    }
     // warframe.market asks for some room between requests.
     await r.pause();
   }

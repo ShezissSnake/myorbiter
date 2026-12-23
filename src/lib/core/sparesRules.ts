@@ -8,6 +8,7 @@
 // page is built this way, and what warframe.market trades, is in docs/design/spares-plan.md.
 import type { BulkRules } from "./bulk";
 import { defaultRelicChoices, relicChoicesOf, type RelicChoices } from "./spares";
+import { cutChars } from "./untrusted";
 
 /** The categories the panel shows, one row each, in this order. */
 export type SpareCategory = "prime" | "mods" | "arcanes" | "relics" | "gear" | "resources" | "imprints";
@@ -156,7 +157,7 @@ const bool = (x: unknown, d: boolean) => (typeof x === "boolean" ? x : d);
 const count = (x: unknown, d: number, min: number, max = KEEP_MAX) => (typeof x === "number" && Number.isFinite(x) ? Math.min(max, Math.max(min, Math.round(x))) : d);
 const pick = <T extends string>(x: unknown, allowed: readonly T[], d: T): T => (typeof x === "string" && (allowed as readonly string[]).includes(x) ? (x as T) : d);
 /** Printable text only, trimmed and capped: a name read from a settings file. */
-const text = (x: unknown, max: number) => (typeof x === "string" ? x.replace(/[\p{Cc}\p{Cf}]/gu, "").trim().slice(0, max) : "");
+const text = (x: unknown, max: number) => (typeof x === "string" ? cutChars(x.replace(/[\p{Cc}\p{Cf}]/gu, "").trim(), max) : "");
 
 function neverSellOf(raw: unknown): NeverSell[] {
   if (!Array.isArray(raw)) return [];

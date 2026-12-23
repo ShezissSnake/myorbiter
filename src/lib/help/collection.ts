@@ -221,7 +221,7 @@ const PARTS: Walkthrough = {
     },
   ],
   good: {
-    text: "Best as Ducats: ducats are worth as much at your rate, a trade brings under your smallest sale worth a trade, it sells slowly and ducats come close, or no price.",
+    text: "Ducats: worth as much at your rate, a trade is under your smallest sale, or it sells slowly and ducats come close. Price not known: neither Sell nor Ducats.",
   },
   covers: { "parts.band": 1, "parts.showcase": 1, "parts.filters": 2, "parts.list": 3, "parts.sheet": 4, "parts.ducats-for-less": 5 },
 };

@@ -3,7 +3,7 @@
 // rivens. What you need is worked out from what you haven't built yet: every unmastered thing
 // you don't own keeps the parts, blueprints and resources its recipe takes.
 import { baseId, gearSetParts, heldCount, UNOBTAINABLE, type Model, type Refinement } from "./model";
-import { craftVariantOf, findItem, type MarketIndex } from "./market";
+import { craftVariantOf, findItem, type MarketIndex, type MarketItem } from "./market";
 import { copyValue } from "./vosfor";
 import { idOf, perModel } from "./memo";
 import { dropsVersion } from "./drops";
@@ -55,6 +55,52 @@ export interface SpareRow {
   forSet: number;
   /** Relics: the rules that keep every copy back, the one `why` names first (see RelicHold). Empty when it can go. */
   relicHold?: RelicHold[];
+  /**
+   * Copies of a Prime blueprint under a path the item catalog doesn't place are in the count: what
+   * needs them can't be told, so `spare` may hold the copy kept to build its item. By hand they go
+   * as counted; nothing automatic offers them (bulk.ts, unplacedBlueprint).
+   */
+  unplaced?: true;
+}
+
+/** The paths of every catalog item's components (parts and blueprints), once per catalog. */
+const componentPaths = new WeakMap<Model["catalogByUnique"], Set<string>>();
+function componentPathsOf(m: Model): Set<string> {
+  let set = componentPaths.get(m.catalogByUnique);
+  if (!set) {
+    set = new Set();
+    for (const item of m.catalogByUnique.values()) for (const c of item.components ?? []) if (c?.uniqueName) set.add(c.uniqueName);
+    componentPaths.set(m.catalogByUnique, set);
+  }
+  return set;
+}
+
+/** Whether the item catalog lists a game path: as an item, an item's own blueprint, or a component. */
+export function placedByPath(m: Model, ref: string): boolean {
+  return m.catalogByUnique.has(ref) || m.catalogByUnique.has(ref.replace(/Blueprint$/, "")) || componentPathsOf(m).has(ref);
+}
+
+/** Whether a market item is a Prime one: by its tags, or its name. */
+export const saysPrime = (it: Pick<MarketItem, "name" | "tags">) => !!it.tags?.includes("prime") || /\bPrime\b/.test(it.name);
+
+/**
+ * Whether the catalog places a blueprint's path: an item's path + "Blueprint", a component, or the
+ * blueprint of one (as spareRows reads what needs it).
+ */
+export function blueprintPlaced(m: Model, path: string): boolean {
+  const parts = componentPathsOf(m);
+  const stem = path.replace(/Blueprint$/, "");
+  return placedByPath(m, path) || parts.has(stem) || parts.has(`${stem}Component`);
+}
+
+/** The names TennoScope gives what is held under a path blueprintPlaced doesn't place. By name, as inventoryRows makes one row of every path with a name. */
+function unplacedNames(m: Model): Set<string> {
+  const out = new Set<string>();
+  for (const [path, rows] of m.inventoryByBase) {
+    if (blueprintPlaced(m, path)) continue;
+    for (const r of rows) if (r.quantity > 0) out.add(r.name);
+  }
+  return out;
 }
 
 /**
@@ -402,6 +448,7 @@ function spareRowsFresh(m: Model, index: MarketIndex | null = null, sell: SellCh
   }
   const keyWants = new Map(KEYS.map((k) => [k.mission, partsStillNeededFrom(m, k.mission)]));
   const damaged = damagedPartNeeds(m);
+  const unplaced = unplacedNames(m);
   const out: SpareRow[] = [];
 
   for (const r of inventoryRows(m)) {
@@ -575,6 +622,11 @@ function spareRowsFresh(m: Model, index: MarketIndex | null = null, sell: SellCh
       why = `${why}${why ? ". " : ""}${savedLine(forSet, waits.save)}`;
     }
     const spare = r.quantity - keep;
+    let odd = false;
+    if ((r.kind === "blueprint" || r.kind === "resource") && unplaced.has(r.name)) {
+      const it: Pick<MarketItem, "name" | "tags"> = (index && findItem(index, name, r.unique)) ?? { name, tags: [] };
+      odd = saysPrime(it) && (r.kind === "blueprint" || !!it.tags?.includes("blueprint") || / Blueprint$/.test(it.name));
+    }
     const counted = spareEach === undefined ? price : spareEach;
     if (!why) why = spare === r.quantity ? "Nothing keeps it" : "";
     const setsOf = Math.min(spare, inSets.get(baseId(r.unique)) ?? 0);
@@ -601,6 +653,7 @@ function spareRowsFresh(m: Model, index: MarketIndex | null = null, sell: SellCh
       inSets: setsOf,
       forSet,
       ...(r.kind === "relic" ? { relicHold: relicHold ?? [] } : {}),
+      ...(odd ? { unplaced: true as const } : {}),
     });
   }
   return merge(out);
@@ -623,6 +676,7 @@ function merge(rows: SpareRow[]): SpareRow[] {
     had.spare += r.spare;
     had.inSets += r.inSets;
     had.forSet += r.forSet;
+    if (r.unplaced) had.unplaced = true;
     had.worth = had.spareEach == null ? null : had.spareEach * had.spare;
   }
   return [...by.values()];

@@ -1,7 +1,7 @@
 // The "Take …" pop-up on the void fissure reward screen (App.svelte): once per screen, for a
 // second monitor (and Discord, when the reward notice goes there), with the card to take and why.
 
-import type { PickCard } from "./pick";
+import { unpricedNames, type PickCard } from "./pick";
 
 /**
  * Readings closer than this can be one screen. TennoScope reads a screen again only while it is up
@@ -36,6 +36,20 @@ export function theCards(n: number): string {
   return n === 1 ? "the card" : `the ${["no", "one", "two", "three", "four"][n] ?? n} cards`;
 }
 
+const listed = (names: string[]) => (names.length > 1 ? `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}` : names[0]);
+
+/** "Rhino Prime Blueprint has no known price", for one card or more. */
+const noKnownPrice = (names: string[]) => `${listed(names)} ${names.length > 1 ? "have" : "has"} no known price`;
+
+/** Under the reward screen's cards: the pick, or why there is none, naming the cards with no known price. */
+export function pickLine(cards: PickCard[], pick: number | null): string {
+  const names = unpricedNames(cards);
+  if (pick == null) return names.length ? `no pick: ${noKnownPrice(names)} and could be worth the most` : "nothing here has a price or a score, so no pick";
+  const same = "the same pick is marked on its overlay";
+  if (!names.length) return same;
+  return names.length > 1 ? `${same}, the best whatever ${listed(names)} sell for (their prices aren't known)` : `${same}, the best whatever ${names[0]} sells for (its price isn't known)`;
+}
+
 /** Whether every card of `part` is in `whole`, each copy counted (two Formas need two). */
 function within(part: string[], whole: string[]): boolean {
   const left = new Map<string, number>();
@@ -64,11 +78,13 @@ export function alreadyTold(told: ToldScreen | null, at: number, cards: string[]
 
 /**
  * The pop-up for `best` of the scored cards: its reasons as the card gives them (a Forma's value
- * as what it's worth to you, not as a market price; prices rounded), and which cards it was picked from.
+ * as what it's worth to you, not as a market price; prices rounded), which cards it was picked
+ * from, and any other card there with no known price.
  */
 export function rewardNotice(cards: PickCard[], best: number): { title: string; body: string } {
   const c = cards[best];
   const why = c.reasons.join(", ");
   const of = cards.length > 1 ? `(best of ${theCards(cards.length)})` : "(the only card read)";
-  return { title: `Take ${c.name}`, body: why ? `${why} ${of}` : of };
+  const others = unpricedNames(cards).filter((n) => n !== c.name);
+  return { title: `Take ${c.name}`, body: `${why ? `${why} ${of}` : of}${others.length ? `. ${noKnownPrice(others)}` : ""}` };
 }

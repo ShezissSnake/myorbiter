@@ -197,7 +197,7 @@
   import { carryOnEmpty, dataMissing, leaveSetup, leftSetupNotice, missingWords, movedAsideWords, notReadYet, saveTroubleWords, stillWithout, systemOf, type SaveTrouble } from "./lib/core/gettingIn";
   import { takeAccountFacts } from "./lib/core/tsReport";
   import { bugReport, setReportChannel } from "./lib/bugReport.svelte";
-  import { homeNames, type RedactOptions } from "./lib/core/redact";
+  import { alertSellers, homeNames, type RedactOptions } from "./lib/core/redact";
   import { calm as reducedMotion, fold, reveal as unfold, QUICK } from "./lib/motion";
   import { errorText } from "./lib/core/errorText";
 
@@ -1598,7 +1598,10 @@
   let repRunning = false;
   /** A trade came in while a run was going: one more run once it ends. */
   let repAgain = false;
-  /** When +rep for a trade last failed: it's tried again on a later run, after REP_RETRY. */
+  /**
+   * When +rep for a trade last failed, or would have been tried again just after warframe.market
+   * asked to wait (`hold`; it can be a moment to come): it's tried on a later run, after REP_RETRY.
+   */
   const repFailed = new Map<string, number>();
   const REP_RETRY = 15 * 60_000;
   let repRetry: ReturnType<typeof setTimeout> | null = null;
@@ -1660,6 +1663,7 @@
           void runAutoRep();
         }, REP_RETRY + 1_000);
       },
+      hold: (key, from) => repFailed.set(key, from),
       waitAsked: (why) => WAIT_ASKED.test(why),
       errorText,
       pause: () => new Promise((r) => setTimeout(r, 1500)),
@@ -2826,8 +2830,8 @@
   };
   // ---------------------------------------------------------------- Report a bug
   // What the report's technical details say about TennoScope, and the names it hides: the
-  // player's own, every other player MyOrbiter knows of (trade partners, whispers, chats), and this
-  // computer's user name, as the home folder's name in the paths already held here (the game log's
+  // player's own, every other player MyOrbiter knows of (trade partners, whispers, chats, the
+  // sellers its notifications named), and this computer's user name, as the home folder's name in the paths already held here (the game log's
   // file and TennoScope's folder, saved in Settings or found). Read as the dialog opens and held by
   // it alone: never saved, logged or sent.
   const reportTennoscope = $derived(noTennoScope ? "not used here" : ts.running ? (ts.report ? "connected" : "running, not reporting") : "not running");
@@ -2836,7 +2840,7 @@
     const whispered = settings.game.whispersSeen.map((k) => k.slice(k.lastIndexOf("|") + 1));
     return {
       self: [mkt.me?.ingameName],
-      others: [...settings.market.trades.map((t) => t.partner), ...whispered, ...(mission?.whispers ?? []).map((w) => w.name), ...mkt.chats.map((c) => c.with)],
+      others: [...settings.market.trades.map((t) => t.partner), ...whispered, ...(mission?.whispers ?? []).map((w) => w.name), ...mkt.chats.map((c) => c.with), ...alertSellers(settings.game.notices)],
       user: homeNames([settings.eeLog, settings.dataDir, defaultDir, mission?.path]),
     };
   }

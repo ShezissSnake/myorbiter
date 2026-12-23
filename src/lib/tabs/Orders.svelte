@@ -713,7 +713,7 @@
     over: (id) => {
       if (settings.soldWaiting?.some((x) => x.id === id)) settings.soldWaiting = soldWaitOver(settings.soldWaiting, id);
     },
-  }, (id): Promise<void> | null => (rowWork.busy(id) ? rowWork.whenFree(id) : null));
+  }, (id): Promise<void> | null => (rowWork.busy(id) ? rowWork.whenFree(id) : null), mkt.selling);
   /** focusIt, on the one button of a question that is to take the focus. */
   const focusIf = (node: HTMLButtonElement, on: boolean) => {
     if (on) focusIt(node);

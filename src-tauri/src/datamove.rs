@@ -207,11 +207,20 @@ fn start_pair_noting(old: &Path, new: &Path, may: May, overlap: &mut Option<Over
 /// `start_pair_noting` with the pause between two looks taken from `pause`, which the tests replace
 /// so that nothing waits on a clock.
 fn start_pair_pausing(old: &Path, new: &Path, may: May, overlap: &mut Option<Overlap>, pause: &mut dyn FnMut()) -> io::Result<Moved> {
-    // What an earlier start left beside the new folder is cleared only where the folders lie apart:
-    // where the old folder holds the new one's place, those leftovers lie inside the old folder,
-    // and a pair whose real paths can't be read is left as it is too.
-    if may == May::SetAside && self::overlap(old, new).is_none() {
-        clear_partials(new);
+    // What an earlier start left beside the new folder is cleared only where it can't be part of the
+    // old folder. Where the old folder holds the new one's place, those leftovers lie inside it:
+    // nothing is cleared. Where a real path can't be read, they are cleared only beside an old folder
+    // that is a real one or isn't there, which needs no real path; beside a link they are left. That
+    // is decided by this first look alone: a later look in the same start may read the real paths
+    // and copy, and what is left then waits for the next start.
+    let clear = may == May::SetAside
+        && match self::overlap(old, new) {
+            None => true,
+            Some(Overlap::Same) => false,
+            Some(Overlap::Unknown) => beside_a_plain_old(old, new),
+        };
+    if clear {
+        clear_partials(old, new);
     }
     let set_aside = may == May::SetAside;
     let mut aside = None;
@@ -348,22 +357,52 @@ fn settle(r: io::Result<Moved>, aside: Option<PathBuf>) -> io::Result<Moved> {
 
 /// Removes the temporary copies (`<new>.partial-<pid>`) a start that was stopped mid-copy left
 /// beside `new`, and takes the credentials out of every `<new>.before-copy-<n>`: a start stopped
-/// between setting `new` aside and putting the copy in its place left one holding them (never
-/// through a link: see `strip_credentials`). Only called with both locks held, when no other start
-/// can be copying, and only for a pair that lies apart (`overlap` is None).
-pub fn clear_partials(new: &Path) {
+/// between setting `new` aside and putting the copy in its place left one holding them. Real folders
+/// only, as a start leaves them: a link under such a name is left alone. Never one the old folder may
+/// be part of (an old folder made by hand as a link to a leftover, say): see `beside_a_plain_old`
+/// and `apart_by_real_path`. Only called with both locks held, when no other start can be copying,
+/// and only for a pair that lies apart (`overlap` is None) or whose real paths can't be read beside
+/// a plain old folder or none.
+pub fn clear_partials(old: &Path, new: &Path) {
     let (Some(parent), Some(name)) = (new.parent(), new.file_name()) else { return };
     let name = name.to_string_lossy();
     let partial = format!("{name}.partial-");
     let aside = format!("{name}.before-copy-");
+    let plain = beside_a_plain_old(old, new);
     let Ok(entries) = fs::read_dir(parent) else { return };
     for entry in entries.flatten() {
         let entry_name = entry.file_name().to_string_lossy().into_owned();
-        if entry_name.starts_with(&partial) {
+        let (is_partial, is_aside) = (entry_name.starts_with(&partial), entry_name.starts_with(&aside));
+        if !(is_partial || is_aside) || !entry.file_type().is_ok_and(|t| t.is_dir()) {
+            continue;
+        }
+        if !plain && !apart_by_real_path(old, &entry.path()) {
+            continue;
+        }
+        if is_partial {
             let _ = fs::remove_dir_all(entry.path());
-        } else if entry_name.starts_with(&aside) && entry.file_type().is_ok_and(|t| t.is_dir()) {
+        } else {
             strip_credentials(&entry.path());
         }
+    }
+}
+
+/// Whether no real folder beside `new` can be part of the old folder, without reading a real path:
+/// there is no old folder, or it is a real folder (not a link, nor a junction on Windows) in the
+/// same parent, so the folders beside it are its siblings. False when that can't be read.
+fn beside_a_plain_old(old: &Path, new: &Path) -> bool {
+    match fs::symlink_metadata(old) {
+        Ok(m) => m.is_dir() && old.parent() == new.parent(),
+        Err(e) => e.kind() == io::ErrorKind::NotFound,
+    }
+}
+
+/// Whether `old` and `leftover` are, by their real paths, two folders neither of which holds the
+/// other. False when either can't be read, or isn't there.
+fn apart_by_real_path(old: &Path, leftover: &Path) -> bool {
+    match (fs::canonicalize(old), fs::canonicalize(leftover)) {
+        (Ok(o), Ok(l)) => !o.starts_with(&l) && !l.starts_with(&o),
+        _ => false,
     }
 }
 
@@ -386,7 +425,7 @@ fn outcome_line(old: &Path, new: &Path, r: &Result<Moved, String>, overlap: Opti
         Ok(Moved::CopiedSettingAside(aside)) => (log::Level::Info, format!("copied {} to {} (the folder before the rename stays as it was); what a start after an earlier failed copy wrote there is kept in {}", old.display(), new.display(), aside.display())),
         Ok(Moved::Skipped) => return None,
         Ok(Moved::LeftInUse) => (log::Level::Warn, format!("copied nothing from {} to {}: the new folder was written at or after the last change to the old one (or its times can't all be read), so it is left as it is and the old one isn't copied over it (both folders stay as they were); it isn't marked as final (a time in it can't be read, it is a link, or {MARKER} can't be written there), so the next start decides again", old.display(), new.display())),
-        Ok(Moved::LeftInUseForGood) => (log::Level::Warn, format!("copied nothing from {} to {}: the new folder was written at or after the last change to the old one (or its times can't all be read), so it is left as it is and the old one isn't copied over it (both folders stay as they were); this is final now ({MARKER} is in the new folder), and later starts don't compare or copy again, whatever changes in the old folder: copy from it by hand if you want what it holds", old.display(), new.display())),
+        Ok(Moved::LeftInUseForGood) => (log::Level::Warn, format!("copied nothing from {} to {}: the new folder was written at or after the last change to the old one, so it is left as it is and the old one isn't copied over it (both folders stay as they were); this is final now ({MARKER} is in the new folder), and later starts don't compare or copy again, whatever changes in the old folder: copy from it by hand if you want what it holds", old.display(), new.display())),
         Ok(Moved::LeftAfterSettingAside(aside)) => {
             let why = match overlap {
                 Some(Overlap::Same) => "by their real paths they are the same folder, or one holds the other or the new folder's place (a link made by hand, say)",
@@ -502,8 +541,9 @@ fn copy_once(old: &Path, new: &Path, may_set_aside: bool, aside_out: &mut Option
             return Ok(Moved::LeftInUse);
         }
     }
-    let partial = beside(new, &format!("partial-{}", std::process::id()))?;
-    let _ = fs::remove_dir_all(&partial);
+    // A name nothing has, never one cleared first: what an earlier start with the same process id
+    // left under this one's usual name can be the old folder itself (a link made by hand to it).
+    let partial = free_partial(new)?;
     // On any failure from here on, the temporary copy goes and `new` is as it was.
     let fail = |e: io::Error| {
         let _ = fs::remove_dir_all(&partial);
@@ -523,7 +563,12 @@ fn copy_once(old: &Path, new: &Path, may_set_aside: bool, aside_out: &mut Option
         *aside_out = Some(aside.clone());
         Some(aside)
     } else {
-        // An empty new folder is taken away so the copy can take its place in one rename.
+        // An empty new folder is taken away so the copy can take its place in one rename. One that
+        // is a link (moved to another drive before anything was in it, say) can't be on Unix: the
+        // copy fails here, with nothing changed. It isn't copied into where it points instead: from
+        // here a rename can't reach another drive, files copied straight in would be half a copy
+        // that looks like a folder in use if the start is stopped, and a temporary copy over there,
+        // credentials and all, is nowhere a later start looks for one to clear.
         if let Err(e) = fs::remove_dir(new) {
             if e.kind() != io::ErrorKind::NotFound {
                 return fail(e);
@@ -631,6 +676,18 @@ fn free_name(new: &Path) -> io::Result<PathBuf> {
         }
     }
     Err(io::Error::other("no free name to keep the new folder under"))
+}
+
+/// The temporary copy's name: `<new>.partial-<pid>`, or with `-<n>` after it where that is taken.
+fn free_partial(new: &Path) -> io::Result<PathBuf> {
+    let pid = std::process::id();
+    for n in 1..1000 {
+        let p = beside(new, &if n == 1 { format!("partial-{pid}") } else { format!("partial-{pid}-{n}") })?;
+        if fs::symlink_metadata(&p).is_err_and(|e| e.kind() == io::ErrorKind::NotFound) {
+            return Ok(p);
+        }
+    }
+    Err(io::Error::other("no free name for the temporary copy"))
 }
 
 /// Copies a folder and everything in it, keeping each file's permissions (the warframe.market
@@ -875,7 +932,7 @@ mod tests {
         assert_eq!(fs::read_to_string(real.join("settings.json")).unwrap(), settings);
         assert!(real.join(crate::market::TOKEN_FILE).is_file());
         assert!(real.join(crate::DISCORD_FILE).is_file());
-        clear_partials(&new);
+        clear_partials(&old, &new);
         assert_eq!(fs::read_to_string(real.join("settings.json")).unwrap(), settings);
         assert!(real.join(crate::market::TOKEN_FILE).is_file());
     }
@@ -1052,7 +1109,7 @@ mod tests {
         fs::create_dir_all(t.0.join(OLD_ID)).unwrap();
         fs::create_dir_all(&new).unwrap();
         fs::write(new.join(crate::market::TOKEN_FILE), "token").unwrap();
-        clear_partials(&new);
+        clear_partials(&t.0.join(OLD_ID), &new);
         assert_eq!(t.names(), sorted(&[OLD_ID, ID, &format!("{ID}.before-copy-1")]));
         // A folder set aside by a start stopped before the copy took its place loses its credentials.
         assert!(!aside.join(crate::market::TOKEN_FILE).exists());
@@ -2042,5 +2099,282 @@ mod tests {
         assert_eq!(start_pair(&old, &new, May::CopyOnly).unwrap(), Moved::Copied);
         assert!(partial.join("logs/orbiter.log").is_file());
         assert!(aside.join(crate::market::TOKEN_FILE).is_file());
+    }
+
+    #[test]
+    fn the_final_left_in_use_line_gives_only_the_reason_it_can_have() {
+        // Left for good only where every time in both folders was read (`in_use_is_newer`), so an
+        // unreadable time is never the reason there. The line for one decided again keeps it.
+        let (old, new) = (PathBuf::from("/base/dev.orbiter.app"), PathBuf::from("/base/dev.myorbiter.app"));
+        let (level, line) = outcome_line(&old, &new, &Ok(Moved::LeftInUseForGood), None).unwrap();
+        assert_eq!(level, log::Level::Warn);
+        assert!(line.contains("written at or after the last change") && line.contains("this is final now"), "{line}");
+        assert!(!line.contains("can't all be read"), "{line}");
+        let (_, line) = outcome_line(&old, &new, &Ok(Moved::LeftInUse), None).unwrap();
+        assert!(line.contains("can't all be read"), "{line}");
+    }
+
+    /// A folder in use, `<base>/dev.myorbiter.app`, that is a link into `<t>/closed`, with leftovers
+    /// of an earlier start beside it. Gives the new folder and the folder to close: once it can't
+    /// be searched, the new folder's real path can't be read.
+    #[cfg(unix)]
+    fn linked_into_a_folder_to_close(t: &Temp, base: &Path) -> (PathBuf, PathBuf) {
+        let closed = t.0.join("closed");
+        fs::create_dir_all(closed.join("inner")).unwrap();
+        fs::create_dir_all(base).unwrap();
+        let new = base.join(ID);
+        std::os::unix::fs::symlink(closed.join("inner"), &new).unwrap();
+        leave_leftovers(&new);
+        (new, closed)
+    }
+
+    /// Runs one start with both locks while `closed` can't be searched. Gives what it did, its note
+    /// and what `overlap` said.
+    #[cfg(unix)]
+    fn start_while_closed(old: &Path, new: &Path, closed: &Path) -> (io::Result<Moved>, Option<Overlap>, Option<Overlap>) {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = fs::metadata(closed).unwrap().permissions();
+        fs::set_permissions(closed, fs::Permissions::from_mode(0o000)).unwrap();
+        let found = overlap(old, new);
+        let mut why = None;
+        let r = start_pair_pausing(old, new, May::SetAside, &mut why, &mut || ());
+        fs::set_permissions(closed, mode).unwrap();
+        (r, why, found)
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_pair_whose_real_paths_cannot_be_read_clears_nothing_beside_a_linked_old_folder() {
+        // Root searches every folder, so the closed one wouldn't refuse it.
+        if is_root() {
+            return;
+        }
+        // The old folder a link to the base, so the leftovers do lie inside it, but the new folder's
+        // real path can't be read, so the start can't say so.
+        let t = Temp::new("unknown-old-link");
+        let base = t.0.join("base");
+        let (new, closed) = linked_into_a_folder_to_close(&t, &base);
+        let old = base.join(OLD_ID);
+        std::os::unix::fs::symlink(&base, &old).unwrap();
+        date_dir_back(&base);
+        let before = snapshot(&base);
+        let (r, why, found) = start_while_closed(&old, &new, &closed);
+        assert_eq!(found, Some(Overlap::Unknown));
+        assert_eq!(snapshot(&base), before, "the old folder's real tree changed; the start gave {r:?}");
+        assert_eq!(r.unwrap(), Moved::LeftInUse);
+        assert_eq!(why, Some(Overlap::Unknown));
+        // A link to a folder elsewhere: nothing proves the leftovers lie outside it, so they stay.
+        let t = Temp::new("unknown-old-link-apart");
+        let base = t.0.join("base");
+        let (new, closed) = linked_into_a_folder_to_close(&t, &base);
+        let real = fill_old(&t.0.join("elsewhere"));
+        let old = base.join(OLD_ID);
+        std::os::unix::fs::symlink(&real, &old).unwrap();
+        let (before, real_before) = (snapshot(&base), snapshot(&real));
+        let (r, _, found) = start_while_closed(&old, &new, &closed);
+        assert_eq!(found, Some(Overlap::Unknown));
+        assert_eq!(snapshot(&base), before, "the leftovers changed; the start gave {r:?}");
+        assert_eq!(snapshot(&real), real_before);
+        assert_eq!(r.unwrap(), Moved::LeftInUse);
+    }
+
+    /// One start on a folder in use written since, beside leftovers of earlier starts, where the
+    /// old folder is a link made by hand to `target`, one of those leftovers or a folder in one.
+    /// The old folder's real tree stays exactly as it was, and an unrelated leftover is cleared.
+    #[cfg(unix)]
+    fn old_folder_linked_to_a_leftover(tag: &str, target: &str) {
+        let t = Temp::new(tag);
+        let new = t.0.join(ID);
+        leave_leftovers(&new);
+        fs::write(t.0.join(format!("{ID}.partial-12345/settings.json")), r#"{"a":1}"#).unwrap();
+        let other = beside(&new, "before-copy-2").unwrap();
+        fs::create_dir_all(&other).unwrap();
+        fs::write(other.join(crate::market::TOKEN_FILE), "token").unwrap();
+        let stray = beside(&new, "partial-777").unwrap();
+        fs::create_dir_all(&stray).unwrap();
+        let old = t.0.join(OLD_ID);
+        std::os::unix::fs::symlink(t.0.join(target), &old).unwrap();
+        fs::create_dir_all(&new).unwrap();
+        fs::write(new.join("settings.json"), r#"{"b":2}"#).unwrap();
+        date_file(&new.join("settings.json"), Duration::from_secs(3600), false);
+        let real_old = fs::canonicalize(&old).unwrap();
+        assert_eq!(overlap(&old, &new), None, "{tag}");
+        let before = snapshot(&real_old);
+        let r = start_pair(&old, &new, May::SetAside);
+        assert!(real_old.is_dir(), "{tag}: the old folder's real folder is gone; the start gave {r:?}");
+        assert_eq!(snapshot(&real_old), before, "{tag}: the old folder's real tree changed; the start gave {r:?}");
+        assert_eq!(r.unwrap(), Moved::LeftInUseForGood, "{tag}");
+        assert!(!other.join(crate::market::TOKEN_FILE).exists(), "{tag}: an unrelated folder set aside kept its sign-in");
+        assert!(!stray.exists(), "{tag}: an unrelated temporary copy left");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_old_folder_that_is_a_link_to_a_folder_set_aside_keeps_all_it_holds() {
+        old_folder_linked_to_a_leftover("old-is-aside", &format!("{ID}.before-copy-1"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_old_folder_that_is_a_link_to_a_temporary_copy_keeps_all_it_holds() {
+        old_folder_linked_to_a_leftover("old-is-partial", &format!("{ID}.partial-12345"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_old_folder_that_is_a_link_into_a_temporary_copy_keeps_all_it_holds() {
+        old_folder_linked_to_a_leftover("old-in-partial", &format!("{ID}.partial-12345/logs"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_leftover_that_is_a_link_is_left_alone() {
+        // Starts leave real folders only, so a link under such a name was made by hand.
+        let t = Temp::new("leftover-link");
+        let (old, new) = folder_in_use_written_since(&t);
+        let elsewhere = t.0.join("elsewhere");
+        fs::create_dir_all(&elsewhere).unwrap();
+        fs::write(elsewhere.join(crate::market::TOKEN_FILE), "token").unwrap();
+        let links = [beside(&new, "partial-777").unwrap(), beside(&new, "before-copy-1").unwrap()];
+        for link in &links {
+            std::os::unix::fs::symlink(&elsewhere, link).unwrap();
+        }
+        let before = snapshot(&elsewhere);
+        assert_eq!(start_pair(&old, &new, May::SetAside).unwrap(), Moved::LeftInUseForGood);
+        assert_eq!(snapshot(&elsewhere), before);
+        for link in &links {
+            assert!(fs::symlink_metadata(link).is_ok_and(|m| m.file_type().is_symlink()), "{link:?} removed");
+        }
+    }
+
+    /// One start whose temporary copy's usual name is taken by the old folder's real folder: an
+    /// earlier start with the same process id left it, and the old folder is a link to it.
+    #[cfg(unix)]
+    fn old_folder_under_this_starts_temporary_name(tag: &str, may: May) {
+        let t = Temp::new(tag);
+        let new = t.0.join(ID);
+        let taken = beside(&new, &format!("partial-{}", std::process::id())).unwrap();
+        fs::create_dir_all(&taken).unwrap();
+        fs::write(taken.join("settings.json"), r#"{"a":1}"#).unwrap();
+        let old = t.0.join(OLD_ID);
+        std::os::unix::fs::symlink(&taken, &old).unwrap();
+        let before = snapshot(&taken);
+        let mut why = None;
+        let r = start_pair_pausing(&old, &new, may, &mut why, &mut || ());
+        assert!(taken.is_dir(), "{tag}: the old folder's real folder is gone; the start gave {r:?}");
+        assert_eq!(snapshot(&taken), before, "{tag}: the old folder's real tree changed; the start gave {r:?}");
+        // Copied under another temporary name, none of it left.
+        assert_eq!(r.unwrap(), Moved::Copied, "{tag}");
+        assert_eq!(fs::read_to_string(new.join("settings.json")).unwrap(), r#"{"a":1}"#);
+        assert_eq!(t.names(), sorted(&[OLD_ID, ID, &format!("{ID}.partial-{}", std::process::id())]), "{tag}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_copy_never_removes_an_old_folder_under_its_own_temporary_name() {
+        old_folder_under_this_starts_temporary_name("own-name-copy-only", May::CopyOnly);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_start_with_both_locks_never_removes_an_old_folder_under_its_own_temporary_name() {
+        old_folder_under_this_starts_temporary_name("own-name", May::SetAside);
+    }
+
+    /// One start on a pair whose new folder's real path can't be read, beside an old folder that is
+    /// a real one (`filled`) or isn't there: the leftovers can't lie inside it, so they are cleared,
+    /// and nothing else changes.
+    #[cfg(unix)]
+    fn leftovers_cleared_though_unreadable(tag: &str, filled: bool, outcome: Moved) {
+        // Root searches every folder, so the closed one wouldn't refuse it.
+        if is_root() {
+            return;
+        }
+        let t = Temp::new(tag);
+        let base = t.0.join("base");
+        let (new, closed) = linked_into_a_folder_to_close(&t, &base);
+        let old = base.join(OLD_ID);
+        if filled {
+            fill_old(&base);
+        }
+        let (partial, aside) = (beside(&new, "partial-12345").unwrap(), beside(&new, "before-copy-1").unwrap());
+        let before = filled.then(|| snapshot(&old));
+        let closed_before = snapshot(&closed);
+        let (r, _, found) = start_while_closed(&old, &new, &closed);
+        assert_eq!(found, Some(Overlap::Unknown), "{tag}");
+        assert_eq!(filled.then(|| snapshot(&old)), before, "{tag}: the old folder changed");
+        assert_eq!(snapshot(&closed), closed_before, "{tag}: the folder in use changed");
+        assert_eq!(r.unwrap(), outcome, "{tag}");
+        assert!(!partial.exists(), "{tag}: the temporary copy left");
+        for gone in [crate::market::TOKEN_FILE, crate::DISCORD_FILE, ".settings.json.123.6.tmp"] {
+            assert!(!aside.join(gone).exists(), "{tag}: {gone} left");
+        }
+        assert!(!fs::read_to_string(aside.join("settings.json")).unwrap().contains("webhooks"), "{tag}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn unreadable_real_paths_still_clear_leftovers_beside_a_real_old_folder() {
+        leftovers_cleared_though_unreadable("unknown-old-real", true, Moved::LeftInUse);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn unreadable_real_paths_still_clear_leftovers_where_there_is_no_old_folder() {
+        leftovers_cleared_though_unreadable("unknown-old-missing", false, Moved::Skipped);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_empty_new_folder_that_is_a_link_is_not_copied_into() {
+        // Moved to another drive before anything was in it, and linked back. A copy there couldn't
+        // take its place in one rename, so the start fails with nothing changed anywhere.
+        for (tag, may) in [("empty-link", May::SetAside), ("empty-link-copy-only", May::CopyOnly)] {
+            let t = Temp::new(tag);
+            let base = t.0.join("base");
+            let old = fill_old(&base);
+            let drive = t.0.join("drive/data");
+            fs::create_dir_all(&drive).unwrap();
+            let new = base.join(ID);
+            std::os::unix::fs::symlink(&drive, &new).unwrap();
+            let (old_before, drive_before) = (snapshot(&old), snapshot(&t.0.join("drive")));
+            let mut pauses = 0;
+            let mut why = None;
+            let r = start_pair_pausing(&old, &new, may, &mut why, &mut || pauses += 1);
+            assert!(r.is_err(), "{tag}: {r:?}");
+            assert_eq!((why, pauses), (None, 2), "{tag}");
+            assert_eq!(snapshot(&old), old_before, "{tag}");
+            assert_eq!(snapshot(&t.0.join("drive")), drive_before, "{tag}");
+            assert_eq!(fs::read_link(&new).unwrap(), drive, "{tag}: the link replaced");
+            let mut names: Vec<_> = fs::read_dir(&base).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
+            names.sort();
+            assert_eq!(names, sorted(&[OLD_ID, ID]), "{tag}: something left beside them");
+            // With the link taken away, the next start copies.
+            fs::remove_file(&new).unwrap();
+            assert_eq!(start_pair(&old, &new, may).unwrap(), Moved::Copied, "{tag}");
+            assert_eq!(snapshot(&old), old_before, "{tag}");
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn unreadable_real_paths_clear_nothing_beside_a_new_folder_elsewhere_than_the_old_one() {
+        // Root searches every folder, so the closed one wouldn't refuse it.
+        if is_root() {
+            return;
+        }
+        // A real old folder, but the new folder's parent is a link into it, so the leftovers beside
+        // the new folder do lie inside the old one: only one in the same parent proves they don't.
+        let t = Temp::new("unknown-other-parent");
+        let old = fill_old(&t.0);
+        fs::create_dir_all(old.join("inner")).unwrap();
+        let link = t.0.join("link");
+        std::os::unix::fs::symlink(old.join("inner"), &link).unwrap();
+        let (new, closed) = linked_into_a_folder_to_close(&t, &link);
+        let before = snapshot(&old);
+        let (r, _, found) = start_while_closed(&old, &new, &closed);
+        assert_eq!(found, Some(Overlap::Unknown));
+        assert_eq!(snapshot(&old), before, "the old folder's real tree changed; the start gave {r:?}");
+        assert_eq!(r.unwrap(), Moved::LeftInUse);
     }
 }
