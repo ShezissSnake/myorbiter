@@ -170,6 +170,8 @@
     const parts = todo.filter((w) => w.c.buildable);
     if (parts.length) return `Parts ready: ${parts.map((w) => w.c.name).join(", ")}`;
     const [w] = todo.filter((w) => w.missing.length).sort((a, b) => a.missing.length - b.missing.length || (b.odds ?? 0) - (a.odds ?? 0));
+    // A strike in the Foundry or in hand, or a zaw to gild, is not the finished thing yet.
+    if (!w && !todo.length && items.some((x) => !x.c.mastered && x.c.step && x.c.step !== "level" && !undo.has(x.c.unique))) return "Nothing left to collect: the cards say each one's next step";
     if (!w) return todo.length ? "Nothing to collect or build on what you starred: the cards say how to get each" : "Everything you starred is built or mastered";
     const how = w.odds ? ` · ${pct(w.odds)} from your relics` : w.buyCost != null ? ` · ${Math.round(w.buyCost)}p to buy` : "";
     return `Closest: ${w.c.name}, ${w.missing.length} part${w.missing.length === 1 ? "" : "s"} missing${how}`;

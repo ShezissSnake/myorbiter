@@ -112,5 +112,6 @@ test("the pages draw the step: Inventory's tag, and Home leaves a part in the Fo
   const page = src("src/lib/tabs/Inventory.svelte");
   assert.equal(page.match(/>level it</g)?.length, 1, "one place says it, after the step");
   assert.match(page, /\{:else if r\.step\}<span class="tag[^>]*title=\{r\.step\.how\}>\{r\.step\.tag\}/);
+  assert.match(src("src/lib/tabs/Wishlist.svelte"), /x\.c\.step !== "level"[^\n]*Nothing left to collect/, "a loose strike isn't 'built or mastered'");
   assert.match(src("src/lib/tabs/Home.svelte"), /r\.status === "build" \|\| r\.status === "assemble"\)/);
 });
