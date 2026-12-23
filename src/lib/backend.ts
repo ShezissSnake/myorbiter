@@ -1689,6 +1689,15 @@ export async function proxyProblem(): Promise<string | null> {
   return inTauri ? invoke<string | null>("proxy_problem") : null;
 }
 
+/**
+ * Behind a proxy MyOrbiter can't use, the variable whose proxy the update check itself goes
+ * through (HTTPS_PROXY and the like: `proxy_update_check` in lib.rs), a name and never an address;
+ * null when the check would go straight or fail, or when no such proxy is set.
+ */
+export async function proxyUpdateCheck(): Promise<string | null> {
+  return inTauri ? invoke<string | null>("proxy_update_check") : null;
+}
+
 /** This copy's version and the system it runs on, for a bug report. */
 export async function reportEnv(): Promise<{ version: string; os: string; arch: string }> {
   if (inTauri) return invoke("report_env");

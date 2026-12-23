@@ -282,6 +282,15 @@ fn proxy_problem() -> Option<String> {
     }
 }
 
+/// Behind a proxy set that MyOrbiter can't use (`proxy_problem`), the variable whose proxy the
+/// update check itself goes through (`presence::update_check_proxy`), so the page can say a channel
+/// picked by hand is still looked for; none when the check would go straight or fail, or when
+/// MyOrbiter can use the proxy set. A variable's name, never its address.
+#[tauri::command]
+fn proxy_update_check() -> Option<&'static str> {
+    presence::update_check_proxy()
+}
+
 /// The redirects MyOrbiter follows, each from one address to one other and nothing wider (https,
 /// that host, its default port). cdn.warframestat.us answers a picture with a 301 to WFCD's
 /// repository on raw.githubusercontent.com (seen in November 2026), which `images.rs` asks first
@@ -1798,6 +1807,7 @@ pub fn run() {
             log_tail,
             report_env,
             proxy_problem,
+            proxy_update_check,
             tennoscope_failure,
             reward_cards,
             notify,

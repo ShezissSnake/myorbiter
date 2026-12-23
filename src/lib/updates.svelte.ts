@@ -389,7 +389,7 @@ export class Updates {
     const u = this.get?.();
     const i = this.info;
     if (!u || u.picked || !i || !settlesByAsking(i.version, installChecks(i.install))) return null;
-    return unsettledWords(u.channel, this.outcome?.kind === "failed", settingsUnreadable(), proxy.problem);
+    return unsettledWords(u.channel, this.outcome?.kind === "failed", settingsUnreadable(), proxy.problem, proxy.through);
   }
 
   /** The channel follows the most stable build (settled by MyOrbiter, or Follow turned on). */
