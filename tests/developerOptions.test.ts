@@ -82,13 +82,13 @@ test("kept pictures are said to TennoScope only once the saved settings were rea
   assert.deepEqual(overlayPrefsOf(overlay, true, true, true), { ...overlay, keepCardPictures: true, detailedLogging: true });
   assert.equal(overlayPrefsOf(overlay, false, false, true).keepCardPictures, false);
   // A missing key is "say nothing" to TennoScope: it neither keeps nor removes.
-  assert.match(src("tennoscope/app/src-tauri/src/reward_cards.rs"), /fn switch_in\(prefs: Option<&serde_json::Value>\) -> Option<bool>/);
+  assert.match(src("tennoscope/crates/game-watch/src/reward_cards.rs"), /fn switch_in\(prefs: Option<&serde_json::Value>\) -> Option<bool>/);
 });
 
 test("the switch goes to TennoScope with the overlay settings, under the name TennoScope reads", () => {
   const app = src("src/App.svelte");
   assert.match(app, /const prefs = overlayPrefsOf\(\$state\.snapshot\(settings\.overlay\), settings\.keepCardPictures, settings\.detailedLogging, settingsLoaded && untrack\(\(\) => settingsUnreadableWhy\(\)\) == null\);/);
-  const tennoscope = src("tennoscope/app/src-tauri/src/reward_cards.rs");
+  const tennoscope = src("tennoscope/crates/game-watch/src/reward_cards.rs");
   assert.match(tennoscope, /pub const SWITCH_KEY: &str = "keepCardPictures";/);
   assert.match(tennoscope, /pub const FOLDER: &str = "reward-cards";/);
   assert.match(src("crates/myorbiter-data/src/reward_cards.rs"), /pub const FOLDER: &str = "reward-cards";/);
