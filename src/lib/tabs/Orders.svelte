@@ -5,7 +5,7 @@
   import Opening from "../ui/Opening.svelte";
   import Fold from "../ui/Fold.svelte";
   import GameIcon from "../ui/GameIcon.svelte";
-  import { MAX_PLAT, MAX_QTY, wholeIn } from "../core/amounts";
+  import { MAX_PLAT, MAX_QTY, rowChange, typedQuantity, wholeIn, type RowEdit } from "../core/amounts";
   import { tradeAllowance, tradesADay } from "../core/tradeLimit";
   import { until } from "../core/traders";
   import { onDestroy, untrack } from "svelte";
@@ -296,7 +296,9 @@
   }
   // Quantity and price change a live listing, so an edit is held (gold) until you press Enter or
   // Save; Esc or Undo puts the listing's value back.
-  let edits = $state<Record<string, { quantity?: string; platinum?: string }>>({});
+  // A quantity typed before the listing's own changed under it (a sale marked meanwhile) is dropped
+  // (core/amounts › typedQuantity): the box shows the listing's again, and Save doesn't send it.
+  let edits = $state<Record<string, RowEdit>>({});
   /** A whole number from 1 to `max` (core/amounts), as the dialogs take; anything else isn't a change. */
   const whole = (v: string | undefined, max: number) => {
     const n = v == null || v.trim() === "" ? NaN : Number(v);
@@ -307,22 +309,15 @@
     const e = edits[o.id];
     if (!e) return null;
     const off = (v: string | undefined, max: number) => v != null && v.trim() !== "" && whole(v, max) == null;
-    if (off(e.quantity, MAX_QTY)) return `Quantity: a whole number from 1 to ${MAX_QTY.toLocaleString("en")}`;
+    if (off(typedQuantity(e, o.quantity), MAX_QTY)) return `Quantity: a whole number from 1 to ${MAX_QTY.toLocaleString("en")}`;
     if (off(e.platinum, MAX_PLAT)) return `Price: whole platinum from 1 to ${MAX_PLAT.toLocaleString("en")}`;
     return null;
   }
   function changeOf(o: MyOrder): { quantity?: number; platinum?: number } | null {
-    const e = edits[o.id];
-    if (!e) return null;
-    const out: { quantity?: number; platinum?: number } = {};
-    const q = whole(e.quantity, MAX_QTY);
-    const pr = whole(e.platinum, MAX_PLAT);
-    if (q != null && q !== o.quantity) out.quantity = q;
-    if (pr != null && pr !== o.platinum) out.platinum = pr;
-    return Object.keys(out).length ? out : null;
+    return rowChange(edits[o.id], o);
   }
   function edit(o: MyOrder, field: "quantity" | "platinum", v: string) {
-    edits[o.id] = { ...edits[o.id], [field]: v };
+    edits[o.id] = field === "quantity" ? { ...edits[o.id], quantity: v, quantityOf: o.quantity } : { ...edits[o.id], platinum: v };
     // Held back from the repricer only while there's an actual change waiting.
     if (changeOf(o)) mkt.editing.add(o.id);
     else mkt.editing.delete(o.id);
@@ -588,6 +583,15 @@
       revert(o);
     }
   }
+  // A row whose only change was a quantity dropped as stale (the listing's quantity changed under
+  // it) no longer holds the repricer back.
+  $effect(() => {
+    const byId = new Map(mkt.orders.map((o) => [o.id, o]));
+    for (const id of Object.keys(edits)) {
+      const o = byId.get(id);
+      if (o && !changeOf(o)) untrack(() => mkt.editing.delete(id));
+    }
+  });
   // Edits that never got saved don't hold the repricer back once the page is gone.
   $effect(() => () => {
     for (const id of Object.keys(edits)) mkt.editing.delete(id);
@@ -1297,7 +1301,7 @@
               {@render rowStatus(o.id)}
             </td>
             <td class="right c-qty" data-label="Qty">
-              <input type="number" min="1" inputmode="numeric" class:edited={change?.quantity != null} value={edits[o.id]?.quantity ?? o.quantity}
+              <input type="number" min="1" inputmode="numeric" class:edited={change?.quantity != null} value={typedQuantity(edits[o.id], o.quantity) ?? o.quantity}
                 oninput={(e) => edit(o, "quantity", e.currentTarget.value)} onkeydown={(e) => editKey(o, e)} onwheel={(e) => e.currentTarget.blur()} aria-label="Quantity: {nm}" />
             </td>
             <td class="right c-price" data-label="Your price">

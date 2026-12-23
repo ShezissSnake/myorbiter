@@ -5,7 +5,7 @@
   import { onMount, tick as settled, untrack } from "svelte";
   import { invasionNeeds, invasionRares } from "./lib/core/invasions";
   import { missingPath } from "./lib/core/tsMissing";
-  import { foldSetSales, markTrades, repCandidates, salesFromTrade, seenAtOnce, tradeKey, tradesToMark } from "./lib/core/trades";
+  import { autoRepRun, foldSetSales, markTrades, repCandidates, salesFromTrade, seenAtOnce, tradeKey, tradesToMark } from "./lib/core/trades";
   import { oneAtATime } from "./lib/core/oneAtATime";
   import { REP_STRIP_WINDOW, offerTime, repDeadlines, repOffered, repStripOpen, saleNotice, salesToTell, type SoldLine } from "./lib/core/saleNotice";
   import { soldToTell } from "./lib/core/soldOut";
@@ -1521,41 +1521,28 @@
     }
   }
   async function autoRepOnce() {
-    for (const t of repCandidates(settings.market.trades, settings.market.rep, Date.now())) {
-      const failedAt = repFailed.get(t.key);
-      if (failedAt != null && Date.now() - failedAt < REP_RETRY) continue;
-      // Turned off, or signed out, part way through: stop there.
-      if (!settings.market.autoRep || !mkt.linked) break;
-      let u: Awaited<ReturnType<typeof mkt.user>>;
-      try {
-        u = await mkt.user(t.partner);
-      } catch {
-        continue; // warframe.market didn't answer: next run
-      }
-      if (u === null) {
-        markRep(t.key, "skipped"); // not on warframe.market: nothing to rate
-        continue;
-      }
-      try {
-        const r = await mkt.giveRep(t.partner, settings.market.repText);
-        markRep(t.key, r === "reported" ? "skipped" : "given");
-      } catch (e) {
-        const why = errorText(e);
+    await autoRepRun(repCandidates(settings.market.trades, settings.market.rep, Date.now()), {
+      on: () => settings.market.autoRep && mkt.linked,
+      failedAt: (key) => repFailed.get(key),
+      lookup: (name) => mkt.user(name),
+      give: (name) => mkt.giveRep(name, settings.market.repText),
+      mark: markRep,
+      failed: (t, why, first) => {
         // Said once per trade, however many times it's tried again.
-        if (failedAt == null) tell("sold", `Couldn't give ${t.partner} +rep`, `${why}. MyOrbiter tries again later; Stats has a +rep button for that trade.`);
+        if (first) tell("sold", `Couldn't give ${t.partner} +rep`, `${why}. MyOrbiter tries again later; Stats has a +rep button for that trade.`);
         repFailed.set(t.key, Date.now());
         // One timer for every failure: the retry doesn't wait for the next trade.
         repRetry ??= setTimeout(() => {
           repRetry = null;
           void runAutoRep();
         }, REP_RETRY + 1_000);
-        // warframe.market asked to wait (a 429, which comes as "asked us to wait until …"): the rest wait for a
-        // later run too, rather than be refused in turn. Any other failure goes on to the next trade.
-        if (WAIT_ASKED.test(why)) break;
-      }
-      // warframe.market asks for some room between requests.
-      await new Promise((r) => setTimeout(r, 1500));
-    }
+      },
+      waitAsked: (why) => WAIT_ASKED.test(why),
+      errorText,
+      pause: () => new Promise((r) => setTimeout(r, 1500)),
+      now: () => Date.now(),
+      retryAfter: REP_RETRY,
+    });
   }
   // On start and on signing in: trades read while signed out, or while MyOrbiter was closed.
   $effect(() => {
