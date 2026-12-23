@@ -1676,6 +1676,17 @@ mod tests {
         assert!(!allowed_ask("; rm -rf ~"));
     }
 
+    /// A program path with a TennoScope name that is absolute on every platform (under the temp
+    /// folder, so it carries a drive on Windows, where `/definitely/…` is not absolute) and names
+    /// no file: `check_custom` gets past the full-path, local and name checks and stops at "no such
+    /// file". Both are asserted, so a path that stops being absolute fails here, not as a wrong message.
+    fn missing_program(tag: &str) -> String {
+        let p = std::env::temp_dir().join(format!("myorbiter-no-such-{tag}-{}", std::process::id())).join(PROCESS);
+        assert!(p.is_absolute(), "{} must be absolute on this platform", p.display());
+        assert!(!p.exists(), "{} must not exist", p.display());
+        p.to_str().unwrap().to_owned()
+    }
+
     #[test]
     fn custom_path_wins_must_exist_and_be_tennoscope() {
         let dir = std::env::temp_dir().join(format!("myorbiter-find-{}", std::process::id()));
@@ -1683,7 +1694,7 @@ mod tests {
         let ts = dir.join(PROCESS);
         fs::write(&ts, b"").unwrap();
         let me = std::env::current_exe().unwrap();
-        assert_eq!(find_binary(Some("/definitely/not/here/tennoscope"), Some(&me)), None, "a wrong path in Settings isn't swapped for another");
+        assert_eq!(find_binary(Some(&missing_program("find")), Some(&me)), None, "a wrong path in Settings isn't swapped for another");
         assert_eq!(find_binary(Some(ts.to_str().unwrap()), None), Some(ts.clone()));
         assert_eq!(find_binary(Some(me.to_str().unwrap()), None), None, "a program that isn't TennoScope is never started");
         // No path set: the one inside MyOrbiter comes first.
@@ -1714,8 +1725,9 @@ mod tests {
         assert_eq!(c.bundled_view(false), (Some(expected.display().to_string()), true));
         assert_eq!(c.bundled_view(true), (Some(expected.display().to_string()), false), "another TennoScope was found: nothing is missing");
         // A path chosen in Settings that stopped working is the player's own to fix: said as that.
-        *lock(&c.custom) = Some("/definitely/not/here/tennoscope".into());
-        assert_eq!(c.not_found(), chosen_gone_message("/definitely/not/here/tennoscope: there's no such file"));
+        let missing = missing_program("bundled");
+        *lock(&c.custom) = Some(missing.clone());
+        assert_eq!(c.not_found(), chosen_gone_message(&format!("{missing}: there's no such file")));
         assert!(!c.bundled_view(false).1);
         *lock(&c.custom) = None;
         // Restored while MyOrbiter runs: found with no new set_bundled call, and no longer missing.
@@ -1741,7 +1753,8 @@ mod tests {
             assert!(!program_allowed(Path::new(no)), "{no}");
         }
         assert!(check_custom("tennoscope").is_err(), "a relative path isn't taken");
-        assert!(check_custom("/definitely/not/here/tennoscope").is_err(), "nor a missing file");
+        let missing = missing_program("names");
+        assert_eq!(check_custom(&missing), Err(format!("{missing}: there's no such file")), "nor a missing file");
     }
 
     #[test]
