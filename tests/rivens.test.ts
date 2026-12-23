@@ -1,5 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { buildModel } from "../src/lib/core/model";
 import { checkFor, cycleCost, displayValue, gradeOf, KUVA_NOTE, kuvaLine, kuvaSpent, lastCycle, recordRivens, rivenAuctionsIn, rollChoice, rollKey, weaponSlug, parseRiven, priceCheck, rivenName, rivenTables, rollOf, searchFor, statValue, type Riven, type RivenMeta, type RivenStatDef } from "../src/lib/core/rivens";
 import { auctionsIn } from "../src/lib/backend";
@@ -425,4 +426,19 @@ test("the close-call verdict says what the page shows: asking prices, not sales"
   assert.equal(c.verdict, "close");
   assert.match(c.why, /listed for decides/);
   assert.doesNotMatch(c.why, /sell for/);
+});
+
+test("until warframe.market's riven list is read, a variant's riven says its trades aren't read yet, not that none traded", async () => {
+  const { noTradesWords, parseWeeklyRivens, tradesFor } = await import("../src/lib/core/rivens");
+  const t = parseWeeklyRivens(JSON.stringify([{ itemType: "Rifle Riven Mod", compatibility: "Rubico", rerolled: false, median: 25, avg: 25, min: 25, max: 25, pop: 1 }]));
+  // Without the list the variant has no line, whatever its plain weapon's rivens went for.
+  assert.deepEqual(tradesFor(t, "Rifle", "Rubico Prime", false, null, "/Example/RubicoPrime"), { same: null, other: null });
+  const unread = noTradesWords("Rubico Prime", "last week", false);
+  assert.equal(unread.text, "In-game trades of Rubico Prime rivens aren't read yet: warframe.market's riven list is needed first");
+  assert.doesNotMatch(`${unread.text} ${unread.title}`, /traded|demand/);
+  const read = noTradesWords("Rubico Prime", "last week", true);
+  assert.equal(read.text, "No Rubico Prime rivens traded in game last week");
+  assert.equal(read.title, "Digital Extremes' weekly figures list no in-game trade of a riven for this weapon last week: little demand");
+  const tab = readFileSync(new URL("../src/lib/tabs/Rivens.svelte", import.meta.url), "utf8");
+  assert.match(tab, /noTradesWords\(r\.weapon, rivens\.tradesWeek \?\? "last week", !!rivens\.meta\)/);
 });

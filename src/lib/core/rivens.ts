@@ -892,6 +892,16 @@ export function tradesFor(trades: RivenTrade[], kind: string, weapon: string, re
   return { same: lines.find((t) => t.rerolled === rerolled) ?? null, other: lines.find((t) => t.rerolled !== rerolled) ?? null };
 }
 
+/**
+ * Said, with its tooltip, where the weekly figures have no line for a riven's weapon. Until
+ * warframe.market's riven list is read (`listRead`), a variant can't be told from a weapon with
+ * rivens of its own (`tradesFor`), so nothing says that none traded.
+ */
+export function noTradesWords(weapon: string, week: string, listRead: boolean): { text: string; title: string } {
+  if (!listRead) return { text: `In-game trades of ${weapon} rivens aren't read yet: warframe.market's riven list is needed first`, title: "Until that list is read, MyOrbiter can't tell whether this weapon's rivens go by another weapon's name, as a variant's do" };
+  return { text: `No ${weapon} rivens traded in game ${week}`, title: `Digital Extremes' weekly figures list no in-game trade of a riven for this weapon ${week}: little demand` };
+}
+
 // ---------------------------------------------------------------- price checks kept between runs
 
 /**
