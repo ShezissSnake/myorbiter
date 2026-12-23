@@ -202,10 +202,18 @@
   {#if s}<span class="sp" class:none={!s.spare} title={s.keep ? `Keeps ${s.keep}: ${s.why}` : s.why}>{s.spare.toLocaleString("en")}</span>{/if}
 {/snippet}
 {#snippet kindCell(r: InventoryItem)}<Kind kind={kindLine(r)} />{/snippet}
+<!-- Gear's mastery: a modular part or build says its next step (modular.ts), as on Foundry and Mastery. -->
+{#snippet masteryTag(r: InventoryItem, flush = false)}
+  {#if r.kind === "gear" && r.levels}
+    {#if r.mastered}<span class="tag good" class:flush>✓ mastered</span>
+    {:else if r.step}<span class="tag" class:flush class:mastery={r.step.step === "level"} class:ok={r.step.step !== "level"} title={r.step.how}>{r.step.tag}</span>
+    {:else}<span class="tag mastery" class:flush title="Not mastered: rank it up for its mastery">level it</span>{/if}
+  {/if}
+{/snippet}
 {#snippet nameCell(r: InventoryItem)}
   <Named file={model.imageOf(r.name) ?? model.imageOf(shown(r))} name={shown(r)}>
     {#if r.usedUp && r.maxRank && r.maxRank > 0}<span class="tag" title={USED_UP}>used up</span>{:else if r.usedUp}<span class="tag" title={MAYBE_USED_UP}>charge spent</span>{:else if r.partlyUsed}<span class="tag" title={PARTLY_USED}>partly used</span>{:else if r.rank && r.maxRank}<span class="tag" class:ok={r.rank >= r.maxRank}>{r.rank >= r.maxRank ? "maxed" : `R${r.rank}`}</span>{/if}
-    {#if r.kind === "gear" && r.levels}{#if r.mastered}<span class="tag good">✓ mastered</span>{:else}<span class="tag mastery" title="Not mastered: rank it up for its mastery">level it</span>{/if}{/if}
+    {@render masteryTag(r)}
   </Named>
 {/snippet}
 {#snippet qtyCell(r: InventoryItem)}{r.quantity.toLocaleString("en")}{#if otherRanks(r)}<span class="dim small ranks" title="The same {r.kind} held at other ranks: each rank is a row of its own"> {otherRanks(r)}</span>{/if}{/snippet}
@@ -226,7 +234,7 @@
 {#snippet card(r: InventoryItem, open: () => void)}
   <!-- No footer at all when there's nothing for it: a resource with no market data. -->
   {#snippet foot()}
-    {#if r.kind === "gear" && r.levels}{#if r.mastered}<span class="tag good flush">✓ mastered</span>{:else}<span class="tag mastery flush" title="Not mastered: rank it up for its mastery">level it</span>{/if}{/if}
+    {@render masteryTag(r, true)}
     {#if perDay(r) != null}<span class="dim small" title="How many times a day it trades on warframe.market">{soldPerDay(perDay(r))} sold/day</span>{:else if r.kind !== "gear"}<span class="dim small" title="warframe.market's daily statistics have no trades of it">no recent sales</span>{/if}
     <span class="grow"></span>
     {@render listCell(r, true)}

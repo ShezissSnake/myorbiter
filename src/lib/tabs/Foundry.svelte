@@ -93,6 +93,8 @@
   // rings names what to build and level in the one picked.
   const mastered = $derived(all.filter((c) => c.mastered).length);
   const ownedOnly = $derived(all.filter((c) => c.owned && !c.mastered).length);
+  /** Of those, builds to gild before levelling gives their mastery. */
+  const toGild = $derived(all.filter((c) => c.step === "gild").length);
   // Only what would still give mastery: a part set for something mastered is just spares.
   // Can build now means everything in hand, resources too: parts with resources still to farm, or
   // with the recipes not read yet (so no resource counted), are named apart.
@@ -149,7 +151,7 @@
 {#snippet stateCell(c: CollectionItem, form: TagForm = "row")}
   {#if c.mastered}<span class="tag good">✓ Mastered</span>
   {:else if c.step === "level"}<span class="tag mastery" title={c.stepHow}>{c.stepTag}</span>
-  {:else if c.step}<span class="tag ok" title={c.stepHow}>{c.stepTag}</span>
+  {:else if c.step}<span class="tag" class:ok={c.step !== "claim"} title={c.stepHow}>{c.stepTag}</span>
   {:else if c.owned}<span class="tag mastery">Owned · level it</span>
   {:else if c.building}<span class="tag">Building</span>
   {:else if c.buildable}
@@ -194,7 +196,7 @@
 <!-- With no inventory read, no figures and no rings: they would count an empty collection as yours. -->
 {#snippet band()}
   <Stat label="Mastered" note={`Of all ${all.length.toLocaleString("en")}, every category`}><GameIcon name="mastery" size={30} /><Count value={mastered} /><span class="of">/{all.length}</span></Stat>
-  <Stat label="Owned, not mastered" tone="gold" note="Every category · level these"><Count value={ownedOnly} /></Stat>
+  <Stat label="Owned, not mastered" tone="gold" note={toGild ? `Every category · ${toGild} to gild first, level the rest` : "Every category · level these"}><Count value={ownedOnly} /></Stat>
   <Stat label="Can build now" note={partsReady ? `Every category · ${partsReady} more with every part, resources short or not checked` : "Every category · every part and resource in hand"}><Count value={buildable} /></Stat>
   <Stat label="Ready to claim" spot={builds.length ? null : "queue"} tone={readyToClaim ? "gold" : "dim"} note={builds.length ? `Of ${builds.length} in your foundry` : "Nothing building"}><Count value={readyToClaim} /></Stat>
 {/snippet}

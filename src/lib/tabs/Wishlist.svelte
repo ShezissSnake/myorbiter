@@ -261,7 +261,7 @@
               <div class="sum">
                 {#if w.c.mastered}<span class="tag good">✓ Mastered</span><button class="link quiet" title="You've mastered it: take it off your wishlist" onclick={() => remove(w.c.unique)}>Done: remove it</button>
                 {:else if w.c.step === "level"}<span class="tag mastery" title={w.c.stepHow}>{w.c.stepTag}</span>
-                {:else if w.c.step}<span class="tag ok" title={w.c.stepHow}>{w.c.stepTag}</span>
+                {:else if w.c.step}<span class="tag" class:ok={w.c.step !== "claim"} title={w.c.stepHow}>{w.c.stepTag}</span>
                 {:else if w.c.owned}<span class="tag mastery">Owned · level it</span>
                 {:else if w.c.building}<span class="tag">Building</span>
                 {:else if w.c.buildable}{@const t = readyTag(w.c)}<span class="tag {t.tone}" title={t.title}>{t.label}</span>

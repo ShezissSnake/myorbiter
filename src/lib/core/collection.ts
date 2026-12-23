@@ -125,7 +125,7 @@ export interface CollectionItem {
   /** Set price at the daily median, for primes. */
   setPrice: number | null;
   wiki: string | null;
-  /** Modular gear's next step once you hold its part or have built it: assemble, gild, level (modular.ts). */
+  /** Modular gear's next step once its part is in the Foundry or in hand, or it's built: claim, assemble, gild, level (modular.ts). */
   step: ModularStep | null;
   /** That step in a few words ("Built · gild it"), in a sentence, and in a short one naming only who to see. */
   stepTag: string | null;
