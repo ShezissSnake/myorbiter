@@ -835,7 +835,8 @@ mod tests {
     #[test]
     fn the_update_check_is_named_only_for_a_plain_login_and_an_address_it_reads_whole() {
         assert_eq!(check_through(&[("HTTPS_PROXY", "https://someone:secret@proxy.example:3128")]), Some("HTTPS_PROXY"));
-        for colons in ["https://user:a:b:c:d:e:f:g:h@proxy.example:3128", "https://user:a:b@proxy.example:3128"] {
+        // Eight colons in the login (the http crate still reads it), nine (it refuses), and two.
+        for colons in ["https://user:a:b:c:d:e:f:g:h@proxy.example:3128", "https://user:a:b:c:d:e:f:g:h:i@proxy.example:3128", "https://user:a:b@proxy.example:3128"] {
             let pairs = [("HTTPS_PROXY", colons)];
             assert_eq!(check_through(&pairs), None, "{colons}");
         }
