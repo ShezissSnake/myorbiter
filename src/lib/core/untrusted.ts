@@ -64,6 +64,8 @@ export function cleanBlock(v: unknown, max: number): string | null {
  * family), can still be cut between them.
  */
 export const cutChars = (s: string, max: number): string => {
+  // Never more characters than UTF-16 units.
+  if (s.length <= max) return s;
   const chars = [...s];
   return chars.length > max ? chars.slice(0, max).join("") : s;
 };

@@ -117,6 +117,11 @@ test("never sell: sanitised, deduplicated, kept through a reset", () => {
   assert.equal(many.neverSell.length, NEVER_SELL_CAP);
 });
 
+test("never sell: a long name is cut between characters, never inside an emoji", () => {
+  const name = (n: number) => `a${"\u{1F600}".repeat(n)}`;
+  assert.equal(sparesRulesOf({ version: 2, neverSell: [{ id: "a", name: name(200) }] }).neverSell[0].name, name(119));
+});
+
 test("never sell: add and take back", () => {
   let r = defaultSparesRules();
   r = withNeverSell(r, { id: "a", name: "Khra", cat: "mods" });

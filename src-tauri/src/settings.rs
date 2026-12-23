@@ -10,8 +10,8 @@ use crate::{data_dir, rename_replacing, write_atomic};
 use serde_json::Value;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
-use std::time::UNIX_EPOCH;
+use std::sync::{Condvar, Mutex, PoisonError};
+use std::time::{Duration, Instant, UNIX_EPOCH};
 use tauri::Manager;
 
 fn settings_path(app: &tauri::AppHandle) -> Result<PathBuf, String> {
@@ -164,13 +164,65 @@ impl SaveGate {
 
 static SETTINGS_GATE: Mutex<SaveGate> = Mutex::new(SaveGate::new());
 
+/// The saves handed to the app and not yet on disk (or failed). They are written on threads that
+/// Tauri doesn't wait for as it exits, so each way out does (`finish_writing`).
+struct Underway {
+    saves: Mutex<usize>,
+    none: Condvar,
+}
+
+/// One save under way, until it is dropped, however the save ends.
+struct Writing<'a>(&'a Underway);
+
+impl Underway {
+    const fn new() -> Self {
+        Underway { saves: Mutex::new(0), none: Condvar::new() }
+    }
+
+    fn begin(&self) -> Writing<'_> {
+        *self.saves.lock().unwrap_or_else(PoisonError::into_inner) += 1;
+        Writing(self)
+    }
+
+    /// Waits until no save is under way, or `until`: whether none is.
+    fn wait(&self, until: Instant) -> bool {
+        let saves = self.saves.lock().unwrap_or_else(PoisonError::into_inner);
+        let left = until.saturating_duration_since(Instant::now());
+        let (saves, _) = self.none.wait_timeout_while(saves, left, |n| *n > 0).unwrap_or_else(PoisonError::into_inner);
+        *saves == 0
+    }
+}
+
+impl Drop for Writing<'_> {
+    fn drop(&mut self) {
+        *self.0.saves.lock().unwrap_or_else(PoisonError::into_inner) -= 1;
+        self.0.none.notify_all();
+    }
+}
+
+static UNDERWAY: Underway = Underway::new();
+
+/// The longest leaving waits for a save under way, counted from when it began: longer than
+/// `rename_replacing` keeps trying on Windows (about 1.5 s).
+pub const WRITE_GRACE: Duration = Duration::from_secs(2);
+
+/// Before the process ends: waits for the settings saves under way, no later than `until`. Returns
+/// at once when there are none.
+pub fn finish_writing(until: Instant) {
+    if !UNDERWAY.wait(until) {
+        log::warn!(target: "myorbiter::settings", "a settings save was still being written as MyOrbiter closed; its changes may be missing at the next start");
+    }
+}
+
 /// Written whole to a temp file, flushed to disk and renamed (see `write_atomic`), so a crash
 /// never leaves half a settings file. The flush waits on the disk, so not on the main thread.
 /// `page` is the token `load_settings` gave the page; `rev` numbers the page's saves, since async
 /// commands can start out of order.
 #[tauri::command]
 pub async fn save_settings(app: tauri::AppHandle, settings: Value, page: u64, rev: u64) -> Result<(), String> {
+    let writing = UNDERWAY.begin();
     tauri::async_runtime::spawn_blocking(move || {
+        let _writing = writing;
         let path = settings_path(&app)?;
         let text = serde_json::to_vec_pretty(&settings).map_err(|e| e.to_string())?;
         let mut gate = SETTINGS_GATE.lock().unwrap_or_else(|e| e.into_inner());
@@ -193,6 +245,50 @@ pub async fn save_settings(app: tauri::AppHandle, settings: Value, page: u64, re
 mod tests {
     use super::*;
     use crate::applog;
+
+    #[test]
+    fn closing_waits_for_a_save_being_written_but_not_for_ever() {
+        static SAVES: Underway = Underway::new();
+        let soon = || Instant::now() + Duration::from_secs(30);
+        assert!(SAVES.wait(Instant::now()), "none under way: nothing to wait for");
+
+        // A slow save: on disk by the time the wait is over.
+        let dir = std::env::temp_dir().join(format!("myorbiter-underway-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let path = dir.join("settings.json");
+        let (writing, to) = (SAVES.begin(), path.clone());
+        let slow = std::thread::spawn(move || {
+            let _writing = writing;
+            std::thread::sleep(Duration::from_millis(200));
+            write_atomic(&to, b"{}", true).unwrap();
+        });
+        assert!(SAVES.wait(soon()));
+        assert_eq!(fs::read(&path).ok().as_deref(), Some(&b"{}"[..]), "waited for");
+        slow.join().unwrap();
+        let _ = fs::remove_dir_all(&dir);
+
+        // Two at once: both are waited for. One that panics counts as over.
+        let (first, second) = (SAVES.begin(), SAVES.begin());
+        drop(first);
+        let from = Instant::now();
+        assert!(!SAVES.wait(from + Duration::from_millis(50)), "one is still under way");
+        assert!(from.elapsed() >= Duration::from_millis(50));
+        let broken = std::thread::spawn(move || {
+            let _writing = second;
+            panic!("an example failure");
+        });
+        assert!(SAVES.wait(soon()));
+        assert!(broken.join().is_err());
+    }
+
+    /// The page's `wholeText` (backend.ts, joinSettings) is there because of this: Tauri reads a
+    /// command's arguments with this same call, so one such text would refuse the whole save.
+    #[test]
+    fn half_an_emoji_in_a_text_is_refused_by_the_json_reader() {
+        assert!(serde_json::from_slice::<Value>(br#"{"settings":{"title":"Example \ud83d"}}"#).is_err());
+        assert!(serde_json::from_slice::<Value>(br#"{"settings":{"title":"Example \ude00"}}"#).is_err());
+        assert!(serde_json::from_slice::<Value>("{\"title\":\"Example \u{1F600}\"}".as_bytes()).is_ok());
+    }
 
     #[test]
     fn a_damaged_settings_file_is_moved_aside_named_and_logged_by_its_name_alone() {

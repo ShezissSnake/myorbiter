@@ -872,24 +872,24 @@ export function parseWeeklyRivens(text: string): RivenTrade[] {
 }
 
 /**
- * Last week's trades for rivens like this one: same kind and weapon (a Rubico Prime riven is a
- * Rubico one), cycled or never cycled as it is; `other` is the other way round.
+ * Last week's trades for rivens like this one: same kind and weapon, cycled or never cycled as it
+ * is; `other` is the other way round. A variant with no rivens of its own takes its family's (a
+ * Rubico Prime riven is a Rubico one). Which weapons have their own comes from `meta`,
+ * warframe.market's riven list (by game path or name): one that does never shows another's figures,
+ * even in a week it had no trade. Without the list, only the weapon's own lines count.
  */
-export function tradesFor(trades: RivenTrade[], kind: string, weapon: string, rerolled: boolean): { same: RivenTrade | null; other: RivenTrade | null } {
+export function tradesFor(trades: RivenTrade[], kind: string, weapon: string, rerolled: boolean, meta: RivenMeta | null, unique: string | null): { same: RivenTrade | null; other: RivenTrade | null } {
   const ofKind = trades.filter((t) => t.kind === kind && t.weapon);
-  const w = weapon.toLowerCase();
-  const exact = ofKind.filter((t) => t.weapon!.toLowerCase() === w);
-  const family = exact.length
-    ? exact
-    : (() => {
-        const fits = ofKind.filter((t) => {
-          const n = t.weapon!.toLowerCase();
-          return w.startsWith(`${n} `) || w.endsWith(` ${n}`);
-        });
-        const longest = Math.max(0, ...fits.map((t) => t.weapon!.length));
-        return fits.filter((t) => t.weapon!.length === longest);
-      })();
-  return { same: family.find((t) => t.rerolled === rerolled) ?? null, other: family.find((t) => t.rerolled !== rerolled) ?? null };
+  const linesOf = (name: string) => ofKind.filter((t) => t.weapon!.toLowerCase() === name.toLowerCase());
+  let lines = linesOf(weapon);
+  if (!lines.length && meta) {
+    // The listed weapon this one's rivens are: itself when it has its own, else its family's.
+    const slug = weaponSlug(meta, unique, weapon);
+    const listed = meta.weapons.find((w) => w.slug === slug);
+    // As DE's file names it once read (parseWeeklyRivens).
+    if (listed) lines = linesOf(listed.name.replace(/ \((Melee|Primary|Secondary)\)$/, ""));
+  }
+  return { same: lines.find((t) => t.rerolled === rerolled) ?? null, other: lines.find((t) => t.rerolled !== rerolled) ?? null };
 }
 
 // ---------------------------------------------------------------- price checks kept between runs

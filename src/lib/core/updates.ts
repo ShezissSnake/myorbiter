@@ -268,12 +268,28 @@ export function followOrder(current: Channel): Channel[] {
  * What an empty channel's Switch to leaves behind, where it is offered (the banner, the version's
  * panel, Settings): following, kept as it was, moves only to a more stable channel, so it leads
  * back towards `from` only when `from` is the more stable of the two. No full stop.
+ * `stopped`: the more stable channels can't be read (`Updates.firstReadsStopped`), so no way back
+ * is promised.
  */
-export function switchAfter(from: Channel, to: Channel, follows: boolean): string {
+export function switchAfter(from: Channel, to: Channel, follows: boolean, stopped = false): string {
   const [f, t] = [CHANNEL_LABEL[from], CHANNEL_LABEL[to]];
+  if (stopped && moreStable(from, to)) return follows ? `MyOrbiter still follows the most stable build, but ${UNREAD}, so it doesn't come back to ${f} by itself until that changes` : `${t} then stays until you choose again: MyOrbiter ${UNREAD}, so Follow the most stable build wouldn't bring it back to ${f} until that changes`;
   const up = `it moves by itself to a more stable channel, ${f} included, once that one has this build or a newer one`;
   if (moreStable(from, to)) return follows ? `MyOrbiter still follows the most stable build: ${up}` : `${t} then stays until you choose again, or turn on Follow the most stable build: ${up}`;
   return follows ? `MyOrbiter still follows the most stable build, which never moves to a less stable channel, so it doesn't come back to ${f} by itself` : `${t} then stays until you choose again; Follow the most stable build never moves to a less stable channel`;
+}
+
+/** What a proxy set that MyOrbiter can't use leaves it unable to do (updates.rs, `first_read_stopped`). */
+const UNREAD = "can't read the more stable channels' files on GitHub through the proxy set";
+
+/**
+ * What the Follow switch does, as said under it in Settings, Updates and in the version's panel.
+ * `stopped`: the more stable channels can't be read (`Updates.firstReadsStopped`), so following
+ * moves nothing.
+ */
+export function followSwitchWords(at: "settings" | "panel", stopped: boolean): string {
+  const does = stopped ? `MyOrbiter ${UNREAD}, so following moves nothing until that changes.` : `${at === "settings" ? "MyOrbiter moves" : "Moves"} by itself only to a more stable channel, once that one has this build or a newer one, and never to an older build.`;
+  return `${does} Choosing a channel ${at === "settings" ? "above" : "by hand"} turns it off.`;
 }
 
 /** Whether channel `a` is more stable than `b` (Stable, then Beta, then Experimental). */
@@ -327,7 +343,7 @@ export function followWords(version: string, u: UpdateSettings, proxy: string | 
   if (!releaseBuild(version) || !u.picked) return null;
   if (!u.follows) return `${CHANNEL_LABEL[u.channel]} stays as chosen: MyOrbiter never switches it by itself.`;
   if (u.channel === "stable") return "Following the most stable build: Stable is the most stable channel, so there is nothing to move to.";
-  if (proxy) return `Following the most stable build, but MyOrbiter can't read the more stable channels' files on GitHub through the proxy set, so it stays on ${CHANNEL_LABEL[u.channel]} until that changes. ${proxy}`;
+  if (proxy) return `Following the most stable build, but MyOrbiter ${UNREAD}, so it stays on ${CHANNEL_LABEL[u.channel]} until that changes. ${proxy}`;
   const up = followOrder(u.channel).map((c) => CHANNEL_LABEL[c]);
   const when = up.length === 1 ? `once ${up[0]} has` : "once one of them has";
   return `Following the most stable build: MyOrbiter moves to ${up.join(" or ")} by itself ${when} this build or a newer one, never to a less stable channel or an older build.`;

@@ -841,13 +841,13 @@ async fn check(app: &AppHandle, pending: &Pending, channel: Channel, first_only:
 
 /// The plugin's check of `urls`, each given `limit`, passing on what `answers` lets through from
 /// that `origin`. On Windows the installer replaces files TennoScope runs from, and exits
-/// MyOrbiter itself: TennoScope and the warframe.market status are closed first.
+/// MyOrbiter itself: TennoScope and the warframe.market status are closed first, and a settings
+/// save still being written is waited for (`close_down`).
 fn updater_for(app: &AppHandle, urls: Vec<tauri::Url>, limit: Duration, origin: Origin) -> Result<Updater, tauri_plugin_updater::Error> {
     let handle = app.clone();
     app.updater_builder()
         .on_before_exit(move || {
-            handle.state::<crate::presence::Presence>().close();
-            handle.state::<crate::companion::Companion>().stop();
+            crate::close_down(&handle);
             handle.cleanup_before_exit();
         })
         .endpoints(urls)?

@@ -13,7 +13,7 @@
 // - the folder names in any other file path of a shape it recognises, wherever it points (another
 //   drive, a mount, a network share): see "paths" below for the shapes and what stays;
 // - the player's in-game name and any other name MyOrbiter knows (trade partners, people who
-//   whispered), wherever they appear;
+//   whispered, sellers its alerts named), wherever they appear;
 // - this computer's user name, when MyOrbiter knows it (the name of the home folder in a path it
 //   holds or in the report's lines: "user names" at the end), wherever it stands as a word in what
 //   the rules above leave;
@@ -25,7 +25,7 @@
 export interface RedactOptions {
   /** The player's own in-game name(s), if known: shown as "[you]". */
   self?: readonly (string | null | undefined)[];
-  /** Other players' names MyOrbiter knows (trade partners, whispers): shown as "[player]". */
+  /** Other players' names MyOrbiter knows (trade partners, whispers, alerts' sellers): shown as "[player]". */
   others?: readonly (string | null | undefined)[];
   /** The name of this computer's home folder (the account's user name), as the paths MyOrbiter
    *  holds name it (`homeNames`) or a home folder in the report's own lines does
@@ -38,6 +38,9 @@ export interface RedactOptions {
 const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 /** A Warframe or warframe.market name: letters, digits, `_`, `-` and `.`, up to 24 (a platform mark may follow). */
 const NAME = "[A-Za-z0-9][A-Za-z0-9_.-]{1,23}";
+/** The same for a seller, whose name may start with `_`, `-` or `.` too; dots and dashes alone
+ *  ("...", "--", the ".." of a path) are no name. */
+const SELLER = "(?=[.-]*[A-Za-z0-9_])[A-Za-z0-9_.-]{2,24}";
 
 /** Keys whose value is a secret or an identifier, in key=value, key: value or "key":"value". */
 const SECRET_KEY = "(?:(?:access|refresh|id|auth|csrf|xsrf|session|bearer)?[_-]?token|secret|client[_-]?secret|passw(?:or)?d|pwd|cookie|session(?:[_-]?id)?|sid|nonce|jwt|auth(?:orization)?|api[_-]?key|signature|sig|credentials?|account[_-]?id|user[_-]?id|player[_-]?id|steam[_-]?id|ingame[_-]?name|e-?mail|ip(?:[_-]?addr(?:ess)?)?|webhook(?:[_-]?url)?)";
@@ -85,8 +88,14 @@ const NAME_LINES: [RegExp, (...m: string[]) => string][] = [
   // "Name whispered you", "Name messaged you", "3 people whispered you: A, B, C"
   [new RegExp(`\\b(?!people\\b)${NAME}(?=\\s+(?:whispered|messaged) you)`, "g"), () => "[player]"],
   [new RegExp(`(people whispered you[^\\n]*?(?:\\(|:|\\s·\\s|—)\\s*)((?:${NAME}\\s*,\\s*)*${NAME})`, "gi"), (_m, lead) => `${lead}[players]`],
+  // A cheap buy's or a riven's alert, as the log writes it: "deals: … (Ash Prime Set: 20p from Name
+  // (usually 35p))", "rivens: … (Rubico Vexi-critacan: 300p from Name)". The seller is all that
+  // stands up to " (usually" or the line's closing bracket: any letters, spaces too, cut short or not.
+  [/(\b(?:deals|rivens): [^\n]*?\b\d+p from )[^\n]+?(?= \(usually |\)?[^\S\n]*$)/gm, (_m, lead) => `${lead}[player]`],
+  // The seller a Sell spares price goes by: "Spares plan, … (2 spare; cheapest in game: Name): …".
+  [/(\bcheapest in game: )[^\n]+?(?=\): |\)?[^\S\n]*$)/gm, (_m, lead) => `${lead}[player]`],
   // A seller, after a price: "Ash Prime Set: 20p from Name", "Rubico Vexi-critacan: 300p from Name"
-  [new RegExp(`(\\b\\d+\\s*(?:p|plat|platinum)\\s+from\\s+)(?!\\[)${NAME}`, "gi"), (_m, lead) => `${lead}[player]`],
+  [new RegExp(`(\\b\\d+\\s*(?:p|plat|platinum)\\s+from\\s+)(?!\\[)${SELLER}`, "gi"), (_m, lead) => `${lead}[player]`],
   // "sold … to Name", "bought … from Name", "traded with Name", "trade with Name", "for Name"
   [new RegExp(`(\\b(?:sold|gave|give|giving|traded?|trading|bought|invited?|whisper(?:ed|ing)?|message(?:d)?|chat(?:ted)? with|\\+rep)\\b[^\\n]{0,80}?\\b(?:to|from|with|for)\\s+)(?!\\[|\\d|(?:${STOP})\\b)${NAME}`, "gi"), (_m, lead) => `${lead}[player]`],
   // "give Name +rep", "Couldn't give Name +rep"
@@ -99,6 +108,17 @@ const NAME_LINES: [RegExp, (...m: string[]) => string][] = [
   // "partner": "Name", "buyer": Name, "seller=Name", "from_player": …
   [new RegExp(`(["']?\\b(?:partner|buyer|seller|player|ingame_?name|user(?:name)?)["']?\\s*[=:]\\s*["']?)(?!\\[)${NAME}`, "gi"), (_m, lead) => `${lead}[player]`],
 ];
+
+/** The sellers named in the notifications kept (cheap buys, rivens): players MyOrbiter hasn't met,
+ *  whose names its log holds too. Read from their lines, as App.svelte writes them: "Ash Prime Set:
+ *  20p from Name (usually 35p)", "Rubico Vexi-critacan: 300p from Name". */
+export function alertSellers(notices: readonly { kind: string; body: string }[]): string[] {
+  const names = notices
+    .filter((n) => n.kind === "deals" || n.kind === "rivens")
+    .flatMap((n) => n.body.split("\n"))
+    .map((l) => /: \d+p from (.+)$/.exec(l)?.[1].replace(/ \(usually [^()]*\)$/, ""));
+  return [...new Set(names.filter((n): n is string => !!n))];
+}
 
 /** Known names, then RULES: the steps before the names by their shape. */
 function knownAndRules(text: string, opts: RedactOptions): string {

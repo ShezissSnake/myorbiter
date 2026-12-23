@@ -197,7 +197,7 @@
   import { carryOnEmpty, dataMissing, leaveSetup, leftSetupNotice, missingWords, movedAsideWords, notReadYet, saveTroubleWords, stillWithout, systemOf, type SaveTrouble } from "./lib/core/gettingIn";
   import { takeAccountFacts } from "./lib/core/tsReport";
   import { bugReport, setReportChannel } from "./lib/bugReport.svelte";
-  import { homeNames, type RedactOptions } from "./lib/core/redact";
+  import { alertSellers, homeNames, type RedactOptions } from "./lib/core/redact";
   import { calm as reducedMotion, fold, reveal as unfold, QUICK } from "./lib/motion";
   import { errorText } from "./lib/core/errorText";
 
@@ -2814,8 +2814,8 @@
   };
   // ---------------------------------------------------------------- Report a bug
   // What the report's technical details say about TennoScope, and the names it hides: the
-  // player's own, every other player MyOrbiter knows of (trade partners, whispers, chats), and this
-  // computer's user name, as the home folder's name in the paths already held here (the game log's
+  // player's own, every other player MyOrbiter knows of (trade partners, whispers, chats, the
+  // sellers its notifications named), and this computer's user name, as the home folder's name in the paths already held here (the game log's
   // file and TennoScope's folder, saved in Settings or found). Read as the dialog opens and held by
   // it alone: never saved, logged or sent.
   const reportTennoscope = $derived(noTennoScope ? "not used here" : ts.running ? (ts.report ? "connected" : "running, not reporting") : "not running");
@@ -2824,7 +2824,7 @@
     const whispered = settings.game.whispersSeen.map((k) => k.slice(k.lastIndexOf("|") + 1));
     return {
       self: [mkt.me?.ingameName],
-      others: [...settings.market.trades.map((t) => t.partner), ...whispered, ...(mission?.whispers ?? []).map((w) => w.name), ...mkt.chats.map((c) => c.with)],
+      others: [...settings.market.trades.map((t) => t.partner), ...whispered, ...(mission?.whispers ?? []).map((w) => w.name), ...mkt.chats.map((c) => c.with), ...alertSellers(settings.game.notices)],
       user: homeNames([settings.eeLog, settings.dataDir, defaultDir, mission?.path]),
     };
   }

@@ -17,7 +17,7 @@ import { normName } from "./match";
 import type { BuildSource, SourceContext, SourcePermission } from "./source";
 import { withinAge } from "./store";
 import { newBuildId, polarityOf, SHARD_COLOURS, type Build, type BuildMod, type BuildShard, type BuildSourceRef, type GearKind, type Polarity, type ShardColour } from "./types";
-import { cleanBlock, cleanLine } from "../untrusted";
+import { cleanBlock, cleanLine, cutChars } from "../untrusted";
 
 export const NOX_SITE = "Nox's Frame";
 export const NOX_HOST = "noxsframe.com";
@@ -196,7 +196,7 @@ function excerpt(s: string | null, max = 300): string | null {
   if (!s) return null;
   const first = s.split(/\n\s*\n/).map((p) => p.replace(/[#*_`>[\]]/g, "").replace(/\s+/g, " ").trim()).find((p) => p.length > 0);
   if (!first) return null;
-  return first.length > max ? `${first.slice(0, max - 1).trimEnd()}…` : first;
+  return cutChars(first, max) === first ? first : `${cutChars(first, max - 1).trimEnd()}…`;
 }
 
 export interface NoxMapped {
@@ -271,7 +271,7 @@ export function noxToBuild(raw: unknown, item: CatalogItem, catalog: ReadonlyMap
     importedAt: opts.now ?? Date.now(),
   };
   const title = text(opts.page?.title) ?? text(o.name);
-  if (title) b.title = title.slice(0, 120);
+  if (title) b.title = cutChars(title, 120);
 
   const polarities: NonNullable<Build["polarities"]> = {};
   // The aura; a second one (Jade's) in a list with it, or under a key of its own. How the site writes
@@ -369,7 +369,7 @@ export function noxToBuild(raw: unknown, item: CatalogItem, catalog: ReadonlyMap
   const page = opts.page;
   if (page) {
     const author = text(page.author);
-    if (author) b.author = author.slice(0, 80);
+    if (author) b.author = cutChars(author, 80);
     if (page.votes != null) b.votes = page.votes;
     const when = Date.parse(page.modified ?? page.published ?? "");
     if (Number.isFinite(when)) b.updatedAt = when;
@@ -379,7 +379,7 @@ export function noxToBuild(raw: unknown, item: CatalogItem, catalog: ReadonlyMap
 
   const author = excerpt(page?.description ?? text(o.notes));
   const note = [...notes, ...(author ? [`Author's notes: ${author}${page ? " (more on Nox's Frame)" : ""}`] : [])].join("\n");
-  if (note) b.note = note.slice(0, 4000);
+  if (note) b.note = cutChars(note, 4000);
   return { build: b, notes };
 }
 
