@@ -94,13 +94,14 @@ export function signInState(o: { known: boolean; linked: boolean; kept: boolean;
 
 /**
  * Step 2's tooltips, Later's (or Next's) and Use defaults', by the sign-in's state. Only with no
- * sign-in at all do they say none is sent: MyOrbiter still reads the item list and prices from
- * warframe.market without an account, so the line is about the account, not every request.
+ * sign-in at all do they say MyOrbiter sends none (TennoScope can keep a sign-in of its own).
+ * MyOrbiter still reads the item list and prices from warframe.market without an account, so the
+ * line is about the account, not every request.
  */
 export function marketTitles(s: SignInState): { next: string; defaults: string } {
   switch (s) {
     case "none":
-      return { next: "Sign in later, on Orders: no email, password or token is sent to warframe.market", defaults: "Sign in later and go on: no email, password or token is sent to warframe.market" };
+      return { next: "Sign in later, on Orders: MyOrbiter sends no email, password or token to warframe.market", defaults: "Sign in later and go on: MyOrbiter sends no email, password or token to warframe.market" };
     case "looking":
       return { next: "Go on without signing in here: a sign-in kept from before, if the keyring holds one, is still used with warframe.market, as at every start", defaults: "Go on without signing in here: a sign-in kept from before, if the keyring holds one, is still used with warframe.market" };
     case "sending":

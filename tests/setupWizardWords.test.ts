@@ -12,7 +12,7 @@ const src = (f: string) => readFileSync(join(root, f), "utf8");
 const wizard = src("src/lib/SetupWizard.svelte");
 
 const STATES: SignInState[] = ["none", "looking", "sending", "kept", "signedIn"];
-const NOTHING = /nothing is sent|no email, password or token is sent/i;
+const NOTHING = /nothing is sent|no email, password or token|no password or token/i;
 
 test("step 2's sign-in state: signed in, a sign-in on its way, one kept from before, the keyring not read yet, or none", () => {
   const base = { known: true, linked: false, kept: false, sending: false };
@@ -28,8 +28,8 @@ test("step 2 says nothing of the account is sent only when no sign-in is kept, o
   for (const s of STATES) {
     const t = marketTitles(s);
     if (s === "none") {
-      assert.match(t.next, /no email, password or token is sent to warframe\.market/, s);
-      assert.match(t.defaults, /no email, password or token is sent to warframe\.market/, s);
+      assert.match(t.next, /MyOrbiter sends no email, password or token to warframe\.market/, s);
+      assert.match(t.defaults, /MyOrbiter sends no email, password or token to warframe\.market/, s);
     } else {
       assert.doesNotMatch(t.next, NOTHING, s);
       assert.doesNotMatch(t.defaults, NOTHING, s);
@@ -50,6 +50,8 @@ test("step 2 says nothing of the account is sent only when no sign-in is kept, o
   // The help says it with the same condition.
   const help = src("src/lib/help/panels.ts");
   assert.doesNotMatch(help, /Later skips signing in: nothing is sent to warframe\.market/);
+  // MyOrbiter is the one that sends none: TennoScope can keep a sign-in of its own.
+  assert.match(help, /"Later skips signing in; with no sign-in kept from before, MyOrbiter sends no password or token\."/);
 });
 
 test("step 3's intro: Check automatically only reads; the others act on warframe.market, on a PC and on a console", () => {
