@@ -8,6 +8,7 @@
   import { sellableCopies } from "../core/spares";
   import { modsWorthSelling, worthTotal } from "../core/worthSelling";
   import { worthATrade } from "../core/advice";
+  import { modsSpareCopies, spareBeyond } from "../core/modText";
   import type { Model } from "../core/model";
   import { modRows, modSpares, usedUpWord, type ModRow } from "../core/views";
   import UpgradeDetail from "../ui/UpgradeDetail.svelte";
@@ -85,7 +86,8 @@
     rarity = "all";
     dupesOnly = tradableOnly = sellingOnly = true;
   }
-  const extras = $derived(rows.reduce((n, r) => n + r.extras, 0));
+  /** Every tradable mod's spares, as Worth selling counts them: the filters don't change it. */
+  const extras = $derived(modsSpareCopies(all));
   /** A Requiem mod's copies with every charge spent (views.ts, requiemUsedUp): shown apart, never in the count. */
   const USED_UP = "Every charge spent: it kills no lich. Never counted as one of the copies kept, and never offered for sale";
   /** The same copies where the mod's max rank isn't known: worded as Inventory words them (Inventory.svelte, MAYBE_USED_UP). */
@@ -183,7 +185,7 @@
   <UpgradeDetail {model} name={r.name} unique={r.unique} ranks={r.ranks} tradable={r.tradable}>
     {#if r.keptFor}<p class="small dim">{r.keptFor}.</p>{/if}
     {#if r.usedUp}<p class="small dim">{r.usedUp} more {usedWords(r)}, not counted in the {r.total}. {usedNote(r)}.</p>{/if}
-    {#if r.extras > 0}<p class="small dim">{r.extras} spare, beyond your best copy and one to give away{#if r.tradable}&nbsp;· <ListButton {model} name={r.name} req={listReq(r)} label="Sell spares" />{/if}</p>{/if}
+    {#if r.extras > 0}<p class="small dim">{spareBeyond(r)}{#if r.tradable}&nbsp;· <ListButton {model} name={r.name} req={listReq(r)} label="Sell spares" />{/if}</p>{/if}
   </UpgradeDetail>
 {/snippet}
 
@@ -193,7 +195,7 @@
       <Showcase items={exhibits} caption={shelf.mode === "held" ? "Nothing worth selling: your dearest mods" : "Your most valuable spare mods"} note={shelf.mode === "held" ? "Each, at the daily median · click one for its details" : "By Worth selling · click one for its details"} empty={emptyText("No mods read yet: press Sync while Warframe is running, and your spares go on display here.", offFull)} {why} />
     {/snippet}
     {#snippet band()}
-      <Stat label="Spare copies" note={tradeDays != null && tradeDays > 1 ? `Beyond your best copy and one to give away · ${tradeDays} days of trades to sell them all` : "Beyond your best copy and one to give away"} title={tradeDays != null ? `Beyond your best copy and one to give away. Trades a day are your Mastery Rank (${masteryRank}), up to 6 items each: selling every spare copy would take ${tradeDays} days of trading, at best` : null}><Count value={extras} /></Stat>
+      <Stat label="Spare copies" note={tradeDays != null && tradeDays > 1 ? `Beyond your best copy and one to give away · ${tradeDays} days of trades to sell them all` : "Beyond your best copy and one to give away"} title={tradeDays != null ? `Beyond your best copy and one to give away, of the mods you can trade. The filters don't change it. Trades a day are your Mastery Rank (${masteryRank}), up to 6 items each: selling every spare copy would take ${tradeDays} days of trading, at best` : null}><Count value={extras} /></Stat>
       <Stat label="Worth selling" tone="dim" note={`Mods that sell daily, no more of each than the market sells in a month; only what's worth ${minPlat}p a trade`} title={`Worth selling: the spare copies of tradable mods that sell at least daily (as Sell spares lists them), at the daily median, no more of each than the market sells in a month, and only what's worth ${minPlat}p a trade. The filters don't change it. Counted the same way on Prime parts, Arcanes and Home; Inventory's Spare value adds slow sellers and small change`}><PTick v={value} /></Stat>
     {/snippet}
   </PageHead>

@@ -198,7 +198,9 @@ export function spareArcanes(m: Model, rows: ArcaneRow[], perVosfor: number, opt
       // Vosfor that shows as something: when there's none to get, the packs hold nothing the player
       // still collects, or it shows as "≈ 0p", a slow sale still beats it.
       verdict = "dissolve";
-      why = `Trades under ${SELLS_DAILY} times a day: Vosfor is the sure thing`;
+      // No trade count at all is not "trades under 5 a day": the rule reads it as none, but the
+      // reason says only what is known.
+      why = r.tradesPerDay == null ? "Its trade rate isn't known: Vosfor is the sure thing" : `Trades under ${SELLS_DAILY} times a day: Vosfor is the sure thing`;
     } else if (dissolvePlat != null && dissolvePlat > sellPlat) {
       verdict = "dissolve";
       why = opts.lens === "need" ? "Worth more as packs toward arcanes you're collecting" : "Worth more as Vosfor packs";
