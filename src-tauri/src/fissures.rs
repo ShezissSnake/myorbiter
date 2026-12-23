@@ -250,7 +250,7 @@ fn read(ws: &Value, t: &Value, now_ms: i64) -> Map<String, Value> {
     }
     // The file names rewards, items and challenges by path only. Without WFCD's names for them
     // these parts stay unread, rather than shown under a name made from the path.
-    if t["names"].is_object() {
+    if t["names"].as_object().is_some_and(|n| !n.is_empty()) {
         let named = [
             ("invasions", invasions(ws, t)),
             ("dailyDeals", daily_deals(ws, t, now_ms)),
@@ -280,8 +280,8 @@ fn known<'a>(t: &'a Value, path: &str) -> Option<&'a str> {
     t["names"][path.to_lowercase()].as_str()
 }
 
-/// A path's name; one the table lacks (new in the game) by the end of its path, in words, as the
-/// API does it.
+/// A path's name; one the table lacks (new in the game) by the end of its path, in words, much as
+/// the API does it (which splits a run of capitals into letters).
 fn name_of(t: &Value, path: &str) -> String {
     known(t, path).map_or_else(|| words(path.rsplit('/').next().unwrap_or(path)), str::to_string)
 }
@@ -979,9 +979,11 @@ mod tests {
             "EndlessXpSchedule": [{ "Activation": at(MONDAY), "Expiry": at(MONDAY + 168 * HOUR), "CategoryChoices": [{ "Category": "EXC_NORMAL", "Choices": ["Mag"] }] }]
         });
         assert_eq!(has(whole.clone(), &t), PARTS);
-        let mut unnamed = t.clone();
-        unnamed["names"] = Value::Null;
-        assert_eq!(has(whole, &unnamed), ["duviriCycle"]);
+        for none in [Value::Null, json!({})] {
+            let mut unnamed = t.clone();
+            unnamed["names"] = none;
+            assert_eq!(has(whole.clone(), &unnamed), ["duviriCycle"]);
+        }
     }
 
     #[test]
