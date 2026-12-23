@@ -572,10 +572,13 @@ The update check and its download, and TennoScope's web requests, choose for the
 the reads of a channel's file on github.com that settle or follow the channel, which go MyOrbiter's way, by
 the paragraph above: no system proxy settings, `HTTP_PROXY` read, `NO_PROXY` not): they use
 `HTTPS_PROXY`, else (on Windows and macOS) the system's own proxy settings, else `ALL_PROXY`, and
-never `HTTP_PROXY`, their addresses all being https. They take an `https://` proxy too, and an
-address with a user name but no password.
+never `HTTP_PROXY`, their addresses all being https. They take an `https://` proxy too, skip the
+proxy for the hosts `NO_PROXY` names, and go straight when the address set can't be read and no
+other is set. The update check and its download also take an address with a user name but no
+password.
 
-The update check and its download go straight, around a proxy you set, in these cases:
+The update check and its download go straight, around a proxy you set, in these cases
+(TennoScope's web requests weren't checked for them):
 
 - the address can't be read by the check (`ftp://…`, `socks://…`, a scheme in capitals other than
   `HTTP` or `HTTPS`, or spaces around the address, which MyOrbiter's own requests trim and use):
@@ -593,10 +596,11 @@ The update check and its download go straight, around a proxy you set, in these 
   proxy they can't use.
 
 Through a SOCKS proxy (`socks4://`, `socks4a://`, `socks5://`, `socks5h://`) the check fails
-before it connects, and sends nothing. TennoScope's web requests weren't checked against this list.
-TennoScope's status connection never goes through a proxy. It opens only when you
-switch your status in TennoScope's own window, or start TennoScope with `--presence=`; never at
-MyOrbiter's request, and never while MyOrbiter holds your status.
+before it connects, and sends nothing.
+
+TennoScope's status connection never goes through a proxy. It opens only when you switch your
+status in TennoScope's own window, or start TennoScope with `--presence=`; never at MyOrbiter's
+request, and never while MyOrbiter holds your status.
 
 This page covers what MyOrbiter's and TennoScope's code does; what the system's web view
 (WebView2, WebKitGTK) does on its own wasn't audited. No telemetry, analytics or crash reporting
