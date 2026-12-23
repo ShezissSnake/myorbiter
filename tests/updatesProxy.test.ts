@@ -158,3 +158,27 @@ test("a new install behind SOCKS: Settings says nothing of picking a channel", a
   assert.ok((u.unsettled ?? "").includes(SOCKS));
   assert.doesNotMatch(u.unsettled ?? "", PICK);
 });
+
+test("at start, nothing is said of the channel until the proxy is known: never the words for no proxy, then the proxy's", async (t) => {
+  // The answers of `proxy_problem` and `proxy_update_check` come in after the page starts: until
+  // then the Updates store holds back its build too (`proxyRead`), so Settings shows nothing on
+  // the channel rather than "It asks them at its first check", then the proxy's reason.
+  const proxyModule = (await import("../src/lib/proxy.svelte")) as { proxyRead?: { done: Promise<unknown> } };
+  const read = proxyModule.proxyRead ?? { done: Promise.resolve() };
+  const was = read.done;
+  let known = () => {};
+  read.done = new Promise<void>((r) => (known = r));
+  t.after(() => {
+    read.done = was;
+  });
+  const { u, calls } = await newInstall(t, null, [STOPPED("Stable")]);
+  assert.equal(u.unsettled, null, "nothing said while the route isn't known");
+  assert.equal(u.info, null, "the build is held back with it, so nothing keyed on it shows either");
+  proxy.problem = SOCKS;
+  known();
+  await micro();
+  const said = u.unsettled ?? "";
+  assert.ok(said.includes(SOCKS), said);
+  await startCheck(t);
+  assert.deepEqual(calls, [{ channel: "stable", firstOnly: true }], "the first check as before, once known");
+});

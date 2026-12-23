@@ -27,7 +27,7 @@ import { buildCounts, CHANNEL_LABEL, checkDue, checkHeadline, checkLine, emptyWo
 import { Job, JobError } from "./job.svelte";
 import { whenIdle } from "./pane.svelte";
 import { afterPaint } from "./ui/soon";
-import { proxy } from "./proxy.svelte";
+import { proxy, proxyRead } from "./proxy.svelte";
 import { errorText } from "./core/errorText";
 
 /** The longest a check may take, as the page sees it: past the app's own limit (updates.rs, 10 s). */
@@ -104,8 +104,10 @@ export class Updates {
   /** The settings to read and write; starts the checks. Call once the settings are loaded. */
   start(get: () => UpdateSettings) {
     this.get = get;
-    void updater.info().then(
-      (i) => {
+    // With the proxy's answers (`proxyRead`, at most one more call to the app): what Settings says
+    // of the channel depends on the proxy, so nothing keyed on the build shows before it is known.
+    void Promise.all([updater.info(), proxyRead.done]).then(
+      ([i]) => {
         this.info = i;
         // A new install of a local build, or of a copy that doesn't check for updates, settles its
         // channel here without asking anything; one that checks settles at its first check that

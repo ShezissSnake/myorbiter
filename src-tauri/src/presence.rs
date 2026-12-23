@@ -263,6 +263,18 @@ pub(crate) enum Route {
     Unusable(String),
 }
 
+impl Route {
+    /// Why the route stops everything (`Unusable`), as the log and the page give it; none on a
+    /// route the client takes. The one decision `proxy_problem` (lib.rs) and the first read of a
+    /// channel's file (updates.rs, `first_read_stopped`) both go by.
+    pub(crate) fn stop_reason(&self) -> Option<&str> {
+        match self {
+            Route::Unusable(why) => Some(why),
+            _ => None,
+        }
+    }
+}
+
 const PROXY_VARS: [&str; 6] = ["ALL_PROXY", "all_proxy", "HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy"];
 
 /// Why an address set can't be used: a few fixed words, never the address itself (it may carry a
@@ -397,9 +409,7 @@ fn takes_as_web_proxy(value: &str) -> bool {
 /// can't use; none otherwise.
 pub(crate) fn update_check_proxy() -> Option<&'static str> {
     static THROUGH: std::sync::OnceLock<Option<&'static str>> = std::sync::OnceLock::new();
-    if !matches!(route(), Route::Unusable(_)) {
-        return None;
-    }
+    route().stop_reason()?;
     *THROUGH.get_or_init(|| update_check_proxy_from(env_value))
 }
 

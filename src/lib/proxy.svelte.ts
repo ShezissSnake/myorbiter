@@ -22,13 +22,21 @@ export function windowMayAsk(answer: Promise<string | null>): Promise<boolean> {
 }
 
 const answer = proxyProblem();
-// Both set in the same turn, so the words never show the reason without what follows from it.
-Promise.all([answer, proxyUpdateCheck().catch(() => null)])
-  .then(([p, t]) => {
-    proxy.problem = p;
-    proxy.through = p ? t : null;
-  })
-  .catch(() => {});
+
+/**
+ * Settles once `proxy` holds this start's answers (or they failed: then as with no proxy, as
+ * before). Both are set in the same turn, so the words never show the reason without what follows
+ * from it; the Updates store waits for this before it shows anything (updates.svelte.ts, `start`),
+ * so its words on the channel never change at start. A test may put another promise here.
+ */
+export const proxyRead: { done: Promise<unknown> } = {
+  done: Promise.all([answer, proxyUpdateCheck().catch(() => null)])
+    .then(([p, t]) => {
+      proxy.problem = p;
+      proxy.through = p ? t : null;
+    })
+    .catch(() => {}),
+};
 
 /** `windowMayAsk` for this start's answer: waits for it if it hasn't come in yet. */
 export const mayAskFromWindow = (): Promise<boolean> => windowMayAsk(answer);

@@ -276,10 +276,7 @@ fn refuse(why: String) -> impl Fn(ureq::Request, ureq::MiddlewareNext) -> Result
 /// which says it where it says a service can't be reached.
 #[tauri::command]
 fn proxy_problem() -> Option<String> {
-    match presence::route() {
-        presence::Route::Unusable(why) => Some(why),
-        _ => None,
-    }
+    presence::route().stop_reason().map(str::to_string)
 }
 
 /// Behind a proxy set that MyOrbiter can't use (`proxy_problem`), the variable whose proxy the
