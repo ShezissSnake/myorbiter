@@ -229,6 +229,13 @@ export interface Settings {
    * asked: it chose on the setup steps.
    */
   fullModeAsked: boolean;
+  /**
+   * The setup's four steps (SetupWizard.svelte) were gone through or closed. A new install's first
+   * start opens them by itself; any other start only from Settings, Run setup again. Settings saved
+   * before the setup existed, and a damaged or unreadable file, count as done: nothing new opens
+   * for an install that already had MyOrbiter.
+   */
+  setupDone: boolean;
   /** Home's cards you turned off (Home → Customise): "market", "baro"… */
   homeHidden: string[];
   /** Which fissures Home lists: normal, Steel Path or Void Storms. */
@@ -635,6 +642,7 @@ export const defaultSettings = (): Settings => ({
   eeLog: "",
   withoutInventory: false,
   fullModeAsked: false,
+  setupDone: false,
   homeHidden: [],
   homeFissures: "normal",
   homeFissuresOnly: false,
@@ -1126,6 +1134,10 @@ export async function loadSettings(): Promise<Settings> {
     // only" takes the start for a first one (automatic actions switched off); read as asked,
     // TennoScope starts in the mode it already has, as it does today.
     fullModeAsked: raw ? raw.fullModeAsked !== false : false,
+    // Not done only on a new install's start (no settings file at all) or for a file that says so
+    // (a first start left before the setup was finished): settings from before the setup, and a
+    // damaged file moved aside or one that couldn't be read, open nothing new.
+    setupDone: raw ? raw.setupDone !== false : !fresh,
     homeDismissed: Array.isArray(raw?.homeDismissed) ? raw.homeDismissed.filter((k: unknown): k is string => typeof k === "string") : [],
     side: {
       // The Watching column. Here and for the overlays, the pop-ups and Nox's Frame below: missing,

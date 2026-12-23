@@ -47,6 +47,7 @@ test("a damaged file moved aside: the page is told its name, keeps it until dism
   assert.equal(settingsReadWhole(), false);
   assert.equal(settingsUnreadable(), false);
   assert.equal(s.fullModeAsked, false);
+  assert.equal(s.setupDone, true, "the setup stays closed: an install that had MyOrbiter");
   assert.equal(s.market.autoTrades, false);
   assert.equal(s.market.autoRep, false);
 });

@@ -1,11 +1,11 @@
 // The shared panels' walk-throughs: the Watching column, an item's details sheet, the sidebar's
-// foot, the first start's question and What's new. None of them sits in a page's pane, so their
+// foot, the first start's question, the setup's steps and What's new. None of them sits in a page's pane, so their
 // selectors start at the panel itself (aside.side, the sheet, .rail .foot), not at .pane.shown.
 // Every sentence about prices is checked against the code that works them out (ItemDetails.svelte,
 // core/market.ts, core/wishlist.ts). The pictures' steps never press anything that writes: no Sync,
 // no Sell, no switch, no chip, and neither answer of the first start's question.
 
-import type { Step, Walkthrough } from "./types";
+import type { Shot, Step, Walkthrough } from "./types";
 import { guideCard } from "./guide";
 
 // ---------------------------------------------------------------- Watching
@@ -406,6 +406,73 @@ const FIRST_RUN: Walkthrough = {
   covers: { "first-run": 1, "setup.steps": 3 },
 };
 
+// ---------------------------------------------------------------- The setup's steps
+
+// The setup (SetupWizard.svelte) opens on its own only on a new install, after the first start's
+// question; the pictures open it again from Settings, Run setup again, as a player can, and step
+// through it with Next, which changes nothing.
+const WIZARD = "[role=dialog][aria-labelledby='setup-title']";
+const AGAIN: Step[] = [{ click: `[data-field="settings.setup-again"]` }, { wait: 1200 }];
+const NEXT: Step = { click: `${WIZARD} [data-field="setup.next"]` };
+const wizardAt = (nexts: number): Shot => ({
+  open: "settings",
+  steps: [...AGAIN, ...Array.from({ length: nexts }, () => NEXT)],
+  part: WIZARD,
+  marks: nexts === 0
+    ? [
+        { at: `${WIZARD} [data-field="setup.defaults"]`, is: "n", n: 1, from: "bottom" },
+        { at: `${WIZARD} [data-field="setup.close"]`, is: "n", n: 2, from: "left" },
+      ]
+    : [{ at: `${WIZARD} [data-field="setup.next"]`, is: "n", n: 1, from: "bottom" }],
+});
+
+const SETUP_WIZARD: Walkthrough = {
+  id: "setup-wizard",
+  app: "shared",
+  title: "The setup",
+  guide: guideCard("fullmode"),
+  pages: [
+    {
+      title: "Game access",
+      lines: [
+        "Use defaults goes on, on every step; it changes nothing but step 3's automatic actions.",
+        "Close or Esc ends the setup anywhere: what you set so far stays.",
+        "Overlay only or Full mode, as on the first start's question.",
+        "Settings, Run setup again opens these steps later, showing what is set now.",
+      ],
+      shot: wizardAt(0),
+    },
+    {
+      title: "warframe.market",
+      lines: [
+        "Later skips signing in: nothing is sent to warframe.market. Signed in, it says Next.",
+        "The same sign-in is on Orders, any time; the password is never stored.",
+      ],
+      shot: wizardAt(1),
+    },
+    {
+      title: "Automatic actions",
+      lines: [
+        "Next keeps them as shown: all off on a new install, until you turn one on.",
+        "Use defaults switches every one off; on a run again from Settings, it says which.",
+        "The same switches are on Orders and in Settings, Trades.",
+      ],
+      shot: wizardAt(2),
+    },
+    {
+      title: "Basics",
+      lines: [
+        "Done finishes the setup; What's new, after an update, waits until then.",
+        "Update channel, pop-ups, desktop notifications and starting TennoScope with MyOrbiter.",
+        "The rest is in Settings: Updates, Notifications and TennoScope.",
+      ],
+      shot: wizardAt(3),
+    },
+  ],
+  good: { text: "The setup never turns an automatic action on by itself: only your click on its switch does." },
+  covers: { "setup-wizard.access": 1, "settings.setup": 1, "setup-wizard.market": 2, "setup-wizard.auto": 3, "setup-wizard.basics": 4 },
+};
+
 // ---------------------------------------------------------------- What's new
 
 // The update screen (WhatsNew.svelte) opens only at start, with news not seen yet; the demo doesn't
@@ -460,4 +527,4 @@ const WHATS_NEW: Walkthrough = {
   covers: { "whats-new": 1 },
 };
 
-export const PANELS: Walkthrough[] = [WATCHING, ITEM_SHEET, RAIL, FIRST_RUN, WHATS_NEW];
+export const PANELS: Walkthrough[] = [WATCHING, ITEM_SHEET, RAIL, FIRST_RUN, SETUP_WIZARD, WHATS_NEW];

@@ -189,6 +189,8 @@ async function setUp(p, url, shot) {
       const s = JSON.parse(localStorage.getItem("orbiter-settings") ?? "{}");
       s.newsSeen = "9999";
       s.fullModeAsked = asked;
+      // The setup's steps stay closed: the first start's question shows on its own, as before the setup.
+      s.setupDone = true;
       s.pagesHidden = [];
       s.simplified = 2;
       // The demo account has sold nothing yet, so Sales would show only its empty state: a few

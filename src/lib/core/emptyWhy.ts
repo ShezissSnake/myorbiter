@@ -36,6 +36,14 @@ export type ReadState = {
    * says why, is the step.
    */
   failing: boolean;
+  /**
+   * MyOrbiter is starting TennoScope and it hasn't reported yet, within the time a start and its
+   * first report may take (core/firstStart.ts `LIMITS.start`, core/readerFault.ts
+   * `REPORT_GRACE_MS`), or the first start's question is still open. With no report then, it isn't
+   * known yet whether it reads the inventory: the page waits rather than say it isn't running.
+   * Never with Start TennoScope with MyOrbiter off. Left out: false.
+   */
+  starting?: boolean;
 };
 
 /** The page's reason and its one step (null: no button, nothing the player can do here). */
@@ -59,6 +67,9 @@ export const EMPTY_LEAD: Record<EmptyPage, string> = {
 /** The labels of the steps' buttons. */
 export const STEP_LABEL: Record<EmptyStep, string> = { tennoscope: "Open the TennoScope panel", sync: "Sync now" };
 
+/** While TennoScope is being started and hasn't reported: no button, since there is nothing to do yet. */
+export const STARTING = "TennoScope is starting and hasn't said yet whether it reads your inventory: this note changes by itself in a moment.";
+
 /** The second half: why, from where reading stands. */
 function reason(s: ReadState): EmptyWhy {
   if (s.without === "console") return { words: "TennoScope only reads Warframe on a PC, so your inventory isn't read on a console.", step: null };
@@ -68,6 +79,7 @@ function reason(s: ReadState): EmptyWhy {
   if (s.failing) return { words: "TennoScope can't read your inventory right now: the TennoScope panel says why, and what to do.", step: "tennoscope" };
   const data = s.noItems ? "TennoScope hasn't written its data yet. " : "";
   if (s.fullMode === false) return { words: `${data}Full mode is off, so TennoScope doesn't read your inventory: it's turned on in the TennoScope panel, beside what it means for your account.`, step: "tennoscope" };
+  if (s.fullMode === null && s.starting) return { words: `${data}${STARTING}`, step: null };
   if (s.fullMode === null) return { words: `${data}TennoScope isn't running, or hasn't said whether it reads your inventory: the TennoScope panel says why, and what to do.`, step: "tennoscope" };
   return { words: `${data}TennoScope, in Full mode, hasn't read your inventory yet: start Warframe, then Sync.`, step: "sync" };
 }

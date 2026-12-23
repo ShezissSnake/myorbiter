@@ -277,3 +277,17 @@ test("a relic named __proto__ in the file adds no entry and leaves the table a p
   assert.equal(Object.hasOwn(got, "__proto__"), false);
   assert.equal((got as Record<string, unknown>).at, undefined);
 });
+
+// The setup's steps (core/setupWizard.ts): open by themselves only on a new install's first start.
+test("setupDone: only no settings file at all, or a real false, reads as not done", async () => {
+  (globalThis as { localStorage?: unknown }).localStorage = { getItem: () => null, setItem: () => {} };
+  assert.equal((await loadSettings()).setupDone, false, "a new install");
+  assert.equal((await load({ tab: "home" })).setupDone, true, "settings from before the setup");
+  assert.equal((await load({ setupDone: false })).setupDone, false, "a first start left before the setup was finished");
+  assert.equal((await load({ setupDone: true })).setupDone, true);
+  for (const bad of DAMAGED.filter((v) => v !== false)) assert.equal((await load({ setupDone: bad })).setupDone, true, JSON.stringify(bad));
+  (globalThis as { localStorage?: unknown }).localStorage = { getItem: (k: string) => (k === DAMAGED_SETTINGS_KEY ? "1" : "{}"), setItem: () => {} };
+  const aside = await loadSettings();
+  assert.equal(aside.movedAside, DAMAGED_SETTINGS_NAME);
+  assert.equal(aside.setupDone, true, "a damaged file moved aside: an install that had MyOrbiter");
+});

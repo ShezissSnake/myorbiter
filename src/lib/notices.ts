@@ -210,3 +210,11 @@ export function logNotice(log: Notice[], n: Omit<Notice, "id" | "read">): Notice
   const notice: Notice = { ...n, id: `${n.at}-${Math.random().toString(36).slice(2, 8)}`, read: false };
   return [notice, ...log].slice(0, NOTICE_LOG);
 }
+
+/** Pop-ups inside MyOrbiter: the switch's line, in Settings, Notifications and in the setup. */
+export const toastsLine = (console: boolean) =>
+  `While you're looking at MyOrbiter: a notification shows by the sidebar for a few seconds. Click it to open what it's about.${console ? "" : " Which reward to take doesn't while Current fissure is on screen with nothing over it: that page marks the card itself."}`;
+
+/** Desktop notifications: the switch's line, in Settings, Notifications and in the setup. */
+export const desktopLine = (console: boolean) =>
+  `While MyOrbiter is behind other windows (or you're in the game): your desktop's notifications${console ? "" : ", where a click brings MyOrbiter up on what it's about (Linux and Windows)"}. Off: only Recent. Your desktop can still hold them back: Do Not Disturb does, and recent KDE Plasma turns it on by itself while a fullscreen window such as the game is in front (System Settings → Notifications).`;

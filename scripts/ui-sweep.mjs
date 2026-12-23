@@ -85,6 +85,8 @@ const port = arg("--port") ?? "1432";
 if (!/^[0-9]{2,5}$/.test(port)) throw new Error(`not a port: ${port}`);
 const out = arg("--out") ? resolve(arg("--out")) : null;
 const coverageOnly = process.argv.includes("--coverage");
+// --setup: only the setup's stops (setupStops), at each size and on the keyboard walk.
+const setupOnly = process.argv.includes("--setup");
 const url = `http://localhost:${port}/`;
 
 /** The app's minimum window (src-tauri/tauri.conf.json), the Steam Deck, a common laptop, 1080p, 1440p. */
@@ -606,7 +608,7 @@ const pause = (p, ms) => p.waitForTimeout(ms);
 let loadsAgain = 0;
 
 /** A page at one window size, the demo loaded, What's New and the Full mode question answered unless asked to show them. */
-async function open(size, { firstRun = false, noInventory = false, cardsUnread = false, widePictures = false, reducedMotion = "no-preference" } = {}) {
+async function open(size, { firstRun = false, noInventory = false, cardsUnread = false, widePictures = false, reducedMotion = "no-preference", setup = null } = {}) {
   const p = await browser.newPage({ viewport: { width: size.w, height: size.h }, reducedMotion });
   // The guard: pictures come from the cache, the rest it is shown (warframe.market included) is refused.
   await guard(p);
@@ -616,6 +618,10 @@ async function open(size, { firstRun = false, noInventory = false, cardsUnread =
   // The reward screen open with its cards not read (TennoScope started mid-mission): Current
   // fissure shows its band of figures, with the parts the player needs, above the pool.
   if (cardsUnread) await p.route(/\/dev-reward-screen\.json/, (r) => r.fulfill({ status: 404, body: "" }));
+  // The setup's stops (setupStops): no warframe.market sign-in in the demo (its account file
+  // missing), or its answer never coming, as a start whose account call hangs.
+  if (setup?.signedOut) await p.route(/\/dev-market\.json/, (r) => r.fulfill({ status: 404, body: "" }));
+  if (setup?.hangMarket) await p.route(/\/dev-market\.json/, () => {});
   // The reward screen with the Forma Blueprint, at the time the demo server gives it, and every
   // item picture wide. Only the demo server's file: `r.fetch()` asks again from here, past the
   // guard and the browser's launch rule, and follows no redirect. A 3xx whose body is JSON is
@@ -632,7 +638,7 @@ async function open(size, { firstRun = false, noInventory = false, cardsUnread =
     await p.route(/\/WFCD\/warframe-items\/[^/]+\/data\/img\//, (r) => r.fulfill({ contentType: "image/png", body: WIDE_PICTURE }));
   }
   p.on("pageerror", (e) => console.error(`  page error: ${hidePaths(e.message)}`));
-  await p.addInitScript(({ first, builds }) => {
+  await p.addInitScript(({ first, builds, setup }) => {
     try {
       const s = JSON.parse(localStorage.getItem("orbiter-settings") ?? "{}");
       s.newsSeen = "9999";
@@ -644,9 +650,16 @@ async function open(size, { firstRun = false, noInventory = false, cardsUnread =
       s.simplified = 2;
       // Settings that exist count as asked unless they say otherwise (backend.ts).
       s.fullModeAsked = !first;
+      // The setup's other steps stay closed, so the first start's question and the setup page are swept as they were.
+      s.setupDone = true;
+      // The setup's stops: a new install's setup still to go through (a saved false: settings that
+      // exist and lack the key read as done), What's New not seen, two automatic actions on.
+      if (setup?.fresh) s.setupDone = false;
+      if (setup?.news) s.newsSeen = "1";
+      if (setup?.autoOn) s.market = { ...(s.market ?? {}), autoTrades: true, autoRep: true };
       localStorage.setItem("orbiter-settings", JSON.stringify(s));
     } catch {}
-  }, { first: firstRun, builds: demoBuilds() });
+  }, { first: firstRun, builds: demoBuilds(), setup });
   // The first load compiles the app, and a busy machine can run the load's 30 s out: a load that
   // timed out is tried again, up to three times in all, and said so.
   for (let t = 1; ; t++) {
@@ -819,6 +832,7 @@ async function tabThrough(p, size, view) {
   for (let presses = 0; presses < KEYS_CAP; presses++) {
     await p.keyboard.press("Tab");
     let at = await p.evaluate(focusNow);
+    if (process.env.SWEEP_TRACE) console.log(`    tab ${presses}: ${at.none ? "none" : `${at.tag}${at.place}`}`);
     if (at.none) continue;
     if (at.again) {
       cycled = true;
@@ -1394,6 +1408,216 @@ function tellViews() {
   console.log(`${pageFailed.length} views showing a page's error`);
 }
 
+/** What the setup's stops found (setupStops): a step not drawn as it should be, or focus going wrong in it. */
+const setupFindings = [];
+/** Which of the setup and What's New the window draws on top, at each size. */
+const setupNotes = [];
+const SETUP = '.dialog[aria-labelledby="setup-title"]';
+
+/** Lists the setup's findings, once: at the end of the run, or where it stopped on an error. */
+let setupTold = false;
+function tellSetup() {
+  if (setupTold) return;
+  setupTold = true;
+  for (const f of setupFindings) console.log(`SETUP ${f}`);
+  for (const n of setupNotes) console.log(`setup and What's New: ${n}`);
+  console.log(`${setupFindings.length} setup findings`);
+}
+
+/** Runs in the page: the setup dialog's kicker and step title, and its five automatic switches as on or off. */
+function setupNow(sel) {
+  const d = document.querySelector(sel);
+  if (!d) return null;
+  const sw = [...d.querySelectorAll("[data-switch^='setup.auto-'], [data-switch='setup.hide-last-copies']")].map((l) => `${l.getAttribute("data-switch")}=${l.querySelector("input")?.checked ? "on" : "off"}`);
+  return { kicker: d.querySelector(".kicker")?.textContent?.trim() ?? "", title: d.querySelector("#setup-title")?.textContent?.trim() ?? "", text: d.textContent ?? "", sw };
+}
+
+/**
+ * The sign-in step with the keyboard: Tab from the dialog round and back, each stop inside the
+ * dialog (the trap), drawn with a focus ring, and the form's order Seg, email, password, Sign in.
+ * Findings go with the keyboard's (KEYBOARD lines).
+ */
+async function setupFocus(p, size, view) {
+  await p.locator(SETUP).focus();
+  const stops = [];
+  for (let i = 0; i < 30; i++) {
+    await p.keyboard.press("Tab");
+    const at = await p.evaluate((sel) => {
+      const el = document.activeElement;
+      if (!el || el === document.body) return { none: true };
+      const cs = getComputedStyle(el);
+      const ring = (cs.outlineStyle !== "none" && parseFloat(cs.outlineWidth) > 0) || cs.boxShadow !== "none";
+      const what = el.getAttribute("aria-label") || el.getAttribute("role") || "";
+      return { inside: !!el.closest(sel), tag: `${el.tagName.toLowerCase()}${el.getAttribute("type") ? `[type=${el.getAttribute("type")}]` : ""}${what ? ` "${what}"` : ""} ${(el.textContent ?? "").trim().slice(0, 30)}`.trim(), kind: el.matches("[role=radio]") ? "seg" : el.matches("input[type=email]") ? "email" : el.matches("input[type=password]") ? "password" : el.matches("button.stamp") && /Sign in/.test(el.textContent ?? "") ? "signin" : "", visible: el.matches(":focus-visible"), ring };
+    }, SETUP);
+    if (at.none) {
+      keyFindings.push({ size: `${size.w}×${size.h}`, view, element: "the setup dialog", reason: "focus went to the page's body" });
+      break;
+    }
+    if (!at.inside) keyFindings.push({ size: `${size.w}×${size.h}`, view, element: at.tag, reason: "focus left the setup dialog (the trap)" });
+    else if (!at.visible || !at.ring) keyFindings.push({ size: `${size.w}×${size.h}`, view, element: at.tag, reason: "focused with no focus ring drawn" });
+    if (stops.length && stops[0].tag === at.tag) break;
+    stops.push(at);
+  }
+  const order = stops.map((x) => x.kind).filter(Boolean);
+  // Sign in waits, disabled, until both fields hold something (nothing is typed here): then it is
+  // no Tab stop, and the order is Seg, email, password.
+  const signIn = p.locator(`${SETUP} button.stamp`, { hasText: "Sign in" }).first();
+  const waits = (await signIn.count()) && (await signIn.isDisabled());
+  if (!(await signIn.count())) setupFindings.push(`${size.w}×${size.h} ${view}: no Sign in button`);
+  const want = waits ? ["seg", "email", "password"] : ["seg", "email", "password", "signin"];
+  const firsts = want.map((k) => order.indexOf(k));
+  if (firsts.some((i) => i < 0) || firsts.some((i, k) => k && i < firsts[k - 1])) setupFindings.push(`${size.w}×${size.h} ${view}: Tab order through the form is ${order.join(" → ") || "nothing"}, not ${want.join(" → ")}`);
+  return stops.length;
+}
+
+/**
+ * The setup (SetupWizard.svelte), in a new install's state: the first start's question as step 1,
+ * the four steps, the sign-in step signed out and still looking, What's New held until it closes, a run again
+ * from Settings with automatic actions on and Use defaults on step 3, and Esc. `keys` adds the
+ * sign-in step's own focus walk (the clipping walk at every size does it; the keyboard walk's
+ * `look` already tabs through each view).
+ */
+async function setupStops(size, lookAt, keys) {
+  const at = `${size.w}×${size.h}`;
+  // With --out, each of the setup's views is also kept on its own (the contact sheet has them small).
+  let shot = 0;
+  const look = async (p, size, view) => {
+    console.log(`  ${view}`);
+    await lookAt(p, size, view);
+    if (out && keys) {
+      mkdirSync(out, { recursive: true });
+      await p.screenshot({ path: join(out, `setup-${size.w}x${size.h}-${String(++shot).padStart(2, "0")}-${view.replace(/[^a-z0-9]+/gi, "-").replace(/^-|-$/g, "").toLowerCase()}.png`) });
+    }
+  };
+  const step = async (p, title, kicker) => {
+    if (process.env.SWEEP_TRACE) console.log(`    setup: reading ${title}`);
+    const s = await p.evaluate(setupNow, SETUP);
+    if (!s) setupFindings.push(`${at} ${title}: the setup isn't open`);
+    else {
+      if (s.title !== title) setupFindings.push(`${at} ${title}: the step shown is "${s.title}"`);
+      if (kicker && !s.kicker.includes(kicker)) setupFindings.push(`${at} ${title}: the kicker reads "${s.kicker}", not "${kicker}"`);
+    }
+    return s;
+  };
+  const next = async (p) => {
+    await p.locator(`${SETUP} [data-field="setup.next"]`).click();
+    await pause(p, 700);
+  };
+  // 1. A new install's first start, signed out: the question, then steps 2 to 4.
+  const firstStart = { firstRun: true, setup: { fresh: true, signedOut: true } };
+  let p = await open(size, firstStart);
+  const kicker = (await p.locator(".kicker").first().textContent({ timeout: 2000 }).catch(() => ""))?.trim() ?? "";
+  if (!kicker.includes("First start · Step 1 of 4")) setupFindings.push(`${at} Setup 1 of 4, the question: its kicker reads "${kicker}"`);
+  await look(p, size, "Setup 1 of 4: the first start's question");
+  // The keyboard walk reads each focused element's accessible name over the DevTools protocol,
+  // which leaves the page's accessibility tree on; Chromium's renderer then crashes ("Page
+  // crashed", no memory limit reached) as the question closes and the setup opens over it. The
+  // rest goes on in a fresh page, the question not tabbed through. The clipping walk keeps the one
+  // page, so the question's answer leading into step 2 is still checked there. (`keys` is true on
+  // the clipping walk, whose look doesn't tab.)
+  if (!keys) {
+    await p.close();
+    p = await open(size, firstStart);
+  }
+  const trace = (w) => process.env.SWEEP_TRACE && console.log(`    setup: ${w}`);
+  trace("click Not now");
+  await p.getByRole("button", { name: /not now/i }).first().click();
+  trace("clicked");
+  await pause(p, 1500);
+  trace("paused");
+  const market = await step(p, "warframe.market", "First start · Step 2 of 4");
+  if (market && !/Email/.test(await p.locator(SETUP).innerHTML())) setupFindings.push(`${at} Setup 2 of 4: no sign-in form while signed out`);
+  await look(p, size, "Setup 2 of 4: warframe.market, signed out");
+  if (keys) await setupFocus(p, size, "Setup 2 of 4: warframe.market, signed out");
+  await next(p);
+  const auto = await step(p, "Automatic actions", "First start · Step 3 of 4");
+  if (auto && (auto.sw.length !== 5 || auto.sw.some((x) => x.endsWith("=on")))) setupFindings.push(`${at} Setup 3 of 4: the switches are ${auto.sw.join(", ") || "none"}, not five off`);
+  await look(p, size, "Setup 3 of 4: automatic actions");
+  await next(p);
+  await step(p, "Basics", "First start · Step 4 of 4");
+  await look(p, size, "Setup 4 of 4: basics");
+  await next(p);
+  if (await p.locator(SETUP).count()) setupFindings.push(`${at} Setup: Done didn't close it`);
+  await p.close();
+  // 2. Step 1 on its own (the question answered before), and step 2 while the account is still being looked for.
+  const q = await open(size, { setup: { fresh: true, hangMarket: true } });
+  await step(q, "Game access", "First start · Step 1 of 4");
+  await look(q, size, "Setup 1 of 4: game access");
+  await next(q);
+  const looking = await step(q, "warframe.market");
+  if (looking && !/Looking for a sign-in kept from before/.test(looking.text)) setupFindings.push(`${at} Setup 2 of 4: not "Looking for a sign-in kept from before…" while the account hasn't answered`);
+  await look(q, size, "Setup 2 of 4: looking for a sign-in");
+  // Esc closes it, and nothing stays focused outside it.
+  await q.keyboard.press("Escape");
+  await pause(q, 700);
+  if (await q.locator(SETUP).count()) setupFindings.push(`${at} Setup: Esc didn't close it`);
+  await q.close();
+  // 3. What's New not seen yet, on a new install's start: held while the setup is open, and opened
+  // once it closes (newsOnce.svelte.ts's `held`).
+  const NEWS_UP = "[role=dialog][aria-labelledby='upd-title'][aria-modal='true']";
+  const n = await open(size, { setup: { fresh: true, news: true } });
+  await pause(n, 1000);
+  const top = await n.evaluate(({ sel, news }) => {
+    const el = document.elementFromPoint(innerWidth / 2, innerHeight / 2);
+    return { setupUp: !!document.querySelector(sel), newsUp: !!document.querySelector(news), top: el?.closest(sel) ? "the setup" : el?.closest(news) ? "What's New" : "neither" };
+  }, { sel: SETUP, news: NEWS_UP });
+  setupNotes.push(`${at}: setup ${top.setupUp ? "open" : "not open"}, What's New ${top.newsUp ? "open" : "not open"}, on top: ${top.top}`);
+  if (!top.setupUp) setupFindings.push(`${at} Setup with What's New: the setup isn't open`);
+  if (top.newsUp) setupFindings.push(`${at} Setup with What's New: What's New is open under the setup, not held until it closes`);
+  // The keyboard: Tab stays in the setup, with nothing under it holding the focus.
+  if (keys && top.setupUp) {
+    for (let i = 0; i < 4; i++) {
+      await n.keyboard.press("Tab");
+      const where = await n.evaluate((sel) => {
+        const el = document.activeElement;
+        if (!el || el === document.body) return null;
+        return el.closest(sel) ? "" : `${el.tagName.toLowerCase()}${typeof el.className === "string" && el.className ? `.${el.className.split(/\s+/).filter((c) => c && !c.startsWith("svelte-")).slice(0, 2).join(".")}` : ""} in ${el.closest('[aria-modal="true"]')?.getAttribute("aria-label") ?? "the page"}`;
+      }, SETUP);
+      if (where) {
+        keyFindings.push({ size: at, view: "Setup with What's New held", element: where, reason: "focus is outside the setup, drawn on top" });
+        break;
+      }
+    }
+    await n.evaluate(() => document.activeElement?.blur?.());
+  }
+  await look(n, size, "Setup with What's New held");
+  // Esc closes the setup: What's New opens then, once.
+  await n.keyboard.press("Escape");
+  await pause(n, 1500);
+  const after = await n.evaluate(({ sel, news }) => ({ setupUp: !!document.querySelector(sel), newsUp: !!document.querySelector(news) }), { sel: SETUP, news: NEWS_UP });
+  setupNotes.push(`${at}: after Esc, setup ${after.setupUp ? "open" : "not open"}, What's New ${after.newsUp ? "open" : "not open"}`);
+  if (after.setupUp) setupFindings.push(`${at} Setup with What's New: Esc didn't close the setup`);
+  else if (!after.newsUp) setupFindings.push(`${at} Setup with What's New: What's New didn't open once the setup closed`);
+  else await look(n, size, "What's New once the setup closed");
+  await n.close();
+  // 4. Run again from Settings, two automatic actions on: Use defaults on step 3 switches them off and says so.
+  const r = await open(size, { setup: { autoOn: true } });
+  await footItem(r, "Settings");
+  await pause(r, 1200);
+  const again = r.locator('[data-field="settings.setup-again"]');
+  await again.scrollIntoViewIfNeeded({ timeout: 3000 }).catch(() => {});
+  await again.click();
+  await pause(r, 1200);
+  await step(r, "Game access", "Setup · Step 1 of 4");
+  await look(r, size, "Setup again from Settings: game access");
+  await next(r);
+  await next(r);
+  const before = await step(r, "Automatic actions", "Setup · Step 3 of 4");
+  if (before && !before.sw.some((x) => x.endsWith("=on"))) setupFindings.push(`${at} Setup again: no automatic action shows on before Use defaults (${before.sw.join(", ")})`);
+  // The pop-ups, hidden for the other views, shown for this one.
+  await r.evaluate(() => document.querySelectorAll("style").forEach((st) => { if (st.textContent?.includes(".toasts { display: none")) st.textContent = st.textContent.replace(".toasts { display: none !important; }", ""); }));
+  await r.locator(`${SETUP} [data-field="setup.defaults"]`).click();
+  await pause(r, 1500);
+  const toast = (await r.locator(".toasts").textContent().catch(() => "")) ?? "";
+  if (!/Automatic actions? switched off/.test(toast)) setupFindings.push(`${at} Setup again: Use defaults on step 3 switched actions off and no notice popped up ("${toast.trim().slice(0, 80)}")`);
+  await look(r, size, "Setup again: Use defaults switched actions off");
+  await r.locator(`${SETUP} [data-field="setup.close"]`).click();
+  await pause(r, 700);
+  if (await r.locator(SETUP).count()) setupFindings.push(`${at} Setup: Close didn't close it`);
+  await r.close();
+}
+
 /** Every view of the demo at one size, `look` called on each. Settings is one view per section
  *  (scrolled into view), or one view when `settingsOnce` (the keyboard walk: its Tab order is the
  *  same whichever section is in view). */
@@ -1406,6 +1630,7 @@ async function walk(size, lookAt, { settingsOnce = false, widePictures = true } 
     await lineShows(p, size, view);
     await pageFails(p, size, view);
   };
+  if (setupOnly) return setupStops(size, look, lookAt === check);
   const p = await open(size);
   const labels = await p.locator("button.nav").evaluateAll((els) => els.map((e) => e.querySelector(".lbl")?.textContent?.trim() ?? ""));
   for (const label of labels.filter(Boolean)) {
@@ -1517,6 +1742,8 @@ async function walk(size, lookAt, { settingsOnce = false, widePictures = true } 
   const setup = await open(size, { noInventory: true });
   await look(setup, size, "TennoScope setup");
   await setup.close();
+  // The setup's four steps (a new install's), What's New with them, and a run again from Settings.
+  await setupStops(size, look, lookAt === check);
   // Current fissure with the reward screen's cards not read: its band of figures (not on the
   // keyboard walk, whose Tab order there is Current fissure's own).
   if (widePictures) {
@@ -1582,7 +1809,7 @@ try {
     await walk(KEYS_SIZE, tabThrough, { settingsOnce: true, widePictures: false });
   }
   // Orders sorted by each column: no table part left moving (motion.ts), the same at rest with reduced motion.
-  if (keys) {
+  if (keys && !setupOnly) {
     console.log(`sorting Orders, ${KEYS_SIZE.w}×${KEYS_SIZE.h}`);
     await sortCheck(KEYS_SIZE);
     console.log(`keyboard counts and click targets, ${KEYS_SIZE.w}×${KEYS_SIZE.h}`);
@@ -1657,17 +1884,19 @@ try {
     for (const f of sortFindings) console.log(`SORT ${f}`);
     console.log(`${sortFindings.length} sort findings, ${sortsTried} sorts on Orders tried both ways of motion`);
   }
+  tellSetup();
   for (const [b, view] of switchFindings) console.log(`SWITCH ${view}: ${b}`);
   console.log(`${switchFindings.size} switches without a name of their own, ${switchesSeen} seen`);
   console.log(`${loadsAgain} page loads tried again after a timeout`);
   console.log(requestsLine());
   const cache = cacheEnd();
   for (const l of cache.lines) console.log(l);
-  if (cache.failed || worldStateAsked.count || sortFindings.length || switchFindings.size || bugs.length || stretched.length || tagFindings.length || offLine.length || wideMissed.length || keyBugs.length || countFindings.length || targetFindings.length || menuTipFindings.length || headingFindings.length || nameFindings.length || missingSeen.size || helpUnknown.length || helpPending.size) process.exitCode = 1;
+  if (cache.failed || worldStateAsked.count || setupFindings.length || sortFindings.length || switchFindings.size || bugs.length || stretched.length || tagFindings.length || offLine.length || wideMissed.length || keyBugs.length || countFindings.length || targetFindings.length || menuTipFindings.length || headingFindings.length || nameFindings.length || missingSeen.size || helpUnknown.length || helpPending.size) process.exitCode = 1;
   if (wentWrong.length || viewsMissed.length || pageFailed.length) process.exitCode = 1;
 } catch (e) {
   console.error(hidePaths(e instanceof Error ? e.message : e));
   if (wentWrong.length) tellWentWrong();
+  tellSetup();
   if (viewsOpened.size || viewsMissed.length || pageFailed.length) tellViews();
   process.exitCode = 2;
 } finally {

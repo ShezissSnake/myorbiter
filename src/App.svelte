@@ -189,9 +189,11 @@
   import { timing } from "./lib/timing";
   import BugReport from "./lib/ui/BugReport.svelte";
   import FirstRun from "./lib/FirstRun.svelte";
+  import SetupWizard from "./lib/SetupWizard.svelte";
+  import { defaultsNotice, openAt, setupDue, stepWords, type AutoKey, type WizardStep } from "./lib/core/setupWizard";
   import { gameStepTitle } from "./lib/core/firstStart";
-  import { firstStart, gameLine, inventoryLine, logLine as firstStartLine, tryAgain, type Action, type Signs } from "./lib/core/firstStart";
-  import { readerFault, signedInAt, syncFault, type FaultSigns } from "./lib/core/readerFault";
+  import { firstStart, gameLine, inventoryLine, LIMITS, logLine as firstStartLine, tryAgain, type Action, type Signs } from "./lib/core/firstStart";
+  import { readerFault, REPORT_GRACE_MS, signedInAt, syncFault, type FaultSigns } from "./lib/core/readerFault";
   import { carryOnEmpty, dataMissing, leaveSetup, leftSetupNotice, missingWords, movedAsideWords, notReadYet, saveTroubleWords, stillWithout, systemOf, type SaveTrouble } from "./lib/core/gettingIn";
   import { takeAccountFacts } from "./lib/core/tsReport";
   import { bugReport, setReportChannel } from "./lib/bugReport.svelte";
@@ -351,6 +353,20 @@
   }
   /** The first start's question while it waits for an answer (FirstRun.svelte): what answers it. */
   let firstRun = $state<((access: TennoscopeAccess) => void) | null>(null);
+  /**
+   * The setup's steps (SetupWizard.svelte), while open: where it began, and whether it was opened
+   * again from Settings. A new install's first start opens it by itself (`setupDue`).
+   */
+  let wizard = $state<{ from: WizardStep; rerun: boolean } | null>(null);
+  /** This start opens the setup by itself: the first start's question, if asked, is its step 1. */
+  let wizardDue = $state(false);
+  /** The setup closed (gone through, Esc or Close): kept as done, and said in the log. */
+  function closeWizard() {
+    const w = wizard;
+    wizard = null;
+    settings.setupDone = true;
+    if (w) logLine("info", "setup", `setup ${w.rerun ? "run again" : "first start"}: closed`);
+  }
   /** Now, to the half minute: clocks, "synced 3 min ago", pauses running out. */
   let tick = $state(Date.now());
   /** The hour `tick` is in: what the 30-day drop totals are worked out again by. */
@@ -431,7 +447,7 @@
   let showNews = $state(false);
   /** Ctrl+K: find anything by name (ui/Lookup.svelte). */
   let showLookup = $state(false);
-  const news = whatsNewOnce(() => settings.newsSeen, () => (showNews = true));
+  const news = whatsNewOnce(() => settings.newsSeen, () => (showNews = true), () => wizard != null);
   let defaultDir = $state("");
   let stamp = 0;
   let mission = $state.raw<MissionState | null>(null);
@@ -549,7 +565,7 @@
   // the first start's question (or reading anything before) isn't TennoScope's.
   let setupWasUp = false;
   $effect(() => {
-    const up = setupShown && !firstRun;
+    const up = setupShown && !firstRun && !wizard;
     if (up && !setupWasUp) {
       setupSince = setupNow = Date.now();
       tsRunningSince = ts.running ? setupSince : null;
@@ -659,6 +675,14 @@
    * that kind's switch, and it never goes to Discord. Leaving builds a collection, whose world
    * notices then come in a burst: its pop-up stays out of their "N more" fold.
    */
+  /** Use defaults on a run of the setup again switched automatic actions off: said and logged as tellSwitchedOff does. */
+  function tellDefaultsOff(off: AutoKey[]) {
+    const words = defaultsNotice(off);
+    if (!words) return;
+    logLine("info", "setup", words.line);
+    settings.game.notices = logNotice(settings.game.notices, { at: Date.now(), kind: "market", title: words.title, body: words.body });
+    void popUp(settings.game.notices[0], "market", { keepOut: true });
+  }
   function tellSwitchedOff(how: "later" | "overlay", off: string[]) {
     const words = leftSetupNotice(how, off);
     if (!words) return;
@@ -2927,12 +2951,21 @@
   });
   // What an empty page says and offers (core/emptyWhy.ts): the TennoScope panel opens, and only
   // opens (Full mode goes on there, beside its warning); Sync is the Sync button's own read.
+  /**
+   * The time a start of TennoScope and its first report may take, from MyOrbiter's first look at it
+   * this run (core/firstStart.ts LIMITS.start, core/readerFault.ts REPORT_GRACE_MS). Past it, no
+   * report means what the panel says.
+   */
+  let tsStartWindow = $state(true);
   nextStep.provide({ tennoscope: () => (showTennoscope = true), sync: () => refreshAll() });
   $effect(() => {
     nextStep.fullMode = ts.report ? ts.report.setup.access_mode === "full" : null;
     nextStep.without = onConsole ? "console" : tsUnsupported ? "mac" : null;
     // A fault the sidebar says (not a clock or version mismatch): the read itself isn't working.
     nextStep.failing = !!fault?.sidebar;
+    // TennoScope being started, or the first start's question still open: empty pages wait for its
+    // first report rather than say for a moment that it isn't running (core/emptyWhy.ts).
+    nextStep.starting = ts.launch && !ts.report && !fault && (ts.asking || tsStartWindow);
   });
 
   // A read that fails keeps what was loaded on screen (the pages stay as they are, with a note
@@ -3142,6 +3175,10 @@
       // (FirstRun.svelte): the store starts nothing and asks nothing until then, and passes the
       // answer to every start until TennoScope reports that mode. Not where TennoScope can't run
       // (macOS), nor when the settings couldn't be read (the answer couldn't be kept).
+      // A new install's setup (core/setupWizard.ts): the question below is its step 1 when asked,
+      // and the rest opens once it is answered. Not for settings that couldn't be read.
+      wizardDue = setupDue({ setupDone: settings.setupDone, unreadable: settingsUnreadable() });
+      let askedNow = false;
       if (ts.launch && !settings.fullModeAsked && !settingsUnreadable()) {
         firstStartRun = true;
         ts.asking = true;
@@ -3152,15 +3189,21 @@
           firstRun = null;
           if (stopped) return;
           settings.fullModeAsked = true;
+          askedNow = true;
           // Overlay only: carry on without an inventory, as the setup steps' "Not now" does.
           if (access === "--access=overlay") settings.withoutInventory = true;
           ts.answer(access);
         }
       }
-      // What's New, if there's an update not seen: after the first start's question, not over it.
+      // The setup's other steps, over the start that goes on behind them: TennoScope starts as
+      // answered, and the setup page's waits begin once the setup closes.
+      if (wizardDue) wizard = { from: openAt(askedNow), rerun: false };
+      // What's New, if there's an update not seen: after the first start's question, not over it,
+      // and on a new install once the setup has closed (held while `wizard` is open).
       news.ready();
       // Awaited: whether TennoScope runs here at all decides what an empty folder means.
       await ts.check(true);
+      setTimeout(() => (tsStartWindow = false), LIMITS.start + REPORT_GRACE_MS);
       // Every 15 s: if it stopped (crashed, or you quit it), start it again in the background.
       // Every 3 s while the setup page is up, so its waits see TennoScope's answers as they come.
       tsPoll = setInterval(() => (setupShown || Date.now() - lastTsCheck >= 15_000) && ((lastTsCheck = Date.now()), ts.check(true)), 3_000);
@@ -3768,11 +3811,12 @@
 <!-- The bottom right corner: a link that couldn't open. A newer build shows over the page (UpdateBanner). -->
 <div class="corner"><LinkTrouble onlogs={() => goTo("settings#logs")} /></div>
 <UpdatesPanel settings={() => settings.updates} onsettings={() => goTo("settings#updates")} />
-{#if wanted.settings}{#await loadSettingsSheet(lazyTry)}{#if showSettings}<p class="sheetload register" role="status">Loading…</p>{/if}{:then { default: SettingsSheet }}<SettingsSheet bind:open={showSettings} bind:focus={settingsFocus} bind:settings {rivenKeyError} ongo={(t) => goTo(t)} test={testNotice} {defaultDir} eeFound={mission?.path ?? null} onpaths={() => { reload(); pollMission(); ts.check(true); }} />{:catch}{#if showSettings}<p class="sheetload register" role="status">This didn\'t load. <button class="link" onclick={() => lazyTry++}>Try again</button></p>{/if}{/await}{/if}
+{#if wanted.settings}{#await loadSettingsSheet(lazyTry)}{#if showSettings}<p class="sheetload register" role="status">Loading…</p>{/if}{:then { default: SettingsSheet }}<SettingsSheet bind:open={showSettings} bind:focus={settingsFocus} bind:settings {rivenKeyError} ongo={(t) => goTo(t)} onsetup={() => (wizard = { from: "access", rerun: true })} test={testNotice} {defaultDir} eeFound={mission?.path ?? null} onpaths={() => { reload(); pollMission(); ts.check(true); }} />{:catch}{#if showSettings}<p class="sheetload register" role="status">This didn\'t load. <button class="link" onclick={() => lazyTry++}>Try again</button></p>{/if}{/await}{/if}
 <!-- The help a part's "?" opens: over the content area, the sidebar left as it is. Over the dialogs
      and panels too, since their parts have a "?" of their own. -->
 <HelpDialog go={(t: string) => goTo(t)} />
-{#if firstRun}<FirstRun onanswer={firstRun} />{/if}
+{#if firstRun}<FirstRun onanswer={firstRun} step={wizardDue ? stepWords("access") : null} />{/if}
+{#if wizard}<SetupWizard bind:settings from={wizard.from} rerun={wizard.rerun} console={onConsole} mac={tsUnsupported} onclose={closeWizard} onswitchedoff={tellDefaultsOff} />{/if}
 {#if bugReport.open}<BugReport page={pageById[settings.tab as PageId]?.label ?? settings.tab} tennoscope={reportTennoscope} fullMode={reportFullMode} names={reportNames} />{/if}
 <TennoscopeSheet bind:open={showTennoscope} {fault} synced={model ? ago(model.observedAt, tick) : "not yet"} job={syncJob} onsync={refreshAll} {windowMode} bind:opaqueOverlay={settings.tennoscope.opaqueOverlay} />
 
