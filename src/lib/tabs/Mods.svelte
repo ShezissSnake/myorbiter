@@ -8,6 +8,7 @@
   import { sellableCopies } from "../core/spares";
   import { modsWorthSelling, worthTotal } from "../core/worthSelling";
   import { worthATrade } from "../core/advice";
+  import { spareBeyond } from "../core/modText";
   import type { Model } from "../core/model";
   import { modRows, modSpares, usedUpWord, type ModRow } from "../core/views";
   import UpgradeDetail from "../ui/UpgradeDetail.svelte";
@@ -183,7 +184,7 @@
   <UpgradeDetail {model} name={r.name} unique={r.unique} ranks={r.ranks} tradable={r.tradable}>
     {#if r.keptFor}<p class="small dim">{r.keptFor}.</p>{/if}
     {#if r.usedUp}<p class="small dim">{r.usedUp} more {usedWords(r)}, not counted in the {r.total}. {usedNote(r)}.</p>{/if}
-    {#if r.extras > 0}<p class="small dim">{r.extras} spare, beyond your best copy and one to give away{#if r.tradable}&nbsp;· <ListButton {model} name={r.name} req={listReq(r)} label="Sell spares" />{/if}</p>{/if}
+    {#if r.extras > 0}<p class="small dim">{spareBeyond(r)}{#if r.tradable}&nbsp;· <ListButton {model} name={r.name} req={listReq(r)} label="Sell spares" />{/if}</p>{/if}
   </UpgradeDetail>
 {/snippet}
 

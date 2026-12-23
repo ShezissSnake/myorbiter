@@ -46,3 +46,18 @@ test("the Collection cell says maxed only of a copy that is maxed; enough loose 
   assert.equal(collectionLabel(row(10, 0)), "10/21", "short of a maxed one");
   assert.equal(collectionLabel(row(43, 1)), "43/21", "more than one maxed one's worth: the count, as before");
 });
+
+// ---------------------------------------------------------------- the Mods detail's spare line
+import { spareBeyond } from "../src/lib/core/modText";
+import { LICH_MOD_KEEP } from "../src/lib/core/views";
+
+test("a mod kept for liches says it is spare beyond the copies kept, not beyond one and one to give away", () => {
+  assert.equal(spareBeyond({ extras: 3, keptFor: null, keep: 2 }), "3 spare, beyond your best copy and one to give away");
+  const kept = spareBeyond({ extras: 3, keptFor: `${LICH_MOD_KEEP} kept for the 1 Kuva weapon you haven't mastered`, keep: LICH_MOD_KEEP });
+  assert.equal(kept, `3 spare, beyond the ${LICH_MOD_KEEP} kept`);
+  assert.doesNotMatch(kept, /one to give away/);
+});
+
+test("the Mods detail words its spare line through spareBeyond", () => {
+  assert.match(src("src/lib/tabs/Mods.svelte"), /\{spareBeyond\(r\)\}/);
+});
