@@ -563,7 +563,12 @@ fn copy_once(old: &Path, new: &Path, may_set_aside: bool, aside_out: &mut Option
         *aside_out = Some(aside.clone());
         Some(aside)
     } else {
-        // An empty new folder is taken away so the copy can take its place in one rename.
+        // An empty new folder is taken away so the copy can take its place in one rename. One that
+        // is a link (moved to another drive before anything was in it, say) can't be on Unix: the
+        // copy fails here, with nothing changed. It isn't copied into where it points instead: from
+        // here a rename can't reach another drive, files copied straight in would be half a copy
+        // that looks like a folder in use if the start is stopped, and a temporary copy over there,
+        // credentials and all, is nowhere a later start looks for one to clear.
         if let Err(e) = fs::remove_dir(new) {
             if e.kind() != io::ErrorKind::NotFound {
                 return fail(e);
@@ -2317,5 +2322,37 @@ mod tests {
     #[test]
     fn unreadable_real_paths_still_clear_leftovers_where_there_is_no_old_folder() {
         leftovers_cleared_though_unreadable("unknown-old-missing", false, Moved::Skipped);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_empty_new_folder_that_is_a_link_is_not_copied_into() {
+        // Moved to another drive before anything was in it, and linked back. A copy there couldn't
+        // take its place in one rename, so the start fails with nothing changed anywhere.
+        for (tag, may) in [("empty-link", May::SetAside), ("empty-link-copy-only", May::CopyOnly)] {
+            let t = Temp::new(tag);
+            let base = t.0.join("base");
+            let old = fill_old(&base);
+            let drive = t.0.join("drive/data");
+            fs::create_dir_all(&drive).unwrap();
+            let new = base.join(ID);
+            std::os::unix::fs::symlink(&drive, &new).unwrap();
+            let (old_before, drive_before) = (snapshot(&old), snapshot(&t.0.join("drive")));
+            let mut pauses = 0;
+            let mut why = None;
+            let r = start_pair_pausing(&old, &new, may, &mut why, &mut || pauses += 1);
+            assert!(r.is_err(), "{tag}: {r:?}");
+            assert_eq!((why, pauses), (None, 2), "{tag}");
+            assert_eq!(snapshot(&old), old_before, "{tag}");
+            assert_eq!(snapshot(&t.0.join("drive")), drive_before, "{tag}");
+            assert_eq!(fs::read_link(&new).unwrap(), drive, "{tag}: the link replaced");
+            let mut names: Vec<_> = fs::read_dir(&base).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
+            names.sort();
+            assert_eq!(names, sorted(&[OLD_ID, ID]), "{tag}: something left beside them");
+            // With the link taken away, the next start copies.
+            fs::remove_file(&new).unwrap();
+            assert_eq!(start_pair(&old, &new, may).unwrap(), Moved::Copied, "{tag}");
+            assert_eq!(snapshot(&old), old_before, "{tag}");
+        }
     }
 }
