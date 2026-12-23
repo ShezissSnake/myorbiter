@@ -42,7 +42,9 @@ export interface PasteOptions {
   held?: (path: string) => number;
 }
 
-const LABEL = /^\s*(?:[-*•·▪►>]+\s*|\d{1,2}\s*[.)]\s*)?(auras?|aura\s*[12]|(?:second|2nd)\s+aura|exilus|stance|arcanes?|mods?|archon\s+shards?|shards?|helminth|subsumed?|slot\s*\d{1,2}|forma|notes?|description|tags?)\s*(?:\([^)]*\)\s*)?[:\-–—=]\s*/i;
+const LABEL = /^\s*(?:[-*•·▪►>]+\s*|\d{1,2}\s*[.)]\s*)?(aura|exilus|stance|arcanes?|mods?|archon\s+shards?|shards?|helminth|subsumed?|slot\s*\d{1,2}|forma|notes?|description|tags?)\s*(?:\([^)]*\)\s*)?[:\-–—=]\s*/i;
+/** How a list for a frame with two aura slots can head them ("Auras:", "Aura 2:", "Second aura:"): read on such a frame only. */
+const AURAS_LABEL = /^\s*(?:[-*•·▪►>]+\s*|\d{1,2}\s*[.)]\s*)?(?:auras|aura\s*[12]|(?:second|2nd)\s+aura)\s*(?:\([^)]*\)\s*)?[:\-–—=]\s*/i;
 const BULLET = /^\s*(?:[-*•·▪►>]+|\d{1,2}\s*[.)])\s*/;
 const RANK = /\b(?:r|rank|lvl|lv|level)\s*(?:[:.]\s*)?(\d{1,2})\b|\((\d{1,2})\s*\/\s*\d{1,2}\)|\[(\d{1,2})\]|\b(max(?:ed)?(?:\s+rank)?|unranked)\b/gi;
 const SHARD = /(?:(?<!\b(?:r|rank|lvl|lv|level)\s*[:.]?\s*)\b(\d)\s*(?:[x×]\s*)?)?(tauforged\s+)?(crimson|azure|amber|violet|topaz|emerald)(?:\s+archon)?\s+shards?(?:\s*[x×]\s*(\d))?(?:\s*(?::|=|-|–|—|→|->|\(|\bfor\b)\s*([^,;()\n\s](?:[^,;()\n]*[^,;()\n\s])?))?\)?/gi;
@@ -191,8 +193,14 @@ export function parsePaste(text: string, item: CatalogItem, catalog: ReadonlyMap
     let label: string | null = null;
     const lm = LABEL.exec(line);
     if (lm) {
-      label = lm[1].toLowerCase().replace(/^(?:archon|second|2nd)\s+/, "").replace(/^(aura|arcane|mod|shard)s$/, "$1").replace(/\s*\d+$/, "");
+      label = lm[1].toLowerCase().replace(/^archon\s+/, "").replace(/^(arcane|mod|shard)s$/, "$1").replace(/\s*\d+$/, "");
       line = line.slice(lm[0].length);
+    } else if (layout.aura2) {
+      const am = AURAS_LABEL.exec(line);
+      if (am) {
+        label = "aura";
+        line = line.slice(am[0].length);
+      }
     }
     if (label === "note" || label === "notes" || label === "description") continue;
     if (label === "tag" || label === "tags") {
