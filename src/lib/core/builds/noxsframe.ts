@@ -224,7 +224,7 @@ export function noxToBuild(raw: unknown, item: CatalogItem, catalog: ReadonlyMap
   const [sectionKey, sectionKind] = found;
   const sec = obj(o[sectionKey]) as Obj;
   const kind: GearKind = sectionKind === "exalted" ? "exalted" : (gearKindOf(item) ?? sectionKind);
-  const layout = slotLayout(kind);
+  const layout = slotLayout(kind, item);
   const notes: string[] = [];
   const unknownPolarities = new Set<string>();
 
@@ -274,12 +274,32 @@ export function noxToBuild(raw: unknown, item: CatalogItem, catalog: ReadonlyMap
   if (title) b.title = cutChars(title, 120);
 
   const polarities: NonNullable<Build["polarities"]> = {};
-  for (const k of ["aura", "exilus", "stance"] as const) {
-    if (k === "aura" && !layout.aura) continue;
-    if (k === "exilus" && !layout.exilus) continue;
-    if (k === "stance" && !layout.stance) continue;
-    if (!(k in sec)) continue;
-    const s = slot(sec[k], k === "aura" ? "Aura" : k === "exilus" ? "Exilus" : "Stance");
+  // The aura; a second one (Jade's) in a list with it, or under a key of its own. How the site writes
+  // that one hasn't been seen, so it is told by what it holds, and one with no slot here is said.
+  if (layout.aura) {
+    const isSlot = (v: unknown) => !!text(obj(v)?.modId);
+    const beside = Object.keys(sec).filter((k) => k !== "aura" && /aura/i.test(k)).flatMap((k) => sec[k]).filter(isSlot);
+    const listed = Array.isArray(sec.aura) ? sec.aura : "aura" in sec ? [sec.aura] : [];
+    const auras = [...listed, ...beside];
+    if (auras.length) {
+      const s = slot(auras[0], "Aura");
+      if (s.mod) b.aura = s.mod;
+      polarities.aura = s.polarity;
+    }
+    if (layout.aura2 && auras.length > 1) {
+      const s = slot(auras[1], "Second aura");
+      if (s.mod && s.mod.path === b.aura?.path) notes.push(`${catalog.get(s.mod.path)!.name} is set in both aura slots on Nox's Frame: kept once`);
+      else if (s.mod) b.aura2 = s.mod;
+      polarities.aura2 = s.polarity;
+    }
+    for (const v of auras.slice(layout.aura2 ? 2 : 1).filter(isSlot)) {
+      const path = text(obj(v)?.modId)!;
+      notes.push(`${catalog.get(path)?.name ?? tail(path)} left out: ${item.name} has ${layout.aura2 ? "2 aura slots" : "one aura slot"}`);
+    }
+  }
+  for (const k of ["exilus", "stance"] as const) {
+    if (!layout[k] || !(k in sec)) continue;
+    const s = slot(sec[k], k === "exilus" ? "Exilus" : "Stance");
     if (s.mod) b[k] = s.mod;
     polarities[k] = s.polarity;
   }
@@ -289,7 +309,7 @@ export function noxToBuild(raw: unknown, item: CatalogItem, catalog: ReadonlyMap
   polarities.mods = Array.from({ length: layout.mods }, (_, i) => read[i]?.polarity ?? null);
   const extra = read.slice(layout.mods).filter((s) => s.mod);
   if (extra.length) notes.push(`${extra.length} more mod${extra.length > 1 ? "s" : ""} than MyOrbiter has slots for here, left out`);
-  const anyPolarity = [polarities.aura, polarities.exilus, polarities.stance, ...polarities.mods].some((p) => p != null);
+  const anyPolarity = [polarities.aura, polarities.aura2, polarities.exilus, polarities.stance, ...polarities.mods].some((p) => p != null);
   if (anyPolarity) b.polarities = polarities;
   if (unknownPolarities.size) notes.push(`Polarities MyOrbiter doesn't know: ${[...unknownPolarities].join(", ")}`);
 

@@ -300,7 +300,7 @@
           <div><span class="register">Energy</span><b>{num(item.power, 0)}</b></div>
           <div><span class="register">Sprint</span><b>{num(item.sprintSpeed)}</b></div>
           {#if item.aura || item.polarities?.length}
-            <div class="pols"><span class="register">Polarities</span><span>{#if item.aura}<img src="/game/pol/{item.aura}.png" alt={item.aura} title="Aura: {item.aura}" class="pol aura" />{/if}{#each item.polarities ?? [] as pol, i (i)}<img src="/game/pol/{pol}.png" alt={pol} title={pol} class="pol" />{/each}</span></div>
+            <div class="pols"><span class="register">Polarities</span><span>{#each [item.aura || []].flat() as aura, i (i)}<img src="/game/pol/{aura}.png" alt={aura} title="Aura: {aura}" class="pol aura" />{/each}{#each item.polarities ?? [] as pol, i (i)}<img src="/game/pol/{pol}.png" alt={pol} title={pol} class="pol" />{/each}</span></div>
           {/if}
         </div>
         {#if item.passiveDescription}<p class="prose passive"><span class="register">Passive</span> {clean(item.passiveDescription)}</p>{/if}

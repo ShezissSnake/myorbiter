@@ -68,7 +68,8 @@ export interface CatalogItem {
   power?: number;
   sprintSpeed?: number;
   polarities?: string[];
-  aura?: string;
+  /** A frame's aura slot polarity; a list, one for each, on a frame with two aura slots (Jade). */
+  aura?: string | string[];
   exilusPolarity?: string;
   /** A melee weapon's stance slot polarity, when it has one. */
   stancePolarity?: string;

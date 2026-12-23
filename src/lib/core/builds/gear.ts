@@ -34,17 +34,27 @@ export function gearKindOf(item: Pick<CatalogItem, "uniqueName" | "category" | "
   return null;
 }
 
-/** The slots a kind of gear has. */
+/** The slots a piece of gear has. */
 export interface SlotLayout {
   mods: number;
   aura: boolean;
+  /** A second aura slot (Jade). */
+  aura2: boolean;
   exilus: boolean;
   stance: boolean;
   /** Arcane slots (weapons' one needs an adapter, see arcaneNeedsAdapter). */
   arcanes: number;
 }
 
-export function slotLayout(kind: GearKind): SlotLayout {
+/**
+ * The slots of a kind of gear, and of `item` where it has its own: a frame the catalog gives two
+ * aura polarities (Jade) has two aura slots. Without the item, the kind's usual slots.
+ */
+export function slotLayout(kind: GearKind, item?: Pick<CatalogItem, "aura"> | null): SlotLayout {
+  return { ...kindLayout(kind), aura2: kind === "warframe" && Array.isArray(item?.aura) && item.aura.length > 1 };
+}
+
+function kindLayout(kind: GearKind): Omit<SlotLayout, "aura2"> {
   switch (kind) {
     case "warframe":
       return { mods: 8, aura: true, exilus: true, stance: false, arcanes: 2 };

@@ -27,7 +27,7 @@
  *
  * The editor: matchName(text, nameIndex(m.catalogByUnique), item, kind, slot) for a typed name,
  * slot one of "aura" | "stance" | "exilus" | "mod" | "arcane" (a mod of another slot's kind comes
- * back "wrong-slot"); slotLayout(kind) for the slots; drainIn/bonusIn for one slot's drain; the
+ * back "wrong-slot"); slotLayout(kind, item) for the slots; drainIn/bonusIn for one slot's drain; the
  * TierResult's `slots` for each slot's drain and polarity under the tier's plan.
  *
  * Not readable yet (TennoScope patch pending): slot polarities on your copy, installed shards,

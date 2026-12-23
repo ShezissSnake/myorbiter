@@ -14,7 +14,7 @@
   import { trap } from "../trap";
   import ModGrid from "./ModGrid.svelte";
   import { parseTags } from "../../core/buildsPage";
-  import { basisFrom, editedInPlace, heldElsewhere, helminthFrom } from "../../core/buildsPage";
+  import { basisFrom, editedInPlace, editorBuild, editorSlots, heldElsewhere, helminthFrom } from "../../core/buildsPage";
   import { KNOWN_TAGS, TAG_FAMILIES } from "./tags";
   import { leaving } from "./leaving";
 
@@ -33,21 +33,14 @@
 
   // The dialog edits one item's build: what it is is read once, as it opens.
   // svelte-ignore state_referenced_locally
-  const layout = slotLayout(kind);
+  const layout = slotLayout(kind, item);
   // svelte-ignore state_referenced_locally
   const idx = nameIndex(model.catalogByUnique);
   const held = (p: string) => heldCount(model, p);
   const nameOf = (m: BuildMod | null | undefined) => (m ? (model.catalogByUnique.get(m.path)?.name ?? model.nameOf(m.path)) : "");
-  const slotOf = (key: string, role: Role, label: string, m: BuildMod | null | undefined): Slot => ({ key, role, label, text: nameOf(m), path: m?.path ?? null, rank: m?.rank ?? null, problem: null });
 
   // svelte-ignore state_referenced_locally
-  let slots = $state<Slot[]>([
-    ...(layout.aura ? [slotOf("aura", "aura", "Aura", build.aura)] : []),
-    ...(layout.stance ? [slotOf("stance", "stance", "Stance", build.stance)] : []),
-    ...(layout.exilus ? [slotOf("exilus", "exilus", "Exilus", build.exilus)] : []),
-    ...Array.from({ length: layout.mods }, (_, i) => slotOf(`m${i}`, "mod", `Slot ${i + 1}`, build.mods[i])),
-    ...Array.from({ length: layout.arcanes }, (_, i) => slotOf(`a${i}`, "arcane", `Arcane ${i + 1}`, build.arcanes[i])),
-  ]);
+  let slots = $state<Slot[]>(editorSlots(build, layout).map(({ mod: m, ...s }) => ({ ...s, text: nameOf(m), path: m?.path ?? null, rank: m?.rank ?? null, problem: null })));
   // svelte-ignore state_referenced_locally
   let shards = $state<{ colour: ShardColour | ""; tauforged: boolean; stat: string }[]>(Array.from({ length: kind === "warframe" ? 5 : 0 }, (_, i) => ({ colour: build.shards[i]?.colour ?? "", tauforged: build.shards[i]?.tauforged ?? false, stat: build.shards[i]?.stat ?? "" })));
   // svelte-ignore state_referenced_locally
@@ -74,7 +67,7 @@
   const names = slotNames(idx, item, kind, layout.arcanes > 0);
   const listId = (r: Role) => `be-${r}`;
 
-  // Each slot takes its own kind: an aura in the aura slot, a stance in the stance slot, an exilus
+  // Each slot takes its own kind: an aura in an aura slot, a stance in the stance slot, an exilus
   // mod in the exilus slot, regular mods in the rest (matchName says "wrong-slot" otherwise).
   function commit(s: Slot) {
     const text = s.text.trim();
@@ -113,19 +106,14 @@
   const maxOf = (s: Slot) => (s.path ? (model.catalogByUnique.get(s.path)?.maxRank ?? 0) : 0);
 
   const draft = $derived.by((): Build => {
-    const mod = (s: Slot | undefined): BuildMod | null => (s?.path ? (s.rank != null && Number.isFinite(s.rank) ? { path: s.path, rank: Math.max(0, Math.min(maxOf(s), Math.round(s.rank))) } : { path: s.path }) : null);
-    const by = (k: string) => slots.find((s) => s.key === k);
+    const mod = (s: Slot): BuildMod | null => (s.path ? (s.rank != null && Number.isFinite(s.rank) ? { path: s.path, rank: Math.max(0, Math.min(maxOf(s), Math.round(s.rank))) } : { path: s.path }) : null);
     const sh: BuildShard[] = shards.filter((x) => x.colour).map((x) => ({ colour: x.colour as ShardColour, tauforged: x.tauforged, ...(x.stat.trim() ? { stat: x.stat.trim() } : {}) }));
     const b: Build = {
       ...build,
       id: copy ? newBuildId() : build.id,
       source: copy ? "mine" : build.source,
       kind,
-      aura: mod(by("aura")),
-      stance: mod(by("stance")),
-      exilus: mod(by("exilus")),
-      mods: Array.from({ length: layout.mods }, (_, i) => mod(by(`m${i}`))),
-      arcanes: slots.filter((s) => s.role === "arcane").map(mod).filter((x): x is BuildMod => !!x),
+      ...editorBuild(slots.map((s) => ({ key: s.key, mod: mod(s) })), layout),
       shards: sh,
       helminth: kind === "warframe" ? helminthFrom(helminth.ability, helminth.replaces).helminth : null,
       favourite: copy ? false : build.favourite,

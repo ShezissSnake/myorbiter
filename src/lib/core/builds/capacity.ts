@@ -22,14 +22,16 @@
 // - An aura (or stance) adds its drain's size plus its rank: twice that on its own polarity, 20%
 //   less on another (rounded down here: MyOrbiter would rather say a build doesn't fit than that it
 //   does). Unverified: no source found gives the rounding for this one. The aura slot's polarity is
-//   the catalog's `aura`, the stance slot's its `stancePolarity` (none when the weapon has none).
+//   the catalog's `aura` (one each on a frame with two aura slots, Jade), the stance slot's its
+//   `stancePolarity` (none when the weapon has none). Two auras are counted in whichever of the two
+//   slots suit them, as mods are (swapping them is free), and a swap is said; the build keeps its order.
 // - Omni ("universal") matches every mod but Umbra ones. Umbra slots come only from Umbra Forma
 //   (warframes); a non-Umbra mod in one is counted as mismatched (unverified, the cautious reading).
 // - The exilus slot needs an adapter and drains like any slot. Arcanes, shards and Helminth take
 //   no capacity.
-// - Only an aura adds capacity in the aura slot, and only a stance in the stance slot: another mod
-//   there (a pasted build can put one) is said and left out. Mods past the item's mod slots are
-//   said and left out too.
+// - Only an aura adds capacity in an aura slot, and only a stance in the stance slot: another mod
+//   there (a pasted build can put one) is said and left out. Mods past the item's mod slots, and a
+//   second aura on an item with one aura slot, are said and left out too.
 //
 // MyOrbiter's own suggestion (`madeFor`, the tier it was made for) is counted as that tier has it:
 // from Intermediate on with the Catalyst or Reactor the suggestion comes with, and its tier read as
@@ -72,8 +74,14 @@ export interface TierLimit {
   source?: string;
 }
 
-/** Where a Forma goes: a mod slot (the build's 1-based order), the aura, exilus or stance slot, or any slot just for rank. */
-export type SlotRef = number | "aura" | "exilus" | "stance" | "any";
+/** The slots that add capacity: the aura's, a second one (Jade), and the stance's. */
+export type BonusSlot = "aura" | "aura2" | "stance";
+const BONUS_SLOTS: readonly BonusSlot[] = ["aura", "aura2", "stance"];
+/** The kind of mod each takes. */
+const bonusRole = (k: BonusSlot) => (k === "stance" ? "stance" : "aura");
+
+/** Where a Forma goes: a mod slot (the build's 1-based order), an aura, exilus or stance slot, or any slot just for rank. */
+export type SlotRef = number | BonusSlot | "exilus" | "any";
 
 export interface FormaStep {
   slot: SlotRef;
@@ -99,7 +107,7 @@ export interface SlotDrain {
 
 /** What a capacity count leaves out: the aura or stance of a suggestion the player doesn't own yet. */
 export interface CountOptions {
-  uncounted?: readonly ("aura" | "stance")[];
+  uncounted?: readonly BonusSlot[];
 }
 
 export interface TierResult {
@@ -113,7 +121,7 @@ export interface TierResult {
   fits: boolean;
   /** The rank (base capacity) counted. */
   rank: number;
-  /** Rank doubled or not, plus the aura and stance. */
+  /** Rank doubled or not, plus the auras and stance. */
   capacity: number;
   drain: number;
   catalyst: boolean;
@@ -154,8 +162,8 @@ export function matches(mod: Polarity, slot: Polarity): boolean {
 }
 
 interface Piece {
-  /** The build's slot: 0-based mod index, or aura/exilus/stance. */
-  at: number | "aura" | "exilus" | "stance";
+  /** The build's slot: 0-based mod index, or aura/aura2/exilus/stance. */
+  at: number | BonusSlot | "exilus";
   path: string;
   name: string;
   pol: Polarity | null;
@@ -198,15 +206,12 @@ function assign(slotPols: (Polarity | null)[], mods: Piece[]): { pol: Polarity |
   return slots;
 }
 
-interface Plan {
+interface Plan extends Record<BonusSlot | "exilus", Polarity | null> {
   slotPols: (Polarity | null)[];
-  aura: Polarity | null;
-  exilus: Polarity | null;
-  stance: Polarity | null;
   forma: FormaStep[];
 }
 
-function evaluate(plan: Plan, pieces: { mods: Piece[]; aura: Piece | null; exilus: Piece | null; stance: Piece | null }, base: number, uncounted: readonly ("aura" | "stance")[] = []) {
+function evaluate(plan: Plan, pieces: { mods: Piece[] } & Record<BonusSlot | "exilus", Piece | null>, base: number, uncounted: readonly BonusSlot[] = []) {
   const slots = assign(plan.slotPols, pieces.mods);
   let drain = 0;
   const out: SlotDrain[] = [];
@@ -222,7 +227,7 @@ function evaluate(plan: Plan, pieces: { mods: Piece[]; aura: Piece | null; exilu
     out.push({ slot: "exilus", path: pieces.exilus.path, name: pieces.exilus.name, polarity: plan.exilus, drain: d });
   }
   let capacity = base;
-  for (const k of ["aura", "stance"] as const) {
+  for (const k of BONUS_SLOTS) {
     const p = pieces[k];
     if (!p) continue;
     const b = bonusIn(p.cost, p.pol, plan[k]);
@@ -236,10 +241,10 @@ function evaluate(plan: Plan, pieces: { mods: Piece[]; aura: Piece | null; exilu
   out.sort((a, b) => order(a.slot) - order(b.slot));
   return { slots, drain, capacity, out };
 }
-const order = (s: SlotRef) => (s === "aura" ? -2 : s === "stance" ? -1 : s === "exilus" ? 99 : s === "any" ? 100 : s);
+const order = (s: SlotRef) => (s === "aura" ? -3 : s === "aura2" ? -2 : s === "stance" ? -1 : s === "exilus" ? 99 : s === "any" ? 100 : s);
 
 const polWord = (p: Polarity) => `${POLARITY_LABEL[p]} (${POLARITY_SYMBOL[p]})`;
-const slotWord = (s: SlotRef) => (s === "any" ? "any slot" : typeof s === "number" ? `slot ${s}` : `the ${s} slot`);
+const slotWord = (s: SlotRef) => (s === "any" ? "any slot" : typeof s === "number" ? `slot ${s}` : `the ${s === "aura2" ? "second aura" : s} slot`);
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
 /** What capacity alone needs: TierResult without the progression part (tier is capacityTier). */
@@ -257,7 +262,7 @@ export type CapacityResult = Omit<TierResult, "capacityTier" | "limits" | "unsur
 const madeForOf = (build: Build) => (build.source === "orbiter" ? build.madeFor : undefined);
 
 export function capacityOf(build: Build, item: CatalogItem, catalog: ReadonlyMap<string, CatalogItem>, kind: GearKind = build.kind, opts: CountOptions = {}): CapacityResult {
-  const layout = slotLayout(kind);
+  const layout = slotLayout(kind, item);
   const uncounted = opts.uncounted ?? [];
   const unknown: string[] = [];
   const piece = (m: BuildMod | null | undefined, at: Piece["at"]) => {
@@ -267,26 +272,34 @@ export function capacityOf(build: Build, item: CatalogItem, catalog: ReadonlyMap
     return p;
   };
   const mods = build.mods.slice(0, layout.mods).map((m, i) => piece(m, i)).filter((p): p is Piece => !!p);
-  // Only an aura adds capacity in the aura slot, only a stance in the stance slot.
+  // Only an aura adds capacity in an aura slot, only a stance in the stance slot.
   const misplaced: string[] = [];
-  const inOwnSlot = (p: Piece | null, k: "aura" | "stance") => {
-    if (!p || modRole(catalog.get(p.path)!) === k) return p;
-    misplaced.push(`${p.name} in the ${k} slot isn't ${k === "aura" ? "an aura" : "a stance"}: it adds no capacity.`);
+  const inOwnSlot = (p: Piece | null, k: BonusSlot) => {
+    if (!p || modRole(catalog.get(p.path)!) === bonusRole(k)) return p;
+    misplaced.push(`${p.name} in ${slotWord(k)} isn't ${bonusRole(k) === "aura" ? "an aura" : "a stance"}: it adds no capacity.`);
     return null;
   };
   const pieces = {
     mods,
     aura: layout.aura ? inOwnSlot(piece(build.aura, "aura"), "aura") : null,
+    aura2: layout.aura2 ? inOwnSlot(piece(build.aura2, "aura2"), "aura2") : null,
     exilus: piece(build.exilus, "exilus"),
     stance: layout.stance ? inOwnSlot(piece(build.stance, "stance"), "stance") : null,
   };
+  // A second aura kept in a build for an item with one aura slot.
+  const strayAura = layout.aura2 ? null : build.aura2;
   const extra = build.mods.slice(layout.mods).filter((m): m is BuildMod => !!m);
   // MyOrbiter's suggestion for Intermediate or Veteran comes with the Catalyst or Reactor.
   const withDoubler = madeForOf(build) === "medium" || madeForOf(build) === "high";
   const innate = (item.polarities ?? []).map(polarityOf).slice(0, layout.mods);
+  // The aura slots' polarities, for the build's first aura and its second: swapped where that adds more.
+  const [first, last] = (Array.isArray(item.aura) ? item.aura : [item.aura]).map(polarityOf);
+  const aurasAdd = (one: Polarity | null, two: Polarity | null) => (pieces.aura ? bonusIn(pieces.aura.cost, pieces.aura.pol, one) : 0) + (pieces.aura2 ? bonusIn(pieces.aura2.cost, pieces.aura2.pol, two) : 0);
+  const aurasSwapped = layout.aura2 && aurasAdd(last, first) > aurasAdd(first, last);
   const startPlan: Plan = {
     slotPols: Array.from({ length: Math.max(layout.mods, mods.length) }, (_, i) => innate[i] ?? null),
-    aura: polarityOf(Array.isArray(item.aura) ? item.aura[0] : item.aura),
+    aura: (aurasSwapped ? last : first) ?? null,
+    aura2: (aurasSwapped ? first : last) ?? null,
     exilus: polarityOf(item.exilusPolarity),
     // The weapon's own stance polarity (the catalog's `stancePolarity`); none when it has none.
     stance: polarityOf(item.stancePolarity),
@@ -299,13 +312,13 @@ export function capacityOf(build: Build, item: CatalogItem, catalog: ReadonlyMap
 
   const reasonsFor = (r: Omit<CapacityResult, "reasons" | "tier">, tier: Tier): string[] => {
     const out: string[] = [];
-    // "with the Steel Charge aura on its Madurai slot": what the aura or stance adds, doubled on its own polarity.
-    const bonusPart = (k: "aura" | "stance") => {
+    // "with the Steel Charge aura on its Madurai slot": what an aura or stance adds, doubled on its own polarity.
+    const bonusPart = (k: BonusSlot) => {
       const p = uncounted.includes(k) ? null : pieces[k];
       const pol = r.slots.find((x) => x.slot === k)?.polarity ?? null;
-      return p ? `the ${p.name} ${k}${pol && p.pol && matches(p.pol, pol) ? ` on its ${POLARITY_LABEL[pol]} slot` : ""}` : "";
+      return p ? `the ${p.name} ${bonusRole(k)}${pol && p.pol && matches(p.pol, pol) ? ` on its ${POLARITY_LABEL[pol]} slot` : ""}` : "";
     };
-    const bonuses = [bonusPart("aura"), bonusPart("stance")].filter(Boolean);
+    const bonuses = BONUS_SLOTS.map(bonusPart).filter(Boolean);
     const auraPart = bonuses.length ? ` with ${bonuses.join(" and ")}` : "";
     const adapters = [r.exilusAdapter ? "an Exilus Adapter" : "", r.arcaneAdapter ? `an Arcane Adapter (${kind === "melee" ? "Melee" : kind === "archgun" ? "Archgun" : kind === "secondary" ? "Secondary" : "Primary"})` : ""].filter(Boolean);
     if (tier === "low") out.push(`Fits in ${r.rank}${auraPart}: drain ${r.drain} of ${r.capacity}.`);
@@ -331,13 +344,19 @@ export function capacityOf(build: Build, item: CatalogItem, catalog: ReadonlyMap
     const left = r.slots.filter((x) => x.uncounted);
     if (left.length) {
       const more = left.reduce((n, x) => n - x.drain, 0);
-      const names = left.map((x) => `${x.name} (${x.slot === "aura" ? "aura" : "stance"})`).join(" and ");
+      const names = left.map((x) => `${x.name} (${bonusRole(x.slot as BonusSlot)})`).join(" and ");
       out.push(`${names} not owned yet, so not counted: capacity ${r.capacity}, ${r.capacity + more} once you have ${left.length === 1 ? "it" : "them"}.`);
     }
     if (fortyByForma) out.push(`Rank 40 needs five Forma (two ranks each): ${r.rank} counted.`);
     if (layout.stance && pieces.stance && item.stancePolarity == null) out.push("The stance slot's own polarity isn't in MyOrbiter's data: counted as none.");
     if (unknown.length) out.push(`${plural(unknown.length, "mod")} MyOrbiter doesn't know left out of the count.`);
+    if (aurasSwapped) {
+      const inSlot = (k: "aura" | "aura2") => (pieces[k] ? `${pieces[k].name} in the ${startPlan[k] ? POLARITY_LABEL[startPlan[k]] : "unpolarized"} slot` : "");
+      const both = [inSlot("aura"), inSlot("aura2")].filter(Boolean);
+      out.push(both.length > 1 ? `The auras fit best the other way round: ${both.join(", ")}.` : `The aura fits best in the first aura slot: ${both[0]}.`);
+    }
     out.push(...misplaced);
+    if (strayAura) out.push(`${catalog.get(strayAura.path)?.name ?? strayAura.path.split("/").pop()} left out of the count: ${item.name} has no second aura slot.`);
     if (extra.length) out.push(`${plural(extra.length, "mod")} past the ${layout.mods} mod slots left out: ${extra.map((m) => catalog.get(m.path)?.name ?? m.path.split("/").pop()).join(", ")}.`);
     return out;
   };
@@ -401,8 +420,8 @@ export function capacityOf(build: Build, item: CatalogItem, catalog: ReadonlyMap
       const gain = drainIn(x.cost, x.pol, plan.exilus) - Math.ceil(x.cost / 2) + rankGain;
       options.push({ plan: { ...plan, exilus: x.pol, forma: [...plan.forma, { slot: "exilus", polarity: x.pol, mod: x.name, gain, umbra: false }] }, gain });
     }
-    // The aura or stance slot to its mod's polarity.
-    for (const k of ["aura", "stance"] as const) {
+    // An aura or stance slot to its mod's polarity.
+    for (const k of BONUS_SLOTS) {
       const p = uncounted.includes(k) ? null : pieces[k];
       const now = plan[k];
       if (!p?.pol || p.pol === "universal" || p.pol === "umbra" || (now && matches(p.pol, now))) continue;
@@ -460,7 +479,9 @@ export function tierOf(build: Build, item: CatalogItem, catalog: ReadonlyMap<str
     if (av.level === "new") return;
     add({ kind: kind2, tier: tierOfAvailability(av.level), what: c.name, why: av.why, path: m.path, ...(av.source ? { source: av.source } : {}) });
   };
-  for (const m of [build.aura, build.stance, ...build.mods, build.exilus]) each(m, "mod");
+  // A second aura on an item with one aura slot is left out of the count, so out of the tier too.
+  const second = slotLayout(kind, item).aura2 ? build.aura2 : null;
+  for (const m of [build.aura, second, build.stance, ...build.mods, build.exilus]) each(m, "mod");
   for (const m of build.arcanes) each(m, "arcane");
 
   // Shards (Veteran: Archon hunts), the Helminth (Intermediate; a hard donor's ability Veteran).
