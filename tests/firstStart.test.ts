@@ -197,8 +197,8 @@ test("Finish later and Esc are on every step, and leave the automatic actions of
   assert.match(body, /withoutInventory\(\)/);
   // The automatic actions: switched off by leaveSetup, first start or not (gettingIn.test.ts).
   assert.match(body, /Object\.assign\(settings\.market, next\)/);
-  // While it's open the sidebar waits: inert (out of the Tab order, not clickable) and dimmed.
-  assert.match(app, /<aside class="rail" aria-label="MyOrbiter" inert=\{setupOpen\}/);
+  // While the sidebar waits (the question open, or the game up): inert (out of the Tab order, not clickable) and dimmed.
+  assert.match(app, /<aside class="rail" aria-label="MyOrbiter" inert=\{railWaits\}/);
   // Esc leaves it.
   assert.match(app, /setupOpen && e\.key === "Escape"/);
 });

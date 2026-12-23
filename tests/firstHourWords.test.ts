@@ -118,3 +118,22 @@ test("Finish later's tooltip speaks of automatic actions only while one is on", 
   const app = src("src/App.svelte");
   assert.match(app, /data-field="setup\.later" title=\{`Use MyOrbiter without your inventory for now: it fills in as soon as TennoScope reads it\.\$\{leaveSetup\("later", settings\.market, true\)\.off\.length \? " Automatic actions go off; a notification names those that were on\." : ""\} \(Esc\)`\}/);
 });
+
+test("Getting set up leaves the sidebar usable while no game is seen: a page opened there leaves setup as Finish later does", () => {
+  const { gameRunning } = firstStartWords;
+  assert.equal(gameRunning(settingUp(false)), false);
+  assert.equal(gameRunning(settingUp(true)), true);
+  const app = src("src/App.svelte");
+  // It waits for the first question, and while the game is up (TennoScope reads it in a moment).
+  assert.match(app, /const railWaits = \$derived\(!!firstRun \|\| \(setupShown && gameRunning\(setupSigns\)\)\);/);
+  assert.match(app, /<aside class="rail" aria-label="MyOrbiter" inert=\{railWaits\} class:waits=\{railWaits\}/);
+  // The same way out, so the same switch-offs, notice and log line; the Guide opens over the page instead.
+  assert.match(app, /function openFromSetup\(id: string\) \{\s*if \(id === "guide"\) return void \(setupGuide = true\);\s*settings\.tab = id;\s*finishLater\(\);\s*\}/);
+  assert.match(app, /function navigate\(id: string\) \{\s*navCancel\?\.\(\);\s*if \(setupShown\) return openFromSetup\(id\);/);
+  assert.match(app, /const go = \(id: string\) => \{\s*e\.preventDefault\(\);\s*if \(setupShown\) openFromSetup\(id\);\s*else settings\.tab = id;/);
+  assert.match(app, /run: \(\) => \(setupShown \? openFromSetup\("guide"\) : \(settings\.tab = "guide"\)\) \}/, "the foot's Help");
+  // The page's shortcuts wait only while the sidebar does; the search has nothing to search yet.
+  assert.match(app, /if \(ctrl && \(e\.key\.toLowerCase\(\) === "k" \|\| \(railWaits && /);
+  // Said on the page, each way.
+  assert.match(app, /\{railWaits \? "Meanwhile the sidebar waits: its pages open once you're set up, or after Finish later\." : "Opening a page from the sidebar is the same as Finish later\."\}/);
+});

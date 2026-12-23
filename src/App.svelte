@@ -192,7 +192,7 @@
   import SetupWizard from "./lib/SetupWizard.svelte";
   import { defaultsNotice, openAt, setupDue, stepWords, type AutoKey, type WizardStep } from "./lib/core/setupWizard";
   import { gameStepTitle } from "./lib/core/firstStart";
-  import { countsDown, firstStart, gameLine, inventoryLine, LIMITS, logLine as firstStartLine, tryAgain, type Action, type Signs } from "./lib/core/firstStart";
+  import { countsDown, firstStart, gameLine, gameRunning, inventoryLine, LIMITS, logLine as firstStartLine, tryAgain, type Action, type Signs } from "./lib/core/firstStart";
   import { readerFault, REPORT_GRACE_MS, signedInAt, syncFault, type FaultSigns } from "./lib/core/readerFault";
   import { carryOnEmpty, dataMissing, leaveSetup, leftSetupNotice, missingWords, movedAsideWords, notReadYet, saveTroubleWords, stillWithout, systemOf, type SaveTrouble } from "./lib/core/gettingIn";
   import { takeAccountFacts } from "./lib/core/tsReport";
@@ -255,6 +255,7 @@
   let navCancel: (() => void) | null = null;
   function navigate(id: string) {
     navCancel?.();
+    if (setupShown) return openFromSetup(id);
     if (id === settings.tab) return void (navTo = null);
     navTo = id;
     navCancel = afterPaint(() => {
@@ -533,10 +534,11 @@
   // ---------------------------------------------------------------- the first start
   // "Getting set up" (below) works out where it stands from every sign MyOrbiter has
   // (core/firstStart.ts): each wait has a time limit and ends in a plain state with a way on, and
-  // Finish later (or Esc) leaves it at any step. While it's open the sidebar waits (inert).
+  // Finish later (or Esc) leaves it at any step. While the game is up the sidebar waits (inert);
+  // with no game seen, opening a page from it is the same as Finish later.
   /** The setup page is up: nothing read yet, and TennoScope is meant to read it. */
   const setupShown = $derived(!model && notYet && !noTennoScope);
-  /** The first start is open: its question, or the setup page. The rest of the window waits. */
+  /** The first start is open: its question, or the setup page. Esc is Finish later there. */
   const setupOpen = $derived(!!firstRun || setupShown);
   /** The Guide is open over the setup page (its button, or F1): the sidebar waits, the Guide doesn't. */
   let setupGuide = $state(false);
@@ -589,6 +591,17 @@
     ptraceScope,
   }));
   const setup = $derived(firstStart(setupSigns));
+  /**
+   * The sidebar waits: behind the first start's question, and on the setup page while the game is
+   * up, since the read is moments away then. A player without the game here isn't held up by it.
+   */
+  const railWaits = $derived(!!firstRun || (setupShown && gameRunning(setupSigns)));
+  /** A page opened from the sidebar (or its shortcut) on the setup page: out of setup as Finish later, onto that page. The Guide opens over the setup page instead. */
+  function openFromSetup(id: string) {
+    if (id === "guide") return void (setupGuide = true);
+    settings.tab = id;
+    finishLater();
+  }
   /** Every sign of why the inventory isn't being read (core/readerFault.ts), as of `now`. */
   const faultSigns = (now: number): FaultSigns => ({
     now,
@@ -1219,7 +1232,8 @@
       return;
     }
     setIntent(page, t.want);
-    settings.tab = page;
+    if (setupShown && !railWaits) openFromSetup(page);
+    else settings.tab = page;
     held?.cancel();
     held = null;
     if (!card) return;
@@ -2859,7 +2873,7 @@
     }
     // A dialog or panel is open: it owns the keyboard (Esc closes it).
     if (document.querySelector('[aria-modal="true"]')) return;
-    // The setup page: Esc is Finish later, and the sidebar's shortcuts wait with the sidebar.
+    // The setup page: Esc is Finish later, and the sidebar's shortcuts wait while the sidebar does.
     if (setupShown && !sheetOpen) {
       if (e.key === "F1" && !e.shiftKey) {
         e.preventDefault();
@@ -2876,7 +2890,7 @@
         finishLater();
         return;
       }
-      if (ctrl && (/^[1-9]$/.test(e.key) || e.key === "PageDown" || e.key === "PageUp" || e.key === "Tab" || e.key.toLowerCase() === "k")) return e.preventDefault();
+      if (ctrl && (e.key.toLowerCase() === "k" || (railWaits && (/^[1-9]$/.test(e.key) || e.key === "PageDown" || e.key === "PageUp" || e.key === "Tab")))) return e.preventDefault();
     }
     if (ctrl && e.key.toLowerCase() === "k" && model) {
       e.preventDefault();
@@ -2885,7 +2899,8 @@
     }
     const go = (id: string) => {
       e.preventDefault();
-      settings.tab = id;
+      if (setupShown) openFromSetup(id);
+      else settings.tab = id;
       focusPage(document.activeElement);
     };
     if (ctrl && /^[1-9]$/.test(e.key) && ORDER[Number(e.key) - 1]) return go(ORDER[Number(e.key) - 1]);
@@ -3371,7 +3386,7 @@
   /** What the foot's More holds, each with its shortcut: Search, Help, Report a bug, Settings, and TennoScope where it runs. */
   const moreItems = $derived.by((): MoreItem[] => [
     ...(model && !onConsole ? [{ label: "Search", icon: "search", keys: "Ctrl+K", title: "Find anything by name: an item, a prime part, a relic, a mod or arcane you hold (Ctrl+K)", run: () => (showLookup = true) }] : []),
-    { label: "Help", icon: "guide", keys: "F1", title: "The Guide: how to use MyOrbiter (F1)", on: settings.tab === "guide", run: () => (settings.tab = "guide") },
+    { label: "Help", icon: "guide", keys: "F1", title: "The Guide: how to use MyOrbiter (F1)", on: settings.tab === "guide", run: () => (setupShown ? openFromSetup("guide") : (settings.tab = "guide")) },
     { label: "Report a bug", icon: "bug", keys: "Shift+F1", title: "Report a bug: say what went wrong, then open it as an issue on GitHub or copy it. MyOrbiter sends nothing itself (Shift+F1)", run: () => bugReport.show() },
     { label: "Settings", icon: "settings", keys: "Ctrl+,", title: "Settings (Ctrl+,)", run: () => (showSettings = true) },
     ...(ts.status && !noTennoScope
@@ -3499,8 +3514,8 @@
 <!-- Keyboard: the first Tab offers to jump past the sidebar to the page. -->
 <a class="skip" href="#main" title="Jump past the sidebar to this page's title" onclick={(e) => { e.preventDefault(); focusPage(document.activeElement, 0); }}>Skip to page</a>
 <div class="shell" class:compact class:withside={sideShown} class:withtab={sideTab}>
-  <!-- While the first start is open the sidebar waits: dimmed, not clickable, out of the Tab order. -->
-  <aside class="rail" aria-label="MyOrbiter" inert={setupOpen} class:waits={setupOpen} class:more={navMore && railScrolls} class:above={navAbove && railScrolls} title={setupOpen ? "Finish getting set up first (or Finish later)" : undefined}>
+  <!-- While the first start holds it (railWaits) the sidebar waits: dimmed, not clickable, out of the Tab order. -->
+  <aside class="rail" aria-label="MyOrbiter" inert={railWaits} class:waits={railWaits} class:more={navMore && railScrolls} class:above={navAbove && railScrolls} title={railWaits ? "Finish getting set up first (or Finish later)" : undefined}>
     <!-- No box of its own, except on a very short page, where it is the one box that scrolls: the
          top, the page list and the foot together. -->
     <div class="railin" bind:this={railEl} onscroll={checkNav}>
@@ -3626,7 +3641,7 @@
           <p class="prose">MyOrbiter learns what you own from TennoScope, which reads it from the game. {onConsole ? `TennoScope only reads Warframe on a PC, and you play on ${PLATFORM_LABEL[settings.market.platform]}` : "TennoScope doesn't run on macOS"}, so MyOrbiter can't see your inventory here. Your warframe.market listings and sales, fissures, Baro and Varzia, the world's clocks and the riven finder all work without it.</p>
           <div class="row"><button class="stamp gold" onclick={withoutInventory}>Continue without inventory</button></div>
         {:else}
-          <p class="prose">MyOrbiter learns what you own from TennoScope, which {ts.status?.bundled ? "comes inside MyOrbiter and " : ""}reads it from the game. Three steps, once; you can finish later at any of them. Meanwhile the sidebar waits: its pages open once you're set up, or after Finish later.</p>
+          <p class="prose">MyOrbiter learns what you own from TennoScope, which {ts.status?.bundled ? "comes inside MyOrbiter and " : ""}reads it from the game. Three steps, once; you can finish later at any of them. {railWaits ? "Meanwhile the sidebar waits: its pages open once you're set up, or after Finish later." : "Opening a page from the sidebar is the same as Finish later."}</p>
           {@const order = ["start", "access", "game", "inventory", "done"]}
           {@const at = order.indexOf(setup.step === "inventory" ? "game" : setup.step)}
           <ol class="steps">
@@ -3891,7 +3906,7 @@
     position: relative; display: flex; flex-direction: column; min-height: 0; overflow: hidden;
     background: #0e1013; border-right: 1px solid var(--rule);
   }
-  /* The first start is open: the sidebar waits (it is inert too). */
+  /* The first start holds the sidebar (railWaits): it is inert too. */
   .rail.waits { opacity: .38; filter: saturate(.4); }
   .brand { flex: none; display: flex; align-items: flex-start; gap: .6rem; padding: 18px 12px 8px 58px; }
   .brand-text { flex: 1; display: grid; gap: 6px; min-width: 0; color: var(--platinum); }

@@ -314,7 +314,7 @@ test("the setup page has Report a bug beside Try again, and says the sidebar wai
   const app = src("src/App.svelte");
   const row = app.slice(app.indexOf("{#each setup.actions.filter("), app.indexOf("{/each}", app.indexOf("{#each setup.actions.filter(")) + 200);
   assert.match(row, /\{#if setup\.actions\.includes\("retry"\)\}<button data-field="setup\.bug" onclick=\{\(\) => bugReport\.show\(\)\}>Report a bug<\/button>\{\/if\}/);
-  assert.match(app, /Three steps, once; you can finish later at any of them\. Meanwhile the sidebar waits: its pages open once you're set up, or after Finish later\./);
+  assert.match(app, /Three steps, once; you can finish later at any of them\. \{railWaits \? "Meanwhile the sidebar waits: its pages open once you're set up, or after Finish later\."/);
 });
 
 // Void Traces near, at or over the cap: one note for Current fissure and the Planner, "over" when
