@@ -61,7 +61,7 @@ test("a TennoScope that never starts: waiting, then stuck at the limit with why,
   assert.equal(gone.stuck, true);
   assert.equal(gone.stage, "TennoScope is missing");
   assert.ok((gone.reason ?? "").includes(path), gone.reason ?? "");
-  assert.match(gone.todo, /antivirus.*quarantine.*reopen MyOrbiter, or reinstall/);
+  assert.match(gone.todo, /antivirus.*quarantine.*allow it, or reinstall MyOrbiter\. Then try again/);
   assert.doesNotMatch(gone.todo, /Choose it in Settings/);
   assert.deepEqual(gone.actions, ["retry", "settings"]);
   // Found by other means, or already running: not this message.
@@ -248,4 +248,14 @@ test("the setup page's Try again starts the waits over through tryAgain", () => 
   const app = readFileSync(new URL("../src/App.svelte", import.meta.url), "utf8");
   const act = app.slice(app.indexOf("function setupAct("), app.indexOf("function setupAct(") + 600);
   assert.match(act, /tryAgain\(/);
+});
+
+test("a silent TennoScope MyOrbiter started isn't met with closing one the player started", () => {
+  const base: Omit<Signs, "status"> = { now: 200_000, tsError: null, since: 0, runningSince: 0, asked: null, gameSince: null, signedInSince: null, log: null, pickup: { error: null, entries: 0, observedAt: null }, ptraceScope: null };
+  const theirs = firstStart({ ...base, status: { supported: true, running: true, binary: "/opt/tennoscope", report: null } });
+  assert.match(theirs.todo, /close a TennoScope you started yourself/);
+  const ours = firstStart({ ...base, status: { supported: true, running: true, binary: "/opt/tennoscope", report: null, ours: true } });
+  assert.equal(ours.stage, theirs.stage);
+  assert.equal(ours.todo, "Try again; if it stays silent, restart MyOrbiter.");
+  assert.match(readFileSync(new URL("../src/App.svelte", import.meta.url), "utf8"), /bundledMissing: missingPath\(ts\.status\), report: ts\.report, ours: ts\.status\.started_by_myorbiter \} : null,\s*tsError: ts\.error,/);
 });

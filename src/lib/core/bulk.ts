@@ -3,10 +3,10 @@
 // decided it. Pure: the store fetches order books and sends the changes (marketStore.planBulk /
 // applyBulk); the page shows each row's numbers (sparesPreview) and the plan.
 import { decide, type DucatOptions } from "./advice";
-import { competitor, findItem, heldFor, marketValue, overAsked, type BookOrder, type FloorRule, type Me, type MarketIndex, type MarketItem, type MyOrder, hasStars, isPaused, ownFloor, referencePrice } from "./market";
+import { competitor, findItem, heldFor, marketValue, overAsked, overAskedReference, type BookOrder, type FloorRule, type Me, type MarketIndex, type MarketItem, type MyOrder, hasStars, isPaused, ownFloor, referencePrice, dailyReferenceOld } from "./market";
 import { aboveCrack, allSetRows, gearSetRows, RELIC_CHOICE_LABEL, RELIC_GROUPS, relicChoicesIn, relicChoicesOf, spareRows, type RelicGroupTick, type RelicHold, type SellChoices, type SpareRow } from "./spares";
 import type { Model } from "./model";
-import { ANTIVIRUS_MOD, arcaneRowByPath, arcaneRows, copiesForRank, inventoryRows, LICH_KEEP_ALL, MOD_KEEP, modRows, modSpares, partRows, REQUIEM_MOD, saveForSets, savedLine, setRows, type ArcaneRow, type ModRow } from "./views";
+import { ANTIVIRUS_MOD, arcaneRowFor, arcaneRows, copiesForRank, countsForListing, inventoryRows, LICH_KEEP_ALL, MOD_KEEP, modRowFor, modRows, modSpares, partRows, REQUIEM_MOD, saveForSets, savedLine, setRows, type ArcaneRow, type ModRow } from "./views";
 import { allOn, CATEGORY_WORD, LICH_FAMILIES, minimumFor, rulesV2, SPARE_CATEGORIES, type MinByCategory, type ModFamily, type PlanRules, type ResourceFamily, type SpareCategory, type SparesRules } from "./sparesRules";
 import { baseId, gearSetParts } from "./model";
 import { packValues, spareArcanes, vosforWorth } from "./vosfor";
@@ -312,6 +312,9 @@ export function sellTargets(m: Model, rules: PlanRules, advice: DucatOptions, in
     for (const mod of modRows(m)) {
       // Rivens aren't kept two to a name: veiled ones go under resources, unveiled ones by auction.
       if (!mod.tradable || / Riven Mod/.test(mod.name)) continue;
+      // A mod the catalog lists under two paths with one name: only the row the last check counts
+      // (modRowFor, the market's path first) is offered, so the plan offers what the check lets go.
+      if (!countsForListing(m, index, mod)) continue;
       const fam = modFamilyOf(mod);
       if (fam && !r.mods.families[fam].on) continue;
       // Common mods at a few platinum hardly ever move: by default, only the ones that trade daily.
@@ -712,6 +715,8 @@ export interface BulkContext {
   drops?: ReadonlyMap<string, number>;
   /** The platform the relic choices go by in the plan's last counts (SpareContext). Absent: the usual choices. */
   platform?: string | null;
+  /** The time the daily prices' age is counted at (priceFor, market.ts › dailyReferenceOld). Absent: now. */
+  now?: number;
 }
 
 /** The market item for a target, or null when warframe.market doesn't trade it. */
@@ -754,9 +759,13 @@ function componentPathsOf(m: Model): Set<string> {
  * name. One it doesn't is a new update's, before the catalog has it.
  */
 export function inItemCatalog(m: Model, it: MarketItem): boolean {
-  const ref = it.gameRef;
-  if (ref && (m.catalogByUnique.has(ref) || m.catalogByUnique.has(ref.replace(/Blueprint$/, "")) || componentPathsOf(m).has(ref))) return true;
+  if (it.gameRef && placedByPath(m, it.gameRef)) return true;
   return m.catalogNames.has(it.name) || m.partByName.has(it.name);
+}
+
+/** Whether the item catalog lists a game path: as an item, an item's own blueprint, or a component. */
+export function placedByPath(m: Model, ref: string): boolean {
+  return m.catalogByUnique.has(ref) || m.catalogByUnique.has(ref.replace(/Blueprint$/, "")) || componentPathsOf(m).has(ref);
 }
 
 /**
@@ -765,7 +774,10 @@ export function inItemCatalog(m: Model, it: MarketItem): boolean {
  */
 export const noDailyPriceYet = (m: Model, kind: BulkKind, it: MarketItem) => (kind === "mod" || kind === "arcane") && !hasDailyPrice(m, it) && !inItemCatalog(m, it);
 
-/** The price to ask: the cheapest seller in game, held at your floors; with nobody in game, the daily median. */
+/** priceFor's reason when nobody is in game and the daily price is too old to propose one. */
+export const OLD_PRICE_WHY = "nobody in game, and the daily price is too old to propose one";
+
+/** The price to ask: the cheapest seller in game, held at your floors; with nobody in game, the daily median (none while it's too old). */
 export function priceFor(c: BulkContext, it: MarketItem, rank: number | null, subtype: string | null, book: BookOrder[], existing: MyOrder | null = null, keepAbove: number | null = null): { price: number | null; why: string; value: number | null } {
   const probe: MyOrder = { id: "", itemId: it.id, type: "sell", platinum: 0, quantity: 1, rank, subtype, visible: true, updatedAt: null };
   // Your own floor for this listing, read as repricing and Orders read it (ownFloor): Orders keeps
@@ -780,11 +792,18 @@ export function priceFor(c: BulkContext, it: MarketItem, rank: number | null, su
   const value = relic ? marketValue(rule.reference, comp) : rule.reference;
   const floor = Math.max(1, rule.floor ?? 0, keepAbove ?? 0, value != null ? Math.ceil(value * rule.minShare) : 0);
   const held = keepAbove != null && floor === keepAbove ? "held just above what a crack is worth" : "held at your floor";
+  const old = dailyReferenceOld(c.model, it, c.now, subtype);
   if (comp.price != null) {
-    const sells = overAsked(comp.price, value);
-    if (sells != null) return sells >= floor ? { price: sells, why: `what it sells for: in game it's ${comp.price}p and up, far above that`, value } : { price: floor, why: held, value };
+    // A daily price too old (market.ts › dailyReferenceOld) never sets it this way: a relic goes by
+    // what sellers on the site ask now, anything else matches the sellers (overAskedReference).
+    const sells = overAsked(comp.price, overAskedReference(value, comp, old, relic));
+    if (sells != null) return sells >= floor ? { price: sells, why: old ? `what sellers on the site ask: in game it's ${comp.price}p and up, far above that` : `what it sells for: in game it's ${comp.price}p and up, far above that`, value } : { price: floor, why: held, value };
     return comp.price >= floor ? { price: comp.price, why: `cheapest in game: ${comp.cheapest?.name ?? "?"}`, value } : { price: floor, why: held, value };
   }
+  // Nobody in game and the daily price too old: no price is proposed, for a relic too (what sellers
+  // offline ask is no price to propose: with one or two of them it is the dearer ask), and the
+  // player lists it at a price of their own.
+  if (old) return { price: null, why: OLD_PRICE_WHY, value };
   if (value != null) return { price: Math.max(floor, Math.round(value)), why: !relic ? "nobody in game: the daily median" : rule.reference != null && value < rule.reference ? "nobody in game: what sellers on the site ask" : "nobody in game: what it sold for lately", value };
   return { price: null, why: "no price to go by", value };
 }
@@ -799,11 +818,14 @@ export function toApply(actions: BulkAction[], skipped: ReadonlySet<string>, nev
   return actions.filter((a) => !skipped.has(actionKey(a)) && !((a.type === "create" || a.type === "update") && held(a.item)));
 }
 
-/** One line per change, to tell whether two plans would do the same thing. */
+/**
+ * One line per change, to tell whether two plans would do the same thing. An update names the copies
+ * its listing has as well: a listing lowered since the plan (a sale) makes it another plan.
+ */
 export function planSignature(actions: BulkAction[]): string {
   return actions
     .filter((a) => a.type !== "skip")
-    .map((a) => (a.type === "create" ? `c|${a.item.id}|${a.rank}|${a.quantity}|${a.platinum}` : a.type === "update" ? `u|${a.order.id}|${a.quantity}|${a.platinum}` : a.type === "remove" ? `r|${a.order.id}` : ""))
+    .map((a) => (a.type === "create" ? `c|${a.item.id}|${a.rank}|${a.quantity}|${a.platinum}` : a.type === "update" ? `u|${a.order.id}|${a.order.quantity}|${a.quantity}|${a.platinum}` : a.type === "remove" ? `r|${a.order.id}` : ""))
     .sort()
     .join("\n");
 }
@@ -976,10 +998,13 @@ export function bulkPlan(c: BulkContext, rules: PlanRules, targets: SellTarget[]
       continue;
     }
     if (price == null || price < min) {
-      const why = price == null ? "No price to go by" : `Sells for ${price}p, under your ${minWords}`;
+      // No price (none known, or only a daily price too old to propose one): no price is sent. A
+      // listing you have keeps its price (its quantity can still come down to what you hold); a
+      // new one isn't listed, and the line says to list it yourself.
+      const why = price == null ? (priceWhy === OLD_PRICE_WHY ? upper(OLD_PRICE_WHY) : "No price to go by") : `Sells for ${price}p, under your ${minWords}`;
       const tag = price == null ? PLAN_RULE.noPrice : minRule(min);
       if (existing) leaveListed(t.kind, it, existing, why, { ...where, ...tag });
-      else actions.push(skip(why, tag, price));
+      else actions.push(skip(priceWhy === OLD_PRICE_WHY && price == null ? `${why}: list it yourself at a price you choose` : why, tag, price));
       continue;
     }
     if (!existing) {
@@ -1126,14 +1151,6 @@ function heldRequiem(m: Model, it: MarketItem): boolean {
 }
 
 /**
- * The arcane row that counts a market item's copies: by its game path first (a new arcane the
- * catalog doesn't list yet has a row of its own path), then by name, as mods are found.
- */
-function arcaneOf(m: Model, it: MarketItem): ArcaneRow | undefined {
-  return (it.gameRef ? arcaneRowByPath(m).get(it.gameRef) : undefined) ?? arcaneRows(m).find((r) => r.name === it.name);
-}
-
-/**
  * What the keep rules leave you to sell of an item at a rank and variant, or null when no rule
  * applies (MyOrbiter can't count it): a set and the parts to build anything unbuilt, two copies of
  * each mod (five of a Requiem or Antivirus mod while lich weapons are left, every one while that
@@ -1143,7 +1160,7 @@ function arcaneOf(m: Model, it: MarketItem): ArcaneRow | undefined {
 export function provenSpare(c: SpareContext, kind: BulkKind, it: MarketItem, rank: number | null, subtype: string | null, byHand = false): ProvenSpare | null {
   const m = c.model;
   if (kind === "mod") {
-    const mod = modRows(m).find((r) => r.unique === it.gameRef) ?? modRows(m).find((r) => r.name === it.name);
+    const mod = modRowFor(m, it);
     // A Requiem mod held only as used-up copies has no row (modRows counts the copies that can
     // still be used): still a hard rule, none of it goes, at any rank.
     if (!mod) return heldRequiem(m, it) ? { spare: 0, kept: "every copy: none can still be used", short: REQUIEM_RANKED, cap: 0 } : null;
@@ -1197,7 +1214,7 @@ export function provenSpare(c: SpareContext, kind: BulkKind, it: MarketItem, ran
     const why = `${r.why.charAt(0).toLowerCase()}${r.why.slice(1)}${extra ? `, and ${extra} more (Sell spares)` : ""}`;
     return { spare, kept: kept ? `${kept} (${why})` : "nothing", short: kept ? `${kept} kept: ${why}` : "nothing is kept", cap: null };
   }
-  const a = arcaneOf(m, it);
+  const a = arcaneRowFor(m, it);
   if (!a) return null;
   const r = rank ?? 0;
   const k = c.rules?.arcanes.keepMaxed ?? 1;
@@ -1362,7 +1379,7 @@ export function freeToList(c: SpareContext, kind: BulkKind, it: MarketItem, rank
   const base = proven.spare - same;
   const m = c.model;
   if (kind === "arcane") {
-    const a = arcaneOf(m, it);
+    const a = arcaneRowFor(m, it);
     const r = rank ?? 0;
     const others = listed.filter((o) => o.itemId === it.id && (o.rank ?? 0) !== r && o.quantity > 0);
     if (!a || !others.length) return { free: base, across: null };

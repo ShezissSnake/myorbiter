@@ -1552,28 +1552,49 @@ impl Client {
             url.push_str(&format!("&negative_stats={}", query_value(n)));
         }
         let v = self.call("GET", &url, None, false)?;
-        let list: Vec<Value> = v["payload"]["auctions"]
-            .as_array()
-            .map(|xs| {
-                xs.iter()
-                    .filter(|a| a["visible"].as_bool() != Some(false) && a["closed"].as_bool() != Some(true))
-                    .take(60)
-                    .map(|a| serde_json::json!({
-                        "id": a["id"], "price": a["buyout_price"], "starting": a["starting_price"],
-                        "name": a["item"]["name"], "rank": a["item"]["mod_rank"], "rerolls": a["item"]["re_rolls"],
-                        "mr": a["item"]["mastery_level"], "polarity": a["item"]["polarity"], "attributes": a["item"]["attributes"],
-                        "seller": a["owner"]["ingame_name"], "status": a["owner"]["status"], "platform": a["owner"]["platform"], "crossplay": a["owner"]["crossplay"],
-                        "updated": a["updated"],
-                    }))
-                    .collect()
-            })
-            .unwrap_or_default();
-        Ok(Value::Array(list))
+        Ok(riven_search_list(&v))
     }
+}
+
+/// A riven search's answer, trimmed to what MyOrbiter shows: the first 60 open, visible listings
+/// whose stats are a list (one sent without its stats can't be graded or priced against yours, and
+/// is left out rather than passed on). The page checks each listing's shape again (`auctionsIn`).
+fn riven_search_list(v: &Value) -> Value {
+    let list: Vec<Value> = v["payload"]["auctions"]
+        .as_array()
+        .map(|xs| {
+            xs.iter()
+                .filter(|a| a["visible"].as_bool() != Some(false) && a["closed"].as_bool() != Some(true) && a["item"]["attributes"].is_array())
+                .take(60)
+                .map(|a| serde_json::json!({
+                    "id": a["id"], "price": a["buyout_price"], "starting": a["starting_price"],
+                    "name": a["item"]["name"], "rank": a["item"]["mod_rank"], "rerolls": a["item"]["re_rolls"],
+                    "mr": a["item"]["mastery_level"], "polarity": a["item"]["polarity"], "attributes": a["item"]["attributes"],
+                    "seller": a["owner"]["ingame_name"], "status": a["owner"]["status"], "platform": a["owner"]["platform"], "crossplay": a["owner"]["crossplay"],
+                    "updated": a["updated"],
+                }))
+                .collect()
+        })
+        .unwrap_or_default();
+    Value::Array(list)
 }
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_riven_listing_sent_without_its_stats_is_left_out_of_a_search() {
+        let v = serde_json::json!({ "payload": { "auctions": [
+            { "id": "a", "buyout_price": 90, "item": { "name": "x", "attributes": [{ "url_name": "critical_chance", "value": 120.5, "positive": true }] }, "owner": {} },
+            { "id": "b", "buyout_price": 80, "item": { "name": "y", "attributes": null }, "owner": {} },
+            { "id": "c", "buyout_price": 70, "item": { "name": "z" }, "owner": {} },
+            { "id": "d", "buyout_price": 60, "closed": true, "item": { "name": "w", "attributes": [] }, "owner": {} },
+        ] } });
+        let list = super::riven_search_list(&v);
+        let ids: Vec<&str> = list.as_array().unwrap().iter().map(|a| a["id"].as_str().unwrap()).collect();
+        assert_eq!(ids, ["a"]);
+        assert_eq!(super::riven_search_list(&serde_json::json!({ "payload": {} })), serde_json::json!([]));
+    }
+
     #[test]
     fn a_listing_made_or_changed_is_logged_with_what_went_up() {
         let new = super::NewOrder { item_id: "5dbe9b097ea27b0ffe3ca26c".into(), platinum: 7, quantity: 2, rank: Some(0), subtype: None, visible: true, kind: None };

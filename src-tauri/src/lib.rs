@@ -1546,11 +1546,14 @@ fn on_close_requested(window: &tauri::Window, api: &tauri::CloseRequestApi) {
     });
 }
 
-/// The reward cards a patched TennoScope read off the screen, if it wrote any.
+/// The reward cards a patched TennoScope read off the screen, if it wrote any, and why there are
+/// none when that's known (no private folder for the shared files, a card file that can't be read).
 #[tauri::command(async)]
-fn reward_cards() -> Option<bridge::ScreenCards> {
+fn reward_cards() -> bridge::CardsPoll {
     static KEPT: Mutex<Option<bridge::CardsKept>> = Mutex::new(None);
-    let dir = bridge::runtime_dir()?;
+    let Some(dir) = bridge::runtime_dir() else {
+        return bridge::CardsPoll { cards: None, trouble: Some(bridge::NO_PRIVATE_FOLDER.into()) };
+    };
     let mut kept = KEPT.lock().unwrap_or_else(|e| e.into_inner());
     bridge::read_cards_kept(&dir, kept.get_or_insert_with(Default::default), bridge::read_cards_in)
 }
@@ -1696,11 +1699,7 @@ pub fn run() {
         .manage(presence::Presence::default())
         .manage(feed::Feed::default())
         .manage(updates::Pending::default())
-        .manage({
-            let c = companion::Companion::default();
-            c.adopt();
-            c
-        })
+        .manage(companion::Companion::default())
         .setup(|app| {
             // First, so nothing can go out naming another version.
             set_version(app.package_info().version.to_string());
@@ -1709,6 +1708,9 @@ pub fn run() {
             }
             datamove::log_outcome();
             log::info!(target: "myorbiter::app", "MyOrbiter {} started on {} {}", app.package_info().version, std::env::consts::OS, std::env::consts::ARCH);
+            // After the log is open, so taking over a TennoScope an earlier MyOrbiter left is in it;
+            // before the page's first check could start another.
+            app.state::<companion::Companion>().adopt();
             // Once a start: every request and connection then fails with these words.
             if let Some(why) = proxy_problem() {
                 log::warn!(target: "myorbiter::app", "{why}");

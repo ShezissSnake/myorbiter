@@ -12,7 +12,7 @@
   import { foundryBuilds } from "../core/foundry";
   import { invasionNeeds, invasionRares } from "../core/invasions";
   import { alertNeeds, describeHelp } from "../core/worldNeeds";
-  import { fissuresOutOfDate, watchingAlertsNote } from "../core/worldAge";
+  import { fissuresOutOfDate, keptFissuresNote, noFissureListNote, watchingAlertsNote } from "../core/worldAge";
   import { until } from "../core/traders";
   import { scoreCards } from "../core/pick";
   import { mkt } from "../marketStore.svelte";
@@ -27,7 +27,7 @@
 
   let { model, live, settings = $bindable(), console = false, bountyTables = null, go, shortListings = [], liveError = null, liveAt = null, liveRead = true }: { model: Model | null; live: Live; settings: Settings; console?: boolean; bountyTables?: BountyTable[] | null; go: (t: string) => void; shortListings?: { id: string; itemId: string }[]; liveError?: string | null; liveAt?: number | null; liveRead?: boolean } = $props();
   /** The last world-state read, for what's said when a list is empty or old (core/worldAge.ts). */
-  const worldRead = $derived({ at: liveAt, error: liveError, read: liveRead });
+  const worldRead = $derived({ at: liveAt, error: liveError, read: liveRead, fissuresUnread: live.fissuresUnread });
 
   let now = $state(Date.now());
   $effect(() => {
@@ -89,6 +89,7 @@
   const alertsNote = $derived(watchingAlertsNote(live, worldRead, !watched.length && !world.mastery.length && !world.rare.length && !invasions.length && !rareInvasions.length && !shortListings.length));
   /** The fissure list is old (every fissure in it closed, or the read is stale), not empty. */
   const fissuresOld = $derived(fissuresOutOfDate(live.fissures, worldRead, now));
+  const fissuresKept = $derived(keptFissuresNote(live.fissures, worldRead, now));
   const builds = $derived(model && !console ? foundryBuilds(model, settings.game.foundryReady, now).slice(0, 6) : []);
   const need = (name: string) => !!model && !console && (scoreCards(model, [name])[0]?.needed ?? false);
   const boards = $derived(bountyBoards(live.syndicates ?? null, bountyTables, need));
@@ -171,6 +172,7 @@
             {#if mine}<p class="dim small">Only my alerts is on: kind, era and mission don't apply.</p>{/if}
           </div>
         {/if}
+        {#if fissuresKept && listed.count}<p class="dim small">{fissuresKept}</p>{/if}
         {#if mine}
           <!-- Just your alerts' matches: few enough to read as one list, soonest to close first. -->
           {#if listed.soonest.length}<ul class="cards">{#each listed.soonest as f (f.id)}{@render fissureCard(f)}{/each}</ul>{/if}
@@ -180,7 +182,7 @@
             <ul class="cards">{#each e.list as f (f.id)}{@render fissureCard(f)}{/each}</ul>
           {/each}
         {/if}
-        {#if !listed.count}<p class="dim small">{live.fissures == null ? (liveError ? "The worldstate can't be read right now." : "Reading the worldstate…") : fissuresOld ? (liveError ? "Out of date: the worldstate can't be read right now." : "Out of date: waiting for the next read of the worldstate.") : mine ? "None of the fissures open right now match your alerts." : counts.normal + counts.steel + counts.storm === 0 ? "None open right now." : "No open fissure matches what's chosen here."}</p>{/if}
+        {#if !listed.count}<p class="dim small">{live.fissures == null ? noFissureListNote(worldRead) : fissuresOld ? (liveError ? "Out of date: the worldstate can't be read right now." : "Out of date: waiting for the next read of the worldstate.") : mine ? "None of the fissures open right now match your alerts." : counts.normal + counts.steel + counts.storm === 0 ? "None open right now." : "No open fissure matches what's chosen here."}</p>{/if}
       </section>
     {:else if on(k) && k === "clocks" && cycles.length}
       <section>

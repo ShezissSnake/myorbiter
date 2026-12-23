@@ -16,6 +16,7 @@
   import Avail from "../ui/Avail.svelte";
   import ListButton from "../ui/ListButton.svelte";
   import { shareCheck } from "../core/radshare";
+  import { theCards } from "../core/rewardNotice";
   import { bestCard, resolveName, scoreCards, type PickCard, type PickWeights, type WeightKey } from "../core/pick";
   import { onWindows, type ScreenCards } from "../backend";
   import { info } from "../hover.svelte";
@@ -32,13 +33,14 @@
     state: ms,
     error,
     cards = null,
+    cardsTrouble = null,
     weights = $bindable(),
     windowMode = null,
     tennoscopeRunning = true,
     onsettings = null,
     fissures = null,
     masteryRank = null,
-  }: { model: Model; masteryRank?: number | null; state: MissionState | null; error: string | null; cards?: ScreenCards | null; weights: PickWeights; windowMode?: string | null; tennoscopeRunning?: boolean; onsettings?: (() => void) | null; fissures?: Fissure[] | null } = $props();
+  }: { model: Model; masteryRank?: number | null; state: MissionState | null; error: string | null; cards?: ScreenCards | null; cardsTrouble?: string | null; weights: PickWeights; windowMode?: string | null; tennoscopeRunning?: boolean; onsettings?: (() => void) | null; fissures?: Fissure[] | null } = $props();
 
   // Relics loaded, and the log heard from lately: a squad from hours ago is the last fissure, not this one.
   let liveNow = $state(Date.now());
@@ -70,9 +72,11 @@
         ? "Solo: one card, so nothing to choose and no overlay."
         : !tennoscopeRunning
           ? "TennoScope isn't running, so nothing reads the cards."
-          : fullscreenBlocks
-            ? "Warframe is in exclusive fullscreen: set Display Mode to Borderless for the overlay."
-            : "TennoScope hasn't read this screen (it started mid-mission, or couldn't read the cards). Your best card is the highest below.",
+          : cardsTrouble
+            ? `${cardsTrouble} Your best card is the highest below.`
+            : fullscreenBlocks
+              ? "Warframe is in exclusive fullscreen: set Display Mode to Borderless for the overlay."
+              : "TennoScope hasn't read this screen (it started mid-mission, or couldn't read the cards). Your best card is the highest below.",
   );
 
   // Which reward to take. With TennoScope's reading of the screen: exactly those cards, in screen
@@ -191,7 +195,7 @@
   {@const rar = rarityOf(c.name)}
   {@const best = i === pick}
   <article class="rc rar-{rar}" class:best class:yours={yours.has(c.name)} aria-label="Choice {i + 1}: {c.name}{best ? ', take this' : ''}">
-    <div class="rc-top">{#if best}<span class="take" title="The best card for you: highest score of the four ({c.score})">Take this</span>{:else}<span class="register lot">Choice {i + 1}</span>{/if}</div>
+    <div class="rc-top">{#if best}<span class="take" title="The best card for you: {(onScreen?.length ?? 0) > 1 ? `highest score of ${theCards(onScreen?.length ?? 0)}` : "the only card read"} ({c.score})">Take this</span>{:else}<span class="register lot">Choice {i + 1}</span>{/if}</div>
     <div class="rc-art" use:info={c.name}><Art file={model.imageOf(c.name)} size={136} fallback={/Blueprint$/.test(c.name) ? "foundry" : null} /></div>
     <h3 class="rc-name" title={c.name}>{c.name}</h3>
     <div class="rc-val">
@@ -217,8 +221,8 @@
     {#if onScreen}
       <div class="row" class:few={onScreen.length < 4} style:--n={onScreen.length}>{#each onScreen as c, i (i + c.name)}{@render rewardCard(c, i)}{/each}</div>
       <div class="screen-foot">
-        <span class="dim small">Read by TennoScope at {readAt(reading?.at ?? 0)} · the same pick is marked on its overlay</span>
-        <CopyButton text={chatLine} label="Copy for squad chat" title="Copy the four cards with their prices, to paste in squad chat: {chatLine}" />
+        <span class="dim small">Read by TennoScope at {readAt(reading?.at ?? 0)} · {pick != null ? "the same pick is marked on its overlay" : "nothing here has a price or a score, so no pick"}</span>
+        <CopyButton text={chatLine} label="Copy for squad chat" title="Copy {theCards(onScreen.length)} with {onScreen.length > 1 ? "their prices" : "its price"}, to paste in squad chat: {chatLine}" />
       </div>
       {@render weightControls()}
     {:else if relics.length}

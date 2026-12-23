@@ -209,3 +209,25 @@ test("App picks the page, the empty collection and the choice through these", ()
   assert.match(reload, /settings\.withoutInventory = stillWithout\(settings\.withoutInventory, \{ inventory: !empty \}\)/);
   assert.match(app, /function loadProblem\(e: string\) \{[\s\S]{0,400}missingWords\(e, /);
 });
+
+test("the Guide opens over the setup page (its button or F1) and Esc goes back to setup before it means Finish later", () => {
+  assert.match(app, /data-field="setup\.guide"[^>]*onclick=\{\(\) => \(setupGuide = true\)\}/);
+  assert.match(app, /if \(e\.key === "F1" && !e\.shiftKey\) \{\s*e\.preventDefault\(\);\s*setupGuide = true;/);
+  assert.match(app, /if \(setupGuide && e\.key === "Escape"\) \{\s*e\.preventDefault\(\);\s*backToSetup\(\);\s*return;/);
+  assert.ok(app.indexOf('setupGuide && e.key === "Escape"') < app.indexOf('setupOpen && e.key === "Escape"'));
+  assert.match(app, /\{#if setupGuide\}[\s\S]{0,400}\{@render pGuide\(\)\}[\s\S]{0,40}\{:else\}/);
+});
+
+test("the first question says TennoScope comes inside MyOrbiter, and Rivens no longer sends the player to a source folder", () => {
+  const first = readFileSync(new URL("../src/lib/FirstRun.svelte", import.meta.url), "utf8");
+  assert.match(first, /comes inside MyOrbiter: there is nothing to download or install/);
+  assert.match(first, /Playing on a console\?/);
+  const rivens = readFileSync(new URL("../src/lib/tabs/Rivens.svelte", import.meta.url), "utf8");
+  assert.doesNotMatch(rivens, /tennoscope\/<\/code>|ORBITER\.md/);
+});
+
+test("during setup the Guide's page links do nothing, F1 from a sheet opens it, and Back returns focus to its button", () => {
+  assert.match(app, /\{#snippet pGuide\(\)\}[\s\S]*?go=\{\(t: string\) => \{ if \(!setupShown\) goTo\(t\); \}\}/);
+  assert.match(app, /if \(e\.key === "F1"\) \{\s*settings\.tab = "guide";[\s\S]{0,160}if \(setupShown\) setupGuide = true;/);
+  assert.match(app, /function backToSetup\(\) \{\s*setupGuide = false;[\s\S]{0,160}data-field='setup\.guide'/);
+});

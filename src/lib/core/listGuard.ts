@@ -3,9 +3,10 @@
 // from the inventory as it is now, whatever path asked (the spares plan, the listing form, Orders,
 // the last-copy timer), and refuses anything it can't prove is spare. Pure: the store sends or
 // doesn't, and writes the line it returns to the log.
-import { KIND_LABEL, ducatWorth, ducatsBeat, freeToList, inItemCatalog, kindOfItem, neverHeld, neverNames, neverWhy, platToBeat, provenSpare, type Listed, type SpareContext } from "./bulk";
+import { KIND_LABEL, ducatWorth, ducatsBeat, freeToList, inItemCatalog, kindOfItem, neverHeld, neverNames, neverWhy, placedByPath, platToBeat, provenSpare, type Listed, type SpareContext } from "./bulk";
 import { heldFor, type MarketItem } from "./market";
-import { baseId, type Model } from "./model";
+import { baseId, heldCount, type Model } from "./model";
+import type { CatalogItem } from "./types";
 import { legendaryArcaneShort, rivenShort } from "./tradeRules";
 
 /** The refusal for something on the never-sell list, after "Didn't list Khra R0: ". */
@@ -132,10 +133,51 @@ export interface SpareNow {
 /**
  * A Prime part or set MyOrbiter can't place (one a new update added, before the item catalog lists
  * it): it can't tell the copies kept to build it, so none go by hand either, rather than every
- * copy held. One the catalog lists goes by hand as before.
+ * copy held. One the catalog lists goes by hand as before. Copies held under a path the catalog
+ * doesn't list can't be placed either, whatever the item's name: a new part named as a listed one
+ * (the catalog has the old path) would otherwise go by hand to the last copy, the one kept to build.
  */
-const unplacedPrime = (m: Model, item: MarketItem) => !!item.tags?.includes("prime") && !inItemCatalog(m, item);
+const unplacedPrime = (m: Model, item: MarketItem) => !!item.tags?.includes("prime") && (!inItemCatalog(m, item) || heldUnplaced(m, item));
+const heldUnplaced = (m: Model, item: MarketItem) => !!item.gameRef && (m.inventoryByBase.get(item.gameRef) ?? []).some((r) => r.quantity > 0) && !placedByPath(m, item.gameRef);
 export const UNPLACED_PRIME = "MyOrbiter can't place this Prime item (a new one the item catalog doesn't list yet), so it can't count the copies kept to build it";
+
+/**
+ * Why a Prime item by hand can't go (unplacedPrime), or null when it can. A Prime blueprint under a
+ * path the catalog doesn't place (not its item's path + "Blueprint", not a component it lists) is
+ * placed by the recipe data when a recipe makes an item the catalog lists from it: it goes once you
+ * have that item (built, or mastered) and nothing you don't have yet is built from that item (Lex
+ * Prime for Aklex Prime); until then it is kept to build. Without the recipe data, or for anything
+ * else, it stays unplaced.
+ */
+function unplacedWhy(m: Model, item: MarketItem): string | null {
+  if (!unplacedPrime(m, item)) return null;
+  const made = blueprintResult(m, item);
+  if (!made) return UNPLACED_PRIME;
+  const have = (unique: string) => heldCount(m, unique) > 0 || m.isMastered(unique);
+  if (!have(made.uniqueName)) return keptToBuild(made.name);
+  const next = recipesWith(m, made.uniqueName).find((u) => !have(u));
+  return next ? keptToBuild(m.catalogByUnique.get(next)?.name ?? made.name) : null;
+}
+export const keptToBuild = (name: string) => `it is kept to build ${name}, which you don't have yet`;
+
+/** The item the catalog lists that a recipe makes from this blueprint (recipe-data.json), if any. */
+function blueprintResult(m: Model, item: MarketItem): CatalogItem | null {
+  if (!item.gameRef || !item.tags?.includes("blueprint")) return null;
+  for (const result of recipesWith(m, item.gameRef)) {
+    const made = m.catalogByUnique.get(result);
+    if (made) return made;
+  }
+  return null;
+}
+
+/** What the recipe data builds from a path (the results whose recipes take it). */
+function recipesWith(m: Model, path: string): string[] {
+  const out: string[] = [];
+  for (const [result, r] of Object.entries(m.recipes?.recipes ?? {})) {
+    if (Array.isArray(r?.i) && r.i.some((x) => Array.isArray(x) && x[0] === path)) out.push(result);
+  }
+  return out;
+}
 
 /**
  * The count the last check (guardListing) makes for a listing by hand of `item` at a rank and
@@ -156,7 +198,8 @@ export function spareNow(c: SpareContext, item: MarketItem, rank: number | null,
     const held = heldFor(m, item, { rank, subtype });
     // As the last check says it: none held is said as that, before what can't be placed; with
     // nothing held counted, nothing is counted (null), as before.
-    if (held != null && held !== 0 && unplacedPrime(m, item)) return { free: 0, same, spare: 0, across: null, kept: UNPLACED_PRIME };
+    const unplaced = held != null && held !== 0 ? unplacedWhy(m, item) : null;
+    if (unplaced) return { free: 0, same, spare: 0, across: null, kept: unplaced };
     return held == null ? null : { free: Math.max(0, held - same), same, spare: Math.max(0, held), across: null, kept: null };
   }
   const { free, across } = freeToList(c, kind, item, rank, proven, same, listed.filter((o) => !sameKey(o)));
@@ -275,7 +318,8 @@ export function guardListing(c: GuardContext, r: GuardRequest): GuardResult {
   if (!kind || !proven) {
     if (!r.manual) return refuse("MyOrbiter has no keep rule to count it by");
     if (held != null && r.quantity + elsewhere > held) return refuse(`you hold ${held}${elsewhere ? `, ${elsewhere} already listed` : ""}`);
-    if (held != null && unplacedPrime(m, r.item)) return refuse(UNPLACED_PRIME);
+    const unplaced = held != null ? unplacedWhy(m, r.item) : null;
+    if (unplaced) return refuse(unplaced);
     return { ok: true, audit: `${tag}: ${r.quantity} at ${r.platinum ?? "?"}p, as asked; ${held ?? "?"} held, no keep rule applies${stale}` };
   }
   // Copies counted once: what your other listings offer of the same copies is taken off.

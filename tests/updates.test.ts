@@ -58,6 +58,23 @@ test("versions compare by number, and a CI build's number is its release", () =>
   for (const v of ["0.2.152", "0.2.119", "0.1.0"]) assert.ok(openable(releasePage(v)), v);
 });
 
+// Before the build's version is known, "this build's release page" would be 0.1.0's
+// (the releases list); the link waits for the version instead.
+test("Release notes in Settings opens this build's page, and only once its version is known", () => {
+  const sheet = readFileSync(new URL("../src/lib/SettingsSheet.svelte", import.meta.url), "utf8");
+  assert.match(sheet, /\{#if info\}<button type="button" class="link out" title="Open this build's release page[^"]*" aria-busy=\{links\.isOpening\(releasePage\(info\.version\)\)\} onclick=\{\(\) => openUrl\(releasePage\(info\.version\)\)\}><Opening url=\{releasePage\(info\.version\)\}>Release notes/);
+  assert.doesNotMatch(sheet, /releasePage\(info\?\.version \?\? "0\.1\.0"\)/);
+});
+
+// The bar's draft is the two paths alone (`dirty`); TennoScope's program is chosen
+// through a dialog and applied at once, never held here.
+test("Settings' unsaved-changes bar names the two paths it holds, not the program", () => {
+  const sheet = readFileSync(new URL("../src/lib/SettingsSheet.svelte", import.meta.url), "utf8");
+  assert.match(sheet, /const dirty = \$derived\(dataDir\.trim\(\) !== settings\.dataDir \|\| eeLog\.trim\(\) !== settings\.eeLog\);/);
+  assert.match(sheet, /\{#if dirty\}\s*<div class="unsaved">\s*<span class="small">TennoScope's data folder or the EE\.log path changed\. They apply together, then everything reloads\.<\/span>/);
+  assert.doesNotMatch(sheet, /The program or folder paths changed/);
+});
+
 test("Later hides that version's notice, and only that version's", () => {
   assert.equal(noticeShows("0.1.52", ""), true);
   assert.equal(noticeShows("0.1.52", "0.1.52"), false);
@@ -116,7 +133,7 @@ test("when the periodic check is due: 6 hours after the last, however it ended",
 
 test("the line under Check now: one state per check, with when", () => {
   const now = 10_000_000_000;
-  assert.equal(checkLine(null, null, false, now), "Last checked not yet.");
+  assert.equal(checkLine(null, null, false, now), "Not checked yet.", "never \"Last checked not yet.\"");
   assert.equal(checkLine(null, now - 2 * 3_600_000, false, now), "Last checked 2 h ago.");
   assert.equal(checkLine(null, now, true, now), "Checking for updates…");
   assert.equal(checkLine({ kind: "newer", channel: "experimental", version: "0.2.106", at: now }, now, false, now), "0.2.106 is available on Experimental (checked just now).");

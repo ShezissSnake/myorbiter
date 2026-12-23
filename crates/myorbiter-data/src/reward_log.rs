@@ -9,13 +9,25 @@
 //!
 //! A screen it couldn't read leaves a `read failed` warning instead: still a screen (and so a
 //! fissure round's worth of time), just without its cards. Read-only; the log is TennoScope's.
+//!
+//! The lines carry the logging module's path. It reads `app_lib::reward_recognition` while the
+//! code lives in TennoScope's app crate, and `game_watch::reward_recognition` once that code is in
+//! its own `game_watch` crate; both are read, since rotated logs keep the old name.
 
 use serde::Serialize;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-const PUBLISHED: &str = "][app_lib::reward_recognition][INFO] reward: published cards=[";
-const READ_FAILED: &str = "][app_lib::reward_recognition][WARN] [DEBUG-recognition] read failed";
+/// A screen's cards, under either module path (see the module comment).
+const PUBLISHED: [&str; 2] = [
+    "][app_lib::reward_recognition][INFO] reward: published cards=[",
+    "][game_watch::reward_recognition][INFO] reward: published cards=[",
+];
+/// A screen that couldn't be read, under either module path.
+const READ_FAILED: [&str; 2] = [
+    "][app_lib::reward_recognition][WARN] [DEBUG-recognition] read failed",
+    "][game_watch::reward_recognition][WARN] [DEBUG-recognition] read failed",
+];
 const PROJECTION_PREFIX: &str = "/Lotus/Types/Game/Projections/";
 /// TennoScope logs a screen once, but a screen it read again (a second look while it stayed up,
 /// or a failed read before the good one) lands within this many seconds of the first.
@@ -172,15 +184,14 @@ pub fn parse_reward_log(text: &str) -> Vec<LoggedScreen> {
 }
 
 fn parse_line(line: &str) -> Option<LoggedScreen> {
-    let published = line.contains(PUBLISHED);
-    if !published && !line.contains(READ_FAILED) {
+    let published = PUBLISHED.iter().find_map(|p| line.split_once(p)).map(|(_, rest)| rest);
+    if published.is_none() && !READ_FAILED.iter().any(|f| line.contains(f)) {
         return None;
     }
     let at = line_time(line)?;
-    if !published {
+    let Some(rest) = published else {
         return Some(LoggedScreen { at, ..Default::default() });
-    }
-    let rest = line.split_once(PUBLISHED)?.1;
+    };
     let (cards, rest) = rest.split_once("] pool=")?;
     let relics = rest
         .split_once("relics=[")
@@ -369,6 +380,42 @@ Failed to setup app: error encountered during setup hook: local store operation 
                     not a log line at all\n\
                     [2026-13-40][12:12:29][app_lib::reward_recognition][INFO] reward: published cards=[\"X\" 1.00] pool=1 relics=[]";
         assert!(parse_reward_log(text).is_empty());
+    }
+
+    #[test]
+    fn reads_screens_under_the_game_watch_name() {
+        let good = GOOD.replace("[app_lib::", "[game_watch::");
+        assert_eq!(parse_reward_log(&good), parse_reward_log(GOOD));
+        let s = parse_reward_log(&good);
+        assert_eq!(s.len(), 1);
+        assert_eq!(s[0].cards, vec!["Bronco Prime Blueprint", "Vadarya Prime Barrel", "Forma Blueprint"]);
+        assert_eq!(s[0].at, 1_791_893_549_000);
+        let failed = parse_reward_log("[2026-10-18][09:24:19][game_watch::reward_recognition][WARN] [DEBUG-recognition] read failed: x");
+        assert_eq!(failed.len(), 1);
+        assert!(failed[0].cards.is_empty() && failed[0].relics.is_empty());
+        // A log that spans the rename holds both names, in file order.
+        let both = format!("{GOOD}\n{}", GOOD.replace("[12:12:29][app_lib::", "[12:20:00][game_watch::"));
+        let s = parse_reward_log(&both);
+        assert_eq!(s.iter().map(|s| s.at).collect::<Vec<_>>(), vec![1_791_893_549_000, 1_791_894_000_000]);
+    }
+
+    #[test]
+    fn still_reads_screens_under_the_app_lib_name() {
+        let s = parse_reward_log(GOOD);
+        assert_eq!(s.len(), 1);
+        assert_eq!(s[0].cards.len(), 3);
+        assert_eq!(s[0].relics.len(), 2);
+        assert_eq!(parse_reward_log("[2026-10-18][09:24:19][app_lib::reward_recognition][WARN] [DEBUG-recognition] read failed: x").len(), 1);
+    }
+
+    #[test]
+    fn ignores_screens_under_any_other_name() {
+        for name in ["tennoscope::reward_recognition", "game_watch::reward_capture", "game_watch", "app_lib", "xgame_watch::reward_recognition"] {
+            let line = GOOD.replace("[app_lib::reward_recognition]", &format!("[{name}]"));
+            assert!(parse_reward_log(&line).is_empty(), "{name}");
+            let failed = format!("[2026-10-18][09:24:19][{name}][WARN] [DEBUG-recognition] read failed: x");
+            assert!(parse_reward_log(&failed).is_empty(), "{name}");
+        }
     }
 
     #[test]

@@ -697,14 +697,26 @@ by you, and offers it to the desktop again the next time *Allow screen capture* 
 - The same folders under `dev.orbiter.app`, their name before the rename to MyOrbiter: on its first
   start MyOrbiter copies each one to its new place and puts a `.copied-from-dev.orbiter.app` file
   in the copy (also where there was no old folder). Until that file is there, every start checks
-  again (a copy that failed is tried again, and what that start wrote in between is kept beside it
-  as `dev.myorbiter.app.before-copy-<n>`, without the warframe.market sign-in or the Discord
-  webhook address; a new folder that was a link is set aside as that link, and nothing changes where
-  it points). The old folders are only read, never changed or removed. Two empty lock files beside
-  the config folder keep starts apart: `dev.myorbiter.app.copy.lock` while a start copies, and
-  `dev.myorbiter.app.lock` for as long as MyOrbiter runs, so a second start leaves the folders
-  alone. A sign-in kept in the system keyring under the old name isn't read: sign in once more.
-  Signing out removes it where the keyring answers (below).
+  again. A copy that failed is tried again, but only over a new folder nothing was written to since
+  the old one last changed: once MyOrbiter has written there after a failed copy, the new folder is
+  left as it is, nothing is copied over it, and MyOrbiter puts the same `.copied-from-dev.orbiter.app`
+  file in it and says so once in its log. That is final: no later start compares or copies again,
+  even if the old folder changes (where the file can't be written, a read-only folder say, or a
+  time in the new folder can't be read, the next start decides again). The old folder then stays
+  where it was, not brought over: to have what it holds, quit MyOrbiter and copy its files into the
+  new folder by hand. Deleting the
+  `.copied-from-dev.orbiter.app` file doesn't bring them over either: the next start compares the
+  folders again, and only if the old one changed since does it copy, setting the folder in use aside.
+  A new folder older than the old one's last change (an older version was run again since) is kept
+  beside the copy as `dev.myorbiter.app.before-copy-<n>`, without the warframe.market sign-in or
+  the Discord webhook address (a new folder that was a link is set aside as that link, and nothing changes where
+  it points). An old folder that is a link to the new one, or lies inside it or holds it, is never
+  copied onto it: both are left as they are. The old folders are only read, never changed or
+  removed. Two empty lock files beside the config folder keep starts apart:
+  `dev.myorbiter.app.copy.lock` while a start copies, and `dev.myorbiter.app.lock` for as long as
+  MyOrbiter runs, so a second start leaves the folders alone. A sign-in kept in the system keyring
+  under the old name isn't read: sign in once more. Signing out removes it where the keyring answers
+  (below).
 
 ### Your warframe.market sign-in
 

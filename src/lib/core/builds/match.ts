@@ -98,6 +98,8 @@ export interface Unmatched {
   why?: string;
   /** Close names that would fit, best first (at most three). */
   suggestions: { name: string; path: string }[];
+  /** The slot the text was given for, when a label said ("Exilus: …"): a pick goes there. */
+  as?: "aura" | "exilus" | "stance" | "mod" | "arcane";
 }
 
 export type MatchResult = Matched | Unmatched;

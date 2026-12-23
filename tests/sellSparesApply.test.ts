@@ -37,6 +37,8 @@ function standIn(books: Record<string, number>, listings: MyOrder[] = []) {
     listings: listings.map((o) => ({ ...o })),
     writes: [] as string[],
     reads: 0,
+    /** The quantity each update sent, in order: null for one that sent none (a price-only change). */
+    sentQuantity: [] as (number | null)[],
     /** Called before each write; throw to refuse it. */
     before: null as ((what: string, n: number) => void) | null,
   };
@@ -58,7 +60,10 @@ function standIn(books: Record<string, number>, listings: MyOrder[] = []) {
     return o;
   }) as never;
   market.update = (async (id: string, c: { quantity?: number; platinum?: number }) => {
-    write(`update ${id} ${c.quantity}x${c.platinum}`);
+    // Written as the listing becomes: a change with no quantity keeps the copies warframe.market has.
+    const had = state.listings.find((o) => o.id === id);
+    write(`update ${id} ${c.quantity ?? had?.quantity}x${c.platinum}`);
+    state.sentQuantity.push(c.quantity ?? null);
     state.listings = state.listings.map((o) => (o.id === id ? { ...o, quantity: c.quantity ?? o.quantity, platinum: c.platinum ?? o.platinum } : o));
     return {} as never;
   }) as never;
@@ -259,4 +264,110 @@ test("after refusals in a row stop the run, the plan left holds the lines not se
   const again = await mkt.applyBulk(m, s, advice);
   assert.equal(again?.outcome, "done");
   assert.deepEqual(st.writes, ["create alpha 3x20", "create bravo 2x20", "create charlie 2x20", "create delta 2x20", "create echo 2x20"], "each listed once");
+});
+
+/** warframe.market's side of a Sold (`mkt.sold` sends market.close): the listing lowered, or closed when that was all of it. */
+function closes(st: ReturnType<typeof standIn>) {
+  market.close = (async (id: string, n: number) => {
+    st.listings = st.listings.flatMap((o) => (o.id !== id ? [o] : o.quantity > n ? [{ ...o, quantity: o.quantity - n }] : []));
+  }) as never;
+}
+
+test("a trade marked sold during the run: a price-only line sends no quantity, so the copies sold aren't listed again", async () => {
+  const m = model({ Alpha: 5, Bravo: 4 });
+  const s = settings();
+  const st = standIn({}, [listed("la", "alpha", 3), listed("lb", "bravo", 2)]);
+  closes(st);
+  assert.equal(await mkt.planBulk(m, s, advice), true);
+  assert.deepEqual(lines(), ["update la 3x20", "update lb 2x20"], "both lines only change the price");
+  // As the first line goes, a trade in game sells one copy of the other listing and it is marked sold.
+  let other = "";
+  st.before = (what, n) => {
+    if (n !== 0) return;
+    other = what.includes(" la ") ? "lb" : "la";
+    void mkt.sold(mkt.orders.find((o) => o.id === other)!, 1);
+  };
+  const r = await mkt.applyBulk(m, s, advice);
+  assert.equal(r?.outcome, "done");
+  assert.deepEqual(st.sentQuantity, [null, null], "no quantity sent with either price");
+  const after = st.listings.find((o) => o.id === other)!;
+  assert.equal(after.quantity, (other === "la" ? 3 : 2) - 1, "the listing keeps the copies left after the sale");
+  assert.equal(after.platinum, 20, "and takes the new price");
+});
+
+test("a trade marked sold during the run: a line raising that listing's copies is held back, the others go", async () => {
+  const m = model({ Alpha: 5, Bravo: 5 });
+  const s = settings();
+  const st = standIn({}, [listed("la", "alpha", 3), listed("lb", "bravo", 2, 20)]);
+  closes(st);
+  assert.equal(await mkt.planBulk(m, s, advice), true);
+  assert.deepEqual(lines(), ["update la 3x20", "update lb 3x20"], "Alpha repriced, Bravo raised from 2 to 3 copies");
+  // As the Alpha line goes, one Bravo is sold in a trade and marked: 1 left listed.
+  st.before = (what) => {
+    if (what.startsWith("update la")) void mkt.sold(mkt.orders.find((o) => o.id === "lb")!, 1);
+  };
+  const r = await mkt.applyBulk(m, s, advice);
+  assert.equal(r?.outcome, "done");
+  assert.deepEqual(st.writes, ["update la 3x20"], "the Bravo raise isn't sent");
+  assert.equal(st.listings.find((o) => o.id === "lb")?.quantity, 1, "Bravo keeps the 1 copy left");
+  assert.ok(mkt.log.some((l) => /Didn't change Example Bravo R0: its copies changed since the plan was made \(2 then, 1 now\)/.test(l.text)), "and the player is told why");
+  assert.match(mkt.log[0]?.text ?? "", /1 change made, 1 left as their listing changed during the run/, "counted apart from the keep rules");
+});
+
+test("a listing lowered between the plan and Apply (a sale): the plan is shown again, nothing sent", async () => {
+  const m = model({ Alpha: 5 });
+  const s = settings();
+  const st = standIn({}, [listed("la", "alpha", 3)]);
+  assert.equal(await mkt.planBulk(m, s, advice), true);
+  assert.deepEqual(lines(), ["update la 3x20"]);
+  // Two copies sold on warframe.market's website meanwhile: 1 left.
+  st.listings = st.listings.map((o) => ({ ...o, quantity: 1 }));
+  const r = await mkt.applyBulk(m, s, advice);
+  assert.equal(r?.outcome, "changed");
+  assert.deepEqual(st.writes, [], "nothing sent from the plan made before the sale");
+});
+
+test("a sale marked while Apply's first read is on its way: the listings are read again before anything goes", async () => {
+  const m = model({ Alpha: 5, Bravo: 4 });
+  const s = settings();
+  const st = standIn({}, [listed("la", "alpha", 3), listed("lb", "bravo", 2)]);
+  closes(st);
+  assert.equal(await mkt.planBulk(m, s, advice), true);
+  const reads: number[] = [];
+  const read = market.myOrders;
+  let first = true;
+  market.myOrders = async () => {
+    reads.push(reads.length);
+    const got = await read();
+    // The first read leaves before a sale is marked and lands after it: it is dropped.
+    if (first) {
+      first = false;
+      void mkt.sold(mkt.orders.find((o) => o.id === "lb")!, 1);
+    }
+    return got;
+  };
+  const r = await mkt.applyBulk(m, s, advice);
+  assert.ok(reads.length >= 2, "read again");
+  // The plan made before the sale is another plan now: shown again, nothing sent.
+  assert.equal(r?.outcome, "changed");
+  assert.deepEqual(st.writes, []);
+  assert.equal(mkt.orders.find((o) => o.id === "lb")?.quantity, 1, "the sale stands");
+});
+
+test("a trade marked sold during the run: a line lowering that listing takes the copies sold off the count it sends", async () => {
+  const m = model({ Alpha: 5, Bravo: 5 });
+  const s = settings();
+  // Alpha repriced; five Bravo listed and three spare: the plan lowers that listing to 3.
+  const st = standIn({}, [listed("la", "alpha", 3), listed("lb", "bravo", 5, 20)]);
+  closes(st);
+  assert.equal(await mkt.planBulk(m, s, advice), true);
+  assert.deepEqual(lines(), ["update la 3x20", "update lb 3x20"]);
+  // As the Alpha line goes, two Bravo are sold in a trade and marked: the listing has 3, and 1 is spare.
+  st.before = (what) => {
+    if (what.startsWith("update la")) void mkt.sold(mkt.orders.find((o) => o.id === "lb")!, 2);
+  };
+  const r = await mkt.applyBulk(m, s, advice);
+  assert.equal(r?.outcome, "done");
+  assert.deepEqual(st.sentQuantity, [null, 1], "Bravo lowered to the 1 copy still spare, not to the plan's 3");
+  assert.equal(st.listings.find((o) => o.id === "lb")?.quantity, 1);
 });

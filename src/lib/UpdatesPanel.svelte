@@ -5,7 +5,7 @@
   // the page, never moving it; not modal. Esc, a click elsewhere or the window changing size closes
   // it. Settings, Updates has the same and the release notes.
   import { tick } from "svelte";
-  import { CHANNEL_LABEL, CHANNELS, channelWord, followWords, installChecks, installInstalls, installNote, noteLines, switchAfter, type Channel, type UpdateSettings } from "./core/updates";
+  import { CHANNEL_LABEL, CHANNELS, channelWord, emptyWords, followWords, installChecks, installInstalls, installNote, noteLines, switchAfter, type Channel, type UpdateSettings } from "./core/updates";
   import { updates, updatesPanel } from "./updates.svelte";
   import Seg from "./ui/Seg.svelte";
   import Switch from "./ui/Switch.svelte";
@@ -101,7 +101,7 @@
         </div>
       {:else if sw && !updates.checking}
         <div class="offer">
-          <p>{CHANNEL_LABEL[sw.from]} has no build yet. {CHANNEL_LABEL[sw.to]} has <b class="mono">{sw.version}</b>.</p>
+          <p>{emptyWords(sw.from, sw.system)}. {CHANNEL_LABEL[sw.to]} has <b class="mono">{sw.version}</b>.</p>
           <button type="button" class="stamp gold" title={`Get updates from ${CHANNEL_LABEL[sw.to]} from now on. ${switchAfter(sw.from, sw.to, updates.follows)}. Nothing installs without your click`} onclick={() => updates.switchTo(sw.to)}>Switch to {CHANNEL_LABEL[sw.to]}</button>
         </div>
       {/if}

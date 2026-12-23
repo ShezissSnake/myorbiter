@@ -154,3 +154,8 @@ test("step 3 says, on a first start, that the setup page's Finish later switches
   // leaveSetup is what it describes, unchanged: those three.
   assert.match(src("src/lib/core/gettingIn.ts"), /return \{ next: \{ auto: false, autoTrades: false, autoRep: false \}, off \};/);
 });
+
+test("Hide last copies says the minutes the hiding uses, as Orders does (core/lastCopy.ts hideMinutesOf)", () => {
+  assert.equal((wizard.match(/hideMinutesOf\(settings\.market\.lastCopy\.minutes\)/g) ?? []).length, 2);
+  assert.doesNotMatch(wizard, /[^(]settings\.market\.lastCopy\.minutes[^)]/);
+});

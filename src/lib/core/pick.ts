@@ -157,8 +157,13 @@ export function scoreCards(m: Model, names: string[], w: PickWeights = defaultPi
   });
 }
 
-/** The card to take: highest score, then the better price. Null when there's nothing to choose. */
+/**
+ * The card to take: highest score, then the better price. Null when there's nothing to choose: no
+ * cards, or none scores above 0 and none has a price (rewards the model knows nothing about, such
+ * as Kuva or a part too new for the catalog), where the first card would be named for no reason.
+ */
 export function bestCard(cards: PickCard[]): number | null {
+  if (cards.every((c) => c.score <= 0 && !c.price)) return null;
   let best: number | null = null;
   cards.forEach((c, i) => {
     if (best == null) return void (best = i);

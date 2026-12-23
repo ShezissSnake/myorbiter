@@ -326,8 +326,12 @@ pub fn read_list(html: &str) -> Vec<Value> {
 /// the site's list pages carry the address they answer. A page with neither (a consent or error
 /// page served as 200, another page of the site) can't be told from "nobody has posted one", so
 /// it is an error, and not kept. Not caught: the item's own list page with card markup changed
-/// past what `read_list` knows still names the item, so it reads as none.
+/// past what `read_list` knows still names the item, so it reads as none (it never replaces a
+/// kept list with builds, though: see `cached_or_fetch`).
 pub const UNREADABLE_LIST: &str = "the page didn't look like a list of builds; Nox's Frame may have changed it";
+
+/// Why a kept list with builds is shown when the page now reads as none (see `cached_or_fetch`).
+pub const EMPTIED_LIST: &str = "the page listed no builds this time";
 
 /// An item's builds from its list page (`read_list`), or an error when the page isn't one
 /// MyOrbiter can read (see `UNREADABLE_LIST`).
@@ -499,13 +503,32 @@ fn cache_file(dir: &Path, kind: &str, key: &str) -> PathBuf {
     dir.join(format!("{kind}-{key}.json"))
 }
 
+#[cfg(test)]
 fn read_cache(path: &Path) -> Option<(u64, Value)> {
+    read_entry(path).map(|(at, _, data)| (at, data))
+}
+
+/// A kept answer: `fetchedAt`, the time the week's wait runs from; `readAt`, only on a kept list
+/// the page last read as none over (see `cached_or_fetch`), when its builds were really read (a
+/// value that isn't a time, or is later than `fetchedAt`, counts as none); and the data. A file
+/// without `readAt` (every file written before it, and every other answer) reads as before, and
+/// a build that doesn't know `readAt` reads a kept copy as checked at `fetchedAt`, as it wrote it.
+fn read_entry(path: &Path) -> Option<(u64, Option<u64>, Value)> {
     let v: Value = serde_json::from_slice(&std::fs::read(path).ok()?).ok()?;
-    Some((v["fetchedAt"].as_u64()?, v.get("data")?.clone()))
+    let at = v["fetchedAt"].as_u64()?;
+    Some((at, v["readAt"].as_u64().filter(|r| *r <= at), v.get("data")?.clone()))
 }
 
 fn write_cache(path: &Path, at: u64, data: &Value) {
-    let bytes = serde_json::to_vec(&json!({ "fetchedAt": at, "data": data })).unwrap_or_default();
+    write_entry(path, at, None, data);
+}
+
+fn write_entry(path: &Path, at: u64, read_at: Option<u64>, data: &Value) {
+    let entry = match read_at {
+        Some(r) => json!({ "fetchedAt": at, "readAt": r, "data": data }),
+        None => json!({ "fetchedAt": at, "data": data }),
+    };
+    let bytes = serde_json::to_vec(&entry).unwrap_or_default();
     if let Err(e) = crate::write_atomic(path, &bytes, false) {
         log::warn!(target: "myorbiter::noxsframe", "keeping {}: {e}", path.display());
     }
@@ -515,24 +538,44 @@ fn write_cache(path: &Path, at: u64, data: &Value) {
 /// from the network. `{fetchedAt, fromCache, stale, error?, data}`; `cached_only`: null when
 /// nothing is kept, and never the network.
 pub fn cached_or_fetch(path: &Path, refresh: bool, cached_only: bool, fetch: impl FnOnce() -> Result<Value, String>) -> Result<Value, String> {
-    let kept = read_cache(path);
+    let kept = read_entry(path);
     let now = now_ms();
-    if let Some((at, data)) = &kept {
+    if let Some((at, read_at, data)) = &kept {
         if cached_only || (!refresh && fresh(*at, now)) {
+            // A kept copy within its week: said to be one on every open, with the day its builds
+            // were read and the reason, as on the open that checked.
+            if let Some(read_at) = read_at {
+                return Ok(json!({ "fetchedAt": read_at, "fromCache": true, "stale": true, "error": EMPTIED_LIST, "data": data }));
+            }
             return Ok(json!({ "fetchedAt": at, "fromCache": true, "stale": !fresh(*at, now), "data": data }));
         }
     }
     if cached_only {
         return Ok(Value::Null);
     }
-    match fetch() {
+    let fetched = fetch();
+    // A list page that reads as no builds where a list with builds is kept is more likely a page
+    // MyOrbiter no longer reads right than every build gone: the kept list stays, shown as old with
+    // the reason, and is kept as checked now (`fetchedAt`), so the page is asked for again in a
+    // week (or on a refresh), as an empty list would have been; `readAt` keeps the time its builds
+    // were read, through every check after. An empty list over an empty one, or over nothing, is
+    // kept as before.
+    if let (Ok(data), Some((at, read_at, kept_data))) = (&fetched, &kept) {
+        if data.as_array().is_some_and(Vec::is_empty) && kept_data.as_array().is_some_and(|a| !a.is_empty()) {
+            let read_at = read_at.unwrap_or(*at);
+            write_entry(path, now, Some(read_at), kept_data);
+            return Ok(json!({ "fetchedAt": read_at, "fromCache": true, "stale": true, "error": EMPTIED_LIST, "data": kept_data }));
+        }
+    }
+    match fetched {
         Ok(data) => {
             write_cache(path, now, &data);
             Ok(json!({ "fetchedAt": now, "fromCache": false, "stale": false, "data": data }))
         }
-        // Offline or turned away: what was kept is better than nothing, said to be old.
+        // Offline or turned away: what was kept is better than nothing, said to be old (a kept
+        // copy by the day its builds were read). The file stays as it was.
         Err(e) => match kept {
-            Some((at, data)) => Ok(json!({ "fetchedAt": at, "fromCache": true, "stale": true, "error": e, "data": data })),
+            Some((at, read_at, data)) => Ok(json!({ "fetchedAt": read_at.unwrap_or(at), "fromCache": true, "stale": true, "error": e, "data": data })),
             None => Err(e),
         },
     }
@@ -709,6 +752,130 @@ mod tests {
         write_cache(&path, now_ms() - 8 * 86_400_000, &json!([{ "path": "kept" }]));
         let old = cached_or_fetch(&path, false, false, fetch(NOT_A_LIST)).unwrap();
         assert_eq!((old["stale"].as_bool(), old["error"].as_str(), old["data"][0]["path"].as_str()), (Some(true), Some(UNREADABLE_LIST), Some("kept")));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A list page that reads as "no builds" where a list with builds is kept (card markup the
+    /// reader no longer knows reads that way): the kept list stays on disk and is what's shown, said
+    /// to be old, with the reason, whether the kept list was fresh (refresh pressed) or a week old.
+    /// It's kept as checked now, so the page isn't asked for again within the week.
+    /// An empty list over an empty one, or over nothing, is kept as before.
+    #[test]
+    fn a_list_page_with_no_builds_never_replaces_a_kept_list() {
+        let dir = std::env::temp_dir().join(format!("myorbiter-nox-emptied-{}", std::process::id()));
+        let path = cache_file(&dir, "list", "/Lotus/Powersuits/Example/ExampleFrame");
+        let kept = json!([{ "path": "kept" }]);
+        for (at, refresh, what) in [(now_ms(), true, "fresh, refresh pressed"), (now_ms() - 8 * 86_400_000, false, "a week and a day old")] {
+            write_cache(&path, at, &kept);
+            let got = cached_or_fetch(&path, refresh, false, || Ok(json!([]))).unwrap();
+            assert_eq!((got["data"].clone(), got["fromCache"].as_bool(), got["stale"].as_bool()), (kept.clone(), Some(true), Some(true)), "{what}");
+            assert_eq!((got["error"].as_str(), got["fetchedAt"].as_u64()), (Some(EMPTIED_LIST), Some(at)), "{what}");
+            let (stamp, data) = read_cache(&path).unwrap();
+            assert_eq!(data, kept, "{what}: the kept list stays");
+            assert!(fresh(stamp, now_ms()), "{what}: checked now");
+            // It holds its week: the next open asks nothing.
+            let again = cached_or_fetch(&path, false, false, || -> Result<Value, String> { panic!("{what}: asked again") }).unwrap();
+            assert_eq!((again["data"].clone(), again["fromCache"].as_bool()), (kept.clone(), Some(true)), "{what}");
+        }
+        // A list with builds still replaces it.
+        let fresh_list = json!([{ "path": "new" }]);
+        let got = cached_or_fetch(&path, true, false, || Ok(fresh_list.clone())).unwrap();
+        assert_eq!((got["data"].clone(), read_cache(&path).map(|(_, d)| d)), (fresh_list.clone(), Some(fresh_list)));
+        // Empty over empty: kept as before.
+        write_cache(&path, now_ms() - 8 * 86_400_000, &json!([]));
+        let got = cached_or_fetch(&path, false, false, || Ok(json!([]))).unwrap();
+        assert_eq!((got["fromCache"].as_bool(), got["data"].clone()), (Some(false), json!([])));
+        assert!(read_cache(&path).is_some_and(|(at, _)| fresh(at, now_ms())));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// After a check that found the page empty over a kept list, every later open within the week
+    /// still says the list is a kept copy, dated when its builds were really read, with the
+    /// reason; the page isn't asked for again within the week.
+    #[test]
+    fn a_kept_list_stays_a_copy_on_later_opens() {
+        let dir = std::env::temp_dir().join(format!("myorbiter-nox-kept-copy-{}", std::process::id()));
+        let path = cache_file(&dir, "list", "/Lotus/Powersuits/Example/ExampleFrame");
+        let kept = json!([{ "path": "kept" }]);
+        let read_at = now_ms() - 8 * 86_400_000;
+        write_cache(&path, read_at, &kept);
+        let check = cached_or_fetch(&path, false, false, || Ok(json!([]))).unwrap();
+        assert_eq!((check["error"].as_str(), check["fetchedAt"].as_u64()), (Some(EMPTIED_LIST), Some(read_at)));
+        for open in 0..2 {
+            let later = cached_or_fetch(&path, false, false, || -> Result<Value, String> { panic!("asked again within the week") }).unwrap();
+            assert_eq!(
+                (later["data"].clone(), later["fromCache"].as_bool(), later["stale"].as_bool(), later["error"].as_str(), later["fetchedAt"].as_u64()),
+                (kept.clone(), Some(true), Some(true), Some(EMPTIED_LIST), Some(read_at)),
+                "open {open} after the check"
+            );
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A kept copy through later checks, a failed download, a good page; old files and odd
+    /// values; and the week's wait, which runs from the last check exactly as before.
+    #[test]
+    fn a_kept_copy_keeps_its_read_day_until_a_list_with_builds_comes() {
+        let dir = std::env::temp_dir().join(format!("myorbiter-nox-kept-copy-2-{}", std::process::id()));
+        let path = cache_file(&dir, "list", "/Lotus/Powersuits/Example/ExampleFrame");
+        let kept = json!([{ "path": "kept" }]);
+        let day = 86_400_000;
+        let now = now_ms();
+        let raw = |v: Value| std::fs::write(&path, serde_json::to_vec(&v).unwrap()).unwrap();
+        std::fs::create_dir_all(&dir).unwrap();
+        let fetches = std::cell::Cell::new(0);
+        let empty = || {
+            fetches.set(fetches.get() + 1);
+            Ok(json!([]))
+        };
+        let copy = |got: &Value| (got["data"].clone(), got["stale"].as_bool(), got["error"].as_str().map(str::to_string), got["fetchedAt"].as_u64());
+
+        // Checked 6 days ago, read 20 days ago: within the week, nothing asked; a copy from day -20.
+        let read_at = now - 20 * day;
+        raw(json!({ "fetchedAt": now - 6 * day, "readAt": read_at, "data": kept }));
+        let got = cached_or_fetch(&path, false, false, empty).unwrap();
+        assert_eq!((fetches.get(), copy(&got)), (0, (kept.clone(), Some(true), Some(EMPTIED_LIST.into()), Some(read_at))));
+        // Checked 8 days ago: asked once; empty again, still the copy from day -20, checked now.
+        raw(json!({ "fetchedAt": now - 8 * day, "readAt": read_at, "data": kept }));
+        let got = cached_or_fetch(&path, false, false, empty).unwrap();
+        assert_eq!((fetches.get(), copy(&got)), (1, (kept.clone(), Some(true), Some(EMPTIED_LIST.into()), Some(read_at))));
+        let (stamp, again, data) = read_entry(&path).unwrap();
+        assert!(fresh(stamp, now_ms()) && stamp >= now, "checked now");
+        assert_eq!((again, data), (Some(read_at), kept.clone()), "the read day carried, not the last check's");
+        // Refresh: asks at once (as before), empty again, the same read day.
+        let got = cached_or_fetch(&path, true, false, empty).unwrap();
+        assert_eq!((fetches.get(), got["fetchedAt"].as_u64()), (2, Some(read_at)));
+        // Then within the week: nothing asked.
+        cached_or_fetch(&path, false, false, empty).unwrap();
+        assert_eq!(fetches.get(), 2);
+
+        // A failed download over a kept copy past its week: the copy by its read day, with the
+        // download's reason; the file stays as it was, so the next open asks again (as before).
+        let before = json!({ "fetchedAt": now - 8 * day, "readAt": read_at, "data": kept });
+        raw(before.clone());
+        let got = cached_or_fetch(&path, false, false, || Err("Couldn't reach Nox's Frame".to_string())).unwrap();
+        assert_eq!(copy(&got), (kept.clone(), Some(true), Some("Couldn't reach Nox's Frame".into()), Some(read_at)));
+        assert_eq!(serde_json::from_slice::<Value>(&std::fs::read(&path).unwrap()).unwrap(), before, "unchanged");
+
+        // A list with builds replaces it, and it's no copy any more.
+        let new_list = json!([{ "path": "new" }]);
+        let got = cached_or_fetch(&path, false, false, || Ok(new_list.clone())).unwrap();
+        assert_eq!((got["fromCache"].as_bool(), got["stale"].as_bool(), got.get("error"), got["data"].clone()), (Some(false), Some(false), None, new_list.clone()));
+        assert!(read_entry(&path).is_some_and(|(_, r, d)| r.is_none() && d == new_list));
+        let got = cached_or_fetch(&path, false, false, || -> Result<Value, String> { panic!("asked again") }).unwrap();
+        assert_eq!((got["stale"].as_bool(), got.get("error")), (Some(false), None));
+
+        // A file written before `readAt` reads as before: fresh, no reason.
+        let at = now - 2 * day;
+        raw(json!({ "fetchedAt": at, "data": kept }));
+        let got = cached_or_fetch(&path, false, false, || -> Result<Value, String> { panic!("asked again") }).unwrap();
+        assert_eq!(copy(&got), (kept.clone(), Some(false), None, Some(at)));
+        // A `readAt` that isn't a time, or is later than the check, counts as none.
+        for odd in [json!("yesterday"), json!(now)] {
+            raw(json!({ "fetchedAt": at, "readAt": odd, "data": kept }));
+            let got = cached_or_fetch(&path, false, false, || -> Result<Value, String> { panic!("asked again") }).unwrap();
+            assert_eq!(copy(&got), (kept.clone(), Some(false), None, Some(at)), "{odd}");
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 

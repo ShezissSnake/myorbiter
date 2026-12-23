@@ -10,7 +10,7 @@
   // Later puts that build away (the line goes, and comes back for any other build); the version at
   // the top of the sidebar still has it, and so has Settings, Updates. Details opens that version's
   // panel.
-  import { CHANNEL_LABEL, compareVersions, installNote, noteLines, switchAfter } from "./core/updates";
+  import { CHANNEL_LABEL, compareVersions, emptyWords, installNote, noteLines, switchAfter } from "./core/updates";
   import { updates, updatesPanel } from "./updates.svelte";
   import ProgressButton from "./ui/ProgressButton.svelte";
 
@@ -31,7 +31,7 @@
         <span class="why">{installNote(updates.info.install)}</span>
       {/if}
     {:else}
-      <span class="msg"><b>{CHANNEL_LABEL[b.from]} has no build yet</b>, so no update reaches this copy. {CHANNEL_LABEL[b.to]} has {b.version}{compareVersions(b.version, running) === 0 ? ", this build" : ""}.</span>
+      <span class="msg"><b>{emptyWords(b.from, b.system)}</b>, so no update reaches this copy. {CHANNEL_LABEL[b.to]} has {b.version}{compareVersions(b.version, running) === 0 ? ", this build" : ""}.</span>
       <button type="button" class="stamp gold" data-field="updates.banner-switch" title={`Get updates from ${CHANNEL_LABEL[b.to]} from now on. ${switchAfter(b.from, b.to, updates.follows)}. Nothing installs without your click`} onclick={() => updates.switchTo(b.to)}>Switch to {CHANNEL_LABEL[b.to]}</button>
     {/if}
     <span class="more">

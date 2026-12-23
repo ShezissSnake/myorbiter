@@ -256,8 +256,9 @@ pub(crate) enum Route {
     Direct,
     /// An HTTP proxy, asked for a tunnel (CONNECT), with `user:password` if the address gives them.
     Http { host: String, port: u16, login: Option<String> },
-    /// A proxy set that MyOrbiter can't use: nothing but the update check is sent (it has rules
-    /// of its own), neither through the proxy nor around it.
+    /// A proxy set that MyOrbiter can't use: nothing is sent, neither through the proxy nor
+    /// around it. The update check has rules of its own and may not get through such a proxy
+    /// either, and the first read of a channel's file on GitHub is refused like any request.
     /// The reason, as the log and the page give it (`unusable`).
     Unusable(String),
 }
@@ -286,7 +287,7 @@ fn unusable(name: &str, unfit: Unfit) -> String {
         Unfit::Unreadable => "an address MyOrbiter can't read as a proxy",
     };
     format!(
-        "{name} is set to {what}, so MyOrbiter sends nothing except its update check: only an http:// proxy works (http://host:port, with user:password@ before the host if it asks for a sign-in). Change or remove {name}, then start MyOrbiter again."
+        "{name} is set to {what}, so MyOrbiter sends nothing through it or around it, and update checks may not get through such a proxy either: only an http:// proxy works (http://host:port, with user:password@ before the host if it asks for a sign-in). Change or remove {name}, then start MyOrbiter again."
     )
 }
 
@@ -649,6 +650,9 @@ mod tests {
         // SOCKS with the name looked up by the proxy.
         let why = stops(route_from(env(&[("all_proxy", "socks5h://127.0.0.1:1080")]))).expect("socks5h:// stops");
         assert!(why.contains("all_proxy") && why.contains("SOCKS"), "{why}");
+        // The words never claim that updates work: the check may not get through such a proxy.
+        assert!(why.contains("update checks may not get through"), "{why}");
+        assert!(!why.contains("except its update check"), "{why}");
         // Addresses that don't read as a proxy: never taken as port 80, never passed over.
         for bad in ["http://", "proxy.example:notaport", "http://proxy.example:99999", "[::1]:3128", "ftp://proxy.example:21", "http://nopassword@proxy.example:1"] {
             let pairs: &'static [(&'static str, &'static str)] = Box::leak(Box::new([("HTTP_PROXY", bad)]));

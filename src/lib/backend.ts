@@ -14,7 +14,7 @@ import { defaultBulkRules, type BulkRules } from "./core/bulk";
 import { defaultMinByCategory, defaultSparesRules, minByCategoryOf, minimumFor, sparesSettingsOf, toStored, type MinByCategory, type SparesRules } from "./core/sparesRules";
 import type { BuyAlert } from "./core/deals";
 import { normalizeRule, type FissureRule } from "./core/timers";
-import type { RivenAuction, RivenMeta, RivenRaw, RivenSnap } from "./core/rivens";
+import { rivenAuctionsIn, type RivenAuction, type RivenMeta, type RivenRaw, type RivenSnap } from "./core/rivens";
 import { rivenSoldOf, type RivenSold } from "./core/rivenSold";
 import { soldOutOf, type SoldOut } from "./core/soldOut";
 import type { ImprintRaw } from "./core/imprints";
@@ -371,8 +371,14 @@ export interface Sale {
    * the refinement the trade's line names (a relic's, when the log gives it). A Sold click on that
    * listing soon after (or, with none, on a listing of that item, rank and refinement) asks
    * whether it is this sale (soldAfterUnmarked).
+   * `unclear`: the marking may have gone through all the same (no clear answer from warframe.market,
+   * or MyOrbiter stopped before one came): the listing's copies as it was sent (`from`) and when.
+   * "That sale" reads the listing again before it sends anything (core/soldMarks.ts ›
+   * unclearWent). `pending`: the marking is still on its way in this run; a Sold click asks nothing
+   * about it yet, and a record still pending when MyOrbiter starts is told and becomes unclear
+   * (core/soldMarks.ts › pendingAtStart).
    */
-  unmarked?: { listing: string | null; count: number; at: number; subtype?: string };
+  unmarked?: { listing: string | null; count: number; at: number; subtype?: string; unclear?: { from: number; at: number }; pending?: true };
 }
 
 export interface GameState {
@@ -798,6 +804,9 @@ const obj = <T,>(v: unknown, key: string): T | null => (v && typeof v === "objec
 
 export { circuitEnds, mergeLive, pruneLive, restoreLive, type SavedLive } from "./core/live";
 
+/** Parts of the worldstate only api.warframestat.us gives (the game's own file has none of them). */
+const API_ONLY = ["alerts", "invasions", "dailyDeals", "nightwave", "steelPath", "duviriCycle", "zarimanCycle", "events"];
+
 export async function loadLive(): Promise<Live> {
   let raw: Record<string, unknown> | null = null;
   try {
@@ -818,8 +827,13 @@ export async function loadLive(): Promise<Live> {
   // rather than showing no fissures, no Baro and no cycles until the next read.
   if (!raw || Object.values(raw).every((v) => v == null)) throw new Error("The worldstate couldn't be read");
   const vt = (raw?.vaultTrader ?? null) as { inventory?: VaultTraderItem[]; expiry?: string } | null;
+  // Fissures are always open somewhere: an empty list is one that wasn't read (the Rust side asks
+  // the game's own file for it), so the last list is kept (mergeLive) and said as old, never as
+  // none open.
+  const fissuresUnread = !Array.isArray(raw?.fissures) || raw!.fissures.length === 0;
   return {
-    fissures: Array.isArray(raw?.fissures) ? (raw!.fissures as Fissure[]) : null,
+    fissures: fissuresUnread ? null : (raw!.fissures as Fissure[]),
+    fissuresUnread,
     resurgence: stockOf<VaultTraderItem>(vt?.inventory),
     resurgenceExpiry: vt?.expiry ?? null,
     invasions: Array.isArray(raw?.invasions) ? (raw!.invasions as Invasion[]) : null,
@@ -827,6 +841,7 @@ export async function loadLive(): Promise<Live> {
     syndicates: Array.isArray(raw?.syndicateMissions) ? (raw!.syndicateMissions as SyndicateMission[]) : null,
     events: Array.isArray(raw?.events) ? (raw!.events as WorldEvent[]).filter((e) => e && typeof e.description === "string" && typeof e.expiry === "string") : null,
     fromGame: raw?.fromGame === true,
+    apiAnswered: API_ONLY.some((k) => raw?.[k] != null),
     nightwave: obj<Nightwave>(raw?.nightwave, "activeChallenges"),
     sortie: obj<SortieLike>(raw?.sortie, "boss"),
     archonHunt: obj<SortieLike>(raw?.archonHunt, "boss"),
@@ -1032,7 +1047,7 @@ function adviceOf(raw: unknown, base: AdviceSettings): AdviceSettings {
     slowBelow: numIn(r.slowBelow, 0, 10_000, base.slowBelow),
     // The page's choices are solo (1) or a squad of four (4); a hand-edited 2 or 3 would split the pages from Sell spares.
     squad: numIn(r.squad, 1, 4, base.squad) > 1 ? 4 : 1,
-    maxMissing: Math.round(numIn(r.maxMissing, 0, 50, base.maxMissing)),
+    maxMissing: Math.min(4, Math.max(1, Math.round(numIn(r.maxMissing, 0, 50, base.maxMissing)))), // Planner's choices: 1 to 4 parts away
     vosforLens: r.vosforLens === "market" ? "market" : "need",
   } as AdviceSettings;
 }
@@ -1304,17 +1319,29 @@ export async function saveSoon(after = 0, cap = SAVE_SOON_CAP): Promise<void> {
   await heldAtMost(Promise.all([mine, before]).then(() => {}), cap);
 }
 
-/** Saves now what's waiting to be saved (before quitting). */
-export async function flushSettings() {
+/**
+ * Saves now what's waiting to be saved (before quitting). Never rejects: says whether the settings
+ * are on disk as they are now, false when this save failed, when the last one failed and none came
+ * since, or when the saved settings couldn't be read at start (nothing is saved then).
+ */
+export async function flushSettings(): Promise<boolean> {
+  // A listener that throws is logged: it changes neither whether the save reached the disk nor the answer.
+  const tell = (trouble: SaveTrouble | null) => {
+    try {
+      saveListener?.(trouble);
+    } catch (e) {
+      console.error("telling about the settings save failed", e);
+    }
+  };
   clearTimeout(saveTimer);
   const get = pendingSave;
   pendingSave = null;
-  if (!get) return;
+  if (!get) return loadFailed == null && !saveFailed;
   // Your saved settings couldn't be read: saving now would replace them (sales, floors) with these.
   if (loadFailed) {
     saveFailed = true;
-    saveListener?.({ unreadable: true, cause: loadFailed });
-    return;
+    tell({ unreadable: true, cause: loadFailed });
+    return false;
   }
   try {
     const s = get();
@@ -1322,18 +1349,20 @@ export async function flushSettings() {
     else localStorage.setItem("orbiter-settings", JSON.stringify(s));
     if (saveFailed) {
       saveFailed = false;
-      saveListener?.(null);
+      tell(null);
     }
+    return true;
   } catch (e) {
     console.error("saving settings failed", e);
     saveFailed = true;
-    saveListener?.({ unreadable: false, cause: errorText(e) });
+    tell({ unreadable: false, cause: errorText(e) });
     // Tried again shortly (a file briefly locked, a full disk freed up), unless a newer save came in.
     if (!pendingSave) {
       pendingSave = get;
       clearTimeout(saveTimer);
       saveTimer = setTimeout(flushSettings, 15_000);
     }
+    return false;
   }
 }
 
@@ -1394,12 +1423,16 @@ export interface TennoscopeStatus {
   supported?: boolean;
   running: boolean;
   started_by_myorbiter: boolean;
+  /** The TennoScope MyOrbiter started is the copy inside it (as started, not the program found now); absent from an older MyOrbiter side. */
+  started_bundled?: boolean;
+  /** The program chosen in Settings was dropped as MyOrbiter opened, and why; absent from an older MyOrbiter side. */
+  custom_dropped?: string | null;
   /** What a patched TennoScope last reported, while fresh. */
   report: TennoscopeReport | null;
   /** Why there is no report, when there isn't one (companion.rs `NoReport::code`); absent from an older MyOrbiter side. */
   no_report?: NoReportKind | null;
   /** How MyOrbiter handles a TennoScope that ended by itself: starts in a row that each ended soon, whether it has stopped trying, the wait before the next start. */
-  restart?: { tries: number; gave_up: boolean; retry_in_ms: number | null };
+  restart?: { tries: number; gave_up: boolean; retry_in_ms: number | null; /** Why the last start failed (the system's words), while that is the latest end; absent from an older MyOrbiter side. */ start_error?: string | null };
 }
 
 /** Why MyOrbiter has no report from a running TennoScope (companion.rs `NoReport`). */
@@ -1776,7 +1809,7 @@ const onStay = new Set<() => void>();
  * short, and is held no longer than the first's cap, even by a save that hangs. `save`: how the
  * settings are saved (flushSettings; a test gives one that hangs or fails).
  */
-export function beforeLeaving(wait = LEAVE_WAIT, save: () => Promise<void> = flushSettings): Promise<void> {
+export function beforeLeaving(wait = LEAVE_WAIT, save: () => Promise<unknown> = flushSettings): Promise<void> {
   // A quit joining a leaving still held (a save that hangs) after the window stayed: leaving again.
   stayedOn = false;
   if (leavingNow) return heldAtMost(leavingNow, leaveEnds - Date.now());
@@ -1825,7 +1858,7 @@ export function stayed() {
  * itself) and again before the restart: what waits is made as quitting does, held no longer than
  * the cap, and the update goes ahead whatever becomes of this step.
  */
-export function beforeUpdating(save: () => Promise<void> = flushSettings): Promise<void> {
+export function beforeUpdating(save: () => Promise<unknown> = flushSettings): Promise<void> {
   let p: Promise<void>;
   try {
     p = beforeLeaving(LEAVE_WAIT, save);
@@ -1850,7 +1883,7 @@ function runHooks(): Promise<unknown>[] {
   }
   return out;
 }
-async function leave(wait: number, save: () => Promise<void>) {
+async function leave(wait: number, save: () => Promise<unknown>) {
   const until = Date.now() + wait;
   lateWork = false;
   // Something removed and then Ctrl+Q within the Undo's five seconds stays removed: the change is
@@ -1937,10 +1970,15 @@ export async function setRivenKey(key: string, onpress: () => void): Promise<str
   }
 }
 
-export async function rewardCards(): Promise<ScreenCards | null> {
-  if (inTauri) return invoke<ScreenCards | null>("reward_cards");
+/**
+ * The reward screen's cards as TennoScope read them, if it wrote any, and why there are none when
+ * that's known: no private folder for the shared files (the overlay is off), or a card file that
+ * can't be read (bridge.rs, `CardsPoll`).
+ */
+export async function rewardCards(): Promise<{ cards: ScreenCards | null; trouble?: string | null }> {
+  if (inTauri) return invoke<{ cards: ScreenCards | null; trouble?: string | null }>("reward_cards");
   const res = await fetch("/dev-reward-screen.json").catch(() => null);
-  return res?.ok && res.headers.get("content-type")?.includes("json") ? res.json() : null;
+  return { cards: res?.ok && res.headers.get("content-type")?.includes("json") ? await res.json() : null };
 }
 
 /** MyOrbiter's pick, for TennoScope's overlay. Only the desktop app writes it. */
@@ -1985,12 +2023,39 @@ export function writeOverlayPrefs(prefs: OverlaySettings & { keepCardPictures?: 
 
 /**
  * What goes in the overlay settings file. `detailedLogging` always, so the first write after a
- * start turns it off. `keepCardPictures` only once the saved settings were read (`trusted`):
- * before that, or when the file couldn't be read, the default `false` would have TennoScope
- * remove every kept picture, so the key is left out, which TennoScope takes as saying nothing.
+ * start turns it off. `keepCardPictures` only once the saved settings were read whole (`trusted`,
+ * settingsReadWhole): before that, or when the file couldn't be read or was damaged and moved
+ * aside, the default `false` would have TennoScope remove every kept picture, so the key is left
+ * out, which TennoScope takes as saying nothing.
  */
 export function overlayPrefsOf(overlay: OverlaySettings, keepCardPictures: boolean, detailedLogging: boolean, trusted: boolean): OverlaySettings & { keepCardPictures?: boolean; detailedLogging: boolean } {
   return trusted ? { ...overlay, keepCardPictures, detailedLogging } : { ...overlay, detailedLogging };
+}
+
+/** What went to TennoScope's overlay settings file this start (see overlayGoes). */
+export interface OverlayWrites {
+  /** On a start whose saved settings weren't read whole: the overlay settings as loaded, held back. Null once anything may go. */
+  held?: string | null;
+  /** The last ones written (or being written). */
+  last: string;
+}
+
+/**
+ * Whether the overlay settings `key` (overlayPrefsOf, as JSON) are written now. Nothing before the
+ * saved settings are loaded: the defaults would replace the overlay settings the file holds. When
+ * they weren't read whole (`whole` false: the file couldn't be read, or was damaged and moved aside),
+ * the usual settings stand in for them, so the file is left as it is until the player changes
+ * something; from then on every change goes. Detailed logging isn't turned off by such a start
+ * then: a TennoScope started after it turns it off at its own start, but one still running from
+ * before keeps it until the player changes an overlay setting or TennoScope restarts.
+ */
+export function overlayGoes(w: OverlayWrites, loaded: boolean, whole: boolean, key: string): boolean {
+  if (!loaded) return false;
+  if (w.held === undefined) w.held = whole ? null : key;
+  if (key === w.held || key === w.last) return false;
+  w.held = null;
+  w.last = key;
+  return true;
 }
 
 /** A riven cycle for TennoScope to show over the game (see core/rivens.ts, cycleOverlay). */
@@ -2109,7 +2174,8 @@ export const feedOrderIn = (o: import("./core/deals").FeedOrder): import("./core
 /** A player's profile, as the page keeps it. */
 export const marketUserIn = (u: MarketUser | null): MarketUser | null => (u ? userIn(u) : u);
 /** Riven auctions, as the page keeps them: the seller's name and the riven's. */
-export const auctionsIn = (list: RivenAuction[]): RivenAuction[] => (Array.isArray(list) ? list.map((a) => ({ ...a, seller: cleanName(a.seller), name: cleanName(a.name) })) : list);
+// Shape-checked first (core/rivens.ts, rivenAuctionsIn): a listing MyOrbiter can't read is dropped.
+export const auctionsIn = (list: unknown): RivenAuction[] => rivenAuctionsIn(list).map((a) => ({ ...a, seller: cleanName(a.seller), name: cleanName(a.name) }));
 
 /** warframe.market's live feed of new orders (src-tauri/src/feed.rs). */
 export interface FeedState {

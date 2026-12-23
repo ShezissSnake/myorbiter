@@ -313,11 +313,14 @@ test("the strip: a newer trade starts fresh after the earlier partner turned out
   reviews = { Alpha: -1 };
   const p = open([trade("t1", "Alpha", START - MIN)]);
   await press(p.buttons("strip")[0]);
-  assert.equal(p.target.textContent.includes("You reported them"), true, "Alpha: reported");
+  // Recorded for its trade, as automatic +rep and a notification's own button record it: the
+  // trade asks for +rep no more, so the strip goes, as after Not now.
+  assert.deepEqual(p.page.settings.market.rep, { t1: "skipped" }, "Alpha: reported, recorded");
+  assert.equal(p.buttons("strip").length, 0, "the strip goes");
   p.page.settings.market.trades = [trade("t2", "Bravo", START), ...p.page.settings.market.trades];
   flush();
   freshForBravo(p, "Bravo's trade");
-  assert.deepEqual(p.page.settings.market.rep, {}, "nothing recorded");
+  assert.deepEqual(p.page.settings.market.rep, { t1: "skipped" }, "nothing recorded for Bravo's");
   assert.deepEqual(sent, { user: [], myReview: ["Alpha"], giveRep: [] }, "nothing given");
   p.close();
 });
@@ -377,7 +380,7 @@ test("the strip: the earlier partner turns out reported after a newer trade land
   await settle();
   flush();
   freshForBravo(p, "after Alpha turned out reported");
-  assert.deepEqual(p.page.settings.market.rep, {});
+  assert.deepEqual(p.page.settings.market.rep, { t1: "skipped" }, "recorded for the trade clicked");
   assert.deepEqual(sent, { user: [], myReview: ["Alpha"], giveRep: [] }, "nothing given");
   p.close();
 });
@@ -396,6 +399,22 @@ test("the strip: a newer trade with the same partner while the give is on its wa
   assert.deepEqual(sent, { user: [], myReview: ["Alpha"], giveRep: ["Alpha"] }, "one read of the review and one give");
   assert.equal(p.buttons("strip").length, 0, "given: the strip goes");
   p.close();
+});
+
+test("a sale's notification: a partner turned out reported is recorded for its trade", async () => {
+  reviews = { Alpha: -1 };
+  const at = START - REP_OFFER_WINDOW + MIN;
+  const p = open([trade("t1", "Alpha", at)], [{ id: "n1", at, rep: { key: "t1", partner: "Alpha" } }]);
+  await press(p.buttons("notice")[0]);
+  assert.deepEqual(p.page.settings.market.rep, { t1: "skipped" });
+  assert.equal(p.buttons("notice").length, 0, "the offer goes");
+  assert.deepEqual(sent, { user: [], myReview: ["Alpha"], giveRep: [] }, "nothing given");
+  p.close();
+});
+
+test("Stats' +rep records a report too", () => {
+  const stats = readFileSync(new URL("../src/lib/tabs/Stats.svelte", import.meta.url), "utf8");
+  assert.match(stats, /<RepButton [^\n]*onreported=\{\(\) => \(settings\.market\.rep = \{ \.\.\.settings\.market\.rep, \[t\.key\]: "skipped" \}\)\}/);
 });
 
 test("the record is the one handed at the click: a button whose record changes while its give is on its way records the clicked one", async () => {

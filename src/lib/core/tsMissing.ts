@@ -8,7 +8,7 @@
 export const MISSING_LEAD = "The TennoScope inside MyOrbiter is missing:";
 
 /** What to do, after the path. */
-export const MISSING_TAIL = "An antivirus may have removed it. Restore it from the antivirus's quarantine or allow it, then reopen MyOrbiter, or reinstall MyOrbiter.";
+export const MISSING_TAIL = "An antivirus may have removed it. Restore it from the antivirus's quarantine or allow it, or reinstall MyOrbiter.";
 
 /** The whole message, the path as plain text. */
 export const missingWords = (path: string) => `${MISSING_LEAD} ${path}. ${MISSING_TAIL}`;

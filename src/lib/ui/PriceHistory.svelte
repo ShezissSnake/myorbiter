@@ -2,7 +2,7 @@
   // An item's last 90 days on warframe.market: what it sold for each day, how many sold, and
   // whether this week runs dearer or cheaper than the month before. Read when it's first shown.
   import { findItem } from "../core/market";
-  import { daysFor, trend, trendWords, type Day } from "../core/priceTrend";
+  import { daysFor, historyTitle, noHistoryLine, trend, trendWords, type Day } from "../core/priceTrend";
   import { mkt } from "../marketStore.svelte";
   import { soldPerDay } from "./table";
   import TimeChart from "./TimeChart.svelte";
@@ -28,6 +28,8 @@
   } = $props();
 
   let days = $state<Day[] | null>(null);
+  /** The rank the line is drawn for (a ranked item's, unranked when none is asked), null for an unranked item: what the title names. */
+  let drawn = $state<number | null>(null);
   let failed = $state(false);
   /** warframe.market's item list was read and doesn't have it: nothing failed, there's just nothing there to read. */
   let unlisted = $state(false);
@@ -52,7 +54,10 @@
         const points = await mkt.history(it.slug);
         // Ranked items: the rank asked for; unranked ones ignore it.
         const r = it.maxRank != null ? (rank ?? 0) : null;
-        if (current === want) days = daysFor(points, r, subtype);
+        if (current === want) {
+          drawn = r;
+          days = daysFor(points, r, subtype);
+        }
       } catch {
         if (current === want) failed = true;
       }
@@ -76,15 +81,13 @@
   <p class="dim small">Reading its price history…</p>
 {:else if days.length}
   <div class="ph">
-    <TimeChart title={rank === 0 ? "Unranked copies sold for, last 90 days" : rank != null ? `Rank ${rank} sold for, last 90 days` : "Sold for, last 90 days"} since="in 90 days" at={days.map((d) => d.at)} series={[{ label: "Median", color: GOLD, values: days.map((d) => d.median) }, ...lines.map((l) => ({ label: l.label, color: l.color, values: (days ?? []).map(() => l.value) }))]} {height} empty="No trades in 90 days." single="Sold on one day in the last 90." />
+    <TimeChart title={historyTitle(drawn)} since="in 90 days" at={days.map((d) => d.at)} series={[{ label: "Median", color: GOLD, values: days.map((d) => d.median) }, ...lines.map((l) => ({ label: l.label, color: l.color, values: (days ?? []).map(() => l.value) }))]} {height} empty="No trades in 90 days." single="Sold on one day in the last 90." />
     <p class="small">
       {#if words}<b class:up={(t?.change ?? 0) >= 0.05} class:down={(t?.change ?? 0) <= -0.05}>{words}</b>{" · "}{/if}<span class="dim">{pace === "<0.1" ? "sold less than once in ten days" : `about ${pace} sold a day`}{t?.week != null ? ` · ${p(t.week)}p this week` : ""}{t?.month != null ? `, ${p(t.month)}p the month before` : ""}</span>
     </p>
   </div>
-{:else if !known}
-  <p class="dim small">Nobody has sold one on warframe.market in 90 days.</p>
-{:else if rank != null}
-  <p class="dim small">No price history for this rank.</p>
+{:else}
+  <p class="dim small">{noHistoryLine(known, drawn)}</p>
 {/if}
 
 <style>

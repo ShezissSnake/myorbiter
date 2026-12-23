@@ -612,7 +612,7 @@ test("a save that fails before the install begins: the update stops, the window 
   await flushSettings();
   const { waits, sent, answered } = orders(settings, fails(REFUSED, 5));
   // The save made just before installing (the update's own version recorded) fails, and so does
-  // what is told of it: the save step itself rejects.
+  // what is told of it (logged; the save still answers false).
   const storage = (globalThis as { localStorage: { setItem: (k: string, v: string) => void } }).localStorage;
   const setItem = storage.setItem;
   storage.setItem = (k, v) => {
@@ -648,6 +648,92 @@ test("a save that fails before the install begins: the update stops, the window 
     stop();
   }
   assert.deepEqual(file().market.soldOut, []);
+});
+
+// flushSettings never rejects on a failed save (it says so through onSaveTrouble
+// and tries again later), so the update reads its answer: a save that fails, told as usual, stops
+// the update before the install begins, or the new build wouldn't know which build it came from.
+test("a save that fails before the install begins, told as any failed save is: the update stops and says why", async () => {
+  const { settings, stop } = await saved();
+  settings.updates = { ...defaultUpdates(), channel: "beta" };
+  flush();
+  await flushSettings();
+  const storage = (globalThis as { localStorage: { setItem: (k: string, v: string) => void } }).localStorage;
+  const setItem = storage.setItem;
+  storage.setItem = (k, v) => {
+    if ((JSON.parse(v) as Settings).updates?.from?.version === "0.2.150") throw new Error("Example disk full");
+    setItem(k, v);
+  };
+  const told: unknown[] = [];
+  onSaveTrouble((t) => void told.push(t));
+  let installed = false;
+  const job: { state: string; short: string | null; error: string | null } = { state: "", short: null, error: null };
+  try {
+    const done = await updateAndRestart(
+      async () => void (installed = true),
+      async () => {},
+      async (u) => {
+        const r = await u.install();
+        Object.assign(job, { state: u.installJob.state, short: u.installJob.short, error: u.installJob.error });
+        return r;
+      },
+      settings.updates,
+    );
+    assert.equal(installed, false, "the install never began");
+    assert.equal(done, false, "the update says it failed");
+    assert.deepEqual({ state: job.state, short: job.short }, { state: "failed", short: "Not installed" });
+    assert.match(String(job.error), /saving your settings failed/);
+    assert.equal(leaving(), false, "the window stays");
+    assert.equal(settings.updates.from, null, "not recorded as updating");
+    assert.deepEqual(told.at(-1), { unreadable: false, cause: "Example disk full" }, "told as any failed save is");
+  } finally {
+    storage.setItem = setItem;
+    onSaveTrouble(() => {});
+    flush();
+    await flushSettings();
+    stop();
+  }
+});
+
+// A listener that throws (the page's banner code, say) changes nothing about the save: one that
+// reached the disk is answered true and isn't tried again, and one that failed is answered false.
+test("a save listener that throws: flushSettings still answers, and a save that reached the disk isn't tried again", async () => {
+  const { settings, stop, file } = await saved();
+  const storage = (globalThis as { localStorage: { setItem: (k: string, v: string) => void } }).localStorage;
+  const setItem = storage.setItem;
+  const errors = console.error;
+  console.error = () => {};
+  let fail = true;
+  let writes = 0;
+  storage.setItem = (k, v) => {
+    writes++;
+    if (fail) throw new Error("Example disk full");
+    setItem(k, v);
+  };
+  onSaveTrouble(() => {
+    throw new Error("Example failure while telling it");
+  });
+  try {
+    settings.market.repText = "first";
+    flush();
+    assert.equal(await flushSettings(), false, "the failed save is answered false, not a rejection");
+    // The disk frees up: the next save reaches it, and telling that it did throws.
+    fail = false;
+    settings.market.repText = "second";
+    flush();
+    assert.equal(await flushSettings(), true, "on disk: true, however the telling went");
+    assert.equal(file().market.repText, "second");
+    // Nothing left waiting: a flush now writes nothing (before, the throw was taken for a failed
+    // save, and the save was queued to be tried again).
+    const after = writes;
+    assert.equal(await flushSettings(), true);
+    assert.equal(writes, after, "not tried again: nothing waits to be saved");
+  } finally {
+    storage.setItem = setItem;
+    console.error = errors;
+    onSaveTrouble(() => {});
+    stop();
+  }
 });
 
 test("an update no longer on offer once the check under way ends: the window stays, and a Sold failing before it isn't told again", async () => {

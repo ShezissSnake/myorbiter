@@ -17,6 +17,7 @@
   import { CHANNELS } from "./core/updates";
   import { AUTO_CHECK_LINE, AUTO_REP_LINE, AUTO_REP_SHORT, AUTO_TRADES_LINE, AUTO_TRADES_SHORT, LAST_COPY_LINE, autoApplyLine, autoApplyShort, autoCheckShort, lastCopyShort } from "./core/automation";
   import { desktopLine, toastsLine } from "./notices";
+  import { hideMinutesOf } from "./core/lastCopy";
   import { ACCOUNT_LINE, DEFAULTS_TITLE, FINISH_LATER_LINE, LAUNCH_LINE, STEP_TITLE, autoOn, nextOf, prevOf, setAuto, stepWords, switchedOffBy, useDefaults, type AutoKey, type WizardStep } from "./core/setupWizard";
 
   let {
@@ -118,7 +119,7 @@
         {#if !console}
           <Switch name="setup.auto-trades" title={autoTitle.autoTrades} bind:on={() => autoOn(settings.market, "autoTrades"), (v) => setAuto(settings.market, "autoTrades", v)} label="Mark sales sold from the game">{AUTO_TRADES_SHORT}</Switch>
           <Switch name="setup.auto-rep" title={autoTitle.autoRep} bind:on={() => autoOn(settings.market, "autoRep"), (v) => setAuto(settings.market, "autoRep", v)} label="Give +rep by itself after a trade">{AUTO_REP_SHORT}</Switch>
-          <Switch name="setup.hide-last-copies" title={`Off unless you turn it on. ${LAST_COPY_LINE.replace("after the time below", `after ${settings.market.lastCopy.minutes} min (Settings, Trades)`)}`} bind:on={() => autoOn(settings.market, "lastCopy"), (v) => setAuto(settings.market, "lastCopy", v)} label="Hide last copies while someone whispers you">{lastCopyShort(settings.market.lastCopy.minutes)}</Switch>
+          <Switch name="setup.hide-last-copies" title={`Off unless you turn it on. ${LAST_COPY_LINE.replace("after the time below", `after ${hideMinutesOf(settings.market.lastCopy.minutes)} min (Settings, Trades)`)}`} bind:on={() => autoOn(settings.market, "lastCopy"), (v) => setAuto(settings.market, "lastCopy", v)} label="Hide last copies while someone whispers you">{lastCopyShort(hideMinutesOf(settings.market.lastCopy.minutes))}</Switch>
         {/if}
       </div>
     {:else}
