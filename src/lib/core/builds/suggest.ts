@@ -67,6 +67,7 @@ import { availabilityOf, availabilityRank, hardDonorOf, type Availability } from
 import { meleeClassOf, modFits, slotLayout, takesNoBuild } from "./gear";
 import { entryFor } from "./match";
 import { tierOf } from "./capacity";
+import { combineElements, elementOfMod, ELEMENT_LABEL, type BaseElement, type CombinedElement, type Element as DamageElement } from "./element";
 import type { Build as SavedBuild } from "./types";
 
 export { meleeClassOf };
@@ -469,8 +470,8 @@ interface ModPick {
   key: string;
   chain: string[];
   why: string;
-  /** An element, so the order rule can put Toxin and Cold together before Heat. */
-  element?: "toxin" | "cold" | "heat" | "electricity";
+  /** An element, so the order rule can put Toxin and Cold together before the others. */
+  element?: BaseElement;
 }
 
 interface WeaponFamily {
@@ -588,11 +589,12 @@ const ARCH_MELEE = {
 
 function weaponPicks(item: CatalogItem, cls: WeaponClass, focus: Focus, meleeClass: string | null): ModPick[] {
   const s = statusLine(item);
+  // An element's line here is what it is for; what it makes in the finished build is elementWhy's to say.
   const P = (key: string, chain: string[], why: string, element?: ModPick["element"]): ModPick => ({ key, chain, why, element });
-  const tox = (chain: string[]) => P("toxin", chain, "Toxin, paired with Cold to make Viral, the community's all-round element.", "toxin");
-  const cold = (chain: string[]) => P("cold", chain, "Cold, paired with Toxin to make Viral: more damage on every status hit.", "cold");
-  const heat = (chain: string[]) => P("heat", chain, "Heat on its own, after the Viral pair: armour strip and a second damage-over-time.", "heat");
-  const elec = (chain: string[]) => P("electricity", chain, "Electricity, a fourth status type and more chances to proc.", "electricity");
+  const tox = (chain: string[]) => P("toxin", chain, "Toxin: with Cold it makes Viral, the community's all-round element.", "toxin");
+  const cold = (chain: string[]) => P("cold", chain, "Cold: with Toxin it makes Viral, more damage on every status hit.", "cold");
+  const heat = (chain: string[]) => P("heat", chain, "Heat: on its own it strips armour and burns over time.", "heat");
+  const elec = (chain: string[]) => P("electricity", chain, "Electricity: with Heat it makes Radiation, with Toxin Corrosive.", "electricity");
 
   if (cls === "melee") {
     const m = MELEE;
@@ -979,6 +981,37 @@ function assign(mods: Placed[], slots: (Polarity | null)[]): { at: number[]; dra
   return { at, drain };
 }
 
+// ---------------------------------------------------------------- the elements a build makes
+
+const BASE_ELEMENTS: BaseElement[] = ["heat", "cold", "electricity", "toxin"];
+const COMBINED_ELEMENTS: CombinedElement[] = ["blast", "corrosive", "gas", "magnetic", "radiation", "viral"];
+const listed = (xs: string[]) => (xs.length > 1 ? `${xs.slice(0, -1).join(", ")} and ${xs[xs.length - 1]}` : (xs[0] ?? ""));
+
+/** A weapon's own elements, which come after its mods' (see element.ts for the game's order). */
+function ownElements(item: CatalogItem): { base: BaseElement[]; combined: CombinedElement[] } {
+  const has = (e: BaseElement | CombinedElement) => (item.damage?.[e] ?? 0) > 0;
+  return { base: BASE_ELEMENTS.filter(has), combined: COMBINED_ELEMENTS.filter(has) };
+}
+
+const ALONE: Record<BaseElement, string> = {
+  heat: "it strips armour and burns over time",
+  cold: "it slows enemies",
+  electricity: "it stuns and arcs to enemies nearby",
+  toxin: "it goes through shields",
+};
+
+/** Why an elemental mod is in its slot: what it makes with the build's other mods and the weapon's `own` elements, and with which. */
+function elementWhy(e: BaseElement, fromMods: BaseElement[], own: BaseElement[]): string {
+  const made = combineElements([...fromMods, ...own]);
+  const name = ELEMENT_LABEL[e];
+  if (made.includes(e)) return `${name} on its own: ${ALONE[e]}.`;
+  const partner = BASE_ELEMENTS.find((p) => p !== e && (fromMods.includes(p) || own.includes(p)) && made.includes(combineElements([e, p])[0]));
+  if (!partner) return `${name}.`;
+  const into = combineElements([e, partner])[0];
+  const by = fromMods.includes(partner) ? `the ${ELEMENT_LABEL[partner]} mod` : `the weapon's own ${ELEMENT_LABEL[partner]}`;
+  return `${name}: with ${by} it makes ${ELEMENT_LABEL[into]}${into === "viral" ? ", the community's all-round element" : ""}.`;
+}
+
 // ---------------------------------------------------------------- resolving picks
 
 interface Resolved {
@@ -1301,21 +1334,22 @@ export function suggest(item: CatalogItem, tier: Tier, owned: Owned, index: ModI
   }
   let capacityBound = placed.length < Math.min(layout.mods, owners.length);
 
-  // Slot order, with Toxin and Cold ahead of Heat so they combine into Viral.
-  let { at } = assign(placed, pols);
-  const elemAt = (e: ModPick["element"]) => placed.findIndex((p) => p.pick.element === e);
-  const hi = elemAt("heat");
-  const pair = [elemAt("toxin"), elemAt("cold")].filter((i) => i >= 0);
-  let orderNote = "";
-  if (hi >= 0 && pair.length === 2) {
-    const lastPair = pair.reduce((x, y) => (at[x] > at[y] ? x : y));
-    if (at[hi] < at[lastPair]) {
-      const swapped = [...at];
-      [swapped[hi], swapped[lastPair]] = [swapped[lastPair], swapped[hi]];
-      const d = placed.reduce((s, p, i) => s + drainIn(p.mod, p.rank, pols[swapped[i]] ?? null), 0) - fixedBonus();
-      if (d <= capacity) at = swapped;
-      else orderNote = ` In game, keep ${placed[hi].mod.name} after ${placed[pair[0]].mod.name} and ${placed[pair[1]].mod.name}, so Toxin and Cold combine into Viral.`;
-    }
+  // Slot order: Toxin and Cold ahead of the other elements, so they combine into Viral. The elements
+  // trade slots among themselves, each keeping its slot's polarity: the card's count (tierOf) puts
+  // the polarities where the mods want them, so the order costs no capacity.
+  const { at } = assign(placed, pols);
+  const elems = placed.map((_, i) => i).filter((i) => placed[i].pick.element);
+  const inPair = (i: number) => placed[i].pick.element === "toxin" || placed[i].pick.element === "cold";
+  if (elems.filter(inPair).length === 2) {
+    const bySlot = [...elems].sort((x, y) => at[x] - at[y]);
+    const from = bySlot.map((i) => ({ slot: at[i], pol: pols[at[i]] }));
+    const pair = bySlot.filter(inPair);
+    const others = bySlot.filter((i) => !inPair(i));
+    const polOf = new Map(bySlot.map((i, k) => [i, from[k].pol]));
+    [...pair, ...others].forEach((i, k) => {
+      at[i] = from[k].slot;
+      pols[at[i]] = polOf.get(i) ?? null;
+    });
   }
 
   const finalUsed = placed.reduce((sum, p, i) => sum + drainIn(p.mod, p.rank, pols[at[i]] ?? null), 0) - fixedBonus();
@@ -1477,7 +1511,21 @@ export function suggest(item: CatalogItem, tier: Tier, owned: Owned, index: ModI
     ...(layout.exilus ? { exilus: s.exilus ? polAt("exilus") : exilusPol } : {}),
     ...(layout.stance ? { stance: s.stance ? polAt("stance") : stanceSlot } : {}),
   };
-  s.note = noteFor(item, kind, tier, info, cls, wFocus, meleeClass, layout, s, capacityBound) + orderNote + variantNote(variant, variants);
+  // The elements, from the mods still in their slots once the count is done.
+  let elements: DamageElement[] = [];
+  if (cls) {
+    const pickAt = new Map(placed.map((p, i) => [at[i], p.pick]));
+    const inSlots = s.mods.map((m, i) => (m ? elementOfMod(index.byPath.get(m.path)) ?? pickAt.get(i)?.element ?? null : null));
+    const own = ownElements(item);
+    const fromMods = inSlots.filter((e): e is BaseElement => !!e);
+    elements = combineElements([...fromMods, ...own.base], own.combined);
+    s.reasons.mods = s.reasons.mods.map((r, i) => {
+      const pick = pickAt.get(i);
+      const e = inSlots[i];
+      return r && pick?.element && e ? r.replace(pick.why, () => elementWhy(e, fromMods, own.base)) : r;
+    });
+  }
+  s.note = noteFor(item, kind, tier, info, cls, wFocus, meleeClass, layout, s, capacityBound, elements) + variantNote(variant, variants);
   const loadout = loadoutFor(item, tier, owned, index, held);
   if (loadout) s.loadout = loadout;
   const riven = rivenFor(item, kind, rivens);
@@ -1507,7 +1555,7 @@ function variantNote(v: Variant, all: Variant[]): string {
   return ` This is the ${v.label} variant: ${what}${v.nuke && v.survival ? ", with efficiency and range for clearing rooms" : ""}. Other variants: ${all.filter((x) => x !== v).map((x) => x.label).join(", ")}.`;
 }
 
-function noteFor(item: CatalogItem, kind: GearKind, tier: Tier, info: FrameInfo | null, cls: WeaponClass | null, focus: Focus, meleeClass: string | null, layout: Layout, s: Suggestion, capacityBound: boolean): string {
+function noteFor(item: CatalogItem, kind: GearKind, tier: Tier, info: FrameInfo | null, cls: WeaponClass | null, focus: Focus, meleeClass: string | null, layout: Layout, s: Suggestion, capacityBound: boolean, elements: DamageElement[]): string {
   const parts: string[] = [];
   const doubler = usesReactor(kind) ? "Orokin Reactor" : "Orokin Catalyst";
   const invest =
@@ -1522,7 +1570,9 @@ function noteFor(item: CatalogItem, kind: GearKind, tier: Tier, info: FrameInfo 
   } else if (cls) {
     const what = { crit: "crit-focused", status: "status-focused", hybrid: "a crit and status hybrid", base: "neither crit nor status heavy, so it leans on raw damage and elements" }[focus];
     parts.push(`MyOrbiter's suggestion: a starting point from ${item.name}'s stats (${statusLine(item)}: ${what}), with the core most players run.`);
-    parts.push("Elements default to Viral and Heat for general use; against armoured Grineer, players often swap Heat for Electricity to make Corrosive with the Toxin, or run Corrosive outright.");
+    parts.push(elements.length ? `Its elements, in slot order: ${listed(elements.map((e) => ELEMENT_LABEL[e]))}.` : "It has no elemental damage yet.");
+    if (!elements.includes("viral")) parts.push("For general use, players often go for Viral (Toxin with Cold) and Heat.");
+    if (!elements.includes("corrosive")) parts.push("Against armoured Grineer, players often run Corrosive (Toxin with Electricity).");
     if (cls === "melee" && kind === "melee" && !meleeClass) parts.push("MyOrbiter can't tell this weapon's class, so pick any stance you hold for it: it adds capacity.");
     if (cls === "melee") parts.push("Heavy-attack players swap Blood Rush and Weeping Wounds for heavy-attack mods.");
     if (kind === "companionWeapon") parts.push("Companion weapons take the mods of what they are; MyOrbiter reads that from the weapon's game path.");
