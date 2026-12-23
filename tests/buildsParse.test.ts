@@ -228,11 +228,16 @@ test("a pasted line built to make the Helminth pattern backtrack reads in time t
   for (let i = 1; i < sizes.length; i++) {
     growsNoFasterThan(4 * (sizes[i] / sizes[i - 1]), line(sizes[i - 1]), line(sizes[i]), `${sizes[i]} characters`);
   }
-  // The same, cut by commas into stretches of the longest length the pattern reads: ten times the
-  // stretches, with three times that growth allowed.
+  // The same, cut by commas into stretches of the longest length the pattern reads: about ten times
+  // the stretches, with three times that growth allowed. Both lines stay under the 20,000 characters
+  // that are read: a stretch cut in half matches, and ends the search early.
   const stretch = `${"a on ".repeat(40)}`.slice(0, 199) + "!";
-  const stretches = (n: number) => `helminth ${Array(n).fill(stretch).join(",")}`;
-  growsNoFasterThan(30, stretches(10), stretches(100), "100 stretches of 200 characters");
+  const stretches = (n: number) => {
+    const text = `helminth ${Array(n).fill(stretch).join(",")}`;
+    assert.ok(text.length <= 20_000, `${n} stretches: ${text.length} characters`);
+    return text;
+  };
+  growsNoFasterThan(30, stretches(10), stretches(99), "99 stretches of 200 characters");
 });
 
 test("a long run of spaces after a rank, a forma count or a shard, or of question marks, reads in well under a second", () => {
