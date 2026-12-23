@@ -9,7 +9,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { updater, type UpdateCheck } from "../src/lib/backend";
-import { newInstallUpdates, unsettledWords, type Channel, type UpdateSettings } from "../src/lib/core/updates";
+import { newInstallUpdates, stoppedCheckWords, unsettledWords, type Channel, type UpdateSettings } from "../src/lib/core/updates";
 
 const { Updates } = await import("../src/lib/updates.svelte");
 const { proxy } = await import("../src/lib/proxy.svelte");
@@ -294,4 +294,14 @@ test("a new install with no proxy problem: a press asks Stable, then Beta and Ex
   ]);
   assert.deepEqual({ channel: settings.channel, picked: settings.picked }, { channel: "experimental", picked: true });
   assert.equal(u.offer?.version, "0.2.105", "the newer build there, from the read that settled it");
+});
+
+test("Check now's stopped words after a start whose saved settings couldn't be read: no \"yet\", as the note above it", () => {
+  for (const through of [null, "HTTPS_PROXY"]) {
+    const unreadable = stoppedCheckWords(SOCKS, through, true);
+    assert.equal(unreadable, stoppedCheckWords(SOCKS, through).replace(/^No channel is chosen yet, /, "No channel is chosen, "), "the same words but for \"yet\"");
+    assert.match(unreadable, /^No channel is chosen, and MyOrbiter can't read/);
+    assert.match(unsettledWords("stable", true, true, SOCKS, through), /no channel is chosen: /, "the note's words, without \"yet\"");
+    assert.equal(stoppedCheckWords(SOCKS, through, false), stoppedCheckWords(SOCKS, through), "a new install's, as before");
+  }
 });

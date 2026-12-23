@@ -399,7 +399,7 @@ export class Updates {
    * use (`stoppedCheckWords`): the check ends at once then. Null otherwise: the buttons' own words.
    */
   get stoppedCheck(): string | null {
-    return this.unsettled && proxy.problem ? stoppedCheckWords(proxy.problem, proxy.through) : null;
+    return this.unsettled && proxy.problem ? stoppedCheckWords(proxy.problem, proxy.through, settingsUnreadable()) : null;
   }
 
   /**
