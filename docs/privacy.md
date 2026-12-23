@@ -699,8 +699,13 @@ by you, and offers it to the desktop again the next time *Allow screen capture* 
   in the copy (also where there was no old folder). Until that file is there, every start checks
   again. A copy that failed is tried again, but only over a new folder nothing was written to since
   the old one last changed: once MyOrbiter has written there after a failed copy, the new folder is
-  left as it is, nothing is copied over it, and MyOrbiter's log says so at each start. The old
-  folder then stays where it was, not brought over (copy from it by hand if you want what it holds).
+  left as it is, nothing is copied over it, and MyOrbiter puts the same `.copied-from-dev.orbiter.app`
+  file in it and says so once in its log. That is final: no later start compares or copies again,
+  even if the old folder changes (where the file can't be written, a read-only folder say, the next
+  start decides again). The old folder then stays where it was, not brought over: to have what it
+  holds, quit MyOrbiter and copy its files into the new folder by hand. Deleting the
+  `.copied-from-dev.orbiter.app` file doesn't bring them over either: the next start compares the
+  folders again, and only if the old one changed since does it copy, setting the folder in use aside.
   A new folder older than the old one's last change (an older version was run again since) is kept
   beside the copy as `dev.myorbiter.app.before-copy-<n>`, without the warframe.market sign-in or
   the Discord webhook address (a new folder that was a link is set aside as that link, and nothing changes where
