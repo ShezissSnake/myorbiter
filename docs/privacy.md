@@ -739,10 +739,16 @@ by you, and offers it to the desktop again the next time *Allow screen capture* 
   A new folder older than the old one's last change (an older version was run again since) is kept
   beside the copy as `dev.myorbiter.app.before-copy-<n>`, without the warframe.market sign-in or
   the Discord webhook address (a new folder that was a link is set aside as that link, and nothing changes where
-  it points). An old folder that is a link to the new one, or lies inside it or holds it (or where
-  it goes, if it isn't there yet), is never copied: both are left as they are. The old folders are
-  only read, never changed or
-  removed. Two empty lock files beside the config folder keep starts apart:
+  it points). On Linux, an empty new folder that is a link isn't copied into: that start's copy
+  fails, with nothing changed, and the log says so. An old folder that is a link to the new one, or
+  lies inside it or holds it or the place where it goes, is never copied: both are left as they are. A
+  start stopped midway can leave a temporary copy, `dev.myorbiter.app.partial-<number>`, or a folder
+  set aside with its sign-in and webhook address still in it. A later start removes the first and
+  takes those out of the second, but only where they can't be part of the old folder. They stay as
+  they are, with what they hold, beside such a pair that is never copied, where the old folder is a
+  link to one of them or into it, and where the old folder is a link and a real path can't be read.
+  The old folders are only read, never changed or removed. Two empty lock files beside the config
+  folder keep starts apart:
   `dev.myorbiter.app.copy.lock` while a start copies, and `dev.myorbiter.app.lock` for as long as
   MyOrbiter runs, so a second start leaves the folders alone. A sign-in kept in the system keyring
   under the old name isn't read: sign in once more. Signing out removes it where the keyring answers
@@ -775,8 +781,9 @@ writes `settings.json` as it runs):
   `~/.local/share/dev.myorbiter.app/` (`%APPDATA%\dev.myorbiter.app` and
   `%LOCALAPPDATA%\dev.myorbiter.app` on Windows), and the two lock files beside the config folder;
 - the folders left from the rename: the old `dev.orbiter.app` folders, and any
-  `dev.myorbiter.app.before-copy-<n>`; the config ones keep an old `settings.json`, with the trade
-  log it held then;
+  `dev.myorbiter.app.before-copy-<n>` or `dev.myorbiter.app.partial-<number>`; the config ones keep
+  an old `settings.json`, with the trade log it held then, and one left by a start stopped midway
+  can still hold the sign-in and the webhook address (above);
 - the sign-in in the system keyring, `dev.myorbiter.app` / `warframe.market` (and, if one was kept,
   the one under the old name), which signing out removes too where the keyring answers;
 - TennoScope's own folder (above), the sign-in it keeps if you signed in through its window, and on
