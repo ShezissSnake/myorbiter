@@ -25,7 +25,7 @@ test("auto +rep: a purchase counts like a sale, within the last 24 hours only", 
 
 /** One run of automatic +rep against stand-ins: what it looked up, gave, marked, told and how often it paced. */
 function repRun(opts: { lookup?: (name: string) => Promise<unknown>; give?: (name: string) => Promise<"given" | "already" | "reported">; failedAt?: Record<string, number>; clock?: number } = {}) {
-  const seen = { looked: [] as string[], given: [] as string[], marked: {} as Record<string, string>, told: [] as string[], failed: [] as string[], held: [] as string[], paused: 0 };
+  const seen = { looked: [] as string[], given: [] as string[], marked: {} as Record<string, string>, told: [] as string[], failed: [] as string[], held: {} as Record<string, number>, paused: 0 };
   const run: AutoRepRun = {
     on: () => true,
     failedAt: (key) => opts.failedAt?.[key],
@@ -42,7 +42,7 @@ function repRun(opts: { lookup?: (name: string) => Promise<unknown>; give?: (nam
       seen.failed.push(t.key);
       if (first) seen.told.push(`${t.partner}: ${why}`);
     },
-    hold: (key) => void seen.held.push(key),
+    hold: (key, from) => void (seen.held[key] = from),
     waitAsked: (why) => /asked us to wait/.test(why),
     errorText: (e) => (e instanceof Error ? e.message : String(e)),
     pause: async () => {
@@ -87,20 +87,22 @@ test("auto +rep: warframe.market asking to wait on a lookup stops the run; a par
   assert.deepEqual(seen.failed, ["b"]);
 });
 
-test("auto +rep: a wait asked for holds the failed trades already due for a retry time; the others keep theirs", async () => {
+test("auto +rep: a wait asked for holds the failed trades due by then or within a minute, from when their run would have come; the others keep theirs", async () => {
   const min = 60_000;
-  const list = [trade("a", "Ann", now - 1000), trade("b", "Bob", now - 900), trade("c", "Cid", now - 800), trade("d", "Dan", now - 700), trade("e", "Eve", now - 600)];
-  const failedAt = { a: now - 5 * min, b: now - 16 * min, c: now - 16 * min, d: now - 5 * min };
+  const list = [trade("a", "Ann", now - 1000), trade("b", "Bob", now - 900), trade("c", "Cid", now - 800), trade("d", "Dan", now - 700), trade("e", "Eve", now - 600), trade("f", "Fay", now - 500), trade("g", "Gus", now - 400)];
+  const failedAt = { a: now - 15 * min + 2_000, b: now - 16 * min, c: now - 16 * min, d: now - 5 * min, f: now - 14 * min, g: now - 14 * min + 1 };
   const wait = repRun({ failedAt, give: async () => { throw new Error("warframe.market asked us to wait until 12:00"); } });
   await autoRepRun(list, wait.run);
   assert.deepEqual(wait.seen.given, ["Bob"]);
   assert.deepEqual(wait.seen.failed, ["b"], "only Bob's try failed");
-  assert.deepEqual(wait.seen.held, ["c"], "Cid was due; Ann and Dan are inside their waits, Eve hasn't been tried");
+  // The timer runs a trade a second past its wait: Cid's run would have come a second from now, Ann's
+  // (due in 2 s) in 3 s, Fay's (due in a minute) in 61 s. Counted from any sooner, one could go sooner.
+  assert.deepEqual(wait.seen.held, { a: now + 3_000, c: now + 1_000, f: now + min + 1_000 }, "Dan and Gus are over a minute from theirs, Eve hasn't been tried");
   assert.deepEqual(wait.seen.told, []);
   const other = repRun({ failedAt, give: async () => { throw new Error("warframe.market didn't answer"); } });
   await autoRepRun(list, other.run);
   assert.deepEqual(other.seen.given, ["Bob", "Cid", "Eve"]);
-  assert.deepEqual(other.seen.held, [], "any other failure holds nothing");
+  assert.deepEqual(other.seen.held, {}, "any other failure holds nothing");
 });
 
 test("auto +rep: a partner whose name no warframe.market profile can have is skipped for good, not looked up on every run", async () => {

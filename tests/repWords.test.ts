@@ -371,3 +371,35 @@ test("automatic +rep: after a wait asked for, a trade not yet due keeps its own 
   assert.equal(o.page.retries.at(-1), 5 * 60_000 + 1_000);
   o.close();
 });
+
+test("automatic +rep: two trades that failed seconds apart in one run: a wait asked for on the first's retry holds the second too", async () => {
+  // Each give takes its time, so Bravo's failure comes 2.5 s after Alpha's, as in the app.
+  const takes: Record<string, number> = { Alpha: 400, Bravo: 2_500 };
+  const give = market.giveRep;
+  market.giveRep = (async (name: string, text: string) => {
+    mock.timers.setTime(Date.now() + takes[name]);
+    return give(name, text);
+  }) as never;
+  const nextRun = async () => {
+    mock.timers.setTime(Date.now() + o.page.retries.at(-1)!);
+    given = [];
+    await o.page.run!.runAutoRep();
+  };
+  fails = { Alpha: FORBIDDEN, Bravo: FORBIDDEN };
+  const o = open([trade("t1", "Alpha", START - 2 * HOUR), trade("t2", "Bravo", START - HOUR)], true);
+  await o.page.run!.runAutoRep();
+  const bravoDue = Date.now() + RETRY;
+  fails = { Alpha: WAIT };
+  await nextRun();
+  assert.deepEqual(given, ["Alpha"]);
+  assert.ok(Date.now() < bravoDue, "Bravo's retry is still a moment away at the wait");
+  assert.equal(o.page.retries.at(-1), RETRY + 1_000, "no run seconds later for Bravo");
+  fails = {};
+  await nextRun();
+  assert.deepEqual(given, ["Alpha"]);
+  await nextRun();
+  assert.deepEqual(given, ["Bravo"]);
+  assert.ok(Date.now() - takes.Bravo >= bravoDue + 1_000 + RETRY, "a retry time after the run it would have had, no sooner");
+  assert.deepEqual(o.page.settings.market.rep, { t1: "given", t2: "given" });
+  o.close();
+});
