@@ -187,5 +187,9 @@ export const autoIntro = (console: boolean) =>
     ? "These run by themselves while MyOrbiter is open. Check automatically only reads the order books and changes nothing; Apply automatically changes your prices on warframe.market. Both are off for a new install and stay off until you turn them on: here, on Orders or in Settings, Trades."
     : "These run by themselves while MyOrbiter is open. Check automatically only reads the order books and changes nothing; the others act on warframe.market as you. Every one is off for a new install and stays off until you turn it on: here, on Orders or in Settings, Trades.";
 
-/** Step 3's line on a first start: the setup page's Finish later switches three of these off again (core/gettingIn.ts `leaveSetup`). */
-export const FINISH_LATER_LINE = "If the setup page is still up after this, its Finish later (or Esc) switches Apply automatically, Mark sales sold from the game and Give +rep by itself off again, and says so: turn them on afterwards on Orders or in Settings, Trades.";
+/**
+ * Step 3's line on a first start: the setup page's Finish later switches three of these off again
+ * (core/gettingIn.ts `leaveSetup`). Named by its heading, "Getting set up" (App.svelte): a new
+ * player hasn't seen it yet, as it waits behind the setup or doesn't show at all.
+ */
+export const FINISH_LATER_LINE = "If MyOrbiter shows its Getting set up page (TennoScope's steps) after this setup, that page's Finish later (or Esc) switches Apply automatically, Mark sales sold from the game and Give +rep by itself off again, and says so: turn them on afterwards on Orders or in Settings, Trades.";

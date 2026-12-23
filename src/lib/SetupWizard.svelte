@@ -121,7 +121,7 @@
       {/if}
     {:else if step === "auto"}
       <p class="prose">{autoIntro(console)}</p>
-      {#if !rerun}<p class="dim small">{FINISH_LATER_LINE}</p>{/if}
+      {#if !noTennoScope}{#if !rerun}<p class="dim small">{FINISH_LATER_LINE}</p>{/if}{/if}
       <div class="switches">
         <Switch name="setup.auto-check" title={autoTitle.autoCheck} bind:on={() => autoOn(settings.market, "autoCheck"), (v) => setAuto(settings.market, "autoCheck", v)} label="Check my prices on a timer (Check automatically)">{autoCheckShort(settings.market.every)}</Switch>
         <Switch name="setup.auto-reprice" title={autoApplyLine(console)} bind:on={() => autoOn(settings.market, "auto"), (v) => setAuto(settings.market, "auto", v)} label="Change my prices on warframe.market by itself (Apply automatically)">{autoApplyShort(console)}</Switch>

@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { defaultMarketSettings } from "../src/lib/backend";
-import { autoIntro, autoKeys, defaultsTitle, autoOn, defaultsNotice, marketTitles, setAuto, signInState, switchedOffBy, useDefaults, type SignInState } from "../src/lib/core/setupWizard";
+import { FINISH_LATER_LINE, autoIntro, autoKeys, defaultsTitle, autoOn, defaultsNotice, marketTitles, setAuto, signInState, switchedOffBy, useDefaults, type SignInState } from "../src/lib/core/setupWizard";
 
 const root = join(import.meta.dirname, "..");
 const src = (f: string) => readFileSync(join(root, f), "utf8");
@@ -110,4 +110,14 @@ test("Use defaults' tooltip on steps 1 and 4 names Full mode and TennoScope's st
   // The dialog asks with its own platform: noTennoScope is a console or macOS.
   assert.match(wizard, /title=\{step === "market" \? titles\.defaults : defaultsTitle\(step, noTennoScope\)\}/);
   assert.match(wizard, /const noTennoScope = \$derived\(console \|\| mac\);/);
+});
+
+test("step 3's first-start line names the setup page by the heading the player sees, and only where that page can show", () => {
+  assert.doesNotMatch(FINISH_LATER_LINE, /^If the setup page/);
+  assert.match(FINISH_LATER_LINE, /^If MyOrbiter shows its Getting set up page \(TennoScope's steps\) after this setup, that page's Finish later \(or Esc\) switches/);
+  const app = src("src/App.svelte");
+  assert.match(app, /<h2 class="mark">Getting set up/);
+  // That page never shows on a console or macOS, so neither does the line.
+  assert.match(app, /const setupShown = \$derived\(!model && notYet && !noTennoScope\);/);
+  assert.match(wizard, /\{#if !noTennoScope\}\{#if !rerun\}<p class="dim small">\{FINISH_LATER_LINE\}<\/p>\{\/if\}\{\/if\}/);
 });
