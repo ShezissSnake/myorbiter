@@ -342,6 +342,19 @@ export function switchOffer(outcome: CheckOutcome | null, current: Channel, runn
 }
 
 /**
+ * Check now's tooltip while the channel isn't settled behind a proxy set that MyOrbiter can't use
+ * (`proxy`, its reason): the reads that settle it are never sent (updates.rs, `first_read_stopped`),
+ * so the check ends at once. `through`: the variable whose proxy the update check of a chosen
+ * channel goes through, when there is one (as in `unsettledWords`); only then is picking named.
+ * `unreadable`: the saved settings couldn't be read at this start, so, as in `unsettledWords`, no
+ * "yet" (their channel isn't known, and a channel chosen now lasts until a restart).
+ */
+export function stoppedCheckWords(proxy: string, through: string | null = null, unreadable = false): string {
+  const pick = through ? ` Pick a channel instead: the check of a chosen channel goes through the proxy in ${through}.` : "";
+  return `No channel is chosen${unreadable ? "" : " yet"}, and MyOrbiter can't read the channels' files on GitHub through the proxy set, so a check now ends at once and sends nothing. ${proxy}${pick}`;
+}
+
+/**
  * What Settings, Updates says while a new install hasn't settled its channel: which channel is
  * shown, and that MyOrbiter is still finding out. `failed`: its last try settled nothing, whether
  * no channel answered or every channel answered without this build or a newer one; the words are

@@ -23,7 +23,7 @@
 // and the app's log has the details (updates.rs).
 import { tick } from "svelte";
 import { beforeUpdating, flushSettings, logLine, settingsMovedAside, settingsUnreadable, stayed, updater, type UpdateCheck, type UpdateInfo } from "./backend";
-import { buildCounts, CHANNEL_LABEL, checkDue, checkHeadline, checkLine, emptyWords, followOrder, followStep, followWhy, installChecks, installInstalls, NEAREST, newInstallStep, newInstallWhy, noticeShows, releaseBuild, SCHEDULE_TICK, settleChannel, settlesByAsking, START_WAIT, switchOffer, unsettledWords, versionLine, type Channel, type ChannelAnswer, type CheckOutcome, type UpdateSettings } from "./core/updates";
+import { buildCounts, CHANNEL_LABEL, checkDue, checkHeadline, checkLine, emptyWords, followOrder, followStep, followWhy, installChecks, installInstalls, NEAREST, newInstallStep, newInstallWhy, noticeShows, releaseBuild, SCHEDULE_TICK, settleChannel, settlesByAsking, START_WAIT, stoppedCheckWords, switchOffer, unsettledWords, versionLine, type Channel, type ChannelAnswer, type CheckOutcome, type UpdateSettings } from "./core/updates";
 import { Job, JobError } from "./job.svelte";
 import { whenIdle } from "./pane.svelte";
 import { afterPaint } from "./ui/soon";
@@ -392,6 +392,24 @@ export class Updates {
     const i = this.info;
     if (!u || u.picked || !i || !settlesByAsking(i.version, installChecks(i.install))) return null;
     return unsettledWords(u.channel, this.outcome?.kind === "failed", settingsUnreadable(), proxy.problem, proxy.through);
+  }
+
+  /**
+   * Check now's tooltip while the channel isn't settled behind a proxy set that MyOrbiter can't
+   * use (`stoppedCheckWords`): the check ends at once then. Null otherwise: the buttons' own words.
+   */
+  get stoppedCheck(): string | null {
+    return this.unsettled && proxy.problem ? stoppedCheckWords(proxy.problem, proxy.through, settingsUnreadable()) : null;
+  }
+
+  /**
+   * Whether the reads of GitHub alone (`askFirst`: a new install's settling, and a following
+   * channel's reads of the more stable channels) are stopped unsent, behind a proxy set that
+   * MyOrbiter can't use (updates.rs, `first_read_stopped`). A following channel's check then reads
+   * its own channel alone, so Check now's words don't promise the more stable channels.
+   */
+  get firstReadsStopped(): boolean {
+    return !!proxy.problem;
   }
 
   /** The channel follows the most stable build (settled by MyOrbiter, or Follow turned on). */

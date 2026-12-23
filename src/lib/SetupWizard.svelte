@@ -3,8 +3,8 @@
   // first start it follows the first start's question (FirstRun.svelte, its step 1); from Settings,
   // Run setup again, it starts at step 1. Every control here is the setting itself, with the words
   // Settings and Orders give it, changed only by a click on it: nothing is chosen for the player,
-  // no automatic action is turned on, and nothing is sent to warframe.market but the sign-in the
-  // player asks for (the same one as Orders'). Esc, or Close, leaves it as it stands.
+  // no automatic action is turned on, and the one thing it sends to warframe.market is the sign-in
+  // the player asks for (the same one as Orders'). Esc, or Close, leaves it as it stands.
   import { scrim } from "./ui/scrim";
   import { trap } from "./ui/trap";
   import { opens, shade } from "./motion";
@@ -21,7 +21,7 @@
   import { AUTO_CHECK_LINE, AUTO_REP_LINE, AUTO_REP_SHORT, AUTO_TRADES_LINE, AUTO_TRADES_SHORT, LAST_COPY_LINE, autoApplyLine, autoApplyShort, autoCheckShort, lastCopyShort } from "./core/automation";
   import { desktopLine, toastsLine } from "./notices";
   import { hideMinutesOf } from "./core/lastCopy";
-  import { ACCOUNT_LINE, DEFAULTS_TITLE, FINISH_LATER_LINE, LAUNCH_LINE, STEP_TITLE, autoOn, nextOf, prevOf, setAuto, stepWords, switchedOffBy, useDefaults, type AutoKey, type WizardStep } from "./core/setupWizard";
+  import { ACCOUNT_LINE, FINISH_LATER_LINE, LAUNCH_LINE, defaultsTitle, offSaid, STEP_TITLE, autoIntro, autoOn, marketTitles, signInState, nextOf, prevOf, setAuto, stepWords, switchedOffBy, useDefaults, type AutoKey, type WizardStep } from "./core/setupWizard";
 
   let {
     settings = $bindable(),
@@ -47,8 +47,12 @@
     if (to) step = to;
     else onclose();
   }
+  /** On a run again, what Use defaults on step 3 switched off, said on step 4 while it stays off: the app's pop-up of it waits behind the setup's shade. */
+  let saidOff = $state<AutoKey[]>([]);
+  const said = $derived(offSaid(saidOff, settings.market));
   function defaults() {
-    // On a run again from Settings, what was on before the setup: said and logged once it is off.
+    // On a run again from Settings, what was on before the setup: said here, and logged and kept under the bell once it is off.
+    if (step === "auto") saidOff = rerun ? switchedOffBy(step, settings.market) : [];
     const off = switchedOffBy(step, settings.market);
     useDefaults(step, settings.market);
     if (rerun && off.length) onswitchedoff(off);
@@ -64,6 +68,8 @@
   const signError = $derived(mkt.errorOf(how === "password" ? "Signing in" : "Checking token"));
   /** A sign-in kept from before, read from the keyring at start: until then, no form to sign in again over it. */
   const known = $derived(mkt.account != null || !!mkt.error);
+  /** The sign-in as it stands, for step 2's tooltips: only with none is it said that none is sent. */
+  const titles = $derived(marketTitles(signInState({ known, linked: mkt.linked, kept: !!mkt.account?.linked, sending: mkt.op === "Signing in" || mkt.op === "Checking token" })));
 
   /** The forward button's words: Later until signed in on step 2, Done on the last. */
   const forward = $derived(step === "market" && !mkt.linked ? "Later" : next ? "Next" : "Done");
@@ -119,8 +125,8 @@
         {#if signError}<p class="small err" role="status">{signError}</p>{/if}
       {/if}
     {:else if step === "auto"}
-      <p class="prose">Each of these acts on warframe.market by itself while MyOrbiter is open. Every one is off for a new install and stays off until you turn it on: here, on Orders or in Settings, Trades.</p>
-      {#if !rerun}<p class="dim small">{FINISH_LATER_LINE}</p>{/if}
+      <p class="prose">{autoIntro(console)}</p>
+      {#if !noTennoScope}{#if !rerun}<p class="dim small">{FINISH_LATER_LINE}</p>{/if}{/if}
       <div class="switches">
         <Switch name="setup.auto-check" title={autoTitle.autoCheck} bind:on={() => autoOn(settings.market, "autoCheck"), (v) => setAuto(settings.market, "autoCheck", v)} label="Check my prices on a timer (Check automatically)">{autoCheckShort(settings.market.every)}</Switch>
         <Switch name="setup.auto-reprice" title={autoApplyLine(console)} bind:on={() => autoOn(settings.market, "auto"), (v) => setAuto(settings.market, "auto", v)} label="Change my prices on warframe.market by itself (Apply automatically)">{autoApplyShort(console)}</Switch>
@@ -131,6 +137,7 @@
         {/if}
       </div>
     {:else}
+      {#if said}<p class="prose small" role="status" data-field="setup.switched-off">{said}</p>{/if}
       <div class="field">
         <Seg label="Update channel" value={settings.updates.channel} options={CHANNELS.map((c) => ({ ...c }))} manual onchange={(c) => updates.setChannel(c)} />
         <p class="dim small">{CHANNELS.find((c) => c.v === settings.updates.channel)?.title}. {updates.unsettled ?? "MyOrbiter looks for a newer build when it starts and every 6 hours, and installs nothing without your click."} The rest is in Settings, Updates.</p>
@@ -144,10 +151,10 @@
     {/if}
 
     <footer>
-      <button type="button" class="link quiet" data-field="setup.defaults" title={DEFAULTS_TITLE[step]} onclick={defaults}>Use defaults</button>
+      <button type="button" class="link quiet" data-field="setup.defaults" title={step === "market" ? titles.defaults : defaultsTitle(step, noTennoScope)} onclick={defaults}>Use defaults</button>
       <span class="grow"></span>
       {#if back}<button type="button" data-field="setup.back-step" onclick={() => go(back)}>Back</button>{/if}
-      <button type="button" class="stamp" class:gold={!next} data-field="setup.next" title={step === "market" && !mkt.linked ? "Sign in later, on Orders: nothing is sent to warframe.market" : next ? "Keep this step as it is and go on" : "Finish the setup"} onclick={() => go(next)}>{forward}</button>
+      <button type="button" class="stamp" class:gold={!next} data-field="setup.next" title={step === "market" ? titles.next : next ? "Keep this step as it is and go on" : "Finish the setup"} onclick={() => go(next)}>{forward}</button>
     </footer>
   </div>
 </div>
