@@ -147,6 +147,7 @@ test("an inventory read that can't tell which riven was sold closes nothing", as
     ["no model", { model: null, rivens: null }],
     ["never read", read([], null, null)],
     ["read after the trade: a revealed one sold is gone from it", read([unrevealed("Rifle", 5)], [], AT + 5)],
+    ["read over 3 hours before the trade: one may have been revealed or bought since", read([unrevealed("Rifle", 5)], [], AT - 3 * 3600 - 1)],
     ["read at an unknown time", read([unrevealed("Rifle", 5)], [], null)],
     ["the unveiled ones aren't known", read([unrevealed("Rifle", 5), others("Rifle", 1)], null)],
     ["fewer unrevealed ones held than sold", read([unrevealed("Rifle", 1)])],
@@ -159,6 +160,22 @@ test("an inventory read that can't tell which riven was sold closes nothing", as
   }
   // A trade the log gives no time can't be placed before or after the read.
   assert.deepEqual((await mark({ ...trade([line("Rifle Riven Mod")], 30), at: null }, [order("o", "Rifle", 30)])).sent, []);
+});
+
+test("an inventory read of exactly 3 hours before the trade still says which riven was sold", async () => {
+  assert.deepEqual((await mark(trade([line("Rifle Riven Mod")], 30), [order("o", "Rifle", 30)], [], read([unrevealed("Rifle", 5)], [], AT - 3 * 3600))).sent, [["o", 1]]);
+});
+
+test("not sure which riven was sold: the notification says Sold asks for ten minutes only, and what to do after", async () => {
+  const t = trade([line("Rifle Riven Mod")], 30);
+  const r = await mark(t, [order("o", "Rifle", 30)], [], read([unrevealed("Rifle", 5), others("Rifle", 1)]));
+  const asks = (minutes: number) => soldAfterUnmarked({ id: "o", name: "Rifle Riven Mod (Veiled)", rank: null, subtype: "unrevealed" }, r.sales, [], AT * 1000 + 5000 + minutes * 60_000);
+  assert.equal(asks(9)?.count, 1);
+  assert.equal(asks(10), null, "after ten minutes Sold asks nothing and would log it again");
+  const { body } = saleNotice(t, r.lines);
+  assert.match(body, /not marked sold/);
+  assert.match(body, /Sold on it in Orders in the next ten minutes asks whether it is this sale/);
+  assert.match(body, /After that, lower or remove the listing instead: Sold would log the sale a second time/);
 });
 
 test("which variant was sold isn't in the log: with the revealed one listed nothing is closed, and the player is told", async () => {

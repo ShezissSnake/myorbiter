@@ -1,6 +1,7 @@
 // Trades read from EE.log, turned into sales: you gave items and got only platinum back. Each item
 // is matched to your warframe.market listing for it, so MyOrbiter can mark that listing sold.
 import { findItem, type MarketIndex, type MarketItem, type MyOrder } from "./market";
+import { MAX_INVENTORY_AGE_MS } from "./listGuard";
 import { baseId, eraOfName, gearSetParts, type Model } from "./model";
 import { imprintSale, type ImprintNaming, type ImprintRaw } from "./imprints";
 import type { RivenRaw } from "./rivens";
@@ -112,10 +113,12 @@ export function salesFromTrade(t: Trade, orders: MyOrder[], index: MarketIndex, 
  * unrevealed ones of the kind and no revealed one. Unrevealed ones are held under
  * `/Randomized/Raw…`; revealed and unveiled ones share the kind's other `/Randomized/` path, so the
  * copies there beyond the unveiled ones (`rivens`) are revealed. A read from after the trade no
- * longer holds the copy sold, so it can't tell. One revealed or got since the read isn't seen.
+ * longer holds the copy sold, so it can't tell, and one more than three hours older than the trade
+ * proves nothing (MAX_INVENTORY_AGE_MS). One revealed or got between the read and the trade isn't
+ * seen.
  */
 export function surelyUnrevealed(marketName: string, count: number, at: number | null, m: Model | null, rivens: RivenRaw[] | null): boolean {
-  if (!m?.observedAt || !at || +m.observedAt >= at * 1000) return false;
+  if (!m?.observedAt || !at || +m.observedAt >= at * 1000 || at * 1000 - +m.observedAt > MAX_INVENTORY_AGE_MS) return false;
   const rows = (m.inventoryByName.get(marketName.replace(/ \(Veiled\)$/i, "")) ?? []).filter((r) => r.item_id.includes("/Randomized/"));
   const isRaw = (r: { item_id: string }) => r.item_id.includes("/Randomized/Raw");
   const copies = (list: typeof rows) => list.reduce((n, r) => n + r.quantity, 0);
