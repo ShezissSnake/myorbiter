@@ -331,7 +331,7 @@ pub fn read_list(html: &str) -> Vec<Value> {
 pub const UNREADABLE_LIST: &str = "the page didn't look like a list of builds; Nox's Frame may have changed it";
 
 /// Why a kept list with builds is shown when the page now reads as none (see `cached_or_fetch`).
-pub const EMPTIED_LIST: &str = "the page listed no builds this time; the list kept from before is shown";
+pub const EMPTIED_LIST: &str = "the page listed no builds this time";
 
 /// An item's builds from its list page (`read_list`), or an error when the page isn't one
 /// MyOrbiter can read (see `UNREADABLE_LIST`).
