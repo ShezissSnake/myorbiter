@@ -206,14 +206,15 @@ pub fn clear_partials(new: &Path) {
     }
 }
 
-/// Writes what `run` did to the app's log: one line per folder copied or failed, none otherwise.
+/// Writes what `run` did to the app's log: one line per folder copied, left as it is or failed,
+/// none otherwise.
 pub fn log_outcome() {
     for (old, new, r) in OUTCOME.get().map(Vec::as_slice).unwrap_or(&[]) {
         match r {
             Ok(Moved::Copied) => log::info!(target: "myorbiter::app", "copied {} to {} (the folder before the rename stays as it was)", old.display(), new.display()),
             Ok(Moved::CopiedSettingAside(aside)) => log::info!(target: "myorbiter::app", "copied {} to {} (the folder before the rename stays as it was); what a start after an earlier failed copy wrote there is kept in {}", old.display(), new.display(), aside.display()),
             Ok(Moved::Skipped) => {}
-            Ok(Moved::LeftInUse) => log::warn!(target: "myorbiter::app", "copied nothing from {} to {}: the new folder was written after the last change to the old one, so it is left as it is (both folders stay as they were)", old.display(), new.display()),
+            Ok(Moved::LeftInUse) => log::warn!(target: "myorbiter::app", "copied nothing from {} to {}: the new folder was written at or after the last change to the old one (or its times can't all be read), so it is left as it is and the old one isn't copied over it (both folders stay as they were)", old.display(), new.display()),
             Err(e) => log::warn!(target: "myorbiter::app", "copying {} to {} failed: {e}; the next start tries again", old.display(), new.display()),
         }
     }
