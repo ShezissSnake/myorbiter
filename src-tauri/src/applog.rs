@@ -23,6 +23,11 @@ use std::time::{SystemTime, UNIX_EPOCH};
 pub const FILE: &str = "myorbiter.log";
 pub const OLD_FILE: &str = "myorbiter.1.log";
 const MAX_BYTES: u64 = 2 * 1024 * 1024;
+/// The most characters of a page's message that are written, and of a line that a report reads.
+const LINE_CHARS: usize = 2000;
+/// What follows a text cut at that limit: its end may be the first part of a name or an address,
+/// which a report then leaves out (CUT_MARK in src/lib/core/bugReport.ts, the same words).
+const CUT_MARK: &str = " [cut]";
 
 struct Sink {
     path: PathBuf,
@@ -147,7 +152,7 @@ pub fn from_ui(level: &str, area: &str, message: &str) {
     };
     // One line in the log, whatever the page sent: a line break or other control character would
     // let it write lines that look like MyOrbiter's own (and those go into bug reports).
-    let message = one_line(&message.chars().take(2000).collect::<String>());
+    let message = page_message(message);
     let now = now();
     let repeats = {
         let mut last = LOGGER.last_ui.lock().unwrap_or_else(|e| e.into_inner());
@@ -213,6 +218,19 @@ fn private(line: &str) -> String {
         Some(h) => tilde(&line, h),
         None => line,
     }
+}
+
+/// `s`, or its first `LINE_CHARS` characters and `CUT_MARK` when it has more.
+fn cut_at_limit(s: &str) -> String {
+    match s.char_indices().nth(LINE_CHARS) {
+        Some((end, _)) => format!("{}{CUT_MARK}", &s[..end]),
+        None => s.to_string(),
+    }
+}
+
+/// A page's message as it is logged: cut at the limit, on one line.
+fn page_message(message: &str) -> String {
+    one_line(&cut_at_limit(message))
 }
 
 /// `private`, as the one line a message is written as, whatever outside text is in it (a site's
@@ -822,7 +840,7 @@ fn tail_in(dir: &Path, lines: usize) -> Vec<String> {
         out = older;
     }
     let skip = out.len().saturating_sub(lines);
-    out.into_iter().skip(skip).map(|l| private(&l.chars().take(2000).collect::<String>())).collect()
+    out.into_iter().skip(skip).map(|l| private(&cut_at_limit(&l))).collect()
 }
 
 #[cfg(test)]
@@ -1188,6 +1206,35 @@ mod tests {
         assert_eq!(tail_in(&dir, 3), ["old 3", "new 1", "new 2 token=[redacted]"]);
         assert_eq!(tail_in(&dir, 1), ["new 2 token=[redacted]"]);
         assert_eq!(tail_in(&dir, 50).len(), 5);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_line_cut_at_its_limit_says_so_as_written_and_as_read() {
+        // A page's message, as `from_ui` writes it.
+        assert_eq!(cut_at_limit(&"é".repeat(LINE_CHARS)), "é".repeat(LINE_CHARS), "whole: no mark");
+        assert_eq!(cut_at_limit(&"é".repeat(LINE_CHARS + 1)), format!("{}{CUT_MARK}", "é".repeat(LINE_CHARS)));
+        assert_eq!(page_message(&"a\n".repeat(LINE_CHARS)), format!("{}{CUT_MARK}", "a ".repeat(LINE_CHARS / 2)));
+        // Written, it carries the log's own start before it, and is read back cut and marked once.
+        let dir = std::env::temp_dir().join(format!("myorbiter-log-cut-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let value = "Example Seller 77";
+        for kept in 0..=value.len() {
+            let long = format!("{}{value} and more", "x ".repeat(LINE_CHARS)[..LINE_CHARS - kept].to_string());
+            fs::write(dir.join(FILE), format!("[ui][ERROR] {}\n{long}\nshort\n", page_message(&long))).unwrap();
+            let read = tail_in(&dir, 3);
+            for line in &read[..2] {
+                assert!(line.ends_with(CUT_MARK) && line.matches(CUT_MARK).count() == 1, "{kept}: {line:?}");
+                assert_eq!(line.chars().count(), LINE_CHARS + CUT_MARK.len());
+            }
+            assert_eq!(read[2], "short");
+        }
+        // One hiding made shorter as it was written still says it was cut.
+        let written = private_line(&page_message(&format!("?token={} by {value} and more", "a".repeat(LINE_CHARS - 20))));
+        assert!(written.starts_with("?token=[redacted] by") && written.ends_with(CUT_MARK), "{written:?}");
+        fs::write(dir.join(FILE), &written).unwrap();
+        assert_eq!(tail_in(&dir, 1), [written]);
         let _ = fs::remove_dir_all(&dir);
     }
 

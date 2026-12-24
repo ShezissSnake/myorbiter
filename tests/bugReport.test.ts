@@ -5,7 +5,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { buildReport, cleanUserText, detailsText, FIELDS, FORM_ONLY, issueText, NEW_ISSUE, newIssuePage, reportMarkdown, SECTIONS, TEMPLATE, LOG_LINES, type ReportDetails } from "../src/lib/core/bugReport";
+import { boxLength, buildReport, cleanUserText, CUT_MARK, detailsText, FIELDS, FORM_ONLY, issueText, NEW_ISSUE, newIssuePage, reportMarkdown, SECTIONS, TEMPLATE, LOG_LINES, MAX, type ReportDetails } from "../src/lib/core/bugReport";
 import * as redaction from "../src/lib/core/redact";
 import { hideNames, redact } from "../src/lib/core/redact";
 import { openable } from "../src/lib/core/links";
@@ -708,6 +708,68 @@ test("private parts are hidden before a text is shortened: one that crosses the 
   // What hiding makes shorter leaves room for the words after it, themselves cleaned.
   const long = report({ log: [`${"0123456789abcdef01234567 ".repeat(20)}then BuyerExample left`] }).log[0];
   assert.equal(long, `${"[id] ".repeat(20)}then [player] left`);
+});
+
+/** Values as they may stand where a long text is cut, one with spaces among them, and what of each
+ *  must never show. `Kestrel` is known to no list: only the words after it tell it for a name. */
+const CUT_VALUES: [string, RegExp][] = [
+  ["0123456789abcdef01234567", /0123/],
+  ["example.name@example.com", /example\./i],
+  ["ExamplePlayer", /ExampleP/],
+  ["Example Seller 77", /Example/],
+  ["203.0.113.77", /203/],
+  ["/home/Orren Taskwell/x", /Orren|Taskwell/],
+  ["Kestrel whispered you", /Kestrel/],
+];
+const CUT_NAMES = { self: ["ExamplePlayer"], others: ["Example Seller 77"] };
+
+test("a log line cut at 2,000 characters: what the cut left of a private value isn't shown, however short hiding makes the line", () => {
+  // As applog.rs gives it: cut, then marked. The log's mark and the one read here are the same.
+  const mark = /^const CUT_MARK: &str = "([^"]+)";$/m.exec(readFileSync("src-tauri/src/applog.rs", "utf8"))?.[1];
+  assert.equal(mark, CUT_MARK);
+  const line = (l: string) => buildReport({ what: "x", steps: "", expected: "" }, details([l]), CUT_NAMES).details!.log[0];
+  const start = "[2026-11-04][10:00:10][ui][ERROR] couldn't read the code ";
+  for (const [value, gone] of CUT_VALUES)
+    for (let kept = 0; kept <= value.length; kept++) {
+      const run = "a1".repeat(1000).slice(0, 2000 - start.length - " sent by ".length - kept);
+      const cut = `${start}${run} sent by ${value.slice(0, kept)}`;
+      assert.equal(cut.length, 2000);
+      const out = line(cut + CUT_MARK);
+      assert.doesNotMatch(out, gone, `${value}, ${kept} characters before the cut`);
+      assert.ok(out.startsWith(`${start}[id]`), out);
+      // Shortened by its blanks alone, with no mark in it.
+      const blanks = `${"ok ".repeat(150)}${" ".repeat(1400)}${value.slice(0, kept)}`;
+      assert.doesNotMatch(line(blanks + CUT_MARK), gone, `${value}, ${kept} characters, after blanks`);
+    }
+  // A cut line hiding doesn't shorten gives its 400 characters, and a whole one keeps its end.
+  assert.equal(line("ok ".repeat(660) + CUT_MARK), "ok ".repeat(134).slice(0, 400).trimEnd());
+  assert.equal(line(`${start}${"a1".repeat(900)} and then it stopped`), `${start}[id] and then it stopped`);
+});
+
+test("a full text box: what its limit left of a private value isn't in the report, and it holds more than the report keeps", () => {
+  for (const max of [MAX.what, MAX.expected]) {
+    const room = boxLength(max);
+    assert.ok(room > max);
+    for (const [value, gone] of CUT_VALUES)
+      for (let kept = 0; kept <= value.length; kept++) {
+        // Pasted text the box cut at its limit: with little to hide in it, and with one long id.
+        for (const before of ["ok ".repeat(room), `It broke ${"a1".repeat(room)}`]) {
+          const pasted = `${before.slice(0, room - kept - 1)} ${value.slice(0, kept)}`;
+          assert.equal(pasted.length, room);
+          const out = cleanUserText(pasted, max, CUT_NAMES);
+          assert.doesNotMatch(out, gone, `${value}, ${kept} characters before the box's limit`);
+          assert.ok(out.length <= max && out.startsWith(before.slice(0, 2)), "the rest stays");
+        }
+      }
+  }
+  // A text the report keeps whole is kept whole, to its last word.
+  assert.equal(cleanUserText(`${"ok ".repeat(1330)}the end`, MAX.what), `${"ok ".repeat(1330)}the end`);
+  // The boxes are given that room, and say when the report can't keep all of it.
+  const ui = readFileSync("src/lib/ui/BugReport.svelte", "utf8");
+  for (const field of ["what", "steps", "expected"]) {
+    assert.match(ui, new RegExp(`<textarea [^>]*bind:value=\\{d\\.${field}\\}[^>]* maxlength=\\{boxLength\\(MAX\\.${field}\\)\\}`), field);
+    assert.match(ui, new RegExp(`@render tooLong\\(d\\.${field}, MAX\\.${field}\\)`), field);
+  }
 });
 
 test("Copy report: the form's sections in Markdown, the details in a text block", () => {

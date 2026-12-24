@@ -548,8 +548,15 @@ stands whole, an everyday word in it too (`Deck Name left the Steam Deck` become
 `[user] left the Steam Deck`). Not hidden: the name with its accents written in another of
 Unicode's forms (a letter and a combining accent for one accented letter), in a case some languages
 fold their own way (Turkish `İ` and `ı`), glued to a longer word in letters, digits or `_`
-(Chinese and Japanese characters included), written with its own letters percent-encoded (`Orr%C3%A9n` for `Orrén`, `O%27Brien` for `O'Brien`, which stay as they are, whether the name is known or not), or cut short where a log line is cut at its length limit.
-That limit is the log's own: the report hides what is private in a line first and shortens it after.
+(Chinese and Japanese characters included), written with its own letters percent-encoded (`Orr%C3%A9n` for `Orrén`, `O%27Brien` for `O'Brien`, which stay as they are, whether the name is known or not), or cut short before it reached the log (below).
+The report hides what is private in a text first and shortens it after. Two limits come before that:
+the log cuts a line at 2,000 characters and writes `[cut]` after it, and a text box takes 512
+characters more than the report keeps of it. Of a line so marked, and of a text more than 256
+characters over what the report keeps, the report leaves out the last 256 characters once they are
+hidden, or only what follows the first mark in them, so no name, id or address cut in two there
+stays. Shorter cuts are not marked: a notification's text (its first line, at 200 characters) and
+warframe.market's words for an error (at 300) are cut as they are logged, and the first part of a
+name, an id or an address cut in two there can stay.
 When MyOrbiter hasn't seen your home folder (the game log and TennoScope's folder are not under it,
 as when TennoScope's folder is set elsewhere, or MyOrbiter runs in a browser, and the report writes
 none), your user name is hidden only where the path rule hides a user name. MyOrbiter's own log
@@ -729,7 +736,7 @@ by you, and offers it to the desktop again the next time *Allow screen capture* 
   password, passwd, secret, cookie, session, nonce or jwt; and a Discord webhook address, its
   slashes escaped (`\/`) or not (the lines that say you confirmed or turned down a webhook don't
   give its id number). A secret written another way (`password: x` in plain text, a key such as `api_key`,
-  another site's webhook address) isn't caught (nothing MyOrbiter writes there is meant to hold one, though another player's chat line in a notification can), and your home folder is written `~`. A line break or another control character in a message is written as a space, so one message is one line of the log. Nothing else in a path is replaced in the log: a folder outside your home that is named after you, as a drive mounted at `/run/media/<your name>/Games`, keeps your user name there (a bug report made in the app hides it). Its last lines leave your PC only in a bug report you paste into
+  another site's webhook address) isn't caught (nothing MyOrbiter writes there is meant to hold one, though another player's chat line in a notification can), and your home folder is written `~`. A line break or another control character in a message is written as a space, so one message is one line of the log; an error from the window is cut at 2,000 characters, with `[cut]` after it. Nothing else in a path is replaced in the log: a folder outside your home that is named after you, as a drive mounted at `/run/media/<your name>/Games`, keeps your user name there (a bug report made in the app hides it). Its last lines leave your PC only in a bug report you paste into
   GitHub (or copy and send another way).
 - Record timings (Settings, Logs; off unless you turn it on) writes how long clicks, page switches, opening and closing panels, scrolling, frames and MyOrbiter's own work take into that log each minute, and Copy timing report saves a `timings-<date>.txt` beside it (the ten newest kept): numbers, MyOrbiter's version, the system and its architecture, the web view's version, how frames reach the window (the rendering line) and the graphics card's maker, never a name or a price; it sends nothing.
 - Copy diagnostics (Settings, Developer options) puts a short text on the clipboard at your click
