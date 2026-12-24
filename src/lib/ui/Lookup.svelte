@@ -7,7 +7,8 @@
   // details (a modular item's identifying part is also offered on Modular, to plan it); a relic,
   // mod or arcane opens its page searched for it; anything else warframe.market
   // trades opens Browse market searched for it. The best matches first: names
-  // that start with what you typed, then names with a word that does, then the rest.
+  // that start with what you typed, then names with a word that does, then the rest. After them the
+  // pages whose name or line matches, also those hidden from the sidebar.
   import { tick } from "svelte";
   import { splitRelicName, type Model } from "../core/model";
   import { details } from "../details.svelte";
@@ -16,13 +17,14 @@
   import GameIcon, { eraIcon, kindIcon } from "./GameIcon.svelte";
   import Icon from "./Icon.svelte";
   import { kindSlot } from "../core/kinds";
-  import { lookupHits } from "../core/lookup";
+  import { lookupHits, pageHits } from "../core/lookup";
   import { modularSearchHits } from "../core/modularPlan";
   import { MASTERY_CATEGORIES, masteryCategory } from "../core/views";
   import { trap } from "./trap";
   import { opens, shade } from "../motion";
   import { mkt } from "../marketStore.svelte";
   import { typed } from "../typed.svelte";
+  import { pagesFor, type Page } from "../pages";
 
   // spares: Sell spares' choices, for a match that's on the never-sell list ("Never sold · Sell again").
   let { open = $bindable(false), model, go, spares = null, onsellagain = () => {} }: { open: boolean; model: Model; go: (tab: string) => void; spares?: SparesRules | null; onsellagain?: (ids: string[]) => void } = $props();
@@ -42,6 +44,8 @@
     kind: string;
     image: string | null;
     era?: string;
+    /** A page's own icon and line. */
+    page?: Pick<Page, "icon" | "hint">;
     act: () => void;
   }
 
@@ -100,7 +104,11 @@
     return out;
   });
 
-  const hitsFor = (text: string): Hit[] => lookupHits(all, text);
+  // The pages this platform has, hidden from the sidebar or not.
+  const pages = $derived(pagesFor(mkt.platform !== "pc").map((p) => ({ key: `page|${p.id}`, name: p.label, kind: "Page", image: null, hint: p.hint, page: p, act: page(p.id, {}) })));
+
+  /** The items first, then the pages on top of the items' own limit, so a full list never hides one. */
+  const hitsFor = (text: string): Hit[] => [...lookupHits(all, text), ...pageHits(pages, text)];
   const hits = $derived(hitsFor(typedQuery));
   $effect(() => {
     hits;
@@ -112,11 +120,21 @@
     open = false;
     h.act();
   }
+  /** Where the pointer was last. A list scrolled by the arrow keys under a still pointer isn't a move onto a match. */
+  let pointer = "";
+  function over(e: MouseEvent, i: number) {
+    const now = `${e.screenX},${e.screenY}`;
+    if (now === pointer) return;
+    pointer = now;
+    at = i;
+  }
+
   // Esc anywhere in it closes it, Tab stays inside, and closed the focus goes back (use:trap).
   function key(e: KeyboardEvent) {
     if (e.key === "ArrowDown" || e.key === "ArrowUp") {
       e.preventDefault();
       if (hits.length) at = (at + (e.key === "ArrowDown" ? 1 : -1) + hits.length) % hits.length;
+      void tick().then(() => document.getElementById(`lk-${at}`)?.scrollIntoView({ block: "nearest" }));
     } else if (e.key === "Enter") {
       e.preventDefault();
       // Typed and Enter before the list caught up: the best match for what's in the box.
@@ -129,15 +147,16 @@
   <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
   <div class="scrim" use:scrim={() => (open = false)} in:shade|global out:shade|global>
     <div class="dialog" role="dialog" in:opens|global={{ fade: false }} out:opens|global={{ fade: false }} tabindex="-1" aria-modal="true" aria-label="Find anything" use:trap={{ onescape: () => (open = false) }} onclick={(e) => e.stopPropagation()}>
-      <input bind:this={field} type="search" aria-label="Find an item, part, relic, mod or arcane by name" title="Shows only what matches what you type" placeholder="Find an item, part, relic, mod or arcane…" bind:value={query} onkeydown={key} aria-controls="lookup-hits" aria-activedescendant={hits[at] ? `lk-${at}` : undefined} />
+      <input bind:this={field} type="search" aria-label="Find an item, part, relic, mod, arcane or page by name" title="Shows only what matches what you type" placeholder="Find an item, part, relic, mod, arcane or page…" bind:value={query} onkeydown={key} aria-controls="lookup-hits" aria-activedescendant={hits[at] ? `lk-${at}` : undefined} />
       {#if hits.length}
         <ul id="lookup-hits" role="listbox" aria-label="Matches">
           {#each hits as h, i (h.key)}
-            {@const ns = neverOf(h.name)}
+            {@const ns = h.page ? null : neverOf(h.name)}
             <li id="lk-{i}" role="option" aria-selected={i === at}>
-              <button class="hit" class:on={i === at} onmouseenter={() => (at = i)} onfocus={() => (at = i)} onclick={() => pick(h)}>
-                {#if h.era}<GameIcon name={eraIcon(h.era)} size={24} />{:else}<Thumb file={h.image} size={24} />{/if}
-                <span class="n">{h.name}</span>
+              <button class="hit" class:on={i === at} title={h.page?.hint} onmousemove={(e) => over(e, i)} onfocus={() => (at = i)} onclick={() => pick(h)}>
+                {#if h.page}{#if "game" in h.page.icon}<GameIcon name={h.page.icon.game} size={24} even />{:else}<span class="li"><Icon name={h.page.icon.line} size={18} stroke={1.5} /></span>{/if}{:else if h.era}<GameIcon name={eraIcon(h.era)} size={24} />{:else}<Thumb file={h.image} size={24} />{/if}
+                <span class="n" class:own={h.page}>{h.name}</span>
+                {#if h.page}<span class="h">{h.page.hint}</span>{/if}
                 <span class="k">{#if kindSlot(h.kind)}<span class="ki"><Icon name="kind-{kindSlot(h.kind)}" size={12} stroke={1.4} /></span>{:else if kindIcon(h.kind, h.name)}<GameIcon name={kindIcon(h.kind, h.name)!} size={12} />{/if}{h.kind}</span>
               </button>
               {#if ns && spares}<span class="ns"><NeverSoldTag name={ns.name} held={ns.held} onsellagain={() => onsellagain(ns.held.by.map((b) => b.id))} /></span>{/if}
@@ -147,7 +166,7 @@
       {:else if typedQuery.trim()}
         <p class="dim small">{mkt.items.length ? "Nothing by that name." : "Nothing by that name. warframe.market's item list hasn't loaded yet: anything it trades is on Browse market."}</p>
       {:else}
-        <p class="dim small">Gear opens its details, a prime part its item's, a relic, mod or arcane its page, anything else on warframe.market Browse market. ↑↓ to pick, Enter to open, Esc to close.</p>
+        <p class="dim small">Gear opens its details, a prime part its item's, a relic, mod or arcane its page, anything else on warframe.market Browse market. A page's name, or what it's for, opens the page. ↑↓ to pick, Enter to open, Esc to close.</p>
       {/if}
     </div>
   </div>
@@ -165,6 +184,10 @@
   /* all: unset took the focus ring away: Tab onto a match shows where you are. */
   .hit:focus-visible { outline: 1px solid var(--select); outline-offset: -1px; }
   .n { flex: 1; min-width: 0; color: var(--platinum); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  /* A page: its name whole, and its line in the room left. */
+  .n.own { flex: none; }
+  .h { flex: 1; min-width: 0; font-size: .8rem; color: var(--platinum-deep); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .li { flex: none; display: grid; place-items: center; width: 24px; height: 24px; }
   .k { display: inline-flex; align-items: center; gap: .3rem; font-size: .74rem; color: var(--platinum-deep); white-space: nowrap; }
   .k .ki { display: inline-flex; color: var(--sec); }
   p { margin: .2rem .3rem; }
