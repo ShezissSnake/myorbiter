@@ -317,9 +317,10 @@ test("the timer finds the copies by the market's name too, and follows the marke
   const part = item("part", path, "Example Prime Blueprint", ["prime", "blueprint", "weapon"]);
   const counted = model([inv(path, part.name, "prime_part", 2), inv(ODD, part.name, "blueprint", 1)], [{ uniqueName: path, name: "Blueprint", ducats: 15, itemCount: 1 }]);
   assert.deepEqual(await timed(part, counted, 15), ['update a {"platinum":15}']);
-  // A Prime part that isn't a blueprint, and a blueprint that isn't Prime.
-  const stock = item("stock", `${ODD}Stock`, "Example Prime Stock", ["prime", "component", "weapon"]);
-  assert.deepEqual(await timed(stock, model([inv(stock.gameRef!, stock.name, "prime_part", 2)]), 15), ['update a {"platinum":15}']);
+  // A Prime part the catalog lists, and a blueprint that isn't Prime. (One it can't place, a
+  // blueprint or not, is left: unplacedPrimeParts.test.ts.)
+  const stock = item("stock", `${ODD_ITEM}Stock`, "Example Prime Stock", ["prime", "component", "weapon"]);
+  assert.deepEqual(await timed(stock, model([inv(stock.gameRef!, stock.name, "prime_part", 2)], [{ uniqueName: stock.gameRef, name: "Stock", itemCount: 1 }]), 15), ['update a {"platinum":15}']);
   assert.deepEqual(await timed(ordinary, model([inv(ordinary.gameRef!, "Example Recipe", "blueprint", 2)]), 15), ['update a {"platinum":15}']);
 });
 
