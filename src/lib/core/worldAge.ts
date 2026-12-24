@@ -1,6 +1,7 @@
 // How old the world state shown is, and what it couldn't give: what the fissure boards, Watching
 // and Home say instead of an empty list, and whether it's current enough to announce from.
 import { fissureCounts } from "./board";
+import { checkedWhen } from "./timers";
 import type { Fissure, Live } from "./types";
 
 /** The last world-state read: when it landed (null: none yet), whether the latest read failed, whether one landed since start. */
@@ -133,6 +134,15 @@ export function couldntRead(names: string[]): string {
   const xs = names.map((x, i) => (i === 0 ? x : /^(Alerts|Invasions|Events)$/.test(x) ? x.toLowerCase() : x.replace(/^The /, "the ")));
   const list = xs.length < 2 ? (xs[0] ?? "") : `${xs.slice(0, -1).join(", ")} and ${xs[xs.length - 1]}`;
   return `${list} couldn't be read just now.`;
+}
+
+/**
+ * Home's Needs you with no card and every alert and invasion read: it says "right now" only of a
+ * read made since the app started that hasn't been followed by a failed one.
+ */
+export function quietNeedsNote(read: WorldRead, now: number): string {
+  if (read.error) return read.at == null ? "Nothing new needs you right now." : `Nothing new needed you at the last read (${checkedWhen(read.at, now)}).`;
+  return read.at == null || !read.read ? "Looking for what you need…" : "Nothing new needs you right now.";
 }
 
 /**
