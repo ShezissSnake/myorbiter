@@ -1523,7 +1523,7 @@
       <section class="buys" aria-label="Your riven auctions">
         <div class="hmark"><h2 class="register yours">Your riven auctions</h2><HelpMark part="orders.auctions" /></div>
         <RivenSoldBand bind:list={settings.rivenSold} />
-        <ul>
+        <ul class="auctions">
           {#each auctions as a (a.id)}
             {@const w = weaponOf(a)}
             <li out:leave animate:flip>
@@ -1612,6 +1612,12 @@
   .buys ul { list-style: none; margin: 0; padding: 0; display: grid; gap: .3rem; }
   .buys li { display: flex; align-items: center; gap: .9rem; padding: .35rem .5rem; border: 1px solid var(--rule); }
   .buys li > :global(.named) { flex: 1; }
+  /* In a narrow window the name takes a line of its own: beside the bids, the estimate and its tag it would be squeezed under them. */
+  .buys ul.auctions { container-type: inline-size; }
+  @container (max-width: 52rem) {
+    .auctions li { flex-wrap: wrap; justify-content: flex-end; row-gap: .3rem; }
+    .auctions li > :global(.named) { flex-basis: 100%; }
+  }
   .buys .plat input { width: 5.5rem; }
   .listhead { display: grid; gap: .7rem; margin-top: var(--step); padding-top: .9rem; border-top: 1px solid var(--rule); }
   .lhtop { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .5rem 1.6rem; }
