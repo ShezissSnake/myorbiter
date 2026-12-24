@@ -10,7 +10,7 @@
   import { dropSpots, wishlistRelics } from "../core/wishlist";
   import { placeName } from "../core/describe";
   import { ERAS, type Model } from "../core/model";
-  import { relicRows, unknownRelics, type RelicRow } from "../core/views";
+  import { relicRows, unknownRelics, vaultedLine, type RelicRow } from "../core/views";
   import type { Fissure } from "../core/types";
   import { marketUrl } from "../backend";
   import Browse from "../ui/Browse.svelte";
@@ -91,7 +91,7 @@
     all.filter(
       (r) =>
         (era === "all" || r.era === era) &&
-        (vault === "all" || (vault === "resurgence" ? r.varzia : vault === "vaulted" ? r.vaulted : !r.vaulted)) &&
+        (vault === "all" || (vault === "resurgence" ? r.varzia : vault === "vaulted" ? r.kind === "vaulted" : !r.vaulted)) &&
         (!neededOnly || r.neededCount > 0) &&
         (exactBase && q === exactBase ? r.base === exactBase : matchesNames(q, [r.base, ...r.rewards.map((x) => x.name)], itemNames)),
     ),
@@ -215,7 +215,7 @@
   {:else if r.resurgence}
     <p class="small farm"><span class="register">Get it</span>From Varzia this rotation, for 1 Aya</p>
   {:else if r.vaulted}
-    <p class="small farm dim">Vaulted: it drops nowhere now. Buy it, or wait for Varzia to bring it back.</p>
+    <p class="small farm dim">{vaultedLine(model, r.base)}</p>
   {/if}
   <table class="rewards">
     <thead>
@@ -256,7 +256,7 @@
       <Stat label="Relics" note={filtered ? "Matching the filters" : unknown.length ? `All refinements, with ${unknown.reduce((n, u) => n + u.total, 0)} not in the relic list` : "Across all refinements"}>
         <Count value={rows.reduce((n, r) => n + r.total, 0) + (filtered ? 0 : unknown.reduce((n, u) => n + u.total, 0))} />
       </Stat>
-      <Stat label="Vaulted kinds" tone="gold" note="No new copies drop"><Count value={rows.filter((r) => r.vaulted).length} /></Stat>
+      <Stat label="Vaulted kinds" tone="gold" note="No new copies now"><Count value={rows.filter((r) => r.kind === "vaulted").length} /></Stat>
       <Stat label="With parts you need" note="Worth cracking"><Count value={rows.filter((r) => r.neededCount).length} /></Stat>
     {/snippet}
     {#snippet hero()}<RelicPlate {model} {masteryRank} {era} onera={(e) => (era = era === e ? "all" : e)} />{/snippet}
@@ -306,7 +306,7 @@
     {/each}
   </section>
   {#snippet filters()}
-  <Seg label="Show" bind:value={vault} options={[{ v: "all", label: "All", title: "Every relic you hold" }, { v: "vaulted", label: "Vaulted", title: "Relics that drop nowhere now: no new copies, so they tend to sell for more" }, { v: "farmable", label: "Farmable", title: "Relics that still drop in missions, or that a trader sells" }, { v: "resurgence", label: "Varzia", title: "Relics Varzia sells this rotation (Prime Resurgence), for Aya or Regal Aya" }]} />
+  <Seg label="Show" bind:value={vault} options={[{ v: "all", label: "All", title: "Every relic you hold" }, { v: "vaulted", label: "Vaulted", title: "Relics that drop nowhere now and that no trader sells: no new copies, so they tend to sell for more" }, { v: "farmable", label: "Farmable", title: "Relics that still drop in missions, or that a trader sells" }, { v: "resurgence", label: "Varzia", title: "Relics Varzia sells this rotation (Prime Resurgence), for Aya or Regal Aya" }]} />
   <Chip bind:on={neededOnly} label="Has parts I need" title="Only relics that drop a part for something you haven't built or mastered, or for a weapon made from it (Akbronco Prime takes two Bronco Primes)" />
   <Seg label="Squad" bind:value={advice.squad} options={[{ v: 1, label: "Solo", title: "One crack, your own reward" }, { v: 4, label: "Radshare", title: "Four players crack the same relic and you pick the best of the four rewards" }]} />
   <input type="search" aria-label="Filter relics by name or reward" title="Shows only what matches what you type" placeholder="Relic or reward…" bind:value={query} />

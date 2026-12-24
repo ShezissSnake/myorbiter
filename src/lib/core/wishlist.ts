@@ -39,7 +39,7 @@ export interface WantedPart {
   yours: RelicChance[];
   /** Relics that still drop it but you don't hold, and where to farm them. */
   farm: FarmSpot[];
-  /** Every relic for it is vaulted (and none of yours drop it): buy it, or wait for Varzia. */
+  /** Every relic for it is vaulted (and none of yours drop it): trade for it. */
   vaulted: boolean;
   /** Varzia has a relic for it (one she sells, farmable or not), or the item itself. */
   resurgence: boolean;

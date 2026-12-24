@@ -77,7 +77,7 @@
   const plan = $derived.by(whileShown("planner", () => crackRows(model, settings.maxMissing, settings.squad)));
   /** Every part a relic here can give: typing one whole name finds that part, not longer names containing its words. */
   const itemNames = $derived(nameSet(plan.relics.flatMap((r) => r.hits.map((h) => h.reward))));
-  const crack = $derived(plan.relics.filter((r) => (!vaultedOnly || r.vaulted) && (!openOnly || isOpen(r.base)) && (!wishOnly || forWish.has(r.base)) && matchesNames(q, [r.base, ...r.hits.map((h) => h.reward)], itemNames)));
+  const crack = $derived(plan.relics.filter((r) => (!vaultedOnly || r.kind === "vaulted") && (!openOnly || isOpen(r.base)) && (!wishOnly || forWish.has(r.base)) && matchesNames(q, [r.base, ...r.hits.map((h) => h.reward)], itemNames)));
   /** The gap lists show a few at first: the table above them is the plan. */
   const GAPS_SHOWN = 10;
   let open = $state<Record<string, boolean>>({});
@@ -112,7 +112,7 @@
   const radiant = $derived.by(
     whileShown("planner", () =>
       radiantRows(model, { squad: settings.squad, metric, platPerDucat: settings.platPerDucat }).filter(
-        (r) => r.refinable > 0 && (!vaultedOnly || r.vaulted) && (!openOnly || isOpen(r.base)) && (!wishOnly || forWish.has(r.base)) && matchesNames(q, [r.base, r.rare?.name], itemNames),
+        (r) => r.refinable > 0 && (!vaultedOnly || r.kind === "vaulted") && (!openOnly || isOpen(r.base)) && (!wishOnly || forWish.has(r.base)) && matchesNames(q, [r.base, r.rare?.name], itemNames),
       ),
     ),
   );
@@ -239,7 +239,7 @@
       <Seg bind:value={metric} label="Rank by" options={[{ v: "plat", label: "Platinum", title: "Rank by what a crack is worth in platinum" }, { v: "ducats", label: "Ducats", title: "Rank by the ducats a crack gives" }, { v: "need", label: "Parts I need", title: "Chance of a part you still need: for something you haven't built or mastered, or a weapon made from it (Akbronco Prime takes two Bronco Primes)" }]} />
     {/if}
     <Fold active={(vaultedOnly ? 1 : 0) + (wishOnly ? 1 : 0) + (openOnly ? 1 : 0)} reset={() => { vaultedOnly = false; wishOnly = false; openOnly = false; }}>
-      <Chip bind:on={vaultedOnly} label="Vaulted only" title="Only relics that drop nowhere now" />
+      <Chip bind:on={vaultedOnly} label="Vaulted only" title="Only relics that drop nowhere now and that no trader sells" />
       {#if forWish.size}<Chip bind:on={wishOnly} label="For my wishlist" title={`Only relics you hold that drop a part for something on your wishlist${mode === "sets" ? " (the set counts and lists keep every set)" : ""}`} />{/if}
       {#if fissures && ERAS_SHOWN.some((e) => !openNow[e]?.length)}<Chip bind:on={openOnly} label="Fissure open now" title={`Only relics with a fissure of their era open right now (some eras have none at the moment)${mode === "sets" ? "; the set counts and lists keep every set" : ""}`} />{/if}
     </Fold>

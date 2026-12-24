@@ -156,7 +156,7 @@
     { key: "faster", minor: true, label: "Sells faster", value: faster, align: "right", cell: fasterCell, title: "How many times as often the set sells as its slowest part: selling the parts waits on that one. ×<0.1: less than a tenth as often" },
     { key: "ducats", label: "Ducats", value: (r) => r.ducats, align: "right", cell: ducatCell },
     { key: "trades", minor: true, label: "Sold/day", value: (r) => soldPerDay(r.tradesPerDay), sortValue: (r) => (r.tradesPerDay == null ? null : Math.round(r.tradesPerDay * 10) / 10), align: "right", muted: true, title: "How many of this set warframe.market completes per day: <0.1 less than once in ten days" },
-    { key: "vault", label: "Vault", value: (r) => (r.vaulted ? 1 : 0), cell: vaultCell, align: "center" },
+    { key: "vault", label: "Vault", value: (r) => (r.availability === "vaulted" ? 2 : r.availability === "resurgence" ? 1 : 0), cell: vaultCell, align: "center" },
     { key: "list", label: "", value: () => null, cell: listCell, sortable: false, align: "right" },
   ]);
 
@@ -167,7 +167,7 @@
     { key: "cost", label: "Buy them", value: missingCost, align: "right", cell: costCell, defaultDesc: false },
     { key: "setPrice", label: "Set price", value: (r) => r.setPrice, align: "right", cell: setPriceCell },
     { key: "gain", label: "Finish & sell", value: completeGain, align: "right", cell: gainCell, title: "Set price, minus buying the missing parts, minus what the parts you have would sell for loose. Positive: completing the set and selling it earns more." },
-    { key: "vault", label: "Vault", value: (r) => (r.vaulted ? 1 : 0), cell: vaultCell, align: "center" },
+    { key: "vault", label: "Vault", value: (r) => (r.availability === "vaulted" ? 2 : r.availability === "resurgence" ? 1 : 0), cell: vaultCell, align: "center" },
   ];
 
   const saveCols: Column<SetRow>[] = [
@@ -215,7 +215,7 @@
 {#snippet oddsCell(r: SetRow)}{@const o = easeOf(r).odds}<span class:dim={o < 0.05}>{Math.round(o * 100)}%</span>{/snippet}
 {#snippet buyCell(r: SetRow)}<P v={buyRest(r)} dim />{/snippet}
 {#snippet premiumCell(r: SetRow)}<span class="pos">+{premium(r)}p</span>{/snippet}
-{#snippet vaultCell(r: SetRow)}{#if r.vaulted}<Avail v="vaulted" />{/if}{/snippet}
+{#snippet vaultCell(r: SetRow)}{#if r.availability === "vaulted" || r.availability === "resurgence"}<Avail v={r.availability} />{/if}{/snippet}
 
 {#snippet card(r: SetRow, open: () => void)}
   {@const item = model.catalogByUnique.get(r.unique)}
@@ -243,7 +243,7 @@
     {/if}
     {#snippet foot()}
       {#if r.mastered}<span class="tag good" title="You've mastered it: nothing to keep a set back for">✓ Mastered</span>{:else if r.ownedBuilt}<span class="tag mastery" title="You have it built: not mastered yet">Owned</span>{/if}
-      {#if r.vaulted}<Avail v="vaulted" />{/if}
+      {#if r.availability === "vaulted" || r.availability === "resurgence"}<Avail v={r.availability} />{/if}
       {#if forDucats(r)}<span class="tag ok" title="{forDucats(r)}: MyOrbiter won't put it on sale">for ducats</span>{/if}
       <span class="grow"></span>
       {#if r.prime}<P v={r.ducats} d dim />{/if}
