@@ -1,10 +1,15 @@
 // MyOrbiter's riven price model: what a riven like yours is listed for on warframe.market, worked
-// out from its stats and how good each roll is, its weapon's riven kind, cycles, mastery, rank
-// and polarity, what the weapon's rivens traded for in game last week and what the cheapest 60
+// out from its stats and how good each roll is, its weapon's riven kind, cycles, mastery and
+// polarity, what the weapon's rivens traded for in game last week and what the cheapest 60
 // listed for it ask now. Gradient-boosted trees on the log of the price, trained offline on
 // tens of thousands of listings (scripts/riven-model/train.py) and walked here: a middle guess
 // and a lower and upper quartile. Asking prices, not sales: warframe.market keeps no record of
 // what rivens sold for.
+//
+// Every estimate is for the riven at max rank: a stat grows with the rank, so the numbers of an
+// unranked riven, read as they stand, look like poor rolls. The stats and the rank are both taken
+// to rank 8 before the model reads them (`estimateRiven`, `estimateListed`); the riven's own are
+// left as they are everywhere else.
 import { auctionItemFor, type Riven, type RivenAuction, type RivenMeta, type RivenTrade } from "./rivens";
 
 export interface Trees {
@@ -123,7 +128,11 @@ export function cheap60(prices: (number | null)[]): number | null {
   return ps.length % 2 ? ps[m] : (ps[m - 1] + ps[m]) / 2;
 }
 
-/** The model's guess for one of your rivens, given its weapon's cheapest listed and last week's trades; null when it can't say. */
+/** A riven's max rank. */
+const MAX_RANK = 8;
+/** How many times bigger a stat is at max rank than at `rank` (a stat grows with rank + 1); 1 for a rank no riven has. */
+const toMax = (rank: number) => (rank >= 0 && rank < MAX_RANK ? (MAX_RANK + 1) / (rank + 1) : 1);
+
 /** A riven as warframe.market writes one: its weapon's slug and stats, cycles, mastery, rank and polarity. */
 export interface ListedRiven {
   weapon: string;
@@ -135,8 +144,28 @@ export interface ListedRiven {
 }
 
 /**
- * The model's guess for a riven, given its weapon's cheapest listed and last week's trades; null
- * when it can't say. Last week's trades not read (yet) is null too: "none for this weapon" would
+ * A listing's stats as they would read at max rank. A multiplier (x1.06 to a faction) grows from
+ * x1, the rest from nothing. A number that would come out past anything the model counts
+ * (`cap` times a top roll) was typed at max rank already, whatever rank the listing says: it is
+ * left as typed, or a middling riven would be priced as one nobody can roll.
+ */
+function listedAtMax(model: RivenModel, meta: RivenMeta, rivenType: string, r: ListedRiven): ListedRiven["attributes"] {
+  const k = toMax(r.rank);
+  if (k === 1) return r.attributes;
+  const npos = r.attributes.filter((a) => a.positive).length;
+  const cfg = `${rivenType}|${npos}|${npos < r.attributes.length ? 1 : 0}`;
+  return r.attributes.map((a) => {
+    const from = meta.attributes.find((m) => m.slug === a.url_name)?.unit === "multiply" ? 1 : 0;
+    const value = from + (a.value - from) * k;
+    const ref = model.ref[`${cfg}|${a.url_name}`];
+    const past = a.positive && !!ref && Math.abs(value - from) > model.cap * Math.abs(ref - from);
+    return past ? a : { ...a, value };
+  });
+}
+
+/**
+ * The model's guess for a riven at max rank, given its weapon's cheapest listed and last week's
+ * trades; null when it can't say. Last week's trades not read (yet) is null too: "none for this weapon" would
  * read as a weapon nobody wants.
  */
 export function estimateListed(model: RivenModel | null, meta: RivenMeta | null, trades: RivenTrade[] | null, r: ListedRiven, any: RivenAuction[] | undefined): Estimate | null {
@@ -149,15 +178,19 @@ export function estimateListed(model: RivenModel | null, meta: RivenMeta | null,
   const name = plain(w.name);
   const mine = trades.filter((t) => t.weapon != null && plain(t.weapon) === name);
   const t = mine.find((x) => x.rerolled === r.rerolls > 0) ?? mine.find((x) => x.rerolled !== r.rerolls > 0);
-  return estimate(model, { rivenType: w.rivenType, attributes: r.attributes, rerolls: r.rerolls, mr: r.mr, rank: r.rank, polarity: r.polarity, weeklyMedian: t ? (t.median ?? t.avg) : null, weeklyPop: t?.pop ?? 0, cheap60: c60 });
+  return estimate(model, { rivenType: w.rivenType, attributes: listedAtMax(model, meta, w.rivenType, r), rerolls: r.rerolls, mr: r.mr, rank: MAX_RANK, polarity: r.polarity, weeklyMedian: t ? (t.median ?? t.avg) : null, weeklyPop: t?.pop ?? 0, cheap60: c60 });
 }
 
-/** The same for one of your rivens. */
+/**
+ * The same for one of your rivens. Its stats are taken to max rank from their exact values, before
+ * they are rounded the way warframe.market writes them, so one roll gives one figure at any rank.
+ */
 export function estimateRiven(model: RivenModel | null, meta: RivenMeta | null, trades: RivenTrade[] | null, r: Riven, any: RivenAuction[] | undefined): Estimate | null {
   if (!meta) return null;
-  const made = auctionItemFor(meta, r);
+  const k = toMax(r.rank);
+  const made = auctionItemFor(meta, { ...r, rank: MAX_RANK, stats: r.stats.map((s) => ({ ...s, value: s.value * k })) });
   if ("error" in made) return null;
-  return estimateListed(model, meta, trades, { weapon: made.item.weapon_url_name, attributes: made.item.attributes, rerolls: r.rerolls, mr: r.mastery, rank: r.rank, polarity: made.item.polarity }, any);
+  return estimateListed(model, meta, trades, { weapon: made.item.weapon_url_name, attributes: made.item.attributes, rerolls: r.rerolls, mr: r.mastery, rank: MAX_RANK, polarity: made.item.polarity }, any);
 }
 
 /** A listing against the estimate for a riven like it: its price as a share of the middle guess, and whether it's under the lower quartile. */
