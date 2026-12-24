@@ -54,7 +54,7 @@ test("a window size the run doesn't know, or none after --only, is an error that
   const all = /900x500, 1280x800, 1366x768, 1920x1080, 2560x1440$/;
   for (const args of [["--only", "1280x801"], ["--only", ""], ["--only"], ["--only", "--port", "1470"]]) assert.throws(() => sizesFor(args), { message: all }, args.join(" "));
   // The help check runs at two of the sizes only.
-  assert.throws(() => sizesFor(["--coverage", "--only", "900x500"]), { message: /"900x500".*--coverage.*: 1280x800, 1920x1080$/ });
+  assert.throws(() => sizesFor(["--coverage", "--only", "900x500"]), { message: /--coverage: "900x500"\. Known: 1280x800, 1920x1080$/ });
 });
 
 test("the sweep itself stops on such a size, before it starts anything", () => {
