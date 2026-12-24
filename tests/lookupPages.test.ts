@@ -4,6 +4,7 @@ import "./support/dom";
 import { flush, settle } from "./support/runes";
 import { registerHooks } from "node:module";
 import { test } from "node:test";
+import { readFileSync } from "node:fs";
 import assert from "node:assert/strict";
 import { clientComponentHooks } from "./support/client-component-hooks";
 import type { Element } from "./support/dom";
@@ -99,4 +100,9 @@ test("a console's pages alone are offered on a console", async () => {
   } finally {
     mkt.platform = "pc";
   }
+});
+
+test("the Search button's tooltip says it finds pages too", () => {
+  const app = readFileSync("src/App.svelte", "utf8");
+  assert.ok(app.includes('title: "Find anything by name: an item, a prime part, a relic, a mod or arcane you hold, or a page (Ctrl+K)"'));
 });

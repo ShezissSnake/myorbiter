@@ -6,6 +6,8 @@ import {
   findItem,
   holdings,
   indexItems,
+  isSculpture,
+  listedVariant,
   listingKey,
   plan,
   referencePrice,
@@ -2120,6 +2122,13 @@ class MarketStore {
     });
   }
 
+  /** The sale `n` copies of a listing are logged as: its item, rank and variant (a relic's refinement, whether a sculpture had stars in), at its price. */
+  saleOf(o: MyOrder, n: number, at = Date.now()): Sale {
+    const it = this.item(o.itemId);
+    const subtype = listedVariant(it, o);
+    return { at, item: it?.name ?? "order", rank: o.rank, ...(subtype ? { subtype } : {}), ...(it && isSculpture(it) ? { stars: hasStars(o) } : {}), quantity: n, platinum: o.platinum };
+  }
+
   /**
    * You sold `n` of a listing in game. It goes to warframe.market as its own "Sold" (the sale is
    * recorded on your profile and the order lowered, or closed when that was all of it). The
@@ -2154,7 +2163,7 @@ class MarketStore {
     try {
       await market.close(cur.id, n, on);
       this.note(`Sold ${n} × ${name}${cur.rank != null ? ` R${cur.rank}` : ""} for ${cur.platinum}p${there()}${all ? ": listing closed" : `: ${cur.quantity - n} left listed`}`, "ok");
-      return { at: Date.now(), item: name, rank: cur.rank, quantity: n, platinum: cur.platinum };
+      return this.saleOf(cur, n);
     } catch (e) {
       // The listings it was among: still the ones held, or put aside by a switch meanwhile. None
       // when that platform was read again since: that read tells.
