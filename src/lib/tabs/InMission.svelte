@@ -21,6 +21,9 @@
   import { onWindows, type ScreenCards } from "../backend";
   import { info } from "../hover.svelte";
   import { inFissure, NO_LOG_NOTE } from "../core/mission";
+  import { afterLine, findRewards, fissureStage, headLines, notReadWhy, poolGaps, screenUp } from "../core/rewardPage";
+  import type { FissureMode } from "../core/board";
+  import FissureBoard from "../ui/FissureBoard.svelte";
   import CopyButton from "../ui/CopyButton.svelte";
   import Art from "../ui/Art.svelte";
   import { arrive, reveal } from "../motion";
@@ -50,9 +53,10 @@
   const paths = $derived(ms ? (ms.relics.length ? ms.relics : ms.last_relics) : []);
   const relics = $derived.by(whileShown("mission", () => squadRelics(model, paths)));
   const pool = $derived(squadPool(relics));
-  /** The reward the log says you got from these relics (the screen's, or the last round's): it names your relic. */
+  /** The reward the log says your own relic gave, of these relics (the screen's, or the last round's): it names your relic. */
   const gotReward = $derived.by(() => {
-    const p = ms?.reward_screen_open && ms.rewards_given.length ? ms.rewards_given.at(-1) : [...(ms?.history ?? [])].reverse().find((h) => h.relics.length && h.relics.join("|") === paths.join("|"))?.rewards.at(-1);
+    // The log's newest rewards stay with the relics they came from until the next relic or mission loads.
+    const p = ms?.rewards_given.length ? ms.rewards_given.at(-1) : [...(ms?.history ?? [])].reverse().find((h) => h.relics.length && h.relics.join("|") === paths.join("|"))?.rewards.at(-1);
     return p ? resolveName(model, model.nameOf(p)) : null;
   });
   /** Which of the four is your own relic, when only one of them drops what you got. */
@@ -64,21 +68,6 @@
   const needed = $derived(pool.filter((r) => r.needed));
   /** On Windows nothing draws over exclusive fullscreen: TennoScope's overlay can't show. */
   const fullscreenBlocks = $derived(onWindows && windowMode === "MODE_FULLSCREEN");
-  /** The reward screen is up but no cards came: why, as far as MyOrbiter can tell. */
-  const noCardsWhy = $derived(
-    !ms?.reward_screen_open || cards
-      ? null
-      : relics.length === 1
-        ? "Solo: one card, so nothing to choose and no overlay."
-        : !tennoscopeRunning
-          ? "TennoScope isn't running, so nothing reads the cards."
-          : cardsTrouble
-            ? `${cardsTrouble} Your best card is the highest below.`
-            : fullscreenBlocks
-              ? "Warframe is in exclusive fullscreen: set Display Mode to Borderless for the overlay."
-              : "TennoScope hasn't read this screen (it started mid-mission, or couldn't read the cards). Your best card is the highest below.",
-  );
-
   // Which reward to take. With TennoScope's reading of the screen: exactly those cards, in screen
   // order. Without it: everything the squad's relics can drop, best first, to find yours in.
   // The scored cards and when they were read, held together: the page keeps what it last worked out
@@ -86,10 +75,23 @@
   // anything about the reading (its time) has to come from this same object, never from `cards`.
   const reading = $derived.by(whileShown("mission", () => (cards ? { rows: scoreCards(model, cards.cards, weights, cards.prices), at: cards.at } : null)));
   const onScreen = $derived(reading?.rows ?? null);
+  const stage = $derived(fissureStage(ms, !!onScreen, liveNow, fissures));
+  const screenIsUp = $derived(screenUp(ms, stage));
+  const head = $derived(headLines({ mission: ms?.mission, live, stage, screenUp: screenIsUp, relics: paths.length }));
+  /** The reward screen is up but no cards came: why, as far as MyOrbiter can tell. */
+  const why = $derived(notReadWhy({ relics: relics.length, tennoscopeRunning, trouble: cardsTrouble, fullscreen: fullscreenBlocks }));
   const pick = $derived(onScreen ? bestCard(onScreen) : null);
   const ranked = $derived.by(whileShown("mission", () => scoreCards(model, pool.map((x) => x.name), weights).map((c, i) => ({ ...c, from: pool[i].from, owned: pool[i].owned, rarity: pool[i].rarity })).sort((a, b) => b.score - a.score || (b.price ?? 0) - (a.price ?? 0))));
   /** Drops of the squad's relics whose price isn't known: their place in the list leaves it out. */
   const poolUnpriced = $derived(unpricedNames(ranked).length);
+  /** What the list leaves out: relics without data, or none named for this round. */
+  const gaps = $derived(poolGaps({ listed: ranked.length, relics: relics.length, unknown: relics.filter((r) => !r.known).length, lastRound: !ms?.relics.length }));
+  /** The card looked for in the list while the screen is unread; the next screen starts without it. */
+  let query = $state("");
+  $effect(() => {
+    if (stage !== "unread") query = "";
+  });
+  const found = $derived(findRewards(ranked, query));
   /** The score is a floor: the card's price isn't known, and platinum counts. */
   const atLeast = (c: PickCard) => !!c.unpriced && c.scoreRange.high > c.score;
   /** Your own relic's reward, which the log names as soon as the screen opens. */
@@ -106,15 +108,20 @@
   const relicOf = (from: string) => from.replace(/ [IEFR]$/, "");
   /** The pick order shows its top few; the rest, and each relic's own table, a click away. */
   const TOP = 6;
+  const LIKELY = "Plat is scored against the most valuable drop on this list; on the reward screen it's scored against the four cards, so close calls can change. With TennoScope, MyOrbiter reads your four cards and picks for you (see the Guide).";
   let showAll = $state(false);
   let showRelics = $state(false);
+  /** After the round, the possible rewards are folded: nothing is left to compare them with. */
+  let showPool = $state(false);
+  /** The kind of open fissures shown after the round. */
+  let kind = $state<FissureMode>("normal");
   /** "Meso C10 R" → the Meso relic as it looks at that refinement. */
   const REF_OF: Record<string, string> = { I: "intact", E: "exceptional", F: "flawless", R: "radiant" };
   const relicIcon = (from: string): GameIconName | null => refIcon(from.split(" ")[0] ?? "", REF_OF[from.slice(-1)] ?? "intact");
   /** When TennoScope read the cards: a time of day, which can't go stale the way "n s ago" would. */
   const readAt = (at: number) => new Date(at).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit", second: "2-digit" });
 
-  // This session's missions, newest first, with the relic rewards you got.
+  // This session's missions, newest first, with what your relics gave.
   const history = $derived.by(whileShown("mission", () => [...(ms?.history ?? [])].reverse().map((h) => {
       const rewards = h.rewards.map((p) => {
         const name = model.nameOf(p);
@@ -218,10 +225,62 @@
   </article>
 {/snippet}
 
+{#snippet poolTable(rows: { row: (typeof ranked)[number]; place: number }[])}
+  <table class="pool">
+    <thead><tr><th title="Its place in the pick order, best first">#</th>{#if !onScreen}<th class="right" title="0–100: the weighted average of the four bars">Score</th><th class="bc" title="The four marks behind the score: plat · unmastered · ducats · completes a set">Score split</th>{/if}<th>Reward</th><th title="The squad relics that can give it. The letter after each is its refinement: I intact, E exceptional, F flawless, R radiant">From</th>{#if anyHeld}<th class="right" title="Copies you already hold">Held</th>{/if}<th class="right">Plat</th><th class="right">Ducats</th></tr></thead>
+    <tbody>
+      {#each rows as { row: x, place } (x.name)}
+        <tr class="rar-{x.rarity}" class:need={x.needed} class:yours={yours.has(x.name)} in:arrive>
+          <td class="rank" title={x.rarity ? `${x.rarity} reward` : undefined}>{place}</td>
+          {#if !onScreen}
+            <td class="sc" title={atLeast(x) ? "At least this: its price isn't known" : undefined}>{x.score}{atLeast(x) ? "+" : ""}</td>
+            <td class="bc">{@render bars(x)}</td>
+          {/if}
+          <td><div class="rw"><span class="rw-name" use:info={x.name}><Thumb file={model.imageOf(x.name)} size={24} /><span>{x.name}</span></span>{#if yours.has(x.name)}<span class="tag">your relic gave this</span>{/if}{#if x.needed}<span class="tag warn">need</span>{/if}{#if x.set === 1}<span class="tag good">completes set</span>{/if}</div></td>
+          <td class="dim small from">{#each x.from as f, j (j)}{j ? ", " : ""}<span class="rl" style:--tint={eraTint(f)} use:info={relicOf(f)}>{#if relicIcon(f)}<GameIcon name={relicIcon(f)!} size={14} />{/if}{f}</span>{/each}</td>
+          {#if anyHeld}<td class="dim right">{x.owned || ""}</td>{/if}
+          <td class="right"><P v={x.price} /></td>
+          <td class="right dc" title={x.rarity && x.ducats ? `${x.rarity}: ducats at a Ducat Kiosk` : undefined}><P v={x.ducats || null} d dim /></td>
+        </tr>
+      {/each}
+    </tbody>
+  </table>
+{/snippet}
+
+{#snippet unpricedNote()}{#if poolUnpriced}{" "}{poolUnpriced === 1 ? "One reward here has no known price: its place leaves that out, and it" : `${poolUnpriced} rewards here have no known price: their places leave that out, and they`} may be worth more.{/if}{/snippet}
+
+<!-- The reward screen is open and its cards weren't read: the countdown is running in the game, so
+     what to do and every reward to find the cards in come before anything else on the page. -->
+{#snippet unread()}
+  <section class="unread">
+    {#if ranked.length}<p class="lead">Find your cards in this list: the one highest up is the likely pick.</p>{/if}
+    <p class="whynot dim small">{why}{#if gaps}{" "}{gaps}{/if}{#if ranked.length}{@render unpricedNote()}{/if}</p>
+    {#if ranked.length}
+      <div class="pool-head find">
+        <div class="hmark"><h2 class="register" title={LIKELY}>{gaps ? "" : "All "}{ranked.length} possible rewards, best pick first</h2><HelpMark part="mission.pool" /></div>
+        <input type="search" aria-label="Find a card by name" title="Shows only the rewards whose name has what you type; each keeps its place in the whole list" placeholder="Find a card…" bind:value={query} />
+      </div>
+      {#if found.length}{@render poolTable(found)}
+      {:else}<p class="dim small">No possible reward has that in its name. <button type="button" class="link" onclick={() => (query = "")}>Show them all</button></p>{/if}
+      {@render weightControls()}
+    {/if}
+  </section>
+{/snippet}
+
+<!-- The round is over: what's next, the fissures open now. -->
+{#snippet after()}
+  <section class="after">
+    {#if gotReward}<p class="lead got-line" use:info={gotReward}>{afterLine(gotReward)}</p>{/if}
+    <h2 class="register">Open fissures</h2>
+    {#if fissures}<FissureBoard {fissures} read={null} bind:mode={kind} now={liveNow} />
+    {:else}<p class="dim small">The list of open fissures hasn't been read.</p>{/if}
+  </section>
+{/snippet}
+
 {#snippet screen()}
   <section class="screen" aria-labelledby="screen-h">
     <!-- For a screen reader: the cards' names are h3s, and they come before the page's first h2. -->
-    <h2 class="sr" id="screen-h">{onScreen ? "The reward screen" : "The reward screen, before it opens"}</h2>
+    <h2 class="sr" id="screen-h">{onScreen ? "The reward screen" : stage === "unread" || stage === "last" ? "The squad's relics" : "The reward screen, before it opens"}</h2>
     {#if onScreen}
       <div class="row" class:few={onScreen.length < 4} style:--n={onScreen.length}>{#each onScreen as c, i (i + c.name)}{@render rewardCard(c, i)}{/each}</div>
       <div class="screen-foot">
@@ -234,14 +293,14 @@
         {#each relics as r, i (r.path + i)}
           {@const icon = refIcon(r.name.split(" ")[0] ?? "", r.refinement)}
           <div class="rc slot relic-slot" style:--tint={eraTint(r.name)} use:info={r.known ? r.name : null}>
-            <div class="rc-top">{#if i === mine}<span class="register lot mine" title="Your own relic: the reward the game's log says you got ({gotReward}) drops only from this one">Your relic</span>{:else}<span class="register lot" title="A relic someone in the squad brought. It cracks into one reward card when the reward screen opens">Relic {i + 1}</span>{/if}</div>
+            <div class="rc-top">{#if i === mine}<span class="register lot mine" title="Your own relic: the game's log says yours gave {gotReward}, and of these only this one can drop it">Your relic</span>{:else}<span class="register lot" title="A relic someone in the squad brought. It cracks into one reward card when the reward screen opens">Relic {i + 1}</span>{/if}</div>
             <div class="rc-art">{#if icon}<GameIcon name={icon} size={84} />{:else}<GameIcon name="void-tear" size={64} />{/if}</div>
             <h3 class="rc-name">{r.name}</h3>
             <span class="register ref-word">{r.refinement}</span>
           </div>
         {/each}
       </div>
-      <p class="screen-foot dim small">{ms?.reward_screen_open ? "The reward screen is open." : live ? "Each relic cracks into one reward here when the reward screen opens: with TennoScope, the cards stand here and the one to take is lit." : "Your squad's relics from the last fissure. The next fissure's replace them as it loads."}
+      <p class="screen-foot dim small">{stage === "unread" ? (ms?.relics.length ? "The squad's relics this round." : "The squad's relics from the round before: the log named none for this one.") : live ? "Each relic cracks into one reward here when the reward screen opens: with TennoScope, the cards stand here and the one to take is lit." : "The squad's relics from the last round. The next ones to load replace them."}
         <!-- Under the relics it's about: whether they're all one relic at one refinement. -->
         {#if share}<span class="share" class:off={!share.matched} title={share.matched ? "4×4 (a 4b4): all four players brought the same relic at the same refinement, so the four reward cards are four rolls on one table" : `4×4 (a 4b4) is all four players bringing the same relic at the same refinement. ${share.allDiffer ? "Each of the squad brought a different relic or refinement" : `Most of the squad brought ${share.main}; the odd ones out (${share.off.join(", ")}) roll on a different table`}`}>{share.text}</span>{/if}</p>
     {:else}
@@ -261,58 +320,45 @@
 
 <div class="page"><div class="page-inner">
   {#snippet stats()}
-      <Stat keep label="Status" tone={live ? "gold" : "dim"} note={error ?? (ms ? (ms.reward_screen_open ? "Reward screen open" : live ? `${relics.length} relic${relics.length === 1 ? "" : "s"} in the squad` : paths.length ? "Last fissure round" : "Waiting for a fissure") : NO_LOG_NOTE)}>
+      <Stat keep label="Status" tone={live ? "gold" : "dim"} note={error ?? (ms ? (screenIsUp ? "Reward screen open" : live ? `${relics.length} relic${relics.length === 1 ? "" : "s"} in the squad` : paths.length ? "Last fissure round" : "Waiting for a fissure") : NO_LOG_NOTE)}>
         {ms ? (live ? "Live" : "Ready") : "Idle"}
       </Stat>
       <Stat label="Most valuable" hover={best?.name ?? null} note={best?.name ?? "No fissure yet"}><P v={best?.price} big /></Stat>
       <Stat keep line label="You need" tone={needed.length ? "gold" : "dim"} note={needed.map((n) => n.name).join(", ") || "Nothing on the table"}>{needed.length}</Stat>
-      <Stat label="Earned this session" note={`Relic rewards you got · ${history.length} mission${history.length === 1 ? "" : "s"}${fissureCount ? ` · ${fissureCount} fissure${fissureCount === 1 ? "" : "s"}` : ""}`}><P v={sessionValue || null} big /></Stat>
+      <Stat label="Earned this session" note={`What your relics gave · ${history.length} mission${history.length === 1 ? "" : "s"}${fissureCount ? ` · ${fissureCount} fissure${fissureCount === 1 ? "" : "s"}` : ""}`}><P v={sessionValue || null} big /></Stat>
   {/snippet}
   <PageHead
-    title={ms?.reward_screen_open || onScreen ? "Choose a reward" : "Current fissure"}
-    brief={ms?.mission && (live || ms.reward_screen_open) ? ms.mission : live || paths.length ? "The squad's relics and rewards." : "Not in a fissure right now."}
-    blurb={ms?.mission && (live || ms.reward_screen_open) ? ms.mission : live || paths.length ? "The squad's relics and rewards." : "Not in a fissure. The squad's relics and rewards show here once a void fissure loads; other missions have nothing to pick."}
+    title={stage === "cards" || stage === "unread" ? "Choose a reward" : stage === "last" ? "Last fissure round" : "Current fissure"}
+    brief={head.brief}
+    blurb={head.blurb}
     band={onScreen ? undefined : stats}
-    hero={screen}
-    help={{ band: "mission.band", hero: "mission.screen" }}
+    hero={stage === "unread" ? unread : stage === "last" ? after : screen}
+    help={{ band: "mission.band", hero: stage === "unread" || stage === "last" ? undefined : "mission.screen" }}
   />
 
-  {#if noCardsWhy}<p class="why dim small">{noCardsWhy}</p>
-  {:else if fullscreenBlocks}<p class="why dim small" title="Warframe's display mode, from its settings file">Warframe is in exclusive fullscreen, where TennoScope's overlay can't show: set Display Mode to Borderless in its options.</p>{/if}
+  <!-- Under the list or the open fissures: the relics they are about. -->
+  {#if relics.length && (stage === "unread" || stage === "last")}<div class="lower">{@render screen()}<HelpMark part="mission.screen" corner /></div>{/if}
+
+  {#if fullscreenBlocks && stage !== "unread"}<p class="why dim small" title="Warframe's display mode, from its settings file">Warframe is in exclusive fullscreen, where TennoScope's overlay can't show: set Display Mode to Borderless in its options.</p>{/if}
 
   {#if relics.length}
-    {#if ranked.length}
+    {#if ranked.length && stage === "last"}
+      <div class="hmark"><h2 class="register relhead"><button class="link" aria-expanded={showPool} onclick={() => (showPool = !showPool)} title="Every reward the last round's relics could drop, in pick order"><span class="chev side" aria-hidden="true">▸</span> What the relics could drop · {ranked.length}</button></h2><HelpMark part="mission.pool" /></div>
+      {#if showPool}<div class="reveal" transition:reveal><div>{@render weightControls()}{@render poolTable(findRewards(ranked, ""))}</div></div>{/if}
+    {:else if ranked.length && stage !== "unread"}
       <div class="pool-head">
         <div class="hmark"><h2 class="register">{onScreen ? "Everything the squad's relics can drop" : "Possible rewards, best pick first"}</h2><HelpMark part="mission.pool" /></div>
-        {#if !onScreen}<span class="dim small" title="Plat is scored against the most valuable drop on this list; on the reward screen it's scored against the four cards, so close calls can change. With TennoScope, MyOrbiter reads your four cards and picks for you (see the Guide).">On the reward screen, your card highest here is the likely pick.{#if poolUnpriced}{" "}{poolUnpriced === 1 ? "One reward here has no known price: its place leaves that out, and it" : `${poolUnpriced} rewards here have no known price: their places leave that out, and they`} may be worth more.{/if}</span>{/if}
+        {#if !onScreen}<span class="dim small" title={LIKELY}>On the reward screen, your card highest here is the likely pick.{@render unpricedNote()}</span>{/if}
       </div>
       {#if !onScreen}{@render weightControls()}{/if}
-      <table class="pool">
-        <thead><tr><th title="Its place in the pick order, best first">#</th>{#if !onScreen}<th class="right" title="0–100: the weighted average of the four bars">Score</th><th class="bc" title="The four marks behind the score: plat · unmastered · ducats · completes a set">Score split</th>{/if}<th>Reward</th><th title="The squad relics that can give it. The letter after each is its refinement: I intact, E exceptional, F flawless, R radiant">From</th>{#if anyHeld}<th class="right" title="Copies you already hold">Held</th>{/if}<th class="right">Plat</th><th class="right">Ducats</th></tr></thead>
-        <tbody>
-          {#each showAll ? ranked : ranked.slice(0, TOP) as x, i (x.name)}
-            <tr class="rar-{x.rarity}" class:need={x.needed} class:yours={yours.has(x.name)} in:arrive>
-              <td class="rank" title={x.rarity ? `${x.rarity} reward` : undefined}>{i + 1}</td>
-              {#if !onScreen}
-                <td class="sc" title={atLeast(x) ? "At least this: its price isn't known" : undefined}>{x.score}{atLeast(x) ? "+" : ""}</td>
-                <td class="bc">{@render bars(x)}</td>
-              {/if}
-              <td><div class="rw"><span class="rw-name" use:info={x.name}><Thumb file={model.imageOf(x.name)} size={24} /><span>{x.name}</span></span>{#if yours.has(x.name)}<span class="tag">your relic gave this</span>{/if}{#if x.needed}<span class="tag warn">need</span>{/if}{#if x.set === 1}<span class="tag good">completes set</span>{/if}</div></td>
-              <td class="dim small from">{#each x.from as f, j (j)}{j ? ", " : ""}<span class="rl" style:--tint={eraTint(f)} use:info={relicOf(f)}>{#if relicIcon(f)}<GameIcon name={relicIcon(f)!} size={14} />{/if}{f}</span>{/each}</td>
-              {#if anyHeld}<td class="dim right">{x.owned || ""}</td>{/if}
-              <td class="right"><P v={x.price} /></td>
-              <td class="right dc" title={x.rarity && x.ducats ? `${x.rarity}: ducats at a Ducat Kiosk` : undefined}><P v={x.ducats || null} d dim /></td>
-            </tr>
-          {/each}
-        </tbody>
-      </table>
+      {@render poolTable(findRewards(ranked, "").slice(0, showAll ? undefined : TOP))}
       {#if ranked.length > TOP}<button class="link more" onclick={() => (showAll = !showAll)} title="Every reward the squad's relics can drop, in pick order">{showAll ? `Show the top ${TOP}` : `Show all ${ranked.length}`}</button>{/if}
     {/if}
 
     <!-- Each relic's own rewards, a click away: the list above already says what to take. -->
     <div class="hmark"><h2 class="register relhead"><button class="link" aria-expanded={showRelics} onclick={() => (showRelics = !showRelics)} title="Each relic in the squad with its rewards and odds"><span class="chev side" aria-hidden="true">▸</span> The squad's relics · {relics.length}</button>{#if showRelics}<span class="legend">Gold: a part you still need · dimmed: you've mastered what it builds · the edge: its rarity (bronze common, silver uncommon, gold rare)</span>{/if}</h2><HelpMark part="mission.relics" /></div>
     {#if showRelics}<div class="reveal" transition:reveal><div><section class="cards">{#each relics as r, i (r.path + i)}{@render relicCard(r)}{/each}</section></div></div>{/if}
-  {:else if !onScreen}
+  {:else if stage === "none" || stage === "running"}
     <div class="empty" class:compact={history.length > 0}>
       <HelpMark part="mission.empty" corner />
       <p>Start a void fissure and the squad's relics show up here as the mission loads. Warframe writes them to its log, and MyOrbiter only reads that file.</p>
@@ -324,7 +370,7 @@
     <div class="hmark"><h2 class="register">This session{sessionRewards ? ` · ${sessionRewards} relic reward${sessionRewards === 1 ? "" : "s"}` : ""}</h2><HelpMark part="mission.session" /></div>
     <p class="sum small">
       <span>{history.length} mission{history.length === 1 ? "" : "s"}{fissureCount ? ` · ${fissureCount} fissure${fissureCount === 1 ? "" : "s"}` : ""}</span>
-      {#if sessionValue}<span title="What the rewards you took sell for, at daily median prices"><P v={sessionValue} /></span>{/if}
+      {#if sessionValue}<span title="What the rewards your relics gave sell for, at daily median prices"><P v={sessionValue} /></span>{/if}
       {#if sessionDucats}<span title="What they'd fetch at a Ducat Kiosk, in ducats"><GameIcon name="ducats" size={13} />{sessionDucats.toLocaleString("en")}</span>{/if}
       {#if sessionForGear.length}<span class="gold" title={`Parts of gear you haven't built or mastered: ${sessionForGear.map((x) => x.name).join(", ")}`}>{sessionForGear.length} toward gear you haven't built</span>{/if}
       <span class="dim" class:near={!!capWord} title="Void Traces you hold (as of the last inventory read) and the most you can: past the cap, a crack's traces are lost"><GameIcon name="void-traces" size={13} />{traces.toLocaleString("en")}{cap != null ? ` / ${cap.toLocaleString("en")}` : ""} traces{capWord ? ` · ${capWord}` : ""}</span>
@@ -358,6 +404,15 @@
   .sum .near { color: var(--alert); }
   /* A squad is at most four: 2×2 or one row of four, never three and a stray. */
   .why { margin: 0 0 var(--step); }
+  /* Unread, or after the round: the sentence that says what to do, large enough to read at a glance. */
+  .unread, .after { display: grid; gap: .5rem; }
+  .lead { margin: 0; font-size: 1.15rem; line-height: 1.35; font-weight: 600; color: var(--platinum); }
+  .got-line { font-size: 1rem; font-weight: 400; }
+  .whynot { margin: 0; }
+  .after h2 { margin: .3rem 0 0; }
+  .pool-head.find { justify-content: space-between; align-items: center; margin: .3rem 0 0; }
+  .find input { flex: 0 1 16rem; min-width: 9rem; }
+  .lower { position: relative; padding-right: 36px; margin-bottom: var(--step); }
   .cards { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0; border-top: 1px solid var(--rule); border-left: 1px solid var(--rule); margin-top: var(--step); }
   .relic { border-right: 1px solid var(--rule); border-bottom: 1px solid var(--rule); padding: 1rem 1.1rem 1.1rem; background: var(--plate); }
   .relic.era-wash { background: var(--era-bg); }

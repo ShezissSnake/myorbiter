@@ -229,7 +229,7 @@ function gearSetRowsFresh(m: Model, index: MarketIndex | null, needs: Map<string
       setPrice: m.price(it.name),
       partsPrice: prices.every((x) => x != null) ? sum(parts.map((p, i) => (prices[i] as number) * p.required)) : null,
       ducats: 0,
-      vaulted: false,
+      availability: null,
       tradesPerDay: m.tradesPerDay(it.name),
       missing: parts.map((p, i) => ({ name: p.name, count: Math.max(0, p.required - (owned[i] - complete * p.required)), price: prices[i] })).filter((x) => x.count > 0),
       parts: parts.map((p, i) => ({ name: p.name, owned: owned[i], required: p.required })),
