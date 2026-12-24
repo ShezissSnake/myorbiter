@@ -1855,7 +1855,10 @@
       toldSessionsRead.add(read!);
       const { tell: due, fresh } = salesToTell(trades, key, had, Date.now(), firstRead);
       settings.market.tradesTold = keepSeen(fresh, settings.market.tradesTold, 300, session == null ? "?" : String(session));
-      for (const t of due) void tellSale(t, key(t));
+      for (const t of due) {
+        saleTelling.expect(key(t));
+        void tellSale(t, key(t));
+      }
     });
   });
   // A riven given in a trade (core/rivenSold.ts): with "Mark sales sold from the game" on, its

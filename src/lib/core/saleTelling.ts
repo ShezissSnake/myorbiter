@@ -25,6 +25,11 @@ export class SaleTelling {
 
   constructor(private page: SaleTellingPage) {}
 
+  /** The trade's notification is on its way: called as its key is recorded as told (toldBefore). */
+  expect(key: string) {
+    this.asked.add(key);
+  }
+  /** The marking has begun on this trade. */
   start(key: string) {
     this.marking.add(key);
   }
@@ -51,7 +56,7 @@ export class SaleTelling {
    * (`loading`: MyOrbiter starting, or back after an outage). Null: nothing known by then.
    */
   async linesFor(key: string, now: { linked: boolean; autoTrades: boolean; loading: boolean }, meanwhile: () => Promise<unknown>): Promise<SoldLine[] | null> {
-    this.asked.add(key);
+    this.expect(key);
     const wait = this.marking.has(key) || this.outcomes.has(key) ? 60_000 : now.linked && now.autoTrades && now.loading ? 20_000 : 0;
     const [lines] = await Promise.all([wait ? this.wait(key, wait) : null, meanwhile()]);
     // One that came while the buyer was looked up is still in time.

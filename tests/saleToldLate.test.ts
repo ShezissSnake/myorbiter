@@ -137,6 +137,11 @@ test("an outcome in time, or while the notification looks its buyer up, is said 
   // Not waited for, but there by the time the buyer was looked up.
   const c = make();
   assert.equal(await c.linesFor(key, signedOut, async () => c.outcome(key, t, lines)), lines);
+  // Recorded as told, its notification just starting: the outcome lands before it asks.
+  const e = make();
+  e.expect(key);
+  e.outcome(key, t, lines);
+  assert.equal(await e.linesFor(key, signedOut, async () => {}), lines);
   // The kind is off (no entry): nothing is told late either.
   const d = make();
   await d.linesFor(key, signedOut, async () => {});
@@ -148,6 +153,7 @@ test("an outcome in time, or while the notification looks its buyer up, is said 
 test("App.svelte tells sales through it, and a late one that needs the player pops up", () => {
   const app = readFileSync(new URL("../src/App.svelte", import.meta.url), "utf8");
   assert.match(app, /new SaleTelling\(\{ toldBefore: \(key\) => settings\.market\.tradesTold\.includes\(key\), late: tellSaleLate \}\)/);
+  assert.match(app, /saleTelling\.expect\(key\(t\)\);\s*void tellSale\(t, key\(t\)\);/, "in the same step as the trade is recorded as told");
   const late = /function tellSaleLate\([\s\S]*?\n  \}/.exec(app)?.[0] ?? "";
   assert.match(late, /lateSaleNotice\(t, lines\)/);
   assert.match(late, /growNotice\(/);
