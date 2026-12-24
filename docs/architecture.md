@@ -483,7 +483,8 @@ decides whether copies go up on warframe.market, at what price, and whether a sa
   `core/lastCopy.ts` (hiding listings) and `lastCopyHiding.ts` (its steps: what is hidden and
   shown, in which order, and what is saved); `core/hideUnder.ts` (Orders' Hide under a price: which
   listings one press hides, and which of them the press that shows them again may show);
-  `core/trades.ts`, `core/sameSale.ts`,
+  `core/trades.ts` (which listing a trade closes; a veiled riven's only by the last inventory read,
+  `surelyUnrevealed`), `core/sameSale.ts`, `core/tradedName.ts` (the market's name for a traded thing),
   `core/soldMarks.ts` (marking and logging sales), `core/rankRepair.ts` (a sale's rank filled in
   from the log), `core/repRetry.ts` (when automatic +rep that failed is tried again).
 - The store that sends: `marketStore.svelte.ts` (`allowed` before each listing); only it calls

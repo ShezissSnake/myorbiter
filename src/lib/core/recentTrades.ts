@@ -5,6 +5,7 @@
 // or none. Reading only: nothing here changes a sale, a listing or a mark.
 import type { Sale } from "../backend";
 import type { RivenSold } from "./rivenSold";
+import { tradedName } from "./tradedName";
 import { splitRefinement, tradeKey } from "./trades";
 
 export interface LoggedItem {
@@ -52,10 +53,10 @@ export function matchOf(it: LoggedItem, key: string, sales: Sale[], rivens: Rive
     return `${auctions} (${r.state})`;
   }
   // A relic by its name without the refinement ("Axi A1 Relic [Radiant]" is logged as Axi A1 Relic).
-  const name = splitRefinement(it.name).name.toLowerCase();
+  const name = tradedName(splitRefinement(it.name).name, it.rank).toLowerCase();
   const mine = sales.filter((s) => s.trade === key);
   const same = (s: Sale) => {
-    const item = s.item.toLowerCase();
+    const item = tradedName(s.item, s.rank).toLowerCase();
     return item === name || item === `${name} blueprint` || `${item} blueprint` === name || item === `${name} relic`;
   };
   let sold = mine.filter(same);

@@ -12,6 +12,7 @@ import { baseId, gearSetParts, heldCount } from "./model";
 import type { Sale, TradeLogEntry } from "../backend";
 import { baitProof, drifted } from "./drift";
 import { copiesInCommon, sameSaleItem } from "./sameSale";
+import { tradedName } from "./tradedName";
 import { dailyPricesTooOld } from "./timers";
 
 export interface MarketItem {
@@ -641,6 +642,12 @@ export function holdings(m: Model, item: MarketItem): Holding[] | null {
 }
 
 // ------------------------------------------------------------ the sales log
+
+/** The daily median a sale is compared with: the maxed price for a ranked copy, by the market's name for it. */
+export function saleMedian(m: Pick<Model, "price" | "priceMax">, item: string, rank: number | null): number | null {
+  const name = tradedName(item, rank);
+  return rank != null && rank > 0 ? (m.priceMax(name) ?? m.price(name)) : m.price(name);
+}
 
 /** The item name you typed, spelled the way MyOrbiter knows it (any case), or null when it doesn't know it. */
 export function knownName(names: readonly string[], typed: string): string | null {
