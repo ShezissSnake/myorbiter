@@ -304,7 +304,7 @@
     <form class="addsale" onsubmit={(e) => { e.preventDefault(); add(); }}>
       <input class="it" list="sale-names" placeholder="Add a sale by hand: item" title="The item you sold, as warframe.market names it (pick from the list as you type)" bind:value={item} onfocus={() => (namesWanted = true)} aria-label="Item sold" />
       {#if namesWanted}<datalist id="sale-names">{#each names as n (n)}<option value={n}></option>{/each}</datalist>{/if}
-      {#if ranked}<Chip bind:on={maxed} label="Maxed" title="Sold at max rank (R{ranked.maxRank}), compared with the maxed price" />{/if}
+      {#if ranked}<Chip bind:on={maxed} label="Maxed" title="Sold at max rank (R{ranked.maxRank}), compared with the maxed price unless it comes in variants" />{/if}
       <input type="number" min="1" placeholder="Qty 1" title="How many you sold (1 if left empty)" bind:value={qty} aria-label="How many" />
       <span class="dim">×</span>
       <span class="plat"><input type="number" min="1" placeholder="Price" title="The platinum you got for each one" bind:value={price} aria-label="Platinum each" /><Metal kind="plat" size={14} /></span>

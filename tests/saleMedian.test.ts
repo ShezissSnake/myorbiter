@@ -21,6 +21,10 @@ const index = indexItems([
   item("lone", "Lone Mod", 5, null, ["mod"]),
   item("ser", "Serration", 10, ["regular", "atragraph"], ["mod"]),
   item("ayr", "Ayatan Example Sculpture", null, null, ["ayatan_sculpture"]),
+  item("rec", "Example Receiver", null, ["blueprint", "crafted"], ["component"]),
+  item("fish", "Example Fish", null, ["small", "medium", "large"], ["fish"]),
+  item("one", "Example Lens", null, ["only"], []),
+  item("riv", "Rifle Riven Mod (Veiled)", null, ["unrevealed", "revealed"], ["mod"]),
   item("part", "Example Prime Barrel", null, null, ["prime"]),
 ]);
 const none = indexItems([]);
@@ -31,7 +35,7 @@ const m = buildModel({
   catalog: [mod("Condition Overload", 5), mod("Arcane Energize", 5), mod("Lone Mod", 5)],
   relics: [],
   prices: {
-    prices: { "Axi A1 Relic": 5, "Axi A1 Relic (Radiant)": 20, "Condition Overload": 9, "Arcane Energize": 14, "Lone Mod": 4, Serration: 3, "Example Prime Barrel": 11, "Ayatan Example Sculpture": 6 },
+    prices: { "Axi A1 Relic": 5, "Axi A1 Relic (Radiant)": 20, "Condition Overload": 9, "Arcane Energize": 14, "Lone Mod": 4, Serration: 3, "Example Prime Barrel": 11, "Ayatan Example Sculpture": 6, "Example Receiver": 5, "Example Fish": 4, "Example Lens": 2, "Rifle Riven Mod (Veiled)": 30 },
     max_rank_prices: { "Condition Overload": 60, "Arcane Energize": 300 },
   },
 } as unknown as Bundle);
@@ -116,6 +120,20 @@ test("a sculpture's median is the empty one's: none with stars in, nor when that
   }
   assert.match(noMedianWhy(m, index, ay({ stars: true })), /empty one, and this one had stars in/);
   assert.match(noMedianWhy(m, index, ay({ median: 6 })), /stars in it wasn't logged/);
+});
+
+test("an item sold in variants has no median when which one sold wasn't logged", () => {
+  for (const [name, rank, paid, median, first] of [["Serration", 0, 90, 3, "regular"], ["Serration", null, 90, 3, "regular"], ["Example Receiver", null, 25, 5, "blueprint"], ["Example Fish", null, 12, 4, "small"]] as const) {
+    assert.equal(saleMedian(m, index, sale(name, rank, paid)), null, name);
+    assert.equal(saleMarket(m, index, sale(name, rank, paid, { median })), null, `${name}: one an older version kept`);
+    assert.match(noMedianWhy(m, index, sale(name, rank, paid, { median })), new RegExp(`variants \\(${first}, .*which one sold wasn't logged`));
+    assert.equal(saleMedian(m, index, sale(name, rank, paid, { subtype: first })), median, "the one the price is for");
+    assert.equal(saleMarket(m, index, sale(name, rank, paid, { subtype: first, median: 7 })), 7);
+  }
+  // One variant only: nothing to mix up. A veiled riven is compared as before.
+  assert.equal(saleMedian(m, index, sale("Example Lens", null, 2)), 2);
+  assert.equal(saleMedian(m, index, sale("Rifle Riven Mod (Veiled)", null, 30)), 30);
+  assert.equal(saleMarket(m, index, sale("Rifle Riven Mod (Veiled)", null, 30, { median: 28 })), 28);
 });
 
 test("the 30-day figure leaves out sales with no median, and counts them", () => {
