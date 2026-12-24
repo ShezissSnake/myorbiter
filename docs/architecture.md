@@ -185,7 +185,8 @@ Rests on: `src/lib/marketStore.svelte.ts` (`allowed`, `guardContext`, `sold`), `
 `src-tauri/src/market.rs`, `presence.rs`, `feed.rs`. Reads and writes share
 one gate in `market.rs`; the sockets use `market::socket_request` and `presence::connect`. A trade
 that the game log shows marks its listing sold and logs the sale (`autoTrades`, off unless the
-player turns it on); a riven given in one is looked at on its own (`core/rivenSold.ts`, in
+player turns it on); one from before this run first read the log is logged and its listing left
+(`before` in `tradesToMark`); a riven given in one is looked at on its own (`core/rivenSold.ts`, in
 `App.svelte`): its auction is closed through `rivenStore.closeIfStill` when sure, and otherwise
 the player is told (`ui/RivenSoldBand.svelte` on Orders and Rivens). A trade's sale is logged with
 its marking pending (`unmarked.pending`) before the close goes, and given what the close did once
@@ -488,7 +489,8 @@ decides whether copies go up on warframe.market, at what price, and whether a sa
   `core/trades.ts` (which listing a trade closes; a veiled riven's only by the last inventory read,
   `surelyUnrevealed`; an Ayatan sculpture's never while one with stars is listed,
   and else only for exactly the price asked), `core/sameSale.ts`, `core/tradedName.ts` (the market's
-  name for a traded thing),
+  name for a traded thing), `core/saleTelling.ts` (joins what became of a sale's listing with its
+  notification, whichever comes first),
   `core/soldMarks.ts` (marking and logging sales), `core/rankRepair.ts` (a sale's rank filled in
   from the log), `core/repRetry.ts` (when automatic +rep that failed is tried again).
 - The store that sends: `marketStore.svelte.ts` (`allowed` before each listing); only it calls
