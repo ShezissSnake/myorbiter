@@ -109,7 +109,7 @@
         <div class="register lbl">Drops from</div>
         <ul class="srcs">
           {#each d.relics.slice(0, 6) as s, i (i)}
-            <li class:held={s.owned > 0} class:vaulted={s.vaulted}><GameIcon name={eraIcon(s.base.split(" ")[0])} size={16} /><b>{s.base}</b><span class="dim">{s.rarity}</span><span class="grow"></span><span class="dim">{pct(s.chanceIntact)} → {pct(s.chanceRadiant)}</span><span class="tail">{#if s.owned}<em>×{s.owned}</em>{:else if s.vaulted}<span class="vt">vaulted</span>{/if}</span></li>
+            <li class:held={s.owned > 0} class:vaulted={s.kind === "vaulted"}><GameIcon name={eraIcon(s.base.split(" ")[0])} size={16} /><b>{s.base}</b><span class="dim">{s.rarity}</span>{#if s.varzia && s.owned}<em>×{s.owned}</em>{/if}<span class="grow"></span><span class="dim">{pct(s.chanceIntact)} → {pct(s.chanceRadiant)}</span><span class="tail">{#if s.varzia}<span class="vt hers">Varzia</span>{:else if s.owned}<em>×{s.owned}</em>{:else if s.kind === "vaulted"}<span class="vt">vaulted</span>{/if}</span></li>
           {/each}
         </ul>
         {#if d.relics.length > 6}<p class="more dim">+{d.relics.length - 6} more relics</p>{/if}
@@ -222,9 +222,10 @@
   .parts li { gap: .7rem; }
   .srcs li.held b { color: var(--gold); }
   .srcs li.vaulted { opacity: .65; }
-  /* Held count or "vaulted": one width, so the chances above it line up. */
+  /* Held count, "vaulted" or "Varzia": one width, so the chances above it line up. */
   .tail { flex: none; width: 3.4rem; text-align: right; }
   .vt { font-family: var(--face-register); font-size: .72rem; letter-spacing: .1em; text-transform: uppercase; color: var(--platinum-deep); }
+  .vt.hers { color: var(--verdigris); }
   .grow { flex: 1; }
   .chips { display: flex; flex-wrap: wrap; gap: .4rem; }
   .pts { color: var(--platinum-dim); }

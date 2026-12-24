@@ -2,7 +2,7 @@
 // blueprint, its parts and resources), whether you own and have mastered it, and what it's worth.
 import { masteryPoints } from "./acquire";
 import { partFullName, UNOBTAINABLE, type Model } from "./model";
-import { primeVaulted } from "./views";
+import { primeAvailability, primeVaulted } from "./views";
 import type { CatalogItem, Component } from "./types";
 import { buildPlan, type BuildTier } from "./buildPlan";
 import { familyOf, modularNext, type ModularStep } from "./modular";
@@ -239,7 +239,7 @@ export function collectionItem(m: Model, item: CatalogItem): CollectionItem {
     building,
     isPrime,
     vaulted: isPrime ? primeVaulted(m, item) : item.vaulted === true,
-    resurgence: isPrime && m.inResurgence(item.uniqueName),
+    resurgence: isPrime && primeAvailability(m, item) === "resurgence",
     unobtainable: UNOBTAINABLE.has(item.name),
     masteryReq: item.masteryReq ?? 0,
     points: masteryPoints(item),
