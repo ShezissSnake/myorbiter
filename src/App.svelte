@@ -1749,7 +1749,7 @@
     // before it was made while MyOrbiter was closed (tradesToMark's `before`).
     if (mission && !tradeSessionsFirst.has(read!)) tradeSessionsFirst.set(read!, { at: Date.now(), had: new Set(trades.map((t) => tradeKey(session, t))) });
     // One made while MyOrbiter isn't signed in is left like one from before.
-    tradeSignedOut.read(linked, trades.map((t) => tradeKey(session, t)), Date.now());
+    tradeSignedOut.read(linked, trades, session, Date.now());
     // Not before your listings are read (MyOrbiter starting, or back after an outage): matched
     // against none, every sale would log as "not listed" and its listing would stay up.
     if (!trades.length || !mkt.linked || mkt.ordersAt == null || !mkt.items.length) return;
@@ -1820,6 +1820,8 @@
         salesOf: (t, soldByHand) => salesFromTrade(t, mkt.orders, mkt.index, model, settings.game.imprints, settings.game.rivens, soldByHand),
         orders: () => mkt.orders,
         sold: (o, n, failed) => mkt.sold(o, n, { quiet: true, failed }),
+        // One with an `answer` failed while MyOrbiter was leaving: it isn't on its way any more.
+        soldOut: () => (settings.market.soldOut ?? []).some((x) => !x.answer),
         outcome: (key, lines) => {
           const t = trades.find((x) => tradeKey(session, x) === key);
           if (t) saleTelling.outcome(key, t, lines);

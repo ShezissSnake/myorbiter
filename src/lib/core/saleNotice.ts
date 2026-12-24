@@ -24,6 +24,8 @@ export interface SoldLine extends TradeItem {
   outcome?: SaleOutcome;
   /** "marked", but its listing held fewer than the `of` copies to mark (those not logged by hand before): `marked` of them. */
   short?: { marked: number; of: number };
+  /** Logged, but a set logged by hand just before may be this same sale (TradeSale's `twice`). */
+  twice?: true;
 }
 
 /** A sale: items out, only platinum in. Buying (platinum out), swaps and gifts aren't. */
@@ -50,7 +52,7 @@ const outcomeLine = (o: SaleOutcome, many: boolean) => {
   const soldAsks = `Sold on it in Orders in the next ten minutes asks whether it is this sale. After that, lower or remove the listing instead: Sold would log the sale a second time.`;
   const soldLogsAgain = "lower or remove that listing in Orders. Sold there may log it a second time.";
   const leftBefore = "Logged, and left listed on warframe.market: the trade was made before MyOrbiter read the game's log, or while it wasn't signed in to warframe.market, and the listing may have been changed since. If it still lists what you sold,";
-  const noTime = "Logged, and left listed on warframe.market: the game's log gave this trade no time, so MyOrbiter didn't mark it sold by itself";
+  const noTime = "Logged, and left listed on warframe.market: the game's log gave this trade no time, so MyOrbiter can't be sure it was made while it was running and signed in to warframe.market, and didn't mark it sold by itself";
   const guessed = `Taken for the sale${many ? "s" : ""} you logged by hand around the same time, so not logged again. The game's log doesn't say enough to be sure.`;
   const farPrice = `Logged, but not marked sold on warframe.market: the trade paid under half, or over double, what your listing${many ? "s ask" : " asks"}, so another copy may have been sold.`;
   const whichOne = "Logged, but not marked sold on warframe.market: MyOrbiter can't be sure which of your listings it was, if any.";
@@ -131,6 +133,7 @@ export function saleNotice(t: Trade, lines: SoldLine[] | null = null, partnerUnr
   const body: string[] = [];
   if (items.length > 1) for (const x of items) body.push(`${soldName(x)}${!one && x.outcome ? ` (${x.short ? `${x.short.marked} of ${x.short.of} marked sold` : OUTCOME_WORD[x.outcome]})` : ""}`);
   if (one) body.push(items.length === 1 && items[0].short ? shortLine(items[0].count, items[0].short) : outcomeLine(one, items.length > 1));
+  if (items.some((x) => x.twice)) body.push("The set you logged by hand around the same time may be this same sale. If it is, it's in your sales log twice: delete either the set or its parts on Sales.");
   if (partnerUnread) body.push(`Couldn't check whether ${t.partner} is on warframe.market, so no +rep here (see Stats).`);
   return { title, body: body.join("\n") };
 }
@@ -143,13 +146,14 @@ export const saleNoticePage = (lines: SoldLine[] | null): "market" | "sales" => 
 /**
  * What to say of a sale whose outcome came after its notification went (core/saleTelling.ts).
  * `again`: something may be left to do on Orders, so it pops up again, under a title that doesn't
- * read as a second sale; else only its entry in the history is brought up to date.
+ * read as a second sale, as when the sale may be in the log twice; else only its entry in the history
+ * is brought up to date.
  */
 export function lateSaleNotice(t: Trade, lines: SoldLine[]): { title: string; body: string; to: "market" | "sales"; again: boolean } {
   const { title, body } = saleNotice(t, lines);
   const to = saleNoticePage(lines);
-  const again = to === "market";
-  return { title: again ? `Check your listings: y${title.slice(1)}` : title, body, to, again };
+  const again = to === "market" || lines.some((x) => x.twice);
+  return { title: again ? `Check your ${to === "market" ? "listings" : "sales log"}: y${title.slice(1)}` : title, body, to, again };
 }
 
 /**

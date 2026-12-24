@@ -10,7 +10,7 @@ import { indexItems, type MarketItem, type MyOrder } from "../src/lib/core/marke
 import { soldAfterUnmarked } from "../src/lib/core/soldMarks";
 import { buildModel, type Model } from "../src/lib/core/model";
 import type { Trade, TradeItem } from "../src/lib/core/types";
-import type { Sale } from "../src/lib/backend";
+import { emptyBundle, type Sale } from "../src/lib/backend";
 
 const comp = (n: string, unique = `/Lotus/Types/Recipes/WarframeRecipes/NekrosPrime${n}Blueprint`) => ({ uniqueName: unique, name: n, ducats: 45, itemCount: 1 });
 const model = buildModel({
@@ -39,9 +39,20 @@ const hand = (item: string, more: Partial<Sale> = {}): Sale => ({ at: AT * 1000 
 const whole = (n = 1) => PARTS.map((p) => line(p, n));
 const chassis = order("c", "p1", 15);
 
-async function mark(t: Trade, orders: MyOrder[], log: Sale[] = [], o: { model?: Model | null; leave?: boolean } = {}) {
+async function mark(t: Trade, orders: MyOrder[], log: Sale[] = [], o: { model?: Model | null; leave?: boolean; soldOut?: { answered: Sale | "refused"; back?: MyOrder[] } } = {}) {
   let sales = log;
   let listed = orders;
+  // A Sold from Orders on its way: its listing is lowered already, its sale logged only once
+  // warframe.market answers, a few turns after its record goes (Orders.svelte's sendSale).
+  let out = !!o.soldOut;
+  if (o.soldOut)
+    setTimeout(async () => {
+      const { answered, back } = o.soldOut!;
+      if (back) listed = back;
+      out = false;
+      for (let i = 0; i < 5; i++) await null;
+      if (answered !== "refused") sales = [answered, ...sales];
+    }, 30);
   const sent: [string, number][] = [];
   let lines: N.SoldLine[] | null = null;
   await T.markTrades([t], SESSION, {
@@ -56,13 +67,16 @@ async function mark(t: Trade, orders: MyOrder[], log: Sale[] = [], o: { model?: 
       listed = listed.map((y) => (y.id === x.id ? { ...y, quantity: y.quantity - n } : y)).filter((y) => y.quantity > 0);
       return { quantity: n };
     },
+    soldOut: () => out,
     outcome: (_k, l) => (lines = l),
     failed: (_k, e) => assert.fail(String(e)),
     now: () => NOW,
   } as T.TradeMarking, new Set(o.leave ? [T.tradeKey(SESSION, t)] : []));
+  if (o.soldOut) await new Promise((r) => setTimeout(r, 60));
   return { sales, sent, lines: lines as N.SoldLine[] | null, notice: N.saleNotice(t, lines).body };
 }
 const asks = (o: MyOrder, sales: Sale[]) => soldAfterUnmarked({ id: o.id, name: items.find((i) => i.id === o.itemId)!.name, rank: o.rank, subtype: o.subtype }, sales, [], NOW + 60_000);
+const TWICE = /in your sales log twice/;
 const copies = (sales: Sale[]) => sales.map((s) => [s.item, s.quantity, s.platinum, !!s.trade]);
 
 // ---------------------------------------------------------------- a set sold by hand
@@ -107,15 +121,77 @@ test("a set sold by hand before any inventory was read: which parts make it isn'
   assert.deepEqual(r.sent, []);
   assert.match(r.notice, /Nekros Prime Chassis Blueprint \(not marked sold: not sure which\)/);
   assert.equal(asks(chassis, r.sales)?.count, 1);
+  assert.match(r.notice, TWICE);
   // Another set's sale has no say.
   assert.deepEqual((await mark(trade([line(PARTS[1])], 15), [chassis], [hand("Mag Prime Set")], { model: null })).sent, [["c", 1]]);
+});
+
+test("the parts of a set the item list doesn't have, or has without its parts, are held the same, and the player is told it may be logged twice", async () => {
+  const none = buildModel(emptyBundle() as unknown as Parameters<typeof buildModel>[0]);
+  const bare = buildModel({ observed_at: 1, inventory: [], relics: [], prices: { prices: {}, max_rank_prices: {} }, catalog: [{ uniqueName: "/Lotus/Powersuits/Nekros/NekrosPrime", name: "Nekros Prime", category: "Warframes", masterable: true, isPrime: true }] } as unknown as Parameters<typeof buildModel>[0]);
+  for (const [what, m] of [["none read", none], ["no parts", bare]] as const) {
+    const r = await mark(trade(whole(), 80), [chassis], [hand(SET)], { model: m });
+    assert.deepEqual(r.sent, [], what);
+    assert.match(r.notice, TWICE, what);
+    assert.equal(N.saleNoticePage(r.lines), "market");
+    // With no part listed the sale may be in the log twice all the same, and it is told late too.
+    const unlisted = await mark(trade(whole(), 80), [], [hand(SET)], { model: m });
+    assert.match(unlisted.notice, /weren't listed[^]*/, what);
+    assert.match(unlisted.notice, TWICE, what);
+    const late = N.lateSaleNotice(trade(whole(), 80), unlisted.lines!);
+    assert.deepEqual([late.again, late.to, late.title.split(":")[0]], [true, "sales", "Check your sales log"], what);
+    // No set sold by hand: the parts sell from their listings.
+    const parts = await mark(trade(whole(), 80), [chassis], [], { model: m });
+    assert.deepEqual(parts.sent, [["c", 1]], what);
+    assert.doesNotMatch(parts.notice, TWICE, what);
+  }
+});
+
+test("a set whose parts don't carry its whole name, or not all its name: held too", async () => {
+  const more = indexItems([
+    { id: "kset", slug: "kset", gameRef: null, name: "Kavasa Prime Kubrow Collar Set", maxRank: null, subtypes: null, tags: ["prime", "set"] },
+    { id: "buckle", slug: "buckle", gameRef: null, name: "Kavasa Prime Buckle", maxRank: null, subtypes: null, tags: ["prime", "component"] },
+    { id: "akset", slug: "akset", gameRef: null, name: "Aklex Prime Set", maxRank: null, subtypes: null, tags: ["prime", "set"] },
+    { id: "link", slug: "link", gameRef: null, name: "Aklex Prime Link", maxRank: null, subtypes: null, tags: ["prime", "component"] },
+    { id: "barrel", slug: "barrel", gameRef: null, name: "Lex Prime Barrel", maxRank: null, subtypes: null, tags: ["prime", "component"] },
+    { id: "gem", slug: "gem", gameRef: "/Gem", name: "Example Gem", maxRank: null, subtypes: null, tags: ["gem"] },
+  ] as MarketItem[]);
+  const held = (names: string[], set: string, orders: MyOrder[]) => (T.salesFromTrade as (...a: unknown[]) => T.TradeSale[])(trade(names.map((n) => line(n)), 40), orders, more, null, null, null, (n: string) => n === set).map((x) => x.order?.id ?? null);
+  assert.deepEqual(held(["Kavasa Prime Buckle"], "Kavasa Prime Kubrow Collar Set", [order("b", "buckle", 40)]), [null]);
+  assert.deepEqual(held(["Aklex Prime Link", "Lex Prime Barrel", "Example Gem"], "Aklex Prime Set", [order("l", "link", 10), order("b", "barrel", 10), order("g", "gem", 20)]), [null, null, "g"]);
+  assert.deepEqual(held(["Lex Prime Barrel"], "Aklex Prime Set", [order("b", "barrel", 40)]), ["b"], "nothing of that set in the trade");
+});
+
+// ---------------------------------------------------------------- a Sold still on its way
+
+test("a trade read while the set's Sold is on its way waits for the answer: the part's listing stays, and the sale is logged once", async () => {
+  const r = await mark(trade(whole(), 80), [chassis], [], { soldOut: { answered: hand(SET) } });
+  assert.deepEqual(r.sent, []);
+  assert.deepEqual(copies(r.sales), [[SET, 1, 80, true]]);
+});
+
+test("the same for one of two copies: no second one is marked", async () => {
+  const r = await mark(trade([line("Example Gem")], 20), [order("g", "gem", 20, 1)], [], { soldOut: { answered: hand("Example Gem", { platinum: 20 }) } });
+  assert.deepEqual([r.sent, r.sales.length], [[], 1]);
+});
+
+test("a Sold warframe.market refused: its listing is back, and the trade marks that one", async () => {
+  const set = order("s", "set", 80);
+  const r = await mark(trade(whole(), 80), [chassis], [], { soldOut: { answered: "refused", back: [set, chassis] } });
+  assert.deepEqual(r.sent, [["s", 1]]);
+  assert.deepEqual(copies(r.sales), [[SET, 1, 80, true]]);
+});
+
+test("App.svelte hands over the Solds with no answer yet", () => {
+  const app = readFileSync(new URL("../src/App.svelte", import.meta.url), "utf8");
+  assert.match(app, /soldOut: \(\) => \(settings\.market\.soldOut \?\? \[\]\)\.some\(\(x\) => !x\.answer\)/);
 });
 
 // ---------------------------------------------------------------- not signed in
 
 /** The reads of one run in order, as the trade effect of App.svelte takes them: what it acts on at each. */
 function run(reads: { at: number; linked: boolean; trades: Trade[] }[], session: number | null = SESSION) {
-  const X = T as unknown as { SignedOutReads?: new () => { read(linked: boolean, keys: string[], now: number): void } };
+  const X = T as unknown as { SignedOutReads?: new () => { read(linked: boolean, trades: Trade[], session: number | null, now: number): void } };
   const out = X.SignedOutReads ? new X.SignedOutReads() : undefined;
   let first: T.FirstRead | null = null;
   let [read, empty] = [false, false];
@@ -125,7 +201,7 @@ function run(reads: { at: number; linked: boolean; trades: Trade[] }[], session:
     const keys = r.trades.map((t) => T.tradeKey(session, t));
     if (!r.trades.length) empty = true;
     first ??= { at: r.at, had: new Set(keys) };
-    out?.read(r.linked, keys, r.at);
+    out?.read(r.linked, r.trades, session, r.at);
     if (!r.trades.length || !r.linked) continue;
     const m = (T.tradesToMark as (...a: unknown[]) => ReturnType<typeof T.tradesToMark>)(r.trades, session, seen, r.at, !read, empty, first, out);
     if (!m.fresh.length) continue;
@@ -167,6 +243,16 @@ test("one the log gives no time is left too, also in a log that had trades from 
   assert.deepEqual(run(cases[1][1], null).left.includes(uOld), false);
 });
 
+test("one with no time first read soon after a sign-in may be from before it: left; a minute later it is marked", () => {
+  const u = { ...t, at: null };
+  const uOld = { ...old, at: null };
+  const before = [{ at: s(-200), linked: true, trades: [] }, { at: s(-190), linked: true, trades: [uOld] }, { at: s(-100), linked: false, trades: [uOld] }, { at: s(0), linked: true, trades: [uOld] }];
+  for (const [at, left] of [[2, true], [30, true], [61, false]] as const) {
+    const r = run([...before, { at: s(at), linked: true, trades: [uOld, u] }], null);
+    assert.deepEqual([r.recent.includes(u), r.left.includes(u)], [!left, left], `${at} s after`);
+  }
+});
+
 test("a trade made while signed in is marked, after a sign-in too", () => {
   assert.deepEqual(run([{ at: s(-60), linked: true, trades: [] }, { at: s(5), linked: true, trades: [t] }]).recent, [t]);
   assert.deepEqual(run([{ at: s(-60), linked: false, trades: [old] }, { at: s(-30), linked: true, trades: [old] }, { at: s(5), linked: true, trades: [old, t] }]).recent, [t]);
@@ -180,7 +266,7 @@ test("its notification says why the listing was left, and opens Orders", async (
 
 test("App.svelte notes the sign-in at every run, before it waits for anything, and hands it over", () => {
   const app = readFileSync(new URL("../src/App.svelte", import.meta.url), "utf8");
-  const noted = app.indexOf("tradeSignedOut.read(linked,");
+  const noted = app.indexOf("tradeSignedOut.read(linked, trades, session, Date.now())");
   assert.ok(noted > 0 && noted < app.indexOf("if (!trades.length || !mkt.linked || mkt.ordersAt == null"));
   assert.match(app, /tradesToMark\(.+, tradeSignedOut\);/);
   assert.match(app, /salesOf: \(t, soldByHand\) => salesFromTrade\(.+, soldByHand\)/);
@@ -192,7 +278,7 @@ test("a trade with no time and no rank, listed ranked: Sold isn't said to ask, a
   const five = order("f", "co", 100, 1, { rank: 5 });
   const r = await mark(trade([line("Condition Overload")], 100, { at: null }), [five], [], { leave: true });
   assert.equal(asks(five, r.sales), null);
-  assert.match(r.notice, /gave this trade no time.*lower or remove that listing in Orders/);
+  assert.match(r.notice, /gave this trade no time, so MyOrbiter can't be sure it was made while it was running and signed in.*lower or remove that listing in Orders/);
   assert.doesNotMatch(r.notice, /asks whether/);
   assert.equal(N.saleNoticePage(r.lines), "market");
   // Listed unranked, it does.
