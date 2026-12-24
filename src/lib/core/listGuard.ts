@@ -4,7 +4,7 @@
 // the last-copy timer), and refuses anything it can't prove is spare. Pure: the store sends or
 // doesn't, and writes the line it returns to the log.
 import { KIND_LABEL, ducatWorth, ducatsBeat, freeToList, inItemCatalog, kindOfItem, neverHeld, neverNames, neverWhy, platToBeat, provenSpare, unknownPart, unplacedPart, UNKNOWN_PART, UNPLACED_PRIME, type Listed, type SpareContext } from "./bulk";
-import { partUnknown, placedByPath, saysPart, saysPrime, UNKNOWN_KEPT } from "./spares";
+import { maybeUnknown, partUnknown, placedByPath, saysPart, UNKNOWN_KEPT } from "./spares";
 import { heldFor, type MarketItem } from "./market";
 import { baseId, heldCount, type Model } from "./model";
 import type { CatalogItem } from "./types";
@@ -166,7 +166,7 @@ function unplacedWhy(m: Model, item: MarketItem): string | null {
  * of. What a rule counts keeps it in its spare row (spares.ts, SpareRow.unknown).
  */
 function keepsLast(m: Model, item: MarketItem): boolean {
-  if (saysPrime(item) || !saysPart(item) || item.tags?.includes("set")) return false;
+  if (!maybeUnknown(item) || !saysPart(item)) return false;
   const at = item.gameRef ? (m.inventoryByBase.get(item.gameRef) ?? []) : [];
   const rows = at.length ? at : (m.inventoryByName.get(item.name) ?? []);
   return rows.some((r) => r.quantity > 0 && partUnknown(m, baseId(r.item_id)));

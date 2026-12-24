@@ -140,6 +140,11 @@ export function partUnknown(m: Model, path: string): boolean {
   return !(parts.has(path) || parts.has(stem) || parts.has(`${stem}Component`));
 }
 
+/** What warframe.market tags as something else than a part gear is built with. */
+const OTHER_USE = ["lens", "gem", "fish", "scene", "simulacrum", "ayatan_sculpture", "ayatan_star", "relic", "mod", "arcane_enhancement", "imprint", "set"];
+/** Whether a market item is one partUnknown is asked about: not a Prime one (partPlaced), a key, or something its tags say another use of. */
+export const maybeUnknown = (it: Pick<MarketItem, "name" | "tags">) => !saysPrime(it) && !it.tags?.some((t) => OTHER_USE.includes(t)) && !KEYS.some((k) => k.test.test(it.name));
+
 /** The names TennoScope gives what is held under a path `is` says yes to. By name, as inventoryRows makes one row of every path with a name. */
 function heldNames(m: Model, is: (path: string) => boolean): Set<string> {
   const out = new Set<string>();
@@ -676,7 +681,7 @@ function spareRowsFresh(m: Model, index: MarketIndex | null = null, sell: SellCh
     if (loose && keep < r.quantity && unknown.has(r.name)) {
       const it = tagged();
       const type = typeOf(r, name);
-      isNew = !saysPrime(it) && BUILT_WITH.test(type) && (r.kind === "blueprint" || saysPart(it) || type !== "Resource");
+      isNew = maybeUnknown(it) && !KEYS.some((k) => k.test.test(r.name)) && BUILT_WITH.test(type) && (r.kind === "blueprint" || saysPart(it) || type !== "Resource");
       if (isNew) {
         why = keep ? `${why}. ${UNKNOWN_KEPT}` : UNKNOWN_KEPT;
         keep++;
