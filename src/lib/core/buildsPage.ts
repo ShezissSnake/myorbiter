@@ -184,13 +184,14 @@ export interface Wallet {
   credits: number | null;
 }
 
-/** Ranking a build's mods against what is held: each figure, and one sentence for the card. */
+/** Ranking a build's mods against what is held: each figure, and what the card adds under them. */
 export interface RankCost {
   endo: Against;
   credits: Against;
   /** Partial: some mod's rarity isn't one the rule covers, so it isn't counted. */
   partial: boolean;
-  text: string;
+  /** What isn't known: Endo or credits no read has given, mods whose rarity gives no figure; "" when all is. */
+  note: string;
 }
 
 const fig = (n: number) => n.toLocaleString("en");
@@ -204,13 +205,13 @@ export function rankCost(r: Pick<MissingReport, "endo" | "credits" | "costUnknow
   if (!r.endo && !r.credits && !partial) return null;
   const endo = against(r.endo, w.endo);
   const credits = against(r.credits, w.credits);
-  const one = (a: Against, unit: string) =>
-    a.held == null ? `${fig(a.need)} ${unit} (held not known)` : a.short ? `${fig(a.need)} ${unit} against ${fig(a.held)} held: ${fig(a.short)} short` : `${fig(a.need)} ${unit} of ${fig(a.held)} held`;
-  const sentence = `Ranking the mods takes ${one(endo, "Endo")}; ${one(credits, "credits")}.`;
-  const unread = endo.held == null || credits.held == null ? ` No inventory read has given your ${endo.held == null && credits.held == null ? "Endo and credits" : endo.held == null ? "Endo" : "credits"} yet, so MyOrbiter can't say what is short.` : "";
-  const left = partial ? ` Partial: ${r.costUnknown.join(", ")} not counted, ${r.costUnknown.length === 1 ? "its" : "their"} rarity not one the rule covers.` : "";
-  return { endo, credits, partial, text: sentence + unread + left };
+  const unread = endo.held == null || credits.held == null ? `No inventory read has given your ${endo.held == null && credits.held == null ? "Endo and credits" : endo.held == null ? "Endo" : "credits"} yet, so MyOrbiter can't say what is short.` : "";
+  const left = partial ? `Partial: ${r.costUnknown.join(", ")} not counted, ${r.costUnknown.length === 1 ? "its" : "their"} rarity not one the rule covers.` : "";
+  return { endo, credits, partial, note: [unread, left].filter(Boolean).join(" ") };
 }
+
+/** A cost's few words against what is held: how much is short, else what is held. */
+export const heldWord = (a: Against): string => (a.held == null ? "held not known" : a.short ? `${fig(a.short)} short` : `${fig(a.held)} held`);
 
 /**
  * Something worked out once per build and per `key` (the catalog a tier was counted against, the

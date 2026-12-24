@@ -125,7 +125,9 @@ files; it is never rebuilt.
 How each kind updates:
 
 - The Linux AppImage replaces its own file. It needs a folder you can write to; MyOrbiter says so if
-  it can't.
+  it can't. If the app no longer starts after an update was interrupted (a power cut, say), the file
+  may be cut short: download the AppImage again from *Releases* and put it in the old one's place.
+  Your settings are kept elsewhere and stay.
 - The Windows installer runs by itself (passive mode) and restarts MyOrbiter.
 - The `.deb`, a `.rpm` (only from a build of your own) and a macOS build are not updated by
   MyOrbiter: install a newer one by hand.
