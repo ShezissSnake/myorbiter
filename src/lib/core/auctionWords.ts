@@ -1,11 +1,12 @@
-// What Orders says about a riven auction's price next to the estimate, kept apart so it can be
-// tested. The estimate is for the riven at max rank (rivenModel.ts), so every line says so, and one
+// What Orders says about a riven auction's price next to the estimate, and Find a riven about a
+// listing's, kept apart so it can be tested. The estimate is for the riven at max rank (rivenModel.ts), so every line says so, and one
 // listed below max rank isn't told that its low price loses platinum.
 import { MAX_RANK, type Estimate } from "./rivenModel";
 
 type Range = Pick<Estimate, "mid" | "lo" | "hi">;
 
 const below = (rank: number) => rank < MAX_RANK;
+/** A listed riven below max rank, against the estimate. */
 const mayBeLess = (rank: number) => `This one is listed at rank ${rank} of ${MAX_RANK} and may sell for less`;
 
 /** The estimate beside an auction, and what hovering it says. */
@@ -28,4 +29,14 @@ export function priceTag(e: Range, buyout: number | null, rank: number): { kind:
     return { kind: "under", label: "under at max rank", title: below(rank) ? `${what}. ${mayBeLess(rank)}, so its price may be right` : `${what}: you may be leaving platinum behind` };
   }
   return null;
+}
+
+/** Find a riven: what hovering a listing's estimate says. */
+export const foundTitle = (e: Range, rank: number): string => `At max rank: the middle half of listings like it ask ${e.lo}–${e.hi}p${below(rank) ? `. ${mayBeLess(rank)}` : ""}`;
+
+/** Find a riven: what hovering the "under" mark on a listing's price says (rivenModel's dealOf sets when it shows). */
+export function dealTitle(e: Range, rank: number): string {
+  const what = `Listed under the lower end of the estimate's range at max rank (${e.lo}p)`;
+  const unless = "something about it the stats don't show (a seller who won't answer, a typo)";
+  return below(rank) ? `${what}. ${mayBeLess(rank)}, so it may not be cheap for what it is. There may also be ${unless}` : `${what}: cheap for a riven like it, unless ${unless}`;
 }

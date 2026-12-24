@@ -16,7 +16,8 @@
   import { mkt } from "../marketStore.svelte";
   import { rivens } from "../rivenStore.svelte";
   import { dealOf, estimateListed, estimateRiven, type Estimate } from "../core/rivenModel";
-  import { askedFor, checkOthers, listedFigures, rivenAsk, sellNote, sharedStats, tradedFigure, type AskFigure } from "../core/rivenAsk";
+  import { dealTitle, foundTitle } from "../core/auctionWords";
+  import { checkOthers, listedFigures, rivenAsk, sellHint, sellNote, sharedStats, tradedFigure, type AskFigure } from "../core/rivenAsk";
   import PageHead from "../ui/PageHead.svelte";
   import Stat from "../ui/Stat.svelte";
   import Art from "../ui/Art.svelte";
@@ -107,9 +108,9 @@
     { key: "rank", label: "Rank", value: (r) => r.rank, align: "right", muted: true, minor: true, title: "Its rank, out of 8" },
     { key: "cycles", label: "Cycles", value: (r) => r.rerolls, align: "right", muted: true, minor: true, title: "How many times it's been cycled (0: unrolled)" },
     { key: "traded", label: "Weapon's rate", value: (r) => tradeValue(r), align: "right", cell: tradedCell, title: "What rivens for the weapon (cycled or not, like yours) traded for in game last week, whatever their stats: not this roll's price" },
-    { key: "any", label: "Any price", value: (r) => anyPrice(r), align: "right", cell: anyCell, minor: true, title: "The cheapest riven listed for the weapon on warframe.market, whatever its stats. Not price checked yet: blank" },
-    { key: "similar", label: "Similar price", value: (r) => similarPrice(r), align: "right", cell: similarCell, title: "Rivens with the same two best stats: the middle of the five cheapest asking prices, or of those there are. Not price checked yet: blank" },
-    { key: "estimate", label: "Estimate", value: (r) => estimateOf(r), align: "right", cell: estimateCell, title: "MyOrbiter's estimate of what a riven like it is listed for at max rank, from all its stats, whatever rank yours is. Blank until it's price checked (for the roll it has), and while Digital Extremes' weekly riven figures can't be read" },
+    { key: "any", label: "Any price", value: (r) => anyPrice(r), align: "right", cell: anyCell, minor: true, title: "The cheapest riven listed for the weapon on warframe.market, whatever its stats. Your own auctions are left out where MyOrbiter can tell them apart. Not price checked yet: blank" },
+    { key: "similar", label: "Similar price", value: (r) => similarPrice(r), align: "right", cell: similarCell, title: "Rivens with the same two best stats: the middle of the five cheapest asking prices, or of those there are. Your own auctions are left out where MyOrbiter can tell them apart. Not price checked yet: blank" },
+    { key: "estimate", label: "Estimate", value: (r) => estimateOf(r), align: "right", cell: estimateCell, title: "MyOrbiter's estimate of what a riven like it is listed for at max rank, from all its stats, whatever rank yours is: one below max rank may sell for less. Blank until it's price checked (for the roll it has), and while Digital Extremes' weekly riven figures can't be read" },
   ];
   const sorted = $derived(sortRows(shown, columns, sort));
 
@@ -608,7 +609,7 @@
   {@const c = checkOf(r)}
   {@const pc = c?.auctions ? pricesOf(c.auctions) : null}
   {@const shared = meta ? searchFor(meta, r).positive.slice(0, 2).length : 0}
-  {@const ask = pc ? rivenAsk(estimates[r.id] ?? null, pc, shared) : null}
+  {@const ask = pc ? rivenAsk(estimates[r.id] ?? null, pc, shared, r.rank) : null}
   {@const tr = rivens.trades ? traded(r) : null}
   {@const up = meta && mkt.linked ? auctionOf(meta, r, rivens.mine, mine) : undefined}
   <article class="riven">
@@ -698,7 +699,7 @@
           <button class="stamp" title="Put it up as an auction on warframe.market at this buyout" disabled={f.busy || !f.buyout}>{f.busy ? "Listing…" : "Sell it"}</button>
           <!-- Off while it's being sent: closing the form can't take the create back. -->
           <IconButton icon="close" tone="quiet" label="Cancel" title={f.busy ? "It's being sent: wait for warframe.market's answer" : undefined} disabled={f.busy} onclick={() => delete sell[r.id]} />
-          {#if estimates[r.id] || pc?.lowest != null}<span class="dim small hint">{#if estimates[r.id]}Estimate {estimates[r.id].mid}p at max rank (the middle half of listings like it ask {estimates[r.id].lo}–{estimates[r.id].hi}p){pc?.lowest != null ? "; " : ""}{/if}{#if pc?.lowest != null}{estimates[r.id] ? "similar" : "Similar"} ones are listed {pc.lowest === pc.typical ? "for " : ""}{askedFor(pc)}{/if}. To sell sooner, ask toward the lower end.</span>{/if}
+          {#if sellHint(estimates[r.id] ?? null, pc, r.rank)}<span class="dim small hint">{sellHint(estimates[r.id] ?? null, pc, r.rank)}</span>{/if}
           {#if ask && pc}{@const note = sellNote(f.buyout, ask, pc, shared)}{#if note}<span class="apart small hint" role="status">{note}</span>{/if}{/if}
           <!-- searchWait is any queued riven request (it doesn't say which): the note says "may". -->
           {#if f.busy && rivens.searchWait}<span class="dim small" role="status" title="warframe.market takes 10 riven requests a minute, searches and auctions alike: one is queued until {waitTime(rivens.searchWait)}, and this one may be waiting behind it">May wait for warframe.market's request limit…</span>{/if}
@@ -922,7 +923,7 @@
             <label class="sortsel" title="By price as listed, or the best deal against the estimate first"><span class="register">Sort</span><select bind:value={foundSort} aria-label="Sort results"><option value="price">Price</option><option value="deal">Best deal</option></select></label>
           </div>
           <table class="results">
-            <thead><tr><th>Riven</th><th>Stats</th><th class="right">Roll</th><th class="right">Rank · rerolls</th><th>Seller</th><th class="right" title="MyOrbiter's estimate of what a riven like this one is listed for at max rank, whatever rank this one is (see Estimate on your rivens' cards)">Estimate</th><th class="right">Price</th></tr></thead>
+            <thead><tr><th>Riven</th><th>Stats</th><th class="right">Roll</th><th class="right">Rank · rerolls</th><th>Seller</th><th class="right" title="MyOrbiter's estimate of what a riven like this one is listed for at max rank, whatever rank the listed one is: one below max rank may sell for less (see Estimate on your rivens' cards)">Estimate</th><th class="right">Price</th></tr></thead>
             <tbody>
               {#each shownAuctions.slice(0, 30) as a (a.id)}
                 {@const g = gradeAuction(meta, tables, found.weapon.slug, a)}
@@ -933,13 +934,13 @@
                   <td class="right">{#if g}{@render grade(g.grade)}{/if}</td>
                   <td class="right dim small nowrap">R{a.rank} · {a.rerolls}</td>
                   <td class="nowrap"><span class="st st-{a.status}">{statusLabel[a.status] ?? a.status}</span> {a.seller}</td>
-                  <td class="right dim small nowrap" title={fe ? `At max rank: the middle half of listings like it ask ${fe.e.lo}–${fe.e.hi}p` : "No estimate: the weapon's listings or last week's trades aren't read yet"}>{fe ? `~${fe.e.mid.toLocaleString("en")}p` : "–"}</td>
-                  <td class="right nowrap"><P v={a.price} />{#if fe?.deal?.under}<span class="tag ok deal" title="Listed under the lower end of the estimate's range at max rank ({fe.e.lo}p): cheap for a riven like it, unless something about it the stats don't show (a seller who won't answer, a typo)">{Math.round((1 - fe.deal.ratio) * 100)}% under</span>{/if}</td>
+                  <td class="right dim small nowrap" title={fe ? foundTitle(fe.e, a.rank) : "No estimate: the weapon's listings or last week's trades aren't read yet"}>{fe ? `~${fe.e.mid.toLocaleString("en")}p` : "–"}</td>
+                  <td class="right nowrap"><P v={a.price} />{#if fe?.deal?.under}<span class="tag ok deal" title={dealTitle(fe.e, a.rank)}>{Math.round((1 - fe.deal.ratio) * 100)}% under</span>{/if}</td>
                 </tr>
               {/each}
             </tbody>
           </table>
-          <p class="dim small">Rolls are worked out from the numbers sellers typed in; "?" means a number the riven couldn't have rolled (often a listing from before the disposition change). Estimates are for the riven at max rank and come from the same numbers, so a typo moves them too.</p>
+          <p class="dim small">Rolls are worked out from the numbers sellers typed in; "?" means a number the riven couldn't have rolled (often a listing from before the disposition change). Estimates are for the riven at max rank (one below it may sell for less) and come from the same numbers, so a typo moves them too.</p>
         {/if}
       {/if}
     {/if}
