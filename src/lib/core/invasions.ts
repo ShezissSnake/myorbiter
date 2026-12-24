@@ -31,8 +31,9 @@ export interface InvasionNeed {
   count: number;
   /** The faction to side with to earn it. */
   side: string;
-  /** What it builds. */
+  /** What it builds, and its path in the catalog. */
   item: string;
+  unique: string;
   itemImage: string | null;
   points: number;
   have: number;
@@ -66,6 +67,7 @@ export function invasionNeeds(m: Model, invasions: Invasion[] | null | undefined
           count: r.count,
           side: side?.faction ?? "?",
           item: part.item,
+          unique: part.unique,
           itemImage: m.imageOf(part.item),
           points: part.points,
           have: part.have,

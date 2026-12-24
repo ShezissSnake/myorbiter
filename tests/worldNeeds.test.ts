@@ -50,6 +50,7 @@ test("alerts: mastery rewards and rare rewards, expired ones left out", () => {
   ];
   const r = alertNeeds(m, alerts, Date.parse("2026-10-28T00:00:00Z"));
   assert.deepEqual(r.mastery.map((x) => x.help?.item), ["Lanka"]);
+  assert.deepEqual(r.mastery.map((x) => x.help?.unique), [LANKA], "the item, not the blueprint: what a click on Home's card opens");
   assert.deepEqual(r.rare.map((x) => x.reward), ["Orokin Catalyst Blueprint"]);
   // No inventory (a console): rare rewards still count, mastery can't be known.
   assert.equal(alertNeeds(null, alerts, Date.parse("2026-10-28T00:00:00Z")).rare.length, 1);
