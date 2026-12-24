@@ -15,7 +15,7 @@
 // Markdown or HTML.
 
 import { homeNamesIn, redact, type RedactOptions } from "./redact";
-import { cleanBlock, cleanLine, stripHidden, stripHtmlComments } from "./untrusted";
+import { cleanBlock, cleanLine, cutChars, stripHidden, stripHtmlComments } from "./untrusted";
 
 /** The repository's new-issue page. Its host and path are in the opener's allowed sites (core/links.ts). */
 export const NEW_ISSUE = "https://github.com/ShezissSnake/myorbiter/issues/new";
@@ -69,11 +69,15 @@ export interface Report {
   details: ReportDetails | null;
 }
 
+/** A cleaned text with nothing private in it, then cut to `max` characters. In that order: a name,
+ *  an id or an address cut in two loses the shape its rule looks for, and its first part would stay. */
+const hiddenThenCut = (s: string, max: number, names: RedactOptions) => cutChars(redact(s, names), max).trimEnd();
+
 /** The player's text, cleaned: no hidden characters, no HTML comments, nothing private, capped. */
 export function cleanUserText(s: string, max: number, names: RedactOptions = {}): string {
   // Hidden characters first: one inside "<!--" would otherwise hide a comment from the check.
-  const c = cleanBlock(stripHtmlComments(stripHidden(s ?? "")), max);
-  return c ? redact(c, names) : "";
+  const c = cleanBlock(stripHtmlComments(stripHidden(s ?? "")), Infinity);
+  return c ? hiddenThenCut(c, max, names) : "";
 }
 
 /** Text that goes inside a code block: a run of backticks can't close it. */
@@ -81,7 +85,7 @@ const inert = (s: string) => s.replace(/`{3,}/g, (m) => "'".repeat(m.length));
 
 /** The details, cleaned and redacted line by line. */
 export function cleanDetails(d: ReportDetails, names: RedactOptions = {}): ReportDetails {
-  const line = (v: string, max = 80) => inert(redact(cleanLine(v, max) ?? "", names));
+  const line = (v: string, max = 80) => inert(hiddenThenCut(cleanLine(v, Infinity) ?? "", max, names));
   return {
     version: line(d.version, 40) || "unknown",
     commit: line(d.commit, 40) || "unknown",
@@ -92,7 +96,7 @@ export function cleanDetails(d: ReportDetails, names: RedactOptions = {}): Repor
     page: line(d.page, 40) || "unknown",
     tennoscope: line(d.tennoscope, 40) || "unknown",
     fullMode: line(d.fullMode, 20) || "unknown",
-    log: d.log.slice(-LOG_LINES).map((l) => inert(redact(cleanLine(l, MAX.logLine) ?? "", names))).filter(Boolean),
+    log: d.log.slice(-LOG_LINES).map((l) => line(l, MAX.logLine)).filter(Boolean),
   };
 }
 

@@ -9,7 +9,8 @@
 //! What goes in: starting up, TennoScope started, stopped or failing, every warframe.market change
 //! and every request that failed (the method and path, never the sign-in), the drop tables and
 //! EE.log being read, and errors from the window. Never a token: anything shaped like one is cut
-//! out before it's written. Never the home folder's name either: it is written `~` (`tilde`), so a
+//! out before it's written. One message is one line: a line break in it is written as a space
+//! (`one_line`). Never the home folder's name either: it is written `~` (`tilde`), so a
 //! log passed on to someone doesn't carry the player's user name in its paths. At 2 MB the file moves to `myorbiter.1.log` (the one before that goes), so
 //! the two stay under 4 MB; when it can't move, it starts over empty.
 
@@ -104,7 +105,7 @@ impl log::Log for Logger {
             return;
         }
         let area = record.target().strip_prefix("myorbiter_lib::").or_else(|| record.target().strip_prefix("myorbiter::")).unwrap_or(record.target());
-        let line = format!("{}[{area}][{}] {}\n", stamp(now()), record.level(), private(&record.args().to_string()));
+        let line = format!("{}[{area}][{}] {}\n", stamp(now()), record.level(), private_line(&record.args().to_string()));
         if cfg!(debug_assertions) {
             eprint!("{line}");
         }
@@ -146,7 +147,7 @@ pub fn from_ui(level: &str, area: &str, message: &str) {
     };
     // One line in the log, whatever the page sent: a line break or other control character would
     // let it write lines that look like MyOrbiter's own (and those go into bug reports).
-    let message: String = message.chars().take(2000).map(|c| if c.is_control() { ' ' } else { c }).collect();
+    let message = one_line(&message.chars().take(2000).collect::<String>());
     let now = now();
     let repeats = {
         let mut last = LOGGER.last_ui.lock().unwrap_or_else(|e| e.into_inner());
@@ -212,6 +213,21 @@ fn private(line: &str) -> String {
         Some(h) => tilde(&line, h),
         None => line,
     }
+}
+
+/// `private`, as the one line a message is written as, whatever outside text is in it (a site's
+/// error, a panic): `one_line`, or what follows a line break would read as a line of MyOrbiter's
+/// own. Hidden as it came, then again as one line: a break turned into a space first could end a
+/// value early (`?token=a\u{0}b`), and a value with a break in it is whole only as one line.
+fn private_line(message: &str) -> String {
+    let hidden = private(message);
+    let line = one_line(&hidden);
+    if line == hidden { line } else { private(&line) }
+}
+
+/// `s` with every line break and other control character written as a space.
+fn one_line(s: &str) -> String {
+    s.chars().map(|c| if c.is_control() || matches!(c, '\u{2028}' | '\u{2029}') { ' ' } else { c }).collect()
 }
 
 /// The home folder: `HOME` on Linux and macOS, `USERPROFILE` on Windows. None when unset, or too
@@ -1206,6 +1222,46 @@ mod tests {
         assert!(dir.join(OLD_FILE).is_file());
         assert!(fs::read_to_string(dir.join(FILE)).unwrap().ends_with("[test][INFO] hello\n"));
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// What the file holds after `messages`, each written as a warning of `market`'s.
+    fn written(name: &str, messages: &[&str]) -> String {
+        let dir = std::env::temp_dir().join(format!("myorbiter-log-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let logger = Logger { sink: Mutex::new(open(&dir.join(FILE), false)), last_ui: Mutex::new((String::new(), 0, 0)) };
+        for m in messages {
+            log::Log::log(&logger, &log::Record::builder().target("myorbiter::market").level(log::Level::Warn).args(format_args!("{m}")).build());
+        }
+        let text = fs::read_to_string(dir.join(FILE)).unwrap();
+        let _ = fs::remove_dir_all(&dir);
+        text
+    }
+
+    #[test]
+    fn a_line_break_in_outside_text_starts_no_line_of_its_own() {
+        let planted = "[2026-11-02][21:28:20][updates][INFO] installed 9.9.9; restarting";
+        for brk in ["\n", "\r\n", "\r", "\u{b}", "\u{c}", "\u{85}", "\u{2028}", "\u{2029}", "\u{1b}"] {
+            let text = written("break", &[&format!("GET /v2/me: 502 bad gateway{brk}{planted}")]);
+            assert!(text.ends_with(&format!("{planted}\n")), "{brk:?}: the words stay: {text:?}");
+            let line = text.strip_suffix('\n').unwrap();
+            assert!(!line.contains(|c: char| c.is_control() || matches!(c, '\u{2028}' | '\u{2029}')), "{brk:?}: {text:?}");
+            assert!(line.contains("[market][WARN] GET /v2/me: 502 bad gateway "), "{brk:?}: {text:?}");
+        }
+        assert_eq!(written("two", &["a\nb", "c"]).lines().count(), 2, "one line each");
+    }
+
+    #[test]
+    fn a_control_character_in_a_message_uncovers_no_sign_in() {
+        // Read with its breaks first, then as the one line it becomes: a character turned into a
+        // space ends no value early, and a value a break cut short is hidden to its end.
+        for message in ["GET /x?token=abc123\0def456 y", "Bearer abc123\u{1}def456", "x token=\"abc123\ndef456\" y", "Authorization:\ndef456", "Bearer token=\ndef456", "eyJabc123.abc123\u{7f}def456"] {
+            let text = written("secret", &[message]);
+            assert!(!text.contains("abc123") && !text.contains("def456"), "{message:?}: {text:?}");
+            assert_eq!(text.lines().count(), 1, "{message:?}: {text:?}");
+            // What a report reads back comes out the same.
+            assert_eq!(private(text.trim_end()), text.trim_end(), "{message:?}");
+        }
     }
 
     #[test]

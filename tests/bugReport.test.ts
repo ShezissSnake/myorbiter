@@ -673,6 +673,43 @@ test("the player's text: hidden characters and HTML comments go, the rest is kep
   assert.equal(d.log[0], "before ''' after");
 });
 
+test("private parts are hidden before a text is shortened: one that crosses the cut leaves nothing", () => {
+  /** Words that hold nothing private, `n` characters long, a space last. */
+  const filler = (n: number) => "ok ".repeat(Math.ceil(n / 3)).slice(-n);
+  /** A value, what of it must never show, and the mark it leaves. */
+  const cases: [string, RegExp, string][] = [
+    ["0123456789abcdef01234567", /0123/, "[id]"],
+    ["example.name@example.com", /example/i, "[email]"],
+    ["ExamplePlayer", /Example/, "[you]"],
+    ["BuyerExample", /Buyer/, "[player]"],
+    ["203.0.113.77", /203/, "[ip]"],
+    ["/home/examplename/x", /examplen/, "/home/[user]"],
+  ];
+  const names = { self: ["ExamplePlayer"], others: ["BuyerExample"] };
+  const report = (over: Partial<ReportDetails>) => buildReport({ what: "x", steps: "", expected: "" }, { ...details([]), ...over }, names).details!;
+  for (const [value, gone, mark] of cases) {
+    // Every place the cut can fall in it, and right before and after it.
+    for (let kept = 0; kept <= value.length; kept++) {
+      const where = `${value}, ${kept} characters before the cut`;
+      const at = (max: number) => filler(max - kept) + value + " and more after it";
+      const seen: [string, string, number][] = [
+        ["a log line", report({ log: [at(400)] }).log[0], 400],
+        ["the page", report({ page: at(40) }).page, 40],
+        ["the system", report({ os: at(30) }).os, 30],
+        ["the player's text", cleanUserText(at(4000), 4000, names), 4000],
+      ];
+      for (const [place, out, max] of seen) {
+        assert.doesNotMatch(out, gone, `${place}: ${where}`);
+        assert.ok([...out].length <= max, `${place} is still shortened: ${where}`);
+        if (kept >= mark.length) assert.ok(out.includes(mark), `${place} says something was hidden: ${where}: ${out.slice(-40)}`);
+      }
+    }
+  }
+  // What hiding makes shorter leaves room for the words after it, themselves cleaned.
+  const long = report({ log: [`${"0123456789abcdef01234567 ".repeat(20)}then BuyerExample left`] }).log[0];
+  assert.equal(long, `${"[id] ".repeat(20)}then [player] left`);
+});
+
 test("Copy report: the form's sections in Markdown, the details in a text block", () => {
   const md = reportMarkdown(buildReport({ what: "Orders froze", steps: "Reprice", expected: "" }, details(["one ``` two", "three"])));
   assert.match(md, /^## Orders froze\n\n### What happened\n\nOrders froze\n\n### Steps to reproduce\n\nReprice\n\n### Build and system\n\nMyOrbiter 0\.1\.0 on linux x86_64\n\n### Technical details\n\n```text\nMyOrbiter 0\.1\.0/);
