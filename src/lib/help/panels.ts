@@ -289,7 +289,7 @@ const RAIL: Walkthrough = {
       lines: [
         "Sync asks TennoScope for a new read (Ctrl+R). Its word speaks of your game data only.",
         "Notifications: what MyOrbiter told you lately; its number is how many are new.",
-        "Settings (Ctrl+,); below, Search finds anything by name (Ctrl+K).",
+        "Settings (Ctrl+,); below, Search finds items and pages (Ctrl+K).",
         "Then Help (F1), Report a bug (Shift+F1) and TennoScope, its diamond filled when all is well.",
       ],
       shot: {
