@@ -1,6 +1,6 @@
 // Trades read from EE.log, turned into sales: you gave items and got only platinum back. Each item
 // is matched to your warframe.market listing for it, so MyOrbiter can mark that listing sold.
-import { findItem, hasStars, listedVariant, type MarketIndex, type MarketItem, type MyOrder } from "./market";
+import { findItem, hasStars, listedVariant, type MarketIndex, type MarketItem, type MyOrder, type TradeReading } from "./market";
 import { MAX_INVENTORY_AGE_MS } from "./listGuard";
 import { baseId, eraOfName, gearSetParts, type Model } from "./model";
 import { imprintSale, type ImprintNaming, type ImprintRaw } from "./imprints";
@@ -8,9 +8,9 @@ import type { RivenRaw } from "./rivens";
 import type { Trade, TradeItem } from "./types";
 import type { Sale, TradeLogEntry } from "../backend";
 import { RETRY_PAST } from "./repRetry";
-import { recentTrade, type SoldLine } from "./saleNotice";
+import { recentTrade, type SaleOutcome, type SoldLine } from "./saleNotice";
 import { handLoggedSale } from "./upkeep";
-import { sameSaleItem } from "./sameSale";
+import { isPetImprint, saleName, sameSaleItem, type TradedLine } from "./sameSale";
 import { isRivenKind, isVeiledRiven, tradedName } from "./tradedName";
 import { tradeLineSale } from "./soldMarks";
 import { soldFailure } from "./soldOut";
@@ -47,6 +47,14 @@ export interface TradeSale {
    * doesn't say whether stars were in it.
    */
   unsure?: "variant" | "ranked" | "sculpture";
+  /**
+   * You list it, but no listing was closed, and why, for the notification. "price": the trade paid
+   * far from what the listings ask. "which": none was surely the copy sold. "other copy": every
+   * listing of it is of another rank or refinement than the log gives. With "unasked", Sold on
+   * the listing wouldn't ask whether it is this sale (soldAfterUnmarked) and would log it again.
+   * Absent, with no order and no `unsure`: it wasn't listed.
+   */
+  held?: "price" | "price unasked" | "which" | "which unasked" | "other copy";
 }
 
 /** The market's imprints and the inventory's imprint rows, for `imprintSaleName`. */
@@ -73,7 +81,7 @@ export function salesFromTrade(t: Trade, orders: MyOrder[], index: MarketIndex, 
     const split = splitRefinement(x.name);
     // An imprint is logged by its pet's name ("Imprint of Biscuit"): by its breed, it's a market item.
     // Its listing is closed only when the inventory said the breed, not a breed read from the name.
-    const imprint = /^\s*imprint of\s/i.test(split.name) ? imprintSale(split.name, imprintNaming(index, imprints)) : null;
+    const imprint = isPetImprint(split.name) ? imprintSale(split.name, imprintNaming(index, imprints)) : null;
     const name = imprint?.item ?? split.name;
     const { subtype } = split;
     // A riven is no market item: never matched to a listing, whatever its name.
@@ -107,9 +115,13 @@ export function salesFromTrade(t: Trade, orders: MyOrder[], index: MarketIndex, 
   // and at its cheapest for one too high.
   const asks = sales.map((s) => (s.order ? [s.order.platinum] : sculptureAsks(s)));
   const paid = t.platinum_received;
+  let priceHeld = false;
   if (asks.every((a) => a.length)) {
     const asked = (pick: (...n: number[]) => number) => sales.reduce((n, s, i) => n + pick(...asks[i]) * s.count, 0);
-    if (paid * 2 < asked(Math.max) || paid > asked(Math.min) * 2) for (const s of sales) s.order = null;
+    if (paid * 2 < asked(Math.max) || paid > asked(Math.min) * 2) {
+      priceHeld = true;
+      for (const s of sales) s.order = null;
+    }
   }
   // An empty sculpture's listing closes only when everything in the trade was matched to a listing
   // and exactly what they ask was paid: at any other price it may have been one with stars that
@@ -129,8 +141,34 @@ export function salesFromTrade(t: Trade, orders: MyOrder[], index: MarketIndex, 
     } else if (sculptureAsks(s).length) {
       s.unsure = "sculpture";
     } else if (isRivenKind(s.name) && s.rank && listed(tradedName(s.name))) s.unsure = "ranked";
+    if (s.unsure) continue;
+    const held = heldBack(s, orders, index, m, priceHeld);
+    if (held) s.held = held;
   }
   return sales;
+}
+
+/** Why a sale with no listing to close has one up all the same (TradeSale's `held`); null: it wasn't listed. */
+function heldBack(s: TradeSale, orders: MyOrder[], index: MarketIndex, m: Model | null, price: boolean): NonNullable<TradeSale["held"]> | null {
+  const up = orders.filter((o) => o.type === "sell");
+  const itemOf = (o: MyOrder) => index.byId.get(o.itemId) ?? null;
+  const mine = up.filter((o) => saleName(itemOf(o)?.name ?? "") === saleName(s.name));
+  if (!mine.length) {
+    // An imprint whose breed nothing tells, with imprints listed; or a part of a set listed, sold
+    // before any inventory read says which parts make a set (foldSets).
+    const imprint = isPetImprint(s.name) && up.some((o) => itemOf(o)?.tags?.includes("imprint"));
+    const part = !m && up.some((o) => itemOf(o)?.tags?.includes("set") && s.name.startsWith(itemOf(o)!.name.replace(/ Set$/, " ")));
+    return imprint || part ? "which unasked" : null;
+  }
+  const variantOf = (o: MyOrder) => o.subtype ?? (itemOf(o)?.tags?.includes("relic") ? "intact" : null);
+  const fits = mine.filter((o) => !s.subtype || variantOf(o) === s.subtype);
+  // Sold on a listing asks for a sale of its rank (none logged is rank 0) and refinement.
+  const asks = fits.some((o) => sameSaleItem({ item: s.name, rank: s.rank }, { name: itemOf(o)!.name, rank: o.rank }));
+  if (price) return asks ? "price" : "price unasked";
+  if (asks) return "which";
+  // A rank the log doesn't give may be any listing's, except an arcane's (no pips is rank 0).
+  const ranked = s.rank != null || fits.every((o) => itemOf(o)!.tags?.includes("arcane_enhancement"));
+  return ranked ? "other copy" : "which unasked";
 }
 
 /**
@@ -237,22 +275,37 @@ export function listingFor(it: MarketItem, rank: number | null, subtype: string 
   return mine[0] ?? null;
 }
 
+/** This run's first read of a game session's log, with trades in it or not: when (unix ms; null when not known), and the keys of the trades it had. */
+export interface FirstRead {
+  at: number | null;
+  had: ReadonlySet<string>;
+}
+
 /**
  * Which trades of a read of the game log to act on (mark sold, log the sale): `fresh`, the keys of
  * the ones not seen before, to remember whether or not they're acted on; `recent`, those of them
- * from the last half hour (recentTrade); `untimed`, those with no time to log without marking
- * (see below). A trade already seen (the same game session and time,
+ * from the last half hour (recentTrade) made since this run first read the log; `before`, those
+ * of the last half hour made before that (`first`), to log without marking; `untimed`, those with
+ * no time to log without marking (see below). A trade already seen (the same game session and time,
  * read again after a restart) is never acted on twice.
+ *
+ * `before` is the rule a riven's auction has (rivenRecent): the player may have marked the listing
+ * sold on the website, or put it up again, while MyOrbiter was closed, so closing it could take a
+ * second copy off. A trade with a time from before the first read is one too: the game writes its
+ * log in bursts, so it can turn up a little after.
  */
-export function tradesToMark(trades: Trade[], session: number | null, seen: Iterable<string>, now: number, firstRead: boolean, readEmpty = false): { fresh: string[]; recent: Trade[]; untimed: Trade[] } {
+export function tradesToMark(trades: Trade[], session: number | null, seen: Iterable<string>, now: number, firstRead: boolean, readEmpty = false, first: FirstRead = { at: 0, had: new Set() }): { fresh: string[]; recent: Trade[]; before: Trade[]; untimed: Trade[] } {
   const had = new Set(seen);
   const fresh = trades.filter((t) => !had.has(tradeKey(session, t)));
-  const recent = fresh.filter((t) => recentTrade(t, now, firstRead));
+  const wasBefore = (t: Trade) => !!t.at && (first.at == null || t.at * 1000 < first.at || first.had.has(tradeKey(session, t)));
+  const inTime = fresh.filter((t) => recentTrade(t, now, firstRead));
+  const recent = inTime.filter((t) => !wasBefore(t));
+  const before = inTime.filter(wasBefore);
   // `readEmpty`: this run read the session's log before with no trade in it, so a trade with no
   // time on this first read with trades was made since, while MyOrbiter ran. Its sale is logged
   // (markTrades' `leave`), but nothing is marked sold by itself: the first read may still be late.
   const untimed = firstRead && readEmpty ? fresh.filter((t) => !t.at) : [];
-  return { fresh: fresh.map((t) => tradeKey(session, t)), recent, untimed };
+  return { fresh: fresh.map((t) => tradeKey(session, t)), recent, before, untimed };
 }
 
 /**
@@ -270,7 +323,8 @@ export const loggedForTrade = (sales: Sale[], key: string): Sale[] => sales.filt
  * and the rest, placeTradeLine; an older record may hold a hand-logged sale claimed whole, more
  * copies than its line): each line takes up to its own count from what is left, so when the
  * copies the trade logged cover all its lines, nothing is left to log or mark for any, in
- * whatever order they come. Only the copies are taken: `logged` holds copies of the sales, never
+ * whatever order they come. The refinement isn't asked: a line of another one than a sale it
+ * logged would be marked a second time. Only the copies are taken: `logged` holds copies of the sales, never
  * the saved ones changed.
  */
 export function takeLogged(logged: Sale[], line: { name: string; rank: number | null; count: number }): number {
@@ -292,13 +346,13 @@ export function takeLogged(logged: Sale[], line: { name: string; rank: number | 
 /**
  * One line of a sale trade, put in the sales log before its listing is marked sold. Copies this
  * trade logged before (it's handled again) and copies you logged by hand around then
- * (handLoggedSale: the same item and rank) are not logged again; each hand-logged sale it
+ * (handLoggedSale: the same item and rank, and no other refinement) are not logged again; each hand-logged sale it
  * counts is claimed with the trade's key, as many as the line's copies take. A hand-logged sale
  * of more copies than are left is split: those copies take the key, the rest stay a sale of
  * their own. Returns the log as it now is
  * and `left`, the copies still to log and mark sold.
  */
-export function placeTradeLine(sales: Sale[], logged: Sale[], line: { name: string; rank: number | null; count: number }, at: number, key: string): { sales: Sale[]; left: number } {
+export function placeTradeLine(sales: Sale[], logged: Sale[], line: TradedLine & { count: number }, at: number, key: string): { sales: Sale[]; left: number } {
   let left = Math.max(0, line.count - takeLogged(logged, line));
   let out = sales;
   // Every hand-logged sale it takes, nearest first, until the line's copies are counted: two
@@ -355,6 +409,9 @@ export function seenAtOnce(fresh: string[], acting: Trade[], session: number | n
   return fresh.filter((k) => !later.has(k));
 }
 
+/** What the notification says of a line with no listing to mark. */
+const unmarkedOutcome = (s: TradeSale): SaleOutcome => (s.riven ? "riven" : s.unsure === "ranked" ? "unsure ranked" : s.unsure === "sculpture" ? "unsure sculpture" : s.unsure ? "unsure" : (s.held ?? "not listed"));
+
 /**
  * Logs each trade's sales and marks their listings sold, one trade after another. Returns how
  * many lines it logged (as many as it tried to mark).
@@ -382,12 +439,17 @@ export async function markTrades(trades: Trade[], session: number | null, io: Tr
           const at = t.at ? t.at * 1000 : io.now();
           // What this trade logged before, if it's handled again: read before any line is logged.
           const logged = loggedForTrade(io.sales(), key);
-          lines = [];
-          for (const s of sales) {
+          const told: SoldLine[] = [];
+          lines = told;
+          // Lines that name their refinement take the sales logged by hand first: one that names
+          // none could take another line's.
+          const named = (i: number) => Number(!!sales[i].subtype);
+          for (const i of sales.map((_, i) => i).sort((a, b) => named(b) - named(a) || a - b)) {
+            const s = sales[i];
             const placed = placeTradeLine(io.sales(), logged, s, at, key);
             if (placed.sales !== io.sales()) io.setSales(placed.sales);
             if (!placed.left) {
-              lines.push({ name: s.name, rank: s.rank, count: s.count, outcome: "hand" });
+              told[i] = { name: s.name, rank: s.rank, count: s.count, outcome: "hand" };
               continue;
             }
             // A line with a listing to mark is logged with that marking pending: a Sold click
@@ -398,8 +460,8 @@ export async function markTrades(trades: Trade[], session: number | null, io: Tr
             // Whole platinum each, adding up to the line's share (linePriced): the first carries the marking.
             const priced = linePriced(sale, s.extra);
             io.setSales([...priced, ...io.sales()].slice(0, 2000));
-            lines.push({ name: s.name, rank: s.rank, count: s.count, outcome: s.riven ? "riven" : s.unsure === "ranked" ? "unsure ranked" : s.unsure === "sculpture" ? "unsure sculpture" : s.unsure ? "unsure" : "not listed" });
-            if (s.order) toMark.push({ line: lines.length - 1, s, left: placed.left, at, logged: priced[0] });
+            told[i] = { name: s.name, rank: s.rank, count: s.count, outcome: unmarkedOutcome(s) };
+            if (s.order) toMark.push({ line: i, s, left: placed.left, at, logged: priced[0] });
             else done++;
           }
         }
@@ -407,13 +469,13 @@ export async function markTrades(trades: Trade[], session: number | null, io: Tr
         // In the same step as its sales: never before them.
         io.seen(key);
       }
-      // A trade to log only (tradesToMark's `untimed`): its listings are left as they are, and a
+      // A trade to log only (tradesToMark's `untimed` and `before`): its listings are left as they are, and a
       // Sold on one in the next ten minutes asks whether it is this sale.
       if (leave.has(key)) {
         for (const m of toMark) {
           const sale = tradeLineSale({ at: m.at, name: m.s.name, rank: m.s.rank, subtype: m.s.subtype, left: m.left, platinumEach: m.s.platinumEach, key, order: m.s.order, marked: 0, now: io.now() });
           io.setSales(withMarking(io.sales(), m.logged, sale));
-          lines![m.line] = { name: m.s.name, rank: m.s.rank, count: m.s.count, outcome: "left" };
+          lines![m.line] = { name: m.s.name, rank: m.s.rank, count: m.s.count, outcome: t.at ? "left before" : "left" };
           done++;
         }
         toMark.length = 0;
@@ -442,7 +504,7 @@ export async function markTrades(trades: Trade[], session: number | null, io: Tr
         // Which listing this lowered, and the copies it couldn't mark: a Sold click soon after asks first.
         const sale = tradeLineSale({ at, name: s.name, rank: s.rank, subtype: s.subtype, left, platinumEach: s.platinumEach, key, order, marked: marked?.quantity ?? 0, now: io.now(), ...(unclear ? { unclear: { from, at: sentAt } } : {}) });
         io.setSales(withMarking(io.sales(), m.logged, sale));
-        lines![m.line] = { name: s.name, rank: s.rank, count: s.count, outcome: order ? (marked ? "marked" : unclear ? "unclear" : "still listed") : "not listed", ...(marked && marked.quantity < left ? { short: { marked: marked.quantity, of: left } } : {}) };
+        lines![m.line] = { name: s.name, rank: s.rank, count: s.count, outcome: order ? (marked ? "marked" : unclear ? "unclear" : "still listed") : "gone", ...(marked && marked.quantity < left ? { short: { marked: marked.quantity, of: left } } : {}) };
         done++;
       }
       io.outcome(key, lines);
@@ -578,6 +640,12 @@ export function setPartsOf(m: Model): (set: string) => { name: string; required:
     const parts = parent ? m.partsByParent.get(parent.uniqueName) : null;
     return parts?.length ? parts.map((p) => ({ name: p.fullName, required: p.required })) : null;
   };
+}
+
+/** What the trade history's names stand for, as the marking reads them: for Stats' revenue (salesCoveredByTrades). */
+export function tradeReading(m: Model, index: MarketIndex): TradeReading {
+  const prime = setPartsOf(m);
+  return { split: splitRefinement, setParts: (name) => prime(name) ?? gearSetsOf(m, index).find((g) => g.name === name)?.parts ?? null };
 }
 
 /** How far back automatic +rep reaches: the game log only holds this game session's trades anyway. */

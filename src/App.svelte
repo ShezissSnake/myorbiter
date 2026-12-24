@@ -5,9 +5,9 @@
   import { onMount, tick as settled, untrack } from "svelte";
   import { invasionNeeds, invasionRares } from "./lib/core/invasions";
   import { lostCopy, missingPath, NO_INVENTORY_TS_MISSING } from "./lib/core/tsMissing";
-  import { autoRepRun, foldSetSales, markTrades, repCandidates, salesFromTrade, seenAtOnce, tradeKey, tradesToMark } from "./lib/core/trades";
+  import { autoRepRun, foldSetSales, markTrades, repCandidates, salesFromTrade, seenAtOnce, tradeKey, tradesToMark, type FirstRead } from "./lib/core/trades";
   import { oneAtATime } from "./lib/core/oneAtATime";
-  import { REP_STRIP_WINDOW, offerTime, repDeadlines, repOffered, repStripOpen, saleNotice, salesToTell, type SoldLine } from "./lib/core/saleNotice";
+  import { REP_STRIP_WINDOW, offerTime, repDeadlines, repOffered, repStripOpen, saleNotice, saleNoticePage, salesToTell, type SoldLine } from "./lib/core/saleNotice";
   import { soldToTell } from "./lib/core/soldOut";
   import { pendingAtStart } from "./lib/core/soldMarks";
   import { repRetryIn } from "./lib/core/repRetry";
@@ -1742,6 +1742,9 @@
     // This run's key for the session (core/runSession.ts): a session with no clock line has its own.
     const read = mission ? untrack(() => runSession.of(mission!)) : null;
     if (mission && !trades.length) untrack(() => tradeSessionsEmpty.add(read!));
+    // This run's first read of the session, signed in or not and with trades or none: a trade from
+    // before it was made while MyOrbiter was closed (tradesToMark's `before`).
+    if (mission && !tradeSessionsFirst.has(read!)) tradeSessionsFirst.set(read!, { at: Date.now(), had: new Set(trades.map((t) => tradeKey(session, t))) });
     // Not before your listings are read (MyOrbiter starting, or back after an outage): matched
     // against none, every sale would log as "not listed" and its listing would stay up.
     if (!trades.length || !mkt.linked || mkt.ordersAt == null || !mkt.items.length) return;
@@ -1755,18 +1758,19 @@
       }
       // Only trades from the last half hour are acted on. Older ones turn up when MyOrbiter first
       // reads a log (just installed, or settings reset) or was closed at the time: by now that
-      // listing may have been put back up, and closing it again would be wrong.
+      // listing may have been put back up, and closing it again would be wrong. For the same reason
+      // one from before this run's first read of the log is logged and its listing left (`before`).
       // A trade with no time (the log's session start wasn't seen) is acted on only once it turns
       // up new after this run's first read of that session: the first read can be hours late.
       const firstRead = !tradeSessionsRead.has(read!);
       // Trades being handled count as seen: their keys are recorded as their sales are logged.
       // Unless this run read that session's log empty before: then its sale is logged, and its
       // listing left as it is (markTrades' `leave`).
-      const { fresh, recent, untimed } = tradesToMark(trades, session, [...settings.market.tradesSeen, ...tradesHandling], Date.now(), firstRead, tradeSessionsEmpty.has(read!));
+      const { fresh, recent, before, untimed } = tradesToMark(trades, session, [...settings.market.tradesSeen, ...tradesHandling], Date.now(), firstRead, tradeSessionsEmpty.has(read!), tradeSessionsFirst.get(read!) ?? { at: null, had: new Set() });
       if (!fresh.length) return;
       tradeSessionsRead.add(read!);
-      const acting = settings.market.autoTrades ? [...recent, ...untimed] : [];
-      const leave = new Set(untimed.map((t) => tradeKey(session, t)));
+      const acting = settings.market.autoTrades ? [...before, ...recent, ...untimed] : [];
+      const leave = new Set([...before, ...untimed].map((t) => tradeKey(session, t)));
       // Those not acted on are recorded now. Those acted on are recorded by markTrades in the same
       // step as their sales go into the log, so that a quit in between leaves both or neither.
       // This session's keys stay however many there are: the log shows its trades on every read.
@@ -1784,6 +1788,8 @@
    * clock line an id of this run's own, so two such sessions never share what was read of them.
    */
   const runSession = runSessions();
+  /** This run's first read of each game session's log (tradesToMark's `first`). */
+  const tradeSessionsFirst = new Map<number | string, FirstRead>();
   /** Game sessions whose log this run has read with no trade in it. */
   const tradeSessionsEmpty = new Set<number | string>();
   /** Keys of the trades handleTrades has and hasn't reached yet: not in tradesSeen, and not handled twice. */
@@ -2099,7 +2105,7 @@
     const t = mission?.trades?.find((x) => tradeKey(mission?.session_start ?? null, x) === key);
     if (n && t && lines) {
       // Too late for the pop-up: the history says it, without popping up again.
-      settings.game.notices = settings.game.notices.map((x) => (x.id === n.id ? { ...x, body: saleNotice(t, lines).body } : x));
+      settings.game.notices = settings.game.notices.map((x) => (x.id === n.id ? { ...x, body: saleNotice(t, lines).body, to: saleNoticePage(lines) } : x));
       return;
     }
     if (!id) outcomes.set(key, lines);
@@ -2141,7 +2147,7 @@
     // The notification says it couldn't look the buyer up only when that is what keeps +rep off it.
     const unread = u === false && repOffered({ ...asked, onMarket: true });
     const { title, body } = saleNotice(t, lines, unread);
-    const id = tell("sold", title, body, "sales", offer ? { key, partner: t.partner } : undefined);
+    const id = tell("sold", title, body, saleNoticePage(lines), offer ? { key, partner: t.partner } : undefined);
     if (id) toldNotice.set(key, id);
   }
   /**
