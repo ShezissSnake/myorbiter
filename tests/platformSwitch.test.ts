@@ -63,24 +63,22 @@ beforeEach(async () => {
     const p = site.asks[on]!;
     return sellers([p, p, p + 1]);
   }) as never;
-  market.update = (async (id: string, c: object) => {
-    const on = site.on;
+  // Each change goes out on the platform the page names with it, whatever is in use by then.
+  market.update = (async (id: string, c: object, on: Platform) => {
     site.sent.push(`${on} ${id} ${JSON.stringify(c)}`);
     await site.hold?.(`update ${id}`);
     site.listings[on] = (site.listings[on] ?? []).map((o) => (o.id === id ? { ...o, ...c } : o));
   }) as never;
-  market.remove = (async (id: string) => {
-    const on = site.on;
+  market.remove = (async (id: string, on: Platform) => {
     site.sent.push(`${on} remove ${id}`);
     await site.hold?.(`remove ${id}`);
     site.listings[on] = (site.listings[on] ?? []).filter((o) => o.id !== id);
   }) as never;
-  market.close = (async (id: string) => {
-    site.sent.push(`${site.on} close ${id}`);
+  market.close = (async (id: string, _n: number, on: Platform) => {
+    site.sent.push(`${on} close ${id}`);
     await site.hold?.(`close ${id}`);
   }) as never;
-  market.create = (async (o: { itemId: string; platinum: number; quantity: number; rank: number | null }) => {
-    const on = site.on;
+  market.create = (async (o: { itemId: string; platinum: number; quantity: number; rank: number | null }, on: Platform) => {
     site.sent.push(`${on} create ${o.itemId} ${o.platinum}`);
     const up = listing(`new-${on}-${o.itemId}`, o.itemId, o.platinum, { quantity: o.quantity, rank: o.rank ?? null });
     site.listings[on] = [...(site.listings[on] ?? []), up];
@@ -438,6 +436,25 @@ test("a Sold refused after the switch doesn't put the listing among the new plat
   out.go();
   assert.equal(await sold, null);
   assert.deepEqual(mkt.orders.map((o) => o.id), ["x1"]);
+});
+
+test("every change to a listing or a buy order names the platform it is asked on", async () => {
+  two();
+  const s = settings();
+  mkt.rules = s;
+  await to("xbox", s);
+  await mkt.refresh();
+  const x1 = () => mkt.orders.find((o) => o.id === "x1")!;
+  assert.equal(await mkt.update(x1(), { platinum: 41 }), true);
+  await mkt.setShown([x1()], false);
+  mkt.buyDraft = { itemId: "b", name: "Example Item b", rank: null, subtype: null, subtypes: null, platinum: 5, quantity: 1 } as never;
+  await mkt.placeBuy();
+  await mkt.sold(x1(), 1);
+  site.listings.xbox = [listing("x2", "a", 40), listing("x3", "b", 40)];
+  await mkt.refresh();
+  assert.equal(await mkt.remove(mkt.orders[0]), true);
+  await mkt.removeAll();
+  assert.deepEqual(site.sent, ['xbox x1 {"platinum":41}', 'xbox x1 {"visible":false}', "xbox create b 5", "xbox close x1", "xbox remove x2", "xbox remove x3"]);
 });
 
 // ------------------------------------------------------------------ Sell spares

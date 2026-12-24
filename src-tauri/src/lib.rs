@@ -1269,23 +1269,23 @@ async fn market_give_rep(app: tauri::AppHandle, name: String, text: String) -> R
 }
 
 #[tauri::command]
-async fn market_create(app: tauri::AppHandle, order: market::NewOrder) -> Result<market::Order, String> {
-    blocking(move || app.state::<market::Client>().create(&order)).await
+async fn market_create(app: tauri::AppHandle, order: market::NewOrder, on: String) -> Result<market::Order, String> {
+    blocking(move || app.state::<market::Client>().create(&order, &on)).await
 }
 
 #[tauri::command]
-async fn market_update(app: tauri::AppHandle, id: String, change: market::OrderChange) -> Result<(), String> {
-    blocking(move || app.state::<market::Client>().update(&id, &change)).await
+async fn market_update(app: tauri::AppHandle, id: String, change: market::OrderChange, on: String) -> Result<(), String> {
+    blocking(move || app.state::<market::Client>().update(&id, &change, &on)).await
 }
 
 #[tauri::command]
-async fn market_close(app: tauri::AppHandle, id: String, quantity: u32) -> Result<(), String> {
-    blocking(move || app.state::<market::Client>().close(&id, quantity)).await
+async fn market_close(app: tauri::AppHandle, id: String, quantity: u32, on: String) -> Result<(), String> {
+    blocking(move || app.state::<market::Client>().close(&id, quantity, &on)).await
 }
 
 #[tauri::command]
-async fn market_delete(app: tauri::AppHandle, id: String) -> Result<(), String> {
-    blocking(move || app.state::<market::Client>().delete(&id)).await
+async fn market_delete(app: tauri::AppHandle, id: String, on: String) -> Result<(), String> {
+    blocking(move || app.state::<market::Client>().delete(&id, &on)).await
 }
 
 #[tauri::command(async)]
