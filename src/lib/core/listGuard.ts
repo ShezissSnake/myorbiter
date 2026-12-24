@@ -224,11 +224,14 @@ export function spareNow(c: SpareContext, item: MarketItem, rank: number | null,
 
 /** Beside "You can spare N", which counts the set's other parts alone. */
 export const SET_NO_BLUEPRINT_WARNING = "The count of sets you can spare leaves out the blueprint: list it only if you hold a blueprint for it and don't need that one yourself.";
-export const UNKNOWN_SET_WARNING = "The item data doesn't say what this set is made of, so MyOrbiter can't tell whether you have a whole one, or need a part of it yourself: list it only if you know you can spare it.";
+/** A set no keep rule counts: the item data doesn't know it, or leaves out its parts or their ducats, or isn't read. */
+export const SET_NO_RULE_WARNING = "MyOrbiter can't work out what to keep of this set: list it only if you have all of it and don't need any part of it yourself.";
+/** The same beside "You can spare N", which then keeps none back. */
+export const SET_NO_RULE_COUNTED_WARNING = "The count of sets you can spare keeps none back for you, as MyOrbiter can't work out what to keep of this set: list it only if you have all of it and don't need any part of it yourself.";
 
 /**
  * What the listing form says before copies go by hand that the keep rules can't judge, though the
- * last check lets them go: a set the item data doesn't know, one counted without its blueprint, or
+ * last check lets them go: a set no keep rule counts, one counted without its blueprint, or
  * every copy counted as spare of a Prime part it can't place. `quantity`: the copies typed; `now`: spareNow's
  * count. Null when there is nothing to say, or no inventory read (keepUnchecked has its own line).
  */
@@ -236,10 +239,12 @@ export function cantTellLine(c: SpareContext, item: MarketItem, quantity: number
   const m = c.model;
   if (noInventoryRead(m) || !(quantity > 0)) return null;
   if (item.tags?.includes("set") && !item.tags.includes("mod")) {
-    if (kindOfItem(m, item) !== "set") return UNKNOWN_SET_WARNING;
+    // None left to list: the last check refuses it, and says why.
+    if (now && now.free <= 0) return null;
+    if (kindOfItem(m, item) !== "set" || !provenSpare(c, "set", item, null, null, true)) return now ? SET_NO_RULE_COUNTED_WARNING : SET_NO_RULE_WARNING;
     return item.gameRef && setWithoutBlueprint(m, item.gameRef) ? SET_NO_BLUEPRINT_WARNING : null;
   }
-  return now && quantity === now.free && unplacedPart(c, item) ? `${UNPLACED_PRIME}. This lists every copy counted as spare: keep one back if you still want to build it.` : null;
+  return now && quantity === now.free && unplacedPart(c, item) ? "MyOrbiter can't place this Prime item, so it can't count the copies kept to build it. This lists every copy counted as spare: keep one back if you still want to build it." : null;
 }
 
 /** What the listing form says of spareNow: the copies free to go up, those listed already, what other listings took. */

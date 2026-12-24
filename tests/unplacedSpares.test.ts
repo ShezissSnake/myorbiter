@@ -11,9 +11,10 @@ import { test, beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import { market, defaultAdvice, defaultMarketSettings, type MarketSettings } from "../src/lib/backend";
 import { bulkPlan, sellTargets, setWithoutBlueprint, sparesPreview, SET_NO_BLUEPRINT, UNKNOWN_PART, UNPLACED_PRIME, type BulkAction, type BulkContext } from "../src/lib/core/bulk";
-import { cantTellLine, guardListing, SET_NO_BLUEPRINT_WARNING, spareNow, UNKNOWN_SET_WARNING } from "../src/lib/core/listGuard";
+import { cantTellLine, guardListing, SET_NO_BLUEPRINT_WARNING, SET_NO_RULE_WARNING, SET_NO_RULE_COUNTED_WARNING, spareNow } from "../src/lib/core/listGuard";
 import { indexItems, type MarketItem, type MyOrder } from "../src/lib/core/market";
 import { buildModel, gearSetParts, type Model } from "../src/lib/core/model";
+import { readyToList } from "../src/lib/core/readyToList";
 import { defaultSellChoices } from "../src/lib/core/spares";
 import { defaultSparesRules, type SparesRules } from "../src/lib/core/sparesRules";
 import type { Bundle, CatalogItem, InventoryRow } from "../src/lib/core/types";
@@ -85,9 +86,9 @@ const advice = { ...defaultAdvice(), platPerDucat: 0 };
 const sellers = (platinum = 85) => [0, 1, 2].map((i) => ({ id: `b${i}`, type: "sell" as const, platinum, quantity: 1, rank: null, subtype: null, visible: true, user: { id: `u${i}`, ingameName: `Tenno_${i}`, status: "ingame", platform: "pc", crossplay: true } }));
 const listing = (it: MarketItem, quantity: number, visible = true, platinum = 70): MyOrder => ({ id: "a", itemId: it.id, type: "sell", platinum, quantity, rank: null, subtype: null, visible, updatedAt: null });
 const context = (m: Model, it: MarketItem, rules = rulesFor()) => ({ model: m, index: indexItems([it]), sell: defaultSellChoices(), advice, rules });
-function plan(m: Model, it: MarketItem, orders: MyOrder[] = [], rules = rulesFor(), adv = advice): BulkAction[] {
+function plan(m: Model, it: MarketItem, orders: MyOrder[] = [], rules = rulesFor(), adv = advice, asks = 85): BulkAction[] {
   const index = indexItems([it]);
-  const c = { model: m, index, orders, me, books: { [it.slug]: sellers() }, minPrice: 1, minShare: 0, floors: {}, paused: {}, sell: defaultSellChoices(), advice: adv } as unknown as BulkContext;
+  const c = { model: m, index, orders, me, books: { [it.slug]: sellers(asks) }, minPrice: 1, minShare: 0, floors: {}, paused: {}, sell: defaultSellChoices(), advice: adv } as unknown as BulkContext;
   return bulkPlan(c, rules, sellTargets(m, rules, adv, index, defaultSellChoices())).filter((a) => (a.type === "skip" ? a.itemId : a.item.id) === it.id);
 }
 const sent = (a: BulkAction) => (a.type === "update" ? [a.quantity, a.platinum] : a.type);
@@ -182,12 +183,18 @@ test("a Necramech's set is its parts alone, so its blueprint isn't missed", () =
   assert.deepEqual(plan(m, mechSet).map(sent), ["create"]);
 });
 
-test("a Prime set worth more as ducats still comes down, whatever its blueprint", () => {
+test("a Prime set worth more as ducats comes down, whatever its blueprint", () => {
   const m = parts(primeSet, 2, "missing", 0);
   const ducats = { ...advice, platPerDucat: 5 };
   const got = plan(m, primeSet, [listing(primeSet, 1)], rulesFor(), ducats);
   assert.deepEqual(got.map(sent), ["remove"]);
-  // Its daily price beats its ducats (30 at 1p), the price it is listed at doesn't.
+  // Its daily price (80p) and its own (70p) beat its ducats (30 at 1p), the cheapest seller in game doesn't.
+  for (const shape of ["listed", "missing"] as const) for (const listed of [1, 3]) {
+    const [a, ...more] = plan(parts(primeSet, 3, shape), primeSet, [listing(primeSet, listed)], rulesFor(), { ...advice, platPerDucat: 1 }, 25);
+    assert.deepEqual([sent(a), more.length], ["remove", 0], `${shape}, ${listed} listed`);
+    assert.match(a.why, /^At 25p .*worth more as ducats/);
+  }
+  // Listed under its ducats with dearer sellers: it is never raised, so it comes down.
   const cheap = plan(m, primeSet, [listing(primeSet, 1, true, 20)], rulesFor(), { ...advice, platPerDucat: 1 });
   assert.deepEqual(cheap.map(sent), ["remove"]);
 });
@@ -206,12 +213,38 @@ test("a set the item data doesn't know goes by hand as before, and the form says
   assert.equal(check(m, newSet, 1, true).ok, true);
   assert.equal(check(m, newSet, 1, false).ok, false, "never by itself");
   assert.equal(spareNow(context(m, newSet), newSet, null, null, []), null);
-  assert.equal(cantTellLine(context(m, newSet), newSet, 1, null), UNKNOWN_SET_WARNING);
+  assert.equal(cantTellLine(context(m, newSet), newSet, 1, null), SET_NO_RULE_WARNING);
   assert.equal(cantTellLine(context(m, newSet), newSet, 0, null), null, "only its price changed");
   const unread = buildModel({ observed_at: null, inventory: [], catalog: [], relics: [], prices: { prices: {} } } as never);
   assert.equal(cantTellLine(context(unread, newSet), newSet, 1, null), null, "nothing read: said in words of its own");
   const mods = { ...newSet, tags: ["mod", "set"] };
   assert.equal(cantTellLine(context(m, mods), mods, 1, null), null);
+});
+
+test("a set no keep rule counts goes by hand as before, and the form says its count keeps nothing back", () => {
+  // A new Prime, its blueprint and parts listed without ducats yet: one of each held, nothing built.
+  const e = entry(PRIME, "Sample Prime", "listed");
+  const bare = { ...e, components: e.components.map(({ uniqueName, name, itemCount }) => ({ uniqueName, name, itemCount })) };
+  const held = (n: number) => model(bare.components.map((x) => inv(x.uniqueName, `Sample Prime ${x.name}`, "prime_part", n)), [bare]);
+  const m = held(1);
+  const now = spareNow(context(m, primeSet), primeSet, null, null, []);
+  assert.equal(now?.free, 1);
+  assert.equal(check(m, primeSet, 1, true).ok, true);
+  assert.equal(check(m, primeSet, 1, false).ok, false, "never by itself");
+  assert.equal(cantTellLine(context(m, primeSet), primeSet, 1, now), SET_NO_RULE_COUNTED_WARNING);
+  // None held: the last check refuses it, and there is nothing to add.
+  const none = parts(primeSet, 0, "listed");
+  assert.equal(cantTellLine(context(none, primeSet), primeSet, 1, spareNow(context(none, primeSet), primeSet, null, null, [])), null);
+});
+
+test("the form's words stay true when a set's parts are listed but not counted, or no item data is read", () => {
+  const bare = { ...entry(VANDAL, "Sample Vandal", "listed"), components: [{ uniqueName: `${VANDAL}Barrel`, name: "Barrel", itemCount: 1 }] };
+  const unread = buildModel({ observed_at: Math.floor(Date.now() / 1000) - 60, inventory: [inv(primeGrip.gameRef!, primeGrip.name, "resource", 1)], catalog: [], relics: [], prices: { prices: { [primeGrip.name]: 20 } } } as unknown as Bundle);
+  for (const [m, set] of [[model([], [bare]), vandalSet], [unread, primeSet]] as const) assert.equal(cantTellLine(context(m, set), set, 1, null), SET_NO_RULE_WARNING);
+  for (const words of [SET_NO_RULE_WARNING, SET_NO_RULE_COUNTED_WARNING]) assert.doesNotMatch(words, /item data|catalog/, "it names no source that may have the answer");
+  const line = cantTellLine(context(unread, primeGrip), primeGrip, 1, spareNow(context(unread, primeGrip), primeGrip, null, null, []));
+  assert.match(line ?? "", /can.t place this Prime item/);
+  assert.doesNotMatch(line ?? "", /doesn.t list it yet/);
 });
 
 test("the last copy of a Prime part the item data can't place goes by hand, and the form says so first", () => {
@@ -246,6 +279,35 @@ beforeEach(() => {
   mkt.model = null;
   mkt.fullMode = null;
   mkt.editing.clear();
+});
+
+test("the plan reads the order book of a listed set counted without its blueprint, and takes it down as main does", async () => {
+  const at1 = { ...advice, platPerDucat: 1 };
+  const settings: MarketSettings = { ...defaultMarketSettings(), auto: true, minPrice: 1, minShare: 0, spares: rulesFor() };
+  const read: string[] = [];
+  const writes: string[] = [];
+  market.items = async () => [primeSet];
+  market.myOrders = async () => (writes.length ? [] : [listing(primeSet, 1)]);
+  market.book = (async (slug: string) => (read.push(slug), sellers(25))) as never;
+  market.create = (async () => (writes.push("create"), listing(primeSet, 1))) as never;
+  market.update = (async () => (writes.push("update"), {})) as never;
+  market.remove = (async (id: string) => void writes.push(`remove ${id}`)) as never;
+  const m = parts(primeSet, 3, "missing");
+  mkt.model = m;
+  await mkt.planBulk(m, settings, at1);
+  assert.equal(mkt.error, null);
+  assert.ok(read.includes(primeSet.slug));
+  await mkt.applyBulk(m, settings, at1);
+  assert.deepEqual(writes, ["remove a"]);
+});
+
+test("Home's Ready to list leaves out a set counted without its blueprint", () => {
+  for (const [shape, n] of [["listed", 1], ["missing", 0]] as const) {
+    const m = parts(primeSet, 2, shape);
+    const index = indexItems([primeSet]);
+    const got = readyToList({ model: m, worth: [], targets: sellTargets(m, rulesFor(), advice, index, defaultSellChoices()), spares: rulesFor(), minimums: { minPrice: 1 }, advice, index, listings: [] } as never);
+    assert.equal(got.ready.filter((x) => x.name === primeSet.name).length, n, shape);
+  }
 });
 
 test("planned and applied, only the lowering is sent, and no rule shows a hidden one again", async () => {

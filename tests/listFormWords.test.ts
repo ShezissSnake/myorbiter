@@ -96,7 +96,7 @@ test("a set the item data doesn't know: the form says it can't tell, and still l
     await settle();
     flush();
     const text = target.textContent.replace(/\s+/g, " ");
-    assert.match(text, /MyOrbiter can.t tell whether you have a whole one/);
+    assert.match(text, /MyOrbiter can.t work out what to keep of this set/);
     assert.match(text, /Sell 1 at 55p/);
     assert.doesNotMatch(text, /You can spare/);
   } finally {

@@ -84,7 +84,7 @@ export interface ReadyToListInput {
   model: Model;
   /** `worthSelling` for the collection: prime parts, mods and arcanes. */
   worth: readonly WorthItem[];
-  /** `sellTargets` under `homeSellRules`: sets, imprints and everything else (held ones are left out here). */
+  /** `sellTargets` under `homeSellRules`: sets, imprints and everything else (held ones, and ones nothing new goes up of, are left out here). */
   targets: readonly SellTarget[];
   spares: SparesRules;
   /** The minimum prices (Sell spares): the global one and those by category. */
@@ -138,7 +138,7 @@ export function readyToList({ model, worth, targets, spares, minimums, advice, i
       .filter((x) => listsWorthKind(spares, x.kind) && !(x.kind === "arcane" && x.rank === 0 && spares.arcanes.which !== "any"))
       .map((x) => ({ kind: x.kind as BulkKind, min: minimumFor(minimums, WORTH_CAT[x.kind]), own: minimums.minByCategory?.[WORTH_CAT[x.kind]] != null, name: x.name, quantity: x.copies, each: x.each as number | null, plat: x.plat })),
     ...targets
-      .filter((t) => !t.hold)
+      .filter((t) => !t.hold && !t.noNew)
       .map((t) => ({ ...t, each: t.each !== undefined ? t.each : valueOf(t.kind, t.name) }))
       .filter((t) => t.each != null && worthATrade(t.each, t.quantity, advice.minPlat))
       .map((t) => ({ kind: t.kind, ...minOfTarget(t), name: t.name, quantity: t.quantity, each: t.each, plat: (t.each ?? 0) * sellableCopies(t.quantity, paceOf(t.name)) })),
