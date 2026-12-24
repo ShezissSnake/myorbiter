@@ -106,7 +106,7 @@
     <div class="totals" title={estimate ? "From the daily prices: the plan reads the cheapest in-game price for each" : "From the last plan"}>
       <span class="register">{ticked.length} of {SPARE_CATEGORIES.length} kinds</span>
       {#if ticked.every((c) => preview[c])}
-        <span><b><Count value={total.listings} /></b> listings</span>
+        <span><b><Count value={total.listings} /></b> {total.listings === 1 ? "listing" : "listings"}</span>
         <span class="pl">{estimate ? "~" : ""}<P v={Math.round(total.plat)} /></span>
       {:else}<span title="Working out what each kind would list">…</span>{/if}
       {#if !usual}<button type="button" class="link quiet" title="Every choice back to MyOrbiter's usual one (what you never sell stays as it is)" onclick={() => (rules = usualKeeping(rules))}>Back to the usual rules</button>{/if}

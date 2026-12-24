@@ -31,6 +31,8 @@ const SHOW_AFTER = 260;
 /** The element the card is showing for, and the one waiting to show: only they may close it. */
 let owner: HTMLElement | null = null;
 let pending: HTMLElement | null = null;
+/** The element last pressed, while the pointer is still on it: it shows no card again until left. */
+let pressed: HTMLElement | null = null;
 
 export function hide() {
   clearTimeout(showTimer);
@@ -97,12 +99,15 @@ function install() {
   installed = true;
   document.addEventListener("pointerover", (e) => {
     const el = target(e);
-    if (el) show(el);
+    if (el && el !== pressed) show(el);
   });
   document.addEventListener("pointerout", (e) => {
     const el = target(e);
     // Moving within the same element (onto a child) isn't leaving it.
-    if (el && !(e.relatedTarget instanceof Node && el.contains(e.relatedTarget))) leave(el);
+    if (el && !(e.relatedTarget instanceof Node && el.contains(e.relatedTarget))) {
+      if (el === pressed) pressed = null;
+      leave(el);
+    }
   });
   document.addEventListener("focusin", (e) => {
     const el = focusTarget(e);
@@ -112,9 +117,15 @@ function install() {
     const el = focusTarget(e);
     if (el) leave(el);
   });
-  document.addEventListener("pointerdown", () => hover.target && hide(), true);
+  // A click or a scroll also cancels a card still waiting to open: it would come up over what
+  // the click opened.
+  const dismiss = () => (hover.target || pending) && hide();
+  document.addEventListener("pointerdown", (e) => {
+    pressed = target(e);
+    dismiss();
+  }, true);
   // Scrolling moves what the card points at: it goes (pointing at something again brings one back).
-  document.addEventListener("scroll", () => (hover.target || pending) && hide(), { capture: true, passive: true });
+  document.addEventListener("scroll", dismiss, { capture: true, passive: true });
 }
 
 export function info(node: HTMLElement, arg: Arg) {
