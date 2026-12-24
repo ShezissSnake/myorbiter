@@ -18,7 +18,7 @@
   import Icon from "../ui/Icon.svelte";
   import IconButton from "../ui/IconButton.svelte";
   import Chip from "../ui/Chip.svelte";
-  import { heldFor, knownName, monthVsMedian, noMedianWhy, overListed, saleMarket, saleMedian, UNDER_MEDIAN as UNDER } from "../core/market";
+  import { heldFor, keepMedian, knownName, monthVsMedian, noMedianWhy, overListed, saleMarket, UNDER_MEDIAN as UNDER } from "../core/market";
   import { isVeiledRiven, tradedName } from "../core/tradedName";
   import { exportFile, market as wfm } from "../backend";
   import { salesCsv } from "../core/exportCsv";
@@ -171,9 +171,7 @@
     twice = null;
     // Stamped with today's median here, as App stamps every new sale: done now, the log changes once,
     // so its rows close up and the new one arrives (a second rewrite in the same moment loses that).
-    const median = saleMedian(model, mkt.index, sale);
-    if (median != null) sale.median = Math.round(median * 10) / 10;
-    settings.market.sales = [sale, ...sales].slice(0, 2000);
+    settings.market.sales = [keepMedian(model, mkt.index, sale), ...sales].slice(0, 2000);
     added = keyOf(sale);
     item = "";
     maxed = false;
@@ -181,7 +179,7 @@
     price = null;
   }
   // The delete confirm sticks to its sale, not its row: a sale logged meanwhile shifts the rows.
-  const keyOf = (s: Sale) => `${s.at}|${s.item}|${s.rank ?? ""}|${s.subtype ?? ""}|${s.quantity}|${s.platinum}|${s.trade ?? ""}`;
+  const keyOf = (s: Sale) => `${s.at}|${s.item}|${s.rank ?? ""}|${s.subtype ?? ""}|${s.stars ?? ""}|${s.quantity}|${s.platinum}|${s.trade ?? ""}`;
   let removing = $state<string | null>(null);
   /** The sale you just added by hand: it arrives in the log with a gold wash. */
   let added = $state<string | null>(null);
@@ -224,7 +222,7 @@
     return m && m > 0 ? s.platinum / m : null;
   };
   const vs = $derived(monthVsMedian(month, market));
-  const vsTitle = $derived(`What your sales of the last 30 × 24 hours made against the daily median when each sold (today's where none was kept): a relic's at its refinement, a mod's or arcane's unranked or at its maximum rank.${vs.without ? ` ${vs.without} sale${vs.without === 1 ? " has no such median and is" : "s have no such median and are"} left out.` : ""}`);
+  const vsTitle = $derived(`What your sales of the last 30 × 24 hours made against the daily median when each sold (today's where none was kept): a relic's at its refinement, a mod's or arcane's unranked or at its maximum rank, a sculpture's with no stars in.${vs.without ? ` ${vs.without} sale${vs.without === 1 ? " has no such median and is" : "s have no such median and are"} left out.` : ""}`);
   // What sold three or more copies in the last 30 × 24 hours: worth keeping listed, and listing more of.
   /** Listings for more than you hold now: Orders asks "Sold?" under each, and a Yes logs the sale here. */
   const over = $derived.by(whileShown("sales", () => overListed(mkt.orders, (o) => { const it = mkt.item(o.itemId); return it ? heldFor(model, it, o) : null; })));
@@ -326,7 +324,7 @@
         {#each log as { s, key } (key)}
           <tr class:added={added === keyOf(s)} out:leave>
             <td class="dim when">{when(s.at)}</td>
-            <td><Named file={image(itemOf(s))} name={itemOf(s)}>{#if s.rank != null && !isVeiledRiven(itemOf(s))}<span class="tag">R{s.rank}</span>{/if}{#if s.subtype}<span class="tag">{s.subtype}</span>{/if}</Named></td>
+            <td><Named file={image(itemOf(s))} name={itemOf(s)}>{#if s.rank != null && !isVeiledRiven(itemOf(s))}<span class="tag">R{s.rank}</span>{/if}{#if s.subtype}<span class="tag">{s.subtype}</span>{/if}{#if s.stars}<span class="tag">with stars</span>{/if}</Named></td>
             <td class="right">{s.quantity}</td>
             <td class="right"><P v={s.platinum} dim /></td>
             <td class="right">{#if ratio(s) != null}{@const r = ratio(s) ?? 0}<span class="vs" class:under={r < UNDER} class:over={r >= 1.1} title="Median {Math.round(market(s) ?? 0)}p">{Math.round(r * 100)}%</span>{:else}<span class="dim" title={unnamedImprint(s) ? `${s.item}: an imprint, logged by its pet's name. Its breed isn't in the last inventory read or the name, so there's no market price to compare with.` : noMedianWhy(model, mkt.index, { ...s, item: itemOf(s) })}>–</span>{/if}</td>

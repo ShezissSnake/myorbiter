@@ -646,13 +646,16 @@ export function holdings(m: Model, item: MarketItem): Holding[] | null {
 /** What of the model a sale's median needs. */
 type SalePrices = Pick<Model, "price" | "priceMax" | "relicPrice" | "catalogByUnique">;
 /** What of a sale says which copy was sold. */
-type SoldCopy = Pick<Sale, "item" | "rank" | "subtype" | "median">;
+type SoldCopy = Pick<Sale, "item" | "rank" | "subtype" | "stars" | "median" | "medianRank">;
 
 /**
  * The variant a listing's sale is logged with: the listing's own (a relic's refinement, a mod's or a
  * fish's variant); a relic listed without one is intact. Undefined for a listing without variants.
  */
 export const listedVariant = (item: Pick<MarketItem, "tags"> | null | undefined, order: Pick<MyOrder, "subtype">): string | undefined => order.subtype ?? (item?.tags?.includes("relic") ? "intact" : undefined);
+
+/** An Ayatan sculpture, by its tag, or by its name before warframe.market's list is in. */
+export const isSculpture = (it: Pick<MarketItem, "name" | "tags">) => !!it.tags?.includes("ayatan_sculpture") || /^Ayatan .+ Sculpture$/.test(it.name);
 
 /** Each name's maximum rank in the catalog (several entries of one name: the highest, the one that trades). */
 const catalogRanks = new WeakMap<Model["catalogByUnique"], Map<string, number>>();
@@ -676,33 +679,42 @@ function soldItem(m: SalePrices, idx: MarketIndex, s: SoldCopy): Pick<MarketItem
  * The daily median a sale is compared with: that of the refinement and the rank sold, as the
  * listings are priced (referencePrice). Null when there is none: a relic whose refinement wasn't
  * logged or has no price, a copy between unranked and maxed, a maxed one with no maxed price, a
- * rank with no maximum known, another variant than the one the daily prices are for.
+ * rank with no maximum known, another variant than the one the daily prices are for, a sculpture
+ * not known to be empty.
  */
 export function saleMedian(m: SalePrices, idx: MarketIndex, s: SoldCopy): number | null {
   const it = soldItem(m, idx, s);
   const relic = !!it.tags?.includes("relic");
   if (relic && !s.subtype) return null;
+  if (isSculpture(it) && s.stars !== false) return null;
   if ((s.rank ?? 0) > 0 && it.maxRank == null) return null;
   // A variant named, and not known which one the daily prices are for.
   if (!relic && s.subtype && !it.subtypes?.length) return null;
   return referencePrice(m, it, s.rank, s.subtype ?? null);
 }
 
+/** `s` with today's median kept on it, and the rank that is for when it was sold ranked; `s` itself when it has none. */
+export function keepMedian(m: SalePrices, idx: MarketIndex, s: Sale): Sale {
+  const v = saleMedian(m, idx, s);
+  if (v == null) return s;
+  return { ...s, median: Math.round(v * 10) / 10, ...((s.rank ?? 0) > 0 ? { medianRank: s.rank! } : {}) };
+}
+
 /**
- * The median Sales shows beside a sale: the one kept when it sold, else today's (saleMedian). One
- * kept by an older version can be another copy's: a relic's was the intact one's, a part-ranked
- * copy's the maxed one's; neither is shown. A maxed copy's was the unranked one's when there was no
- * maxed price, or when its rank was filled in later: one nearer today's unranked price than today's
- * maxed one (by ratio) is taken for that, and today's maxed price stands in.
+ * Whether the median kept with a sale may be another copy's: older versions kept the intact price
+ * for any relic, the empty one's for a sculpture with stars in, the maxed price for any rank, and
+ * the unranked one for a maxed copy with no maxed price. A ranked copy's counts only with the rank
+ * it is for kept beside it.
+ */
+const doubtfulMedian = (it: Pick<MarketItem, "name" | "tags">, s: SoldCopy) => ((s.rank ?? 0) > 0 && s.medianRank !== s.rank) || (!!it.tags?.includes("relic") && !s.subtype) || (isSculpture(it) && s.stars !== false);
+
+/**
+ * The median Sales shows beside a sale: the one kept when it sold, today's (saleMedian) when none
+ * was, and none when the one kept may be another copy's (doubtfulMedian).
  */
 export function saleMarket(m: SalePrices, idx: MarketIndex, s: SoldCopy): number | null {
   if (s.median == null) return saleMedian(m, idx, s);
-  if ((s.rank ?? 0) > 0) {
-    const maxed = saleMedian(m, idx, s);
-    const unranked = m.price(tradedName(s.item, s.rank));
-    return maxed != null && unranked != null && s.median ** 2 < unranked * maxed ? maxed : maxed && s.median;
-  }
-  return soldItem(m, idx, s).tags?.includes("relic") && !s.subtype ? null : s.median;
+  return doubtfulMedian(soldItem(m, idx, s), s) ? null : s.median;
 }
 
 /** Why a sale has no median beside it (saleMarket gave none). */
@@ -710,6 +722,9 @@ export function noMedianWhy(m: SalePrices, idx: MarketIndex, s: SoldCopy): strin
   const it = soldItem(m, idx, s);
   if (it.tags?.includes("relic") && !s.subtype) return "Its refinement wasn't logged, so there's no price to compare with.";
   if ((s.rank ?? 0) > 0 && it.maxRank != null && s.rank! < it.maxRank) return `Rank ${s.rank} of ${it.maxRank}: only unranked and maxed copies have a daily median.`;
+  if (isSculpture(it) && s.stars) return "The daily median is for an empty one, and this one had stars in.";
+  if (isSculpture(it) && s.stars == null) return "The daily median is for an empty one, and whether this one had stars in it wasn't logged.";
+  if ((s.rank ?? 0) > 0 && s.median != null && s.medianRank !== s.rank) return "The median an older version kept with it may be the unranked one's, so it isn't shown.";
   if (s.subtype) return `No daily median for ${/^[aeiou]/i.test(s.subtype) ? "an" : "a"} ${s.subtype} one.`;
   return "No daily median known for it.";
 }

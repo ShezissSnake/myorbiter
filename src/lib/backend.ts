@@ -351,8 +351,12 @@ export interface Sale {
    * from), or a listing's variant ("atragraph"). Absent: not known, or the item has none.
    */
   subtype?: string;
+  /** An Ayatan sculpture's: whether it had stars in, as the listing it sold from says. Absent: not known, or not a sculpture. */
+  stars?: boolean;
   /** The daily median of what was sold, when it sold (recorded within a day or two of the sale), for "vs market". Read with core/market.ts › saleMarket: older versions kept another refinement's or rank's. */
   median?: number;
+  /** The rank `median` is for, on a sale of a ranked copy. Absent on older sales: it may be another rank's. */
+  medianRank?: number;
   /**
    * The game-log trade this sale is (see tradeKey): set when a trade logged it, or when a trade
    * matched it to a sale you had logged by hand. Absent: logged by hand, not matched yet.

@@ -335,3 +335,19 @@ test("a refined relic's Sold is logged with its refinement, and so is one logged
   await listed(null);
   assert.equal((await mkt.sold(mkt.orders[0], 1))?.subtype, "intact");
 });
+
+test("a sculpture's Sold is logged with whether it had stars in", async () => {
+  mkt.items = [{ id: "a", slug: "slug_a", gameRef: "/Example/a", name: "Ayatan Example Sculpture", maxRank: null, subtypes: null, tags: ["ayatan_sculpture"] }];
+  const sold = async (stars: Partial<MyOrder>) => {
+    site.listings.pc = [{ ...listing("p1", "a", 25, 3), ...stars }];
+    await mkt.refresh();
+    return (await mkt.sold(mkt.orders[0], 1))?.stars;
+  };
+  assert.equal(await sold({ amberStars: 2, cyanStars: 2 }), true);
+  assert.equal(await sold({ amberStars: 0, cyanStars: 1 }), true);
+  assert.equal(await sold({ amberStars: 0, cyanStars: 0 }), false);
+  assert.equal(await sold({}), false, "a listing without a count of stars is an empty one's");
+  // Nothing else has them.
+  mkt.items = [{ ...mkt.items[0], name: "Example Item", tags: [] }];
+  assert.equal(await sold({}), undefined);
+});

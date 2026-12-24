@@ -6,6 +6,7 @@ import {
   findItem,
   holdings,
   indexItems,
+  isSculpture,
   listedVariant,
   listingKey,
   plan,
@@ -2121,11 +2122,11 @@ class MarketStore {
     });
   }
 
-  /** The sale `n` copies of a listing are logged as: its item, rank and variant (a relic's refinement), at its price. */
+  /** The sale `n` copies of a listing are logged as: its item, rank and variant (a relic's refinement, whether a sculpture had stars in), at its price. */
   saleOf(o: MyOrder, n: number, at = Date.now()): Sale {
     const it = this.item(o.itemId);
     const subtype = listedVariant(it, o);
-    return { at, item: it?.name ?? "order", rank: o.rank, ...(subtype ? { subtype } : {}), quantity: n, platinum: o.platinum };
+    return { at, item: it?.name ?? "order", rank: o.rank, ...(subtype ? { subtype } : {}), ...(it && isSculpture(it) ? { stars: hasStars(o) } : {}), quantity: n, platinum: o.platinum };
   }
 
   /**

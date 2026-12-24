@@ -4,7 +4,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { buildModel } from "../src/lib/core/model";
-import { indexItems, monthVsMedian, noMedianWhy, saleMarket, saleMedian, type MarketItem, type MyOrder } from "../src/lib/core/market";
+import { indexItems, keepMedian, monthVsMedian, noMedianWhy, saleMarket, saleMedian, type MarketItem, type MyOrder } from "../src/lib/core/market";
 import { linePriced, markTrades, salesFromTrade, type TradeMarking } from "../src/lib/core/trades";
 import { salesCsv } from "../src/lib/core/exportCsv";
 import { salesOf } from "../src/lib/core/saleLog";
@@ -20,6 +20,7 @@ const index = indexItems([
   item("ae", "Arcane Energize", 5, null, ["arcane_enhancement"]),
   item("lone", "Lone Mod", 5, null, ["mod"]),
   item("ser", "Serration", 10, ["regular", "atragraph"], ["mod"]),
+  item("ayr", "Ayatan Example Sculpture", null, null, ["ayatan_sculpture"]),
   item("part", "Example Prime Barrel", null, null, ["prime"]),
 ]);
 const none = indexItems([]);
@@ -30,7 +31,7 @@ const m = buildModel({
   catalog: [mod("Condition Overload", 5), mod("Arcane Energize", 5), mod("Lone Mod", 5)],
   relics: [],
   prices: {
-    prices: { "Axi A1 Relic": 5, "Axi A1 Relic (Radiant)": 20, "Condition Overload": 9, "Arcane Energize": 14, "Lone Mod": 4, Serration: 3, "Example Prime Barrel": 11 },
+    prices: { "Axi A1 Relic": 5, "Axi A1 Relic (Radiant)": 20, "Condition Overload": 9, "Arcane Energize": 14, "Lone Mod": 4, Serration: 3, "Example Prime Barrel": 11, "Ayatan Example Sculpture": 6 },
     max_rank_prices: { "Condition Overload": 60, "Arcane Energize": 300 },
   },
 } as unknown as Bundle);
@@ -76,18 +77,45 @@ test("older sales: a kept median that was the intact relic's or the maxed copy's
   assert.equal(saleMarket(m, index, sale("Axi A1 Relic", null, 20, { median: 5 })), null);
   assert.equal(saleMarket(m, index, sale("Condition Overload", 3, 12, { median: 60 })), null);
   assert.equal(saleMarket(m, index, sale("Arcane Energize", 3, 120, { median: 300 })), null);
-  assert.equal(saleMarket(m, index, sale("Lone Mod", 5, 30, { median: 4 })), null, "may be the unranked price");
-  // Kept while the sale had no rank, or while there was no maxed price: nearer the unranked price than
-  // the maxed one, so today's maxed price stands in for it.
-  assert.equal(saleMarket(m, index, sale("Condition Overload", 5, 58, { median: 9 })), 60);
-  assert.equal(saleMarket(m, index, sale("Arcane Energize", 5, 290, { median: 20 })), 300);
-  // The right ones stay as they were kept, not today's.
-  assert.equal(saleMarket(m, index, sale("Condition Overload", 5, 70, { median: 75 })), 75);
+  // A maxed copy's may be the unranked price, and nothing kept with it tells: none, however near
+  // today's maxed price it is.
+  for (const median of [4, 9, 20, 58, 60, 75]) {
+    assert.equal(saleMarket(m, index, sale("Condition Overload", 5, 58, { median })), null);
+    assert.equal(saleMarket(m, index, sale("Lone Mod", 5, 30, { median })), null);
+  }
+  // Marked as the maxed price: it stays as it was kept, not today's.
+  assert.equal(saleMarket(m, index, sale("Condition Overload", 5, 70, { median: 75, medianRank: 5 })), 75);
+  assert.equal(saleMarket(m, index, sale("Condition Overload", 5, 70, { median: 75, medianRank: 0 })), null, "marked for another rank");
   assert.equal(saleMarket(m, index, sale("Condition Overload", 0, 9, { median: 7 })), 7);
   assert.equal(saleMarket(m, index, sale("Example Prime Barrel", null, 9, { median: 8 })), 8);
   assert.equal(saleMarket(m, index, sale("Axi A1 Relic", null, 20, { median: 18, subtype: "radiant" })), 18);
   // None kept: today's.
   assert.equal(saleMarket(m, index, sale("Example Prime Barrel", null, 9)), 11);
+  assert.equal(saleMarket(m, index, sale("Condition Overload", 5, 58)), 60);
+});
+
+test("a new sale's median is kept with the rank it is for", () => {
+  const maxed = keepMedian(m, index, sale("Condition Overload", 5, 58));
+  assert.deepEqual([maxed.median, maxed.medianRank], [60, 5]);
+  assert.equal(saleMarket(m, index, maxed), 60);
+  const plain = keepMedian(m, index, sale("Example Prime Barrel", null, 9));
+  assert.deepEqual([plain.median, "medianRank" in plain], [11, false]);
+  const between = sale("Condition Overload", 3, 12);
+  assert.equal(keepMedian(m, index, between), between, "none to keep: the same sale");
+});
+
+test("a sculpture's median is the empty one's: none with stars in, nor when that isn't known", () => {
+  const ay = (more: Partial<Sale>) => sale("Ayatan Example Sculpture", null, 25, more);
+  for (const idx of [index, none]) {
+    assert.equal(saleMedian(m, idx, ay({ stars: true })), null);
+    assert.equal(saleMedian(m, idx, ay({})), null);
+    assert.equal(saleMedian(m, idx, ay({ stars: false })), 6);
+    // Kept by an older version, whatever was sold.
+    assert.equal(saleMarket(m, idx, ay({ median: 6 })), null);
+    assert.equal(saleMarket(m, idx, ay({ median: 7, stars: false })), 7);
+  }
+  assert.match(noMedianWhy(m, index, ay({ stars: true })), /empty one, and this one had stars in/);
+  assert.match(noMedianWhy(m, index, ay({ median: 6 })), /stars in it wasn't logged/);
 });
 
 test("the 30-day figure leaves out sales with no median, and counts them", () => {
@@ -107,6 +135,7 @@ test("why a sale has no median is said truly", () => {
   assert.match(noMedianWhy(m, index, sale("Axi A1 Relic", null, 20, { subtype: "flawless" })), /No daily median for a flawless one/);
   assert.match(noMedianWhy(m, index, sale("Condition Overload", 3, 12)), /Rank 3 of 5.*unranked and maxed/);
   assert.match(noMedianWhy(m, index, sale("Nothing Known", null, 12)), /No daily median known/);
+  assert.match(noMedianWhy(m, index, sale("Condition Overload", 5, 58, { median: 60 })), /older version.*unranked/);
 });
 
 const SESSION = 1_792_500_000;
@@ -165,6 +194,11 @@ test("the saved log keeps the refinement and drops a damaged one; a filled-in ra
   const whole = sale("Axi A1 Relic", null, 20, { subtype: "radiant" });
   assert.deepEqual(salesOf([whole]), [whole]);
   for (const bad of [5, null, {}, ""]) assert.equal("subtype" in salesOf([{ ...whole, subtype: bad }])[0], false);
+  const marked = sale("Condition Overload", 5, 58, { median: 60, medianRank: 5 });
+  assert.deepEqual(salesOf([marked]), [marked]);
+  for (const bad of ["5", null, 1.5, -1]) assert.equal("medianRank" in salesOf([{ ...marked, medianRank: bad }])[0], false);
+  for (const stars of [true, false]) assert.equal(salesOf([{ ...whole, stars }])[0].stars, stars);
+  assert.equal("stars" in salesOf([{ ...whole, stars: 1 }])[0], false);
   const [s] = ranksFilled([sale("Arcane Energize", null, 300, { trade: "k", median: 14 })], "k", [{ name: "Arcane Energize", rank: 5 }], () => undefined);
   assert.equal(s.rank, 5);
   assert.equal("median" in s, false);
@@ -176,13 +210,15 @@ test("the export has the refinement, and leaves out a median that wasn't for wha
   assert.match(rows[0], /,median_then,source,variant$/);
   assert.match(rows[1], /,20,20,,by hand,$/);
   assert.match(rows[2], /,20,20,18,by hand,radiant$/);
+  assert.match(salesCsv([sale("Ayatan Example Sculpture", null, 25, { stars: true })]), /,with stars\n$/);
 });
 
 test("Sales and the median kept with a new sale use that one rule", () => {
   const app = readFileSync("src/App.svelte", "utf8");
   const page = readFileSync("src/lib/tabs/Sales.svelte", "utf8");
-  assert.match(app, /saleMedian\(m, index, s\)/);
+  assert.match(app, /keepMedian\(m, index, s\)/);
   assert.match(page, /saleMarket\(model, mkt\.index, \{ \.\.\.s, item: itemOf\(s\) \}\)/);
+  assert.match(page, /keepMedian\(model, mkt\.index, /);
   assert.match(page, /monthVsMedian\(month, market\)/);
   assert.doesNotMatch(page, /any rank above 0|Every sale near/);
 });

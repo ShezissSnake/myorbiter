@@ -26,7 +26,7 @@ export function salesCsv(sales: Sale[], medianThen: (s: Sale) => number | null =
   const lines = [row(["date", "item", "rank", "quantity", "platinum_each", "platinum_total", "median_then", "source", "variant"])];
   for (const s of [...sales].sort((a, b) => a.at - b.at)) {
     const median = medianThen(s);
-    lines.push(row([date(s.at), s.item, s.rank, s.quantity, s.platinum, s.quantity * s.platinum, median != null ? Math.round(median) : null, s.trade ? "game trade" : s.wfm ? "warframe.market" : "by hand", s.subtype]));
+    lines.push(row([date(s.at), s.item, s.rank, s.quantity, s.platinum, s.quantity * s.platinum, median != null ? Math.round(median) : null, s.trade ? "game trade" : s.wfm ? "warframe.market" : "by hand", s.subtype ?? (s.stars ? "with stars" : null)]));
   }
   return file(lines);
 }
