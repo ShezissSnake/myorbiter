@@ -68,7 +68,7 @@
     { title: "A selling day", steps: [
       ["spares", "Sell spares", "tick what to sell, open a row to choose how; Plan, look it over (⋯ on a line: Skip this time, Never sell), Apply; it ticks off as it goes"],
       ["market", "Orders", "Check prices, then Reprice; sort the table by any column"],
-      ["market", "Orders", "Private chats this session shows who to Invite; mark it Sold. Out of trades? Go invisible until 00:00 UTC"],
+      ["market", "Orders", "Private chats this session shows who to Invite; after the trade, mark the listing Sold. Out of trades? Go invisible until 00:00 UTC"],
       ["sales", "Sales", "what it made"],
     ] },
     { title: "A mastery push", steps: [

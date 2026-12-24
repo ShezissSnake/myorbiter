@@ -80,11 +80,12 @@ const RULES: [RegExp, string | ((...m: string[]) => string)][] = [
 /** Words that follow "to", "from", "with" or "for" without being a name. */
 const STOP = "the|a|an|your|you|yours|me|my|it|its|that|this|these|those|them|they|each|every|all|any|some|more|less|sale|sales|trade|trades|listing|listings|items?|platinum|plat|ducats|warframe|myorbiter|orbiter|tennoscope|now|later|again|free|sure";
 
-/** A name after "Private chat with": the log gives it, in any script, with any mark at its front. */
-const CHATTER = "[^\\s,:;()\\[\\]\"<>|·/\\\\]+";
+/** A name after "Private chat with": the log gives it, in any script, with any mark at its front. A
+ *  mark an earlier step wrote over a name, or over part of one, counts as the name. */
+const CHATTER = "(?:[^\\s,:;()\\[\\]\"<>|·→/\\\\]|\\[(?:player|you|id|ip|redacted)\\])+";
 const chatters = (lead: string) => (/chats/i.test(lead) ? "[players]" : "[player]");
 /** `STOP`, and who a player may say a chat was with without naming anyone. */
-const NO_CHATTER = `(?!(?:${STOP}|someone|anyone|people|players?|buyers?|sellers?|friends?)(?![\\p{L}\\p{N}_-]))`;
+const NO_CHATTER = `(?!(?:${STOP}|someone|anyone|people|players?|buyers?|sellers?|friends?)(?![\\p{L}\\p{N}_-]|\\.[\\p{L}\\p{N}]))`;
 
 /** Names in lines about whispers, trades and profiles, by their shape. */
 const NAME_LINES: [RegExp, (...m: string[]) => string][] = [
@@ -95,9 +96,10 @@ const NAME_LINES: [RegExp, (...m: string[]) => string][] = [
   [new RegExp(`\\b(?!people\\b)${NAME}(?=\\s+(?:whispered|messaged) you)`, "g"), () => "[player]"],
   [new RegExp(`(people whispered you[^\\n]*?(?:\\(|:|\\s·\\s|—)\\s*)((?:${NAME}\\s*,\\s*)*${NAME})`, "gi"), (_m, lead) => `${lead}[players]`],
   // "Private chat with Name", "Private chats with A, B, C" (core/privateChats.ts, which writes the
-  // notification and the last-copy line). First as those texts end the names, whatever the names
-  // are; then anywhere, but for the words of a sentence ("a private chat with a buyer").
-  [new RegExp(`(\\bPrivate chats? with )${CHATTER}(?:, ${CHATTER})*(?=,? \\(|: hid | · |[^\\S\\n]*$)`, "gmu"), (_m, lead) => `${lead}${chatters(lead)}`],
+  // notification and the last-copy line). First as those texts end the names, or as the log's
+  // cut of a long list does (")"), whatever the names are; then anywhere, but for the words of a
+  // sentence ("a private chat with a buyer").
+  [new RegExp(`(\\bPrivate chats? with )${CHATTER}(?:, ${CHATTER})*(?= \\(|: hid | · | → |,? ?\\)|[^\\S\\n]*$)`, "gmu"), (_m, lead) => `${lead}${chatters(lead)}`],
   [new RegExp(`(\\bprivate chat with\\s+)${NO_CHATTER}${CHATTER}`, "giu"), (_m, lead) => `${lead}${chatters(lead)}`],
   [new RegExp(`(\\bprivate chats with\\s+)${NO_CHATTER}${CHATTER}(?:\\s*,\\s*${CHATTER})*`, "giu"), (_m, lead) => `${lead}${chatters(lead)}`],
   // A cheap buy's or a riven's alert, as the log writes it: "deals: … (Ash Prime Set: 20p from Name
