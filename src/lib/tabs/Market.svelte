@@ -3,10 +3,11 @@
   import Opening from "../ui/Opening.svelte";
   import Fold from "../ui/Fold.svelte";
   // Everything warframe.market trades, owned or not: browse by category, price and how often it
-  // sells (the dearest Captura scenes, mods over 50p that sell daily…). Prices are what things sold
-  // for lately; the buy order form shows the live order book.
+  // sells (the dearest Captura scenes, mods over 50p that sell daily…). Prices are the daily ones
+  // (core/dailyPrice.ts); the buy order form shows the live order book.
   import type { Model } from "../core/model";
-  import { CATEGORIES, categoryCounts, filterRows, marketRows, topPrice, type MarketCategory, type MarketRow } from "../core/browse";
+  import { CATEGORIES, categoryCounts, filterRows, gathering, marketRows, topPrice, WEEK_DAYS, type MarketCategory, type MarketRow } from "../core/browse";
+  import { DAILY_PRICE, dailyPriceTitle, priceIs } from "../core/dailyPrice";
   import { mkt } from "../marketStore.svelte";
   import { wikiUrl } from "../backend";
   import Browse from "../ui/Browse.svelte";
@@ -71,8 +72,20 @@
   const count = (c: MarketCategory | "all") => counts.get(c) ?? 0;
   const label = (c: MarketCategory) => CATEGORIES.find((x) => x.v === c)?.label ?? "";
   const daily = (t: number | null) => (t == null ? null : Math.round(t * 10) / 10);
+  /** Too few days of prices yet to tell what sells once a week: how many there are, else null. */
+  const early = $derived(gathering(model));
+  const daysOf = (n: number) => (n === 1 ? "day" : `${n} days`);
+  /** What Sold weekly leaves out, for the tape and the line under the list. */
+  const slowWords = $derived(early != null ? `didn't sell in the ${daysOf(early)} of prices read so far` : "sell less than once a week");
+  /** An item's price in words: what sellers ask, where the price file shows it is that. */
+  const priceWords = (r: MarketRow) => {
+    if (r.price == null) return "no recent price";
+    const p = `${r.price.toLocaleString("en")}p`;
+    const is = priceIs(model, r.name);
+    return is === "sold" ? `sold for ${p} lately` : is === "asked" ? `sellers ask about ${p}` : `daily price ${p}`;
+  };
   /** How often it sells, for the cards and the tooltips: sold/day as everywhere, by the week when it's under one a day. */
-  const pace = (t: number | null) => (t == null ? "No recent sales" : t >= 1 ? `${daily(t)} sold/day` : t >= 1 / 7 ? `~${Math.round(t * 7)} sold/week` : "Sold rarely");
+  const pace = (t: number | null) => (t == null ? (model.priceDays === 0 ? "Sales not known" : early != null ? "None sold so far" : "No recent sales") : t >= 1 ? `${daily(t)} sold/day` : t >= 1 / 7 ? `~${Math.round(t * 7)} sold/week` : "Sold rarely");
   const sellsDaily = $derived(rows.filter((r) => (r.tradesPerDay ?? 0) >= 1).length);
   const filtered = $derived(category !== "all" || min != null || max != null || minTrades != null || owned || !weekly || !!q.trim());
   // The ticker tape under the title: what's listed, what sells daily and what you hold of it, for
@@ -82,7 +95,7 @@
     mkt.items.length
       ? [
           // What the filters show, of all warframe.market trades (Sold weekly, on to start, hides some).
-          { key: "items", label: "Shown", value: rows.length, of: rows.length < all.length ? `/${all.length.toLocaleString("en")}` : undefined, title: `Shown: ${rows.length.toLocaleString("en")} of the ${all.length.toLocaleString("en")} items warframe.market trades${rows.length < all.length ? `, as the filters leave them${weekly ? ` (Sold weekly hides ${slowHidden.toLocaleString("en")} that sell less than once a week)` : ""}` : ""}` },
+          { key: "items", label: "Shown", value: rows.length, of: rows.length < all.length ? `/${all.length.toLocaleString("en")}` : undefined, title: `Shown: ${rows.length.toLocaleString("en")} of the ${all.length.toLocaleString("en")} items warframe.market trades${rows.length < all.length ? `, as the filters leave them${weekly ? ` (Sold weekly hides ${slowHidden.toLocaleString("en")} that ${slowWords})` : ""}` : ""}` },
           // Said as the cards say how often a thing sells ("2.3 sold/day").
           { key: "daily", label: "1+ sold/day", value: sellsDaily, title: `1+ sold/day: of the ${rows.length.toLocaleString("en")} shown, the ones that sell at least once a day` },
           { key: "held", label: "You hold", value: heldCount, title: `You hold: of the ${rows.length.toLocaleString("en")} shown, the ones you have at least one of (You have shows only those)` },
@@ -104,7 +117,7 @@
   const columns: Column<MarketRow>[] = [
     { key: "name", label: "Item", value: (r) => r.name, cell: nameCell, defaultDesc: false, width: "24rem" },
     { key: "kind", label: "Category", value: (r) => label(r.category), muted: true, defaultDesc: false, minor: true, cell: kindCell },
-    { key: "price", label: "Price", value: (r) => r.price, sortValue: (r) => topPrice(r), align: "right", cell: priceCell, title: "What it sold for lately on warframe.market (the daily median). Mods and arcanes: unranked, then maxed" },
+    { key: "price", label: "Price", value: (r) => r.price, sortValue: (r) => topPrice(r), align: "right", cell: priceCell, title: `${DAILY_PRICE}. Relics: what they sold for lately. Mods and arcanes: unranked, then maxed` },
     { key: "trades", label: "Sold/day", value: (r) => soldPerDay(r.tradesPerDay), sortValue: (r) => daily(r.tradesPerDay), align: "right", muted: true, title: "How many sold a day on warframe.market lately (mods and arcanes: every rank together): below 1 sells slowly, <0.1 less than once in ten days, blank hasn't sold lately" },
     { key: "ducats", label: "Ducats", value: (r) => r.ducats, align: "right", cell: ducatCell, minor: true, title: "Its ducat value at a Ducat Kiosk" },
     { key: "have", label: "You have", value: (r) => r.have || null, align: "right", muted: true, minor: true, title: "How many you hold (sets: complete sets)" },
@@ -115,7 +128,7 @@
 {#snippet kindCell(r: MarketRow)}<Kind kind={r.category} label={label(r.category)} />{/snippet}
 {#snippet nameCell(r: MarketRow)}<Named file={art(r)} name={r.name} />{/snippet}
 {#snippet priceCell(r: MarketRow)}
-  <span class="prices"><P v={r.price} />{#if r.priceMax != null}<span class="max" title="Maxed (rank {r.maxRank})"><P v={r.priceMax} dim /><span class="dim small">max</span></span>{/if}</span>
+  <span class="prices"><span title={r.price == null ? undefined : dailyPriceTitle(model, r.name)}><P v={r.price} /></span>{#if r.priceMax != null}<span class="max" title="Maxed (rank {r.maxRank})"><P v={r.priceMax} dim /><span class="dim small">max</span></span>{/if}</span>
 {/snippet}
 {#snippet ducatCell(r: MarketRow)}{#if r.ducats}<P v={r.ducats} d dim />{/if}{/snippet}
 {#snippet buyCell(r: MarketRow)}
@@ -131,7 +144,7 @@
   <div class="mcard">
   <ItemCard hover={r.name} title={r.name} sub={label(r.category)} fallback={kindIcon(label(r.category), r.name)} image={art(r)} artSize={64} owned={!!r.have} ownedNote="You have {r.have}" onopen={open} {foot}>
     <div class="vals">
-      <span><span class="register">Price</span><P v={r.price} /></span>
+      <span title={r.price == null ? undefined : dailyPriceTitle(model, r.name)}><span class="register">Price</span><P v={r.price} /></span>
       {#if r.priceMax != null}<span><span class="register">Maxed</span><P v={r.priceMax} dim /></span>{/if}
       {#if r.ducats}<span><span class="register">Ducats</span><P v={r.ducats} d dim /></span>{/if}
       {#if r.have}<span><span class="register">You have</span><b class="mark">×{r.have}</b></span>{/if}
@@ -141,7 +154,7 @@
 {/snippet}
 {#snippet detail(r: MarketRow)}
   <p class="small dim">
-    {label(r.category)} · {r.price != null ? `sold for ${r.price.toLocaleString("en")}p lately` : "no recent price"}{#if r.priceMax != null}{" · "}{r.priceMax.toLocaleString("en")}p maxed{/if} · {pace(r.tradesPerDay).toLowerCase()}{#if r.have}{" · "}you have {r.have}{/if}
+    {label(r.category)} · {priceWords(r)}{#if r.priceMax != null}{" · "}{r.priceMax.toLocaleString("en")}p maxed{/if} · {pace(r.tradesPerDay).toLowerCase()}{#if r.have}{" · "}you have {r.have}{/if}
   </p>
   {#if r.tradesPerDay}
     <!-- Mods and arcanes: unranked and maxed copies sell apart, at different prices. -->
@@ -156,7 +169,7 @@
 {/snippet}
 
 <div class="page"><div class="page-inner">
-  <PageHead title="Browse market" brief="Everything on warframe.market, by price." blurb="Everything warframe.market trades: what it sold for lately, how often it sells." help={{ hero: "browse.ticker" }}>
+  <PageHead title="Browse market" brief="Everything on warframe.market, by price." blurb="Everything warframe.market trades: its daily price and how often it sells." help={{ hero: "browse.ticker" }}>
     {#snippet hero()}<Ticker id="browse" label="The market, live" items={tape} />{/snippet}
   </PageHead>
 
@@ -166,16 +179,16 @@
       <option value="all">All kinds ({count("all").toLocaleString("en")})</option>
       {#each CATEGORIES as c (c.v)}<option value={c.v}>{c.label} ({count(c.v).toLocaleString("en")})</option>{/each}
     </select>
-    <Chip bind:on={weekly} label="Sold weekly" title="Only what sells at least once a week, on several different days. Off: everything, including prices from a sale or two, which can be jokes (a set &quot;sold&quot; for 80,000p)" />
+    <Chip bind:on={weekly} label="Sold weekly" title="Only what sells at least once a week, over the days of prices read so far (the last 30 at most). Off: everything, including prices with next to no sales behind them, which can be jokes (a set at 80,000p)" />
     <Chip bind:on={owned} label="You have" title="Only what you hold" />
     <Fold active={(min != null ? 1 : 0) + (max != null ? 1 : 0) + (minTrades != null ? 1 : 0)} reset={() => { min = null; max = null; minTrades = null; }}>
     <span class="pair">
-      <label class="min" title="Only what sold for at least this much lately (a mod or arcane counts at its maxed price). Empty: any.">
+      <label class="min" title="Only what has a daily price of at least this much (a mod or arcane counts at its maxed price). Empty: any.">
         <span class="register">Price ≥</span>
         <input type="number" min="0" step="1" placeholder="any" bind:value={min} aria-label="Minimum price" />
         <GameIcon name="platinum" size={14} />
       </label>
-      <label class="min" title="Only what sold for at most this much lately (a mod or arcane counts unranked). Empty: any.">
+      <label class="min" title="Only what has a daily price of at most this much (a mod or arcane counts unranked). Empty: any.">
         <span class="register">Price ≤</span>
         <input type="number" min="0" step="1" placeholder="any" bind:value={max} aria-label="Maximum price" />
         <GameIcon name="platinum" size={14} />
@@ -198,7 +211,8 @@
     {/if}
   {:else}
     <Browse {filters} id="market-browse" heading="Browse market" help={{ list: "browse.list", sheet: "browse.sheet" }} {rows} {columns} key={(r) => r.slug} bind:sort {detail} {card} title={(r) => r.name} min="16rem" clear={filtered ? clear : null} />
-    {#if slowHidden}<p class="dim small more">{slowHidden.toLocaleString("en")} more sold too rarely for a steady price: theirs may not be real. <button class="link" onclick={() => (weekly = false)}>Show them</button></p>{/if}
+    {#if weekly && early != null}<p class="dim small more">Prices are still being gathered: {early === 1 ? "one day of them is" : `${early} days of them are`} in, too few to tell what sells every week. Until there are {WEEK_DAYS}, Sold weekly shows whatever sold in them.</p>{/if}
+    {#if slowHidden}<p class="dim small more">{slowHidden.toLocaleString("en")} more {slowWords}: their prices may not be real. <button class="link" onclick={() => (weekly = false)}>Show them</button></p>{/if}
   {/if}
 </div></div>
 

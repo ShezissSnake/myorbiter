@@ -65,11 +65,55 @@ test("the category menu counts what each category shows under the other filters"
   assert.deepEqual(counts({ ...all, category: "scene", owned: true }), { all: 1, gear: 1 });
 });
 
+/** A price list `days` files old, today's the newest: `sold` names how many sold in all and how many files ago the first sale was. */
+const list = (days: number, sold: Record<string, [total: number, files: number, last?: number]>): Bundle => {
+  const day = (ago: number) => `2026-12-${String(22 - ago).padStart(2, "0")}`;
+  // Something sells every day, and something last sold on each of them, as in the real list.
+  const rate: Record<string, [number, number, string]> = { Daily: [20, days, day(0)] };
+  for (let ago = 0; ago < days; ago++) rate[`Last sold ${ago} days ago`] = [1 / days, days, day(ago)];
+  for (const [name, [total, files, last]] of Object.entries(sold)) rate[name] = [total / files, files, day(last ?? 0)];
+  return { ...bundle, prices: { prices: { ...bundle.prices!.prices, Haav: 9 }, trade_rate: rate, dump_date: day(0) } } as unknown as Bundle;
+};
+const weekly = (b: Bundle) => names(filterRows(marketRows(buildModel(b), ITEMS), { ...all, weekly: true }));
+
+test("a new install's first daily prices show what sells, not an empty page", () => {
+  for (const days of [1, 4]) {
+    const b = list(days, { Serration: [20 * days, days], Haav: [1, 1] });
+    assert.deepEqual(weekly(b), ["Serration", "Haav"], `after ${days} file(s): all that sold in them`);
+    assert.equal(buildModel(b).priceDays, days, "how many days of prices there are, for the page to say");
+  }
+});
+
+test("how many files were read isn't on how many days it sold", () => {
+  // Read for 20 days. Sold three times in that: under once a week however long ago the first was.
+  assert.deepEqual(weekly(list(20, { Haav: [2, 20] })), []);
+  assert.deepEqual(weekly(list(20, { Haav: [3, 20] })), ["Haav"]);
+  // Its first sales in the list came today: TennoScope counts them over one file (2 a day), and the
+  // 19 files before it, with none, count too.
+  assert.deepEqual(weekly(list(20, { Haav: [2, 1] })), []);
+  // Once in seven files is once a week.
+  assert.deepEqual(weekly(list(7, { Haav: [1, 7] })), ["Haav"]);
+});
+
+test("the same file read again isn't another day", () => {
+  const b = list(2, { Serration: [40, 2] });
+  for (const t of Object.values(b.prices!.trade_rate!)) t[1] = 9;
+  assert.equal(buildModel(b).priceDays, 2);
+});
+
+test("without trade counts, Sold weekly hides nothing it can't judge", () => {
+  const b = { ...bundle, prices: { prices: { Haav: 9 }, dump_date: "2026-12-22" } } as unknown as Bundle;
+  assert.equal(weekly(b).length, ITEMS.length);
+  assert.equal(buildModel(b).priceDays, 0);
+  // Counts without a date (an older list, the demo's): how many days isn't known, the counts still are.
+  assert.equal(buildModel(bundle).priceDays, null);
+});
+
 test("sells weekly: prices from fewer than one sale a week can be left out", () => {
   const rows = marketRows(buildModel(bundle), ITEMS);
   // Kuva Wytch Scene has a price but no sales lately; the Depository sells twice a day.
   assert.deepEqual(names(filterRows(rows, { ...all, category: "scene", weekly: true })), ["Corpus Depository Scene"]);
   assert.equal(filterRows(rows, { ...all, category: "scene", weekly: false }).length, 2);
-  // Once a day, but on only two days: not a steady price.
+  // Two sales in the last two of 17 files: not once a week.
   assert.deepEqual(names(filterRows(rows, { ...all, category: "fish", weekly: true })), []);
 });

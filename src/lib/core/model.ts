@@ -3,6 +3,7 @@
 import { imprintCounts, type ImprintRaw } from "./imprints";
 import type { RecipeData } from "./buildPlan";
 import { familyOf, GILDED, MOTE, MOTE_HELD_AS, partOfBlueprint, type ModularHave } from "./modular";
+import type { PriceIs } from "./dailyPrice";
 import type { GearCopy } from "./notNeeded";
 import { BARO, FIXED_SELLERS, relicKind, type RelicKind } from "./relicKinds";
 import type {
@@ -162,8 +163,18 @@ export interface Model {
   price(name: string): number | null;
   priceMax(name: string): number | null;
   tradesPerDay(name: string): number | null;
-  /** On how many days it sold lately (TennoScope's trade count window). */
-  saleDays(name: string): number | null;
+  /**
+   * Sales a day over every price file read (at most the last 30): TennoScope averages an item over
+   * the files since its first sale in them only, so the files before it, with none, are counted in.
+   */
+  salesPace(name: string): number | null;
+  /**
+   * How many days' price files the trade counts come from, at the least: 0 without trade counts,
+   * null when they carry no dates.
+   */
+  priceDays: number | null;
+  /** What an item's daily price is, as far as the file tells: see core/dailyPrice.ts. */
+  priceIs(name: string): PriceIs;
   /** A relic's price on warframe.market: intact, or radiant when asked (null if unknown). */
   relicPrice(base: string, refinement?: string): number | null;
   /**
@@ -861,10 +872,28 @@ export function buildModel(bundle: Bundle, live: Live = { fissures: null, resurg
     const t = lookup(p.trade_rate, name);
     return t ? t[0] : null;
   };
-  /** On how many days it sold lately: a price from one or two days of sales can be a joke. */
-  const saleDays = (name: string) => {
+  // A trade count is [sales a day, the files that average covers, the last file that saw a sale].
+  // The second is not days sold: it goes up by one with each download, sales or not, and with the
+  // same file downloaded again.
+  const counts = Object.values(p.trade_rate ?? {});
+  const filesRead = counts.reduce((n, t) => Math.max(n, t[1]), 0);
+  const isDay = (d: unknown): d is string => typeof d === "string" && /^\d{4}-\d{2}-\d{2}$/.test(d);
+  const saleDates = new Set(counts.map((t) => t[2]).filter(isDay));
+  const priceDays = counts.length ? saleDates.size || null : 0;
+  const salesPace = (name: string) => {
     const t = lookup(p.trade_rate, name);
-    return t ? t[1] : null;
+    return t ? (t[0] * t[1]) / Math.max(1, filesRead) : null;
+  };
+  /** A sale price takes this many sales in the day (MIN_CLOSED_VOLUME in TennoScope's collection_prices.rs). */
+  const SALES_FOR_A_PRICE = 3;
+  const priceIs = (name: string): PriceIs => {
+    if (/ Relic(?: \(\w+\))?$/.test(name)) return "sold";
+    if (!saleDates.size || !isDay(p.dump_date)) return "either";
+    const t = lookup(p.trade_rate, name);
+    if (!t) return "asked";
+    if (!isDay(t[2])) return "either";
+    // Last sold in an earlier file, or counted over this one alone and too few for a sale price.
+    return t[2] < p.dump_date || (t[1] === 1 && t[0] < SALES_FOR_A_PRICE) ? "asked" : "either";
   };
   /** A relic's price at a refinement (intact when none is named): what it sold for lately on warframe.market, else TennoScope's daily price. */
   const relicSold = (base: string, refinement?: string) => relicMarket?.[base]?.prices[(refinement ?? "Intact").toLowerCase()] ?? null;
@@ -905,7 +934,9 @@ export function buildModel(bundle: Bundle, live: Live = { fissures: null, resurg
     ownedRelicCount,
     price,
     priceMax,
-    saleDays,
+    salesPace,
+    priceDays,
+    priceIs,
     tradesPerDay,
     relicPrice,
     relicPriceDate: (base: string, refinement?: string) => (relicSold(base, refinement) != null ? null : (relicFromFile(base, refinement)?.date ?? null)),
