@@ -3,8 +3,8 @@
 // from the inventory as it is now, whatever path asked (the spares plan, the listing form, Orders,
 // the last-copy timer), and refuses anything it can't prove is spare. Pure: the store sends or
 // doesn't, and writes the line it returns to the log.
-import { KIND_LABEL, ducatWorth, ducatsBeat, freeToList, inItemCatalog, kindOfItem, neverHeld, neverNames, neverWhy, platToBeat, provenSpare, unplacedPart, UNPLACED_PRIME, type Listed, type SpareContext } from "./bulk";
-import { placedByPath } from "./spares";
+import { KIND_LABEL, ducatWorth, ducatsBeat, freeToList, inItemCatalog, kindOfItem, neverHeld, neverNames, neverWhy, platToBeat, provenSpare, unknownPart, unplacedPart, UNKNOWN_PART, UNPLACED_PRIME, type Listed, type SpareContext } from "./bulk";
+import { maybeUnknown, partUnknown, placedByPath, saysPart, UNKNOWN_KEPT } from "./spares";
 import { heldFor, type MarketItem } from "./market";
 import { baseId, heldCount, type Model } from "./model";
 import type { CatalogItem } from "./types";
@@ -159,6 +159,19 @@ function unplacedWhy(m: Model, item: MarketItem): string | null {
   const next = recipesWith(m, made.uniqueName).find((u) => !have(u));
   return next ? keptToBuild(m.catalogByUnique.get(next)?.name ?? made.name) : null;
 }
+
+/**
+ * Whether the last copy of an item no keep rule counts (a warframe's part, one filed as a Prime part)
+ * is kept: a blueprint or part that isn't Prime, held under a path the item data doesn't say the use
+ * of. What a rule counts keeps it in its spare row (spares.ts, SpareRow.unknown).
+ */
+function keepsLast(m: Model, item: MarketItem): boolean {
+  if (!maybeUnknown(item) || !saysPart(item)) return false;
+  const at = item.gameRef ? (m.inventoryByBase.get(item.gameRef) ?? []) : [];
+  const rows = at.length ? at : (m.inventoryByName.get(item.name) ?? []);
+  return rows.some((r) => r.quantity > 0 && partUnknown(m, baseId(r.item_id)));
+}
+
 export const keptToBuild = (name: string) => `it is kept to build ${name}, which you don't have yet`;
 
 /** The item the catalog lists that a recipe makes from this blueprint (recipe-data.json), if any. */
@@ -201,7 +214,9 @@ export function spareNow(c: SpareContext, item: MarketItem, rank: number | null,
     // nothing held counted, nothing is counted (null), as before.
     const unplaced = held != null && held !== 0 ? unplacedWhy(m, item) : null;
     if (unplaced) return { free: 0, same, spare: 0, across: null, kept: unplaced };
-    return held == null ? null : { free: Math.max(0, held - same), same, spare: Math.max(0, held), across: null, kept: null };
+    if (held == null) return null;
+    const spare = Math.max(0, held - (keepsLast(m, item) ? 1 : 0));
+    return { free: Math.max(0, spare - same), same, spare, across: null, kept: held > 0 && !spare ? UNKNOWN_KEPT : null };
   }
   const { free, across } = freeToList(c, kind, item, rank, proven, same, listed.filter((o) => !sameKey(o)));
   return { free: Math.max(0, free), same, spare: Math.max(0, free + same), across, kept: proven.spare <= 0 ? proven.short : null };
@@ -314,6 +329,7 @@ export function guardListing(c: GuardContext, r: GuardRequest): GuardResult {
   if (!trust.ok && !r.manual) return refuse(`MyOrbiter can't prove it's spare: ${trust.why}`);
   // Counted as spare to the last copy, by a rule that can't tell what needs it: by hand only.
   if (!r.manual && unplacedPart(c, r.item)) return refuse(UNPLACED_PRIME);
+  if (!r.manual && unknownPart(c, r.item)) return refuse(UNKNOWN_PART);
   const kind = kindOfItem(m, r.item);
   const held = heldFor(m, r.item, { rank: r.rank, subtype: r.subtype });
   const proven = kind ? provenSpare(c, kind, r.item, r.rank, r.subtype, r.manual === true) : null;
@@ -323,6 +339,7 @@ export function guardListing(c: GuardContext, r: GuardRequest): GuardResult {
     if (held != null && r.quantity + elsewhere > held) return refuse(`you hold ${held}${elsewhere ? `, ${elsewhere} already listed` : ""}`);
     const unplaced = held != null ? unplacedWhy(m, r.item) : null;
     if (unplaced) return refuse(unplaced);
+    if (held != null && r.quantity + elsewhere >= held && keepsLast(m, r.item)) return refuse(`${UNKNOWN_KEPT} (${held} held${elsewhere ? `, ${elsewhere} already listed` : ""})`);
     return { ok: true, audit: `${tag}: ${r.quantity} at ${r.platinum ?? "?"}p, as asked; ${held ?? "?"} held, no keep rule applies${stale}` };
   }
   // Copies counted once: what your other listings offer of the same copies is taken off.
