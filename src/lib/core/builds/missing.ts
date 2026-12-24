@@ -19,7 +19,7 @@ import { copiesForRank, masteryRow } from "../views";
 import { heldCount, type Model } from "../model";
 import type { GearCopy } from "../notNeeded";
 import type { CatalogItem } from "../types";
-import { availability, type AvailabilityRule } from "./availability";
+import { availability, cantTrade, isFlawed, type AvailabilityRule } from "./availability";
 import { tierOf, type TierResult } from "./capacity";
 import { slotLayout, usesReactor } from "./gear";
 import type { Build, BuildShard, GearKind, ShardColour } from "./types";
@@ -128,8 +128,18 @@ export interface MissingLine {
   text: string;
   /** How to get it, when it's missing and MyOrbiter knows ("Drops from …", a vendor). */
   how?: string | null;
-  /** warframe.market's daily price for one (unranked), when known. */
+  /** Mods and arcanes: where it is got (whereFrom); null when MyOrbiter knows no source. */
+  where?: string | null;
+  /** warframe.market's daily price for one (unranked), when known; null for one that can't be traded. */
   price?: number | null;
+  /** What getting it costs in whole platinum: a mod you lack, or an arcane's copies still to go; null when no price is known. */
+  cost?: number | null;
+  /** `cost` is for one arcane at max rank, less than its copies one by one. */
+  costMaxed?: boolean;
+  /** Players can't trade it (cantTrade): no price to show, and no seller to find. */
+  untradable?: boolean;
+  /** The Flawed version of a mod, which has the full one's `name` in the catalog. */
+  flawed?: boolean;
   /** Mods: the rank wanted and the best held (null: none), and the Endo and credits between (null: its rarity isn't one the rule covers). */
   wantRank?: number;
   heldRank?: number | null;
@@ -185,11 +195,21 @@ export function whereFrom(c: CatalogItem): string | null {
   return FAMILY_WITH_SOURCE.has(a.rule) && a.why ? a.why[0].toUpperCase() + a.why.slice(1) : null;
 }
 
+const whole = (price: number | null): number | null => (price == null ? null : Math.max(1, Math.round(price)));
+
+/** An arcane's copies still to go, priced as Arcanes does: at the unranked price each, or one at max rank when that is what's wanted and it costs less. */
+function arcaneCost(m: Model, name: string, copies: number, maxed: boolean): Pick<MissingLine, "cost" | "costMaxed"> {
+  const one = m.price(name);
+  const loose = one == null ? null : copies * one;
+  const top = maxed ? m.priceMax(name) : null;
+  const costMaxed = top != null && (loose == null || top < loose);
+  return { cost: whole(costMaxed ? top : loose), costMaxed };
+}
+
 /** Where a mod or arcane comes from, shortly, and its price; one with no known source says so. */
 function howToGet(m: Model, c: CatalogItem): string {
   const where = whereFrom(c);
-  // A Daily Tribute mod can't be traded: no price to show.
-  const price = availability(c).rule === "dailyTribute" ? null : m.price(c.name);
+  const price = cantTrade(c) ? null : m.price(c.name);
   const priced = price != null ? `about ${Math.round(price)} platinum on warframe.market` : "";
   if (where) return `${[where, priced].filter(Boolean).join("; or ")}.`;
   return priced ? `No source known to MyOrbiter; ${priced}.` : "No source known to MyOrbiter.";
@@ -258,8 +278,8 @@ export function missing(build: Build, m: Model, opts: { tier?: TierResult } = {}
     // A rarity the rule doesn't cover, with a rank still to go: the totals leave it out.
     if ((cost == null || creditsCost == null) && want > (heldRank ?? 0)) costUnknown.push(c.name);
     const endoText = cost == null ? "Endo unknown for its rarity" : `${plural(cost, "Endo", "Endo")} to rank it`;
-    const base = { kind: "mod" as const, name: c.name, path: x.path, wantRank: want, heldRank, endo: cost, credits: creditsCost, price: m.price(c.name) };
-    if (heldRank == null) lines.push({ ...base, have: "missing", text: `Not held. Wanted at rank ${want}${want ? `: ${endoText} once you have it` : ""}.`, how: howToGet(m, c) });
+    const base = { kind: "mod" as const, name: c.name, path: x.path, wantRank: want, heldRank, endo: cost, credits: creditsCost, where: whereFrom(c), price: cantTrade(c) ? null : m.price(c.name), untradable: cantTrade(c), flawed: isFlawed(c) };
+    if (heldRank == null) lines.push({ ...base, have: "missing", cost: whole(base.price), text: `Not held. Wanted at rank ${want}${want ? `: ${endoText} once you have it` : ""}.`, how: howToGet(m, c) });
     else if (heldRank < want) lines.push({ ...base, have: "short", text: `Held at rank ${heldRank}, wanted at ${want}: ${endoText}.` });
     else lines.push({ ...base, have: "ok", text: heldRank === max ? `Held at max rank (${max}).` : `Held at rank ${heldRank} (wanted ${want}).` });
   }
@@ -273,8 +293,8 @@ export function missing(build: Build, m: Model, opts: { tier?: TierResult } = {}
     const rows = (m.inventoryByBase.get(x.path) ?? []).filter((r) => r.quantity > 0);
     const held = rows.reduce((n, r) => n + r.quantity * copiesForRank(r.rank ?? 0), 0);
     const name = c?.name ?? m.nameOf(x.path);
-    const base = { kind: "arcane" as const, name, path: x.path, wantRank: want, need, held, price: m.price(name) };
-    lines.push(held >= need ? { ...base, have: "ok", text: `${plural(held, "copy", "copies")} held: enough for rank ${want} (${need}).` } : { ...base, have: held ? "short" : "missing", text: `${held} of ${need} copies for rank ${want}: ${need - held} to go.`, how: c ? howToGet(m, c) : null });
+    const base = { kind: "arcane" as const, name, path: x.path, wantRank: want, need, held, where: c ? whereFrom(c) : null, price: m.price(name) };
+    lines.push(held >= need ? { ...base, have: "ok", text: `${plural(held, "copy", "copies")} held: enough for rank ${want} (${need}).` } : { ...base, ...arcaneCost(m, name, need - held, want === max), have: held ? "short" : "missing", text: `${held} of ${need} copies for rank ${want}: ${need - held} to go.`, how: c ? howToGet(m, c) : null });
   }
 
   // Archon Shards, by colour: loose ones only (the ones on a frame aren't read yet).

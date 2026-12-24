@@ -5,12 +5,23 @@
   import { mkt } from "../../marketStore.svelte";
   import { findItem } from "../../core/market";
   import { cheapestSeller, type Seller } from "../../core/buildsPage";
+  import { sellerRank } from "../../core/buildNeeds";
   import { NO_WHISPER } from "../../core/whisper";
   import CopyButton from "../CopyButton.svelte";
   import P from "../P.svelte";
   import { errorText } from "../../core/errorText";
 
-  let { name, unique = null, ranked = true }: { name: string; unique?: string | null; ranked?: boolean } = $props();
+  let {
+    name,
+    unique = null,
+    maxed = false,
+  }: {
+    name: string;
+    unique?: string | null;
+    /** Look for one at max rank, as the row's price is; else for an unranked one. */
+    maxed?: boolean;
+  } = $props();
+  const rankWord = $derived(maxed ? "at max rank" : "unranked");
 
   let st = $state<"idle" | "reading" | "found" | "none" | "unlisted" | "failed">("idle");
   let seller = $state<Seller | null>(null);
@@ -27,8 +38,8 @@
         return;
       }
       const book = await mkt.book(it.slug, 60_000);
-      // Unranked: the cheapest copy, ranked up yourself with Endo.
-      seller = cheapestSeller(book, it.name, ranked && it.maxRank != null ? 0 : null, mkt.me, it.subtypes?.[0] ?? null);
+      // The rank the row's price is for: unranked (a mod is then ranked with Endo), or an arcane at max rank.
+      seller = cheapestSeller(book, it.name, sellerRank(it.maxRank, maxed), mkt.me, it.subtypes?.[0] ?? null);
       st = seller ? "found" : "none";
     } catch (e) {
       err = errorText(e);
@@ -39,7 +50,7 @@
 
 {#if st === "found" && seller}
   <span class="found">
-    <span class="who" title="{seller.name}: the cheapest of {seller.sellers} seller{seller.sellers === 1 ? '' : 's'} in game now, unranked">{seller.name}</span>
+    <span class="who" title="{seller.name}: the cheapest of {seller.sellers} seller{seller.sellers === 1 ? '' : 's'} in game now, {rankWord}">{seller.name}</span>
     <P v={seller.platinum} />
     {#if seller.whisper}
       <CopyButton text={seller.whisper} label="Copy whisper" title="Copy the whisper to {seller.name}, to paste in game chat: {seller.whisper}" />
@@ -48,7 +59,7 @@
     {/if}
   </span>
 {:else}
-  <button type="button" class="link find" class:reading={st === "reading"} aria-busy={st === "reading"} title={st === "failed" ? `warframe.market didn't answer (${err}). Click to try again` : st === "none" ? "Nobody in game sells it right now. Click to look again" : st === "unlisted" ? "warframe.market doesn't trade it" : `Find the cheapest seller in game on warframe.market for ${name}, with a whisper to copy (reads the order book only)`} disabled={st === "unlisted"} onclick={find}>
+  <button type="button" class="link find" class:reading={st === "reading"} aria-busy={st === "reading"} title={st === "failed" ? `warframe.market didn't answer (${err}). Click to try again` : st === "none" ? `Nobody in game sells one ${rankWord} right now. Click to look again` : st === "unlisted" ? "warframe.market doesn't trade it" : `Find the cheapest seller in game on warframe.market for ${name}, ${rankWord}, with a whisper to copy (reads the order book only)`} disabled={st === "unlisted"} onclick={find}>
     <span class="lbls">
       <span class:on={st === "idle"}>Find seller</span>
       <span class:on={st === "reading"}>Looking…</span>
