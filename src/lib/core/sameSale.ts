@@ -20,6 +20,36 @@ const rankOf = (r: number | null | undefined) => r ?? 0;
 export const sameSaleItem = (sale: Pick<Sale, "item" | "rank">, line: { name: string; rank: number | null }) =>
   saleName(sale.item) === saleName(line.name) && rankOf(sale.rank) === rankOf(line.rank);
 
+/** The game logs an imprint by its pet's name ("Imprint of Biscuit"), warframe.market lists it by breed ("Huras Kubrow Imprint"). */
+export const isPetImprint = (name: string) => /^\s*imprint of\s/i.test(name);
+
+/** Both refinements (or variants) known, and different: two sales. With either not known, they may be one. */
+const otherVariant = (a: string | null | undefined, b: string | null | undefined) => !!a && !!b && a.toLowerCase() !== b.toLowerCase();
+
+/** A trade's line as a sale logged by hand is compared with it: `subtype`, the refinement the line itself names, never one taken from a listing. */
+export interface TradedLine {
+  name: string;
+  rank: number | null;
+  subtype?: string | null;
+}
+
+/**
+ * Whether a sale logged by hand may be this line's: the same item at the same rank (sameSaleItem),
+ * and not two different refinements. A line that names an imprint by its pet, whose breed nothing
+ * tells, may be any imprint's sale.
+ */
+export const mayBeSale = (sale: Pick<Sale, "item" | "rank" | "subtype">, line: TradedLine) =>
+  (sameSaleItem(sale, line) || (isPetImprint(line.name) && / Imprint$/i.test(sale.item))) && !otherVariant(sale.subtype, line.subtype);
+
+/**
+ * A sale and a line that may be one (mayBeSale), matched on a guess: the line names an imprint only
+ * by its pet, or just one of the two names a refinement (or variant).
+ */
+export const guessedSale = (sale: Pick<Sale, "item" | "rank" | "subtype">, line: TradedLine) => !sameSaleItem(sale, line) || !sale.subtype !== !line.subtype;
+
+/** Whether a sale and a line that may be one (mayBeSale) name the same refinement: such a pair goes before one that doesn't tell. */
+export const sameVariant = (sale: Pick<Sale, "subtype">, line: Pick<TradedLine, "subtype">) => !!sale.subtype && sale.subtype.toLowerCase() === line.subtype?.toLowerCase();
+
 /**
  * How many copies of a trade's line a hand-logged sale of the same item stands for: as many as
  * both have. A hand-logged sale of 1 and a trade of 3 are 1 copy of the trade (2 are not logged

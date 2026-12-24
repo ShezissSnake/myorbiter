@@ -207,7 +207,7 @@ test("a trade read again after a restart is acted on once", () => {
   assert.equal(first.recent.length, 1);
   // The same game session's log, read again by the next run: the key was kept.
   const again = tradesToMark([t], 1_791_918_527, first.fresh, now + 5_000, true);
-  assert.deepEqual(again, { fresh: [], recent: [], untimed: [] });
+  assert.deepEqual(again, { fresh: [], recent: [], before: [], untimed: [] });
   // And the sales log, by the trade's identity, says it's logged.
   const sales: Sale[] = [{ at: now, item: "Condition Overload", rank: 0, quantity: 1, platinum: 20, trade: first.fresh[0] }];
   assert.ok(takeLogged(loggedForTrade(sales, first.fresh[0]), { name: "Condition Overload", rank: 0, count: 1 }));
