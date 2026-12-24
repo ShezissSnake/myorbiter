@@ -52,9 +52,11 @@ export interface TradeSale {
    * far from what the listings ask. "which": none was surely the copy sold. "other copy": every
    * listing of it is of another rank or refinement than the log gives. With "unasked", Sold on
    * the listing wouldn't ask whether it is this sale (soldAfterUnmarked) and would log it again.
+   * "set": it may be part of a set listed whose parts aren't known (unknownSets), so neither that
+   * set nor a part is closed; Sold on the set wouldn't ask.
    * Absent, with no order and no `unsure`: it wasn't listed.
    */
-  held?: "price" | "price unasked" | "which" | "which unasked" | "other copy";
+  held?: "price" | "price unasked" | "which" | "which unasked" | "other copy" | "set";
   /** It may be part of a set logged by hand just before, whose parts aren't known (unknownSets): logged beside it, so maybe twice. */
   twice?: true;
 }
@@ -95,11 +97,18 @@ export function salesFromTrade(t: Trade, orders: MyOrder[], index: MarketIndex, 
     return !!it && orders.some((o) => o.itemId === it.id && o.type === "sell");
   };
   const folded = foldSets(t.offered, m, listed, index, soldByHand);
-  // A set sold by hand just before whose parts aren't known: every part in the trade may be that
-  // sale's (some go by another name: Lex Prime Barrel in an Aklex Prime Set).
+  // A set whose parts aren't known, sold by hand just before or listed: every part in the trade may
+  // be that set's (some go by another name: Lex Prime Barrel in an Aklex Prime Set).
   const unknown = unknownSets(t.offered, m, index);
   const handSets = unknown.filter((it) => soldByHand(it.name));
-  const ofHandSet = (it: MarketItem) => handSets.some((set) => it.name.startsWith(setStem(set.name))) || (!!handSets.length && it.maxRank == null && ["prime", "component", "blueprint"].some((tag) => it.tags?.includes(tag)) && !it.tags?.includes("set"));
+  const listedSets = unknown.filter((it) => listed(it.name));
+  const named = (it: MarketItem, sets: MarketItem[]) => sets.some((set) => it.name.startsWith(setStem(set.name)));
+  const partOf = (it: MarketItem): "hand" | "listed" | null => {
+    if (named(it, handSets)) return "hand";
+    if (named(it, listedSets)) return "listed";
+    if (it.maxRank != null || it.tags?.includes("set") || !["prime", "component", "blueprint"].some((tag) => it.tags?.includes(tag))) return null;
+    return handSets.length ? "hand" : listedSets.length ? "listed" : null;
+  };
   const sales: TradeSale[] = folded.map((x) => {
     const split = splitRefinement(x.name);
     // An imprint is logged by its pet's name ("Imprint of Biscuit"): by its breed, it's a market item.
@@ -114,11 +123,11 @@ export function salesFromTrade(t: Trade, orders: MyOrder[], index: MarketIndex, 
     const paidEach = folded.length === 1 ? t.platinum_received / x.count : null;
     // Every copy of that kind in the trade counts, on whichever line.
     const told = !it || !isVeiledRiven(it.name) || surelyUnrevealed(it.name, folded.reduce((n, y) => n + (!y.riven && tradedName(y.name, y.rank) === tradedName(x.name, x.rank) ? y.count : 0), 0), t.at, m, rivens);
-    const twice = !!it && x.rank == null && ofHandSet(it);
-    const order = it && told && !twice && (!imprint || imprint.by === "inventory") ? listingFor(it, x.rank, subtype, orders, paidEach) : null;
+    const ofSet = it && x.rank == null ? partOf(it) : null;
+    const order = it && told && !ofSet && (!imprint || imprint.by === "inventory") ? listingFor(it, x.rank, subtype, orders, paidEach) : null;
     // The log can write "RANK 0" on a veiled riven; warframe.market gives it no ranks: logged with none.
     const rank = it && isVeiledRiven(it.name) ? null : x.rank;
-    return { name: it?.name ?? x.name, rank, count: x.count, subtype, platinumEach: 0, order, ...(x.riven ? { riven: true } : {}), ...(twice ? { twice: true as const } : {}) };
+    return { name: it?.name ?? x.name, rank, count: x.count, subtype, platinumEach: 0, order, ...(x.riven ? { riven: true } : {}), ...(ofSet === "hand" ? { twice: true as const } : ofSet ? { held: "set" as const } : {}) };
   });
   const weights = sales.every((s) => s.order) ? sales.map((s) => s.order!.platinum * s.count) : sales.map((s) => s.count);
   shareOut(t.platinum_received, weights).forEach((share, i) => {
@@ -159,7 +168,7 @@ export function salesFromTrade(t: Trade, orders: MyOrder[], index: MarketIndex, 
     if (variant) s.variant = variant;
   }
   for (const s of sales) {
-    if (s.riven || s.order) continue;
+    if (s.riven || s.order || s.held) continue;
     if (isVeiledRiven(s.name)) {
       if (listed(s.name)) s.unsure = "variant";
     } else if (sculptureAsks(s).length) {
@@ -472,12 +481,6 @@ export interface TradeMarking {
    * not known (it may have gone through), as soldFailure takes words it doesn't know.
    */
   sold(order: MyOrder, n: number, failed?: (why: string) => void): Promise<{ quantity: number } | null>;
-  /**
-   * Whether a Sold from Orders is on its way to warframe.market with no answer yet
-   * (settings.market.soldOut). Its listing is lowered on screen already, and its sale logged only
-   * once it is answered: until then a trade of the same copies can't be matched to either.
-   */
-  soldOut?(): boolean;
   /** What became of a trade, for its notification; null: it wasn't a sale, or the marking went wrong. */
   outcome(key: string, lines: SoldLine[] | null): void;
   /** Something threw while a trade was handled: said in the log; the rest of the batch goes on. */
@@ -499,9 +502,6 @@ export function seenAtOnce(fresh: string[], acting: Trade[], session: number | n
 /** What the notification says of a line with no listing to mark. */
 const unmarkedOutcome = (s: TradeSale): SaleOutcome => (s.riven ? "riven" : s.unsure === "ranked" ? "unsure ranked" : s.unsure === "sculpture" ? "unsure sculpture" : s.unsure ? "unsure" : (s.held ?? "not listed"));
 
-/** How often a trade waiting for a Sold on its way looks again. */
-const SOLD_OUT_POLL_MS = 50;
-
 /** Whether a listing this line may have sold from is up. */
 const mayBeUp = (s: TradeSale) => !!s.order || !!s.unsure || (!!s.held && s.held !== "other copy");
 
@@ -517,18 +517,13 @@ const mayBeUp = (s: TradeSale) => !!s.order || !!s.unsure || (!!s.held && s.held
  * unclear), and is given what its marking did once warframe.market answers: `lowered`; a plain
  * `unmarked` when warframe.market refused or it wasn't sent; an unclear one when no answer says
  * whether it went through. A trade not yet reached has neither, and nothing of it was sent.
- * Whatever throws for one trade is said (`failed`) and the batch goes on. A trade waits while a
- * Sold from Orders is on its way (`io.soldOut`), and is then matched to what became of it; a quit
- * meanwhile leaves it unread, for the next start.
+ * Whatever throws for one trade is said (`failed`) and the batch goes on.
  */
 export async function markTrades(trades: Trade[], session: number | null, io: TradeMarking, leave: ReadonlySet<string> = new Set()): Promise<number> {
   let done = 0;
   for (const t of trades) {
     const key = tradeKey(session, t);
     try {
-      // A timer each time, also before the first look: a Sold's record goes a few microtasks
-      // before its sale is logged, and those are over once a timer runs.
-      if (io.soldOut) do await new Promise((r) => setTimeout(r, SOLD_OUT_POLL_MS)); while (io.soldOut());
       let lines: SoldLine[] | null = null;
       const toMark: { line: number; s: TradeSale; left: number; at: number; logged: Sale }[] = [];
       try {

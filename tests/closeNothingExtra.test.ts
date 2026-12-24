@@ -39,20 +39,9 @@ const hand = (item: string, more: Partial<Sale> = {}): Sale => ({ at: AT * 1000 
 const whole = (n = 1) => PARTS.map((p) => line(p, n));
 const chassis = order("c", "p1", 15);
 
-async function mark(t: Trade, orders: MyOrder[], log: Sale[] = [], o: { model?: Model | null; leave?: boolean; soldOut?: { answered: Sale | "refused"; back?: MyOrder[] } } = {}) {
+async function mark(t: Trade, orders: MyOrder[], log: Sale[] = [], o: { model?: Model | null; leave?: boolean } = {}) {
   let sales = log;
   let listed = orders;
-  // A Sold from Orders on its way: its listing is lowered already, its sale logged only once
-  // warframe.market answers, a few turns after its record goes (Orders.svelte's sendSale).
-  let out = !!o.soldOut;
-  if (o.soldOut)
-    setTimeout(async () => {
-      const { answered, back } = o.soldOut!;
-      if (back) listed = back;
-      out = false;
-      for (let i = 0; i < 5; i++) await null;
-      if (answered !== "refused") sales = [answered, ...sales];
-    }, 30);
   const sent: [string, number][] = [];
   let lines: N.SoldLine[] | null = null;
   await T.markTrades([t], SESSION, {
@@ -67,12 +56,10 @@ async function mark(t: Trade, orders: MyOrder[], log: Sale[] = [], o: { model?: 
       listed = listed.map((y) => (y.id === x.id ? { ...y, quantity: y.quantity - n } : y)).filter((y) => y.quantity > 0);
       return { quantity: n };
     },
-    soldOut: () => out,
     outcome: (_k, l) => (lines = l),
     failed: (_k, e) => assert.fail(String(e)),
     now: () => NOW,
   } as T.TradeMarking, new Set(o.leave ? [T.tradeKey(SESSION, t)] : []));
-  if (o.soldOut) await new Promise((r) => setTimeout(r, 60));
   return { sales, sent, lines: lines as N.SoldLine[] | null, notice: N.saleNotice(t, lines).body };
 }
 const asks = (o: MyOrder, sales: Sale[]) => soldAfterUnmarked({ id: o.id, name: items.find((i) => i.id === o.itemId)!.name, rank: o.rank, subtype: o.subtype }, sales, [], NOW + 60_000);
@@ -162,29 +149,24 @@ test("a set whose parts don't carry its whole name, or not all its name: held to
   assert.deepEqual(held(["Lex Prime Barrel"], "Aklex Prime Set", [order("b", "barrel", 40)]), ["b"], "nothing of that set in the trade");
 });
 
-// ---------------------------------------------------------------- a Sold still on its way
-
-test("a trade read while the set's Sold is on its way waits for the answer: the part's listing stays, and the sale is logged once", async () => {
-  const r = await mark(trade(whole(), 80), [chassis], [], { soldOut: { answered: hand(SET) } });
-  assert.deepEqual(r.sent, []);
-  assert.deepEqual(copies(r.sales), [[SET, 1, 80, true]]);
-});
-
-test("the same for one of two copies: no second one is marked", async () => {
-  const r = await mark(trade([line("Example Gem")], 20), [order("g", "gem", 20, 1)], [], { soldOut: { answered: hand("Example Gem", { platinum: 20 }) } });
-  assert.deepEqual([r.sent, r.sales.length], [[], 1]);
-});
-
-test("a Sold warframe.market refused: its listing is back, and the trade marks that one", async () => {
+test("parts traded while a set whose parts aren't known is listed: none is closed, set or part, and the player is told that Sold on the set logs it again", async () => {
+  const none = buildModel(emptyBundle() as unknown as Parameters<typeof buildModel>[0]);
   const set = order("s", "set", 80);
-  const r = await mark(trade(whole(), 80), [chassis], [], { soldOut: { answered: "refused", back: [set, chassis] } });
-  assert.deepEqual(r.sent, [["s", 1]]);
-  assert.deepEqual(copies(r.sales), [[SET, 1, 80, true]]);
-});
-
-test("App.svelte hands over the Solds with no answer yet", () => {
-  const app = readFileSync(new URL("../src/App.svelte", import.meta.url), "utf8");
-  assert.match(app, /soldOut: \(\) => \(settings\.market\.soldOut \?\? \[\]\)\.some\(\(x\) => !x\.answer\)/);
+  for (const [what, m] of [["no model", null], ["empty item list", none]] as const) {
+    const r = await mark(trade(whole(), 80), [set, chassis], [], { model: m });
+    assert.deepEqual(r.sent, [], what);
+    assert.match(r.notice, /not marked sold.*\n.*may be parts of a set you list.*Sold on it logs the sale a second time/s, what);
+    assert.doesNotMatch(r.notice, /by hand|asks whether/, what);
+    assert.equal(asks(set, r.sales), null, `${what}: and Sold on the set doesn't ask`);
+    assert.equal(N.saleNoticePage(r.lines), "market", what);
+    // Said beside something else in the trade too, and with no part listed.
+    const more = await mark(trade([...whole(), line("Example Gem")], 90), [set, order("g", "gem", 10)], [], { model: m });
+    assert.deepEqual(more.sent, [["g", 1]], what);
+    assert.match(more.notice, /Example Gem \(marked sold\)/, what);
+    assert.match(more.notice, /Sold on it logs the sale a second time/, what);
+  }
+  // The set known: it is what closes.
+  assert.deepEqual((await mark(trade(whole(), 80), [set, chassis])).sent, [["s", 1]]);
 });
 
 // ---------------------------------------------------------------- not signed in

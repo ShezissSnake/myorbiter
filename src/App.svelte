@@ -1820,8 +1820,6 @@
         salesOf: (t, soldByHand) => salesFromTrade(t, mkt.orders, mkt.index, model, settings.game.imprints, settings.game.rivens, soldByHand),
         orders: () => mkt.orders,
         sold: (o, n, failed) => mkt.sold(o, n, { quiet: true, failed }),
-        // One with an `answer` failed while MyOrbiter was leaving: it isn't on its way any more.
-        soldOut: () => (settings.market.soldOut ?? []).some((x) => !x.answer),
         outcome: (key, lines) => {
           const t = trades.find((x) => tradeKey(session, x) === key);
           if (t) saleTelling.outcome(key, t, lines);

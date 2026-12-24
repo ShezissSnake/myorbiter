@@ -10,14 +10,15 @@ import type { Trade, TradeItem } from "./types";
  * "left before": logged without marking, as the trade is from before this run read the game's log,
  * or from while it wasn't signed in (both with "unasked", as below).
  * "price", "which", "other copy", with "unasked" where Sold wouldn't ask: listed, and not closed
- * (TradeSale.held). "gone": its listing went before it was marked. "unsure": the log doesn't say which riven was traded, so no listing was marked (TradeSale.unsure).
+ * (TradeSale.held). "set": it may be part of a set listed whose parts
+ * aren't known, so neither was closed. "gone": its listing went before it was marked. "unsure": the log doesn't say which riven was traded, so no listing was marked (TradeSale.unsure).
  * "unsure ranked": the same, for one with a rank: Sold on a veiled one's listing wouldn't ask
  * whether it is this sale and would log it again, so the player is sent to Remove instead.
  * "unsure sculpture": an Ayatan sculpture is listed, but which one was traded isn't sure.
  * "hand": in the sales log already. "hand guess": taken for a sale logged by hand that may be another (guessedSale);
  * "hand guess listed": the same, with a listing up it may have sold from instead.
  */
-export type SaleOutcome = "marked" | "still listed" | "unclear" | "left" | "left unasked" | "left before" | "left before unasked" | "not listed" | "price" | "price unasked" | "which" | "which unasked" | "other copy" | "gone" | "unsure" | "unsure ranked" | "unsure sculpture" | "hand" | "hand guess" | "hand guess listed" | "riven";
+export type SaleOutcome = "marked" | "still listed" | "unclear" | "left" | "left unasked" | "left before" | "left before unasked" | "not listed" | "price" | "price unasked" | "which" | "which unasked" | "other copy" | "set" | "gone" | "unsure" | "unsure ranked" | "unsure sculpture" | "hand" | "hand guess" | "hand guess listed" | "riven";
 
 /** One line of a sale: an item (a whole set when the trade was one), with what became of its listing. */
 export interface SoldLine extends TradeItem {
@@ -69,6 +70,8 @@ const outcomeLine = (o: SaleOutcome, many: boolean) => {
     which: `${whichOne} If it was one of them, ${soldAsks}`,
     "which unasked": `${whichOne} If it was one of them, ${soldLogsAgain}`,
     "other copy": `Logged; ${many ? "they are" : "it is"} listed only at another rank or refinement, so no listing was marked sold.`,
+    // Followed by what to do about the set (saleNotice).
+    set: "Logged, but not marked sold on warframe.market.",
     gone: `Logged. The listing${many ? "s" : ""} it matched ${many ? "were" : "was"} no longer among your listings, so nothing was marked sold.`,
     "not listed": `Logged; ${many ? "they weren't" : "it wasn't"} listed on warframe.market.`,
     unsure: "Logged, but not marked sold on warframe.market: the game's log doesn't say for sure which riven it was. If it was one of your listings, Sold on it in Orders in the next ten minutes asks whether it is this sale. After that, lower or remove the listing instead: Sold would log the sale a second time.",
@@ -94,6 +97,7 @@ const OUTCOME_WORD: Record<SaleOutcome, string> = {
   which: "not marked sold: not sure which",
   "which unasked": "not marked sold: not sure which",
   "other copy": "listed only at another rank or refinement",
+  set: "not marked sold: may be part of a set you list",
   gone: "its listing was gone",
   unsure: "not marked sold: not sure which",
   "unsure ranked": "not marked sold: it has a rank, a veiled riven has none",
@@ -133,6 +137,8 @@ export function saleNotice(t: Trade, lines: SoldLine[] | null = null, partnerUnr
   const body: string[] = [];
   if (items.length > 1) for (const x of items) body.push(`${soldName(x)}${!one && x.outcome ? ` (${x.short ? `${x.short.marked} of ${x.short.of} marked sold` : OUTCOME_WORD[x.outcome]})` : ""}`);
   if (one) body.push(items.length === 1 && items[0].short ? shortLine(items[0].count, items[0].short) : outcomeLine(one, items.length > 1));
+  const ofSet = items.filter((x) => x.outcome === "set").reduce((n, x) => n + x.count, 0);
+  if (ofSet) body.push(`${ofSet > 1 ? "These may be parts" : "This may be part"} of a set you list, and MyOrbiter doesn't know that set's parts. If the set was what sold, lower or remove its listing in Orders: Sold on it logs the sale a second time. If a part was sold on its own, lower or remove that part's listing instead, if it has one.`);
   if (items.some((x) => x.twice)) body.push("The set you logged by hand around the same time may be this same sale. If it is, it's in your sales log twice: delete either the set or its parts on Sales.");
   if (partnerUnread) body.push(`Couldn't check whether ${t.partner} is on warframe.market, so no +rep here (see Stats).`);
   return { title, body: body.join("\n") };
