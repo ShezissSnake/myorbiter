@@ -215,7 +215,6 @@ const LINE_SLACK = 2;
  */
 const KNOWN_OFF_LINE = [
   { size: "900×500", view: "Foundry", f: `the band's label "Owned, not mastered" takes 2 lines where another beside it takes 1` },
-  { size: "900×500", view: "Rivens", f: `the band's label "Your rivens' going rate" takes 2 lines where another beside it takes 1` },
   { size: "900×500", view: "Current fissure, cards not read", f: `the band's label "Earned this session" takes 2 lines where another beside it takes 1` },
 ];
 const knownOffLine = (l) => KNOWN_OFF_LINE.some((k) => k.size === l.size && (l.view === k.view || l.view.startsWith(`${k.view}: `)) && k.f === l.f);

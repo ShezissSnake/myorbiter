@@ -66,16 +66,16 @@
     "bytes": 35536
   },
   "builds-1.webp": {
-    "hash": "55d758a6e25934b2",
+    "hash": "b731d91040dd123c",
     "w": 1007,
-    "h": 723,
-    "bytes": 33260
+    "h": 1086,
+    "bytes": 59288
   },
   "builds-2.webp": {
-    "hash": "b337f555187354b1",
-    "w": 1006,
-    "h": 1176,
-    "bytes": 58856
+    "hash": "ca006257fa385e83",
+    "w": 1007,
+    "h": 611,
+    "bytes": 25950
   },
   "builds-3.webp": {
     "hash": "eedefb901284e8b4",
@@ -93,7 +93,7 @@
     "hash": "380462f6c36c42d2",
     "w": 989,
     "h": 133,
-    "bytes": 12756
+    "bytes": 13068
   },
   "buy-1.webp": {
     "hash": "33bfb056e8fd551a",
@@ -158,8 +158,8 @@
   "home-3.webp": {
     "hash": "44e73efda72a0c69",
     "w": 1007,
-    "h": 392,
-    "bytes": 36514
+    "h": 229,
+    "bytes": 21806
   },
   "home-4.webp": {
     "hash": "829bdc62896ec0b6",
@@ -561,19 +561,19 @@
     "hash": "818be40d511b2979",
     "w": 1006,
     "h": 149,
-    "bytes": 7872
+    "bytes": 8136
   },
   "rivens-2.webp": {
     "hash": "44ffaee9836dba0d",
     "w": 992,
-    "h": 463,
-    "bytes": 35614
+    "h": 540,
+    "bytes": 35992
   },
   "rivens-3.webp": {
     "hash": "4783c4533267c9d7",
     "w": 1007,
     "h": 196,
-    "bytes": 14262
+    "bytes": 14416
   },
   "sales-1.webp": {
     "hash": "c0274fb5b54a5ce1",
