@@ -14,7 +14,7 @@ import { platMastery } from "../src/lib/core/platMastery";
 import { recipeItems } from "../src/lib/core/recipes";
 import { inventoryRows, masteryRows } from "../src/lib/core/views";
 import { wishItem } from "../src/lib/core/wishlist";
-import type { GearCopy } from "../src/lib/core/notNeeded";
+import { notNeeded, type GearCopy } from "../src/lib/core/notNeeded";
 import type { Bundle, CatalogItem, InventoryRow } from "../src/lib/core/types";
 
 const src = (p: string) => readFileSync(new URL(`../${p}`, import.meta.url), "utf8");
@@ -128,6 +128,15 @@ test("Buy with plat offers nothing for a part in the Foundry, in hand or built",
   };
   assert.deepEqual(priced({}), [f.unique], "nothing held: a price is an offer");
   for (const o of [{ foundry: { [f.bp]: 1 } }, { held: [loose(f)] }, { gear: [copy(f)] }]) assert.deepEqual(priced(o), []);
+});
+
+test("Not needed leaves modular parts out: two boards or models in hand aren't one to level and one to let go", () => {
+  // The catalog files zaw strikes, MOA and hound models and K-Drive boards under a pistol's slot.
+  const catalog = CATALOG.map((c) => ({ ...c, productCategory: "Pistols" })) as CatalogItem[];
+  for (const mastered of [false, true]) {
+    const { go, kept } = notNeeded(model({ catalog, held: FAMILIES.map((f) => loose(f, { quantity: 2, mastered })) }), null);
+    assert.deepEqual([go, kept], [[], []]);
+  }
 });
 
 test("ordinary gear keeps its words: no step on Inventory, building still counts as a row to level", () => {

@@ -7,6 +7,7 @@
 // (two Broncos for the Akbronco); one with its Incarnon Genesis installed when the better one
 // has none; one you chose to keep. Versions side by side (a Prime and a Vandal, a Prime and an
 // Umbra) aren't straight upgrades of each other: neither is offered.
+import { familyOf as modularFamily } from "./modular";
 import type { Model } from "./model";
 
 /**
@@ -134,7 +135,7 @@ export interface KeptBack {
   yours: boolean;
 }
 
-/** The slots whose gear is compared: same slot, same family. Modular gear (kitguns, zaws, amps) isn't. */
+/** The slots whose gear is compared: same slot, same family. Modular parts (a chamber, a strike, a MOA's model, a K-Drive's board) aren't. */
 const SLOTS = new Set(["LongGuns", "Pistols", "Melee", "Suits", "SpaceGuns", "SpaceMelee", "SpaceSuits", "SentinelWeapons", "Sentinels"]);
 const LOWER = /^mk1-/i;
 // Mutalist and Proboscis versions play differently from the plain ones: not counted as upgrades.
@@ -168,7 +169,7 @@ export function notNeeded(m: Model, gear: GearCopy[] | null, keep: ReadonlySet<s
   const held = new Map<string, { name: string; qty: number; slot: string; frame: boolean }>();
   for (const [unique, rows] of m.inventoryByBase) {
     const cat = m.catalogByUnique.get(unique);
-    if (!cat?.masterable || !cat.productCategory || !SLOTS.has(cat.productCategory) || /Modular|InfKitGun/.test(unique)) continue;
+    if (!cat?.masterable || !cat.productCategory || !SLOTS.has(cat.productCategory) || modularFamily(unique)) continue;
     const qty = rows.filter((r) => r.category === "weapon" || r.category === "frame" || r.category === "companion").reduce((n, r) => n + r.quantity, 0);
     if (qty > 0) held.set(unique, { name: cat.name, qty, slot: cat.productCategory, frame: cat.productCategory === "Suits" });
   }
