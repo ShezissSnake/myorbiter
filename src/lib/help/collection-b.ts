@@ -227,7 +227,7 @@ const RIVENS: Walkthrough = {
       lines: [
         "Pick a weapon from the list.",
         "Up to three stats you want, and the curse, if you care which.",
-        "Search: rivens for sale, at your Max price or less if set, each with its Estimate.",
+        "Search: rivens for sale, up to your Max price, each with its Estimate at max rank.",
         "Alert me: a notification when one is listed at or under your price.",
       ],
       shot: {

@@ -50,6 +50,7 @@
   import { Job, JobError } from "../job.svelte";
   import { rivens } from "../rivenStore.svelte";
   import type { MyAuction, RivenAuction } from "../core/rivens";
+  import { estimateWords, priceTag } from "../core/auctionWords";
   import { estimateListed } from "../core/rivenModel";
   import { copiesLeftToSend, markTradeSale, readAnswers, SOLD_MAYBE, soldAfterUnmarked, soldAnswers, soldChecked, soldDoubtWords, soldQuestion, tradesMarked, type SoldListing } from "../core/soldMarks";
   import { soldAnswered, soldFailure, soldStayed, soldWaitOver, withSoldOut, withSoldWaiting } from "../core/soldOut";
@@ -1535,7 +1536,12 @@
               {:else}
                 {@const e = auctionEst(a)}
                 <span class="dim small">{a.topBid != null ? `top bid ${a.topBid}p · ` : ""}{a.starting < (a.buyout ?? Infinity) ? `bids from ${a.starting}p` : "no bidding"}</span>
-                {#if e}<span class="dim small nowrap" title="MyOrbiter's estimate of what a riven like it is listed for: the middle half of such listings ask {e.lo}–{e.hi}p">estimate ~{e.mid}p</span>{#if a.buyout != null && a.buyout > e.hi}<span class="tag alert" title="Your buyout is over what three in four rivens like it ask ({e.hi}p): it may sit unsold">over</span>{:else if a.buyout != null && a.buyout < e.lo}<span class="tag" title="Your buyout is under what three in four rivens like it ask ({e.lo}p): you may be leaving platinum behind">under</span>{/if}{/if}
+                {#if e}
+                  {@const est = estimateWords(e, a.rank)}
+                  {@const tag = priceTag(e, a.buyout, a.rank)}
+                  <span class="dim small nowrap" title={est.title}>{est.label}</span>
+                  {#if tag}<span class="tag" class:alert={tag.kind === "over"} title={tag.title}>{tag.label}</span>{/if}
+                {/if}
                 {#if a.buyout != null}<P v={a.buyout} />{:else}<span class="dim small">no buyout</span>{/if}
                 <IconButton icon="pencil" tone="quiet" label="Change price" title="Change its buyout price" onclick={() => (auctionPrice = { id: a.id, buyout: a.buyout, busy: false, error: null })} />
                 <ProgressButton variant="icon" icon="external" tone="quiet" label="Open on warframe.market" working="Opening…" busy={links.isOpening(`https://warframe.market/auction/${a.id}`)} onclick={() => openUrl(`https://warframe.market/auction/${a.id}`)} />
