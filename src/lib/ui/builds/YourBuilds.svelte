@@ -71,7 +71,7 @@
           </tr>
           {#each g.rows as r (r.b.id)}
             <tr>
-              <td><button type="button" class="link rb" title="Open {titleOf(r.b)} on {g.item.name}" onclick={() => onopen(r.b)}>{titleOf(r.b)}</button><span class="src dim">{sourceName(r.b.source)}</span></td>
+              <td><span class="named"><button type="button" class="link rb" title="Open {titleOf(r.b)} on {g.item.name}" onclick={() => onopen(r.b)}>{titleOf(r.b)}</button><span class="src dim">{sourceName(r.b.source)}</span></span></td>
               <td class="c-tier"><span class="tag" title={r.tier.unsure ? UNSURE_TIP : null}>{tierWord(r.tier)}</span></td>
               <td><span class="inv"><Segments key="build:{r.b.id}:inv" value={r.have} max={Math.max(1, r.of)} fill label="{r.have} of {r.of} things this build takes that MyOrbiter could check, against your inventory{r.unchecked ? `; ${r.unchecked} it couldn't check` : ''}" /><span class:dim={r.todo > 0 || r.unchecked > 0} title={r.unchecked ? "Lines MyOrbiter can't see yet (the Helminth, an Arcane Adapter, what's already on your copy) aren't counted as done" : null}>{buildStatus(r)}</span></span></td>
               <td class="right c-endo">{#if r.endo || r.partial}<span class="endo" class:over={wallet.endo != null && r.endo > wallet.endo} title={endoTip(r)}><GameIcon name="endo" size={12} />{fig(r.endo)}{r.partial ? "+" : ""}</span>{:else}<span class="dim">Ranked</span>{/if}</td>
@@ -109,9 +109,10 @@
   .right { text-align: right; }
   /* A long name of the player's, and what a build misses, take a second line where the pane is
      narrow; neither goes under a width that reads. */
-  .rb { display: inline-block; min-width: 9rem; white-space: normal; overflow-wrap: anywhere; vertical-align: middle; font-family: var(--face-text); font-size: 14px; font-weight: 600; letter-spacing: 0; text-transform: none; color: var(--platinum); text-decoration: none; text-align: left; padding-left: .9rem; }
+  .named { display: flex; align-items: center; gap: .6rem; }
+  .rb { min-width: 9rem; white-space: normal; overflow-wrap: anywhere; font-family: var(--face-text); font-size: 14px; font-weight: 600; letter-spacing: 0; text-transform: none; color: var(--platinum); text-decoration: none; text-align: left; padding-left: .9rem; }
   .rb:hover { text-decoration: underline; }
-  .src { margin-left: .6rem; font-size: .74rem; }
+  .src { flex: none; font-size: .74rem; }
   .inv { display: inline-flex; align-items: center; gap: 12px; }
   .inv > span:last-child { min-width: 10rem; white-space: normal; }
   /* Every row's meter the same length, whatever the build takes. */
