@@ -28,6 +28,7 @@
     scroll = true,
     locked = false,
     leftShown = 40,
+    headTop = 0,
   }: {
     rows: ReviewRow[];
     /** Lines whose Never sell is waiting out its Undo (UndoSlots.held), by key. */
@@ -43,6 +44,8 @@
     locked?: boolean;
     /** Left out lines shown before "Show all": a plan on a big collection leaves hundreds out. */
     leftShown?: number;
+    /** Where the headings stick, in px from the top: under whatever the page keeps there. */
+    headTop?: number;
   } = $props();
 
   const WORD: Record<ReviewRow["type"], string> = { create: "New", update: "Change", remove: "Remove", skip: "Out" };
@@ -79,7 +82,7 @@
   {/if}
 {/snippet}
 
-<div class="review" class:scroll>
+<div class="review" class:scroll style:--head-top="{headTop}px">
   <table class="plan">
     <thead><tr><th><span class="sr">Change</span></th><th>Item, and why</th><th title="The rule that decided it: its row on this page, then the rule">Rule</th><th class="right" title="Copies listed">Qty</th><th class="right" title="Each">Price</th><th><span class="sr">More</span></th></tr></thead>
     <tbody>
@@ -102,7 +105,9 @@
   .review.scroll { max-height: 60vh; overflow: auto; }
   .plan { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
   .plan th { text-align: left; font-family: var(--face-register); font-weight: 500; font-size: .72rem; letter-spacing: .14em; text-transform: uppercase; color: var(--platinum-deep); padding: .4rem .6rem; border-bottom: 1px solid var(--rule); }
-  thead th { position: sticky; top: 0; background: var(--plate); z-index: 2; }
+  thead th { position: sticky; top: var(--head-top); background: var(--plate); z-index: 2; }
+  /* Tabbing back up never leaves a line's menu button under what sticks at the top. */
+  .plan tbody :global(button) { scroll-margin-top: calc(var(--head-top) + 2.5rem); }
   .plan td { padding: .38rem .6rem; border-bottom: 1px solid var(--rule); font-size: .84rem; vertical-align: middle; }
   .plan th:first-child, .plan td:first-child { padding-left: .6rem; width: 1%; }
   .plan .right { text-align: right; white-space: nowrap; }
