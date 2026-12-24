@@ -11,7 +11,7 @@ import type { Model } from "./model";
 import { baseId, gearSetParts, heldCount } from "./model";
 import type { Sale, TradeLogEntry } from "../backend";
 import { baitProof, drifted } from "./drift";
-import { copiesInCommon, sameSaleItem } from "./sameSale";
+import { copiesInCommon, mayBeSale, sameVariant, type TradedLine } from "./sameSale";
 import { isVeiledRiven, tradedName } from "./tradedName";
 import { dailyPricesTooOld } from "./timers";
 
@@ -770,6 +770,14 @@ export function knownName(names: readonly string[], typed: string): string | nul
   return t ? (names.find((n) => n.toLowerCase() === t) ?? null) : null;
 }
 
+/** What the names in the trade history stand for (core/trades.ts › tradeReading). */
+export interface TradeReading {
+  /** A line's name without its refinement ("Axi A1 Relic [Radiant]"), and the refinement. */
+  split: (name: string) => { name: string; subtype: string | null };
+  /** A set's parts as the game's trades name them, and how many of each it takes; null for anything else. */
+  setParts: (name: string) => { name: string; required: number }[] | null;
+}
+
 /** How far apart a sale logged by hand and an unclaimed sale trade of the same item can be and still be one sale. */
 export const HAND_SALE_MS = 24 * 3_600_000;
 
@@ -777,12 +785,14 @@ export const HAND_SALE_MS = 24 * 3_600_000;
  * The sales whose platinum a sale trade from the game log counts already, so revenue doesn't
  * count them twice, with how many of each sale's copies it counts. A sale a trade logged (or
  * matched) names it in `trade`: all of it. One logged by hand pairs with the lines of sale
- * trades, within a day, of the same item at the same rank (sameSaleItem, as the trade marking
+ * trades, within a day, of the same item at the same rank (mayBeSale, as the trade marking
  * asks it) in trades no sale names, nearest first, for as many copies as both still have
- * (copiesInCommon). Each line's copies and each sale's copies are counted once; the
- * hand-logged sale's copies no line takes are sales of their own.
+ * (copiesInCommon). A set's sale takes its parts from one trade's lines, as the game lists them.
+ * Each line's copies and each sale's copies are counted once, as parts or as a set; the
+ * hand-logged sale's copies no line takes are sales of their own. `read`: what the lines' names
+ * stand for (core/trades.ts › tradeReading); without it, names are taken as logged.
  */
-export function salesCoveredByTrades(sales: readonly Sale[], saleTrades: readonly TradeLogEntry[]): Map<Sale, number> {
+export function salesCoveredByTrades(sales: readonly Sale[], saleTrades: readonly TradeLogEntry[], read: TradeReading | null = null): Map<Sale, number> {
   const out = new Map<Sale, number>();
   const keys = new Set(saleTrades.map((t) => t.key));
   const used = new Set<string>();
@@ -791,24 +801,44 @@ export function salesCoveredByTrades(sales: readonly Sale[], saleTrades: readonl
     used.add(s.trade);
     if (keys.has(s.trade)) out.set(s, s.quantity);
   }
-  // Every line of a trade no sale names, with the copies it has left to cover.
-  const lines = saleTrades.filter((t) => !used.has(t.key)).flatMap((t) => t.offered.map((x) => ({ t, x, left: x.count })));
-  const pairs: { s: Sale; line: (typeof lines)[number]; gap: number }[] = [];
+  // Every trade no sale names, its lines with the copies they have left to cover.
+  const open = saleTrades
+    .filter((t) => !used.has(t.key))
+    .map((t) => ({ t, lines: t.offered.map((x) => ({ ...(read?.split(x.name) ?? { name: x.name, subtype: null }), rank: x.rank, left: x.count })) }));
+  // A sale and what of one trade it may be: the copies of it still there, and how to take some.
+  const pairs: { s: Sale; gap: number; sure: number; left: () => number; take: (n: number) => void }[] = [];
   for (const s of sales) {
     if (s.trade != null) continue;
-    for (const line of lines) {
-      const gap = Math.abs(line.t.at - s.at);
-      if (gap < HAND_SALE_MS && sameSaleItem(s, line.x)) pairs.push({ s, line, gap });
+    const parts = s.rank ? null : (read?.setParts(s.item) ?? null);
+    for (const { t, lines } of open) {
+      const gap = Math.abs(t.at - s.at);
+      if (gap >= HAND_SALE_MS) continue;
+      for (const line of lines) if (mayBeSale(s, line satisfies TradedLine)) pairs.push({ s, gap, sure: Number(sameVariant(s, line)), left: () => line.left, take: (n) => (line.left -= n) });
+      if (!parts?.length) continue;
+      const of = (part: string) => lines.filter((x) => x.rank == null && x.name === part);
+      const sets = () => Math.min(...parts.map((p) => Math.floor(of(p.name).reduce((n, x) => n + x.left, 0) / p.required)));
+      const takeSets = (n: number) => {
+        for (const p of parts) {
+          let need = n * p.required;
+          for (const x of of(p.name)) {
+            const k = Math.min(need, x.left);
+            x.left -= k;
+            need -= k;
+          }
+        }
+      };
+      if (sets() > 0) pairs.push({ s, gap, sure: 0, left: sets, take: takeSets });
     }
   }
-  // Nearest first, each pair takes the copies both still have: a hand-logged sale of 2 can be
-  // one copy of each of two trades, as the trade marking splits it (placeTradeLine).
-  for (const p of pairs.sort((a, b) => a.gap - b.gap)) {
+  // Nearest first (of one trade's lines, the one that names the sale's refinement first), each pair
+  // takes the copies both still have: a hand-logged sale of 2 can be one copy of each of two
+  // trades, as the trade marking splits it (placeTradeLine).
+  for (const p of pairs.sort((a, b) => a.gap - b.gap || b.sure - a.sure)) {
     const had = out.get(p.s) ?? 0;
-    const n = copiesInCommon({ quantity: p.s.quantity - had }, { count: p.line.left });
+    const n = copiesInCommon({ quantity: p.s.quantity - had }, { count: p.left() });
     if (!n) continue;
     out.set(p.s, had + n);
-    p.line.left -= n;
+    p.take(n);
   }
   return out;
 }

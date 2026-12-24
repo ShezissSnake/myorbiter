@@ -15,6 +15,7 @@
   import { isRelicTradeName, type Model } from "../core/model";
   import type { Settings, TradeLogEntry } from "../backend";
   import { salesCoveredByTrades } from "../core/market";
+  import { tradeReading } from "../core/trades";
   import PageHead from "../ui/PageHead.svelte";
   import Ticker, { type Tick } from "../ui/Ticker.svelte";
   import Stat from "../ui/Stat.svelte";
@@ -137,9 +138,9 @@
       for (const x of xs) add(groupOf(x.name), k === "sale" ? "revenue" : "spent", ((k === "sale" ? t.platIn : t.platOut) * x.count) / n);
     }
     // Plus the copies sold that no logged trade covers: a sale names its trade when one logged or
-    // matched it; one logged by hand pairs with unclaimed trades of that item at that rank,
-    // within a day, nearest first, for as many copies as both have.
-    const covered = salesCoveredByTrades(settings.market.sales, settings.market.trades.filter((t) => kindOf(t) === "sale"));
+    // matched it; one logged by hand pairs with unclaimed trades of that item at that rank (a set
+    // with its parts), within a day, nearest first, for as many copies as both have.
+    const covered = salesCoveredByTrades(settings.market.sales, settings.market.trades.filter((t) => kindOf(t) === "sale"), tradeReading(model, mkt.index));
     for (const s of settings.market.sales) {
       const copies = s.quantity - (covered.get(s) ?? 0);
       if (s.at >= since && copies > 0) add(groupOf(s.item), "revenue", copies * s.platinum);
