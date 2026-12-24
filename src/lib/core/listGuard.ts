@@ -227,7 +227,7 @@ export const UNKNOWN_SET_WARNING = "The item data doesn't say what this set is m
 /**
  * What the listing form says before copies go by hand that the keep rules can't judge, though the
  * last check lets them go: a set the item data doesn't know, one counted without its blueprint, or
- * every copy left of a Prime part it can't place. `quantity`: the copies typed; `now`: spareNow's
+ * every copy counted as spare of a Prime part it can't place. `quantity`: the copies typed; `now`: spareNow's
  * count. Null when there is nothing to say, or no inventory read (keepUnchecked has its own line).
  */
 export function cantTellLine(c: SpareContext, item: MarketItem, quantity: number, now: Pick<SpareNow, "free"> | null): string | null {
@@ -237,7 +237,7 @@ export function cantTellLine(c: SpareContext, item: MarketItem, quantity: number
     if (kindOfItem(m, item) !== "set") return UNKNOWN_SET_WARNING;
     return item.gameRef && setWithoutBlueprint(m, item.gameRef) ? `${SET_NO_BLUEPRINT}: list it only if you hold its blueprint and don't need it yourself.` : null;
   }
-  return now && quantity === now.free && unplacedPart(c, item) ? `${UNPLACED_PRIME}. This lists every copy you have left: keep one if you still want to build it.` : null;
+  return now && quantity === now.free && unplacedPart(c, item) ? `${UNPLACED_PRIME}. This lists every copy counted as spare: keep one back if you still want to build it.` : null;
 }
 
 /** What the listing form says of spareNow: the copies free to go up, those listed already, what other listings took. */

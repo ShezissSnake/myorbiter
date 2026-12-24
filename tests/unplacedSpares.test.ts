@@ -219,7 +219,7 @@ test("the last copy of a Prime part the item data can't place goes by hand, and 
   const line = (quantity: number, listed: MyOrder[] = []) => cantTellLine(c, primeGrip, quantity, spareNow(c, primeGrip, null, null, listed));
   assert.equal(check(m, primeGrip, 3, true).ok, true);
   assert.equal(line(2), null, "one is left");
-  assert.match(line(3) ?? "", /can.t place this Prime item/);
+  assert.match(line(3) ?? "", /can.t place this Prime item.*every copy counted as spare/);
   assert.match(line(1, [listing(primeGrip, 2)]) ?? "", /can.t place this Prime item/, "the others listed already");
   assert.equal(cantTellLine(context(m, grip), grip, 1, null), null);
 });
