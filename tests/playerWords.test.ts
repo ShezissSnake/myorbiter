@@ -205,7 +205,7 @@ test("Sales names the daily price, never \"Vs market\"", () => {
   assert.match(sales, /title="[^"]*daily price[^"]*not Orders' Market price[^"]*">Vs daily price<\/th>/);
   const help = src("src/lib/help/trade.ts");
   assert.doesNotMatch(help, /against the market price that day/);
-  assert.match(help, /Lists each sale against the daily median when it sold/);
+  assert.match(help, /Lists each sale against the daily price when it sold/);
   const guide = src("src/lib/tabs/Guide.svelte");
   assert.doesNotMatch(guide, /each sale against the market/);
 });

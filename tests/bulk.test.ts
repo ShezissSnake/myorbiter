@@ -281,7 +281,7 @@ test("ducats: a set or part worth more to you as ducats isn't sold, and your lis
   const targets = sellTargets(m, rules, advice);
   const set = targets.find((t) => t.name === "Rhino Prime Set");
   assert.ok(set?.hold?.takeDown);
-  assert.match(set!.hold!.why, /145 ducats are ~72.5p to you, it sells for 60p/);
+  assert.match(set!.hold!.why, /145 ducats are ~72.5p to you, its price is 60p/);
   const plan = bulkPlan(ctx(m, [order("s1", "set", 2, 60)], {}, { advice }), rules, targets);
   const gone = plan.find((a) => a.type === "remove");
   assert.ok(gone && gone.type === "remove" && gone.order.id === "s1" && /Worth more as ducats/.test(gone.why));

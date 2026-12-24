@@ -226,7 +226,7 @@ const SALES: Walkthrough = {
   does: [
     { text: "Shows what you sold today, in 7 days and in 30", icon: "platinum" },
     { text: "Charts platinum per day over 7 days, 30 or everything" },
-    { text: "Lists each sale against the daily median when it sold" },
+    { text: "Lists each sale against the daily price when it sold" },
     { text: "Logs sales made in game, once you turn that on" },
   ],
   pages: [
@@ -234,7 +234,7 @@ const SALES: Walkthrough = {
       title: "What your sales made",
       lines: [
         "The tape: today, the last 7 days and your best sale.",
-        "Under it: 30 days against the daily median, where there is one, and all logged.",
+        "Under it: 30 days against the daily price, where there is one, and all logged.",
       ],
       shot: {
         open: "sales",
@@ -290,7 +290,7 @@ const BROWSE: Walkthrough = {
   guide: guideOf("browse"),
   does: [
     { text: "Lists everything warframe.market trades, yours or not", icon: "browse-lens" },
-    { text: "Shows what each item sold for lately, and how often", icon: "platinum" },
+    { text: "Shows each item's daily price, and how often it sells", icon: "platinum" },
     { text: "Sorts by price, sales a day, ducats or what you hold" },
     { text: "Opens the buy order form for anything it lists" },
   ],
@@ -301,7 +301,7 @@ const BROWSE: Walkthrough = {
         "The tape: how many items show, how many sell daily, how many you hold.",
         "Type to filter by name.",
         "Pick a kind: prime parts, sets, relics, mods, arcanes and more.",
-        "Sold weekly hides what sells under once a week, or on fewer than 5 days.",
+        "Sold weekly hides what sells under once a week.",
       ],
       shot: {
         open: "browse",
@@ -381,7 +381,7 @@ const SELL: Walkthrough = {
       title: "Selling on warframe.market",
       lines: [
         "Price each: the cheapest seller in game, raised to your minimum and floors; else blank.",
-        "Asks in game, daily median, copies you can spare; warns when it can't tell.",
+        "Asks in game, daily price, copies you can spare; warns when it can't tell.",
         "Listed already? Add to it at its price; another sets all its copies.",
         "Sending checks again: its minimum, and what's spare, less copies your other listings already offer.",
       ],
