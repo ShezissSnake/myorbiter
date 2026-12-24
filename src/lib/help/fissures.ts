@@ -150,7 +150,7 @@ const RELICS: Walkthrough = {
       },
     },
   ],
-  covers: { "relics.plate": 1, "relics.band": 1, "relics.eras": 2, "relics.filters": 3, "relics.list": 4, "relics.sheet": 5, "relics.unknown": 5 },
+  covers: { "relics.plate": 1, "relics.band": 1, "relics.eras": 2, "relics.filters": 3, "relics.list": 4, "relics.unheld": 4, "relics.sheet": 5, "relics.unknown": 5 },
 };
 
 const PLANNER: Walkthrough = {

@@ -41,12 +41,17 @@ function bestHeld(m: Model, row: Pick<RelicRow, "base" | "owned">, names: string
   for (const ref of REFINEMENTS) {
     if ((row.owned[ref] ?? 0) <= 0) continue;
     const rewards = m.relicGroups.get(row.base)?.byRefinement[ref]?.rewards;
-    const odds = names.map((n) => rewards?.find((r) => r.name === n)?.chance ?? null);
+    // A reward listed twice counts with both its odds.
+    const odds = names.map((n) => {
+      const at = rewards?.filter((r) => r.name === n) ?? [];
+      return at.length && at.every((r) => r.chance != null) ? at.reduce((a, r) => a + r.chance!, 0) : null;
+    });
     if (odds.some((x) => x == null)) continue;
     // One crack gives one reward, so the chances of different rewards add up.
-    // All of a relic's rewards together are a certainty, though the listed odds come to 99.99.
-    const sum = names.length === rewards!.length ? 100 : odds.reduce((a: number, b) => a + b!, 0);
-    const chance = ofSquad(sum, squad);
+    // A relic's six listed odds come to 99.99 or 100.01 by rounding: that is a certainty. Rewards
+    // that come to clearly less (some reward isn't listed) are not.
+    const sum = odds.reduce((a: number, b) => a + b!, 0);
+    const chance = ofSquad(sum >= 99.9 ? 100 : sum, squad);
     if (best.chance == null || chance > best.chance) best = { chance, refinement: ref };
   }
   return best;
@@ -54,13 +59,14 @@ function bestHeld(m: Model, row: Pick<RelicRow, "base" | "owned">, names: string
 
 /** What a relic's card names. `found`: the rewards a search found in it; `squad`: 1, or 4 for a radshare of the same relic. */
 export function relicParts(m: Model, row: Pick<RelicRow, "base" | "owned" | "rewards">, found: string[], squad: number): RelicParts {
+  const once = row.rewards.filter((r, i, all) => all.findIndex((x) => x.name === r.name) === i);
   const group = (rewards: RelicRow["rewards"]): PartGroup | null => {
     if (!rewards.length) return null;
     const parts = rewards.map((r) => ({ name: r.name, needed: r.needed, ...bestHeld(m, row, [r.name], squad) })).sort((a, b) => (b.chance ?? -1) - (a.chance ?? -1));
     const all = bestHeld(m, row, rewards.map((r) => r.name), squad);
     return { parts, any: all.chance, refinement: all.refinement };
   };
-  return { found: group(row.rewards.filter((r) => found.includes(r.name))), need: group(row.rewards.filter((r) => r.needed && !found.includes(r.name))) };
+  return { found: group(once.filter((r) => found.includes(r.name))), need: group(once.filter((r) => r.needed && !found.includes(r.name))) };
 }
 
 export interface UnheldPart {
@@ -77,7 +83,7 @@ export interface UnheldPart {
 export function unheldParts(m: Model, find: (names: string[]) => string[]): { what: string | null; parts: UnheldPart[] } | null {
   const names = find([...m.sourcesByReward.keys()]);
   if (!names.length) return null;
-  const parts = names.map((name) => ({ name, relics: partRelics(m, name) })).sort((a, b) => a.name.localeCompare(b.name, "en"));
+  const parts = names.map((name) => ({ name, relics: partRelics(m, name).filter((r, i, all) => all.findIndex((x) => x.base === r.base) === i) })).sort((a, b) => a.name.localeCompare(b.name, "en"));
   if (parts.some((p) => p.relics.some((r) => r.owned > 0))) return null;
   const primes = new Set(parts.map((p) => m.partByName.get(p.name)?.[0]?.parentName ?? null));
   const [prime] = primes;

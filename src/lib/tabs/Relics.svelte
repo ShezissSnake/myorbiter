@@ -183,15 +183,15 @@
       return `${ERAS.indexOf(r.era as (typeof ERAS)[number])}${letter}${num.padStart(3, "0")}`;
     }, defaultDesc: false, cell: baseCell },
     { key: "owned", width: "19%", label: "Owned", value: (r) => r.total, cell: ownedCell, align: "right" },
-    { key: "vault", width: "15%", label: "Vault", value: (r) => r.kind, cell: vaultCell, defaultDesc: false },
+    { key: "vault", width: "14.8%", label: "Vault", value: (r) => r.kind, cell: vaultCell, defaultDesc: false },
     { key: "need", width: "6%", minor: true, label: "Parts you need", value: (r) => r.neededCount || null, align: "right", title: "Rewards that are parts of something you haven't built or mastered (or of a weapon made from it: Akbronco Prime takes two Bronco Primes), and you don't have enough of yet" },
-    { key: "chance", width: "8.4%", label: byPart ? "Chance of what you searched" : "Chance of a part you need", value: chanceOf, align: "right", cell: chanceCell, title: `${byPart ? "The chance that one crack gives what you searched for" : "The chance that one crack gives a part you need, any of them"}, from the copy of yours that is best for it${squad === 1 ? "" : "; for a radshare, that at least one of four cracks does"}` },
+    { key: "chance", width: "8.4%", label: byPart ? "Found part chance" : "Needed part chance", value: chanceOf, align: "right", cell: chanceCell, title: `${byPart ? "The chance that one crack gives what you searched for" : "The chance that one crack gives a part you need, any of them"}, from the copy of yours that is best for it${squad === 1 ? "" : "; for a radshare, that at least one of four cracks does"}` },
     { key: "evI", width: "8.5%", label: squad === 1 ? "Intact" : "Intact ×4", value: evI, align: "right", cell: evICell, title: squad === 1 ? "Average platinum from one crack of the intact relic" : "Average platinum of the best of four intact cracks (a radshare where everyone brings this relic)" },
     { key: "evR", width: "8.5%", label: squad === 1 ? "Radiant" : "Radiant ×4", value: evR, align: "right", cell: evRCell, title: squad === 1 ? "Average platinum from one crack of the radiant relic" : "Average platinum of the best of four radiant cracks" },
     { key: "gain", width: "13%", label: "Radiant gain", value: gain, align: "right", cell: gainCell, title: "How much more a radiant crack is worth than an intact one, on average. Refining costs 100 Void Traces." },
     { key: "ducats", width: "7%", minor: true, label: "Avg ducats", value: (r) => r.evDucatsIntact || null, align: "right", cell: ducatCell },
     { key: "relicPrice", width: "7%", minor: true, label: "Sell relic", value: (r) => r.relicPrice, align: "right", cell: relicPriceCell, title: "warframe.market price of the intact relic" },
-    { key: "list", width: "5.8%", label: "", value: () => null, cell: listCell, sortable: false, align: "right" },
+    { key: "list", width: "6%", label: "", value: () => null, cell: listCell, sortable: false, align: "right" },
   ]);
 </script>
 
@@ -382,6 +382,7 @@
       <div class="uh-head">
         <h2 class="register">Relics that drop {unheld.parts.length === 1 ? "it" : "them"}</h2>
         <button class="link" title="Clear the search and put the filters back as they were" onclick={clearFilters}>Clear the search</button>
+        <HelpMark part="relics.unheld" />
       </div>
       {#each whole ? unheld.parts : unheld.parts.slice(0, UNHELD_PARTS) as p (p.name)}
         {@const shown = whole ? p.relics : p.relics.slice(0, UNHELD_RELICS)}
@@ -545,8 +546,10 @@
   /* A search none of the relics held can meet: the ones that do, part by part. */
   .unheld { margin-top: var(--step); padding: 1rem 1.2rem; border: 1px solid var(--rule); background: var(--well); display: grid; gap: .9rem; font-size: .88rem; }
   .unheld > .link { justify-self: start; }
-  .uh-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: .3rem 1rem; }
-  .uh-head h2, .uh h3, .uh p { margin: 0; }
+  .uh-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .3rem 1rem; }
+  .uh-head h2 { margin-right: auto; }
+  .uh-head h2 { margin-block: 0; }
+  .uh h3, .uh p { margin: 0; }
   .uh { display: grid; gap: .45rem; padding-top: .8rem; border-top: 1px solid var(--rule); }
   .uh h3 { font-size: 1rem; }
   .uh-row, .uh-gone { display: flex; flex-wrap: wrap; align-items: center; gap: .3rem .9rem; }

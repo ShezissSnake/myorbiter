@@ -151,8 +151,24 @@ test("none of yours is only said of relics that are known", () => {
   assert.match(unheldWords("a Mesa Prime part", "mesa prime", false, 3), /3 more of yours aren't in the list yet, so what they drop isn't known\.$/);
 });
 
-test("a relic whose every reward is needed is certain to give one, whatever its odds round to", () => {
-  const m = model([held("Neo M2", "Intact")], relic("Neo M2", [["Mesa Prime Blueprint", "Uncommon"], ["Mesa Prime Systems Blueprint", "Rare"]]) as unknown as Bundle["relics"]);
+const own = (rewards: [string, number][]) =>
+  model([held("Neo M2", "Intact")], [{ uniqueName: idOf("Neo M2", "Intact"), name: "Neo M2 Intact", vaulted: true, rewards: rewards.map(([name, chance]) => ({ name, rarity: "Common", chance })) }] as unknown as Bundle["relics"]);
+
+test("a relic whose every reward is needed is certain to give one, though its odds round to 99.99", () => {
+  const m = own([["Mesa Prime Blueprint", 66.66], ["Mesa Prime Systems Blueprint", 33.33]]);
   assert.equal(relicParts(m, rowOf(m, "Neo M2"), [], 1).need!.any, 100);
   assert.equal(relicParts(m, rowOf(m, "Neo M2"), [], 4).need!.any, 100);
+});
+
+test("listed rewards that come to 76% are no certainty, all of them needed or not", () => {
+  const m = own([["Mesa Prime Blueprint", 50], ["Mesa Prime Systems Blueprint", 26]]);
+  near(relicParts(m, rowOf(m, "Neo M2"), [], 1).need!.any, 76);
+});
+
+test("a reward listed twice in a relic is one line with both its odds, and the relic is listed once", () => {
+  const m = own([["Mesa Prime Blueprint", 10], ["Mesa Prime Blueprint", 15], ["Forma Blueprint", 75]]);
+  const { need } = relicParts(m, rowOf(m, "Neo M2"), [], 1);
+  assert.deepEqual(need!.parts.map((x) => [x.name, x.chance]), [["Mesa Prime Blueprint", 25]]);
+  const none = model([], [...relic("Neo M2", [["Mesa Prime Blueprint", "Common"], ["Mesa Prime Blueprint", "Rare"]])] as unknown as Bundle["relics"]);
+  assert.deepEqual(search(none, "mesa prime")!.parts[0].relics.map((r) => r.base), ["Neo M2"]);
 });
