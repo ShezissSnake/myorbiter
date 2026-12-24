@@ -8,6 +8,8 @@
     sub?: string;
     /** What its spares are worth (what it's worth, with none spare); null: no price yet. */
     value: number | null;
+    /** Whose price that is, said before it when it isn't this very piece's ("any roll"). */
+    of?: string;
     /** On hover: what the piece and its figure are. */
     title: string;
     open: () => void;
@@ -64,7 +66,7 @@
               {#if x.sub}<span class="sub">{x.sub}</span>{/if}
               <span class="val">
                 {#if x.grade}<b class="grade g-{gradeTone(x.grade)}">{x.grade}</b>{/if}
-                <P v={x.value} />
+                {#if x.of}<span class="of">{x.of}</span>{/if}<P v={x.value} />
               </span>
             </span>
           </button>
@@ -133,6 +135,7 @@
   .hit:hover .nm { color: var(--platinum); }
   .sub { max-width: 100%; font-family: var(--face-register); font-size: .72rem; letter-spacing: .1em; text-transform: uppercase; color: var(--platinum-deep); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .val { display: inline-flex; align-items: center; gap: .45rem; }
+  .of { font-size: .72rem; color: var(--platinum-deep); }
   .lead .val :global(b) { font-size: 1.15rem; }
   .grade { font-family: var(--face-mark); font-weight: 700; font-size: 1rem; color: var(--platinum-dim); }
   .lead .grade { font-size: 1.3rem; }
