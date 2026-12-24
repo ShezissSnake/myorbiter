@@ -124,7 +124,18 @@ test("the page takes its line under the title from headLines", () => {
 });
 
 test("the session's worth is what your relics gave, never called rewards you took", () => {
-  assert.doesNotMatch(page, /rewards you took/);
+  assert.doesNotMatch(page, /rewards you (took|got)/);
+  assert.doesNotMatch(page, /log says you got/, "nor on your own relic's tooltip");
+  assert.match(markup, /note=\{`What your relics gave · /);
+});
+
+test("the Guide tells of the list when the cards weren't read, and of the page after the round", () => {
+  const guide = readFileSync(new URL("../src/lib/tabs/Guide.svelte", import.meta.url), "utf8");
+  const entry = guide.split("\n").find((l) => l.includes('["mission", "Current fissure", "once a void fissure loads')) ?? "";
+  assert.match(entry, /Cards not read\? Every possible reward comes first instead, best pick on top, with a search/);
+  assert.match(entry, /Once the round is over, the fissures open now come first/);
+  assert.match(entry, /what your own relic gave \(the log doesn't say which card was taken\)/);
+  assert.doesNotMatch(entry, /solo runs show one card/, "one relic in the log can be a squad on the same relic");
 });
 
 test("after the round, the title says it was the last one and the open fissures lead", () => {

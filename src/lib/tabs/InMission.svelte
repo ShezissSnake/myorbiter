@@ -53,7 +53,7 @@
   const paths = $derived(ms ? (ms.relics.length ? ms.relics : ms.last_relics) : []);
   const relics = $derived.by(whileShown("mission", () => squadRelics(model, paths)));
   const pool = $derived(squadPool(relics));
-  /** The reward the log says you got from these relics (the screen's, or the last round's): it names your relic. */
+  /** The reward the log says your own relic gave, of these relics (the screen's, or the last round's): it names your relic. */
   const gotReward = $derived.by(() => {
     // The log's newest rewards stay with the relics they came from until the next relic or mission loads.
     const p = ms?.rewards_given.length ? ms.rewards_given.at(-1) : [...(ms?.history ?? [])].reverse().find((h) => h.relics.length && h.relics.join("|") === paths.join("|"))?.rewards.at(-1);
@@ -121,7 +121,7 @@
   /** When TennoScope read the cards: a time of day, which can't go stale the way "n s ago" would. */
   const readAt = (at: number) => new Date(at).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit", second: "2-digit" });
 
-  // This session's missions, newest first, with the relic rewards you got.
+  // This session's missions, newest first, with what your relics gave.
   const history = $derived.by(whileShown("mission", () => [...(ms?.history ?? [])].reverse().map((h) => {
       const rewards = h.rewards.map((p) => {
         const name = model.nameOf(p);
@@ -293,7 +293,7 @@
         {#each relics as r, i (r.path + i)}
           {@const icon = refIcon(r.name.split(" ")[0] ?? "", r.refinement)}
           <div class="rc slot relic-slot" style:--tint={eraTint(r.name)} use:info={r.known ? r.name : null}>
-            <div class="rc-top">{#if i === mine}<span class="register lot mine" title="Your own relic: the reward the game's log says you got ({gotReward}) drops only from this one">Your relic</span>{:else}<span class="register lot" title="A relic someone in the squad brought. It cracks into one reward card when the reward screen opens">Relic {i + 1}</span>{/if}</div>
+            <div class="rc-top">{#if i === mine}<span class="register lot mine" title="Your own relic: the game's log says yours gave {gotReward}, and of these only this one can drop it">Your relic</span>{:else}<span class="register lot" title="A relic someone in the squad brought. It cracks into one reward card when the reward screen opens">Relic {i + 1}</span>{/if}</div>
             <div class="rc-art">{#if icon}<GameIcon name={icon} size={84} />{:else}<GameIcon name="void-tear" size={64} />{/if}</div>
             <h3 class="rc-name">{r.name}</h3>
             <span class="register ref-word">{r.refinement}</span>
@@ -325,7 +325,7 @@
       </Stat>
       <Stat label="Most valuable" hover={best?.name ?? null} note={best?.name ?? "No fissure yet"}><P v={best?.price} big /></Stat>
       <Stat keep line label="You need" tone={needed.length ? "gold" : "dim"} note={needed.map((n) => n.name).join(", ") || "Nothing on the table"}>{needed.length}</Stat>
-      <Stat label="Earned this session" note={`Relic rewards you got · ${history.length} mission${history.length === 1 ? "" : "s"}${fissureCount ? ` · ${fissureCount} fissure${fissureCount === 1 ? "" : "s"}` : ""}`}><P v={sessionValue || null} big /></Stat>
+      <Stat label="Earned this session" note={`What your relics gave · ${history.length} mission${history.length === 1 ? "" : "s"}${fissureCount ? ` · ${fissureCount} fissure${fissureCount === 1 ? "" : "s"}` : ""}`}><P v={sessionValue || null} big /></Stat>
   {/snippet}
   <PageHead
     title={stage === "cards" || stage === "unread" ? "Choose a reward" : stage === "last" ? "Last fissure round" : "Current fissure"}
