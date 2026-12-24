@@ -122,8 +122,8 @@ function builtFromPaths(m: Model): Set<string> {
 }
 /** What the item data calls a piece of modular gear: "Zaw Component", "Kitgun Component", a hound's or MOA's "Pet Resource" (under Misc, "Amp" and others). */
 const MODULAR_PIECE = / (Component|Resource|Parts?)$/;
-/** Pieces no weapon or part of one is built from, which the item data never says more of: companion mutagens and antigens, K-Drive parts, landing craft parts. */
-const NEVER_PLACED = /\/CreaturePetParts\/|\/DeimosRecipes\/Pets\/|Hoverboard|LandingCraftRecipes/;
+/** Pieces no weapon or part of one is built from, which the item data never says more of: companion mutagens and antigens, K-Drive parts, landing craft parts, lens blueprints. */
+const NEVER_PLACED = /\/CreaturePetParts\/|\/DeimosRecipes\/Pets\/|Hoverboard|LandingCraftRecipes|\/Recipes\/Lens\//;
 
 /**
  * Whether the item data doesn't say what a held blueprint or part (not Prime) goes into: a new

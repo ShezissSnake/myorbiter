@@ -46,15 +46,16 @@ const grip = item("grip", `${CHAMBERS}Handle/SUModularSecondaryHandleAPartBluepr
 const knownHound = item("knownhound", `${HOUND_BP}ZanukaPetPartHeadABlueprint`, "Sample Hound Blueprint", ["blueprint", "component"]);
 const ship = item("ship", "/Lotus/Types/Recipes/LandingCraftRecipes/ExampleShipHullBlueprint", "Example Ship Hull Blueprint", ["blueprint", "component"]);
 const key = item("key", "/Lotus/Types/Keys/InfestedAladVKeyBlueprint", "Mutalist Alad V Nav Coordinate Blueprint", ["blueprint"]);
-/** A key known by its name alone, and a lens's blueprint, filed under recipes. */
+/** A key known by its name alone, and the lens blueprints warframe.market trades: no tag of theirs says lens, only their folder does. */
 const namedKey = item("namedkey", "/Lotus/Types/Recipes/ExampleBossKeyBlueprint", "Jordas Precept Blueprint", ["blueprint"]);
-const lensBp = item("lensbp", "/Lotus/Types/Recipes/ExampleLensBlueprint", "Example Lens Blueprint", ["lens", "blueprint"]);
+const eidolonLens = item("eidolonlens", "/Lotus/Types/Recipes/Lens/ExampleEidolonLensBlueprint", "Eidolon Lens Blueprint", ["misc", "blueprint"]);
+const luaLens = item("lualens", "/Lotus/Types/Recipes/Lens/ExampleLuaLensBlueprint", "Lua Lens Blueprint", ["misc", "blueprint"]);
 const gem = item("gem", "/Lotus/Types/Items/Gems/Example/ExampleGemCutItem", "Example Gem", ["gem"]);
 const fish = item("fish", "/Lotus/Types/Items/Fish/Example/ExampleFishItem", "Example Fish", ["fish"]);
 const lens = item("lens", "/Lotus/Upgrades/Focus/ExampleLens", "Example Lens", ["lens", "component"]);
 const resource = item("resource", "/Lotus/Types/Items/MiscItems/ExampleHeart", "Example Heart", ["resource"]);
 const mutagen = item("mutagen", "/Lotus/Types/Friendly/Pets/CreaturePets/CreaturePetParts/Deimos/ExampleMutagen", "Example Mutagen", ["component"]);
-const ALL = [blueprint, barrel, stock, limb, limbBp, hound, chamber, grip, knownHound, ship, key, namedKey, lensBp, gem, fish, lens, resource, mutagen];
+const ALL = [blueprint, barrel, stock, limb, limbBp, hound, chamber, grip, knownHound, ship, key, namedKey, eidolonLens, luaLens, gem, fish, lens, resource, mutagen];
 
 const examplar = { uniqueName: EXAMPLAR, name: "Examplar", category: "Primary", masterable: true, components: [{ uniqueName: blueprint.gameRef, name: "Blueprint", itemCount: 1 }, { uniqueName: barrel.gameRef, name: "Barrel", itemCount: 1 }, { uniqueName: stock.gameRef, name: "Stock", itemCount: 1 }] };
 const limbItem = (masterable: boolean) => ({ uniqueName: limb.gameRef, name: "Example Limb", category: "Misc", type: "Bow Component", masterable, components: [{ uniqueName: limbBp.gameRef, name: "Blueprint", itemCount: 1 }] });
@@ -212,12 +213,14 @@ test("once the item data lists the weapon, its parts are counted by what is stil
 
 test("known modular pieces, ship parts, keys, gems, fish, lenses, mutagens and resources go as before", () => {
   // Grips aren't in the item data at all, so a kitgun's is known by its family alone.
-  for (const it of [knownHound, grip, ship, key, namedKey, lensBp, gem, fish, lens, mutagen, resource]) {
+  for (const it of [knownHound, grip, ship, key, namedKey, eidolonLens, luaLens, gem, fish, lens, mutagen, resource]) {
     const m = model([heldAs(it, 2)]);
     const r = row(m, it);
     assert.deepEqual([r.keep, r.spare], [0, 2], it.name);
     assert.doesNotMatch(r.why, UNKNOWN);
     assert.equal(plan(m, it).offered, 2, it.name);
+    // A plain resource has no rule the last check counts it by, so it goes by hand only.
+    if (it !== resource) assert.equal(check(m, it, 2, false).ok, true, why(check(m, it, 2, false)));
     assert.equal(check(m, it, 2, true).ok, true, why(check(m, it, 2, true)));
   }
 });
