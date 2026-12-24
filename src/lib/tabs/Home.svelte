@@ -24,6 +24,7 @@
   import { baroFlips, baroStock, shortCredits, varziaNeeds, until } from "../core/traders";
   import { invasionNeeds, invasionRares } from "../core/invasions";
   import { alertNeeds, describeHelp } from "../core/worldNeeds";
+  import { needsOrder, outOfSight, turnTo } from "../core/needsRow";
   import { couldntRead, fromGameNote, notInWorld, quietNeedsNote, unreadParts } from "../core/worldAge";
   import { anyMark, NO_MARKS, rewardMarks, type RewardMarks } from "../core/rewardNeed";
   import NeedTags from "../ui/NeedTags.svelte";
@@ -371,23 +372,48 @@
   /** A card opens the item its reward is for, where the catalog has a sheet for it; a part says whose it opens. */
   const opening = (unique: string, item: string, whole: boolean) => (model.catalogByUnique.has(unique) ? { unique, hint: whole ? "Click for its details" : `Toward ${item}: click for ${item}'s details` } : null);
   const all = () => {
-    const out: Alert[] = [];
+    const problems: Alert[] = [], needed: Alert[] = [], rare: Alert[] = [];
     // Alerts and invasions rewarding a part for something you haven't mastered: they don't come back on demand.
     for (const a of worldAlerts.mastery) {
       const h = a.help!;
-      out.push({ key: `alert|${a.key}`, tone: "gold", icon: "mastery", image: model?.imageOf(h.item) ?? null, title: a.reward, sub: `${h.whole ? "" : `toward ${h.item} · `}${h.points.toLocaleString("en")} mastery${h.needed > 1 ? ` · ${h.have} of ${h.needed}` : ""} · ${a.mission} on ${a.node}`, foe: a.faction, expiry: a.expiry, opens: opening(h.unique, h.item, h.whole), act: "", to: "", hint: `An alert with something you haven't mastered: ${describeHelp(a.reward, h)}. ${a.mission} on ${a.node}`, marks: marksOf(a.item) });
+      needed.push({ key: `alert|${a.key}`, tone: "gold", icon: "mastery", image: model?.imageOf(h.item) ?? null, title: a.reward, sub: `${h.whole ? "" : `toward ${h.item} · `}${h.points.toLocaleString("en")} mastery${h.needed > 1 ? ` · ${h.have} of ${h.needed}` : ""} · ${a.mission} on ${a.node}`, foe: a.faction, expiry: a.expiry, opens: opening(h.unique, h.item, h.whole), act: "", to: "", hint: `An alert with something you haven't mastered: ${describeHelp(a.reward, h)}. ${a.mission} on ${a.node}`, marks: marksOf(a.item) });
     }
-    for (const a of worldAlerts.rare) out.push({ key: `alert|${a.key}`, tone: "info", icon: "sortie", image: model?.imageOf(a.reward.replace(/^\d+ × /, "")) ?? null, title: a.reward, sub: `${a.mission} on ${a.node}`, foe: a.faction, expiry: a.expiry, act: "", to: "", hint: `An alert with a rare reward: ${a.reward}. ${a.mission} on ${a.node}`, marks: marksOf(a.item) });
-    if (!console) for (const n of invasions) out.push({ key: `invasion|${n.key}`, tone: "gold", icon: "invasion", image: n.itemImage, title: n.reward, sub: `toward ${n.item}${n.needed > 1 ? ` · ${n.have} of ${n.needed}` : ""} · ${n.node}`, side: n.side, progress: n.completion, sides: n.attacker && n.defender ? [n.attacker, n.defender] : null, opens: opening(n.unique, n.item, false), act: "", to: "", hint: `An invasion at ${n.node} rewards ${n.reward} for ${n.item}, which you haven't mastered: side with the ${n.side}`, marks: marksOf({ uniqueName: n.uniqueName, name: n.reward }) });
-    for (const n of rareInvasions) out.push({ key: `invasion|${n.key}`, tone: "info", icon: "invasion", image: model?.imageOf(n.reward.replace(/^\d+ × /, "")) ?? null, title: n.reward, sub: `invasion · ${n.node}`, side: n.side, progress: n.completion, act: "", to: "", hint: `An invasion at ${n.node} pays a rare reward, ${n.reward}: side with the ${n.side}. Three runs earn it`, marks: marksOf(n.item) });
-    if (shortListings.length) out.push({ key: null, tone: "gold", icon: "market", title: "Listed more than you hold", sub: `${shortListings.length} listing${shortListings.length === 1 ? "" : "s"}${hiddenShort ? ` (+${hiddenShort} hidden)` : ""}: sold in game, or listed by mistake. Fix them on Orders`, act: "Open Orders", to: "market", hint: "Your visible listings on warframe.market for more copies than your inventory holds" });
+    for (const a of worldAlerts.rare) rare.push({ key: `alert|${a.key}`, tone: "info", icon: "sortie", image: model?.imageOf(a.reward.replace(/^\d+ × /, "")) ?? null, title: a.reward, sub: `${a.mission} on ${a.node}`, foe: a.faction, expiry: a.expiry, act: "", to: "", hint: `An alert with a rare reward: ${a.reward}. ${a.mission} on ${a.node}`, marks: marksOf(a.item) });
+    if (!console) for (const n of invasions) needed.push({ key: `invasion|${n.key}`, tone: "gold", icon: "invasion", image: n.itemImage, title: n.reward, sub: `toward ${n.item}${n.needed > 1 ? ` · ${n.have} of ${n.needed}` : ""} · ${n.node}`, side: n.side, progress: n.completion, sides: n.attacker && n.defender ? [n.attacker, n.defender] : null, opens: opening(n.unique, n.item, false), act: "", to: "", hint: `An invasion at ${n.node} rewards ${n.reward} for ${n.item}, which you haven't mastered: side with the ${n.side}`, marks: marksOf({ uniqueName: n.uniqueName, name: n.reward }) });
+    for (const n of rareInvasions) rare.push({ key: `invasion|${n.key}`, tone: "info", icon: "invasion", image: model?.imageOf(n.reward.replace(/^\d+ × /, "")) ?? null, title: n.reward, sub: `invasion · ${n.node}`, side: n.side, progress: n.completion, act: "", to: "", hint: `An invasion at ${n.node} pays a rare reward, ${n.reward}: side with the ${n.side}. Three runs earn it`, marks: marksOf(n.item) });
+    if (shortListings.length) problems.push({ key: null, tone: "gold", icon: "market", title: "Listed more than you hold", sub: `${shortListings.length} listing${shortListings.length === 1 ? "" : "s"}${hiddenShort ? ` (+${hiddenShort} hidden)` : ""}: sold in game, or listed by mistake. Fix them on Orders`, act: "Open Orders", to: "market", hint: "Your visible listings on warframe.market for more copies than your inventory holds" });
     const statusError = mkt.statusError ?? mkt.status?.error;
-    if (statusError) out.push({ key: null, tone: "red", icon: "market", title: "warframe.market status", sub: statusError, act: "Open Orders", to: "market", hint: `Your status on warframe.market couldn't be set: ${statusError}` });
+    if (statusError) problems.push({ key: null, tone: "red", icon: "market", title: "warframe.market status", sub: statusError, act: "Open Orders", to: "market", hint: `Your status on warframe.market couldn't be set: ${statusError}` });
     const urgent = varzia.filter((v) => v.onlyHere > 0 || v.regalAya != null);
     // Varzia's card says what she has; the alert is only for a rotation about to end.
-    if (!console && urgent.length && live.resurgenceExpiry && Date.parse(live.resurgenceExpiry) - now < 3 * DAY) out.push({ key: `varzia|${live.resurgenceExpiry}`, tone: "gold", icon: "varzia", title: "Varzia's rotation is ending", sub: `with ${urgent.length} prime${urgent.length === 1 ? "" : "s"} you need`, expiry: live.resurgenceExpiry, act: "", to: "", hint: "Prime Resurgence: her primes go when the rotation ends" });
-    return out;
+    if (!console && urgent.length && live.resurgenceExpiry && Date.parse(live.resurgenceExpiry) - now < 3 * DAY) needed.push({ key: `varzia|${live.resurgenceExpiry}`, tone: "gold", icon: "varzia", title: "Varzia's rotation is ending", sub: `with ${urgent.length} prime${urgent.length === 1 ? "" : "s"} you need`, expiry: live.resurgenceExpiry, act: "", to: "", hint: "Prime Resurgence: her primes go when the rotation ends" });
+    return needsOrder({ problems, needed, rare });
   };
+
+  // Needs you is one row: the cards out of view are counted at its end, and a click there shows them.
+  let row: HTMLDivElement | undefined;
+  let unseen = $state({ before: 0, after: 0 });
+  const boxes = (el: HTMLElement) => Array.from(el.children, (c) => ({ left: (c as HTMLElement).offsetLeft, width: (c as HTMLElement).offsetWidth }));
+  function counted(el: HTMLElement) {
+    // Counted at the next frame, once a change has settled. Out of sight with the page, the row can
+    // be given a width it won't have when shown, with no resize to say so: coming into view counts
+    // again.
+    let frame = 0;
+    const count = () => {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(() => { if (el.clientWidth) unseen = outOfSight(boxes(el), el.scrollLeft, el.clientWidth); });
+    };
+    const resized = new ResizeObserver(count), changed = new MutationObserver(count);
+    const shown = new IntersectionObserver(count);
+    resized.observe(el);
+    shown.observe(el);
+    changed.observe(el, { childList: true });
+    el.addEventListener("scroll", count, { passive: true });
+    return { destroy() { cancelAnimationFrame(frame); resized.disconnect(); shown.disconnect(); changed.disconnect(); el.removeEventListener("scroll", count); } };
+  }
+  function turn(dir: 1 | -1) {
+    if (row) row.scrollTo({ left: turnTo(boxes(row), row.scrollLeft, row.clientWidth, dir), behavior: calm.current ? "auto" : "smooth" });
+  }
 
   // ---------------------------------------------------------------- start here
   // The few things that make the rest of MyOrbiter work, ticked as they're done.
@@ -542,9 +568,9 @@
   {/if}
 
   <!-- Needs you: one row of a set height, there from the first draw, so what arrives late (the
-       world's state, a new alert) moves nothing under it. More than fit are scrolled to sideways. -->
+       world's state, a new alert) moves nothing under it. More than fit are counted at its end. -->
   <section class="alerts" data-card="alerts" aria-label="Needs you" class:off={off("alerts")}>
-    <div class="strip">
+    <div class="strip" bind:this={row} use:counted>
       <!-- Dismissed: the Undo line, then (once its time is up) it leaves and the rest close up. -->
       {#each alerts as a (a.key ?? a.title)}
         <div class="aslot" out:leave animate:flip>
@@ -563,6 +589,10 @@
       {/each}
       {#if unread.needs.length}<p class="dim small unread">{couldntRead(unread.needs)} Any with something you need would be here.</p>
       {:else if !alerts.length}<p class="dim small quiet">{quietNeedsNote(worldRead, now)}</p>{/if}
+    </div>
+    <div class="turn">
+      {#if unseen.before}<button type="button" class="link" aria-label="{unseen.before} before: show them" title="{unseen.before} before these" onclick={() => turn(-1)}>‹ {unseen.before}</button>{/if}
+      {#if unseen.after}<button type="button" class="link more" aria-label="{unseen.after} more: show them" title="{unseen.after} more" onclick={() => turn(1)}>+{unseen.after} ›</button>{/if}
     </div>
     <HelpMark part="home.needs-you" corner />
   </section>
@@ -1025,10 +1055,14 @@
 </div></div>
 
 <style>
-  /* Needs you: a card each, side by side in one row. The row's height is set, with room under the
-     cards for the sideways scrollbar, so nothing below moves whatever it holds. */
-  .alerts { position: relative; padding-right: 2rem; margin-bottom: var(--step); }
-  .strip { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(min(24rem, 100%), 1fr); grid-template-rows: 7rem; height: 7.75rem; gap: .5rem; overflow-x: auto; overflow-y: hidden; }
+  /* Needs you: a card each, side by side in one row. The row's height is set, so nothing below moves
+     whatever it holds. It has no scrollbar, which would take some of that height: the count at its end
+     turns it. */
+  .alerts { position: relative; padding-right: 2.8rem; margin-bottom: var(--step); }
+  .turn { position: absolute; right: 0; top: 1.9rem; bottom: 0; width: 2.6rem; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: .6rem; }
+  .turn button { white-space: nowrap; font-size: .85rem; }
+  .strip { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(min(23rem, 100%), 1fr); grid-template-rows: 10rem; gap: .5rem; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; position: relative; }
+  .strip::-webkit-scrollbar { display: none; }
   .strip > p { margin: 0; align-self: center; }
   .alert { display: flex; align-items: center; gap: .75rem; padding: .55rem .6rem .55rem .85rem; border: 1px solid var(--rule); background: var(--plate); box-shadow: inset 3px 0 0 var(--platinum-deep); min-width: 0; clip-path: var(--cut); }
   /* Dismissed, waiting out its Undo: just the collapsed line. */
@@ -1045,7 +1079,8 @@
   /* Whether the reward is needed, in the reward screen's marks: a needed one in filled gold. */
   .alert .marks { display: flex; flex-wrap: wrap; gap: .25rem; min-width: 0; }
   .alert .marks :global(.tag) { margin-left: 0; }
-  .alert .where { display: flex; flex-wrap: wrap; align-items: center; gap: 0 .1rem; }
+  /* A card has the row's height and no more: a long line stops at three, and the card's tooltip has it all. */
+  .alert .where { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; line-clamp: 3; overflow: hidden; }
   .alert .side { display: inline-flex; align-items: center; gap: .3rem; color: var(--gold); }
   .alert .prog { display: flex; margin-top: .3rem; max-width: 20rem; }
   /* An invasion as a tug of war: the attackers' colour from the left, the defenders' from the right. */
