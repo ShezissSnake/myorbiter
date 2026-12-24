@@ -169,7 +169,7 @@ export function notNeeded(m: Model, gear: GearCopy[] | null, keep: ReadonlySet<s
   const held = new Map<string, { name: string; qty: number; slot: string; frame: boolean }>();
   for (const [unique, rows] of m.inventoryByBase) {
     const cat = m.catalogByUnique.get(unique);
-    if (!cat?.masterable || !cat.productCategory || !SLOTS.has(cat.productCategory) || modularFamily(unique)) continue;
+    if (!cat?.masterable || !cat.productCategory || !SLOTS.has(cat.productCategory) || /Modular|InfKitGun/.test(unique) || modularFamily(unique)) continue;
     const qty = rows.filter((r) => r.category === "weapon" || r.category === "frame" || r.category === "companion").reduce((n, r) => n + r.quantity, 0);
     if (qty > 0) held.set(unique, { name: cat.name, qty, slot: cat.productCategory, frame: cat.productCategory === "Suits" });
   }
