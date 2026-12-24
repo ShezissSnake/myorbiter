@@ -13,7 +13,7 @@
   // arcanes, resources and blueprints, with what each is worth and a way to list it.
   import { splitRelicName, type Model } from "../core/model";
   import { info } from "../hover.svelte";
-  import { inventoryRows, type InventoryItem, type InventoryKind } from "../core/views";
+  import { inventoryRows, partRelics, type InventoryItem, type InventoryKind } from "../core/views";
   import { inventoryValue, spareRows, valueTotals, type SellChoices, type SpareRow } from "../core/spares";
   import { drops } from "../drops.svelte";
   import { mkt } from "../marketStore.svelte";
@@ -277,11 +277,11 @@
     </div>
   {/if}
   {#if r.kind === "part"}
-    {@const src = model.sourcesByReward.get(r.name) ?? []}
+    {@const src = partRelics(model, r.name)}
     {#if src.length}
       <div class="odds">
         <span class="register">Drops from (intact → radiant)</span>
-        {#each src.slice(0, 8) as s (s.base)}<span class="src" class:vaulted={s.vaulted && !s.resurgence} use:info={s.base}>{s.base} <span class="dim">{s.rarity} · {pctOf(s.chanceIntact)} → {pctOf(s.chanceRadiant)}</span></span>{/each}
+        {#each src.slice(0, 8) as s (s.base)}<span class="src" class:vaulted={s.kind === "vaulted"} use:info={s.base}>{s.base} <span class="dim">{s.rarity} · {pctOf(s.chanceIntact)} → {pctOf(s.chanceRadiant)}</span>{#if s.varzia} <span class="hers">Varzia</span>{/if}</span>{/each}
         {#if src.length > 8}<span class="dim small">+{src.length - 8} more</span>{/if}
       </div>
     {/if}
@@ -373,6 +373,7 @@
   .odds { display: flex; flex-wrap: wrap; align-items: center; gap: .3rem .45rem; margin: 0 0 .7rem; font-size: .8rem; }
   .odds .register { flex-basis: 100%; font-size: 11px; }
   .src { padding: .12rem .45rem; border: 1px solid var(--rule-bright); }
+  .hers { color: var(--verdigris); }
   .src.vaulted { opacity: .7; border-style: dashed; }
   .min { display: inline-flex; align-items: center; gap: .45rem; }
   .min .register { font-size: 11px; white-space: nowrap; }
