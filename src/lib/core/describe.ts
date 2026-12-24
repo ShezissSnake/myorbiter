@@ -2,14 +2,14 @@
 // it's worth, a warframe's or weapon's key stats and parts, what a mod or arcane does, a set's
 // parts. Lookups are built once per model.
 import { collectionItem, type CollectionItem } from "./collection";
-import { RELIC_BASE, splitRelicName, type Model } from "./model";
+import { RELIC_BASE, splitRelicName, type Model, type RelicSource } from "./model";
 import type { CatalogItem } from "./types";
-import { arcaneRowFor, arcaneRows, modRowFor, modRows, partAvailability, partSellers, relicRows, type ArcaneRow, type ModRow, type RelicRow } from "./views";
+import { arcaneRowFor, arcaneRows, modRowFor, modRows, partAvailability, partRelics, partSellers, relicRows, type ArcaneRow, type ModRow, type RelicRow } from "./views";
 import type { RelicKind } from "./relicKinds";
 
 export type HoverInfo =
   | { kind: "relic"; row: RelicRow | null; base: string; image: string | null; vaulted: boolean; relicKind: RelicKind; seller: string | null }
-  | { kind: "part"; name: string; parent: string; parentUnique: string; image: string | null; held: number; price: number | null; ducats: number; tradesPerDay: number | null; availability: string; sellers: string[]; relics: { base: string; rarity: string; chanceIntact: number; chanceRadiant: number; vaulted: boolean; owned: number }[]; parentMastered: boolean }
+  | { kind: "part"; name: string; parent: string; parentUnique: string; image: string | null; held: number; price: number | null; ducats: number; tradesPerDay: number | null; availability: string; sellers: string[]; relics: (RelicSource & { owned: number })[]; parentMastered: boolean }
   | { kind: "set"; name: string; parentUnique: string; image: string | null; price: number | null; parts: CollectionItem["parts"] }
   | { kind: "gear"; item: CatalogItem; c: CollectionItem }
   | { kind: "mod"; item: CatalogItem | null; row: ModRow | null; name: string; image: string | null; price: number | null; priceMax: number | null }
@@ -96,9 +96,7 @@ export function describe(m: Model, name: string, unique?: string | null, platPer
       tradesPerDay: m.tradesPerDay(name),
       availability: partAvailability(m, name),
       sellers: partSellers(m, name),
-      relics: (m.sourcesByReward.get(name) ?? [])
-        .map((s) => ({ ...s, owned: m.ownedRelicCount.get(s.base) ?? 0 }))
-        .sort((a, b) => b.owned - a.owned || Number(a.vaulted) - Number(b.vaulted) || b.chanceRadiant - a.chanceRadiant),
+      relics: partRelics(m, name),
       parentMastered: m.isMastered(part.parentUnique),
     };
   }
