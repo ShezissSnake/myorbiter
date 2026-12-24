@@ -534,6 +534,41 @@ fn read_world(mut get: impl FnMut(&str) -> Result<Value, Unavailable>) -> serde_
     out
 }
 
+/// api.warframestat.us down or behind the game: what it couldn't give, from the game's own file,
+/// which `read` asks for. Only a part of `FROM_GAME` missing is a reason to ask; `ALONG` is filled
+/// from the file once it's there, and only where the API gave nothing (an empty list from it is
+/// "none now": no events, no invasions).
+fn fill_from_game(out: &mut serde_json::Map<String, Value>, read: impl FnOnce() -> Option<serde_json::Map<String, Value>>) {
+    const FROM_GAME: [&str; 10] = ["fissures", "voidTrader", "vaultTrader", "earthCycle", "cetusCycle", "vallisCycle", "cambionCycle", "sortie", "archonHunt", "syndicateMissions"];
+    const ALONG: [&str; 5] = ["invasions", "dailyDeals", "nightwave", "duviriCycle", "events"];
+    let missing = |out: &serde_json::Map<String, Value>, k: &str| match out.get(k) {
+        None | Some(Value::Null) => true,
+        Some(Value::Array(a)) => a.is_empty(),
+        _ => false,
+    };
+    if !FROM_GAME.iter().any(|k| missing(out, k)) {
+        return;
+    }
+    let no_fissures = missing(out, "fissures");
+    let Some(game) = read() else { return };
+    for k in FROM_GAME {
+        if missing(out, k) {
+            if let Some(v) = game.get(k) {
+                out.insert(k.into(), v.clone());
+            }
+        }
+    }
+    for k in ALONG {
+        if out.get(k).is_none_or(Value::is_null) {
+            if let Some(v) = game.get(k) {
+                out.insert(k.into(), v.clone());
+            }
+        }
+    }
+    // Said on Home only when the API gave no fissures at all, not for one part it refused.
+    out.insert("fromGame".into(), Value::Bool(no_fissures));
+}
+
 /// Active void fissures and Varzia's Prime Resurgence stock. Failures come back as `null` per
 /// field so the rest of the app keeps working offline.
 #[tauri::command]
@@ -541,27 +576,7 @@ async fn worldstate(app: tauri::AppHandle) -> Value {
     let dir = app.path().app_config_dir().ok();
     tauri::async_runtime::spawn_blocking(move || {
         let mut out = read_world(get_json);
-        // api.warframestat.us down or behind the game: what it couldn't give, from the game's own file.
-        const FROM_GAME: [&str; 10] = ["fissures", "voidTrader", "vaultTrader", "earthCycle", "cetusCycle", "vallisCycle", "cambionCycle", "sortie", "archonHunt", "syndicateMissions"];
-        let missing = |out: &serde_json::Map<String, Value>, k: &str| match out.get(k) {
-            None | Some(Value::Null) => true,
-            Some(Value::Array(a)) => a.is_empty(),
-            _ => false,
-        };
-        if FROM_GAME.iter().any(|k| missing(&out, k)) {
-            let no_fissures = missing(&out, "fissures");
-            if let Some(game) = dir.as_deref().and_then(|d| fissures::from_game(d).ok()) {
-                for k in FROM_GAME {
-                    if missing(&out, k) {
-                        if let Some(v) = game.get(k) {
-                            out.insert(k.into(), v.clone());
-                        }
-                    }
-                }
-                // Said on Home only when the API gave no fissures at all, not for one part it refused.
-                out.insert("fromGame".into(), Value::Bool(no_fissures));
-            }
-        }
+        fill_from_game(&mut out, || dir.as_deref().and_then(|d| fissures::from_game(d).ok()));
         Value::Object(out)
     })
     .await
@@ -2637,6 +2652,35 @@ mod tests {
         let mut asked = 0;
         let out = read_world(|_| { asked += 1; Ok(serde_json::json!({ "fissures": [] })) });
         assert_eq!((asked, out["fissures"].is_array(), out["sortie"].is_null()), (1, true, true));
+    }
+
+    /// The game's file is read only when api.warframestat.us leaves out one of the parts it always
+    /// was read for. Invasions, Darvo, Nightwave, the Circuit and events come along then, and never
+    /// cause a request of their own.
+    #[test]
+    fn the_games_file_fills_more_but_is_asked_for_no_more_often() {
+        let game = || serde_json::json!({ "fissures": [1], "invasions": [2], "dailyDeals": [3], "nightwave": { "a": 4 }, "duviriCycle": { "a": 5 }, "events": [6] }).as_object().cloned();
+        let mut api: serde_json::Map<String, Value> = WORLDSTATE_PARTS.iter().map(|p| (p.to_string(), serde_json::json!([0]))).collect();
+        for k in ["events", "invasions", "dailyDeals"] {
+            api.insert(k.into(), serde_json::json!([]));
+        }
+        api.insert("nightwave".into(), Value::Null);
+        let before = api.clone();
+        fill_from_game(&mut api, || panic!("asked for the game's file"));
+        assert_eq!(api, before);
+
+        // Down altogether: all of them from the file.
+        let mut down: serde_json::Map<String, Value> = WORLDSTATE_PARTS.iter().map(|p| (p.to_string(), Value::Null)).collect();
+        fill_from_game(&mut down, game);
+        for (k, v) in game().unwrap() {
+            assert_eq!(down[&k], v, "{k}");
+        }
+        assert!(down["alerts"].is_null() && down["steelPath"].is_null() && down["fromGame"] == true);
+
+        // Only its fissures missing: "none now" is an answer, and stays.
+        api.insert("fissures".into(), Value::Null);
+        fill_from_game(&mut api, game);
+        assert_eq!((api["events"].clone(), api["nightwave"].clone(), api["fissures"].clone()), (serde_json::json!([]), serde_json::json!({ "a": 4 }), serde_json::json!([1])));
     }
 
     /// What the HTTP library gives for a 429 and a 5xx, from a server on this machine.

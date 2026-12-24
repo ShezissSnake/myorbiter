@@ -206,7 +206,7 @@ export interface Live {
    * given the rest: `apiAnswered`).
    */
   fromGame?: boolean;
-  /** api.warframestat.us gave this read parts only it has (alerts, Nightwave, the Circuit…). */
+  /** api.warframestat.us gave this read parts read only from it (alerts, Teshin's offer, the Zariman's clock…). */
   apiAnswered?: boolean;
   /**
    * This read had no fissure list (an empty or missing one: api.warframestat.us gave none, and
@@ -312,7 +312,8 @@ export interface DuviriCycle {
   /** The current mood's start and end (two hours); the Circuit's picks last the week. */
   activation?: string;
   expiry: string;
-  state: string;
+  /** Missing when the picks come from the game's own file, which says nothing of the mood: the start and end are then the week's. */
+  state?: string;
   choices: { category: string; choices: string[] }[];
 }
 
