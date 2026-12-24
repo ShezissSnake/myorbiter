@@ -325,6 +325,8 @@
     hint: string;
     /** An alert's or invasion's reward: whether you need it, in the reward screen's marks (core/rewardNeed.ts). */
     marks?: RewardMarks;
+    /** The item a click on the card opens, and what the click's tooltip says. */
+    opens?: { unique: string; hint: string } | null;
   }
   const dismissed = $derived(new Set(settings.homeDismissed));
   function dismiss(key: string) {
@@ -366,15 +368,17 @@
   }
   /** A reward's marks; none on a console (no inventory to go by). */
   const marksOf = (item: { uniqueName?: string; name: string }): RewardMarks => (console || !model ? NO_MARKS : rewardMarks(model, item, settings.favourites));
+  /** A card opens the item its reward is for, where the catalog has a sheet for it; a part says whose it opens. */
+  const opening = (unique: string, item: string, whole: boolean) => (model.catalogByUnique.has(unique) ? { unique, hint: whole ? "Click for its details" : `Toward ${item}: click for ${item}'s details` } : null);
   const all = () => {
     const out: Alert[] = [];
     // Alerts and invasions rewarding a part for something you haven't mastered: they don't come back on demand.
     for (const a of worldAlerts.mastery) {
       const h = a.help!;
-      out.push({ key: `alert|${a.key}`, tone: "gold", icon: "mastery", image: model?.imageOf(h.item) ?? null, title: a.reward, sub: `${h.whole ? "" : `toward ${h.item} · `}${h.points.toLocaleString("en")} mastery${h.needed > 1 ? ` · ${h.have} of ${h.needed}` : ""} · ${a.mission} on ${a.node}`, foe: a.faction, expiry: a.expiry, act: "", to: "", hint: `An alert with something you haven't mastered: ${describeHelp(a.reward, h)}. ${a.mission} on ${a.node}`, marks: marksOf(a.item) });
+      out.push({ key: `alert|${a.key}`, tone: "gold", icon: "mastery", image: model?.imageOf(h.item) ?? null, title: a.reward, sub: `${h.whole ? "" : `toward ${h.item} · `}${h.points.toLocaleString("en")} mastery${h.needed > 1 ? ` · ${h.have} of ${h.needed}` : ""} · ${a.mission} on ${a.node}`, foe: a.faction, expiry: a.expiry, opens: opening(h.unique, h.item, h.whole), act: "", to: "", hint: `An alert with something you haven't mastered: ${describeHelp(a.reward, h)}. ${a.mission} on ${a.node}`, marks: marksOf(a.item) });
     }
     for (const a of worldAlerts.rare) out.push({ key: `alert|${a.key}`, tone: "info", icon: "sortie", image: model?.imageOf(a.reward.replace(/^\d+ × /, "")) ?? null, title: a.reward, sub: `${a.mission} on ${a.node}`, foe: a.faction, expiry: a.expiry, act: "", to: "", hint: `An alert with a rare reward: ${a.reward}. ${a.mission} on ${a.node}`, marks: marksOf(a.item) });
-    if (!console) for (const n of invasions) out.push({ key: `invasion|${n.key}`, tone: "gold", icon: "invasion", image: n.itemImage, title: n.reward, sub: `toward ${n.item}${n.needed > 1 ? ` · ${n.have} of ${n.needed}` : ""} · ${n.node}`, side: n.side, progress: n.completion, sides: n.attacker && n.defender ? [n.attacker, n.defender] : null, act: "Mastery", to: "mastery", hint: `An invasion at ${n.node} rewards ${n.reward} for ${n.item}, which you haven't mastered: side with the ${n.side}`, marks: marksOf({ uniqueName: n.uniqueName, name: n.reward }) });
+    if (!console) for (const n of invasions) out.push({ key: `invasion|${n.key}`, tone: "gold", icon: "invasion", image: n.itemImage, title: n.reward, sub: `toward ${n.item}${n.needed > 1 ? ` · ${n.have} of ${n.needed}` : ""} · ${n.node}`, side: n.side, progress: n.completion, sides: n.attacker && n.defender ? [n.attacker, n.defender] : null, opens: opening(n.unique, n.item, false), act: "", to: "", hint: `An invasion at ${n.node} rewards ${n.reward} for ${n.item}, which you haven't mastered: side with the ${n.side}`, marks: marksOf({ uniqueName: n.uniqueName, name: n.reward }) });
     for (const n of rareInvasions) out.push({ key: `invasion|${n.key}`, tone: "info", icon: "invasion", image: model?.imageOf(n.reward.replace(/^\d+ × /, "")) ?? null, title: n.reward, sub: `invasion · ${n.node}`, side: n.side, progress: n.completion, act: "", to: "", hint: `An invasion at ${n.node} pays a rare reward, ${n.reward}: side with the ${n.side}. Three runs earn it`, marks: marksOf(n.item) });
     if (shortListings.length) out.push({ key: null, tone: "gold", icon: "market", title: "Listed more than you hold", sub: `${shortListings.length} listing${shortListings.length === 1 ? "" : "s"}${hiddenShort ? ` (+${hiddenShort} hidden)` : ""}: sold in game, or listed by mistake. Fix them on Orders`, act: "Open Orders", to: "market", hint: "Your visible listings on warframe.market for more copies than your inventory holds" });
     const statusError = mkt.statusError ?? mkt.status?.error;
@@ -479,6 +483,25 @@
   <span class="tick"><Tick {on} label="{what} done" title={on ? `${what}: done. Click to untick` : `Tick off ${what} once it's done; it clears itself at the reset, in ${until(resets, now)}`} onclick={() => toggleChore(key, resets)} /></span>
 {/snippet}
 
+{#snippet alertBody(a: Alert)}
+  {#if a.image}<span class="art"><Thumb file={a.image} name={a.title} size={38} /><span class="badge"><GameIcon name={a.icon} size={16} /></span></span>{:else}<span class="art"><GameIcon name={a.icon} size={30} /></span>{/if}
+  <span class="tx">
+    <b>{a.title}</b>
+    {#if a.marks && anyMark(a.marks)}<span class="marks"><NeedTags marks={a.marks} /></span>{/if}
+    <span class="dim small where">{a.sub}{#if a.foe}&ensp;<Foe enemy={a.foe} size={13} />{/if}{#if a.side}&ensp;<span class="side">side with <Foe enemy={a.side} size={13} /></span>{/if}</span>
+    {#if a.progress != null && a.sides}
+      {@const at = Math.max(0, Math.min(100, a.progress))}
+      <span class="tug" title="{a.sides[0]} {Math.round(at)}% · {a.sides[1]} {Math.round(100 - at)}%: whoever fills the bar wins">
+        <Foe enemy={a.sides[0]} size={12} name={false} /><span class="tb"><Segments key="invasion:{a.key ?? a.title}" max={100} cells={20} fill parts={[{ value: at, tone: faction(a.sides[0]), label: a.sides[0] }, { value: 100 - at, tone: faction(a.sides[1]), label: a.sides[1] }]} label="Invasion" /></span><Foe enemy={a.sides[1]} size={12} name={false} />
+      </span>
+    {:else if a.progress != null}<span class="prog" title="{Math.round(a.progress)}% through"><Segments key="alert:{a.key ?? a.title}" value={Math.max(0, Math.min(100, a.progress))} max={100} cells={20} fill label="{Math.round(a.progress)}% through" /></span>{/if}
+  </span>
+  <span class="end">
+    {#if a.expiry}<span class="small nowrap">{until(a.expiry, now)} left</span>{/if}
+    {#if a.to}<button class="link" onclick={() => go(a.to)}>{a.act} →</button>{/if}
+  </span>
+{/snippet}
+
 {#snippet head(icon: GameIconName | null, line: string | null, title: string, to: string | null, action: string, part: string)}
   <header class="ph">
     <span class="pt">{#if icon}<GameIcon name={icon} size={22} />{:else if line}<Icon name={line} size={18} />{/if}<span class="register">{title}</span></span>
@@ -518,40 +541,31 @@
     </section></div></div>
   {/if}
 
-  {#if alerts.length || unread.needs.length}
-    <section class="alerts" data-card="alerts" aria-label="Needs you" class:off={off("alerts")}>
+  <!-- Needs you: one row of a set height, there from the first draw, so what arrives late (the
+       world's state, a new alert) moves nothing under it. More than fit are scrolled to sideways. -->
+  <section class="alerts" data-card="alerts" aria-label="Needs you" class:off={off("alerts")}>
+    <div class="strip">
       <!-- Dismissed: the Undo line, then (once its time is up) it leaves and the rest close up. -->
       {#each alerts as a (a.key ?? a.title)}
         <div class="aslot" out:leave animate:flip>
         {#if a.key && undo.has(a.key)}
           <div class="alert ghost"><UndoSlot label="Dismissed" what={a.title} onundo={() => undo.undo(a.key!)} /></div>
         {:else}
-        <div class="alert t-{a.tone}" title={a.hint} in:arrive={{ y: 3 }}>
-          {#if a.image}<span class="art"><Thumb file={a.image} name={a.title} size={38} /><span class="badge"><GameIcon name={a.icon} size={16} /></span></span>{:else}<span class="art"><GameIcon name={a.icon} size={30} /></span>{/if}
-          <span class="tx">
-            <b>{a.title}</b>
-            {#if a.marks && anyMark(a.marks)}<span class="marks"><NeedTags marks={a.marks} /></span>{/if}
-            <span class="dim small where">{a.sub}{#if a.foe}&ensp;<Foe enemy={a.foe} size={13} />{/if}{#if a.side}&ensp;<span class="side">side with <Foe enemy={a.side} size={13} /></span>{/if}</span>
-            {#if a.progress != null && a.sides}
-              {@const at = Math.max(0, Math.min(100, a.progress))}
-              <span class="tug" title="{a.sides[0]} {Math.round(at)}% · {a.sides[1]} {Math.round(100 - at)}%: whoever fills the bar wins">
-                <Foe enemy={a.sides[0]} size={12} name={false} /><span class="tb"><Segments key="invasion:{a.key ?? a.title}" max={100} cells={20} fill parts={[{ value: at, tone: faction(a.sides[0]), label: a.sides[0] }, { value: 100 - at, tone: faction(a.sides[1]), label: a.sides[1] }]} label="Invasion" /></span><Foe enemy={a.sides[1]} size={12} name={false} />
-              </span>
-            {:else if a.progress != null}<span class="prog" title="{Math.round(a.progress)}% through"><Segments key="alert:{a.key ?? a.title}" value={Math.max(0, Math.min(100, a.progress))} max={100} cells={20} fill label="{Math.round(a.progress)}% through" /></span>{/if}
-          </span>
-          <span class="end">
-            {#if a.expiry}<span class="small nowrap">{until(a.expiry, now)} left</span>{/if}
-            {#if a.to}<button class="link" onclick={() => go(a.to)}>{a.act} →</button>{/if}
-          </span>
+        <div class="alert t-{a.tone}" title={a.opens ? `${a.hint}. ${a.opens.hint}` : a.hint} in:arrive={{ y: 3 }}>
+          {#if a.opens}
+            {@const unique = a.opens.unique}
+            <button type="button" class="open" data-opens aria-label="{a.title}: details" onclick={() => details.open(unique)}>{@render alertBody(a)}</button>
+          {:else}{@render alertBody(a)}{/if}
           {#if a.key}<IconButton icon="close" tone="quiet" size={12} label="Dismiss" title="Dismiss: it doesn't come back for this alert (you get a few seconds to undo)" onclick={() => undo.hold(a.key!, () => dismiss(a.key!))} />{/if}
         </div>
         {/if}
         </div>
       {/each}
-      {#if unread.needs.length}<p class="dim small unread">{couldntRead(unread.needs)} Any with something you need would be here.</p>{/if}
-      <HelpMark part="home.needs-you" corner />
-    </section>
-  {/if}
+      {#if unread.needs.length}<p class="dim small unread">{couldntRead(unread.needs)} Any with something you need would be here.</p>
+      {:else if !alerts.length}<p class="dim small quiet">{liveWaiting || (!liveRead && !liveError) ? "Looking for what you need…" : "Nothing new needs you right now."}</p>{/if}
+    </div>
+    <HelpMark part="home.needs-you" corner />
+  </section>
 
   <div class="grid">
     <!-- World clocks -->
@@ -1011,12 +1025,19 @@
 </div></div>
 
 <style>
-  /* Needs you: a card each, as many to a row as fit. */
-  .alerts { position: relative; padding-right: 2rem; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(24rem, 100%), 1fr)); gap: .5rem; margin-bottom: var(--step); }
+  /* Needs you: a card each, side by side in one row. The row's height is set, with room under the
+     cards for the sideways scrollbar, so nothing below moves whatever it holds. */
+  .alerts { position: relative; padding-right: 2rem; margin-bottom: var(--step); }
+  .strip { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(min(24rem, 100%), 1fr); grid-template-rows: 7rem; height: 7.75rem; gap: .5rem; overflow-x: auto; overflow-y: hidden; }
+  .strip > p { margin: 0; align-self: center; }
   .alert { display: flex; align-items: center; gap: .75rem; padding: .55rem .6rem .55rem .85rem; border: 1px solid var(--rule); background: var(--plate); box-shadow: inset 3px 0 0 var(--platinum-deep); min-width: 0; clip-path: var(--cut); }
   /* Dismissed, waiting out its Undo: just the collapsed line. */
-  .aslot { display: grid; min-width: 0; }
+  .aslot { display: grid; min-width: 0; min-height: 0; }
   .alert.ghost { background: none; border-color: transparent; box-shadow: none; clip-path: none; padding: .3rem 0; }
+  /* The whole card but Dismiss opens the item. */
+  .alert .open { all: unset; box-sizing: border-box; flex: 1; align-self: stretch; display: flex; align-items: center; gap: .75rem; min-width: 0; cursor: pointer; }
+  .alert .open:hover b { color: var(--gold); }
+  .alert .open:focus-visible { outline: 1px solid var(--select); outline-offset: -2px; }
   .alert .art { position: relative; flex: none; display: inline-flex; width: 38px; justify-content: center; }
   .alert .badge { position: absolute; right: -6px; bottom: -5px; display: inline-flex; padding: 1px; background: var(--plate); border: 1px solid var(--rule); }
   .alert .tx { flex: 1; display: grid; gap: .12rem; min-width: 0; }
