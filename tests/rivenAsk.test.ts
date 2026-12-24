@@ -3,7 +3,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { FAR, FAR_PLAT, checkOthers, farOver, listedFigures, rivenAsk, sellNote, tradedFigure } from "../src/lib/core/rivenAsk";
+import { FAR, FAR_PLAT, checkOthers, farOver, listedFigures, rivenAsk, sellHint, sellNote, tradedFigure } from "../src/lib/core/rivenAsk";
 import { priceCheck, type RivenAuction, type RivenTrade } from "../src/lib/core/rivens";
 
 const listed = (...prices: number[]) => priceCheck(prices.map((price) => ({ price }) as RivenAuction));
@@ -139,6 +139,48 @@ test("the player's own auction is not a similar riven, and the rest are said to 
   assert.match(rivenAsk(null, checkOthers(search, own), 2).basis, /^The cheapest others with the same two best stats ask from 90p, around 210p\./);
 });
 
+test("below max rank: the card and the Sell form say it may sell for less than the estimate, at max rank they don't", () => {
+  const similar = listed(240, 300, 320);
+  for (const rank of [0, 3, 7]) {
+    const less = `Yours is rank ${rank} of 8 and may sell for less`;
+    const a = rivenAsk(est, similar, 2, rank);
+    assert.equal(a.basis, `Estimate at max rank: the middle half of rivens like it. ${less}`);
+    assert.equal(sellHint(est, similar, rank), `Estimate 360p at max rank (the middle half of listings like it ask 260–380p); similar ones are listed from 240p, around 300p. ${less} than the estimate. To sell sooner, ask toward the lower end.`);
+    assert.deepEqual([a.line, a.open], ["Ask about 260–380p", 360], "words only: no price moves");
+  }
+  assert.doesNotMatch(rivenAsk(est, similar, 2, 8).basis, /may sell for less/);
+  assert.equal(sellHint(est, similar, 8), "Estimate 360p at max rank (the middle half of listings like it ask 260–380p); similar ones are listed from 240p, around 300p. To sell sooner, ask toward the lower end.");
+});
+
+test("below max rank with no estimate: nothing is said of one", () => {
+  assert.doesNotMatch(rivenAsk(null, listed(85), 2, 0).basis, /rank/);
+  assert.equal(sellHint(null, listed(85), 0), "Similar ones are listed for 85p. To sell sooner, ask toward the lower end.");
+  assert.equal(sellHint(null, none, 0), null);
+  assert.match(sellHint(est, none, 0)!, /260–380p\)\. Yours is rank 0 of 8/);
+  assert.match(sellHint(est, null, 8)!, /260–380p\)\. To sell sooner/);
+});
+
+test("the player's own auction left out: no figure calls the rest all that is listed", () => {
+  const figures = (...prices: number[]) => {
+    const c = checkOthers([{ id: "mine", price: 30 }, ...prices.map((price, i) => ({ id: `o${i}`, price }))] as RivenAuction[], new Set(["mine"]));
+    return listedFigures("Hek", c, c, 2);
+  };
+  const how = (...prices: number[]) => figures(...prices)[0].how!;
+  assert.match(how(90), /what the only other one asks$/);
+  assert.match(how(90, 210), /the dearer of the two others$/);
+  assert.match(how(90, 210, 300), /the middle of the three others$/);
+  assert.match(how(90, 210, 300, 400), /the third cheapest of the four others$/);
+  assert.match(how(90, 210, 300, 400, 500, 600), /the middle of the five cheapest others$/);
+  for (const n of [[90], [90, 210], [90, 210, 300, 400, 500]]) {
+    const any = figures(...n)[1];
+    assert.deepEqual([any.label, any.value], ["Any other Hek riven, cheapest listed", 90]);
+    assert.match(any.how!, /This is the cheapest other than yours, whatever its stats$/);
+  }
+  const c = checkOthers([{ id: "mine", price: 30 }, { id: "a", price: 90 }] as RivenAuction[], new Set(["mine"]));
+  assert.match(sellHint(est, c, 8)!, /; other similar ones are listed for 90p\./);
+  assert.match(sellHint(null, c, 8)!, /^Other similar ones are listed for 90p\./);
+});
+
 test("last week's price is the weapon's, not this roll's, cycled or not said apart", () => {
   assert.deepEqual(tradedFigure("Hek", { same: trade(true, 65), other: trade(false, 16) }, "2–8 Nov"), { label: "Cycled Hek rivens traded 2–8 Nov, any stats", value: 65 });
   assert.equal(tradedFigure("Hek", { same: null, other: trade(false, 16) }, null)!.label, "Unrolled Hek rivens traded last week, any stats", "only the other kind traded: named as that kind");
@@ -151,6 +193,10 @@ test("Rivens' card and Sell form use them", () => {
   assert.match(page, /openSell\(r, ask\?\.open \?\? null\)/);
   assert.match(page, /sellNote\(f\.buyout, ask, pc, shared\)/);
   assert.match(page, /\{ask\.apart\}/);
+  assert.match(page, /rivenAsk\(estimates\[r\.id\] \?\? null, pc, shared, r\.rank\)/);
+  assert.match(page, /sellHint\(estimates\[r\.id\] \?\? null, pc, r\.rank\)/);
+  // Signed out, or with prices kept from before a restart, the player's own can't be told apart.
+  for (const key of ["any", "similar"]) assert.match(page, new RegExp(`key: "${key}",.*Your own auctions are left out where MyOrbiter can tell them apart`), `the ${key} column`);
   assert.match(page, /const own = \$derived\(new Set\(rivens\.mine\.map\(\(a\) => a\.id\)\)\)/);
   assert.match(page, /const pricesOf = .*checkOthers\(listed, own\)/);
   assert.match(page, /pc = c\?\.auctions \? pricesOf\(c\.auctions\)/, "the card's similar prices leave the player's own auction out");
