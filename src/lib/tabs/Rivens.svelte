@@ -16,7 +16,7 @@
   import { mkt } from "../marketStore.svelte";
   import { rivens } from "../rivenStore.svelte";
   import { dealOf, estimateListed, estimateRiven, type Estimate } from "../core/rivenModel";
-  import { listedFigures, rivenAsk, sellNote, sharedStats, tradedFigure, type AskFigure } from "../core/rivenAsk";
+  import { askedFor, fromOthers, listedFigures, rivenAsk, sellNote, sharedStats, tradedFigure, type AskFigure } from "../core/rivenAsk";
   import PageHead from "../ui/PageHead.svelte";
   import Stat from "../ui/Stat.svelte";
   import Art from "../ui/Art.svelte";
@@ -108,7 +108,7 @@
     { key: "cycles", label: "Cycles", value: (r) => r.rerolls, align: "right", muted: true, minor: true, title: "How many times it's been cycled (0: unrolled)" },
     { key: "traded", label: "Weapon's rate", value: (r) => tradeValue(r), align: "right", cell: tradedCell, title: "What rivens for the weapon (cycled or not, like yours) traded for in game last week, whatever their stats: not this roll's price" },
     { key: "any", label: "Any price", value: (r) => anyPrice(r), align: "right", cell: anyCell, minor: true, title: "The cheapest riven listed for the weapon on warframe.market, whatever its stats. Not price checked yet: blank" },
-    { key: "similar", label: "Similar price", value: (r) => similarPrice(r), align: "right", cell: similarCell, title: "What rivens with the same two best stats are mostly listed for. Not price checked yet: blank" },
+    { key: "similar", label: "Similar price", value: (r) => similarPrice(r), align: "right", cell: similarCell, title: "Rivens with the same two best stats: the middle of the five cheapest asking prices, or of those there are. Not price checked yet: blank" },
     { key: "estimate", label: "Estimate", value: (r) => estimateOf(r), align: "right", cell: estimateCell, title: "MyOrbiter's estimate of what a riven like it is listed for at max rank, from all its stats, whatever rank yours is. Blank until it's price checked (for the roll it has), and while Digital Extremes' weekly riven figures can't be read" },
   ];
   const sorted = $derived(sortRows(shown, columns, sort));
@@ -171,14 +171,17 @@
     return `${f.positive ? "" : "−"}${s?.label ?? f.slug.replace(/_/g, " ")}`;
   };
   const fmtRatio = (x: number) => (x >= 0.95 ? `×${x.toFixed(x >= 10 ? 0 : 1)}` : `÷${(1 / x).toFixed(1 / x >= 10 ? 0 : 1)}`);
-  /** The cheapest riven listed for its weapon, and what similar ones mostly ask, from its price check. */
+  /** What a search found, without your own auctions: every price shown from a check goes by it. */
+  const own = $derived(new Set(rivens.mine.map((a) => a.id)));
+  const pricesOf = (listed: RivenAuction[]) => priceCheck(fromOthers(listed, own));
+  /** The cheapest riven listed for its weapon, and the middle of the five cheapest similar ones, from its price check. */
   const anyPrice = (r: Riven) => {
     const any = checkOf(r)?.any;
-    return any ? priceCheck(any).lowest : null;
+    return any ? pricesOf(any).lowest : null;
   };
   const similarPrice = (r: Riven) => {
     const auctions = checkOf(r)?.auctions;
-    return auctions ? priceCheck(auctions).typical : null;
+    return auctions ? pricesOf(auctions).typical : null;
   };
   const DAY = 86_400_000;
   /** When a queued riven search goes, as the clock shows it ("14:05:30"). */
@@ -463,7 +466,7 @@
       };
     }),
   );
-  const priced = $derived(mine.map((r) => checkOf(r)?.auctions).filter((a): a is RivenAuction[] => !!a).map((a) => priceCheck(a)));
+  const priced = $derived(mine.map((r) => checkOf(r)?.auctions).filter((a): a is RivenAuction[] => !!a).map((a) => pricesOf(a)));
   const worth = $derived(priced.reduce((n, p) => n + (p.typical ?? 0), 0));
   const estimated = $derived(Object.values(estimates));
   const estimatedSum = $derived(estimated.reduce((n, e) => n + e.mid, 0));
@@ -603,7 +606,7 @@
 {#snippet rivenDetail(r: Riven)}<div class="indetail">{@render rivenCard(r)}</div>{/snippet}
 {#snippet rivenCard(r: Riven)}
   {@const c = checkOf(r)}
-  {@const pc = c?.auctions ? priceCheck(c.auctions) : null}
+  {@const pc = c?.auctions ? pricesOf(c.auctions) : null}
   {@const shared = meta ? searchFor(meta, r).positive.slice(0, 2).length : 0}
   {@const ask = pc ? rivenAsk(estimates[r.id] ?? null, pc, shared) : null}
   {@const tr = rivens.trades ? traded(r) : null}
@@ -695,7 +698,7 @@
           <button class="stamp" title="Put it up as an auction on warframe.market at this buyout" disabled={f.busy || !f.buyout}>{f.busy ? "Listing…" : "Sell it"}</button>
           <!-- Off while it's being sent: closing the form can't take the create back. -->
           <IconButton icon="close" tone="quiet" label="Cancel" title={f.busy ? "It's being sent: wait for warframe.market's answer" : undefined} disabled={f.busy} onclick={() => delete sell[r.id]} />
-          {#if estimates[r.id] || pc?.lowest != null}<span class="dim small hint">{#if estimates[r.id]}Estimate {estimates[r.id].mid}p at max rank (the middle half of listings like it ask {estimates[r.id].lo}–{estimates[r.id].hi}p){pc?.lowest != null ? "; " : ""}{/if}{#if pc?.lowest != null}cheapest similar {pc.lowest}p{pc.typical != null ? `, most around ${pc.typical}p` : ""}{/if}. To sell sooner, ask toward the lower end.</span>{/if}
+          {#if estimates[r.id] || pc?.lowest != null}<span class="dim small hint">{#if estimates[r.id]}Estimate {estimates[r.id].mid}p at max rank (the middle half of listings like it ask {estimates[r.id].lo}–{estimates[r.id].hi}p){pc?.lowest != null ? "; " : ""}{/if}{#if pc?.lowest != null}{estimates[r.id] ? "similar" : "Similar"} ones are listed {pc.lowest === pc.typical ? "for " : ""}{askedFor(pc)}{/if}. To sell sooner, ask toward the lower end.</span>{/if}
           {#if ask && pc}{@const note = sellNote(f.buyout, ask, pc, shared)}{#if note}<span class="apart small hint" role="status">{note}</span>{/if}{/if}
           <!-- searchWait is any queued riven request (it doesn't say which): the note says "may". -->
           {#if f.busy && rivens.searchWait}<span class="dim small" role="status" title="warframe.market takes 10 riven requests a minute, searches and auctions alike: one is queued until {waitTime(rivens.searchWait)}, and this one may be waiting behind it">May wait for warframe.market's request limit…</span>{/if}
@@ -707,7 +710,7 @@
     {#if pc || rivens.trades}
       <ul class="figs">
         {#if pc}
-          {#each listedFigures(r.weapon, pc, c?.any ? priceCheck(c.any) : null, shared) as f (f.label)}{@render figure(f, "Asking prices on warframe.market: what they sell for isn't published. Where a few ask it, it is the middle of the five cheapest")}{/each}
+          {#each listedFigures(r.weapon, pc, c?.any ? pricesOf(c.any) : null, shared) as f (f.label)}{@render figure(f, f.how ?? "")}{/each}
         {/if}
         {#if tr}
           {@const f = tradedFigure(r.weapon, tr, rivens.tradesWeek)}
