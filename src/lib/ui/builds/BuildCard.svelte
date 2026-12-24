@@ -125,7 +125,7 @@
 </script>
 
 {#snippet line(l: MissingLine)}
-  <li class="ln {l.have}">
+  <li class="ln {l.have}" class:long={l.kind !== "mod" && l.kind !== "arcane"}>
     <span class="mk" title={HAVE_MARK[l.have].word}>{HAVE_MARK[l.have].mark}</span>
     <span class="what">
       {#if l.kind === "mod" || l.kind === "arcane"}<b class="nm" use:info={{ name: l.name, unique: l.path ?? null }}>{l.name}</b>
@@ -365,6 +365,10 @@
   .what { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 .8rem; min-width: 0; }
   .what .nm { flex: 1 1 11rem; min-width: 0; }
   .what .tx { flex: 2 1 14rem; min-width: 0; }
+  /* What isn't a mod or an arcane says more: its words take the whole width under the name. */
+  .long { align-items: start; }
+  .long .mk { margin-top: .15rem; }
+  .long .tx { flex-basis: 100%; }
   .nm { font-size: .86rem; font-weight: 500; color: var(--platinum); text-align: left; }
   .nm.plain { display: inline-flex; align-items: center; gap: .3rem; font-weight: 500; }
   .endo { font-family: var(--face-register); font-size: .82rem; color: var(--platinum-dim); }
