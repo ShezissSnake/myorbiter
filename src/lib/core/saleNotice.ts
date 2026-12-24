@@ -11,14 +11,14 @@ import type { Trade, TradeItem } from "./types";
  * or from while it wasn't signed in (both with "unasked", as below).
  * "price", "which", "other copy", with "unasked" where Sold wouldn't ask: listed, and not closed
  * (TradeSale.held). "set": it may be part of a set listed whose parts
- * aren't known, so neither was closed. "gone": its listing went before it was marked. "unsure": the log doesn't say which riven was traded, so no listing was marked (TradeSale.unsure).
+ * aren't known. "beside": listed, and left up because of a set in the same trade. "gone": its listing went before it was marked. "unsure": the log doesn't say which riven was traded, so no listing was marked (TradeSale.unsure).
  * "unsure ranked": the same, for one with a rank: Sold on a veiled one's listing wouldn't ask
  * whether it is this sale and would log it again, so the player is sent to Remove instead.
  * "unsure sculpture": an Ayatan sculpture is listed, but which one was traded isn't sure.
  * "hand": in the sales log already. "hand guess": taken for a sale logged by hand that may be another (guessedSale);
  * "hand guess listed": the same, with a listing up it may have sold from instead.
  */
-export type SaleOutcome = "marked" | "still listed" | "unclear" | "left" | "left unasked" | "left before" | "left before unasked" | "not listed" | "price" | "price unasked" | "which" | "which unasked" | "other copy" | "set" | "gone" | "unsure" | "unsure ranked" | "unsure sculpture" | "hand" | "hand guess" | "hand guess listed" | "riven";
+export type SaleOutcome = "marked" | "still listed" | "unclear" | "left" | "left unasked" | "left before" | "left before unasked" | "not listed" | "price" | "price unasked" | "which" | "which unasked" | "other copy" | "set" | "beside" | "beside unasked" | "gone" | "unsure" | "unsure ranked" | "unsure sculpture" | "hand" | "hand guess" | "hand guess listed" | "riven";
 
 /** One line of a sale: an item (a whole set when the trade was one), with what became of its listing. */
 export interface SoldLine extends TradeItem {
@@ -27,6 +27,8 @@ export interface SoldLine extends TradeItem {
   short?: { marked: number; of: number };
   /** Logged, but a set logged by hand just before may be this same sale (TradeSale's `twice`). */
   twice?: true;
+  /** The listings left up that this line may have sold from, when a set in the trade kept every one up (TradeSale's `up`). */
+  up?: string[];
 }
 
 /** A sale: items out, only platinum in. Buying (platinum out), swaps and gifts aren't. */
@@ -57,6 +59,7 @@ const outcomeLine = (o: SaleOutcome, many: boolean) => {
   const guessed = `Taken for the sale${many ? "s" : ""} you logged by hand around the same time, so not logged again. The game's log doesn't say enough to be sure.`;
   const farPrice = `Logged, but not marked sold on warframe.market: the trade paid under half, or over double, what your listing${many ? "s ask" : " asks"}, so another copy may have been sold.`;
   const whichOne = "Logged, but not marked sold on warframe.market: MyOrbiter can't be sure which of your listings it was, if any.";
+  const besideSet = "Logged, but not marked sold on warframe.market: the trade may hold parts of a set, so every listing was left as it is.";
   return {
     marked: "Marked sold on warframe.market and logged.",
     "still listed": `Logged, but still listed on warframe.market: ${many ? "they" : "it"} couldn't be marked sold (see Orders).`,
@@ -72,6 +75,8 @@ const outcomeLine = (o: SaleOutcome, many: boolean) => {
     "other copy": `Logged; ${many ? "they are" : "it is"} listed only at another rank or refinement, so no listing was marked sold.`,
     // Followed by what to do about the set (saleNotice).
     set: "Logged, but not marked sold on warframe.market.",
+    beside: `${besideSet} If it was one you list, ${soldAsks}`,
+    "beside unasked": `${besideSet} If it was one you list, ${soldLogsAgain}`,
     gone: `Logged. The listing${many ? "s" : ""} it matched ${many ? "were" : "was"} no longer among your listings, so nothing was marked sold.`,
     "not listed": `Logged; ${many ? "they weren't" : "it wasn't"} listed on warframe.market.`,
     unsure: "Logged, but not marked sold on warframe.market: the game's log doesn't say for sure which riven it was. If it was one of your listings, Sold on it in Orders in the next ten minutes asks whether it is this sale. After that, lower or remove the listing instead: Sold would log the sale a second time.",
@@ -98,6 +103,8 @@ const OUTCOME_WORD: Record<SaleOutcome, string> = {
   "which unasked": "not marked sold: not sure which",
   "other copy": "listed only at another rank or refinement",
   set: "not marked sold: may be part of a set you list",
+  beside: "not marked sold",
+  "beside unasked": "not marked sold",
   gone: "its listing was gone",
   unsure: "not marked sold: not sure which",
   "unsure ranked": "not marked sold: it has a rank, a veiled riven has none",
@@ -140,6 +147,8 @@ export function saleNotice(t: Trade, lines: SoldLine[] | null = null, partnerUnr
   const ofSet = items.filter((x) => x.outcome === "set").reduce((n, x) => n + x.count, 0);
   if (ofSet) body.push(`${ofSet > 1 ? "These may be parts" : "This may be part"} of a set you list, and MyOrbiter doesn't know that set's parts. If the set was what sold, lower or remove its listing in Orders: Sold on it logs the sale a second time. If a part was sold on its own, lower or remove that part's listing instead, if it has one.`);
   if (items.some((x) => x.twice)) body.push("The set you logged by hand around the same time may be this same sale. If it is, it's in your sales log twice: delete either the set or its parts on Sales.");
+  const up = [...new Set(items.flatMap((x) => x.up ?? []))];
+  if (up.length) body.push(`Nothing in this trade was marked sold on warframe.market. Still listed: ${up.join(", ")}. Lower or remove what sold in Orders.`);
   if (partnerUnread) body.push(`Couldn't check whether ${t.partner} is on warframe.market, so no +rep here (see Stats).`);
   return { title, body: body.join("\n") };
 }

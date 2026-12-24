@@ -52,11 +52,13 @@ export interface TradeSale {
    * far from what the listings ask. "which": none was surely the copy sold. "other copy": every
    * listing of it is of another rank or refinement than the log gives. With "unasked", Sold on
    * the listing wouldn't ask whether it is this sale (soldAfterUnmarked) and would log it again.
-   * "set": it may be part of a set listed whose parts aren't known (unknownSets), so neither that
-   * set nor a part is closed; Sold on the set wouldn't ask.
+   * "set": it may be part of a set listed whose parts aren't known (unknownSets); Sold on the set
+   * wouldn't ask. "beside": something else in the trade kept every listing up (salesFromTrade).
    * Absent, with no order and no `unsure`: it wasn't listed.
    */
-  held?: "price" | "price unasked" | "which" | "which unasked" | "other copy" | "set";
+  held?: "price" | "price unasked" | "which" | "which unasked" | "other copy" | "set" | "beside" | "beside unasked";
+  /** Every listing in the trade was left up because of a set in it: the names of those this line may have sold from. */
+  up?: string[];
   /** It may be part of a set logged by hand just before, whose parts aren't known (unknownSets): logged beside it, so maybe twice. */
   twice?: true;
 }
@@ -96,19 +98,20 @@ export function salesFromTrade(t: Trade, orders: MyOrder[], index: MarketIndex, 
     const it = findItem(index, name, null);
     return !!it && orders.some((o) => o.itemId === it.id && o.type === "sell");
   };
+  const plain = foldSets(t.offered, m, listed, index);
   const folded = foldSets(t.offered, m, listed, index, soldByHand);
-  // A set whose parts aren't known, sold by hand just before or listed: every part in the trade may
-  // be that set's (some go by another name: Lex Prime Barrel in an Aklex Prime Set).
+  // One rule for the whole trade: when anything in it may be part of a set whose parts aren't known,
+  // sold by hand just before or listed, no listing is closed, whatever else was traded; every item
+  // is logged and the player told which listings are still up. The same when only a sale by hand
+  // makes its parts a set (foldSets). Any other trade is read as if no set had been sold by hand,
+  // so a sale by hand or an unknown set never closes a listing that would have stayed up without it.
   const unknown = unknownSets(t.offered, m, index);
   const handSets = unknown.filter((it) => soldByHand(it.name));
   const listedSets = unknown.filter((it) => listed(it.name));
-  const named = (it: MarketItem, sets: MarketItem[]) => sets.some((set) => it.name.startsWith(setStem(set.name)));
-  const partOf = (it: MarketItem): "hand" | "listed" | null => {
-    if (named(it, handSets)) return "hand";
-    if (named(it, listedSets)) return "listed";
-    if (it.maxRank != null || it.tags?.includes("set") || !["prime", "component", "blueprint"].some((tag) => it.tags?.includes(tag))) return null;
-    return handSets.length ? "hand" : listedSets.length ? "listed" : null;
-  };
+  const setsOf = (x: { name: string; rank: number | null }, sets: MarketItem[]) => (x.rank == null ? sets.filter((set) => x.name.startsWith(setStem(set.name))) : []);
+  const partOf = (x: { name: string; rank: number | null }): "hand" | "listed" | null => (setsOf(x, handSets).length ? "hand" : setsOf(x, listedSets).length ? "listed" : null);
+  const foldedByHand = folded.some((x) => !plain.some((y) => y.name === x.name && y.count === x.count));
+  const leaveAll = foldedByHand || folded.some(partOf);
   const sales: TradeSale[] = folded.map((x) => {
     const split = splitRefinement(x.name);
     // An imprint is logged by its pet's name ("Imprint of Biscuit"): by its breed, it's a market item.
@@ -123,8 +126,8 @@ export function salesFromTrade(t: Trade, orders: MyOrder[], index: MarketIndex, 
     const paidEach = folded.length === 1 ? t.platinum_received / x.count : null;
     // Every copy of that kind in the trade counts, on whichever line.
     const told = !it || !isVeiledRiven(it.name) || surelyUnrevealed(it.name, folded.reduce((n, y) => n + (!y.riven && tradedName(y.name, y.rank) === tradedName(x.name, x.rank) ? y.count : 0), 0), t.at, m, rivens);
-    const ofSet = it && x.rank == null ? partOf(it) : null;
-    const order = it && told && !ofSet && (!imprint || imprint.by === "inventory") ? listingFor(it, x.rank, subtype, orders, paidEach) : null;
+    const ofSet = partOf(x);
+    const order = it && told && (!imprint || imprint.by === "inventory") ? listingFor(it, x.rank, subtype, orders, paidEach) : null;
     // The log can write "RANK 0" on a veiled riven; warframe.market gives it no ranks: logged with none.
     const rank = it && isVeiledRiven(it.name) ? null : x.rank;
     return { name: it?.name ?? x.name, rank, count: x.count, subtype, platinumEach: 0, order, ...(x.riven ? { riven: true } : {}), ...(ofSet === "hand" ? { twice: true as const } : ofSet ? { held: "set" as const } : {}) };
@@ -136,6 +139,8 @@ export function salesFromTrade(t: Trade, orders: MyOrder[], index: MarketIndex, 
     const extra = share - s.platinumEach * s.count;
     if (extra > 0) s.extra = extra;
   });
+  // After the platinum was shared out by what they ask.
+  if (leaveAll) for (const s of sales) s.order = null;
   // What your listings of an Ayatan sculpture ask; empty for anything else.
   const sculptureAsks = (s: TradeSale) => {
     const it = s.riven ? null : findItem(index, s.name, null);
@@ -168,6 +173,11 @@ export function salesFromTrade(t: Trade, orders: MyOrder[], index: MarketIndex, 
     if (variant) s.variant = variant;
   }
   for (const s of sales) {
+    if (leaveAll && !s.riven) {
+      const parts = m && s.name.endsWith(" Set") ? (tradeReading(m, index).setParts(s.name) ?? []).map((p) => p.name) : [];
+      const up = [...[tradedName(s.name, s.rank), ...parts].filter(listed), ...setsOf(s, listedSets).map((set) => set.name)];
+      if (up.length) s.up = up;
+    }
     if (s.riven || s.order || s.held) continue;
     if (isVeiledRiven(s.name)) {
       if (listed(s.name)) s.unsure = "variant";
@@ -175,14 +185,14 @@ export function salesFromTrade(t: Trade, orders: MyOrder[], index: MarketIndex, 
       s.unsure = "sculpture";
     } else if (isRivenKind(s.name) && s.rank && listed(tradedName(s.name))) s.unsure = "ranked";
     if (s.unsure) continue;
-    const held = heldBack(s, orders, index, m, unknown, priceHeld);
+    const held = heldBack(s, orders, index, m, unknown, leaveAll ? "beside" : priceHeld ? "price" : "which");
     if (held) s.held = held;
   }
   return sales;
 }
 
 /** Why a sale with no listing to close has one up all the same (TradeSale's `held`); null: it wasn't listed. */
-function heldBack(s: TradeSale, orders: MyOrder[], index: MarketIndex, m: Model | null, unknown: MarketItem[], price: boolean): NonNullable<TradeSale["held"]> | null {
+function heldBack(s: TradeSale, orders: MyOrder[], index: MarketIndex, m: Model | null, unknown: MarketItem[], why: "price" | "which" | "beside"): NonNullable<TradeSale["held"]> | null {
   const up = orders.filter((o) => o.type === "sell");
   const itemOf = (o: MyOrder) => index.byId.get(o.itemId) ?? null;
   const mine = up.filter((o) => saleName(itemOf(o)?.name ?? "") === saleName(s.name));
@@ -206,9 +216,8 @@ function heldBack(s: TradeSale, orders: MyOrder[], index: MarketIndex, m: Model 
   // The listings it may have been: said to ask only when Sold does on every one of them.
   const could = ranked ? fits.filter(soldAsks) : fits;
   const asks = could.length > 0 && could.every(soldAsks);
-  if (price) return asks ? "price" : "price unasked";
-  if (!could.length) return "other copy";
-  return asks ? "which" : "which unasked";
+  if (why !== "price" && !could.length) return "other copy";
+  return asks ? why : `${why} unasked`;
 }
 
 /**
@@ -553,7 +562,7 @@ export async function markTrades(trades: Trade[], session: number | null, io: Tr
             // Whole platinum each, adding up to the line's share (linePriced): the first carries the marking.
             const priced = linePriced(sale, s.extra);
             io.setSales([...priced, ...io.sales()].slice(0, 2000));
-            told[i] = { name: s.name, rank: s.rank, count: s.count, outcome: unmarkedOutcome(s), ...(s.twice ? { twice: true as const } : {}) };
+            told[i] = { name: s.name, rank: s.rank, count: s.count, outcome: unmarkedOutcome(s), ...(s.twice ? { twice: true as const } : {}), ...(s.up ? { up: s.up } : {}) };
             if (s.order) toMark.push({ line: i, s, left: placed.left, at, logged: priced[0] });
             else done++;
           }

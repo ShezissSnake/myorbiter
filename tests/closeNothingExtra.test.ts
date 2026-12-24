@@ -26,6 +26,8 @@ const items: MarketItem[] = [
   { id: "imp", slug: "huras_kubrow_imprint", gameRef: "/I/Huras", name: "Huras Kubrow Imprint", maxRank: null, subtypes: null, tags: ["imprint"] },
   { id: "set", slug: "nekros_prime_set", gameRef: "/S/Set", name: SET, maxRank: null, subtypes: null, tags: ["set", "prime"] },
   ...PARTS.map((name, i) => ({ id: `p${i}`, slug: `p${i}`, gameRef: null, name, maxRank: null, subtypes: null, tags: ["prime"] })),
+  { id: "mset", slug: "mag_prime_set", gameRef: "/S/Mag", name: "Mag Prime Set", maxRank: null, subtypes: null, tags: ["set", "prime"] },
+  ...PARTS.map((name, i) => ({ id: `m${i}`, slug: `m${i}`, gameRef: null, name: name.replace("Nekros", "Mag"), maxRank: null, subtypes: null, tags: ["prime"] })),
 ];
 const index = indexItems(items);
 const SESSION = 1_792_500_000;
@@ -78,10 +80,11 @@ test("a set marked Sold before its trade is read: the loose part's listing stays
   assert.deepEqual([again.sent, again.sales], [[], r.sales]);
 });
 
-test("a part traded beside the set sold by hand is a sale of its own", async () => {
+test("a part traded beside the set sold by hand is a sale of its own, logged with its listing left, and told", async () => {
   const r = await mark(trade([line(PARTS[0]), line(PARTS[1], 2), line(PARTS[2])], 95), [{ ...chassis, quantity: 2 }], [hand(SET)]);
-  assert.deepEqual(r.sent, [["c", 1]]);
+  assert.deepEqual(r.sent, []);
   assert.deepEqual(r.sales.map((s) => [s.item, s.quantity]), [[PARTS[1], 1], [SET, 1]]);
+  assert.match(r.notice, /Nekros Prime Set \(logged by hand\)[^]*Nothing in this trade was marked sold on warframe\.market\. Still listed: Nekros Prime Chassis Blueprint\. Lower or remove what sold in Orders\./);
 });
 
 test("the parts sold one by one still close their listings: no set sold by hand near, one already a trade's, or a part missing", async () => {
@@ -106,7 +109,7 @@ test("two sets traded, one sold by hand: the other is logged, nothing is closed,
 test("a set sold by hand before any inventory was read: which parts make it isn't known, so nothing is closed and the player is told", async () => {
   const r = await mark(trade(whole(), 80), [chassis], [hand(SET)], { model: null });
   assert.deepEqual(r.sent, []);
-  assert.match(r.notice, /Nekros Prime Chassis Blueprint \(not marked sold: not sure which\)/);
+  assert.match(r.notice, /Nekros Prime Chassis Blueprint \(not marked sold\)[^]*Still listed: Nekros Prime Chassis Blueprint\./);
   assert.equal(asks(chassis, r.sales)?.count, 1);
   assert.match(r.notice, TWICE);
   // Another set's sale has no say.
@@ -145,7 +148,7 @@ test("a set whose parts don't carry its whole name, or not all its name: held to
   ] as MarketItem[]);
   const held = (names: string[], set: string, orders: MyOrder[]) => (T.salesFromTrade as (...a: unknown[]) => T.TradeSale[])(trade(names.map((n) => line(n)), 40), orders, more, null, null, null, (n: string) => n === set).map((x) => x.order?.id ?? null);
   assert.deepEqual(held(["Kavasa Prime Buckle"], "Kavasa Prime Kubrow Collar Set", [order("b", "buckle", 40)]), [null]);
-  assert.deepEqual(held(["Aklex Prime Link", "Lex Prime Barrel", "Example Gem"], "Aklex Prime Set", [order("l", "link", 10), order("b", "barrel", 10), order("g", "gem", 20)]), [null, null, "g"]);
+  assert.deepEqual(held(["Aklex Prime Link", "Lex Prime Barrel", "Example Gem"], "Aklex Prime Set", [order("l", "link", 10), order("b", "barrel", 10), order("g", "gem", 20)]), [null, null, null]);
   assert.deepEqual(held(["Lex Prime Barrel"], "Aklex Prime Set", [order("b", "barrel", 40)]), ["b"], "nothing of that set in the trade");
 });
 
@@ -161,12 +164,115 @@ test("parts traded while a set whose parts aren't known is listed: none is close
     assert.equal(N.saleNoticePage(r.lines), "market", what);
     // Said beside something else in the trade too, and with no part listed.
     const more = await mark(trade([...whole(), line("Example Gem")], 90), [set, order("g", "gem", 10)], [], { model: m });
-    assert.deepEqual(more.sent, [["g", 1]], what);
-    assert.match(more.notice, /Example Gem \(marked sold\)/, what);
+    assert.deepEqual(more.sent, [], what);
+    assert.match(more.notice, /Still listed: Nekros Prime Set, Example Gem\./, what);
     assert.match(more.notice, /Sold on it logs the sale a second time/, what);
   }
   // The set known: it is what closes.
   assert.deepEqual((await mark(trade(whole(), 80), [set, chassis])).sent, [["s", 1]]);
+});
+
+// ---------------------------------------------------------------- never more than main closed
+
+/** Every made-up trade of the table below, by what is known, what is listed or sold by hand, and what is traded at which price. */
+const PRICES = [25, 30, 25];
+const emptyModel = buildModel(emptyBundle() as unknown as Parameters<typeof buildModel>[0]);
+const KNOWN: [string, string, Model | null][] = [
+  ["parts known", "Nekros", model],
+  ["a set the item list lacks", "Mag", model],
+  ["empty item list", "Nekros", emptyModel],
+  ["no inventory read", "Nekros", null],
+];
+const SETS = ["neither", "listed", "by hand", "listed and by hand"];
+const LISTED: [string, number[]][] = [["no part", []], ["chassis", [1]], ["every part", [0, 1, 2]]];
+const BESIDE: [string, TradeItem | null, MyOrder[], number][] = [
+  ["nothing", null, [], 0],
+  ["a gem", line("Example Gem"), [order("g", "gem", 10)], 10],
+  ["a mod with no rank logged, listed maxed", line("Condition Overload"), [order("m", "co", 60, 1, { rank: 5 })], 60],
+  ["a maxed mod, listed maxed", line("Condition Overload", 1, 5), [order("m", "co", 60, 1, { rank: 5 })], 60],
+  ["one more chassis", null, [], 30],
+];
+const PAID: [string, (asked: number) => number][] = [["near", (n) => n], ["under half", (n) => Math.floor(n / 4)], ["over double", (n) => n * 3]];
+
+/** The rows of the table, one for each of KNOWN, SETS and LISTED; in a row, whole set then chassis alone, by BESIDE, by PAID. */
+function* grid() {
+  for (const [known, frame, m] of KNOWN)
+    for (const set of SETS)
+      for (const [parts, up] of LISTED) {
+        const cells: { what: string; t: Trade; orders: MyOrder[]; log: Sale[]; m: Model | null }[] = [];
+        for (const [traded, idx] of [["whole set", [0, 1, 2]], ["chassis alone", [1]]] as [string, number[]][])
+          for (const [beside, item, more, ask] of BESIDE)
+            for (const [price, paid] of PAID) {
+              const extra = beside === "one more chassis";
+              const [setId, partId] = frame === "Mag" ? ["mset", "m"] : ["set", "p"];
+              const offered = [...idx.map((i) => line(PARTS[i].replace("Nekros", frame), extra && i === 1 ? 2 : 1)), ...(item ? [item] : [])];
+              const orders = [...(set.startsWith("listed") ? [order("s", setId, 80)] : []), ...up.map((i) => order("bcy"[i], `${partId}${i}`, PRICES[i], 2)), ...more];
+              const log = set.endsWith("by hand") ? [hand(SET.replace("Nekros", frame))] : [];
+              cells.push({ what: [known, `set ${set}`, `${parts} listed`, traded, `beside ${beside}`, price].join(", "), t: trade(offered, paid(idx.reduce((n, i) => n + PRICES[i], 0) + ask)), orders, log, m });
+            }
+        yield cells;
+      }
+}
+
+/** What a trade closed, copies by listing ("c2 s1"), and each of them by one letter in MAIN. */
+const closed = (sent: [string, number][]) => sent.map(([id, n]) => `${id}${n}`).sort().join(" ");
+
+/*
+ * What main closed in each of those trades before this rule: written once, by running this grid on
+ * main at 3eb75af6. Not worked out from the code under test.
+ */
+const LETTERS: Record<string, string> = { ".": "", "a": "g1", "b": "m1", "c": "c1", "d": "c1 g1", "e": "c1 m1", "f": "c2", "g": "b1 c1 y1", "h": "b1 c1 g1 y1", "i": "b1 c1 m1 y1", "j": "b1 c2 y1", "k": "s1", "l": "g1 s1", "m": "m1 s1", "n": "c1 s1" };
+/** Where it didn't know the set's parts, main closed the same whether the set was listed, sold by hand or neither. */
+const UNKNOWN = [
+  "...aaabbbbbb......aaabbbbbb...",
+  "cccdddeeeeeefffc..d..e..e..f..",
+  "g..h..i..i..j..c..d..e..e..f..",
+];
+const MAIN: string[] = [
+  "...aaabbbbbb......aaabbbbbb...",
+  "cccdddeeeeeefffc..d..e..e..f..",
+  "g..h..i..i..j..c..d..e..e..f..",
+  "k..l..m..m..kkk...aaabbbbbb...",
+  "k..l..m..m..n..c..d..e..e..f..",
+  "k..l..m..m..n..c..d..e..e..f..",
+  "...aaabbbbbb......aaabbbbbb...",
+  "cccdddeeeeeefffc..d..e..e..f..",
+  "g..h..i..i..j..c..d..e..e..f..",
+  "...a..b..b........aaabbbbbb...",
+  "...a..b..b..c..c..d..e..e..f..",
+  "...a..b..b..c..c..d..e..e..f..",
+  ...Array.from({ length: 12 }, () => UNKNOWN).flat(),
+];
+
+test("over every made-up trade, no more is closed than main closed", async () => {
+  let row = 0;
+  const over: string[] = [];
+  const untold: string[] = [];
+  for (const cells of grid()) {
+    for (const [i, c] of cells.entries()) {
+      const was = new Map((LETTERS[MAIN[row][i]] ?? assert.fail("no answer of main's")).split(" ").filter(Boolean).map((x) => [x[0], +x.slice(1)]));
+      const { sent, lines, notice } = await mark(c.t, c.orders, c.log, { model: c.m });
+      // Left up where main closed something: said, unless the whole trade was in the log by hand already.
+      if (!sent.length && was.size && lines!.some((l) => l.outcome !== "hand") && !/Nothing in this trade was marked sold on warframe\.market\. Still listed: /.test(notice)) untold.push(`${c.what}: ${notice}`);
+      if (sent.some(([id, n]) => n > (was.get(id) ?? 0))) over.push(`${c.what}: ${closed(sent)}, main ${LETTERS[MAIN[row][i]] || "nothing"}`);
+    }
+    row++;
+  }
+  assert.equal(row, MAIN.length);
+  assert.deepEqual(over, []);
+  assert.deepEqual(untold, []);
+});
+
+test("a chassis of a set whose parts aren't known and an unranked Condition Overload for 20p: the maxed one's listing stays, with the set listed and with it sold by hand", async () => {
+  const maxed = order("m", "co", 60, 1, { rank: 5 });
+  for (const m of [null, emptyModel])
+    for (const [up, log] of [[[order("s", "set", 80)], []], [[], [hand(SET)]]] as [MyOrder[], Sale[]][]) {
+      const r = await mark(trade([line(PARTS[1]), line("Condition Overload")], 20), [...up, chassis, maxed], log, { model: m });
+      assert.deepEqual(r.sent, []);
+      assert.deepEqual(r.sales.filter((s) => s.trade).map((s) => s.item).sort(), ["Condition Overload", PARTS[1]]);
+      assert.match(r.notice, new RegExp(`Nothing in this trade was marked sold on warframe\\.market\\. Still listed: .*${PARTS[1]}.*Condition Overload`));
+      assert.equal(/Still listed:.*Nekros Prime Set/.test(r.notice), up.length > 0);
+    }
 });
 
 // ---------------------------------------------------------------- not signed in
