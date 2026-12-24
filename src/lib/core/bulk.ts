@@ -97,7 +97,7 @@ export const UNPLACED_PRIME = "MyOrbiter can't place this Prime item (the item c
 /** Why nothing automatic offers a part that isn't Prime and that the item data doesn't say the use of. */
 export const UNKNOWN_PART = "MyOrbiter lists none of these by itself: the item data doesn't say yet what this goes into, so how many to keep isn't known";
 /** Why nothing automatic offers a whole set that is counted without its blueprint. */
-export const SET_NO_BLUEPRINT = "The item data doesn't list this set's blueprint with its parts, so MyOrbiter can't tell whether you have one to spare";
+export const SET_NO_BLUEPRINT = "MyOrbiter counts this set from its other parts, without its blueprint, so it can't tell whether you have a blueprint to spare";
 
 /**
  * Whether a set is counted from parts that leave its blueprint out: the item data lists none, or
@@ -114,7 +114,7 @@ export function setWithoutBlueprint(m: Model, unique: string): boolean {
   return !components.some((c) => (c.name === "Blueprint" || c.name === `${item.name} Blueprint`) && counted.includes(baseId(c.uniqueName)));
 }
 /** The hold on such a set: a listing of yours for it is only lowered to the sets counted as spare. */
-const noBlueprintHold = (cat: "prime" | "gear"): Pick<SellTarget, "hold" | "rule" | "ruleText"> => ({ hold: { why: SET_NO_BLUEPRINT, takeDown: false, lower: true }, rule: `${cat}.unplaced`, ruleText: "No blueprint listed" });
+const noBlueprintHold = (cat: "prime" | "gear"): Pick<SellTarget, "hold" | "rule" | "ruleText"> => ({ hold: { why: SET_NO_BLUEPRINT, takeDown: false, lower: true }, rule: `${cat}.noBlueprint`, ruleText: "Blueprint not counted" });
 
 /** The row a kind of target belongs to when it doesn't say (an older caller's target). */
 const CAT_OF_KIND: Record<BulkKind, SpareCategory> = { set: "prime", part: "prime", mod: "mods", arcane: "arcanes", imprint: "imprints", other: "resources" };

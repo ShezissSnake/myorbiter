@@ -11,7 +11,7 @@ import { test, beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import { market, defaultAdvice, defaultMarketSettings, type MarketSettings } from "../src/lib/backend";
 import { bulkPlan, sellTargets, setWithoutBlueprint, sparesPreview, SET_NO_BLUEPRINT, UNKNOWN_PART, UNPLACED_PRIME, type BulkAction, type BulkContext } from "../src/lib/core/bulk";
-import { cantTellLine, guardListing, spareNow, UNKNOWN_SET_WARNING } from "../src/lib/core/listGuard";
+import { cantTellLine, guardListing, SET_NO_BLUEPRINT_WARNING, spareNow, UNKNOWN_SET_WARNING } from "../src/lib/core/listGuard";
 import { indexItems, type MarketItem, type MyOrder } from "../src/lib/core/market";
 import { buildModel, gearSetParts, type Model } from "../src/lib/core/model";
 import { defaultSellChoices } from "../src/lib/core/spares";
@@ -140,6 +140,7 @@ for (const [how, set] of [["a Prime set", primeSet], ["a weapon set", vandalSet]
       const got = plan(m, set);
       assert.deepEqual(got.map(sent), ["skip"]);
       assert.equal(got[0].why, SET_NO_BLUEPRINT);
+      assert.equal(got[0].ruleText, "Blueprint not counted");
       const tally = sparesPreview({ ...context(m, set), minPrice: 1 }, rulesFor("sets"));
       assert.equal(tally.prime.listings + tally.gear.listings, 0, "nor does its row count one");
       assert.ok(!check(m, set, 1, false).ok);
@@ -159,7 +160,7 @@ for (const [how, set] of [["a Prime set", primeSet], ["a weapon set", vandalSet]
     assert.equal(check(m, set, 1, true).ok, true, why(check(m, set, 1, true)));
     const now = spareNow(context(m, set), set, null, null, []);
     assert.equal(now?.free, 1);
-    assert.ok(cantTellLine(context(m, set), set, 1, now)!.startsWith(SET_NO_BLUEPRINT));
+    assert.equal(cantTellLine(context(m, set), set, 1, now), SET_NO_BLUEPRINT_WARNING);
   });
 }
 

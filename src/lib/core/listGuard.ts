@@ -222,6 +222,8 @@ export function spareNow(c: SpareContext, item: MarketItem, rank: number | null,
   return { free: Math.max(0, free), same, spare: Math.max(0, free + same), across, kept: proven.spare <= 0 ? proven.short : null };
 }
 
+/** Beside "You can spare N", which counts the set's other parts alone. */
+export const SET_NO_BLUEPRINT_WARNING = "The count of sets you can spare leaves out the blueprint: list it only if you hold a blueprint for it and don't need that one yourself.";
 export const UNKNOWN_SET_WARNING = "The item data doesn't say what this set is made of, so MyOrbiter can't tell whether you have a whole one, or need a part of it yourself: list it only if you know you can spare it.";
 
 /**
@@ -235,7 +237,7 @@ export function cantTellLine(c: SpareContext, item: MarketItem, quantity: number
   if (noInventoryRead(m) || !(quantity > 0)) return null;
   if (item.tags?.includes("set") && !item.tags.includes("mod")) {
     if (kindOfItem(m, item) !== "set") return UNKNOWN_SET_WARNING;
-    return item.gameRef && setWithoutBlueprint(m, item.gameRef) ? `${SET_NO_BLUEPRINT}: list it only if you hold its blueprint and don't need it yourself.` : null;
+    return item.gameRef && setWithoutBlueprint(m, item.gameRef) ? SET_NO_BLUEPRINT_WARNING : null;
   }
   return now && quantity === now.free && unplacedPart(c, item) ? `${UNPLACED_PRIME}. This lists every copy counted as spare: keep one back if you still want to build it.` : null;
 }
