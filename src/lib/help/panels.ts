@@ -213,7 +213,7 @@ const ITEM_SHEET: Walkthrough = {
       title: "What it's built from",
       lines: [
         "Each part: In hand, Missing, Building now; a resource, how many held and needed.",
-        "Where it drops: up to four relics, the ones you hold first, with how many.",
+        "Where it drops: up to four relics, any Varzia sells first, then yours.",
         "Its daily median in platinum, and its ducats.",
         "What building it takes now: parts still to get, and each resource held against needed.",
       ],
