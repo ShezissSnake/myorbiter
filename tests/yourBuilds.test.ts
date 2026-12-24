@@ -8,7 +8,7 @@ import { readFileSync } from "node:fs";
 import { buildModel } from "../src/lib/core/model";
 import type { Bundle, CatalogItem, InventoryRow } from "../src/lib/core/types";
 import { CREDIT_BASE, ENDO_BASE, against, creditCost, endoCost, missing, sanitizeBuilds, whereFrom, type Build } from "../src/lib/core/builds";
-import { buildCount, rankCost, yourBuilds } from "../src/lib/core/buildsPage";
+import { buildCount, heldWord, rankCost, yourBuilds } from "../src/lib/core/buildsPage";
 import { demoBuilds } from "../scripts/demo-builds.mjs";
 import { CATALOG, P, build } from "./support/buildsCatalog";
 
@@ -52,7 +52,7 @@ test("a build's Endo and credits: summed per mod, partial when a mod's rarity is
   assert.deepEqual(r.costUnknown, ["Odd Mod"]);
   const cost = rankCost(r, { endo: 50_000, credits: 100_000 })!;
   assert.equal(cost.partial, true);
-  assert.match(cost.text, /Partial: Odd Mod not counted, its rarity not one the rule covers\./);
+  assert.match(cost.note, /^Partial: Odd Mod not counted, its rarity not one the rule covers\./);
 });
 
 test("Endo and credits against what is held: short, enough, or not read", () => {
@@ -61,13 +61,15 @@ test("Endo and credits against what is held: short, enough, or not read", () => 
   assert.deepEqual(against(30_000, null), { need: 30_000, held: null, short: null });
   assert.deepEqual(against(30_000, Number.NaN), { need: 30_000, held: null, short: null });
   const r = { endo: 30_000, credits: 1_449_000, costUnknown: [] };
-  assert.equal(rankCost(r, { endo: 20_000, credits: 8_000_000 })!.text, "Ranking the mods takes 30,000 Endo against 20,000 held: 10,000 short; 1,449,000 credits of 8,000,000 held.");
+  const read = rankCost(r, { endo: 20_000, credits: 8_000_000 })!;
+  assert.deepEqual([read.endo.need, heldWord(read.endo), read.credits.need, heldWord(read.credits), read.note], [30_000, "10,000 short", 1_449_000, "8,000,000 held", ""]);
   assert.equal(rankCost(r, { endo: 182_400, credits: 1_000_000 })!.credits.short, 449_000);
   // Without a read the page says what it can't know, and names no shortfall.
   const unread = rankCost(r, { endo: null, credits: null })!;
   assert.equal(unread.endo.short, null);
-  assert.equal(unread.text, "Ranking the mods takes 30,000 Endo (held not known); 1,449,000 credits (held not known). No inventory read has given your Endo and credits yet, so MyOrbiter can't say what is short.");
-  assert.match(rankCost(r, { endo: 1, credits: null })!.text, /given your credits yet/);
+  assert.deepEqual([heldWord(unread.endo), heldWord(unread.credits)], ["held not known", "held not known"]);
+  assert.equal(unread.note, "No inventory read has given your Endo and credits yet, so MyOrbiter can't say what is short.");
+  assert.match(rankCost(r, { endo: 1, credits: null })!.note, /given your credits yet/);
   // Nothing to rank: no line.
   assert.equal(rankCost({ endo: 0, credits: 0, costUnknown: [] }, { endo: 1, credits: 1 }), null);
 });
