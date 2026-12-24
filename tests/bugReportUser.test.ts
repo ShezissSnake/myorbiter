@@ -492,7 +492,9 @@ test("user names: the privacy page, the dialog and the Guide say what is hidden,
   assert.match(para, /with the name `buyer`, `buyer: Name` becomes `\[user\]: \[player\]`\), and a name of several words is hidden whole wherever it stands whole, an everyday word in it too \(`Deck Name left the Steam Deck` becomes `\[user\] left the Steam Deck`\)\./);
   assert.equal(redact("buyer: Kirovane", { user: ["buyer"] }), "[user]: [player]");
   assert.equal(redact("Deck Orren left the Steam Deck", { user: ["Deck Orren"] }), "[user] left the Steam Deck");
-  assert.match(para, /Not hidden: the name with its accents written in another of Unicode's forms .* or cut short where a log line is cut at its length limit\./);
+  assert.match(para, /Not hidden: the name with its accents written in another of Unicode's forms .* or cut short before it reached the log \(below\)\./);
+  assert.match(para, /the log cuts a line at 2,000 characters and writes `\[cut\]` after it, and a text box takes 512 characters more than the report keeps of it/);
+  assert.match(para, /leaves out the last 256 characters once they are hidden, or only what follows the first mark in them/);
   assert.match(para, /`AppData\\Roaming`, `AppData\\Local`, `AppData\\LocalLow` or `Library\/Application Support`/);
   for (const sub of ["Roaming", "Local", "LocalLow"]) assert.deepEqual(homeNames([`D:\\Profiles\\Talqen\\AppData\\${sub}\\x`]), ["Talqen"], sub);
   const ui = readFileSync("src/lib/ui/BugReport.svelte", "utf8");
