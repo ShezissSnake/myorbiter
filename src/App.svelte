@@ -37,6 +37,7 @@
   import { alreadyTold, closeTold, rewardNotice, type ToldScreen } from "./lib/core/rewardNotice";
   import { writeRetry } from "./lib/core/writeRetry";
   import { LastCopyHiding } from "./lib/lastCopyHiding";
+  import { chatNotice } from "./lib/core/privateChats";
   import { mergeLogged, recordScreen, resolvePicks } from "./lib/core/relicRuns";
   import { dropBuilding, dropCounts, dropRecounted, laterClaims, partialRead, recentDrops, recordRead, sameDrops } from "./lib/core/drops";
   import { drops } from "./lib/drops.svelte";
@@ -2247,7 +2248,7 @@
     });
   });
 
-  // Someone whispered you: one alert per chat per game session.
+  // A private chat opened in game (the log doesn't say who wrote first): one alert per chat per game session.
   $effect(() => {
     const ws = mission?.whispers ?? [];
     const session = mission?.session_start ?? null;
@@ -2259,26 +2260,28 @@
       settings.game.whispersSeen = [...fresh.map((w) => `${session}|${w.name}`), ...settings.game.whispersSeen].slice(0, 300);
       // Opening MyOrbiter mid-session: chats from more than 15 minutes ago aren't news any more.
       const recent = fresh.filter((w) => w.at == null || Date.now() / 1000 - w.at < 15 * 60);
-      // A buyer is on the way: hide your last copies so a second one doesn't come for the same.
+      // It may be a buyer: hide your last copies so a second one doesn't come for the same.
       if (recent.length) void lastCopyHiding.hide(recent.map((w) => w.name));
       if (!settings.notify.whispers || !recent.length) return;
       const listed = mkt.orders.filter((o) => o.visible).length;
       const tail = listed ? `You have ${listed} listing${listed === 1 ? "" : "s"} up on warframe.market` : "Check your chat in game";
       if (recent.length > 1) {
-        tell("whispers", `${recent.length} people whispered you`, [recent.map((w) => w.name).join(", "), tail].join(" · "));
+        const { title, body } = chatNotice(recent.map((w) => w.name), [tail]);
+        tell("whispers", title, body);
         return;
       }
       // One person: who they are on warframe.market, if it answers within a couple of seconds.
       const who = recent[0].name;
       void Promise.race([mkt.user(who).catch(() => undefined), new Promise<undefined>((r) => setTimeout(() => r(undefined), 2500))]).then((u) => {
         const rep = u === null ? "Not on warframe.market" : u ? `${u.reputation} reputation on warframe.market` : "";
-        tell("whispers", `${who} whispered you`, [rep, tail].filter(Boolean).join(" · "));
+        const { title, body } = chatNotice([who], [rep, tail]);
+        tell("whispers", title, body);
       });
     });
   });
 
-  // Last copies hidden while someone whispers you (lastCopy.ts, lastCopyHiding.ts): hidden on the
-  // whisper, shown again once the wait is over and an inventory read taken since still holds the
+  // Last copies hidden when a private chat opens (lastCopy.ts, lastCopyHiding.ts): hidden as it
+  // opens, shown again once the wait is over and an inventory read taken since still holds the
   // copy, unless they sold or the player showed or hid them by hand meanwhile.
   const lastCopyHiding = new LastCopyHiding(mkt, () => settings.market.lastCopy);
   $effect(() => {

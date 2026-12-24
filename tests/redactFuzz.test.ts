@@ -214,6 +214,7 @@ const SECOND_NAME = [
   (a: string, b: string) => `chatted with ${a} for ${b}`,
   (a: string, b: string) => `3 people whispered you: ${a} — ${b}, Tamsel`,
   (a: string, b: string) => `3 people whispered you: ${a}, ${b}, Tamsel`,
+  (a: string, b: string) => `Private chats with ${a}, ${b}, Tamsel`,
 ];
 
 /** Lines each rule reads by an anchor word (a lead, a scheme, a share's or a home's root, a method),
@@ -229,7 +230,7 @@ function anchored(r: Rng, user: string | null = null): string {
     ...SECOND_NAME.map((l) => l(P(), P())),
     `buyer: ${P()}`, `"seller": "${P()}"`, `partner=${P()}`, `username: ${P()}`, `ingame_name: ${P()}`, `player: ${P()}`,
     `sold Ash Prime Set to ${P()}`, `bought Ash Prime Set from ${P()}`, `traded with ${P()}`, `gave Ash Prime Set to ${P()}`, `trading Ash Prime Set with ${P()}`, `invited by ${P()}`, `whispering with ${P()}`, `chatted with ${P()}`, `+rep to ${P()}`,
-    `${P()} whispered you`, `${P()} messaged you`, `3 people whispered you: ${P()}, ${P()}, ${P()}`, `Ash Prime Set: 20p from ${P()}`, `Couldnt give ${P()} +rep`,
+    `${P()} whispered you`, `${P()} messaged you`, `3 people whispered you: ${P()}, ${P()}, ${P()}`, `Private chat with ${P()}`, `Private chats with ${P()}, ${P()}: hid 2`, `Ash Prime Set: 20p from ${P()}`, `Couldnt give ${P()} +rep`,
     `/tell ${P()} hi`, `/w ${P()} hi`, `/whisper ${P()} hi`, `/invite ${P()}`, `/r ${P()} ok`, `/t ${P()} ok`,
     `https://warframe.market/profile/${P()}`, `https://warframe.market/orders/user/${P()}`, `/reviews/${P()}`, `/review/${P()}`, `/chats/with/${P()}`, `/users/${P()}`,
     `siteChat: ${P()} messaged you on warframe.market (${P()}: ${F()} hi)`,

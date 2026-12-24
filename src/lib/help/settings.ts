@@ -290,10 +290,10 @@ const SETTINGS_TRADES: Walkthrough = {
     {
       title: "Last copies, and selling rules",
       lines: [
-        "Hide last copies (off to start): any whisper hides each listing you have one copy of.",
+        "Hide last copies (off to start): a private chat hides listings you have one copy of.",
         "Selling rules live on Sell spares: sets, veiled rivens, minimum prices.",
         `Hidden for minutes (start ${DEFAULT_HIDE_MINUTES}, 1 to ${MAX_HIDE_MINUTES}); back if newer reads have it.`,
-        "A later whisper doesn't lengthen the wait; showing or hiding one ends its wait.",
+        "A later chat doesn't lengthen the wait; showing or hiding one ends its wait.",
       ],
       shot: {
         open: "settings",

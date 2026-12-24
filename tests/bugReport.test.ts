@@ -444,7 +444,7 @@ const shownMore = (line: string) => {
 test("names and chats: no word the names step hides shows, whatever paths the line holds", () => {
   const lines: string[] = [];
   // Every rule's anchor, a name (none, one letter, a list), a mark, a root and what follows it.
-  const anchors = ["traded with ", "sold Ash to ", "Ash Prime Set: 20p from ", "deals: Cheap (Ash Prime Set: 20p from ", "Spares plan (2 spare; cheapest in game: ", "sold Ash: 20p from ", "buyer: ", "\"partner\": \"", "3 people whispered you: ", "3 people whispered you: Kestrel, ", "3 people whispered you (", "/w ", "see https://warframe.market/profile/", "see /profile/"];
+  const anchors = ["traded with ", "sold Ash to ", "Ash Prime Set: 20p from ", "deals: Cheap (Ash Prime Set: 20p from ", "Spares plan (2 spare; cheapest in game: ", "sold Ash: 20p from ", "buyer: ", "\"partner\": \"", "3 people whispered you: ", "3 people whispered you: Kestrel, ", "3 people whispered you (", "Private chat with ", "Private chats with ", "Private chats with Kestrel, ", "/w ", "see https://warframe.market/profile/", "see /profile/"];
   const names = ["", "Vexmora", "X", "Vexmora, X", "Bb"];
   const marks = ["", ".", ",", "-", " ", "="];
   const roots = ["smb://", "file://", "file:///", "SMB://", "M:\\", "M:/", "//", "\\\\", "~/", "~Talqen/", "$HOME/", "${HOME}/", "%USERPROFILE%\\", "/"];
@@ -456,7 +456,7 @@ test("names and chats: no word the names step hides shows, whatever paths the li
   for (const a of ["see https://warframe.market/profile/", "see /profile/", "/chat/with/"]) for (const n of ["", "Vexmora", "X"]) for (const m of ["", ",", "="]) for (const c of ["G:\\,", "G:\\,H:\\,", "G:\\,H:\\,K:\\,", "G:\\,~/,", "$HOME/,G:\\,"]) for (const r of roots) for (const f of [...after, "x"]) lines.push(a + n + m + c + r + f);
   // A second name later on the line, at every distance the "sold … to" rule can reach.
   const fill = " and then the game closed twice before it came back, and then once more after that";
-  for (const a of ["3 people whispered you: Aa, ", "sold Ash: 20p from ", "traded with ", "sold Ash to "]) for (const n of ["", "Bb", "X"]) for (const m of ["", "."]) for (const r of ["smb://", "file:///", "M:/"]) for (let i = 0; i <= fill.length; i++) lines.push(`${a}${n}${m}${r}h/x.log,${fill.slice(0, i)} to Kestrel`);
+  for (const a of ["3 people whispered you: Aa, ", "Private chats with Aa, ", "sold Ash: 20p from ", "traded with ", "sold Ash to "]) for (const n of ["", "Bb", "X"]) for (const m of ["", "."]) for (const r of ["smb://", "file:///", "M:/"]) for (let i = 0; i <= fill.length; i++) lines.push(`${a}${n}${m}${r}h/x.log,${fill.slice(0, i)} to Kestrel`);
   // Each of these showed a name or a user name main hides, in an earlier version of this branch.
   for (const line of [
     "see https://warframe.market/profile/Vexmora,G:\\,H:\\,K:\\,M:/x",
@@ -720,6 +720,8 @@ const CUT_VALUES: [string, RegExp][] = [
   ["203.0.113.77", /203/],
   ["/home/Orren Taskwell/x", /Orren|Taskwell/],
   ["Kestrel whispered you", /Kestrel/],
+  ["Private chat with Kestrel", /Kes/],
+  ["Private chats with Kestrel, Bryn_2", /Kes|Bry/],
   // This computer's user name inside an address: hidden on its own once the cut spoils the address.
   ["orren.taskwell@example.com", /orren|taskwell/i],
 ];

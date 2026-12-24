@@ -135,9 +135,9 @@ test("Use defaults on a run again: what was on is said and logged, as leaving th
   assert.deepEqual(off, ["autoCheck", "auto", "lastCopy"]);
   const w = defaultsNotice(off)!;
   assert.equal(w.title, "Automatic actions switched off");
-  assert.match(w.body, /^Use defaults in the setup switched off Check automatically, Apply automatically and Hide last copies while someone whispers you\. They stay off until you turn them on again: on Orders, under the Auto line when you're signed in, or in Settings, Trades, where /);
+  assert.match(w.body, /^Use defaults in the setup switched off Check automatically, Apply automatically and Hide last copies when a private chat opens\. They stay off until you turn them on again: on Orders, under the Auto line when you're signed in, or in Settings, Trades, where /);
   for (const k of off) assert.ok(w.body.includes(AUTO_LABEL[k].settings), k);
-  assert.equal(w.line, 'setup run again: Use defaults on "Automatic actions"; switched off: Check automatically, Apply automatically, Hide last copies while someone whispers you');
+  assert.equal(w.line, 'setup run again: Use defaults on "Automatic actions"; switched off: Check automatically, Apply automatically, Hide last copies when a private chat opens');
   assert.equal(defaultsNotice(["autoRep"])!.title, "Automatic action switched off");
   // Settings' own labels, so each name is found where it is said to be.
   const sheet = src("src/lib/SettingsSheet.svelte");

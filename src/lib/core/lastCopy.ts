@@ -1,7 +1,7 @@
-// While a buyer is whispering you, your last copy of something shouldn't draw a second buyer.
+// While a buyer is writing to you, your last copy of something shouldn't draw a second buyer.
 //
-// The game log says someone whispered you, and who, but not what they want, so on any new whisper
-// every listing down to its last copy is hidden from warframe.market. Each comes back after a while
+// The game log says a private chat opened, and with whom, but not who wrote first or what about, so
+// on any new one every listing down to its last copy is hidden from warframe.market. Each comes back after a while
 // unless it sold in the meantime (the sale closes the listing) or the player showed or hid it by
 // hand since (the player's last word wins: it leaves the list). A copy can also sell in game without
 // warframe.market hearing of it (Mark sales sold off), so a listing comes back only once an
