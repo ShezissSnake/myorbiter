@@ -1,6 +1,6 @@
 // Trades read from EE.log, turned into sales: you gave items and got only platinum back. Each item
 // is matched to your warframe.market listing for it, so MyOrbiter can mark that listing sold.
-import { findItem, type MarketIndex, type MarketItem, type MyOrder } from "./market";
+import { findItem, hasStars, type MarketIndex, type MarketItem, type MyOrder } from "./market";
 import { MAX_INVENTORY_AGE_MS } from "./listGuard";
 import { baseId, eraOfName, gearSetParts, type Model } from "./model";
 import { imprintSale, type ImprintNaming, type ImprintRaw } from "./imprints";
@@ -41,8 +41,10 @@ export interface TradeSale {
    * A riven named by its kind alone, with a veiled one of that kind listed, that isn't surely the
    * copy listed. No listing is closed, and the player is told. "ranked": the log gives it a rank,
    * which no veiled one's listing has, so Sold on the listing wouldn't take it for this sale.
+   * "sculpture": an Ayatan sculpture you list, with no listing that is surely the one sold: the log
+   * doesn't say whether stars were in it.
    */
-  unsure?: "variant" | "ranked";
+  unsure?: "variant" | "ranked" | "sculpture";
 }
 
 /** The market's imprints and the inventory's imprint rows, for `imprintSaleName`. */
@@ -91,17 +93,22 @@ export function salesFromTrade(t: Trade, orders: MyOrder[], index: MarketIndex, 
     const extra = share - s.platinumEach * s.count;
     if (extra > 0) s.extra = extra;
   });
+  const sculpture = (s: TradeSale) => !s.riven && !s.order && !!findItem(index, s.name, null)?.tags?.includes("ayatan_sculpture") && listed(s.name);
   // Paid far from the listings' prices (under half, over double): likely another copy than the
   // one listed (an unranked mod for your maxed listing), so the listings are left alone. Only
-  // when every item was listed: otherwise the platinum was shared out evenly, not by price.
-  if (sales.every((s) => s.order)) {
-    const asked = sales.reduce((n, s) => n + s.order!.platinum * s.count, 0);
-    if (t.platinum_received * 2 < asked || t.platinum_received > asked * 2) for (const s of sales) s.order = null;
+  // when every item was listed: otherwise the platinum was shared out evenly, not by price. A
+  // listed sculpture that can't be told apart has no known price: beside one, the others are still
+  // left alone when they alone ask over twice what was paid; a trade paid too much can't be seen.
+  if (sales.every((s) => s.order || sculpture(s))) {
+    const asked = sales.reduce((n, s) => n + (s.order?.platinum ?? 0) * s.count, 0);
+    if (t.platinum_received * 2 < asked || (sales.every((s) => s.order) && t.platinum_received > asked * 2)) for (const s of sales) s.order = null;
   }
   for (const s of sales) {
     if (s.riven || s.order) continue;
     if (isVeiledRiven(s.name)) {
       if (listed(s.name)) s.unsure = "variant";
+    } else if (sculpture(s)) {
+      s.unsure = "sculpture";
     } else if (isRivenKind(s.name) && s.rank && listed(tradedName(s.name))) s.unsure = "ranked";
   }
   return sales;
@@ -179,9 +186,13 @@ export function splitRefinement(name: string): { name: string; subtype: string |
  * prices): the one whose price is exactly what a copy went for (`paidEach`, known only when the
  * trade was this item alone). Paid a price none of them asks, or not known: none, and the
  * listings stay as they are. Several at one price are the same offer: the first is closed.
+ *
+ * An Ayatan sculpture with stars in is listed under the empty one's item, and the log doesn't say
+ * which was traded: with a listing with stars, none is closed, whatever was paid.
  */
 export function listingFor(it: MarketItem, rank: number | null, subtype: string | null, orders: MyOrder[], paidEach: number | null = null): MyOrder | null {
   let mine = orders.filter((o) => o.itemId === it.id && o.type === "sell");
+  if (mine.some(hasStars)) return null;
   if (it.maxRank != null) {
     // The log shows an arcane's rank as pips: an unranked one has none, so no rank means rank 0.
     const r = rank ?? (it.tags?.includes("arcane_enhancement") ? 0 : null);
@@ -367,7 +378,7 @@ export async function markTrades(trades: Trade[], session: number | null, io: Tr
             // Whole platinum each, adding up to the line's share (linePriced): the first carries the marking.
             const priced = linePriced(sale, s.extra);
             io.setSales([...priced, ...io.sales()].slice(0, 2000));
-            lines.push({ name: s.name, rank: s.rank, count: s.count, outcome: s.riven ? "riven" : s.unsure === "ranked" ? "unsure ranked" : s.unsure ? "unsure" : "not listed" });
+            lines.push({ name: s.name, rank: s.rank, count: s.count, outcome: s.riven ? "riven" : s.unsure === "ranked" ? "unsure ranked" : s.unsure === "sculpture" ? "unsure sculpture" : s.unsure ? "unsure" : "not listed" });
             if (s.order) toMark.push({ line: lines.length - 1, s, left: placed.left, at, logged: priced[0] });
             else done++;
           }
@@ -411,7 +422,7 @@ export async function markTrades(trades: Trade[], session: number | null, io: Tr
         // Which listing this lowered, and the copies it couldn't mark: a Sold click soon after asks first.
         const sale = tradeLineSale({ at, name: s.name, rank: s.rank, subtype: s.subtype, left, platinumEach: s.platinumEach, key, order, marked: marked?.quantity ?? 0, now: io.now(), ...(unclear ? { unclear: { from, at: sentAt } } : {}) });
         io.setSales(withMarking(io.sales(), m.logged, sale));
-        lines![m.line] = { name: s.name, rank: s.rank, count: s.count, outcome: order ? (marked ? "marked" : unclear ? "unclear" : "still listed") : "not listed" };
+        lines![m.line] = { name: s.name, rank: s.rank, count: s.count, outcome: order ? (marked ? "marked" : unclear ? "unclear" : "still listed") : "not listed", ...(marked && marked.quantity < left ? { short: { marked: marked.quantity, of: left } } : {}) };
         done++;
       }
       io.outcome(key, lines);

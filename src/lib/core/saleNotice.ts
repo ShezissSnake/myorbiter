@@ -10,12 +10,15 @@ import type { Trade, TradeItem } from "./types";
  * "unsure": the log doesn't say which riven was traded, so no listing was marked (TradeSale.unsure).
  * "unsure ranked": the same, for one with a rank: Sold on a veiled one's listing wouldn't ask
  * whether it is this sale and would log it again, so the player is sent to Remove instead.
+ * "unsure sculpture": an Ayatan sculpture is listed, but which one was traded isn't sure.
  */
-export type SaleOutcome = "marked" | "still listed" | "unclear" | "left" | "not listed" | "unsure" | "unsure ranked" | "hand" | "riven";
+export type SaleOutcome = "marked" | "still listed" | "unclear" | "left" | "not listed" | "unsure" | "unsure ranked" | "unsure sculpture" | "hand" | "riven";
 
 /** One line of a sale: an item (a whole set when the trade was one), with what became of its listing. */
 export interface SoldLine extends TradeItem {
   outcome?: SaleOutcome;
+  /** "marked", but its listing held fewer than the `of` copies to mark (those not logged by hand before): `marked` of them. */
+  short?: { marked: number; of: number };
 }
 
 /** A sale: items out, only platinum in. Buying (platinum out), swaps and gifts aren't. */
@@ -46,6 +49,7 @@ const outcomeLine = (o: SaleOutcome, many: boolean) =>
     "not listed": `Logged; ${many ? "they weren't" : "it wasn't"} listed on warframe.market.`,
     unsure: "Logged, but not marked sold on warframe.market: the game's log doesn't say for sure which riven it was. If it was one of your listings, Sold on it in Orders in the next ten minutes asks whether it is this sale. After that, lower or remove the listing instead: Sold would log the sale a second time.",
     "unsure ranked": "Logged, but not marked sold on warframe.market: the game's log gives it a rank, and a veiled riven has none. If it was the veiled one you list, lower or remove that listing in Orders. Sold there would log it a second time.",
+    "unsure sculpture": `Logged, but not marked sold on warframe.market: the game's log doesn't say whether ${many ? "these sculptures" : "this sculpture"} had stars in, so MyOrbiter can't be sure which listing it was. If it was one of yours, Sold on it in Orders in the next ten minutes asks whether it is this sale. After that, lower or remove the listing instead: Sold would log the sale a second time.`,
     hand: "Already in your sales log.",
     riven: `Logged. A riven's auction on warframe.market is looked at on its own: if one fits, a notification says what became of it.`,
   })[o];
@@ -57,9 +61,20 @@ const OUTCOME_WORD: Record<SaleOutcome, string> = {
   "not listed": "not listed",
   unsure: "not marked sold: not sure which",
   "unsure ranked": "not marked sold: it has a rank, a veiled riven has none",
+  "unsure sculpture": "not marked sold: not sure which",
   hand: "logged by hand",
   riven: "riven, its auction looked at on its own",
 };
+
+/** The second line of a one-item sale whose listing held fewer copies than were sold. */
+function shortLine(count: number, { marked, of }: { marked: number; of: number }): string {
+  const rest = of - marked;
+  const hand = count - of;
+  return (
+    `${marked} of ${of} marked sold on warframe.market: the listing held no more. All ${count} are in your sales log${hand > 0 ? `, ${hand} of them from before` : ""}.` +
+    ` If you have another listing of it, Sold there in Orders in the next ten minutes asks about the ${rest === 1 ? "one" : rest} not marked. After that, lower that listing instead: Sold would log the sale a second time.`
+  );
+}
 
 /**
  * The words of a sale's notification. `lines`: the items as MyOrbiter logged them, with what became
@@ -75,10 +90,11 @@ export function saleNotice(t: Trade, lines: SoldLine[] | null = null, partnerUnr
   const copies = items.reduce((n, x) => n + x.count, 0);
   const title = items.length === 1 ? `You sold ${soldName(items[0])} to ${t.partner} for ${plat}` : `You sold ${copies} items to ${t.partner} for ${plat}`;
   const outcomes = [...new Set(items.map((x) => x.outcome))];
-  const one = outcomes.length === 1 ? outcomes[0] : undefined;
+  // Several items, one of them marked in part: each says what became of it.
+  const one = outcomes.length === 1 && (items.length === 1 || !items.some((x) => x.short)) ? outcomes[0] : undefined;
   const body: string[] = [];
-  if (items.length > 1) for (const x of items) body.push(`${soldName(x)}${!one && x.outcome ? ` (${OUTCOME_WORD[x.outcome]})` : ""}`);
-  if (one) body.push(outcomeLine(one, items.length > 1));
+  if (items.length > 1) for (const x of items) body.push(`${soldName(x)}${!one && x.outcome ? ` (${x.short ? `${x.short.marked} of ${x.short.of} marked sold` : OUTCOME_WORD[x.outcome]})` : ""}`);
+  if (one) body.push(items.length === 1 && items[0].short ? shortLine(items[0].count, items[0].short) : outcomeLine(one, items.length > 1));
   if (partnerUnread) body.push(`Couldn't check whether ${t.partner} is on warframe.market, so no +rep here (see Stats).`);
   return { title, body: body.join("\n") };
 }
