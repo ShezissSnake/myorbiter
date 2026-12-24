@@ -56,9 +56,9 @@ export interface SpareRow {
   /** Relics: the rules that keep every copy back, the one `why` names first (see RelicHold). Empty when it can go. */
   relicHold?: RelicHold[];
   /**
-   * Copies of a Prime blueprint under a path the item catalog doesn't place are in the count: what
-   * needs them can't be told, so `spare` may hold the copy kept to build its item. By hand they go
-   * as counted; nothing automatic offers them (bulk.ts, unplacedBlueprint).
+   * Copies of a Prime blueprint or part under a path the item catalog doesn't place are in the
+   * count: what needs them can't be told, so `spare` may hold the copy kept to build its item. By
+   * hand they go as counted; nothing automatic offers them (bulk.ts, unplacedPart).
    */
   unplaced?: true;
 }
@@ -83,21 +83,29 @@ export function placedByPath(m: Model, ref: string): boolean {
 /** Whether a market item is a Prime one: by its tags, or its name. */
 export const saysPrime = (it: Pick<MarketItem, "name" | "tags">) => !!it.tags?.includes("prime") || /\bPrime\b/.test(it.name);
 
+/** Whether a market item is something an item is built from: a blueprint or a part, by its tags, or its name. */
+export const saysPart = (it: Pick<MarketItem, "name" | "tags">) => !!it.tags?.includes("blueprint") || !!it.tags?.includes("component") || / Blueprint$/.test(it.name);
+
 /**
- * Whether the catalog places a blueprint's path: an item's path + "Blueprint", a component, or the
- * blueprint of one (as spareRows reads what needs it).
+ * Whether what needs a blueprint or part held under a path can be told from the catalog, as
+ * spareRows reads it: a component, or the blueprint of one. An item's own blueprint (its path +
+ * "Blueprint") only when the catalog lists it as a component: with the item alone listed nothing
+ * says a copy is kept to build it, even when another item takes the built one (that is a need for
+ * the item, not for its blueprint). Stricter than placedByPath, which the checks by hand read.
  */
-export function blueprintPlaced(m: Model, path: string): boolean {
+export function partPlaced(m: Model, path: string): boolean {
   const parts = componentPathsOf(m);
+  if (parts.has(path) || m.catalogByUnique.has(path)) return true;
   const stem = path.replace(/Blueprint$/, "");
-  return placedByPath(m, path) || parts.has(stem) || parts.has(`${stem}Component`);
+  if (m.catalogByUnique.get(stem)?.masterable) return false;
+  return parts.has(stem) || parts.has(`${stem}Component`);
 }
 
-/** The names TennoScope gives what is held under a path blueprintPlaced doesn't place. By name, as inventoryRows makes one row of every path with a name. */
+/** The names TennoScope gives what is held under a path partPlaced doesn't place. By name, as inventoryRows makes one row of every path with a name. */
 function unplacedNames(m: Model): Set<string> {
   const out = new Set<string>();
   for (const [path, rows] of m.inventoryByBase) {
-    if (blueprintPlaced(m, path)) continue;
+    if (partPlaced(m, path)) continue;
     for (const r of rows) if (r.quantity > 0) out.add(r.name);
   }
   return out;
@@ -625,7 +633,7 @@ function spareRowsFresh(m: Model, index: MarketIndex | null = null, sell: SellCh
     let odd = false;
     if ((r.kind === "blueprint" || r.kind === "resource") && unplaced.has(r.name)) {
       const it: Pick<MarketItem, "name" | "tags"> = (index && findItem(index, name, r.unique)) ?? { name, tags: [] };
-      odd = saysPrime(it) && (r.kind === "blueprint" || !!it.tags?.includes("blueprint") || / Blueprint$/.test(it.name));
+      odd = saysPrime(it) && (r.kind === "blueprint" || saysPart(it));
     }
     const counted = spareEach === undefined ? price : spareEach;
     if (!why) why = spare === r.quantity ? "Nothing keeps it" : "";

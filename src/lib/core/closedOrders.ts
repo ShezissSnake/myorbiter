@@ -3,6 +3,7 @@
 // in sales from before MyOrbiter logged them, and ones you marked sold on the website.
 import type { Sale } from "../backend";
 import { saleName } from "./sameSale";
+import { tradedName } from "./tradedName";
 
 /** One closed order, as src-tauri/src/market.rs `ClosedOrder` reads it. */
 export interface ClosedOrder {
@@ -83,7 +84,7 @@ export function importClosed(sales: Sale[], closed: ClosedOrder[], setParts: (se
     for (const f of exact ? fresh : left) {
       const { c, at } = f;
       const same = out
-        .filter((s) => !s.wfm && s.item.toLowerCase() === c.name.toLowerCase() && (c.rank == null || s.rank == null || s.rank === c.rank) && Math.abs(s.at - at) < SAME_SALE_MS && (!exact || s.quantity === Math.max(1, c.quantity)))
+        .filter((s) => !s.wfm && tradedName(s.item, s.rank).toLowerCase() === c.name.toLowerCase() && (c.rank == null || s.rank == null || s.rank === c.rank) && Math.abs(s.at - at) < SAME_SALE_MS && (!exact || s.quantity === Math.max(1, c.quantity)))
         .sort((a, b) => Math.abs(a.at - at) - Math.abs(b.at - at))[0];
       const name = saleName(c.name);
       const set = same || exact || c.rank != null ? null : out
