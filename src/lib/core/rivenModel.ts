@@ -129,7 +129,7 @@ export function cheap60(prices: (number | null)[]): number | null {
 }
 
 /** A riven's max rank. */
-const MAX_RANK = 8;
+export const MAX_RANK = 8;
 /** How many times bigger a stat is at max rank than at `rank` (a stat grows with rank + 1); 1 for a rank no riven has. */
 const toMax = (rank: number) => (rank >= 0 && rank < MAX_RANK ? (MAX_RANK + 1) / (rank + 1) : 1);
 

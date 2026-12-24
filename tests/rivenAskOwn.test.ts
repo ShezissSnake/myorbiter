@@ -5,7 +5,7 @@ import "./support/runes";
 import { test, beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import { market } from "../src/lib/backend";
-import { checkOthers, listedFigures, rivenAsk, sellNote } from "../src/lib/core/rivenAsk";
+import { checkOthers, listedFigures, rivenAsk, sellHint, sellNote } from "../src/lib/core/rivenAsk";
 import { packPrices, unpackPrices, type RivenAuction } from "../src/lib/core/rivens";
 
 globalThis.fetch = (() => {
@@ -29,12 +29,12 @@ function said(listed: RivenAuction[]): string {
   const out: (string | null | undefined)[] = [];
   for (const e of [est, null]) {
     const a = rivenAsk(e, c, 2);
-    out.push(a.basis, a.apart, sellNote(5000, { ...a, apart: null }, c, 2));
+    out.push(a.basis, a.apart, sellNote(5000, { ...a, apart: null }, c, 2), sellHint(e, c, 0));
   }
   for (const f of listedFigures("Hek", c, c, 2)) out.push(f.label, f.none, f.how);
   return out.filter(Boolean).join(" | ");
 }
-const OTHERS = /\bothers?\b|nobody else/i;
+const OTHERS = /\bothers?\b|nobody else|than yours/i;
 const lists = [[listing("mine", 480)], [listing("mine", 480), listing("a", 500), listing("b", 520)]];
 
 test("read and among the listings: left out, and the rest are others'", async () => {
@@ -44,6 +44,8 @@ test("read and among the listings: left out, and the rest are others'", async ()
   assert.match(said(lists[0]), /no others/);
   assert.match(said(lists[1]), /the cheapest others with/i);
   assert.match(said(lists[1].slice(0, 2)), /the only other one with/i);
+  assert.match(said(lists[1]), /Any other Hek riven, cheapest listed/);
+  assert.match(said(lists[1]), /the dearer of the two others/);
 });
 
 test("prices kept from before a restart have no ids: the player's own may be among them, so none are called others'", async () => {
@@ -54,6 +56,7 @@ test("prices kept from before a restart have no ids: the player's own may be amo
     assert.equal(checkOthers(kept, own()).count, l.length, "still counted");
     assert.doesNotMatch(said(kept), OTHERS);
   }
+  assert.match(said(unpackPrices(packPrices(lists[1]))), /Any Hek riven, cheapest listed/);
   assert.match(said(unpackPrices(packPrices(lists[0]))), /Far apart: the estimate is 200p, but the only one with the same two best stats asks 480p/);
 });
 
