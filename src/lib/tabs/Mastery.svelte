@@ -228,15 +228,15 @@
   <p class="fullhow"><Effort acq={r.acq} /> <span>{r.acq.how}{#if r.acq.players}<span class="players">{r.acq.players}</span>{/if}</span></p>
   {#if !r.acq.available}<p class="small cant">{r.acq.tradeOnly ? "Vaulted, and some of what's missing drops from no relic you can farm or hold: only from other players right now." : "Can't be obtained right now."}</p>{/if}
   {#if r.missingParts.length}
-    <p class="small dim legend">Relics that drop each missing part; yours first, vaulted ones dashed.</p>
+    <p class="small dim legend">Relics that drop each missing part; the one Varzia sells first, then yours, vaulted ones dashed.</p>
     <div class="missing">
       {#each r.missingParts as p (p.name)}
         <div class="mp">
           <div class="mp-head"><Thumb file={model.imageOf(p.name)} name={p.name} size={24} /><strong>{p.name}</strong> <Avail v={p.availability} /> <P v={model.price(p.name)} /></div>
           <div class="relics">
             {#each p.sources.slice(0, 10) as s (s.base)}
-              <span class="relic" class:have={s.owned > 0} class:vaulted={s.vaulted && !s.resurgence} use:info={s.base}>
-                {s.base}<small>{s.rarity}</small>{#if s.owned}<em>you have {s.owned}</em>{/if}{#if s.vaulted && !s.resurgence}<i>vaulted</i>{/if}
+              <span class="relic" class:have={s.owned > 0} class:vaulted={s.kind === "vaulted"} use:info={s.base}>
+                {s.base}<small>{s.rarity}</small>{#if s.owned}<em>you have {s.owned}</em>{/if}{#if s.varzia}<i>Varzia</i>{:else if s.kind === "vaulted"}<i>vaulted</i>{/if}
               </span>
             {/each}
             {#if p.sources.length > 10}<span class="dim small">+{p.sources.length - 10} more</span>{/if}
