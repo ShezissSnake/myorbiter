@@ -279,10 +279,11 @@
               </span>
             {/if}
             {#if listed === s.key && offers.length}
-              <ul class="offers" id="{uid}-list" role="listbox" aria-label="Names that fit {s.label}" use:inView>
+              <!-- A press in the list, its scrollbar included, leaves the cursor in the field. -->
+              <ul class="offers" id="{uid}-list" role="listbox" aria-label="Names that fit {s.label}" use:inView onmousedown={(e) => e.preventDefault()}>
                 {#each offers as n, i (n)}
                   <!-- svelte-ignore a11y_click_events_have_key_events -->
-                  <li id="{uid}-o{i}" role="option" aria-selected={i === marked} class:at={i === marked} onmousedown={(e) => e.preventDefault()} onclick={() => take(s, n)} onmousemove={() => (marked = i)}><span class="on">{n}</span>{#if usedIn.has(n)}<span class="used">In {usedIn.get(n)}</span>{/if}</li>
+                  <li id="{uid}-o{i}" role="option" aria-selected={i === marked} class:at={i === marked} onclick={() => take(s, n)} onmousemove={() => (marked = i)}><span class="on">{n}</span>{#if usedIn.has(n)}<span class="used">In {usedIn.get(n)}</span>{/if}</li>
                 {/each}
               </ul>
             {/if}
@@ -314,7 +315,7 @@
           <input class="tagin" bind:value={tagText} placeholder="Other tags, by commas" aria-label="Other tags" title="Any other tag: type it and press Enter (commas between several)" onkeydown={(e) => e.key === "Enter" && (e.preventDefault(), addTyped())} onblur={addTyped} />
         </div></div>{/if}
         <button type="button" class="foldb" aria-expanded={noteOpen} title={noteOpen ? "Fold the note" : "Anything to remember about it"} onclick={() => (noteOpen = !noteOpen)}><span class="register">Note</span><span class="has">{note.trim() || "None"}</span><span class="chev" aria-hidden="true">▾</span></button>
-        {#if noteOpen}<div transition:reveal onintroend={unfolded}><textarea bind:value={note} rows="2" placeholder="Optional" aria-label="Note" title="Anything to remember about it"></textarea></div>{/if}
+        {#if noteOpen}<div transition:reveal onintroend={unfolded}><div><textarea bind:value={note} rows="2" placeholder="Optional" aria-label="Note" title="Anything to remember about it"></textarea></div></div>{/if}
       </div>
       <div class="pv"><ModGrid {model} build={draft} {tier} left={out} /><p class="dim small">{tier.reasons[0]}</p></div>
     </div>
