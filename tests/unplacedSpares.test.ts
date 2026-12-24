@@ -11,7 +11,7 @@ import { test, beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import { market, defaultAdvice, defaultMarketSettings, type MarketSettings } from "../src/lib/backend";
 import { bulkPlan, sellTargets, setWithoutBlueprint, sparesPreview, SET_NO_BLUEPRINT, UNKNOWN_PART, UNPLACED_PRIME, type BulkAction, type BulkContext } from "../src/lib/core/bulk";
-import { cantTellLine, guardListing, SET_NO_BLUEPRINT_WARNING, SET_NO_RULE_WARNING, SET_NO_RULE_COUNTED_WARNING, spareNow } from "../src/lib/core/listGuard";
+import { cantTellLine, guardListing, raiseLine, SET_NO_BLUEPRINT_WARNING, SET_NO_RULE_WARNING, SET_NO_RULE_COUNTED_WARNING, spareNow } from "../src/lib/core/listGuard";
 import { indexItems, type MarketItem, type MyOrder } from "../src/lib/core/market";
 import { buildModel, gearSetParts, type Model } from "../src/lib/core/model";
 import { readyToList } from "../src/lib/core/readyToList";
@@ -256,6 +256,24 @@ test("the last copy of a Prime part the item data can't place goes by hand, and 
   assert.match(line(3) ?? "", /can.t place this Prime item.*every copy counted as spare/);
   assert.match(line(1, [listing(primeGrip, 2)]) ?? "", /can.t place this Prime item/, "the others listed already");
   assert.equal(cantTellLine(context(m, grip), grip, 1, null), null);
+});
+
+test("Orders: a listing raised or shown again by hand asks first where the form warns, and not where the check refuses it anyway", () => {
+  // The listing itself is left out of the count, as the last check leaves it out: the copies are the listing's whole number.
+  const ask = (m: Model, it: MarketItem, quantity: number) => raiseLine(context(m, it), it, quantity, spareNow(context(m, it), it, null, null, []));
+  const noBlueprint = parts(vandalSet, 2, "missing", 0, [built(vandalSet)]);
+  assert.equal(ask(noBlueprint, vandalSet, 2), SET_NO_BLUEPRINT_WARNING);
+  assert.equal(check(noBlueprint, vandalSet, 2, true).ok, true, "and goes once it is answered");
+  assert.equal(ask(noBlueprint, vandalSet, 3), null, "more than the check lets go: it says why itself");
+  assert.equal(check(noBlueprint, vandalSet, 3, true).ok, false);
+  assert.equal(ask(parts(vandalSet, 2, "listed", 2, [built(vandalSet)]), vandalSet, 2), null, "its blueprint is counted");
+  const unplaced = model([inv(primeGrip.gameRef!, primeGrip.name, "resource", 3)]);
+  assert.equal(ask(unplaced, primeGrip, 2), null, "one is left");
+  assert.match(ask(unplaced, primeGrip, 3) ?? "", /can.t place this Prime item/);
+  // No count of spare sets is shown on the row, so the words don't speak of one.
+  const e = entry(PRIME, "Sample Prime", "listed");
+  const bare = { ...e, components: e.components.map(({ uniqueName, name, itemCount }) => ({ uniqueName, name, itemCount })) };
+  assert.equal(ask(model(bare.components.map((x) => inv(x.uniqueName, `Sample Prime ${x.name}`, "prime_part", 1)), [bare]), primeSet, 1), SET_NO_RULE_WARNING);
 });
 
 // ------------------------------------------------------------------ the store, over a stand-in market

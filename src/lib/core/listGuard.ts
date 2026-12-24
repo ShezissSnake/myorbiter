@@ -42,8 +42,9 @@ export const KEEP_UNCHECKED_WARNING = "MyOrbiter hasn't read your inventory yet,
 
 /**
  * A change on Orders that offers more copies than the listing does now: a quantity raised, or a
- * hidden listing shown again. The last check holds such a change, and before the first read in
- * Full mode (keepUnchecked) Orders asks first with KEEP_UNCHECKED_WARNING.
+ * hidden listing shown again. The last check holds such a change. Orders asks first with
+ * KEEP_UNCHECKED_WARNING before the first read in Full mode (keepUnchecked), and with raiseLine's
+ * words when the keep rules can't judge the copies.
  */
 export const offersMore = (o: { quantity: number; visible: boolean }, change: { quantity?: number; visible?: boolean }) =>
   (change.quantity != null && change.quantity > o.quantity) || (change.visible === true && !o.visible);
@@ -245,6 +246,18 @@ export function cantTellLine(c: SpareContext, item: MarketItem, quantity: number
     return item.gameRef && setWithoutBlueprint(m, item.gameRef) ? SET_NO_BLUEPRINT_WARNING : null;
   }
   return now && quantity === now.free && unplacedPart(c, item) ? "MyOrbiter can't place this Prime item, so it can't count the copies kept to build it. This lists every copy counted as spare: keep one back if you still want to build it." : null;
+}
+
+/**
+ * The same for a listing raised to `quantity` copies, or shown again with them, by hand on Orders
+ * (offersMore), which asks first with it. `now`: spareNow's count without that listing. Null too when
+ * the last check refuses the copies anyway: it says why itself. The row shows no count of sets, so
+ * the words speak of none.
+ */
+export function raiseLine(c: SpareContext, item: MarketItem, quantity: number, now: Pick<SpareNow, "free"> | null): string | null {
+  if (now && quantity > now.free) return null;
+  const line = cantTellLine(c, item, quantity, now);
+  return line === SET_NO_RULE_COUNTED_WARNING ? SET_NO_RULE_WARNING : line;
 }
 
 /** What the listing form says of spareNow: the copies free to go up, those listed already, what other listings took. */
