@@ -153,7 +153,7 @@
           {#each hits as h, i (h.key)}
             {@const ns = h.page ? null : neverOf(h.name)}
             <li id="lk-{i}" role="option" aria-selected={i === at}>
-              <button class="hit" class:on={i === at} title={h.page?.hint} onmousemove={(e) => over(e, i)} onfocus={() => (at = i)} onclick={() => pick(h)}>
+              <button class="hit" class:on={i === at} onmousemove={(e) => over(e, i)} onfocus={() => (at = i)} onclick={() => pick(h)}>
                 {#if h.page}{#if "game" in h.page.icon}<GameIcon name={h.page.icon.game} size={24} even />{:else}<span class="li"><Icon name={h.page.icon.line} size={18} stroke={1.5} /></span>{/if}{:else if h.era}<GameIcon name={eraIcon(h.era)} size={24} />{:else}<Thumb file={h.image} size={24} />{/if}
                 <span class="n" class:own={h.page}>{h.name}</span>
                 {#if h.page}<span class="h">{h.page.hint}</span>{/if}
@@ -176,7 +176,7 @@
   .scrim { position: fixed; inset: 0; z-index: 60; background: rgb(6 7 9 / 66%); display: grid; justify-items: center; align-items: start; padding: 12vh 1rem 1rem; }
   .dialog { clip-path: var(--cut); width: min(36rem, 100%); background: var(--plate); border: 1px solid var(--rule-bright); padding: .9rem; display: grid; gap: .6rem; box-shadow: 0 1.5rem 4rem rgb(0 0 0 / 50%); }
   input { width: 100%; font-size: 1rem; }
-  ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 1px; max-height: 60vh; overflow: auto; }
+  ul { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 1px; max-height: 60vh; overflow: auto; }
   li { display: flex; align-items: center; gap: .5rem; }
   .hit { all: unset; box-sizing: border-box; flex: 1; min-width: 0; display: flex; align-items: center; gap: .65rem; padding: .4rem .55rem; cursor: pointer; }
   .ns { flex: none; padding-right: .4rem; font-size: .74rem; }
@@ -184,9 +184,9 @@
   /* all: unset took the focus ring away: Tab onto a match shows where you are. */
   .hit:focus-visible { outline: 1px solid var(--select); outline-offset: -1px; }
   .n { flex: 1; min-width: 0; color: var(--platinum); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  /* A page: its name whole, and its line in the room left. */
+  /* A page: its name whole, and its line in the room left, wrapped so the word that matched shows. */
   .n.own { flex: none; }
-  .h { flex: 1; min-width: 0; font-size: .8rem; color: var(--platinum-deep); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .h { flex: 1; min-width: 0; font-size: .8rem; line-height: 1.35; color: var(--platinum-deep); }
   .li { flex: none; display: grid; place-items: center; width: 24px; height: 24px; }
   .k { display: inline-flex; align-items: center; gap: .3rem; font-size: .74rem; color: var(--platinum-deep); white-space: nowrap; }
   .k .ki { display: inline-flex; color: var(--sec); }
