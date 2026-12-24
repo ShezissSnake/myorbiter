@@ -38,7 +38,7 @@ const MISSION: Walkthrough = {
     },
     {
       title: "Everything the relics can drop",
-      lines: ["Every reward the squad's relics can drop: how many you hold, its plat and ducats.", "Need marks a part for gear you haven't built yet."],
+      lines: ["Every reward the squad's relics can drop: how many you hold, its plat and ducats.", "Need marks a part for gear you haven't built yet.", "Cards not read? The whole list comes first, best pick on top, with a search."],
       shot: {
         open: "mission",
         part: ".pane.shown .pool-head, .pane.shown table.pool:not(.history) thead, .pane.shown table.pool:not(.history) tbody tr:nth-child(-n+3)",
@@ -47,7 +47,7 @@ const MISSION: Walkthrough = {
     },
     {
       title: "The squad's relics",
-      lines: ["The relics the squad brought, as the mission loads.", "With four, whether they're a 4×4: one relic at one refinement, or which ones are off."],
+      lines: ["The relics the squad brought, as the mission loads.", "With four, whether they're a 4×4: one relic at one refinement, or which ones are off.", "Once the round is over, the fissures open now come first."],
       shot: {
         open: "mission",
         steps: [{ click: ".pane.shown h2.relhead button" }],

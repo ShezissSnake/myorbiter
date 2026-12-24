@@ -38,3 +38,7 @@ for `tests/rivenModel.test.ts`, which checks the app's featurize and tree walk g
 Asking prices, not sales: warframe.market keeps no record of what rivens sold for, and many
 listings ask more than anyone pays. The estimate says what rivens like it are listed for, with
 the middle half of them as a range.
+
+The trees learned from listings at every rank, but the app always asks them about the riven at
+rank 8: it takes the stats and the rank to max first (`src/lib/core/rivenModel.ts`), so a riven's
+Estimate doesn't fall because it isn't ranked up yet.
