@@ -182,7 +182,7 @@ export interface BountyJob {
 export interface BountyBoard {
   key: string;
   label: string;
-  /** Where: "Cetus, Plains of Eidolon". */
+  /** Where: "Plains of Eidolon". Empty for a syndicate MyOrbiter doesn't know yet. */
   where: string;
   expiry: string | null;
   jobs: BountyJob[];
@@ -200,6 +200,9 @@ const ROTATING: { place: BountyTable["place"]; syndicate: string; key: string; l
   { place: "cavia", syndicate: "Cavia", key: "cavia", label: "Cavia", where: "Albrecht's Laboratories" },
   { place: "hex", syndicate: "The Hex", key: "hex", label: "Höllvania", where: "1999" },
 ];
+
+/** A syndicate's own name: the world state gives a new one by its tag ("ExampleSyndicate" → "Example"). */
+const ownName = (s: string) => (/^\w+Syndicate$/.test(s) ? s.replace(/Syndicate$/, "").replace(/([a-z\d])([A-Z])/g, "$1 $2") : s);
 
 /** A listed board whose bounties have expired: the worldstate hasn't answered since, so what it lists is the old rotation. */
 export function boardRotated(b: Pick<BountyBoard, "expiry" | "rotating">, now: number): boolean {
@@ -229,18 +232,17 @@ const sum = (xs: number[] | undefined) => (xs?.length ? xs.reduce((n, x) => n + 
 
 /**
  * The boards Home shows, in a fixed order: the three with listed bounties, then the three with
- * rotating ones. `need`: whether you'd want a reward (a part for something you haven't mastered).
+ * rotating ones, then any syndicate with bounties MyOrbiter doesn't know yet, under its own name. `need`: whether you'd want a reward (a part for something you haven't mastered).
  */
 export function bountyBoards(missions: SyndicateMission[] | null, tables: BountyTable[] | null, need: (name: string) => boolean = () => false): BountyBoard[] {
   const out: BountyBoard[] = [];
   const bySyndicate = new Map((missions ?? []).map((m) => [m.syndicate, m]));
-  for (const l of LISTED) {
-    const m = bySyndicate.get(l.syndicate);
-    if (!m?.jobs?.length) continue;
-    const jobs = m.jobs.map((j): BountyJob => {
+  /** `at`: whose drop tables pay when the world state names no rewards; null where that isn't known. */
+  const jobsOf = (m: SyndicateMission, at: BountyTable["place"] | null) =>
+    (m.jobs ?? []).map((j): BountyJob => {
       const lv = j.enemyLevels ?? [];
       // No pool (read from the game's worldstate): the drop table for the bounty's level.
-      const place = j.isVault ? "vault" : l.key;
+      const place = at && j.isVault ? "vault" : at;
       // The table this rotation pays from (its letter is in the job's reward path); all three
       // together only when the path doesn't say.
       const letter = /Table([ABC])Rewards/.exec(j.uniqueName ?? "")?.[1];
@@ -265,7 +267,10 @@ export function bountyBoards(missions: SyndicateMission[] | null, tables: Bounty
         vault: !!j.isVault,
       };
     });
-    out.push({ key: l.key, label: l.label, where: l.where, expiry: m.expiry ?? null, jobs, rotating: false });
+  for (const l of LISTED) {
+    const m = bySyndicate.get(l.syndicate);
+    if (!m?.jobs?.length) continue;
+    out.push({ key: l.key, label: l.label, where: l.where, expiry: m.expiry ?? null, jobs: jobsOf(m, l.key), rotating: false });
   }
   for (const r of ROTATING) {
     // One row a level: its tables put together (the best chance each reward has in any of them).
@@ -278,5 +283,14 @@ export function bountyBoards(missions: SyndicateMission[] | null, tables: Bounty
     });
     out.push({ key: r.key, label: r.label, where: r.where, expiry: bySyndicate.get(r.syndicate)?.expiry ?? null, jobs, rotating: true });
   }
+  const placed = new Set([...LISTED, ...ROTATING].map((p) => p.syndicate));
+  // The next rotation can be listed beside this one: the one that ends first is running.
+  const fresh = new Map<string, SyndicateMission>();
+  for (const m of missions ?? []) {
+    if (!m.jobs?.length || placed.has(m.syndicate)) continue;
+    const had = fresh.get(m.syndicate);
+    if (!had || Date.parse(m.expiry) < Date.parse(had.expiry)) fresh.set(m.syndicate, m);
+  }
+  for (const m of fresh.values()) out.push({ key: `new-${m.syndicate}`, label: ownName(m.syndicate), where: "", expiry: m.expiry ?? null, jobs: jobsOf(m, null), rotating: false });
   return out;
 }

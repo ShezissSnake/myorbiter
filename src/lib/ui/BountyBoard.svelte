@@ -21,10 +21,10 @@
 {#if !boards.length}
   <p class="dim small">Bounties show once the worldstate and the drop tables have been read.</p>
 {:else if board}
-  <Seg value={board.key} onchange={(v) => (picked = v)} label="Where" options={boards.map((b) => ({ v: b.key, label: b.label, game: SIGIL[b.key], title: `${b.label}: ${b.where}${SYNDICATE[b.key] ? ` (${SYNDICATE[b.key]})` : ""}` }))} />
+  <Seg value={board.key} onchange={(v) => (picked = v)} label="Where" options={boards.map((b) => ({ v: b.key, label: b.label, game: SIGIL[b.key], title: `${b.label}${b.where ? `: ${b.where}` : ""}${SYNDICATE[b.key] ? ` (${SYNDICATE[b.key]})` : ""}` }))} />
   <p class="sub dim small">
     {#if boardRotated(board, now)}
-      {board.where} · these have rotated since: the new ones show once api.warframestat.us answers again
+      {board.where ? `${board.where} · ` : ""}these have rotated since: the new ones show once api.warframestat.us answers again
     {:else}
       {[board.where, board.expiry && Date.parse(board.expiry) > now ? `new bounties in ${until(board.expiry, now)}` : "", board.rotating ? "the missions rotate in game; each level pays from the table shown" : ""].filter(Boolean).join(" · ")}
     {/if}
@@ -35,9 +35,10 @@
       <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
       <li class="job" tabindex="0" aria-describedby="pool-{board.key}-{i}">
         <span class="jn"><b>{j.name}</b><span class="dim small">{[j.levels && !board.rotating ? `Level ${j.levels}` : "", j.minMR ? `MR ${j.minMR}` : "", j.when ? `${j.when} only` : "", j.vault ? "vault" : ""].filter(Boolean).join(" · ")}</span></span>
-        {#if j.headline}{@const go = opens(j.headline.name)}<span class="hl" class:want={j.wanted} title={j.wanted ? "You need this" : "The rarest reward"}><Thumb file={imageOf(j.headline.name)} name={j.headline.name} size={22} />{#if go}<button class="hn link" onclick={go}>{j.headline.name}</button>{:else}<span class="hn">{j.headline.name}</span>{/if}{#if j.headline.chance != null}<span class="dim small">{pct(j.headline.chance)}</span>{/if}</span>{/if}
+        {#if j.headline}{@const go = opens(j.headline.name)}<span class="hl" class:want={j.wanted} title={j.wanted ? "You need this" : "The rarest reward"}><Thumb file={imageOf(j.headline.name)} name={j.headline.name} size={22} />{#if go}<button class="hn link" onclick={go}>{j.headline.name}</button>{:else}<span class="hn">{j.headline.name}</span>{/if}{#if j.headline.chance != null}<span class="dim small">{pct(j.headline.chance)}</span>{/if}</span>{:else}<span class="hl dim small">rewards not known</span>{/if}
         <span class="st dim small">{#if j.standing}{#if SIGIL[board.key]}<GameIcon name={SIGIL[board.key]} size={12} title="{SYNDICATE[board.key]} standing" />{/if}{j.standing.toLocaleString("en")} standing{/if}</span>
         <div class="pool" role="tooltip" id="pool-{board.key}-{i}">
+          {#if j.rewards.length}
           <span class="register">Can pay · rarest first</span>
           <ul>
             {#each j.rewards as r (r.name)}
@@ -46,6 +47,7 @@
             {/each}
           </ul>
           <span class="dim small">A chance is the best it has at any stage{board.rotating ? "" : "; the last stage pays the rare ones most"}.</span>
+          {:else}<span class="dim small">MyOrbiter doesn't know what this one pays.</span>{/if}
         </div>
       </li>
     {/each}

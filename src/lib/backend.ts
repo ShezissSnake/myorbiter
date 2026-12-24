@@ -804,8 +804,8 @@ const obj = <T,>(v: unknown, key: string): T | null => (v && typeof v === "objec
 
 export { circuitEnds, mergeLive, pruneLive, restoreLive, type SavedLive } from "./core/live";
 
-/** Parts of the worldstate only api.warframestat.us gives (the game's own file has none of them). */
-const API_ONLY = ["alerts", "invasions", "dailyDeals", "nightwave", "steelPath", "duviriCycle", "zarimanCycle", "events"];
+/** Parts of the worldstate MyOrbiter reads only from api.warframestat.us, never from the game's own file (lib.rs, `fill_from_game`). */
+const API_ONLY = ["alerts", "steelPath", "zarimanCycle", "archimedeas", "calendar", "descendia"];
 
 export async function loadLive(): Promise<Live> {
   let raw: Record<string, unknown> | null = null;

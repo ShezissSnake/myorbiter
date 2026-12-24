@@ -1,7 +1,7 @@
 // Each function turns the model into the rows one tab shows. Pure, so they are tested directly.
 
 import { collectionItem, inCodex } from "./collection";
-import { familyOf, modularNext, type ModularStep } from "./modular";
+import { familyOf, isOtherPart, modularNext, type ModularNext, type ModularStep } from "./modular";
 import { buildPlan, shortLine, type BuildTier } from "./buildPlan";
 import { NO_MASTERY, REFINEMENTS, REVIVE_WITH_SON, TIER_ERA, UNOBTAINABLE, baseId, capturedCount, relicRewardRarity, splitRelicName, type Model, type PrimePart, type Refinement, type RelicSource } from "./model";
 export { relicRewardRarity };
@@ -405,8 +405,8 @@ function partRowsFresh(m: Model, save: SaveForSets | null = null): PartRow[] {
 
 // ---------------------------------------------------------------- 3. mastery to-do
 
-/** Modular gear adds two of its own: a part in hand to put together, a build to gild. */
-export type MasteryStatus = "level" | "build" | "parts" | "missing" | "assemble" | "gild";
+/** Modular gear adds three of its own: a part in the Foundry to claim, a part in hand to put together, a build to gild. */
+export type MasteryStatus = "level" | "build" | "parts" | "missing" | "claim" | "assemble" | "gild";
 
 export interface MasteryRow {
   name: string;
@@ -444,7 +444,7 @@ export interface MasteryRow {
   buildShort: string;
   /** The same by name, for the tag (readyTag): what is short, from the plan, or from the catalog's own resources while the recipes are unread. */
   buildNames: string[];
-  /** Modular gear's next step once its part is in hand: assemble, gild, level (modular.ts). */
+  /** Modular gear's next step once its part is in the Foundry or in hand: claim, assemble, gild, level (modular.ts). */
   step?: ModularStep;
   /** That step in a few words, for a card's tag ("Built · gild it"). */
   stepTag?: string;
@@ -531,13 +531,14 @@ export function builtModularName(unique: string): string | null {
  * Whether ranking an inventory row filed as a frame, weapon or companion gives mastery. The catalog
  * decides where it knows the item: the Gravimag (typed "Rifle" under Misc), MOA, hound and zaw parts
  * and Infested mutagens are filed the same way and say they are not masterable. Only an item the
- * catalog does not list is taken for gear to level (a new weapon the catalog hasn't caught up with).
+ * catalog does not list is taken for gear to level (a new weapon the catalog hasn't caught up with),
+ * and not a modular part no mastery goes by (a new grip).
  * A built modular item never does, on Mastery or Inventory: its mastery is its part's.
  */
 function levels(m: Model, unique: string, name: string): boolean {
   if (NOT_GEAR.test(name) || ARMAMENT.test(unique) || MISC_ITEM.test(unique) || BUILT_MODULAR.test(unique)) return false;
   const item = m.catalogByUnique.get(unique);
-  return !item || !!item.masterable;
+  return item ? !!item.masterable : !isOtherPart(unique);
 }
 
 const INVENTORY_KIND: Record<string, string> = { frame: "Warframe", weapon: "Weapon", companion: "Companion" };
@@ -560,6 +561,8 @@ function masteryRowsFresh(m: Model): MasteryRow[] {
     const r = invRows[0];
     if (seen.has(unique) || !(r.category in INVENTORY_KIND) || m.isMastered(unique)) continue;
     if (r.quantity <= 0 || !levels(m, unique, r.name)) continue;
+    // A new strike or chamber by its path: its own next step, as for the ones the catalog lists.
+    const next = modularNext(m.modular(unique), false);
     rows.push({
       name: r.name,
       unique,
@@ -584,6 +587,7 @@ function masteryRowsFresh(m: Model): MasteryRow[] {
       buildNames: [],
       points: masteryPoints({ name: r.name, category: r.category === "frame" ? "Warframes" : r.category === "companion" ? "Pets" : "Primary" }),
       estimated: true,
+      ...(next ? stepFields(next, null) : {}),
     });
   }
   return rows;
@@ -738,23 +742,30 @@ function withWeapons(m: Model, lacking: { uniqueName: string }[], acq: Acquisiti
 }
 
 /**
- * A kitgun, zaw, amp, MOA, hound, Predasite or K-Drive past getting its part: assemble it, gild it
- * or level it, at the vendor that does that.
+ * How each modular step counts: levelling is only levelling; a part in hand or in the Foundry is a
+ * vendor visit; gilding takes the build to 30 first, and a syndicate rank.
  */
-function modularRow(m: Model, item: CatalogItem, next: NonNullable<ReturnType<typeof modularNext>>): MasteryRow {
-  const level = next.step === "level";
-  const acq: Acquisition = {
-    method: level ? "level" : next.step === "assemble" ? "assemble" : "gild",
-    // Levelling is only levelling; a part in hand is a vendor visit; gilding takes the build to 30
-    // first, and a syndicate rank.
-    difficulty: level ? 0 : next.step === "assemble" ? 1 : 2,
-    how: next.how,
-    icon: next.icon,
-    available: true,
-    tradable: false,
-    researched: true,
-    wiki: item.wikiaUrl ?? null,
-  };
+const STEP_EFFORT: Record<ModularStep, Pick<Acquisition, "method" | "difficulty">> = {
+  claim: { method: "assemble", difficulty: 1 },
+  assemble: { method: "assemble", difficulty: 1 },
+  gild: { method: "gild", difficulty: 2 },
+  level: { method: "level", difficulty: 0 },
+};
+
+/** What a modular item's next step says on its Mastery row. */
+const stepFields = (next: ModularNext, wiki: string | null) => ({
+  status: next.step,
+  acq: { ...STEP_EFFORT[next.step], how: next.how, icon: next.icon, available: true, tradable: false, researched: true, wiki } as Acquisition,
+  step: next.step,
+  stepTag: next.tag,
+  stepBrief: next.brief,
+});
+
+/**
+ * A kitgun, zaw, amp, MOA, hound, Predasite or K-Drive past getting its part: claim it, assemble it,
+ * gild it or level it, at the vendor that does that.
+ */
+function modularRow(m: Model, item: CatalogItem, next: ModularNext): MasteryRow {
   return {
     name: item.name,
     unique: item.uniqueName,
@@ -762,7 +773,6 @@ function modularRow(m: Model, item: CatalogItem, next: NonNullable<ReturnType<ty
     type: item.type ?? item.category,
     masteryReq: item.masteryReq ?? 0,
     isPrime: false,
-    status: next.step === "assemble" ? "assemble" : next.step === "gild" ? "gild" : "level",
     unobtainable: false,
     vaulted: false,
     setPrice: null,
@@ -772,15 +782,12 @@ function modularRow(m: Model, item: CatalogItem, next: NonNullable<ReturnType<ty
     ownedRelicsForIt: 0,
     sources: [],
     wiki: item.wikiaUrl ?? null,
-    acq,
     points: masteryPoints(item),
     buyFor: null,
     buildTier: null,
     buildShort: "",
     buildNames: [],
-    step: next.step,
-    stepTag: next.tag,
-    stepBrief: next.brief,
+    ...stepFields(next, item.wikiaUrl ?? null),
   };
 }
 
@@ -1328,6 +1335,11 @@ export interface InventoryItem {
   mastered: boolean;
   /** Gear only: ranking it up gives mastery. False for a part filed as gear (the Gravimag, a MOA gyro, a zaw link, a Railjack armament). */
   levels: boolean;
+  /**
+   * Gear not mastered whose mastery goes by a modular part (a loose strike, a revived Predasite): its
+   * next step, as Foundry and Mastery give it (modular.ts). A part is nothing to level by itself.
+   */
+  step?: ModularNext;
   /** Each, at this rank where the market prices ranks. */
   price: number | null;
   ducats: number | null;
@@ -1393,6 +1405,8 @@ function inventoryRowsFresh(m: Model): InventoryItem[] {
       }
       const item = m.catalogByUnique.get(unique);
       const gearLevels = kind === "gear" && levels(m, unique, r.name);
+      const mastered = kind === "gear" ? m.isMastered(unique) || r.mastered : false;
+      const step = gearLevels ? modularNext(m.modular(unique), mastered) : null;
       const relic = kind === "relic" ? splitRelicName(name) : null;
       const maxRank = ranked ? (r.max_rank ?? item?.maxRank ?? null) : null;
       const atMax = maxRank != null && rank != null && rank >= maxRank && maxRank > 0;
@@ -1419,8 +1433,9 @@ function inventoryRowsFresh(m: Model): InventoryItem[] {
         quantity: r.quantity,
         rank,
         maxRank,
-        mastered: kind === "gear" ? m.isMastered(unique) || r.mastered : false,
+        mastered,
         levels: gearLevels,
+        ...(step ? { step } : {}),
         price,
         ducats: part?.ducats ?? null,
         worth: price == null ? null : price * r.quantity,

@@ -384,7 +384,7 @@
     {#if !updates.unsettled && updates.followLine}<p class="hint" data-field="settings.updates-follows">{updates.followLine}</p>{/if}
     {#if updates.followable && settings.updates.picked}
       <Switch name="settings.updates-follow" label="Follow the most stable build" bind:on={() => settings.updates.follows, (v) => (v ? updates.follow() : updates.unfollow())}>
-        {followSwitchWords("settings", updates.firstReadsStopped)}
+        {followSwitchWords("settings", updates.firstReadsStopped, settings.updates.channel)}
       </Switch>
     {/if}
     <div class="row">

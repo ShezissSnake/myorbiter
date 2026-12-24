@@ -696,7 +696,7 @@
             {#if boardRotated(b, now)}
               <li><b>{b.label}</b><span class="dim" title="These bounties have rotated since the worldstate was last read: the new ones show once api.warframestat.us answers again">rotated since: waiting for the new ones</span></li>
             {:else}
-            <li><b>{b.label}</b><span class:gold={j?.wanted} use:info={j?.headline?.name ?? null}>{j?.headline?.name ?? "—"}</span>{#if j?.headline?.chance != null}<span class="dim small" title={j.wanted ? "A reward you need, and its chance per run" : "Its rarest reward, and its chance per run"}>{Math.round(j.headline.chance * 10) / 10}%</span>{/if}</li>
+            <li><b>{b.label}</b><span class:gold={j?.wanted} use:info={j?.headline?.name ?? null}>{j?.headline?.name ?? "rewards not known"}</span>{#if j?.headline?.chance != null}<span class="dim small" title={j.wanted ? "A reward you need, and its chance per run" : "Its rarest reward, and its chance per run"}>{Math.round(j.headline.chance * 10) / 10}%</span>{/if}</li>
             {/if}
           {/each}
         </ul>

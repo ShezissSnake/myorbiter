@@ -173,10 +173,21 @@ test("Switch to's words are as before where the channels can be read", () => {
 
 test("the Follow switch's description, behind a proxy that can't be used, says following moves nothing", () => {
   const stopped = "MyOrbiter can't read the more stable channels' files on GitHub through the proxy set, so following moves nothing until that changes.";
-  assert.equal(core.followSwitchWords("settings", true), `${stopped} Choosing a channel above turns it off.`);
-  assert.equal(core.followSwitchWords("panel", true), `${stopped} Choosing a channel by hand turns it off.`);
-  assert.equal(core.followSwitchWords("settings", false), "MyOrbiter moves by itself only to a more stable channel, once that one has this build or a newer one, and never to an older build. Choosing a channel above turns it off.");
-  assert.equal(core.followSwitchWords("panel", false), "Moves by itself only to a more stable channel, once that one has this build or a newer one, and never to an older build. Choosing a channel by hand turns it off.");
+  assert.equal(core.followSwitchWords("settings", true, "beta"), `${stopped} Choosing a channel above turns it off.`);
+  assert.equal(core.followSwitchWords("panel", true, "beta"), `${stopped} Choosing a channel by hand turns it off.`);
+  assert.equal(core.followSwitchWords("settings", false, "beta"), "MyOrbiter moves by itself only to a more stable channel, once that one has this build or a newer one, and never to an older build. Choosing a channel above turns it off.");
+  assert.equal(core.followSwitchWords("panel", false, "beta"), "Moves by itself only to a more stable channel, once that one has this build or a newer one, and never to an older build. Choosing a channel by hand turns it off.");
+});
+
+test("on Stable, the Follow switch's description gives the channel as the reason, not the proxy", () => {
+  const why = "Stable is the most stable channel, so there is nothing to move to.";
+  assert.equal(core.followSwitchWords("settings", true, "stable"), `${why} Choosing a channel above turns it off.`);
+  assert.equal(core.followSwitchWords("panel", true, "stable"), `${why} Choosing a channel by hand turns it off.`);
+  // With no proxy in the way, and on the other channels, the words are those of any channel.
+  for (const at of ["settings", "panel"] as const) {
+    assert.equal(core.followSwitchWords(at, false, "stable"), core.followSwitchWords(at, false, "beta"));
+    assert.equal(core.followSwitchWords(at, true, "experimental"), core.followSwitchWords(at, true, "beta"));
+  }
 });
 
 /** A component's markup as text, with the quotes and apostrophes it escapes put back. */
@@ -225,5 +236,6 @@ test("Settings shows the same words as the banner and the panel", () => {
     assert.match(src(f), /updates\.switchWords\(/, f);
     assert.doesNotMatch(src(f), /switchAfter/, f);
   }
-  assert.match(src("SettingsSheet"), /followSwitchWords\("settings", updates\.firstReadsStopped\)/);
+  assert.match(src("SettingsSheet"), /followSwitchWords\("settings", updates\.firstReadsStopped, settings\.updates\.channel\)/);
+  assert.match(src("UpdatesPanel"), /followSwitchWords\("panel", updates\.firstReadsStopped, u\.channel\)/);
 });
