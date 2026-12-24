@@ -48,8 +48,11 @@ const MAX_PART: usize = 20_000;
 const MAX_CODE_ROWS: usize = 12;
 /// Objects read in search of the vote counter (a real page's is among the first).
 const MAX_COUNTERS: usize = 200;
-/// Game modes of one build (the site has fewer).
+/// How much of each such object is read, in bytes (the counter is a few numbers).
+const MAX_COUNTER: usize = 20_000;
+/// Game modes of one build (the site has fewer), and how long a mode's name may be, in bytes.
 const MAX_MODES: usize = 40;
+const MAX_MODE_NAME: usize = 200;
 
 // ------------------------------------------------------------------ spacing
 
@@ -225,6 +228,16 @@ fn unescape_html(s: &str) -> String {
     out
 }
 
+/// The start of `s`, `max` bytes at most: stepped back to a character boundary, since slicing
+/// inside one panics (and panics abort).
+fn head(s: &str, max: usize) -> &str {
+    let mut end = s.len().min(max);
+    while !s.is_char_boundary(end) {
+        end -= 1;
+    }
+    &s[..end]
+}
+
 /// The text of some HTML: tags and comments dropped, entities decoded, spaces collapsed.
 fn text_of(html: &str) -> String {
     let mut out = String::new();
@@ -308,14 +321,8 @@ pub fn read_list(html: &str) -> Vec<Value> {
             let id: String = t.chars().take_while(|c| c.is_ascii_hexdigit()).collect();
             let open = format!("<div hidden id=\"S:{id}\">");
             if let Some(k) = html.find(&open) {
-                let body = &html[k..];
-                // Up to the part's end, MAX_PART bytes at most: stepped back to a character
-                // boundary, since slicing inside one panics (and panics abort).
-                let mut end = body.len().min(MAX_PART);
-                while !body.is_char_boundary(end) {
-                    end -= 1;
-                }
-                let body = &body[..end];
+                // Up to the part's end, MAX_PART bytes at most.
+                let body = head(&html[k..], MAX_PART);
                 let (p, d) = points_and_date(body.split("</div><script").next().unwrap_or(body));
                 points = points.or(p);
                 date = date.or(d);
@@ -432,9 +439,13 @@ pub fn game_modes(html: &str) -> (Vec<String>, Vec<String>) {
         let key: String = after.chars().take_while(|c| c.is_ascii_lowercase()).collect();
         let tag_end = after.find('>').map_or(after.len(), |e| e + 1);
         let tag = &rest[tag_start..i + "href=\"/builds?mode=".len() + tag_end];
-        let label = after[tag_end..].split('<').next().map(unescape_html).unwrap_or_default().trim().to_string();
         rest = &after[tag_end..];
-        if tag.contains("title=\"Game mode\"") && !key.is_empty() && !label.is_empty() && !keys.contains(&key) {
+        if !tag.contains("title=\"Game mode\"") || key.is_empty() || keys.contains(&key) {
+            continue;
+        }
+        // A name that doesn't end within its limit isn't one.
+        let label = head(rest, MAX_MODE_NAME).split_once('<').map(|(name, _)| unescape_html(name).trim().to_string()).unwrap_or_default();
+        if !label.is_empty() {
             keys.push(key);
             labels.push(label);
             if keys.len() >= MAX_MODES {
@@ -475,7 +486,7 @@ pub fn read_build(html: &str, segment: &str) -> Result<Value, String> {
         let open = r[..i].rfind('{');
         if let Some(o) = open.filter(|o| i - o < 80) {
             tried += 1;
-            if let Some(Ok(v)) = serde_json::Deserializer::from_str(&r[o..]).into_iter::<Value>().next() {
+            if let Some(Ok(v)) = serde_json::Deserializer::from_str(head(&r[o..], MAX_COUNTER)).into_iter::<Value>().next() {
                 if v["id"].is_string() && v["score"].is_i64() {
                     votes = v;
                     break;
@@ -759,9 +770,9 @@ mod tests {
         assert_eq!(card(MAX_PARTS + 1), (Value::Null, Value::Null));
     }
 
-    /// Pages made to be slow to read, half as large as MyOrbiter takes or more: each is read or refused in a
-    /// moment, where most would take from half a minute to hours without the limits. The time allowed is
-    /// long for a busy computer and an unoptimised build.
+    /// Pages made to be slow to read, half as large as MyOrbiter takes or more: each is read or
+    /// refused in a moment, where most would take from half a minute to hours without the limits.
+    /// The time allowed is long for a busy computer and an unoptimised build.
     #[test]
     fn a_crafted_page_keeps_no_core_busy() {
         let fill = |what: &str| what.repeat(MAX_PAGE as usize / 2 / what.len());
@@ -773,15 +784,20 @@ mod tests {
                 format!("<a title=\"Game mode\" href=\"/builds?mode={key}\">M</a>")
             })
             .collect();
-        let pages: [(&str, String); 7] = [
+        // A build page is read past its code only when that reads.
+        let coded = |more: &str| flight_of(&format!("\"code\":\"{}\",{more}", code_in(&flight(NUKOR)).unwrap()));
+        let nested = format!("{}[{}0]{}", "{\"a\":0,\"score\":".repeat(120), fill("0,"), "}".repeat(120));
+        let pages: [(&str, String); 10] = [
             ("parts", card(&fill("<template id=\"P:1\"></template>"))),
             ("one part, over and over", format!("{}<div hidden id=\"S:1\">{}", card(&fill("<template id=\"P:1\"></template>")), fill("<i>"))),
             ("entities", format!("<a href=\"/builds/abc-x\"><h3>{}</h3></a>", fill("&"))),
             ("code rows", flight_of(&fill("\"code\":\"$1\","))),
             ("text rows", flight_of(&format!("\"code\":\"$1\",{}", fill("1:T")))),
-            // After a code that reads, which the counter is looked for behind.
-            ("counters", flight_of(&format!("\"code\":\"{}\",{}", code_in(&flight(NUKOR)).unwrap(), fill("{\"a\":0,\"score\":")))),
-            ("modes", format!("{modes}{}", flight_of(""))),
+            ("counters", coded(&fill("{\"a\":0,\"score\":"))),
+            ("counters around one long list", coded(&nested)),
+            ("modes", format!("{}{modes}", coded(""))),
+            ("links whose text never ends", format!("{}{}", coded(""), fill("href=\"/builds?mode=a\">&&&&"))),
+            ("modes whose text never ends", format!("{}<{}", coded(""), fill("title=\"Game mode\" href=\"/builds?mode=a\">&&&&"))),
         ];
         for (what, html) in pages {
             let (done, read) = std::sync::mpsc::channel();
