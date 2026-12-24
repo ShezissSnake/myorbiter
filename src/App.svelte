@@ -39,7 +39,7 @@
   import { mergeLogged, recordScreen, resolvePicks } from "./lib/core/relicRuns";
   import { dropBuilding, dropCounts, dropRecounted, laterClaims, partialRead, recentDrops, recordRead, sameDrops } from "./lib/core/drops";
   import { drops } from "./lib/drops.svelte";
-  import { heldFor, overListed } from "./lib/core/market";
+  import { heldFor, overListed, saleMedian } from "./lib/core/market";
   import type { Bundle, Live, MissionState } from "./lib/core/types";
   import { keepModelLive } from "./lib/core/modelLive";
   import {
@@ -1019,7 +1019,7 @@
       let changed = false;
       const next = settings.market.sales.map((s) => {
         if (s.median != null || s.at < recent) return s;
-        const v = s.rank != null && s.rank > 0 ? (m.priceMax(s.item) ?? m.price(s.item)) : m.price(s.item);
+        const v = saleMedian(m, s.item, s.rank);
         if (v == null) return s;
         changed = true;
         return { ...s, median: Math.round(v * 10) / 10 };
@@ -1803,7 +1803,7 @@
           tradesHandling.delete(key);
           settings.market.tradesSeen = keepSeen([key], settings.market.tradesSeen, 300, session == null ? "?" : String(session));
         },
-        salesOf: (t) => salesFromTrade(t, mkt.orders, mkt.index, model, settings.game.imprints),
+        salesOf: (t) => salesFromTrade(t, mkt.orders, mkt.index, model, settings.game.imprints, settings.game.rivens),
         orders: () => mkt.orders,
         sold: (o, n, failed) => mkt.sold(o, n, { quiet: true, failed }),
         outcome: saleOutcome,

@@ -4,7 +4,7 @@
 // applyBulk); the page shows each row's numbers (sparesPreview) and the plan.
 import { decide, type DucatOptions } from "./advice";
 import { competitor, findItem, heldFor, marketValue, overAsked, overAskedReference, type BookOrder, type FloorRule, type Me, type MarketIndex, type MarketItem, type MyOrder, hasStars, isPaused, ownFloor, referencePrice, dailyReferenceOld } from "./market";
-import { aboveCrack, allSetRows, blueprintPlaced, gearSetRows, placedByPath, RELIC_CHOICE_LABEL, RELIC_GROUPS, relicChoicesIn, relicChoicesOf, saysPrime, spareRows, type RelicGroupTick, type RelicHold, type SellChoices, type SpareRow } from "./spares";
+import { aboveCrack, allSetRows, gearSetRows, partPlaced, placedByPath, RELIC_CHOICE_LABEL, RELIC_GROUPS, relicChoicesIn, relicChoicesOf, saysPart, saysPrime, spareRows, type RelicGroupTick, type RelicHold, type SellChoices, type SpareRow } from "./spares";
 import type { Model } from "./model";
 import { ANTIVIRUS_MOD, arcaneRowFor, arcaneRows, copiesForRank, countsForListing, inventoryRows, LICH_KEEP_ALL, MOD_KEEP, modRowFor, modRows, modSpares, partRows, REQUIEM_MOD, saveForSets, savedLine, setRows, type ArcaneRow, type ModRow } from "./views";
 import { allOn, CATEGORY_WORD, LICH_FAMILIES, minimumFor, rulesV2, SPARE_CATEGORIES, type MinByCategory, type ModFamily, type PlanRules, type ResourceFamily, type SpareCategory, type SparesRules } from "./sparesRules";
@@ -73,9 +73,10 @@ export interface SellTarget {
   each?: number | null;
   /**
    * Not to be sold, and why: worth more to you as ducats, say. A listing of yours for it comes
-   * down when `takeDown` is set; otherwise it's left as you listed it.
+   * down when `takeDown` is set; otherwise it's left as you listed it. With `lower`, one that offers
+   * more than `quantity` (the copies counted as spare) is lowered to it, its price kept.
    */
-  hold?: { why: string; takeDown: boolean };
+  hold?: { why: string; takeDown: boolean; lower?: true };
   /** Relics: what one crack at this refinement is worth. A price at or under it isn't worth selling for. */
   crack?: number | null;
   /** Its row on Sell spares (worked out from `kind` when absent) and, for mods and resources, its family. */
@@ -92,7 +93,7 @@ export function otherSpare(r: SpareRow): boolean {
 }
 
 /** Why a Prime item the item catalog can't place doesn't go. */
-export const UNPLACED_PRIME = "MyOrbiter can't place this Prime item (a new one the item catalog doesn't list yet), so it can't count the copies kept to build it";
+export const UNPLACED_PRIME = "MyOrbiter can't place this Prime item (the item catalog doesn't list it yet), so it can't count the copies kept to build it";
 
 /** The row a kind of target belongs to when it doesn't say (an older caller's target). */
 const CAT_OF_KIND: Record<BulkKind, SpareCategory> = { set: "prime", part: "prime", mod: "mods", arcane: "arcanes", imprint: "imprints", other: "resources" };
@@ -390,12 +391,14 @@ export function sellTargets(m: Model, rules: PlanRules, advice: DucatOptions, in
       // Copies that go out inside a whole set (weapon sets, then parts) aren't listed again on their own.
       const loose = spare - (cat === "gear" && r.gear.sellAs === "setsFirst" ? row.inSets : 0);
       if (loose <= 0) continue;
-      // Shown, never sent; a listing of yours for it is left as you listed it.
+      const kept = row.keep + extra;
+      const why = kept ? `${row.quantity} held, ${kept} kept: ${row.why}${extra ? ` (${extra} more on Sell spares)` : ""}` : `${row.quantity} held: ${row.why.charAt(0).toLowerCase()}${row.why.slice(1)}`;
+      // Shown, never put up; a listing of yours for it is left as you listed it, or lowered to the
+      // copies counted as spare when it offers more: what is known to be kept stays off sale.
       if (row.unplaced) {
-        out.push({ kind, cat, family, name: row.name, unique: row.unique, rank: null, subtype: row.subtype, quantity: loose, why: `${row.quantity} held`, hold: { why: UNPLACED_PRIME, takeDown: false }, rule: `${cat}.unplaced`, ruleText: "Can't place it" });
+        out.push({ kind, cat, family, name: row.name, unique: row.unique, rank: null, subtype: row.subtype, quantity: loose, why, hold: { why: UNPLACED_PRIME, takeDown: false, lower: true }, rule: `${cat}.unplaced`, ruleText: "Can't place it" });
         continue;
       }
-      const kept = row.keep + extra;
       // A relic that goes only because relics worth more cracked may go too (or its crack value is unknown).
       const anyway = row.kind === "relic" && relicsAre.crackToo &&(row.crack == null || (row.price != null && row.crack >= row.price));
       const builds = cat === "gear" || family === "gems" || family === "other" || family === "lenses";
@@ -418,7 +421,7 @@ export function sellTargets(m: Model, rules: PlanRules, advice: DucatOptions, in
         quantity: loose,
         // No crack value with "worth more cracked too": nothing then holds the price above it.
         crack: row.kind === "relic" && !relicsAre.crackToo ? row.crack : undefined,
-        why: kept ? `${row.quantity} held, ${kept} kept: ${row.why}${extra ? ` (${extra} more on Sell spares)` : ""}` : `${row.quantity} held: ${row.why.charAt(0).toLowerCase()}${row.why.slice(1)}`,
+        why,
         each: row.price,
         rule: cat === "relics" ? (extra ? "relics.keep" : anyway ? "relics.crackToo" : "relics.crack") : `${cat}.${family ?? "spare"}`,
         ruleText,
@@ -914,9 +917,9 @@ export function bulkPlan(c: BulkContext, rules: PlanRules, targets: SellTarget[]
     }
     // Never sold, whatever the category's rules say: a listing of yours for it stays as listed.
     const nh = never(it);
-    const hold = nh && !(t.hold && t.rule === "never") ? { why: neverWhy(nh), takeDown: false } : t.hold;
+    const hold: SellTarget["hold"] = nh && !(t.hold && t.rule === "never") ? { why: neverWhy(nh), takeDown: false } : t.hold;
     const holdTag = hold && nh ? { ...where, ...PLAN_RULE.never } : own;
-    if (hold) {
+    if (hold && !(hold.lower && existing)) {
       if (existing && hold.takeDown) actions.push({ type: "remove", kind: t.kind, item: it, order: existing, why: hold.why, ...holdTag });
       else if (existing) leaveListed(t.kind, it, existing, hold.why, holdTag);
       else actions.push(skip(hold.why, holdTag));
@@ -943,6 +946,14 @@ export function bulkPlan(c: BulkContext, rules: PlanRules, targets: SellTarget[]
           t.why = `${t.why}; ${across}`;
         }
       }
+    }
+    // Held, but listed: never more than its spare copies, less what your other listings offer of
+    // them; the price stays, and it is never raised.
+    if (hold && existing) {
+      const held = heldFor(c.model, it, existing);
+      if (existing.quantity > t.quantity && (held == null || held > t.quantity)) actions.push({ type: "update", kind: t.kind, item: it, order: existing, quantity: t.quantity, platinum: existing.platinum, why: t.why, priceWhy: "price kept", ...holdTag });
+      else leaveListed(t.kind, it, existing, hold.why, holdTag);
+      continue;
     }
     // The item's own category decides, as repricing, the listing form and the last check judge it.
     const minCat = catOfItem(c.model, it);
@@ -1145,26 +1156,26 @@ function heldRequiem(m: Model, it: MarketItem): boolean {
 const otherRows = (c: SpareContext) => spareRows(c.model, c.index, c.sell, c.advice?.platPerDucat ?? 0, c.advice?.squad ?? 1, c.drops, relicChoicesIn(c.rules?.relics, c.platform)).filter(otherSpare);
 
 /**
- * Whether you hold copies of a Prime blueprint the item catalog can't place (SpareRow.unplaced):
- * the "other" rule finds nothing that needs them and calls every copy spare, the one kept to build
- * its item too, so MyOrbiter lists, raises and shows again none by itself.
+ * Whether you hold copies of a Prime blueprint or part the item catalog can't place
+ * (SpareRow.unplaced): the "other" rule finds nothing that needs them and calls every copy spare,
+ * the one kept to build its item too, so MyOrbiter lists, raises and shows again none by itself.
  */
-export const unplacedBlueprint = (c: SpareContext, it: MarketItem): boolean => saysPrime(it) && kindOfItem(c.model, it) === "other" && otherRows(c).some((r) => r.name === it.name && r.unplaced);
+export const unplacedPart = (c: SpareContext, it: MarketItem): boolean => saysPrime(it) && kindOfItem(c.model, it) === "other" && otherRows(c).some((r) => r.name === it.name && r.unplaced);
 
 /**
- * Whether a listing of yours is of a Prime blueprint you hold under a path the item catalog can't
- * place, however TennoScope files it (as a blueprint, a Prime part, a resource) and whatever else
- * its item is tagged (a warframe's blueprint, which kindOfItem doesn't count). Not one the part
- * rule counts: it knows the copy to keep. Repricing by itself never lowers one.
+ * Whether a listing of yours is of a Prime blueprint or part you hold under a path the item catalog
+ * can't place, however TennoScope files it (as a blueprint, a Prime part, a resource) and whatever
+ * else its item is tagged (a warframe's blueprint, which kindOfItem doesn't count). Not one the
+ * part rule counts: it knows the copy to keep. Repricing by itself never lowers one.
  */
 export function unplacedListing(c: SpareContext, it: MarketItem): boolean {
   if (!saysPrime(it)) return false;
-  if (unplacedBlueprint(c, it)) return true;
-  if (!it.tags?.includes("blueprint") && !/ Blueprint$/.test(it.name)) return false;
+  if (unplacedPart(c, it)) return true;
+  if (!saysPart(it)) return false;
   const m = c.model;
   if ((m.ownedPartQty.get(it.name) ?? 0) > 0) return false;
   const held = [...(it.gameRef ? (m.inventoryByBase.get(it.gameRef) ?? []) : []), ...(m.inventoryByName.get(it.name) ?? [])];
-  return held.some((r) => r.quantity > 0 && !blueprintPlaced(m, baseId(r.item_id)));
+  return held.some((r) => r.quantity > 0 && !partPlaced(m, baseId(r.item_id)));
 }
 
 /**

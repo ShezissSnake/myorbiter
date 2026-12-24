@@ -5,12 +5,13 @@ import "./support/runes";
 import { test, beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import { market } from "../src/lib/backend";
+import { buildModel } from "../src/lib/core/model";
 import { auctionFits, heldLike, keepRivenSold, RIVEN_READS, rivenDecided, rivenRecent, rivenTradesDue, rivenSoldOf, rivenSoldShown, rivenVerdict, setRivenSold, unreadVerdict, verdictKept, stillToClose, type HeldRivens, type RivenSaleFacts, type RivenSold } from "../src/lib/core/rivenSold";
 import { myAuctionsList, parseMyAuctions, type MyAuction, type RivenMeta } from "../src/lib/core/rivens";
 import { markTrades, salesFromTrade, tradeKey, type TradeMarking } from "../src/lib/core/trades";
 import { indexItems, type MarketItem, type MyOrder } from "../src/lib/core/market";
 import { saleNotice } from "../src/lib/core/saleNotice";
-import type { Trade, TradeItem } from "../src/lib/core/types";
+import type { Bundle, Trade, TradeItem } from "../src/lib/core/types";
 import type { Sale } from "../src/lib/backend";
 
 globalThis.fetch = (() => {
@@ -305,7 +306,9 @@ test("a veiled riven keeps main's path: an item with a listing, marked sold as a
   const orders: MyOrder[] = [{ id: "o1", itemId: "vr", type: "sell", platinum: 30, quantity: 1, rank: null, subtype: null, visible: true, updatedAt: null }];
   // As ee_log.rs gives it: not marked a riven, whatever its tag.
   const t = trade({ offered: [{ name: "Rifle Riven Mod (Veiled)", rank: null, count: 1 }], platinum_received: 30 });
-  const sales = salesFromTrade(t, orders, indexItems(items))!;
+  // The last inventory read, from before the trade, holds an unrevealed one and no revealed one.
+  const m = buildModel({ observed_at: AT - 60, inventory: [{ item_id: "/Lotus/Upgrades/Mods/Randomized/RawRifleRandomMod", name: "Rifle Riven Mod", category: "mod", quantity: 1, mastered: false, image_name: null, rank: null, max_rank: null }], catalog: [], relics: [], prices: null } as unknown as Bundle);
+  const sales = salesFromTrade(t, orders, indexItems(items), m, null, [])!;
   assert.equal(sales[0].order?.id, "o1");
   assert.ok(!sales[0].riven);
   assert.deepEqual(rivenTradesDue([], [t], (x) => tradeKey(1, x)), []);
