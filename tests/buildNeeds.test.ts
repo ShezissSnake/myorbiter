@@ -6,8 +6,9 @@ import { readFileSync } from "node:fs";
 import { buildModel } from "../src/lib/core/model";
 import type { Bundle, CatalogItem, InventoryRow } from "../src/lib/core/types";
 import { missing, type Build } from "../src/lib/core/builds";
-import { buildCount, buildStatus, heldWord } from "../src/lib/core/buildsPage";
-import { buildNeeds, buyable, costTip, needText } from "../src/lib/core/buildNeeds";
+import { buildCount, buildStatus, cheapestSeller, heldWord } from "../src/lib/core/buildsPage";
+import type { BookOrder } from "../src/lib/core/market";
+import { buildNeeds, buyable, costTip, lineName, needText, sellerRank } from "../src/lib/core/buildNeeds";
 import { CATALOG, P, build } from "./support/buildsCatalog";
 
 const row = (item_id: string, name: string, category: string, quantity: number, rank: number | null = null): InventoryRow => ({ item_id, name, category, quantity, mastered: false, image_name: null, rank, max_rank: null });
@@ -15,8 +16,8 @@ const SURE = "/Lotus/Upgrades/Mods/Warframe/Expert/AvatarKnockdownResistanceModE
 const sure: CatalogItem = { uniqueName: SURE, name: "Primed Sure Footed", category: "Mods", type: "Warframe Mod", polarity: "naramon", baseDrain: 4, maxRank: 10, rarity: "Legendary", tradable: false };
 const PRICES = { "Split Chamber": 12.4, "Vital Sense": 7.4, "Primary Merciless": 3, "Primed Sure Footed": 99 };
 
-function report(b: Build, inventory: InventoryRow[], prices: Record<string, number> = PRICES, max_rank_prices: Record<string, number> = {}) {
-  const bundle = { observed_at: null, inventory, catalog: [...CATALOG, sure], relics: [], prices: { prices, max_rank_prices } } as unknown as Bundle;
+function report(b: Build, inventory: InventoryRow[], prices: Record<string, number> = PRICES, max_rank_prices: Record<string, number> = {}, more: CatalogItem[] = []) {
+  const bundle = { observed_at: null, inventory, catalog: [...CATALOG, sure, ...more], relics: [], prices: { prices, max_rank_prices } } as unknown as Bundle;
   return missing(b, buildModel(bundle, undefined, null, null, null, null, null));
 }
 const BRATON = [row(P.braton, "Braton", "weapon", 1), row(`${P.serration}#5`, "Serration", "mod", 1, 5)];
@@ -60,6 +61,69 @@ test("an arcane is priced as on Arcanes: one at max rank when that costs less, a
   assert.match(costTip(at()), /^One at max rank/);
   assert.equal(at(3).cost, 30);
   assert.equal(at(3).costMaxed ?? false, false);
+});
+
+test("an arcane priced as one at max rank says so in its row, and Find seller asks for that rank", () => {
+  const at = (max: Record<string, number>, held: InventoryRow[] = []) => report(build(P.braton, [], { arcanes: [{ path: P.merciless }] }), [...BRATON, ...held], PRICES, max).lines.find((l) => l.kind === "arcane")!;
+  const maxed = at({ "Primary Merciless": 50 });
+  assert.match(needText(maxed), /^21 of 21 copies to go; the price is for one at max rank\. /);
+  const loose = at({ "Primary Merciless": 90 });
+  assert.match(needText(loose), /^21 of 21 copies to go\. /);
+  // 11 copies to go come to 33 loose, under the maxed one's 50: the loose price, so an unranked seller.
+  assert.equal(at({ "Primary Merciless": 50 }, [row(P.merciless, "Primary Merciless", "arcane", 10)]).costMaxed ?? false, false);
+
+  // The rank asked for is the market item's own; a thing without ranks has none.
+  assert.equal(sellerRank(5, maxed.costMaxed), 5);
+  assert.equal(sellerRank(5, loose.costMaxed), 0);
+  assert.equal(sellerRank(3, true), 3);
+  assert.equal(sellerRank(null, true), null);
+  assert.equal(sellerRank(undefined, false), null);
+  const sell = (name: string, platinum: number, rank: number): BookOrder => ({ id: name, type: "sell", platinum, quantity: 1, rank, subtype: null, visible: true, user: { id: name, ingameName: name, status: "ingame", platform: null, crossplay: null } });
+  const book = [sell("Loose", 3, 0), sell("Partly", 20, 3), sell("Maxed", 52, 5)];
+  const s = cheapestSeller(book, "Primary Merciless", sellerRank(5, maxed.costMaxed), null)!;
+  assert.deepEqual([s.name, s.platinum, s.sellers], ["Maxed", 52, 1]);
+  assert.match(s.whisper!, /"Primary Merciless \(rank 5\)" for 52 platinum/);
+  assert.equal(cheapestSeller(book, "Primary Merciless", sellerRank(5, loose.costMaxed), null)!.name, "Loose");
+
+  const src = (f: string) => readFileSync(new URL(`../src/lib/ui/builds/${f}`, import.meta.url), "utf8");
+  assert.match(src("BuildCard.svelte"), /<SellerWhisper [^>]*maxed=\{!!l\.costMaxed\}/);
+  assert.match(src("SellerWhisper.svelte"), /cheapestSeller\(book, it\.name, sellerRank\(it\.maxRank, maxed\)/);
+});
+
+test("mods players can't trade: Umbral, Sacrificial and Flawed ones have no price and no seller to find", () => {
+  // Per the wiki's Trading, Flawed Mods, Sacrificial Steel and Sacrificial Pressure pages.
+  const extra = (uniqueName: string, name: string, x: Partial<CatalogItem> = {}): CatalogItem => ({ uniqueName, name, category: "Mods", type: "Melee Mod", polarity: "madurai", baseDrain: 4, maxRank: 5, rarity: "Rare", tradable: true, ...x });
+  const EX = "/Lotus/Upgrades/Mods/Example/";
+  const more = [
+    extra(`${EX}SteelMod`, "Sacrificial Steel"),
+    extra(`${EX}PressureMod`, "Sacrificial Pressure"),
+    // Names and paths that only look like those families, and one the catalog wrongly marks: all have a market price.
+    extra("/Lotus/Types/Sentinels/SentinelPrecepts/RevivePlayer", "Sacrifice"),
+    extra("/Lotus/Powersuits/Excalibur/ExcaliburUmbraPassiveAugmentCard", "Warrior's Rest"),
+    extra("/Lotus/Upgrades/Mods/Pistol/Expert/WeaponCritChanceModBeginnerExpert", "Primed Pistol Gambit"),
+    extra("/Lotus/Upgrades/Mods/Immortal/ImmortalThreeMod", "Jahu", { tradable: false }),
+  ];
+  // One line each: a build holds at most eight mods, and the price file has a price for every name.
+  const line = (path: string) => {
+    const name = [...CATALOG, ...more].find((c) => c.uniqueName === path)!.name;
+    const r = report(build(P.braton, [path, P.vitalSense]), BRATON, { [name]: 25, "Vital Sense": 7 }, {}, more);
+    return { l: r.lines.find((x) => x.path === path)!, n: buildNeeds(r) };
+  };
+  for (const path of [P.umbralVitality, P.umbralFiber, P.umbralIntensify, `${EX}SteelMod`, `${EX}PressureMod`, P.serrationFlawed]) {
+    const { l, n } = line(path);
+    assert.deepEqual([l.have, l.price, l.cost, l.untradable, buyable(l)], ["missing", null, null, true, false], path);
+    assert.equal(costTip(l), "Players can't trade it");
+    assert.doesNotMatch(l.how ?? "", /platinum/);
+    assert.equal(n.total, "2 mods to get, about 7 platinum");
+    assert.equal(n.left, `Not in the total: ${lineName(l)} (not tradable).`);
+  }
+  // A Flawed mod has the full one's name in the catalog: it is told apart, as Serration itself can be traded.
+  assert.equal(lineName(line(P.serrationFlawed).l), "Flawed Serration");
+  for (const path of [P.serration, ...more.slice(2).map((c) => c.uniqueName)]) {
+    const r = report(build(P.braton, [path]), [], { [[...CATALOG, ...more].find((c) => c.uniqueName === path)!.name]: 25 }, {}, more);
+    const l = r.lines.find((x) => x.path === path)!;
+    assert.deepEqual([l.cost, l.untradable, buyable(l), lineName(l)], [25, false, true, l.name], path);
+  }
 });
 
 test("a mod without a price is said as not in the total, and so is what isn't a mod", () => {

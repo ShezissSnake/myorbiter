@@ -21,6 +21,12 @@ export const toGet = (l: MissingLine): boolean => (l.kind === "mod" && l.have ==
 /** Whether Find seller makes sense for a line: something to get that players can trade. */
 export const buyable = (l: MissingLine): boolean => toGet(l) && !l.untradable;
 
+/** A line's name as the player knows it: a Flawed mod has the full one's name in the catalog. */
+export const lineName = (l: MissingLine): string => (l.flawed && !/^Flawed /.test(l.name) ? `Flawed ${l.name}` : l.name);
+
+/** The rank Find seller asks the order book for: the market item's highest when the row's price is for one at max rank, else unranked; null for a thing without ranks. */
+export const sellerRank = (maxRank: number | null | undefined, maxed: boolean | undefined): number | null => (maxRank == null ? null : maxed ? maxRank : 0);
+
 const some = (n: number, word: string) => (n ? `${n} ${word}${n === 1 ? "" : "s"}` : "");
 
 export function buildNeeds(r: Pick<MissingReport, "lines">): BuildNeeds {
@@ -37,7 +43,7 @@ export function buildNeeds(r: Pick<MissingReport, "lines">): BuildNeeds {
     unchecked: r.lines.filter((l) => l.have === "unknown"),
     have: r.lines.filter((l) => l.have === "ok"),
     total: !wanted.length ? "" : `${things} to get, ${priced.length ? `about ${platinum.toLocaleString("en")} platinum` : wanted.every((l) => l.untradable) ? "not tradable" : "no price known"}`,
-    left: priced.length && without.length ? `Not in the total: ${without.map((l) => (toGet(l) ? `${l.name} (${l.untradable ? "not tradable" : "no price known"})` : l.name)).join(", ")}.` : "",
+    left: priced.length && without.length ? `Not in the total: ${without.map((l) => (toGet(l) ? `${lineName(l)} (${l.untradable ? "not tradable" : "no price known"})` : lineName(l))).join(", ")}.` : "",
   };
 }
 
@@ -46,7 +52,7 @@ export function needText(l: MissingLine): string {
   const where = l.where ?? "No source known to MyOrbiter";
   if (l.kind === "mod" && l.have === "missing") return where;
   if (l.kind === "mod" && l.have === "short") return `Held at rank ${l.heldRank}, wanted at ${l.wantRank}`;
-  if (l.kind === "arcane" && toGet(l)) return `${(l.need ?? 0) - (l.held ?? 0)} of ${l.need} copies to go. ${where}`;
+  if (l.kind === "arcane" && toGet(l)) return `${(l.need ?? 0) - (l.held ?? 0)} of ${l.need} copies to go${l.costMaxed ? "; the price is for one at max rank" : ""}. ${where}`;
   return [l.text, l.have === "ok" ? "" : l.how].filter(Boolean).join(" ");
 }
 

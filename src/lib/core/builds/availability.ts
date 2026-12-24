@@ -150,6 +150,20 @@ function itemDropsLevel(item: Classifiable): Availability | null {
 const isArcane = (item: Classifiable) => item.category === "Arcanes" || /\/CosmeticEnhancers\//.test(item.uniqueName);
 const info = (level: Availability, rule: AvailabilityRule, why: string, source?: string): AvailabilityInfo => ({ level, rule, why, ...(source ? { source } : {}) });
 
+const isDailyTribute = (item: Classifiable) => DAILY_TRIBUTE.has(item.name);
+const isUmbral = (item: Classifiable) => /\/Sets\/Umbra\//.test(item.uniqueName) || /^Umbral /.test(item.name);
+const isSacrificial = (item: Classifiable) => /\/Sets\/Sacrifice\//.test(item.uniqueName) || /^Sacrificial /.test(item.name);
+/** A Flawed mod: the catalog files it under …/Beginner/, with the full mod's name. */
+export const isFlawed = (item: Classifiable): boolean => item.category === "Mods" && (/\/Beginner\//.test(item.uniqueName) || /^Flawed /.test(item.name));
+
+/**
+ * Whether it is of a mod family players can't trade: Flawed, Umbral, Sacrificial, or one the Daily
+ * Tribute gives (the official wiki's Trading, Flawed Mods, Sacrificial Steel and Sacrificial
+ * Pressure pages, read 2026-12-24). The catalog's own `tradable` isn't asked: it is false for the
+ * Requiem mods too, which warframe.market trades.
+ */
+export const cantTrade = (item: Classifiable): boolean => item.category === "Mods" && (isDailyTribute(item) || isUmbral(item) || isSacrificial(item) || isFlawed(item));
+
 /** An item's level and why. Gear that isn't a mod or an arcane is "new" (rule "drops", nothing to say). */
 export function availability(item: Classifiable): AvailabilityInfo {
   const o = DATA.overrides[item.uniqueName] ?? DATA.overrides[item.name];
@@ -167,13 +181,13 @@ export function availability(item: Classifiable): AvailabilityInfo {
 
   if (/\/Randomized\//.test(p) || /Riven Mod$/.test(n)) return info("veteran", "riven", "a Riven mod", SRC.riven);
   // The four Primed mods the Daily Tribute gives: not Baro's, and not tradable.
-  if (DAILY_TRIBUTE.has(n)) return info("veteran", "dailyTribute", "a Daily Tribute reward (enough days logged in), not tradable", SRC.dailyTribute);
+  if (isDailyTribute(item)) return info("veteran", "dailyTribute", "a Daily Tribute reward (enough days logged in), not tradable", SRC.dailyTribute);
   if (/^Primed /.test(n)) return info("veteran", "primed", "Primed, from Baro Ki'Teer", SRC.primed);
-  if (/\/Sets\/Umbra\//.test(p) || /^Umbral /.test(n)) return info("veteran", "umbral", "Umbral, from The Sacrifice and Simaris; it wants Umbra Forma", SRC.umbral);
+  if (isUmbral(item)) return info("veteran", "umbral", "Umbral, from The Sacrifice and Simaris; it wants Umbra Forma", SRC.umbral);
   if (/\/Warframe\/Kahl\//.test(p) || /^Archon /.test(n)) return info("veteran", "archon", "an Archon mod", SRC.archon);
   if (/^Galvanized /.test(n)) return info("veteran", "galvanized", "Galvanized, from the Arbitrations vendor", SRC.galvanized);
   if (/\/DualSource\//.test(p) || /^Amalgam /.test(n)) return info("veteran", "amalgam", "an Amalgam mod", SRC.amalgam);
-  if (/\/Sets\/Sacrifice\//.test(p) || /^Sacrificial /.test(n)) return info("veteran", "sacrificial", "a Sacrificial mod", SRC.sacrificial);
+  if (isSacrificial(item)) return info("veteran", "sacrificial", "a Sacrificial mod", SRC.sacrificial);
   if (/\/PvPMods\//.test(p) || /PvPAugmentCard$/.test(p)) return info("intermediate", "conclave", "a Conclave mod, from Teshin for Conclave standing", SRC.conclave);
   if (CORRUPTED.has(n) || /\/DualStat\/Corrupted/.test(p) || (item.drops ?? []).some((d) => d.location === "Derelict Vault")) return info("intermediate", "corrupted", "a Corrupted mod, from Orokin Derelict vaults", SRC.corrupted);
   if (/^\/Lotus\/Powersuits\/.*Augment\w*Card$/.test(p) || /^\/Lotus\/Upgrades\/Mods\/Syndicate\//.test(p)) return info("intermediate", "augment", "an augment, from syndicates, quests and Nightwave", SRC.augment);

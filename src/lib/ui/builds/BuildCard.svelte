@@ -14,7 +14,7 @@
   import { bonusElement, ELEMENT_LABEL, missing, type Build, type MissingLine, type MissingReport } from "../../core/builds";
   import type { Loadout, LoadoutPick, WeaponRiven } from "../../core/builds/suggest";
   import { basedOnLine, buildCount, buildStatus, heldWord, readyBuild } from "../../core/buildsPage";
-  import { buildNeeds, buyable, costTip, needText, toGet } from "../../core/buildNeeds";
+  import { buildNeeds, buyable, costTip, lineName, needText, toGet } from "../../core/buildNeeds";
   import { ageLine, BASIS_WORD, emptySlots, rankCost, type Wallet, haveAllWord, helminthShow, noteShown, rivenShort, shardSlots, sourceName, tierWord, withItLines, TIER_TIP, UNSURE_TIP, type Shown, type WithItLine } from "../../core/buildsPage";
   import { familyOfTag } from "./tags";
   import { openable } from "../../core/links";
@@ -128,12 +128,12 @@
   <li class="ln {l.have}" class:long={l.kind !== "mod" && l.kind !== "arcane"}>
     <span class="mk" title={HAVE_MARK[l.have].word}>{HAVE_MARK[l.have].mark}</span>
     <span class="what">
-      {#if l.kind === "mod" || l.kind === "arcane"}<b class="nm" use:info={{ name: l.name, unique: l.path ?? null }}>{l.name}</b>
+      {#if l.kind === "mod" || l.kind === "arcane"}<b class="nm" use:info={{ name: l.name, unique: l.path ?? null }}>{lineName(l)}</b>
       {:else}<b class="nm plain">{#if ICON[l.kind]}<GameIcon name={ICON[l.kind] as "foundry"} size={13} />{/if}{l.name}</b>{/if}
       <span class="tx" title={l.kind === "mod" ? l.text : null}>{needText(l)}</span>
     </span>
     {#if toGet(l)}
-      <span class="buy"><span class="pr" title={costTip(l)}>{#if l.cost != null}<P v={l.cost} />{:else}<span class="dim">–</span>{/if}</span>{#if buyable(l)}<SellerWhisper name={l.name} unique={l.path ?? null} />{/if}</span>
+      <span class="buy"><span class="pr" title={costTip(l)}>{#if l.cost != null}<P v={l.cost} />{:else}<span class="dim">–</span>{/if}</span>{#if buyable(l)}<SellerWhisper name={l.name} unique={l.path ?? null} maxed={!!l.costMaxed} />{/if}</span>
     {:else if l.kind === "mod" && l.have === "short" && l.endo}
       <span class="buy endo" title="Endo to rank it from what you hold to the build's rank"><GameIcon name="endo" size={12} />{fig(l.endo)}</span>
     {/if}
@@ -225,7 +225,7 @@
           </p>
         {/if}
         {#if needs.left || cost?.note}<p class="left">{[needs.left, cost?.note].filter(Boolean).join(" ")}</p>{/if}
-        {#if needs.get.length}<ul class="lines">{#each needs.get as l, i (`${l.kind}${l.path ?? l.name}${i}`)}{@render line(l)}{/each}</ul>{/if}
+        {#if needs.get.length}<ul class="lines">{#each needs.get as l, i (`${l.kind}${l.path ?? l.name}${l.costMaxed ? "max" : ""}${i}`)}{@render line(l)}{/each}</ul>{/if}
         {#if needs.unchecked.length}
           <h5 class="register">Couldn't be checked</h5>
           <ul class="lines" aria-label="Couldn't be checked">{#each needs.unchecked as l, i (`${l.kind}${l.path ?? l.name}${i}`)}{@render line(l)}{/each}</ul>
