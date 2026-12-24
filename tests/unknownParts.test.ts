@@ -59,6 +59,8 @@ const ALL = [blueprint, barrel, stock, limb, limbBp, hound, chamber, grip, known
 
 const examplar = { uniqueName: EXAMPLAR, name: "Examplar", category: "Primary", masterable: true, components: [{ uniqueName: blueprint.gameRef, name: "Blueprint", itemCount: 1 }, { uniqueName: barrel.gameRef, name: "Barrel", itemCount: 1 }, { uniqueName: stock.gameRef, name: "Stock", itemCount: 1 }] };
 const limbItem = (masterable: boolean) => ({ uniqueName: limb.gameRef, name: "Example Limb", category: "Misc", type: "Bow Component", masterable, components: [{ uniqueName: limbBp.gameRef, name: "Blueprint", itemCount: 1 }] });
+/** The same piece listed as the weapon it makes, not as a component. */
+const limbBow = (masterable: boolean) => ({ ...limbItem(masterable), category: "Primary", type: "Bow" });
 
 function model(held: InventoryRow[], more: object[] = []): Model {
   const catalog = [
@@ -117,6 +119,8 @@ const CASES: [string, MarketItem, string, object[]][] = [
   ["a piece of an unknown modular family the item data lists", limb, "resource", [limbItem(false)]],
   ["the same, one that gives mastery", limb, "resource", [limbItem(true)]],
   ["its blueprint, listed", limbBp, "blueprint", [limbItem(false)]],
+  ["the blueprint of a piece the item data lists as a weapon that gives no mastery", limbBp, "blueprint", [limbBow(false)]],
+  ["the piece itself, listed so", limb, "resource", [limbBow(false)]],
   ["a new hound's blueprint, every listed hound mastered", hound, "blueprint", []],
   ["a new kitgun chamber's blueprint, every listed one mastered", chamber, "blueprint", []],
 ];
@@ -208,6 +212,15 @@ test("once the item data lists the weapon, its parts are counted by what is stil
     assert.deepEqual([row(built, it).keep, row(built, it).why], [0, "Nothing you still need to build takes it"]);
     assert.equal(plan(built, it).offered, 3, "built and mastered: every copy can go");
     assert.equal(check(built, it, 3, true).ok, true);
+  }
+});
+
+test("a part shared by a weapon that gives mastery and an item that gives none is counted by the weapon", () => {
+  const twin = { ...examplar, uniqueName: `${EXAMPLAR}Skin`, name: "Examplar Twin", masterable: false };
+  for (const more of [[examplar, twin], [twin, examplar]]) {
+    const r = row(model([heldAs(blueprint, 3)], more), blueprint);
+    assert.deepEqual([r.keep, r.spare], [1, 2]);
+    assert.doesNotMatch(r.why, UNKNOWN);
   }
 });
 
