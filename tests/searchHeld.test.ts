@@ -5,7 +5,7 @@ import "./support/dom";
 import { flush, settle } from "./support/runes";
 import { registerHooks } from "node:module";
 import { test } from "node:test";
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 import assert from "node:assert/strict";
 import { clientComponentHooks } from "./support/client-component-hooks";
 import type { Element } from "./support/dom";
@@ -208,21 +208,57 @@ test("the closest name: nothing far off, and nothing for a couple of letters", (
 // ------------------------------------------------------------------ over an open item
 
 test("Ctrl+K opens over an item's panel alone, never over a form or another panel", () => {
-  const modal = (item: boolean) => ({ hasAttribute: (a: string) => item && a === "data-item" });
+  const modal = (item: boolean, field = false) => ({ hasAttribute: (a: string) => item && a === "data-item", querySelector: (q: string) => (field && /\binput\b.*\btextarea\b.*\bselect\b/.test(q) ? {} : null) }) as never;
   assert.equal(searchOver([modal(true)]), true);
   assert.equal(searchOver([modal(true), modal(false)]), false, "the sell form over an item");
   assert.equal(searchOver([modal(false)]), false);
+  assert.equal(searchOver([modal(true, true)]), false, "a riven's auction form, open in its panel");
   const app = read("src/App.svelte");
   assert.match(app, /if \(modals\.length && !\(ctrl && e\.key\.toLowerCase\(\) === "k" && searchOver\(modals\)\)\) return;/);
   // The two panels about one item are marked, and nothing with a field to fill in is.
   const sheets = ["src/lib/ItemDetails.svelte", "src/lib/ui/Browse.svelte", "src/lib/SettingsSheet.svelte", "src/lib/NoticesSheet.svelte", "src/lib/TennoscopeSheet.svelte"];
   assert.deepEqual(sheets.map((f) => /<Sheet item /.test(read(f))), [true, true, false, false, false]);
   assert.doesNotMatch(read("src/lib/ItemDetails.svelte"), /<(input|textarea|select)\b/);
-  for (const t of ["Mods", "Arcanes", "Relics", "Parts", "Sets", "Mastery", "Market", "Inventory"]) {
-    const body = /\{#snippet detail\([^)]*\)\}([\s\S]*?)\n\{\/snippet\}/.exec(read(`src/lib/tabs/${t}.svelte`))?.[1];
-    assert.ok(body, `${t}'s panel`);
-    assert.doesNotMatch(body, /<(input|textarea|select)\b/, `${t}'s panel holds no field`);
+  // Every list with a panel of its own: only a riven's can hold a field (its auction's form), so
+  // search opens over all the others.
+  const fields = new Set<string>();
+  const FIELD = /<(input|textarea|select)\b/;
+  const markup = (src: string) => src.replace(/<script[\s\S]*?<\/script>|<style[\s\S]*?<\/style>|<!--[\s\S]*?-->/g, "");
+  const drawn = (file: string, body: string, seen: Set<string>) => {
+    if (FIELD.test(body)) fields.add(file);
+    const src = read(file);
+    for (const [, name] of body.matchAll(/<([A-Z]\w+)/g)) {
+      const from = new RegExp(`import (?:${name}\\b|\\w+, \\{[^}]*\\b${name}\\b)[^;]*? from "(\\.[^"]+\\.svelte)"`).exec(src)?.[1];
+      if (!from) continue;
+      const at = new URL(from, `file:///${file}`).pathname.slice(1);
+      if (seen.has(at)) continue;
+      seen.add(at);
+      drawn(at, markup(read(at)), seen);
+    }
+    // Its own snippets too: {@render rivenCard(r)}.
+    for (const [, name] of body.matchAll(/\{@render (\w+)\(/g)) {
+      const own = `${file}#${name}`;
+      const inner = new RegExp(`\\{#snippet ${name}\\([^]*?\\n?\\{/snippet\\}`).exec(src)?.[0];
+      if (!inner || seen.has(own)) continue;
+      seen.add(own);
+      drawn(file, inner, seen);
+    }
+  };
+  const tabs = readdirSync(new URL("../src/lib/tabs/", import.meta.url)).filter((f) => f.endsWith(".svelte"));
+  let panels = 0;
+  for (const f of tabs) {
+    const src = read(`src/lib/tabs/${f}`);
+    for (const [, use] of src.matchAll(/<Browse \{filters\}([^]*?)\/?>\n/g)) {
+      const name = /\bdetail=\{(\w+)\}/.exec(use)?.[1] ?? (/\{detail\}/.test(use) ? "detail" : null);
+      if (!name) continue;
+      panels++;
+      const body = new RegExp(`\\{#snippet ${name}\\([^]*?\\n?\\{/snippet\\}`).exec(src)?.[0];
+      assert.ok(body, `${f}'s ${name}`);
+      drawn(`src/lib/tabs/${f}`, body, new Set());
+    }
   }
+  assert.ok(panels >= 9, `${panels} panels read`);
+  assert.deepEqual([...fields], ["src/lib/tabs/Rivens.svelte"]);
 });
 
 test("what is picked over an item's panel closes it, and gear takes its place", async () => {
@@ -247,5 +283,10 @@ test("Inventory shows the one row asked for while the box holds its name", () =>
   assert.deepEqual(parseTarget(`inventory?${new URLSearchParams({ q: "A & B #1?", item: "resource:A & B #1?:" })}#inventory-list`), { page: "inventory", want: { q: "A & B #1?", item: "resource:A & B #1?:" }, spot: "inventory-list" });
   assert.match(page, /takeIntent\("inventory"\)/);
   assert.match(page, /<div id="inventory-list"><Browse /);
+  assert.match(page, /if \(exact && query !== exact\.q\) exact = null;/, "typed over, and typed again: a plain search");
   assert.match(page, /only \? r\.key === only : matches\(q,/);
+});
+
+test("a page still loading is waited for before its spot is given up on", () => {
+  assert.match(read("src/App.svelte"), /document\.querySelector\("\.pane\.shown \.lazyload"\) \? \+\+waits < 375 : \+\+tries < 30/);
 });

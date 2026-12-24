@@ -1247,12 +1247,14 @@
     // would wipe a class put on by hand), starting once the scroll lands. A spot outside the page
     // (the sidebar's sections) is looked for there.
     let tries = 0;
+    let waits = 0;
     const look = () => {
       if (asked !== spotAsk) return;
       const sel = `[data-card="${CSS.escape(card)}"]`;
       const el = document.querySelector<HTMLElement>(`.pane.shown ${sel}, .pane.shown #${CSS.escape(card)}`) ?? document.querySelector<HTMLElement>(`.rail ${sel}`);
       if (!el || !el.getClientRects().length) {
-        if (++tries < 30) setTimeout(look, 80);
+        // While the page itself still loads (a slow first open), its spots can't be there yet: up to half a minute.
+        if (document.querySelector(".pane.shown .lazyload") ? ++waits < 375 : ++tries < 30) setTimeout(look, 80);
         return;
       }
       held = spotlight(el, hold);

@@ -24,8 +24,8 @@
   import HelpMark from "./HelpMark.svelte";
   import { itemPanels } from "../details.svelte";
   // `help`: the panel's part id, for its "?" beside Close.
-  // `item`: the panel is about one item and holds no form, so Ctrl+K opens over it and what it finds
-  // takes its place.
+  // `item`: the panel is about one item, so Ctrl+K opens over it and what it finds takes its place,
+  // except while a form is open in it (core/lookup.ts, searchOver).
   let { open = $bindable(), item = false, title, kicker, kind, wide = false, keep = false, built = false, help, children }: { open: boolean; item?: boolean; title: string; kicker?: string; /** The kicker names this kind: its slot's icon leads it. */ kind?: string; wide?: boolean; keep?: boolean; built?: boolean; help?: string; children: Snippet } = $props();
 
   $effect(() => {

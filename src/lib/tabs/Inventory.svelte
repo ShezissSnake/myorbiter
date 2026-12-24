@@ -73,6 +73,10 @@
     query = want.q;
     exact = want.item ? { q: want.q, item: want.item } : null;
   });
+  // Typed over: the box searches as usual from then on, also for the same name typed again.
+  $effect(() => {
+    if (exact && query !== exact.q) exact = null;
+  });
   // What selling would bring first: 532 Thumpers at 4p each aren't where to start.
   let sort = $state({ key: "sellable", desc: true });
 

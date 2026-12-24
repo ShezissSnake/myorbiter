@@ -157,8 +157,9 @@ const close = (a: string, b: string) => {
 };
 
 /**
- * Whether Ctrl+K may open over what is open: only an item's own panel, which shows one item and
- * takes no typing (Sheet.svelte marks it `data-item`). A form over it, or any other panel, keeps
- * the keyboard, so nothing half filled in is lost.
+ * Whether Ctrl+K may open over what is open: only an item's own panel (Sheet.svelte marks it
+ * `data-item`) with nothing in it to fill in. A form in it (a riven's auction), a form over it or
+ * any other panel keeps the keyboard, so nothing half filled in is lost.
  */
-export const searchOver = (modals: Iterable<Pick<Element, "hasAttribute">>): boolean => [...modals].every((m) => m.hasAttribute("data-item"));
+export const searchOver = (modals: Iterable<Pick<Element, "hasAttribute" | "querySelector">>): boolean =>
+  [...modals].every((m) => m.hasAttribute("data-item") && !m.querySelector("input, textarea, select"));
