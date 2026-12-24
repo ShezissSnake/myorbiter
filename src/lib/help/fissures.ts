@@ -78,8 +78,8 @@ const RELICS: Walkthrough = {
   does: [
     { text: "Lists your relics by era, and how many are radiant", icon: "relic-axi-intact" },
     { text: "Shows what one crack is worth, intact and radiant", icon: "platinum" },
-    { text: "Shows your Void Traces against the cap", icon: "void-traces" },
-    { text: "Counts the fissures open now for each era" },
+    { text: "Shows the parts you need in each relic, with their chance" },
+    { text: "Shows Void Traces against the cap, and open fissures by era", icon: "void-traces" },
   ],
   pages: [
     {
@@ -119,6 +119,23 @@ const RELICS: Walkthrough = {
       },
     },
     {
+      title: "Which relic for a part",
+      lines: [
+        "Type a part: cards name it first, with its chance from your best copy.",
+        "Parts you need are named too, with a gold dot.",
+        "You can sort by that chance.",
+        "None of yours drop it? The relics that do are listed, and where each comes from.",
+      ],
+      shot: {
+        open: "relics",
+        steps: [{ fill: ".pane.shown input[type=search]", text: "gauss prime" }, { wait: 900 }],
+        part: ".pane.shown .cards.swap .grid > .slot:first-child > article.card",
+        marks: [
+          { at: ".pane.shown .cards.swap .grid > .slot:first-child .pg .pl", is: "n", n: 1, from: "left" },
+        ],
+      },
+    },
+    {
       title: "What one crack is worth",
       lines: [
         "Intact and Radiant: the average plat one crack brings.",
@@ -127,12 +144,13 @@ const RELICS: Walkthrough = {
       ],
       shot: {
         open: "relics",
+        steps: [{ fill: ".pane.shown input[type=search]", text: "" }, { wait: 900 }],
         part: ".pane.shown .cards.swap .grid > .slot:first-child > article.card",
         marks: [],
       },
     },
   ],
-  covers: { "relics.plate": 1, "relics.band": 1, "relics.eras": 2, "relics.filters": 3, "relics.list": 4, "relics.sheet": 4, "relics.unknown": 4 },
+  covers: { "relics.plate": 1, "relics.band": 1, "relics.eras": 2, "relics.filters": 3, "relics.list": 4, "relics.sheet": 5, "relics.unknown": 5 },
 };
 
 const PLANNER: Walkthrough = {
