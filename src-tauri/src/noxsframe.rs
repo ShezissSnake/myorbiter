@@ -39,6 +39,17 @@ const MAX_PAGE: u64 = 4 * 1024 * 1024;
 const MAX_CODE_JSON: u64 = 512 * 1024;
 /// Builds read from one item's list (its first page, top-voted first).
 const MAX_LISTED: usize = 10;
+/// A crafted page mustn't keep a processor core busy: each of these is far past what the site's
+/// own pages hold, and what a page has beyond it isn't looked at. Streamed parts looked up for one
+/// card (a real one names three, its points and date in the last), and how much of each is read.
+const MAX_PARTS: usize = 12;
+const MAX_PART: usize = 20_000;
+/// Build codes given as a text row that are looked up on a page (a real one gives one).
+const MAX_CODE_ROWS: usize = 12;
+/// Objects read in search of the vote counter (a real page's is among the first).
+const MAX_COUNTERS: usize = 200;
+/// Game modes of one build (the site has fewer).
+const MAX_MODES: usize = 40;
 
 // ------------------------------------------------------------------ spacing
 
@@ -187,7 +198,7 @@ fn unescape_html(s: &str) -> String {
     while let Some(i) = rest.find('&') {
         out.push_str(&rest[..i]);
         rest = &rest[i..];
-        let end = rest.find(';').filter(|&e| e <= 10);
+        let end = rest.bytes().take(11).position(|b| b == b';');
         let decoded = end.and_then(|e| match &rest[1..e] {
             "amp" => Some('&'),
             "lt" => Some('<'),
@@ -290,21 +301,22 @@ pub fn read_list(html: &str) -> Vec<Value> {
         // Points and date are in the card, or streamed in after it (a <template id="P:n"> whose
         // content arrives as <div hidden id="S:n">).
         let (mut points, mut date) = points_and_date(card);
-        let mut t = card;
-        while let Some(j) = t.find("<template id=\"P:") {
-            t = &t[j + "<template id=\"P:".len()..];
+        for t in card.split("<template id=\"P:").skip(1).take(MAX_PARTS) {
+            if points.is_some() && date.is_some() {
+                break;
+            }
             let id: String = t.chars().take_while(|c| c.is_ascii_hexdigit()).collect();
             let open = format!("<div hidden id=\"S:{id}\">");
             if let Some(k) = html.find(&open) {
                 let body = &html[k..];
-                // Up to the part's end, or 20,000 bytes when it has none: stepped back to a
-                // character boundary, since slicing inside one panics (and panics abort).
-                let mut end = body.find("</div><script").unwrap_or(body.len().min(20_000));
+                // Up to the part's end, MAX_PART bytes at most: stepped back to a character
+                // boundary, since slicing inside one panics (and panics abort).
+                let mut end = body.len().min(MAX_PART);
                 while !body.is_char_boundary(end) {
                     end -= 1;
                 }
                 let body = &body[..end];
-                let (p, d) = points_and_date(body);
+                let (p, d) = points_and_date(body.split("</div><script").next().unwrap_or(body));
                 points = points.or(p);
                 date = date.or(d);
             }
@@ -354,6 +366,7 @@ pub fn read_item_list(html: &str, item: &str) -> Result<Vec<Value>, String> {
 pub fn code_in(flight: &str) -> Option<String> {
     let ok = |c: &str| c.starts_with("NFB") && c.len() > 8 && c.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b':'));
     let mut rest = flight;
+    let mut rows = 0;
     while let Some(i) = rest.find("\"code\":\"") {
         rest = &rest[i + "\"code\":\"".len()..];
         let Some(q) = rest.find('"') else { break };
@@ -364,6 +377,10 @@ pub fn code_in(flight: &str) -> Option<String> {
         if let Some(row) = v.strip_prefix('$').filter(|r| !r.is_empty() && r.bytes().all(|b| b.is_ascii_hexdigit())) {
             if let Some(code) = text_row(flight, row, ok) {
                 return Some(code.to_string());
+            }
+            rows += 1;
+            if rows >= MAX_CODE_ROWS {
+                break;
             }
         }
     }
@@ -378,7 +395,7 @@ fn text_row<'a>(flight: &'a str, row: &str, ok: impl Fn(&str) -> bool) -> Option
     while let Some(i) = flight[from..].find(&marker).map(|i| i + from) {
         from = i + 1;
         let after = &flight[i + marker.len()..];
-        let Some(comma) = after.find(',').filter(|&c| c > 0 && c <= 8) else { continue };
+        let Some(comma) = after.bytes().take(9).position(|b| b == b',').filter(|&c| c > 0) else { continue };
         let Ok(len) = usize::from_str_radix(&after[..comma], 16) else { continue };
         if let Some(text) = after.get(comma + 1..comma + 1 + len).filter(|t| ok(t)) {
             return Some(text);
@@ -420,6 +437,9 @@ pub fn game_modes(html: &str) -> (Vec<String>, Vec<String>) {
         if tag.contains("title=\"Game mode\"") && !key.is_empty() && !label.is_empty() && !keys.contains(&key) {
             keys.push(key);
             labels.push(label);
+            if keys.len() >= MAX_MODES {
+                break;
+            }
         }
     }
     (keys, labels)
@@ -450,9 +470,11 @@ pub fn read_build(html: &str, segment: &str) -> Result<Value, String> {
     // The vote counter: {"id":"…","score":n,"up":n,"down":n,…}.
     let mut votes = Value::Null;
     let mut r = f.as_str();
-    while let Some(i) = r.find(",\"score\":") {
+    let mut tried = 0;
+    while let Some(i) = r.find(",\"score\":").filter(|_| tried < MAX_COUNTERS) {
         let open = r[..i].rfind('{');
         if let Some(o) = open.filter(|o| i - o < 80) {
+            tried += 1;
             if let Some(Ok(v)) = serde_json::Deserializer::from_str(&r[o..]).into_iter::<Value>().next() {
                 if v["id"].is_string() && v["score"].is_i64() {
                     votes = v;
@@ -714,6 +736,63 @@ mod tests {
         assert_eq!(list[1]["title"], "Kuva Nukor - Starkes Allrounder Build");
         assert_eq!(list[1]["tags"], json!(["All-round", "Endurance", "Farming"]));
         assert_eq!(list[3]["url"], "https://noxsframe.com/builds/02OZ99LT_8kP-mirage-prime-glaive-prime-build");
+    }
+
+    /// Points and date are taken from the first `MAX_PARTS` streamed parts a card names, wherever
+    /// among them they come; a card naming more has the rest left alone.
+    #[test]
+    fn a_card_naming_many_streamed_parts_has_only_the_first_looked_up() {
+        let card = |parts: usize| {
+            let names: String = (0..parts).map(|i| format!("<template id=\"P:{i:x}\"></template>")).collect();
+            let bodies: String = (0..parts)
+                .map(|i| match i + 1 == parts {
+                    true => format!("<div hidden id=\"S:{i:x}\"><span title=\"7 points\">7</span> · 11/2/2026</div><script></script>"),
+                    false => format!("<div hidden id=\"S:{i:x}\">words</div><script></script>"),
+                })
+                .collect();
+            let list = read_list(&format!("<a href=\"/builds/abc-x\"><h3>X</h3>{names}</a>{bodies}"));
+            (list[0]["votes"].clone(), list[0]["date"].clone())
+        };
+        for parts in [1, 3, MAX_PARTS] {
+            assert_eq!(card(parts), (json!(7), json!("2026-11-02")), "{parts} parts");
+        }
+        assert_eq!(card(MAX_PARTS + 1), (Value::Null, Value::Null));
+    }
+
+    /// Pages made to be slow to read, half as large as MyOrbiter takes or more: each is read or refused in a
+    /// moment, where most would take from half a minute to hours without the limits. The time allowed is
+    /// long for a busy computer and an unoptimised build.
+    #[test]
+    fn a_crafted_page_keeps_no_core_busy() {
+        let fill = |what: &str| what.repeat(MAX_PAGE as usize / 2 / what.len());
+        let flight_of = |data: &str| format!("self.__next_f.push({})", json!([1, data]));
+        let card = |inside: &str| format!("<a href=\"/builds/abc-x\"><h3>X</h3>{inside}</a>");
+        let modes: String = (0..60_000u32)
+            .map(|i| {
+                let key: String = (0..4).map(|p| char::from(b'a' + (i / 26u32.pow(p) % 26) as u8)).collect();
+                format!("<a title=\"Game mode\" href=\"/builds?mode={key}\">M</a>")
+            })
+            .collect();
+        let pages: [(&str, String); 7] = [
+            ("parts", card(&fill("<template id=\"P:1\"></template>"))),
+            ("one part, over and over", format!("{}<div hidden id=\"S:1\">{}", card(&fill("<template id=\"P:1\"></template>")), fill("<i>"))),
+            ("entities", format!("<a href=\"/builds/abc-x\"><h3>{}</h3></a>", fill("&"))),
+            ("code rows", flight_of(&fill("\"code\":\"$1\","))),
+            ("text rows", flight_of(&format!("\"code\":\"$1\",{}", fill("1:T")))),
+            // After a code that reads, which the counter is looked for behind.
+            ("counters", flight_of(&format!("\"code\":\"{}\",{}", code_in(&flight(NUKOR)).unwrap(), fill("{\"a\":0,\"score\":")))),
+            ("modes", format!("{modes}{}", flight_of(""))),
+        ];
+        for (what, html) in pages {
+            let (done, read) = std::sync::mpsc::channel();
+            std::thread::spawn(move || {
+                let _ = read_item_list(&html, "/Lotus/Powersuits/Example/ExampleFrame");
+                let _ = read_build(&html, "abc-x");
+                let _ = game_modes(&html);
+                let _ = done.send(());
+            });
+            assert!(read.recv_timeout(Duration::from_secs(20)).is_ok(), "{what}: still being read after 20 s");
+        }
     }
 
     /// A list page MyOrbiter can't read is an error, never "nobody has posted a build", and isn't
