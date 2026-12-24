@@ -690,13 +690,18 @@ export function saleMedian(m: SalePrices, idx: MarketIndex, s: SoldCopy): number
 
 /**
  * The median Sales shows beside a sale: the one kept when it sold, else today's (saleMedian). One
- * kept by an older version counts only when it was surely for what was sold: then a relic's was the
- * intact one's, a part-ranked copy's the maxed one's, and a maxed copy's the unranked one's when
- * there was no maxed price (so it counts only while the item has a maxed price).
+ * kept by an older version can be another copy's: a relic's was the intact one's, a part-ranked
+ * copy's the maxed one's; neither is shown. A maxed copy's was the unranked one's when there was no
+ * maxed price, or when its rank was filled in later: one nearer today's unranked price than today's
+ * maxed one (by ratio) is taken for that, and today's maxed price stands in.
  */
 export function saleMarket(m: SalePrices, idx: MarketIndex, s: SoldCopy): number | null {
   if (s.median == null) return saleMedian(m, idx, s);
-  if ((s.rank ?? 0) > 0) return saleMedian(m, idx, s) == null ? null : s.median;
+  if ((s.rank ?? 0) > 0) {
+    const maxed = saleMedian(m, idx, s);
+    const unranked = m.price(tradedName(s.item, s.rank));
+    return maxed != null && unranked != null && s.median ** 2 < unranked * maxed ? maxed : maxed && s.median;
+  }
   return soldItem(m, idx, s).tags?.includes("relic") && !s.subtype ? null : s.median;
 }
 

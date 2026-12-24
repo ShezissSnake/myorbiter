@@ -77,6 +77,10 @@ test("older sales: a kept median that was the intact relic's or the maxed copy's
   assert.equal(saleMarket(m, index, sale("Condition Overload", 3, 12, { median: 60 })), null);
   assert.equal(saleMarket(m, index, sale("Arcane Energize", 3, 120, { median: 300 })), null);
   assert.equal(saleMarket(m, index, sale("Lone Mod", 5, 30, { median: 4 })), null, "may be the unranked price");
+  // Kept while the sale had no rank, or while there was no maxed price: nearer the unranked price than
+  // the maxed one, so today's maxed price stands in for it.
+  assert.equal(saleMarket(m, index, sale("Condition Overload", 5, 58, { median: 9 })), 60);
+  assert.equal(saleMarket(m, index, sale("Arcane Energize", 5, 290, { median: 20 })), 300);
   // The right ones stay as they were kept, not today's.
   assert.equal(saleMarket(m, index, sale("Condition Overload", 5, 70, { median: 75 })), 75);
   assert.equal(saleMarket(m, index, sale("Condition Overload", 0, 9, { median: 7 })), 7);
@@ -168,7 +172,7 @@ test("the saved log keeps the refinement and drops a damaged one; a filled-in ra
 
 test("the export has the refinement, and leaves out a median that wasn't for what was sold", () => {
   const sales = [sale("Axi A1 Relic", null, 20, { median: 5 }), sale("Axi A1 Relic", null, 20, { at: NOW + 1000, median: 18, subtype: "radiant" })];
-  const rows = salesCsv(sales, (s) => (s.median != null ? saleMarket(m, index, s) : null)).trim().split("\n");
+  const rows = salesCsv(sales, (s) => (s.median != null && saleMarket(m, index, s) === s.median ? s.median : null)).trim().split("\n");
   assert.match(rows[0], /,median_then,source,variant$/);
   assert.match(rows[1], /,20,20,,by hand,$/);
   assert.match(rows[2], /,20,20,18,by hand,radiant$/);

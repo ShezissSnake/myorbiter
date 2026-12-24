@@ -306,3 +306,32 @@ test("with no switch, a Sold goes, lowers its listing and is logged as before", 
   assert.deepEqual(mkt.orders.map((o) => [o.id, o.quantity]), [["p1", 1]]);
   assert.ok(mkt.log.some((l) => l.text === "Sold 1 × Example Item for 14p: 1 left listed"));
 });
+
+test("a refined relic's Sold is logged with its refinement, and so is one logged after an unclear end", async () => {
+  mkt.items = [{ id: "a", slug: "slug_a", gameRef: "/Example/a", name: "Axi A1 Relic", maxRank: null, subtypes: ["intact", "exceptional", "flawless", "radiant"], tags: ["relic"] }];
+  const listed = async (subtype: string | null) => {
+    site.listings.pc = [{ ...listing("p1", "a", 20, 3), subtype }];
+    await mkt.refresh();
+  };
+  await listed("radiant");
+  orders.recordSale(mkt.orders[0], 1);
+  waitUp();
+  await eventually(() => state("p1") === "done", "the Sold through");
+  assert.deepEqual(orders.settings.sales.map((s) => [s.item, s.subtype]), [["Axi A1 Relic", "radiant"]]);
+
+  await listed("flawless");
+  await eventually(() => !orders.rowWork.busy("p1"), "the row free");
+  site.fail = [SERVER_ERROR];
+  orders.recordSale(mkt.orders[0], 1);
+  waitUp();
+  await eventually(() => state("p1") === "failed", "the Sold unclear");
+  await mkt.refresh();
+  await eventually(() => orders.rowWork.doubt.p1?.stage === "gone", "its copy shown gone");
+  orders.rowWork.doubt.p1.log();
+  await eventually(() => orders.settings.sales.length === 2, "the sale logged");
+  assert.deepEqual(orders.settings.sales.map((s) => s.subtype), ["flawless", "radiant"]);
+
+  // A listing without a refinement is the intact one.
+  await listed(null);
+  assert.equal((await mkt.sold(mkt.orders[0], 1))?.subtype, "intact");
+});

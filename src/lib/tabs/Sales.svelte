@@ -48,7 +48,7 @@
   function exportSales() {
     void exportJob.run(async () => {
       try {
-        imported = `Saved to ${await exportFile("sales", salesCsv(settings.market.sales, (s) => (s.median != null ? market(s) : null)))}`;
+        imported = `Saved to ${await exportFile("sales", salesCsv(settings.market.sales, (s) => (s.median != null && market(s) === s.median ? s.median : null)))}`;
         importFailed = false;
         return "Saved";
       } catch (e) {
