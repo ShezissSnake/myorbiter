@@ -258,7 +258,11 @@ class MarketStore {
   private platformTurn = 0;
   /** Changes of platform under way: from the first word to warframe.market's side until it answered. */
   private platformChanging = 0;
-  /** `orders` are still the listings of the platform before the switch: nothing is sent for them. */
+  /**
+   * The new platform's listings aren't read yet: `orders` are still the ones of the platform before
+   * the switch, or none. Nothing is sent for them, and nothing new is listed: with the new
+   * platform's own not counted, a spare listed there already would go up a second time.
+   */
   private ordersOld = false;
   /** A read of your listings was dropped as the platform was changing: read again once it has. */
   private readAgain = false;
@@ -303,6 +307,22 @@ class MarketStore {
     if (!this.platformChanging && !this.ordersOld && !this.moved(turn)) return null;
     return "Nothing sent: the platform changed. Try again once your listings there are read";
   }
+  /**
+   * Why a change to `o` may not be sent now; null when it may. A row can outlive the listings it
+   * came from (Orders keeps a failed Remove's with Try again), so the order must be among the ones
+   * held: one of the platform before a switch never goes out under the new one's name.
+   */
+  private orderBlock(o: Pick<MyOrder, "id" | "type">, turn = this.platformTurn): string | null {
+    const what = o.type === "buy" ? "buy order" : "listing";
+    const blocked = this.platformBlock(turn);
+    if (this.platformChanging) return blocked;
+    const here = PLATFORM_LABEL[this.platform];
+    const held = this.orders.some((x) => x.id === o.id) || this.buys.some((x) => x.id === o.id);
+    if (held && this.readOn && this.readOn.on !== this.platform) return `Nothing sent: the platform is ${here} now, and this ${what} is on ${PLATFORM_LABEL[this.readOn.on]}`;
+    // (Not said before the read: what is there isn't known.)
+    if (!held && !this.ordersOld) return `Nothing sent: this ${what} isn't among yours on ${here} now`;
+    return blocked;
+  }
   private async switchPlatform(p: Platform, s?: { lastCheck?: number | null }) {
     const isSwitch = !!s && this.chosen;
     if (s) this.chosen = true;
@@ -331,8 +351,8 @@ class MarketStore {
         // A Sell spares plan was priced from the old platform's books.
         this.bulk = null;
         // Your listings stay counted until the new platform's are read (none at all would let more
-        // copies go up), but nothing is sent for them.
-        this.ordersOld = this.orders.length > 0 || this.buys.length > 0;
+        // copies go up), but nothing is sent until then, even with none held.
+        this.ordersOld = this.readOn != null || isSwitch;
         this.ordersAt = null;
         // The buy form's price came from the old platform's sellers.
         if (this.buyDraft) {
@@ -346,7 +366,7 @@ class MarketStore {
       this.repriceDraft();
     }
     // Your listings on the new platform, now rather than at the timer's next read.
-    const again = listed || this.readAgain;
+    const again = listed || this.readAgain || (isSwitch && this.ordersOld);
     this.readAgain = false;
     if (again && this.linked) void this.refresh().catch(() => {});
     if (isSwitch) {
@@ -1805,7 +1825,11 @@ class MarketStore {
         missed?.(asked, "the platform changed before its turn");
         continue;
       }
-      const o = this.orders.find((x) => x.id === asked.id) ?? asked;
+      const o = this.orders.find((x) => x.id === asked.id);
+      if (!o) {
+        missed?.(asked, NO_LONGER_LISTED);
+        continue;
+      }
       if (o.visible === visible) {
         // Already as asked: nothing to send.
         if (visible) {
@@ -2042,7 +2066,7 @@ class MarketStore {
 
   /** True when warframe.market took the change. */
   async update(o: MyOrder, change: { platinum?: number; quantity?: number; visible?: boolean }): Promise<boolean> {
-    const blocked = this.platformBlock();
+    const blocked = this.orderBlock(o);
     if (blocked) {
       this.error = blocked;
       return false;
@@ -2074,7 +2098,7 @@ class MarketStore {
     return this.guard("Saving", async () => {
       // An automatic price already on its way lands first, never over the one typed here.
       if (change.platinum != null && this.passOut.has(o.id)) await this.passAnswered(o.id);
-      const moved = this.platformBlock(turn);
+      const moved = this.orderBlock(o, turn);
       if (moved) throw new Error(moved);
       try {
         await market.update(o.id, change, this.ordersOn);
@@ -2463,7 +2487,7 @@ class MarketStore {
   async remove(o: MyOrder): Promise<boolean> {
     const name = this.item(o.itemId)?.name ?? "order";
     return this.guard("Removing", async () => {
-      const blocked = this.platformBlock();
+      const blocked = this.orderBlock(o);
       if (blocked) throw new Error(blocked);
       await market.remove(o.id, this.ordersOn);
       this.note(`Removed ${name}${o.rank != null ? ` R${o.rank}` : ""}`, "info");
@@ -2992,6 +3016,9 @@ class MarketStore {
     let writeFailing = 0;
     const turn = this.platformTurn;
     await this.guard("Removing every listing", async () => {
+      // Pressed on the old platform's listings: the read below would bring the new one's, never shown.
+      const blocked = this.platformBlock(turn);
+      if (blocked) throw new Error(blocked);
       await this.refresh();
       const all = [...this.orders];
       this.progress = { done: 0, total: all.length };

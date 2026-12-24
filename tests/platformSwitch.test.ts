@@ -332,7 +332,7 @@ test("nothing is sent for the old platform's listings until the new one's are re
   assert.equal(mkt.orders.length, 2, "still counted");
   assert.equal(mkt.ordersAt, null, "and known to be out of date");
   assert.equal(await mkt.update(p1, { platinum: 20 }), false);
-  assert.match(mkt.error ?? "", /^Nothing sent: the platform changed/);
+  assert.equal(mkt.error, "Nothing sent: the platform is Xbox now, and this listing is on PC");
   assert.equal(await mkt.remove(p1), false);
   assert.deepEqual(await mkt.setShown([p1], false), []);
   assert.deepEqual(site.sent, []);
@@ -455,6 +455,201 @@ test("every change to a listing or a buy order names the platform it is asked on
   assert.equal(await mkt.remove(mkt.orders[0]), true);
   await mkt.removeAll();
   assert.deepEqual(site.sent, ['xbox x1 {"platinum":41}', 'xbox x1 {"visible":false}', "xbox create b 5", "xbox close x1", "xbox remove x2", "xbox remove x3"]);
+});
+
+// ------------------------------------------------------------------ Try again on a row
+
+// Orders keeps the row of a failed change, with Try again, after its listing left the table.
+const { RowWork } = await import("../src/lib/rowWork.svelte");
+const rowOf = () => {
+  const rows = new RowWork(() => mkt.error ?? "");
+  const act = (id: string, f: () => Promise<boolean>) => rows.act(id, { working: "…", done: "Done", fail: "Failed" }, f);
+  return { rows, act };
+};
+for (const [what, change] of [
+  ["Remove", (o: MyOrder) => mkt.remove(o)],
+  ["Save", (o: MyOrder) => mkt.update(o, { platinum: 20 })],
+  ["Shown", (o: MyOrder) => mkt.update(o, { visible: false })],
+] as const) {
+  test(`${what} pressed before the new platform's listings are read, then Try again once they are: nothing is sent or approved`, async () => {
+    two();
+    const s = settings();
+    mkt.rules = s;
+    await mkt.refresh();
+    const [p1] = mkt.orders;
+    const read = held();
+    site.hold = (w) => (w === "orders" ? read.p : undefined);
+    await to("xbox", s);
+    const { rows, act } = rowOf();
+    assert.equal(await act("p1", () => change(p1)), false);
+    assert.equal(rows.jobs.get("p1").error, "Nothing sent: the platform is Xbox now, and this listing is on PC");
+    read.go();
+    await settle();
+    assert.deepEqual(mkt.orders.map((o) => o.id), ["x1"]);
+    const before = JSON.stringify([s.approved, owned(s)]);
+    rows.retryOf.p1();
+    await settle();
+    assert.deepEqual(site.sent, []);
+    assert.equal(rows.jobs.get("p1").error, "Nothing sent: this listing isn't among yours on Xbox now");
+    assert.equal(JSON.stringify([s.approved, owned(s)]), before);
+    // Back on its own platform, Try again is good again.
+    await to("pc", s);
+    await settle();
+    rows.retryOf.p1();
+    await settle();
+    assert.equal(site.sent.length, 1);
+    assert.match(site.sent[0], /^pc /);
+  });
+
+  test(`${what} refused by warframe.market just before a switch, then Try again: nothing more is sent`, async () => {
+    two();
+    const s = settings();
+    mkt.rules = s;
+    await mkt.refresh();
+    const [p1] = mkt.orders;
+    site.hold = (w) => {
+      if (/^(update|remove)/.test(w)) throw new Error("warframe.market rejected the request: 409 Conflict");
+    };
+    const { rows, act } = rowOf();
+    assert.equal(await act("p1", () => change(p1)), false);
+    assert.equal(site.sent.length, 1);
+    site.hold = null;
+    await to("xbox", s);
+    await settle();
+    rows.retryOf.p1();
+    await settle();
+    assert.equal(site.sent.length, 1);
+    assert.match(site.sent[0], /^pc /);
+  });
+}
+
+test("a buy order's Take down goes only while the order is among the ones held", async () => {
+  const buy = { ...listing("b1", "a", 5), type: "buy" as const };
+  site.listings.pc = [buy];
+  const s = settings();
+  await mkt.refresh();
+  await to("xbox", s);
+  await settle();
+  assert.equal(await mkt.remove(buy), false);
+  assert.equal(mkt.error, "Nothing sent: this buy order isn't among yours on Xbox now");
+  await to("pc", s);
+  await settle();
+  assert.equal(await mkt.remove(buy), true);
+  assert.deepEqual(site.sent, ["pc remove b1"]);
+});
+
+test("a listing gone from the ones held is neither shown nor hidden", async () => {
+  two();
+  await mkt.refresh();
+  const missed: string[] = [];
+  assert.deepEqual(await mkt.setShown([listing("gone", "a", 14)], false, true, undefined, (o, why) => missed.push(`${o.id}: ${why}`)), []);
+  assert.deepEqual(site.sent, []);
+  assert.deepEqual(missed, ["gone: it's no longer listed (already sold or removed)"]);
+});
+
+test("Remove all pressed on the old platform's listings takes none of the new one's down", async () => {
+  two();
+  const s = settings();
+  await mkt.refresh();
+  const read = held();
+  site.hold = (w) => (w === "orders" ? read.p : undefined);
+  await to("xbox", s);
+  const all = mkt.removeAll();
+  await settle();
+  read.go();
+  assert.deepEqual(await all, { done: 0, failed: 0 });
+  await settle();
+  assert.deepEqual(site.sent, []);
+  assert.match(mkt.errorOf("Removing every listing") ?? "", /^Nothing sent: the platform changed/);
+});
+
+// ------------------------------------------------------------------ nothing listed on the old platform
+
+/** The listing form for item a, filled in and sent, on whatever platform is in use. */
+async function listOne() {
+  await mkt.startListing(bare, "Example Item a");
+  mkt.draft!.platinum = 14;
+  mkt.items = [];
+  await mkt.submitDraft();
+  mkt.items = ["a", "b", "c"].map(item);
+}
+for (const [how, start] of [
+  ["read, with nothing on it", async () => void (await mkt.refresh())],
+  ["not read yet", async () => {}],
+] as const) {
+  test(`from a platform ${how}, nothing is listed until the new one's listings are read`, async () => {
+    site.listings = { pc: [listing("p1", "a", 14)], xbox: [] };
+    const s = settings();
+    mkt.rules = s;
+    await to("xbox", s);
+    await settle();
+    // As at a start: nothing read, nothing held.
+    await mkt.refresh();
+    if (how === "not read yet") mkt.ordersAt = null;
+    await start();
+    const read = held();
+    site.hold = (w) => (w === "orders" ? read.p : undefined);
+    await to("pc", s);
+    const pressed = listOne();
+    await settle();
+    assert.deepEqual(site.sent, []);
+    assert.match(mkt.draftError ?? "", /^Nothing sent: the platform changed/);
+    read.go();
+    await pressed;
+    await settle();
+    assert.deepEqual(mkt.orders.map((o) => o.id), ["p1"], "read at once");
+  });
+}
+
+test("a failed read of the new platform's listings, and a second switch, keep the wait", async () => {
+  site.listings = { pc: [listing("p1", "a", 14)], xbox: [], ps4: [listing("s1", "b", 14)] };
+  const s = settings();
+  mkt.rules = s;
+  await to("xbox", s);
+  await mkt.refresh();
+  await settle();
+  site.hold = (w) => {
+    if (w === "orders") throw new Error("warframe.market is unreachable: timed out");
+  };
+  await to("pc", s);
+  await settle();
+  await listOne();
+  await to("ps4", s);
+  await settle();
+  await listOne();
+  assert.deepEqual(site.sent, []);
+  site.hold = null;
+  await mkt.refresh();
+  mkt.closeDraft();
+  await listOne();
+  assert.deepEqual(site.sent, ["ps4 create a 14"], "read: the form lists again");
+});
+
+test("the last listing's Sold still out at a switch, then refused: the listing it puts back takes no price", async () => {
+  site.listings = { pc: [listing("p1", "a", 14)], xbox: [listing("x1", "a", 40)] };
+  const s = settings();
+  mkt.rules = s;
+  await mkt.refresh();
+  const out = held();
+  const read = held();
+  site.hold = async (w) => {
+    if (w === "orders") return read.p;
+    if (!w.startsWith("close")) return;
+    await out.p;
+    throw new Error("warframe.market rejected the request: 409 Conflict");
+  };
+  const sold = mkt.sold(mkt.orders[0], 1);
+  await settle();
+  await to("xbox", s);
+  out.go();
+  await sold;
+  assert.deepEqual(mkt.orders.map((o) => o.id), ["p1"]);
+  const typed = mkt.update(mkt.orders[0], { platinum: 20 });
+  await settle();
+  assert.deepEqual(site.sent, ["pc close p1"]);
+  read.go();
+  assert.equal(await typed, false);
+  await settle();
 });
 
 // ------------------------------------------------------------------ Sell spares
