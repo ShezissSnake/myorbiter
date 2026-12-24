@@ -168,7 +168,9 @@ test("listings as the site shapes them grade: a -94.9 Combo Count curse, a +54.5
   const flipped = gradeAuction(signMeta, signTables, "braton", siteListing([{ url_name: "ammo_efficiency", value: -54.5, positive: true }]));
   assert.deepEqual(flipped.grades, ["?"]);
   // Sent without its rank, a number can't be told good from poor.
-  const l = siteListing([{ url_name: "critical_chance", value: 170.0, positive: true }, { url_name: "critical_damage", value: 135.0, positive: true }]);
+  // These would grade at rank 0.
+  const l = siteListing([{ url_name: "critical_chance", value: 20.0, positive: true }, { url_name: "critical_damage", value: 16.0, positive: true }]);
+  assert.ok(!gradeAuction(signMeta, signTables, "braton", { ...l, rank: 0 }).grades.includes("?"));
   assert.deepEqual(gradeAuction(signMeta, signTables, "braton", { ...l, rank: null }), { grades: ["?", "?"], grade: "?", quality: null });
 });
 
