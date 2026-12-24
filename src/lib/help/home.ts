@@ -53,7 +53,7 @@ const CARDS: Walkthrough = {
     {
       title: "Needs you",
       lines: [
-        "Alerts and invasions, unmastered gear in gold (click it); +1 › shows more.",
+        "Alerts and invasions, unmastered gear in gold (click it); +3 › shows more.",
         "Each reward marked: need, completes set, wishlist, held. Resources get none.",
         "× dismisses one for good, with a few seconds to undo.",
         "Rare rewards, too-high listing counts, status problems and Varzia's ending show too.",

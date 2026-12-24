@@ -514,7 +514,7 @@
   <span class="tx">
     <b>{a.title}</b>
     {#if a.marks && anyMark(a.marks)}<span class="marks"><NeedTags marks={a.marks} /></span>{/if}
-    <span class="dim small where">{a.sub}{#if a.foe}&ensp;<Foe enemy={a.foe} size={13} />{/if}{#if a.side}&ensp;<span class="side">side with <Foe enemy={a.side} size={13} /></span>{/if}</span>
+    <span class="dim small where" class:sided={a.side}><span class="line">{a.sub}{#if a.foe}&ensp;<Foe enemy={a.foe} size={13} />{/if}</span>{#if a.side}<span class="side">side with <Foe enemy={a.side} size={13} /></span>{/if}</span>
     {#if a.progress != null && a.sides}
       {@const at = Math.max(0, Math.min(100, a.progress))}
       <span class="tug" title="{a.sides[0]} {Math.round(at)}% · {a.sides[1]} {Math.round(100 - at)}%: whoever fills the bar wins">
@@ -1061,7 +1061,7 @@
   .alerts { position: relative; padding-right: 2.8rem; margin-bottom: var(--step); }
   .turn { position: absolute; right: 0; top: 1.9rem; bottom: 0; width: 2.6rem; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: .6rem; }
   .turn button { white-space: nowrap; font-size: .85rem; }
-  .strip { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(min(23rem, 100%), 1fr); grid-template-rows: 10rem; gap: .5rem; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; position: relative; }
+  .strip { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(min(23rem, 100%), 1fr); grid-template-rows: 11rem; gap: .5rem; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; position: relative; }
   .strip::-webkit-scrollbar { display: none; }
   .strip > p { margin: 0; align-self: center; }
   .alert { display: flex; align-items: center; gap: .75rem; padding: .55rem .6rem .55rem .85rem; border: 1px solid var(--rule); background: var(--plate); box-shadow: inset 3px 0 0 var(--platinum-deep); min-width: 0; clip-path: var(--cut); }
@@ -1079,8 +1079,11 @@
   /* Whether the reward is needed, in the reward screen's marks: a needed one in filled gold. */
   .alert .marks { display: flex; flex-wrap: wrap; gap: .25rem; min-width: 0; }
   .alert .marks :global(.tag) { margin-left: 0; }
-  /* A card has the row's height and no more: a long line stops at three, and the card's tooltip has it all. */
-  .alert .where { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; line-clamp: 3; overflow: hidden; }
+  /* A card has the row's height and no more: a long line stops at three, or at two above the side to
+     take, which has its own and is never cut. The card's tooltip has it all. */
+  .alert .where { display: block; }
+  .alert .where .line { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; line-clamp: 3; overflow: hidden; }
+  .alert .where.sided .line { -webkit-line-clamp: 2; line-clamp: 2; }
   .alert .side { display: inline-flex; align-items: center; gap: .3rem; color: var(--gold); }
   .alert .prog { display: flex; margin-top: .3rem; max-width: 20rem; }
   /* An invasion as a tug of war: the attackers' colour from the left, the defenders' from the right. */
