@@ -234,7 +234,7 @@ const SALES: Walkthrough = {
       title: "What your sales made",
       lines: [
         "The tape: today, the last 7 days and your best sale.",
-        "Under it: 30 days against the daily median (ranked: the maxed price), and all logged.",
+        "Under it: 30 days against the daily median, where there is one, and all logged.",
       ],
       shot: {
         open: "sales",

@@ -885,7 +885,7 @@
       // "Log n sold": the sale as a Sold logs it, at the price it was sent with; nothing is sent.
       log: (k: number) => {
         const l = last?.listing ?? o;
-        settings.sales = [{ at: last?.at ?? Date.now(), item: mkt.item(l.itemId)?.name ?? "order", rank: l.rank, quantity: k, platinum: l.platinum }, ...settings.sales].slice(0, 2000);
+        settings.sales = [mkt.saleOf(l, k, last?.at), ...settings.sales].slice(0, 2000);
       },
     };
     return soldOnRow(rowWork, o.id, n, left, fromWait, async (count, recount) => {
