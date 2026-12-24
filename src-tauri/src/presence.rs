@@ -255,6 +255,7 @@ fn hold(id: u64, first: String, token: TokenSource, initial: Status, rx: Receive
 pub(crate) enum Route {
     Direct,
     /// An HTTP proxy, asked for a tunnel (CONNECT), with `user:password` if the address gives them.
+    /// An IPv6 number's `host` is the number alone, without its brackets.
     Http { host: String, port: u16, login: Option<String> },
     /// A proxy set that MyOrbiter can't use: nothing is sent, neither through the proxy nor
     /// around it. The update check has rules of its own and may not get through such a proxy
@@ -287,6 +288,8 @@ enum Unfit {
     /// socks5h://, which ureq never read: passed over before, as https:// was.
     SocksByName,
     NoPassword,
+    /// An IPv6 number without its brackets, with a zone, or not one that reads.
+    Ipv6,
     Unreadable,
 }
 
@@ -296,6 +299,7 @@ fn unusable(name: &str, unfit: Unfit) -> String {
         Unfit::Https => "an https:// proxy",
         Unfit::Socks | Unfit::SocksByName => "a SOCKS proxy",
         Unfit::NoPassword => "a proxy address with a user name but no password",
+        Unfit::Ipv6 => "an IPv6 number MyOrbiter can't read (it goes in square brackets, without a zone such as %eth0, and the port after them: http://[::1]:8080)",
         Unfit::Unreadable => "an address MyOrbiter can't read as a proxy",
     };
     format!(
@@ -323,6 +327,19 @@ fn read_proxy(value: &str) -> Result<Route, Unfit> {
         Some((l, a)) => (Some(l.to_string()), a),
         None => (None, rest),
     };
+    if let Some(bracketed) = address.strip_prefix('[') {
+        let (number, after) = bracketed.split_once(']').ok_or(Unfit::Ipv6)?;
+        let number: std::net::Ipv6Addr = number.parse().map_err(|_| Unfit::Ipv6)?;
+        let port = match after.strip_prefix(':') {
+            Some(p) => p.parse::<u16>().ok().filter(|p| *p != 0).ok_or(Unfit::Unreadable)?,
+            None if after.is_empty() => 80,
+            None => return Err(Unfit::Unreadable),
+        };
+        return Ok(Route::Http { host: number.to_string(), port, login });
+    }
+    if bare_ipv6(address) {
+        return Err(Unfit::Ipv6);
+    }
     let (host, port) = match address.split_once(':') {
         Some((h, p)) => (h, p.parse::<u16>().map_err(|_| Unfit::Unreadable)?),
         None => (address, 80),
@@ -331,6 +348,12 @@ fn read_proxy(value: &str) -> Result<Route, Unfit> {
         return Err(Unfit::Unreadable);
     }
     Ok(Route::Http { host: host.to_string(), port, login })
+}
+
+/// Whether `address` is an IPv6 number out of its brackets, a port or a zone after it or not.
+fn bare_ipv6(address: &str) -> bool {
+    let reads = |s: &str| s.parse::<std::net::Ipv6Addr>().is_ok();
+    reads(address.split('%').next().unwrap_or_default()) || address.rsplit_once(':').is_some_and(|(number, _)| reads(number))
 }
 
 /// The route from the environment's variables (`var` reads one; an empty value counts as not
@@ -750,7 +773,7 @@ mod tests {
         assert!(why.contains("update checks may not get through"), "{why}");
         assert!(!why.contains("except its update check"), "{why}");
         // Addresses that don't read as a proxy: never taken as port 80, never passed over.
-        for bad in ["http://", "proxy.example:notaport", "http://proxy.example:99999", "[::1]:3128", "ftp://proxy.example:21", "http://nopassword@proxy.example:1"] {
+        for bad in ["http://", "proxy.example:notaport", "http://proxy.example:99999", "[::1]:notaport", "[::1]:0", "[::1]3128", "proxy.example:80:80", "ftp://proxy.example:21", "http://nopassword@proxy.example:1"] {
             let pairs: &'static [(&'static str, &'static str)] = Box::leak(Box::new([("HTTP_PROXY", bad)]));
             let why = stops(route_from(env(pairs))).unwrap_or_else(|| panic!("{bad} stops"));
             assert!(why.contains("HTTP_PROXY") && why.contains("http://host:port"), "{bad}: {why}");
@@ -764,6 +787,23 @@ mod tests {
         // An empty value counts as not set.
         assert_eq!(route_from(env(&[("HTTPS_PROXY", "")])), Route::Direct);
         assert_eq!(route_from(env(&[("ALL_PROXY", ""), ("HTTP_PROXY", "http://b:2")])), Route::Http { host: "b".into(), port: 2, login: None });
+    }
+
+    #[test]
+    fn a_proxy_given_as_an_ipv6_number_is_read_in_brackets_or_said_to_need_them() {
+        let route = |value: &'static str| route_from(move |name| (name == "ALL_PROXY").then(|| value.to_string()));
+        let http = |host: &str, port: u16, login: Option<&str>| Route::Http { host: host.into(), port, login: login.map(Into::into) };
+        assert_eq!(route("http://[::1]:8080"), http("::1", 8080, None));
+        assert_eq!(route("[2001:db8::7]:3128"), http("2001:db8::7", 3128, None), "no scheme");
+        assert_eq!(route("HTTP://[2001:DB8::7]/"), http("2001:db8::7", 80, None), "port 80 without one");
+        assert_eq!(route("http://user:p@ss@[::1]:8080"), http("::1", 8080, Some("user:p@ss")));
+        for bad in ["http://::1:8080", "::1", "2001:db8:0:0:0:0:0:7:3128", "http://user:secret@fe80::1%eth0:8080", "http://[fe80::1%25eth0]:8080", "http://[::1", "http://[]:8080", "http://[127.0.0.1]:8080"] {
+            let why = stops(route(bad)).unwrap_or_else(|| panic!("{bad} stops"));
+            assert!(why.contains("ALL_PROXY is set to an IPv6 number MyOrbiter can't read") && why.contains("http://[::1]:8080"), "{bad}: {why}");
+            assert!(!why.contains("secret") && !why.contains("fe80"), "{why}");
+        }
+        // As with any address that doesn't read, a usable one that follows is taken.
+        assert_eq!(route_from(|name| match name { "ALL_PROXY" => Some("::1".into()), "HTTP_PROXY" => Some("http://b:2".into()), _ => None }), http("b", 2, None));
     }
 
     /// `update_check_proxy_from` for a made-up environment that MyOrbiter can't use: the variable
