@@ -3391,7 +3391,7 @@
   });
   /** What the foot's More holds, each with its shortcut: Search, Help, Report a bug, Settings, and TennoScope where it runs. */
   const moreItems = $derived.by((): MoreItem[] => [
-    ...(model && !onConsole ? [{ label: "Search", icon: "search", keys: "Ctrl+K", title: "Find anything by name: an item, a prime part, a relic, a mod or arcane you hold (Ctrl+K)", run: () => (showLookup = true) }] : []),
+    ...(model && !onConsole ? [{ label: "Search", icon: "search", keys: "Ctrl+K", title: "Find anything by name: an item, a prime part, a relic, a mod or arcane you hold, or a page (Ctrl+K)", run: () => (showLookup = true) }] : []),
     { label: "Help", icon: "guide", keys: "F1", title: "The Guide: how to use MyOrbiter (F1)", on: settings.tab === "guide", run: () => (setupShown ? openFromSetup("guide") : (settings.tab = "guide")) },
     { label: "Report a bug", icon: "bug", keys: "Shift+F1", title: "Report a bug: say what went wrong, then open it as an issue on GitHub or copy it. MyOrbiter sends nothing itself (Shift+F1)", run: () => bugReport.show() },
     { label: "Settings", icon: "settings", keys: "Ctrl+,", title: "Settings (Ctrl+,)", run: () => (showSettings = true) },
