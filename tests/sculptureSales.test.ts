@@ -15,6 +15,8 @@ const items: MarketItem[] = [
   { id: "ay", slug: "ayatan_anasa_sculpture", gameRef: "/Ayatan/Anasa", name: NAME, maxRank: null, subtypes: null, tags: ["ayatan_sculpture"] },
   { id: "gem", slug: "gem", gameRef: "/Gem", name: "Example Gem", maxRank: null, subtypes: null, tags: ["gem"] },
   { id: "co", slug: "condition_overload", gameRef: "/M/CO", name: "Condition Overload", maxRank: 5, subtypes: null, tags: ["mod"] },
+  { id: "fish", slug: "murkray", gameRef: "/Fish/Murkray", name: "Murkray", maxRank: null, subtypes: ["small", "medium", "large"], tags: ["fish"] },
+  { id: "relic", slug: "axi_a12_relic", gameRef: "/Relic/AxiA12", name: "Axi A12 Relic", maxRank: null, subtypes: ["intact", "exceptional", "flawless", "radiant"], tags: ["relic"] },
 ];
 const index = indexItems(items);
 const SESSION = 1_792_500_000;
@@ -134,4 +136,65 @@ test("copies logged by hand before the trade aren't counted as missed", async ()
   const some = await mark(trade([line("Example Gem", 3)], 30), [order("a", "gem", 10, 1)], [hand]);
   assert.match(some.notice, /^1 of 2 marked sold/);
   assert.match(some.notice, /All 3 are in your sales log, 1 of them from before\./);
+});
+
+test("beside a sculpture that can't be told apart, a price far off the listings' leaves every listing alone", async () => {
+  const co = (rank: number, platinum: number) => ({ ...order("other", "co", platinum), rank });
+  const fish = { ...order("other", "fish", 5), subtype: "small" };
+  const relic = { ...order("other", "relic", 5), subtype: "intact" };
+  // [the sculpture's listings, the other item's, its name in the log, paid]: the log gives no rank,
+  // size or refinement, so the copy sold may be another than the one listed.
+  const far: [MyOrder[], MyOrder, string, number][] = [
+    [[filled(20)], co(5, 55), "Condition Overload", 35],
+    [[filled(20)], co(0, 5), "Condition Overload", 80],
+    [[filled(20)], fish, "Murkray", 80],
+    [[filled(60)], relic, "Axi A12 Relic", 30],
+    [[filled(20)], relic, "Axi A12 Relic", 60],
+    // Several listings of it: the dearest counts for a price too low, the cheapest for one too high.
+    [[empty(12), filled(60)], relic, "Axi A12 Relic", 30],
+    [[filled(60), empty(12)], relic, "Axi A12 Relic", 40],
+  ];
+  for (const [sculptures, other, name, paid] of far) {
+    const r = await mark(trade([line(NAME), line(name)], paid), [...sculptures, other]);
+    assert.deepEqual(r.sent, [], `${name}, paid ${paid}`);
+    assert.match(r.notice, /Ayatan Anasa Sculpture \(not marked sold: not sure which\)/);
+    for (const o of sculptures) assert.equal(asks(o, r.sales)?.count, 1);
+  }
+  // Every copy sold counts: two at 20p and the relic at 5p ask 45p, and 60p is near it.
+  assert.deepEqual((await mark(trade([line(NAME, 2), line("Axi A12 Relic")], 60), [filled(20), relic])).sent, [["other", 1]]);
+});
+
+test("an empty one's listing closes only for exactly what it asks, and the player is told when it doesn't", async () => {
+  // One with stars that isn't listed may be the one sold.
+  for (const [count, paid] of [[1, 11], [1, 13], [1, 20], [2, 12], [2, 23], [2, 25]]) {
+    const o = empty(12, "empty", 3);
+    const r = await mark(trade([line(NAME, count)], paid), [o]);
+    assert.deepEqual(r.sent, [], `${count} for ${paid}`);
+    assert.equal(r.sales.reduce((n, s) => n + s.quantity * s.platinum, 0), paid, "still logged");
+    assert.match(r.notice, /not marked sold.*stars/);
+    assert.equal(asks(o, r.sales)?.count, count, "Sold on it asks whether it is this sale");
+  }
+  assert.deepEqual((await mark(trade([line(NAME)], 12), [empty(12)])).sent, [["empty", 1]]);
+  // Two prices: the one that asks exactly that.
+  assert.deepEqual((await mark(trade([line(NAME)], 15), [empty(12), empty(15, "other")])).sent, [["other", 1]]);
+});
+
+test("in a mixed trade an empty one's listing closes only when everything is listed and the total is exact", async () => {
+  const gem = order("g", "gem", 12);
+  const both = trade([line(NAME), line("Example Gem")], 24);
+  assert.deepEqual((await mark(both, [empty(12), gem])).sent, [["empty", 1], ["g", 1]]);
+  // Another total near it: the other item's listing closes as before, the sculpture's doesn't.
+  for (const paid of [20, 23, 25, 40]) {
+    const r = await mark({ ...both, platinum_received: paid }, [empty(12), gem]);
+    assert.deepEqual(r.sent, [["g", 1]], `paid ${paid}`);
+    assert.match(r.notice, /Ayatan Anasa Sculpture \(not marked sold: not sure which\)\nExample Gem \(marked sold\)/);
+  }
+  // Something not listed in the trade: what the sculpture went for isn't known, whatever was paid.
+  for (const paid of [12, 60]) {
+    const o = empty(12);
+    const r = await mark(trade([line(NAME), line("Forma")], paid), [o]);
+    assert.deepEqual(r.sent, [], `with a Forma, paid ${paid}`);
+    assert.match(r.notice, /Ayatan Anasa Sculpture \(not marked sold: not sure which\)\nForma \(not listed\)/);
+    assert.equal(asks(o, r.sales)?.count, 1);
+  }
 });

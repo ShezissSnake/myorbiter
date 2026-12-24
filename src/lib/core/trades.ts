@@ -93,21 +93,32 @@ export function salesFromTrade(t: Trade, orders: MyOrder[], index: MarketIndex, 
     const extra = share - s.platinumEach * s.count;
     if (extra > 0) s.extra = extra;
   });
-  const sculpture = (s: TradeSale) => !s.riven && !s.order && !!findItem(index, s.name, null)?.tags?.includes("ayatan_sculpture") && listed(s.name);
+  // What your listings of an Ayatan sculpture ask; empty for anything else.
+  const sculptureAsks = (s: TradeSale) => {
+    const it = s.riven ? null : findItem(index, s.name, null);
+    return it?.tags?.includes("ayatan_sculpture") ? orders.filter((o) => o.itemId === it.id && o.type === "sell").map((o) => o.platinum) : [];
+  };
   // Paid far from the listings' prices (under half, over double): likely another copy than the
   // one listed (an unranked mod for your maxed listing), so the listings are left alone. Only
   // when every item was listed: otherwise the platinum was shared out evenly, not by price. A
-  // listed sculpture that can't be told apart has no known price: beside one, the others are still
-  // left alone when they alone ask over twice what was paid; a trade paid too much can't be seen.
-  if (sales.every((s) => s.order || sculpture(s))) {
-    const asked = sales.reduce((n, s) => n + (s.order?.platinum ?? 0) * s.count, 0);
-    if (t.platinum_received * 2 < asked || (sales.every((s) => s.order) && t.platinum_received > asked * 2)) for (const s of sales) s.order = null;
+  // listed sculpture that can't be told apart counts at its dearest listing for a price too low,
+  // and at its cheapest for one too high.
+  const asks = sales.map((s) => (s.order ? [s.order.platinum] : sculptureAsks(s)));
+  const paid = t.platinum_received;
+  if (asks.every((a) => a.length)) {
+    const asked = (pick: (...n: number[]) => number) => sales.reduce((n, s, i) => n + pick(...asks[i]) * s.count, 0);
+    if (paid * 2 < asked(Math.max) || paid > asked(Math.min) * 2) for (const s of sales) s.order = null;
   }
+  // An empty sculpture's listing closes only when everything in the trade was matched to a listing
+  // and exactly what they ask was paid: at any other price it may have been one with stars that
+  // isn't listed. (One sold for exactly the empty one's price can't be told from it.)
+  const exact = sales.every((s) => s.order) && paid === sales.reduce((n, s) => n + s.order!.platinum * s.count, 0);
+  if (!exact) for (const s of sales) if (sculptureAsks(s).length) s.order = null;
   for (const s of sales) {
     if (s.riven || s.order) continue;
     if (isVeiledRiven(s.name)) {
       if (listed(s.name)) s.unsure = "variant";
-    } else if (sculpture(s)) {
+    } else if (sculptureAsks(s).length) {
       s.unsure = "sculpture";
     } else if (isRivenKind(s.name) && s.rank && listed(tradedName(s.name))) s.unsure = "ranked";
   }
@@ -188,7 +199,8 @@ export function splitRefinement(name: string): { name: string; subtype: string |
  * listings stay as they are. Several at one price are the same offer: the first is closed.
  *
  * An Ayatan sculpture with stars in is listed under the empty one's item, and the log doesn't say
- * which was traded: with a listing with stars, none is closed, whatever was paid.
+ * which was traded: with a listing with stars, none is closed, whatever was paid. With only empty
+ * ones listed, salesFromTrade also asks for the exact price.
  */
 export function listingFor(it: MarketItem, rank: number | null, subtype: string | null, orders: MyOrder[], paidEach: number | null = null): MyOrder | null {
   let mine = orders.filter((o) => o.itemId === it.id && o.type === "sell");
