@@ -370,6 +370,7 @@ test("a price typed on Orders under the item's minimum isn't sent", async () => 
       sent.push([id, c.platinum!]);
       return {} as never;
     }) as never;
+    mkt.orders = [order(100)];
     assert.equal(await mkt.update(order(100), { platinum: 30 }), false);
     assert.deepEqual(sent, []);
     assert.match(mkt.log[0]?.text ?? "", /^Didn't change It: 30p is under your 40p minimum/);
