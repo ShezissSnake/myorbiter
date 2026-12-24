@@ -108,7 +108,7 @@
     { key: "traded", label: "Trade value", value: (r) => tradeValue(r), align: "right", cell: tradedCell, title: "What rivens for the weapon (cycled or not, like yours) traded for in game last week: the ones worth selling, whatever their stats" },
     { key: "any", label: "Any price", value: (r) => anyPrice(r), align: "right", cell: anyCell, minor: true, title: "The cheapest riven listed for the weapon on warframe.market, whatever its stats. Not price checked yet: blank" },
     { key: "similar", label: "Similar price", value: (r) => similarPrice(r), align: "right", cell: similarCell, title: "What rivens with the same two best stats are mostly listed for. Not price checked yet: blank" },
-    { key: "estimate", label: "Estimate", value: (r) => estimateOf(r), align: "right", cell: estimateCell, title: "MyOrbiter's estimate of what a riven like it is listed for, from all its stats. Blank until it's price checked (for the roll it has), and while Digital Extremes' weekly riven figures can't be read" },
+    { key: "estimate", label: "Estimate", value: (r) => estimateOf(r), align: "right", cell: estimateCell, title: "MyOrbiter's estimate of what a riven like it is listed for at max rank, from all its stats, whatever rank yours is. Blank until it's price checked (for the roll it has), and while Digital Extremes' weekly riven figures can't be read" },
   ];
   const sorted = $derived(sortRows(shown, columns, sort));
 
@@ -438,7 +438,7 @@
     const sp = similarPrice(r);
     if (sp != null) return { v: sp, how: "what similar ones are listed for (asking)" };
     const e = estimateOf(r);
-    if (e != null) return { v: e, how: "MyOrbiter's estimate" };
+    if (e != null) return { v: e, how: "MyOrbiter's estimate at max rank" };
     // No estimate without DE's weekly figures, however the riven was checked.
     if (!rivens.trades && rivens.tradesError) return { v: null, how: "no estimate: Digital Extremes' weekly riven figures couldn't be read" };
     return { v: null, how: rollChanged(r) ? "cycled since its price check: press Check prices" : "not priced yet: press Check prices" };
@@ -684,7 +684,7 @@
           <button class="stamp" title="Put it up as an auction on warframe.market at this buyout" disabled={f.busy || !f.buyout}>{f.busy ? "Listing…" : "Sell it"}</button>
           <!-- Off while it's being sent: closing the form can't take the create back. -->
           <IconButton icon="close" tone="quiet" label="Cancel" title={f.busy ? "It's being sent: wait for warframe.market's answer" : undefined} disabled={f.busy} onclick={() => delete sell[r.id]} />
-          {#if estimates[r.id] || pc?.lowest != null}<span class="dim small hint">{#if estimates[r.id]}Estimate {estimates[r.id].mid}p (the middle half of listings like it ask {estimates[r.id].lo}–{estimates[r.id].hi}p){pc?.lowest != null ? "; " : ""}{/if}{#if pc?.lowest != null}cheapest similar {pc.lowest}p{pc.typical != null ? `, most around ${pc.typical}p` : ""}{/if}. To sell sooner, ask toward the lower end.</span>{/if}
+          {#if estimates[r.id] || pc?.lowest != null}<span class="dim small hint">{#if estimates[r.id]}Estimate {estimates[r.id].mid}p at max rank (the middle half of listings like it ask {estimates[r.id].lo}–{estimates[r.id].hi}p){pc?.lowest != null ? "; " : ""}{/if}{#if pc?.lowest != null}cheapest similar {pc.lowest}p{pc.typical != null ? `, most around ${pc.typical}p` : ""}{/if}. To sell sooner, ask toward the lower end.</span>{/if}
           <!-- searchWait is any queued riven request (it doesn't say which): the note says "may". -->
           {#if f.busy && rivens.searchWait}<span class="dim small" role="status" title="warframe.market takes 10 riven requests a minute, searches and auctions alike: one is queued until {waitTime(rivens.searchWait)}, and this one may be waiting behind it">May wait for warframe.market's request limit…</span>{/if}
           {#if f.error}<span class="err small">{f.error}</span>{/if}
@@ -702,9 +702,9 @@
     {/if}
     {#if estimates[r.id]}
       {@const e = estimates[r.id]}
-      <div class="est" title="MyOrbiter's estimate of what a riven like this one is listed for on warframe.market (asking prices: what rivens sell for isn't published), from all its stats and how good each roll is, its cycles, mastery and rank, what its weapon's rivens traded for in game last week and what the cheapest listed for it ask now. Trained on {rivens.model?.listings.toLocaleString('en')} listings for {rivens.model?.weapons} weapons ({rivens.model?.trained}){rivens.model?.accuracy ? `; on listings from sellers it hadn't learned from, half its guesses were within ×${rivens.model.accuracy.typical.toFixed(1)} and ${Math.round(rivens.model.accuracy.within2 * 100)}% within ×2 (listings at both ends of the price range)` : ""}. A guide, not a promise">
+      <div class="est" title="MyOrbiter's estimate of what a riven like this one is listed for on warframe.market at max rank (asking prices: what rivens sell for isn't published), from all its stats and how good each roll is, its cycles and mastery, what its weapon's rivens traded for in game last week and what the cheapest listed for it ask now. Trained on {rivens.model?.listings.toLocaleString('en')} listings for {rivens.model?.weapons} weapons ({rivens.model?.trained}){rivens.model?.accuracy ? `; on listings from sellers it hadn't learned from, half its guesses were within ×${rivens.model.accuracy.typical.toFixed(1)} and ${Math.round(rivens.model.accuracy.within2 * 100)}% within ×2 (listings at both ends of the price range)` : ""}. A guide, not a promise">
         <span class="register">Estimate</span>
-        <span class="v"><P v={e.mid} /> <span class="dim small">the middle half of listings like it ask {e.lo.toLocaleString("en")}–{e.hi.toLocaleString("en")}p</span></span>
+        <span class="v"><P v={e.mid} /> <span class="dim small">at max rank · the middle half of listings like it ask {e.lo.toLocaleString("en")}–{e.hi.toLocaleString("en")}p</span></span>
         {#if e.factors.length}<span class="small fx"><span class="dim">What moves it:</span>{" "}{#each [...e.factors].sort((x, y) => Math.abs(Math.log(y.ratio)) - Math.abs(Math.log(x.ratio))) as f, i (f.slug)}{i ? " · " : ""}<span class:up={f.ratio >= 1.15} class:down={f.ratio <= 1 / 1.15} title={f.positive ? `The estimate with this stat as rolled, against the same riven without it` : `The estimate with this curse, against the same riven without it`}>{factorLabel(r, f)} {fmtRatio(f.ratio)}</span>{/each}</span>{/if}
       </div>
     {/if}
@@ -746,7 +746,7 @@
       <Stat label="Veiled" tone="dim" note="Challenges still to do">{veiled}</Stat>
       <Stat keep label="Best roll" note={best ? `${best.weapon} ${best.name}` : "–"}>{#if best?.grade}<span class="g-{best.grade.replace('+', 'p').replace('−', 'm')}">{best.grade}</span>{:else}–{/if}</Stat>
       {#if tradedSum.n}<Stat label="Your rivens' going rate" tone="gold" note={`The in-game median for each weapon ${rivens.tradesWeek ? `(${rivens.tradesWeek})` : "last week"}, ${tradedSum.n} of ${mine.length} rivens`}><P v={Math.round(tradedSum.total)} big /></Stat>{:else if priced.length}<Stat label="Listed around" tone="gold" note={`What similar ones are listed for (asking, not sold), ${priced.length} of ${mine.length} checked`}><P v={worth} big /></Stat>{/if}
-      {#if estimated.length}<Stat label="Estimated" note={`MyOrbiter's estimate of what each would be listed for, ${estimated.length} of ${mine.length} estimated`}><P v={estimatedSum} big /></Stat>{/if}
+      {#if estimated.length}<Stat label="Estimated" note={`MyOrbiter's estimate of what each would be listed for at max rank, ${estimated.length} of ${mine.length} estimated`}><P v={estimatedSum} big /></Stat>{/if}
       {/if}
       <Stat extra label="Alerts" note="Rivens you're watching for">{settings.rivenWatch.length}</Stat>
     {/snippet}
@@ -769,7 +769,7 @@
                 <span class="register">{x.label}</span>
                 <span class="rn"><b>{x.r.name}</b>{@render grade(x.r.grade)}</span>
                 <ul>{#each x.r.stats as s, i (i)}<li class:curse={!s.buff}><b>{s.display}</b> {s.label} {#if s.buff}{@render grade(s.grade)}{:else}{@render curse(s)}{/if}</li>{/each}</ul>
-                {#if estimateFor(x.r, pc?.any)}{@const e = estimateFor(x.r, pc?.any)!}<span class="small" title="MyOrbiter's estimate of what a riven like this roll is listed for (see Estimate on the cards below)"><span class="dim">Estimate</span> <b>{e.mid.toLocaleString("en")}p</b> <span class="dim">({e.lo.toLocaleString("en")}–{e.hi.toLocaleString("en")}p)</span></span>{/if}
+                {#if estimateFor(x.r, pc?.any)}{@const e = estimateFor(x.r, pc?.any)!}<span class="small" title="MyOrbiter's estimate of what a riven like this roll is listed for at max rank (see Estimate on the cards below)"><span class="dim">Estimate</span> <b>{e.mid.toLocaleString("en")}p</b> <span class="dim">at max rank ({e.lo.toLocaleString("en")}–{e.hi.toLocaleString("en")}p)</span></span>{/if}
               </div>
             {/each}
           </div>
@@ -879,7 +879,7 @@
             <label class="sortsel" title="By price as listed, or the best deal against the estimate first"><span class="register">Sort</span><select bind:value={foundSort} aria-label="Sort results"><option value="price">Price</option><option value="deal">Best deal</option></select></label>
           </div>
           <table class="results">
-            <thead><tr><th>Riven</th><th>Stats</th><th class="right">Roll</th><th class="right">Rank · rerolls</th><th>Seller</th><th class="right" title="MyOrbiter's estimate of what a riven like this one is listed for (see Estimate on your rivens' cards)">Estimate</th><th class="right">Price</th></tr></thead>
+            <thead><tr><th>Riven</th><th>Stats</th><th class="right">Roll</th><th class="right">Rank · rerolls</th><th>Seller</th><th class="right" title="MyOrbiter's estimate of what a riven like this one is listed for at max rank, whatever rank this one is (see Estimate on your rivens' cards)">Estimate</th><th class="right">Price</th></tr></thead>
             <tbody>
               {#each shownAuctions.slice(0, 30) as a (a.id)}
                 {@const g = gradeAuction(meta, tables, found.weapon.slug, a)}
@@ -890,13 +890,13 @@
                   <td class="right">{#if g}{@render grade(g.grade)}{/if}</td>
                   <td class="right dim small nowrap">R{a.rank} · {a.rerolls}</td>
                   <td class="nowrap"><span class="st st-{a.status}">{statusLabel[a.status] ?? a.status}</span> {a.seller}</td>
-                  <td class="right dim small nowrap" title={fe ? `The middle half of listings like it ask ${fe.e.lo}–${fe.e.hi}p` : "No estimate: the weapon's listings or last week's trades aren't read yet"}>{fe ? `~${fe.e.mid.toLocaleString("en")}p` : "–"}</td>
-                  <td class="right nowrap"><P v={a.price} />{#if fe?.deal?.under}<span class="tag ok deal" title="Listed under the lower end of the estimate's range ({fe.e.lo}p): cheap for a riven like it, unless something about it the stats don't show (a seller who won't answer, a typo)">{Math.round((1 - fe.deal.ratio) * 100)}% under</span>{/if}</td>
+                  <td class="right dim small nowrap" title={fe ? `At max rank: the middle half of listings like it ask ${fe.e.lo}–${fe.e.hi}p` : "No estimate: the weapon's listings or last week's trades aren't read yet"}>{fe ? `~${fe.e.mid.toLocaleString("en")}p` : "–"}</td>
+                  <td class="right nowrap"><P v={a.price} />{#if fe?.deal?.under}<span class="tag ok deal" title="Listed under the lower end of the estimate's range at max rank ({fe.e.lo}p): cheap for a riven like it, unless something about it the stats don't show (a seller who won't answer, a typo)">{Math.round((1 - fe.deal.ratio) * 100)}% under</span>{/if}</td>
                 </tr>
               {/each}
             </tbody>
           </table>
-          <p class="dim small">Rolls are worked out from the numbers sellers typed in; "?" means a number the riven couldn't have rolled (often a listing from before the disposition change). Estimates come from the same numbers, so a typo moves them too.</p>
+          <p class="dim small">Rolls are worked out from the numbers sellers typed in; "?" means a number the riven couldn't have rolled (often a listing from before the disposition change). Estimates are for the riven at max rank and come from the same numbers, so a typo moves them too.</p>
         {/if}
       {/if}
     {/if}
