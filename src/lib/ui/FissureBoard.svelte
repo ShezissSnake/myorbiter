@@ -48,8 +48,8 @@
     onera?: ((era: string) => void) | null;
     /** Sets you're saving parts for that a relic of yours of this era drops a missing part of, and those relics. */
     saving?: (era: string) => { sets: string[]; relics: string[] } | null;
-    /** The last world-state read: an old list is said as old, never as none open. */
-    read?: WorldRead;
+    /** The last world-state read: an old list is said as old, never as none open. Null: not known here, so an empty list is only none known. */
+    read?: WorldRead | null;
   } = $props();
   /** The era whose next-best relics are open. */
   let opened = $state<string | null>(null);
@@ -59,9 +59,9 @@
   const mine = $derived(only && alerts > 0);
   const eras = $derived(mine ? fissuresByEra((fissures ?? []).filter((f) => watched.has(f.id)), "all", now) : fissuresByEra(fissures, mode, now));
   /** None open, and the list is old (every fissure read has closed, or the read is stale: a sleep, failed reads), not a quiet hour. */
-  const outOfDate = $derived(fissuresOutOfDate(fissures, read, now));
+  const outOfDate = $derived(read ? fissuresOutOfDate(fissures, read, now) : false);
   /** Some open, but from an earlier read: shown, with that said over them. */
-  const kept = $derived(keptFissuresNote(fissures, read, now));
+  const kept = $derived(read ? keptFissuresNote(fissures, read, now) : null);
   /** "A, B and 3 more" */
   const some = (xs: string[], n = 4) => (xs.length <= n ? xs.join(", ") : `${xs.slice(0, n).join(", ")} and ${xs.length - n} more`);
   const left = (f: Fissure) => until(f.expiry, now).replace("under a minute", "<1 min");
@@ -81,10 +81,10 @@
 </div>
 
 {#if kept}<p class="dim small">{kept}</p>{/if}
-{#if outOfDate}
+{#if read && outOfDate}
   <p class="dim small">The fissure list is out of date: every fissure MyOrbiter last read{read.at != null ? ` (${checkedWhen(read.at, now)})` : ""} has closed{read.error ? ", and the worldstate can't be read right now (api.warframestat.us and the game's own list)" : read.fissuresUnread ? ", and the last read had no fissures (none from api.warframestat.us, nor from the game's own list)" : ""}. {proxy.problem ?? (read.error || read.fissuresUnread ? "MyOrbiter tries again every few minutes." : "The next read brings the fissures open now.")}</p>
 {:else if !eras.length}
-  <p class="dim small">{mine ? "None of the fissures open right now match your alerts." : `No ${mode === "steel" ? "Steel Path fissures" : mode === "storm" ? "Void Storms" : "fissures"} open right now.`}</p>
+  <p class="dim small">{mine ? "None of the fissures open right now match your alerts." : `No ${mode === "steel" ? "Steel Path fissures" : mode === "storm" ? "Void Storms" : "fissures"} ${read ? "" : "known to be "}open right now.`}</p>
 {:else}
   <div class="eras">
     {#each eras as e (e.era)}

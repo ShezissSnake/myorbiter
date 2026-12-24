@@ -8,7 +8,7 @@
   import GameIcon, { kindIcon } from "../ui/GameIcon.svelte";
   import Icon from "../ui/Icon.svelte";
   import type { Model } from "../core/model";
-  import { partRows, saveForSets, savedLine, setRows, type PartRow } from "../core/views";
+  import { partRelics, partRows, saveForSets, savedLine, setRows, type PartRow } from "../core/views";
   import type { SellChoices } from "../core/spares";
   import { drops } from "../drops.svelte";
   import ListButton from "../ui/ListButton.svelte";
@@ -56,7 +56,7 @@
   const q = $derived.by(typed(() => query));
   let parent = $state<"all" | "mastered" | "unmastered">("mastered");
   let spareOnly = $state(false);
-  let avail = $state<"all" | "farmable" | "vaulted">("all");
+  let avail = $state<"all" | "farmable" | "vaulted" | "resurgence">("all");
   let best = $state<"all" | BestAs>("all");
   let sort = $state({ key: "value", desc: true });
   const filtered = $derived(!!q.trim() || best !== "all" || spareOnly || parent !== "mastered" || avail !== "all");
@@ -85,7 +85,7 @@
         (parent === "all" || (parent === "mastered" ? r.parentMastered : !r.parentMastered)) &&
         (!spareOnly || !spareMatters || r.spare > 0) &&
         (best === "all" || verdict(r) === best) &&
-        (avail === "all" || (avail === "farmable" ? r.availability === "farmable" || r.availability === "vendor" : r.availability === "vaulted" || r.availability === "resurgence")) &&
+        (avail === "all" || (avail === "farmable" ? r.availability === "farmable" || r.availability === "vendor" : r.availability === avail)) &&
         matches(q, r.name, r.parentName),
     ),
   ));
@@ -211,7 +211,7 @@
 
 {#snippet detail(r: PartRow)}
   {@const v = verdict(r)}
-  {@const src = model.sourcesByReward.get(r.name) ?? []}
+  {@const src = partRelics(model, r.name)}
   <div class="figs">
     <span title="Copies you hold"><span class="register">Held</span><b class="mark">{r.quantity}</b></span>
     <span title="Daily median on warframe.market"><span class="register">Price</span><P v={r.price} /></span>
@@ -228,7 +228,7 @@
   {#if src.length}
     <div class="odds">
       <span class="register">Drops from (intact → radiant)</span>
-      {#each src.slice(0, 8) as s (s.base)}<span class="src" class:vaulted={s.vaulted && !s.resurgence} use:info={s.base}>{s.base} <span class="dim">{s.rarity} · {pctOf(s.chanceIntact)} → {pctOf(s.chanceRadiant)}</span></span>{/each}
+      {#each src.slice(0, 8) as s (s.base)}<span class="src" class:vaulted={s.kind === "vaulted"} use:info={s.base}>{s.base} <span class="dim">{s.rarity} · {pctOf(s.chanceIntact)} → {pctOf(s.chanceRadiant)}</span>{#if s.varzia} <span class="hers">Varzia</span>{/if}</span>{/each}
       {#if src.length > 8}<span class="dim small">+{src.length - 8} more</span>{/if}
     </div>
   {/if}
@@ -259,7 +259,7 @@
     <input type="search" aria-label="Filter prime parts by name" title="Shows only what matches what you type" placeholder="Filter parts…" bind:value={query} />
     <Seg label="Best as" bind:value={best} options={[{ v: "all", label: "All", title: "Whatever is best for each part" }, { v: "Sell", label: "Sell", title: "Worth more sold on its own" }, { v: "Set", label: "Set", title: "Worth more sold in a complete set" }, { v: "Ducats", label: "Ducats", title: "Better sold for ducats, at your ducat rate" }, { v: "Save", label: "Save", title: "Waiting for its set, which sells for more than its parts and whose missing parts you can still get (Sell spares)" }, { v: "Keep", label: "Keep", title: "You need it to build something you haven't mastered" }]} />
     {#if spareMatters}<Chip bind:on={spareOnly} label="Spare only" title="Leave out the copies you need to build something you haven't mastered and the ones saved for a set" />{/if}
-    <Fold on={[parent === "mastered" ? "mastered items" : parent === "unmastered" ? "not mastered" : "", avail !== "all" ? avail : ""].filter(Boolean).join(", ")} active={(parent !== "mastered" ? 1 : 0) + (avail !== "all" ? 1 : 0)} reset={() => { parent = "mastered"; avail = "all"; }}>
+    <Fold on={[parent === "mastered" ? "mastered items" : parent === "unmastered" ? "not mastered" : "", avail === "resurgence" ? "Varzia's" : avail !== "all" ? avail : ""].filter(Boolean).join(", ")} active={(parent !== "mastered" ? 1 : 0) + (avail !== "all" ? 1 : 0)} reset={() => { parent = "mastered"; avail = "all"; }}>
       <Seg
         label="Item"
         bind:value={parent}
@@ -269,7 +269,7 @@
           { v: "unmastered", label: "Not mastered", title: "Parts of things you haven't mastered: MyOrbiter keeps what building them takes" },
         ]}
       />
-      <Seg label="Relics" bind:value={avail} options={[{ v: "all", label: "All", title: "Farmable and vaulted alike" }, { v: "vaulted", label: "Vaulted", title: "Only vaulted relics drop it: no new copies, so prices tend to rise" }, { v: "farmable", label: "Farmable", title: "A relic that drops it can still be farmed, or a trader sells one: its price may drop" }]} />
+      <Seg label="Relics" bind:value={avail} options={[{ v: "all", label: "All", title: "Every part, wherever it comes from" }, { v: "vaulted", label: "Vaulted", title: "Only vaulted relics drop it: no new copies, so prices tend to rise" }, { v: "farmable", label: "Farmable", title: "A relic that drops it can still be farmed, or a trader sells one: its price may drop" }, { v: "resurgence", label: "Varzia", title: "Only vaulted relics drop it, but Varzia sells one this rotation: new copies can be had, so its price may drop" }]} />
     </Fold>
     <HelpMark part="parts.filters" />
   {/snippet}
@@ -349,6 +349,7 @@
   .odds { display: flex; flex-wrap: wrap; align-items: center; gap: .3rem .45rem; margin: 0 0 .7rem; font-size: .8rem; }
   .odds .register { flex-basis: 100%; font-size: 11px; }
   .src { padding: .12rem .45rem; border: 1px solid var(--rule-bright); }
+  .hers { color: var(--verdigris); }
   .src.vaulted { opacity: .7; border-style: dashed; }
   .actions { display: flex; flex-wrap: wrap; align-items: center; gap: .6rem 1.2rem; }
   .dbuy { margin-top: var(--course); display: grid; gap: .6rem; }

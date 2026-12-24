@@ -3,13 +3,13 @@
 import { collectionItem, inCodex } from "./collection";
 import { familyOf, isOtherPart, modularNext, type ModularNext, type ModularStep } from "./modular";
 import { buildPlan, shortLine, type BuildTier } from "./buildPlan";
+import { BARO, BARO_VISIT_RELICS, type RelicKind } from "./relicKinds";
 import { NO_MASTERY, REFINEMENTS, REVIVE_WITH_SON, TIER_ERA, UNOBTAINABLE, baseId, capturedCount, relicRewardRarity, splitRelicName, type Model, type PrimePart, type Refinement, type RelicSource } from "./model";
 export { relicRewardRarity };
 import type { CatalogItem, InventoryRow } from "./types";
 import { acquisition, comesWith, masteryPoints, vendorBlueprint, type Acquisition } from "./acquire";
 import { perModel } from "./memo";
 import { findItem, type MarketIndex } from "./market";
-import type { RelicKind } from "./relicKinds";
 import { dropsVersion } from "./drops";
 
 const sum = (xs: number[]) => xs.reduce((a, b) => a + b, 0);
@@ -30,10 +30,29 @@ export function partAvailability(m: Model, partName: string): PartAvailability {
 }
 
 /**
- * Whether a prime is vaulted: by its parts, as the drop tables have them (a part from no relic that
- * still drops), else by the catalog's flag. The flag lags: Nyx Prime's parts drop from Railjack
- * cache relics while it says vaulted. Varzia's stock counts as vaulted.
+ * The relics that drop a part, in the order every page lists them, with how many you hold: Varzia's
+ * while she sells one (it is the one sure to be had, and a page shows only the first few), then the
+ * ones you hold, then the ones still to be had, then the best odds.
  */
+export function partRelics(m: Model, partName: string): (RelicSource & { owned: number })[] {
+  return (m.sourcesByReward.get(partName) ?? [])
+    .map((s) => ({ ...s, owned: m.ownedRelicCount.get(s.base) ?? 0 }))
+    .sort((a, b) => Number(b.varzia) - Number(a.varzia) || b.owned - a.owned || Number(a.vaulted) - Number(b.vaulted) || b.chanceRadiant - a.chanceRadiant);
+}
+
+/**
+ * What to do about a relic that is in no drop table and nobody's stock. Varzia isn't in it: she
+ * brings primes back, mostly in relics made for her shop, not the old ones. Other relics are named
+ * only when one of them has a prime part of this one.
+ */
+export function vaultedLine(m: Model, base: string): string {
+  const rewards = m.relicGroups.get(base)?.byRefinement.Intact?.rewards ?? [];
+  const parts = rewards.filter((r) => m.partByName.has(r.name));
+  const elsewhere = parts.some((r) => (m.sourcesByReward.get(r.name) ?? []).some((s) => s.base !== base));
+  const trade = elsewhere ? "rade for it, or look for its parts in other relics." : parts.length ? "rade for it: no other relic has its parts." : "rade for it.";
+  return `Vaulted: it drops nowhere now. ${BARO_VISIT_RELICS.has(base) ? `${BARO} sells it on some visits; until then, t` : "T"}${trade}`;
+}
+
 /** Prime sentinel weapons have no parts: they come with their sentinel, and are vaulted with it. */
 const COMES_WITH: Record<string, string> = {
   "/Lotus/Types/Sentinels/SentinelWeapons/PrimeDethMachineRifle": "/Lotus/Types/Sentinels/SentinelPowersuits/PrimeDethCubePowerSuit",
@@ -41,14 +60,26 @@ const COMES_WITH: Record<string, string> = {
   "/Lotus/Types/Sentinels/SentinelWeapons/PrimeSentShotgun": "/Lotus/Types/Sentinels/SentinelPowersuits/PrimeCarrierPowerSuit",
 };
 
-export function primeVaulted(m: Model, item: { uniqueName: string; vaulted?: boolean }): boolean {
-  const sentinel = COMES_WITH[item.uniqueName] ? m.catalogByUnique.get(COMES_WITH[item.uniqueName]) : undefined;
-  if (sentinel) return primeVaulted(m, sentinel);
-  const parts = m.partsByParent.get(item.uniqueName) ?? [];
-  const avail = parts.map((p) => partAvailability(m, p.fullName)).filter((a) => a !== "unknown");
-  if (!avail.length) return item.vaulted === true;
-  // A part a trader's relic gives is as gettable as a farmable one.
-  return avail.some((a) => a !== "farmable" && a !== "vendor");
+/**
+ * Where a whole prime can be had from: the hardest of its parts to get, as the drop tables and the
+ * traders' stock have them (Vaulted before Resurgence, as Mastery's mark for a prime's missing
+ * parts), else by the catalog's flag. The flag lags: Nyx Prime's parts drop from Railjack cache
+ * relics while it says vaulted.
+ */
+export function primeAvailability(m: Model, item: { uniqueName: string; name?: string; vaulted?: boolean }): PartAvailability {
+  // A companion's weapon goes by its companion: by path, else by the name the researched text gives.
+  const name = item.name ? comesWith(item.name) : null;
+  const companion = COMES_WITH[item.uniqueName] ? m.catalogByUnique.get(COMES_WITH[item.uniqueName]) : name ? m.primeParents.find((p) => p.name === name) : undefined;
+  if (companion && companion.uniqueName !== item.uniqueName) return primeAvailability(m, companion);
+  const avail = new Set((m.partsByParent.get(item.uniqueName) ?? []).map((p) => partAvailability(m, p.fullName)));
+  for (const a of ["vaulted", "resurgence", "vendor", "farmable"] as const) if (avail.has(a)) return a;
+  return m.inResurgence(item.uniqueName) ? "resurgence" : item.vaulted === true ? "vaulted" : "unknown";
+}
+
+/** Whether no mission or lasting trader gives some part of a prime. Varzia's stock counts as vaulted here; primeAvailability tells hers apart. */
+export function primeVaulted(m: Model, item: { uniqueName: string; name?: string; vaulted?: boolean }): boolean {
+  const a = primeAvailability(m, item);
+  return a === "vaulted" || a === "resurgence";
 }
 
 /** Who sells the relics that give a part, when no drop table has any of them (partAvailability's "vendor"). */
@@ -74,7 +105,8 @@ export interface SetRow {
   ducats: number;
   /** Every part of the set has a ducat value (prime sets): without one, `ducats` falls short. */
   ducatsKnown?: boolean;
-  vaulted: boolean;
+  /** Where the set's parts can be had from (primeAvailability); null for a set that isn't prime. */
+  availability: PartAvailability | null;
   tradesPerDay: number | null;
   /**
    * Parts still missing for the next set (nextSetMissing): one still to build counts a part in any
@@ -193,7 +225,7 @@ function computeSetRows(m: Model): SetRow[] {
         : null,
       ducats: sum(parts.map((p) => p.ducats * p.required)),
       ducatsKnown: parts.every((p) => p.ducats > 0),
-      vaulted: primeVaulted(m, parent),
+      availability: primeAvailability(m, parent),
       tradesPerDay: m.tradesPerDay(`${parent.name} Set`),
       missing: next.counts
         .map((count, i) => ({ name: parts[i].fullName, count, price: partPrices[i] }))
@@ -613,12 +645,8 @@ export function masteryRow(m: Model, item: CatalogItem, again = false): MasteryR
       partsOwned++;
       continue;
     }
-    const sources = (m.sourcesByReward.get(p.fullName) ?? []).map((s) => ({
-      ...s,
-      owned: m.ownedRelicCount.get(s.base) ?? 0,
-    }));
+    const sources = partRelics(m, p.fullName);
     for (const s of sources) if (s.owned > 0) relicsForIt.add(s.base);
-    sources.sort((a, b) => b.owned - a.owned || Number(a.vaulted) - Number(b.vaulted) || b.chanceRadiant - a.chanceRadiant);
     missingParts.push({ name: p.fullName, need: p.required - have, availability: partAvailability(m, p.fullName), sources });
   }
 
