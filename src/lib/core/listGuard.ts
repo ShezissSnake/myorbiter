@@ -3,7 +3,7 @@
 // from the inventory as it is now, whatever path asked (the spares plan, the listing form, Orders,
 // the last-copy timer), and refuses anything it can't prove is spare. Pure: the store sends or
 // doesn't, and writes the line it returns to the log.
-import { KIND_LABEL, ducatWorth, ducatsBeat, freeToList, inItemCatalog, kindOfItem, neverHeld, neverNames, neverWhy, platToBeat, provenSpare, unknownPart, unplacedPart, UNKNOWN_PART, UNPLACED_PRIME, type Listed, type SpareContext } from "./bulk";
+import { KIND_LABEL, ducatWorth, ducatsBeat, freeToList, inItemCatalog, kindOfItem, neverHeld, neverNames, neverWhy, platToBeat, provenSpare, setWithoutBlueprint, SET_NO_BLUEPRINT, unknownPart, unplacedPart, UNKNOWN_PART, UNPLACED_PRIME, type Listed, type SpareContext } from "./bulk";
 import { maybeUnknown, partUnknown, placedByPath, saysPart, UNKNOWN_KEPT } from "./spares";
 import { heldFor, type MarketItem } from "./market";
 import { baseId, heldCount, type Model } from "./model";
@@ -222,6 +222,24 @@ export function spareNow(c: SpareContext, item: MarketItem, rank: number | null,
   return { free: Math.max(0, free), same, spare: Math.max(0, free + same), across, kept: proven.spare <= 0 ? proven.short : null };
 }
 
+export const UNKNOWN_SET_WARNING = "The item data doesn't say what this set is made of, so MyOrbiter can't tell whether you have a whole one, or need a part of it yourself: list it only if you know you can spare it.";
+
+/**
+ * What the listing form says before copies go by hand that the keep rules can't judge, though the
+ * last check lets them go: a set the item data doesn't know, one counted without its blueprint, or
+ * every copy left of a Prime part it can't place. `quantity`: the copies typed; `now`: spareNow's
+ * count. Null when there is nothing to say, or no inventory read (keepUnchecked has its own line).
+ */
+export function cantTellLine(c: SpareContext, item: MarketItem, quantity: number, now: Pick<SpareNow, "free"> | null): string | null {
+  const m = c.model;
+  if (noInventoryRead(m) || !(quantity > 0)) return null;
+  if (item.tags?.includes("set") && !item.tags.includes("mod")) {
+    if (kindOfItem(m, item) !== "set") return UNKNOWN_SET_WARNING;
+    return item.gameRef && setWithoutBlueprint(m, item.gameRef) ? `${SET_NO_BLUEPRINT}: list it only if you hold its blueprint and don't need it yourself.` : null;
+  }
+  return now && quantity === now.free && unplacedPart(c, item) ? `${UNPLACED_PRIME}. This lists every copy you have left: keep one if you still want to build it.` : null;
+}
+
 /** What the listing form says of spareNow: the copies free to go up, those listed already, what other listings took. */
 export type FormSpare = Pick<SpareNow, "free" | "same" | "across">;
 
@@ -331,6 +349,7 @@ export function guardListing(c: GuardContext, r: GuardRequest): GuardResult {
   if (!r.manual && unplacedPart(c, r.item)) return refuse(UNPLACED_PRIME);
   if (!r.manual && unknownPart(c, r.item)) return refuse(UNKNOWN_PART);
   const kind = kindOfItem(m, r.item);
+  if (!r.manual && kind === "set" && r.item.gameRef && setWithoutBlueprint(m, r.item.gameRef)) return refuse(SET_NO_BLUEPRINT);
   const held = heldFor(m, r.item, { rank: r.rank, subtype: r.subtype });
   const proven = kind ? provenSpare(c, kind, r.item, r.rank, r.subtype, r.manual === true) : null;
   const stale = trust.ok ? "" : ` (${trust.why})`;

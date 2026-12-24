@@ -77,3 +77,31 @@ test("adding to a listing: the box starts at its price; another price says it se
     target.remove();
   }
 });
+
+test("a set the item data doesn't know: the form says it can't tell, and still lets it go", async () => {
+  h.mine = [];
+  h.book = [seller(55), seller(55)];
+  const set = { ...h.it, id: "newset", slug: "unheard_set", name: "Unheard Set", gameRef: "/Lotus/Weapons/Example/Unheard", maxRank: null, subtypes: null, tags: ["set", "weapon"] };
+  mkt.items = [set];
+  mkt.books = {};
+  mkt.orders = [];
+  mkt.rules = settings({});
+  const held = { item_id: "/Lotus/Weapons/Example/Sample", name: "Sample", category: "weapon", quantity: 1, mastered: true, image_name: null, rank: null, max_rank: null };
+  const model = buildModel({ observed_at: Math.floor(Date.now() / 1000) - 60, inventory: [held], catalog: [{ uniqueName: held.item_id, name: "Sample", category: "Primary", masterable: true }], relics: [], prices: { prices: {} } } as never);
+  await mkt.refresh(mkt.rules);
+  await mkt.startListing(model, "Unheard Set");
+  const target = document.body.appendChild(document.createElement("div")) as unknown as Element;
+  const handle = mount(Wrapper, { target, props: { model } });
+  try {
+    await settle();
+    flush();
+    const text = target.textContent.replace(/\s+/g, " ");
+    assert.match(text, /MyOrbiter can.t tell whether you have a whole one/);
+    assert.match(text, /Sell 1 at 55p/);
+    assert.doesNotMatch(text, /You can spare/);
+  } finally {
+    unmount(handle);
+    target.remove();
+    mkt.closeDraft();
+  }
+});
