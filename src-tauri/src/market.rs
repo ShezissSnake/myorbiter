@@ -818,12 +818,17 @@ impl Client {
         self.use_token(&token)
     }
 
-    /// Checks a token against `/v2/me` before keeping it. Until it passes, every other request
-    /// goes on with the token you had.
+    /// Checks a token against `/v2/me` before keeping it; one with a character no token has isn't
+    /// asked about. Until it passes, every other request goes on with the token you had.
     pub fn use_token(&self, token: &str) -> Result<Profile, MarketError> {
         let token = token.trim().trim_start_matches("JWT ").trim_start_matches("Bearer ").trim().to_string();
         if token.is_empty() {
             return Err(MarketError::Rejected("empty token".into()));
+        }
+        // Fixed words that never repeat it: a header that can't be sent is quoted whole in ureq's
+        // error, which reaches the page and the log. A JWT holds only these characters.
+        if !token.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-')) {
+            return Err(MarketError::Rejected("that token holds a character no sign-in token has; copy the whole token again".into()));
         }
         let (v, renewed) = self.send("GET", &format!("{V2}/me"), None, Some(&token), None)?;
         let profile = profile_of(v)?;
@@ -2608,6 +2613,37 @@ mod tests {
         let c = Client::offline();
         assert!(matches!(c.order_book("a/b"), Err(MarketError::Rejected(_))));
         assert!(matches!(c.my_orders(), Err(MarketError::NotLinked)));
+    }
+
+    /// ureq writes a header it can't send into its error whole, so a token with such a character in
+    /// it must never get as far as a request.
+    #[test]
+    fn a_token_with_a_character_none_has_is_refused_without_repeating_it() {
+        let asked = std::rc::Rc::new(std::cell::Cell::new(0));
+        let count = asked.clone();
+        STAND_IN_SEND.with(|s| {
+            *s.borrow_mut() = Some(Box::new(move |_| {
+                count.set(count.get() + 1);
+                Err(MarketError::Unauthorized)
+            }))
+        });
+        let client = Client::offline();
+        for odd in ["\u{a0}", "\u{2026}", "\u{200b}", " ", "\n", "\r\n", "\t", "\0", "\"", ":", "=", "é", "/"] {
+            for token in [format!("EXAMPLEFIRST{odd}EXAMPLESECOND"), format!("Bearer EXAMPLEFIRST{odd}EXAMPLESECOND"), format!("JWT EXAMPLEFIRST.x{odd}EXAMPLESECOND")] {
+                let e = client.use_token(&token).unwrap_err();
+                let text = e.to_string();
+                assert!(!text.contains("EXAMPLE"), "{odd:?}: {text}");
+                assert_eq!(text, "warframe.market rejected the request: that token holds a character no sign-in token has; copy the whole token again", "{odd:?}");
+            }
+        }
+        assert_eq!(asked.get(), 0, "refused before a request is built");
+        // One written as they are, with blanks or its scheme around it, is still asked about.
+        for token in ["eyJFWEFNUExF.eyJFWEFNUExF.a-b_C9", " JWT eyJFWEFNUExF.eyJFWEFNUExF.a-b_C9\n", "Bearer eyJFWEFNUExF.eyJFWEFNUExF.a-b_C9"] {
+            assert!(matches!(client.use_token(token), Err(MarketError::Unauthorized)), "{token:?}");
+        }
+        assert_eq!(asked.get(), 3);
+        assert!(!client.linked(), "nothing kept");
+        STAND_IN_SEND.with(|s| *s.borrow_mut() = None);
     }
 
     #[test]

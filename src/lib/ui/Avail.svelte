@@ -8,7 +8,7 @@
     farmable: "At least one relic that drops it is in the current drop tables",
     vendor: "No mission drops it, but a trader sells it",
     vaulted: "Every relic that drops it is vaulted",
-    resurgence: "Vaulted, but Varzia has it in Prime Resurgence right now",
+    resurgence: "No mission drops it, but Varzia sells it in Prime Resurgence right now",
     unknown: "Not found in any relic",
   };
 </script>

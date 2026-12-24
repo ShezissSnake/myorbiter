@@ -11,7 +11,7 @@
   import type { Settings } from "./backend";
   import { imageUrl, marketUrl, wikiUrl } from "./backend";
   import { collectionItem, type PartState } from "./core/collection";
-  import { masteryRow, partAvailability, partSellers } from "./core/views";
+  import { masteryRow, partAvailability, partRelics, partSellers } from "./core/views";
   import { vendorBlueprint } from "./core/acquire";
   import { familyOf } from "./core/modular";
   import { competitor, findItem, type BookOrder } from "./core/market";
@@ -104,9 +104,7 @@
   // Where each piece comes from.
   function where(p: PartState) {
     if (p.resource) return { kind: "resource" as const };
-    const relics = (model.sourcesByReward.get(p.name) ?? [])
-      .map((s) => ({ ...s, owned: model.ownedRelicCount.get(s.base) ?? 0 }))
-      .sort((a, b) => b.owned - a.owned || Number(a.vaulted) - Number(b.vaulted) || b.chanceRadiant - a.chanceRadiant);
+    const relics = partRelics(model, p.name);
     if (relics.length) return { kind: "relics" as const, relics, availability: partAvailability(model, p.name), sellers: partSellers(model, p.name).join(" and ") || null };
     if (vendor && p.label === "Blueprint") return { kind: "vendor" as const, who: vendor.who, step: vendor.step };
     const comp = item?.components?.find((x) => x.name === p.label);
@@ -243,8 +241,8 @@
                 {#if w.kind === "relics"}
                   <Avail v={w.availability} seller={w.sellers} />
                   {#each w.relics.slice(0, 4) as r, j (j)}
-                    <span class="relic" class:held={r.owned > 0} class:vaulted={r.vaulted} use:info={r.base}>
-                      <GameIcon name={eraIcon(r.base.split(" ")[0])} size={15} />{r.base}{#if r.owned}<em>×{r.owned}</em>{/if}
+                    <span class="relic" class:held={r.owned > 0} class:vaulted={r.kind === "vaulted"} use:info={r.base}>
+                      <GameIcon name={eraIcon(r.base.split(" ")[0])} size={15} />{r.base}{#if r.owned}<em>×{r.owned}</em>{/if}{#if r.varzia}<i>Varzia</i>{/if}
                     </span>
                   {/each}
                   {#if w.relics.length > 4}<span class="dim small">+{w.relics.length - 4}</span>{/if}
@@ -373,6 +371,7 @@
   .relic { display: inline-flex; align-items: center; gap: .25rem; padding: .12rem .4rem .12rem .25rem; border: 1px solid var(--rule); font-size: .76rem; color: var(--platinum-dim); }
   .relic.held { border-color: var(--gold-dim); color: var(--platinum); }
   .relic.vaulted { opacity: .6; }
+  .relic i { font-style: normal; color: var(--verdigris); }
   .relic em { font-style: normal; color: var(--gold); font-weight: 600; }
   .drop { font-size: .76rem; color: var(--platinum-dim); padding: .12rem .4rem; border: 1px solid var(--rule); }
   .pval { display: grid; justify-items: end; gap: .15rem; }

@@ -22,6 +22,13 @@ export const FIXED_SELLERS: Readonly<Record<string, string>> = sellers;
 export const BARO = "Baro Ki'Teer";
 
 /**
+ * The relics Baro brings on some visits and no mission drops, by "Era Code": for what a page says of
+ * them while he isn't here with one (their kind goes by his live stock alone). From the wiki's
+ * Module:Void/data, 24 December 2026.
+ */
+export const BARO_VISIT_RELICS: ReadonlySet<string> = new Set(["Neo O1", "Axi A2", "Axi A5", "Axi M5", "Axi V8"]);
+
+/**
  * A relic's kind. `inTables`: a drop table has it (or, with no tables read, TennoScope's list doesn't
  * call it vaulted); `seller`: who sells it now, if anyone; `inResurgence`: in Varzia's stock.
  */
