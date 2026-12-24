@@ -191,7 +191,7 @@ const RIVENS: Walkthrough = {
         "Unveiled: the rivens read from your inventory.",
         "Veiled: rivens with their challenge still to do.",
         "Best roll: your riven whose stats rolled highest in their ranges, on average.",
-        "Your rivens' going rate adds up last week's in-game median for each one's weapon.",
+        "Weapons' rates: last week's in-game median for each one's weapon, any roll, added up.",
       ],
       shot: {
         open: "rivens",
@@ -207,9 +207,9 @@ const RIVENS: Walkthrough = {
       title: "Your rivens, graded",
       lines: [
         "Each roll graded within its range: S the top, B the middle, F the bottom.",
-        "Check prices: the weapon's cheapest, similar ones' asks, and an Estimate at max rank.",
+        "Check prices: what to ask at max rank, and whether similar rivens ask far less.",
         "One up on warframe.market shows its buyout; Sell on another starts at the Estimate.",
-        "While you cycle one, both rolls show side by side, with which to keep.",
+        "While you cycle, both rolls show side by side, with which to keep.",
       ],
       shot: {
         // The invented account's two best rolls: the Soma riven it has up for sale, and the Hek one.

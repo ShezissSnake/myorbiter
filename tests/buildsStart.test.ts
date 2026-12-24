@@ -1,0 +1,29 @@
+// The Builds landing with nothing picked: Your builds comes before Your most built, and a figure is
+// drawn for your gear only when it was read.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { formaOn } from "../src/lib/core/builds/forma";
+
+const src = readFileSync(new URL("../src/lib/tabs/Builds.svelte", import.meta.url), "utf8");
+
+test("no copy read is no Forma figure; a read copy with none is 0", () => {
+  assert.equal(formaOn(null), null);
+  assert.equal(formaOn({ type: "/Test/Rhino", p: 0, f: 0 } as never), 0);
+  assert.equal(formaOn({ type: "/Test/Rhino", f: 0 } as never), 0);
+  assert.equal(formaOn({ type: "/Test/Rhino", p: 3, f: 1 } as never), 3);
+});
+
+test("the landing draws Your builds before the most built, and no figure it doesn't have", () => {
+  const yours = src.indexOf("<YourBuilds groups=");
+  assert.ok(yours > 0 && yours < src.indexOf("{startTitle}</h2>"));
+  const drawn = [...src.matchAll(/\{r\.fig\}/g)];
+  assert.ok(drawn.length >= 2);
+  for (const m of drawn) assert.match(src.slice(Math.max(0, m.index - 80), m.index), /\{#if r\.fig != null\}/);
+});
+
+test("with nothing to rank by, the heading claims no most", () => {
+  assert.match(src, /const unranked = \$derived\(mostBuilt\.every\(\(r\) => r\.fig == null\)\)/);
+  assert.match(src, /unranked \? "Yours to start with" : "Your most built"/);
+  assert.match(src, /unranked \? "More of yours" : "Also often built"/);
+});
