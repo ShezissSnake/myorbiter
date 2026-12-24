@@ -45,6 +45,7 @@
   import { rivens } from "../rivenStore.svelte";
   import { ageLine, ageFromInput, arrange, buildCount, readyBuild, buildableItems, buildKindFor, isOverframe, buildKindOf, kindChoices, kindLabelOf, KIND_LABEL, noxUrl, onLanding, overframeUrl, PerBuild, recentItems, savedFrom, startingItems, tagsIn, TIER_MEANS, TIER_NAME, TIER_TIP, TIERS, unknownItemBuilds, withTags, yourBuilds, type Shown, type Wallet } from "../core/buildsPage";
   import { byFamily } from "../ui/builds/tags";
+  import { formaOn } from "../core/builds/forma";
   import { copyTier as copyTierOf, hiddenByAge, replaceBuild } from "../core/buildsPage";
   import { suggestionCopy } from "../core/builds/suggest";
   import { recipeItem } from "../core/recipes";
@@ -97,7 +98,7 @@
   let landW = $state(0);
   const landWide = $derived(landW >= 990);
   const cardsN = $derived(Math.max(2, Math.min(5, Math.floor(((landWide ? landW - 316 : landW) + 16) / 256))));
-  /** Your most built: the items with the most saved builds, then the most recent; without any, your most invested gear. */
+  /** Your most built: the items with the most saved builds, then the most recent; without any, your gear with the most Forma (no figure where the gear isn't read). */
   const mostBuilt = $derived.by(whileShown("builds", () => {
     const per = new Map<string, { n: number; last: number }>();
     for (const b of settings.builds) {
@@ -114,8 +115,12 @@
     }).sort((a, b) => b.fig - a.fig || b.last - a.last);
     if (rows.length) return rows.slice(0, 9);
     return startingItems(items, (u) => { const c = bestCopy(model.gear, u); return c ? (c.p ?? 0) + (c.f & 1) : 0; }, 9)
-      .map((x) => { const c = bestCopy(model.gear, x.unique); return { unique: x.unique, name: x.name, label: x.label, fig: c?.p ?? 0, unit: "Forma", last: 0 }; });
+      .map((x) => ({ unique: x.unique, name: x.name, label: x.label, fig: formaOn(bestCopy(model.gear, x.unique)), unit: "Forma", last: 0 }));
   }));
+  /** No saved build and no gear read for any of them: they are things you own by name, not a "most". */
+  const unranked = $derived(mostBuilt.every((r) => r.fig == null));
+  const startTitle = $derived(unranked ? "Yours to start with" : "Your most built");
+  const alsoTitle = $derived(unranked ? "More of yours" : "Also often built");
   /** The Endo and credits the last inventory read gave, for the cost of ranking a build's mods. */
   const wallet = $derived<Wallet>({ endo: settings.game.endo, credits: settings.game.credits });
   /** Every saved build, by item, each with its tier and what you're missing of it (worked out once per build and collection). */
@@ -583,42 +588,12 @@
 
     {#if recipeItem(item.uniqueName)}<Recipes {model} unique={item.uniqueName} />{/if}
   {:else}
-    <!-- Nothing picked: your most built, every build of yours against your inventory, and every kind
-         to browse. A wider pane gets more cards and the side plates beside the main ones; a
+    <!-- Nothing picked: every build of yours against your inventory and every kind to browse, then
+         your most built. A wider pane gets more cards and the side plates beside the main ones; a
          narrower one stacks them. -->
     <div class="landing" class:wide={landWide} bind:clientWidth={landW}>
-      {#if mostBuilt.length}
-        <div class="hmark"><h2 class="register">Your most built</h2><HelpMark part="builds.most-built" /></div>
-        <div class="row">
-          <ul class="cards" style:--n={cardsN} aria-label="Your most built">
-            {#each mostBuilt.slice(0, cardsN) as r (r.unique)}
-              <li><button type="button" class="mb" title="Builds for {r.name}" onclick={() => choose(r.unique)}>
-                <span class="mbwell picwell"><Art file={model.imageOf(r.name)} size={104} plain alt="" name={r.name} fallback={kindIcon(r.label, r.name) ?? "foundry"} /></span>
-                <span class="cap">
-                  <span class="mbn mark">{r.name}</span>
-                  <span class="mbf"><b class="mark">{r.fig}</b><span class="register">{r.unit}</span></span>
-                  <span class="register mbk"><Kind kind={r.label} size={12} /></span>
-                </span>
-              </button></li>
-            {/each}
-          </ul>
-          {#if mostBuilt.length > cardsN}
-            <section class="side plate-box" aria-label="Also often built">
-              <div class="plate-head"><span class="register">Also often built</span><HelpMark part="builds.also-built" /></div>
-              <ul class="also">
-                {#each mostBuilt.slice(cardsN, cardsN + 4) as r (r.unique)}
-                  <li><button type="button" title="Builds for {r.name}" onclick={() => choose(r.unique)}>
-                    <Thumb file={model.imageOf(r.name)} size={30} />
-                    <span class="an"><b>{r.name}</b><span class="register"><Kind kind={r.label} size={11} /></span></span>
-                    <span class="af"><b class="mark">{r.fig}</b><span class="register">{r.unit}</span></span>
-                  </button></li>
-                {/each}
-              </ul>
-            </section>
-          {/if}
-        </div>
-      {/if}
-      <div class="row">
+      <!-- Browse by kind drops under Your builds when the table needs the room. -->
+      <div class="row fit">
         <YourBuilds groups={yours} {wallet} onopen={openBuild} onitem={choose} onnew={newBuild} />
         <section class="side plate-box" aria-label="Browse by kind">
           <div class="plate-head"><span class="register">Browse by kind</span><HelpMark part="builds.browse-kinds" /></div>
@@ -633,6 +608,37 @@
           </ul>
         </section>
       </div>
+      {#if mostBuilt.length}
+        <div class="hmark"><h2 class="register">{startTitle}</h2><HelpMark part="builds.most-built" /></div>
+        <div class="row">
+          <ul class="cards" style:--n={cardsN} aria-label={startTitle}>
+            {#each mostBuilt.slice(0, cardsN) as r (r.unique)}
+              <li><button type="button" class="mb" title="Builds for {r.name}" onclick={() => choose(r.unique)}>
+                <span class="mbwell picwell"><Art file={model.imageOf(r.name)} size={104} plain alt="" name={r.name} fallback={kindIcon(r.label, r.name) ?? "foundry"} /></span>
+                <span class="cap">
+                  <span class="mbn mark">{r.name}</span>
+                  {#if r.fig != null}<span class="mbf"><b class="mark">{r.fig}</b><span class="register">{r.unit}</span></span>{/if}
+                  <span class="register mbk"><Kind kind={r.label} size={12} /></span>
+                </span>
+              </button></li>
+            {/each}
+          </ul>
+          {#if mostBuilt.length > cardsN}
+            <section class="side plate-box" aria-label={alsoTitle}>
+              <div class="plate-head"><span class="register">{alsoTitle}</span><HelpMark part="builds.also-built" /></div>
+              <ul class="also">
+                {#each mostBuilt.slice(cardsN, cardsN + 4) as r (r.unique)}
+                  <li><button type="button" title="Builds for {r.name}" onclick={() => choose(r.unique)}>
+                    <Thumb file={model.imageOf(r.name)} size={30} />
+                    <span class="an"><b>{r.name}</b><span class="register"><Kind kind={r.label} size={11} /></span></span>
+                    {#if r.fig != null}<span class="af"><b class="mark">{r.fig}</b><span class="register">{r.unit}</span></span>{/if}
+                  </button></li>
+                {/each}
+              </ul>
+            </section>
+          {/if}
+        </div>
+      {/if}
       {#if orphans.length}
         <section class="plate-box orphans" aria-label="Builds for items MyOrbiter doesn't know">
           <div class="plate-head"><span class="register">For items MyOrbiter doesn't know</span></div>
@@ -747,11 +753,17 @@
   .ot .dim { margin-left: .35em; }
   .ofr .out { display: inline-flex; align-items: center; gap: .3rem; font-size: .82rem; }
   /* Nothing picked: the landing. Two columns (main, side) from a regular pane up; one below. */
-  .landing { display: grid; gap: var(--step); margin-top: var(--step); }
+  /* One column no wider than the pane, whatever a table in it would like to be. */
+  .landing { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--step); margin-top: var(--step); }
   .landing h2 { margin: 0; }
   .row { display: grid; gap: 16px; align-items: start; }
   .landing.wide .row { grid-template-columns: minmax(0, 1fr) 300px; }
   .landing.wide .row > :only-child { grid-column: 1 / -1; }
+  /* Your builds and Browse by kind go side by side only while the table's own width fits beside
+     300px (and Your builds has at least 38rem); else Browse by kind wraps under, at full width. */
+  .landing .row.fit { display: flex; flex-wrap: wrap; }
+  .row.fit > :global(.yourb) { flex: 1000 1 auto; width: min-content; min-width: min(100%, 38rem); max-width: 100%; }
+  .row.fit > .side { flex: 1 1 300px; }
   .plate-box { background: var(--plate-sheen), var(--plate); border: 1px solid var(--rule); box-shadow: var(--plate-light); min-width: 0; }
   .cards { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(var(--n), minmax(0, 1fr)); gap: 16px; }
   .mb {
@@ -768,7 +780,7 @@
   .mbf { grid-row: span 2; display: grid; justify-items: end; gap: 2px; }
   .mbf b { font-size: 20px; line-height: 1; color: var(--platinum); font-variant-numeric: tabular-nums; }
   .mbf .register { font-size: 11px; }
-  .mbk { font-size: 11px; min-width: 0; overflow: hidden; }
+  .mbk { grid-column: 1; font-size: 11px; min-width: 0; overflow: hidden; }
   .also { list-style: none; margin: 0; padding: 0; }
   .also li + li { border-top: 1px solid var(--rule); }
   .also button { all: unset; box-sizing: border-box; cursor: pointer; width: 100%; display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 12px; padding: 10px 14px; min-height: 56px; }
@@ -782,8 +794,9 @@
   .af b { font-size: 18px; line-height: 1; color: var(--platinum); font-variant-numeric: tabular-nums; }
   .af .register { font-size: 11px; }
   .newb { display: inline-flex; align-items: center; gap: .45rem; }
-  .kinds { list-style: none; margin: 0; padding: 0; }
-  .kinds li + li { border-top: 1px solid var(--rule); }
+  /* One column beside Your builds, several when it is under it at full width. */
+  .kinds { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 240px), 1fr)); }
+  .kinds li { border-top: 1px solid var(--rule); margin-top: -1px; }
   .kinds button { all: unset; box-sizing: border-box; cursor: pointer; position: relative; width: 100%; display: flex; align-items: center; gap: 12px; height: 36px; padding: 0 14px; color: var(--platinum); }
   /* A flat bar behind each count, its share of the largest kind. */
   .share { position: absolute; inset: 0; transform-origin: left center; background: color-mix(in srgb, var(--sec) 12%, transparent); pointer-events: none; }

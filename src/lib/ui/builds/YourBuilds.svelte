@@ -61,6 +61,7 @@
   {#if !groups.length}
     <p class="none dim">No builds of yours yet. New build makes one: pick what it's for, then fill it slot by slot. A build pasted or saved on an item's page is listed here too.</p>
   {:else}
+    <div class="scroll">
     <table>
       <thead><tr><th>Build</th><th class="c-tier">Tier</th><th>Against your inventory</th><th class="right c-endo">To rank</th><th class="right c-when">Changed</th></tr></thead>
       {#each shown as g (g.item.uniqueName)}
@@ -80,6 +81,7 @@
         </tbody>
       {/each}
     </table>
+    </div>
     {#if groups.length > FIRST}
       <button type="button" class="link more" aria-expanded={all} onclick={() => (all = !all)}><span class="chev" class:open={all} aria-hidden="true">›</span> {all ? "Fewer" : `All ${fig(total)} builds, for ${groups.length} items`}</button>
     {/if}
@@ -88,6 +90,8 @@
 
 <style>
   .plate-box { background: var(--plate-sheen), var(--plate); border: 1px solid var(--rule); box-shadow: var(--plate-light); min-width: 0; }
+  /* The table scrolls inside the box, never past it, in a pane too narrow for it. */
+  .scroll { overflow-x: auto; }
   .cnt { font-size: .8rem; color: var(--platinum-dim); font-variant-numeric: tabular-nums; }
   /* New build after the head's rule, at its right; the "?" last. */
   .newb { order: 9; display: inline-flex; align-items: center; gap: .45rem; padding: .26rem .7rem; font-size: 11px; }
@@ -103,10 +107,13 @@
   td { height: 44px; padding: 0 12px; white-space: nowrap; border-bottom: 1px solid var(--rule); }
   tbody:last-of-type tr:last-child td { border-bottom: none; }
   .right { text-align: right; }
-  .rb { font-family: var(--face-text); font-size: 14px; font-weight: 600; letter-spacing: 0; text-transform: none; color: var(--platinum); text-decoration: none; text-align: left; padding-left: .9rem; }
+  /* A long name of the player's, and what a build misses, take a second line where the pane is
+     narrow; neither goes under a width that reads. */
+  .rb { display: inline-block; min-width: 9rem; white-space: normal; overflow-wrap: anywhere; vertical-align: middle; font-family: var(--face-text); font-size: 14px; font-weight: 600; letter-spacing: 0; text-transform: none; color: var(--platinum); text-decoration: none; text-align: left; padding-left: .9rem; }
   .rb:hover { text-decoration: underline; }
   .src { margin-left: .6rem; font-size: .74rem; }
   .inv { display: inline-flex; align-items: center; gap: 12px; }
+  .inv > span:last-child { min-width: 10rem; white-space: normal; }
   /* Every row's meter the same length, whatever the build takes. */
   .inv > :global(.meter) { width: 120px; }
   .endo { display: inline-flex; align-items: center; gap: .25rem; font-family: var(--face-figures); font-variant-numeric: tabular-nums; color: var(--platinum-dim); }
