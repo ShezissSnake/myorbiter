@@ -16,14 +16,32 @@ test("no page calls the daily price a median, or what an item sold for", () => {
   }
 });
 
+/** Said just before it, "sells for" is of a relic, whose price is from sales alone. */
+const FROM_SALES = /[Rr]elic|fromSales/;
+test("no page says an item sells for its daily price: that can be only what sellers ask", () => {
+  const files = [...PAGES, ...SHARED, ...HELP, "src/lib/core/bulk.ts", "src/lib/tabs/Wishlist.svelte", "src/lib/ui/SparesPlan.svelte"];
+  for (const f of files)
+    for (const [i, line] of src(f).split("\n").entries()) {
+      // Code's own comments aren't shown to anyone.
+      if (/^\s*(\/\/|\*|\/\*)/.test(line)) continue;
+      // A figure right after it, or a set or part said to sell for something (a column of a total, "Spare sells for", is a forecast).
+      const said = line.match(/sells? for (?:about )?(?:\$?\{[^}]*\}|~?\d+)p|(?:\b(?:set|each|it|something|that)\b) sells for\b(?! (?:more|no more|under))|\bsells for (?:clearly more|less)\b/i);
+      if (said && !FROM_SALES.test(line.slice(Math.max(0, said.index! - 80), said.index! + said[0].length))) assert.fail(`${f}:${i + 1}: ${said[0]}`);
+    }
+});
+
 test("each of them says what the daily price is", () => {
-  for (const f of [...PAGES, ...SHARED]) assert.match(src(f), /what sellers ask(ed)? when few(er than three)? sold|only what sellers ask when fewer than three sold|\bDAILY_PRICE\b|dailyPriceTitle\(|\bpriceIs\(/, f);
+  for (const f of [...PAGES, ...SHARED, "src/lib/tabs/Wishlist.svelte"]) assert.match(src(f), /what sellers ask(ed)? when few(er than three)? sold|only what sellers ask when fewer than three sold|\bDAILY_PRICE\b|dailyPriceTitle\(|\bpriceIs\(/, f);
 });
 
 test("the buy form says Sold for only of sales: the price a card showed is the daily one", () => {
   const form = src("src/lib/ui/BuyDialog.svelte");
-  for (const m of form.matchAll(/^.*Sold for.*<P\b.*$/gm)) assert.match(m[0], /d\.median == null( && d\.known != null)? \? "Daily price" : "Sold for"/, m[0].trim());
-  assert.match(form, /historyUnread\}[\s\S]{0,200}Daily price <P/, "with the history unread, there are no sales to speak of");
+  for (const m of form.matchAll(/^.*Sold for.*<P\b.*$/gm)) assert.match(m[0], /d\.median == null( && d\.known != null)? \? shownAs : "Sold for"/, m[0].trim());
+  assert.match(form, /historyUnread\}[\s\S]{0,200}\{shownAs\} <P/, "with the history unread, there are no sales to speak of");
+  // A relic's price on a card comes from sales alone: never "what sellers ask" there.
+  assert.match(form, /const shownAs = \$derived\(d && priceIs\(model, d\.name\) === "sold" \? "Sold for" : "Daily price"\)/);
+  assert.match(form, /const shownTitle = \$derived\(d \? `\$\{dailyPriceTitle\(model, d\.name\)\}\./);
+  assert.doesNotMatch(form, /DAILY_PRICE/);
 });
 
 test("Browse market says when prices are still being gathered, and never reads downloads as days sold", () => {

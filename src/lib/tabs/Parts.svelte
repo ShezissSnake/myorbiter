@@ -142,10 +142,10 @@
   const verdict = (r: PartRow): BestAs => bestAs(r, advice, model.hasPrices);
   const VERDICT_TITLE: Record<BestAs, string> = {
     Keep: "You need these to build and master the item",
-    Save: "Waiting for its set: the set sells for more than its parts one by one, and you can still get the parts it's missing",
+    Save: "Waiting for its set: the set's daily price is more than its parts come to one by one, and you can still get the parts it's missing",
     Set: "Part of a complete set you can sell: sell the set",
     Sell: "Sells for more than its ducats are worth to you, and the sale is worth a trade",
-    Ducats: "Better sold for ducats at a Ducat Kiosk: they are worth as much to you as it sells for, a sale is under what a trade is worth, or it sells slowly and the ducats come close",
+    Ducats: "Better sold for ducats at a Ducat Kiosk: they are worth as much to you as its daily price, a sale is under what a trade is worth, or it sells slowly and the ducats come close",
     Unknown: "Its price isn't known, so there's no saying yet whether to sell it or trade it in for ducats",
   };
   const LABEL: Record<BestAs, string> = { Keep: "Keep", Save: "Save for set", Set: "Sell as set", Sell: "Sell", Ducats: "Ducats", Unknown: "Price not known" };
@@ -258,7 +258,7 @@
   <!-- The filter box, what each part is best as, spares: what most visits need. The rest folds. -->
   {#snippet filters()}
     <input type="search" aria-label="Filter prime parts by name" title="Shows only what matches what you type" placeholder="Filter parts…" bind:value={query} />
-    <Seg label="Best as" bind:value={best} options={[{ v: "all", label: "All", title: "Whatever is best for each part" }, { v: "Sell", label: "Sell", title: "Worth more sold on its own" }, { v: "Set", label: "Set", title: "Worth more sold in a complete set" }, { v: "Ducats", label: "Ducats", title: "Better sold for ducats, at your ducat rate" }, { v: "Save", label: "Save", title: "Waiting for its set, which sells for more than its parts and whose missing parts you can still get (Sell spares)" }, { v: "Keep", label: "Keep", title: "You need it to build something you haven't mastered" }]} />
+    <Seg label="Best as" bind:value={best} options={[{ v: "all", label: "All", title: "Whatever is best for each part" }, { v: "Sell", label: "Sell", title: "Worth more sold on its own" }, { v: "Set", label: "Set", title: "Worth more sold in a complete set" }, { v: "Ducats", label: "Ducats", title: "Better sold for ducats, at your ducat rate" }, { v: "Save", label: "Save", title: "Waiting for its set, whose daily price is more than its parts come to and whose missing parts you can still get (Sell spares)" }, { v: "Keep", label: "Keep", title: "You need it to build something you haven't mastered" }]} />
     {#if spareMatters}<Chip bind:on={spareOnly} label="Spare only" title="Leave out the copies you need to build something you haven't mastered and the ones saved for a set" />{/if}
     <Fold on={[parent === "mastered" ? "mastered items" : parent === "unmastered" ? "not mastered" : "", avail === "resurgence" ? "Varzia's" : avail !== "all" ? avail : ""].filter(Boolean).join(", ")} active={(parent !== "mastered" ? 1 : 0) + (avail !== "all" ? 1 : 0)} reset={() => { parent = "mastered"; avail = "all"; }}>
       <Seg
@@ -284,7 +284,7 @@
         </select>
         {#if advice.baroRate && advice.baroRate.rate !== advice.platPerDucat}
           {@const b = advice.baroRate}
-          <button class="baro" title="On Baro's visit of {new Date(b.visit).toLocaleDateString(undefined, { day: 'numeric', month: 'short' })}, the best he had that sells daily was {b.item}: {b.ducats} ducats for something that sells for {b.price}p. Click to use {b.rate}p a ducat." onclick={() => (advice.platPerDucat = b.rate)}><GameIcon name="ducats" size={13} />Baro: {b.rate}p</button>
+          <button class="baro" title="On Baro's visit of {new Date(b.visit).toLocaleDateString(undefined, { day: 'numeric', month: 'short' })}, the best he had that sells daily was {b.item}: {b.ducats} ducats for something with a daily price of {b.price}p. Click to use {b.rate}p a ducat." onclick={() => (advice.platPerDucat = b.rate)}><GameIcon name="ducats" size={13} />Baro: {b.rate}p</button>
         {/if}
         <select bind:value={advice.minPlat} aria-label="Smallest sale worth a trade" title="Judged on the whole trade: up to 6 copies go in one, so five barrels at 3p are a 15p trade">
           {#each [0, 3, 5, 8, 10, 15] as n (n)}<option value={n}>{n ? `Not worth a trade under ${n}p a trade` : "Any price is worth a trade"}</option>{/each}

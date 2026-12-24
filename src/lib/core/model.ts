@@ -173,6 +173,13 @@ export interface Model {
    * null when they carry no dates.
    */
   priceDays: number | null;
+  /**
+   * How many days' files there can be at the most: no more than the files read (the same one read
+   * again counts there), nor than the days from the oldest last sale to the newest. priceDays stays
+   * low for good when the files are read days apart, as a count goes 30 days after its last sale.
+   * 0 and null as priceDays.
+   */
+  priceDaysAtMost: number | null;
   /** What an item's daily price is, as far as the file tells: see core/dailyPrice.ts. */
   priceIs(name: string): PriceIs;
   /** A relic's price on warframe.market: intact, or radiant when asked (null if unknown). */
@@ -880,6 +887,9 @@ export function buildModel(bundle: Bundle, live: Live = { fissures: null, resurg
   const isDay = (d: unknown): d is string => typeof d === "string" && /^\d{4}-\d{2}-\d{2}$/.test(d);
   const saleDates = new Set(counts.map((t) => t[2]).filter(isDay));
   const priceDays = counts.length ? saleDates.size || null : 0;
+  const saleTimes = [...saleDates].map((d) => Date.parse(`${d}T00:00:00Z`)).filter(Number.isFinite);
+  const daysSpanned = saleTimes.length ? Math.round((saleTimes.reduce((a, b) => Math.max(a, b)) - saleTimes.reduce((a, b) => Math.min(a, b))) / 86_400_000) + 1 : 0;
+  const priceDaysAtMost = priceDays ? Math.min(filesRead, daysSpanned) : priceDays;
   const salesPace = (name: string) => {
     const t = lookup(p.trade_rate, name);
     return t ? (t[0] * t[1]) / Math.max(1, filesRead) : null;
@@ -936,6 +946,7 @@ export function buildModel(bundle: Bundle, live: Live = { fissures: null, resurg
     priceMax,
     salesPace,
     priceDays,
+    priceDaysAtMost,
     priceIs,
     tradesPerDay,
     relicPrice,

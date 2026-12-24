@@ -181,7 +181,7 @@ const SPARES: Walkthrough = {
       lines: [
         "Never under: the minimum for everything, the same one as on Orders.",
         "A kind's own box replaces it for that kind; relics start at 3p.",
-        "MyOrbiter lists nothing under its minimum: a spare that sells for less is left out.",
+        "MyOrbiter lists nothing under its minimum: a spare priced lower is left out.",
         "Reprice lifts a shown listing under its minimum to it, unless its Reprice switch is off.",
       ],
       shot: {

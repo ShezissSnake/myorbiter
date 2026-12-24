@@ -153,7 +153,7 @@
     { key: "setPrice", label: "Set price", value: (r) => r.setPrice, align: "right", cell: setPriceCell },
     { key: "value", label: "Total", value: (r) => (r.setPrice == null ? null : r.setPrice * sellableOf(r)), align: "right", cell: totalCell },
     { key: "partsPrice", minor: true, label: "As parts", value: (r) => r.partsPrice, align: "right", cell: partsCell, title: "Selling the parts one by one" },
-    { key: "more", label: "More as set", value: moreAsSet, align: "right", cell: moreCell, title: "What one set sells for over its parts sold one by one" },
+    { key: "more", label: "More as set", value: moreAsSet, align: "right", cell: moreCell, title: "One set's daily price, less what its parts come to one by one" },
     { key: "faster", minor: true, label: "Sells faster", value: faster, align: "right", cell: fasterCell, title: "How many times as often the set sells as its slowest part: selling the parts waits on that one. ×<0.1: less than a tenth as often" },
     { key: "ducats", label: "Ducats", value: (r) => r.ducats, align: "right", cell: ducatCell },
     { key: "trades", minor: true, label: "Sold/day", value: (r) => soldPerDay(r.tradesPerDay), sortValue: (r) => (r.tradesPerDay == null ? null : Math.round(r.tradesPerDay * 10) / 10), align: "right", muted: true, title: "How many of this set warframe.market completes per day: <0.1 less than once in ten days" },
@@ -180,7 +180,7 @@
     { key: "missingParts", label: "Still to get, and from", value: (r) => saveOf(r).missing.map((x) => x.name).join(", "), cell: toGetCell },
     { key: "setPrice", label: "Set price", value: (r) => saveOf(r).setPrice, align: "right", cell: setPriceCell },
     { key: "partsPrice", minor: true, label: "As parts", value: (r) => saveOf(r).partsPrice, align: "right", cell: savePartsCell, title: "Selling the parts one by one (or selling one for ducats, at your ducat rate, where that's worth more)" },
-    { key: "premium", label: "More as a set", value: premium, align: "right", cell: premiumCell, title: "What the set sells for over its parts sold one by one" },
+    { key: "premium", label: "More as a set", value: premium, align: "right", cell: premiumCell, title: "The set's daily price, less what its parts come to one by one" },
     { key: "buy", minor: true, label: "Or buy them", value: buyRest, align: "right", cell: buyCell, title: "What the missing parts cost on warframe.market, if you'd rather buy than farm them" },
   ];
   const FROM_SHORT: Record<SetSave["missing"][number]["from"], string> = { relic: "your relic", farmable: "relics", vendor: "a trader", resurgence: "Varzia", dropped: "you get it" };
@@ -229,7 +229,7 @@
         <dt class="register">Saved</dt><dd>{saveOf(r).held.map((x) => `${x.count > 1 ? `${x.count}× ` : ""}${x.name.replace(r.name + " ", "")}`).join(", ")}</dd>
         <dt class="register">To get</dt><dd>{@render toGetCell(r)}</dd>
         <dt class="register" title="About how many relic cracks finish it, and the chance the relics you hold do">Ease</dt><dd>{#if easeOf(r).cracks != null}<span class:easy={(easeOf(r).cracks ?? 99) <= 15}>≈{easeOf(r).cracks} cracks</span>{:else}<span class="dim">not from relics</span>{/if} <span class="dim small">· your relics {Math.round(easeOf(r).odds * 100)}%</span></dd>
-        <dt class="register" title="What the set sells for over its parts sold one by one">More</dt><dd><span class="gain pos">+{premium(r)}p</span> <span class="dim small">as a set</span></dd>
+        <dt class="register" title="The set's daily price, less what its parts come to one by one">More</dt><dd><span class="gain pos">+{premium(r)}p</span> <span class="dim small">as a set</span></dd>
       </dl>
     {:else if mode === "sell"}
       <div class="line sp" title={dailyPriceTitle(model, `${r.name} Set`)}><span class="pbig"><P v={r.setPrice} big /></span><span class="dim small">a set</span></div>
@@ -287,7 +287,7 @@
   </PageHead>
 
   <!-- The page's modes as tabs (they change the whole page), the filters under them. -->
-  <div class="modes"><Tabs bind:value={mode} label="Sets view" options={[{ v: "sell", label: "Sets you can sell", title: "Complete sets in your inventory, and what each sells for" }, { v: "close", label: "Almost complete", title: "Sets one or two parts short: what the missing parts cost, and what finishing and selling gains" }, { v: "save", label: "Saving up", title: "Sets your loose parts wait for instead of being sold one by one: worth more whole, and you can still get every missing part" }]} /></div>
+  <div class="modes"><Tabs bind:value={mode} label="Sets view" options={[{ v: "sell", label: "Sets you can sell", title: "Complete sets in your inventory, with each one's daily price" }, { v: "close", label: "Almost complete", title: "Sets one or two parts short: what the missing parts cost, and what finishing and selling gains" }, { v: "save", label: "Saving up", title: "Sets your loose parts wait for instead of being sold one by one: worth more whole, and you can still get every missing part" }]} /></div>
   {#snippet filters()}
   {#if mode === "sell"}
     <Chip bind:on={keepOne} label="Keep one to build" title="Hold back the sets still to build: one of anything you have neither built nor mastered, and as many as an unbuilt weapon made from it takes (Akvasto Prime takes two Vasto Primes)" />

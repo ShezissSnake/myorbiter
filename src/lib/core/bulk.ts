@@ -1047,7 +1047,7 @@ export function bulkPlan(c: BulkContext, rules: PlanRules, targets: SellTarget[]
       // No price (none known, or only a daily price too old to propose one): no price is sent. A
       // listing you have keeps its price (its quantity can still come down to what you hold); a
       // new one isn't listed, and the line says to list it yourself.
-      const why = price == null ? (priceWhy === OLD_PRICE_WHY ? upper(OLD_PRICE_WHY) : "No price to go by") : `Sells for ${price}p, under your ${minWords}`;
+      const why = price == null ? (priceWhy === OLD_PRICE_WHY ? upper(OLD_PRICE_WHY) : "No price to go by") : `Its price would be ${price}p, under your ${minWords}`;
       const tag = price == null ? PLAN_RULE.noPrice : minRule(min);
       if (existing) leaveListed(t.kind, it, existing, why, { ...where, ...tag });
       else actions.push(skip(priceWhy === OLD_PRICE_WHY && price == null ? `${why}: list it yourself at a price you choose` : why, tag, price));
