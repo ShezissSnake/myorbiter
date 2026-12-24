@@ -720,8 +720,10 @@ const CUT_VALUES: [string, RegExp][] = [
   ["203.0.113.77", /203/],
   ["/home/Orren Taskwell/x", /Orren|Taskwell/],
   ["Kestrel whispered you", /Kestrel/],
+  // This computer's user name inside an address: hidden on its own once the cut spoils the address.
+  ["orren.taskwell@example.com", /orren|taskwell/i],
 ];
-const CUT_NAMES = { self: ["ExamplePlayer"], others: ["Example Seller 77"] };
+const CUT_NAMES = { self: ["ExamplePlayer"], others: ["Example Seller 77"], user: ["taskwell"] };
 
 test("a log line cut at 2,000 characters: what the cut left of a private value isn't shown, however short hiding makes the line", () => {
   // As applog.rs gives it: cut, then marked. The log's mark and the one read here are the same.
@@ -737,10 +739,20 @@ test("a log line cut at 2,000 characters: what the cut left of a private value i
       const out = line(cut + CUT_MARK);
       assert.doesNotMatch(out, gone, `${value}, ${kept} characters before the cut`);
       assert.ok(out.startsWith(`${start}[id]`), out);
+      // The same with words after the run, so the value's own mark may be the first near the end.
+      const words = "ok ".repeat(90);
+      const later = line(`${start}${run.slice(words.length)} ${words}by ${value.slice(0, kept)}${CUT_MARK}`);
+      assert.doesNotMatch(later, gone, `${value}, ${kept} characters before the cut, after words`);
+      assert.ok(later.startsWith(`${start}[id] ok ok`), later);
       // Shortened by its blanks alone, with no mark in it.
       const blanks = `${"ok ".repeat(150)}${" ".repeat(1400)}${value.slice(0, kept)}`;
       assert.doesNotMatch(line(blanks + CUT_MARK), gone, `${value}, ${kept} characters, after blanks`);
     }
+  // A mark standing on its own stays, and one glued to a text without spaces takes no more of it
+  // than a cut value can have left.
+  assert.equal(line(`${start}seen [id] ${"x ".repeat(20)}${CUT_MARK}`), `${start}seen [id]`);
+  const glued = line(`${"文".repeat(300)}0123456789abcdef01234567 then${CUT_MARK}`);
+  assert.equal(glued, "文".repeat(44));
   // A cut line hiding doesn't shorten gives its 400 characters, and a whole one keeps its end.
   assert.equal(line("ok ".repeat(660) + CUT_MARK), "ok ".repeat(134).slice(0, 400).trimEnd());
   assert.equal(line(`${start}${"a1".repeat(900)} and then it stopped`), `${start}[id] and then it stopped`);

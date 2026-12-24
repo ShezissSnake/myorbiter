@@ -34,18 +34,24 @@
 // "<page>: <view>" (pageViews); the other radio groups are filters or kept choices and are left as
 // they are. The summary says how many views were opened, by page; a view that doesn't come (its
 // option not chosen after a click, its row not drawn, or the page's error in its place) is printed
-// as it happens, by page and view, and fails the sweep. A page or view showing its own error ("This
-// page hit an error", App.svelte's `.pagefail`) is a finding too (pageFails); it is read after each
-// look of the walks, not in the sorting and keyboard-count visits. It goes two levels deep: under a
-// view opened by its tab, the Cards and Table switch drawn there is opened too ("Sets: Almost
-// complete: Table", Arcanes' Sell or dissolve); any other row of views drawn by a view it opened is
-// not opened, and the summary names each. Faults on `main` that only these views showed, each
-// waiting for its fix, are listed as known and counted, not failing the run (KNOWN_FAULTS, none
-// today); a known off-line label matches in its page's views too.
-// Exits 1 when it finds any of these.
+// as it happens, by page and view, and fails the sweep. Each walk is held against the list of every
+// page and view there is (scripts/sweep-views.mjs): one it didn't open is named and fails the
+// sweep, and so is one it opened that the list lacks, so each size opens the same ones, run alone
+// or with the others. What it doesn't open (the Guide, and Builds' tabs, which come with a picked
+// item) is listed there too and named in the summary. A page is looked at once its code has come
+// (goTo), however long that takes on a busy computer, up to READY_MS; one that hasn't by then is
+// named and fails the sweep too. A page or view showing its own error ("This page hit an error",
+// App.svelte's `.pagefail`) is a finding too (pageFails); it is read after each look of the walks,
+// not in the sorting and keyboard-count visits. It goes two levels deep: under a view opened by its
+// tab, the Cards and Table switch drawn there is opened too ("Sets: Almost complete: Table",
+// Arcanes' Sell or dissolve); any other row of views drawn by a view it opened is not opened, and
+// the summary names each. Faults on `main` that only these views showed, each waiting for its fix,
+// are listed as known and counted, not failing the run (KNOWN_FAULTS, none today); a known off-line
+// label matches in its page's views too. Exits 1 when it finds any of these.
 //
 //   npm run sweep [-- --port 1432] [-- --out <folder>] [-- --only 1280x800] [-- --coverage]
 //
+// --only: one window size; one the sweep doesn't know stops it and names the ones it does.
 // --coverage: only the help check, at 1280×800 and 1920×1080 (where the Watching column shows).
 //
 // Headless Chromium, so it runs without a display server. It uses Playwright's Chromium if it's
@@ -74,6 +80,7 @@ import { fileURLToPath } from "node:url";
 import { demoBuilds } from "./demo-builds.mjs";
 import { requestsLine, stopWorldState, worldStateAsked } from "./no-world-state.mjs";
 import { LAUNCH_ARGS, cacheEnd, cacheStartLine, guard, hidePaths, relay } from "./picture-cache.mjs";
+import { PANEL_VIEWS, notSweptLine, sizesFor, walkCheck } from "./sweep-views.mjs";
 import { deflateSync } from "node:zlib";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
@@ -89,14 +96,8 @@ const coverageOnly = process.argv.includes("--coverage");
 const setupOnly = process.argv.includes("--setup");
 const url = `http://localhost:${port}/`;
 
-/** The app's minimum window (src-tauri/tauri.conf.json), the Steam Deck, a common laptop, 1080p, 1440p. */
-const SIZES = [
-  { w: 900, h: 500 },
-  { w: 1280, h: 800 },
-  { w: 1366, h: 768 },
-  { w: 1920, h: 1080 },
-  { w: 2560, h: 1440 },
-].filter((s) => (!arg("--only") || arg("--only") === `${s.w}x${s.h}`) && (!coverageOnly || s.w === 1280 || s.w === 1920));
+/** The window sizes this run walks (all of them, or by --only and --coverage); one it doesn't know stops it here. */
+const SIZES = sizesFor(process.argv.slice(2));
 
 /**
  * Clipping that is meant to be there, by a selector the clipped element or its clipping box
@@ -604,6 +605,44 @@ for (const signal of ["SIGINT", "SIGTERM"]) {
 }
 
 const pause = (p, ms) => p.waitForTimeout(ms);
+
+/** How long a page, a panel or a view may take to come before it counts as not opened (ms). */
+const READY_MS = 60000;
+/** A panel or dialog open now. A panel kept built while closed (ui/Sheet.svelte's `keep`) isn't modal then. */
+const OPEN_SHEET = ".sheet[aria-modal='true']";
+const OPEN_DIALOG = "[role=dialog][aria-modal='true']";
+
+/** Waits until the page has drawn what the last click changed: a tab or a switch hands its choice on a frame later (ui/soon.ts). */
+const drawn = (p) => p.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(done, 0)))));
+
+/**
+ * Opens a page by its name in the sidebar and waits until it is there: its code is fetched on the
+ * first visit, and until then the page only says "Loading…" (App.svelte's `.lazyload`), with none of
+ * its tabs. Then gives it its time to draw. False, and the page noted as not opened, if it doesn't come.
+ */
+async function goTo(p, size, label) {
+  await p.locator("button.nav", { hasText: label }).first().click();
+  await drawn(p);
+  const came = await p
+    .waitForFunction(() => {
+      const pane = document.querySelector(".pane.shown");
+      return !!pane && !pane.querySelector(".lazyload, .lazyfail") && !!pane.textContent?.trim();
+    }, null, { timeout: READY_MS })
+    .then(() => true, () => false);
+  if (!came) {
+    const says = await p.evaluate(() => {
+      const pane = document.querySelector(".pane.shown");
+      return !pane ? "no page is shown" : (pane.querySelector(".lazyload, .lazyfail")?.textContent ?? "an empty page").trim();
+    });
+    viewMissed(size, label, label, `${READY_MS / 1000} s after its click the window shows "${says}"`);
+    return false;
+  }
+  await pause(p, 2500);
+  return true;
+}
+
+/** Waits until a panel or dialog is open, its code fetched on the first visit too; false if it doesn't come in `ms`. */
+const opens = (p, sel, ms = READY_MS) => p.locator(sel).first().waitFor({ state: "visible", timeout: ms }).then(() => true, () => false);
 let loadsAgain = 0;
 
 /** A page at one window size, the demo loaded, What's New and the Full mode question answered unless asked to show them. */
@@ -671,10 +710,15 @@ async function open(size, { firstRun = false, noInventory = false, cardsUnread =
       loadsAgain++;
     }
   }
+  // The app up and the demo read, however long that takes on a busy computer: before that the sidebar
+  // isn't whole and every page is empty. A new install's first question or setup, open over it, is
+  // up too: the app reads nothing before the question is answered.
+  await p.waitForFunction((dialog) => document.querySelector("button.nav") && (document.querySelector("main")?.getAttribute("aria-busy") !== "true" || document.querySelector(dialog)), OPEN_DIALOG, { timeout: 2 * READY_MS });
   await pause(p, 6000);
   // Notifications come and go, and would be flagged or cover a view.
   await p.addStyleTag({ content: ".toasts { display: none !important; } [data-sweep] { outline: 2px solid #f00 !important; outline-offset: -1px; }" });
-  if (!firstRun) {
+  // Not with the setup open: the +rep reminder's "Not now" is behind it, where no click reaches.
+  if (!firstRun && !setup?.fresh) {
     const notNow = p.getByRole("button", { name: /not now/i }).first();
     if (await notNow.count()) {
       await notNow.click();
@@ -958,8 +1002,7 @@ async function sortCheck(size) {
   const pages = [];
   for (const reducedMotion of ["no-preference", "reduce"]) {
     const p = await open(size, { reducedMotion });
-    await p.locator("button.nav", { hasText: "Orders" }).first().click();
-    await pause(p, 2500);
+    await goTo(p, size, "Orders");
     pages.push(p);
   }
   const [moving, calm] = pages;
@@ -1138,8 +1181,7 @@ async function keyboardExtras(size) {
   // sweep's own stand-in, so the pages they visit ask the picture cache for nothing.
   await p.route(/\/WFCD\/warframe-items\/[^/]+\/data\/img\//, (r) => r.fulfill({ contentType: "image/png", body: WIDE_PICTURE }));
   const go = async (label) => {
-    await p.locator("button.nav", { hasText: label }).first().click();
-    await pause(p, 2500);
+    await goTo(p, size, label);
     await lineShows(p, size, `${label}, keyboard counts`);
   };
   const told = (r) => `${r.presses}${r.left ? "" : "+"}`;
@@ -1246,12 +1288,34 @@ const VIEW_SWITCHES = [["Cards", "Table"], ["General", "Notifications"]];
 const viewsOpened = new Map();
 /** The views that couldn't be opened, by window size, page and view, and why: not counted as opened. */
 const viewsMissed = [];
+/** The walk under way: its name, and the pages and views it opened and couldn't, held against the list at its end (walkEnds). */
+let walking = { name: "", pages: new Set(), views: new Set(), missed: new Set() };
+/** Pages and views a walk opened that the list (scripts/sweep-views.mjs) lacks. */
+const viewsUnlisted = new Set();
+/** Each walk's count of the pages and views it opened, for the summary. */
+const walkLines = [];
 /** The time spent opening those views and looking at them (ms), for the run's cost. */
 let viewsTime = 0;
 /** Notes a view that couldn't be opened, printed at once so a run that stops later keeps it. */
 function viewMissed(size, page, view, why) {
   viewsMissed.push({ size: `${size.w}×${size.h}`, page, view, why });
+  walking.missed.add(view);
   console.log(`VIEW NOT OPENED ${size.w}×${size.h} ${view}: ${why}`);
+}
+/** Holds the walk that ends against the list of every page and view: one it neither opened nor named is noted as not opened. */
+function walkEnds(size) {
+  const { lost, unlisted, line } = walkCheck(walking);
+  for (const name of lost) {
+    const page = name.split(": ")[0];
+    const why = name === page ? "it isn't in the sidebar" : walking.pages.has(page) || page in PANEL_VIEWS ? "the page didn't offer it" : "its page wasn't opened";
+    viewMissed(size, page, name, why);
+  }
+  for (const name of unlisted) {
+    viewsUnlisted.add(name);
+    console.log(`VIEW NOT LISTED ${walking.name} ${name}: add it to scripts/sweep-views.mjs`);
+  }
+  walkLines.push(`${walking.name}: ${line}`);
+  console.log(`  ${line}`);
 }
 /** The views that showed a page's own error ("This page hit an error", App.svelte's `.pagefail`). */
 const pageFailed = [];
@@ -1351,9 +1415,12 @@ async function openRow(p, size, { page, prefix, look, group, role, rows, depth }
   const start = named.findIndex((o) => o.on);
   // Picks one option and waits for it to show as chosen (Tabs.svelte and Seg.svelte change the view a frame later).
   const pick = async (i) => {
-    await options.nth(i).click({ timeout: 5000 });
-    for (let t = 0; t < 20; t++) {
-      if ((await options.nth(i).getAttribute(role.chosen)) === "true") return true;
+    await options.nth(i).click({ timeout: 30000 });
+    for (let t = 0; t < 100; t++) {
+      if ((await options.nth(i).getAttribute(role.chosen)) === "true") {
+        await drawn(p);
+        return true;
+      }
       await pause(p, 100);
     }
     return false;
@@ -1368,7 +1435,10 @@ async function openRow(p, size, { page, prefix, look, group, role, rows, depth }
     await pause(p, 2500);
     // Drawn, or the page's error in its place (which the look lists as a finding of its own too).
     if (await failsNow(p)) viewMissed(size, page, view, "shows the page's error instead");
-    else viewsOpened.set(page, (viewsOpened.get(page) ?? 0) + 1);
+    else {
+      viewsOpened.set(page, (viewsOpened.get(page) ?? 0) + 1);
+      walking.views.add(view);
+    }
     await look(p, size, view);
     // Under a tab: each view switch drawn there, the starting view's own included, opened in turn.
     if (depth === 0 && !role.switches) {
@@ -1403,6 +1473,9 @@ function tellViews() {
   const by = [...viewsOpened].map(([page, n]) => `${page} ${n}`).join(", ");
   const pages = [...new Set(viewsMissed.map((m) => m.page))];
   console.log(`${[...viewsOpened.values()].reduce((a, b) => a + b, 0)} views opened by their tab or switch (${by || "none"}), ${viewsMissed.length} not opened${pages.length ? ` (on ${pages.join(", ")})` : ""}, ${Math.round(viewsTime / 1000)} s spent on them`);
+  for (const l of walkLines) console.log(`opened at ${l}`);
+  console.log(notSweptLine());
+  console.log(`${viewsUnlisted.size} pages or views opened that scripts/sweep-views.mjs doesn't list${viewsUnlisted.size ? `: ${[...viewsUnlisted].join(", ")}` : ""}`);
   console.log(`${viewsNotFollowed.size} rows of views drawn by an opened view, not opened (two levels only)${viewsNotFollowed.size ? `: ${[...viewsNotFollowed].join(", ")}` : ""}`);
   console.log(`${pageFailed.length} views showing a page's error`);
 }
@@ -1635,11 +1708,12 @@ async function walk(size, lookAt, { settingsOnce = false, widePictures = true } 
     await pageFails(p, size, view);
   };
   if (setupOnly) return setupStops(size, look, lookAt === check);
+  walking = { name: `${size.w}×${size.h}${lookAt === tabThrough ? ", keyboard" : ""}`, pages: new Set(), views: new Set(), missed: new Set() };
   const p = await open(size);
   const labels = await p.locator("button.nav").evaluateAll((els) => els.map((e) => e.querySelector(".lbl")?.textContent?.trim() ?? ""));
   for (const label of labels.filter(Boolean)) {
-    await p.locator("button.nav", { hasText: label }).first().click();
-    await pause(p, 2500);
+    if (!(await goTo(p, size, label))) continue;
+    walking.pages.add(label);
     await look(p, size, label);
     await pageViews(p, size, label, look);
   }
@@ -1655,12 +1729,13 @@ async function walk(size, lookAt, { settingsOnce = false, widePictures = true } 
   }
   // Settings, each section scrolled into view.
   await footItem(p, "Settings");
+  if (!(await opens(p, OPEN_SHEET))) viewMissed(size, "Settings", "Settings", "its panel didn't open");
   await pause(p, 1200);
   if (settingsOnce) await look(p, size, "Settings");
   else {
-    const sections = await p.locator(".sheet .body > *").count();
+    const sections = await p.locator(`${OPEN_SHEET} .body > *`).count();
     for (let i = 0; i < sections; i++) {
-      const s = p.locator(".sheet .body > *").nth(i);
+      const s = p.locator(`${OPEN_SHEET} .body > *`).nth(i);
       await s.evaluate((e) => e.scrollIntoView({ block: "start" }));
       await pause(p, 300);
       const name = (await s.locator("h3").first().textContent({ timeout: 1000 }).catch(() => null))?.trim() || (await s.getAttribute("id"))?.replace(/^settings-/, "") || `part ${i + 1}`;
@@ -1668,19 +1743,20 @@ async function walk(size, lookAt, { settingsOnce = false, widePictures = true } 
     }
   }
   // Settings' other part, behind its General and Notifications switch, from its top.
-  await p.locator(".sheet .body").evaluate((e) => e.scrollTo(0, 0)).catch(() => {});
-  await pageViews(p, size, "Settings", look, ".sheet");
+  await p.locator(`${OPEN_SHEET} .body`).evaluate((e) => e.scrollTo(0, 0)).catch(() => {});
+  await pageViews(p, size, "Settings", look, OPEN_SHEET);
+  walkEnds(size);
   await p.keyboard.press("Escape");
   await pause(p, 600);
   // Notifications.
   await p.locator("button[data-card='notices']").click();
+  if (!(await opens(p, OPEN_SHEET))) viewMissed(size, "Notifications", "Notifications", "its panel didn't open");
   await pause(p, 1200);
   await look(p, size, "Notifications");
   await p.keyboard.press("Escape");
   await pause(p, 600);
   // The listing form, from Inventory's first list button.
-  await p.locator("button.nav", { hasText: "Inventory" }).first().click();
-  await pause(p, 2500);
+  await goTo(p, size, "Inventory");
   // The first list button whose form has fields: an item warframe.market doesn't trade opens a
   // dialog with only Close in it, which says nothing about the form's controls.
   const lists = p.locator("main button.list");
@@ -1688,53 +1764,57 @@ async function walk(size, lookAt, { settingsOnce = false, widePictures = true } 
   for (let i = 0, n = Math.min(await lists.count(), 12); i < n && !formShown; i++) {
     // Shown on hover: pressed as a keyboard user would.
     await lists.nth(i).evaluate((b) => b.click());
+    await opens(p, OPEN_DIALOG, 10000);
     await pause(p, 1500);
-    if (await p.locator("[role=dialog] input").count()) {
+    if (await p.locator(`${OPEN_DIALOG} input`).count()) {
       formShown = true;
       await look(p, size, "Listing form");
     }
     await p.keyboard.press("Escape");
     await pause(p, 400);
   }
-  if (!formShown) console.error("  no list button on Inventory opened a listing form: not checked");
+  if (!formShown) viewMissed(size, "Inventory", "Listing form", "no list button on Inventory opened one");
   // An item's sheet, from Inventory's first card that has one.
   const cards = p.locator(".pane.shown article.card[role='button']");
   let sheetShown = false;
   for (let i = 0, n = Math.min(await cards.count(), 12); i < n && !sheetShown; i++) {
     await cards.nth(i).click();
+    await opens(p, OPEN_SHEET, 10000);
     await pause(p, 1500);
-    if (await p.locator(".sheet[role=dialog]").count()) {
+    if (await p.locator(OPEN_SHEET).count()) {
       sheetShown = true;
       await look(p, size, "Item sheet");
     }
     await p.keyboard.press("Escape");
     await pause(p, 400);
   }
-  if (!sheetShown) console.error("  no card on Inventory opened an item sheet: not checked");
+  if (!sheetShown) viewMissed(size, "Inventory", "Item sheet", "no card on Inventory opened one");
   // The buy order form, from Browse market's first Buy order (the order book isn't read: every
   // request to warframe.market is stopped, so the form says so and leaves the price to you).
-  await p.locator("button.nav", { hasText: "Browse market" }).first().click();
-  await pause(p, 2500);
+  await goTo(p, size, "Browse market");
   const buy = p.locator(".pane.shown button", { hasText: /^Buy order$/ }).first();
   if (await buy.count()) {
     await buy.evaluate((b) => b.click());
-    await pause(p, 1500);
-    await look(p, size, "Buy dialog");
+    if (await opens(p, OPEN_DIALOG)) {
+      await pause(p, 1500);
+      await look(p, size, "Buy dialog");
+    } else viewMissed(size, "Browse market", "Buy dialog", "Buy order didn't open it");
     await p.keyboard.press("Escape");
     await pause(p, 400);
-  } else console.error("  no Buy order button on Browse market: the buy form not checked");
+  } else viewMissed(size, "Browse market", "Buy dialog", "no Buy order button on Browse market");
   // The help itself, open over Orders and Sell spares: its first "?" on each.
   for (const label of ["Orders", "Sell spares"]) {
-    await p.locator("button.nav", { hasText: label }).first().click();
-    await pause(p, 2500);
+    await goTo(p, size, label);
     const mark = p.locator(".pane.shown [data-help]").first();
     if (!(await mark.count())) {
-      console.error(`  no "?" on ${label}: the help not checked there`);
+      viewMissed(size, label, `Help over ${label}`, `no "?" on ${label}`);
       continue;
     }
     await mark.evaluate((b) => b.click());
-    await pause(p, 800);
-    await look(p, size, `Help over ${label}`);
+    if (await opens(p, OPEN_DIALOG)) {
+      await pause(p, 800);
+      await look(p, size, `Help over ${label}`);
+    } else viewMissed(size, label, `Help over ${label}`, 'its "?" didn\'t open the help');
     await p.keyboard.press("Escape");
     await pause(p, 400);
   }
@@ -1752,17 +1832,14 @@ async function walk(size, lookAt, { settingsOnce = false, widePictures = true } 
   // keyboard walk, whose Tab order there is Current fissure's own).
   if (widePictures) {
     const unread = await open(size, { cardsUnread: true });
-    await unread.locator("button.nav", { hasText: "Current fissure" }).first().click();
-    await pause(unread, 2500);
-    await look(unread, size, "Current fissure, cards not read");
+    if (await goTo(unread, size, "Current fissure")) await look(unread, size, "Current fissure, cards not read");
     await unread.close();
   }
   // Current fissure's reward cards with wide pictures (the Forma Blueprint's among them): a
   // picture well that squeezes or stretches its picture shows here first.
   if (widePictures) {
     const wide = await open(size, { widePictures: true });
-    await wide.locator("button.nav", { hasText: "Current fissure" }).first().click();
-    await pause(wide, 2500);
+    await goTo(wide, size, "Current fissure");
     // The cards in view and their pictures loaded (they load lazily).
     await wide.locator(".rc").first().scrollIntoViewIfNeeded({ timeout: 5000 }).catch(() => {});
     await wide.waitForFunction(() => [...document.querySelectorAll(".rc .art img")].every((i) => i.complete), null, { timeout: 15000 }).catch(() => {});
@@ -1896,7 +1973,7 @@ try {
   const cache = cacheEnd();
   for (const l of cache.lines) console.log(l);
   if (cache.failed || worldStateAsked.count || setupFindings.length || sortFindings.length || switchFindings.size || bugs.length || stretched.length || tagFindings.length || offLine.length || wideMissed.length || keyBugs.length || countFindings.length || targetFindings.length || menuTipFindings.length || headingFindings.length || nameFindings.length || missingSeen.size || helpUnknown.length || helpPending.size) process.exitCode = 1;
-  if (wentWrong.length || viewsMissed.length || pageFailed.length) process.exitCode = 1;
+  if (wentWrong.length || viewsMissed.length || viewsUnlisted.size || pageFailed.length) process.exitCode = 1;
 } catch (e) {
   console.error(hidePaths(e instanceof Error ? e.message : e));
   if (wentWrong.length) tellWentWrong();
