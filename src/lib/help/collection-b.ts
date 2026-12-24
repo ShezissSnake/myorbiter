@@ -191,7 +191,7 @@ const RIVENS: Walkthrough = {
         "Unveiled: the rivens read from your inventory.",
         "Veiled: rivens with their challenge still to do.",
         "Best roll: your riven whose stats rolled highest in their ranges, on average.",
-        "Weapons' going rate adds up last week's in-game median for each one's weapon, any roll.",
+        "Weapons' rates: last week's in-game median for each one's weapon, any roll, added up.",
       ],
       shot: {
         open: "rivens",
