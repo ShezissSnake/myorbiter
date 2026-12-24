@@ -66,11 +66,11 @@ export function keptFissuresNote(fissures: Fissure[] | null, read: WorldRead, no
 /**
  * Home's note over fissures read from the game's own worldstate (Live.fromGame): what was missing.
  * api.warframestat.us gave the rest of the read (`apiAnswered`): only its fissures were missing.
- * Otherwise it isn't answering, and what only it gives may be out of date or missing.
+ * Otherwise it isn't answering, and what is read only from it is missing or from an earlier read.
  */
 export function fromGameNote(live: Pick<Live, "apiAnswered">): string {
   if (live.apiAnswered) return "Fissures read from the game's own worldstate: api.warframestat.us gave none just now.";
-  return "Read from the game's own worldstate: api.warframestat.us isn't answering, so Nightwave and the Circuit may be out of date. What the game's file doesn't hold is said where it would be.";
+  return "Read from the game's own worldstate: api.warframestat.us isn't answering. What couldn't be read is said where it would be.";
 }
 
 /** What Watching says with no fissure list at all: the read failed, it had none, or the first is on its way. */
@@ -95,16 +95,16 @@ export function fissureState(fissures: Fissure[] | null, read: WorldRead, now: n
 export interface Unread {
   /** Needs you (and Watching's Alerts): "Alerts", "Invasions". */
   needs: string[];
-  /** Worth doing today: "The Circuit", "Darvo's deal", "Teshin's offer", "Nightwave". */
+  /** Worth doing today: "The Circuit", "Darvo's deal", "Teshin's offer", "Nightwave", "The Archimedeas", "The 1999 Calendar", "The Descendia". */
   today: string[];
   events: string[];
-  /** The clocks the game's own file doesn't hold: "The Zariman's clock", "Duviri's mood". */
+  /** The clocks not read from the game's own file: "The Zariman's clock", "Duviri's mood". */
   clocks: string[];
 }
 
 /**
- * What the world state shown lacks of the parts only api.warframestat.us gives (the game's own
- * file has none of them): each would vanish from Home without a word. Nothing while the first
+ * What the world state shown lacks: the parts read only from api.warframestat.us while it isn't
+ * answering, and any the game's own file didn't have either. Each would vanish from Home without a word. Nothing while the first
  * read is on its way.
  */
 export function unreadParts(live: Live, read: WorldRead): Unread {
@@ -112,7 +112,7 @@ export function unreadParts(live: Live, read: WorldRead): Unread {
   const has = (k: string) => (live.cycles ?? []).some((c) => c.key === k);
   return {
     needs: [live.alerts == null && "Alerts", live.invasions == null && "Invasions"].filter((x): x is string => !!x),
-    today: [live.duviriCycle == null && "The Circuit", live.darvo == null && "Darvo's deal", live.steelPath == null && "Teshin's offer", live.nightwave == null && "Nightwave"].filter((x): x is string => !!x),
+    today: [live.duviriCycle == null && "The Circuit", live.darvo == null && "Darvo's deal", live.steelPath == null && "Teshin's offer", live.nightwave == null && "Nightwave", live.archimedeas == null && "The Archimedeas", live.calendar == null && "The 1999 Calendar", live.descendia == null && "The Descendia"].filter((x): x is string => !!x),
     events: live.events == null ? ["Events"] : [],
     clocks: [!has("zariman") && "The Zariman's clock", !has("duviri") && "Duviri's mood"].filter((x): x is string => !!x),
   };

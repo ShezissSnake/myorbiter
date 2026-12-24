@@ -285,10 +285,10 @@ const UNREAD = "can't read the more stable channels' files on GitHub through the
 /**
  * What the Follow switch does, as said under it in Settings, Updates and in the version's panel.
  * `stopped`: the more stable channels can't be read (`Updates.firstReadsStopped`), so following
- * moves nothing.
+ * moves nothing. On Stable (`channel`) there is none to read, so the channel is the reason given.
  */
-export function followSwitchWords(at: "settings" | "panel", stopped: boolean): string {
-  const does = stopped ? `MyOrbiter ${UNREAD}, so following moves nothing until that changes.` : `${at === "settings" ? "MyOrbiter moves" : "Moves"} by itself only to a more stable channel, once that one has this build or a newer one, and never to an older build.`;
+export function followSwitchWords(at: "settings" | "panel", stopped: boolean, channel: Channel): string {
+  const does = !stopped ? `${at === "settings" ? "MyOrbiter moves" : "Moves"} by itself only to a more stable channel, once that one has this build or a newer one, and never to an older build.` : channel === "stable" ? "Stable is the most stable channel, so there is nothing to move to." : `MyOrbiter ${UNREAD}, so following moves nothing until that changes.`;
   return `${does} Choosing a channel ${at === "settings" ? "above" : "by hand"} turns it off.`;
 }
 

@@ -72,9 +72,19 @@ pub fn platform() -> &'static str {
     *PLATFORM.read().unwrap_or_else(|e| e.into_inner())
 }
 
+/// warframe.market's own name for a platform, if it is one.
+fn known_platform(name: &str) -> Option<&'static str> {
+    PLATFORMS.iter().find(|p| **p == name).copied()
+}
+
+/// The platform a change to an order was asked on, as the page names it; an unknown one sends nothing.
+fn asked_on(name: &str) -> Result<&'static str, MarketError> {
+    known_platform(name).ok_or_else(|| MarketError::Rejected(format!("unknown platform {name}")))
+}
+
 /// Switches platform; anything warframe.market doesn't know is refused.
 pub fn set_platform(name: &str) -> Result<(), String> {
-    let p = PLATFORMS.iter().find(|p| **p == name).ok_or_else(|| format!("Unknown platform {name}"))?;
+    let p = known_platform(name).ok_or_else(|| format!("Unknown platform {name}"))?;
     *PLATFORM.write().unwrap_or_else(|e| e.into_inner()) = p;
     Ok(())
 }
@@ -670,8 +680,8 @@ impl Client {
         self.call_on(method, url, body, auth, None)
     }
 
-    /// `call` for a change already asked on a platform (`on`), so a second try names that one too
-    /// (`create`'s fill-in); None: the platform in use when the change is asked (`send`).
+    /// `call` for a change asked on a platform (`on`: every change to an order, as the page names it);
+    /// None: the platform in use when the change is asked (`send`).
     fn call_on(&self, method: &str, url: &str, body: Option<&Value>, auth: bool, on: Option<&'static str>) -> Result<Value, MarketError> {
         let token = if auth { Some(self.current().ok_or(MarketError::NotLinked)?) } else { None };
         let (value, renewed) = self.send(method, url, body, token.as_deref(), on)?;
@@ -956,7 +966,10 @@ impl Client {
         Ok(parse_chats(&v))
     }
 
-    pub fn create(&self, new: &NewOrder) -> Result<Order, MarketError> {
+    /// Lists an order. `on`, here and in the three changes below: the platform it was asked on.
+    /// The page names it with the change, so a switch of platform on the way never moves it.
+    pub fn create(&self, new: &NewOrder, on: &str) -> Result<Order, MarketError> {
+        let on = asked_on(on)?;
         if !(1..=900_000).contains(&new.platinum) || !(1..=9_999).contains(&new.quantity) {
             return Err(MarketError::Rejected("price or quantity out of range".into()));
         }
@@ -980,8 +993,6 @@ impl Client {
         // bulk-tradable items (arcanes, Ayatan sculptures) how many go per trade, Ayatan
         // sculptures how many stars are socketed. Add what it asks for and try again; a
         // sculpture can ask for both at once, or one after the other.
-        // Every try names the platform the listing was asked on, read once, here.
-        let on = platform();
         let mut tries = 0;
         let v = loop {
             match self.call_on("POST", &url, Some(&body), true, Some(on)) {
@@ -995,7 +1006,8 @@ impl Client {
         Ok(order)
     }
 
-    pub fn update(&self, id: &str, change: &OrderChange) -> Result<(), MarketError> {
+    pub fn update(&self, id: &str, change: &OrderChange, on: &str) -> Result<(), MarketError> {
+        let on = asked_on(on)?;
         valid_id(id)?;
         let mut body = serde_json::Map::new();
         if let Some(p) = change.platinum {
@@ -1013,25 +1025,27 @@ impl Client {
         if let Some(v) = change.visible {
             body.insert("visible".into(), v.into());
         }
-        self.call("PATCH", &format!("{V2}/order/{id}"), Some(&Value::Object(body)), true)?;
+        self.call_on("PATCH", &format!("{V2}/order/{id}"), Some(&Value::Object(body)), true, Some(on))?;
         log::info!(target: "myorbiter::market", "{}", changed_line(id, change));
         Ok(())
     }
 
     /// Marks `quantity` of an order sold: warframe.market's own "Sold", which records the sale
     /// on your profile and lowers the order (or closes it when that was all of it).
-    pub fn close(&self, id: &str, quantity: u32) -> Result<(), MarketError> {
+    pub fn close(&self, id: &str, quantity: u32, on: &str) -> Result<(), MarketError> {
+        let on = asked_on(on)?;
         valid_id(id)?;
         if !(1..=9_999).contains(&quantity) {
             return Err(MarketError::Rejected("quantity out of range".into()));
         }
         let body = serde_json::json!({ "quantity": quantity });
-        self.call("POST", &format!("{V2}/order/{id}/close"), Some(&body), true).map(|_| ())
+        self.call_on("POST", &format!("{V2}/order/{id}/close"), Some(&body), true, Some(on)).map(|_| ())
     }
 
-    pub fn delete(&self, id: &str) -> Result<(), MarketError> {
+    pub fn delete(&self, id: &str, on: &str) -> Result<(), MarketError> {
+        let on = asked_on(on)?;
         valid_id(id)?;
-        self.call("DELETE", &format!("{V2}/order/{id}"), None, true).map(|_| ())
+        self.call_on("DELETE", &format!("{V2}/order/{id}"), None, true, Some(on)).map(|_| ())
     }
 }
 
@@ -1927,7 +1941,7 @@ mod tests {
                     }))
                 });
                 let new = NewOrder { item_id: "5dbe9b097ea27b0ffe3ca26d".into(), platinum: 20, quantity: 1, rank: Some(0), subtype: None, visible: true, kind: None };
-                let made = client.create(&new);
+                let made = client.create(&new, "pc");
                 let named = named.lock().unwrap().clone();
                 (made.map(|o| o.id), named)
             })
@@ -1944,6 +1958,39 @@ mod tests {
         let (made, named) = sender.join().unwrap();
         assert_eq!(made.unwrap(), "5dbe9b097ea27b0ffe3ca26c");
         assert_eq!(named, [Some("pc".to_string()), Some("pc".to_string())], "both tries name the platform it was listed on");
+    }
+
+    /// The page names the platform each change was asked on: one that reaches this side after a
+    /// switch still goes out on it, and a name warframe.market doesn't know sends nothing.
+    #[test]
+    fn every_change_to_an_order_goes_out_on_the_platform_the_page_named() {
+        let _one = PLATFORM_TEST.lock().unwrap_or_else(|e| e.into_inner());
+        let _back = BackToPc;
+        let client = Client::offline();
+        *client.token.lock().unwrap() = Some("example-token".into());
+        // The switch came first; the changes were asked on PC, before it.
+        set_platform("xbox").unwrap();
+        let sent = std::rc::Rc::new(std::cell::RefCell::new(Vec::<String>::new()));
+        let seen = sent.clone();
+        STAND_IN_SEND.with(|s| {
+            *s.borrow_mut() = Some(Box::new(move |req: &ureq::Request| {
+                seen.borrow_mut().push(format!("{} {}", req.method(), req.header("Platform").unwrap_or("none")));
+                Ok((serde_json::json!({ "data": { "id": "5dbe9b097ea27b0ffe3ca26c" } }), None))
+            }))
+        });
+        let id = "666666666666666666666666";
+        let new = NewOrder { item_id: "5dbe9b097ea27b0ffe3ca26d".into(), platinum: 20, quantity: 1, rank: None, subtype: None, visible: true, kind: None };
+        let hide = OrderChange { platinum: None, quantity: None, visible: Some(false) };
+        client.create(&new, "pc").unwrap();
+        client.update(id, &hide, "pc").unwrap();
+        client.close(id, 1, "pc").unwrap();
+        client.delete(id, "pc").unwrap();
+        assert_eq!(*sent.borrow(), ["POST pc", "PATCH pc", "POST pc", "DELETE pc"]);
+        for refused in [client.create(&new, "xbox360").map(|_| ()), client.update(id, &hide, ""), client.close(id, 1, "PC"), client.delete(id, "xbox360")] {
+            assert!(matches!(refused, Err(MarketError::Rejected(_))));
+        }
+        assert_eq!(sent.borrow().len(), 4, "an unknown platform sends nothing");
+        STAND_IN_SEND.with(|s| *s.borrow_mut() = None);
     }
 
     #[test]
@@ -2592,23 +2639,23 @@ mod tests {
         assert!(!client.linked());
         let order = |platinum: u32, quantity: u32| NewOrder { item_id: "5dbe9b097ea27b0ffe3ca26c".into(), platinum, quantity, rank: None, subtype: None, visible: true, kind: None };
         for (platinum, quantity) in [(0, 1), (900_001, 1), (7, 0), (7, 10_000)] {
-            let e = client.create(&order(platinum, quantity)).unwrap_err();
+            let e = client.create(&order(platinum, quantity), "pc").unwrap_err();
             assert!(matches!(&e, MarketError::Rejected(why) if why == "price or quantity out of range"), "{platinum}p × {quantity}: {e}");
         }
         // The ends of the range pass the check (and then stop at the sign-in, sending nothing).
         for (platinum, quantity) in [(1, 1), (900_000, 9_999)] {
-            assert!(matches!(client.create(&order(platinum, quantity)), Err(MarketError::NotLinked)), "{platinum}p × {quantity}");
+            assert!(matches!(client.create(&order(platinum, quantity), "pc"), Err(MarketError::NotLinked)), "{platinum}p × {quantity}");
         }
         let change = |platinum: Option<u32>, quantity: Option<u32>| OrderChange { platinum, quantity, visible: None };
         for p in [0, 900_001] {
-            let e = client.update("666666666666666666666666", &change(Some(p), None)).unwrap_err();
+            let e = client.update("666666666666666666666666", &change(Some(p), None), "pc").unwrap_err();
             assert!(matches!(&e, MarketError::Rejected(why) if why == "price out of range"), "{p}p: {e}");
         }
         for q in [0, 10_000] {
-            let e = client.update("666666666666666666666666", &change(None, Some(q))).unwrap_err();
+            let e = client.update("666666666666666666666666", &change(None, Some(q)), "pc").unwrap_err();
             assert!(matches!(&e, MarketError::Rejected(why) if why == "quantity out of range"), "× {q}: {e}");
         }
-        assert!(matches!(client.update("666666666666666666666666", &change(Some(900_000), Some(9_999))), Err(MarketError::NotLinked)));
+        assert!(matches!(client.update("666666666666666666666666", &change(Some(900_000), Some(9_999)), "pc"), Err(MarketError::NotLinked)));
     }
 
     /// Hits the network: `cargo test -p myorbiter -- --ignored`.

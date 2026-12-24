@@ -176,7 +176,7 @@
         <div class="tags">
           {#if c.mastered}<span class="tag good">Mastered</span>{:else if c.owned}<span class="tag mastery">Owned, not mastered</span>{/if}
           {#if c.building}<span class="tag">Building</span>{/if}
-          {#if c.partBuilt && !c.owned && c.stepTag}<span class="tag ok" title={c.stepHow}>{c.stepTag}</span>{/if}
+          {#if !c.owned && c.stepTag}<span class="tag" class:ok={c.step !== "claim"} title={c.stepHow}>{c.stepTag}</span>{/if}
           {#if c.buildable}{@const t = readyTag(c, "sheet")}<span class="tag {t.tone}" title={t.title}>{t.label}</span>{/if}
           {#if c.resurgence}<Avail v="resurgence" />{:else if c.vaulted}<Avail v="vaulted" />{/if}
           {#if c.unobtainable}<span class="tag">No longer available</span>{/if}

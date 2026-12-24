@@ -1,0 +1,308 @@
+// A Sold on Orders and a change of platform (Settings → Platform): it goes out on the platform its
+// listing was read on as it was clicked, is measured and recorded there, and is never lost, whether
+// the switch comes before the click, in its Undo wait, or after a failure (Try again, "That sale").
+// The part of Orders.svelte that sends a Sold (its wait, its send, its record, "That sale") is taken
+// from the page's own source and mounted in a small component; the store and the row's work are the
+// real ones. The stand-in warframe.market keeps each platform's listings apart, and refuses a Sold
+// of a listing the platform named doesn't have. Nothing reaches the network.
+import "./support/dom";
+import { flush } from "./support/runes";
+import { registerHooks } from "node:module";
+import { test, beforeEach, afterEach } from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { market, defaultMarketSettings, type MarketSettings, type Platform, type Sale } from "../src/lib/backend";
+import type { MyOrder } from "../src/lib/core/market";
+import type { RowWork } from "../src/lib/rowWork.svelte";
+import type { SoldWaits } from "../src/lib/soldWait.svelte";
+import { clientComponentHooks } from "./support/client-component-hooks";
+
+globalThis.fetch = (() => {
+  throw new Error("no network in tests");
+}) as never;
+
+const page = readFileSync(new URL("../src/lib/tabs/Orders.svelte", import.meta.url), "utf8");
+const from = page.indexOf("  const soldWaits: SoldWaits = ");
+const end = page.indexOf("  /**\n   * Rows gone from your listings");
+assert.ok(from > 0 && end > from, "Orders.svelte has the part that sends a Sold");
+const src = (p: string) => new URL(`../src/lib/${p}`, import.meta.url).href;
+const HARNESS = new URL("./ordersSold.virtual.svelte", import.meta.url).href;
+const harness = `<script module lang="ts">
+  export { mount, unmount } from "svelte";
+</script>
+<script lang="ts">
+  import { onDestroy, untrack } from "svelte";
+  import { SvelteSet } from "svelte/reactivity";
+  import { leaving, whenStaying, type Sale, type MarketSettings } from "${src("backend")}";
+  import type { MyOrder } from "${src("core/market")}";
+  import { mkt } from "${src("marketStore.svelte")}";
+  import { copiesLeftToSend, markTradeSale, readAnswers, soldAfterUnmarked, soldChecked, soldQuestion, tradesMarked, type SoldListing } from "${src("core/soldMarks")}";
+  import { soldAnswered, soldFailure, soldStayed, soldWaitOver, withSoldOut, withSoldWaiting } from "${src("core/soldOut")}";
+  import { SoldWaits, sendRecorded } from "${src("soldWait.svelte")}";
+  import { RowWork, soldOnRow, type RowWords } from "${src("rowWork.svelte")}";
+  import { errorText } from "${src("core/errorText")}";
+  let { given }: { given: any } = $props();
+  // Never up on its own: a test ends the wait itself (waitUp), as the timer does.
+  const SOLD_WAIT = 600_000;
+  const settings = given.settings;
+  const plans = new Map<string, any>();
+  const keptPlans = new Map<string, any>();
+  let selling = $state<{ id: string; n: number } | null>(null);
+  const focusIt = (_: unknown) => {};
+  const rowWork: RowWork = new RowWork(() => mkt.error ?? "", undefined, (id): boolean => !!soldWaits.pending[id]);
+  const rowBusy = rowWork.jobs;
+  const rowAct = (id: string, words: RowWords, f: () => Promise<boolean | null | void>) => rowWork.act(id, words, f);
+${page.slice(from, end)}
+  Object.assign(given, { recordSale, sendTradeSale, soldWaits, rowWork });
+</script>
+`;
+registerHooks(clientComponentHooks({ [HARNESS]: harness }));
+const { mkt } = await import("../src/lib/marketStore.svelte");
+const { default: OrdersSold, mount, unmount } = (await import(HARNESS)) as { default: unknown; mount: (c: unknown, o: unknown) => object; unmount: (c: object) => void };
+// @ts-expect-error: Svelte's client internals have no type declarations
+const internal = (await import("svelte/internal/client")) as { proxy: <T>(v: T) => T };
+const { document } = await import("./support/dom");
+
+const real = { ...market };
+const listing = (id: string, itemId: string, platinum: number, quantity = 1): MyOrder => ({ id, itemId, type: "sell", platinum, quantity, rank: null, subtype: null, visible: true, updatedAt: null });
+const REFUSED = "warframe.market rejected the request: 409 Conflict";
+const SERVER_ERROR = "warframe.market rejected the request: 502 Bad Gateway";
+const site = {
+  on: "pc" as Platform,
+  listings: {} as Partial<Record<Platform, MyOrder[]>>,
+  sent: [] as string[],
+  /** The words the next Solds fail with, in turn; "" takes one. A server error marks it all the same. */
+  fail: [] as string[],
+  /** Waited for before a read of the listings answers. */
+  read: null as Promise<void> | null,
+};
+const later = (ms: number) => new Promise((r) => setTimeout(r, ms));
+async function eventually(ok: () => boolean, what: string, ms = 15_000) {
+  const stop = Date.now() + ms;
+  for (;;) {
+    flush();
+    if (ok()) return;
+    if (Date.now() > stop) assert.fail(`still not so after ${ms} ms: ${what} (sent: ${site.sent.join(", ") || "nothing"})`);
+    await later(5);
+  }
+}
+const held = () => {
+  let go = () => {};
+  const p = new Promise<void>((r) => (go = r));
+  return { p, go };
+};
+
+interface Page {
+  settings: MarketSettings;
+  recordSale(o: MyOrder, n: number, sure?: boolean): void;
+  sendTradeSale(o: MyOrder, count: number): void;
+  soldWaits: SoldWaits;
+  rowWork: RowWork;
+}
+let orders: Page;
+let shown: object | null = null;
+const state = (id: string) => orders.rowWork.jobs.get(id).state;
+const to = (p: Platform) => mkt.usePlatform(p, orders.settings);
+const ids = () => mkt.orders.map((o) => o.id).join();
+/** Ends the Undo wait now, as its timer does. */
+const waitUp = () => orders.soldWaits.commit("p1");
+/** Switches, and waits until the new platform's listings are in. */
+async function toAndRead(p: Platform, want: string) {
+  await to(p);
+  await eventually(() => mkt.ordersAt != null && ids() === want, `${p}'s listings read`);
+}
+
+beforeEach(async () => {
+  Object.assign(market, real);
+  Object.assign(site, { on: "pc", sent: [], fail: [], read: null, listings: { pc: [listing("p1", "a", 14, 2)], xbox: [listing("x1", "a", 40)] } });
+  market.setPlatform = (async (p: Platform) => void (site.on = p)) as never;
+  market.feed = (async () => ({ running: false, connected: false, received: 0, error: null })) as never;
+  market.myOrders = async () => {
+    const on = site.on;
+    const now = (site.listings[on] ?? []).map((o) => ({ ...o }));
+    await site.read;
+    return now;
+  };
+  market.close = (async (id: string, n: number, named?: Platform) => {
+    // The platform the page names; with none, the one in use as it reaches the desktop side.
+    const on = named ?? site.on;
+    site.sent.push(`${on} close ${id} ${n}`);
+    const why = site.fail.shift() ?? "";
+    const its = site.listings[on] ?? [];
+    if (!its.some((o) => o.id === id)) throw new Error("warframe.market rejected the request: 404 Not Found");
+    if (!why || why === SERVER_ERROR) site.listings[on] = its.map((o) => (o.id === id ? { ...o, quantity: o.quantity - n } : o)).filter((o) => o.quantity > 0);
+    if (why) throw new Error(why);
+  }) as never;
+  mkt.account = { linked: true, backing: "keyring", profile: { id: "me", ingameName: "ExamplePlayer", platform: "pc", crossplay: true }, error: null } as never;
+  mkt.items = [{ id: "a", slug: "slug_a", gameRef: "/Example/a", name: "Example Item", maxRank: null, subtypes: null, tags: [] }];
+  mkt.orders = [];
+  mkt.buys = [];
+  mkt.ordersAt = null;
+  mkt.rules = null;
+  mkt.error = null;
+  mkt.log = [];
+  const given = { settings: internal.proxy(defaultMarketSettings()) } as Page;
+  orders = given;
+  await to("pc");
+  await mkt.refresh();
+  assert.equal(ids(), "p1");
+  shown = mount(OrdersSold, { target: document.body.appendChild(document.createElement("div")), props: { given } });
+  flush();
+});
+afterEach(() => {
+  if (shown) unmount(shown);
+  shown = null;
+  Object.assign(market, real);
+});
+
+test("a switch during the Undo wait, the new platform's listings read before it ends: the Sold still goes, on the platform it was clicked on", async () => {
+  orders.recordSale(mkt.orders[0], 1);
+  await toAndRead("xbox", "x1");
+  assert.ok(orders.soldWaits.pending.p1, "it still waits");
+  waitUp();
+  await eventually(() => state("p1") === "done", "the Sold through");
+  assert.deepEqual(site.sent, ["pc close p1 1"]);
+  assert.deepEqual(orders.settings.sales.map((s) => [s.quantity, s.platinum]), [[1, 14]], "the sale is logged at the listing's price");
+  assert.equal(ids(), "x1", "nothing changes among the new platform's listings");
+  assert.deepEqual([orders.settings.soldOut, orders.settings.soldWaiting], [[], []], "nothing left to tell at the next start");
+  assert.ok(mkt.log.some((l) => /^Sold 1 × Example Item for 14p on PC: 1 left listed$/.test(l.text)), "the log names the platform");
+});
+
+test("a switch during the Undo wait, Undo pressed after it: nothing is sent", async () => {
+  orders.recordSale(mkt.orders[0], 1);
+  await toAndRead("xbox", "x1");
+  orders.soldWaits.undo("p1");
+  waitUp();
+  await later(50);
+  assert.deepEqual(site.sent, []);
+  assert.deepEqual(orders.settings.sales, []);
+});
+
+test("a switch before the click, the new platform's listings not read yet: the Sold goes on the platform the listing was read on", async () => {
+  const read = held();
+  site.read = read.p;
+  await to("xbox");
+  assert.equal(ids(), "p1", "the old listings are still shown");
+  orders.recordSale(mkt.orders[0], 1);
+  waitUp();
+  await eventually(() => state("p1") === "done", "the Sold through");
+  assert.deepEqual(site.sent, ["pc close p1 1"]);
+  assert.equal(orders.settings.sales.length, 1);
+  read.go();
+  await eventually(() => ids() === "x1", "xbox's listings read, not dropped for the PC sale");
+});
+
+test("two switches before a read: the listings shown are still the first platform's", async () => {
+  site.listings.ps4 = [listing("s1", "a", 20)];
+  const read = held();
+  site.read = read.p;
+  await to("xbox");
+  await to("ps4");
+  orders.recordSale(mkt.orders[0], 1);
+  waitUp();
+  await eventually(() => state("p1") === "done", "the Sold through");
+  assert.deepEqual(site.sent, ["pc close p1 1"]);
+  read.go();
+  await eventually(() => ids() === "s1", "ps4's listings read");
+});
+
+test("an unclear Sold is settled only by a read of its own platform, never by the new one's", async () => {
+  site.fail = [SERVER_ERROR];
+  const read = held();
+  site.read = read.p;
+  await to("xbox");
+  orders.recordSale(mkt.orders[0], 2);
+  waitUp();
+  await eventually(() => state("p1") === "failed", "the Sold failed");
+  read.go();
+  site.read = null;
+  await eventually(() => ids() === "x1", "xbox's listings read");
+  await mkt.refresh();
+  flush();
+  await later(20);
+  assert.equal(orders.rowWork.doubt.p1?.stage, "checking", "xbox's listings lack it, and say nothing of it");
+  await toAndRead("pc", "");
+  await eventually(() => orders.rowWork.doubt.p1?.stage === "gone", "PC's listings show it gone");
+  assert.equal(orders.rowWork.doubt.p1.count, 2);
+  assert.deepEqual(site.sent, ["pc close p1 2"]);
+});
+
+test("Try again after a switch goes to the platform the Sold was clicked on", async () => {
+  site.fail = [REFUSED];
+  orders.recordSale(mkt.orders[0], 1);
+  waitUp();
+  await eventually(() => state("p1") === "failed", "the Sold refused");
+  await toAndRead("xbox", "x1");
+  orders.rowWork.retryOf.p1();
+  await eventually(() => state("p1") === "done", "Try again through");
+  assert.deepEqual(site.sent, ["pc close p1 1", "pc close p1 1"]);
+  assert.equal(orders.settings.sales.length, 1);
+  assert.equal(ids(), "x1");
+});
+
+test("a refusal that comes after the new platform's listings are in: Try again still sends every copy clicked", async () => {
+  const out = held();
+  const close = market.close;
+  market.close = (async (id: string, n: number, on: Platform) => {
+    await out.p;
+    return close(id, n, on);
+  }) as never;
+  site.fail = [REFUSED];
+  orders.recordSale(mkt.orders[0], 2);
+  waitUp();
+  await eventually(() => state("p1") === "working", "the Sold on its way");
+  await later(20);
+  await toAndRead("xbox", "x1");
+  out.go();
+  await eventually(() => state("p1") === "failed", "the Sold refused");
+  orders.rowWork.retryOf.p1();
+  await eventually(() => state("p1") === "done", "Try again through");
+  assert.equal(site.sent.at(-1), "pc close p1 2");
+  assert.equal(ids(), "x1");
+});
+
+/** A trade of a minute ago that sold a copy of p1 its marking couldn't mark. */
+const unmarked = (): Sale => ({ at: Date.now() - 60_000, item: "Example Item", rank: null, quantity: 1, platinum: 14, trade: "t1", unmarked: { listing: "p1", count: 1, at: Date.now() - 60_000 } });
+
+test('"That sale" right after a switch goes to the platform the listing was read on, with no second sale', async () => {
+  orders.settings.sales = [unmarked()];
+  const read = held();
+  site.read = read.p;
+  await to("xbox");
+  orders.sendTradeSale(mkt.orders[0], 1);
+  await eventually(() => state("p1") !== "working" && site.sent.length > 0, "that sale answered");
+  assert.equal(state("p1"), "done");
+  assert.deepEqual(site.sent, ["pc close p1 1"]);
+  assert.deepEqual(orders.settings.sales.map((s) => [s.lowered?.listing, s.unmarked]), [["p1", undefined]]);
+  read.go();
+});
+
+test("a trade's marking (the store's sold, as the game's trades call it) names the platform the listing was read on", async () => {
+  const read = held();
+  site.read = read.p;
+  await to("xbox");
+  const sale = await mkt.sold(mkt.orders[0], 1, { quiet: true });
+  assert.equal(sale?.quantity, 1);
+  assert.deepEqual(site.sent, ["pc close p1 1"]);
+  read.go();
+});
+
+test("signed out during the Undo wait: nothing is sent for the account that left", async () => {
+  market.signOut = (async () => {}) as never;
+  market.account = (async () => ({ linked: false, backing: "keyring", profile: null, error: null })) as never;
+  orders.recordSale(mkt.orders[0], 1);
+  await toAndRead("xbox", "x1");
+  await mkt.signOut();
+  waitUp();
+  await later(50);
+  assert.deepEqual(site.sent, []);
+});
+
+test("with no switch, a Sold goes, lowers its listing and is logged as before", async () => {
+  orders.recordSale(mkt.orders[0], 1);
+  waitUp();
+  await eventually(() => state("p1") === "done", "the Sold through");
+  assert.deepEqual(site.sent, ["pc close p1 1"]);
+  assert.deepEqual(mkt.orders.map((o) => [o.id, o.quantity]), [["p1", 1]]);
+  assert.ok(mkt.log.some((l) => l.text === "Sold 1 × Example Item for 14p: 1 left listed"));
+});

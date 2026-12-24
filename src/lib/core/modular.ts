@@ -5,8 +5,8 @@
 // it only for the ranks earned after gilding (Sirocco comes gilded, and isn't modular).
 //
 // What's here: which family a part belongs to, where it's put together and gilded, and so the next
-// step for each one: assemble a part you hold, gild a build, or level a gilded one. Everything else
-// (Foundry, Mastery, Wishlist, the rings) reads it from here.
+// step for each one: claim a part from the Foundry, assemble a part you hold, gild a build, or level a
+// gilded one. Everything else (Foundry, Mastery, Wishlist, Inventory, the rings) reads it from here.
 import type { Group } from "./collection";
 
 export type FamilyId = "kitgun" | "zaw" | "amp" | "moa" | "hound" | "creature" | "kdrive";
@@ -68,17 +68,35 @@ export function familyOf(unique: string): Family | null {
   return f;
 }
 
+/**
+ * The part a blueprint builds, by path, for the parts whose catalog entry lists no blueprint (amp
+ * prisms, the Infested chambers): "…BarrelPartABlueprint" → "…BarrelPartA", "…BarrelEggBlueprint" →
+ * "…BarrelEggPart". Null for any other blueprint.
+ */
+export function partOfBlueprint(recipe: string): string | null {
+  if (!/Blueprint$/.test(recipe)) return null;
+  const stem = recipe.replace(/Blueprint$/, "");
+  return [stem, `${stem}Part`].find((u) => familyOf(u)) ?? null;
+}
+
+/** The folders modular parts live in, whichever part it is. */
+const PART_FOLDER = /\/(?:ModularMelee\w+|SUModular\w+Set\d+|InfKitGun|OperatorAmplifiers\/Set\d+|MoaPetParts|ZanukaPetParts|CreaturePetParts|HoverboardParts)\//;
+/** A modular part no mastery goes by, by path: a grip, a link, a scaffold, a gyro, a K-Drive's nose. */
+export const isOtherPart = (unique: string): boolean => PART_FOLDER.test(unique) && !familyOf(unique);
+
 /** The game's feature bit for a gilded copy. */
 export const GILDED = 8;
 
 /**
- * What you have of one modular item: parts you hold not yet put together, copies built, and of
- * those how many are gilded. `known`: MyOrbiter has read each copy (a patched TennoScope); without it
+ * What you have of one modular item: parts you hold not yet put together, parts in the Foundry,
+ * copies built, and of those how many are gilded. `known`: MyOrbiter has read each copy (a patched TennoScope); without it
  * built kitguns, zaws, amps, MOAs, hounds and K-Drives can't be seen, nor gilding.
  */
 export interface ModularHave {
   family: Family;
   loose: number;
+  /** Parts in the Foundry: still building, or built and waiting to be claimed. */
+  building: number;
   built: number;
   gilded: number;
   known: boolean;
@@ -86,7 +104,7 @@ export interface ModularHave {
   sections: string[];
 }
 
-export type ModularStep = "assemble" | "gild" | "level";
+export type ModularStep = "claim" | "assemble" | "gild" | "level";
 
 export interface ModularNext {
   step: ModularStep;
@@ -100,8 +118,9 @@ export interface ModularNext {
 }
 
 /**
- * The next step for a modular item you haven't mastered, once you hold its part or have built it:
- * assemble the part, gild the build, or level the gilded one. Null before that (getting the part is
+ * The next step for a modular item you haven't mastered, once its part is in the Foundry or in hand,
+ * or you have built it: claim the part, assemble it, gild the build, or level the gilded one. The
+ * part is never the gear, so nothing says level before there is a build. Null before that (getting the part is
  * the researched how-to-get) and once mastered.
  */
 export function modularNext(have: ModularHave | null, mastered: boolean): ModularNext | null {
@@ -115,9 +134,11 @@ export function modularNext(have: ModularHave | null, mastered: boolean): Modula
     if (!have.known) return { step: "level", how: `In your arsenal. If it isn't gilded yet, rank it to 30 and gild it at ${f.gild}. Then level it to 30: only the ranks after gilding give mastery.`, brief: `Not gilded yet? Rank it to 30, gild it at ${f.gildAt}, then level it to 30 again.`, tag: "Owned · gild, then level", icon: "mastery" };
     return { step: "gild", how: `Gild it at ${f.gild}, once it's rank 30; the ranks after gilding give its mastery.`, brief: `Rank it to 30, gild it at ${f.gildAt}, then level it to 30 again.`, tag: "Built · gild it", icon };
   }
-  if (have.loose > 0 && f.assemble) {
+  if ((have.loose > 0 || have.building > 0) && f.assemble) {
     const then = f.gild ? `then rank it to 30 and gild it at ${f.gildAt}: only the ranks after gilding give mastery` : "then rank it to 30 for the mastery";
     const briefThen = f.gild ? `then rank it to 30 and gild it at ${f.gildAt}.` : "then rank it to 30.";
+    // In the Foundry only: building or ready, it is claimed first (the Foundry's clock says which).
+    if (!have.loose) return { step: "claim", how: `In your Foundry: claim it once it's built, then assemble it at ${f.assemble}; ${then}.`, brief: `Claim it from the Foundry once it's built, then assemble it at ${f.assembleAt}, ${briefThen}`, tag: "Claim, then assemble", icon };
     return { step: "assemble", how: `Assemble it at ${f.assemble}; ${then}.`, brief: `Assemble it at ${f.assembleAt}, ${briefThen}`, tag: `${f.part[0].toUpperCase()}${f.part.slice(1)} in hand · assemble`, icon };
   }
   return null;

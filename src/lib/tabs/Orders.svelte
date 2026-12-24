@@ -730,6 +730,8 @@
   const soldListing = (o: MyOrder): SoldListing => ({ id: o.id, name: mkt.item(o.itemId)?.name ?? "", rank: o.rank, subtype: o.subtype });
   /** When each listing's Sold was clicked (its latest click: clicked again, the wait restarts), for the copies trades marked since. */
   const clickedAt = new Map<string, number>();
+  /** Whose listing it was at that click (the store's `ordersWhose`): the Sold goes out on that platform, whatever changes in its wait. */
+  const clickedOn = new Map<string, string | null>();
   function recordSale(o: MyOrder, n: number, sure = false) {
     // Not while the row works: the count at the click would be the one before that change. Nor
     // while an earlier Sold there may have gone through and the listing is still to be read again:
@@ -746,11 +748,13 @@
       return;
     }
     clickedAt.set(o.id, Date.now());
+    clickedOn.set(o.id, mkt.ordersWhose);
     soldWaits.hold(o.id, n, o.quantity);
   }
   /** `n` sold of listing `id`, which had `from` copies at the click: its wait is up, or MyOrbiter is leaving. */
   async function commitSale(id: string, n: number, from: number | undefined) {
-    const o = mkt.orders.find((x) => x.id === id);
+    const whose = clickedOn.get(id) ?? null;
+    const o = mkt.listingsOf(whose).find((x) => x.id === id);
     if (!o) return;
     // The game's trade log got there first while Undo was showing: it already marked copies sold
     // and recorded the sale. Only what's left is yours: counted now, again right before the
@@ -759,8 +763,8 @@
     // then (copiesToSend): copies added to the listing meanwhile don't hide a trade's marking.
     // Nothing left by then sends nothing and says nothing: a listing gone (a trade closed it, or it
     // was removed), or trades that marked as many copies as were clicked, the listing staying.
-    const click = { n, at: from ?? o.quantity, since: clickedAt.get(id) ?? Date.now() };
-    const left = () => copiesLeftToSend(mkt.orders, id, n, click.at, tradesMarked(settings.sales, id, click.since));
+    const click = { n, at: from ?? o.quantity, since: clickedAt.get(id) ?? Date.now(), whose };
+    const left = () => copiesLeftToSend(mkt.listingsOf(whose), id, n, click.at, tradesMarked(settings.sales, id, click.since));
     const send = left();
     if (send < 1) return;
     await sendSale(o, send, left, true, click);
@@ -805,13 +809,14 @@
    * nothing is left to send by then (a trade marked every copy, or as many as were clicked, the
    * listing staying; or the listing is gone): nothing sent, and the record is taken away and saved
    * at once (sendRecorded). Try again (counted again as it is pressed, sendSale) and "That sale"
-   * send at once.
+   * send at once. `whose`: the account and platform the listing was read on as it was clicked
+   * (the store's `ordersWhose`), where the Sold goes even after a switch.
    */
   // The window stays after all (an update that stopped: no longer on offer, its install or its restart failed): a
   // failure kept for the next start is on its row, with Try again, and isn't told again.
   onDestroy(whenStaying(() => (settings.soldOut = soldStayed(settings.soldOut ?? []))));
-  function soldOut(o: MyOrder, n: number, failed: (reason: string) => void, trade = false, recount?: () => number, went?: (m: number, listing: MyOrder | undefined) => void): Promise<Sale | null | undefined> {
-    const cur = mkt.orders.find((x) => x.id === o.id) ?? o;
+  function soldOut(o: MyOrder, n: number, whose: string | null, failed: (reason: string) => void, trade = false, recount?: () => number, went?: (m: number, listing: MyOrder | undefined) => void): Promise<Sale | null | undefined> {
+    const cur = mkt.listingsOf(whose).find((x) => x.id === o.id) ?? o;
     const at = Date.now();
     const key = `${o.id}|${at}|${++soldOuts}`;
     let why = "";
@@ -820,8 +825,9 @@
       // Fewer left after the save (a trade marked some): the record says what goes.
       if (m !== n) settings.soldOut = (settings.soldOut ?? []).map((x) => (x.key === key ? { ...x, quantity: m } : x));
       // The listing as the request goes, before the store lowers it on screen (`went`: sendSale's measure for an unclear end).
-      went?.(m, mkt.orders.find((x) => x.id === o.id));
+      went?.(m, mkt.listingsOf(whose).find((x) => x.id === o.id));
       return mkt.sold(o, m, {
+        whose,
         failed: (r) => {
           why = r;
           failed(r);
@@ -859,7 +865,7 @@
   let sending = $state<Record<string, MyOrder>>({});
   /** Listings you removed, still saying so on a faded row until it leaves. */
   let removed = $state<Record<string, MyOrder>>({});
-  function sendSale(o: MyOrder, n: number, left: () => number, fromWait: boolean, click: { n: number; at: number; since: number }) {
+  function sendSale(o: MyOrder, n: number, left: () => number, fromWait: boolean, click: { n: number; at: number; since: number; whose: string | null }) {
     // Only the first try comes from the wait (its record saved first, its copies counted again).
     // Try again sends at once the copies left as it is pressed (`left`, counted from the click), so
     // copies a trade from the game marked since the failure aren't marked a second time.
@@ -867,13 +873,13 @@
       delete sending[o.id];
       keptPlans.delete(o.id);
     };
-    /** The last send as it went: its copies, the listing then (count and price), when, and whose listing (the store's `whose`). */
+    /** The last send as it went: its copies, the listing then (count and price), when, and whose listing (the click's). */
     let last: { count: number; quantity: number; listing: MyOrder; at: number; whose: string | null } | null = null;
     // An unclear end (it may have gone through): the row waits for the routine read of the
     // listings, then sends what is still owed, or offers to log what most likely went (soldOnRow).
     const check = {
       unclear: (why: string) => soldFailure(why) === "unclear",
-      // The account the Sold went out on: the store may have none by the time it failed.
+      // The account and platform the Sold went out on: the store may have none, or another, by the time it failed.
       read: () => nextRead(last?.whose ?? mkt.whose),
       verdict: () => (last ? soldChecked({ orders: mkt.orders, sales: settings.sales, id: o.id, n: click.n, quantityAtClick: click.at, clickAt: click.since, sent: last.count, quantityAtSend: last.quantity, sentAt: last.at }) : { kind: "none" as const }),
       // "Log n sold": the sale as a Sold logs it, at the price it was sent with; nothing is sent.
@@ -887,7 +893,7 @@
       sending[o.id] = o;
       keptPlans.set(o.id, plans.get(o.id));
       let why = "";
-      const sale = await soldOut(o, count, (r) => (why = r), false, recount, (m, l) => (last = l ? { count: Math.max(1, Math.min(m, l.quantity)), quantity: l.quantity, listing: l, at: Date.now(), whose: mkt.whose } : null));
+      const sale = await soldOut(o, count, click.whose, (r) => (why = r), false, recount, (m, l) => (last = l ? { count: Math.max(1, Math.min(m, l.quantity)), quantity: l.quantity, listing: l, at: Date.now(), whose: click.whose } : null));
       // Nothing left to send once the record was saved (a trade from the game marked every copy, or
       // as many as were clicked, and logged its sale; or the listing is gone): the row goes back,
       // and nothing is told.
@@ -910,6 +916,7 @@
     askSold = null;
     const l = soldListing(o);
     if (soldAfterUnmarked(l, settings.sales, settings.trades, Date.now(), thatOut)?.busy !== false) return;
+    const whose = mkt.ordersWhose;
     sending[o.id] = o;
     keptPlans.set(o.id, plans.get(o.id));
     const words = { working: `Sending ${count} sold…`, done: `Sold ${count}`, fail: "Couldn't mark sold" };
@@ -919,12 +926,12 @@
         setSales: (sales) => (settings.sales = sales),
         out: thatOut,
         now: Date.now,
-        close: (n, failed) => soldOut(o, n, failed, true).then((sale) => sale ?? null),
+        close: (n, failed) => soldOut(o, n, whose, failed, true).then((sale) => sale ?? null),
         phase: (w) => (rowBusy.get(o.id).phase = w),
         // A trade's marking that may have gone through: the routine read of the listings after
         // this answer settles it before anything is sent (core/soldMarks.ts › unclearWent).
-        read: () => nextRead(mkt.whose),
-        orders: () => mkt.orders,
+        read: () => nextRead(whose),
+        orders: () => mkt.listingsOf(whose),
         unclear: (why) => soldFailure(why) === "unclear",
       }),
     );

@@ -170,6 +170,8 @@
     const parts = todo.filter((w) => w.c.buildable);
     if (parts.length) return `Parts ready: ${parts.map((w) => w.c.name).join(", ")}`;
     const [w] = todo.filter((w) => w.missing.length).sort((a, b) => a.missing.length - b.missing.length || (b.odds ?? 0) - (a.odds ?? 0));
+    // A strike in the Foundry or in hand, or a zaw to gild, is not the finished thing yet.
+    if (!w && !todo.length && items.some((x) => !x.c.mastered && x.c.step && x.c.step !== "level" && !undo.has(x.c.unique))) return "Nothing left to collect: the cards say each one's next step";
     if (!w) return todo.length ? "Nothing to collect or build on what you starred: the cards say how to get each" : "Everything you starred is built or mastered";
     const how = w.odds ? ` · ${pct(w.odds)} from your relics` : w.buyCost != null ? ` · ${Math.round(w.buyCost)}p to buy` : "";
     return `Closest: ${w.c.name}, ${w.missing.length} part${w.missing.length === 1 ? "" : "s"} missing${how}`;
@@ -261,7 +263,7 @@
               <div class="sum">
                 {#if w.c.mastered}<span class="tag good">✓ Mastered</span><button class="link quiet" title="You've mastered it: take it off your wishlist" onclick={() => remove(w.c.unique)}>Done: remove it</button>
                 {:else if w.c.step === "level"}<span class="tag mastery" title={w.c.stepHow}>{w.c.stepTag}</span>
-                {:else if w.c.step}<span class="tag ok" title={w.c.stepHow}>{w.c.stepTag}</span>
+                {:else if w.c.step}<span class="tag" class:ok={w.c.step !== "claim"} title={w.c.stepHow}>{w.c.stepTag}</span>
                 {:else if w.c.owned}<span class="tag mastery">Owned · level it</span>
                 {:else if w.c.building}<span class="tag">Building</span>
                 {:else if w.c.buildable}{@const t = readyTag(w.c)}<span class="tag {t.tone}" title={t.title}>{t.label}</span>

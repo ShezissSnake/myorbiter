@@ -291,8 +291,10 @@ web requests; its status connection sends no User-Agent.
   in a row are refused (the rest are left empty). When it doesn't answer, or leaves out fissures, Baro, Varzia, a cycle, the Sortie,
   Archon Hunt or bounties, MyOrbiter reads the game's own world state (`api.warframe.com`, then
   `content.warframe.com`) and WFCD's tables that name its places (four files on
-  `raw.githubusercontent.com`, kept a week; a copy that lacks the Sortie's bosses or the bounties'
-  names is read again at the next use).
+  `raw.githubusercontent.com`, kept a week; a copy that lacks the Sortie's bosses, the bounties'
+  names or the other items' names is read again at the next use). Invasions, Darvo, Nightwave, the
+  Circuit and events are filled in from the same file then; one of them missing alone is no reason
+  to ask for it.
 - **Drop tables**: `drops.warframestat.us` is asked whether they changed at start and every 3 hours,
   once the last successful check is 12 hours old (a failed check is tried again 3 hours later); the
   tables and WFCD's relic list (`raw.githubusercontent.com`) are downloaded when they changed. The
