@@ -21,10 +21,12 @@ const date = (ms: number) => new Date(ms).toISOString().replace(/\.\d{3}Z$/, "Z"
  */
 const file = (lines: string[]) => `\uFEFF${lines.join("\n")}\n`;
 
-export function salesCsv(sales: Sale[]): string {
-  const lines = [row(["date", "item", "rank", "quantity", "platinum_each", "platinum_total", "median_then", "source"])];
+/** `medianThen`: the median kept with a sale, when it was for what was sold (core/market.ts › saleMarket). */
+export function salesCsv(sales: Sale[], medianThen: (s: Sale) => number | null = (s) => s.median ?? null): string {
+  const lines = [row(["date", "item", "rank", "quantity", "platinum_each", "platinum_total", "median_then", "source", "variant"])];
   for (const s of [...sales].sort((a, b) => a.at - b.at)) {
-    lines.push(row([date(s.at), s.item, s.rank, s.quantity, s.platinum, s.quantity * s.platinum, s.median != null ? Math.round(s.median) : null, s.trade ? "game trade" : s.wfm ? "warframe.market" : "by hand"]));
+    const median = medianThen(s);
+    lines.push(row([date(s.at), s.item, s.rank, s.quantity, s.platinum, s.quantity * s.platinum, median != null ? Math.round(median) : null, s.trade ? "game trade" : s.wfm ? "warframe.market" : "by hand", s.subtype]));
   }
   return file(lines);
 }

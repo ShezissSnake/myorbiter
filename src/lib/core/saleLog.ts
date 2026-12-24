@@ -23,6 +23,7 @@ export function salesOf(raw: unknown): Sale[] {
     if (rank === undefined) continue;
     const s: Sale = { ...(x as unknown as Sale), rank };
     if (s.median !== undefined && !fine(s.median)) delete s.median;
+    if (s.subtype !== undefined && (typeof s.subtype !== "string" || !s.subtype)) delete s.subtype;
     if (s.trade !== undefined && typeof s.trade !== "string") delete s.trade;
     if (s.wfm !== undefined && typeof s.wfm !== "string") delete s.wfm;
     // Fields newer records carry; an older record has neither and loads as it was.

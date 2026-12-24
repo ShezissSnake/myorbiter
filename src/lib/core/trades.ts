@@ -1,6 +1,6 @@
 // Trades read from EE.log, turned into sales: you gave items and got only platinum back. Each item
 // is matched to your warframe.market listing for it, so MyOrbiter can mark that listing sold.
-import { findItem, hasStars, type MarketIndex, type MarketItem, type MyOrder } from "./market";
+import { findItem, hasStars, listedVariant, type MarketIndex, type MarketItem, type MyOrder } from "./market";
 import { MAX_INVENTORY_AGE_MS } from "./listGuard";
 import { baseId, eraOfName, gearSetParts, type Model } from "./model";
 import { imprintSale, type ImprintNaming, type ImprintRaw } from "./imprints";
@@ -25,6 +25,8 @@ export interface TradeSale {
   count: number;
   /** A relic's refinement, when the trade names it ("[Radiant]"); null otherwise (the log names no other variant). */
   subtype: string | null;
+  /** The refinement a relic's sale is logged with: the one the trade names, else that of the listing it sold from; absent when neither tells. */
+  variant?: string;
   /** Platinum for each copy, from what you received, in whole platinum (rounded down; see `extra`). */
   platinumEach: number;
   /**
@@ -114,6 +116,12 @@ export function salesFromTrade(t: Trade, orders: MyOrder[], index: MarketIndex, 
   // isn't listed. (One sold for exactly the empty one's price can't be told from it.)
   const exact = sales.every((s) => s.order) && paid === sales.reduce((n, s) => n + s.order!.platinum * s.count, 0);
   if (!exact) for (const s of sales) if (sculptureAsks(s).length) s.order = null;
+  // Once the listings are settled: a relic's refinement as the trade or its listing tells it.
+  for (const s of sales) {
+    const it = s.subtype || !s.order ? null : findItem(index, s.name, null);
+    const variant = s.subtype ?? (it?.tags?.includes("relic") ? listedVariant(it, s.order!) : undefined);
+    if (variant) s.variant = variant;
+  }
   for (const s of sales) {
     if (s.riven || s.order) continue;
     if (isVeiledRiven(s.name)) {
@@ -173,7 +181,7 @@ export function linePriced(sale: Sale, extra = 0): Sale[] {
   const hi = Math.max(0, Math.min(extra, sale.quantity));
   if (!hi) return [sale];
   if (hi === sale.quantity) return [{ ...sale, platinum: sale.platinum + 1 }];
-  const more: Sale = { at: sale.at, item: sale.item, rank: sale.rank, quantity: hi, platinum: sale.platinum + 1, ...(sale.trade ? { trade: sale.trade } : {}) };
+  const more: Sale = { at: sale.at, item: sale.item, rank: sale.rank, quantity: hi, platinum: sale.platinum + 1, ...(sale.subtype ? { subtype: sale.subtype } : {}), ...(sale.trade ? { trade: sale.trade } : {}) };
   return [{ ...sale, quantity: sale.quantity - hi }, more];
 }
 
@@ -386,7 +394,7 @@ export async function markTrades(trades: Trade[], session: number | null, io: Tr
             // meanwhile asks nothing (unmarkedFor leaves it out), and settings saved before the
             // answer (a quit) hold it, told at the next start as unclear (pendingAtStart).
             const from = s.order ? (io.orders().find((o) => o.id === s.order!.id)?.quantity ?? 0) : 0;
-            const sale = tradeLineSale({ at, name: s.name, rank: s.rank, subtype: s.subtype, left: placed.left, platinumEach: s.platinumEach, key, order: s.order, marked: 0, now: io.now(), ...(s.order && !leave.has(key) ? { pending: true, unclear: { from, at: io.now() } } : {}) });
+            const sale = tradeLineSale({ at, name: s.name, rank: s.rank, subtype: s.subtype, variant: s.variant, left: placed.left, platinumEach: s.platinumEach, key, order: s.order, marked: 0, now: io.now(), ...(s.order && !leave.has(key) ? { pending: true, unclear: { from, at: io.now() } } : {}) });
             // Whole platinum each, adding up to the line's share (linePriced): the first carries the marking.
             const priced = linePriced(sale, s.extra);
             io.setSales([...priced, ...io.sales()].slice(0, 2000));

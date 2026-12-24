@@ -346,7 +346,12 @@ export interface Sale {
   quantity: number;
   /** Each. */
   platinum: number;
-  /** The item's daily median when it sold (recorded within a day or two of the sale), for "vs market". */
+  /**
+   * Which variant was sold: a relic's refinement (from the trade's line, or the listing it sold
+   * from), or a listing's variant ("atragraph"). Absent: not known, or the item has none.
+   */
+  subtype?: string;
+  /** The daily median of what was sold, when it sold (recorded within a day or two of the sale), for "vs market". Read with core/market.ts › saleMarket: older versions kept another refinement's or rank's. */
   median?: number;
   /**
    * The game-log trade this sale is (see tradeKey): set when a trade logged it, or when a trade

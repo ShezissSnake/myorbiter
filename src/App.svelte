@@ -1008,10 +1008,12 @@
     );
   });
 
-  // Each new sale gets the item's daily median of the day it sold, so Sales compares it with the
-  // market as it was then rather than as it is when you look.
+  // Each new sale gets the daily median of what was sold (its refinement, its rank) of the day it
+  // sold, so Sales compares it with the market as it was then rather than as it is when you look.
+  // Again once warframe.market's item list is in: an item's variants are known from it only.
   $effect(() => {
     const m = bgModel;
+    const index = mkt.index;
     const count = settings.market.sales.length;
     if (!m || !settingsReady || !count) return;
     untrack(() => {
@@ -1019,7 +1021,7 @@
       let changed = false;
       const next = settings.market.sales.map((s) => {
         if (s.median != null || s.at < recent) return s;
-        const v = saleMedian(m, s.item, s.rank);
+        const v = saleMedian(m, index, s);
         if (v == null) return s;
         changed = true;
         return { ...s, median: Math.round(v * 10) / 10 };
@@ -1705,7 +1707,7 @@
 
   // Trades logged before MyOrbiter read an arcane's rank (shown as pips in the trade window): once the
   // game log still has the trade, fill the rank in, on the trade and on the sale it made, so the sale
-  // is compared with the maxed price rather than the unranked one.
+  // isn't compared with the unranked price (the median kept with it was that one, and goes).
   function repairRanks(trades: NonNullable<MissionState["trades"]>, session: number | null) {
     const byKey = new Map(trades.map((t) => [tradeKey(session, t), t]));
     const fixes: { name: string; rank: number; at: number }[] = [];
@@ -1726,7 +1728,7 @@
     settings.market.trades = next;
     settings.market.sales = settings.market.sales.map((sale) => {
       const f = sale.rank == null && fixes.find((x) => x.name === sale.item && Math.abs(x.at - sale.at) < 60_000);
-      return f ? { ...sale, rank: f.rank } : sale;
+      return f ? { ...sale, rank: f.rank, median: undefined } : sale;
     });
   }
 
