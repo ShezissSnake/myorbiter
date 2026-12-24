@@ -9,7 +9,7 @@ import { chosenFissures, missionTypes, MISSIONS } from "../src/lib/core/board";
 import { inFissure } from "../src/lib/core/mission";
 import { cycleTimers, matchedFissures, ruleLabel, ruleMatches, sameRule, type FissureRule } from "../src/lib/core/timers";
 import { alertNeeds, type WorldAlert } from "../src/lib/core/worldNeeds";
-import { couldntRead, fissureState, fissuresOutOfDate, liveCurrent, notInWorld, unreadParts, watchingAlertsNote, type WorldRead } from "../src/lib/core/worldAge";
+import { couldntRead, fissureState, fissuresOutOfDate, liveCurrent, notInWorld, quietNeedsNote, unreadParts, watchingAlertsNote, type WorldRead } from "../src/lib/core/worldAge";
 import { circuitNews, dealNews, tellOnce, wishlistNews } from "../src/lib/core/worldOnce";
 import type { Fissure, Live, MissionState } from "../src/lib/core/types";
 
@@ -167,6 +167,13 @@ test("Watching's alerts card says the alerts couldn't be read, not that nothing 
   assert.equal(watchingAlertsNote(live({ alerts: [], invasions: [] }), r, true), "Nothing that needs you right now.");
   assert.equal(watchingAlertsNote(live({ alerts: [], invasions: [] }), r, false), null);
   assert.match(watchingAlertsNote(live({ alerts: null, invasions: null }), read(null), true) ?? "", /reading/i, "the first read on its way");
+});
+
+test("Home's empty Needs you says nothing needs you right now only of a current read", () => {
+  assert.equal(quietNeedsNote(read(T0), T0), "Nothing new needs you right now.");
+  assert.match(quietNeedsNote(read(null), T0), /looking/i, "the first read on its way");
+  assert.match(quietNeedsNote(read(T0, { read: false }), T0), /looking/i, "only the read kept from last time so far");
+  assert.match(quietNeedsNote(read(T0, { error: "down" }), T0 + HOUR), /needed you at the last read \(.+\)/i);
 });
 
 test("Home names each part of the world state it couldn't read, where that part would be", () => {
