@@ -5,7 +5,7 @@
   import { onMount, tick as settled, untrack } from "svelte";
   import { invasionNeeds, invasionRares } from "./lib/core/invasions";
   import { lostCopy, missingPath, NO_INVENTORY_TS_MISSING } from "./lib/core/tsMissing";
-  import { autoRepRun, foldSetSales, markTrades, repCandidates, salesFromTrade, seenAtOnce, tradeKey, tradesToMark, type FirstRead } from "./lib/core/trades";
+  import { autoRepRun, foldSetSales, markTrades, repCandidates, salesFromTrade, seenAtOnce, SignedOutReads, tradeKey, tradesToMark, type FirstRead } from "./lib/core/trades";
   import { oneAtATime } from "./lib/core/oneAtATime";
   import { SaleTelling } from "./lib/core/saleTelling";
   import { REP_STRIP_WINDOW, lateSaleNotice, offerTime, repDeadlines, repOffered, repStripOpen, saleNotice, saleNoticePage, salesToTell, type SoldLine } from "./lib/core/saleNotice";
@@ -1739,6 +1739,8 @@
   $effect(() => {
     const trades = mission?.trades ?? [];
     const session = mission?.session_start ?? null;
+    // Read here, so that signing in or out runs this at once, trades or none.
+    const linked = mkt.linked;
     // A read of the session's log with no trade yet: a trade with no time read later in this run
     // was made since (tradesToMark's `untimed`).
     // This run's key for the session (core/runSession.ts): a session with no clock line has its own.
@@ -1747,6 +1749,8 @@
     // This run's first read of the session, signed in or not and with trades or none: a trade from
     // before it was made while MyOrbiter was closed (tradesToMark's `before`).
     if (mission && !tradeSessionsFirst.has(read!)) tradeSessionsFirst.set(read!, { at: Date.now(), had: new Set(trades.map((t) => tradeKey(session, t))) });
+    // One made while MyOrbiter isn't signed in is left like one from before.
+    tradeSignedOut.read(linked, trades, session, Date.now());
     // Not before your listings are read (MyOrbiter starting, or back after an outage): matched
     // against none, every sale would log as "not listed" and its listing would stay up.
     if (!trades.length || !mkt.linked || mkt.ordersAt == null || !mkt.items.length) return;
@@ -1768,7 +1772,7 @@
       // Trades being handled count as seen: their keys are recorded as their sales are logged.
       // Unless this run read that session's log empty before: then its sale is logged, and its
       // listing left as it is (markTrades' `leave`).
-      const { fresh, recent, before, untimed } = tradesToMark(trades, session, [...settings.market.tradesSeen, ...tradesHandling], Date.now(), firstRead, tradeSessionsEmpty.has(read!), tradeSessionsFirst.get(read!) ?? { at: null, had: new Set() });
+      const { fresh, recent, before, untimed } = tradesToMark(trades, session, [...settings.market.tradesSeen, ...tradesHandling], Date.now(), firstRead, tradeSessionsEmpty.has(read!), tradeSessionsFirst.get(read!) ?? { at: null, had: new Set() }, tradeSignedOut);
       if (!fresh.length) return;
       tradeSessionsRead.add(read!);
       const acting = settings.market.autoTrades ? [...before, ...recent, ...untimed] : [];
@@ -1792,6 +1796,8 @@
   const runSession = runSessions();
   /** This run's first read of each game session's log (tradesToMark's `first`). */
   const tradeSessionsFirst = new Map<number | string, FirstRead>();
+  /** The trades read while not signed in to warframe.market (tradesToMark's `signedOut`). */
+  const tradeSignedOut = new SignedOutReads();
   /** Game sessions whose log this run has read with no trade in it. */
   const tradeSessionsEmpty = new Set<number | string>();
   /** Keys of the trades handleTrades has and hasn't reached yet: not in tradesSeen, and not handled twice. */
@@ -1812,7 +1818,7 @@
           tradesHandling.delete(key);
           settings.market.tradesSeen = keepSeen([key], settings.market.tradesSeen, 300, session == null ? "?" : String(session));
         },
-        salesOf: (t) => salesFromTrade(t, mkt.orders, mkt.index, model, settings.game.imprints, settings.game.rivens),
+        salesOf: (t, soldByHand) => salesFromTrade(t, mkt.orders, mkt.index, model, settings.game.imprints, settings.game.rivens, soldByHand),
         orders: () => mkt.orders,
         sold: (o, n, failed) => mkt.sold(o, n, { quiet: true, failed }),
         outcome: (key, lines) => {
