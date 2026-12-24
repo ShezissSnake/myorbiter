@@ -106,14 +106,14 @@ export function partPlaced(m: Model, path: string): boolean {
   return parts.has(stem) || parts.has(`${stem}Component`);
 }
 
-/** The paths of what gear is built from (weapons, warframes, companions), once per catalog. A piece of modular gear isn't one of those: what is built from its blueprint is one more part. */
+/** The paths of what gear is built from (weapons, warframes, companions), once per catalog. A piece of modular gear isn't one of those: what is built from its blueprint is one more part. Nor is anything that gives no mastery, whatever it is listed as: nothing here counts what it is still needed for. */
 const builtFrom = new WeakMap<Model["catalogByUnique"], Set<string>>();
 function builtFromPaths(m: Model): Set<string> {
   let set = builtFrom.get(m.catalogByUnique);
   if (!set) {
     set = new Set();
     for (const item of m.catalogByUnique.values()) {
-      if (item.category === "Misc" || MODULAR_PIECE.test(item.type ?? "") || (item.category === "Pets" && !item.masterable)) continue;
+      if (!item.masterable || item.category === "Misc" || MODULAR_PIECE.test(item.type ?? "")) continue;
       for (const c of item.components ?? []) if (c?.uniqueName) set.add(c.uniqueName);
     }
     builtFrom.set(m.catalogByUnique, set);

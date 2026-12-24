@@ -77,6 +77,12 @@ export interface SellTarget {
    * more than `quantity` (the copies counted as spare) is lowered to it, its price kept.
    */
   hold?: { why: string; takeDown: boolean; lower?: true };
+  /**
+   * Nothing new of it goes up by itself, and why. Not a `hold`: the plan reads the order book for it,
+   * and a listing of yours comes down when its ducats win, as any set's does. Otherwise the listing
+   * is only lowered to `quantity`, its price kept.
+   */
+  noNew?: string;
   /** Relics: what one crack at this refinement is worth. A price at or under it isn't worth selling for. */
   crack?: number | null;
   /** Its row on Sell spares (worked out from `kind` when absent) and, for mods and resources, its family. */
@@ -96,6 +102,25 @@ export function otherSpare(r: SpareRow): boolean {
 export const UNPLACED_PRIME = "MyOrbiter can't place this Prime item (the item catalog doesn't list it yet), so it can't count the copies kept to build it";
 /** Why nothing automatic offers a part that isn't Prime and that the item data doesn't say the use of. */
 export const UNKNOWN_PART = "MyOrbiter lists none of these by itself: the item data doesn't say yet what this goes into, so how many to keep isn't known";
+/** Why nothing automatic offers a whole set that is counted without its blueprint. */
+export const SET_NO_BLUEPRINT = "MyOrbiter counts this set from its other parts, without its blueprint, so it can't tell whether you have a blueprint to spare";
+
+/**
+ * Whether a set is counted from parts that leave its blueprint out: the item data lists none, or
+ * lists it in a way the count passes over (a Prime's without ducats, a weapon's outside the recipes
+ * folder). Sets counted complete may then share one blueprint, or have none. Not a Necramech's or its
+ * arch-gun's: warframe.market's set is their parts alone (gearSetParts).
+ */
+export function setWithoutBlueprint(m: Model, unique: string): boolean {
+  const item = m.catalogByUnique.get(unique);
+  const counted = m.partsByParent.get(unique)?.map((p) => baseId(p.componentUnique)) ?? gearSetParts(m, unique)?.map((p) => p.unique);
+  if (!item || !counted) return false;
+  const components = item.components ?? [];
+  if (components.some((c) => c.uniqueName.includes("/Resources/Mechs/"))) return false;
+  return !components.some((c) => (c.name === "Blueprint" || c.name === `${item.name} Blueprint`) && counted.includes(baseId(c.uniqueName)));
+}
+/** Such a set on the plan: none goes up, and a listing of yours for it is never raised. */
+const noBlueprint = (cat: "prime" | "gear"): Pick<SellTarget, "noNew" | "rule" | "ruleText"> => ({ noNew: SET_NO_BLUEPRINT, rule: `${cat}.noBlueprint`, ruleText: "Blueprint not counted" });
 
 /** The row a kind of target belongs to when it doesn't say (an older caller's target). */
 const CAT_OF_KIND: Record<BulkKind, SpareCategory> = { set: "prime", part: "prime", mod: "mods", arcane: "arcanes", imprint: "imprints", other: "resources" };
@@ -245,6 +270,7 @@ export function sellTargets(m: Model, rules: PlanRules, advice: DucatOptions, in
         // ducats. The whole set's price against every part's ducats, at your rate.
         const asDucats = s.ducatsKnown === false ? "A part's ducat value isn't known: kept until it can be weighed against its ducats" : ducatsWin(s.setPrice, s.ducats, advice);
         if (asDucats) Object.assign(set, { hold: { why: asDucats, takeDown: true }, rule: "prime.ducats", ruleText: s.ducatsKnown === false ? "Ducats unknown" : "Ducats" });
+        else if (setWithoutBlueprint(m, s.unique)) Object.assign(set, noBlueprint("prime"));
         else if (r.prime.onlyRelicsHeld && !setFromYourRelics(m, s.unique)) Object.assign(set, { hold: { why: "Not every part drops from a relic you hold: kept whole (Only sets my relics drop)", takeDown: false }, rule: "prime.relics", ruleText: "Not your relics" });
         out.push(set);
       }
@@ -291,6 +317,7 @@ export function sellTargets(m: Model, rules: PlanRules, advice: DucatOptions, in
         why: s.mastered || s.ownedBuilt ? `${s.mastered ? "Mastered" : "Built"}: every complete set can go` : "A spare set: one is kept to build and master",
         rule: "gear.set",
         ruleText: "Spare set",
+        ...(setWithoutBlueprint(m, s.unique) ? noBlueprint("gear") : {}),
       });
     }
   }
@@ -389,20 +416,21 @@ export function sellTargets(m: Model, rules: PlanRules, advice: DucatOptions, in
         else if (row.unknown) out.push({ kind, cat, family, name: row.name, unique: row.unique, rank: null, subtype: row.subtype, quantity: row.quantity, why: `${row.quantity} held`, hold: { why: UNKNOWN_PART, takeDown: false }, rule: `${cat}.unplaced`, ruleText: "Can't place it" });
         continue;
       }
-      // Relics have no trade count of their own: what they sell for decides, and cracking may beat
-      // it (unless relics worth more cracked may go too).
-      if (row.kind === "relic" ? !relicsAre.crackToo && row.crack != null && row.price != null && row.crack >= row.price : (row.tradesPerDay ?? 0) < 1) continue;
       // Copies that go out inside a whole set (weapon sets, then parts) aren't listed again on their own.
       const loose = spare - (cat === "gear" && r.gear.sellAs === "setsFirst" ? row.inSets : 0);
       if (loose <= 0) continue;
       const kept = row.keep + extra;
       const why = kept ? `${row.quantity} held, ${kept} kept: ${row.why}${extra ? ` (${extra} more on Sell spares)` : ""}` : `${row.quantity} held: ${row.why.charAt(0).toLowerCase()}${row.why.slice(1)}`;
       // Shown, never put up; a listing of yours for it is left as you listed it, or lowered to the
-      // copies counted as spare when it offers more: what is known to be kept stays off sale.
+      // copies counted as spare when it offers more: what is known to be kept stays off sale. Asked
+      // before how often it sells: a slow one, or one with no trade count yet, is held the same way.
       if (row.unplaced || row.unknown) {
         out.push({ kind, cat, family, name: row.name, unique: row.unique, rank: null, subtype: row.subtype, quantity: loose, why, hold: { why: row.unplaced ? UNPLACED_PRIME : UNKNOWN_PART, takeDown: false, lower: true }, rule: `${cat}.unplaced`, ruleText: "Can't place it" });
         continue;
       }
+      // Relics have no trade count of their own: what they sell for decides, and cracking may beat
+      // it (unless relics worth more cracked may go too).
+      if (row.kind === "relic" ? !relicsAre.crackToo && row.crack != null && row.price != null && row.crack >= row.price : (row.tradesPerDay ?? 0) < 1) continue;
       // A relic that goes only because relics worth more cracked may go too (or its crack value is unknown).
       const anyway = row.kind === "relic" && relicsAre.crackToo &&(row.crack == null || (row.price != null && row.crack >= row.price));
       const builds = cat === "gear" || family === "gems" || family === "other" || family === "lenses";
@@ -490,7 +518,7 @@ export function sparesPreview(c: PreviewContext, rules: SparesRules): SparesTall
   const m = c.model;
   const seen = new Set<string>();
   for (const t of sellTargets(m, allOn(rules), c.advice, c.index, c.sell, c.drops, c.masteryRank ?? null)) {
-    if (t.hold) continue;
+    if (t.hold || t.noNew) continue;
     const cat = catOfTarget(t);
     const it = c.index ? resolve(c.index, t) : null;
     if (c.index && !it) continue;
@@ -929,6 +957,10 @@ export function bulkPlan(c: BulkContext, rules: PlanRules, targets: SellTarget[]
       else actions.push(skip(hold.why, holdTag));
       continue;
     }
+    if (t.noNew && !existing) {
+      actions.push(skip(t.noNew, own));
+      continue;
+    }
     // Copies counted once: what your other listings offer of the same copies (this arcane at
     // another rank, a set and the parts inside it), as the plan so far leaves them, is taken off.
     const linked = linkedIds(t.kind, it);
@@ -951,12 +983,26 @@ export function bulkPlan(c: BulkContext, rules: PlanRules, targets: SellTarget[]
         }
       }
     }
-    // Held, but listed: never more than its spare copies, less what your other listings offer of
-    // them; the price stays, and it is never raised.
-    if (hold && existing) {
+    const book = c.books[it.slug];
+    const asked = book ? priceFor(c, it, t.rank, subtype, book, existing, t.crack != null ? aboveCrack(t.crack) : null) : null;
+    // Prime parts and sets: what the price you'd list at would fetch against its ducats, at the
+    // cheapest in-game price (it can be well under the daily median the targets were judged by).
+    const duc = (t.kind === "part" || t.kind === "set") && c.advice ? ducatWorth(c.model, it, c.advice.platPerDucat) : null;
+    const ducatsWhy = duc != null && asked?.price != null && ducatsBeat(asked.price, duc) ? `At ${asked.price}p (${asked.why}) it's ${asked.price <= duc ? "worth more as ducats" : "too close to its ducats to sell"}: ~${Math.round(duc * 10) / 10}p to you` : null;
+    // Listed, but nothing new goes up: it is never raised, so one whose ducats beat what sellers ask,
+    // or the price it is listed at, comes down.
+    const down = t.noNew && !hold && existing ? (ducatsWhy ?? ducatsFor(c, t.kind, it, existing)) : null;
+    if (down && existing) {
+      actions.push({ type: "remove", kind: t.kind, item: it, order: existing, why: down, ...where, ...PLAN_RULE.ducats });
+      continue;
+    }
+    // Held, or nothing new goes up, but listed: never more than its spare copies, less what your
+    // other listings offer of them; the price stays, and it is never raised.
+    const kept = hold?.why ?? t.noNew;
+    if (kept != null && existing) {
       const held = heldFor(c.model, it, existing);
       if (existing.quantity > t.quantity && (held == null || held > t.quantity)) actions.push({ type: "update", kind: t.kind, item: it, order: existing, quantity: t.quantity, platinum: existing.platinum, why: t.why, priceWhy: "price kept", ...holdTag });
-      else leaveListed(t.kind, it, existing, hold.why, holdTag);
+      else leaveListed(t.kind, it, existing, kept, holdTag);
       continue;
     }
     // The item's own category decides, as repricing, the listing form and the last check judge it.
@@ -977,19 +1023,13 @@ export function bulkPlan(c: BulkContext, rules: PlanRules, targets: SellTarget[]
       actions.push(skip("No daily price yet: it goes up once warframe.market's daily prices have it", PLAN_RULE.noPrice));
       continue;
     }
-    const book = c.books[it.slug];
-    if (!book) {
+    if (!asked) {
       actions.push(skip("Couldn't load its prices", PLAN_RULE.unread));
       continue;
     }
-    // Prime parts and sets: what the price you'd list at would fetch against its ducats, at the
-    // cheapest in-game price (it can be well under the daily median the targets were judged by).
-    const duc = (t.kind === "part" || t.kind === "set") && c.advice ? ducatWorth(c.model, it, c.advice.platPerDucat) : null;
-    const asked = priceFor(c, it, t.rank, subtype, book, existing, t.crack != null ? aboveCrack(t.crack) : null);
-    if (duc != null && asked.price != null && ducatsBeat(asked.price, duc)) {
-      const why = `At ${asked.price}p (${asked.why}) it's ${asked.price <= duc ? "worth more as ducats" : "too close to its ducats to sell"}: ~${Math.round(duc * 10) / 10}p to you`;
-      if (existing) actions.push({ type: "remove", kind: t.kind, item: it, order: existing, why, ...where, ...PLAN_RULE.ducats });
-      else actions.push(skip(why, PLAN_RULE.ducats, asked.price));
+    if (ducatsWhy) {
+      if (existing) actions.push({ type: "remove", kind: t.kind, item: it, order: existing, why: ducatsWhy, ...where, ...PLAN_RULE.ducats });
+      else actions.push(skip(ducatsWhy, PLAN_RULE.ducats, asked.price));
       continue;
     }
     const { price, why: priceWhy, value } = asked;
