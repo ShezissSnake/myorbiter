@@ -18,7 +18,8 @@
   import Icon from "../ui/Icon.svelte";
   import IconButton from "../ui/IconButton.svelte";
   import Chip from "../ui/Chip.svelte";
-  import { heldFor, knownName, overListed } from "../core/market";
+  import { heldFor, knownName, overListed, saleMedian } from "../core/market";
+  import { isVeiledRiven, tradedName } from "../core/tradedName";
   import { exportFile, market as wfm } from "../backend";
   import { salesCsv } from "../core/exportCsv";
   import { importedLog } from "../core/closedOrders";
@@ -109,7 +110,7 @@
   // sales. (The tape's 7 days and the band's 30 are the last 7 and 30 × 24 hours, as they say.)
   const inSpan = $derived.by(whileShown("sales", () => span === "all" ? sales : since(chart.bars[0].at)));
   const top = $derived(
-    [...inSpan.reduce((m, s) => m.set(s.item, { item: s.item, qty: (m.get(s.item)?.qty ?? 0) + s.quantity, plat: (m.get(s.item)?.plat ?? 0) + s.quantity * s.platinum }), new Map<string, { item: string; qty: number; plat: number }>()).values()]
+    [...inSpan.reduce((m, s) => { const item = tradedName(s.item, s.rank); return m.set(item, { item, qty: (m.get(item)?.qty ?? 0) + s.quantity, plat: (m.get(item)?.plat ?? 0) + s.quantity * s.platinum }); }, new Map<string, { item: string; qty: number; plat: number }>()).values()]
       .sort((a, b) => b.plat - a.plat)
       .slice(0, 8),
   );
@@ -170,7 +171,7 @@
     twice = null;
     // Stamped with today's median here, as App stamps every new sale: done now, the log changes once,
     // so its rows close up and the new one arrives (a second rewrite in the same moment loses that).
-    const median = rank != null && rank > 0 ? (model.priceMax(sale.item) ?? model.price(sale.item)) : model.price(sale.item);
+    const median = saleMedian(model, sale.item, rank);
     if (median != null) sale.median = Math.round(median * 10) / 10;
     settings.market.sales = [sale, ...sales].slice(0, 2000);
     added = keyOf(sale);
@@ -205,21 +206,19 @@
     const d = new Date(t);
     return t >= dayStart ? d.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" }) : d.toLocaleDateString(undefined, { day: "numeric", month: "short" });
   };
-  const image = (name: string) => model.imageOf(name.replace(/ Set$/, ""));
+  const image = (name: string) => model.imageOf(name.replace(/ Set$| \(Veiled\)$/, ""));
 
   // An imprint sale logged by its pet's name ("Imprint of Biscuit", before MyOrbiter named imprints by
   // breed): the market item it is, when the inventory or the name says its breed. Else none, and no price.
   const naming = $derived(imprintNaming(mkt.index, settings.game.imprints));
-  const itemOf = (s: Sale) => imprintSaleName(s.item, naming) ?? s.item;
+  // A veiled riven logged by the game's name for it goes by the market's too (tradedName).
+  const itemOf = (s: Sale) => imprintSaleName(s.item, naming) ?? tradedName(s.item, s.rank);
   const unnamedImprint = (s: Sale) => /^\s*imprint of\s/i.test(s.item) && itemOf(s) === s.item;
 
   // Against the market: what each sale made next to the daily median for that item (the max-rank
   // price for a ranked arcane or mod).
   // The median when it sold, where MyOrbiter recorded one; older sales go by today's.
-  const market = (s: Sale) => {
-    const item = itemOf(s);
-    return s.median ?? (s.rank != null && s.rank > 0 ? (model.priceMax(item) ?? model.price(item)) : model.price(item));
-  };
+  const market = (s: Sale) => s.median ?? saleMedian(model, itemOf(s), s.rank);
   const UNDER = 0.8;
   const ratio = (s: Sale) => {
     const m = market(s);
@@ -242,7 +241,7 @@
   const over = $derived.by(whileShown("sales", () => overListed(mkt.orders, (o) => { const it = mkt.item(o.itemId); return it ? heldFor(model, it, o) : null; })));
   const maybeSold = $derived(over.shown.length + over.hidden.length);
   const OFTEN = 3;
-  const fast = $derived(new Set([...month.reduce((m, s) => m.set(s.item, (m.get(s.item) ?? 0) + s.quantity), new Map<string, number>())].filter(([, n]) => n >= OFTEN).map(([k]) => k)));
+  const fast = $derived(new Set([...month.reduce((m, s) => { const item = tradedName(s.item, s.rank); return m.set(item, (m.get(item) ?? 0) + s.quantity); }, new Map<string, number>())].filter(([, n]) => n >= OFTEN).map(([k]) => k)));
 </script>
 
 <div class="page"><div class="page-inner">
@@ -338,7 +337,7 @@
         {#each log as { s, key } (key)}
           <tr class:added={added === keyOf(s)} out:leave>
             <td class="dim when">{when(s.at)}</td>
-            <td><Named file={image(itemOf(s))} name={itemOf(s)}>{#if s.rank != null}<span class="tag">R{s.rank}</span>{/if}</Named></td>
+            <td><Named file={image(itemOf(s))} name={itemOf(s)}>{#if s.rank != null && !isVeiledRiven(itemOf(s))}<span class="tag">R{s.rank}</span>{/if}</Named></td>
             <td class="right">{s.quantity}</td>
             <td class="right"><P v={s.platinum} dim /></td>
             <td class="right">{#if ratio(s) != null}{@const r = ratio(s) ?? 0}<span class="vs" class:under={r < UNDER} class:over={r >= 1.1} title="Median {Math.round(market(s) ?? 0)}p">{Math.round(r * 100)}%</span>{:else}<span class="dim" title={unnamedImprint(s) ? `${s.item}: an imprint, logged by its pet's name. Its breed isn't in the last inventory read or the name, so there's no market price to compare with.` : undefined}>–</span>{/if}</td>
