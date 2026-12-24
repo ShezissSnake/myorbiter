@@ -327,6 +327,6 @@
   .summary { display: flex; align-items: center; flex-wrap: wrap; gap: .5rem 1.2rem; font-size: .86rem; padding: .6rem 0; border-top: 1px solid var(--rule-bright); position: sticky; top: 0; z-index: 3; background: var(--plate); }
   .summary strong { color: var(--platinum); font-family: var(--face-mark); font-size: 1.2rem; margin-right: .2rem; }
   .grow { flex: 1; }
-  .why-failed { flex-basis: 100%; margin: 0; }
+  .why-failed { flex-basis: 100%; order: 10; margin: 0; }
   .planned > p { margin: 0; }
 </style>
