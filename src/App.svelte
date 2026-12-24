@@ -39,7 +39,7 @@
   import { mergeLogged, recordScreen, resolvePicks } from "./lib/core/relicRuns";
   import { dropBuilding, dropCounts, dropRecounted, laterClaims, partialRead, recentDrops, recordRead, sameDrops } from "./lib/core/drops";
   import { drops } from "./lib/drops.svelte";
-  import { heldFor, overListed, saleMedian } from "./lib/core/market";
+  import { heldFor, keepMedian, overListed } from "./lib/core/market";
   import type { Bundle, Live, MissionState } from "./lib/core/types";
   import { keepModelLive } from "./lib/core/modelLive";
   import {
@@ -1008,10 +1008,12 @@
     );
   });
 
-  // Each new sale gets the item's daily median of the day it sold, so Sales compares it with the
-  // market as it was then rather than as it is when you look.
+  // Each new sale gets the daily median of what was sold (its refinement, its rank) of the day it
+  // sold, so Sales compares it with the market as it was then rather than as it is when you look.
+  // Again once warframe.market's item list is in: an item's variants are known from it only.
   $effect(() => {
     const m = bgModel;
+    const index = mkt.index;
     const count = settings.market.sales.length;
     if (!m || !settingsReady || !count) return;
     untrack(() => {
@@ -1019,10 +1021,9 @@
       let changed = false;
       const next = settings.market.sales.map((s) => {
         if (s.median != null || s.at < recent) return s;
-        const v = saleMedian(m, s.item, s.rank);
-        if (v == null) return s;
-        changed = true;
-        return { ...s, median: Math.round(v * 10) / 10 };
+        const kept = keepMedian(m, index, s);
+        if (kept !== s) changed = true;
+        return kept;
       });
       if (changed) settings.market.sales = next;
     });
@@ -1705,7 +1706,7 @@
 
   // Trades logged before MyOrbiter read an arcane's rank (shown as pips in the trade window): once the
   // game log still has the trade, fill the rank in, on the trade and on the sale it made, so the sale
-  // is compared with the maxed price rather than the unranked one.
+  // isn't compared with the unranked price (the median kept with it was that one, and goes).
   function repairRanks(trades: NonNullable<MissionState["trades"]>, session: number | null) {
     const byKey = new Map(trades.map((t) => [tradeKey(session, t), t]));
     const fixes: { name: string; rank: number; at: number }[] = [];
@@ -1726,7 +1727,7 @@
     settings.market.trades = next;
     settings.market.sales = settings.market.sales.map((sale) => {
       const f = sale.rank == null && fixes.find((x) => x.name === sale.item && Math.abs(x.at - sale.at) < 60_000);
-      return f ? { ...sale, rank: f.rank } : sale;
+      return f ? { ...sale, rank: f.rank, median: undefined } : sale;
     });
   }
 
@@ -3389,7 +3390,7 @@
   });
   /** What the foot's More holds, each with its shortcut: Search, Help, Report a bug, Settings, and TennoScope where it runs. */
   const moreItems = $derived.by((): MoreItem[] => [
-    ...(model && !onConsole ? [{ label: "Search", icon: "search", keys: "Ctrl+K", title: "Find anything by name: an item, a prime part, a relic, a mod or arcane you hold (Ctrl+K)", run: () => (showLookup = true) }] : []),
+    ...(model && !onConsole ? [{ label: "Search", icon: "search", keys: "Ctrl+K", title: "Find anything by name: an item, a prime part, a relic, a mod or arcane you hold, or a page (Ctrl+K)", run: () => (showLookup = true) }] : []),
     { label: "Help", icon: "guide", keys: "F1", title: "The Guide: how to use MyOrbiter (F1)", on: settings.tab === "guide", run: () => (setupShown ? openFromSetup("guide") : (settings.tab = "guide")) },
     { label: "Report a bug", icon: "bug", keys: "Shift+F1", title: "Report a bug: say what went wrong, then open it as an issue on GitHub or copy it. MyOrbiter sends nothing itself (Shift+F1)", run: () => bugReport.show() },
     { label: "Settings", icon: "settings", keys: "Ctrl+,", title: "Settings (Ctrl+,)", run: () => (showSettings = true) },

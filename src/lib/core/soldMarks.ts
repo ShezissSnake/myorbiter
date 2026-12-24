@@ -124,13 +124,14 @@ export interface SoldListing {
  * copies logged but not marked (warframe.market refused, no listing was a sure match, or the
  * listing held fewer), with the listing it tried while that listing still holds them (none when
  * no listing was a sure match, or the marking closed it), and the refinement the line names.
+ * `variant`: the refinement sold, kept on the sale (TradeSale's `variant`).
  * `unclear`: nothing came back to say whether the marking went through (soldFailure "unclear",
  * or MyOrbiter may stop before the answer): the listing's copies as it went, and when. Kept on
  * the copies not marked only when the listing is known; "that sale" then reads it again first.
  * `pending`: the marking is still on its way (markTrades writes this before it sends).
  */
-export function tradeLineSale(o: { at: number; name: string; rank: number | null; subtype: string | null; left: number; platinumEach: number; key: string; order: { id: string } | null; marked: number; now: number; unclear?: { from: number; at: number }; pending?: boolean }): Sale {
-  const sale: Sale = { at: o.at, item: o.name, rank: o.rank, quantity: o.left, platinum: o.platinumEach, trade: o.key };
+export function tradeLineSale(o: { at: number; name: string; rank: number | null; subtype: string | null; variant?: string; left: number; platinumEach: number; key: string; order: { id: string } | null; marked: number; now: number; unclear?: { from: number; at: number }; pending?: boolean }): Sale {
+  const sale: Sale = { at: o.at, item: o.name, rank: o.rank, quantity: o.left, platinum: o.platinumEach, ...(o.variant ? { subtype: o.variant } : {}), trade: o.key };
   if (o.order && o.marked > 0) sale.lowered = { listing: o.order.id, count: o.marked, at: o.now };
   const short = o.left - o.marked;
   const listing = o.marked > 0 ? null : (o.order?.id ?? null);

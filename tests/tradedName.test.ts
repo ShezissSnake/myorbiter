@@ -2,9 +2,10 @@
 // a sale is compared with, by that name. Made-up prices.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import { isVeiledRiven, tradedName } from "../src/lib/core/tradedName";
-import { saleMedian } from "../src/lib/core/market";
+import { indexItems, saleMedian, type MarketItem } from "../src/lib/core/market";
+import { buildModel } from "../src/lib/core/model";
+import type { Bundle } from "../src/lib/core/types";
 
 test("a veiled riven gets the market's (Veiled); nothing else is renamed", () => {
   for (const k of ["Archgun", "Companion Weapon", "Kitgun", "Melee", "Pistol", "Rifle", "Shotgun", "Zaw"]) {
@@ -21,17 +22,16 @@ test("a veiled riven gets the market's (Veiled); nothing else is renamed", () =>
   }
 });
 
-test("a sale logged under the short name has the veiled riven's median; a ranked copy the maxed one", () => {
-  const prices: Record<string, number> = { "Rifle Riven Mod (Veiled)": 28, "Condition Overload": 9 };
-  const maxed: Record<string, number> = { "Condition Overload": 40 };
-  const m = { price: (n: string) => prices[n] ?? null, priceMax: (n: string) => maxed[n] ?? null } as Parameters<typeof saleMedian>[0];
-  assert.equal(saleMedian(m, "Rifle Riven Mod", 0), 28);
-  assert.equal(saleMedian(m, "Rifle Riven Mod", null), 28);
-  assert.equal(saleMedian(m, "Rifle Riven Mod (Veiled)", null), 28);
-  assert.equal(saleMedian(m, "Rifle Riven Mod", 3), null, "not known which riven: no price");
-  assert.equal(saleMedian(m, "Condition Overload", 0), 9);
-  assert.equal(saleMedian(m, "Condition Overload", 5), 40);
-  // The median kept with each new sale and the one Sales shows are this one.
-  assert.match(readFileSync("src/App.svelte", "utf8"), /saleMedian\(m, s\.item, s\.rank\)/);
-  assert.match(readFileSync("src/lib/tabs/Sales.svelte", "utf8"), /s\.median \?\? saleMedian\(model, itemOf\(s\), s\.rank\)/);
+test("a sale logged under the short name has the veiled riven's median; a maxed copy the maxed one", () => {
+  const m = buildModel({ observed_at: null, inventory: [], relics: [], catalog: [{ uniqueName: "/C/CO", name: "Condition Overload", maxRank: 5 }], prices: { prices: { "Rifle Riven Mod (Veiled)": 28, "Condition Overload": 9 }, max_rank_prices: { "Condition Overload": 40 } } } as unknown as Bundle);
+  const veiled = { id: "r", slug: "r", gameRef: null, name: "Rifle Riven Mod (Veiled)", maxRank: null, subtypes: ["unrevealed", "revealed"], tags: ["mod", "riven_mod"] } as MarketItem;
+  for (const index of [indexItems([veiled]), indexItems([])]) {
+    const of = (item: string, rank: number | null) => saleMedian(m, index, { item, rank });
+    assert.equal(of("Rifle Riven Mod", 0), 28);
+    assert.equal(of("Rifle Riven Mod", null), 28);
+    assert.equal(of("Rifle Riven Mod (Veiled)", null), 28);
+    assert.equal(of("Rifle Riven Mod", 3), null, "not known which riven: no price");
+    assert.equal(of("Condition Overload", 0), 9);
+    assert.equal(of("Condition Overload", 5), 40);
+  }
 });
