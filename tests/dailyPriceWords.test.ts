@@ -6,7 +6,7 @@ import { readFileSync } from "node:fs";
 
 const src = (p: string) => readFileSync(p, "utf8");
 const PAGES = ["Inventory", "Parts", "Sets", "Mods", "Arcanes", "Foundry", "Mastery", "Planner", "Stats", "Sales", "Market", "InMission", "Guide"].map((n) => `src/lib/tabs/${n}.svelte`);
-const SHARED = ["src/lib/ItemDetails.svelte", "src/lib/HoverCard.svelte", "src/lib/ui/UpgradeDetail.svelte", "src/lib/ui/PlatMastery.svelte", "src/lib/ui/BuyDialog.svelte"];
+const SHARED = ["src/lib/ItemDetails.svelte", "src/lib/HoverCard.svelte", "src/lib/ui/UpgradeDetail.svelte", "src/lib/ui/PlatMastery.svelte", "src/lib/ui/BuyDialog.svelte", "src/lib/core/buildNeeds.ts"];
 const HELP = ["collection", "collection-b", "panels", "stats", "progress"].map((n) => `src/lib/help/${n}.ts`);
 
 test("no page calls the daily price a median, or what an item sold for", () => {
