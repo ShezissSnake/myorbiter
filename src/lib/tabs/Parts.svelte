@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { dailyPriceTitle } from "../core/dailyPrice";
   import HelpMark from "../ui/HelpMark.svelte";
   import { links, openUrl } from "../links.svelte";
   import Opening from "../ui/Opening.svelte";
@@ -214,7 +215,7 @@
   {@const src = partRelics(model, r.name)}
   <div class="figs">
     <span title="Copies you hold"><span class="register">Held</span><b class="mark">{r.quantity}</b></span>
-    <span title="Daily median on warframe.market"><span class="register">Price</span><P v={r.price} /></span>
+    <span title={dailyPriceTitle(model, r.name)}><span class="register">Price</span><P v={r.price} /></span>
     <span title="What a Ducat Kiosk gives for one"><span class="register">Ducats</span><P v={r.ducats} d /></span>
     <span title="Copies that turned up in your inventory in the last 30 days, from relics or anything else; trades left out"><span class="register">Got (30d)</span><b>{drops.recent.get(r.name) ?? 0}</b></span>
     {#if r.tradesPerDay != null}<span title="How many sell on warframe.market in a day, on average"><span class="register">Sold/day</span><b>{soldPerDay(r.tradesPerDay)}</b></span>{/if}
@@ -243,10 +244,10 @@
 <div class="page"><div class="page-inner">
   <PageHead help={{ band: "parts.band", hero: "parts.showcase" }} title="Prime parts" brief="Each prime part's best use." blurb="Every prime part you hold and its best use: keep, save for its set, sell, sell as a set, or sell for ducats.">
     {#snippet hero()}
-      <Showcase items={exhibits} caption={shelf.mode === "held" ? "Nothing to sell: your dearest parts" : "Your most valuable parts to sell"} note={shelf.mode === "held" ? "Each, at the daily median · click one for its details" : "By Worth selling · click one for its details"} empty={emptyText("No prime parts yet: they turn up here from your relics once MyOrbiter has read your inventory (press Sync).", offFull)} {why} />
+      <Showcase items={exhibits} caption={shelf.mode === "held" ? "Nothing to sell: your dearest parts" : "Your most valuable parts to sell"} note={shelf.mode === "held" ? "Each, at the daily price · click one for its details" : "By Worth selling · click one for its details"} empty={emptyText("No prime parts yet: they turn up here from your relics once MyOrbiter has read your inventory (press Sync).", offFull)} {why} />
     {/snippet}
     {#snippet band()}
-      <Stat label="Worth selling" note={`${plural(selling.reduce((n, x) => n + x.copies, 0), "part")} · daily median, no more of each than sells in a month`} title="Worth selling: your spare parts best sold for platinum (Best as Sell, and the loose copies of a part marked Set), at the daily median, no more of each than the market sells in a month. Copies that go out inside a whole set are left out (sell the set, on Sets), as are the ones better sold for ducats or not worth a trade. Counted the same way on Mods, Arcanes and Home"><PTick v={model.hasPrices ? asPlat : null} /></Stat>
+      <Stat label="Worth selling" note={`${plural(selling.reduce((n, x) => n + x.copies, 0), "part")} · daily price, no more of each than sells in a month`} title="Worth selling: your spare parts best sold for platinum (Best as Sell, and the loose copies of a part marked Set), at the daily price (what things sold for, or what sellers ask when few sold), no more of each than the market sells in a month. Copies that go out inside a whole set are left out (sell the set, on Sets), as are the ones better sold for ducats or not worth a trade. Counted the same way on Mods, Arcanes and Home"><PTick v={model.hasPrices ? asPlat : null} /></Stat>
       <Stat label="Spares for ducats" tone="gold" note={!model.hasPrices ? "No prices yet to tell which" : `${plural(toBaro.reduce((n, x) => n + x.copies, 0), "part")}, better traded in${unpriced ? ` · ${unpriced} more with no known price` : ""}`}><PTick v={model.hasPrices ? asDucats : null} d /></Stat>
       <Stat keep label="Ducats held" tone="gold" note={baro ? (baroHere ? `Baro is here · leaves in ${until(baro.expiry)}` : `Baro arrives in ${until(baro.activation)}`) : "Baro's schedule unavailable"}><PTick v={heldDucats} d /></Stat>
     {/snippet}
@@ -296,10 +297,10 @@
   <section class="dbuy" id="ducat-buys">
     <header>
       <div class="hmark"><h2 class="register lead">Ducats for less</h2><HelpMark part="parts.ducats-for-less" /></div>
-      <span class="dim small" title="Gold is judged against your exact rate, not the rounded figures shown">{baro ? (baroHere ? `Baro is here: leaves in ${until(baro.expiry)}` : `Baro arrives in ${until(baro.activation)}`) : ""}{baro ? " · " : ""}parts that sell daily, most ducats per platinum at the daily median. Gold: at or above your rate, about {Math.round(10 / advice.platPerDucat) / 10} ducats a platinum.</span>
+      <span class="dim small" title="Gold is judged against your exact rate, not the rounded figures shown">{baro ? (baroHere ? `Baro is here: leaves in ${until(baro.expiry)}` : `Baro arrives in ${until(baro.activation)}`) : ""}{baro ? " · " : ""}parts that sell daily, most ducats per platinum at the daily price. Gold: at or above your rate, about {Math.round(10 / advice.platPerDucat) / 10} ducats a platinum.</span>
     </header>
     <table class="dt">
-      <thead><tr><th>Part</th><th class="r">Ducats</th><th class="r">Price</th><th class="r" title="Ducats per platinum at the daily median">Per plat</th><th class="r" title="How many sell a day on warframe.market">Sold/day</th><th></th></tr></thead>
+      <thead><tr><th>Part</th><th class="r">Ducats</th><th class="r">Price</th><th class="r" title="Ducats per platinum at the daily price">Per plat</th><th class="r" title="How many sell a day on warframe.market">Sold/day</th><th></th></tr></thead>
       <tbody>
         {#each buys as b (b.name)}
           <tr>

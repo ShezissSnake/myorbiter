@@ -684,7 +684,7 @@ function soldItem(m: SalePrices, idx: MarketIndex, s: SoldCopy): Pick<MarketItem
 }
 
 /**
- * The daily median a sale is compared with: that of the refinement and the rank sold, as the
+ * The daily price a sale is compared with: that of the refinement and the rank sold, as the
  * listings are priced (referencePrice). Null when there is none: a relic whose refinement wasn't
  * logged or has no price, a copy between unranked and maxed, a maxed one with no maxed price, a
  * rank with no maximum known, another variant than the one the daily prices are for or one that
@@ -731,12 +731,12 @@ export function noMedianWhy(m: SalePrices, idx: MarketIndex, s: SoldCopy): strin
   const it = soldItem(m, idx, s);
   if (it.tags?.includes("relic") && !s.subtype) return "Its refinement wasn't logged, so there's no price to compare with.";
   if (variantUnknown(it, s)) return `It comes in variants (${it.subtypes!.join(", ")}), and which one sold wasn't logged, so there's no price to compare with.`;
-  if ((s.rank ?? 0) > 0 && it.maxRank != null && s.rank! < it.maxRank) return `Rank ${s.rank} of ${it.maxRank}: only unranked and maxed copies have a daily median.`;
-  if (isSculpture(it) && s.stars) return "The daily median is for an empty one, and this one had stars in.";
-  if (isSculpture(it) && s.stars == null) return "The daily median is for an empty one, and whether this one had stars in it wasn't logged.";
-  if ((s.rank ?? 0) > 0 && s.median != null && s.medianRank !== s.rank) return "The median an older version kept with it may be the unranked one's, so it isn't shown.";
-  if (s.subtype) return `No daily median for ${/^[aeiou]/i.test(s.subtype) ? "an" : "a"} ${s.subtype} one.`;
-  return "No daily median known for it.";
+  if ((s.rank ?? 0) > 0 && it.maxRank != null && s.rank! < it.maxRank) return `Rank ${s.rank} of ${it.maxRank}: only unranked and maxed copies have a daily price.`;
+  if (isSculpture(it) && s.stars) return "The daily price is for an empty one, and this one had stars in.";
+  if (isSculpture(it) && s.stars == null) return "The daily price is for an empty one, and whether this one had stars in it wasn't logged.";
+  if ((s.rank ?? 0) > 0 && s.median != null && s.medianRank !== s.rank) return "The daily price an older version kept with it may be the unranked one's, so it isn't shown.";
+  if (s.subtype) return `No daily price for ${/^[aeiou]/i.test(s.subtype) ? "an" : "a"} ${s.subtype} one.`;
+  return "No daily price known for it.";
 }
 
 /** A sale for less than this share of its median is marked "under". */

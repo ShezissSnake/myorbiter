@@ -85,7 +85,7 @@ export interface BaroFlip {
   unique: string;
   ducats: number;
   credits: number | null;
-  /** What it sells for (warframe.market's daily median). */
+  /** What it sells for (warframe.market's daily price). */
   price: number;
   /** Platinum per ducat, two decimals. */
   perDucat: number;

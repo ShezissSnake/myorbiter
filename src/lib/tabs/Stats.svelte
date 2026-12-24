@@ -68,7 +68,7 @@
   const signed = (v: number) => `${v > 0 ? "+" : v < 0 ? "−" : "±"}${Math.abs(Math.round(v)).toLocaleString("en")}`;
   const day = (t: number) => new Date(t).toLocaleDateString(undefined, { day: "numeric", month: "short" });
   const tape = $derived<Tick[]>([
-    { key: "worth", label: "Inventory value", value: last ? Math.round(last.worth) : null, plat: true, title: "Inventory value: every copy you hold at the daily median (Market value), at the last inventory read" },
+    { key: "worth", label: "Inventory value", value: last ? Math.round(last.worth) : null, plat: true, title: "Inventory value: every copy you hold at the daily price (what things sold for, or what sellers ask when few sold; Market value on Inventory), at the last inventory read" },
     { key: "change", label: "Change", value: last && prev ? Math.round(last.worth - prev.worth) : null, text: last && prev ? signed(last.worth - prev.worth) : "–", plat: !!(last && prev), sub: prev ? `since ${day(prev.at)}` : "shows after the next read", tone: last && prev && last.worth < prev.worth ? "dim" : undefined, title: last && prev ? `Change in inventory value between the read of ${day(prev.at)} and the last one, ${day(last.at)}` : "Change in inventory value: shows from the next inventory read" },
     { key: "liquid", label: "Quick-sale value", value: last ? Math.round(last.liquid) : null, plat: true, sub: last && prev ? signed(last.liquid - prev.liquid) : undefined, title: "Quick-sale value: everything you hold of what trades daily, kept copies too, no more of each than the market sells in a month, at the last read (beside it, the change since the read before)" },
     { key: "read", label: "Last read", value: last?.at ?? null, text: last ? day(last.at) : "none yet", still: true, tone: "dim", title: last ? `The last inventory read MyOrbiter worked these out at: ${new Date(last.at).toLocaleString()}` : emptyText("No inventory read yet: press Sync while Warframe is running", offFull) },
@@ -179,7 +179,7 @@
 
   <div class="bar"><Seg bind:value={span} label="Span" options={[{ v: "30", label: "30 days", title: "Figures, charts and trades from the last 30 days" }, { v: "90", label: "90 days", title: "Figures, charts and trades from the last 90 days" }, { v: "all", label: "All", title: "Everything MyOrbiter has logged" }]} /><HelpMark part="stats.span" /></div>
 
-  <div title="Worked out as Inventory does, at each inventory read. Market value: every copy at the daily median. Quick-sale value: everything you hold of what trades daily, kept copies too, no more of each than the market sells in a month. The figures by the title are from the last read">
+  <div title="Worked out as Inventory does, at each inventory read. Market value: every copy at the daily price (what things sold for, or what sellers ask when few sold). Quick-sale value: everything you hold of what trades daily, kept copies too, no more of each than the market sells in a month. The figures by the title are from the last read">
     <TimeChart single={hist.length === 1 ? "" : undefined} title={lastRead ? `Inventory value · at last read, ${new Date(lastRead).toLocaleDateString(undefined, { day: "numeric", month: "short" })}` : "Inventory value"} {at} series={[{ label: "Market value", color: "var(--chart-plat)", values: hist.map((p) => p.worth) }, { label: "Quick-sale value", color: GOLD, values: hist.map((p) => p.liquid) }]} height={190} />
   </div>
 

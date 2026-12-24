@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { DAILY_PRICE } from "../core/dailyPrice";
   import HelpMark from "./HelpMark.svelte";
   import { scrim } from "./scrim";
   // The "Post a buy order" form, over whatever page you're on: for a part or item you're after,
@@ -33,7 +34,8 @@
   const bookFailed = $derived(!!d && !d.loading && !!mkt.buyError);
   /** Read, but nobody is buying or selling it and it hasn't sold lately. */
   const bookEmpty = $derived(!!d && !d.loading && !mkt.buyError && d.topBuy == null && d.cheapestSell == null && d.median == null);
-  /** Sold for: the last 30 days' median, or the price the card showed when there isn't one. */
+  /** The last 30 days' median, or the daily price the card showed when there isn't one: only the first is what it sold for. */
+  const SHOWN = `${DAILY_PRICE}. The page you came from showed it`;
   const soldFor = $derived(d ? (d.median ?? d.known ?? null) : null);
   // Paying the cheapest seller's price or more: just buy from them.
   const overSeller = $derived(!!d && d.platinum != null && d.cheapestSell != null && d.platinum >= d.cheapestSell);
@@ -142,16 +144,16 @@
             {:else if bookFailed || bookEmpty}
               <span class="warn">{bookFailed ? "Couldn't read the order book" : "Nobody is buying or selling it right now"}: set the price yourself.</span>
               {#if d.historyUnread}<span class="warn">Couldn't read the price history</span>{/if}
-              {#if soldFor != null}<span title={d.median == null ? "The price the page you came from showed for it" : "What it sold for over the last 30 days (median)"}>Sold for <P v={Math.round(soldFor)} /></span>{/if}
+              {#if soldFor != null}<span title={d.median == null ? SHOWN : "What it sold for over the last 30 days (median)"}>{d.median == null ? "Daily price" : "Sold for"} <P v={Math.round(soldFor)} /></span>{/if}
             {:else}
               <span title="The highest buy order from someone you can trade with">Best buyer <P v={d.topBuy} /></span>
               <span title="The cheapest seller you can trade with, online now">Cheapest seller <P v={d.cheapestSell} /></span>
               <!-- A history that couldn't be read isn't one with no sales: it says so, and the card's price stays only that. -->
               {#if d.historyUnread}
                 <span class="warn">Couldn't read the price history</span>
-                {#if soldFor != null}<span title="The price the page you came from showed for it">Sold for <P v={Math.round(soldFor)} /></span>{/if}
+                {#if soldFor != null}<span title={SHOWN}>Daily price <P v={Math.round(soldFor)} /></span>{/if}
               {:else}
-                <span title={d.median == null && d.known != null ? "No sales on record for the last 30 days: the price the page you came from showed" : "What it sold for over the last 30 days (median), so it can differ from the daily price elsewhere"}>Sold for <P v={soldFor == null ? null : Math.round(soldFor)} /></span>
+                <span title={d.median == null && d.known != null ? `Fewer than two sales on record for the last 30 days. ${SHOWN}` : "What it sold for over the last 30 days (median), so it can differ from the daily price elsewhere"}>{d.median == null && d.known != null ? "Daily price" : "Sold for"} <P v={soldFor == null ? null : Math.round(soldFor)} /></span>
               {/if}
             {/if}
           </div>

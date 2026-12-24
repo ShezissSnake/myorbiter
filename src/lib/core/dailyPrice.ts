@@ -16,8 +16,10 @@ export type PriceIs = "sold" | "asked" | "either";
 export const priceIs = (m: Pick<Model, "priceIs">, name: string): PriceIs => m.priceIs(name);
 
 /** The tooltip beside an item's daily price: what that price is. */
-export function dailyPriceTitle(m: Pick<Model, "priceIs">, name: string): string {
+export function dailyPriceTitle(m: Pick<Model, "price" | "priceIs">, name: string): string {
   const is = priceIs(m, name);
+  // No price to say anything of: only what the figure would be.
+  if (is === "asked" && m.price(name) == null) return DAILY_PRICE;
   if (is === "sold") return "What it sold for lately on warframe.market";
   return is === "asked" ? "The daily price on warframe.market: what sellers ask, as none or too few sold that day" : DAILY_PRICE;
 }

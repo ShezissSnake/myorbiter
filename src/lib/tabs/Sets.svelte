@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { DAILY_PRICE, dailyPriceTitle } from "../core/dailyPrice";
   import HelpMark from "../ui/HelpMark.svelte";
   import { links, openUrl } from "../links.svelte";
   import Opening from "../ui/Opening.svelte";
@@ -72,7 +73,7 @@
   // How easy each is to finish from relics: the odds your relics give every missing part, and about how many cracks it takes.
   const eases = $derived(mode === "save" ? new Map([...saves].map(([u, s]) => [u, finishEase(model, s.missing)])) : new Map<string, ReturnType<typeof finishEase>>());
   const easeOf = (r: SetRow) => eases.get(r.unique) ?? { odds: 0, cracks: null };
-  /** Buying the parts still missing instead of farming them, at their daily median. */
+  /** Buying the parts still missing instead of farming them, at their daily price. */
   const buyRest = (r: SetRow) => {
     let n = 0;
     for (const x of saveOf(r).missing) {
@@ -231,7 +232,7 @@
         <dt class="register" title="What the set sells for over its parts sold one by one">More</dt><dd><span class="gain pos">+{premium(r)}p</span> <span class="dim small">as a set</span></dd>
       </dl>
     {:else if mode === "sell"}
-      <div class="line sp" title="What a set sells for: daily median on warframe.market"><span class="pbig"><P v={r.setPrice} big /></span><span class="dim small">a set</span></div>
+      <div class="line sp" title={dailyPriceTitle(model, `${r.name} Set`)}><span class="pbig"><P v={r.setPrice} big /></span><span class="dim small">a set</span></div>
       <div class="line"><b class="mark n">×{sellableOf(r)}</b><span class="dim small">to sell{#if r.keptForBuild && keepOne} · {r.completeSets - r.sellable} kept to build{/if}</span></div>
     {:else}
       {@const g = completeGain(r)}
@@ -277,7 +278,7 @@
       <Stat label="More as sets" tone={savedPremium ? "gold" : "dim"} note="Over selling those parts one by one"><PTick v={savedPremium} /></Stat>
     {:else if mode === "sell"}
       <Stat label="Sets to sell" note={!keepOne ? "Every complete set, none kept back" : keptBack ? `${keptBack} more kept back to build and master` : "Nothing kept back to build"}><Count value={totalSets} /></Stat>
-      <Stat label="At set price" note="warframe.market daily median"><PTick v={totalPlat} /></Stat>
+      <Stat label="At set price" note="warframe.market daily price" title={`Each set at its daily price. ${DAILY_PRICE}`}><PTick v={totalPlat} /></Stat>
     {:else}
       <Stat label="Sets 1–2 parts away" note="Missing one or two parts"><Count value={rows.length} /></Stat>
       <Stat label="Worth finishing" tone={worthFinishing ? "gold" : "dim"} note="Earn more as a set than sold loose"><Count value={worthFinishing} /></Stat>

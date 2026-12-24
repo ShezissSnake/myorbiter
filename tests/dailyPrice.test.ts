@@ -37,5 +37,6 @@ test("the words for each", () => {
   assert.match(DAILY_PRICE, /what it sold for, or what sellers ask when few sold/);
   assert.equal(dailyPriceTitle(m, "Sold"), "The daily price on warframe.market: what it sold for, or what sellers ask when few sold");
   assert.equal(dailyPriceTitle(m, "Asked"), "The daily price on warframe.market: what sellers ask, as none or too few sold that day");
+  assert.equal(dailyPriceTitle(m, "No Price Known"), DAILY_PRICE, "nothing is said of sellers for a price that isn't there");
   assert.equal(dailyPriceTitle(m, "Axi A1 Relic"), "What it sold for lately on warframe.market");
 });

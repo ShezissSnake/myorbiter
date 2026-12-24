@@ -353,7 +353,7 @@ export interface Sale {
   subtype?: string;
   /** An Ayatan sculpture's: whether it had stars in, as the listing it sold from says. Absent: not known, or not a sculpture. */
   stars?: boolean;
-  /** The daily median of what was sold, when it sold (recorded within a day or two of the sale), for "vs market". Read with core/market.ts › saleMarket: older versions kept another refinement's or rank's. */
+  /** The daily price (core/dailyPrice.ts) of what was sold, when it sold (recorded within a day or two of the sale), for "vs market". Read with core/market.ts › saleMarket: older versions kept another refinement's or rank's. */
   median?: number;
   /** The rank `median` is for, on a sale of a ranked copy. Absent on older sales: it may be another rank's. */
   medianRank?: number;
@@ -436,7 +436,7 @@ export interface GameState {
 }
 export interface ValuePoint {
   at: number;
-  /** Everything tradable at the daily median. */
+  /** Everything tradable at the daily price. */
   worth: number;
   /** Only what trades at least once a day. */
   liquid: number;
