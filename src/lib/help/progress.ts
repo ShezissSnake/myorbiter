@@ -227,44 +227,40 @@ const BUILDS: Walkthrough = {
   ],
   pages: [
     {
-      title: "Pick something to build",
+      title: "Your builds, or pick something",
       lines: [
-        "Find anything that takes mods: a warframe, weapon, companion, archwing… Yours come first.",
-        "Your most built: items you saved most builds for; before any, your most invested gear.",
-        "Also often built: the next few, by the same count.",
-        "On an item, New build at the top right opens an empty build for it.",
+        "Find anything that takes mods: a warframe, weapon, companion… Yours come first.",
+        "Your builds: what each one misses; amber Endo is more than you hold.",
+        "New build, beside them, asks what for and opens it empty.",
+        "Each kind: how many things take a build; click one to list them.",
       ],
       shot: {
         open: "builds",
-        // The picker opens its list when it takes the focus: closed, so it covers nothing.
-        steps: [{ press: "Escape" }],
-        part: `.pane.shown .hero.helped, ${holder("builds.most-built")}, .pane.shown .landing > .row:has(ul.cards)`,
+        // Browse by kind is under Your builds on the pictures' width: a taller window.
+        part: ".pane.shown .hero.helped, .pane.shown .landing section[aria-label='Your builds'], .pane.shown .landing section[aria-label='Browse by kind']",
         marks: [
           { at: ".pane.shown .hero.helped .picker input", is: "n", n: 1, from: "corner" },
-          { at: ".pane.shown .landing ul.cards > li:first-child", is: "n", n: 2, from: "corner" },
-          { at: ".pane.shown .landing section[aria-label='Also often built']", is: "n", n: 3, from: "corner" },
+          { at: ".pane.shown .landing section[aria-label='Your builds'] tbody:first-of-type tr.grp", is: "n", n: 2, from: "corner" },
+          { at: ".pane.shown .landing section[aria-label='Your builds'] button.newb", is: "n", n: 3, from: "corner" },
+          { at: ".pane.shown .landing section[aria-label='Browse by kind'] ul.kinds", is: "n", n: 4, from: "corner" },
         ],
+        size: [1280, 1400],
       },
     },
     {
-      title: "Your builds, or browse by kind",
+      title: "Your most built",
       lines: [
-        "Your builds: every build you made or saved, by item, and what each misses.",
-        "To rank: the Endo its mods take, amber past what you hold.",
-        "New build, beside them, asks what for and opens it empty.",
-        "Each kind: how many things take a build; click one to list them to pick from.",
+        "Your most built: the items you saved most builds for.",
+        "Also often built: the next few, by the same count.",
+        "With no builds: your gear by Forma once it's read, else by name.",
+        "On an item, New build at the top right opens an empty build.",
       ],
       shot: {
         open: "builds",
-        steps: [{ press: "Escape" }],
-        // Your builds and Browse by kind, which stacks under it on the pictures' width: a taller window.
-        part: ".pane.shown .landing section[aria-label='Your builds'], .pane.shown .landing section[aria-label='Browse by kind']",
+        part: `${holder("builds.most-built")}, .pane.shown .landing > .row:has(ul.cards)`,
         marks: [
-          { at: ".pane.shown .landing section[aria-label='Your builds'] tbody:first-of-type tr.grp", is: "n", n: 1, from: "corner" },
-          // The first figure past the Endo held (amber), marked from above: the item's row has none there.
-          { at: ".pane.shown .landing section[aria-label='Your builds'] span.endo.over", is: "n", n: 2, from: "top" },
-          { at: ".pane.shown .landing section[aria-label='Your builds'] button.newb", is: "n", n: 3, from: "corner" },
-          { at: ".pane.shown .landing section[aria-label='Browse by kind'] ul.kinds", is: "n", n: 4, from: "corner" },
+          { at: ".pane.shown .landing ul.cards > li:first-child", is: "n", n: 1, from: "corner" },
+          { at: ".pane.shown .landing section[aria-label='Also often built']", is: "n", n: 2, from: "corner" },
         ],
         size: [1280, 1400],
       },
@@ -330,10 +326,10 @@ const BUILDS: Walkthrough = {
   good: { text: "MyOrbiter never contacts Overframe. Nox's Frame is read only when you open an item or one of its builds; turn it off in Settings, Builds." },
   covers: {
     "builds.arsenal": 1,
-    "builds.most-built": 1,
-    "builds.also-built": 1,
-    "builds.browse-kinds": 2,
-    "builds.yours": 2,
+    "builds.most-built": 2,
+    "builds.also-built": 2,
+    "builds.browse-kinds": 1,
+    "builds.yours": 1,
     "builds.tier-bar": 3,
     "builds.tags": 3,
     "builds.saved-links": 5,
