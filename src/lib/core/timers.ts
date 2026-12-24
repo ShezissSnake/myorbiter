@@ -75,10 +75,12 @@ export const TIERS = ["Lith", "Meso", "Neo", "Axi", "Requiem", "Omnia"] as const
 export type FissureKind = "normal" | "steel" | "storm";
 export const KIND_LABEL: Record<FissureKind, string> = { normal: "Normal", steel: "Steel Path", storm: "Void Storm" };
 const KIND_ORDER: FissureKind[] = ["normal", "steel", "storm"];
+const onlyStorms = (kinds: FissureKind[]) => kinds.length === 1 && kinds[0] === "storm";
 
 /**
  * A fissure alert: each list holds the choices it accepts, any one of them; an empty list is any.
- * No kinds ticked is normal or Steel Path: Void Storms (Railjack) only when ticked.
+ * No kinds ticked is normal or Steel Path: Void Storms (Railjack) only when ticked, or on a
+ * Proxima place, which has nothing else.
  */
 export interface FissureRule {
   id: string;
@@ -87,7 +89,7 @@ export interface FissureRule {
   tiers: string[];
   /** Mission types ("Mobile Defense"). */
   missions: string[];
-  /** Planets ("Jupiter"), matched against the node's "(Planet)". */
+  /** Planets ("Jupiter"), matched against the node's "(Planet)", and Proxima places ("Earth Proxima"): the Void Storms there, whatever kinds are ticked. */
   planets: string[];
 }
 
@@ -100,15 +102,41 @@ export const missionName = (m: string) => (m === "Extermination" ? "Exterminate"
 
 export const planetOf = (node: string) => node.match(/\(([^)]+)\)\s*$/)?.[1] ?? "";
 
+const PROXIMA = " Proxima";
+const isProxima = (place: string) => place.endsWith(PROXIMA);
+const barePlanet = (place: string) => (isProxima(place) ? place.slice(0, -PROXIMA.length) : place);
+
+/**
+ * A planet by the list's name. The Veil has only its Proxima, and the list once offered both names
+ * for it: an alert saved with "Veil" is read as the Veil Proxima's (the saved settings themselves
+ * are left as they are).
+ */
+export const planetName = (p: string) => (p === "Veil" ? `Veil${PROXIMA}` : p);
+
+/**
+ * Where a fissure is, by the list's name. A Void Storm is on a Proxima place, though its node gives
+ * the planet alone ("Bendar Cluster (Earth)"; "(Earth Proxima)" is read the same).
+ */
+function placeOf(f: Fissure): string {
+  const planet = barePlanet(planetOf(f.node));
+  return f.isStorm && planet ? planet + PROXIMA : planet;
+}
+
+const PLANETS = ["Mercury", "Venus", "Earth", "Lua", "Mars", "Phobos", "Deimos", "Ceres", "Jupiter", "Europa", "Saturn", "Uranus", "Neptune", "Pluto", "Sedna", "Eris", "Void", "Kuva Fortress", "Zariman", "Veil Proxima", "Earth Proxima", "Venus Proxima", "Saturn Proxima", "Neptune Proxima", "Pluto Proxima"];
+
+/** The places the fissure alert form offers: the known ones, then any other a fissure is open on now. */
+export const planetChoices = (fs: Fissure[] | null) => [...new Set([...PLANETS, ...(fs ?? []).map(placeOf).filter(Boolean)])];
+
 const kindOf = (f: Fissure): FissureKind => (f.isStorm ? "storm" : f.isHard ? "steel" : "normal");
 
 export function ruleMatches(r: FissureRule, f: Fissure): boolean {
-  const kind = kindOf(f);
-  if (r.kinds.length ? !r.kinds.includes(kind) : kind === "storm") return false;
   if (r.tiers.length && !r.tiers.includes(f.tier)) return false;
   if (r.missions.length && !r.missions.some((m) => missionName(m) === missionName(f.missionType))) return false;
-  if (r.planets.length && !r.planets.includes(planetOf(f.node))) return false;
-  return true;
+  // A Proxima place asks for its Void Storms by itself; the kinds are for the other places.
+  if (f.isStorm && r.planets.some((p) => planetName(p) === placeOf(f))) return true;
+  const kind = kindOf(f);
+  if (r.kinds.length ? !r.kinds.includes(kind) : kind === "storm") return false;
+  return !r.planets.length || r.planets.includes(barePlanet(planetOf(f.node)));
 }
 
 /** "Axi or Neo", "Lith, Meso or Neo". */
@@ -117,26 +145,36 @@ const either = (xs: string[]) => (xs.length < 2 ? (xs[0] ?? "") : `${xs.slice(0,
 /**
  * An alert as words: "Steel Path Axi fissure", "Lith Defense or Mobile Defense on Sedna", "Any
  * fissure". No kind ticked (Normal or Steel Path) says no kind; all three name all three, so the
- * two alerts never read the same.
+ * two alerts never read the same. Proxima places beside planets are named apart, as their kind is
+ * always Void Storm: "Any fissure on Sedna, or Void Storm fissure on Earth Proxima".
  */
 export function ruleLabel(r: FissureRule): string {
+  const planets = [...new Set(r.planets.map(planetName))];
+  const proxima = planets.filter(isProxima);
+  if (proxima.length && proxima.length < planets.length && !onlyStorms(r.kinds)) {
+    return `${ruleLabel({ ...r, planets: planets.filter((p) => !isProxima(p)) })}, or ${ruleLabel({ ...r, kinds: ["storm"], planets: proxima })}`;
+  }
   const rest = [either(r.tiers), either(r.missions.map(missionName))].filter(Boolean).join(" ");
   const kinds = r.kinds.length === 3 && !rest ? "" : either(KIND_ORDER.filter((k) => r.kinds.includes(k)).map((k) => KIND_LABEL[k]));
   const what = [kinds, rest].filter(Boolean).join(" ");
   const kind = r.kinds.length === 3 && !what ? "Any fissure or Void Storm" : !what ? "Any fissure" : r.missions.length ? what : `${what} fissure`;
-  return r.planets.length ? `${kind} on ${either(r.planets)}` : kind;
+  return planets.length ? `${kind} on ${either(planets)}` : kind;
 }
 
 const same = (a: string[], b: string[]) => a.length === b.length && [...a].sort().join("|") === [...b].sort().join("|");
 /** Two alerts for the same fissures. */
-export const sameRule = (a: Omit<FissureRule, "id">, b: Omit<FissureRule, "id">) => same(a.kinds, b.kinds) && same(a.tiers, b.tiers) && same([...new Set(a.missions.map(missionName))], [...new Set(b.missions.map(missionName))]) && same(a.planets, b.planets);
+export const sameRule = (a: Omit<FissureRule, "id">, b: Omit<FissureRule, "id">) => same(a.kinds, b.kinds) && same(a.tiers, b.tiers) && same([...new Set(a.missions.map(missionName))], [...new Set(b.missions.map(missionName))]) && same([...new Set(a.planets.map(planetName))], [...new Set(b.planets.map(planetName))]);
+
+/** Only Proxima places are ticked: what's open there is always a Void Storm. */
+export const proximaOnly = (planets: string[]) => planets.length > 0 && planets.every((p) => isProxima(planetName(p)));
 
 /**
  * An alert as it's kept: copies of the lists, kinds in their usual order, and Normal plus Steel
- * Path written as nothing ticked (the same fissures).
+ * Path written as nothing ticked (the same fissures). With only Proxima places the kind is Void
+ * Storm, whatever was ticked: that's all there is there.
  */
 export function tidyRule<R extends Omit<FissureRule, "id">>(r: R): Omit<FissureRule, "id"> {
-  const kinds = KIND_ORDER.filter((k) => r.kinds.includes(k));
+  const kinds = proximaOnly(r.planets) ? (["storm"] as FissureKind[]) : KIND_ORDER.filter((k) => r.kinds.includes(k));
   return { kinds: kinds.length === 2 && !kinds.includes("storm") ? [] : kinds, tiers: [...r.tiers], missions: [...r.missions], planets: [...r.planets] };
 }
 

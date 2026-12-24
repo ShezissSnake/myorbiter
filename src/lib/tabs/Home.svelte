@@ -53,7 +53,7 @@
   import { crackableFirst, crackableNow, openEras, wishItem, type WishItem } from "../core/wishlist";
   import { eventViews } from "../core/events";
   import type { RelicReward } from "../core/types";
-  import { checkedWhen, cycleTimers, dailyPricesTooOld, pricesBehind, resetTimers, matchedFissures, missionName, planetOf, ruleLabel, sameRule, TIERS, KIND_LABEL as FISSURE_KIND, tidyRule, type FissureRule } from "../core/timers";
+  import { checkedWhen, cycleTimers, dailyPricesTooOld, pricesBehind, resetTimers, matchedFissures, missionName, planetChoices, planetName, proximaOnly, ruleLabel, sameRule, TIERS, KIND_LABEL as FISSURE_KIND, tidyRule, type FissureRule } from "../core/timers";
   import PickMany from "../ui/PickMany.svelte";
   import { details } from "../details.svelte";
   import { DEAL_MIN_REF, DEAL_SHARE } from "../core/deals";
@@ -225,9 +225,8 @@
   const CYCLE_SHORT: Record<string, string> = { cetus: "Cetus", cambion: "Cambion", vallis: "Vallis" };
   const RESET_SHORT: Record<string, string> = { daily: "Standing caps", weekly: "Archon, Circuit" };
   const watched = $derived(matchedFissures(settings.fissureRules, live.fissures, now));
-  const PLANETS = ["Mercury", "Venus", "Earth", "Lua", "Mars", "Phobos", "Deimos", "Ceres", "Jupiter", "Europa", "Saturn", "Uranus", "Neptune", "Pluto", "Sedna", "Eris", "Void", "Kuva Fortress", "Zariman", "Veil Proxima", "Earth Proxima", "Venus Proxima", "Saturn Proxima", "Neptune Proxima", "Pluto Proxima"];
   const missionChoices = $derived(missionTypes(live.fissures));
-  const planets = $derived([...new Set([...PLANETS, ...(live.fissures ?? []).map((f) => planetOf(f.node)).filter(Boolean)])]);
+  const planets = $derived(planetChoices(live.fissures));
   let adding = $state(false);
   /** The alert being changed, when one was clicked: Save puts the change in its place. */
   let editing = $state<string | null>(null);
@@ -240,8 +239,8 @@
     editing = null;
   }
   function editRule(r: FissureRule) {
-    // A mission saved by the list's old name ("Extermination") is ticked as the world state's.
-    draft = { kinds: [...r.kinds], tiers: [...r.tiers], missions: [...new Set(r.missions.map(missionName))], planets: [...r.planets] };
+    // A mission or a planet saved by the list's old name ("Extermination", "Veil") is ticked as today's.
+    draft = { kinds: [...r.kinds], tiers: [...r.tiers], missions: [...new Set(r.missions.map(missionName))], planets: [...new Set(r.planets.map(planetName))] };
     editing = r.id;
     adding = true;
   }
@@ -657,7 +656,7 @@
         {/each}
         {#if adding}
           <span class="addfold" in:unfold><span class="addrule">
-            <PickMany bind:value={draft.kinds} label="Kind" any="Normal or SP" noun="kinds" options={(["normal", "steel", "storm"] as const).map((k) => ({ v: k, label: FISSURE_KIND[k] }))} />
+            <PickMany bind:value={draft.kinds} label="Kind" any={proximaOnly(draft.planets) ? "Void Storm" : "Normal or SP"} noun="kinds" options={(["normal", "steel", "storm"] as const).map((k) => ({ v: k, label: FISSURE_KIND[k] }))} />
             <PickMany bind:value={draft.tiers} label="Era" any="Any era" noun="eras" options={TIERS.map((t) => ({ v: t, label: t }))} />
             <PickMany bind:value={draft.missions} label="Mission" any="Any mission" noun="missions" options={missionChoices.map((m) => ({ v: m, label: m }))} />
             <PickMany bind:value={draft.planets} label="Planet" any="Any planet" noun="planets" options={planets.map((p) => ({ v: p, label: p }))} />

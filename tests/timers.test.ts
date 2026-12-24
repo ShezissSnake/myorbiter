@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { cycleTimers, matchedFissures, nextDailyUtc, normalizeRule, planetOf, resetTimers, ruleLabel, ruleMatches, sameRule, tidyRule, type FissureRule } from "../src/lib/core/timers";
+import { cycleTimers, matchedFissures, nextDailyUtc, normalizeRule, planetChoices, planetName, planetOf, resetTimers, ruleLabel, ruleMatches, sameRule, tidyRule, type FissureRule } from "../src/lib/core/timers";
 import type { Fissure, Live } from "../src/lib/core/types";
 
 const NOW = Date.parse("2026-10-21T12:00:00Z"); // a Wednesday
@@ -44,6 +44,77 @@ test("alerts read as words, the catch-all as Any fissure, and the same alert twi
   assert.equal(ruleLabel(rule({ kinds: ["storm"] })), "Void Storm fissure");
   assert.ok(sameRule(rule({ id: "a", tiers: ["Lith", "Meso"] }), rule({ id: "b", tiers: ["Meso", "Lith"] })), "the id and the order don't make it a different alert");
   assert.ok(!sameRule(rule({ tiers: ["Lith"] }), rule({ tiers: ["Lith"], kinds: ["steel"] })));
+});
+
+// The world state writes a Void Storm's node with the bare planet ("Bendar Cluster (Earth)"); an
+// older source wrote "(Earth Proxima)". Both are the same place.
+const PROXIMAS = ["Earth", "Venus", "Saturn", "Neptune", "Pluto", "Veil"];
+const storm = (planet: string, x: Partial<Fissure> = {}) => fissure({ node: `Bendar Cluster (${planet})`, missionType: "Skirmish", isStorm: true, ...x });
+
+test("a Proxima place matches the Void Storms open there, whatever kinds the alert was saved with", () => {
+  for (const p of PROXIMAS) {
+    for (const node of [p, `${p} Proxima`]) {
+      for (const kinds of [[], ["storm"], ["normal"], ["steel"], ["normal", "steel", "storm"]] as FissureRule["kinds"][]) {
+        assert.ok(ruleMatches(rule({ kinds, planets: [`${p} Proxima`] }), storm(node)), `${p} Proxima, ${kinds.join("+") || "no kind"}, node (${node})`);
+      }
+      for (const other of PROXIMAS) if (other !== p) assert.ok(!ruleMatches(rule({ planets: [`${other} Proxima`] }), storm(node)), `${other} Proxima, node (${node})`);
+    }
+  }
+  // As it comes off the disk, the first version's shape too.
+  const saved = normalizeRule({ id: "a", tier: "any", mission: "any", planet: "Earth Proxima", mode: "any" })!;
+  assert.deepEqual(matchedFissures([saved], [storm("Earth", { id: "s" }), fissure({ id: "n", node: "Mantle (Earth)" })], NOW).map((h) => h.fissure.id), ["s"]);
+  // The era and the mission still count.
+  assert.ok(!ruleMatches(rule({ tiers: ["Lith"], planets: ["Earth Proxima"] }), storm("Earth")));
+  assert.ok(!ruleMatches(rule({ missions: ["Volatile"], planets: ["Earth Proxima"] }), storm("Earth")));
+});
+
+test("a Proxima alert doesn't go off for an ordinary fissure on the planet, nor a planet's for a storm", () => {
+  for (const kinds of [[], ["normal"], ["steel"], ["storm"], ["normal", "steel", "storm"]] as FissureRule["kinds"][]) {
+    assert.ok(!ruleMatches(rule({ kinds, planets: ["Earth Proxima"] }), fissure({ node: "Mantle (Earth)" })));
+    assert.ok(!ruleMatches(rule({ kinds, planets: ["Earth Proxima"] }), fissure({ node: "Mantle (Earth)", isHard: true })));
+  }
+  assert.ok(!ruleMatches(rule({ planets: ["Earth"] }), storm("Earth")), "Void Storms only when ticked");
+  // Earth with Void Storm ticked is its storms, as before.
+  assert.ok(ruleMatches(rule({ kinds: ["storm"], planets: ["Earth"] }), storm("Earth")));
+  assert.ok(ruleMatches(rule({ kinds: ["storm"], planets: ["Earth"] }), storm("Earth Proxima")));
+  // Both sorts of place in one alert: the kinds are for the ordinary ones.
+  const mixed = rule({ kinds: ["steel"], planets: ["Earth", "Saturn Proxima"] });
+  assert.ok(ruleMatches(mixed, storm("Saturn")));
+  assert.ok(!ruleMatches(mixed, storm("Earth")));
+  assert.ok(ruleMatches(mixed, fissure({ node: "Mantle (Earth)", isHard: true })));
+  assert.ok(!ruleMatches(mixed, fissure({ node: "Mantle (Earth)" })));
+  assert.ok(!ruleMatches(mixed, fissure({ node: "Helene (Saturn)", isHard: true })));
+});
+
+test("an alert saved with the list's old Veil is the Veil Proxima's", () => {
+  assert.equal(planetName("Veil"), "Veil Proxima");
+  assert.equal(planetName("Earth"), "Earth");
+  for (const kinds of [[], ["storm"]] as FissureRule["kinds"][]) assert.ok(ruleMatches(rule({ kinds, planets: ["Veil"] }), storm("Veil")));
+  assert.ok(sameRule(rule({ planets: ["Veil"] }), rule({ planets: ["Veil Proxima"] })));
+  assert.ok(!sameRule(rule({ planets: ["Earth"] }), rule({ planets: ["Earth Proxima"] })));
+});
+
+test("the planet list has every Proxima place once, whatever is open", () => {
+  const quiet = planetChoices(null);
+  assert.equal(new Set(quiet).size, quiet.length);
+  for (const p of PROXIMAS) assert.ok(quiet.includes(`${p} Proxima`));
+  assert.ok(!quiet.includes("Veil"));
+  // Storms open in all six, by either spelling: nothing new to offer.
+  assert.deepEqual(planetChoices(PROXIMAS.flatMap((p) => [storm(p), storm(`${p} Proxima`)])), quiet);
+  // A place it doesn't know yet joins the list; a node without one doesn't.
+  assert.deepEqual(planetChoices([fissure({ node: "Somewhere (Tau)" }), storm("Tau"), fissure({ node: "SolNode999" }), storm("", { node: "CrewBattleNode999" })]), [...quiet, "Tau", "Tau Proxima"]);
+});
+
+test("a Proxima alert says Void Storm, the only kind there is", () => {
+  const kept = (x: Partial<FissureRule>) => ({ ...tidyRule(rule(x)), id: "r" });
+  assert.equal(ruleLabel(kept({ planets: ["Earth Proxima"] })), "Void Storm fissure on Earth Proxima");
+  assert.equal(ruleLabel(kept({ kinds: ["steel"], tiers: ["Axi"], planets: ["Veil", "Earth Proxima"] })), "Void Storm Axi fissure on Veil Proxima or Earth Proxima");
+  assert.equal(ruleLabel(kept({ planets: ["Sedna", "Earth Proxima"] })), "Any fissure on Sedna, or Void Storm fissure on Earth Proxima");
+  assert.equal(ruleLabel(kept({ kinds: ["steel"], missions: ["Defense"], planets: ["Sedna", "Earth Proxima"] })), "Steel Path Defense on Sedna, or Void Storm Defense on Earth Proxima");
+  assert.equal(ruleLabel(kept({ kinds: ["steel", "storm"], planets: ["Sedna", "Earth Proxima"] })), "Steel Path or Void Storm fissure on Sedna, or Void Storm fissure on Earth Proxima");
+  assert.equal(ruleLabel(kept({ kinds: ["storm"], planets: ["Mars", "Earth Proxima"] })), "Void Storm fissure on Mars or Earth Proxima");
+  // The same storms, whatever was ticked beside them.
+  assert.ok(sameRule(kept({ planets: ["Earth Proxima"] }), kept({ kinds: ["storm"], planets: ["Earth Proxima"] })));
 });
 
 test("only open fissures are matched, each with the first rule it fits", () => {

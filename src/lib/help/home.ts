@@ -152,7 +152,7 @@ const WORLD: Walkthrough = {
     {
       title: "Fissure alerts",
       lines: [
-        "Tick any kinds, eras, missions and planets; Void Storms count only when ticked.",
+        "Tick any kinds, eras, missions and planets; a Proxima place means its Void Storms.",
         "Add this alert: you get a notification when a matching fissure opens.",
         "Matches show under your alerts; Only my alerts, above the board, shows just those.",
         "Click an alert to change it; × removes it.",
