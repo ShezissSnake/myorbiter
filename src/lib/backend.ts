@@ -2314,13 +2314,15 @@ export const market = {
     const res = await fetch(`https://api.warframe.market/v2/orders/item/${slug}`, { headers: { Platform: devPlatform, Crossplay: "true" } });
     return bookIn((await res.json()).data);
   },
-  create: (order: { itemId: string; platinum: number; quantity: number; rank?: number | null; subtype?: string | null; visible?: boolean; type?: "sell" | "buy" }): Promise<MyOrder> =>
-    inTauri ? invoke("market_create", { order }) : devNoop().then(() => ({ id: `dev-${Date.now()}`, itemId: order.itemId, type: order.type ?? "sell", platinum: order.platinum, quantity: order.quantity, rank: order.rank ?? null, subtype: order.subtype ?? null, visible: true, updatedAt: null })),
-  update: (id: string, change: { platinum?: number; quantity?: number; visible?: boolean }): Promise<void> =>
-    inTauri ? invoke("market_update", { id, change }) : devNoop(),
-  remove: (id: string): Promise<void> => (inTauri ? invoke("market_delete", { id }) : devNoop()),
+  // `on`, in each change below: the platform it was asked on, which the request names even when the
+  // platform changes before it goes.
+  create: (order: { itemId: string; platinum: number; quantity: number; rank?: number | null; subtype?: string | null; visible?: boolean; type?: "sell" | "buy" }, on: Platform): Promise<MyOrder> =>
+    inTauri ? invoke("market_create", { order, on }) : devNoop().then(() => ({ id: `dev-${Date.now()}`, itemId: order.itemId, type: order.type ?? "sell", platinum: order.platinum, quantity: order.quantity, rank: order.rank ?? null, subtype: order.subtype ?? null, visible: true, updatedAt: null })),
+  update: (id: string, change: { platinum?: number; quantity?: number; visible?: boolean }, on: Platform): Promise<void> =>
+    inTauri ? invoke("market_update", { id, change, on }) : devNoop(),
+  remove: (id: string, on: Platform): Promise<void> => (inTauri ? invoke("market_delete", { id, on }) : devNoop()),
   /** warframe.market's own "Sold": records the sale on your profile and lowers or closes the order. */
-  close: (id: string, quantity: number): Promise<void> => (inTauri ? invoke("market_close", { id, quantity }) : devNoop()),
+  close: (id: string, quantity: number, on: Platform): Promise<void> => (inTauri ? invoke("market_close", { id, quantity, on }) : devNoop()),
 };
 
 // ------------------------------------------------------------------ Nox's Frame builds

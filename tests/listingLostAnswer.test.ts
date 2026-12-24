@@ -298,7 +298,7 @@ test("an automatic price already waiting to go lands before the one typed, never
   const plain = market.update;
   market.update = (async (id: string, c: Change) => {
     if (c.platinum === 35) await waits;
-    return plain(id, c);
+    return plain(id, c, "pc");
   }) as never;
   mkt.books = {};
   const pass = mkt.reprice(unread, s, true, true);

@@ -651,6 +651,7 @@ test("A price typed on Orders is the price you approved", async () => {
   await mkt.ensureItems();
   market.update = (async () => ({}) as never) as never;
   market.myOrders = async () => [order("a", 1, 55)];
+  mkt.orders = [order("a", 1, 40)];
   assert.ok(await mkt.update(order("a", 1, 40), { platinum: 55 }));
   assert.equal(s.approved["it||"], 55);
   mkt.rules = null;
