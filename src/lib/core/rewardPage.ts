@@ -25,14 +25,32 @@ export function fissureStage(ms: MissionState | null | undefined, hasCards: bool
   return ms.relics.length || ms.last_relics.length ? "last" : "none";
 }
 
+/** The reward screen is open in the game, its cards read or not: TennoScope's reading alone can outlive the screen. */
+export const screenUp = (ms: MissionState | null | undefined, stage: FissureStage): boolean => stage === "unread" || (stage === "cards" && !!ms?.reward_screen_open);
+
+/** The line under the page's title, short (`brief`) and whole (`blurb`). `relics`: how many are shown, this round's or the last's. */
+export function headLines(x: { mission: string | null | undefined; live: boolean; stage: FissureStage; screenUp: boolean; relics: number }): { brief: string; blurb: string } {
+  // An open screen counts by itself: a round the log named no relics for isn't live.
+  if (x.mission && (x.live || x.screenUp)) return { brief: x.mission, blurb: x.mission };
+  if (x.stage === "last") return {
+    brief: "The round is over. Here is what's open next.",
+    blurb: "The round is over: the fissures open now come first, then what the last relics could drop. The next relics to load, a new round's or a new fissure's, take their place.",
+  };
+  if (x.live || x.screenUp || x.relics) return { brief: "The squad's relics and rewards.", blurb: "The squad's relics and rewards." };
+  return {
+    brief: "Not in a fissure right now.",
+    blurb: "Not in a fissure. The squad's relics and rewards show here once a void fissure loads; other missions have nothing to pick.",
+  };
+}
+
 /** Why the open reward screen's cards aren't here, as far as MyOrbiter can tell. */
 export function notReadWhy(x: { relics: number; tennoscopeRunning: boolean; trouble: string | null; fullscreen: boolean }): string {
+  const why = !x.tennoscopeRunning ? "TennoScope isn't running, so nothing reads the cards."
+    : x.trouble ? x.trouble
+    : x.fullscreen ? "Warframe is in exclusive fullscreen: set Display Mode to Borderless for the overlay."
+    : "TennoScope hasn't read this screen (it started mid-mission, or couldn't read the cards).";
   // The log names a relic once however many of the squad brought it, so one relic isn't always a solo run.
-  if (x.relics === 1) return "The log names one relic. On your own that's one card, with nothing to choose; a squad that all brought the same relic still has its cards to compare.";
-  if (!x.tennoscopeRunning) return "TennoScope isn't running, so nothing reads the cards.";
-  if (x.trouble) return x.trouble;
-  if (x.fullscreen) return "Warframe is in exclusive fullscreen: set Display Mode to Borderless for the overlay.";
-  return "TennoScope hasn't read this screen (it started mid-mission, or couldn't read the cards).";
+  return x.relics === 1 ? `The log names one relic. On your own that's one card, with nothing to choose; a squad that all brought the same relic still has its cards to compare. ${why}` : why;
 }
 
 /**

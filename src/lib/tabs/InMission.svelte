@@ -21,7 +21,7 @@
   import { onWindows, type ScreenCards } from "../backend";
   import { info } from "../hover.svelte";
   import { inFissure, NO_LOG_NOTE } from "../core/mission";
-  import { afterLine, findRewards, fissureStage, notReadWhy, poolGaps } from "../core/rewardPage";
+  import { afterLine, findRewards, fissureStage, headLines, notReadWhy, poolGaps, screenUp } from "../core/rewardPage";
   import type { FissureMode } from "../core/board";
   import FissureBoard from "../ui/FissureBoard.svelte";
   import CopyButton from "../ui/CopyButton.svelte";
@@ -76,6 +76,8 @@
   const reading = $derived.by(whileShown("mission", () => (cards ? { rows: scoreCards(model, cards.cards, weights, cards.prices), at: cards.at } : null)));
   const onScreen = $derived(reading?.rows ?? null);
   const stage = $derived(fissureStage(ms, !!onScreen, liveNow, fissures));
+  const screenIsUp = $derived(screenUp(ms, stage));
+  const head = $derived(headLines({ mission: ms?.mission, live, stage, screenUp: screenIsUp, relics: paths.length }));
   /** The reward screen is up but no cards came: why, as far as MyOrbiter can tell. */
   const why = $derived(notReadWhy({ relics: relics.length, tennoscopeRunning, trouble: cardsTrouble, fullscreen: fullscreenBlocks }));
   const pick = $derived(onScreen ? bestCard(onScreen) : null);
@@ -318,7 +320,7 @@
 
 <div class="page"><div class="page-inner">
   {#snippet stats()}
-      <Stat keep label="Status" tone={live ? "gold" : "dim"} note={error ?? (ms ? (stage === "unread" || (ms.reward_screen_open && stage === "cards") ? "Reward screen open" : live ? `${relics.length} relic${relics.length === 1 ? "" : "s"} in the squad` : paths.length ? "Last fissure round" : "Waiting for a fissure") : NO_LOG_NOTE)}>
+      <Stat keep label="Status" tone={live ? "gold" : "dim"} note={error ?? (ms ? (screenIsUp ? "Reward screen open" : live ? `${relics.length} relic${relics.length === 1 ? "" : "s"} in the squad` : paths.length ? "Last fissure round" : "Waiting for a fissure") : NO_LOG_NOTE)}>
         {ms ? (live ? "Live" : "Ready") : "Idle"}
       </Stat>
       <Stat label="Most valuable" hover={best?.name ?? null} note={best?.name ?? "No fissure yet"}><P v={best?.price} big /></Stat>
@@ -327,8 +329,8 @@
   {/snippet}
   <PageHead
     title={stage === "cards" || stage === "unread" ? "Choose a reward" : stage === "last" ? "Last fissure round" : "Current fissure"}
-    brief={ms?.mission && (live || stage === "unread") ? ms.mission : stage === "last" ? "The round is over. Here is what's open next." : live || paths.length ? "The squad's relics and rewards." : "Not in a fissure right now."}
-    blurb={ms?.mission && (live || stage === "unread") ? ms.mission : stage === "last" ? "The round is over: the fissures open now come first, then what the last relics could drop. The next relics to load, a new round's or a new fissure's, take their place." : live || paths.length ? "The squad's relics and rewards." : "Not in a fissure. The squad's relics and rewards show here once a void fissure loads; other missions have nothing to pick."}
+    brief={head.brief}
+    blurb={head.blurb}
     band={onScreen ? undefined : stats}
     hero={stage === "unread" ? unread : stage === "last" ? after : screen}
     help={{ band: "mission.band", hero: stage === "unread" || stage === "last" ? undefined : "mission.screen" }}
@@ -368,7 +370,7 @@
     <div class="hmark"><h2 class="register">This session{sessionRewards ? ` · ${sessionRewards} relic reward${sessionRewards === 1 ? "" : "s"}` : ""}</h2><HelpMark part="mission.session" /></div>
     <p class="sum small">
       <span>{history.length} mission{history.length === 1 ? "" : "s"}{fissureCount ? ` · ${fissureCount} fissure${fissureCount === 1 ? "" : "s"}` : ""}</span>
-      {#if sessionValue}<span title="What the rewards you took sell for, at daily median prices"><P v={sessionValue} /></span>{/if}
+      {#if sessionValue}<span title="What the rewards your relics gave sell for, at daily median prices"><P v={sessionValue} /></span>{/if}
       {#if sessionDucats}<span title="What they'd fetch at a Ducat Kiosk, in ducats"><GameIcon name="ducats" size={13} />{sessionDucats.toLocaleString("en")}</span>{/if}
       {#if sessionForGear.length}<span class="gold" title={`Parts of gear you haven't built or mastered: ${sessionForGear.map((x) => x.name).join(", ")}`}>{sessionForGear.length} toward gear you haven't built</span>{/if}
       <span class="dim" class:near={!!capWord} title="Void Traces you hold (as of the last inventory read) and the most you can: past the cap, a crack's traces are lost"><GameIcon name="void-traces" size={13} />{traces.toLocaleString("en")}{cap != null ? ` / ${cap.toLocaleString("en")}` : ""} traces{capWord ? ` · ${capWord}` : ""}</span>

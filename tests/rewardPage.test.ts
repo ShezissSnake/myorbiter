@@ -3,7 +3,7 @@
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { afterLine, findRewards, fissureStage, notReadWhy, poolGaps } from "../src/lib/core/rewardPage";
+import { afterLine, findRewards, fissureStage, headLines, notReadWhy, poolGaps, screenUp } from "../src/lib/core/rewardPage";
 import type { Fissure, MissionState } from "../src/lib/core/types";
 
 const T0 = 1_790_000_000;
@@ -49,6 +49,32 @@ test("why the cards weren't read, as far as it is known", () => {
   const one = notReadWhy({ ...w, relics: 1 });
   assert.match(one, /On your own/);
   assert.match(one, /same relic/);
+  // A squad on the same relic still has cards nobody read: the reason follows.
+  assert.match(one, /TennoScope hasn't read this screen/);
+  assert.match(notReadWhy({ ...w, relics: 1, tennoscopeRunning: false }), /^The log names one relic.*TennoScope isn't running/);
+  assert.match(notReadWhy({ ...w, relics: 1, fullscreen: true }), /^The log names one relic.*exclusive fullscreen/);
+});
+
+test("with the reward screen open, the line under the title names the mission, cards read or not", () => {
+  const line = (ms: MissionState, cards: boolean, live = false) => {
+    const stage = fissureStage(ms, cards, NOW);
+    return headLines({ mission: ms.mission, live, stage, screenUp: screenUp(ms, stage), relics: ms.relics.length || ms.last_relics.length });
+  };
+  const mission = { brief: "Mot (Void)", blurb: "Mot (Void)" };
+  // The log named no relics for this round, so the fissure doesn't count as live.
+  const unnamed = state({ reward_screen_open: true });
+  assert.deepEqual(line(unnamed, true), mission);
+  assert.deepEqual(line({ ...unnamed, last_relics: ["a"] }, true), mission);
+  assert.deepEqual(line(unnamed, false), mission);
+  // The log's clock is unknown, and no open fissure matches the mission.
+  assert.deepEqual(line(state({ relics: ["a"], reward_screen_open: true, session_start: null }), true), mission);
+  // No mission named either: cards to choose from are never "not in a fissure".
+  assert.equal(line({ ...unnamed, mission: null }, true).brief, "The squad's relics and rewards.");
+  // The other states keep their words.
+  assert.deepEqual(line(state({ relics: ["a"] }), false, true), mission);
+  assert.match(line(state({ last_relics: ["a"] }), false).brief, /^The round is over/);
+  assert.equal(line(state({ last_relics: ["a"] }), true).brief, "The squad's relics and rewards.");
+  assert.equal(line(state({}), false).brief, "Not in a fissure right now.");
 });
 
 test("what the list of possible rewards leaves out is said", () => {
@@ -91,6 +117,14 @@ test("unread, the list comes first on the page, whole, with its search", () => {
   assert.ok(unread.indexOf('class="lead"') < unread.indexOf("poolTable(found"), "the sentence, then the list");
   assert.match(unread, /type="search"/);
   assert.doesNotMatch(unread, /TOP|showAll/, "every possible reward, not the first few");
+});
+
+test("the page takes its line under the title from headLines", () => {
+  assert.match(markup, /brief=\{head\.brief\}\s+blurb=\{head\.blurb\}/);
+});
+
+test("the session's worth is what your relics gave, never called rewards you took", () => {
+  assert.doesNotMatch(page, /rewards you took/);
 });
 
 test("after the round, the title says it was the last one and the open fissures lead", () => {
