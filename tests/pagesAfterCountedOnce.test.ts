@@ -148,20 +148,25 @@ test("Orders: a change that offers more copies is told from one that doesn't", a
 
 test("Orders: in Full mode before the first read, the show switch and a raise ask first with the form's warning, and send nothing until the answer", () => {
   const page = read("src/lib/tabs/Orders.svelte");
-  assert.match(page, /import \{ KEEP_UNCHECKED_WARNING, keepUnchecked, offersMore \} from "\.\.\/core\/listGuard";/);
+  assert.match(page, /import \{ KEEP_UNCHECKED_WARNING, keepUnchecked, offersMore, raiseLine \} from "\.\.\/core\/listGuard";/);
   assert.match(page, /const unchecked = \$derived\(keepUnchecked\(model, mkt\.fullMode\)\);/);
+  // What it says: the unread inventory first, else what the form says it can't tell of these copies,
+  // counted without the listing itself, as the last check counts.
+  const line = /function askLine\(o: MyOrder, change: [^)]*\): string \| null \{([\s\S]*?)\n {2}\}/.exec(page)?.[1] ?? "";
+  assert.match(line, /if \(!offersMore\(o, change\)\) return null;\s*if \(unchecked\) return KEEP_UNCHECKED_WARNING;/);
+  assert.match(line, /raiseLine\(\{ model, index: mkt\.index \}, it, change\.quantity \?\? o\.quantity, mkt\.spareNow\(model, it, o\.rank, o\.subtype, o\.id\)\)/);
   // Each path checks before its first send, and goes on only with `sure` (the row's answer).
   const save = /async function save\(o: MyOrder, sure = false\) \{([\s\S]*?)\n {2}\}/.exec(page)?.[1] ?? "";
-  assert.ok(save.indexOf("offersMore(o, change)") > 0 && save.indexOf("offersMore(o, change)") < save.indexOf("mkt.update"), "Save asks before it sends");
-  assert.match(save, /if \(!sure && unchecked && offersMore\(o, change\)\) \{\s*askUnchecked = \{ id: o\.id, show: false \};\s*return;/);
+  assert.ok(save.indexOf("askLine(o, change)") > 0 && save.indexOf("askLine(o, change)") < save.indexOf("mkt.update"), "Save asks before it sends");
+  assert.match(save, /const line = sure \? null : askLine\(o, change\);\s*if \(line\) \{\s*askUnchecked = \{ id: o\.id, show: false, line \};\s*return;/);
   const show = /function setVisible\(o: MyOrder, v: boolean, sure = false\) \{([\s\S]*?)\n {2}\}/.exec(page)?.[1] ?? "";
-  assert.ok(show.indexOf("offersMore(o, { visible: v })") > 0 && show.indexOf("offersMore(o, { visible: v })") < show.indexOf("mkt.update"), "the switch asks before it sends");
-  assert.match(show, /if \(!sure && unchecked && offersMore\(o, \{ visible: v \}\)\) \{\s*askUnchecked = \{ id: o\.id, show: true \};\s*return;/);
+  assert.ok(show.indexOf("askLine(o, { visible: v })") > 0 && show.indexOf("askLine(o, { visible: v })") < show.indexOf("mkt.update"), "the switch asks before it sends");
+  assert.match(show, /const line = sure \? null : askLine\(o, \{ visible: v \}\);\s*if \(line\) \{\s*askUnchecked = \{ id: o\.id, show: true, line \};\s*return;/);
   // The row's question: the same line Orders has for "Sold?", the form's sentence word for word,
   // the answer that sends, and the one that doesn't (where the focus starts).
   const row = /\{#if askUnchecked\?\.id === o\.id\}([\s\S]*?)\{\/if\}\s*\{#if held != null/.exec(page)?.[1] ?? "";
   assert.match(row, /<tr class="fixrow unchecked"><td colspan="10">/);
-  assert.match(row, /<b class="held">! \{KEEP_UNCHECKED_WARNING\}<\/b>/);
+  assert.match(row, /<b class="held">! \{ask\.line\}<\/b>/);
   assert.match(row, /onclick=\{\(\) => setVisible\(o, true, true\)\}[^>]*>Show it anyway<\/button>/);
   assert.match(row, /use:focusIt onclick=\{\(\) => \(askUnchecked = null\)\}[^\n]*>Keep it hidden<\/button>/);
   assert.match(row, /onclick=\{\(\) => save\(o, true\)\}[^>]*>List \{q\} anyway<\/button>/);

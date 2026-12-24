@@ -15,7 +15,7 @@
   import { leaving, MAX_SAVED_PRICE, whenStaying, type AdviceSettings, type Sale, type MarketSettings, type OrderSortKey } from "../backend";
   import { heldFor, holdings, isPaused, listingKey, overAsked, overListed, floorTyped, typedFloor, withOwnFloor, wtsLines, type MyOrder, type Plan } from "../core/market";
   import { LISTING_LIMIT, minimumForItem, orderLimit } from "../core/bulk";
-  import { KEEP_UNCHECKED_WARNING, keepUnchecked, offersMore } from "../core/listGuard";
+  import { KEEP_UNCHECKED_WARNING, keepUnchecked, offersMore, raiseLine } from "../core/listGuard";
   import { minimumOf, minimumsText } from "../core/sparesRules";
   import { BAND_WORDS, GREY_AREA } from "../core/drift";
   import { unchangedWhy } from "../core/willSet";
@@ -335,17 +335,26 @@
   /**
    * Full mode before the first inventory read: a change that offers more copies (shown again, a
    * quantity raised) goes as asked, as the listing form's does, so the row asks first with the
-   * form's warning (a line under it, like "Sold?"), and nothing is sent until the answer.
+   * form's warning (a line under it, like "Sold?"), and nothing is sent until the answer. So does
+   * one of copies the keep rules can't judge (raiseLine), where the form warns too.
    */
   const unchecked = $derived(keepUnchecked(model, mkt.fullMode));
-  let askUnchecked = $state<{ id: string; show: boolean } | null>(null);
+  let askUnchecked = $state<{ id: string; show: boolean; line: string } | null>(null);
+  /** The warning to answer before a change is sent, or null when it can go at once. */
+  function askLine(o: MyOrder, change: { quantity?: number; visible?: boolean }): string | null {
+    if (!offersMore(o, change)) return null;
+    if (unchecked) return KEEP_UNCHECKED_WARNING;
+    const it = mkt.item(o.itemId);
+    return it ? raiseLine({ model, index: mkt.index }, it, change.quantity ?? o.quantity, mkt.spareNow(model, it, o.rank, o.subtype, o.id)) : null;
+  }
   async function save(o: MyOrder, sure = false) {
     // Not while the row works, nor while a Sold waits out its Undo on it (Enter in a box, too).
     if (overHeld(o) || !rowWork.free(o.id)) return;
     const change = changeOf(o);
     if (!change) return revert(o);
-    if (!sure && unchecked && offersMore(o, change)) {
-      askUnchecked = { id: o.id, show: false };
+    const line = sure ? null : askLine(o, change);
+    if (line) {
+      askUnchecked = { id: o.id, show: false, line };
       return;
     }
     if (askUnchecked?.id === o.id) askUnchecked = null;
@@ -393,8 +402,9 @@
   let refusedShown = $state<Record<string, number>>({});
   function setVisible(o: MyOrder, v: boolean, sure = false) {
     if (!rowWork.free(o.id)) return;
-    if (!sure && unchecked && offersMore(o, { visible: v })) {
-      askUnchecked = { id: o.id, show: true };
+    const line = sure ? null : askLine(o, { visible: v });
+    if (line) {
+      askUnchecked = { id: o.id, show: true, line };
       return;
     }
     if (askUnchecked?.id === o.id) askUnchecked = null;
@@ -1427,11 +1437,11 @@
           {#if askUnchecked?.id === o.id}
             {@const ask = askUnchecked}
             {@const q = changeOf(o)?.quantity}
-            <!-- Full mode before the first inventory read: shown again or raised, it goes as asked, so
-                 the listing form's warning comes first. The focus starts on the answer that sends nothing. -->
+            <!-- Full mode before the first inventory read, or copies the keep rules can't judge: shown again
+                 or raised, it goes as asked, so the listing form's warning comes first. The focus starts on the answer that sends nothing. -->
             <tr class="fixrow unchecked"><td colspan="10">
-                <div class="fix" role="group" aria-label="Your inventory isn't read yet">
-                  <span class="small q"><b class="held">! {KEEP_UNCHECKED_WARNING}</b></span>
+                <div class="fix" role="group" aria-label="MyOrbiter can't check what you keep">
+                  <span class="small q"><b class="held">! {ask.line}</b></span>
                   {#if ask.show}
                     <button class="stamp" disabled={!rowFree(o.id)} onclick={() => setVisible(o, true, true)} title="Make it visible to buyers as it is ({o.quantity} at {o.platinum}p): MyOrbiter can't check it against what you keep">Show it anyway</button>
                     <button class="stamp" use:focusIt onclick={() => (askUnchecked = null)} onkeydown={onEsc(() => (askUnchecked = null))} title="Nothing is sent: it stays hidden">Keep it hidden</button>

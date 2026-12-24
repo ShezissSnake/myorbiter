@@ -11,7 +11,7 @@
   import type { DucatOptions } from "../core/advice";
   import { relicCrackFor } from "../core/spares";
   import { catOfItem, minimumForItem, neverHeld, neverNames, neverWhy, sellAgainTakes } from "../core/bulk";
-  import { KEEP_UNCHECKED_WARNING, formRoom, keepUnchecked, spareLine, tooManyLine } from "../core/listGuard";
+  import { KEEP_UNCHECKED_WARNING, cantTellLine, formRoom, keepUnchecked, spareLine, tooManyLine } from "../core/listGuard";
   import { mkt } from "../marketStore.svelte";
   import { proxy } from "../proxy.svelte";
   import { MAX_PLAT, MAX_QTY, amountProblem, overQtyCap, shown, wholeIn } from "../core/amounts";
@@ -73,6 +73,8 @@
   const merging = $derived(!!existing && !!d?.addToExisting);
   /** The last check's own count (spareNow): what's free to go up, what's listed of it, what other listings took. */
   const now = $derived(d && item ? mkt.spareNow(model, item, d.rank, d.subtype) : null);
+  /** What MyOrbiter can't tell about these copies, though they may go by hand. */
+  const cantTell = $derived(d && item && typeof d.quantity === "number" ? cantTellLine({ model, index: mkt.index }, item, d.quantity, now) : null);
   /** Never more than the last check lets go, added to your listing or listed on its own. */
   const room = $derived(d?.available == null ? null : formRoom(d.available, merging, existing?.quantity ?? null, now));
   const tooMany = $derived(room != null && !!d && d.quantity > room);
@@ -247,6 +249,7 @@
           {#if crackBeats != null}<p class="warn small">{anRefinement} crack of it is worth about {crackBeats}p{(advice?.squad ?? 1) > 1 ? " in a radshare" : ""}: cracking beats selling at {d.platinum}p.</p>{/if}
           {#if ducats}<p class="warn small">Worth more as ducats: {ducats.n} ducats are about {ducats.worth}p to you (your rate, on Prime parts). Sell spares keeps it off the market.</p>{/if}
           {#if unchecked && !repriceOnly}<p class="warn small unchecked">{KEEP_UNCHECKED_WARNING}</p>{/if}
+          {#if cantTell && !neverSold}<p class="warn small cant-tell">{cantTell}</p>{/if}
           {#if neverSold && never && !repriceOnly}
             <!-- Across a set, the line and the button name the entry Sell again takes off: the part (or set) on the list, not this one. -->
             {#if never.self}<p class="warn small never">On your never-sell list (Sell spares), so MyOrbiter won't list it. <button type="button" class="link" title="{sellAgainTakes(never, d.name)}: it can be listed here, and Sell spares lists it again when it's spare" onclick={(e) => { pulse(e.currentTarget.parentElement!); sellAgain(); }}>Sell again</button></p>

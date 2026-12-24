@@ -3,7 +3,7 @@
 // from the inventory as it is now, whatever path asked (the spares plan, the listing form, Orders,
 // the last-copy timer), and refuses anything it can't prove is spare. Pure: the store sends or
 // doesn't, and writes the line it returns to the log.
-import { KIND_LABEL, ducatWorth, ducatsBeat, freeToList, inItemCatalog, kindOfItem, neverHeld, neverNames, neverWhy, platToBeat, provenSpare, unknownPart, unplacedPart, UNKNOWN_PART, UNPLACED_PRIME, type Listed, type SpareContext } from "./bulk";
+import { KIND_LABEL, ducatWorth, ducatsBeat, freeToList, inItemCatalog, kindOfItem, neverHeld, neverNames, neverWhy, platToBeat, provenSpare, setWithoutBlueprint, SET_NO_BLUEPRINT, unknownPart, unplacedPart, UNKNOWN_PART, UNPLACED_PRIME, type Listed, type SpareContext } from "./bulk";
 import { maybeUnknown, partUnknown, placedByPath, saysPart, UNKNOWN_KEPT } from "./spares";
 import { heldFor, type MarketItem } from "./market";
 import { baseId, heldCount, type Model } from "./model";
@@ -42,8 +42,9 @@ export const KEEP_UNCHECKED_WARNING = "MyOrbiter hasn't read your inventory yet,
 
 /**
  * A change on Orders that offers more copies than the listing does now: a quantity raised, or a
- * hidden listing shown again. The last check holds such a change, and before the first read in
- * Full mode (keepUnchecked) Orders asks first with KEEP_UNCHECKED_WARNING.
+ * hidden listing shown again. The last check holds such a change. Orders asks first with
+ * KEEP_UNCHECKED_WARNING before the first read in Full mode (keepUnchecked), and with raiseLine's
+ * words when the keep rules can't judge the copies.
  */
 export const offersMore = (o: { quantity: number; visible: boolean }, change: { quantity?: number; visible?: boolean }) =>
   (change.quantity != null && change.quantity > o.quantity) || (change.visible === true && !o.visible);
@@ -222,6 +223,47 @@ export function spareNow(c: SpareContext, item: MarketItem, rank: number | null,
   return { free: Math.max(0, free), same, spare: Math.max(0, free + same), across, kept: proven.spare <= 0 ? proven.short : null };
 }
 
+/** Beside "You can spare N", which counts the set's other parts alone. */
+export const SET_NO_BLUEPRINT_WARNING = "The count of sets you can spare leaves out the blueprint: list it only if you hold a blueprint for it and don't need that one yourself.";
+/** The same where no count is shown (Orders). */
+export const SET_NO_BLUEPRINT_RAISE_WARNING = "MyOrbiter counts this set without its blueprint: list it only if you hold a blueprint for it and don't need that one yourself.";
+/** A set no keep rule counts: the item data doesn't know it, or leaves out its parts or their ducats, or isn't read. */
+export const SET_NO_RULE_WARNING = "MyOrbiter can't work out what to keep of this set: list it only if you have all of it and don't need any part of it yourself.";
+/** The same beside "You can spare N", which then keeps none back. */
+export const SET_NO_RULE_COUNTED_WARNING = "The count of sets you can spare keeps none back for you, as MyOrbiter can't work out what to keep of this set: list it only if you have all of it and don't need any part of it yourself.";
+
+/**
+ * What the listing form says before copies go by hand that the keep rules can't judge, though the
+ * last check lets them go: a set no keep rule counts, one counted without its blueprint, or
+ * every copy counted as spare of a Prime part it can't place. `quantity`: the copies typed; `now`: spareNow's
+ * count. Null when there is nothing to say, or no inventory read (keepUnchecked has its own line).
+ */
+export function cantTellLine(c: SpareContext, item: MarketItem, quantity: number, now: Pick<SpareNow, "free"> | null): string | null {
+  const m = c.model;
+  if (noInventoryRead(m) || !(quantity > 0)) return null;
+  if (item.tags?.includes("set") && !item.tags.includes("mod")) {
+    // None left to list: the last check refuses it, and says why.
+    if (now && now.free <= 0) return null;
+    if (kindOfItem(m, item) !== "set" || !provenSpare(c, "set", item, null, null, true)) return now ? SET_NO_RULE_COUNTED_WARNING : SET_NO_RULE_WARNING;
+    return item.gameRef && setWithoutBlueprint(m, item.gameRef) ? SET_NO_BLUEPRINT_WARNING : null;
+  }
+  return now && quantity === now.free && unplacedPart(c, item) ? "MyOrbiter can't place this Prime item, so it can't count the copies kept to build it. This lists every copy counted as spare: keep one back if you still want to build it." : null;
+}
+
+/**
+ * The same for a listing raised to `quantity` copies, or shown again with them, by hand on Orders
+ * (offersMore), which asks first with it. `now`: spareNow's count without that listing. Null too for
+ * more copies than can go: the last check refuses them and says why. It can still refuse a change
+ * asked about here for another reason (never sold, or under its minimum). The row shows no count of
+ * sets, so the words speak of none.
+ */
+export function raiseLine(c: SpareContext, item: MarketItem, quantity: number, now: Pick<SpareNow, "free"> | null): string | null {
+  if (now && quantity > now.free) return null;
+  const line = cantTellLine(c, item, quantity, now);
+  if (line === SET_NO_BLUEPRINT_WARNING) return SET_NO_BLUEPRINT_RAISE_WARNING;
+  return line === SET_NO_RULE_COUNTED_WARNING ? SET_NO_RULE_WARNING : line;
+}
+
 /** What the listing form says of spareNow: the copies free to go up, those listed already, what other listings took. */
 export type FormSpare = Pick<SpareNow, "free" | "same" | "across">;
 
@@ -331,6 +373,7 @@ export function guardListing(c: GuardContext, r: GuardRequest): GuardResult {
   if (!r.manual && unplacedPart(c, r.item)) return refuse(UNPLACED_PRIME);
   if (!r.manual && unknownPart(c, r.item)) return refuse(UNKNOWN_PART);
   const kind = kindOfItem(m, r.item);
+  if (!r.manual && kind === "set" && r.item.gameRef && setWithoutBlueprint(m, r.item.gameRef)) return refuse(SET_NO_BLUEPRINT);
   const held = heldFor(m, r.item, { rank: r.rank, subtype: r.subtype });
   const proven = kind ? provenSpare(c, kind, r.item, r.rank, r.subtype, r.manual === true) : null;
   const stale = trust.ok ? "" : ` (${trust.why})`;
