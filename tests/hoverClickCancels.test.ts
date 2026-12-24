@@ -52,6 +52,6 @@ test("after a click the card stays away until the pointer leaves", (t) => {
   p.node.dispatchEvent({ type: "pointerout" });
   p.node.dispatchEvent({ type: "pointerover" });
   t.mock.timers.tick(1000);
-  assert.equal(hover.target?.name, "Rhino Prime Set", "left and came back");
+  assert.equal((hover.target as { name: string } | null)?.name, "Rhino Prime Set", "left and came back");
   p.done();
 });
