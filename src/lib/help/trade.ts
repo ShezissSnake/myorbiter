@@ -214,7 +214,7 @@ const SPARES: Walkthrough = {
       },
     },
   ],
-  good: { text: "A plan over 10 minutes old is priced again when you press Apply: look it over and apply again. A new part the item data can't place keeps its last copy." },
+  good: { text: "A plan over 10 minutes old is priced again when you press Apply: look it over and apply again. A new non-Prime part the item data can't place keeps its last copy." },
   covers: { "spares.kinds": 1, "spares.minimums": 3, "spares.plan-button": 4, "spares.plan": 4 },
 };
 
