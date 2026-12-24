@@ -275,7 +275,8 @@
 
   <SparesPlan bind:rules={settings.spares} bind:veiledRivens={settings.sellable.veiledRivens} bind:saveForSets={settings.sellable.saveForSets} bind:minPrice={settings.minPrice} bind:minByCategory={settings.minByCategory} {preview} {facts} bind:open page onsellagain={sellAgain} actions={planButton} />
   <!-- Why the last plan or apply failed, here by its buttons rather than at the top of the page. -->
-  {#each [planJob, applyJob].filter((j) => j.state === "failed" && j.error) as j (j)}<p class="small err" role="status">{j.error}</p>{/each}
+  <!-- With a plan up, Apply's own is in the plan's bar, which stays in sight. -->
+  {#each [planJob, applyJob].filter((j) => j.state === "failed" && j.error && !(j === applyJob && mkt.bulk)) as j (j)}<p class="small err" role="status">{j.error}</p>{/each}
   <!-- Relic prices the last read couldn't get: not "no sales", so not left unsaid. -->
   {#if relicsUnread}<p class="small warn">warframe.market didn't answer for the prices of {relicsUnread} relic{relicsUnread === 1 ? "" : "s"}: {relicsUnread === 1 ? "it keeps" : "they keep"} the prices read before, or TennoScope's.</p>{/if}
 
@@ -300,6 +301,7 @@
         {/if}
         <button type="button" disabled={!!mkt.busy} title="Put this plan away: nothing is sent" onclick={() => (mkt.bulk = null)}>Cancel</button>
         <HelpMark part="spares.plan" />
+        {#if applyJob.state === "failed" && applyJob.error}<p class="small err why-failed" role="status">{applyJob.error}</p>{/if}
       </div>
       {#if masteryRank != null && masteryRank >= 2}
         {@const copies = changes.reduce((n, a) => n + (a.type === "remove" ? 0 : a.quantity), 0)}
@@ -325,5 +327,6 @@
   .summary { display: flex; align-items: center; flex-wrap: wrap; gap: .5rem 1.2rem; font-size: .86rem; padding: .6rem 0; border-top: 1px solid var(--rule-bright); position: sticky; top: 0; z-index: 3; background: var(--plate); }
   .summary strong { color: var(--platinum); font-family: var(--face-mark); font-size: 1.2rem; margin-right: .2rem; }
   .grow { flex: 1; }
+  .why-failed { flex-basis: 100%; margin: 0; }
   .planned > p { margin: 0; }
 </style>
