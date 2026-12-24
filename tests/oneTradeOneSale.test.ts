@@ -95,7 +95,7 @@ test("one of each in one trade, one of them marked Sold before: each line takes 
         // The named line always finds its listing; an unnamed one only when a single intact listing is up.
         if (by === "intact") assert.deepEqual(r.sent, [["r", 1]], what);
         assert.deepEqual(r.lines!.map((l) => l.name), ["Axi A1 Relic", "Axi A1 Relic"]);
-        assert.equal(r.lines![radiantFirst === (by === "radiant") ? 0 : 1].outcome, "hand", `${what}: said beside the line it was`);
+        assert.equal(r.lines![radiantFirst === (by === "radiant") ? 0 : 1].outcome, by === "intact" && name === "Axi A1 Relic" ? "hand guess" : "hand", `${what}: said beside the line it was`);
       }
 });
 
@@ -279,8 +279,56 @@ test("the notification opens Orders when there is something to do there, else Sa
   const page = (N as unknown as { saleNoticePage: (l: N.SoldLine[] | null) => string }).saleNoticePage;
   assert.equal(typeof page, "function");
   const l = (outcome: string) => ({ ...line("Example Gem"), outcome }) as N.SoldLine;
-  for (const o of ["price", "price unasked", "which", "which unasked", "left", "left before", "still listed", "unclear", "unsure"]) assert.equal(page([l("marked"), l(o)]), "market", o);
-  for (const o of ["marked", "not listed", "other copy", "hand", "riven", "gone"]) assert.equal(page([l(o)]), "sales", o);
+  for (const o of ["price", "price unasked", "which", "which unasked", "left", "left before", "left before unasked", "still listed", "unclear", "unsure"]) assert.equal(page([l("marked"), l(o)]), "market", o);
+  for (const o of ["marked", "not listed", "other copy", "hand", "hand guess", "riven", "gone"]) assert.equal(page([l(o)]), "sales", o);
   assert.equal(page([{ ...l("marked"), short: { marked: 1, of: 2 } }]), "market");
   assert.equal(page(null), "sales");
+});
+
+// ---------------------------------------------------------------- words that promise no more than is known
+
+test("a sale by hand taken for the trade's on a guess is told as one, a sure match as in the log", async () => {
+  const said = async (name: string, by: Sale) => {
+    const r = await mark(trade([line(name)], 60), [], [by]);
+    assert.equal(r.sales.length, 1, "not logged again");
+    return r.notice;
+  };
+  // Another breed for all the log says, and a refinement only one side names.
+  for (const [name, by] of [
+    ["Imprint of Biscuit", hand("Huras Kubrow Imprint")],
+    ["Axi A1 Relic", hand("Axi A1 Relic", { subtype: "radiant" })],
+    ["Axi A1 Relic [Radiant]", hand("Axi A1 Relic")],
+  ] as const) {
+    const words = await said(name, by);
+    assert.match(words, /^Taken for the sale you logged by hand/, name);
+    assert.doesNotMatch(words, /Already in your sales log/, name);
+  }
+  assert.equal(await said("Axi A1 Relic [Radiant]", hand("Axi A1 Relic", { subtype: "radiant" })), "Already in your sales log.");
+  assert.equal(await said("Example Gem", hand("Example Gem")), "Already in your sales log.");
+  // Logged by the trade itself, handled again: no guess, whatever the refinement.
+  const t = trade([line("Axi A1 Relic")], 5);
+  assert.equal((await mark(t, [], [hand("Axi A1 Relic", { subtype: "intact", trade: T.tradeKey(SESSION, t) })])).notice, "Already in your sales log.");
+  const two = await mark(trade([line("Imprint of Biscuit"), line("Example Gem")], 60), [], [hand("Huras Kubrow Imprint")]);
+  assert.equal(two.notice, "Imprint of Biscuit (taken for a sale logged by hand)\nExample Gem (not listed)");
+});
+
+test("Sold is said to ask only when it does on every listing the sale may have been", async () => {
+  const [zero, five] = [order("z", "co", 15, 1, { rank: 0 }), order("f", "co", 100, 1, { rank: 5 })];
+  // No rank in the log: either may be it, and Sold on the maxed one wouldn't ask.
+  const r = await mark(trade([line("Condition Overload")], 15), [zero, five]);
+  assert.deepEqual(r.sent, []);
+  assert.equal(asks(five, r.sales), null);
+  assert.match(r.notice, /can't be sure.*lower or remove that listing in Orders/);
+  assert.doesNotMatch(r.notice, /asks whether|would log/);
+  // The log names rank 0: the maxed one can't be it, so it doesn't count.
+  const dear = await mark(trade([line("Condition Overload", 1, 0)], 40), [zero, five]);
+  assert.match(dear.notice, /under half, or over double.*Sold on it in Orders in the next ten minutes asks/);
+  const which = await mark(trade([line("Condition Overload", 1, 0)], 17), [zero, { ...zero, id: "z2", platinum: 20 }, five]);
+  assert.match(which.notice, /can't be sure.*Sold on it in Orders in the next ten minutes asks/);
+  for (const o of [zero, { ...zero, id: "z2" }]) assert.equal(asks(o, which.sales)?.count, 1);
+  // From before this run, with no rank in the log and one maxed listing: left, and Sold on it wouldn't ask.
+  const left = await mark(trade([line("Condition Overload")], 100), [five], [], { leave: true });
+  assert.equal(asks(five, left.sales), null);
+  assert.match(left.notice, /made before MyOrbiter read the game's log.*lower or remove that listing in Orders/);
+  assert.doesNotMatch(left.notice, /asks whether/);
 });

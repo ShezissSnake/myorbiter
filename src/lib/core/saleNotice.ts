@@ -7,14 +7,16 @@ import type { Trade, TradeItem } from "./types";
 /**
  * "unclear": warframe.market gave no answer that says whether the marking went through. "left":
  * logged without marking, as the game's log gave the trade no time (see App.svelte's trade effect).
- * "left before": logged without marking, as the trade is from before this run read the game's log.
+ * "left before": logged without marking, as the trade is from before this run read the game's log
+ * (with "unasked", as below).
  * "price", "which", "other copy", with "unasked" where Sold wouldn't ask: listed, and not closed
  * (TradeSale.held). "gone": its listing went before it was marked. "unsure": the log doesn't say which riven was traded, so no listing was marked (TradeSale.unsure).
  * "unsure ranked": the same, for one with a rank: Sold on a veiled one's listing wouldn't ask
  * whether it is this sale and would log it again, so the player is sent to Remove instead.
  * "unsure sculpture": an Ayatan sculpture is listed, but which one was traded isn't sure.
+ * "hand": in the sales log already. "hand guess": taken for a sale logged by hand that may be another (guessedSale).
  */
-export type SaleOutcome = "marked" | "still listed" | "unclear" | "left" | "left before" | "not listed" | "price" | "price unasked" | "which" | "which unasked" | "other copy" | "gone" | "unsure" | "unsure ranked" | "unsure sculpture" | "hand" | "riven";
+export type SaleOutcome = "marked" | "still listed" | "unclear" | "left" | "left before" | "left before unasked" | "not listed" | "price" | "price unasked" | "which" | "which unasked" | "other copy" | "gone" | "unsure" | "unsure ranked" | "unsure sculpture" | "hand" | "hand guess" | "riven";
 
 /** One line of a sale: an item (a whole set when the trade was one), with what became of its listing. */
 export interface SoldLine extends TradeItem {
@@ -45,7 +47,8 @@ export function soldName(x: TradeItem): string {
 const outcomeLine = (o: SaleOutcome, many: boolean) => {
   // What to do when it may have been a listing of yours: Sold asks for ten minutes, then not.
   const soldAsks = `Sold on it in Orders in the next ten minutes asks whether it is this sale. After that, lower or remove the listing instead: Sold would log the sale a second time.`;
-  const soldLogsAgain = "lower or remove that listing in Orders. Sold there would log it a second time.";
+  const soldLogsAgain = "lower or remove that listing in Orders. Sold there may log it a second time.";
+  const leftBefore = "Logged, and left listed on warframe.market: the trade was made before MyOrbiter read the game's log, and the listing may have been changed since. If it still lists what you sold,";
   const farPrice = `Logged, but not marked sold on warframe.market: the trade paid under half, or over double, what your listing${many ? "s ask" : " asks"}, so another copy may have been sold.`;
   const whichOne = "Logged, but not marked sold on warframe.market: MyOrbiter can't be sure which of your listings it was, if any.";
   return {
@@ -53,7 +56,8 @@ const outcomeLine = (o: SaleOutcome, many: boolean) => {
     "still listed": `Logged, but still listed on warframe.market: ${many ? "they" : "it"} couldn't be marked sold (see Orders).`,
     unclear: `Logged; warframe.market didn't answer clearly, so ${many ? "they" : "it"} may or may not be marked sold there. Sold on it in Orders in the next ten minutes reads the listing again before marking anything.`,
     left: `Logged, and left listed on warframe.market: the game's log gave this trade no time, so MyOrbiter didn't mark it sold by itself: Sold on it in Orders in the next ten minutes asks whether it is this sale.`,
-    "left before": `Logged, and left listed on warframe.market: the trade was made before MyOrbiter read the game's log, and the listing may have been changed since. If it still lists what you sold, ${soldAsks}`,
+    "left before": `${leftBefore} ${soldAsks}`,
+    "left before unasked": `${leftBefore} ${soldLogsAgain}`,
     price: `${farPrice} If it was one you list, ${soldAsks}`,
     "price unasked": `${farPrice} If it was one you list, ${soldLogsAgain}`,
     which: `${whichOne} If it was one of them, ${soldAsks}`,
@@ -65,6 +69,7 @@ const outcomeLine = (o: SaleOutcome, many: boolean) => {
     "unsure ranked": "Logged, but not marked sold on warframe.market: the game's log gives it a rank, and a veiled riven has none. If it was the veiled one you list, lower or remove that listing in Orders. Sold there would log it a second time.",
     "unsure sculpture": `Logged, but not marked sold on warframe.market: the game's log doesn't say whether ${many ? "these sculptures" : "this sculpture"} had stars in, so MyOrbiter can't be sure which listing it was. If it was one of yours, Sold on it in Orders in the next ten minutes asks whether it is this sale. After that, lower or remove the listing instead: Sold would log the sale a second time.`,
     hand: "Already in your sales log.",
+    "hand guess": `Taken for the sale${many ? "s" : ""} you logged by hand around the same time, so not logged again. The game's log doesn't say enough to be sure.`,
     riven: `Logged. A riven's auction on warframe.market is looked at on its own: if one fits, a notification says what became of it.`,
   }[o];
 };
@@ -74,6 +79,7 @@ const OUTCOME_WORD: Record<SaleOutcome, string> = {
   unclear: "may or may not be marked sold",
   left: "left listed",
   "left before": "left listed",
+  "left before unasked": "left listed",
   "not listed": "not listed",
   price: "not marked sold: the price is far from your listing's",
   "price unasked": "not marked sold: the price is far from your listing's",
@@ -85,6 +91,7 @@ const OUTCOME_WORD: Record<SaleOutcome, string> = {
   "unsure ranked": "not marked sold: it has a rank, a veiled riven has none",
   "unsure sculpture": "not marked sold: not sure which",
   hand: "logged by hand",
+  "hand guess": "taken for a sale logged by hand",
   riven: "riven, its auction looked at on its own",
 };
 
@@ -122,9 +129,21 @@ export function saleNotice(t: Trade, lines: SoldLine[] | null = null, partnerUnr
 }
 
 /** Outcomes that leave nothing to do on Orders. */
-const SETTLED: readonly (SaleOutcome | undefined)[] = [undefined, "marked", "not listed", "other copy", "gone", "hand", "riven"];
+const SETTLED: readonly (SaleOutcome | undefined)[] = [undefined, "marked", "not listed", "other copy", "gone", "hand", "hand guess", "riven"];
 /** The page a sale's notification opens: Orders when one of its items may still be listed there, else Sales. */
 export const saleNoticePage = (lines: SoldLine[] | null): "market" | "sales" => (lines?.some((x) => !!x.short || !SETTLED.includes(x.outcome)) ? "market" : "sales");
+
+/**
+ * What to say of a sale whose outcome came after its notification went (core/saleTelling.ts).
+ * `again`: something may be left to do on Orders, so it pops up again, under a title that doesn't
+ * read as a second sale; else only its entry in the history is brought up to date.
+ */
+export function lateSaleNotice(t: Trade, lines: SoldLine[]): { title: string; body: string; to: "market" | "sales"; again: boolean } {
+  const { title, body } = saleNotice(t, lines);
+  const to = saleNoticePage(lines);
+  const again = to === "market";
+  return { title: again ? `Check your listings: y${title.slice(1)}` : title, body, to, again };
+}
 
 /**
  * Which of the game log's trades to tell now, and the keys to remember as looked at. A trade is

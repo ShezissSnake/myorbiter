@@ -10,7 +10,7 @@ import type { Sale, TradeLogEntry } from "../backend";
 import { RETRY_PAST } from "./repRetry";
 import { recentTrade, type SaleOutcome, type SoldLine } from "./saleNotice";
 import { handLoggedSale } from "./upkeep";
-import { isPetImprint, saleName, sameSaleItem, type TradedLine } from "./sameSale";
+import { guessedSale, isPetImprint, saleName, sameSaleItem, type TradedLine } from "./sameSale";
 import { isRivenKind, isVeiledRiven, tradedName } from "./tradedName";
 import { tradeLineSale } from "./soldMarks";
 import { soldFailure } from "./soldOut";
@@ -163,12 +163,15 @@ function heldBack(s: TradeSale, orders: MyOrder[], index: MarketIndex, m: Model 
   const variantOf = (o: MyOrder) => o.subtype ?? (itemOf(o)?.tags?.includes("relic") ? "intact" : null);
   const fits = mine.filter((o) => !s.subtype || variantOf(o) === s.subtype);
   // Sold on a listing asks for a sale of its rank (none logged is rank 0) and refinement.
-  const asks = fits.some((o) => sameSaleItem({ item: s.name, rank: s.rank }, { name: itemOf(o)!.name, rank: o.rank }));
-  if (price) return asks ? "price" : "price unasked";
-  if (asks) return "which";
+  const soldAsks = (o: MyOrder) => sameSaleItem({ item: s.name, rank: s.rank }, { name: itemOf(o)!.name, rank: o.rank });
   // A rank the log doesn't give may be any listing's, except an arcane's (no pips is rank 0).
   const ranked = s.rank != null || fits.every((o) => itemOf(o)!.tags?.includes("arcane_enhancement"));
-  return ranked ? "other copy" : "which unasked";
+  // The listings it may have been: said to ask only when Sold does on every one of them.
+  const could = ranked ? fits.filter(soldAsks) : fits;
+  const asks = could.length > 0 && could.every(soldAsks);
+  if (price) return asks ? "price" : "price unasked";
+  if (!could.length) return "other copy";
+  return asks ? "which" : "which unasked";
 }
 
 /**
@@ -350,15 +353,18 @@ export function takeLogged(logged: Sale[], line: { name: string; rank: number | 
  * counts is claimed with the trade's key, as many as the line's copies take. A hand-logged sale
  * of more copies than are left is split: those copies take the key, the rest stay a sale of
  * their own. Returns the log as it now is
- * and `left`, the copies still to log and mark sold.
+ * and `left`, the copies still to log and mark sold; `guess`: a hand-logged sale it took may be
+ * another one (guessedSale).
  */
-export function placeTradeLine(sales: Sale[], logged: Sale[], line: TradedLine & { count: number }, at: number, key: string): { sales: Sale[]; left: number } {
+export function placeTradeLine(sales: Sale[], logged: Sale[], line: TradedLine & { count: number }, at: number, key: string): { sales: Sale[]; left: number; guess: boolean } {
   let left = Math.max(0, line.count - takeLogged(logged, line));
   let out = sales;
+  let guess = false;
   // Every hand-logged sale it takes, nearest first, until the line's copies are counted: two
   // Sold clicks of one each and a trade of 2 are one sale.
   for (let hand = left ? handLoggedSale(out, { ...line, count: left }, at) : null; hand; hand = left ? handLoggedSale(out, { ...line, count: left }, at) : null) {
     const h = out[hand.index];
+    if (guessedSale(h, line)) guess = true;
     out = [...out];
     if (h.quantity > left) {
       // The closed order's id stays with the claimed part, so an import doesn't add it again.
@@ -368,7 +374,7 @@ export function placeTradeLine(sales: Sale[], logged: Sale[], line: TradedLine &
     } else out[hand.index] = { ...h, trade: key };
     left -= hand.copies;
   }
-  return { sales: out, left };
+  return { sales: out, left, guess };
 }
 
 /** The listing a trade's line is to lower, if it is still listed (one an earlier line or a Sold click closed is not). */
@@ -449,7 +455,7 @@ export async function markTrades(trades: Trade[], session: number | null, io: Tr
             const placed = placeTradeLine(io.sales(), logged, s, at, key);
             if (placed.sales !== io.sales()) io.setSales(placed.sales);
             if (!placed.left) {
-              told[i] = { name: s.name, rank: s.rank, count: s.count, outcome: "hand" };
+              told[i] = { name: s.name, rank: s.rank, count: s.count, outcome: placed.guess ? "hand guess" : "hand" };
               continue;
             }
             // A line with a listing to mark is logged with that marking pending: a Sold click
@@ -475,7 +481,7 @@ export async function markTrades(trades: Trade[], session: number | null, io: Tr
         for (const m of toMark) {
           const sale = tradeLineSale({ at: m.at, name: m.s.name, rank: m.s.rank, subtype: m.s.subtype, left: m.left, platinumEach: m.s.platinumEach, key, order: m.s.order, marked: 0, now: io.now() });
           io.setSales(withMarking(io.sales(), m.logged, sale));
-          lines![m.line] = { name: m.s.name, rank: m.s.rank, count: m.s.count, outcome: t.at ? "left before" : "left" };
+          lines![m.line] = { name: m.s.name, rank: m.s.rank, count: m.s.count, outcome: !t.at ? "left" : (m.s.order!.rank ?? 0) === (m.s.rank ?? 0) ? "left before" : "left before unasked" };
           done++;
         }
         toMark.length = 0;

@@ -41,6 +41,12 @@ export interface TradedLine {
 export const mayBeSale = (sale: Pick<Sale, "item" | "rank" | "subtype">, line: TradedLine) =>
   (sameSaleItem(sale, line) || (isPetImprint(line.name) && / Imprint$/i.test(sale.item))) && !otherVariant(sale.subtype, line.subtype);
 
+/**
+ * A sale and a line that may be one (mayBeSale), matched on a guess: the line names an imprint only
+ * by its pet, or just one of the two names a refinement (or variant).
+ */
+export const guessedSale = (sale: Pick<Sale, "item" | "rank" | "subtype">, line: TradedLine) => !sameSaleItem(sale, line) || !sale.subtype !== !line.subtype;
+
 /** Whether a sale and a line that may be one (mayBeSale) name the same refinement: such a pair goes before one that doesn't tell. */
 export const sameVariant = (sale: Pick<Sale, "subtype">, line: Pick<TradedLine, "subtype">) => !!sale.subtype && sale.subtype.toLowerCase() === line.subtype?.toLowerCase();
 

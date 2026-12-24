@@ -7,7 +7,8 @@
   import { lostCopy, missingPath, NO_INVENTORY_TS_MISSING } from "./lib/core/tsMissing";
   import { autoRepRun, foldSetSales, markTrades, repCandidates, salesFromTrade, seenAtOnce, tradeKey, tradesToMark, type FirstRead } from "./lib/core/trades";
   import { oneAtATime } from "./lib/core/oneAtATime";
-  import { REP_STRIP_WINDOW, offerTime, repDeadlines, repOffered, repStripOpen, saleNotice, saleNoticePage, salesToTell, type SoldLine } from "./lib/core/saleNotice";
+  import { SaleTelling } from "./lib/core/saleTelling";
+  import { REP_STRIP_WINDOW, lateSaleNotice, offerTime, repDeadlines, repOffered, repStripOpen, saleNotice, saleNoticePage, salesToTell, type SoldLine } from "./lib/core/saleNotice";
   import { soldToTell } from "./lib/core/soldOut";
   import { pendingAtStart } from "./lib/core/soldMarks";
   import { repRetryIn } from "./lib/core/repRetry";
@@ -1795,8 +1796,8 @@
   /** Keys of the trades handleTrades has and hasn't reached yet: not in tradesSeen, and not handled twice. */
   const tradesHandling = new Set<string>();
   async function handleTrades(trades: NonNullable<MissionState["trades"]>, session: number | null, leave: ReadonlySet<string> = new Set()) {
-    // Each trade's sale notification waits for what this makes of it (saleOutcome).
-    for (const t of trades) marking.add(tradeKey(session, t));
+    // Each trade's sale notification waits for what this makes of it (core/saleTelling.ts).
+    for (const t of trades) saleTelling.start(tradeKey(session, t));
     let done = 0;
     try {
       // Copies a trade logged before (handled again), and copies logged by hand within ten minutes
@@ -1813,7 +1814,10 @@
         salesOf: (t) => salesFromTrade(t, mkt.orders, mkt.index, model, settings.game.imprints, settings.game.rivens),
         orders: () => mkt.orders,
         sold: (o, n, failed) => mkt.sold(o, n, { quiet: true, failed }),
-        outcome: saleOutcome,
+        outcome: (key, lines) => {
+          const t = trades.find((x) => tradeKey(session, x) === key);
+          if (t) saleTelling.outcome(key, t, lines);
+        },
         failed: (key, e) => logLine("warn", "trades", `A sale from the game's trade ${key} hit an error: ${e instanceof Error ? e.message : String(e)}`),
         now: () => Date.now(),
       }, leave);
@@ -1822,7 +1826,7 @@
       // trade not reached is read again (nothing of it was logged or sent).
       for (const t of trades) {
         tradesHandling.delete(tradeKey(session, t));
-        if (marking.has(tradeKey(session, t))) saleOutcome(tradeKey(session, t), null);
+        if (saleTelling.isMarking(tradeKey(session, t))) saleTelling.outcome(tradeKey(session, t), t, null);
       }
     }
     if (!done) return;
@@ -1831,7 +1835,8 @@
   }
 
   // Every sale in game gets a notification, signed in or not, marking sales on or off: what you
-  // sold, to whom, for how much (one per trade, never two). When the marking above handles the
+  // sold, to whom, for how much (one entry per trade; it pops up again only when what became
+  // of its listing came too late for it and leaves something to do on Orders). When the marking above handles the
   // trade, the notification waits for it (seconds) and says what became of the listing on a
   // second line. Each trade is looked at once, kept across restarts (tradesTold), and only the
   // last half hour's are told, by the same rules as the marking.
@@ -2086,61 +2091,34 @@
   }
   /** Game sessions whose trades the sale notifications have read once (see above). */
   const toldSessionsRead = new Set<number | string>();
-  /** Trades the marking of sales is working on: their notifications wait for it. */
-  const marking = new Set<string>();
-  /** What the marking made of a trade, when it finished before its notification asked. */
-  const outcomes = new Map<string, SoldLine[] | null>();
-  const outcomeWaits = new Map<string, (lines: SoldLine[] | null) => void>();
-  /** Notifications told, by trade: a marking that finishes late still lands in the history's copy. */
-  const toldNotice = new Map<string, string>();
-  function saleOutcome(key: string, lines: SoldLine[] | null) {
-    marking.delete(key);
-    const waiting = outcomeWaits.get(key);
-    if (waiting) {
-      outcomeWaits.delete(key);
-      return waiting(lines);
-    }
-    const id = toldNotice.get(key);
-    const n = id ? settings.game.notices.find((x) => x.id === id) : undefined;
-    const t = mission?.trades?.find((x) => tradeKey(mission?.session_start ?? null, x) === key);
-    if (n && t && lines) {
-      // Too late for the pop-up: the history says it, without popping up again.
-      settings.game.notices = settings.game.notices.map((x) => (x.id === n.id ? { ...x, body: saleNotice(t, lines).body, to: saleNoticePage(lines) } : x));
+  /** Joins the marking's outcome with each sale's notification, whichever comes first. */
+  const saleTelling = new SaleTelling({ toldBefore: (key) => settings.market.tradesTold.includes(key), late: tellSaleLate });
+  /**
+   * What became of a sale's listing, known only after its notification went: the history's entry
+   * says it, and it pops up again when something may be left to do on Orders. Not sent to Discord
+   * a second time.
+   */
+  function tellSaleLate(id: string | null, t: NonNullable<MissionState["trades"]>[number], lines: SoldLine[]) {
+    const { again, ...say } = lateSaleNotice(t, lines);
+    if (!again || !settings.notify.sold) {
+      settings.game.notices = settings.game.notices.map((x) => (x.id === id ? { ...x, body: say.body, to: say.to } : x));
       return;
     }
-    if (!id) outcomes.set(key, lines);
-  }
-  /** What the marking makes of a trade, waiting up to `ms` for it. Null: it didn't (or won't) say. */
-  function outcomeOf(key: string, ms: number): Promise<SoldLine[] | null> {
-    if (outcomes.has(key)) {
-      const lines = outcomes.get(key) ?? null;
-      outcomes.delete(key);
-      return Promise.resolve(lines);
-    }
-    return new Promise((done) => {
-      const t = setTimeout(() => {
-        outcomeWaits.delete(key);
-        done(null);
-      }, ms);
-      outcomeWaits.set(key, (lines) => {
-        clearTimeout(t);
-        done(lines);
-      });
-    });
+    logLine("info", "notice", `sold: ${say.title} (${say.body.split("\n")[0].slice(0, 200)})`);
+    settings.game.notices = growNotice(settings.game.notices, id, { at: Date.now(), kind: "sold", ...say });
+    const n = settings.game.notices[0];
+    const rep = repShown(n);
+    void popUp(n, "sold", { rep: rep && !rep.given ? n.rep : undefined });
   }
   async function tellSale(t: NonNullable<MissionState["trades"]>[number], key: string) {
     // The marking runs off the same read of the log: let it start first.
     await new Promise((r) => setTimeout(r, 0));
-    // It's marking this trade, or will once your listings are read (MyOrbiter starting, back after
-    // an outage): wait for it. Else it isn't going to.
-    const loading = mkt.ordersAt == null || !mkt.items.length;
-    const wait = marking.has(key) || outcomes.has(key) ? 60_000 : mkt.linked && settings.market.autoTrades && loading ? 20_000 : 0;
-    const [lines, u] = await Promise.all([
-      wait ? outcomeOf(key, wait) : Promise.resolve(null),
+    let u: Awaited<ReturnType<typeof mkt.user>> | false | undefined;
+    const lines = await saleTelling.linesFor(key, { linked: mkt.linked, autoTrades: settings.market.autoTrades, loading: mkt.ordersAt == null || !mkt.items.length }, async () => {
       // +rep by hand: whether the buyer is on warframe.market (one lookup, shared with the trade history's).
       // A lookup that failed is false: not found (null) and not looked up (undefined) are others.
-      !settings.market.autoRep && mkt.linked ? mkt.user(t.partner).catch(() => false as const) : Promise.resolve(undefined),
-    ]);
+      if (!settings.market.autoRep && mkt.linked) u = await mkt.user(t.partner).catch(() => false as const);
+    });
     const at = t.at ? t.at * 1000 : Date.now();
     const asked = { key, partner: t.partner, at, now: Date.now(), autoRep: settings.market.autoRep, linked: mkt.linked, rep: settings.market.rep, trades: settings.market.trades };
     const offer = repOffered({ ...asked, onMarket: !!u });
@@ -2148,7 +2126,7 @@
     const unread = u === false && repOffered({ ...asked, onMarket: true });
     const { title, body } = saleNotice(t, lines, unread);
     const id = tell("sold", title, body, saleNoticePage(lines), offer ? { key, partner: t.partner } : undefined);
-    if (id) toldNotice.set(key, id);
+    saleTelling.told(key, id);
   }
   /**
    * Where the +rep offers' windows end (the latest trade's, and each notification's that offers
