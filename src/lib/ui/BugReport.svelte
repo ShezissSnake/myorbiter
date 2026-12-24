@@ -14,7 +14,7 @@
   import { logTail, reportEnv } from "../backend";
   import { BUILD } from "../build";
   import { bugReport, reportChannel } from "../bugReport.svelte";
-  import { buildReport, detailsText, issueText, newIssuePage, reportMarkdown, LOG_LINES, MAX, type ReportDetails } from "../core/bugReport";
+  import { boxLength, buildReport, detailsText, issueText, newIssuePage, reportMarkdown, LOG_LINES, MAX, type ReportDetails } from "../core/bugReport";
   import type { RedactOptions } from "../core/redact";
 
   let {
@@ -125,6 +125,10 @@
   const close = () => (bugReport.open = false);
 </script>
 
+{#snippet tooLong(text: string, max: number)}
+  {#if text.length > max}<span class="hint" role="status">The report keeps at most the first {max.toLocaleString("en")} characters of this.</span>{/if}
+{/snippet}
+
 <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
 <div class="scrim" use:scrim={close} in:shade|global out:shade|global>
   <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
@@ -142,16 +146,19 @@
 
     <label class="field">
       <span class="register">What happened</span>
-      <textarea bind:this={area} bind:value={d.what} rows="4" maxlength={MAX.what} placeholder="What went wrong, and on which page" title="What went wrong, in your own words. Its first line becomes the issue's title."></textarea>
+      <textarea bind:this={area} bind:value={d.what} rows="4" maxlength={boxLength(MAX.what)} placeholder="What went wrong, and on which page" title="What went wrong, in your own words. Its first line becomes the issue's title."></textarea>
+      {@render tooLong(d.what, MAX.what)}
     </label>
     <div class="two">
       <label class="field">
         <span class="register">Steps to reproduce <i>optional</i></span>
-        <textarea bind:value={d.steps} rows="3" maxlength={MAX.steps} placeholder={"1. Open Orders\n2. Press Reprice"} title="What to do to make it happen again, if you know"></textarea>
+        <textarea bind:value={d.steps} rows="3" maxlength={boxLength(MAX.steps)} placeholder={"1. Open Orders\n2. Press Reprice"} title="What to do to make it happen again, if you know"></textarea>
+        {@render tooLong(d.steps, MAX.steps)}
       </label>
       <label class="field">
         <span class="register">What you expected <i>optional</i></span>
-        <textarea bind:value={d.expected} rows="3" maxlength={MAX.expected} placeholder="What should have happened" title="What you thought would happen instead"></textarea>
+        <textarea bind:value={d.expected} rows="3" maxlength={boxLength(MAX.expected)} placeholder="What should have happened" title="What you thought would happen instead"></textarea>
+        {@render tooLong(d.expected, MAX.expected)}
       </label>
     </div>
 
