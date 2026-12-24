@@ -455,17 +455,17 @@ export function crackRows(m: Model, maxMissing: number, squad = 1): { relics: Cr
  * fissure filters narrow the relics only: a set has neither): a set matches the search by its
  * name, a missing part, or a relic of yours that drops one; "vaulted only" keeps sets a vaulted
  * relic of yours helps finish, or, with no relic of yours for them, whose missing parts only come
- * from vaulted relics.
+ * from vaulted relics. The relics Varzia sells now aren't among them.
  */
 export function filterGaps(m: Model, plan: { relics: CrackRow[]; gaps: SetGap[] }, vaultedOnly: boolean, match: (...fields: string[]) => boolean): SetGap[] {
   return plan.gaps.filter((g) => {
     const helpers = plan.relics.filter((r) => r.sets.includes(g.set));
     if (!match(g.set, ...g.missing.map((x) => x.name), ...helpers.map((r) => r.base))) return false;
     if (!vaultedOnly) return true;
-    if (helpers.length) return helpers.some((r) => r.vaulted);
+    if (helpers.length) return helpers.some((r) => r.kind === "vaulted");
     return g.missing.every((x) => {
       const sources = m.sourcesByReward.get(x.name) ?? [];
-      return sources.length > 0 && sources.every((s) => s.vaulted);
+      return sources.length > 0 && sources.every((s) => s.kind === "vaulted");
     });
   });
 }
