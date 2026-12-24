@@ -9,6 +9,17 @@ const { persistSettings } = await import("../src/lib/persist.svelte");
 // @ts-expect-error: Svelte's client internals have no type declarations
 const { proxy } = (await import("svelte/internal/client")) as { proxy: <T>(v: T) => T };
 
+/** The fastest of five runs of `f`, in processor time (ms): waiting for a core on a busy computer isn't counted. */
+function fastest(f: () => void): number {
+  const runs = Array.from({ length: 5 }, () => {
+    const from = process.cpuUsage();
+    f();
+    const { user, system } = process.cpuUsage(from);
+    return (user + system) / 1000;
+  });
+  return Math.min(...runs);
+}
+
 /** Settings of someone who has used MyOrbiter for a year. */
 function bigSettings(): Settings {
   const s = defaultSettings();
@@ -52,13 +63,16 @@ test("each change is saved, and switching pages doesn't re-read the sales and tr
   }) as typeof JSON.stringify;
   try {
     saves = 0;
-    const t0 = performance.now();
-    settings.tab = "market";
-    flush();
-    const ms = performance.now() - t0;
+    let n = 0;
+    const small = fastest(() => {
+      settings.tab = n++ % 2 ? "relics" : "market";
+      flush();
+    });
     assert.ok(saves > 0, "the change is saved");
     assert.equal(longReads, 0, "no long log re-read for a page switch");
-    assert.ok(ms < 50, `a small change took ${ms.toFixed(1)} ms`);
+    // Reading everything, in any other way than the one counted above, would take as long as this.
+    const whole = fastest(() => void stringify(settings));
+    assert.ok(small < whole / 4, `a small change took ${small.toFixed(1)} ms, reading everything ${whole.toFixed(1)} ms`);
     assert.equal(pending!().tab, "market");
 
     settings.market.sales = [{ at: 1, item: "Forma Blueprint", rank: null, quantity: 1, platinum: 5 }, ...settings.market.sales];
