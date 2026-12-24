@@ -42,7 +42,8 @@ const harness = `<script module lang="ts">
   import { RowWork, soldOnRow, type RowWords } from "${src("rowWork.svelte")}";
   import { errorText } from "${src("core/errorText")}";
   let { given }: { given: any } = $props();
-  const SOLD_WAIT = 60;
+  // Never up on its own: a test ends the wait itself (waitUp), as the timer does.
+  const SOLD_WAIT = 600_000;
   const settings = given.settings;
   const plans = new Map<string, any>();
   const keptPlans = new Map<string, any>();
@@ -103,6 +104,8 @@ let shown: object | null = null;
 const state = (id: string) => orders.rowWork.jobs.get(id).state;
 const to = (p: Platform) => mkt.usePlatform(p, orders.settings);
 const ids = () => mkt.orders.map((o) => o.id).join();
+/** Ends the Undo wait now, as its timer does. */
+const waitUp = () => orders.soldWaits.commit("p1");
 /** Switches, and waits until the new platform's listings are in. */
 async function toAndRead(p: Platform, want: string) {
   await to(p);
@@ -156,6 +159,7 @@ test("a switch during the Undo wait, the new platform's listings read before it 
   orders.recordSale(mkt.orders[0], 1);
   await toAndRead("xbox", "x1");
   assert.ok(orders.soldWaits.pending.p1, "it still waits");
+  waitUp();
   await eventually(() => state("p1") === "done", "the Sold through");
   assert.deepEqual(site.sent, ["pc close p1 1"]);
   assert.deepEqual(orders.settings.sales.map((s) => [s.quantity, s.platinum]), [[1, 14]], "the sale is logged at the listing's price");
@@ -168,7 +172,8 @@ test("a switch during the Undo wait, Undo pressed after it: nothing is sent", as
   orders.recordSale(mkt.orders[0], 1);
   await toAndRead("xbox", "x1");
   orders.soldWaits.undo("p1");
-  await later(120);
+  waitUp();
+  await later(50);
   assert.deepEqual(site.sent, []);
   assert.deepEqual(orders.settings.sales, []);
 });
@@ -179,6 +184,7 @@ test("a switch before the click, the new platform's listings not read yet: the S
   await to("xbox");
   assert.equal(ids(), "p1", "the old listings are still shown");
   orders.recordSale(mkt.orders[0], 1);
+  waitUp();
   await eventually(() => state("p1") === "done", "the Sold through");
   assert.deepEqual(site.sent, ["pc close p1 1"]);
   assert.equal(orders.settings.sales.length, 1);
@@ -193,6 +199,7 @@ test("two switches before a read: the listings shown are still the first platfor
   await to("xbox");
   await to("ps4");
   orders.recordSale(mkt.orders[0], 1);
+  waitUp();
   await eventually(() => state("p1") === "done", "the Sold through");
   assert.deepEqual(site.sent, ["pc close p1 1"]);
   read.go();
@@ -205,6 +212,7 @@ test("an unclear Sold is settled only by a read of its own platform, never by th
   site.read = read.p;
   await to("xbox");
   orders.recordSale(mkt.orders[0], 2);
+  waitUp();
   await eventually(() => state("p1") === "failed", "the Sold failed");
   read.go();
   site.read = null;
@@ -222,6 +230,7 @@ test("an unclear Sold is settled only by a read of its own platform, never by th
 test("Try again after a switch goes to the platform the Sold was clicked on", async () => {
   site.fail = [REFUSED];
   orders.recordSale(mkt.orders[0], 1);
+  waitUp();
   await eventually(() => state("p1") === "failed", "the Sold refused");
   await toAndRead("xbox", "x1");
   orders.rowWork.retryOf.p1();
@@ -240,6 +249,7 @@ test("a refusal that comes after the new platform's listings are in: Try again s
   }) as never;
   site.fail = [REFUSED];
   orders.recordSale(mkt.orders[0], 2);
+  waitUp();
   await eventually(() => state("p1") === "working", "the Sold on its way");
   await later(20);
   await toAndRead("xbox", "x1");
@@ -283,12 +293,14 @@ test("signed out during the Undo wait: nothing is sent for the account that left
   orders.recordSale(mkt.orders[0], 1);
   await toAndRead("xbox", "x1");
   await mkt.signOut();
-  await later(150);
+  waitUp();
+  await later(50);
   assert.deepEqual(site.sent, []);
 });
 
 test("with no switch, a Sold goes, lowers its listing and is logged as before", async () => {
   orders.recordSale(mkt.orders[0], 1);
+  waitUp();
   await eventually(() => state("p1") === "done", "the Sold through");
   assert.deepEqual(site.sent, ["pc close p1 1"]);
   assert.deepEqual(mkt.orders.map((o) => [o.id, o.quantity]), [["p1", 1]]);
