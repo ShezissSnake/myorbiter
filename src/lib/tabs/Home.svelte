@@ -24,7 +24,7 @@
   import { baroFlips, baroStock, shortCredits, varziaNeeds, until } from "../core/traders";
   import { invasionNeeds, invasionRares } from "../core/invasions";
   import { alertNeeds, describeHelp } from "../core/worldNeeds";
-  import { couldntRead, fromGameNote, notInWorld, unreadParts } from "../core/worldAge";
+  import { couldntRead, fromGameNote, notInWorld, quietNeedsNote, unreadParts } from "../core/worldAge";
   import { anyMark, NO_MARKS, rewardMarks, type RewardMarks } from "../core/rewardNeed";
   import NeedTags from "../ui/NeedTags.svelte";
   import GameIcon, { eraIcon, factionIcon, shardIcon, type GameIconName } from "../ui/GameIcon.svelte";
@@ -562,7 +562,7 @@
         </div>
       {/each}
       {#if unread.needs.length}<p class="dim small unread">{couldntRead(unread.needs)} Any with something you need would be here.</p>
-      {:else if !alerts.length}<p class="dim small quiet">{liveWaiting || (!liveRead && !liveError) ? "Looking for what you need…" : "Nothing new needs you right now."}</p>{/if}
+      {:else if !alerts.length}<p class="dim small quiet">{quietNeedsNote(worldRead, now)}</p>{/if}
     </div>
     <HelpMark part="home.needs-you" corner />
   </section>
