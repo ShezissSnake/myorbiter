@@ -747,7 +747,7 @@
   {@const open = parts.find((x) => x === unfolded[r.id])}
   {#if parts.length}
     <div class="more">
-      {#each parts as x (x)}<button type="button" class="link quiet" aria-expanded={open === x} onclick={() => (unfolded[r.id] = open === x ? null : x)}><span class="chev" aria-hidden="true">{open === x ? "▾" : "▸"}</span> {x}</button>{/each}
+      {#each parts as x (x)}<button type="button" class="link quiet" aria-expanded={open === x} onclick={() => (unfolded[r.id] = open === x ? null : x)}><span class="chev" aria-hidden="true">▾</span> {x}</button>{/each}
     </div>
     {#if open === "How each stat sells" && sm}
       <div class="sm" title="From the cheapest {r.weapon} rivens listed on warframe.market right now (up to 60, asking prices): how many carry each of this riven's stats, and the middle price of those with it against those without. A hint, not a valuation">

@@ -41,7 +41,7 @@ export function rivenAsk(e: Pick<Estimate, "mid" | "lo" | "hi"> | null, similar:
   if (e) {
     return {
       line: `Ask about ${e.lo === e.hi ? num(e.lo) : `${num(e.lo)}–${num(e.hi)}`}p`,
-      basis: "Estimate at max rank: what the middle half of rivens like it are listed for",
+      basis: "Estimate at max rank: the middle half of rivens like it",
       open: e.mid,
       apart: around != null && (farOver(e.mid, around) || farOver(around, e.mid)) ? `Far apart: the estimate is ${num(e.mid)}p, but ${others(similar, shared, around < e.mid ? "" : "even ")} ${num(around)}p. Compare before you set a price.` : null,
     };
