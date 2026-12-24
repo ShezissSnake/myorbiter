@@ -229,9 +229,9 @@ platform (`Platform`), `Crossplay: true` and `Language: en`, except the item and
   minutes), and switches "online in game" to online while the game isn't running.
 - **Changes** go out when you ask (list, change a price or quantity, hide or show, mark sold,
   remove one listing or all, reprice, post a buy order, apply a Sell spares plan, give +rep, put up,
-  reprice or close a riven auction); when a trade in the game's log in the last half hour shows you
-  sold a listing, or sold a riven whose auction it can tell apart from every other (the same
-  switch: off unless you turn it on in Settings, Trades or on Orders; otherwise you are told, and the
+  reprice or close a riven auction); when a trade in the game's log in the last half hour, made
+  while MyOrbiter ran, shows you sold a listing, or sold a riven whose auction it can tell apart
+  from every other (the same switch: off unless you turn it on in Settings, Trades or on Orders; otherwise you are told, and the
   auction is closed only on your click); to give each player
   you trade with +rep with your message (off unless you turn it on); to hide your last copies while someone
   whispers you and show each again after the minutes you set, once an inventory read newer than the
