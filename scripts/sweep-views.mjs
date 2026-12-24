@@ -36,6 +36,17 @@ export const PAGE_VIEWS = {
   Stats: [],
 };
 
+/** The pages and views the sweep doesn't open, and why: its summary names them (notSweptLine), so its counts don't read as the whole app. */
+export const NOT_SWEPT = [
+  { name: "Guide", why: "it has no row in the sidebar" },
+  ...["New player", "Intermediate", "Veteran"].map((tab) => ({ name: `Builds: ${tab}`, why: "shown once an item is picked" })),
+];
+/** The summary's line for them, each reason said once. */
+export function notSweptLine() {
+  const whys = [...new Set(NOT_SWEPT.map((n) => n.why))];
+  return `${NOT_SWEPT.length} pages or views not swept: ${whys.map((why) => `${NOT_SWEPT.filter((n) => n.why === why).map((n) => n.name).join(", ")} (${why})`).join(", ")}`;
+}
+
 /** The panels opened over a page, with their views. */
 export const PANEL_VIEWS = { Settings: ["Settings: Notifications"] };
 
@@ -60,4 +71,29 @@ export function walkCheck({ pages, views, missed }) {
     unlisted: [...[...page].filter((n) => !PAGES.includes(n)), ...[...view].filter((n) => !VIEWS.includes(n))],
     line: `${pagesOpened} of ${PAGES.length} pages, ${viewsOpened} of ${VIEWS.length} views behind a tab or switch`,
   };
+}
+
+/** The app's minimum window (src-tauri/tauri.conf.json), the Steam Deck, a common laptop, 1080p, 1440p. */
+export const SIZES = [
+  { w: 900, h: 500 },
+  { w: 1280, h: 800 },
+  { w: 1366, h: 768 },
+  { w: 1920, h: 1080 },
+  { w: 2560, h: 1440 },
+];
+
+/**
+ * The window sizes a run walks, by its arguments: all, the one after `--only`, or with `--coverage`
+ * the help check's two. A size that isn't one of them, or none after `--only`, is an error naming
+ * them: a run without a size would look at nothing and pass.
+ */
+export function sizesFor(args) {
+  const coverage = args.includes("--coverage");
+  const known = SIZES.filter((s) => !coverage || s.w === 1280 || s.w === 1920);
+  const i = args.indexOf("--only");
+  if (i < 0) return known;
+  const only = args[i + 1] ?? "";
+  const sizes = known.filter((s) => only === `${s.w}x${s.h}`);
+  if (!sizes.length) throw new Error(`not a window size the sweep ${coverage ? "checks with --coverage" : "knows"}: "${only}". Known: ${known.map((s) => `${s.w}x${s.h}`).join(", ")}`);
+  return sizes;
 }

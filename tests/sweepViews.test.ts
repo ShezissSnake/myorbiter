@@ -3,10 +3,12 @@
 // sweep waits for a page's code, holds each walk against the list and fails on what it finds.
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { PAGES as APP_PAGES } from "../src/lib/pages";
-import { PAGES, PAGE_VIEWS, VIEWS, walkCheck } from "../scripts/sweep-views.mjs";
+import { TIERS, TIER_NAME } from "../src/lib/core/buildsPage";
+import { NOT_SWEPT, PAGES, PAGE_VIEWS, SIZES, VIEWS, notSweptLine, sizesFor, walkCheck } from "../scripts/sweep-views.mjs";
 
 const root = join(import.meta.dirname, "..");
 const src = (f: string) => readFileSync(join(root, f), "utf8");
@@ -39,9 +41,43 @@ test("a page or view the list lacks is named", () => {
   assert.deepEqual(walkCheck({ pages: [...PAGES, "New page"], views: [...VIEWS, "Sets: New tab"], missed: [] }).unlisted, ["New page", "Sets: New tab"]);
 });
 
+const named = (sizes: { w: number; h: number }[]) => sizes.map((s) => `${s.w}x${s.h}`);
+
+test("a run takes every window size, the one asked for, or the help check's two", () => {
+  assert.deepEqual(named(sizesFor([])), ["900x500", "1280x800", "1366x768", "1920x1080", "2560x1440"]);
+  for (const s of named(SIZES)) assert.deepEqual(named(sizesFor(["--port", "1470", "--only", s])), [s]);
+  assert.deepEqual(named(sizesFor(["--coverage"])), ["1280x800", "1920x1080"]);
+  assert.deepEqual(named(sizesFor(["--coverage", "--only", "1920x1080"])), ["1920x1080"]);
+});
+
+test("a window size the run doesn't know, or none after --only, is an error that names the known ones", () => {
+  const all = /900x500, 1280x800, 1366x768, 1920x1080, 2560x1440$/;
+  for (const args of [["--only", "1280x801"], ["--only", ""], ["--only"], ["--only", "--port", "1470"]]) assert.throws(() => sizesFor(args), { message: all }, args.join(" "));
+  // The help check runs at two of the sizes only.
+  assert.throws(() => sizesFor(["--coverage", "--only", "900x500"]), { message: /"900x500".*--coverage.*: 1280x800, 1920x1080$/ });
+});
+
+test("the sweep itself stops on such a size, before it starts anything", () => {
+  for (const args of [["--only", "1280x801"], ["--only", ""], ["--only"], ["--coverage", "--only", "900x500"]]) {
+    // A port no server can take, so a sweep that went on would stop on that instead of starting one.
+    const r = spawnSync(process.execPath, [join(root, "scripts/ui-sweep.mjs"), "--port", "99999", ...args], { encoding: "utf8", timeout: 60_000 });
+    assert.notEqual(r.status, 0, args.join(" "));
+    assert.match(r.stderr, /not a window size .*1280x800, /, args.join(" "));
+  }
+});
+
+test("what the sweep leaves out is named in its summary: the Guide, and Builds' tabs, by the app's own names", () => {
+  assert.deepEqual(NOT_SWEPT.map((n) => n.name), ["Guide", ...TIERS.map((t) => `Builds: ${TIER_NAME[t]}`)]);
+  // Not listed as opened too.
+  for (const n of NOT_SWEPT) assert.ok(!PAGES.includes(n.name) && !VIEWS.includes(n.name), n.name);
+  for (const n of NOT_SWEPT) assert.ok(notSweptLine().includes(n.name), n.name);
+  assert.match(notSweptLine(), /^4 pages or views not swept: Guide \(.+\), Builds: New player, /);
+  assert.match(sweep, /function tellViews\(\) \{[^]*?console\.log\(notSweptLine\(\)\);[^]*?\n\}/);
+});
+
 test("the list is the app's: every page, each tab but the one a page starts on, and every list page's Table", () => {
-  // The Guide has no row in the sidebar (it opens from the foot).
-  const inSidebar = APP_PAGES.filter((p) => p.id !== "guide");
+  // Less the pages the summary names as not swept (the Guide has no row in the sidebar: it opens from the foot).
+  const inSidebar = APP_PAGES.filter((p) => !NOT_SWEPT.some((n) => n.name === p.label));
   assert.deepEqual([...PAGES].sort(), inSidebar.map((p) => p.label).sort());
   const file: Record<string, string> = { mission: "InMission", parts: "Parts", market: "Orders", browse: "Market" };
   for (const page of inSidebar) {

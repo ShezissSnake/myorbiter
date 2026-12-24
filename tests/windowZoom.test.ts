@@ -74,7 +74,7 @@ test("the main window has the zoom keys on and is 900 by 500 at the smallest", (
 
 test("the sweep's smallest size is the window's smallest", () => {
   const conf = json("src-tauri/tauri.conf.json");
-  const sweep = readFileSync(at("scripts/ui-sweep.mjs"), "utf8");
+  const sweep = readFileSync(at("scripts/sweep-views.mjs"), "utf8");
   const first = /const SIZES = \[\s*\{ w: (\d+), h: (\d+) \}/.exec(sweep);
   assert.ok(first, "the sweep's sizes are found");
   assert.deepEqual([Number(first[1]), Number(first[2])], [conf.app.windows[0].minWidth, conf.app.windows[0].minHeight]);

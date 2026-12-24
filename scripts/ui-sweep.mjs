@@ -37,19 +37,21 @@
 // as it happens, by page and view, and fails the sweep. Each walk is held against the list of every
 // page and view there is (scripts/sweep-views.mjs): one it didn't open is named and fails the
 // sweep, and so is one it opened that the list lacks, so each size opens the same ones, run alone
-// or with the others. A page is looked at once its code has come (goTo), however long that takes on
-// a busy computer, up to READY_MS; one that hasn't by then is named and fails the sweep too. A page
-// or view showing its own error ("This page hit an error", App.svelte's `.pagefail`) is a finding
-// too (pageFails); it is read after each look of the walks, not in the sorting and keyboard-count
-// visits. It goes two levels deep: under a view opened by its tab, the Cards and Table switch drawn
-// there is opened too ("Sets: Almost complete: Table", Arcanes' Sell or dissolve); any other row of
-// views drawn by a view it opened is not opened, and the summary names each. Faults on `main` that
-// only these views showed, each waiting for its fix, are listed as known and counted, not failing
-// the run (KNOWN_FAULTS, none today); a known off-line label matches in its page's views too.
-// Exits 1 when it finds any of these.
+// or with the others. What it doesn't open (the Guide, and Builds' tabs, which come with a picked
+// item) is listed there too and named in the summary. A page is looked at once its code has come
+// (goTo), however long that takes on a busy computer, up to READY_MS; one that hasn't by then is
+// named and fails the sweep too. A page or view showing its own error ("This page hit an error",
+// App.svelte's `.pagefail`) is a finding too (pageFails); it is read after each look of the walks,
+// not in the sorting and keyboard-count visits. It goes two levels deep: under a view opened by its
+// tab, the Cards and Table switch drawn there is opened too ("Sets: Almost complete: Table",
+// Arcanes' Sell or dissolve); any other row of views drawn by a view it opened is not opened, and
+// the summary names each. Faults on `main` that only these views showed, each waiting for its fix,
+// are listed as known and counted, not failing the run (KNOWN_FAULTS, none today); a known off-line
+// label matches in its page's views too. Exits 1 when it finds any of these.
 //
 //   npm run sweep [-- --port 1432] [-- --out <folder>] [-- --only 1280x800] [-- --coverage]
 //
+// --only: one window size; one the sweep doesn't know stops it and names the ones it does.
 // --coverage: only the help check, at 1280×800 and 1920×1080 (where the Watching column shows).
 //
 // Headless Chromium, so it runs without a display server. It uses Playwright's Chromium if it's
@@ -78,7 +80,7 @@ import { fileURLToPath } from "node:url";
 import { demoBuilds } from "./demo-builds.mjs";
 import { requestsLine, stopWorldState, worldStateAsked } from "./no-world-state.mjs";
 import { LAUNCH_ARGS, cacheEnd, cacheStartLine, guard, hidePaths, relay } from "./picture-cache.mjs";
-import { PANEL_VIEWS, walkCheck } from "./sweep-views.mjs";
+import { PANEL_VIEWS, notSweptLine, sizesFor, walkCheck } from "./sweep-views.mjs";
 import { deflateSync } from "node:zlib";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
@@ -94,14 +96,8 @@ const coverageOnly = process.argv.includes("--coverage");
 const setupOnly = process.argv.includes("--setup");
 const url = `http://localhost:${port}/`;
 
-/** The app's minimum window (src-tauri/tauri.conf.json), the Steam Deck, a common laptop, 1080p, 1440p. */
-const SIZES = [
-  { w: 900, h: 500 },
-  { w: 1280, h: 800 },
-  { w: 1366, h: 768 },
-  { w: 1920, h: 1080 },
-  { w: 2560, h: 1440 },
-].filter((s) => (!arg("--only") || arg("--only") === `${s.w}x${s.h}`) && (!coverageOnly || s.w === 1280 || s.w === 1920));
+/** The window sizes this run walks (all of them, or by --only and --coverage); one it doesn't know stops it here. */
+const SIZES = sizesFor(process.argv.slice(2));
 
 /**
  * Clipping that is meant to be there, by a selector the clipped element or its clipping box
@@ -1479,6 +1475,7 @@ function tellViews() {
   const pages = [...new Set(viewsMissed.map((m) => m.page))];
   console.log(`${[...viewsOpened.values()].reduce((a, b) => a + b, 0)} views opened by their tab or switch (${by || "none"}), ${viewsMissed.length} not opened${pages.length ? ` (on ${pages.join(", ")})` : ""}, ${Math.round(viewsTime / 1000)} s spent on them`);
   for (const l of walkLines) console.log(`opened at ${l}`);
+  console.log(notSweptLine());
   console.log(`${viewsUnlisted.size} pages or views opened that scripts/sweep-views.mjs doesn't list${viewsUnlisted.size ? `: ${[...viewsUnlisted].join(", ")}` : ""}`);
   console.log(`${viewsNotFollowed.size} rows of views drawn by an opened view, not opened (two levels only)${viewsNotFollowed.size ? `: ${[...viewsNotFollowed].join(", ")}` : ""}`);
   console.log(`${pageFailed.length} views showing a page's error`);
