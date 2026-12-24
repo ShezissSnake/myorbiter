@@ -142,6 +142,12 @@ export function ruleMatches(r: FissureRule, f: Fissure): boolean {
 /** "Axi or Neo", "Lith, Meso or Neo". */
 const either = (xs: string[]) => (xs.length < 2 ? (xs[0] ?? "") : `${xs.slice(0, -1).join(", ")} or ${xs[xs.length - 1]}`);
 
+/** Only Proxima places are ticked: what's open there is always a Void Storm. */
+export const proximaOnly = (planets: string[]) => planets.length > 0 && planets.every((p) => isProxima(planetName(p)));
+
+/** The kinds an alert is for: Void Storm where only Proxima places are ticked, whatever kinds are (those are kept, for when its places change). */
+const kindsFor = (r: Omit<FissureRule, "id">): FissureKind[] => (proximaOnly(r.planets) ? ["storm"] : r.kinds);
+
 /**
  * An alert as words: "Steel Path Axi fissure", "Lith Defense or Mobile Defense on Sedna", "Any
  * fissure". No kind ticked (Normal or Steel Path) says no kind; all three name all three, so the
@@ -150,31 +156,28 @@ const either = (xs: string[]) => (xs.length < 2 ? (xs[0] ?? "") : `${xs.slice(0,
  */
 export function ruleLabel(r: FissureRule): string {
   const planets = [...new Set(r.planets.map(planetName))];
+  const chosen = kindsFor(r);
   const proxima = planets.filter(isProxima);
-  if (proxima.length && proxima.length < planets.length && !onlyStorms(r.kinds)) {
+  if (proxima.length && proxima.length < planets.length && !onlyStorms(chosen)) {
     return `${ruleLabel({ ...r, planets: planets.filter((p) => !isProxima(p)) })}, or ${ruleLabel({ ...r, kinds: ["storm"], planets: proxima })}`;
   }
   const rest = [either(r.tiers), either(r.missions.map(missionName))].filter(Boolean).join(" ");
-  const kinds = r.kinds.length === 3 && !rest ? "" : either(KIND_ORDER.filter((k) => r.kinds.includes(k)).map((k) => KIND_LABEL[k]));
+  const kinds = chosen.length === 3 && !rest ? "" : either(KIND_ORDER.filter((k) => chosen.includes(k)).map((k) => KIND_LABEL[k]));
   const what = [kinds, rest].filter(Boolean).join(" ");
-  const kind = r.kinds.length === 3 && !what ? "Any fissure or Void Storm" : !what ? "Any fissure" : r.missions.length ? what : `${what} fissure`;
+  const kind = chosen.length === 3 && !what ? "Any fissure or Void Storm" : !what ? "Any fissure" : r.missions.length ? what : `${what} fissure`;
   return planets.length ? `${kind} on ${either(planets)}` : kind;
 }
 
 const same = (a: string[], b: string[]) => a.length === b.length && [...a].sort().join("|") === [...b].sort().join("|");
 /** Two alerts for the same fissures. */
-export const sameRule = (a: Omit<FissureRule, "id">, b: Omit<FissureRule, "id">) => same(a.kinds, b.kinds) && same(a.tiers, b.tiers) && same([...new Set(a.missions.map(missionName))], [...new Set(b.missions.map(missionName))]) && same([...new Set(a.planets.map(planetName))], [...new Set(b.planets.map(planetName))]);
-
-/** Only Proxima places are ticked: what's open there is always a Void Storm. */
-export const proximaOnly = (planets: string[]) => planets.length > 0 && planets.every((p) => isProxima(planetName(p)));
+export const sameRule = (a: Omit<FissureRule, "id">, b: Omit<FissureRule, "id">) => same(kindsFor(a), kindsFor(b)) && same(a.tiers, b.tiers) && same([...new Set(a.missions.map(missionName))], [...new Set(b.missions.map(missionName))]) && same([...new Set(a.planets.map(planetName))], [...new Set(b.planets.map(planetName))]);
 
 /**
  * An alert as it's kept: copies of the lists, kinds in their usual order, and Normal plus Steel
- * Path written as nothing ticked (the same fissures). With only Proxima places the kind is Void
- * Storm, whatever was ticked: that's all there is there.
+ * Path written as nothing ticked (the same fissures).
  */
 export function tidyRule<R extends Omit<FissureRule, "id">>(r: R): Omit<FissureRule, "id"> {
-  const kinds = proximaOnly(r.planets) ? (["storm"] as FissureKind[]) : KIND_ORDER.filter((k) => r.kinds.includes(k));
+  const kinds = KIND_ORDER.filter((k) => r.kinds.includes(k));
   return { kinds: kinds.length === 2 && !kinds.includes("storm") ? [] : kinds, tiers: [...r.tiers], missions: [...r.missions], planets: [...r.planets] };
 }
 

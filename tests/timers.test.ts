@@ -94,6 +94,20 @@ test("an alert saved with the list's old Veil is the Veil Proxima's", () => {
   assert.ok(!sameRule(rule({ planets: ["Earth"] }), rule({ planets: ["Earth Proxima"] })));
 });
 
+test("a Proxima alert keeps the kinds it was saved with, so another place can be picked later", () => {
+  const load = (kinds: FissureRule["kinds"]) => normalizeRule({ id: "a", kinds, tiers: [], missions: [], planets: ["Earth Proxima"] })!;
+  const sedna = fissure({ node: "Hydron (Sedna)" });
+  for (const kinds of [[], ["normal"], ["steel"], ["storm"]] as FissureRule["kinds"][]) assert.deepEqual(load(kinds).kinds, kinds, kinds.join("+") || "no kind");
+  // Changed as the form does it: the loaded alert with other places ticked, then tidied.
+  const moved = (kinds: FissureRule["kinds"], planets: string[]) => ({ ...tidyRule({ ...load(kinds), planets }), id: "a" });
+  assert.equal(ruleLabel(moved([], ["Sedna"])), "Any fissure on Sedna");
+  assert.ok(ruleMatches(moved([], ["Sedna"]), sedna));
+  assert.ok(ruleMatches(moved([], ["Sedna", "Earth Proxima"]), sedna));
+  assert.ok(ruleMatches(moved([], ["Sedna", "Earth Proxima"]), storm("Earth")));
+  assert.ok(ruleMatches(moved(["steel"], ["Sedna"]), fissure({ node: "Hydron (Sedna)", isHard: true })));
+  assert.ok(!ruleMatches(moved(["steel"], ["Sedna"]), sedna));
+});
+
 test("the planet list has every Proxima place once, whatever is open", () => {
   const quiet = planetChoices(null);
   assert.equal(new Set(quiet).size, quiet.length);
