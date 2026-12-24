@@ -225,6 +225,8 @@ export function spareNow(c: SpareContext, item: MarketItem, rank: number | null,
 
 /** Beside "You can spare N", which counts the set's other parts alone. */
 export const SET_NO_BLUEPRINT_WARNING = "The count of sets you can spare leaves out the blueprint: list it only if you hold a blueprint for it and don't need that one yourself.";
+/** The same where no count is shown (Orders). */
+export const SET_NO_BLUEPRINT_RAISE_WARNING = "MyOrbiter counts this set without its blueprint: list it only if you hold a blueprint for it and don't need that one yourself.";
 /** A set no keep rule counts: the item data doesn't know it, or leaves out its parts or their ducats, or isn't read. */
 export const SET_NO_RULE_WARNING = "MyOrbiter can't work out what to keep of this set: list it only if you have all of it and don't need any part of it yourself.";
 /** The same beside "You can spare N", which then keeps none back. */
@@ -250,13 +252,15 @@ export function cantTellLine(c: SpareContext, item: MarketItem, quantity: number
 
 /**
  * The same for a listing raised to `quantity` copies, or shown again with them, by hand on Orders
- * (offersMore), which asks first with it. `now`: spareNow's count without that listing. Null too when
- * the last check refuses the copies anyway: it says why itself. The row shows no count of sets, so
- * the words speak of none.
+ * (offersMore), which asks first with it. `now`: spareNow's count without that listing. Null too for
+ * more copies than can go: the last check refuses them and says why. It can still refuse a change
+ * asked about here for another reason (never sold, or under its minimum). The row shows no count of
+ * sets, so the words speak of none.
  */
 export function raiseLine(c: SpareContext, item: MarketItem, quantity: number, now: Pick<SpareNow, "free"> | null): string | null {
   if (now && quantity > now.free) return null;
   const line = cantTellLine(c, item, quantity, now);
+  if (line === SET_NO_BLUEPRINT_WARNING) return SET_NO_BLUEPRINT_RAISE_WARNING;
   return line === SET_NO_RULE_COUNTED_WARNING ? SET_NO_RULE_WARNING : line;
 }
 

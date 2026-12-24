@@ -214,7 +214,7 @@ const SPARES: Walkthrough = {
       },
     },
   ],
-  good: { text: "Applying a plan over 10 minutes old prices it again: look it over, then apply. What it can't count (parts it can't place, sets counted without blueprint) goes only by hand." },
+  good: { text: "Applying a plan over 10 minutes old prices it again: look it over, then apply. MyOrbiter never lists by itself what it can't count: parts it can't place, sets counted without blueprint." },
   covers: { "spares.kinds": 1, "spares.minimums": 3, "spares.plan-button": 4, "spares.plan": 4 },
 };
 
