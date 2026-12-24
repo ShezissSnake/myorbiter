@@ -201,7 +201,7 @@
         <ul class="cards">
           {#each boards as b (b.key)}
             {@const j = b.jobs.find((x) => x.wanted) ?? b.jobs.reduce((best, x) => ((x.headline?.chance ?? 101) < (best.headline?.chance ?? 101) ? x : best), b.jobs[0])}
-            <li class="card" class:era-wash={j?.wanted} style:--tint={j?.wanted ? "var(--gold)" : null} title="{b.label}: {j?.name}"><Thumb file={j?.headline ? model?.imageOf(j.headline.name) : null} name={j?.headline?.name} size={26} /><span class="tx"><b class:want={j?.wanted}>{j?.headline?.name ?? "—"}</b><span class="dim small">{b.label}{j && !b.rotating ? ` · ${j.name}` : ""}</span></span></li>
+            <li class="card" class:era-wash={j?.wanted} style:--tint={j?.wanted ? "var(--gold)" : null} title="{b.label}: {j?.name}"><Thumb file={j?.headline ? model?.imageOf(j.headline.name) : null} name={j?.headline?.name} size={26} /><span class="tx"><b class:want={j?.wanted}>{j?.headline?.name ?? "rewards not known"}</b><span class="dim small">{b.label}{j && !b.rotating ? ` · ${j.name}` : ""}</span></span></li>
           {/each}
         </ul>
         <button class="link small" onclick={() => go("home#bounties")}>Every bounty →</button>

@@ -115,3 +115,26 @@ test("bounties read from the game's worldstate take their rewards from the level
   assert.equal(zariman.jobs.length, 1, "one row a level where the missions rotate");
   assert.deepEqual(zariman.jobs[0].rewards.map((r) => r.name), ["Entrati Lanthorn", "Aya"]);
 });
+
+test("bounties: a syndicate not known yet has a board under its own name, last, with its rewards said as unknown", () => {
+  const job = { type: "Bounty", enemyLevels: [70, 75], standingStages: [10, 20] };
+  const boards = bountyBoards(
+    [
+      // The API lists the next rotation beside this one: the board is the one running.
+      { syndicate: "BrandNewSyndicate", expiry: "2026-11-01T06:00:00Z", jobs: [job, job] },
+      { syndicate: "BrandNewSyndicate", expiry: "2026-11-01T03:30:00Z", jobs: [job] },
+      { syndicate: "QuietSyndicate", expiry: "2026-11-01T03:30:00Z", jobs: [] },
+      { syndicate: "Some Traders", expiry: "2026-11-01T03:30:00Z", jobs: [{ ...job, rewardPool: ["Example Mod"] }] },
+      { syndicate: "Cavia", expiry: "2026-11-01T03:30:00Z", jobs: [job] },
+      { syndicate: "Ostrons", expiry: "2026-11-01T03:30:00Z", jobs: [job] },
+    ],
+    [{ place: "cetus", level: "70 - 75", rewards: [{ name: "Example Arcane", chance: 5, rarity: "Rare" }] }],
+  );
+  assert.deepEqual(boards.map((b) => [b.label, b.jobs.length]), [["Cetus", 1], ["Brand New", 1], ["Some Traders", 1]]);
+  const [, fresh, traders] = boards;
+  assert.deepEqual([fresh.where, fresh.expiry, fresh.rotating], ["", "2026-11-01T03:30:00Z", false]);
+  assert.deepEqual([fresh.jobs[0].name, fresh.jobs[0].levels, fresh.jobs[0].standing], ["Bounty", "70–75", 30]);
+  assert.deepEqual([fresh.jobs[0].rewards, fresh.jobs[0].headline], [[], null], "another place's table at the same level is not its rewards");
+  assert.equal(traders.jobs[0].headline!.name, "Example Mod", "rewards the world state itself names are shown");
+  assert.equal(new Set(boards.map((b) => b.key)).size, 3);
+});

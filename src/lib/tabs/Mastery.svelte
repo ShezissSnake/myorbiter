@@ -56,8 +56,9 @@
   const readyAt = $derived.by(whileShown("mastery", () => itemReadyTimes(model, foundryReady)));
   const stageOf = (r: MasteryRow) => levelStage(model, r.unique, readyAt, now);
   const stageTag = (r: MasteryRow) => {
-    if (r.stepTag) return r.stepTag;
     const s = stageOf(r);
+    // A modular part still building says when it's ready; ready, its step: claim it, then assemble it.
+    if (r.stepTag && !(r.step === "claim" && s.stage === "building")) return r.stepTag;
     return s.stage === "claim" ? "Built · claim it in the Foundry" : s.stage === "building" ? `Building${s.readyAt ? ` · ready in ${until(new Date(s.readyAt).toISOString(), now)}` : ""}` : "Owned · level it";
   };
   const rankTo = (r: MasteryRow) => (r.points === 4000 || r.points === 8000 ? 40 : 30);
@@ -209,7 +210,7 @@
     {#if r.acq.difficulty > 0}<p class="chow" data-card={familyOf(r.unique) ? "next-step" : undefined} title={r.acq.players ? `${r.acq.how}\n\n${r.acq.players}` : r.acq.how}>{r.stepBrief ?? r.acq.how}</p>{/if}
     {#snippet foot()}
       <!-- One tone per state, as on Foundry and Wishlist: teal filled for one you have (level it), gold outline for a step to take, plain for waiting. -->
-      {#if r.status === "level"}<span class="tag" class:mastery={stageOf(r).stage === "level" || !!r.step} class:ok={stageOf(r).stage === "claim" && !r.step} title={r.step ? r.acq.how : undefined}>{stageTag(r)}</span>{:else if r.status === "gild" || r.status === "assemble"}<span class="tag ok" title={r.acq.how}>{r.stepTag}</span>{:else if r.revive}<span class="tag ok" title={r.acq.how}>Captured · revive it</span>{:else if r.status === "build"}{@const t = readyTag({ tier: r.buildTier === "parts" ? null : r.buildTier, short: r.buildNames }, "card", r.buildShort)}<span class="tag {t.tone}" title={t.title}>{t.label}</span>{/if}
+      {#if r.status === "level"}<span class="tag" class:mastery={stageOf(r).stage === "level" || !!r.step} class:ok={stageOf(r).stage === "claim" && !r.step} title={r.step ? r.acq.how : undefined}>{stageTag(r)}</span>{:else if r.step}<span class="tag" class:ok={r.step !== "claim" || stageOf(r).stage !== "building"} title={r.acq.how}>{stageTag(r)}</span>{:else if r.revive}<span class="tag ok" title={r.acq.how}>Captured · revive it</span>{:else if r.status === "build"}{@const t = readyTag({ tier: r.buildTier === "parts" ? null : r.buildTier, short: r.buildNames }, "card", r.buildShort)}<span class="tag {t.tone}" title={t.title}>{t.label}</span>{/if}
       {#if r.isPrime && r.missingParts.length}
         {@const worst = missingChip(r.missingParts)}
         <Avail v={worst} tip={missingChipTip(r.missingParts)} />

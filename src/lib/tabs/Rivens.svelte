@@ -11,7 +11,7 @@
   import type { RivenWatch, Settings } from "../backend";
   import { marketUrl, marketWaitLeft } from "../backend";
   import { WAIT_ASKED } from "../core/marketErrors";
-  import { tradesFor, type RivenTrade } from "../core/rivens";
+  import { noTradesWords, tradesFor, type RivenTrade } from "../core/rivens";
   import { attributeSlug, auctionItemFor, auctionOf, checkedWhen, checkFor, curseWord, gradeAuction, KUVA_NOTE, kuvaLine, lastCycle, othersLike, parseRiven, priceCheck, rivenTables, rollChoice, rollKey, rollScore, cycleKey, searchFor, searchKey, statMarket, unpackListed, unpackPrices, weaponChoices, type MyAuction, type Riven, type RivenAuction, type RivenChange, type RollChoice } from "../core/rivens";
   import { mkt } from "../marketStore.svelte";
   import { rivens } from "../rivenStore.svelte";
@@ -697,7 +697,7 @@
       <p class="traded small">
         {#if tr?.same}<span title={tradeTitle(r, tr.same)}><span class="dim">Traded in game {rivens.tradesWeek ?? "last week"}</span> <b>~{tr.same.median == null ? "?" : fmtP(tr.same.median)}</b> <span class="dim">· {fmtP(tr.same.min)}–{fmtP(tr.same.max)}</span></span>{#if tr.other?.median != null}<span class="dim" title={tradeTitle(r, tr.other)}>{" · "}{tr.other.rerolled ? "cycled" : "unrolled"} ones ~{fmtP(tr.other.median)}</span>{/if}
         {:else if tr?.other}<span class="dim" title={tradeTitle(r, tr.other)}>No {r.rerolls ? "cycled" : "unrolled"} {r.weapon} rivens traded in game {rivens.tradesWeek ?? "last week"}; {tr.other.rerolled ? "cycled" : "unrolled"} ones went for ~{tr.other.median == null ? "?" : fmtP(tr.other.median)}</span>
-        {:else}<span class="dim" title="Digital Extremes' weekly figures list no in-game trade of a riven for this weapon {rivens.tradesWeek ?? 'last week'}: little demand">No {r.weapon} rivens traded in game {rivens.tradesWeek ?? "last week"}</span>{/if}
+        {:else}{@const none = noTradesWords(r.weapon, rivens.tradesWeek ?? "last week", !!rivens.meta)}<span class="dim" title={none.title}>{none.text}</span>{/if}
       </p>
     {/if}
     {#if estimates[r.id]}

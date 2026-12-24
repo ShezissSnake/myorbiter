@@ -5,7 +5,7 @@
 import { test, beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import { h, mkt, order, seller, settings } from "./support/pass";
-import { market } from "../src/lib/backend";
+import { market, type Platform } from "../src/lib/backend";
 import { buildModel, type Model } from "../src/lib/core/model";
 import type { MyOrder } from "../src/lib/core/market";
 
@@ -76,9 +76,9 @@ test("a price typed in the form lands after an automatic one already on its way,
   let release = () => {};
   const held = new Promise<void>((r) => (release = r));
   const plain = market.update;
-  market.update = (async (id: string, c: Change) => {
+  market.update = (async (id: string, c: Change, on: Platform) => {
     if (c.platinum === 35) await held;
-    return plain(id, c);
+    return plain(id, c, on);
   }) as never;
   mkt.books = {};
   const pass = mkt.reprice(unread, s, true, true);

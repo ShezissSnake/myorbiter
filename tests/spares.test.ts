@@ -77,9 +77,11 @@ test("one Captura scene is kept; sculptures can all go; veiled rivens only when 
 test("hound, MOA, kitgun and zaw parts are kept while anything in the family is unmastered", () => {
   const raiju = inv("/Lotus/Types/Recipes/ZanukaPetParts/ZanukaPetPartBodyCBlueprint", "Zanuka Pet Part Body C Blueprint", "blueprint", 2);
   const hound = { uniqueName: "/Lotus/Types/Friendly/Pets/ZanukaPets/ZanukaPetParts/ZanukaPetPartHeadB", name: "Bhaira Hound", category: "Pets", masterable: true };
+  // Listed too, as every hound piece is: one the item data doesn't have is a new one (unknownParts.test.ts).
+  const core = { uniqueName: "/Lotus/Types/Friendly/Pets/ZanukaPets/ZanukaPetParts/ZanukaPetPartBodyC", name: "Raiju Core", category: "Pets", type: "Pet Resource", masterable: false, components: [{ uniqueName: raiju.item_id, name: "Blueprint", itemCount: 1 }] };
   const b = (mastered: boolean) => {
     const x = bundle([raiju], {} as Partial<Bundle>) as Bundle & { catalog: unknown[]; prices: { prices: Record<string, number> } };
-    x.catalog.push(hound);
+    x.catalog.push(hound, core);
     x.prices.prices["Zanuka Pet Part Body C Blueprint"] = 15;
     if (mastered) x.inventory.push(inv(hound.uniqueName, "Bhaira Hound", "companion", 1, { mastered: true }));
     return x;

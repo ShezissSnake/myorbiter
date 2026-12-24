@@ -2,7 +2,7 @@
 
 import { imprintCounts, type ImprintRaw } from "./imprints";
 import type { RecipeData } from "./buildPlan";
-import { familyOf, GILDED, MOTE, MOTE_HELD_AS, type ModularHave } from "./modular";
+import { familyOf, GILDED, MOTE, MOTE_HELD_AS, partOfBlueprint, type ModularHave } from "./modular";
 import type { GearCopy } from "./notNeeded";
 import { BARO, FIXED_SELLERS, relicKind, type RelicKind } from "./relicKinds";
 import type {
@@ -197,7 +197,7 @@ export interface Model {
   consumedSuits: Set<string> | null;
   /**
    * A kitgun chamber, zaw strike, amp prism, MOA or hound model, Predasite or Vulpaphyla, or K-Drive
-   * board: the parts you hold, the copies built from it and how many of those are gilded (modular.ts).
+   * board: the parts you hold, those in the Foundry, the copies built from it and how many of those are gilded (modular.ts).
    * Null for anything else.
    */
   modular(unique: string): ModularHave | null;
@@ -722,6 +722,7 @@ export function buildModel(bundle: Bundle, live: Live = { fissures: null, resurg
     return {
       family,
       loose: whole ? 0 : held(unique),
+      building: whole ? 0 : (building.get(unique) ?? 0),
       built: Math.max(inArsenal, b?.built ?? 0),
       gilded: b?.gilded ?? 0,
       known: copies != null,
@@ -776,7 +777,7 @@ export function buildModel(bundle: Bundle, live: Live = { fissures: null, resurg
     if (!(count > 0)) continue;
     const recipe = baseId(path);
     foundryRecipes.set(recipe, (foundryRecipes.get(recipe) ?? 0) + count);
-    const parent = mainBlueprint.get(recipe);
+    const parent = mainBlueprint.get(recipe) ?? partOfBlueprint(recipe);
     if (parent) {
       building.set(parent, (building.get(parent) ?? 0) + count);
       continue;

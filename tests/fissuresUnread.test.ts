@@ -5,8 +5,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { loadLive, mergeLive } from "../src/lib/backend";
-import { restoreLive } from "../src/lib/core/live";
-import { fissuresCurrent, fissuresOutOfDate, fromGameNote, keptFissuresNote, liveCurrent, noFissureListNote, type WorldRead } from "../src/lib/core/worldAge";
+import { circuitEnds, restoreLive } from "../src/lib/core/live";
+import { fissuresCurrent, fissuresOutOfDate, fromGameNote, keptFissuresNote, liveCurrent, noFissureListNote, notInWorld, unreadParts, type WorldRead } from "../src/lib/core/worldAge";
 import { wishlistNews } from "../src/lib/core/worldOnce";
 import { historyTitle, noHistoryLine } from "../src/lib/core/priceTrend";
 import type { Fissure, Live } from "../src/lib/core/types";
@@ -81,7 +81,9 @@ test("Watching with no fissure list at all: why, never 'Reading the worldstateâ€
 
 test("Home's game-fallback note names what was missing", () => {
   assert.equal(fromGameNote({ apiAnswered: true }), "Fissures read from the game's own worldstate: api.warframestat.us gave none just now.");
-  assert.match(fromGameNote({ apiAnswered: false }), /api\.warframestat\.us isn't answering, so Nightwave and the Circuit may be out of date/);
+  const down = fromGameNote({ apiAnswered: false });
+  assert.match(down, /api\.warframestat\.us isn't answering/);
+  assert.doesNotMatch(down, /Nightwave|Circuit/, "both are in the game's file");
 });
 
 test("the price chart's title names the rank it draws, and an empty one says so", () => {
@@ -120,4 +122,23 @@ test("what the last read lacked isn't brought back with the kept worldstate at t
   assert.equal(kept!.live.fromGame, undefined);
   // Until a read since start, that list is said as from an earlier read.
   assert.match(keptFissuresNote(kept!.live.fissures, { at: kept!.at, error: null, read: false, fissuresUnread: kept!.live.fissuresUnread }, T0 + MIN) ?? "", /waiting for the next read/);
+});
+
+test("a read filled from the game's own file is not one api.warframestat.us answered, and names only what the file lacks", async () => {
+  const ends = new Date(T0 + 60 * MIN).toISOString();
+  const live = await readWith({
+    fissures: [fissure("f1", "Lith", 30)],
+    invasions: [], events: [],
+    dailyDeals: [{ item: "Example Vandal", originalPrice: 190, salePrice: 133, expiry: ends }],
+    nightwave: { expiry: ends, activeChallenges: [] },
+    // The Circuit's week, with no mood (fissures.rs, `circuit`).
+    duviriCycle: { activation: "2026-11-02T00:00:00.000Z", expiry: "2026-11-09T00:00:00.000Z", choices: [{ category: "normal", choices: ["Mag"] }] },
+  });
+  assert.equal(live.apiAnswered, false);
+  assert.deepEqual(live.cycles, [], "no mood given: no clock");
+  assert.equal(circuitEnds(live.duviriCycle), "2026-11-09T00:00:00.000Z", "the picks last the week");
+  const un = unreadParts(live, read());
+  assert.deepEqual([un.needs, un.events, un.clocks], [["Alerts"], [], ["The Zariman's clock", "Duviri's mood"]]);
+  assert.deepEqual(un.today, ["Teshin's offer", "The Archimedeas", "The 1999 Calendar", "The Descendia"]);
+  assert.equal(notInWorld(un.today), "Teshin's offer, the Archimedeas, the 1999 Calendar and the Descendia aren't in the worldstate right now.");
 });

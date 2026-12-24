@@ -131,7 +131,7 @@
         <div class="ht">
           <b class="mark">{it.name}</b>
           <span class="sub"><Kind kind={c.type} size={12} label="{c.type}{c.masteryReq ? ` · MR ${c.masteryReq}` : ``}" /></span>
-          <span class="tags">{#if c.mastered}<span class="tag good">✓ Mastered</span>{:else if c.owned}<span class="tag mastery" title="Owned, not mastered yet">Owned</span>{:else if c.building}<span class="tag">Building</span>{:else if c.step}<span class="tag ok">{c.stepTag}</span>{:else if c.buildable}{@const t = readyTag(c)}<span class="tag {t.tone}" title={t.title}>{t.label}</span>{/if}{#if c.resurgence}<Avail v="resurgence" />{:else if c.vaulted}<Avail v="vaulted" />{/if}</span>
+          <span class="tags">{#if c.mastered}<span class="tag good">✓ Mastered</span>{:else if c.step}<span class="tag" class:mastery={c.step === "level"} class:ok={c.step === "assemble" || c.step === "gild"}>{c.stepTag}</span>{:else if c.owned}<span class="tag mastery" title="Owned, not mastered yet">Owned</span>{:else if c.building}<span class="tag">Building</span>{:else if c.buildable}{@const t = readyTag(c)}<span class="tag {t.tone}" title={t.title}>{t.label}</span>{/if}{#if c.resurgence}<Avail v="resurgence" />{:else if c.vaulted}<Avail v="vaulted" />{/if}</span>
         </div>
       </header>
       {#if it.health != null}

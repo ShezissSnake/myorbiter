@@ -1,6 +1,7 @@
 // What's in your Foundry and when each build is ready, from TennoScope's read of the inventory.
 import { masteryPoints } from "./acquire";
 import { baseId, type Model } from "./model";
+import { familyOf, partOfBlueprint } from "./modular";
 
 export interface FoundryBuild {
   /** Recipe path, and with readyAt what an alert is sent once for. */
@@ -10,7 +11,7 @@ export interface FoundryBuild {
   name: string;
   readyAt: number;
   ready: boolean;
-  /** Mastery it gives once built and levelled, when it's something you haven't mastered. */
+  /** Mastery it gives once built and levelled, when it's something you haven't mastered. Null for a modular part: the weapon or companion made from it gives that. */
   points: number | null;
   image: string | null;
 }
@@ -43,7 +44,7 @@ export function foundryBuilds(m: Model, ready: [string, number][], now = Date.no
       const p = product.get(path);
       const name = p?.name ?? m.nameOf(path).replace(/ Blueprint$/, "");
       const item = p?.unique ? m.catalogByUnique.get(p.unique) : undefined;
-      const points = item?.masterable && !m.isMastered(item.uniqueName) ? masteryPoints(item) : null;
+      const points = item?.masterable && !familyOf(item.uniqueName) && !m.isMastered(item.uniqueName) ? masteryPoints(item) : null;
       return { path, key: `${path}|${at}`, name, readyAt: at, ready: at <= now, points, image: m.imageOf(name) ?? (p ? m.imageOf(p.parent) : null) };
     })
     .sort((a, b) => a.readyAt - b.readyAt);
@@ -57,7 +58,7 @@ export function itemReadyTimes(m: Model, ready: [string, number][]): Map<string,
   }
   const out = new Map<string, number>();
   for (const [path, at] of ready) {
-    const unique = byRecipe.get(baseId(path));
+    const unique = byRecipe.get(baseId(path)) ?? partOfBlueprint(baseId(path));
     if (unique && !(at >= (out.get(unique) ?? Infinity))) out.set(unique, at);
   }
   return out;

@@ -28,7 +28,8 @@ export interface PlatMastery {
 export function platMastery(m: Model, rows: MasteryRow[]): PlatMastery[] {
   const out: PlatMastery[] = [];
   for (const r of rows) {
-    if (r.status === "level" || r.unobtainable || !r.points) continue;
+    // A modular item with a step left has its part already (in the Foundry too): nothing to buy.
+    if (r.status === "level" || r.step || r.unobtainable || !r.points) continue;
     const options: Omit<PlatMastery, "row" | "perK">[] = [];
     if (r.isPrime && r.missingParts.length) {
       const parts = r.missingParts.map((p) => ({ name: p.name, need: p.need, price: m.price(p.name) }));
