@@ -95,7 +95,7 @@ test("one of each in one trade, one of them marked Sold before: each line takes 
         // The named line always finds its listing; an unnamed one only when a single intact listing is up.
         if (by === "intact") assert.deepEqual(r.sent, [["r", 1]], what);
         assert.deepEqual(r.lines!.map((l) => l.name), ["Axi A1 Relic", "Axi A1 Relic"]);
-        assert.equal(r.lines![radiantFirst === (by === "radiant") ? 0 : 1].outcome, by === "intact" && name === "Axi A1 Relic" ? "hand guess" : "hand", `${what}: said beside the line it was`);
+        assert.equal(r.lines![radiantFirst === (by === "radiant") ? 0 : 1].outcome, by === "intact" && name === "Axi A1 Relic" ? "hand guess listed" : "hand", `${what}: said beside the line it was`);
       }
 });
 
