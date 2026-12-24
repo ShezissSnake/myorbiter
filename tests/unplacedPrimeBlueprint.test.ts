@@ -130,10 +130,11 @@ test("filed as a resource, it is refused the same", () => {
   assert.match(why(auto(m, odd, 1)), UNPLACED);
 });
 
-test("an ordinary blueprint under an odd path goes as before", () => {
+test("an ordinary blueprint under an odd path isn't offered either, in words of its own (unknownParts.test.ts)", () => {
   const m = model([inv(ordinary.gameRef!, "Example Recipe", "blueprint", 2)]);
-  assert.equal(plan(m, ordinary).offered, 2);
-  assert.equal(auto(m, ordinary, 2).ok, true, why(auto(m, ordinary, 2)));
+  assert.equal(plan(m, ordinary).offered, 0);
+  assert.match(why(auto(m, ordinary, 1)), /item data doesn.t say yet what/);
+  assert.doesNotMatch(why(auto(m, ordinary, 1)), UNPLACED);
 });
 
 // ------------------------------------------------------------------ the last check
