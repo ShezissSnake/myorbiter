@@ -12,7 +12,7 @@ import { baseId, gearSetParts, heldCount } from "./model";
 import type { Sale, TradeLogEntry } from "../backend";
 import { baitProof, drifted } from "./drift";
 import { copiesInCommon, sameSaleItem } from "./sameSale";
-import { tradedName } from "./tradedName";
+import { isVeiledRiven, tradedName } from "./tradedName";
 import { dailyPricesTooOld } from "./timers";
 
 export interface MarketItem {
@@ -481,7 +481,7 @@ export function dailyReferenceOld(m: Pick<Model, "priceDate"> & Partial<Pick<Mod
 }
 
 /** TennoScope's daily price for a listing, by rank when the item has ranks, by refinement for relics. */
-export function referencePrice(m: Model, item: MarketItem, rank: number | null, subtype: string | null = null): number | null {
+export function referencePrice(m: Pick<Model, "price" | "priceMax" | "relicPrice">, item: Pick<MarketItem, "name" | "maxRank" | "subtypes" | "tags">, rank: number | null, subtype: string | null = null): number | null {
   if (item.tags?.includes("relic")) {
     const base = item.name.replace(/ Relic$/, "");
     // By refinement: "radiant" → "Radiant"; none named is intact.
@@ -643,10 +643,125 @@ export function holdings(m: Model, item: MarketItem): Holding[] | null {
 
 // ------------------------------------------------------------ the sales log
 
-/** The daily median a sale is compared with: the maxed price for a ranked copy, by the market's name for it. */
-export function saleMedian(m: Pick<Model, "price" | "priceMax">, item: string, rank: number | null): number | null {
-  const name = tradedName(item, rank);
-  return rank != null && rank > 0 ? (m.priceMax(name) ?? m.price(name)) : m.price(name);
+/** What of the model a sale's median needs. */
+type SalePrices = Pick<Model, "price" | "priceMax" | "relicPrice" | "catalogByUnique">;
+/** What of a sale says which copy was sold. */
+type SoldCopy = Pick<Sale, "item" | "rank" | "subtype" | "stars" | "median" | "medianRank">;
+
+/**
+ * The variant a listing's sale is logged with: the listing's own (a relic's refinement, a mod's or a
+ * fish's variant); a relic listed without one is intact. Undefined for a listing without variants.
+ */
+export const listedVariant = (item: Pick<MarketItem, "tags"> | null | undefined, order: Pick<MyOrder, "subtype">): string | undefined => order.subtype ?? (item?.tags?.includes("relic") ? "intact" : undefined);
+
+/** An Ayatan sculpture, by its tag, or by its name before warframe.market's list is in. */
+export const isSculpture = (it: Pick<MarketItem, "name" | "tags">) => !!it.tags?.includes("ayatan_sculpture") || /^Ayatan .+ Sculpture$/.test(it.name);
+
+/**
+ * Whether a sale's item comes in variants (regular or atragraph, the blueprint or built, a fish's
+ * size) and which one sold wasn't logged: the daily price is the first one's only. A veiled riven's
+ * two (its challenge unrevealed or revealed) aren't meant: both go by the one price. A relic's
+ * refinements are asked for on their own, so that they are before the item list is in too.
+ */
+const variantUnknown = (it: Pick<MarketItem, "name" | "subtypes">, s: Pick<Sale, "subtype">) => !s.subtype && (it.subtypes?.length ?? 0) > 1 && !isVeiledRiven(it.name);
+
+/** Each name's maximum rank in the catalog (several entries of one name: the highest, the one that trades). */
+const catalogRanks = new WeakMap<Model["catalogByUnique"], Map<string, number>>();
+function maxRankOf(m: SalePrices, name: string): number | null {
+  let ranks = catalogRanks.get(m.catalogByUnique);
+  if (!ranks) {
+    ranks = new Map();
+    for (const c of m.catalogByUnique.values()) if ((c.maxRank ?? 0) > (ranks.get(c.name) ?? 0)) ranks.set(c.name, c.maxRank!);
+    catalogRanks.set(m.catalogByUnique, ranks);
+  }
+  return ranks.get(name) ?? null;
+}
+
+/** The market item a sale is of; before warframe.market's list is in, what its name and the catalog tell of it. */
+function soldItem(m: SalePrices, idx: MarketIndex, s: SoldCopy): Pick<MarketItem, "name" | "maxRank" | "subtypes" | "tags"> {
+  const name = tradedName(s.item, s.rank);
+  return findItem(idx, name) ?? { name, maxRank: maxRankOf(m, name), subtypes: null, tags: / Relic$/.test(name) ? ["relic"] : [] };
+}
+
+/**
+ * The daily median a sale is compared with: that of the refinement and the rank sold, as the
+ * listings are priced (referencePrice). Null when there is none: a relic whose refinement wasn't
+ * logged or has no price, a copy between unranked and maxed, a maxed one with no maxed price, a
+ * rank with no maximum known, another variant than the one the daily prices are for or one that
+ * wasn't logged, a sculpture not known to be empty.
+ */
+export function saleMedian(m: SalePrices, idx: MarketIndex, s: SoldCopy): number | null {
+  const it = soldItem(m, idx, s);
+  const relic = !!it.tags?.includes("relic");
+  if (relic && !s.subtype) return null;
+  if (isSculpture(it) && s.stars !== false) return null;
+  if (variantUnknown(it, s)) return null;
+  if ((s.rank ?? 0) > 0 && it.maxRank == null) return null;
+  // A variant named, and not known which one the daily prices are for.
+  if (!relic && s.subtype && !it.subtypes?.length) return null;
+  return referencePrice(m, it, s.rank, s.subtype ?? null);
+}
+
+/** `s` with today's median kept on it, and the rank that is for when it was sold ranked; `s` itself when it has none. */
+export function keepMedian(m: SalePrices, idx: MarketIndex, s: Sale): Sale {
+  const v = saleMedian(m, idx, s);
+  if (v == null) return s;
+  return { ...s, median: Math.round(v * 10) / 10, ...((s.rank ?? 0) > 0 ? { medianRank: s.rank! } : {}) };
+}
+
+/**
+ * Whether the median kept with a sale may be another copy's: older versions kept the intact price
+ * for any relic, the first variant's for any other item sold in them, the empty one's for a
+ * sculpture with stars in, the maxed price for any rank, and the unranked one for a maxed copy with
+ * no maxed price. A ranked copy's counts only with the rank it is for kept beside it.
+ */
+const doubtfulMedian = (it: Pick<MarketItem, "name" | "tags" | "subtypes">, s: SoldCopy) => ((s.rank ?? 0) > 0 && s.medianRank !== s.rank) || (!!it.tags?.includes("relic") && !s.subtype) || (isSculpture(it) && s.stars !== false) || variantUnknown(it, s);
+
+/**
+ * The median Sales shows beside a sale: the one kept when it sold, today's (saleMedian) when none
+ * was, and none when the one kept may be another copy's (doubtfulMedian).
+ */
+export function saleMarket(m: SalePrices, idx: MarketIndex, s: SoldCopy): number | null {
+  if (s.median == null) return saleMedian(m, idx, s);
+  return doubtfulMedian(soldItem(m, idx, s), s) ? null : s.median;
+}
+
+/** Why a sale has no median beside it (saleMarket gave none). */
+export function noMedianWhy(m: SalePrices, idx: MarketIndex, s: SoldCopy): string {
+  const it = soldItem(m, idx, s);
+  if (it.tags?.includes("relic") && !s.subtype) return "Its refinement wasn't logged, so there's no price to compare with.";
+  if (variantUnknown(it, s)) return `It comes in variants (${it.subtypes!.join(", ")}), and which one sold wasn't logged, so there's no price to compare with.`;
+  if ((s.rank ?? 0) > 0 && it.maxRank != null && s.rank! < it.maxRank) return `Rank ${s.rank} of ${it.maxRank}: only unranked and maxed copies have a daily median.`;
+  if (isSculpture(it) && s.stars) return "The daily median is for an empty one, and this one had stars in.";
+  if (isSculpture(it) && s.stars == null) return "The daily median is for an empty one, and whether this one had stars in it wasn't logged.";
+  if ((s.rank ?? 0) > 0 && s.median != null && s.medianRank !== s.rank) return "The median an older version kept with it may be the unranked one's, so it isn't shown.";
+  if (s.subtype) return `No daily median for ${/^[aeiou]/i.test(s.subtype) ? "an" : "a"} ${s.subtype} one.`;
+  return "No daily median known for it.";
+}
+
+/** A sale for less than this share of its median is marked "under". */
+export const UNDER_MEDIAN = 0.8;
+
+/**
+ * What `sales` made as a share of their medians (`medianOf`; null when none has one), how many went
+ * for under UNDER_MEDIAN of theirs, and how many have no median and are left out of both.
+ */
+export function monthVsMedian(sales: readonly Sale[], medianOf: (s: Sale) => number | null): { share: number | null; under: number; without: number } {
+  let got = 0;
+  let ref = 0;
+  let under = 0;
+  let without = 0;
+  for (const s of sales) {
+    const median = medianOf(s);
+    if (!median) {
+      without++;
+      continue;
+    }
+    got += s.platinum * s.quantity;
+    ref += median * s.quantity;
+    if (s.platinum / median < UNDER_MEDIAN) under++;
+  }
+  return { share: ref ? got / ref : null, under, without };
 }
 
 /** The item name you typed, spelled the way MyOrbiter knows it (any case), or null when it doesn't know it. */

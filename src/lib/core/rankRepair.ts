@@ -31,6 +31,8 @@ export function ranksFilled(sales: Sale[], key: string, offered: readonly Ranked
       if (s.trade !== key || s.rank != null || (s.item !== name && s.item !== market)) continue;
       if (next === sales) next = [...sales];
       next[i] = { ...s, rank };
+      // Kept while the sale had no rank: the unranked price.
+      delete next[i].median;
     }
   }
   return next;
