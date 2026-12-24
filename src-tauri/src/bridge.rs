@@ -4,8 +4,9 @@
 //! `tennoscope-reward-screen.json`; MyOrbiter scores them and writes `orbiter-reward-pick.json`,
 //! which TennoScope's overlay shows over the game. Both live in the user's runtime directory
 //! (`$XDG_RUNTIME_DIR`, private to the user and cleared at logout). Without one they go in a
-//! folder of the temp dir that only this user can open (`tennoscope-orbiter-<uid>`), and if that
-//! folder isn't safe (someone else made it, or others can read it) the bridge stays off.
+//! folder of the temp dir that only this user can open (`tennoscope-orbiter-<uid>`). If the folder
+//! isn't safe, whichever of the two it is (someone else's, a link, or one others can open), the
+//! bridge stays off.
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -24,10 +25,33 @@ pub const RELICS_FILE: &str = "orbiter-relics.json";
 
 /// Where the shared files go, or `None` if there is nowhere private to put them.
 pub fn runtime_dir() -> Option<PathBuf> {
-    if let Some(dir) = std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from).filter(|p| p.is_dir()) {
-        return Some(dir);
+    runtime_dir_from(std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from), &std::env::temp_dir(), uid())
+}
+
+/// `runtime_dir` for a folder the system names (`named`) and a temp folder. A named folder that
+/// isn't private is refused, never swapped for the one in the temp folder: TennoScope goes by the
+/// named one, so the two would look in different places.
+fn runtime_dir_from(named: Option<PathBuf>, tmp: &Path, uid: u32) -> Option<PathBuf> {
+    match named.filter(|p| p.is_dir()) {
+        Some(dir) => is_private(&dir, uid).then_some(dir),
+        None => private_dir_in(tmp, uid),
     }
-    private_dir_in(&std::env::temp_dir(), uid())
+}
+
+/// Whether `dir` is a folder of this user's that nobody else can open.
+#[cfg(unix)]
+fn is_private(dir: &Path, uid: u32) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    // symlink_metadata: a link planted by someone else is refused, not followed. Without the
+    // slash or `/.` an address may end in, which would follow it.
+    let dir: PathBuf = dir.components().collect();
+    fs::symlink_metadata(dir).is_ok_and(|m| m.is_dir() && m.uid() == uid && m.mode() & 0o077 == 0)
+}
+/// Not looked at on Windows, where nothing sets the variable by itself and the temp folder is
+/// inside the user's own.
+#[cfg(not(unix))]
+fn is_private(_dir: &Path, _uid: u32) -> bool {
+    true
 }
 
 #[cfg(unix)]
@@ -44,12 +68,10 @@ fn uid() -> u32 {
 /// TennoScope's patch makes the same folder the same way.
 #[cfg(unix)]
 pub fn private_dir_in(tmp: &Path, uid: u32) -> Option<PathBuf> {
-    use std::os::unix::fs::{DirBuilderExt, MetadataExt};
+    use std::os::unix::fs::DirBuilderExt;
     let dir = tmp.join(format!("tennoscope-orbiter-{uid}"));
     let _ = fs::DirBuilder::new().mode(0o700).create(&dir);
-    // symlink_metadata: a link planted by someone else is refused, not followed.
-    let meta = fs::symlink_metadata(&dir).ok()?;
-    (meta.is_dir() && meta.uid() == uid && meta.mode() & 0o077 == 0).then_some(dir)
+    is_private(&dir, uid).then_some(dir)
 }
 #[cfg(not(unix))]
 pub fn private_dir_in(tmp: &Path, _uid: u32) -> Option<PathBuf> {
@@ -100,7 +122,7 @@ pub fn read_cards_in(dir: &Path) -> Result<ScreenCards, CardsError> {
 }
 
 /// Said on the page when there's nowhere private for the shared files (`runtime_dir`).
-pub const NO_PRIVATE_FOLDER: &str = "There's no private folder to share the reward screen with TennoScope (no XDG_RUNTIME_DIR, and the folder in the temp folder isn't private to you), so the overlay is off.";
+pub const NO_PRIVATE_FOLDER: &str = "There's no private folder to share the reward screen with TennoScope (the one XDG_RUNTIME_DIR names, or without it the one in the temp folder, isn't private to you), so MyOrbiter can't read the cards.";
 
 /// What a poll of the card file gives the page: the cards, and why there are none when it's known.
 #[derive(Debug, Clone, Default, Serialize, PartialEq)]
@@ -465,6 +487,45 @@ mod tests {
         assert!(said.contains("another version") && said.contains('…'), "{said}");
         assert!(said.chars().count() < PARSE_WHY_CHARS + 200, "{} chars", said.chars().count());
         fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// The folder `XDG_RUNTIME_DIR` names gets the check the one in the temp folder has.
+    #[cfg(unix)]
+    #[test]
+    fn the_folder_the_system_names_is_used_only_while_private() {
+        use std::os::unix::fs::PermissionsExt;
+        let tmp = std::env::temp_dir().join(format!("myorbiter-named-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&tmp);
+        let named = tmp.join("run");
+        fs::create_dir_all(&named).unwrap();
+        let open_to = |mode: u32| fs::set_permissions(&named, fs::Permissions::from_mode(mode)).unwrap();
+        let me = uid();
+        let got = |dir: PathBuf| runtime_dir_from(Some(dir), &tmp, me);
+        open_to(0o700);
+        assert_eq!(got(named.clone()), Some(named.clone()));
+        // Open to others, in any way: refused, and not swapped for the folder in the temp folder,
+        // which TennoScope wouldn't look in.
+        for mode in [0o777, 0o1777, 0o755, 0o750, 0o710, 0o701] {
+            open_to(mode);
+            assert_eq!(got(named.clone()), None, "{mode:o}");
+        }
+        assert!(!tmp.join(format!("tennoscope-orbiter-{me}")).exists());
+        open_to(0o700);
+        // Someone else's (to another user's MyOrbiter this one is).
+        assert_eq!(runtime_dir_from(Some(named.clone()), &tmp, me + 1), None);
+        // A link to it, however its address is written.
+        let link = tmp.join("link");
+        std::os::unix::fs::symlink(&named, &link).unwrap();
+        for end in ["", "/", "/."] {
+            assert_eq!(got(PathBuf::from(format!("{}{end}", link.display()))), None, "link{end}");
+            let plain = PathBuf::from(format!("{}{end}", named.display()));
+            assert_eq!(got(plain.clone()), Some(plain), "folder{end}");
+        }
+        // None named, or one that isn't there: the folder in the temp folder, as before.
+        let own = Some(tmp.join(format!("tennoscope-orbiter-{me}")));
+        assert_eq!(runtime_dir_from(None, &tmp, me), own);
+        assert_eq!(got(tmp.join("gone")), own);
+        fs::remove_dir_all(&tmp).unwrap();
     }
 
     #[cfg(unix)]

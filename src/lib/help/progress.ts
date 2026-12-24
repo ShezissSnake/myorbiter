@@ -290,7 +290,7 @@ const BUILDS: Walkthrough = {
       lines: [
         "As in the Arsenal: each mod's drain, the Forma, arcanes and shards.",
         "Its tier and capacity: what the mods drain against what it holds.",
-        "What's missing, where it's got, Endo and credits to rank it. Find seller: cheapest in game.",
+        "What's left, added up in platinum, Endo, credits; unchecked apart. Find seller: cheapest in game.",
         "★ puts it first in its tier; Edit a copy changes it, saved as yours.",
       ],
       shot: {

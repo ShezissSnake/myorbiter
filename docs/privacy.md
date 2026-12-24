@@ -553,10 +553,11 @@ The report hides what is private in a text first and shortens it after. Two limi
 the log cuts a line at 2,000 characters and writes `[cut]` after it, and a text box takes 512
 characters more than the report keeps of it. Of a line so marked, and of a text more than 256
 characters over what the report keeps, the report leaves out the last 256 characters once they are
-hidden, or only what follows the first mark in them, so no name, id or address cut in two there
-stays. Shorter cuts are not marked: a notification's text (its first line, at 200 characters) and
-warframe.market's words for an error (at 300) are cut as they are logged, and the first part of a
-name, an id or an address cut in two there can stay.
+hidden, or only what follows the first mark in them (with that mark and the word it is part of,
+when it stands inside one), so no name, id or address cut in two there
+stays. Some shorter cuts are not marked, such as a notification's text (its first line, at 200
+characters) and warframe.market's words for an error (at 300): they are cut as they are logged, and
+the first part of a name, an id or an address cut in two there can stay.
 When MyOrbiter hasn't seen your home folder (the game log and TennoScope's folder are not under it,
 as when TennoScope's folder is set elsewhere, or MyOrbiter runs in a browser, and the report writes
 none), your user name is hidden only where the path rule hides a user name. MyOrbiter's own log
@@ -588,7 +589,8 @@ If you set a proxy (`ALL_PROXY`, `HTTPS_PROXY` or `HTTP_PROXY`, in capitals or n
 order), MyOrbiter's requests and its connections to warframe.market go through it; the read of
 last week's riven trades is made by the window itself and goes the way the system's web view
 goes. Only an `http://` proxy works (`http://host:port`, with `user:password@` before the host if
-it asks for a sign-in). When none set is one it can use (`https://`, SOCKS, an address that can't
+it asks for a sign-in; an IPv6 number goes in square brackets, without a zone:
+`http://[::1]:8080`). When none set is one it can use (`https://`, SOCKS, an address that can't
 be read), or a `socks://`, `socks4://`, `socks4a://` or `socks5://` one comes before the first it
 can use, MyOrbiter sends nothing but its update check, which follows the rules of the next
 paragraph, and says why, on the page and in its log, rather than going around the proxy; the
@@ -670,8 +672,11 @@ the switch is turned off (by TennoScope, within seconds while it runs, otherwise
 start). Nothing is sent anywhere.
 
 TennoScope and MyOrbiter also share a runtime folder: `$XDG_RUNTIME_DIR` (usually
-`/run/user/<uid>`), or else `tennoscope-orbiter-<uid>` in the temporary folder, readable only by you
-(refused otherwise); on Windows `%TEMP%\tennoscope-orbiter`. From there MyOrbiter reads TennoScope's
+`/run/user/<uid>`), or else `tennoscope-orbiter-<uid>` in the temporary folder; on Windows
+`%TEMP%\tennoscope-orbiter`. On Linux MyOrbiter uses the folder only while it is yours and nobody
+else can open it. If the one `$XDG_RUNTIME_DIR` names isn't, MyOrbiter reads and writes nothing
+there, and what it gets from TennoScope through these files is missing; TennoScope doesn't check
+that folder, and still writes its files into it. From the shared folder MyOrbiter reads TennoScope's
 status report (`tennoscope-status.json`, written every 3 seconds: Foundry and its finish times,
 mastery rank, platinum, credits, Endo, rivens, imprints, each copy of your gear, the warframes fed
 to the Helminth, whether the game runs, and whether TennoScope is signed in to warframe.market and

@@ -410,7 +410,7 @@ fn read_report_in(dir: &Path, live: &[u32], now: u64) -> Option<serde_json::Valu
 /// Why there is no report to go by, for MyOrbiter's log.
 #[derive(Debug, Clone, PartialEq)]
 enum NoReport {
-    /// No private folder to share files in (no `$XDG_RUNTIME_DIR`, and the temp folder's isn't safe).
+    /// No private folder to share files in (`bridge::runtime_dir`).
     NoFolder,
     NoFile,
     Unreadable,
@@ -589,17 +589,25 @@ pub fn check_custom(path: &str) -> Result<PathBuf, String> {
 
 /// Where to find TennoScope: the path from Settings, then the one inside MyOrbiter, then (in a
 /// development build) one built in this checkout's `tennoscope/` folder, then whatever
-/// `tennoscope` is on PATH.
-pub fn find_binary(custom: Option<&str>, bundled: Option<&Path>) -> Option<PathBuf> {
+/// `tennoscope` is in the folders of `path` (`PATH`; none for a build that carries its own,
+/// `own_copy_only`).
+pub fn find_binary(custom: Option<&str>, bundled: Option<&Path>, path: Option<&std::ffi::OsStr>) -> Option<PathBuf> {
     if let Some(c) = custom.map(str::trim).filter(|c| !c.is_empty()) {
         return check_custom(c).ok();
     }
     let mut candidates: Vec<PathBuf> = bundled.map(Path::to_path_buf).into_iter().collect();
     candidates.extend(checkout_build());
-    if let Some(path) = std::env::var_os("PATH") {
-        candidates.extend(on_path(&path));
-    }
+    candidates.extend(path.map(on_path).unwrap_or_default());
     candidates.into_iter().find(|p| p.is_file())
+}
+
+/// Whether this build starts no TennoScope but its own (or one chosen in Settings), so that with
+/// its copy gone the routine check doesn't start whatever else has the name on PATH: the copy's
+/// folder is there, or the build is a published one that carries a copy (`expected`, from
+/// `carries_copy`). A build made on this computer (its version is the crate's) may be bundled
+/// without a copy, which `carries_copy` can't tell: it goes by the folder alone.
+fn own_copy_only(expected: bool, version: &str, bundled: Option<&Path>) -> bool {
+    bundled.and_then(Path::parent).is_some_and(Path::is_dir) || (expected && version != env!("CARGO_PKG_VERSION"))
 }
 
 /// Where TennoScope would be in each folder of `path` (a `PATH` value). Absolute folders only: an
@@ -1106,7 +1114,9 @@ impl Companion {
     fn binary(&self) -> Option<(PathBuf, bool)> {
         let custom = lock(&self.custom).clone();
         let bundled = lock(&self.bundled).clone();
-        let bin = find_binary(custom.as_deref(), bundled.as_deref())?;
+        let own_only = own_copy_only(self.bundled_expected.load(Ordering::Relaxed), crate::version(), bundled.as_deref());
+        let path = std::env::var_os("PATH").filter(|_| !own_only);
+        let bin = find_binary(custom.as_deref(), bundled.as_deref(), path.as_deref())?;
         let is_bundled = bundled.as_deref() == Some(bin.as_path());
         Some((bin, is_bundled))
     }
@@ -1743,11 +1753,11 @@ mod tests {
         let ts = dir.join(PROCESS);
         fs::write(&ts, b"").unwrap();
         let me = std::env::current_exe().unwrap();
-        assert_eq!(find_binary(Some(&missing_program("find")), Some(&me)), None, "a wrong path in Settings isn't swapped for another");
-        assert_eq!(find_binary(Some(ts.to_str().unwrap()), None), Some(ts.clone()));
-        assert_eq!(find_binary(Some(me.to_str().unwrap()), None), None, "a program that isn't TennoScope is never started");
+        assert_eq!(find_binary(Some(&missing_program("find")), Some(&me), None), None, "a wrong path in Settings isn't swapped for another");
+        assert_eq!(find_binary(Some(ts.to_str().unwrap()), None, None), Some(ts.clone()));
+        assert_eq!(find_binary(Some(me.to_str().unwrap()), None, None), None, "a program that isn't TennoScope is never started");
         // No path set: the one inside MyOrbiter comes first.
-        assert_eq!(find_binary(None, Some(&me)), Some(me));
+        assert_eq!(find_binary(None, Some(&me), None), Some(me));
         fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -1781,7 +1791,7 @@ mod tests {
         *lock(&c.custom) = None;
         // Restored while MyOrbiter runs: found with no new set_bundled call, and no longer missing.
         fs::write(&expected, b"").unwrap();
-        assert_eq!(find_binary(None, path(&c).as_deref()), Some(expected.clone()));
+        assert_eq!(find_binary(None, path(&c).as_deref(), None), Some(expected.clone()));
         assert_eq!(c.bundled_gone(), None);
         // Removed again: missing again.
         fs::remove_file(&expected).unwrap();
@@ -1790,6 +1800,41 @@ mod tests {
         c.set_bundled(None);
         assert_eq!(c.bundled_gone(), None);
         assert_eq!(c.not_found(), NOT_FOUND);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A build that carries its own TennoScope never takes another program of the name from PATH,
+    /// also with its copy, or the copy's whole folder, gone; one without a copy does, as before.
+    #[test]
+    fn a_build_with_its_own_copy_never_takes_one_from_path() {
+        let dir = std::env::temp_dir().join(format!("myorbiter-own-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let (expected, planted) = (dir.join("app/tennoscope").join(PROCESS), dir.join("bin").join(PROCESS));
+        fs::create_dir_all(planted.parent().unwrap()).unwrap();
+        fs::write(&planted, b"").unwrap();
+        let (published, local) = ("0.2.300", env!("CARGO_PKG_VERSION"));
+        let found = |expects: bool, version: &str| {
+            let path = planted.parent().unwrap().as_os_str();
+            let own_only = own_copy_only(expects, version, Some(&expected));
+            // A development build of this checkout may hold a TennoScope: found before PATH.
+            find_binary(None, Some(&expected), (!own_only).then_some(path)).filter(|p| Some(p) != checkout_build().as_ref())
+        };
+        let from_path = || Some(planted.clone()).filter(|_| !checkout_build().is_some_and(|p| p.is_file()));
+        // The whole folder gone: only a published build is sure to have carried a copy.
+        assert_eq!(found(true, published), None, "a published build");
+        assert_eq!(found(true, local), from_path(), "bundled here without a copy");
+        assert_eq!(found(false, local), from_path(), "a development build, or one run from its folder");
+        assert!(own_copy_only(true, published, None), "MyOrbiter couldn't tell its own folder");
+        // Only the program gone, its folder still there: any build that has one carried it.
+        fs::create_dir_all(expected.parent().unwrap()).unwrap();
+        for (expects, version) in [(true, published), (true, local), (false, local)] {
+            assert_eq!(found(expects, version), None, "{expects} {version}");
+        }
+        // Put back: found.
+        fs::write(&expected, b"").unwrap();
+        assert_eq!(found(true, published), Some(expected.clone()));
+        // A program chosen in Settings still goes before either.
+        assert_eq!(find_binary(planted.to_str(), Some(&expected), None), Some(planted.clone()));
         fs::remove_dir_all(&dir).unwrap();
     }
 

@@ -81,8 +81,8 @@ const ORDERS: Walkthrough = {
       title: "Each listing, row by row",
       lines: [
         "Will set: what Reprice would set; else why not (matched, held at cheapest, within 2p/5%).",
-        "Reprice off leaves that listing's price as you set it, Apply automatically too.",
-        "Shown off hides the listing from buyers.",
+        "Reprice off leaves that listing's price alone, Apply automatically too.",
+        "Shown off hides it from buyers; back on asks first if spares can't be told.",
         "Sold marks one copy sold and logs the sale, with a few seconds to undo.",
       ],
       shot: {
@@ -214,7 +214,7 @@ const SPARES: Walkthrough = {
       },
     },
   ],
-  good: { text: "A plan over 10 minutes old is priced again when you press Apply: look it over and apply again. A new non-Prime part the item data can't place keeps its last copy." },
+  good: { text: "Applying a plan over 10 minutes old prices it again: look it over, then apply. MyOrbiter never lists by itself what it can't count: parts it can't place, sets counted without blueprint." },
   covers: { "spares.kinds": 1, "spares.minimums": 3, "spares.plan-button": 4, "spares.plan": 4 },
 };
 
@@ -381,7 +381,7 @@ const SELL: Walkthrough = {
       title: "Selling on warframe.market",
       lines: [
         "Price each: the cheapest seller in game, raised to your minimum and floors; else blank.",
-        "Sellers' asks in game, the daily median, and how many you can spare.",
+        "Asks in game, daily median, copies you can spare; warns when it can't tell.",
         "Listed already? Add to it at its price; another sets all its copies.",
         "Sending checks again: its minimum, and what's spare, less copies your other listings already offer.",
       ],
