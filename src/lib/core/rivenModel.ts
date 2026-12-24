@@ -144,10 +144,17 @@ export interface ListedRiven {
 }
 
 /**
+ * How far over the model's top roll (`ref`, the 95th percentile) a real roll's number can read:
+ * the best rolls sit up to a fifth over it.
+ */
+const TOP_ROLL = 1.25;
+
+/**
  * A listing's stats as they would read at max rank. A multiplier (x1.06 to a faction) grows from
- * x1, the rest from nothing. A number that would come out past anything the model counts
- * (`cap` times a top roll) was typed at max rank already, whatever rank the listing says: it is
- * left as typed, or a middling riven would be priced as one nobody can roll.
+ * x1, the rest from nothing. A number that would come out over any real roll was typed at max rank
+ * already, whatever rank the listing says: it is left as typed, or a middling riven would be priced
+ * as one nobody can roll. At ranks 5 to 7 the two readings overlap (a poor roll at max rank is a
+ * good one's number at rank 6), so some such listings are still read a little high.
  */
 function listedAtMax(model: RivenModel, meta: RivenMeta, rivenType: string, r: ListedRiven): ListedRiven["attributes"] {
   const k = toMax(r.rank);
@@ -158,7 +165,7 @@ function listedAtMax(model: RivenModel, meta: RivenMeta, rivenType: string, r: L
     const from = meta.attributes.find((m) => m.slug === a.url_name)?.unit === "multiply" ? 1 : 0;
     const value = from + (a.value - from) * k;
     const ref = model.ref[`${cfg}|${a.url_name}`];
-    const past = a.positive && !!ref && Math.abs(value - from) > model.cap * Math.abs(ref - from);
+    const past = a.positive && !!ref && Math.abs(value - from) > TOP_ROLL * Math.abs(ref - from);
     return past ? a : { ...a, value };
   });
 }

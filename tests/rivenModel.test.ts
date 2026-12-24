@@ -132,7 +132,7 @@ test("a listing's numbers are read at max rank too, as near as its rounded numbe
 
 test("a listing marked unranked whose seller typed max-rank numbers isn't priced as a roll no riven has", () => {
   const max = asListed(braton(ROLLS["crit, multishot, faction, a curse"], 8));
-  for (const rank of [0, 1, 2, 3]) assert.deepEqual(listing({ ...max, rank }), listing(max), `marked rank ${rank}`);
+  for (const rank of [0, 1, 2, 3, 4]) assert.deepEqual(listing({ ...max, rank }), listing(max), `marked rank ${rank}`);
 });
 
 test("a listing with a rank that isn't one is read as typed, and never as nothing", () => {
