@@ -61,6 +61,11 @@ export interface SpareRow {
    * hand they go as counted; nothing automatic offers them (bulk.ts, unplacedPart).
    */
   unplaced?: true;
+  /**
+   * Copies of a blueprint or part that isn't Prime are in the count and the item data doesn't say
+   * what they go into (partUnknown): one is in `keep` for it, and nothing automatic offers the rest.
+   */
+  unknown?: true;
 }
 
 /** The paths of every catalog item's components (parts and blueprints), once per catalog. */
@@ -101,11 +106,50 @@ export function partPlaced(m: Model, path: string): boolean {
   return parts.has(stem) || parts.has(`${stem}Component`);
 }
 
-/** The names TennoScope gives what is held under a path partPlaced doesn't place. By name, as inventoryRows makes one row of every path with a name. */
-function unplacedNames(m: Model): Set<string> {
+/** The paths of what gear is built from (weapons, warframes, companions), once per catalog. A piece of modular gear isn't one of those: what is built from its blueprint is one more part. */
+const builtFrom = new WeakMap<Model["catalogByUnique"], Set<string>>();
+function builtFromPaths(m: Model): Set<string> {
+  let set = builtFrom.get(m.catalogByUnique);
+  if (!set) {
+    set = new Set();
+    for (const item of m.catalogByUnique.values()) {
+      if (item.category === "Misc" || MODULAR_PIECE.test(item.type ?? "") || (item.category === "Pets" && !item.masterable)) continue;
+      for (const c of item.components ?? []) if (c?.uniqueName) set.add(c.uniqueName);
+    }
+    builtFrom.set(m.catalogByUnique, set);
+  }
+  return set;
+}
+/** What the item data calls a piece of modular gear: "Zaw Component", "Kitgun Component", a hound's or MOA's "Pet Resource" (under Misc, "Amp" and others). */
+const MODULAR_PIECE = / (Component|Resource|Parts?)$/;
+/** Pieces no weapon or part of one is built from, which the item data never says more of: companion mutagens and antigens, K-Drive parts, landing craft parts, lens blueprints. */
+const NEVER_PLACED = /\/CreaturePetParts\/|\/DeimosRecipes\/Pets\/|Hoverboard|LandingCraftRecipes|\/Recipes\/Lens\//;
+
+/**
+ * Whether the item data doesn't say what a held blueprint or part (not Prime) goes into: a new
+ * update's, before its weapon is listed, or a piece of a modular family FAMILIES doesn't have, listed
+ * or not. A piece of one it has is counted by the family, so it is unknown only when the item data
+ * lists the family's pieces of its kind and not this one: "every hound is mastered" isn't so then.
+ */
+export function partUnknown(m: Model, path: string): boolean {
+  if (NEVER_PLACED.test(path) || DAMAGED.test(path) || KEYS.some((k) => k.test.test(path))) return false;
+  const family = FAMILIES.find((f) => f.part.test(path));
+  if (family) return family.listed.test(path) && !placedByPath(m, path);
+  const parts = builtFromPaths(m);
+  const stem = path.replace(/Blueprint$/, "");
+  return !(parts.has(path) || parts.has(stem) || parts.has(`${stem}Component`));
+}
+
+/** What warframe.market tags as something else than a part gear is built with. */
+const OTHER_USE = ["lens", "gem", "fish", "scene", "simulacrum", "ayatan_sculpture", "ayatan_star", "relic", "mod", "arcane_enhancement", "imprint", "set"];
+/** Whether a market item is one partUnknown is asked about: not a Prime one (partPlaced), a key, or something its tags say another use of. */
+export const maybeUnknown = (it: Pick<MarketItem, "name" | "tags">) => !saysPrime(it) && !it.tags?.some((t) => OTHER_USE.includes(t)) && !KEYS.some((k) => k.test.test(it.name));
+
+/** The names TennoScope gives what is held under a path `is` says yes to. By name, as inventoryRows makes one row of every path with a name. */
+function heldNames(m: Model, is: (path: string) => boolean): Set<string> {
   const out = new Set<string>();
   for (const [path, rows] of m.inventoryByBase) {
-    if (partPlaced(m, path)) continue;
+    if (!is(path)) continue;
     for (const r of rows) if (r.quantity > 0) out.add(r.name);
   }
   return out;
@@ -273,6 +317,11 @@ function typeOf(r: InventoryItem, tradeName: string): string {
   return "Resource";
 }
 
+/** The types (typeOf) of what gear is built with: not a gem, a fish, a lens, a scene or a ship's part. */
+const BUILT_WITH = /^(Weapon part|Necramech part|Blueprint|Resource)/;
+/** Why the last copy of a part partUnknown says yes to is kept. */
+export const UNKNOWN_KEPT = "The item data doesn't say yet what this goes into, so the last copy is kept in case you need it";
+
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
 /** Things you choose to keep whatever the rules say (Settings): off means never counted as spare. */
@@ -352,13 +401,15 @@ const relicChoicesKey = (r: Partial<RelicChoices> | undefined) => {
  * Modular gear: hounds, MOAs, kitguns, zaws and amps are built from parts, and each family's
  * masterable pieces (a hound's model, a kitgun's chamber, a zaw's strike) are mastered one by one.
  * Its parts aren't in any recipe, so they're kept while anything in the family is unmastered.
+ * `listed`: the pieces the item data lists (every one, but for kitgun grips and loaders and an
+ * amp's scaffolds and braces), so one of them it doesn't have is new.
  */
-const FAMILIES: { name: string; plural: string; part: RegExp; gear: RegExp }[] = [
-  { name: "Hound", plural: "hounds", part: /ZanukaPet/, gear: /ZanukaPets\/ZanukaPetParts\/ZanukaPetPartHead/ },
-  { name: "MOA", plural: "MOAs", part: /MoaPet/, gear: /MoaPets\/MoaPetParts\/MoaPetHead/ },
-  { name: "Kitgun", plural: "kitguns", part: /SUModular|InfKitGun|KitGun/i, gear: /(SUModular(Primary|Secondary)Set\d+|InfKitGun)\/Barrels?\// },
-  { name: "Zaw", plural: "zaws", part: /ModularMelee|OstronMelee/, gear: /ModularMelee(\d+|Infested)\/Tips?\// },
-  { name: "Amp", plural: "amps", part: /OperatorAmplifiers|OperatorAmp|SentAmp/, gear: /OperatorAmplifiers\/.*Barrel/ },
+const FAMILIES: { name: string; plural: string; part: RegExp; gear: RegExp; listed: RegExp }[] = [
+  { name: "Hound", plural: "hounds", part: /ZanukaPet/, gear: /ZanukaPets\/ZanukaPetParts\/ZanukaPetPartHead/, listed: /./ },
+  { name: "MOA", plural: "MOAs", part: /MoaPet/, gear: /MoaPets\/MoaPetParts\/MoaPetHead/, listed: /./ },
+  { name: "Kitgun", plural: "kitguns", part: /SUModular|InfKitGun|KitGun/i, gear: /(SUModular(Primary|Secondary)Set\d+|InfKitGun)\/Barrels?\//, listed: /\/Barrels?\// },
+  { name: "Zaw", plural: "zaws", part: /ModularMelee|OstronMelee/, gear: /ModularMelee(\d+|Infested)\/Tips?\//, listed: /./ },
+  { name: "Amp", plural: "amps", part: /OperatorAmplifiers|OperatorAmp|SentAmp/, gear: /OperatorAmplifiers\/.*Barrel/, listed: /Barrel/ },
 ];
 
 /** For each family, how many of its masterable pieces you haven't mastered. */
@@ -456,7 +507,8 @@ function spareRowsFresh(m: Model, index: MarketIndex | null = null, sell: SellCh
   }
   const keyWants = new Map(KEYS.map((k) => [k.mission, partsStillNeededFrom(m, k.mission)]));
   const damaged = damagedPartNeeds(m);
-  const unplaced = unplacedNames(m);
+  const unplaced = heldNames(m, (path) => !partPlaced(m, path));
+  const unknown = heldNames(m, (path) => partUnknown(m, path));
   const out: SpareRow[] = [];
 
   for (const r of inventoryRows(m)) {
@@ -620,6 +672,21 @@ function spareRowsFresh(m: Model, index: MarketIndex | null = null, sell: SellCh
       why = !total ? "Nothing you still need to build takes it" : keep || !built ? `For ${listNeeds(need)}` : `You already hold the built part for ${listNeeds(need)}`;
     }
     keep = Math.max(0, Math.min(r.quantity, keep));
+    const loose = r.kind === "blueprint" || r.kind === "resource";
+    // The market's item, for what it says this is.
+    const tagged = (): Pick<MarketItem, "name" | "tags"> => (index && findItem(index, name, r.unique)) ?? { name, tags: [] };
+    // A part nothing known takes, because the item data doesn't say what it is for: the last copy
+    // may be the one to build with, so one more is kept than what is known needs.
+    let isNew = false;
+    if (loose && keep < r.quantity && unknown.has(r.name)) {
+      const it = tagged();
+      const type = typeOf(r, name);
+      isNew = maybeUnknown(it) && !KEYS.some((k) => k.test.test(r.name)) && BUILT_WITH.test(type) && (r.kind === "blueprint" || saysPart(it) || type !== "Resource");
+      if (isNew) {
+        why = keep ? `${why}. ${UNKNOWN_KEPT}` : UNKNOWN_KEPT;
+        keep++;
+      }
+    }
     // Shared out between rows of the same thing (the set counts every copy held).
     const waits = gearSaved.get(baseId(r.unique));
     let forSet = 0;
@@ -631,8 +698,8 @@ function spareRowsFresh(m: Model, index: MarketIndex | null = null, sell: SellCh
     }
     const spare = r.quantity - keep;
     let odd = false;
-    if ((r.kind === "blueprint" || r.kind === "resource") && unplaced.has(r.name)) {
-      const it: Pick<MarketItem, "name" | "tags"> = (index && findItem(index, name, r.unique)) ?? { name, tags: [] };
+    if (loose && unplaced.has(r.name)) {
+      const it = tagged();
       odd = saysPrime(it) && (r.kind === "blueprint" || saysPart(it));
     }
     const counted = spareEach === undefined ? price : spareEach;
@@ -662,6 +729,7 @@ function spareRowsFresh(m: Model, index: MarketIndex | null = null, sell: SellCh
       forSet,
       ...(r.kind === "relic" ? { relicHold: relicHold ?? [] } : {}),
       ...(odd ? { unplaced: true as const } : {}),
+      ...(isNew ? { unknown: true as const } : {}),
     });
   }
   return merge(out);
@@ -685,6 +753,7 @@ function merge(rows: SpareRow[]): SpareRow[] {
     had.inSets += r.inSets;
     had.forSet += r.forSet;
     if (r.unplaced) had.unplaced = true;
+    if (r.unknown) had.unknown = true;
     had.worth = had.spareEach == null ? null : had.spareEach * had.spare;
   }
   return [...by.values()];

@@ -42,7 +42,7 @@ const stockByTag = item("stock", ODD_STOCK, "Example Collar Band", ["prime", "co
 const blueprint = item("bp", `${RIFLE}Blueprint`, "Example Prime Blueprint", ["prime", "blueprint", "weapon"]);
 /** The blueprint of an item another one takes: that need is for the built item, not this blueprint. */
 const shared = item("shared", `${PISTOL}Blueprint`, "Sample Prime Blueprint", ["prime", "blueprint", "weapon"]);
-/** Placed, or not Prime: these go as before. */
+/** Placed: this goes as before. The two after it aren't Prime (unknownParts.test.ts). */
 const barrel = item("barrel", `${RIFLE}Barrel`, "Example Prime Barrel", ["prime", "component", "weapon"]);
 const plain = item("plain", "/Lotus/Types/Recipes/Weapons/WeaponParts/PlainGripNew", "Plain Grip", ["component", "weapon"]);
 const plainBp = item("plainbp", "/Lotus/Weapons/Tenno/LongGuns/Plain/PlainRifleBlueprint", "Plain Blueprint", ["blueprint", "weapon"]);
@@ -295,14 +295,15 @@ test("an item's own blueprint is held once the item is built and mastered too, a
   assert.equal(byHand.ok, true, why(byHand));
 });
 
-test("what the catalog places, what isn't Prime and what isn't a part go as before", () => {
+test("what the catalog places and what isn't a part go as before; what isn't Prime is held in words of its own", () => {
   const placed = model([inv(barrel.gameRef!, barrel.name, "resource", 3)]);
   assert.equal(plan(placed, barrel).offered, 2, "one kept to build");
   assert.equal(auto(placed, barrel, 2).ok, true, why(auto(placed, barrel, 2)));
   for (const [it, category] of [[plain, "resource"], [plainBp, "blueprint"]] as const) {
     const m = model([inv(it.gameRef!, it.name, category, 2)]);
-    assert.equal(plan(m, it).offered, 2, it.name);
-    assert.equal(auto(m, it, 2).ok, true, why(auto(m, it, 2)));
+    assert.equal(plan(m, it).offered, 0, it.name);
+    assert.match(why(auto(m, it, 1)), /item data doesn.t say yet what/);
+    assert.doesNotMatch(why(auto(m, it, 1)), UNPLACED);
   }
   const m = model([inv(scene.gameRef!, scene.name, "resource", 3)]);
   assert.equal(plan(m, scene).offered, 2, "a Captura scene keeps its one");

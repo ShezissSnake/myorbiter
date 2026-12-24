@@ -94,6 +94,8 @@ export function otherSpare(r: SpareRow): boolean {
 
 /** Why a Prime item the item catalog can't place doesn't go. */
 export const UNPLACED_PRIME = "MyOrbiter can't place this Prime item (the item catalog doesn't list it yet), so it can't count the copies kept to build it";
+/** Why nothing automatic offers a part that isn't Prime and that the item data doesn't say the use of. */
+export const UNKNOWN_PART = "MyOrbiter lists none of these by itself: the item data doesn't say yet what this goes into, so how many to keep isn't known";
 
 /** The row a kind of target belongs to when it doesn't say (an older caller's target). */
 const CAT_OF_KIND: Record<BulkKind, SpareCategory> = { set: "prime", part: "prime", mod: "mods", arcane: "arcanes", imprint: "imprints", other: "resources" };
@@ -383,6 +385,8 @@ export function sellTargets(m: Model, rules: PlanRules, advice: DucatOptions, in
         // A relic a relic rule keeps back: the plan says which, in the words of its choice. A
         // listing of yours for it is left as you listed it, as before these lines were shown.
         else if (row.kind === "relic" && row.spare <= 0 && row.relicHold?.length) out.push(relicHeld(row));
+        // The last copy of a part the item data doesn't say the use of: shown as kept, with why.
+        else if (row.unknown) out.push({ kind, cat, family, name: row.name, unique: row.unique, rank: null, subtype: row.subtype, quantity: row.quantity, why: `${row.quantity} held`, hold: { why: UNKNOWN_PART, takeDown: false }, rule: `${cat}.unplaced`, ruleText: "Can't place it" });
         continue;
       }
       // Relics have no trade count of their own: what they sell for decides, and cracking may beat
@@ -395,8 +399,8 @@ export function sellTargets(m: Model, rules: PlanRules, advice: DucatOptions, in
       const why = kept ? `${row.quantity} held, ${kept} kept: ${row.why}${extra ? ` (${extra} more on Sell spares)` : ""}` : `${row.quantity} held: ${row.why.charAt(0).toLowerCase()}${row.why.slice(1)}`;
       // Shown, never put up; a listing of yours for it is left as you listed it, or lowered to the
       // copies counted as spare when it offers more: what is known to be kept stays off sale.
-      if (row.unplaced) {
-        out.push({ kind, cat, family, name: row.name, unique: row.unique, rank: null, subtype: row.subtype, quantity: loose, why, hold: { why: UNPLACED_PRIME, takeDown: false, lower: true }, rule: `${cat}.unplaced`, ruleText: "Can't place it" });
+      if (row.unplaced || row.unknown) {
+        out.push({ kind, cat, family, name: row.name, unique: row.unique, rank: null, subtype: row.subtype, quantity: loose, why, hold: { why: row.unplaced ? UNPLACED_PRIME : UNKNOWN_PART, takeDown: false, lower: true }, rule: `${cat}.unplaced`, ruleText: "Can't place it" });
         continue;
       }
       // A relic that goes only because relics worth more cracked may go too (or its crack value is unknown).
@@ -1161,6 +1165,13 @@ const otherRows = (c: SpareContext) => spareRows(c.model, c.index, c.sell, c.adv
  * the one kept to build its item too, so MyOrbiter lists, raises and shows again none by itself.
  */
 export const unplacedPart = (c: SpareContext, it: MarketItem): boolean => saysPrime(it) && kindOfItem(c.model, it) === "other" && otherRows(c).some((r) => r.name === it.name && r.unplaced);
+
+/**
+ * Whether you hold copies of a part or blueprint that isn't Prime and that the item data doesn't say
+ * the use of (SpareRow.unknown): MyOrbiter lists, raises and shows again none by itself. Repricing
+ * goes on as before.
+ */
+export const unknownPart = (c: SpareContext, it: MarketItem): boolean => kindOfItem(c.model, it) === "other" && otherRows(c).some((r) => r.name === it.name && r.unknown);
 
 /**
  * Whether a listing of yours is of a Prime blueprint or part you hold under a path the item catalog
