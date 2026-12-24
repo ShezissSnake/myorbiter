@@ -716,12 +716,14 @@ async function open(size, { firstRun = false, noInventory = false, cardsUnread =
     }
   }
   // The app up and the demo read, however long that takes on a busy computer: before that the sidebar
-  // isn't whole and every page is empty.
-  await p.waitForFunction(() => document.querySelector("button.nav") && document.querySelector("main")?.getAttribute("aria-busy") !== "true", null, { timeout: 2 * READY_MS });
+  // isn't whole and every page is empty. A new install's first question or setup, open over it, is
+  // up too: the app reads nothing before the question is answered.
+  await p.waitForFunction((dialog) => document.querySelector("button.nav") && (document.querySelector("main")?.getAttribute("aria-busy") !== "true" || document.querySelector(dialog)), OPEN_DIALOG, { timeout: 2 * READY_MS });
   await pause(p, 6000);
   // Notifications come and go, and would be flagged or cover a view.
   await p.addStyleTag({ content: ".toasts { display: none !important; } [data-sweep] { outline: 2px solid #f00 !important; outline-offset: -1px; }" });
-  if (!firstRun) {
+  // Not with the setup open: the +rep reminder's "Not now" is behind it, where no click reaches.
+  if (!firstRun && !setup?.fresh) {
     const notNow = p.getByRole("button", { name: /not now/i }).first();
     if (await notNow.count()) {
       await notNow.click();
