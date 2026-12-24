@@ -1,6 +1,8 @@
 <script lang="ts">
-  // Pick what to build: type a name (yours first), or take one of your recent items. Arrow keys move
-  // through the list, Enter takes it, Escape closes it.
+  // Pick what to build: type a name (yours first), or take one of your recent items. The list opens
+  // on typing, a click or an arrow key, never just because the box has the cursor (the page puts it
+  // there on arrival, and an open list would cover what's below). Arrow keys move through the list,
+  // Enter takes the one marked, Escape closes it.
   import type { Model } from "../../core/model";
   import { searchItems, type BuildableItem } from "../../core/buildsPage";
   import Thumb from "../Thumb.svelte";
@@ -16,8 +18,18 @@
   } = $props();
   /** Opens the list with the focus in the box (Browse by kind, New build). */
   export function focus() {
+    stay();
     input?.focus();
     open = true;
+  }
+  /** Leaving the box closes the list a moment later; coming back before then keeps it. */
+  let closing: ReturnType<typeof setTimeout> | undefined;
+  function stay() {
+    clearTimeout(closing);
+  }
+  function left() {
+    stay();
+    closing = setTimeout(() => (open = false), 120);
   }
 
   let q = $state("");
@@ -25,7 +37,7 @@
   let at = $state(0);
   let input = $state<HTMLInputElement | null>(null);
   const id = `pick-${Math.random().toString(36).slice(2, 8)}`;
-  // Nothing typed: recent first, then yours.
+  // Nothing typed: recent first, then yours; with neither (nothing read yet), the first of all.
   const list = $derived.by(() => {
     if (only) {
       const of = items.filter(only.test);
@@ -33,7 +45,8 @@
     }
     if (q.trim()) return searchItems(items, q, 30);
     const seen = new Set(recent.map((r) => r.unique));
-    return [...recent, ...items.filter((x) => x.owned && !seen.has(x.unique)).slice(0, 30 - recent.length)];
+    const first = [...recent, ...items.filter((x) => x.owned && !seen.has(x.unique)).slice(0, 30 - recent.length)];
+    return first.length ? first : items.slice(0, 30);
   });
   $effect(() => {
     void q;
@@ -52,12 +65,18 @@
   function key(e: KeyboardEvent) {
     if (e.key === "ArrowDown" || e.key === "ArrowUp") {
       e.preventDefault();
-      open = true;
+      // The first press on a closed list opens it, at the top.
+      if (!open) {
+        open = true;
+        at = 0;
+        return;
+      }
       at = (at + (e.key === "ArrowDown" ? 1 : -1) + list.length) % Math.max(1, list.length);
       queueMicrotask(() => document.getElementById(`${id}-${at}`)?.scrollIntoView({ block: "nearest" }));
     } else if (e.key === "Enter") {
       e.preventDefault();
-      take(list[at]);
+      // Nothing is taken from a list that isn't shown.
+      if (open) take(list[at]);
     } else if (e.key === "Escape" && open) {
       e.stopPropagation();
       open = false;
@@ -79,8 +98,9 @@
     title="Type a name: anything that takes mods. Yours come first; ↑↓ to move, Enter to pick"
     {placeholder}
     bind:value={q}
-    onfocus={() => (open = true)}
-    onblur={() => setTimeout(() => (open = false), 120)}
+    onfocus={stay}
+    onclick={() => (open = true)}
+    onblur={left}
     onkeydown={key}
     oninput={() => (open = true)}
   />
