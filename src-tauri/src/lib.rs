@@ -255,6 +255,14 @@ fn agent_for(route: &presence::Route) -> ureq::Agent {
         presence::Route::Direct => {}
         presence::Route::Http { host, port, login } => {
             let login = login.as_ref().map(|l| format!("{l}@")).unwrap_or_default();
+            // ureq cuts a proxy's address at its first ':', so it can't be given an IPv6 number:
+            // it gets a name in its place, and that number for whatever it looks up, which
+            // through a proxy is only ever the proxy.
+            let number = host.parse::<std::net::Ipv6Addr>().ok().map(|ip| std::net::SocketAddr::from((ip, *port)));
+            if let Some(at) = number {
+                agent = agent.resolver(move |_: &str| Ok(vec![at]));
+            }
+            let host = if number.is_some() { "ipv6-proxy" } else { host.as_str() };
             match ureq::Proxy::new(format!("http://{login}{host}:{port}")) {
                 Ok(proxy) => agent = agent.proxy(proxy),
                 // `route_from` only gives addresses ureq reads; never straight all the same.
@@ -2271,6 +2279,58 @@ mod tests {
         let proxy: &'static str = proxy.leak();
         assert!(agent_for(&presence::route_from(only("http_proxy", proxy))).get("http://myorbiter-proxy-test.invalid/x").timeout(LIMIT).call().is_ok());
         assert!(seen.join().unwrap().starts_with("GET http://myorbiter-proxy-test.invalid/x HTTP/1.1"));
+    }
+
+    /// A proxy given as an IPv6 number is reached there by the agent and by the sockets: a plain
+    /// request is asked of it and an https one asks it for a tunnel, with its login, all by name.
+    #[test]
+    fn a_proxy_at_an_ipv6_number_is_the_one_asked() {
+        use std::io::{Read, Write};
+        const LIMIT: Duration = Duration::from_secs(5);
+        let Ok(proxy) = std::net::TcpListener::bind("[::1]:0") else {
+            eprintln!("no IPv6 on this computer: not tried");
+            return;
+        };
+        let value = format!("http://user:pass@{}", proxy.local_addr().unwrap());
+        assert!(value.contains("@[::1]:"), "{value}");
+        let route = presence::route_from(|n| (n == "ALL_PROXY").then(|| value.clone()));
+        // Each asker's connection, or, when it asked elsewhere, nothing rather than a wait for good.
+        proxy.set_nonblocking(true).unwrap();
+        let until = std::time::Instant::now() + LIMIT * 4;
+        let asked = std::thread::spawn(move || {
+            (0..3)
+                .map_while(|_| {
+                    let mut s = loop {
+                        match proxy.accept() {
+                            Ok((s, _)) => break s,
+                            Err(_) if std::time::Instant::now() < until => std::thread::sleep(Duration::from_millis(10)),
+                            Err(_) => return None,
+                        }
+                    };
+                    s.set_nonblocking(false).unwrap();
+                    s.set_read_timeout(Some(LIMIT)).unwrap();
+                    let mut head = Vec::new();
+                    let mut byte = [0u8; 1];
+                    while !head.ends_with(b"\r\n\r\n") && s.read(&mut byte).is_ok_and(|n| n > 0) {
+                        head.push(byte[0]);
+                    }
+                    let _ = s.write_all(b"HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+                    Some(String::from_utf8_lossy(&head).to_ascii_lowercase())
+                })
+                .collect::<Vec<_>>()
+        });
+        let agent = agent_for(&route);
+        assert!(agent.get("http://plain.invalid/x").timeout(LIMIT).call().is_err());
+        assert!(agent.get("https://tunnel.invalid/x").timeout(LIMIT).call().is_err());
+        let mut socket = market::socket_request().unwrap();
+        *socket.uri_mut() = "wss://socket.invalid/x".parse().unwrap();
+        assert!(presence::connect_by(socket, &route).is_err());
+        let asked = asked.join().unwrap();
+        assert_eq!(asked.len(), 3, "{asked:?}");
+        assert!(asked[0].starts_with("get http://plain.invalid/x "), "{}", asked[0]);
+        for (head, start) in asked[1..].iter().zip(["connect tunnel.invalid:443 ", "connect socket.invalid:443 "]) {
+            assert!(head.starts_with(start) && head.contains("\r\nproxy-authorization: basic "), "{start}: {head}");
+        }
     }
 
     /// An agent like `http_agent`'s, following the redirects `followed` names (127.0.0.1 ones here).

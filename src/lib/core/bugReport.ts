@@ -80,13 +80,19 @@ const CUT_LEFT = 256;
 export const boxLength = (max: number) => max + 2 * CUT_LEFT;
 
 /** `s`, already hidden, without the end a cut made before the hiding may have left private: its last
- *  `CUT_LEFT` characters, or what follows the first mark in them (a mark is nothing cut in two).
+ *  `CUT_LEFT` characters, or what follows the first mark in them (a mark is nothing cut in two). A
+ *  mark glued to text before it goes too, with that text back to the last space (`CUT_LEFT`
+ *  characters at most): it may be the first part of an address the cut kept from being known for
+ *  one, with this computer's user name hidden inside it ("orren.[user]@exam").
  *  Taken off after the hiding, which read all there was: leaving words out before it would only move
  *  the cut, into a name with spaces for one. */
 function withoutCutEnd(s: string): string {
   const from = Math.max(0, s.length - CUT_LEFT);
-  const ends = MARKS.map((m) => [s.indexOf(m, Math.max(0, from - m.length + 1)), m.length]).filter(([at]) => at >= 0).map(([at, n]) => at + n);
-  return s.slice(0, ends.length ? Math.min(...ends) : from);
+  const marks = MARKS.map((m) => ({ at: s.indexOf(m, Math.max(0, from - m.length + 1)), length: m.length })).filter((m) => m.at >= 0);
+  if (!marks.length) return s.slice(0, from);
+  const first = marks.reduce((a, b) => (b.at < a.at ? b : a));
+  const glued = /\S*$/.exec(s.slice(Math.max(0, first.at - CUT_LEFT), first.at))![0].length;
+  return s.slice(0, glued ? first.at - glued : first.at + first.length);
 }
 
 /** A cleaned text with nothing private in it, then cut to `max` characters. In that order: a name,

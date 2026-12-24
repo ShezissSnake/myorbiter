@@ -2027,7 +2027,7 @@ export async function setRivenKey(key: string, onpress: () => void): Promise<str
 
 /**
  * The reward screen's cards as TennoScope read them, if it wrote any, and why there are none when
- * that's known: no private folder for the shared files (the overlay is off), or a card file that
+ * that's known: no private folder for the shared files, or a card file that
  * can't be read (bridge.rs, `CardsPoll`).
  */
 export async function rewardCards(): Promise<{ cards: ScreenCards | null; trouble?: string | null }> {
