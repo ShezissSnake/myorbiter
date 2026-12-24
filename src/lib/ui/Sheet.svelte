@@ -22,8 +22,15 @@
   // open is only that class change.
 
   import HelpMark from "./HelpMark.svelte";
+  import { itemPanels } from "../details.svelte";
   // `help`: the panel's part id, for its "?" beside Close.
-  let { open = $bindable(), title, kicker, kind, wide = false, keep = false, built = false, help, children }: { open: boolean; title: string; kicker?: string; /** The kicker names this kind: its slot's icon leads it. */ kind?: string; wide?: boolean; keep?: boolean; built?: boolean; help?: string; children: Snippet } = $props();
+  // `item`: the panel is about one item and holds no form, so Ctrl+K opens over it and what it finds
+  // takes its place.
+  let { open = $bindable(), item = false, title, kicker, kind, wide = false, keep = false, built = false, help, children }: { open: boolean; item?: boolean; title: string; kicker?: string; /** The kicker names this kind: its slot's icon leads it. */ kind?: string; wide?: boolean; keep?: boolean; built?: boolean; help?: string; children: Snippet } = $props();
+
+  $effect(() => {
+    if (item && open) return itemPanels.add(() => (open = false));
+  });
 
   let seen = $state(false);
   $effect.pre(() => {
@@ -58,7 +65,7 @@
 {/if}
 {#if !keep}
   {#if open}
-    <div class="sheet" class:wide role="dialog" in:fly|global={{ x: 40, opacity: 0, duration: ms(SETTLE), easing: out }} out:fly|global={{ x: 32, opacity: 0, duration: ms(100), easing: out }} aria-modal="true" aria-label={title} tabindex="-1" use:sheetBuilt use:trap={{ onescape: () => (open = false) }}>
+    <div class="sheet" class:wide role="dialog" in:fly|global={{ x: 40, opacity: 0, duration: ms(SETTLE), easing: out }} out:fly|global={{ x: 32, opacity: 0, duration: ms(100), easing: out }} aria-modal="true" data-item={item ? "" : undefined} aria-label={title} tabindex="-1" use:sheetBuilt use:trap={{ onescape: () => (open = false) }}>
       {@render panel()}
     </div>
   {/if}

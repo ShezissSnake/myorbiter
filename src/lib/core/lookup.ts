@@ -1,6 +1,11 @@
 // Find anything (Ctrl+K): what matches the text typed, best first. A name that starts with it,
 // then one with a word that does, then one that holds it anywhere; shorter names first in each.
-// The pages that match are a list of their own, shown after the items (ui/Lookup.svelte).
+// The pages that match are a list of their own, shown after the items (ui/Lookup.svelte). With no
+// match at all, the closest name (closestHit) is offered instead.
+import type { Model } from "./model";
+import type { SpareRow } from "./spares";
+import { splitRelicName } from "./model";
+import { inventoryRows } from "./views";
 
 /** The text typed as it's matched: a run of spaces counts as one, as in the list filters. */
 const asked = (text: string) => text.trim().replace(/\s+/g, " ").toLowerCase();
@@ -42,3 +47,118 @@ export function pageHits<T extends { name: string; hint: string }>(pages: readon
   if (q.length < 2) return named;
   return [...named, ...pages.filter((p) => !named.includes(p) && atWord(p.hint, q))];
 }
+
+/** Something held that search finds on Inventory: its name there, and what Inventory is asked for. */
+export interface HeldHit {
+  key: string;
+  name: string;
+  /** "Resource you hold". */
+  kind: string;
+  image: string | null;
+  want: { q: string; item: string };
+}
+
+/**
+ * What the player holds that no other list of the search has: resources, blueprints, imprints, built
+ * parts, built modular gear, gear with no mastery, a relic the drop tables don't list. Each opens
+ * Inventory at its own row. Mods and arcanes, prime parts and the relics in `relics` (their bases)
+ * have a page of their own, and gear in `gear` (paths) its details.
+ *
+ * `spares`: the spare rows as Inventory reads them, for the names it shows (warframe.market's, where
+ * the game's own is an internal one).
+ */
+export function heldHits(m: Model, spares: readonly SpareRow[], gear: ReadonlySet<string>, relics: ReadonlySet<string>): HeldHit[] {
+  const byKey = new Map(spares.map((s) => [s.key, s]));
+  const out: HeldHit[] = [];
+  for (const r of inventoryRows(m)) {
+    if (r.kind === "mod" || r.kind === "arcane") continue;
+    if (r.kind === "part" && m.partByName.has(r.name)) continue;
+    if (r.kind === "gear" && gear.has(r.unique)) continue;
+    if (r.kind === "relic" && relics.has(splitRelicName(r.name)?.base ?? "")) continue;
+    const spare = byKey.get(r.key);
+    const name = r.builtAs ?? (spare?.heldAs ? spare.name : r.name);
+    const kind = r.builtAs ? "Built gear" : (spare?.type ?? r.type);
+    out.push({ key: `held|${r.key}`, name, kind: `${kind} you hold`, image: m.imageOf(r.name) ?? m.imageOf(name), want: { q: name, item: r.key } });
+  }
+  return out;
+}
+
+/**
+ * How many letters apart two words are (one left out, added or changed, or two neighbours swapped,
+ * is one), or `most` + 1 once it is sure to be over `most`.
+ */
+function apart(a: string, b: string, most: number): number {
+  if (a === b) return 0;
+  if (Math.abs(a.length - b.length) > most) return most + 1;
+  let before: number[] = [];
+  let last = Array.from({ length: b.length + 1 }, (_, j) => j);
+  for (let i = 1; i <= a.length; i++) {
+    const row = [i];
+    let least = i;
+    for (let j = 1; j <= b.length; j++) {
+      let d = Math.min(last[j] + 1, row[j - 1] + 1, last[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+      if (i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) d = Math.min(d, before[j - 2] + 1);
+      row.push(d);
+      if (d < least) least = d;
+    }
+    if (least > most) return most + 1;
+    before = last;
+    last = row;
+  }
+  return Math.min(last[b.length], most + 1);
+}
+
+/** How many letters of a word may be wrong: none under three, then one in three, three at most. */
+const slack = (w: string) => (w.length < 3 ? 0 : Math.min(3, Math.floor(w.length / 3)));
+
+/**
+ * The one name closest to the text typed, for a search that found nothing: every word typed is close
+ * to a word of it (or to a word's beginning), in any order, or the whole is with the spaces left
+ * out. Of names as close, the one nearest in length. Null when none is close.
+ */
+export function closestHit<T extends { name: string }>(all: readonly T[], text: string): T | null {
+  const q = asked(text);
+  const words = q.split(" ");
+  const joined = q.replaceAll(" ", "");
+  if (joined.length < 3) return null;
+  let best: T | null = null;
+  let bestAt = Infinity;
+  let bestLength = Infinity;
+  for (const h of all) {
+    const name = h.name.toLowerCase();
+    const parts = name.split(/\s+/);
+    let at = 0;
+    for (const w of words) {
+      const most = slack(w);
+      let near = most + 1;
+      for (const p of parts) {
+        near = Math.min(near, apart(w, p, most));
+        // A word not typed to its end: against as much of the name's.
+        if (near && w.length > 3 && p.length > w.length) near = Math.min(near, apart(w, p.slice(0, w.length), most));
+        if (!near) break;
+      }
+      if (near > most) at = Infinity;
+      else at += near;
+      if (at > bestAt) break;
+    }
+    if (at) at = Math.min(at, close(joined, name.replaceAll(" ", "")));
+    const length = Math.abs(name.length - q.length);
+    if (at < bestAt || (at === bestAt && at < Infinity && length < bestLength)) {
+      best = h;
+      bestAt = at;
+      bestLength = length;
+    }
+  }
+  return best;
+}
+const close = (a: string, b: string) => {
+  const d = apart(a, b, slack(a));
+  return d > slack(a) ? Infinity : d;
+};
+
+/**
+ * Whether Ctrl+K may open over what is open: only an item's own panel, which shows one item and
+ * takes no typing (Sheet.svelte marks it `data-item`). A form over it, or any other panel, keeps
+ * the keyboard, so nothing half filled in is lost.
+ */
+export const searchOver = (modals: Iterable<Pick<Element, "hasAttribute">>): boolean => [...modals].every((m) => m.hasAttribute("data-item"));

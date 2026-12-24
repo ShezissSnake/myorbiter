@@ -41,6 +41,7 @@
   import { reveal } from "../motion";
   import { whileShown } from "../pane.svelte";
   import { typed } from "../typed.svelte";
+  import { takeIntent } from "../intent.svelte";
   import Kind from "../ui/Kind.svelte";
 
   let { model, sell, platPerDucat = 0, squad = 1, gear = null, keepGear = $bindable([]) }: { model: Model; sell: SellChoices; platPerDucat?: number; squad?: number; gear?: GearCopy[] | null; keepGear?: string[] } = $props();
@@ -62,6 +63,16 @@
   let query = $state("");
   /** What the list is filtered on: the box, a moment later while you type (typed.svelte.ts). */
   const q = $derived.by(typed(() => query));
+  /** The one row Ctrl+K asked for, while the box still holds its name: Forma, not Umbra Forma too. */
+  let exact = $state<{ q: string; item: string } | null>(null);
+  $effect(() => {
+    const want = takeIntent("inventory");
+    if (!want?.q) return;
+    clear();
+    letGo = false;
+    query = want.q;
+    exact = want.item ? { q: want.q, item: want.item } : null;
+  });
   // What selling would bring first: 532 Thumpers at 4p each aren't where to start.
   let sort = $state({ key: "sellable", desc: true });
 
@@ -123,7 +134,9 @@
 
   /** The kind the list is filtered on: the select shows a pick at once, the list a frame later (typed.svelte.ts). */
   const kindNow = $derived.by(typed(() => kind));
-  const rows = $derived(all.filter((r) => (kindNow === "all" || r.kind === kindNow) && (!tradableOnly || spareOf(r)) && (minTrades == null || (perDay(r) ?? 0) >= minTrades) && (minEach == null || (priceOf(r) ?? 0) >= minEach) && (!spareOnly || spare(r) > 0) && matches(q, r.name, r.type, shown(r), spareOf(r)?.type ?? "")));
+  /** The row asked for, while it's still held: gone at the next read, the box searches as usual. */
+  const only = $derived(exact && q === exact.q && all.some((r) => r.key === exact!.item) ? exact.item : null);
+  const rows = $derived(all.filter((r) => (kindNow === "all" || r.kind === kindNow) && (!tradableOnly || spareOf(r)) && (minTrades == null || (perDay(r) ?? 0) >= minTrades) && (minEach == null || (priceOf(r) ?? 0) >= minEach) && (!spareOnly || spare(r) > 0) && (only ? r.key === only : matches(q, r.name, r.type, shown(r), spareOf(r)?.type ?? ""))));
   const pctOf = (x: number | null | undefined) => (x == null ? "–" : `${Math.round(x * 10) / 10}%`);
   const why = (r: InventoryItem) => spareOf(r)?.why ?? "Nothing to spare";
 
@@ -349,7 +362,8 @@
 
   {#if letGo}<div class="reveal" transition:reveal><div><NotNeeded {model} out={unneeded} incarnons={!!gear} bind:keep={keepGear} /></div></div>{/if}
 
-  <Browse {filters} id="inventory" heading="Inventory" bind:opened {rows} {columns} key={(r) => r.key} bind:sort {detail} {card} title={(r) => shown(r)} kicker={kindLine} onopen={(r) => (r.kind === "gear" && r.levels && model.catalogByUnique.has(r.unique) ? details.open(r.unique) : null)} min="16rem" clear={filtered ? clear : null} empty={emptyWhy ? SEE_ABOVE : emptyText("Nothing in your inventory yet: press Sync while Warframe is running, and everything you own goes on display here.", offFull)} />
+  <!-- Where Ctrl+K lands: the filters and the row it asked for. -->
+  <div id="inventory-list"><Browse {filters} id="inventory" heading="Inventory" bind:opened {rows} {columns} key={(r) => r.key} bind:sort {detail} {card} title={(r) => shown(r)} kicker={kindLine} onopen={(r) => (r.kind === "gear" && r.levels && model.catalogByUnique.has(r.unique) ? details.open(r.unique) : null)} min="16rem" clear={filtered ? clear : null} empty={emptyWhy ? SEE_ABOVE : emptyText("Nothing in your inventory yet: press Sync while Warframe is running, and everything you own goes on display here.", offFull)} /></div>
 </div></div>
 
 <style>

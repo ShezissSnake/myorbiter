@@ -181,6 +181,7 @@
   import { mkt } from "./lib/marketStore.svelte";
   import { inFissure } from "./lib/core/mission";
   import Lookup from "./lib/ui/Lookup.svelte";
+  import { searchOver } from "./lib/core/lookup";
   import { view } from "./lib/view.svelte";
   import { meterBook } from "./lib/meters.svelte";
   import { parseTarget, setIntent } from "./lib/intent.svelte";
@@ -2876,8 +2877,10 @@
       }
       return;
     }
-    // A dialog or panel is open: it owns the keyboard (Esc closes it).
-    if (document.querySelector('[aria-modal="true"]')) return;
+    // A dialog or panel is open: it owns the keyboard (Esc closes it). Over an item's own panel
+    // alone, Ctrl+K still searches, and what it finds takes the item's place.
+    const modals = document.querySelectorAll('[aria-modal="true"]');
+    if (modals.length && !(ctrl && e.key.toLowerCase() === "k" && searchOver(modals))) return;
     // The setup page: Esc is Finish later, and the sidebar's shortcuts wait while the sidebar does.
     if (setupShown && !sheetOpen) {
       if (e.key === "F1" && !e.shiftKey) {
@@ -3390,7 +3393,7 @@
   });
   /** What the foot's More holds, each with its shortcut: Search, Help, Report a bug, Settings, and TennoScope where it runs. */
   const moreItems = $derived.by((): MoreItem[] => [
-    ...(model && !onConsole ? [{ label: "Search", icon: "search", keys: "Ctrl+K", title: "Find anything by name: an item, a prime part, a relic, a mod or arcane you hold, or a page (Ctrl+K)", run: () => (showLookup = true) }] : []),
+    ...(model && !onConsole ? [{ label: "Search", icon: "search", keys: "Ctrl+K", title: "Find anything by name: an item, a prime part, anything you hold, or a page (Ctrl+K)", run: () => (showLookup = true) }] : []),
     { label: "Help", icon: "guide", keys: "F1", title: "The Guide: how to use MyOrbiter (F1)", on: settings.tab === "guide", run: () => (setupShown ? openFromSetup("guide") : (settings.tab = "guide")) },
     { label: "Report a bug", icon: "bug", keys: "Shift+F1", title: "Report a bug: say what went wrong, then open it as an issue on GitHub or copy it. MyOrbiter sends nothing itself (Shift+F1)", run: () => bugReport.show() },
     { label: "Settings", icon: "settings", keys: "Ctrl+,", title: "Settings (Ctrl+,)", run: () => (showSettings = true) },
@@ -3807,7 +3810,7 @@
         {#if wanted.list}{#await loadListDialog(lazyTry)}<p class="sheetload register" role="status">Loading…</p>{:then { default: ListDialog }}<ListDialog {model} market={settings.market} advice={onConsole ? null : settings.advice} go={(t: string) => (settings.tab = t)} onsellagain={sellAgain} />{:catch}<p class="sheetload register" role="status">This didn\'t load. <button class="link" onclick={() => lazyTry++}>Try again</button></p>{/await}{/if}
         <BuyDialog {model} go={(t: string) => (settings.tab = t)} onalert={(a) => { settings.market.buyAlerts = [a, ...settings.market.buyAlerts.filter((x) => x.name !== a.name || x.rank !== a.rank || (x.subtype ?? null) !== (a.subtype ?? null))].slice(0, 40); lastDeals = 0; }} />
         {#if wanted.details}{#await loadItemDetails(lazyTry)}<p class="sheetload register" role="status">Loading…</p>{:then { default: ItemDetails }}<ItemDetails {model} bind:settings={settings} />{:catch}<p class="sheetload register" role="status">This didn\'t load. <button class="link" onclick={() => lazyTry++}>Try again</button></p>{/await}{/if}
-        {#if !onConsole}<Lookup bind:open={showLookup} {model} go={(t: string) => (settings.tab = t)} spares={settings.market.spares} onsellagain={sellAgain} />{/if}
+        {#if !onConsole}<Lookup bind:open={showLookup} {model} go={(t: string) => (t === "notifications" ? openNotices() : goTo(t))} spares={settings.market.spares} sell={settings.market.sellable} platPerDucat={settings.advice.platPerDucat} squad={settings.advice.squad} onsellagain={sellAgain} />{/if}
         {#if wanted.hover}{#await loadHoverCard(lazyTry) then { default: HoverCard }}<HoverCard {model} platPerDucat={settings.advice.platPerDucat} squad={settings.advice.squad > 1 ? 4 : 1} />{/await}{/if}
       </div>
     {/if}
