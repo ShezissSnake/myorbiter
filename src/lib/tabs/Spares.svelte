@@ -197,6 +197,9 @@
   const undo = new UndoSlots();
   $effect(() => () => undo.flush());
   let menuOpen = $state<string | null>(null);
+  // Apply, Cancel and the totals stay at the top of the page while the plan is read, with the
+  // table's headings under them: the line wraps in a narrow window, so its height is measured.
+  let summaryHeight = $state(0);
   // In the order Apply sends them: removals first (room under the 100-listing limit), then changes,
   // then new listings. Left out: what you can do something about first, your minimum last.
   const APPLY_ORDER = { remove: 0, update: 1, create: 2, skip: 3 } as const;
@@ -263,7 +266,7 @@
 {/snippet}
 
 <div class="page"><div class="page-inner">
-  <PageHead title="Sell spares" brief="Choose what to sell, look it over, list it in one go." blurb="Everything you can spare, listed on warframe.market in one go after a look at the plan. Tick what to sell; open a row to choose how. Listings you made yourself stay up while you hold them." />
+  <PageHead title="Sell spares" brief="Choose what to sell, look it over, list it in one go." blurb="Everything you can spare, listed on warframe.market in one go after a look at the plan. Tick what to sell; open a row to choose how. In the rows you tick, the plan can reprice, resize or take down your listings, ones you made yourself included. Ones you hid or set to be left alone are never touched." />
 
   {#if why}<EmptyNote {why} />{/if}
   {#if !mkt.linked}
@@ -281,7 +284,7 @@
       {#if overLimit || madeRoom}{@const fast = rules.priority === "trades"}<p class="small warn">warframe.market allows {LISTING_LIMIT} listings, so the plan keeps the ones {fast ? "that sell most often" : "worth the most platinum"}{overLimit ? `: ${overLimit} ${fast ? "slower-selling" : "cheaper"} thing${overLimit === 1 ? " is" : "s are"} left out` : ""}{madeRoom ? `${overLimit ? " and" : ":"} ${madeRoom} ${fast ? "slower-selling" : "cheaper"} listing${madeRoom === 1 ? " comes" : "s come"} down to make room` : ""}.</p>{/if}
       {#if unread}<p class="small warn">warframe.market didn't answer for {unread} item{unread === 1 ? "" : "s"}, so {unread === 1 ? "it isn't" : "they aren't"} in this plan. Plan again to retry.</p>{/if}
       {#if stale}<p class="small warn">You changed what to sell since this plan: plan again before applying.</p>{/if}
-      <div class="summary">
+      <div class="summary" bind:offsetHeight={summaryHeight}>
         {#if changes.length}
           <span title="New listings"><strong><Count value={kinds("create")} /></strong> new</span>
           <span title="Listings of yours changed: copies or price"><strong><Count value={kinds("update")} /></strong> changed</span>
@@ -307,7 +310,7 @@
         {@const short = credits != null && tax.credits > credits}
         <p class="small" class:warn={short} class:dim={!short} title="Warframe charges each player a credit tax for what they receive: selling, that's 500 credits for each platinum you're paid. This is for selling every copy at its listed price ({tax.platinum.toLocaleString('en')}p); Maroo's Bazaar adds 10%, a clan dojo up to 100%. Your buyers pay the items' own tax{tax.buyers ? ` (about ${shortCredits(tax.buyers)} between them)` : ''}, not you"><GameIcon name="credits" size={12} /> Selling all of it costs you about {shortCredits(tax.credits)} credits in trade tax ({shortCredits(tax.maroo)} in Maroo's Bazaar){#if short}: more than the {shortCredits(credits!)} you have, so some trades won't go through until you farm credits{:else if credits != null}; you have {shortCredits(credits)}{/if}.</p>
       {/if}
-      <PlanReview {rows} holding={undo.held} bind:menuOpen onpick={pick} onundo={unNever} scroll={false} locked={!!mkt.applying} />
+      <PlanReview {rows} holding={undo.held} bind:menuOpen onpick={pick} onundo={unNever} scroll={false} headTop={summaryHeight} locked={!!mkt.applying} />
     </section>
   {/if}
 </div></div>
@@ -317,8 +320,9 @@
   .err { color: var(--oxblood); margin: .4rem 0 0; }
   .warn { color: var(--alert); margin: 0; }
   .warn::before { content: "! "; font-weight: 700; }
-  .planned { display: grid; gap: .6rem; margin-top: 1.2rem; }
-  .summary { display: flex; align-items: center; flex-wrap: wrap; gap: .5rem 1.2rem; font-size: .86rem; padding-top: .6rem; border-top: 1px solid var(--rule-bright); }
+  /* A column, not a grid: a grid item can only stick within its own cell. */
+  .planned { display: flex; flex-direction: column; gap: .6rem; margin-top: 1.2rem; }
+  .summary { display: flex; align-items: center; flex-wrap: wrap; gap: .5rem 1.2rem; font-size: .86rem; padding: .6rem 0; border-top: 1px solid var(--rule-bright); position: sticky; top: 0; z-index: 3; background: var(--plate); }
   .summary strong { color: var(--platinum); font-family: var(--face-mark); font-size: 1.2rem; margin-right: .2rem; }
   .grow { flex: 1; }
   .planned > p { margin: 0; }
