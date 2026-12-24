@@ -16,7 +16,7 @@
   import { mkt } from "../marketStore.svelte";
   import { rivens } from "../rivenStore.svelte";
   import { dealOf, estimateListed, estimateRiven, type Estimate } from "../core/rivenModel";
-  import { askedFor, fromOthers, listedFigures, rivenAsk, sellNote, sharedStats, tradedFigure, type AskFigure } from "../core/rivenAsk";
+  import { askedFor, checkOthers, listedFigures, rivenAsk, sellNote, sharedStats, tradedFigure, type AskFigure } from "../core/rivenAsk";
   import PageHead from "../ui/PageHead.svelte";
   import Stat from "../ui/Stat.svelte";
   import Art from "../ui/Art.svelte";
@@ -173,7 +173,7 @@
   const fmtRatio = (x: number) => (x >= 0.95 ? `×${x.toFixed(x >= 10 ? 0 : 1)}` : `÷${(1 / x).toFixed(1 / x >= 10 ? 0 : 1)}`);
   /** What a search found, without your own auctions: every price shown from a check goes by it. */
   const own = $derived(new Set(rivens.mine.map((a) => a.id)));
-  const pricesOf = (listed: RivenAuction[]) => priceCheck(fromOthers(listed, own));
+  const pricesOf = (listed: RivenAuction[]) => checkOthers(listed, own);
   /** The cheapest riven listed for its weapon, and the middle of the five cheapest similar ones, from its price check. */
   const anyPrice = (r: Riven) => {
     const any = checkOf(r)?.any;

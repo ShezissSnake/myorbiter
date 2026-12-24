@@ -3,7 +3,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { FAR, FAR_PLAT, farOver, fromOthers, listedFigures, rivenAsk, sellNote, tradedFigure } from "../src/lib/core/rivenAsk";
+import { FAR, FAR_PLAT, checkOthers, farOver, listedFigures, rivenAsk, sellNote, tradedFigure } from "../src/lib/core/rivenAsk";
 import { priceCheck, type RivenAuction, type RivenTrade } from "../src/lib/core/rivens";
 
 const listed = (...prices: number[]) => priceCheck(prices.map((price) => ({ price }) as RivenAuction));
@@ -27,7 +27,7 @@ test("a range that rounds to one figure is said once, and thousands are grouped"
 test("similar rivens listed far below the estimate: the card and the Sell form say so, with both figures", () => {
   const similar = listed(35, 60, 85, 120, 150, 220);
   const a = rivenAsk(est, similar, 2);
-  assert.equal(a.apart, "Far apart: the estimate is 360p, but the cheapest others with the same two best stats ask from 35p, around 85p. Compare before you set a price.");
+  assert.equal(a.apart, "Far apart: the estimate is 360p, but the cheapest with the same two best stats ask from 35p, around 85p. Compare before you set a price.");
   assert.equal(a.open, 360, "the price is not changed by it");
   assert.equal(sellNote(a.open, a, similar, 2), a.apart);
   assert.equal(sellNote(null, a, similar, 2), a.apart, "nor does emptying the box hide it");
@@ -35,12 +35,12 @@ test("similar rivens listed far below the estimate: the card and the Sell form s
 
 test("similar rivens listed far over the estimate: said too", () => {
   const a = rivenAsk({ mid: 100, lo: 80, hi: 140 }, listed(300, 380, 400), 2);
-  assert.equal(a.apart, "Far apart: the estimate is 100p, but even the cheapest others with the same two best stats ask from 300p, around 380p. Compare before you set a price.");
+  assert.equal(a.apart, "Far apart: the estimate is 100p, but even the cheapest with the same two best stats ask from 300p, around 380p. Compare before you set a price.");
 });
 
 test("the only similar one is spoken of as one", () => {
-  assert.equal(rivenAsk(est, listed(85), 1).apart, "Far apart: the estimate is 360p, but the only other one with the same best stat asks 85p. Compare before you set a price.");
-  assert.equal(rivenAsk(null, listed(85), 2).basis, "The only other one with the same two best stats asks 85p. There is no estimate for this riven yet");
+  assert.equal(rivenAsk(est, listed(85), 1).apart, "Far apart: the estimate is 360p, but the only one with the same best stat asks 85p. Compare before you set a price.");
+  assert.equal(rivenAsk(null, listed(85), 2).basis, "The only one with the same two best stats asks 85p. There is no estimate for this riven yet");
 });
 
 test("far apart is twice as much and 20p or more", () => {
@@ -54,7 +54,7 @@ test("far apart is twice as much and 20p or more", () => {
 test("no estimate: what similar ones ask, named as that, and Sell opens there", () => {
   const a = rivenAsk(null, listed(35, 60, 85, 120, 150), 2);
   assert.equal(a.line, "Ask about 85p");
-  assert.equal(a.basis, "The cheapest others with the same two best stats ask from 35p, around 85p. There is no estimate for this riven yet");
+  assert.equal(a.basis, "The cheapest with the same two best stats ask from 35p, around 85p. There is no estimate for this riven yet");
   assert.equal(a.open, 85);
   assert.equal(a.apart, null);
 });
@@ -79,7 +79,7 @@ test("a price typed far over similar ones is told, one near them isn't", () => {
   const similar = listed(240, 300, 320, 330, 400);
   const a = rivenAsk(est, similar, 2);
   assert.equal(sellNote(360, a, similar, 2), null);
-  assert.equal(sellNote(700, a, similar, 2), "The cheapest others with the same two best stats ask from 240p, around 320p, far under this price. Compare before you set a price.");
+  assert.equal(sellNote(700, a, similar, 2), "The cheapest with the same two best stats ask from 240p, around 320p, far under this price. Compare before you set a price.");
   assert.equal(sellNote(700, rivenAsk(est, none, 2), none, 2), null, "nothing to compare with");
 });
 
@@ -90,7 +90,7 @@ test("the figures from the check are named for what they are", () => {
     { label: "Any Hek riven, cheapest listed", value: 20 },
   ]);
   assert.deepEqual(plain("Hek", listed(85), null, 2), [{ label: "Listed with the same two best stats", value: 85, from: null }], "one price once; the weapon's own search failed: nothing said of it");
-  assert.deepEqual(listedFigures("Hek", none, none, 2).map((f) => f.none), ["no others", "no others"]);
+  assert.deepEqual(listedFigures("Hek", none, none, 2).map((f) => f.none), ["none", "none"]);
   assert.equal(listedFigures("Hek", listed(20), listed(20), 0).length, 1, "nothing shared: the weapon's alone");
 });
 
@@ -100,7 +100,7 @@ test("each figure's tooltip is true of it, however many are listed", () => {
   assert.match(how(35, 60, 85, 120)[0], /the third cheapest of the four listed$/);
   assert.match(how(35, 60, 85)[0], /the middle of the three listed$/);
   assert.match(how(35, 900)[0], /the dearer of the two listed$/);
-  assert.match(how(85)[0], /what the only other one asks$/);
+  assert.match(how(85)[0], /what the only one asks$/);
   assert.match(how(85)[1], /the cheapest, whatever its stats$/);
   assert.doesNotMatch(how(85)[1], /five/, "the weapon's figure is simply the cheapest");
 });
@@ -108,32 +108,35 @@ test("each figure's tooltip is true of it, however many are listed", () => {
 // The middle of the five cheapest can be dear while one is listed far under it.
 test("a cheap one under a dear middle: both are named, and 'even the cheapest' isn't said", () => {
   const said = (mid: number, ...prices: number[]) => rivenAsk({ mid, lo: mid, hi: mid }, listed(...prices), 2).apart;
-  assert.equal(said(360, 35, 900), "Far apart: the estimate is 360p, but the cheapest others with the same two best stats ask from 35p, around 900p. Compare before you set a price.");
+  assert.equal(said(360, 35, 900), "Far apart: the estimate is 360p, but the cheapest with the same two best stats ask from 35p, around 900p. Compare before you set a price.");
   assert.equal(said(360, 35, 40, 900, 950, 1000), said(360, 35, 900), "not decided by how many are listed");
-  assert.equal(said(40, 35, 85), "Far apart: the estimate is 40p, but the cheapest others with the same two best stats ask from 35p, around 85p. Compare before you set a price.");
+  assert.equal(said(40, 35, 85), "Far apart: the estimate is 40p, but the cheapest with the same two best stats ask from 35p, around 85p. Compare before you set a price.");
   const d = rivenAsk(null, listed(35, 900), 2);
-  assert.equal(d.basis, "The cheapest others with the same two best stats ask from 35p, around 900p. There is no estimate for this riven yet");
+  assert.equal(d.basis, "The cheapest with the same two best stats ask from 35p, around 900p. There is no estimate for this riven yet");
   assert.equal(d.open, 900, "the price Sell opens at stays");
 });
 
 test("'even the cheapest' only when the lowest price is itself far over the estimate", () => {
   const said = (...prices: number[]) => rivenAsk({ mid: 100, lo: 80, hi: 140 }, listed(...prices), 2).apart!;
-  assert.match(said(200, 380, 400), /but even the cheapest others/);
-  assert.match(said(199, 380, 400), /but the cheapest others/);
+  assert.match(said(200, 380, 400), /but even the cheapest with/);
+  assert.match(said(199, 380, 400), /but the cheapest with/);
   assert.match(said(380, 380, 400), /ask 380p\./, "one price is said once");
 });
 
-test("the player's own auction is not a similar riven", () => {
-  const search = [{ id: "mine", price: 480 }, { id: "theirs", price: 210 }] as RivenAuction[];
+test("the player's own auction is not a similar riven, and the rest are said to be others'", () => {
+  const search = [{ id: "mine", price: 480 }, { id: "theirs", price: 210 }, { id: "too", price: 90 }] as RivenAuction[];
   const e = { mid: 200, lo: 150, hi: 260 };
   const own = new Set(["mine"]);
-  assert.match(rivenAsk(e, priceCheck(search.slice(0, 1)), 2).apart!, /480p/, "what it would say with it counted");
-  const alone = priceCheck(fromOthers(search.slice(0, 1), own));
+  const alone = checkOthers(search.slice(0, 1), own);
   assert.equal(rivenAsk(e, alone, 2).apart, null);
   assert.equal(rivenAsk(null, alone, 2).line, null, "nor is it the price to ask with no estimate");
-  assert.match(rivenAsk(null, alone, 2).basis, /nobody else lists one/);
-  assert.deepEqual(priceCheck(fromOthers(search, own)), { lowest: 210, typical: 210, count: 1 });
-  assert.equal(fromOthers(search, new Set()).length, 2, "signed out: nothing is known to be the player's");
+  assert.match(rivenAsk(null, alone, 2).basis, /nobody else lists one with/);
+  assert.deepEqual(listedFigures("Hek", alone, alone, 2).map((f) => f.none), ["no others", "no others"]);
+  const one = checkOthers(search.slice(0, 2), own);
+  assert.deepEqual(one, { lowest: 210, typical: 210, count: 1, ownOut: true });
+  assert.match(rivenAsk(null, one, 2).basis, /^The only other one with the same two best stats asks 210p\./);
+  assert.match(listedFigures("Hek", one, null, 2)[0].how!, /what the only other one asks$/);
+  assert.match(rivenAsk(null, checkOthers(search, own), 2).basis, /^The cheapest others with the same two best stats ask from 90p, around 210p\./);
 });
 
 test("last week's price is the weapon's, not this roll's, cycled or not said apart", () => {
@@ -149,7 +152,7 @@ test("Rivens' card and Sell form use them", () => {
   assert.match(page, /sellNote\(f\.buyout, ask, pc, shared\)/);
   assert.match(page, /\{ask\.apart\}/);
   assert.match(page, /const own = \$derived\(new Set\(rivens\.mine\.map\(\(a\) => a\.id\)\)\)/);
-  assert.match(page, /const pricesOf = .*priceCheck\(fromOthers\(listed, own\)\)/);
+  assert.match(page, /const pricesOf = .*checkOthers\(listed, own\)/);
   assert.match(page, /pc = c\?\.auctions \? pricesOf\(c\.auctions\)/, "the card's similar prices leave the player's own auction out");
   assert.doesNotMatch(page, /most around|mostly listed/, "the middle of the five cheapest isn't what most ask");
   assert.doesNotMatch(page, /Your rivens' going rate/, "last week's figures are the weapons'");

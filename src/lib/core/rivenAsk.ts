@@ -3,9 +3,10 @@
 // read it, so the price Sell opens at and the line on the card come from the same place. Asking
 // prices throughout, but for last week's trades, which don't say which stats sold.
 import type { Estimate } from "./rivenModel";
-import type { priceCheck, RivenAuction, RivenTrade } from "./rivens";
+import { priceCheck, type RivenAuction, type RivenTrade } from "./rivens";
 
-type Check = ReturnType<typeof priceCheck>;
+/** A price check; `ownOut`: an auction of the player's was left out of it, so the rest are others'. */
+type Check = ReturnType<typeof priceCheck> & { ownOut?: boolean };
 
 /** Two asks are far apart when one is this many times the other… */
 export const FAR = 2;
@@ -21,16 +22,21 @@ const num = (v: number) => Math.round(v).toLocaleString("en");
 export const sharedStats = (n: number): string => (n >= 2 ? "the same two best stats" : n === 1 ? "the same best stat" : "any stats");
 
 /**
- * A search's listings without the player's own auctions (`own`: their ids): what the player asks says
- * nothing of what others do. Listings kept from an earlier run have no id, so they all stay.
+ * The price check of a search's listings without the player's own auctions (`own`: their ids): what
+ * the player asks says nothing of what others do. Listings kept from an earlier run have no id, and
+ * no ids are known signed out or after a failed read: then one of the player's may still be among
+ * them, and the words don't call them others' (`ownOut`).
  */
-export const fromOthers = (listed: RivenAuction[], own: ReadonlySet<string>): RivenAuction[] => listed.filter((a) => !own.has(a.id));
+export function checkOthers(listed: RivenAuction[], own: ReadonlySet<string>): Check {
+  const rest = listed.filter((a) => !own.has(a.id));
+  return { ...priceCheck(rest), ownOut: rest.length < listed.length };
+}
 
 /** "from 35p, around 85p": the cheapest, and the middle of the five cheapest; one figure when they are the same. */
 export const askedFor = (c: Check): string => (c.lowest === c.typical ? `${num(c.typical ?? 0)}p` : `from ${num(c.lowest ?? 0)}p, around ${num(c.typical ?? 0)}p`);
 
-/** Who asks it: "the cheapest others with the same two best stats ask from 35p, around 85p". */
-const others = (c: Check, shared: string) => (c.count === 1 ? `the only other one with ${shared} asks ${askedFor(c)}` : `the cheapest others with ${shared} ask ${askedFor(c)}`);
+/** Who asks it: "the cheapest with the same two best stats ask from 35p, around 85p"; "others" only where the player's own was left out. */
+const whoAsks = (c: Check, shared: string) => (c.count === 1 ? `the only ${c.ownOut ? "other " : ""}one with ${shared} asks ${askedFor(c)}` : `the cheapest ${c.ownOut ? "others " : ""}with ${shared} ask ${askedFor(c)}`);
 const capital = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 
 export interface RivenAsk {
@@ -59,18 +65,18 @@ export function rivenAsk(e: Pick<Estimate, "mid" | "lo" | "hi"> | null, similar:
       line: `Ask about ${e.lo === e.hi ? num(e.lo) : `${num(e.lo)}–${num(e.hi)}`}p`,
       basis: "Estimate at max rank: the middle half of rivens like it",
       open: e.mid,
-      apart: around != null && (farOver(e.mid, around) || farOver(around, e.mid)) ? `Far apart: the estimate is ${num(e.mid)}p, but ${even}${others(similar, shared)}. Compare before you set a price.` : null,
+      apart: around != null && (farOver(e.mid, around) || farOver(around, e.mid)) ? `Far apart: the estimate is ${num(e.mid)}p, but ${even}${whoAsks(similar, shared)}. Compare before you set a price.` : null,
     };
   }
   if (around != null) {
     return {
       line: `Ask about ${num(around)}p`,
-      basis: `${capital(others(similar, shared))}. There is no estimate for this riven yet`,
+      basis: `${capital(whoAsks(similar, shared))}. There is no estimate for this riven yet`,
       open: around,
       apart: null,
     };
   }
-  return { line: null, basis: `No price to go by: nobody else lists one with ${shared}, and there is no estimate for this riven yet`, open: null, apart: null };
+  return { line: null, basis: `No price to go by: ${similar.ownOut ? `nobody else lists one with ${shared}` : `none with ${shared} is listed`}, and there is no estimate for this riven yet`, open: null, apart: null };
 }
 
 /**
@@ -80,7 +86,7 @@ export function rivenAsk(e: Pick<Estimate, "mid" | "lo" | "hi"> | null, similar:
 export function sellNote(price: number | null, ask: RivenAsk, similar: Check, stats: number): string | null {
   if (ask.apart) return ask.apart;
   if (price == null || similar.typical == null || !farOver(price, similar.typical)) return null;
-  return `${capital(others(similar, sharedStats(stats)))}, far under this price. Compare before you set a price.`;
+  return `${capital(whoAsks(similar, sharedStats(stats)))}, far under this price. Compare before you set a price.`;
 }
 
 /** One named figure under the line. */
@@ -96,7 +102,9 @@ export interface AskFigure {
 }
 
 /** Which price `typical` is, said for how many are listed (priceCheck: the middle of the five cheapest). */
-const MIDDLE = ["", "what the only other one asks", "the dearer of the two listed", "the middle of the three listed", "the third cheapest of the four listed"];
+const MIDDLE = ["", "what the only one asks", "the dearer of the two listed", "the middle of the three listed", "the third cheapest of the four listed"];
+const middleOf = (c: Check) => (c.count === 1 && c.ownOut ? "what the only other one asks" : (MIDDLE[c.count] ?? "the middle of the five cheapest"));
+const noneOf = (c: Check) => (c.ownOut ? "no others" : "none");
 const ASKED = "Asking prices on warframe.market: what they sell for isn't published.";
 
 /** The figures from the price check: similar ones, then any riven for the weapon. */
@@ -105,9 +113,9 @@ export function listedFigures(weapon: string, similar: Check, any: Check | null,
   // Nothing shared (no stat warframe.market knows): the two searches are the same one.
   if (stats) {
     const label = `Listed with ${sharedStats(stats)}`;
-    out.push(similar.count ? { label, value: similar.typical, from: similar.lowest === similar.typical ? null : similar.lowest, how: `${ASKED} This is ${MIDDLE[similar.count] ?? "the middle of the five cheapest"}` } : { label, value: null, none: "no others", how: ASKED });
+    out.push(similar.count ? { label, value: similar.typical, from: similar.lowest === similar.typical ? null : similar.lowest, how: `${ASKED} This is ${middleOf(similar)}` } : { label, value: null, none: noneOf(similar), how: ASKED });
   }
-  if (any) out.push(any.count ? { label: `Any ${weapon} riven, cheapest listed`, value: any.lowest, how: `${ASKED} This is the cheapest, whatever its stats` } : { label: `Any ${weapon} riven listed`, value: null, none: "no others", how: ASKED });
+  if (any) out.push(any.count ? { label: `Any ${weapon} riven, cheapest listed`, value: any.lowest, how: `${ASKED} This is the cheapest, whatever its stats` } : { label: `Any ${weapon} riven listed`, value: null, none: noneOf(any), how: ASKED });
   return out;
 }
 
