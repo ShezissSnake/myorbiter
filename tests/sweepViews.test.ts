@@ -66,21 +66,19 @@ test("the sweep itself stops on such a size, before it starts anything", () => {
   }
 });
 
-test("what the sweep leaves out is named in its summary: the Guide, and Builds' tabs, by the app's own names", () => {
-  assert.deepEqual(NOT_SWEPT.map((n) => n.name), ["Guide", ...TIERS.map((t) => `Builds: ${TIER_NAME[t]}`)]);
+test("what the sweep leaves out is named in its summary: Builds' tabs, by the app's own names", () => {
+  assert.deepEqual(NOT_SWEPT.map((n) => n.name), TIERS.map((t) => `Builds: ${TIER_NAME[t]}`));
   // Not listed as opened too.
   for (const n of NOT_SWEPT) assert.ok(!PAGES.includes(n.name) && !VIEWS.includes(n.name), n.name);
   for (const n of NOT_SWEPT) assert.ok(notSweptLine().includes(n.name), n.name);
-  assert.match(notSweptLine(), /^4 pages or views not swept: Guide \(.+\), Builds: New player, /);
+  assert.match(notSweptLine(), /^3 pages or views not swept: Builds: New player, /);
   assert.match(sweep, /function tellViews\(\) \{[^]*?console\.log\(notSweptLine\(\)\);[^]*?\n\}/);
 });
 
 test("the list is the app's: every page, each tab but the one a page starts on, and every list page's Table", () => {
-  // Less the pages the summary names as not swept (the Guide has no row in the sidebar: it opens from the foot).
-  const inSidebar = APP_PAGES.filter((p) => !NOT_SWEPT.some((n) => n.name === p.label));
-  assert.deepEqual([...PAGES].sort(), inSidebar.map((p) => p.label).sort());
+  assert.deepEqual([...PAGES].sort(), APP_PAGES.map((p) => p.label).sort());
   const file: Record<string, string> = { mission: "InMission", parts: "Parts", market: "Orders", browse: "Market" };
-  for (const page of inSidebar) {
+  for (const page of APP_PAGES) {
     const f = `src/lib/tabs/${file[page.id] ?? page.id[0].toUpperCase() + page.id.slice(1)}.svelte`;
     assert.ok(existsSync(join(root, f)), f);
     const text = src(f);
@@ -89,6 +87,25 @@ test("the list is the app's: every page, each tab but the one a page starts on, 
     assert.deepEqual(listed.filter((v) => !v.endsWith(": Table")), tabs, page.label);
     assert.equal(listed.includes(`${page.label}: Table`), /<Browse[\s>]/.test(text), `${page.label}: Table`);
   }
+});
+
+test("the Guide is opened from the sidebar's Help, and one that doesn't come is named", () => {
+  assert.match(sweep, /if \(await openGuide\(p, size\)\) \{\s*walking\.pages\.add\("Guide"\);\s*await look\(p, size, "Guide"\);/);
+  assert.match(sweep, /async function openGuide\([^]*?viewMissed\(size, "Guide", "Guide", why\)[^]*?footItem\(p, "Help"\)[^]*?pageCame\(p, size, "Guide"\)/);
+  // Help is the foot's name for it, in the app.
+  assert.match(src("src/App.svelte"), /\{ label: "Help", icon: "guide"/);
+  // Not opened and not already named: the walk's end names it.
+  assert.deepEqual(walkCheck({ pages: PAGES.filter((n) => n !== "Guide"), views: VIEWS, missed: [] }).lost, ["Guide"]);
+});
+
+test("the listing form and the item sheet are opened for a named item of the demo", () => {
+  const demo = src("demo/dev-bundle.json");
+  for (const which of ["LISTED_ITEM", "SHEET_ITEM"]) {
+    const name = new RegExp(`const ${which} = "([^"]+)";`).exec(sweep)?.[1];
+    assert.ok(name && demo.includes(JSON.stringify(name)), which);
+  }
+  // Not the first of the list that happens to open something.
+  assert.doesNotMatch(sweep, /lists\.nth\(i\)|cards\.nth\(i\)/);
 });
 
 test("the sweep looks at a page once its code has come, and fails on a view it didn't open or doesn't know", () => {

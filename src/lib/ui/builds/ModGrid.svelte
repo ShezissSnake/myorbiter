@@ -1,5 +1,5 @@
 <script lang="ts" module>
-  import type { Have } from "../../core/builds";
+  import type { Have, MissingLine } from "../../core/builds";
   /** The mark for what you hold of a slot's mod or arcane, and what it says. */
   export const HAVE_MARK: Record<Have, { mark: string; word: string }> = {
     ok: { mark: "✓", word: "You have it" },
@@ -7,6 +7,8 @@
     missing: { mark: "✕", word: "You don't have it" },
     unknown: { mark: "?", word: "MyOrbiter can't tell" },
   };
+  /** The mark's words for a line: a mod held only above the rank wanted can't be ranked down to it. */
+  export const haveWord = (l: Pick<MissingLine, "have" | "another">): string => (l.another ? "Ranked too high for this build, so it takes another copy" : HAVE_MARK[l.have].word);
 </script>
 
 <script lang="ts">
@@ -63,6 +65,7 @@
     uncounted: boolean;
     forma: boolean;
     have: Have | null;
+    another?: true;
     held: number | null;
     why: string | null;
     /** The name typed for this empty slot that the build leaves out. */
@@ -89,6 +92,7 @@
       uncounted: !!at?.uncounted,
       forma,
       have: line?.have ?? null,
+      another: line?.another,
       held: line?.heldRank ?? null,
       why: why ?? null,
       left: null,
@@ -130,7 +134,7 @@
       t.max ? `Rank ${t.rank} of ${t.max}` : "",
       t.drain != null ? (t.uncounted ? `Would add ${-t.drain} capacity once you have it; not counted yet` : t.drain < 0 ? `Adds ${-t.drain} capacity` : `Drains ${t.drain}`) + (t.slotPol ? ` in a ${POLARITY_LABEL[t.slotPol]} slot` : " in a slot without polarity") : "",
       t.forma ? `A Forma goes here (${t.slotPol ? POLARITY_LABEL[t.slotPol] : "for rank"})` : "",
-      t.have ? `${HAVE_MARK[t.have].word}${t.have === "short" && t.held != null ? `: yours is rank ${t.held}` : ""}` : "",
+      t.have ? `${haveWord({ have: t.have, another: t.another })}${t.have === "short" && t.held != null ? `: yours is rank ${t.held}` : ""}` : "",
       t.why ?? "",
     ];
     return bits.filter(Boolean).join("\n");
@@ -154,7 +158,7 @@
         <b class="nm">{t.name}</b>
         {#if t.max}<span class="pips" aria-label="Rank {t.rank} of {t.max}">{#each Array.from({ length: Math.min(10, t.max) }, (_, i) => i) as i (i)}<i class:on={i < t.rank}></i>{/each}</span>{/if}
       </span>
-      {#if t.have && t.have !== "ok"}<span class="have" aria-label={HAVE_MARK[t.have].word}>{HAVE_MARK[t.have].mark}</span>{/if}
+      {#if t.have && t.have !== "ok"}<span class="have" aria-label={haveWord({ have: t.have, another: t.another })}>{HAVE_MARK[t.have].mark}</span>{/if}
     {:else if t.left}
       <span class="lo"><b>{t.left}</b><small>Left out</small></span>
     {:else}
