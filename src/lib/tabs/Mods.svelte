@@ -8,7 +8,7 @@
   import { sellableCopies } from "../core/spares";
   import { modsWorthSelling, worthTotal } from "../core/worthSelling";
   import { worthATrade } from "../core/advice";
-  import { modsSpareCopies, spareBeyond } from "../core/modText";
+  import { buildKept, modsSpareCopies, spareBeyond } from "../core/modText";
   import type { Model } from "../core/model";
   import { modRows, modSpares, usedUpWord, type ModRow } from "../core/views";
   import UpgradeDetail from "../ui/UpgradeDetail.svelte";
@@ -165,7 +165,7 @@
   <!-- Gold edge: copies to spare. With "Spares only" on that's every card, so it only marks them when it's off. -->
   <ItemCard hover={r.name} title={r.name} sub={r.type} image={model.imageOf(r.name)} owned={!dupesOnly && r.extras > 0} ownedNote="{r.extras} spare to sell" onopen={open}>
     {#snippet art()}{@render modCard(r, 104)}{/snippet}
-    <div class="have" data-card={r.keptFor ? "liches" : undefined}><b class="mark qty">×{r.total}</b>{#if r.extras}<span class="dim small" title={r.keptFor ?? "Beyond your best copy and one to give away"}>{r.extras} spare</span>{:else if r.keptFor}<span class="dim small" title={r.keptFor}>kept, for liches</span>{/if}</div>
+    <div class="have" data-card={r.keptFor ? "liches" : undefined}><b class="mark qty">×{r.total}</b>{#if r.extras}<span class="dim small" title={r.keptFor ?? `Beyond your best copy and one to give away${buildKept(r) ? `, and ${buildKept(r)}` : ""}`}>{r.extras} spare</span>{:else if r.keptFor}<span class="dim small" title={r.keptFor}>kept, for liches</span>{/if}</div>
     <!-- Always there, empty when every copy is unranked, so cards side by side line up. -->
     <div class="ranks">{#each r.ranks.filter((x) => x.rank > 0) as x (x.rank)}<span class="rk">R{x.rank}{x.count > 1 ? ` ×${x.count}` : ""}</span>{/each}{#if r.usedUp}<span class="rk" title={usedNote(r)}>+{r.usedUp} {usedWords(r)}</span>{/if}</div>
     <div class="prices">
@@ -185,7 +185,8 @@
   <UpgradeDetail {model} name={r.name} unique={r.unique} ranks={r.ranks} tradable={r.tradable}>
     {#if r.keptFor}<p class="small dim">{r.keptFor}.</p>{/if}
     {#if r.usedUp}<p class="small dim">{r.usedUp} more {usedWords(r)}, not counted in the {r.total}. {usedNote(r)}.</p>{/if}
-    {#if r.extras > 0}<p class="small dim">{spareBeyond(r)}{#if r.tradable}&nbsp;· <ListButton {model} name={r.name} req={listReq(r)} label="Sell spares" />{/if}</p>{/if}
+    {#if r.extras > 0}<p class="small dim">{spareBeyond(r)}{#if r.tradable}&nbsp;· <ListButton {model} name={r.name} req={listReq(r)} label="Sell spares" />{/if}</p>
+    {:else if buildKept(r)}<p class="small dim">None spare, beyond {r.keptFor ? "the copies kept" : "your best copy, one to give away"} and {buildKept(r)}.</p>{/if}
   </UpgradeDetail>
 {/snippet}
 
@@ -208,7 +209,7 @@
     <option value="all">All rarities</option>
     {#each ["Common", "Uncommon", "Rare", "Legendary"] as x (x)}<option value={x}>{x}</option>{/each}
   </select>
-  <Chip bind:on={dupesOnly} label="Spare only" title="Only mods with copies beyond what is kept: your best and one to give away, five of each Requiem or Antivirus mod while a lich weapon is left to master, and copies installed in a build count as kept" />
+  <Chip bind:on={dupesOnly} label="Spare only" title="Only mods with copies beyond what is kept: your best and one to give away, the copy a saved build uses, five of each Requiem or Antivirus mod while a lich weapon is left to master, and copies installed in a build count as kept" />
   <Fold on={keepsTo.join(", ")} active={(tradableOnly ? 0 : 1) + (sellingOnly ? 0 : 1)} reset={() => { tradableOnly = true; sellingOnly = true; }}>
     <Chip bind:on={tradableOnly} label="Tradable" title="Only mods you can sell or trade (not Flawed ones, and the like)" />
     <Chip bind:on={sellingOnly} label="Sold daily" title="Only mods that sell at least once a day on warframe.market" />
