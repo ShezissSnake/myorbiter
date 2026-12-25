@@ -1282,7 +1282,7 @@ async function footItem(p, name) {
 
 /**
  * The controls a page offers its views by, found by their role. Each tab of a tab row
- * (role tab: ui/Tabs.svelte on Mastery, Sets, Arcanes and Planner, Builds' Investment row once an
+ * (role tab: ui/Tabs.svelte on Mastery, Sets, Arcanes and Planner, Builds' row of builds once an
  * item is picked) is a view. A radio group (ui/Seg.svelte) is a view switch only when its options
  * are one of VIEW_SWITCHES (a list page's Cards and Table, Settings' General and Notifications);
  * every other radio group is a filter or a kept choice (squad, span, rank by…) and is left as it is.
@@ -1365,8 +1365,8 @@ function newViewRows({ within, switches, mark }) {
  * Runs in the page: each option of a group, by a name that tells it from the others, and whether
  * it is the one chosen. The name is its own label: its aria-label for an icon-only option, else
  * the text of its first part that is not hidden from a screen reader (a tab's label without its
- * count, Builds' tier name without its marks), else its whole text, else its title; and failing
- * all of these, its place in the named row ("Investment, 2 of 3").
+ * count, a build's name without what it still needs), else its whole text, else its title; and failing
+ * all of these, its place in the named row ("Latron's builds, 2 of 5").
  */
 function optionsOf(group, { option, chosen }) {
   const els = [...group.querySelectorAll(`[role=${option}]`)];

@@ -184,6 +184,13 @@ export function buildStatus(n: { of: number; todo: number; get: number; build: n
   return n.of ? "Complete" : "Nothing to check";
 }
 
+/** What a build's tab says of the same count: what is left, else "ready"; what couldn't be checked only when nothing else is left (never "ready" then). */
+export function tabStatus(n: Parameters<typeof buildStatus>[0]): string {
+  if (n.todo) return buildStatus({ ...n, unchecked: 0 });
+  if (n.unchecked) return buildStatus({ ...n, of: 0 });
+  return n.of ? "ready" : "nothing to check";
+}
+
 /** The Endo and credits the last inventory read gave (settings.game); null: not read. */
 export interface Wallet {
   endo: number | null;
@@ -427,6 +434,64 @@ export function arrange(saved: readonly Build[], site: readonly Build[], suggest
     out[tier].sort((a, b) => rank[a.place] - rank[b.place] || (a.place === "site" && b.place === "site" ? (b.build.votes ?? 0) - (a.build.votes ?? 0) : 0) || at.get(a)! - at.get(b)!);
   }
   return out;
+}
+
+// ---------------------------------------------------------------- the builds as tabs
+
+/** The last tab: the builds other sites list for the item, and how old they may be. */
+export const SITES_TAB = "From other sites";
+
+/** What a build is called: its own title, else where it is from. A saved suggestion's leaves out whose it is, said beside it. */
+export function buildTitle(b: Pick<Build, "source" | "title">): string {
+  if (b.source === "orbiter") return b.title?.replace(/^(?:MyO|o)rbiter's suggestion \((.*)\)$/, "$1") ?? "MyOrbiter's suggestion";
+  return b.title ?? (b.source === "mine" ? "Your build" : isSite(b.source) ? `${b.source.site} build` : "Pasted build");
+}
+
+/** One build of the item as a tab. */
+export interface BuildTab {
+  /** The build's id; a live suggestion's tier ("live:high"), as its id changes with its variant and can be a saved copy's too. */
+  key: string;
+  shown: Shown;
+  /** The build's title; a live suggestion's tier. */
+  name: string;
+  /** "yours" for a saved one, "suggested", or the site it is from. */
+  by: string;
+}
+
+/**
+ * An item's builds as tabs: the player's own first, in `saved`'s order (favourites, then the
+ * newest), then MyOrbiter's suggestion for each tier, then the ones from a site, most votes first.
+ */
+export function buildTabs(by: Record<Tier, readonly Shown[]>, saved: readonly Build[]): BuildTab[] {
+  const at = new Map(saved.map((b, i) => [b.id, i]));
+  const all = TIERS.flatMap((tier) => by[tier].map((shown) => ({ tier, shown })));
+  const tab = (shown: Shown, from: string): BuildTab => ({ key: shown.build.id, shown, name: buildTitle(shown.build), by: from });
+  const live = (s: Shown) => !s.saved && s.build.source === "orbiter";
+  return [
+    ...all.filter((x) => x.shown.saved).sort((a, b) => (at.get(a.shown.build.id) ?? 0) - (at.get(b.shown.build.id) ?? 0)).map((x) => tab(x.shown, "yours")),
+    ...all.filter((x) => live(x.shown)).map((x) => ({ key: `live:${x.tier}`, shown: x.shown, name: TIER_NAME[x.tier], by: "suggested" })),
+    ...all.filter((x) => !x.shown.saved && !live(x.shown)).sort((a, b) => (b.shown.build.votes ?? 0) - (a.shown.build.votes ?? 0)).map((x) => tab(x.shown, sourceName(x.shown.build.source))),
+  ];
+}
+
+/** The tab open: the one picked while it is there, else the first build's, else the other sites'. */
+export function openTab(tabs: readonly BuildTab[], picked: string | null): string {
+  if (picked === SITES_TAB || tabs.some((t) => t.key === picked)) return picked!;
+  return tabs[0]?.key ?? SITES_TAB;
+}
+
+/** How many saved builds, and how many of a site's, show as tabs before the rest go behind "more". */
+const TABS_SHOWN = 3;
+
+/** The tabs in view: of a long list of saved builds, or of a site's, the first few and the open one; `more`: how many are left out. */
+export function fewTabs(tabs: readonly BuildTab[], open: string, all: boolean): { tabs: BuildTab[]; more: number } {
+  const group = (t: BuildTab) => (t.shown.saved ? "yours" : t.key.startsWith("live:") ? "live" : "site");
+  const of = (g: string) => tabs.filter((t) => group(t) === g);
+  const kept = tabs.filter((t) => {
+    const g = of(group(t));
+    return all || group(t) === "live" || g.length <= TABS_SHOWN + 1 || g.indexOf(t) < TABS_SHOWN || t.key === open;
+  });
+  return { tabs: kept, more: tabs.length - kept.length };
 }
 
 /**

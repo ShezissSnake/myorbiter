@@ -1,8 +1,10 @@
 <script lang="ts">
-  // Builds: mod and arcane loadouts for anything that takes them. Pick an item (yours first); its
-  // builds come in three tiers by what they take (no Catalyst; a Catalyst; a Catalyst, Forma and
-  // adapters), favourites first, then yours, then a site's, then MyOrbiter's own suggestion. Each shows
-  // the Arsenal's slot grid, why it's in its tier, and what you're missing of it: where a mod or
+  // Builds: mod and arcane loadouts for anything that takes them. Pick an item (yours first): one
+  // line says what it is, and its builds are tabs, one shown at a time: yours first (favourites, then
+  // the newest), then MyOrbiter's own suggestion for each of three tiers by what they take (no
+  // Catalyst; a Catalyst; a Catalyst, Forma and adapters), then the ones opened from a site, and last
+  // the builds other sites list, with how old they may be. Each tab says what its build still needs.
+  // A build shows the Arsenal's slot grid, why it's in its tier, and what you're missing of it: where a mod or
   // arcane you lack is got, with the cheapest seller's whisper, and the Endo and credits ranking its
   // mods takes against what the last inventory read holds (settings.game). Modular gear also gets its
   // part recipes; a kitgun chamber is built as a Secondary or a Primary, picked on its page. The
@@ -11,7 +13,7 @@
   //
   // Sources: what you paste or make, MyOrbiter's suggestions, and any network source registered with
   // the builds core (source.ts: a site's, only with its permission on record): Nox's Frame, read on
-  // demand when the setting is on (nox.ts), its top builds listed under the tiers to open. MyOrbiter
+  // demand when the setting is on (nox.ts), its top builds listed to open. MyOrbiter
   // never reads Overframe: its popular builds come from a list bundled with the app (collected with
   // its permission, lists only), each a link to the build on overframe.gg, and its buttons open the
   // site in your browser.
@@ -43,7 +45,7 @@
   import { canSuggest, heldFrom, modIndex, ownedFrom, suggest, toBuild, variantsFor, type RivenContext, type Suggestion } from "../core/builds/suggest";
   import { parseRiven, rivenTables, unpackListed, weaponSlug, type Riven } from "../core/rivens";
   import { rivens } from "../rivenStore.svelte";
-  import { ageLine, ageFromInput, arrange, buildCount, readyBuild, buildableItems, buildKindFor, isOverframe, buildKindOf, kindChoices, kindLabelOf, KIND_LABEL, noxUrl, onLanding, overframeUrl, PerBuild, recentItems, savedFrom, startingItems, tagsIn, TIER_MEANS, TIER_NAME, TIER_TIP, TIERS, unknownItemBuilds, withTags, yourBuilds, type Shown, type Wallet } from "../core/buildsPage";
+  import { ageLine, ageFromInput, arrange, buildCount, buildStatus, buildTabs, fewTabs, openTab, SITES_TAB, tabStatus, buildableItems, buildKindFor, isOverframe, buildKindOf, kindChoices, kindLabelOf, KIND_LABEL, noxUrl, onLanding, overframeUrl, PerBuild, recentItems, savedFrom, startingItems, tagsIn, TIER_NAME, TIER_TIP, TIERS, unknownItemBuilds, withTags, yourBuilds, type Shown, type Wallet } from "../core/buildsPage";
   import { byFamily } from "../ui/builds/tags";
   import { formaOn } from "../core/builds/forma";
   import { copyTier as copyTierOf, hiddenByAge, opensOn, replaceBuild } from "../core/buildsPage";
@@ -56,13 +58,12 @@
   import { takeIntent } from "../intent.svelte";
   import { shownPage, whenIdle, whileShown } from "../pane.svelte";
   import { UndoSlots } from "../undo.svelte";
-  import { arrive, calm, flip, leave } from "../motion";
+  import { arrive, calm, flip, leave, reveal } from "../motion";
   import { useNox } from "../nox";
   import PageHead from "../ui/PageHead.svelte";
   import HelpMark from "../ui/HelpMark.svelte";
   import Art from "../ui/Art.svelte";
   import Thumb from "../ui/Thumb.svelte";
-  import Count from "../ui/Count.svelte";
   import Icon from "../ui/Icon.svelte";
   import UndoSlot from "../ui/UndoSlot.svelte";
   import { kindIcon } from "../ui/GameIcon.svelte";
@@ -200,20 +201,27 @@
     return loose ? { label: `${familyOf(pick)!.part.replace(/^./, (x) => x.toUpperCase())} in hand`, tone: "", title: loose } : null;
   });
 
-  let tier = $state<Tier>("low");
+  /** The tab picked (buildTabs' keys, or SITES_TAB); the one open is `open`, below. */
+  let sel = $state<string | null>(null);
+  /** Every tab of a long list of builds, not the first few. */
+  let allTabs = $state(false);
+  /** The tag filter is open. */
+  let tagsOpen = $state(false);
   function choose(u: string) {
     if (!model.catalogByUnique.has(u)) return;
     pick = u;
     opened = [u, ...opened.filter((x) => x !== u)].slice(0, 12);
     showOld = false;
     picked = [];
+    allTabs = false;
+    tagsOpen = false;
     variantOf = { low: null, medium: null, high: null };
     // On the builds saved for it, when there are some (a chamber on the kind they are built as);
-    // else on the tier your copy stands at.
+    // else on the suggestion for the tier your copy stands at.
     const it = model.catalogByUnique.get(u)!;
     const own = opensOn(settings.builds.filter((b) => !undo.has(b.id)), it, settings.buildsMaxAgeDays, now);
     chamberKind = own?.kind === "primary" ? "primary" : "secondary";
-    tier = own ? tierOf(own.build, it, model.catalogByUnique, own.kind).tier : (copyTierOf(bestCopy(model.gear, u)) ?? "low");
+    sel = own ? own.build.id : `live:${copyTierOf(bestCopy(model.gear, u)) ?? "low"}`;
     browse = null;
     // New build was pressed before anything was picked: its editor opens for what was just picked.
     if (wantNew) {
@@ -221,13 +229,18 @@
       later(() => kind && (editing = { build: blank(), copy: false }));
     }
   }
-  // A link may ask for an item: "builds?item=/Lotus/…" (Builds on an item's details), or its name.
+  // A link may ask for an item: "builds?item=/Lotus/…" (Builds on an item's details), or its name;
+  // and with "show=sites" for the builds other sites list, "show=suggested" for MyOrbiter's.
   $effect(() => {
     const want = takeIntent("builds");
     if (!want?.item) return;
     const u = model.catalogByUnique.has(want.item) ? want.item : items.find((x) => x.name.toLowerCase() === want.item.toLowerCase())?.unique;
     // The page shows first; the item's builds a frame later.
-    if (u) requestAnimationFrame(() => setTimeout(() => choose(u), 0));
+    if (u) requestAnimationFrame(() => setTimeout(() => {
+      choose(u);
+      if (want.show === "sites") sel = SITES_TAB;
+      else if (want.show === "suggested") sel = `live:${copyTier ?? "low"}`;
+    }, 0));
   });
 
   // ---------------------------------------------------------------- the builds
@@ -235,13 +248,13 @@
   let showOld = $state(false);
   const now = $derived(model.observedAt ? Math.max(Date.now(), model.observedAt.getTime()) : Date.now());
   // Overframe's builds are links only (Overframe allows linking, not showing them): kept apart,
-  // never in a tier, never drawn or checked against your inventory.
+  // never a tab, never drawn or checked against your inventory.
   // A kitgun chamber shows the builds of the kind picked (each kept with its own, or its grip's).
   const savedAll = $derived(pick ? buildsFor(settings.builds, pick).filter((b) => !isOverframe(b) && (kinds.length < 2 || !item || buildKindFor(b, item) === kind)) : []);
   const saved = $derived(showOld ? savedAll : filterByAge(savedAll, settings.buildsMaxAgeDays, now));
 
   // MyOrbiter's suggestions: from the mods you hold (an aura or stance to get shown, uncounted), for each tier, in the variant picked on its card.
-  // These, the suggestions and the tiers' lists wait while the page is hidden, like mostBuilt: a
+  // These, the suggestions and the tabs' builds wait while the page is hidden, like mostBuilt: a
   // sync then doesn't work them out again for nobody (whileShown).
   const rows = $derived.by(whileShown("builds", () => [...model.inventoryByBase.values()].flat() as InventoryRow[]));
   const owns = $derived.by(whileShown("builds", () => ownedFrom(rows)));
@@ -359,16 +372,43 @@
   const reports = new PerBuild<MissingReport>();
   const reportFor = (b: Build): MissingReport => reports.get(b, model, () => missing(b, model, { tier: tierFor(b) }), kind!);
   const arranged = $derived.by(whileShown("builds", () => (item && kind ? arrange(saved, site, suggested, tierFor) : { low: [], medium: [], high: [] })));
-  // Tags: the ones on this item's builds, every tier; picking some keeps the builds carrying them all.
+  // Tags: the ones on all of this item's builds; picking some keeps the builds carrying them all.
   let picked = $state<string[]>([]);
   const tags = $derived(tagsIn(TIERS.flatMap((t) => arranged[t].map((s) => s.build))));
   const tagGroups = $derived(byFamily(tags));
   const filtered = $derived(Object.fromEntries(TIERS.map((t) => [t, withTags(arranged[t], picked)])) as Record<Tier, Shown[]>);
-  const shown = $derived(filtered[tier]);
+  // The tabs, what each says of its build, and the one open. One picked that is gone (deleted, hidden
+  // for its age or its tags, of a chamber's other kind) leaves the first open.
+  const tabs = $derived(buildTabs(filtered, savedAll));
+  const open = $derived(openTab(tabs, sel));
+  const row = $derived(fewTabs(tabs, open, allTabs));
+  const shown = $derived(tabs.find((t) => t.key === open)?.shown ?? null);
+  const countOf = (s: Shown) => buildCount(reportFor(s.build));
+  const deleted = (s: Shown) => s.saved && undo.has(s.build.id);
+  const tabTip = (t: (typeof tabs)[number]) => [
+    `${t.name}${t.by === "suggested" ? ": MyOrbiter's suggestion" : t.by === "yours" ? ", one of your builds" : `, from ${t.by}`}. ${buildStatus(countOf(t.shown))}`,
+    TIER_TIP[t.by === "suggested" ? (t.key.slice(5) as Tier) : t.shown.tier.tier],
+    t.by === "suggested" && t.key === `live:${copyTier}` ? "Your copy has what this tier takes." : "",
+  ].filter(Boolean).join("\n");
+  /** What the other sites' tab says: a read under way, one that failed, builds hidden for their age, else the sites. */
+  const sitesWord = $derived(
+    net.item === pick && net.state === "reading" ? "reading…"
+      : net.item === pick && net.errors.length ? `${net.errors[0].label} didn't answer`
+      : hiddenOld && !showOld ? `${hiddenOld} older hidden`
+      : noxShows ? "Overframe, Nox's Frame" : "Overframe",
+  );
+  /** One tab stop for the row; ←/→ open the tab before or after (round), Home and End the first and last. */
+  function tabKey(e: KeyboardEvent) {
+    const all = [...row.tabs.map((t) => t.key), SITES_TAB];
+    const i = all.indexOf(open);
+    const to = e.key === "ArrowRight" ? i + 1 : e.key === "ArrowLeft" ? i - 1 : e.key === "Home" ? 0 : e.key === "End" ? all.length - 1 : null;
+    if (to == null) return;
+    e.preventDefault();
+    sel = all[(to + all.length) % all.length];
+    const list = (e.currentTarget as HTMLElement).closest('[role="tablist"]');
+    queueMicrotask(() => list?.querySelector<HTMLElement>('[aria-selected="true"]')?.focus());
+  }
   const toggleTag = (t: string) => (picked = picked.includes(t) ? picked.filter((x) => x !== t) : [...picked, t]);
-  /** How many of a tier's builds shown are among the player's saved ones. */
-  const yoursIn = (t: Tier) => filtered[t].filter((s) => s.saved).length;
-  const ready = (t: Tier) => filtered[t].filter((s) => readyBuild(reportFor(s.build))).length;
   const extrasOf = (s: Shown): Extras | null => {
     if (s.build.source !== "orbiter" || s.saved) return null;
     const sug = Object.values(suggestions).find((x) => x?.id === s.build.id);
@@ -386,7 +426,9 @@
   function keep(b: Build, was?: string) {
     settings.builds = was ? replaceBuild(settings.builds, was, b) : saveBuild(settings.builds, b);
     fresh = b.id;
-    if (item && kind) tier = tierFor(b).tier;
+    // It opens, whatever would hide it; an Overframe link is no build to show, only a line among the other sites'.
+    unhide(b);
+    sel = isOverframe(b) ? SITES_TAB : b.id;
     setTimeout(() => fresh === b.id && (fresh = null), 1200);
   }
   /** After the next paint: the dialog closes on the press, the list changes a frame later. */
@@ -423,20 +465,22 @@
     ageText = settings.buildsMaxAgeDays;
   }
 
-  const counts = $derived(Object.fromEntries(TIERS.map((t) => [t, filtered[t].length])) as Record<Tier, number>);
-
   // ---------------------------------------------------------------- Nox's Frame's list
 
   const noxError = $derived(net.item === pick ? (net.errors.find((e) => e.source === NOX_HOST)?.error ?? null) : null);
-  /** Shows a build on the page: its tier, the tags and age that would hide it cleared, scrolled to, edged in gold. */
-  function bring(b: Build) {
-    if (!item || !kind) return;
+  /** Clears the tags and the age that would hide a build. */
+  function unhide(b: Build) {
     if (picked.length && !withTags([{ build: b }], picked).length) picked = [];
     if (!showOld && !withinAge(b, settings.buildsMaxAgeDays, now)) showOld = true;
-    tier = tierFor(b).tier;
+  }
+  /** Shows a build on the page: its tab open, the tags and age that would hide it cleared, scrolled to, edged in gold. */
+  function bring(b: Build) {
+    if (!item || !kind) return;
+    unhide(b);
+    sel = b.id;
     fresh = b.id;
     setTimeout(() => fresh === b.id && (fresh = null), 1200);
-    later(() => document.querySelector(`.builds > li[data-build="${CSS.escape(b.id)}"]`)?.scrollIntoView({ block: "start", behavior: calm.current ? "auto" : "smooth" }));
+    later(() => document.querySelector(".pane.shown .btabs")?.scrollIntoView({ block: "nearest", behavior: calm.current ? "auto" : "smooth" }));
   }
   function noxOpen(b: Build) {
     noxOpened = [b, ...noxOpened.filter((x) => x.id !== b.id)];
@@ -451,134 +495,149 @@
 </script>
 
 {#snippet hero()}
-  <div class="arsenal">
-    <div class="find">
-      <ItemPicker bind:this={picker} {model} {items} recent={recent.filter((r) => r.unique !== pick)} onpick={choose} autofocus={!pick} {only} onclear={() => (browse = null)} placeholder={wantNew ? "What is the new build for? Find a warframe, weapon, companion…" : undefined} />
-      {#if recent.length}
-        <div class="recent" aria-label="Recent">
-          {#each recent.filter((r) => r.unique !== pick).slice(0, 5) as r (r.unique)}
-            <button type="button" class="rc" title="Builds for {r.name}" onclick={() => choose(r.unique)}><Thumb file={model.imageOf(r.name)} size={20} />{r.name}</button>
-          {/each}
-        </div>
-      {/if}
-    </div>
+  <div class="arsenal" class:one={item && kind}>
     {#if item && kind}
-      <div class="strip">
-        <div class="art"><Art file={model.imageOf(item.name)} size={132} alt={item.name} fallback={kindIcon(item.type ?? label, item.name) ?? "foundry"} /></div>
-        <div class="who">
-          <span class="register"><Kind kind={label} /></span>
-          <h2 class="mark nm">{item.name}</h2>
-          <p class="yours">
-            {#if owned}
-              <span class="tag good" title="You have it">Yours</span>
-              {#if copy}
-                <span title="Your copy's Orokin {kind === 'warframe' || kind === 'companion' || kind === 'archwing' || kind === 'necramech' ? 'Reactor' : 'Catalyst'}" class:on={!!(copy.f & 1)}>{copy.f & 1 ? "✓" : "✕"} {kind === "warframe" || kind === "companion" || kind === "archwing" || kind === "necramech" ? "Reactor" : "Catalyst"}</span>
-                <span title="Forma on your copy">{copy.p ?? 0} Forma</span>
-                {#if kind === "warframe" || kind === "primary" || kind === "secondary" || kind === "melee"}<span title="Your copy's Exilus slot" class:on={!!(copy.f & 2)}>{copy.f & 2 ? "✓" : "✕"} Exilus</span>{/if}
-              {:else}<span class="dim small">{model.gear ? "" : "Your copy's Catalyst and Forma show once TennoScope reads your gear."}</span>{/if}
-            {:else if coming}<span class="tag {coming.tone}" title={coming.title}>{coming.label}</span>
-            {:else}<span class="dim">You don't have it yet.</span>{/if}
-          </p>
-          {#if kinds.length > 1}
-            <div class="as" role="radiogroup" aria-label="Built as">
-              <span class="register">Built as</span>
-              {#each kinds as k (k)}
-                <button type="button" role="radio" class="ask" class:on={kind === k} aria-checked={kind === k} title={kind === k ? `Showing ${item.name}'s builds as a ${KIND_LABEL[k]}: a kitgun's grip makes its chamber one or the other` : `Show ${item.name}'s builds as a ${KIND_LABEL[k]} instead (a ${k === "primary" ? "primary" : "secondary"} grip)`} onclick={() => (chamberKind = k)}>{KIND_LABEL[k]}</button>
-              {/each}
-            </div>
-          {/if}
-          <div class="out">
-            <button type="button" class="link" title="Find {item.name}'s builds on Overframe, in your browser (MyOrbiter never reads Overframe)" aria-busy={links.isOpening(overframeUrl(item!.name))} onclick={() => openUrl(overframeUrl(item!.name))}><Opening url={overframeUrl(item!.name)}>Overframe <Icon name="external" size={11} /></Opening></button>
-            <button type="button" class="link" title="Open {item.name}'s builds on Nox's Frame in your browser" aria-busy={links.isOpening(noxUrl(item!.name, kind!, !!recipeItem(item!.uniqueName)))} onclick={() => openUrl(noxUrl(item!.name, kind!, !!recipeItem(item!.uniqueName)))}><Opening url={noxUrl(item!.name, kind!, !!recipeItem(item!.uniqueName))}>Nox's Frame <Icon name="external" size={11} /></Opening></button>
+      {@const doubler = kind === "warframe" || kind === "companion" || kind === "archwing" || kind === "necramech" ? "Reactor" : "Catalyst"}
+      <!-- The item in one line, so its build starts on the first screen; another one is found at its end. -->
+      <div class="item">
+        <Thumb file={model.imageOf(item.name)} size={44} />
+        <h2 class="mark nm">{item.name}</h2>
+        <span class="register"><Kind kind={label} /></span>
+        <p class="yours">
+          {#if owned}
+            <span class="tag good" title="You have it">Yours</span>
+            {#if copy}
+              <span title="Your copy's Orokin {doubler}" class:on={!!(copy.f & 1)}>{copy.f & 1 ? "✓" : "✕"} {doubler}</span>
+              <span title="Forma on your copy">{copy.p ?? 0} Forma</span>
+              {#if kind === "warframe" || kind === "primary" || kind === "secondary" || kind === "melee"}<span title="Your copy's Exilus slot" class:on={!!(copy.f & 2)}>{copy.f & 2 ? "✓" : "✕"} Exilus</span>{/if}
+              {#if copyTier}<span title="Your copy has what this tier takes. {TIER_TIP[copyTier]}">Set up for {TIER_NAME[copyTier]}</span>{/if}
+            {:else if !model.gear}<span title="Your copy's Catalyst and Forma show once TennoScope reads your gear.">{doubler} and Forma not read yet</span>{/if}
+          {:else if coming}<span class="tag {coming.tone}" title={coming.title}>{coming.label}</span>
+          {:else}<span>You don't have it yet.</span>{/if}
+        </p>
+        {#if kinds.length > 1}
+          <div class="as" role="radiogroup" aria-label="Built as">
+            <span class="register">Built as</span>
+            {#each kinds as k (k)}
+              <button type="button" role="radio" class="ask" class:on={kind === k} aria-checked={kind === k} title={kind === k ? `Showing ${item.name}'s builds as a ${KIND_LABEL[k]}: a kitgun's grip makes its chamber one or the other` : `Show ${item.name}'s builds as a ${KIND_LABEL[k]} instead (a ${k === "primary" ? "primary" : "secondary"} grip)`} onclick={() => (chamberKind = k)}>{KIND_LABEL[k]}</button>
+            {/each}
           </div>
-        </div>
-        <div class="tiers" role="tablist" aria-label="Investment">
-          {#each TIERS as t (t)}
-            <button type="button" role="tab" class="plate" class:lit={tier === t} aria-selected={tier === t} tabindex={tier === t ? 0 : -1} title="{TIER_TIP[t]} {counts[t]} build{counts[t] === 1 ? '' : 's'}{picked.length ? ' with the tags picked' : ''}{copyTier === t ? '. Your copy has what this tier takes' : ''}" onclick={() => (tier = t)} onkeydown={(e) => { if (e.key === "ArrowRight" || e.key === "ArrowLeft") { e.preventDefault(); const i = (TIERS.indexOf(tier) + (e.key === "ArrowRight" ? 1 : 2)) % 3; tier = TIERS[i]; (e.currentTarget.parentElement?.children[i] as HTMLElement)?.focus(); } }}>
-              <span class="tmark t-{t}" aria-hidden="true"><i></i><i></i><i></i></span>
-              <b class="mark tn">{TIER_NAME[t]}</b>
-              <span class="tm">{TIER_MEANS[t]}</span>
-              <span class="tc"><Count value={counts[t]} /> build{counts[t] === 1 ? "" : "s"}{#if yoursIn(t)}<span class="yr" title="Saved in your builds">&nbsp;· {yoursIn(t)} yours</span>{/if}{#if ready(t)}<span class="rd" title="Builds you have everything for">&nbsp;· {ready(t)} ready</span>{/if}</span>
-              {#if copyTier === t}<span class="mine" title="Your copy has what this tier takes">Your copy</span>{/if}
-            </button>
-          {/each}
-        </div>
+        {/if}
+        <div class="another"><ItemPicker bind:this={picker} {model} {items} recent={recent.filter((r) => r.unique !== pick)} onpick={choose} {only} onclear={() => (browse = null)} placeholder="Find another…" beside /></div>
       </div>
-    {:else if !mostBuilt.length && !yours.length}
+    {:else}
+      <div class="find">
+        <ItemPicker bind:this={picker} {model} {items} {recent} onpick={choose} autofocus={!pick} {only} onclear={() => (browse = null)} placeholder={wantNew ? "What is the new build for? Find a warframe, weapon, companion…" : undefined} />
+        {#if recent.length}
+          <div class="recent" aria-label="Recent">
+            {#each recent.slice(0, 5) as r (r.unique)}
+              <button type="button" class="rc" title="Builds for {r.name}" onclick={() => choose(r.unique)}><Thumb file={model.imageOf(r.name)} size={20} />{r.name}</button>
+            {/each}
+          </div>
+        {/if}
+      </div>
+    {/if}
+    {#if !(item && kind) && !mostBuilt.length && !yours.length}
       <p class="lead dim">Pick anything that takes mods: a warframe or its exalted weapon, any weapon, a companion or its weapon, an archwing, arch-gun or arch-melee, a Necramech, a kitgun chamber, zaw strike or amp prism. Its builds, MyOrbiter's suggestion and what you're missing for each show here.</p>
     {/if}
   </div>
 {/snippet}
 
 <div class="page"><div class="page-inner">
-  <PageHead title="Builds" help={{ hero: "builds.arsenal" }} brief="Mod builds for anything, and what you're missing." blurb="Mod and arcane builds for anything that takes them, in three tiers by what they take, with what you're missing of each against your inventory. Paste a build from anywhere, make your own, or start from MyOrbiter's suggestion." {hero} action={item && kind ? action : undefined} />
-  <!-- New build: at the top right on an item; on the landing it sits in Your builds' head. -->
-  {#snippet action()}<button type="button" class="primary newb" title={item ? `Make a build of your own for ${item.name}, slot by slot` : "Make a build of your own: pick what it's for, then fill it slot by slot"} onclick={newBuild}><Icon name="plus" size={12} /> New build</button>{/snippet}
+  <PageHead title="Builds" help={{ hero: "builds.arsenal" }} brief="Mod builds for anything, and what you're missing." blurb="Mod and arcane builds for anything that takes them: yours, then MyOrbiter's suggestion for each of three tiers by what they take, with what you're missing of each against your inventory. Paste a build from anywhere, make your own, or start from a suggestion." {hero} action={item && kind ? action : undefined} />
+  <!-- Paste a build and New build: at the top right on an item; on the landing New build sits in Your builds' head. -->
+  {#snippet action()}<button type="button" class="paste" title="Paste a build from anywhere (Nox's Frame, a friend, Discord…), or a Nox's Frame build code: MyOrbiter reads the names" onclick={() => (pasting = true)}><Icon name="import" size={12} /> Paste a build</button><button type="button" class="primary newb" title={item ? `Make a build of your own for ${item.name}, slot by slot` : "Make a build of your own: pick what it's for, then fill it slot by slot"} onclick={newBuild}><Icon name="plus" size={12} /> New build</button>{/snippet}
 
   {#if item && kind}
-    <div class="bar">
-      <h2 class="register th"><span class="tn2">{TIER_NAME[tier]}</span> · {TIER_MEANS[tier]}</h2>
-      <span class="grow"></span>
-      <button type="button" class="stamp" title="Paste a build from anywhere (Nox's Frame, a friend, Discord…), or a Nox's Frame build code: MyOrbiter reads the names" onclick={() => (pasting = true)}><Icon name="import" size={12} /> Paste a build</button>
-      <label class="age" title="Builds from other people older than this are hidden (by their site's date, else when you added them). 0: never hidden. Yours and MyOrbiter's never are">
-        <span class="register">Hide older than</span>
-        <input type="number" min="0" step="30" bind:value={ageText} onchange={setAge} onkeydown={(e) => e.key === "Enter" && setAge()} aria-label="Hide builds older than this many days (0: never)" />
-        <span class="register">days</span>
-      </label>
-      {#if hiddenOld}<button type="button" class="link" aria-pressed={showOld} title={showOld ? "Hide them again" : "Show the builds hidden for their age, this time only"} onclick={() => (showOld = !showOld)}>{showOld ? "Hide old ones" : `${hiddenOld} older hidden: show`}</button>{/if}
-      <HelpMark part="builds.tier-bar" />
+    <div class="btabs">
+      <div class="tabrow" role="tablist" aria-label="{item.name}'s builds">
+        {#each row.tabs as t (t.key)}
+          {@const st = countOf(t.shown)}
+          {@const tierShown = t.by === "suggested" ? t.key.slice(5) : t.shown.tier.unsure ? "unsure" : t.shown.tier.tier}
+          <button type="button" role="tab" class="bt" aria-selected={open === t.key} aria-controls="build-panel" tabindex={open === t.key ? 0 : -1} title={tabTip(t)} onclick={() => (sel = t.key)} onkeydown={tabKey}>
+            <b class="bn">{t.name}</b>
+            <span class="bs"><span class="tmark t-{tierShown}" aria-hidden="true"><i></i><i></i><i></i></span><span class="by" class:own={t.by === "yours"}>{t.by}</span> · {#if deleted(t.shown)}deleted{:else}<span class="st" class:todo={st.todo > 0} class:ready={!st.todo && !st.unchecked && st.of > 0}>{tabStatus(st)}</span>{/if}</span>
+          </button>
+        {/each}
+        <button type="button" role="tab" class="bt" aria-selected={open === SITES_TAB} aria-controls="build-panel" tabindex={open === SITES_TAB ? 0 : -1} title="What Overframe and Nox's Frame list for {item.name}, and how old a build may be" onclick={() => (sel = SITES_TAB)} onkeydown={tabKey}>
+          <b class="bn">{SITES_TAB}</b>
+          <span class="bs">{sitesWord}</span>
+        </button>
+      </div>
+      <div class="tabend">
+        {#if row.more || allTabs}<button type="button" class="link" aria-expanded={allTabs} title={allTabs ? "Show the first few builds only" : "Show a tab for every build"} onclick={() => (allTabs = !allTabs)}>{allTabs ? "Fewer" : `${row.more} more`}</button>{/if}
+        {#if tags.length}<button type="button" class="link" data-card="tags" aria-expanded={tagsOpen || picked.length > 0} title="Show only the builds with the tags you pick" onclick={() => { if (tagsOpen || picked.length) { tagsOpen = false; picked = []; } else tagsOpen = true; }}>{picked.length ? `Tags: ${picked.length}` : "Tags"}</button>{/if}
+        <HelpMark part="builds.tabs" />
+      </div>
     </div>
 
-    {#if tags.length}
-      <div class="tagbar" data-card="tags" role="group" aria-label="Show builds tagged">
-        {#each tagGroups as g (g.family)}
-          <span class="tg"><span class="register">{g.family}</span>{#each g.tags as t (t)}<button type="button" class="tagchip" class:on={picked.includes(t)} aria-pressed={picked.includes(t)} title={picked.includes(t) ? `Showing builds tagged ${t}: click to drop it` : `Show only builds tagged ${t}${picked.length ? " (and the other tags picked)" : ""}`} onclick={() => toggleTag(t)}>{t}</button>{/each}</span>
-        {/each}
-        {#if picked.length}<button type="button" class="link" title="Show every build again" onclick={() => (picked = [])}>Clear tags</button>{/if}
-        <HelpMark part="builds.tags" />
-      </div>
-    {/if}
-
-    {#if net.state === "reading" && net.item === pick}
-      <p class="netline reading" role="status"><span class="run" aria-hidden="true"></span>Reading {net.labels.join(" and ")}…</p>
-    {:else if net.item === pick && net.errors.some((e) => e.source !== NOX_HOST || !noxShows)}
-      <p class="netline bad" role="alert">{net.errors.filter((e) => e.source !== NOX_HOST || !noxShows).map((e) => `${e.label} didn't answer (${e.error})`).join("; ")}. <button type="button" class="link" title="Ask again" onclick={() => netTry++}>Try again</button></p>
-    {/if}
-
-    {#key `${pick}|${tier}`}
-      <ul class="builds" in:arrive={{ y: 0 }}>
-        <!-- MyOrbiter's suggestion keeps its place when its variant changes. -->
-        {#each shown as s (s.place === "orbiter" && !s.saved ? "orbiter" : s.build.id)}
-          <!-- The live suggestion can share its id with a copy saved under it (as saving did before): the copy is the one found and lit. -->
-          <li class:fresh={!(s.place === "orbiter" && !s.saved) && fresh === s.build.id} data-build={s.place === "orbiter" && !s.saved ? `live:${s.build.id}` : s.build.id} animate:flip out:leave>
-            {#if s.saved && undo.has(s.build.id)}<UndoSlot label="Deleted" what={s.build.title ?? "the build"} onundo={() => undo.undo(s.build.id)} />
-            {:else}
-              <BuildCard {model} shown={s} report={reportFor(s.build)} {wallet} extras={extrasOf(s)} {now}
-                onfav={() => fav(s)}
-                onedit={() => (editing = { build: s.build.source === "orbiter" && !s.saved ? kept(s) : s.build, copy: !s.saved || s.build.source === "orbiter" })}
-                onsave={s.saved || s.copy ? null : () => keep(kept(s))}
-                ondelete={s.saved ? () => del(s) : null}
-              />
-            {/if}
-          </li>
-        {/each}
-      </ul>
-      {#if !shown.length && picked.length && arranged[tier].length}
-        <div class="empty">
-          <p>No {TIER_NAME[tier].toLowerCase()} builds for {item.name} tagged {picked.join(" and ")}.</p>
-          <div class="eacts"><button type="button" title="Show every build again" onclick={() => (picked = [])}>Clear tags</button></div>
+    {#if tags.length && (tagsOpen || picked.length)}
+      <div transition:reveal><div>
+        <div class="tagbar" role="group" aria-label="Show builds tagged">
+          {#each tagGroups as g (g.family)}
+            <span class="tg"><span class="register">{g.family}</span>{#each g.tags as t (t)}<button type="button" class="tagchip" class:on={picked.includes(t)} aria-pressed={picked.includes(t)} title={picked.includes(t) ? `Showing builds tagged ${t}: click to drop it` : `Show only builds tagged ${t}${picked.length ? " (and the other tags picked)" : ""}`} onclick={() => toggleTag(t)}>{t}</button>{/each}</span>
+          {/each}
+          {#if picked.length}<button type="button" class="link" title="Show every build again" onclick={() => (picked = [])}>Clear tags</button>{/if}
         </div>
-      {:else if !shown.length}
-        <div class="empty">
-          <p>No {TIER_NAME[tier].toLowerCase()} builds saved for {item.name} yet: paste one{noxShows && noxListed ? ", open one of Nox's Frame's below" : ""}{canSuggest(item) ? ", or start from MyOrbiter's suggestion in another tier" : ", or make your own"}.</p>
-          <p class="dim small">{TIER_TIP[tier]}{#if hiddenOld} {hiddenOld} older build{hiddenOld === 1 ? " is" : "s are"} hidden for their age.{/if}</p>
+      </div></div>
+    {/if}
+
+    <div id="build-panel" role="tabpanel" aria-label={open === SITES_TAB ? SITES_TAB : (tabs.find((t) => t.key === open)?.name ?? "Build")}>
+    {#if shown}
+      {@const s = shown}
+      {#key `${pick}|${open}`}
+        <!-- The live suggestion can share its id with a copy saved under it (as saving did before): the copy is the one lit. -->
+        <div class="shownbuild" class:fresh={fresh === s.build.id && !open.startsWith("live:")} data-build={open} in:arrive={{ y: 0 }}>
+          {#if deleted(s)}<UndoSlot label="Deleted" what={s.build.title ?? "the build"} onundo={() => undo.undo(s.build.id)} />
+          {:else}
+            <BuildCard {model} shown={s} report={reportFor(s.build)} {wallet} extras={extrasOf(s)} {now}
+              onfav={() => fav(s)}
+              onedit={() => (editing = { build: s.build.source === "orbiter" && !s.saved ? kept(s) : s.build, copy: !s.saved || s.build.source === "orbiter" })}
+              onsave={s.saved || s.copy ? null : () => keep(kept(s))}
+              ondelete={s.saved ? () => del(s) : null}
+            />
+          {/if}
+        </div>
+      {/key}
+    {:else if !tabs.length}
+      <div class="empty">
+        {#if picked.length}
+          <p>No builds for {item.name} tagged {picked.join(" and ")}.</p>
+          <div class="eacts"><button type="button" title="Show every build again" onclick={() => (picked = [])}>Clear tags</button></div>
+        {:else}
+          <p>No builds saved for {item.name} yet: paste one{noxShows && noxListed ? ", open one of Nox's Frame's below" : ""}, or make your own.</p>
+          {#if hiddenOld}<p class="dim small">{hiddenOld} older build{hiddenOld === 1 ? " is" : "s are"} hidden for their age.</p>{/if}
           <div class="eacts">
             <button type="button" class="stamp" title="Paste a build from anywhere (Nox's Frame, a friend, Discord…), or a Nox's Frame build code" onclick={() => (pasting = true)}><Icon name="import" size={12} /> Paste a build</button>
             <button type="button" title="Make a build of your own, slot by slot" onclick={() => (editing = { build: blank(), copy: false })}><Icon name="plus" size={12} /> Make one</button>
           </div>
-        </div>
+        {/if}
+      </div>
+    {/if}
+
+    <!-- Drawn while another tab is open too: what it hides for its age is counted on its tab, and a
+         build being opened goes on. -->
+    <div class="sites" hidden={open !== SITES_TAB}>
+      <div class="sitebar">
+        <label class="age" title="Builds from other people older than this are hidden (by their site's date, else when you added them). 0: never hidden. Yours and MyOrbiter's never are">
+          <span class="register">Hide older than</span>
+          <input type="number" min="0" step="30" bind:value={ageText} onchange={setAge} onkeydown={(e) => e.key === "Enter" && setAge()} aria-label="Hide builds older than this many days (0: never)" />
+          <span class="register">days</span>
+        </label>
+        {#if hiddenOld}<button type="button" class="link" aria-pressed={showOld} title={showOld ? "Hide them again" : "Show the builds hidden for their age, this time only"} onclick={() => (showOld = !showOld)}>{showOld ? "Hide old ones" : `${hiddenOld} older hidden: show`}</button>{/if}
+        <HelpMark part="builds.sites" />
+        <span class="grow"></span>
+        <span class="out">
+          <button type="button" class="link" title="Find {item.name}'s builds on Overframe, in your browser (MyOrbiter never reads Overframe)" aria-busy={links.isOpening(overframeUrl(item.name))} onclick={() => openUrl(overframeUrl(item!.name))}><Opening url={overframeUrl(item.name)}>Overframe <Icon name="external" size={11} /></Opening></button>
+          <button type="button" class="link" title="Open {item.name}'s builds on Nox's Frame in your browser" aria-busy={links.isOpening(noxUrl(item.name, kind, !!recipeItem(item.uniqueName)))} onclick={() => openUrl(noxUrl(item!.name, kind!, !!recipeItem(item!.uniqueName)))}><Opening url={noxUrl(item.name, kind, !!recipeItem(item.uniqueName))}>Nox's Frame <Icon name="external" size={11} /></Opening></button>
+        </span>
+      </div>
+
+      {#if net.state === "reading" && net.item === pick}
+        <p class="netline reading" role="status"><span class="run" aria-hidden="true"></span>Reading {net.labels.join(" and ")}…</p>
+      {:else if net.item === pick && net.errors.some((e) => e.source !== NOX_HOST || !noxShows)}
+        <p class="netline bad" role="alert">{net.errors.filter((e) => e.source !== NOX_HOST || !noxShows).map((e) => `${e.label} didn't answer (${e.error})`).join("; ")}. <button type="button" class="link" title="Ask again" onclick={() => netTry++}>Try again</button></p>
       {/if}
-    {/key}
 
     {#if noxShows}
       <NoxList {nox} {item} catalog={model.catalogByUnique} maxAgeDays={settings.buildsMaxAgeDays} bind:showOld ready={net.item === pick && net.state !== "reading"} readError={noxError} saved={settings.builds} onopen={noxOpen} onshow={noxShow} bind:hidden={noxHidden} bind:count={noxListed} />
@@ -608,6 +667,8 @@
         </ul>
       </section>
     {/if}
+    </div>
+    </div>
 
     {#if recipeItem(item.uniqueName)}<Recipes {model} unique={item.uniqueName} />{/if}
   {:else}
@@ -695,10 +756,12 @@
   .rc { display: inline-flex; align-items: center; gap: .4rem; padding: .18rem .55rem .18rem .2rem; font-family: var(--face-text); font-size: .8rem; letter-spacing: 0; text-transform: none; color: var(--platinum-dim); }
   .rc:hover:not(:disabled) { color: var(--platinum); }
   .lead { margin: 0; max-width: 72ch; font-size: .88rem; line-height: 1.6; }
-  .strip { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 1.2rem; }
-  .art { width: 132px; height: 132px; display: grid; place-items: center; }
-  .who { display: grid; gap: .35rem; min-width: 0; }
-  .nm { font-size: clamp(1.8rem, 3vw, 2.6rem); line-height: .9; overflow-wrap: anywhere; }
+  /* The item: its picture, name, kind and what your copy has on one line, the box to find another at its end. */
+  .arsenal.one { padding: 0; border-top: 0; }
+  .item { display: flex; flex-wrap: wrap; align-items: center; gap: .3rem .9rem; }
+  .nm { margin: 0; font-size: 1.9rem; line-height: 1; min-width: 0; overflow-wrap: anywhere; }
+  .item > .register { display: inline-flex; align-items: center; }
+  .another { flex: 1 1 10rem; min-width: 0; max-width: 17rem; margin-left: auto; }
   .yours { margin: 0; display: flex; flex-wrap: wrap; align-items: center; gap: .2rem .9rem; font-size: .82rem; color: var(--platinum-deep); }
   .yours .tag { margin: 0; }
   .yours .on { color: var(--platinum); }
@@ -712,45 +775,37 @@
   .orphans ul { list-style: none; margin: .5rem .8rem 0; padding: 0; display: grid; gap: .3rem; }
   .orphans li { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem 1rem; padding: .45rem .7rem; background: var(--plate); border: 1px solid var(--rule); }
   .orphans p { margin: .3rem .8rem 0; max-width: 72ch; }
-  .out { display: flex; gap: 1.1rem; }
+  .out { display: inline-flex; gap: 1.1rem; }
   .out .link { display: inline-flex; align-items: center; gap: .3rem; font-size: .82rem; }
 
-  .tiers { display: grid; grid-template-columns: repeat(3, 12.2rem); gap: .4rem; }
-  .plate {
-    all: unset; box-sizing: border-box; position: relative; cursor: pointer;
-    display: grid; gap: .15rem; align-content: start; padding: .6rem .75rem .65rem;
-    background: var(--plate); border: 1px solid var(--rule); clip-path: var(--cut);
-    transition: background-color var(--snap) var(--out), transform var(--snap) var(--out);
-  }
-  .plate:hover { background: var(--raised); border-color: var(--rule-bright); }
-  .plate:active { transform: translateY(1px); }
-  .plate:focus-visible { outline: 2px solid var(--sec); outline-offset: -2px; }
-  /* The tier picked: edged in the section's colour, as the Codex rings are. */
-  .plate.lit { background: var(--raised); border-color: color-mix(in srgb, var(--sec) 60%, transparent); box-shadow: inset 0 -2px 0 var(--sec); }
-  .tn { font-size: 1.35rem; line-height: .95; color: var(--platinum-dim); }
-  .plate.lit .tn { color: var(--platinum); }
-  .tm { font-family: var(--face-register); font-size: 11px; letter-spacing: .1em; text-transform: uppercase; color: var(--platinum-deep); }
-  .plate.lit .tm { color: var(--sec); }
-  .tc { font-size: .78rem; color: var(--platinum-dim); margin-top: .3rem; font-variant-numeric: tabular-nums; }
-  .rd { color: var(--verdigris); }
-  .yr { color: var(--gold); }
-  .mine { position: absolute; top: .45rem; right: .6rem; font-family: var(--face-register); font-size: 11px; letter-spacing: .12em; text-transform: uppercase; color: var(--gold); }
+  /* The builds as tabs: a name over whose it is and what is left; the open one lit beneath in the section's colour. */
+  .btabs { display: flex; align-items: flex-end; gap: .4rem .9rem; margin-bottom: .7rem; border-bottom: 1px solid var(--rule); }
+  .tabrow { flex: 1; min-width: 0; display: flex; flex-wrap: wrap; gap: 0 .2rem; }
+  .tabend { flex: none; display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: .2rem .8rem; padding-bottom: .5rem; }
+  .tabend .link { font-size: .8rem; }
+  .bt { all: unset; box-sizing: border-box; cursor: pointer; display: grid; gap: .22rem; max-width: 100%; min-width: 0; padding: .45rem .75rem .5rem; margin-bottom: -1px; border-bottom: 2px solid transparent; }
+  .bt:hover { background: var(--plate); border-bottom-color: var(--rule-control); }
+  .bt[aria-selected="true"] { background: var(--raised); border-bottom-color: var(--sec); }
+  .bt:focus-visible { outline: 2px solid var(--sec); outline-offset: -2px; }
+  .bn { max-width: 15rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: .9rem; font-weight: 600; line-height: 1.2; color: var(--platinum-dim); }
+  .bt[aria-selected="true"] .bn, .bt:hover .bn { color: var(--platinum); }
+  .bs { font-size: .76rem; line-height: 1.2; color: var(--platinum-deep); font-variant-numeric: tabular-nums; }
+  .by.own { color: var(--sec); }
+  .st.todo { color: var(--alert); }
+  .st.ready { color: var(--verdigris); }
+  /* Little room: tighter, and without the tier's bars, so the usual five tabs stay one row. */
+  :global(html[data-room~="lt950"]) .bt { padding-left: .5rem; padding-right: .5rem; }
+  :global(html[data-room~="lt950"]) .bs .tmark { display: none; }
   /* The tier as rising bars: one, two, three lit. */
-  .tmark { display: inline-flex; align-items: flex-end; gap: 2px; height: .85rem; margin-bottom: .25rem; }
-  .tmark i { width: 4px; background: var(--rule-bright); }
+  .tmark { display: inline-flex; align-items: flex-end; gap: 2px; height: .7rem; margin-right: .4rem; }
+  .tmark i { width: 3px; background: var(--rule-bright); }
   .tmark i:nth-child(1) { height: 40%; }
   .tmark i:nth-child(2) { height: 70%; }
   .tmark i:nth-child(3) { height: 100%; }
   .t-low i:nth-child(1), .t-medium i:nth-child(-n + 2), .t-high i { background: var(--sec-dim); }
-  .plate.lit .t-low i:nth-child(1), .plate.lit .t-medium i:nth-child(-n + 2), .plate.lit .t-high i { background: var(--sec); }
-  :global(html[data-room~="lt1100"]) .strip { grid-template-columns: auto minmax(0, 1fr); }
-  :global(html[data-room~="lt1100"]) .tiers { grid-column: 1 / -1; grid-template-columns: repeat(3, minmax(0, 1fr)); }
-  :global(html[data-room~="lt760"]) .art { width: 96px; height: 96px; }
+  .bt[aria-selected="true"] :is(.t-low i:nth-child(1), .t-medium i:nth-child(-n + 2), .t-high i) { background: var(--sec); }
 
-  .bar { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem .8rem; margin: var(--step) 0 .8rem; }
-  .th { margin: 0; font-size: 11px; }
-  .tn2 { color: var(--sec); }
-  .bar > button { display: inline-flex; align-items: center; gap: .35rem; }
+  .sitebar { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem 1rem; }
   .age { display: inline-flex; align-items: center; gap: .4rem; }
   .age input { width: 4.6rem; text-align: right; padding: .3rem .45rem; }
   .tagbar { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem 1.2rem; margin: 0 0 .9rem; }
@@ -817,7 +872,7 @@
   .af { display: grid; justify-items: end; gap: 2px; }
   .af b { font-size: 18px; line-height: 1; color: var(--platinum); font-variant-numeric: tabular-nums; }
   .af .register { font-size: 11px; }
-  .newb { display: inline-flex; align-items: center; gap: .45rem; }
+  .newb, .paste { display: inline-flex; align-items: center; gap: .45rem; }
   /* One column beside Your builds, several when it is under it at full width. */
   .kinds { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 240px), 1fr)); }
   .kinds li { border-top: 1px solid var(--rule); margin-top: -1px; }
@@ -829,10 +884,9 @@
   .kinds button:hover { background: var(--raised); }
   .kinds button.on { box-shadow: inset 2px 0 0 var(--sec); }
   .kinds button:focus-visible { outline: 2px solid var(--sec); outline-offset: -2px; }
-  .builds { list-style: none; margin: 0; padding: 0; display: grid; gap: .9rem; }
-  .builds > li { min-width: 0; scroll-margin-top: 1rem; }
-  .builds > li.fresh :global(.build) { box-shadow: 0 0 0 1px var(--gold); transition: box-shadow 1s var(--out); }
-  .empty { padding: 1.4rem 1.2rem; border: 1px dashed var(--rule-bright); display: grid; gap: .4rem; justify-items: start; }
+  .shownbuild { min-width: 0; }
+  .shownbuild.fresh :global(.build) { box-shadow: 0 0 0 1px var(--gold); transition: box-shadow 1s var(--out); }
+  .empty { margin-bottom: 1rem; padding: 1.4rem 1.2rem; border: 1px dashed var(--rule-bright); display: grid; gap: .4rem; justify-items: start; }
   .empty p { margin: 0; }
   .eacts { display: flex; gap: .5rem; margin-top: .4rem; }
   .eacts button { display: inline-flex; align-items: center; gap: .35rem; }
