@@ -1397,6 +1397,12 @@ export interface InventoryItem {
 
 const TYPE_NAME: Record<string, string> = { frame: "Warframe", weapon: "Weapon", companion: "Companion", prime_part: "Prime part", relic: "Relic", mod: "Mod", arcane: "Arcane", resource: "Resource", blueprint: "Blueprint" };
 
+/**
+ * Whether MyOrbiter reads how often a row's item sells, so that no figure means no recent sales. Not
+ * for gear, nor for relics and veiled rivens: the market counts their sales, but they aren't read here.
+ */
+export const salesCounted = (r: Pick<InventoryItem, "kind" | "unique">): boolean => r.kind !== "gear" && r.kind !== "relic" && !/\/Randomized\/Raw/.test(r.unique);
+
 const STICKER = /\/Upgrades\/Stickers\//;
 
 export const inventoryRows = perModel(inventoryRowsFresh, () => "", (r: InventoryItem) => r.key);
