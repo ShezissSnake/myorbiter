@@ -35,6 +35,8 @@ const { market, loadSettings } = backend;
 const { mkt } = await import("../src/lib/marketStore.svelte");
 const { buildModel } = await import("../src/lib/core/model");
 const bulk = await import("../src/lib/core/bulk");
+const { saveTroubleWords } = await import("../src/lib/core/gettingIn");
+const { autoIntro } = await import("../src/lib/core/setupWizard");
 
 const item: MarketItem = { id: "alpha", slug: "example_alpha", gameRef: "/Example/Mods/Alpha", name: "Example Alpha", maxRank: 5, subtypes: null, tags: ["mod"] };
 const me = { id: "me", ingameName: "ExamplePlayer", platform: "pc", crossplay: true };
@@ -218,6 +220,27 @@ test("while prices are held, the sidebar, Orders and the listing form don't say 
   assert.match(form, /const held = \$derived\.by\(\(\) => \(void market, settingsNotRead\(\)\)\);/);
   assert.match(form, /\{market\.auto && !held \? "Apply automatically" : "Reprice on Orders"\}/);
   assert.match(form, /where Reprice\{held \? "" : " \(or Apply automatically\)"\} follows/);
+});
+
+test("while prices are held, Settings and the setup don't say they are sent", () => {
+  const held = /const held = \$derived\.by\(\(\) => \(void settings, settingsNotRead\(\)\)\);/;
+  const sheet = readFileSync("src/lib/SettingsSheet.svelte", "utf8");
+  assert.match(sheet, held);
+  assert.match(sheet, /\(Apply automatically\)">\s*Off unless you turn it on\. \{#if held\}\{heldPricesWords\(held\)\}\.\{:else\}While [\s\S]*?\{GREY_AREA\}\.\{\/if\}\s*<\/Switch>/);
+  const setup = readFileSync("src/lib/SetupWizard.svelte", "utf8");
+  assert.match(setup, held);
+  assert.match(setup, /name="setup\.auto-reprice" title=\{held \? heldPricesWords\(held\) : autoApplyLine\(console\)\}[^\n]*>\{#if held\}Off unless you turn it on\. \{heldPricesWords\(held\)\}\.\{:else\}\{autoApplyShort\(console\)\}\{\/if\}<\/Switch>/);
+  assert.match(setup, /\{autoIntro\(console, held != null\)\}/);
+  for (const console of [true, false]) {
+    assert.match(autoIntro(console, true), /Apply automatically,? (which )?only checks prices at this start/);
+    assert.doesNotMatch(autoIntro(console, true), /changes your prices/);
+    assert.doesNotMatch(autoIntro(console), /at this start/);
+  }
+});
+
+test("the banner, Orders and Sell spares say the same about a restart after a file that can't be read", () => {
+  const line = "A restart tries to read them again, but may not bring them back";
+  for (const w of [saveTroubleWords({ unreadable: true, cause: "Permission denied (os error 13)" }), bulk.unreadRulesWords("unreadable"), bulk.heldPricesWords("unreadable")]) assert.ok(w.includes(line), w);
 });
 
 test("Sell spares' page shows those words, and Apply asks before it sends", () => {

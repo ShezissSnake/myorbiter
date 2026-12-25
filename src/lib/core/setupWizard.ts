@@ -213,11 +213,12 @@ export const AUTO_LATER_LINE = "Once you're signed in to warframe.market, MyOrbi
 /**
  * Step 3's intro: Check automatically only reads the order books (it changes nothing, as its own
  * line says); the others act on warframe.market as the player. A console shows two of them.
+ * `held`: the saved settings weren't read at this start, so Apply automatically only checks too.
  */
-export const autoIntro = (console: boolean) =>
+export const autoIntro = (console: boolean, held = false) =>
   console
-    ? "These run by themselves while MyOrbiter is open. Check automatically only reads the order books and changes nothing; Apply automatically changes your prices on warframe.market. Both are off for a new install and stay off until you turn them on: here, on Orders or in Settings, Trades."
-    : "These run by themselves while MyOrbiter is open. Check automatically only reads the order books and changes nothing; the others act on warframe.market as you. Every one is off for a new install and stays off until you turn it on: here, on Orders or in Settings, Trades.";
+    ? `These run by themselves while MyOrbiter is open. Check automatically only reads the order books and changes nothing; Apply automatically ${held ? "only checks prices at this start" : "changes your prices on warframe.market"}. Both are off for a new install and stay off until you turn them on: here, on Orders or in Settings, Trades.`
+    : `These run by themselves while MyOrbiter is open. Check automatically only reads the order books and changes nothing; the others act on warframe.market as you${held ? ", except Apply automatically, which only checks prices at this start" : ""}. Every one is off for a new install and stays off until you turn it on: here, on Orders or in Settings, Trades.`;
 
 /**
  * Step 3's line on a first start: the setup page's Finish later switches three of these off again

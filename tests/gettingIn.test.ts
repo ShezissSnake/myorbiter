@@ -100,7 +100,7 @@ test("saving trouble: a write that failed is tried again; settings that couldn't
   assert.doesNotMatch(unreadable, /keeps trying/);
   assert.doesNotMatch(unreadable, /Couldn't save your settings \(MyOrbiter/);
   assert.match(unreadable, /isn't kept/);
-  assert.match(unreadable, /Restart MyOrbiter/);
+  assert.match(unreadable, /A restart tries to read them again, but may not bring them back\.$/);
 });
 
 test("the saving banner is above the setup page, the \"Can't read\" pages and the collection alike", () => {

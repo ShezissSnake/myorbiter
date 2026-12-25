@@ -57,10 +57,11 @@ export interface SaveTrouble {
 /**
  * The banner's words, shown over every page, the setup page and the "Can't read" pages included.
  * A write that failed is tried again 15 s later (backend.ts, flushSettings); settings that
- * couldn't be read at start are never saved over, and only a restart reads them again.
+ * couldn't be read at start are never saved over, and only a restart tries to read them again: a
+ * damaged file that couldn't be moved aside stays unreadable.
  */
 export function saveTroubleWords(t: SaveTrouble): string {
-  if (t.unreadable) return `MyOrbiter couldn't read your saved settings (${t.cause}), so it doesn't save over them: what you change now isn't kept. Restart MyOrbiter to read them again.`;
+  if (t.unreadable) return `MyOrbiter couldn't read your saved settings (${t.cause}), so it doesn't save over them: what you change now isn't kept. A restart tries to read them again, but may not bring them back.`;
   return `Couldn't save your settings (${t.cause}): what you change now may not be kept. MyOrbiter keeps trying.`;
 }
 
