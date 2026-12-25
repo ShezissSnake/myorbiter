@@ -114,10 +114,22 @@ export function untoldLine(u: UsedHeld, quantity: number, free: number): string 
   return u.alone ? null : "Whether players can trade this by itself, without the companion it comes with, isn't settled: check in game before listing it.";
 }
 
+/**
+ * Gear traded built, told by its path alone, for an item the item data doesn't have: every one where
+ * TennoScope never ran, as on a console. warframe.market lists only what players trade, so a weapon or sentinel there
+ * that is no set, part, blueprint or mod is one traded whole.
+ */
+function byPath(item: Pick<MarketItem, "gameRef" | "name" | "tags">): CatalogItem | undefined {
+  const at = /^\/Lotus\/(?:Weapons|Types\/Sentinels\/(SentinelPowersuits|SentinelWeapons))\//.exec(item.gameRef ?? "");
+  if (!at || item.tags?.includes("component")) return undefined;
+  const productCategory = at[1] === "SentinelPowersuits" ? "Sentinels" : (at[1] ?? "");
+  return { uniqueName: item.gameRef!, name: item.name, category: "", productCategory, masterable: true, tradable: true };
+}
+
 /** The same with no inventory read, when nothing is known of the copies: null for anything but gear traded built. */
 export function unreadLine(m: Model, item: Pick<MarketItem, "gameRef" | "name" | "tags">): string | null {
   if (notGear(item)) return null;
-  const cat = m.catalogByUnique.get(item.gameRef ?? "") ?? [...m.catalogByUnique.values()].find((c) => c.name === item.name);
+  const cat = m.catalogByUnique.get(item.gameRef ?? "") ?? [...m.catalogByUnique.values()].find((c) => c.name === item.name) ?? byPath(item);
   if (!cat?.masterable || !tradedBuilt(cat)) return null;
   return `MyOrbiter can't tell whether yours was used: ${onlyUnused({ doubler: doublerOf(cat), alone: soldAlone(cat) })}, so check in game before listing.`;
 }

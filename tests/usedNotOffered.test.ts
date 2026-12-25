@@ -142,6 +142,24 @@ test("with no inventory read the form still says only a never-used copy can be t
   assert.equal(raiseLine(ctx(empty, market(GORGON)), market(GORGON), 2, null), null, "Orders asks as before");
 });
 
+test("so does it with no item data either (a console where TennoScope never ran)", () => {
+  const bare = buildModel({ observed_at: null, inventory: [], catalog: [], relics: [], prices: null } as unknown as Bundle);
+  const say = (gameRef: string | null, tags: string[], quantity = 1) => {
+    const it = { ...market(GORGON), gameRef, tags } as MarketItem;
+    return cantTellLine(ctx(bare, it), it, quantity, null);
+  };
+  assert.match(say(GORGON, ["weapon", "primary"]) ?? "", /^MyOrbiter can't tell whether yours was used: only a never-used copy \(no affinity, Forma or Orokin Catalyst\) can be traded/);
+  assert.match(say("/Lotus/Types/Sentinels/SentinelPowersuits/PrismaShadePowerSuit", ["sentinel"]) ?? "", /Orokin Reactor\) can be traded/);
+  assert.match(say("/Lotus/Types/Sentinels/SentinelWeapons/PrismaBurstLaser", ["weapon"]) ?? "", /Orokin Catalyst\) may be tradable/);
+  assert.equal(say(GORGON, ["weapon"], 0), null);
+  // What else warframe.market lists under those paths, or anywhere else.
+  for (const tag of ["set", "mod", "blueprint", "component"]) assert.equal(say(GORGON, ["weapon", tag]), null, tag);
+  assert.equal(say("/Lotus/Types/Recipes/Weapons/WeaponParts/PrimeBarrel", ["weapon"]), null);
+  assert.equal(say(null, ["weapon"]), null);
+  const items = JSON.parse(readFileSync(new URL("../demo/dev-market-items.json", import.meta.url), "utf8")) as MarketItem[];
+  assert.deepEqual(items.filter((it) => cantTellLine(ctx(bare, it), it, 1, null)).map((it) => it.name), [], "no item of the demo list is gear traded whole");
+});
+
 test("a listing of a used one is flagged with what is true, never taken down or logged as a sale by the plan", () => {
   const it = market(GORGON);
   const m = model(GORGON, 1, [copy({ x: 9 })]);
