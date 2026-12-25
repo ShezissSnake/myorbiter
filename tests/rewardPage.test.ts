@@ -145,6 +145,14 @@ test("after the round, the title says it was the last one and the open fissures 
   assert.match(markup, /aria-expanded=\{showPool\}/, "the possible rewards are folded");
 });
 
+test("after the round, the board is told how old the fissure list is, as Home's is", () => {
+  const app = readFileSync(new URL("../src/App.svelte", import.meta.url), "utf8");
+  const tag = app.split("\n").find((l) => l.includes("{#snippet pMission()}")) ?? "";
+  assert.match(tag, /worldRead=\{\{ at: liveAt, error: liveError, read: liveRead, fissuresUnread: live\.fissuresUnread \}\}/);
+  const after = page.slice(page.indexOf("{#snippet after()}"), page.indexOf("{/snippet}", page.indexOf("{#snippet after()}")));
+  assert.match(after, /<FissureBoard \{fissures\} read=\{worldRead\} /);
+});
+
 test("the fissure board, not told how old its list is, says none known rather than none open", () => {
   const board = readFileSync(new URL("../src/lib/ui/FissureBoard.svelte", import.meta.url), "utf8");
   assert.match(board, /\$\{read \? "" : "known to be "\}open right now/);
