@@ -176,20 +176,23 @@ const unmarkedFor = (l: SoldListing, sales: readonly Sale[], now: number) =>
  * when there are none: the click goes ahead. Otherwise it asks first: the sale's notification
  * sends the player to Orders for that very sale, and logging it again would count it twice.
  * `unclear`: one of them may have been marked sold after all (no clear answer): "that sale" reads
- * the listing again before it sends anything (markTradeSale).
+ * the listing again before it sends anything (markTradeSale). `elsewhere`: one of them may have been
+ * marked on another listing, so "that sale" sends nothing from this one.
  */
-export function soldAfterUnmarked(listing: SoldListing, sales: readonly Sale[], trades: readonly TradeLogEntry[], now: number, out: ReadonlySet<string> = new Set()): { count: number; partner: string | null; trades: number; guess: boolean; busy: boolean; unclear?: true } | null {
+export function soldAfterUnmarked(listing: SoldListing, sales: readonly Sale[], trades: readonly TradeLogEntry[], now: number, out: ReadonlySet<string> = new Set()): { count: number; partner: string | null; trades: number; guess: boolean; busy: boolean; unclear?: true; elsewhere?: true } | null {
   const mine = unmarkedFor(listing, sales, now);
   if (!mine.length) return null;
   const keys = new Set(mine.map((s) => s.trade!));
+  // Not while a "that sale" for it is still out: its answer may yet come.
+  const doubt = mine.filter((s) => s.unmarked!.unclear && !out.has(s.trade!));
   return {
     count: mine.reduce((n, s) => n + s.unmarked!.count, 0),
     partner: trades.find((t) => t.key === mine[0].trade)?.partner ?? null,
     trades: keys.size,
     guess: mine.some((s) => s.unmarked!.listing == null && !s.unmarked!.subtype),
     busy: [...keys].some((k) => out.has(k)),
-    // Not while a "that sale" for it is still out: its answer may yet come.
-    ...(mine.some((s) => !!s.unmarked!.unclear && !out.has(s.trade!)) ? { unclear: true as const } : {}),
+    ...(doubt.length ? { unclear: true as const } : {}),
+    ...(doubt.some((s) => maybeOn(s) !== listing.id) ? { elsewhere: true as const } : {}),
   };
 }
 

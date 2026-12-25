@@ -109,7 +109,9 @@ test("maybe sent from one listing: \"that sale\" on another sends nothing and sa
   const one = run(site, [refused(null)], T + MIN);
   void one.that(A, 1, null, true);
   const two = restart(site, one.sales, T + 2 * MIN);
-  assert.equal(soldQuestion(B, two.sales, [], T + 2 * MIN)?.unmarked?.count, 1, "Sold on the other listing still asks");
+  const asked = soldQuestion(B, two.sales, [], T + 2 * MIN)?.unmarked;
+  assert.deepEqual([asked?.count, asked?.elsewhere], [1, true], "Sold on the other listing still asks, and says Yes sends nothing");
+  assert.equal(soldQuestion(A, two.sales, [], T + 2 * MIN)?.unmarked?.elsewhere, undefined);
   await assert.rejects(two.that(B, 1, "ok"), /another listing/);
   assert.ok(!two.steps.some((s) => s.startsWith("close")));
   assert.equal(site.lb, 5);
@@ -117,4 +119,13 @@ test("maybe sent from one listing: \"that sale\" on another sends nothing and sa
   await two.that(A, 1, "ok");
   assert.equal(soldQuestion(B, two.sales, [], T + 2 * MIN), null, "nothing waits any more");
   assert.deepEqual(site, { la: 2, lb: 5 });
+});
+
+test("a damaged mark on a sale that knows no listing is never read as plainly not marked: nothing is sent", async () => {
+  for (const unclear of [{}, { from: 3, at: T }, { from: 3, at: T, listing: 7 }, "x"]) {
+    const site = { la: 3 };
+    const one = restart(site, [{ ...refused(null), unmarked: { listing: null, count: 1, at: T, unclear } } as unknown as Sale], T + MIN);
+    await assert.rejects(one.that(A, 1, "ok"), /nothing sent/);
+    assert.deepEqual(one.steps, []);
+  }
 });

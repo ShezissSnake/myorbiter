@@ -48,11 +48,10 @@ export function salesOf(raw: unknown): Sale[] {
       const bad = c !== undefined && !(obj(c) && Number.isInteger(c.from) && (c.from as number) >= 0 && fine(c.at) && (c.listing === undefined || on));
       const next = { ...(u as NonNullable<Sale["unmarked"]>) };
       if (bad) next.unclear = { from: 0, at: next.at, ...(on ? { listing: on } : {}) };
+      // With no listing named at all, it may be any: none is sent to (markTradeSale).
+      if (next.unclear && typeof next.listing !== "string" && !on) next.unclear = { ...next.unclear, listing: "" };
       if (u.pending !== undefined && u.pending !== true) delete next.pending;
-      if (typeof next.listing !== "string") {
-        if (!on) delete next.unclear;
-        delete next.pending;
-      }
+      if (next.pending && typeof next.listing !== "string") delete next.pending;
       s.unmarked = next;
     }
     out.push(s);
