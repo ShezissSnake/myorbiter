@@ -24,6 +24,8 @@ export function salesOf(raw: unknown): Sale[] {
     const s: Sale = { ...(x as unknown as Sale), rank };
     if (s.median !== undefined && !fine(s.median)) delete s.median;
     if (s.medianRank !== undefined && !(Number.isInteger(s.medianRank) && s.medianRank >= 0)) delete s.medianRank;
+    // Without its median it would speak for one an older version fills in later.
+    if (s.medianSubtype !== undefined && (s.median === undefined || typeof s.medianSubtype !== "string" || !s.medianSubtype)) delete s.medianSubtype;
     if (s.stars !== undefined && typeof s.stars !== "boolean") delete s.stars;
     if (s.subtype !== undefined && (typeof s.subtype !== "string" || !s.subtype)) delete s.subtype;
     if (s.trade !== undefined && typeof s.trade !== "string") delete s.trade;
