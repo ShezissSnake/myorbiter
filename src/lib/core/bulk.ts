@@ -1089,8 +1089,9 @@ export function bulkPlan(c: BulkContext, rules: PlanRules, targets: SellTarget[]
       leaveUnread(kind, it, o, unread, where);
       continue;
     }
-    // A weapon traded whole: its used copies are told on Orders, not taken for sold ones here.
-    if (usedOf(c.model, it)) continue;
+    // A weapon traded whole, still held but used: told on Orders, not taken for sold here.
+    const gear = usedOf(c.model, it);
+    if (gear?.used && o.quantity <= gear.held) continue;
     const held = heldFor(c.model, it, o);
     // null: MyOrbiter can't count it (a set it doesn't know the parts of, a renamed mod): leave it.
     if (held == null) continue;
