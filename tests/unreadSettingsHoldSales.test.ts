@@ -141,7 +141,7 @@ async function held(t: TestContext, answer: unknown) {
     assert.deepEqual(await timed(s.market), []);
     mkt.books = {};
     assert.deepEqual(await timed(s.market), []);
-    assert.equal(said().filter((x) => /^Apply automatically sends nothing until MyOrbiter starts with settings it can read/.test(x)).length, 1, said().join(" / "));
+    assert.equal(said().filter((x) => x === bulk.heldPricesWords(backend.settingsNotRead()!)).length, 1, said().join(" / "));
   });
 
   await t.test("Sell spares sends nothing before the player goes ahead, then sends the plan", async () => {
@@ -189,17 +189,44 @@ test("Sell spares' words: what isn't known, and what brings it back in each case
     for (const x of ["never-sell list", "copies to keep", "lowest prices", "listings left alone", "saved builds"]) assert.ok(w.includes(x), `${how}: ${x}`);
     assert.match(w, /couldn't read your saved settings/);
   }
-  assert.match(bulk.unreadRulesWords("unreadable"), /Restart MyOrbiter to read them again/);
-  assert.doesNotMatch(bulk.unreadRulesWords("damaged"), /Restart/, "a restart doesn't bring a damaged file back");
+  // A damaged file that can't be moved aside counts as unreadable too: a restart only tries.
+  assert.match(bulk.unreadRulesWords("unreadable"), /A restart tries to read them again, but may not bring them back\.$/);
+  assert.doesNotMatch(bulk.unreadRulesWords("damaged"), /restart/i, "a restart doesn't bring a damaged file back");
   assert.match(bulk.unreadRulesWords("damaged"), /set them again/);
+});
+
+test("Apply automatically's words while it is held: only checks, and what a restart does in each case", () => {
+  for (const how of ["unreadable", "damaged"] as const) assert.match(bulk.heldPricesWords(how), /^Apply automatically only checks prices at this start and sends nothing: /);
+  assert.match(bulk.heldPricesWords("unreadable"), /A restart tries to read them again, but may not bring them back$/);
+  assert.match(bulk.heldPricesWords("damaged"), /floors and the listings you left alone are gone.* Set them again before you restart MyOrbiter: from the next start on, it sends prices by what is set then$/);
+});
+
+test("while prices are held, the sidebar, Orders and the listing form don't say they are being changed", () => {
+  const read = (f: string) => readFileSync(f, "utf8");
+  const app = read("src/App.svelte");
+  assert.match(app, /const pricesHeld = \$derived\.by\(\(\) => \(void settings, settingsNotRead\(\)\)\);/);
+  assert.match(app, /title: !auto \? "Apply automatically is off \(Orders\)" : pricesHeld \? heldPricesWords\(pricesHeld\) : "Apply automatically is on: your listings follow the market price"/);
+  assert.match(app, /auto \? \(pricesHeld \? " · checks only" : ` · repricing/);
+  assert.match(app, /\{#if pricesHeld\}<span class="live dim" title=\{heldPricesWords\(pricesHeld\)\}><\/span>\{:else\}<span class="live dim" title="Apply automatically is on: /);
+  const orders = read("src/lib/tabs/Orders.svelte");
+  assert.match(orders, /const held = \$derived\.by\(\(\) => \(void settings, settingsNotRead\(\)\)\);/);
+  assert.match(orders, /settings\.auto && !held \? `apply \$\{everyWords\(settings\.every\)\}` : settings\.auto \|\| settings\.autoCheck \? `check /);
+  assert.match(orders, /label="Apply automatically" title=\{held \? heldPricesWords\(held\) : autoApplyLine\(console\)\}/);
+  assert.match(orders, /\{#if held\}<p class="small why">\{heldPricesWords\(held\)\}\.<\/p>\{:else\}<p class="dim small why">\{autoApplyShort\(console\)\}/);
+  assert.match(orders, /\$\{held \? "; MyOrbiter changes no price by itself at this start: your saved settings couldn't be read" : settings\.auto \? ", and MyOrbiter changes it by itself too/);
+  const form = read("src/lib/ui/ListDialog.svelte");
+  assert.match(form, /const held = \$derived\.by\(\(\) => \(void market, settingsNotRead\(\)\)\);/);
+  assert.match(form, /\{market\.auto && !held \? "Apply automatically" : "Reprice on Orders"\}/);
+  assert.match(form, /where Reprice\{held \? "" : " \(or Apply automatically\)"\} follows/);
 });
 
 test("Sell spares' page shows those words, and Apply asks before it sends", () => {
   const page = readFileSync("src/lib/tabs/Spares.svelte", "utf8");
-  assert.match(page, /const notRead = settingsNotRead\(\);/);
+  assert.match(page, /const notRead = \$derived\.by\(\(\) => \(void settings, settingsNotRead\(\)\)\);/);
   assert.match(page, /\{#if notRead\}<p class="small warn" role="note">\{unreadRulesWords\(notRead\)\}<\/p>\{\/if\}/);
-  assert.match(page, /onclick=\{\(\) => \(notRead \? \(asking = true\) : apply\(\)\)\}/);
+  assert.match(page, /onclick=\{\(\) => \(settingsNotRead\(\) \? \(asking = true\) : apply\(\)\)\}/);
   assert.match(page, /mkt\.applyBulk\(model, settings, advice, goAhead\)/);
+  assert.match(page, /if \(r\.outcome === "unread"\) throw new JobError\("Nothing sent", unreadRulesWords\(settingsNotRead\(\) \?\? "unreadable"\)\);/, "the store's refusal is always said");
 });
 
 test("a file that can't be read", (t) => held(t, UNREADABLE));

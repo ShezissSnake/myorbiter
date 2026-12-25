@@ -123,8 +123,8 @@
   // This page's own failures (by the store's label for the work), not whatever else last failed.
   const failure = (label: string) => mkt.errorOf(label);
   // At a start whose saved settings couldn't be read, the page says so and Apply asks first: the
-  // never-sell list and the limits the plan should go by aren't known. Settled once, at load.
-  const notRead = settingsNotRead();
+  // never-sell list and the limits the plan should go by aren't known. Worked out again when the settings arrive: the page can be built before they do.
+  const notRead = $derived.by(() => (void settings, settingsNotRead()));
   let asking = $state(false);
   const focusIt = (node: HTMLButtonElement) => node.focus();
   function dontSend(e: Event) {
@@ -163,7 +163,7 @@
     void applyJob.run(async () => {
       const r = await mkt.applyBulk(model, settings, advice, goAhead);
       if (!r) return null;
-      if (notRead && r.outcome === "unread") throw new JobError("Nothing sent", unreadRulesWords(notRead));
+      if (r.outcome === "unread") throw new JobError("Nothing sent", unreadRulesWords(settingsNotRead() ?? "unreadable"));
       if (r.outcome === "changed") throw new JobError("Plan changed", "Your inventory or listings changed since the plan: look over the updated plan and apply again");
       if (r.outcome === "replanned") throw new JobError("Plan refreshed", "That plan was over 10 minutes old, so its prices were read again: look it over and apply again");
       if (r.outcome === "stopped") throw new JobError("Stopped", failure("Updating your listings") ?? `Stopped after ${r.sent} changes`);
@@ -317,7 +317,7 @@
           <button type="button" in:opens title="Nothing is sent: the plan stays here to look over" onclick={dontSend} onkeydown={(e) => { if (e.key === "Escape") { e.stopPropagation(); dontSend(e); } }} use:focusIt>Don't send</button>
         {:else if changes.length}
           <ProgressButton tone="primary" class="apply" job={applyJob} label="Apply the plan ({changes.length})" working={count("Updating your listings", "Applying")} progress={fill("Updating your listings")} sizer={["Applying 000/000"]}
-            title={stale ? "You changed what to sell since this plan: plan again first" : "Send these changes to warframe.market, one at a time"} disabled={!!mkt.busy || stale} onclick={() => (notRead ? (asking = true) : apply())} />
+            title={stale ? "You changed what to sell since this plan: plan again first" : "Send these changes to warframe.market, one at a time"} disabled={!!mkt.busy || stale} onclick={() => (settingsNotRead() ? (asking = true) : apply())} />
         {/if}
         <button type="button" disabled={!!mkt.busy} title="Put this plan away: nothing is sent" onclick={() => { asking = false; mkt.bulk = null; }}>Cancel</button>
         <HelpMark part="spares.plan" />

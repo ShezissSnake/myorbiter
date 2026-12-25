@@ -13,9 +13,9 @@
   import { hideMinutesOf } from "../core/lastCopy";
   import { onDestroy, untrack } from "svelte";
   import type { Model } from "../core/model";
-  import { MAX_SAVED_PRICE, whenStaying, windowGoing, type AdviceSettings, type Sale, type MarketSettings, type OrderSortKey } from "../backend";
+  import { MAX_SAVED_PRICE, settingsNotRead, whenStaying, windowGoing, type AdviceSettings, type Sale, type MarketSettings, type OrderSortKey } from "../backend";
   import { heldFor, holdings, isPaused, listingKey, overListed, floorTyped, typedFloor, withOwnFloor, wtsLines, type MarketItem, type MyOrder, type Plan } from "../core/market";
-  import { LISTING_LIMIT, minimumForItem, orderLimit } from "../core/bulk";
+  import { heldPricesWords, LISTING_LIMIT, minimumForItem, orderLimit } from "../core/bulk";
   import { KEEP_UNCHECKED_WARNING, keepUnchecked, offersMore, raiseLine } from "../core/listGuard";
   import { holdWords, usedOf, usedTag, usedWhy } from "../core/usedCopy";
   import { minimumOf, minimumsText } from "../core/sparesRules";
@@ -146,8 +146,10 @@
   const keptPlans = new Map<string, Plan | null | undefined>();
   const planOf = (o: MyOrder) => plans.get(o.id) ?? keptPlans.get(o.id);
   const hiddenOrders = $derived(orders.filter((o) => !o.visible));
+  /** Apply automatically only checks at this start: the saved settings weren't read (marketStore › reprice). */
+  const held = $derived.by(() => (void settings, settingsNotRead()));
   /** The folded repricer settings, in one line: "Auto: check every 5 min · floor 50% · min 10p". */
-  const autoLine = $derived(`Auto: ${settings.auto ? `apply ${everyWords(settings.every)}` : settings.autoCheck ? `check ${everyWords(settings.every)}` : "off"} · floor ${settings.minShare ? `${settings.minShare * 100}%` : "none"} · min ${minimumsText(settings)}`);
+  const autoLine = $derived(`Auto: ${settings.auto && !held ? `apply ${everyWords(settings.every)}` : settings.auto || settings.autoCheck ? `check ${everyWords(settings.every)}` : "off"} · floor ${settings.minShare ? `${settings.minShare * 100}%` : "none"} · min ${minimumsText(settings)}`);
   const pending = $derived(orders.filter((o) => o.visible && !isPaused(settings.paused, o) && plans.get(o.id)?.change).length);
   // The timer waits longer while warframe.market isn't answering (passDelay): the next check is then, not at your interval.
   const passWait = $derived(mkt.passDelay(settings.every * 60_000));
@@ -1263,8 +1265,8 @@
           </section>
           <section class="pg" aria-labelledby="auto-apply-h">
             <h3 class="register" id="auto-apply-h">Changing prices</h3>
-            <div class="grp"><Chip bind:on={settings.auto} label="Apply automatically" title={autoApplyLine(console)} onchange={(on) => { if (on) settings.autoCheck = true; }} /></div>
-            <p class="dim small why">{autoApplyShort(console)}</p>
+            <div class="grp"><Chip bind:on={settings.auto} label="Apply automatically" title={held ? heldPricesWords(held) : autoApplyLine(console)} onchange={(on) => { if (on) settings.autoCheck = true; }} /></div>
+            {#if held}<p class="small why">{heldPricesWords(held)}.</p>{:else}<p class="dim small why">{autoApplyShort(console)}</p>{/if}
             <p class="dim small why">It never lowers a price under {Math.round(AUTO_FLOOR_SHARE * 100)}% of the one you last set or approved for that listing, nor under the floors below; that mark never holds back a raise, and more than halving waits for Reprice. {GREY_AREA}.</p>
             <div class="grp">
               <span class="register">Floor</span>
@@ -1408,7 +1410,7 @@
               {:else if p}{@const u = unchangedWhy(p, o.platinum, followedAsks(p, usual))}<span class="register" class:ok={u.known} title={u.title}>{u.word}</span>{/if}
             </td>
             <td class="right floorcol"><input type="number" min="1" max={MAX_SAVED_PRICE} style:width="4.8rem" placeholder={p ? `auto ${p.floor}` : "auto"} aria-label="Floor: {nm}" aria-invalid={floorRefused[o.id] ? "true" : undefined} title="Your own floor for this listing, up to {MAX_SAVED_PRICE.toLocaleString("en")}p; empty uses the automatic one" value={floorOf(o) ?? ""} onfocus={() => floorRefusalGone(o.id)} onchange={(e) => setFloor(o, e.currentTarget)} />{#if floorRefused[o.id]}<p class="floorerr small" role="status">Not saved: a floor goes up to {MAX_SAVED_PRICE.toLocaleString("en")}p</p>{/if}</td>
-            <td class="center c-auto" data-label="Reprice"><Toggle on={!paused && shown} disabled={!shown} label="Reprice: {nm}" title={!shown ? "Hidden listings aren't repriced" : paused ? "Off: left alone. Neither Reprice nor Apply automatically changes its price; it stays as you set it" : `On: you change its price with Reprice${settings.auto ? ", and MyOrbiter changes it by itself too, since Apply automatically is on" : "; MyOrbiter changes it by itself only while Apply automatically is on (it's off)"}. Reprice follows the second-cheapest seller online or in game down; a raise goes no higher than the cheapest seller`} onchange={() => togglePause(o)} /></td>
+            <td class="center c-auto" data-label="Reprice"><Toggle on={!paused && shown} disabled={!shown} label="Reprice: {nm}" title={!shown ? "Hidden listings aren't repriced" : paused ? "Off: left alone. Neither Reprice nor Apply automatically changes its price; it stays as you set it" : `On: you change its price with Reprice${held ? "; MyOrbiter changes no price by itself at this start: your saved settings couldn't be read" : settings.auto ? ", and MyOrbiter changes it by itself too, since Apply automatically is on" : "; MyOrbiter changes it by itself only while Apply automatically is on (it's off)"}. Reprice follows the second-cheapest seller online or in game down; a raise goes no higher than the cheapest seller`} onchange={() => togglePause(o)} /></td>
             <td class="center c-shown" data-label="Shown"><span class="shake" use:shake={refusedShown[o.id]}><Toggle on={shown} label="Shown to buyers: {nm}" title={soldWaits.pending[o.id] ? "A Sold waits on this listing: change it once it's sent, or Undo it first" : shown ? "Visible to buyers" : "Hidden from buyers"} disabled={!rowFree(o.id)} onchange={(v) => setVisible(o, v)} /></span></td>
             <td class="right c-acts">
               <!-- Three fixed places, the same on every row: sold one, sold several, remove. A

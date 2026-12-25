@@ -28,7 +28,7 @@ import { dealFromOrder, findDeals, watchItem, type Deal, type FeedOrder, type Wa
 import { recentPrice, type PricePoint } from "./core/priceTrend";
 import type { RelicMarket } from "./core/model";
 import { aboveCrack, relicChoicesIn, relicCrackFor, type RelicChoices } from "./core/spares";
-import { KIND_LABEL, LISTING_LIMIT, aboveDucats, bulkPlan, orderLimit, type BulkContext, cheapByMedian, ducatWorth, minimumForItem, noDailyPriceYet, noRoomWords, planSignature, resolve, sellTargets, neverTest, toApply, type BulkAction, type Listed, unplacedListing, UNPLACED_PRIME } from "./core/bulk";
+import { KIND_LABEL, LISTING_LIMIT, aboveDucats, bulkPlan, orderLimit, type BulkContext, cheapByMedian, ducatWorth, heldPricesWords, minimumForItem, noDailyPriceYet, noRoomWords, planSignature, resolve, sellTargets, neverTest, toApply, type BulkAction, type Listed, unplacedListing, UNPLACED_PRIME } from "./core/bulk";
 import type { DucatOptions } from "./core/advice";
 import { backoff } from "./core/upkeep";
 import { NOT_SIGNED_IN_WORDS, SIGNED_OUT, repFailureWords } from "./core/marketErrors";
@@ -1092,9 +1092,10 @@ class MarketStore {
    */
   async reprice(m: Model, s: MarketSettings, apply: boolean, timed = false): Promise<PassSummary | null> {
     if (!this.linked || this.pass) return null;
-    if (timed && apply && settingsNotRead()) {
+    const notRead = settingsNotRead();
+    if (timed && apply && notRead) {
       apply = false;
-      if (!this.unreadTold) this.note("Apply automatically sends nothing until MyOrbiter starts with settings it can read: your floors and the listings you left alone couldn't be read at this start. Prices are still checked", "warn");
+      if (!this.unreadTold) this.note(heldPricesWords(notRead), "warn");
       this.unreadTold = true;
     }
     // What Reprice was showing when you pressed it: a book read since can only move a price up
