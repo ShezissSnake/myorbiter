@@ -76,7 +76,7 @@ function card(f: (r: SparesRules) => void = () => {}, { masteryRank = null, inde
   f(spares);
   const worth = worthSelling(model, advice, undefined, NO_DROPS, masteryRank);
   const targets = sellTargets(model, spares, advice, ix, undefined, NO_DROPS, masteryRank);
-  return { worth, ...readyToList({ model, worth, targets, spares, minimums: { minPrice }, advice, index: ix, listings }) };
+  return { worth, spares, ...readyToList({ model, worth, targets, spares, minimums: { minPrice }, advice, index: ix, listings }) };
 }
 type Card = ReturnType<typeof card>;
 const lines = (c: Card, name: string) => c.ready.filter((t) => t.name === name).map((t) => [t.quantity, t.each, t.plat]);
@@ -106,9 +106,23 @@ test("a never-sold arcane or set: nothing of it is ready, the set's loose parts 
 });
 
 test("never sold holds before warframe.market's item list is read: by the names saved with it", () => {
-  const c = card((r) => (r.neverSell = [never("plain", "Plain Mod")]), { index: null });
-  assert.deepEqual(lines(c, "Plain Mod"), []);
-  assert.deepEqual(lines(c, "Arcane Rare"), [[2, 105, 210]]);
+  // The store's list is empty until it is read (marketStore.svelte.ts, `index`), never null.
+  for (const ix of [indexItems([]), null]) {
+    const c = card((r) => (r.neverSell = [never("plain", "Plain Mod")]), { index: ix });
+    assert.deepEqual(lines(c, "Plain Mod"), []);
+    assert.deepEqual(lines(c, "Arcane Rare"), [[2, 105, 210]]);
+  }
+});
+
+test("a prime part priced close to its ducats: Sell spares keeps it for them, so it isn't ready", () => {
+  // The barrel's 15 ducats at 1.8p are 27p; its 30p is more, but by less than a fifth.
+  const rates = { ...advice, platPerDucat: 1.8 };
+  const spares = defaultSparesRules();
+  const worth = worthSelling(model, rates);
+  assert.ok(worth.some((x) => x.name === "Example Prime Barrel"));
+  const c = readyToList({ model, worth, targets: sellTargets(model, spares, rates, index), spares, minimums: { minPrice: 5 }, advice: rates, index, listings: [] });
+  assert.ok(!c.ready.some((t) => t.name === "Example Prime Barrel"));
+  assert.match(c.keptSplit, /Prime parts 120p/);
 });
 
 test("a higher number to keep: only the copies beyond it, at the price of the ranks left", () => {
@@ -183,6 +197,12 @@ test("whatever is chosen, never more than Worth selling: copies, platinum each, 
       assert.ok(got.every((x) => most.some((w) => x.quantity <= w.copies && x.each! <= w.each)), `${name}, each: ${said}`);
     }
     assert.ok(c.kept >= 0, said);
+    // Sets and the rest: line for line as with the rules the card asked by before the choices for
+    // prime parts, mods and arcanes were its own (those three off, prime sets whole).
+    const r = c.spares;
+    const setsOnly: SparesRules = { ...r, prime: { ...r.prime, on: r.prime.on && r.prime.sellAs !== "parts", sellAs: "sets" }, mods: { ...r.mods, on: false }, arcanes: { ...r.arcanes, on: false } };
+    const before = readyToList({ model, worth: [], targets: sellTargets(model, setsOnly, advice, index, undefined, NO_DROPS, masteryRank), spares: r, minimums: { minPrice }, advice, index, listings });
+    assert.deepEqual(c.candidates.filter((x) => !["part", "mod", "arcane"].includes(x.kind)), before.candidates, said);
   }
 });
 

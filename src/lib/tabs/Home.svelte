@@ -659,7 +659,7 @@
     </section>
 
     <!-- Ready to list -->
-    {#snippet keptNote()}{#if kept >= 1}<p class="dim small note" title="Counted in Worth selling on their pages, but Sell spares wouldn't list them as it is set: on your never-sell list, within your numbers to keep, a sort you left out (unranked arcanes without Every spare copy), or arcanes still to fuse to max rank. {card.keptSplit}">+<P v={kept} /> kept back by Sell spares</p>{/if}{/snippet}
+    {#snippet keptNote()}{#if kept >= 1}<p class="dim small note" title="Counted in Worth selling on their pages, but Sell spares wouldn't list them as it is set. It can be your never-sell list, your numbers to keep, a sort you left out (unranked arcanes without Every spare copy), prime parts priced close to their ducats, or maxed arcanes still to fuse. {card.keptSplit}">+<P v={kept} /> kept back by Sell spares</p>{/if}{/snippet}
     <section class="panel ready" class:off={off("ready")} class:half={orphan("ready")} class:lone={lone("ready")} style:--n={share("ready")} data-card="ready">
       {@render head("platinum", null, "Ready to list", "spares", "Sell spares", "home.ready")}
       {#if !ticked}

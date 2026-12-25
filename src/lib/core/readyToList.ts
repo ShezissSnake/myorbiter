@@ -145,7 +145,8 @@ export interface ReadyToList {
   underSplit: string;
   /**
    * The platinum of Worth selling, in the kinds ticked, that Sell spares wouldn't list as it is set:
-   * never sold, within a number to keep, a sort of mod or arcane left out, arcanes still to fuse.
+   * never sold, within a number to keep, a sort of mod or arcane left out, a prime part close to its
+   * ducats, maxed arcanes still to fuse.
    * With it, and what the minimum leaves out, the lines add up to the selling pages' Worth selling.
    */
   kept: number;
@@ -175,8 +176,9 @@ export function readyToList({ model, worth, targets, spares, minimums, advice, i
     const cat = it ? catOfItem(model, it) : catOfTarget(t);
     return { min: it ? minimumForItem(minimums, model, it) : minimumFor(minimums, cat), own: !!cat && minimums.minByCategory?.[cat] != null };
   };
-  // Never sold is known by warframe.market's item list; until it is read, by the names saved with it.
-  const never = new Set(index ? [] : spares.neverSell.map((x) => x.name));
+  // The targets hold what is never sold by warframe.market's item list, which is empty until it is
+  // read (or can't be): by the names saved with the never-sell list too, then.
+  const never = new Set(spares.neverSell.map((x) => x.name));
   const going = targets.filter((t) => !t.hold && !t.noNew && !never.has(t.name));
   const ticked = worth.filter((x) => listsWorthKind(spares, x.kind));
   const own = asSellSparesLists(ticked, going, model, advice.minPlat);
