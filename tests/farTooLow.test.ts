@@ -4,7 +4,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { buildModel } from "../src/lib/core/model";
-import { FAR_TOO_LOW_PLAT, FAR_TOO_LOW_SHARE, farTooLow, goesFor, tooLowTitle, usualPrice, usualWords } from "../src/lib/core/farTooLow";
+import { FAR_TOO_LOW_PLAT, FAR_TOO_LOW_SHARE, farTooLow, followedAsks, goesFor, tooLowTitle, usualPrice, usualWords } from "../src/lib/core/farTooLow";
 import { plan, type BookOrder, type MarketItem, type MyOrder } from "../src/lib/core/market";
 import { unchangedWhy } from "../src/lib/core/willSet";
 import type { Bundle } from "../src/lib/core/types";
@@ -102,15 +102,43 @@ test("one seller online: the price is marked, and Will set says No market price 
 
 test("one seller asking over twice the daily price sets nothing: the listing isn't at its value", () => {
   const rule = { floor: null, minShare: 0.5, reference: 85, drift: true };
+  const daily = { price: 85, from: "daily" } as const;
   const one = plan(mine(50), [seller(200)], me, rule);
   assert.deepEqual([one.reason, one.change], ["no-sellers", false], "the price stays as it is");
-  assert.equal(goesFor(one), null);
+  assert.equal(goesFor(one, daily), null);
   assert.equal(farTooLow(50, 85, one.competitor.lowest?.platinum), true);
   // Two of them: the listing is priced at what it goes for instead.
   const two = plan(mine(50), [seller(200), seller(210)], me, rule);
-  assert.deepEqual([two.target, goesFor(two)], [85, 85]);
-  assert.equal(goesFor(plan(mine(50), [seller(100), seller(110)], me, rule)), null, "sellers near it are followed");
+  assert.deepEqual([two.target, goesFor(two, daily)], [85, 85]);
+  assert.equal(goesFor(plan(mine(50), [seller(100), seller(110)], me, rule), daily), null, "sellers near it are followed");
 });
+
+// Two online ask 30p and 31p while five who are offline ask 4p, and it's listed at 4p: repricing goes
+// by the 4p, but that is only what is asked.
+for (const [from, m, subtype, reference] of [["none", fresh, "radiant", null], ["old", old, "intact", 20]] as const) {
+  test(`a relic whose sold price is ${from === "none" ? "missing" : "out of date"}: sellers' asks are named as asks, never as what it goes for, nor in green`, () => {
+    const of = (platinum: number, status: string): BookOrder => { const s = seller(platinum); return { ...s, subtype, user: { ...s.user, status } }; };
+    const book = [of(30, "ingame"), of(31, "ingame"), ...[4, 4, 4, 4, 4].map((x) => of(x, "offline"))];
+    const planned = (price: number, floor: number | null = null) =>
+      plan({ ...mine(price), itemId: "r", subtype }, book, me, { floor, minShare: 0.5, reference, referenceOld: from === "old", capByAsks: true, drift: true });
+    const p = planned(4);
+    const u = usualPrice(m, relic, at(null, subtype), p.competitor.askLevel, NOW);
+    assert.deepEqual([u, p.change, p.competitor.askLevel], [{ price: null, from }, false, 4]);
+    assert.equal(goesFor(p, u), null, "not what it goes for");
+    assert.equal(followedAsks(p, u), 4);
+    const why = unchangedWhy(p, 4, followedAsks(p, u));
+    assert.deepEqual([why.word, why.known], ["follows asks", false]);
+    assert.match(why.title, /No up-to-date sold price.*sellers on the site ask \(~4p, in game or not\).*30p and up/);
+    // The other reasons to leave a price keep their words, not in green either.
+    const floored = planned(20, 20);
+    assert.deepEqual([floored.reason, unchangedWhy(floored, 20, followedAsks(floored, u)).word, unchangedWhy(floored, 20, followedAsks(floored, u)).known], ["floor", "on its floor", false]);
+    // A price it would change goes by the asks too.
+    assert.deepEqual([planned(12).target, planned(12).reason, followedAsks(planned(12), u)], [4, "median", 4]);
+    // Known, the figure is what it goes for.
+    const sold = { price: 4, from: "sold" } as const;
+    assert.deepEqual([goesFor(p, sold), followedAsks(p, sold)], [4, null]);
+  });
+}
 
 test("the row says what the price is, or that it isn't known", () => {
   const words = (m: typeof fresh, it: MarketItem, o: ReturnType<typeof at>, asks: number | null = null) => usualWords(usualPrice(m, it, o, asks, NOW), m, it);
@@ -139,5 +167,7 @@ test("Orders marks and counts by that one rule, over the listings buyers see", (
   assert.match(orders, /const tooLow = \$derived\(new Set\(orders\.filter\(\(o\) => isShown\(o\) && farTooLow\(/);
   assert.match(orders, /tooLow\.has\(o\.id\)/, "a row's mark");
   assert.match(orders, /\{#if tooLow\.size\}/, "the count under Undercut");
+  assert.match(orders, /\{#if !\(p && goesFor\(p, usual\) != null\)\}/, "the unknown price's words stay unless the line above says what it goes for");
+  assert.doesNotMatch(orders, /goesFor\(p\)/, "never asked without the usual price");
   assert.match(orders, /class:ok=\{u\.known\}/, "green only where the price is known");
 });

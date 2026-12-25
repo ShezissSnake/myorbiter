@@ -48,18 +48,33 @@ export function usualPrice(m: Model, it: MarketItem, o: Pick<MyOrder, "rank" | "
   return known(askLevel) && askLevel < price ? { price: askLevel, from: "asks" } : { price, from: "sold" };
 }
 
+type Figures = Pick<Plan, "competitor" | "value" | "referenceOld" | "askedValue">;
+
 /**
- * What it really goes for, when every seller online or in game asks more than twice that (the
- * listing follows it instead): judged by the cheapest of them, as plan() judges it. Never from a
+ * The figure a listing follows when every seller online or in game asks more than twice that (the
+ * sellers aren't matched then): judged by the cheapest of them, as plan() judges it. Never from a
  * daily price too old to set the price (Plan.referenceOld): then only from what stood in for it
  * (a relic's ask level, Plan.askedValue), else the listing follows the sellers.
  */
-export function goesFor(p: Pick<Plan, "competitor" | "value" | "referenceOld" | "askedValue">): number | null {
+function overAskedFigure(p: Figures): number | null {
   // Fewer than two sellers online: no market price, and the listing's price stays as it is (plan's "no-sellers").
   if (p.competitor.price == null) return null;
   const cheapest = p.competitor.lowest?.platinum ?? p.competitor.price;
   const ref = p.referenceOld ? (p.askedValue ?? null) : p.value;
   return cheapest != null && ref != null && overAsked(cheapest, ref) != null ? Math.round(ref * 10) / 10 : null;
+}
+
+/** That figure, when it is what the item goes for: its usual price `u` is known. */
+export function goesFor(p: Figures, u: Usual | null | undefined): number | null {
+  return u?.price != null ? overAskedFigure(p) : null;
+}
+
+/**
+ * That figure, when the usual price `u` isn't known: a relic with no sold price, or one too old,
+ * follows what sellers on the site ask. That says nothing of what it goes for.
+ */
+export function followedAsks(p: Figures, u: Usual | null | undefined): number | null {
+  return u?.price != null ? null : overAskedFigure(p);
 }
 
 const plat = (v: number) => `${Math.round(v * 10) / 10}p`;
