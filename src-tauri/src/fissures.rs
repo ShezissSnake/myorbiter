@@ -4,7 +4,8 @@
 //! Found"), and Home then showed no fissures at all. The game's file names nodes and mission types
 //! by their internal ids ("SolNode125", "MT_DEFENSE"); WFCD's node and mission-type tables turn
 //! those into what the API would have said, so the page can't tell the difference. The tables are
-//! kept a week in MyOrbiter's config folder.
+//! kept a week in MyOrbiter's config folder; a place or mission they lack has the two that name
+//! those read again sooner (`name_places`, which the API's answers go through too).
 use serde_json::{json, Map, Value};
 use std::fs;
 use std::path::Path;
@@ -19,6 +20,8 @@ const SORTIES: &str = "https://raw.githubusercontent.com/WFCD/warframe-worldstat
 const LANGUAGES: &str = "https://raw.githubusercontent.com/WFCD/warframe-worldstate-data/master/data/languages.json";
 const TABLES: &str = "worldstate-tables.json";
 const TABLES_FRESH: u64 = 7 * 24 * 3600;
+/// How long a name the kept tables lack waits before they are read for it again.
+const MISSING_AGAIN: u64 = 3 * 3600;
 
 /// The tables and the worldstate itself, each given up after 20 s.
 fn get(url: &str) -> Result<Value, String> {
@@ -72,8 +75,109 @@ fn tables_with(dir: &Path, get: impl Fn(&str) -> Result<Value, String>) -> Resul
             let _ = crate::write_atomic(&path, &serde_json::to_vec(&c).unwrap_or_default(), false);
             Ok(c)
         }
-        (Err(e), _) | (_, Err(e)) => cached.ok_or(e),
+        // A file with no places in it (`name_places` notes there when it asked) is no copy.
+        (Err(e), _) | (_, Err(e)) => cached.filter(|c| c["nodes"].is_object()).ok_or(e),
     }
+}
+
+/// Puts names in place of the game's ids for places, missions and factions in the fissures, alerts,
+/// invasions, events, Sortie and Archon Hunt, whichever source they came from: the API too answers
+/// with the id ("TauNode156", "Convoy_defense") for what its own tables lack. From the kept tables;
+/// for a name they lack, WFCD's two are read again, at most once in `MISSING_AGAIN`. What still has
+/// no name is said in plain words.
+pub fn name_places(dir: Option<&Path>, out: &mut Map<String, Value>) {
+    name_places_with(dir, out, now(), get)
+}
+
+/// `name_places` at `now`, with `get` for each download.
+fn name_places_with(dir: Option<&Path>, out: &mut Map<String, Value>, now: u64, get: impl Fn(&str) -> Result<Value, String>) {
+    if let Some(dir) = dir.filter(|_| put_names(out, &Value::Null, false)) {
+        let path = dir.join(TABLES);
+        let mut t: Value = fs::read(&path).ok().and_then(|b| serde_json::from_slice(&b).ok()).filter(Value::is_object).unwrap_or_else(|| json!({}));
+        let within = |k: &str| fresh(t[k].as_u64().unwrap_or(0), now, MISSING_AGAIN);
+        if put_names(out, &t, false) && !within("at") && !within("asked") {
+            // Noted whether or not they answer: a download that fails isn't tried on every read.
+            t["asked"] = json!(now);
+            if let (Ok(nodes), Ok(missions)) = (get(NODES), get(MISSIONS)) {
+                if named(&nodes) && named(&missions) {
+                    t["nodes"] = nodes;
+                    t["missions"] = missions;
+                }
+            }
+            let _ = fs::create_dir_all(dir);
+            let _ = crate::write_atomic(&path, &serde_json::to_vec(&t).unwrap_or_default(), false);
+            put_names(out, &t, false);
+        }
+    }
+    put_names(out, &Value::Null, true);
+}
+
+/// One of the game's own ids rather than a name: "TauNode156", "MercuryHUB", "MT_DEFENSE",
+/// "/Lotus/Types/Keys/…". Names are words; those of one word have no digit or capital inside.
+fn is_id(s: &str) -> bool {
+    let inner = s.as_bytes().windows(2).any(|w| w[0].is_ascii_lowercase() && w[1].is_ascii_uppercase());
+    !s.contains(char::is_whitespace) && (s.contains(['/', '_']) || s.bytes().all(|b| b.is_ascii_alphanumeric()) && (inner || s.bytes().any(|b| b.is_ascii_digit())))
+}
+
+/// Names from the tables `t` for every id `name_places` covers; with `last`, plain words for those
+/// `t` lacks. Whether a place or mission is without a name in `t`.
+fn put_names(out: &mut Map<String, Value>, t: &Value, last: bool) -> bool {
+    let mut lacking = false;
+    let lists = [("fissures", ""), ("alerts", ""), ("invasions", ""), ("events", ""), ("sortie", "/variants"), ("sortie", "/missions"), ("archonHunt", "/missions")];
+    for (part, at) in lists {
+        for x in out.get_mut(part).and_then(|p| p.pointer_mut(at)).and_then(Value::as_array_mut).into_iter().flatten() {
+            let x = if part == "alerts" { x.get_mut("mission") } else { Some(x) };
+            let Some(x) = x.and_then(Value::as_object_mut) else { continue };
+            lacking |= put_names_in(x, t, last);
+            for side in ["attacker", "defender"] {
+                if let Some(s) = x.get_mut(side).and_then(Value::as_object_mut) {
+                    lacking |= put_names_in(s, t, last);
+                }
+            }
+        }
+    }
+    lacking
+}
+
+/// `put_names` for one mission: its place, what is done there and who is fought.
+fn put_names_in(x: &mut Map<String, Value>, t: &Value, last: bool) -> bool {
+    let id = |v: Option<&Value>| v.and_then(Value::as_str).filter(|s| is_id(s)).map(str::to_string);
+    let name = |v: &Value| v.as_str().filter(|s| !is_id(s)).map(str::to_string);
+    let mut lacking = false;
+    if let Some(node) = id(x.get("node")) {
+        let known = name(&t["nodes"][&node]["value"]);
+        // The API gives the place's id for its enemy as well; the game's file has no enemy for it.
+        if (known.is_some() || last) && x.get("enemy").and_then(Value::as_str).is_some_and(|e| e.is_empty() || e == node) {
+            x.insert("enemy".into(), json!(name(&t["nodes"][&node]["enemy"]).unwrap_or_default()));
+        }
+        lacking |= known.is_none();
+        if let Some(n) = known.or(last.then(|| "New place".into())) {
+            x.insert("node".into(), json!(n));
+        }
+    }
+    for field in ["missionType", "type"] {
+        let Some(key) = id(x.get(field)) else { continue };
+        // "MT_CONVOY_DEFENSE", which the API writes "Convoy_defense"; without either, the place's id.
+        let words = key.strip_prefix("MT_").unwrap_or(&key).replace('_', " ").to_lowercase();
+        let mission = key.contains('_');
+        let known = if mission { name(&t["missions"][format!("MT_{}", words.replace(' ', "_").to_uppercase())]["value"]) } else { name(&t["nodes"][&key]["type"]) };
+        lacking |= known.is_none();
+        if let Some(n) = known.or(last.then(|| if mission { capital(&words) } else { "Unknown".into() })) {
+            x.insert(field.into(), json!(n));
+        }
+    }
+    // WFCD's faction names aren't among the tables read here: the key in words ("FC_NEW_FOE").
+    if let Some(key) = x.get("faction").and_then(Value::as_str).and_then(|f| f.strip_prefix("FC_")) {
+        let words: Vec<String> = key.to_lowercase().split('_').map(capital).collect();
+        x.insert("faction".into(), json!(words.join(" ")));
+    }
+    lacking
+}
+
+/// "convoy defense" → "Convoy defense".
+fn capital(words: &str) -> String {
+    let mut c = words.chars();
+    c.next().map_or_else(String::new, |f| f.to_uppercase().chain(c).collect())
 }
 
 /// A WFCD table keyed by id (`solNodes.json`, `missionTypes.json`): an object with at least one
@@ -150,7 +254,8 @@ pub fn parse(ws: &Value, nodes: &Value, missions: &Value) -> Vec<Value> {
             let (tier, num) = TIERS.iter().find(|(k, _, _)| *k == tier_key).map_or((tier_key, 0), |(_, t, n)| (*t, *n));
             let (Some(node_id), Some(expiry)) = (m["Node"].as_str(), millis(&m["Expiry"])) else { continue };
             let node = &nodes[node_id];
-            let mission = m["MissionType"].as_str().and_then(|t| missions[t]["value"].as_str()).or_else(|| node["type"].as_str()).unwrap_or("Unknown");
+            // What the tables lack keeps the game's id, for `name_places` to look up or put in words.
+            let mission = m["MissionType"].as_str().map(|t| missions[t]["value"].as_str().unwrap_or(t)).or_else(|| node["type"].as_str()).unwrap_or(node_id);
             let id = m["_id"]["$oid"].as_str().or_else(|| m["_id"]["$id"].as_str()).map(str::to_string).unwrap_or_else(|| format!("{node_id}{expiry}"));
             let mut f = Map::new();
             f.insert("id".into(), json!(id));
@@ -1014,5 +1119,148 @@ mod tests {
         tables_with(&dir, downloads(&[], &asked)).unwrap();
         assert!(asked.borrow().is_empty(), "{:?}", asked.borrow());
         let _ = fs::remove_dir_all(dir);
+    }
+
+    /// One of everything that names a place, as each source gives what its tables lack: the API the
+    /// bare id (for the enemy too) and the mission's key without "MT_", the game's file the key.
+    fn at_a_new_place() -> Map<String, Value> {
+        json!({
+            "fissures": [
+                { "id": "api", "node": "NewNode1", "missionType": "Convoy_defense", "enemy": "NewNode1" },
+                { "id": "game", "node": "NewNode1", "missionType": "MT_CONVOY_DEFENSE", "enemy": "" },
+                { "id": "storm", "node": "NewNode1", "missionType": "NewNode1", "enemy": "NewNode1", "isStorm": true }
+            ],
+            "alerts": [{ "id": "a", "mission": { "node": "NewNode1", "type": "Convoy_defense", "faction": "FC_NEW_FOE" } }],
+            "invasions": [{ "id": "i", "node": "NewNode1", "attacker": { "faction": "FC_NEW_FOE" }, "defender": { "faction": "Corpus" } }],
+            "events": [{ "id": "e", "node": "NewNode1" }, { "id": "nowhere" }],
+            "sortie": { "variants": [{ "node": "NewNode1", "missionType": "MT_CONVOY_DEFENSE" }], "missions": [] },
+            "archonHunt": { "missions": [{ "node": "NewNode1", "type": "Convoy_defense" }] }
+        }).as_object().cloned().unwrap()
+    }
+
+    /// `at_a_new_place` once named: the place, the mission, a storm's mission, and the enemy.
+    fn all_named(place: &str, mission: &str, storm: &str, enemy: &str) -> Value {
+        json!({
+            "fissures": [
+                { "id": "api", "node": place, "missionType": mission, "enemy": enemy },
+                { "id": "game", "node": place, "missionType": mission, "enemy": enemy },
+                { "id": "storm", "node": place, "missionType": storm, "enemy": enemy, "isStorm": true }
+            ],
+            "alerts": [{ "id": "a", "mission": { "node": place, "type": mission, "faction": "New Foe" } }],
+            "invasions": [{ "id": "i", "node": place, "attacker": { "faction": "New Foe" }, "defender": { "faction": "Corpus" } }],
+            "events": [{ "id": "e", "node": place }, { "id": "nowhere" }],
+            "sortie": { "variants": [{ "node": place, "missionType": mission }], "missions": [] },
+            "archonHunt": { "missions": [{ "node": place, "type": mission }] }
+        })
+    }
+
+    /// The two tables that name places and missions, with the new ones in them; counts the requests.
+    fn caught_up<'a>(asked: &'a std::cell::RefCell<Vec<String>>) -> impl Fn(&str) -> Result<Value, String> + 'a {
+        move |url: &str| {
+            asked.borrow_mut().push(url.to_string());
+            Ok(match url {
+                NODES => json!({ "NewNode1": { "value": "Example Reach (Newworld)", "enemy": "New Folk", "type": "Convoy" } }),
+                MISSIONS => json!({ "MT_CONVOY_DEFENSE": { "value": "Convoy" } }),
+                _ => panic!("only the two tables that name places and missions: {url}"),
+            })
+        }
+    }
+
+    #[test]
+    fn a_new_place_is_said_in_plain_words_until_its_name_is_known() {
+        let mut out = at_a_new_place();
+        name_places_with(None, &mut out, now(), |u| panic!("nowhere to keep it, so not asked: {u}"));
+        assert_eq!(Value::Object(out), all_named("New place", "Convoy defense", "Unknown", ""));
+    }
+
+    #[test]
+    fn a_name_the_kept_tables_lack_has_them_read_again_at_once_and_then_seldom() {
+        let dir = scratch("new-place");
+        let asked = std::cell::RefCell::new(Vec::new());
+        let at = now();
+        let mut kept = old_copy();
+        // Two days old: good for five more, but without the new place.
+        kept["at"] = json!(at - 2 * 24 * 3600);
+        let put = |c: &Value| fs::write(dir.join(TABLES), serde_json::to_vec(c).unwrap()).unwrap();
+        let run = |when: u64, get: &dyn Fn(&str) -> Result<Value, String>| {
+            let mut out = at_a_new_place();
+            name_places_with(Some(&dir), &mut out, when, get);
+            Value::Object(out)
+        };
+        let named = all_named("Example Reach (Newworld)", "Convoy", "Convoy", "New Folk");
+        let plain = all_named("New place", "Convoy defense", "Unknown", "");
+        put(&kept);
+        assert_eq!(run(at, &caught_up(&asked)), named);
+        assert_eq!(*asked.borrow(), [NODES, MISSIONS]);
+        let saved: Value = serde_json::from_slice(&fs::read(dir.join(TABLES)).unwrap()).unwrap();
+        assert_eq!((&saved["at"], &saved["sorties"], &saved["jobs"], &saved["names"]), (&kept["at"], &kept["sorties"], &kept["jobs"], &kept["names"]), "the other parts keep their own week");
+        // Known now: no more requests, however late.
+        assert_eq!(run(at + 30 * 24 * 3600, &|u| panic!("asked {u}")), named);
+
+        // Still not in the tables, or the download failing: one try, then none for three hours.
+        let fails = downloads(&[NODES, MISSIONS], &asked);
+        let lacks = downloads(&[], &asked);
+        for get in [&fails as &dyn Fn(&str) -> Result<Value, String>, &lacks] {
+            for copy in [Some(&kept), None] {
+                match copy {
+                    Some(c) => put(c),
+                    None => fs::remove_file(dir.join(TABLES)).unwrap(),
+                }
+                asked.borrow_mut().clear();
+                for minutes in [0, 5, 10, 179] {
+                    assert_eq!(run(at + minutes * 60, get), plain);
+                }
+                assert!(asked.borrow().len() <= 2, "{:?}", asked.borrow());
+                assert_eq!(run(at + 3 * 3600, &caught_up(&asked)), named, "three hours on they are read again");
+            }
+        }
+
+        // Tables read an hour ago have what there is to know.
+        kept["at"] = json!(at - 3600);
+        put(&kept);
+        assert_eq!(run(at, &|u| panic!("asked {u}")), plain);
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    /// The note of a failed try, alone in the file, is not taken for tables.
+    #[test]
+    fn a_failed_try_leaves_no_tables_behind() {
+        let dir = scratch("only-asked");
+        let asked = std::cell::RefCell::new(Vec::new());
+        let failing = || downloads(&[NODES, MISSIONS], &asked);
+        name_places_with(Some(&dir), &mut at_a_new_place(), now(), failing());
+        assert!(tables_with(&dir, failing()).is_err());
+        assert_eq!(tables_with(&dir, downloads(&[], &asked)).unwrap()["nodes"]["SolNode1"]["value"], "Fresh Node (Mercury)");
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    /// Fissures and the Sortie as read from the game's own file, end to end.
+    #[test]
+    fn the_games_file_with_a_place_the_tables_lack() {
+        let ws = json!({
+            "ActiveMissions": [{ "_id": { "$oid": "f" }, "Expiry": at(NOON + HOUR), "Node": "NewNode1", "MissionType": "MT_CONVOY_DEFENSE", "Modifier": "VoidT1" }],
+            "VoidStorms": [{ "_id": { "$oid": "s" }, "Expiry": at(NOON + HOUR), "Node": "NewNode1", "ActiveMissionTier": "VoidT1" }],
+            "Sorties": [{ "Expiry": at(NOON + HOUR), "Boss": "", "Variants": [{ "missionType": "MT_CONVOY_DEFENSE", "node": "NewNode1" }] }]
+        });
+        let mut out = read(&ws, &made_up_tables(), NOON);
+        name_places_with(None, &mut out, now(), |u| panic!("asked {u}"));
+        let said = |x: &Value| (x["node"].as_str().map(str::to_string), x["missionType"].as_str().map(str::to_string));
+        let new = |mission: &str| (Some("New place".to_string()), Some(mission.to_string()));
+        assert_eq!((said(&out["fissures"][0]), said(&out["fissures"][1]), said(&out["sortie"]["variants"][0])), (new("Convoy defense"), new("Unknown"), new("Convoy defense")));
+    }
+
+    /// A world with its names in: nothing in it is taken for an id, and nothing is asked.
+    #[test]
+    fn names_are_left_as_they_are() {
+        let world = all_named("Kasio's Rest (Neptune Proxima)", "Mobile Defense", "Skirmish", "Corpus");
+        let mut out = world.as_object().cloned().unwrap();
+        name_places_with(Some(Path::new("/nonexistent")), &mut out, now(), |u| panic!("asked {u}"));
+        assert_eq!(Value::Object(out), world);
+        for name in ["Miranda", "Earth", "V Prime (Venus)", "Kasio's Rest (Neptune Proxima)", "Hive", "None", ""] {
+            assert!(!is_id(name), "{name}");
+        }
+        for id in ["TauNode156", "MercuryHUB", "ClanNode0", "MT_DEFENSE", "Convoy_defense", "/Lotus/Types/Keys/ExampleKey"] {
+            assert!(is_id(id), "{id}");
+        }
     }
 }

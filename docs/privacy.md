@@ -292,7 +292,9 @@ web requests; its status connection sends no User-Agent.
   Archon Hunt or bounties, MyOrbiter reads the game's own world state (`api.warframe.com`, then
   `content.warframe.com`) and WFCD's tables that name its places (four files on
   `raw.githubusercontent.com`, kept a week; a copy that lacks the Sortie's bosses, the bounties'
-  names or the other items' names is read again at the next use). Invasions, Darvo, Nightwave, the
+  names or the other items' names is read again at the next use). Whichever answered, a place or
+  mission that comes without a name (new in the game) has the two of those tables that name places
+  and missions read again, at most once every 3 hours while a name is missing. Invasions, Darvo, Nightwave, the
   Circuit and events are filled in from the same file then; one of them missing alone is no reason
   to ask for it.
 - **Drop tables**: `drops.warframestat.us` is asked whether they changed at start and every 3 hours,
