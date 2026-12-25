@@ -66,7 +66,7 @@ function full(now = Date.now()): Settings {
       tradesSeen: ["t1"],
       tradesTold: ["t1"],
       rivenSold: [{ trade: "t1", riven: "Braton Crita-hexacan", rank: 0, at: 1_700_000_000_000, partner: "Tenno_Alpha", auctions: ["a1"], state: "told", why: "Mark sales sold from the game is off" }],
-      soldOut: [{ key: "o1|1700000000000|1", id: "o1", item: "Example Alpha", rank: 0, quantity: 1, platinum: 20, at: 1_700_000_000_000, answer: "refused", why: "Example refusal", others: true }],
+      soldOut: [{ key: "o1|1700000000000|1", id: "o1", item: "Example Alpha", rank: 0, quantity: 1, platinum: 20, at: 1_700_000_000_000 }],
       soldWaiting: [{ key: "o2", id: "o2", item: "Example Bravo", rank: null, quantity: 2, platinum: 15, at: 1_700_000_000_000 }],
       trades: [{ key: "t1", at: 1_700_000_000_000, partner: "Tenno_Alpha", offered: [{ name: "Example Alpha", rank: 0, count: 1 }], received: [], platOut: 0, platIn: 20 }],
       buyAlerts: [{ name: "Example Bravo", rank: null, subtype: null, maxPrice: 15, at: 1_700_000_000_000 }],
@@ -205,21 +205,6 @@ test("a full, valid settings file loads as itself, and saved and loaded again it
   await flushSettings();
   const again = await loadSettings();
   assert.deepEqual(json(again), json(file));
-});
-
-test("a kept Sold's `others`: one without it loads as it was, only `true` is taken, and a field this version doesn't know is dropped, the record kept, as an older version does with `others`", async () => {
-  const load = async (soldOut: unknown[]) => {
-    const file = full();
-    stored.clear();
-    await saveSettings({ ...file, market: { ...file.market, soldOut: soldOut as Settings["market"]["soldOut"] } });
-    await flushSettings();
-    return json((await loadSettings()).market.soldOut);
-  };
-  const { others, ...without } = full().market.soldOut![0];
-  assert.equal(others, true);
-  assert.deepEqual(await load([without]), [without]);
-  assert.deepEqual(await load([{ ...without, others: "yes" }]), [without]);
-  assert.deepEqual(await load([{ ...without, others: true, exampleLater: true }]), [{ ...without, others: true }]);
 });
 
 test("a new install's unsettled update settings load as themselves too", async () => {

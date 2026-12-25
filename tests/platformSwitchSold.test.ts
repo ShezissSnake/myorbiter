@@ -40,7 +40,7 @@ const harness = `<script module lang="ts">
   import type { MyOrder } from "${src("core/market")}";
   import { mkt } from "${src("marketStore.svelte")}";
   import { copiesLeftToSend, markTradeSale, readAnswers, soldAfterUnmarked, soldChecked, soldQuestion, tradesMarked, type SoldListing } from "${src("core/soldMarks")}";
-  import { othersLogged, soldAnswered, soldFailure, soldSettled, soldStayed, soldWaitOver, withOthers, withSoldOut, withSoldWaiting } from "${src("core/soldOut")}";
+  import { soldAnswered, soldFailure, soldSettled, soldStayed, soldWaitOver, withSoldOut, withSoldWaiting } from "${src("core/soldOut")}";
   import { SoldWaits, sendRecorded } from "${src("soldWait.svelte")}";
   import { RowWork, soldOnRow, type RowWords } from "${src("rowWork.svelte")}";
   import { errorText } from "${src("core/errorText")}";
@@ -361,7 +361,7 @@ test("a sculpture's Sold is logged with whether it had stars in", async () => {
 /** What the next start would say, in full. */
 const told = () => {
   flush();
-  return soldToTell(orders.settings.soldOut ?? [], orders.settings.soldWaiting ?? [], orders.settings.sales).map((w) => w.body);
+  return soldToTell(orders.settings.soldOut ?? [], orders.settings.soldWaiting ?? []).map((w) => w.body);
 };
 /** What the next start would tell, by its answer and copies. */
 const kept = () => (orders.settings.soldOut ?? []).map((r) => [r.answer, r.quantity]);
@@ -453,8 +453,6 @@ interface Failed {
   /** "That sale". */
   trade: boolean;
   unclear: boolean;
-  /** A sale logged since its click, or a trade's marking unanswered then. */
-  others: boolean;
 }
 class Story {
   kept: Failed[] = [];
@@ -462,11 +460,9 @@ class Story {
   waiting = 0;
   /** The failure the row still offers Try again for. */
   last: Failed | null = null;
-  others = () => this.kept.forEach((f) => (f.others = true));
   /** `n` copies marked by a Sold or "That sale": lets go of the failures of as many or fewer. */
   marked(n: number) {
     this.kept = this.kept.filter((f) => f.n > n);
-    this.others();
   }
 }
 const copiesSent = () => Number(site.sent.at(-1)!.split(" ").at(-1));
@@ -504,7 +500,6 @@ async function trade(s: Story, marks: boolean) {
   assert.equal(!!(await mkt.sold(mkt.orders[0], 1, { quiet: true })), marks);
   answer(marks);
   if (!marks) s.waiting++;
-  s.others();
 }
 /** A Sold of 2 clicked while a trade's marking of 1 copy is on its way, answered `when`; the Sold is refused. */
 async function during(s: Story, when: "wait" | "out" | "after") {
@@ -539,12 +534,11 @@ async function during(s: Story, when: "wait" | "out" | "after") {
   if (when === "after") await answered();
   assert.equal(site.sent.length, before + 2);
   market.close = close;
-  s.others();
-  s.kept.push((s.last = { n, trade: false, unclear: false, others: true }));
+  s.kept.push((s.last = { n, trade: false, unclear: false }));
 }
 async function refused(s: Story, n: number) {
   await clicked(n, REFUSED);
-  s.kept.push((s.last = { n: copiesSent(), trade: false, unclear: false, others: false }));
+  s.kept.push((s.last = { n: copiesSent(), trade: false, unclear: false }));
 }
 async function sold(s: Story, n: number) {
   await clicked(n, "");
@@ -556,7 +550,7 @@ async function badGateway(s: Story, n: number) {
   await clicked(n, SERVER_ERROR);
   await mkt.refresh();
   await eventually(() => orders.rowWork.doubt.p1?.stage === "gone", "its copies shown gone");
-  s.kept.push({ n: copiesSent(), trade: false, unclear: true, others: false });
+  s.kept.push({ n: copiesSent(), trade: false, unclear: true });
   s.last = null;
 }
 async function thatSale(s: Story, why: string) {
@@ -567,7 +561,7 @@ async function thatSale(s: Story, why: string) {
   orders.sendTradeSale(mkt.orders[0], n);
   await eventually(() => site.sent.length > before && state("p1") === (why ? "failed" : "done"), "that sale answered");
   s.last = null;
-  if (why) s.kept.push({ n, trade: true, unclear: false, others: false });
+  if (why) s.kept.push({ n, trade: true, unclear: false });
   else {
     s.waiting = 0;
     s.marked(n);
@@ -609,7 +603,6 @@ const STEPS: Step[] = [
     orders.rowWork.doubt.p1.log();
     await eventually(() => !orders.rowWork.doubt.p1 && !orders.rowWork.busy("p1"), "logged");
     s.kept.pop();
-    s.others();
   }],
   ["a trade marked", (s) => trade(s, true)],
   ["that sale", (s) => thatSale(s, ""), (s) => s.waiting > 0],
@@ -617,7 +610,7 @@ const STEPS: Step[] = [
   ["Try again refused", (s) => tryAgain(s, REFUSED), (s) => !!s.last],
 ];
 
-/** What the notice may and may not say, by what is so. */
+/** Every failure kept is told, once, in words no other sale changes. */
 function rightlyTold(s: Story, order: string) {
   const all = told();
   const what = `${order}: ${all.join(" | ") || "nothing told"}`;
@@ -629,20 +622,15 @@ function rightlyTold(s: Story, order: string) {
   assert.deepEqual([...said.matchAll(/(\d+) sold on warframe\.market/g)].map((m) => Number(m[1])), s.kept.map((f) => f.n), what);
   assert.equal(times(/warframe\.market refused to mark/g), s.kept.filter((f) => !f.unclear).length, what);
   assert.equal(times(/It may or may not have gone through/g), s.kept.filter((f) => f.unclear).length, what);
-  assert.equal(times(/The trade from the game logged its sale already/g), s.kept.filter((f) => f.trade).length, what);
-  assert.doesNotMatch(said, /after it|\d cop(y|ies)/, what);
-  if (s.kept.some((f) => f.others)) {
-    assert.doesNotMatch(said, /No sale was logged|if it sold|mark it sold|marking it sold again/, what);
-    assert.match(said, /Other sales of this item (have|may have) been logged around the same time, and (this one|any of these) may be among them\. .*look at Sales and at the listing on Orders before marking more sold\.$/, what);
-  } else {
-    assert.doesNotMatch(said, /Other sales/, what);
-    assert.equal(times(/No sale was logged/g), s.kept.filter((f) => !f.trade).length, what);
-    if (s.kept.length > 1) assert.doesNotMatch(said, /if it sold, mark it sold/, what);
-  }
+  assert.equal(times(/This Sold logged no sale itself\./g), s.kept.filter((f) => !f.trade).length, what);
+  assert.equal(times(/This Sold logged no sale itself: the trade from the game logged it already\./g), s.kept.filter((f) => f.trade).length, what);
+  assert.equal(times(/These may be one sale clicked again\./g), s.kept.length > 1 ? 1 : 0, what);
+  assert.doesNotMatch(said, /No sale was logged|if it sold|other sale|after it|\d cop(y|ies)/i, what);
+  assert.match(said, /MyOrbiter won't send it again by itself\. Look at Sales and at the listing on Orders before marking it sold again\.$/, what);
 }
 
 for (const first of [REFUSED_2, LOST_2, TRADE_IN_WAIT, TRADE_OUT, TRADE_AFTER, THAT_REFUSED])
-  test(`every order of three from "${first[0]}" while an update downloads: every failure not let go is told, and nothing false`, async () => {
+  test(`every order of three from "${first[0]}" while an update downloads: every failure not let go is told, once, in the same words`, async () => {
     let ran = 0;
     for (const second of STEPS)
       for (const third of STEPS) {
@@ -666,27 +654,14 @@ for (const first of [REFUSED_2, LOST_2, TRADE_IN_WAIT, TRADE_OUT, TRADE_AFTER, T
     assert.ok(ran >= 80, `${ran} orders ran to their end`);
   });
 
-test("a refused Sold, then a sale no listing is known for (logged by hand, a trade's with no sure match) or one deleted since: said too; another item's or an earlier one isn't", async () => {
-  const at = () => Date.now();
-  const cases: [string, () => void, boolean][] = [
-    ["by hand", () => (orders.settings.sales = [{ at: at(), item: "Example Item", rank: null, quantity: 2, platinum: 14 }]), true],
-    ["no sure match", () => (orders.settings.sales = [{ at: at(), item: "Example Item", rank: null, quantity: 2, platinum: 14, trade: "t", unmarked: { listing: null, count: 2, at: at() } }]), true],
-    ["deleted since", () => {
-      orders.settings.sales = [{ at: at(), item: "Example Item", rank: null, quantity: 1, platinum: 14 }];
-      flush();
-      orders.settings.sales = [];
-    }, true],
-    ["another item's", () => (orders.settings.sales = [{ at: at(), item: "Example Other", rank: null, quantity: 2, platinum: 14 }]), false],
-    ["an earlier one", () => (orders.settings.sales = [{ at: at() - 60_000, item: "Example Item", rank: null, quantity: 2, platinum: 14 }]), false],
-  ];
+test("a refused Sold is told in the same words whatever is logged or deleted on Sales since", async () => {
   await downloading();
-  for (const [what, happens, others] of cases) {
-    orders.settings.soldOut = [];
-    orders.settings.sales = [];
-    await clicked(1, REFUSED);
-    happens();
-    assert.equal(told().length, 1, what);
-    assert.equal(/Other sales of this item have been logged/.test(told()[0]), others, what);
-    assert.equal(/No sale was logged\. .*if it sold, mark it sold on Orders/.test(told()[0]), !others, what);
+  await clicked(1, REFUSED);
+  const before = told();
+  assert.equal(before.length, 1);
+  const sale: Sale = { at: Date.now(), item: "Example Item", rank: null, quantity: 1, platinum: 14 };
+  for (const sales of [[sale], [{ ...sale, at: sale.at - 60_000 }], [{ ...sale, trade: "t", unmarked: { listing: null, count: 1, at: sale.at } }], [{ ...sale, item: "Example Other" }], []]) {
+    orders.settings.sales = sales;
+    assert.deepEqual(told(), before);
   }
 });

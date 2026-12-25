@@ -19,14 +19,13 @@
 // again by itself. If the window stays after all (an update that stopped: no longer on offer, the
 // save before the install, the install or the restart failed), a failure kept is let go
 // (`soldStayed`): its row shows it. So is one the player settles on its row meanwhile
-// (`soldSettled`), and one a later Sold of at least as many copies marked (`soldAnswered`).
-// Any other sale since, smaller or from a trade, lets go of nothing: which copies it was can't be
-// known, so only the words change (`others`). A listing's Solds are told in one notice.
+// (`soldSettled`), and one a later Sold of at least as many copies marked (`soldAnswered`). Any
+// other sale since lets go of nothing: which copies it was can't be known. So a notice says only
+// what is known of the Sold itself, true whatever was sold or logged since, and always sends the
+// player to Sales and the listing first. A listing's Solds are told in one notice.
 import { deferredUntil } from "./marketWait";
 import { DEFERRED_MS, SOLD_NOT_KEPT, SOLD_NOT_SIGNED_IN, SOLD_REFUSED, SOLD_REJECTED, SOLD_SERVER_ERROR, SOLD_SIGN_IN_REFUSED, SOLD_UNREACHABLE, SOLD_UNREAD, SOLD_WAIT_ASKED } from "./marketErrors";
 import { errorText } from "./errorText";
-import { mayBeSale } from "./sameSale";
-import type { Sale } from "../backend";
 
 export interface SoldOut {
   /** Tells this send from another of the same listing (a Try again). */
@@ -47,30 +46,6 @@ export interface SoldOut {
   answer?: SoldFailure;
   /** The reason that came with it, as said. */
   why?: string;
-  /**
-   * Another sale that may be this one was logged since the click, or a trade's marking was
-   * unanswered then (othersLogged). Kept once set, so a sale deleted from the log since still counts.
-   */
-  others?: true;
-}
-
-/**
- * Whether the log holds a sale that may be the one of a Sold on listing `r.id`, logged since
- * `since` (unix ms), or a trade's marking that was unanswered then: still pending, or answered
- * since. A sale logged on Orders or by hand names no listing, nor does a trade's with no sure
- * match: one of the same item and rank counts, and one whose rank the game's log didn't give.
- */
-export function othersLogged(sales: readonly Sale[], r: Pick<SoldOut, "id" | "item" | "rank">, since: number): boolean {
-  return sales.some((s) => {
-    if (!s.unmarked?.pending && Math.max(s.at, s.lowered?.at ?? 0, s.unmarked?.at ?? 0) < since) return false;
-    return s.lowered?.listing === r.id || s.unmarked?.listing === r.id || mayBeSale(r, { name: s.item, rank: s.rank ?? r.rank });
-  });
-}
-
-/** The records with `others` set on those another sale was logged since; the same list when none changes. */
-export function withOthers(list: SoldOut[], sales: readonly Sale[]): SoldOut[] {
-  const now = list.map((x) => (!x.others && othersLogged(sales, x, x.at) ? { ...x, others: true as const } : x));
-  return now.some((x, i) => x !== list[i]) ? now : list;
 }
 
 /**
@@ -121,7 +96,7 @@ export function soldOutOf(raw: unknown): SoldOut[] {
     const why = typeof x.why === "string" && x.why.trim() ? x.why.slice(0, 300) : undefined;
     // A reason without a known kind says no more than "unclear".
     const answer = FAILURES.includes(x.answer as SoldFailure) ? x.answer : why ? "unclear" : undefined;
-    out.push({ key: x.key.slice(0, 100), id: x.id.slice(0, 100), item: x.item.slice(0, 200), rank, quantity: x.quantity, platinum: x.platinum, at: x.at, ...(x.trade === true ? { trade: true as const } : {}), ...(answer ? { answer } : {}), ...(why ? { why } : {}), ...(x.others === true ? { others: true as const } : {}) });
+    out.push({ key: x.key.slice(0, 100), id: x.id.slice(0, 100), item: x.item.slice(0, 200), rank, quantity: x.quantity, platinum: x.platinum, at: x.at, ...(x.trade === true ? { trade: true as const } : {}), ...(answer ? { answer } : {}), ...(why ? { why } : {}) });
     if (out.length >= SOLD_OUT_MAX) break;
   }
   return out;
@@ -181,16 +156,10 @@ export function sentWhen(at: number, now = Date.now()): string {
   return d.toDateString() === new Date(now).toDateString() ? `at ${time}` : `on ${d.toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "short" })} at ${time}`;
 }
 
-/** The item as a notice names it. */
-const nameOf = (r: SoldOut) => `${r.item}${r.rank != null ? ` R${r.rank}` : ""}`;
-
-/** What a notice says of one Sold: what became of it, what is known of its sale in the log, and what to do. */
+/** What a notice says of one Sold: whether it is known to have failed, and what became of it. */
 interface SoldSaid {
-  /** Known not to be marked, nothing sent, or neither known. */
-  title: "not marked sold" | "nothing sent" | "maybe not marked sold";
+  failed: boolean;
   how: string;
-  log: string;
-  next: string;
 }
 
 /**
@@ -200,29 +169,23 @@ interface SoldSaid {
  * said, and nothing is sent now.
  */
 const waitingSaid = (r: SoldOut, now: number): SoldSaid => ({
-  title: "maybe not marked sold",
+  failed: false,
   how: `The Sold of ${r.quantity} on warframe.market (${r.platinum}p each), clicked ${sentWhen(r.at, now)}, was still inside its Undo when MyOrbiter last saved it. If MyOrbiter closed then, it wasn't sent. If saving your settings failed after that, it may have been sent.`,
-  log: "No sale was logged for this click.",
-  next: "Nothing was sent again: look at the listing on Orders before marking it sold again.",
 });
 
 /**
- * A send MyOrbiter didn't see through. Never more than is known: "not marked sold" only when it is
- * known not to have gone through, "warframe.market refused" only when it answered so.
+ * A send MyOrbiter didn't see through. Never more than is known: failed only when it is known not
+ * to have gone through, "warframe.market refused" only when it answered so.
  */
 function sentSaid(r: SoldOut, now: number): SoldSaid {
   const what = `${r.quantity} sold on warframe.market (${r.platinum}p each)`;
   const when = sentWhen(r.at, now);
-  const log = r.trade ? "The trade from the game logged its sale already." : "No sale was logged.";
   // A wait asked for is said as the clock shows it ("until 14:05"), not as the Rust side's milliseconds.
   const until = r.why ? deferredUntil(r.why) : null;
   const why = (r.why ?? "").replace(DEFERRED_MS, (m) => (until != null && Number(m) === until ? new Date(until).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" }) : m)).replace(/[.\s]+$/, "");
-  if (r.answer === "refused")
-    return { title: "not marked sold", how: `warframe.market refused to mark ${what}, sent ${when} while MyOrbiter was closing or updating: ${why}.`, log, next: "Nothing was sent again: if it sold, mark it sold on Orders." };
-  if (r.answer === "unsent")
-    return { title: "not marked sold", how: `The Sold of ${r.quantity} on warframe.market (${r.platinum}p each) ${when}, while MyOrbiter was closing or updating, didn't go through: ${why}.`, log, next: "Nothing was sent again: if it sold, mark it sold on Orders." };
-  if (r.answer === "gone")
-    return { title: "nothing sent", how: `The Sold of ${r.quantity} (${r.platinum}p each) ${when}, while MyOrbiter was closing or updating, wasn't sent: the listing was already gone from your listings (sold or removed).`, log, next: "Nothing was sent again: look at the listing on Orders and at Sales." };
+  if (r.answer === "refused") return { failed: true, how: `warframe.market refused to mark ${what}, sent ${when} while MyOrbiter was closing or updating: ${why}.` };
+  if (r.answer === "unsent") return { failed: true, how: `The Sold of ${r.quantity} on warframe.market (${r.platinum}p each) ${when}, while MyOrbiter was closing or updating, didn't go through: ${why}.` };
+  if (r.answer === "gone") return { failed: true, how: `The Sold of ${r.quantity} (${r.platinum}p each) ${when}, while MyOrbiter was closing or updating, wasn't sent: the listing was already gone from your listings (sold or removed).` };
   // A failure kept came while the window was still open, maybe minutes before an update's restart.
   const marking = `MyOrbiter ${r.answer === "unclear" ? "was closing or updating" : "closed"} while it was marking ${what}, sent ${when}`;
   // Said as it happened: an answer that came is never said not to have come, and a server's
@@ -241,36 +204,28 @@ function sentSaid(r: SoldOut, now: number): SoldSaid {
           : SOLD_UNREACHABLE.test(w)
             ? `${marking}, and warframe.market's answer didn't come through, or not in full (${why}).`
             : `${marking}, and what warframe.market made of it isn't known${why ? ` (${why})` : ""}.`;
-  return { title: "maybe not marked sold", how: `${how} It may or may not have gone through.`, log, next: "Nothing was sent again: look at the listing on Orders before marking it sold again." };
+  return { failed: false, how: `${how} It may or may not have gone through.` };
 }
 
 export interface SoldNotice {
   title: string;
   body: string;
+  /** The log line, which says the same. */
   line: string;
 }
 
 /**
- * One notice for a listing's Solds, oldest first: each with its copies, when and how it ended.
- * One alone, with no other sale since, is told with what to do. With another sale since (`others`)
- * the player may take that one for this: never "no sale was logged" then, nor to mark it sold, only
- * where to look first. Several Solds may be one sale clicked again: the same.
+ * One notice for a listing's Solds, oldest first: each with its copies, when and how it ended, and
+ * that it logged no sale itself. Nothing is said of other sales: this one may have been marked or
+ * logged another way since, so the end is always where to look first.
  */
 function listingNotice(told: { r: SoldOut; waiting: boolean }[], now: number): SoldNotice {
   const said = told.map(({ r, waiting }) => (waiting ? waitingSaid(r, now) : sentSaid(r, now)));
-  const many = said.length > 1;
-  const others = told.some(({ r }) => r.others);
-  // The least that is known of them all.
-  const known = (["maybe not marked sold", "not marked sold", "nothing sent"] as const).find((t) => said.some((s) => s.title === t))!;
-  const title = `${nameOf(told[told.length - 1].r)}: ${known}`;
-  const parts = said.map((s, i) => (others && !told[i].r.trade ? s.how : `${s.how} ${s.log}`));
-  if (many) parts.push("These may be one sale clicked again.");
-  if (others) {
-    // "That sale" alone: the sale found may be its own trade's, so no more than "may".
-    const sure = told.some(({ r }) => r.others && !r.trade);
-    parts.push(`Other sales of this item ${sure ? "have" : "may have"} been logged around the same time, and ${many ? "any of these" : "this one"} may be among them.`);
-  }
-  parts.push(others ? "Nothing was sent again: look at Sales and at the listing on Orders before marking more sold." : many ? "Nothing was sent again: look at the listing on Orders and at Sales before marking any of them sold." : said[0].next);
+  const { item, rank } = told[told.length - 1].r;
+  const title = `${item}${rank != null ? ` R${rank}` : ""}: ${said.every((s) => s.failed) ? "a Sold failed" : "a Sold may not have gone through"}`;
+  const parts = said.map((s, i) => `${s.how} This Sold logged no sale itself${told[i].r.trade ? ": the trade from the game logged it already" : ""}.`);
+  if (said.length > 1) parts.push("These may be one sale clicked again.");
+  parts.push("MyOrbiter won't send it again by itself. Look at Sales and at the listing on Orders before marking it sold again.");
   const body = parts.join(" ");
   return { title, body, line: `${title}: ${body}` };
 }
@@ -278,19 +233,17 @@ function listingNotice(told: { r: SoldOut; waiting: boolean }[], now: number): S
 /** What the player is told at the next start about one Sold last saved as waiting out its Undo (waitingSaid). */
 export const soldWaitingNotice = (r: SoldOut, now = Date.now()): SoldNotice => listingNotice([{ r, waiting: true }], now);
 
-/** What the player is told at the next start about one send MyOrbiter didn't see through (sentSaid), and the log line, which says the same. */
+/** What the player is told at the next start about one send MyOrbiter didn't see through (sentSaid). */
 export const soldOutNotice = (r: SoldOut, now = Date.now()): SoldNotice => listingNotice([{ r, waiting: false }], now);
 
 /**
  * Everything the next start tells about Sold clicks MyOrbiter didn't see through, one notice per
  * listing, oldest first: the sends out or failed while it left (`out`), and the ones still waiting
- * out their Undo (`waiting`). `sales`: the log then, for what no page recorded on them (a sale
- * logged as MyOrbiter went, a Sold still waiting). The caller clears both lists once told, so each
- * is told once.
+ * out their Undo (`waiting`). The caller clears both lists once told, so each is told once.
  */
-export function soldToTell(out: SoldOut[], waiting: SoldOut[], sales: readonly Sale[], now = Date.now()): SoldNotice[] {
+export function soldToTell(out: SoldOut[], waiting: SoldOut[], now = Date.now()): SoldNotice[] {
   // Each list is newest first: told oldest first, a waiting one after a send of the same moment.
-  const all = [...[...withOthers(out, sales)].reverse().map((r) => ({ r, waiting: false })), ...[...withOthers(waiting, sales)].reverse().map((r) => ({ r, waiting: true }))];
+  const all = [...[...out].reverse().map((r) => ({ r, waiting: false })), ...[...waiting].reverse().map((r) => ({ r, waiting: true }))];
   all.sort((a, b) => a.r.at - b.r.at);
   const listings = new Map<string, typeof all>();
   for (const x of all) listings.set(x.r.id, [...(listings.get(x.r.id) ?? []), x]);
