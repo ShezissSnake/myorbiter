@@ -418,7 +418,8 @@ export interface RivenAuction {
   price: number | null;
   starting: number | null;
   name: string;
-  rank: number;
+  /** Null when the listing came without one. */
+  rank: number | null;
   rerolls: number;
   mr: number;
   polarity: string;
@@ -560,7 +561,8 @@ export function gradeAuction(meta: RivenMeta, tables: Map<string, RivenStatDef[]
   const grades = a.attributes.map((x) => {
     const tag = type ? tagFor(meta, x.url_name, type) : null;
     const def = tag ? table.find((d) => d.tag === tag) : undefined;
-    if (!def || !tag) return "?";
+    // Without its rank, a number can't be told good from poor.
+    if (!def || !tag || a.rank == null) return "?";
     const unit = meta.attributes.find((m) => m.slug === x.url_name)?.unit;
     const raw = marketDirection(tag, unit === "percent" ? x.value / 100 : unit === "multiply" ? x.value - 1 : x.value);
     const roll = rollOf(def, raw, x.positive, nb, nc, a.rank);
@@ -637,12 +639,13 @@ export function rivenAuctionsIn(raw: unknown): RivenAuction[] {
   if (!Array.isArray(raw)) return [];
   const out: RivenAuction[] = [];
   const num = (v: unknown, or: number) => (typeof v === "number" && Number.isFinite(v) ? v : or);
-  const price = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : null);
+  /** A number, or null where there is none. */
+  const maybe = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : null);
   for (const a of raw as unknown[]) {
     if (!a || typeof a !== "object") continue;
     const x = a as Record<string, unknown>;
     if ((typeof x.id !== "string" && typeof x.id !== "number") || !Array.isArray(x.attributes)) continue;
-    if (x.price != null && price(x.price) == null) continue;
+    if (x.price != null && maybe(x.price) == null) continue;
     const attributes = (x.attributes as unknown[]).filter(
       (t): t is RivenAuction["attributes"][number] => !!t && typeof t === "object" && typeof (t as Record<string, unknown>).url_name === "string" && typeof (t as Record<string, unknown>).value === "number" && Number.isFinite((t as Record<string, unknown>).value) && typeof (t as Record<string, unknown>).positive === "boolean",
     ).map((t) => ({ url_name: t.url_name, value: t.value, positive: t.positive }));
@@ -650,10 +653,10 @@ export function rivenAuctionsIn(raw: unknown): RivenAuction[] {
     out.push({
       ...(x as object),
       id: String(x.id),
-      price: price(x.price),
-      starting: price(x.starting),
+      price: maybe(x.price),
+      starting: maybe(x.starting),
       name: String(x.name ?? ""),
-      rank: num(x.rank, 0),
+      rank: maybe(x.rank),
       rerolls: num(x.rerolls, 0),
       mr: num(x.mr, 0),
       polarity: String(x.polarity ?? ""),
@@ -688,7 +691,8 @@ export interface MyAuction {
   attributes: { url_name: string; value: number; positive: boolean }[];
   rerolls: number;
   mr: number;
-  rank: number;
+  /** Null when the answer came without one. */
+  rank: number | null;
   polarity: string;
 }
 
@@ -726,7 +730,7 @@ export function parseMyAuctions(raw: unknown): MyAuction[] {
       attributes: Array.isArray(item.attributes) ? (item.attributes as MyAuction["attributes"]).filter((x) => x && typeof x.url_name === "string" && typeof x.value === "number") : [],
       rerolls: Number(item.re_rolls ?? 0),
       mr: Number(item.mastery_level ?? 0),
-      rank: Number(item.mod_rank ?? 0),
+      rank: item.mod_rank == null ? null : Number(item.mod_rank),
       polarity: String(item.polarity ?? ""),
     });
   }
@@ -768,13 +772,14 @@ type RivenFacts = Pick<MyAuction, "weapon" | "name" | "rerolls" | "mr" | "rank" 
 /**
  * Whether one of your auctions is this riven, as warframe.market gives it back: the weapon and
  * name, and what tells two rivens of one weapon with one name apart (stats with their values and
- * signs, cycles, mastery, rank, polarity). Values are compared to the second decimal, the
+ * signs, cycles, mastery, rank, polarity; an auction sent without a rank counts as rank 0 here).
+ * Values are compared to the second decimal, the
  * precision they are sent with. An auction it doesn't know as this riven may still be it (a value
  * given back rounded another way, the riven ranked or cycled since): see `mayBeAuctionOf`.
  */
 export function isAuctionOf(a: RivenFacts, item: AuctionItem): boolean {
   if (a.weapon !== item.weapon_url_name || a.name.toLowerCase() !== item.name.toLowerCase()) return false;
-  if (a.rerolls !== (item.re_rolls ?? 0) || a.mr !== (item.mastery_level ?? 0) || a.rank !== (item.mod_rank ?? 0) || a.polarity !== (item.polarity ?? "")) return false;
+  if (a.rerolls !== (item.re_rolls ?? 0) || a.mr !== (item.mastery_level ?? 0) || (a.rank ?? 0) !== (item.mod_rank ?? 0) || a.polarity !== (item.polarity ?? "")) return false;
   const want = item.attributes ?? [];
   if (a.attributes.length !== want.length) return false;
   return want.every((w) => a.attributes.some((x) => x.url_name === w.url_name && x.positive === w.positive && Math.abs(x.value - w.value) < 0.01));
