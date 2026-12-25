@@ -399,7 +399,7 @@ const MODS: Walkthrough = {
     },
   ],
   good: {
-    text: "Your best copy and one to give away are kept; installed copies are never spare. Requiem and Antivirus mods keep five while their weapons are left; used-up Requiem copies don't count.",
+    text: "Kept: your best copy, one to give away, those installed or in a saved build. Requiem and Antivirus mods keep five while their weapons are left; used-up Requiem copies don't count.",
   },
   covers: { "mods.band": 1, "mods.showcase": 1, "mods.filters": 2, "mods.list": 3, "mods.sheet": 4 },
 };

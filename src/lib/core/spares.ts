@@ -5,9 +5,10 @@
 import { baseId, gearSetParts, heldCount, UNOBTAINABLE, type Model, type Refinement } from "./model";
 import { craftVariantOf, findItem, type MarketIndex, type MarketItem } from "./market";
 import { copyValue } from "./vosfor";
+import { buildsNamed } from "./builds/uses";
 import { idOf, perModel } from "./memo";
 import { dropsVersion } from "./drops";
-import { arcaneRowByPath, countsForListing, inventoryRows, MASTERY_CATEGORIES, modRows, modSpares, partNeeded, partRows, relicRows, saveForSets, savedLine, saveSource, setRows, setSaves, worthSaving, type SaveForSets, type SetSave, type InventoryItem, type InventoryKind, type RelicRow, type SetRow } from "./views";
+import { arcaneRowByPath, countsForListing, inventoryRows, keptByBuilds, MASTERY_CATEGORIES, modRows, modSpares, partNeeded, partRows, relicRows, saveForSets, savedLine, saveSource, setRows, setSaves, worthSaving, type SaveForSets, type SetSave, type InventoryItem, type InventoryKind, type RelicRow, type SetRow } from "./views";
 import { expectedBest } from "./advice";
 import { isResource } from "./collection";
 import { BARO } from "./relicKinds";
@@ -482,6 +483,7 @@ function spareRowsFresh(m: Model, index: MarketIndex | null = null, sell: SellCh
   // By path: two mods or arcanes can share a name (new ones TennoScope names from their paths).
   const modKept = new Map(modList.filter((r) => r.keptFor).map((r) => [r.unique, r.keptFor!]));
   const mods = new Map(modList.map((r) => [r.unique, new Map(modSpares(r).map((x) => [x.rank, x.count]))]));
+  const modBuilds = new Map(modList.map((r) => [r.unique, keptByBuilds(r)]));
   const arcanes = arcaneRowByPath(m);
   // A choice missing (rules made before it existed) reads as the usual one.
   const relics = relicChoicesOf(relicsIn);
@@ -574,6 +576,9 @@ function spareRowsFresh(m: Model, index: MarketIndex | null = null, sell: SellCh
       const spare = mods.get(r.unique)?.get(r.rank ?? 0) ?? 0;
       keep = r.quantity - spare;
       why = keep ? (mods.get(r.unique) && modKept.get(r.unique)) || "Your best copy and one to give away" : "";
+      // Kept only because a saved build uses it: which one.
+      const build = modBuilds.get(r.unique)?.find((b) => b.rank === (r.rank ?? 0));
+      if (build) why = keep > build.count ? `${why}. ${build.count} more for ${buildsNamed(build.builds)}` : `For ${buildsNamed(build.builds)}`;
     } else if (r.kind === "arcane") {
       const a = arcanes.get(r.unique);
       const spare = !a ? 0 : r.rank != null && r.rank >= a.maxRank ? a.extraMaxed : r.rank === 0 ? Math.min(r.quantity, a.unranked, a.spare) : 0;

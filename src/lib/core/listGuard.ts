@@ -124,12 +124,17 @@ export interface SpareNow {
   free: number;
   /** Copies of the same item, rank and variant in your listings, hidden ones included. */
   same: number;
-  /** "You can spare N": what can go in all, the ones already listed of it counted in (0 when more is listed than is spare). */
+  /**
+   * "You can spare N": what can go in all, the ones already listed of it counted in (0 when more is
+   * listed than is spare). Not the copies a saved build uses, though they are `free` to go by hand.
+   */
   spare: number;
   /** What your other listings took of the same copies, in words ("2 inside your Bronco Prime Set listing"); null when nothing. */
   across: string | null;
   /** When the keep rules leave none at all: what's kept, in a short sentence. Null otherwise. */
   kept: string | null;
+  /** A saved build uses some of the free copies: how many go before those, and what to say past that. */
+  build?: { free: number; line: string };
 }
 
 /**
@@ -220,7 +225,12 @@ export function spareNow(c: SpareContext, item: MarketItem, rank: number | null,
     return { free: Math.max(0, spare - same), same, spare, across: null, kept: held > 0 && !spare ? UNKNOWN_KEPT : null };
   }
   const { free, across } = freeToList(c, kind, item, rank, proven, same, listed.filter((o) => !sameKey(o)));
-  return { free: Math.max(0, free), same, spare: Math.max(0, free + same), across, kept: proven.spare <= 0 ? proven.short : null };
+  const now: SpareNow = { free: Math.max(0, free), same, spare: Math.max(0, free + same), across, kept: proven.spare <= 0 ? proven.short : null };
+  // The copies of a mod your saved builds use go by hand, but aren't called spare.
+  const auto = kind === "mod" ? provenSpare(c, kind, item, rank, subtype) : null;
+  if (!auto || auto.spare >= proven.spare) return now;
+  const left = Math.max(0, now.free - (proven.spare - auto.spare));
+  return { ...now, spare: Math.min(now.spare, auto.spare), kept: auto.spare <= 0 ? auto.short : null, build: { free: left, line: `${upper(auto.short.split(";")[0])}: listing ${left ? `more than ${left}` : "it"} takes a copy from the build.` } };
 }
 
 /** Beside "You can spare N", which counts the set's other parts alone. */
@@ -235,12 +245,14 @@ export const SET_NO_RULE_COUNTED_WARNING = "The count of sets you can spare keep
 /**
  * What the listing form says before copies go by hand that the keep rules can't judge, though the
  * last check lets them go: a set no keep rule counts, one counted without its blueprint, or
- * every copy counted as spare of a Prime part it can't place. `quantity`: the copies typed; `now`: spareNow's
+ * every copy counted as spare of a Prime part it can't place; and for copies of a mod a saved build
+ * uses, which build. `quantity`: the copies typed; `now`: spareNow's
  * count. Null when there is nothing to say, or no inventory read (keepUnchecked has its own line).
  */
-export function cantTellLine(c: SpareContext, item: MarketItem, quantity: number, now: Pick<SpareNow, "free"> | null): string | null {
+export function cantTellLine(c: SpareContext, item: MarketItem, quantity: number, now: Pick<SpareNow, "free" | "build"> | null): string | null {
   const m = c.model;
   if (noInventoryRead(m) || !(quantity > 0)) return null;
+  if (now?.build && quantity > now.build.free) return now.build.line;
   if (item.tags?.includes("set") && !item.tags.includes("mod")) {
     // None left to list: the last check refuses it, and says why.
     if (now && now.free <= 0) return null;
@@ -257,7 +269,7 @@ export function cantTellLine(c: SpareContext, item: MarketItem, quantity: number
  * asked about here for another reason (never sold, or under its minimum). The row shows no count of
  * sets, so the words speak of none.
  */
-export function raiseLine(c: SpareContext, item: MarketItem, quantity: number, now: Pick<SpareNow, "free"> | null): string | null {
+export function raiseLine(c: SpareContext, item: MarketItem, quantity: number, now: Pick<SpareNow, "free" | "build"> | null): string | null {
   if (now && quantity > now.free) return null;
   const line = cantTellLine(c, item, quantity, now);
   if (line === SET_NO_BLUEPRINT_WARNING) return SET_NO_BLUEPRINT_RAISE_WARNING;
