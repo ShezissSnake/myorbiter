@@ -1377,12 +1377,12 @@
                 {@const goes = goesFor(p, usual)}
                 {@const asks = followedAsks(p, usual)}
                 {#if goes != null}<div class="register goes" title={fromSales(it) ? `Every seller online or in game asks more than twice what it really goes for: what it sold for lately, or what sellers on the site ask if that's lower (${p.competitor.askLevel ?? "–"}p, in game or not). Priced at that, so it sells.` : `Every seller online or in game asks more than twice its daily price. ${DAILY_PRICE}. Priced at that, so it sells.`}>{fromSales(it) ? "goes for" : "daily price"} ~{goes}p</div>
-                {:else if asks != null}<div class="register goes" title="{asksWhy(p, asks)}. That is only what is asked, not what it sells for">sellers ask ~{asks}p</div>
+                {:else if asks != null}<div class="register goes" title="{asksWhy(p, asks)}. That is only what is asked, not a price it sold at">sellers ask ~{asks}p</div>
                 {/if}
               {:else if p}<span class="dim small" title="The market price needs two sellers online or in game">{p.competitor.sellers ? "One seller online" : "Nobody online"}</span>
               {:else if !shown || paused}<span class="none" title="The order book isn't read for a listing that's {shown ? 'left alone' : 'hidden'}">–</span>
               {:else}<span class="dim small">Not checked yet</span>{/if}
-              <!-- The next prices up, and what it usually goes for, on one line; the line above says the latter already when it's there (goesFor). -->
+              <!-- The next prices up, and what it usually goes for, on one line; not the latter when the line above says it (goesFor). -->
               {#if !(p && goesFor(p, usual) != null)}
                 <div class="also">
                   {#if p && p.competitor.price != null && p.competitor.ladder.length > 1}<span class="register ladder" title="The market price and the next ones up, sellers online or in game">{p.competitor.ladder.join(" · ")}</span>{/if}

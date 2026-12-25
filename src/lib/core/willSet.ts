@@ -25,7 +25,7 @@ export function unchangedWhy(p: Pick<Plan, "reason" | "competitor" | "floor">, p
     // with that seller at or under this price, it stays.
     already: () =>
       asks != null
-        ? { word: "follows asks", title: `${asksWhy(p, asks)}. Your ${price}p is already at that, which is only what is asked, not what it sells for` }
+        ? { word: "follows asks", title: `${asksWhy(p, asks)}. Your ${price}p is already at that, which is only what is asked, not a price it sold at` }
         : market != null && market > price && lowest != null && lowest <= price
         ? { word: "held at cheapest", title: `The market price is ${market}p, but a raise goes no higher than the cheapest seller online or in game (${lowest}p), so Reprice leaves it at ${price}p` }
         : { word: "matched", title: `Already at the market price (${market ?? price}p)` },
