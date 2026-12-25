@@ -64,7 +64,7 @@ On the desktop:
 - How hard something is to get is a judgement on a 1–5 scale. For the ~300 hand-researched items it follows the wiki as of October 2026; for the rest it's worked out from drop data, so an item whose source changed since TennoScope's catalog was built can be off. Dojo items assume your clan has the research.
 - Finish odds count only your own relics, each cracked once at the refinement you hold. Squadmates' relics in a radshare aren't counted.
 - A riven's roll before a cycle is known only if MyOrbiter saw it: the first read after you start using MyOrbiter is the starting point.
-- A set marked sold by hand and then traded, while MyOrbiter doesn't know which parts make it (no inventory read yet, or a new set its item data lacks), is in the sales log twice: the set, and its parts. warframe.market's item list doesn't say what a set is made of, so MyOrbiter can't tell; no listing is closed, and the notification says to delete one of the two on *Sales*.
+- A set marked sold by hand and then traded, while MyOrbiter doesn't know which parts make it (no inventory read yet, or a new set its item data lacks), is in the sales log twice: the set, and its parts. MyOrbiter keeps no other list of a set's parts, so it can't tell; no listing is closed, and the notification says to delete one of the two on *Sales*.
 - Mod and arcane values are warframe.market's daily prices: what one sold for, or what sellers ask when few sold. Check *Trades/day* before counting on selling 200 copies of Thumper.
 
 ## Look

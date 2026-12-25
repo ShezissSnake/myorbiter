@@ -111,6 +111,9 @@ test("only some of the parts marked Sold when the trade is read: the others are 
       if (orders.length > 1 && !clicked.includes(CHASSIS)) assert.ok(up(r.notice)?.includes(CHASSIS), r.notice);
       assert.doesNotMatch(r.notice, /not listed|wasn't listed|weren't listed/);
       assert.equal(N.saleNoticePage(r.lines), "market");
+      // Handled again: nothing more is logged or closed.
+      const again = await mark(trade(whole(), 75), orders, r.sales);
+      assert.deepEqual([again.sent, again.sales], [[], r.sales], clicked.join());
     }
   }
 });
@@ -201,4 +204,11 @@ test("App.svelte decides a riven by the same note of the sign-in as the listings
   const app = readFileSync(new URL("../src/App.svelte", import.meta.url), "utf8");
   assert.match(app, /rivenRecent\(t, now, \{.*signedOut: madeSignedOut\(t, session, tradeSignedOut\) \}/);
   assert.ok(app.indexOf("tradeSignedOut.read(linked, trades, session, Date.now())") < app.indexOf("rivenTradeStep({"));
+});
+
+test("the Guide says what happens to a trade made while signed out, and the feature list that a set of unknown parts is logged twice", () => {
+  const read = (f: string) => readFileSync(new URL(`../${f}`, import.meta.url), "utf8");
+  assert.match(read("src/lib/tabs/Guide.svelte"), /made while MyOrbiter ran but wasn't signed in to warframe\.market, which is logged once you sign in/);
+  const limits = read("docs/features.md").split("## Known limits")[1].split("\n## ")[0];
+  assert.match(limits, /A set marked sold by hand and then traded, while MyOrbiter doesn't know which parts make it .* is in the sales log twice/);
 });
