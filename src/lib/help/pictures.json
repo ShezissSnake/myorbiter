@@ -201,7 +201,7 @@
     "hash": "7e71193752bb4b3b",
     "w": 400,
     "h": 273,
-    "bytes": 25564
+    "bytes": 25630
   },
   "home-world-1.webp": {
     "hash": "00a35adc2c30c0b8",
@@ -297,19 +297,19 @@
     "hash": "10fcfadd6d3cdc99",
     "w": 1007,
     "h": 286,
-    "bytes": 28304
+    "bytes": 28144
   },
   "mastery-2.webp": {
     "hash": "37d0773339087b8f",
     "w": 1007,
     "h": 206,
-    "bytes": 12792
+    "bytes": 12918
   },
   "mastery-3.webp": {
     "hash": "57ad440691d60652",
     "w": 993,
     "h": 374,
-    "bytes": 30276
+    "bytes": 30266
   },
   "mastery-4.webp": {
     "hash": "299685fe11e5d37a",
@@ -475,15 +475,15 @@
   },
   "parts-2.webp": {
     "hash": "b32cb7fe12423d22",
-    "w": 989,
+    "w": 997,
     "h": 137,
-    "bytes": 8390
+    "bytes": 10150
   },
   "parts-3.webp": {
     "hash": "9a5c9ab03889924c",
     "w": 989,
-    "h": 374,
-    "bytes": 31544
+    "h": 373,
+    "bytes": 31976
   },
   "parts-4.webp": {
     "hash": "e9f8af1bdd3b5ba7",
