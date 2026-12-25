@@ -8,6 +8,7 @@ import type { RelicRun } from "./relicRuns";
 import type { GearCopy } from "./notNeeded";
 import type { RivenRaw, RivenSnap } from "./rivens";
 import type { DropLog, DropWindow } from "./drops";
+import { READ_KINDS, emptyReadCounts, type ReadCounts } from "./readKinds";
 
 const fine = (n: unknown): n is number => typeof n === "number" && Number.isFinite(n);
 const obj = (x: unknown): x is Record<string, unknown> => !!x && typeof x === "object" && !Array.isArray(x);
@@ -68,6 +69,24 @@ export function dropLogOf(raw: unknown): DropLog {
   return out;
 }
 
+/**
+ * What the last inventory read held of each kind (core/readKinds.ts): a time to count from, else a
+ * new record, which the next read fills. A count that isn't one is left out, as is a kind not known.
+ */
+export function readCountsOf(raw: unknown): ReadCounts {
+  if (!obj(raw) || !fine(raw.at) || !(raw.at > 0)) return emptyReadCounts();
+  const counts = obj(raw.counts) ? raw.counts : {};
+  const missing = obj(raw.missing) ? raw.missing : {};
+  const out: ReadCounts = { at: raw.at, counts: {} };
+  for (const k of READ_KINDS) {
+    const n = counts[k];
+    const gone = missing[k];
+    if (obj(gone) && tally(gone.had) && fine(gone.at) && tally(gone.reads)) (out.missing ??= {})[k] = { had: gone.had, at: gone.at, reads: gone.reads };
+    else if (tally(n)) out.counts[k] = n;
+  }
+  return out;
+}
+
 /** Each riven's rolls as seen: by riven id, the snapshots whole. */
 const rivenHistoryOf = (raw: unknown): Record<string, RivenSnap[]> =>
   Object.fromEntries(Object.entries(record<unknown[]>(raw, Array.isArray)).map(([id, snaps]) => [id, keep<RivenSnap>(snaps, (x) => fine(x.at) && fine(x.rerolls) && Array.isArray(x.buffs) && Array.isArray(x.curses))]));
@@ -75,7 +94,7 @@ const rivenHistoryOf = (raw: unknown): Record<string, RivenSnap[]> =>
 /**
  * The rest of the saved game state that is read as it was saved: TennoScope's last figures, the
  * Foundry's ready times, the lists of what was already told, the chats seen, the sets being saved
- * for and the drops log. An entry of the wrong kind is left out and the rest kept (but for the
+ * for, the drops log and what the last read held of each kind. An entry of the wrong kind is left out and the rest kept (but for the
  * drops log's counts: dropLogOf); a figure that isn't a number reads as not known.
  */
 export function gameStateOf(raw: unknown) {
@@ -98,6 +117,7 @@ export function gameStateOf(raw: unknown) {
     worldNotified: texts(g.worldNotified),
     savingFor: record<{ set: string; complete: number }>(g.savingFor, (v) => obj(v) && typeof v.set === "string" && fine(v.complete)),
     drops: dropLogOf(g.drops),
+    readCounts: readCountsOf(g.readCounts),
   };
 }
 
