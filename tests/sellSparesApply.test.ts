@@ -392,3 +392,36 @@ test("an inventory read that lost every mod sends nothing for their listings: no
   await mkt.applyBulk({ ...lost, doubted: null }, s, advice);
   assert.deepEqual(st.writes.sort(), ["remove la", "remove lb"]);
 });
+
+test("a read with no mastery in it, a rank 30 Plexus aside, plans and sends nothing: no Requiem listing is lowered or removed", async () => {
+  // Every Kuva weapon mastered: two of each Requiem mod are kept. Without the mastery, five are.
+  const KHRA = "/Lotus/Upgrades/Mods/Immortal/ImmortalEightMod", JAHU = "/Lotus/Upgrades/Mods/Immortal/ImmortalThreeMod";
+  const requiem: MarketItem[] = [["khra", KHRA], ["jahu", JAHU]].map(([id, gameRef]) => ({ id, slug: id, gameRef, name: id === "khra" ? "Khra" : "Jahu", maxRank: 3, subtypes: null, tags: ["mod"] }));
+  const row = (item_id: string, name: string, category: string, quantity: number, mastered = false) => ({ item_id, name, category, quantity, mastered, image_name: null, rank: null, max_rank: null });
+  const read = (mastery: boolean): Model =>
+    buildModel({
+      observed_at: Math.floor(Date.now() / 1000) - 60,
+      inventory: [row(KHRA, "Khra", "mod", 5), row(JAHU, "Jahu", "mod", 6), row("/Example/KuvaRifle", "Kuva Example", "weapon", 1, mastery)],
+      catalog: [{ uniqueName: KHRA, name: "Khra", category: "Mods", maxRank: 3 }, { uniqueName: JAHU, name: "Jahu", category: "Mods", maxRank: 3 }, { uniqueName: "/Example/KuvaRifle", name: "Kuva Example", category: "Primary", masterable: true }],
+      relics: [],
+      prices: { prices: { Khra: 20, Jahu: 20 }, trade_rate: { Khra: [5, 20, ""], Jahu: [5, 20, ""] } },
+    } as never, undefined, null, null, null, null, [{ type: "/Lotus/Types/Game/CrewShip/RailJack/DefaultHarness", f: 0, p: 0, s: "CrewShipHarnesses", x: 900_000 }]);
+  const s = settings();
+  const st = standIn({}, [listed("lk", "khra", 3), listed("lj", "jahu", 4)]);
+  market.items = async () => requiem;
+  const whole = read(true), partial = read(false);
+  assert.equal(await mkt.planBulk(whole, s, advice), true);
+  assert.deepEqual(lines(), ["update lk 3x20", "update lj 4x20"], "both keep their copies, only the price moves");
+  // The partial read comes in between the plan and Apply, pressed as often as you like.
+  for (let i = 0; i < 2; i++) await mkt.applyBulk(partial, s, advice);
+  assert.deepEqual(st.writes, [], "nothing sent");
+  assert.match(mkt.error ?? "", /^Nothing changed: the inventory read has no mastery in it/);
+  assert.deepEqual(lines(), ["update lk 3x20", "update lj 4x20"], "the plan stays, for the next whole read");
+  await mkt.planBulk(partial, s, advice);
+  assert.equal(mkt.bulk, null);
+  assert.match(mkt.error ?? "", /^Nothing planned: the inventory read has no mastery in it/);
+  // A whole read again: the plan goes as it would have.
+  assert.equal(await mkt.planBulk(whole, s, advice), true);
+  await mkt.applyBulk(whole, s, advice);
+  assert.deepEqual(st.writes.sort(), ["update lj 4x20", "update lk 3x20"]);
+});
