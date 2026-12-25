@@ -20,6 +20,7 @@
   import { minimumOf, minimumsText } from "../core/sparesRules";
   import { BAND_WORDS, GREY_AREA } from "../core/drift";
   import { unchangedWhy } from "../core/willSet";
+  import { FAR_TOO_LOW_PLAT, FAR_TOO_LOW_SHARE, farTooLow, tooLowTitle, usualPrice, usualWords, type Usual } from "../core/farTooLow";
   import { AUTO_CHECK_LINE, AUTO_REP_LINE, AUTO_REP_SHORT, AUTO_TRADES_LINE, AUTO_TRADES_SHORT, LAST_COPY_LINE, autoApplyLine, autoApplyShort, autoCheckShort } from "../core/automation";
   import { SYNC_READS_NOW } from "../core/fullModeOff";
   import { AUTO_FLOOR_SHARE } from "../core/approved";
@@ -175,6 +176,13 @@
   const undercut = $derived(against.filter((d) => d > 0).length);
   /** The undercut listings Reprice leaves as they are (left alone, or no change: Will set says why). */
   const undercutLeft = $derived(orders.filter((o) => isShown(o) && (againstLowest(o, plans.get(o.id)) ?? 0) > 0 && (isPaused(settings.paused, o) || !plans.get(o.id)?.change)).length);
+  /** What each listing's item usually goes for (core/farTooLow.ts), known or not. Shown only, like the count under it. */
+  const usuals = $derived.by(whileShown("market", () => new Map(orders.map((o): [string, Usual | null] => {
+    const it = mkt.item(o.itemId);
+    return [o.id, it ? usualPrice(model, it, o, plans.get(o.id)?.competitor.askLevel ?? null) : null];
+  }))));
+  /** The shown listings priced far under both that and the cheapest seller at the last check: marked in the row, counted beside Undercut. */
+  const tooLow = $derived(new Set(orders.filter((o) => isShown(o) && farTooLow(o.platinum, usuals.get(o.id)?.price, plans.get(o.id)?.competitor.lowest?.platinum)).map((o) => o.id)));
 
   // New listing: anything tradable you hold, searchable. On a console: anything tradable.
   const sellable = $derived.by(whileShown("market", () => {
@@ -1043,6 +1051,10 @@
           <div class="fv"><span class="mark fig" class:bad={undercut}>{undercut}</span>
             <Vessel key="orders.undercut" value={undercut} max={against.length} tone="var(--oxblood)" label="Listings undercut, of those checked" /></div>
           <p class="note">of the {against.length} checked · {fmt(checkedAt)}</p>
+          {#if tooLow.size}
+            <!-- The other way round: priced so low that a sale loses platinum. Something to look at, so it shows whatever Details is set to. -->
+            <p class="note low" title="Far too low: {tooLow.size} of your shown listings {tooLow.size === 1 ? 'asks' : 'ask'} under {Math.round(FAR_TOO_LOW_SHARE * 100)}% of both the item's usual price and the cheapest other seller online or in game, and at least {FAR_TOO_LOW_PLAT}p less than each. Marked in the list; the mark changes no price">! {tooLow.size} priced far too low: marked below</p>
+          {/if}
         {:else}
           <div class="fv"><span class="mark fig none">–</span></div>
           <p class="note">{!checkedAt ? "not checked yet" : `${orders.some((o) => isShown(o)) ? "nobody else online sells them" : "none shown to buyers"} · ${fmt(checkedAt)}`}</p>
@@ -1334,6 +1346,7 @@
           {@const held = stock(o)}
           {@const change = changeOf(o)}
           {@const nm = it?.name ?? o.itemId}
+          {@const usual = usuals.get(o.id)}
           <tr class="order" class:hidden={!shown}>
             <td class="fade c-item">
               <Named file={model.imageOf(it?.name ?? "")} name={it?.name ?? o.itemId}>
@@ -1352,6 +1365,7 @@
                 oninput={(e) => edit(o, "platinum", e.currentTarget.value)} onkeydown={(e) => editKey(o, e)} onwheel={(e) => e.currentTarget.blur()} aria-label="Your price: {nm}" />
               <!-- Narrow windows hide Will set: what Reprice would do shows under the price instead. -->
               {#if p?.change && !paused && shown && !change}<div class="willnote" class:up={p.target > o.platinum} title={p.reason === "floor" ? "Reprice sets this, held up by the floor" : "Reprice sets this"}>→ {p.target}p{p.reason === "floor" ? (p.competitor.price != null && p.target > p.competitor.price ? " · over market" : " · floor") : ""}</div>{/if}
+              {#if tooLow.has(o.id)}<!-- svelte-ignore a11y_no_noninteractive_tabindex --><div class="lowmark"><span class="tag alert" tabindex="0" title={tooLowTitle(o.platinum, usuals.get(o.id)!, p!.competitor.lowest!.platinum)}>too low</span></div>{/if}
               {#if badEdit(o)}<p class="err small">{badEdit(o)}</p>{/if}
               {#if change}
                 {@const over = overHeld(o)}
@@ -1367,10 +1381,17 @@
                 <span class="comp"><P v={p.competitor.price} /> <span class="dim small"><span class="who" title={p.competitor.cheapest?.name ?? undefined}>{p.competitor.cheapest?.name}</span>&nbsp;· <span class="nowrap" title="Sellers online or in game, one order each">{p.competitor.sellers} online</span>{#if p.competitor.lowest && p.competitor.lowest.platinum !== p.competitor.price}<span class="nowrap" title="{p.competitor.lowest.name ?? 'One seller'} asks {p.competitor.lowest.platinum}p, the cheapest. The cheapest alone isn't followed down, the second-cheapest is, so one listing (bait or a mistake) can't pull your price down; a raise stops at this price. Buy it if it's a deal."> · cheapest {p.competitor.lowest.platinum}p</span>{/if}</span></span>
                 {@const goes = goesFor(p)}
                 {#if goes != null}<div class="register goes" title={fromSales(it) ? `Every seller online or in game asks more than twice what it really goes for: what it sold for lately, or what sellers on the site ask if that's lower (${p.competitor.askLevel ?? "–"}p, in game or not). Priced at that, so it sells.` : `Every seller online or in game asks more than twice its daily price. ${DAILY_PRICE}. Priced at that, so it sells.`}>{fromSales(it) ? "goes for" : "daily price"} ~{goes}p</div>
-                {:else if p.competitor.ladder.length > 1}<div class="register ladder" title="The market price and the next ones up, sellers online or in game">{p.competitor.ladder.join(" · ")}</div>{/if}
+                {/if}
               {:else if p}<span class="dim small" title="The market price needs two sellers online or in game">{p.competitor.sellers ? "One seller online" : "Nobody online"}</span>
               {:else if !shown || paused}<span class="none" title="The order book isn't read for a listing that's {shown ? 'left alone' : 'hidden'}">–</span>
               {:else}<span class="dim small">Not checked yet</span>{/if}
+              <!-- The next prices up, and what it usually goes for, on one line; the line above says the latter already when it's there (goesFor). -->
+              {#if !(p && goesFor(p) != null)}
+                <div class="also">
+                  {#if p && p.competitor.price != null && p.competitor.ladder.length > 1}<span class="register ladder" title="The market price and the next ones up, sellers online or in game">{p.competitor.ladder.join(" · ")}</span>{/if}
+                  {#if it && usual}{@const w = usualWords(usual, model, it)}<span class="register usual" class:unknown={usual.price == null} title={w.title}>{w.word}</span>{/if}
+                </div>
+              {/if}
             </td>
             <td class="vslow">
               {#if shown}
@@ -1383,7 +1404,7 @@
               {:else if !shown}<span class="register" title="Hidden listings aren't repriced">hidden</span>
               {:else if paused}<span class="register" title="Its Reprice switch is off: neither Reprice nor Apply automatically changes this price">left alone</span>
               {:else if p && goesFor(p) != null}<span class="register ok" title="At {fromSales(it) ? 'what it really goes for' : 'its daily price'}: sellers online or in game ask {p.competitor.lowest?.platinum ?? p.competitor.price}p and up">at its value</span>
-              {:else if p}{@const u = unchangedWhy(p, o.platinum)}<span class="register ok" title={u.title}>{u.word}</span>{/if}
+              {:else if p}{@const u = unchangedWhy(p, o.platinum)}<span class="register" class:ok={u.known} title={u.title}>{u.word}</span>{/if}
             </td>
             <td class="right floorcol"><input type="number" min="1" max={MAX_SAVED_PRICE} style:width="4.8rem" placeholder={p ? `auto ${p.floor}` : "auto"} aria-label="Floor: {nm}" aria-invalid={floorRefused[o.id] ? "true" : undefined} title="Your own floor for this listing, up to {MAX_SAVED_PRICE.toLocaleString("en")}p; empty uses the automatic one" value={floorOf(o) ?? ""} onfocus={() => floorRefusalGone(o.id)} onchange={(e) => setFloor(o, e.currentTarget)} />{#if floorRefused[o.id]}<p class="floorerr small" role="status">Not saved: a floor goes up to {MAX_SAVED_PRICE.toLocaleString("en")}p</p>{/if}</td>
             <td class="center c-auto" data-label="Reprice"><Toggle on={!paused && shown} disabled={!shown} label="Reprice: {nm}" title={!shown ? "Hidden listings aren't repriced" : paused ? "Off: left alone. Neither Reprice nor Apply automatically changes its price; it stays as you set it" : `On: you change its price with Reprice${settings.auto ? ", and MyOrbiter changes it by itself too, since Apply automatically is on" : "; MyOrbiter changes it by itself only while Apply automatically is on (it's off)"}. Reprice follows the second-cheapest seller online or in game down; a raise goes no higher than the cheapest seller`} onchange={() => togglePause(o)} /></td>
@@ -1604,6 +1625,7 @@
   .fig.none { color: var(--platinum-deep); }
   .tile .note { margin: 8px 0 0; font-size: .74rem; color: var(--platinum-deep); }
   .tile .note.over { color: var(--oxblood); }
+  .tile .note.low { color: var(--alert); }
   /* A wide pane: your status, the private chats and Sell spares beside the listings rather than above them. */
   :global(html[data-room~="ge1700"]) .desk { display: grid; grid-template-columns: minmax(0, 1fr) 22rem; column-gap: 24px; align-items: start; }
   :global(html[data-room~="ge1700"]) .side { grid-column: 2; grid-row: 1; display: grid; gap: var(--step); margin-top: var(--step); }
@@ -1847,7 +1869,12 @@
   :global(html[data-room~="lt1100"]) .comp .who { max-width: 4.5rem; }
   /* "3 in game" stays on one line when the seller's name wraps. */
   .nowrap { white-space: nowrap; }
-  .ladder { margin-top: .15rem; font-size: 11px; }
+  .also { display: flex; flex-wrap: wrap; column-gap: .8rem; margin-top: .15rem; }
+  .ladder { font-size: 11px; }
+  .usual { font-size: 11px; white-space: nowrap; color: var(--platinum-dim); }
+  .usual.unknown { color: var(--platinum-deep); }
+  .lowmark { margin-top: .25rem; }
+  .lowmark .tag { margin-left: 0; }
   .goes { margin-top: .15rem; font-size: 11px; color: var(--gold); }
   .none { color: var(--platinum-deep); }
   .target { display: inline-flex; align-items: center; justify-content: flex-end; white-space: nowrap; }

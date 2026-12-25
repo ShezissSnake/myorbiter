@@ -8,6 +8,8 @@ import type { Plan } from "./market";
 export interface Unchanged {
   word: string;
   title: string;
+  /** The market price it goes by is known: only then is the price shown as fine (green). */
+  known: boolean;
 }
 
 /**
@@ -17,7 +19,7 @@ export interface Unchanged {
 export function unchangedWhy(p: Pick<Plan, "reason" | "competitor" | "floor">, price: number): Unchanged {
   const market = p.competitor.price;
   const lowest = p.competitor.lowest?.platinum ?? null;
-  const why: Record<Plan["reason"], () => Unchanged> = {
+  const why: Record<Plan["reason"], () => Omit<Unchanged, "known">> = {
     // A raise goes no higher than the cheapest seller online or in game: under the market price,
     // with that seller at or under this price, it stays.
     already: () =>
@@ -32,5 +34,5 @@ export function unchangedWhy(p: Pick<Plan, "reason" | "competitor" | "floor">, p
     match: () => ({ word: "matched", title: `Already at the market price (${market ?? price}p)` }),
     median: () => ({ word: "matched", title: `Already at its usual price (${price}p)` }),
   };
-  return why[p.reason]();
+  return { ...why[p.reason](), known: p.reason !== "no-sellers" };
 }

@@ -1,0 +1,76 @@
+// Orders: what an item usually goes for, beside its market price, and whether your price is so far
+// under it that the listing would lose platinum. Shown only: nothing here sets or changes a price
+// (core/market.ts › plan does, by its own rules).
+
+import { AUTO_FLOOR_SHARE } from "./approved";
+import { dailyPriceTitle } from "./dailyPrice";
+import { dailyReferenceOld, hasStars, referencePrice, type MarketItem, type MyOrder } from "./market";
+import type { Model } from "./model";
+
+/** The rule's numbers: well under is less than this share of a price… */
+export const FAR_TOO_LOW_SHARE = AUTO_FLOOR_SHARE;
+/** …and at least this many platinum under it, so 2p beside 3p is not a loss worth a warning. */
+export const FAR_TOO_LOW_PLAT = 5;
+
+const known = (v: number | null | undefined): v is number => v != null && Number.isFinite(v) && v > 0;
+const wellUnder = (price: number, other: number) => price < other * FAR_TOO_LOW_SHARE && other - price >= FAR_TOO_LOW_PLAT;
+
+/**
+ * Whether a listing at `price` is far too low: well under what the item usually goes for and well
+ * under the cheapest other seller online or in game. One of the two alone is no sign of a mistake
+ * (the market moved since the daily price, or one seller asks a lot), so with either not known the
+ * answer is no.
+ */
+export function farTooLow(price: number, usual: number | null | undefined, cheapest: number | null | undefined): boolean {
+  return known(price) && known(usual) && known(cheapest) && wellUnder(price, usual) && wellUnder(price, cheapest);
+}
+
+/**
+ * What an item usually goes for, and what that figure is. "daily": the daily price (dailyPrice.ts);
+ * "sold": what a relic sold for lately; "asks": what sellers on the site ask for a relic, when that
+ * is less than it sold for (core/market.ts › marketValue). `price` null: not known, since there is
+ * none ("none") or the one there is is too old to go by ("old").
+ */
+export type Usual = { price: number; from: "daily" | "sold" | "asks" } | { price: null; from: "none" | "old" };
+
+/**
+ * The listing's usual price: the figure repricing holds it to (marketStore › floorRule), but not
+ * known where only sellers' asks stand in for one, since those say nothing of what it goes for.
+ * `askLevel`: what sellers on the site ask, from the last check (Competitor.askLevel); null before one.
+ */
+export function usualPrice(m: Model, it: MarketItem, o: Pick<MyOrder, "rank" | "subtype" | "amberStars" | "cyanStars">, askLevel: number | null, now = Date.now()): Usual {
+  const subtype = o.subtype ?? it.subtypes?.[0] ?? null;
+  // The daily price is for an empty sculpture: one with stars in has none.
+  const price = hasStars(o) ? null : referencePrice(m, it, o.rank, subtype);
+  if (!known(price)) return { price: null, from: "none" };
+  if (dailyReferenceOld(m, it, now, subtype)) return { price: null, from: "old" };
+  if (!it.tags?.includes("relic")) return { price, from: "daily" };
+  return known(askLevel) && askLevel < price ? { price: askLevel, from: "asks" } : { price, from: "sold" };
+}
+
+const plat = (v: number) => `${Math.round(v * 10) / 10}p`;
+
+/** The usual price in the row, in a few words, and what it is on hover. */
+export function usualWords(u: Usual, m: Model, it: Pick<MarketItem, "name" | "tags">): { word: string; title: string } {
+  const relic = !!it.tags?.includes("relic");
+  const unmarked = "so a price of yours that is far too low isn't marked";
+  switch (u.from) {
+    case "daily":
+      return { word: `daily price ${plat(u.price)}`, title: dailyPriceTitle(m, it.name) };
+    case "sold":
+      return { word: `sold for ${plat(u.price)}`, title: "What it sold for lately on warframe.market" };
+    case "asks":
+      return { word: `sellers ask ${plat(u.price)}`, title: "What sellers on warframe.market ask for it, in game or not: less than it sold for lately" };
+    case "old":
+      return { word: relic ? "sold price out of date" : "daily price out of date", title: `The last price MyOrbiter has is more than two days old, ${unmarked}` };
+    case "none":
+      return { word: relic ? "no sold price" : "no daily price", title: `No ${relic ? "sold" : "daily"} price for it${relic ? "" : " at this rank or of this kind"}: what it usually goes for isn't known, ${unmarked}` };
+  }
+}
+
+/** Why a listing is marked too low: both prices it is far under, each by its name. */
+export function tooLowTitle(price: number, u: Usual, cheapest: number): string {
+  if (u.price == null) return "";
+  const usual = u.from === "daily" ? `its daily price is ${plat(u.price)}` : u.from === "sold" ? `it sold for ${plat(u.price)} lately` : `sellers on the site ask ${plat(u.price)}`;
+  return `Far too low: you ask ${price}p, while ${usual} and the cheapest other seller online or in game asks ${cheapest}p, at the last check. Raise it, unless you mean it. This is only a mark: it changes no price`;
+}
