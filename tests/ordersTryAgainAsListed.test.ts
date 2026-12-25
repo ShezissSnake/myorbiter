@@ -108,12 +108,12 @@ function buttons(n: Element, out: Element[] = []): Element[] {
 
 let ids = 0;
 /** One listing on warframe.market and its row drawn over it. */
-async function row(quantity: number, { held = 20 as number | null, visible = true, fullMode = false } = {}) {
+async function row(quantity: number, { held = 20 as number | null, visible = true, fullMode = false, dated = true } = {}) {
   // The store is one for the file: a listing of its own id in each test.
   const id = `row${++ids}`;
   let stamp = 0;
   const site = {
-    mine: [{ id, itemId: item.id, type: "sell", platinum: 25, quantity, rank: 0, subtype: null, visible, updatedAt: "t0" }] as MyOrder[],
+    mine: [{ id, itemId: item.id, type: "sell", platinum: 25, quantity, rank: 0, subtype: null, visible, updatedAt: dated ? "t0" : null }] as MyOrder[],
     /** Every change sent, in order. */
     sent: [] as { quantity?: number; platinum?: number; visible?: boolean }[],
     reads: 0,
@@ -122,7 +122,7 @@ async function row(quantity: number, { held = 20 as number | null, visible = tru
     readFails: false,
     /** The listing changed on warframe.market. */
     change(c: Partial<MyOrder>) {
-      site.mine = site.mine.map((o) => ({ ...o, ...c, updatedAt: `t${++stamp}` }));
+      site.mine = site.mine.map((o) => ({ ...o, ...c, updatedAt: dated ? `t${++stamp}` : null }));
     },
   };
   const settings = (await loadSettings()).market;
@@ -304,6 +304,17 @@ rowTest("the same with the routine read in before Try again", [5], async (r) => 
   await r.press("Type 6");
   await r.press("Save");
   assert.deepEqual(sentCounts(r), [7, 6]);
+});
+
+rowTest("the same for a listing that comes with no date of its last change: nothing is sent", [5, { dated: false }], async (r) => {
+  r.site.update = "answer lost";
+  await r.press("Type 7");
+  await r.press("Save");
+  r.site.update = "taken";
+  r.site.change({ quantity: 5 });
+  await r.press("Try again");
+  assert.deepEqual(sentCounts(r), [7]);
+  assert.match(r.text(), /Nothing sent: /);
 });
 
 rowTest("the answer lost and the change is up: Try again says Saved and sends nothing", [5], async (r) => {

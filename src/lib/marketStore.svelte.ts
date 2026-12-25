@@ -2138,8 +2138,9 @@ class MarketStore {
     this.unsettled.delete(o.id);
     const now = held();
     const went = changeWent(last.before, last.sent, now, (this.salesMarked.get(o.id) ?? 0) !== last.sales);
-    // Taken by warframe.market, and the listing as it was before it: changed again since.
-    return { now, lost: last.answered && went === "not" ? "unclear" : went };
+    // As it was before the change: changed again since when warframe.market took it, and not told
+    // apart from that when the listing came with no date of its last change.
+    return { now, lost: went === "not" && (last.answered || !last.before.updatedAt || !now?.updatedAt) ? "unclear" : went };
   }
 
   /** A quantity typed on a row whose listing was read since a change that may have gone through: it answers what that read shows. */
