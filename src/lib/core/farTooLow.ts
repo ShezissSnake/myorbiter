@@ -4,7 +4,7 @@
 
 import { AUTO_FLOOR_SHARE } from "./approved";
 import { dailyPriceTitle } from "./dailyPrice";
-import { dailyReferenceOld, hasStars, referencePrice, type MarketItem, type MyOrder } from "./market";
+import { dailyReferenceOld, hasStars, overAsked, referencePrice, type MarketItem, type MyOrder, type Plan } from "./market";
 import type { Model } from "./model";
 
 /** The rule's numbers: well under is less than this share of a price… */
@@ -46,6 +46,20 @@ export function usualPrice(m: Model, it: MarketItem, o: Pick<MyOrder, "rank" | "
   if (dailyReferenceOld(m, it, now, subtype)) return { price: null, from: "old" };
   if (!it.tags?.includes("relic")) return { price, from: "daily" };
   return known(askLevel) && askLevel < price ? { price: askLevel, from: "asks" } : { price, from: "sold" };
+}
+
+/**
+ * What it really goes for, when every seller online or in game asks more than twice that (the
+ * listing follows it instead): judged by the cheapest of them, as plan() judges it. Never from a
+ * daily price too old to set the price (Plan.referenceOld): then only from what stood in for it
+ * (a relic's ask level, Plan.askedValue), else the listing follows the sellers.
+ */
+export function goesFor(p: Pick<Plan, "competitor" | "value" | "referenceOld" | "askedValue">): number | null {
+  // Fewer than two sellers online: no market price, and the listing's price stays as it is (plan's "no-sellers").
+  if (p.competitor.price == null) return null;
+  const cheapest = p.competitor.lowest?.platinum ?? p.competitor.price;
+  const ref = p.referenceOld ? (p.askedValue ?? null) : p.value;
+  return cheapest != null && ref != null && overAsked(cheapest, ref) != null ? Math.round(ref * 10) / 10 : null;
 }
 
 const plat = (v: number) => `${Math.round(v * 10) / 10}p`;

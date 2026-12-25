@@ -4,7 +4,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { buildModel } from "../src/lib/core/model";
-import { FAR_TOO_LOW_PLAT, FAR_TOO_LOW_SHARE, farTooLow, tooLowTitle, usualPrice, usualWords } from "../src/lib/core/farTooLow";
+import { FAR_TOO_LOW_PLAT, FAR_TOO_LOW_SHARE, farTooLow, goesFor, tooLowTitle, usualPrice, usualWords } from "../src/lib/core/farTooLow";
 import { plan, type BookOrder, type MarketItem, type MyOrder } from "../src/lib/core/market";
 import { unchangedWhy } from "../src/lib/core/willSet";
 import type { Bundle } from "../src/lib/core/types";
@@ -98,6 +98,18 @@ test("one seller online: the price is marked, and Will set says No market price 
   assert.deepEqual([none.word, none.known], ["no market price", false]);
   // Where the market price is known the word stays green.
   assert.equal(unchangedWhy(plan(mine(50), [seller(50), seller(50)], me, { floor: null, minShare: 0, reference: null, drift: true }), 50).known, true);
+});
+
+test("one seller asking over twice the daily price sets nothing: the listing isn't at its value", () => {
+  const rule = { floor: null, minShare: 0.5, reference: 85, drift: true };
+  const one = plan(mine(50), [seller(200)], me, rule);
+  assert.deepEqual([one.reason, one.change], ["no-sellers", false], "the price stays as it is");
+  assert.equal(goesFor(one), null);
+  assert.equal(farTooLow(50, 85, one.competitor.lowest?.platinum), true);
+  // Two of them: the listing is priced at what it goes for instead.
+  const two = plan(mine(50), [seller(200), seller(210)], me, rule);
+  assert.deepEqual([two.target, goesFor(two)], [85, 85]);
+  assert.equal(goesFor(plan(mine(50), [seller(100), seller(110)], me, rule)), null, "sellers near it are followed");
 });
 
 test("the row says what the price is, or that it isn't known", () => {

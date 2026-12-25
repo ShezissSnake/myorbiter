@@ -14,13 +14,13 @@
   import { onDestroy, untrack } from "svelte";
   import type { Model } from "../core/model";
   import { MAX_SAVED_PRICE, whenStaying, windowGoing, type AdviceSettings, type Sale, type MarketSettings, type OrderSortKey } from "../backend";
-  import { heldFor, holdings, isPaused, listingKey, overAsked, overListed, floorTyped, typedFloor, withOwnFloor, wtsLines, type MarketItem, type MyOrder, type Plan } from "../core/market";
+  import { heldFor, holdings, isPaused, listingKey, overListed, floorTyped, typedFloor, withOwnFloor, wtsLines, type MarketItem, type MyOrder, type Plan } from "../core/market";
   import { LISTING_LIMIT, minimumForItem, orderLimit } from "../core/bulk";
   import { KEEP_UNCHECKED_WARNING, keepUnchecked, offersMore, raiseLine } from "../core/listGuard";
   import { minimumOf, minimumsText } from "../core/sparesRules";
   import { BAND_WORDS, GREY_AREA } from "../core/drift";
   import { unchangedWhy } from "../core/willSet";
-  import { FAR_TOO_LOW_PLAT, FAR_TOO_LOW_SHARE, farTooLow, tooLowTitle, usualPrice, usualWords, type Usual } from "../core/farTooLow";
+  import { FAR_TOO_LOW_PLAT, FAR_TOO_LOW_SHARE, farTooLow, goesFor, tooLowTitle, usualPrice, usualWords, type Usual } from "../core/farTooLow";
   import { AUTO_CHECK_LINE, AUTO_REP_LINE, AUTO_REP_SHORT, AUTO_TRADES_LINE, AUTO_TRADES_SHORT, LAST_COPY_LINE, autoApplyLine, autoApplyShort, autoCheckShort } from "../core/automation";
   import { SYNC_READS_NOW } from "../core/fullModeOff";
   import { AUTO_FLOOR_SHARE } from "../core/approved";
@@ -562,18 +562,6 @@
   /** A quantity over what you hold can't be delivered: refused, as the List form refuses it. */
   /** Whether what the listing really goes for comes from sales (a relic's), not the daily price (dailyPrice.ts). */
   const fromSales = (it: Pick<MarketItem, "tags"> | null | undefined) => !!it?.tags?.includes("relic");
-  /**
-   * What it really goes for, when every seller online or in game asks more than twice that (the
-   * listing follows it instead): judged by the cheapest of them, as plan() judges it. Never from a
-   * daily price too old to set the price (Plan.referenceOld): then only from what stood in for it
-   * (a relic's ask level, Plan.askedValue), else the listing follows the sellers.
-   */
-  function goesFor(p: Plan): number | null {
-    const cheapest = p.competitor.lowest?.platinum ?? p.competitor.price;
-    const ref = p.referenceOld ? (p.askedValue ?? null) : p.value;
-    return cheapest != null && ref != null && overAsked(cheapest, ref) != null ? Math.round(ref * 10) / 10 : null;
-  }
-
   /** A relic held up by what a crack of it is worth: what that crack is worth. */
   /** The listing's minimum price (Sell spares), when it's what holds the price up: no other floor is as high. */
   function minimumHeld(o: MyOrder, p: Plan): number | null {
