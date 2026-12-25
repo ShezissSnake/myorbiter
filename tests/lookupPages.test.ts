@@ -104,5 +104,5 @@ test("a console's pages alone are offered on a console", async () => {
 
 test("the Search button's tooltip says it finds pages too", () => {
   const app = readFileSync("src/App.svelte", "utf8");
-  assert.ok(app.includes('title: "Find anything by name: an item, a prime part, a relic, a mod or arcane you hold, or a page (Ctrl+K)"'));
+  assert.ok(app.includes('title: "Find anything by name: an item, a prime part, anything you hold, or a page (Ctrl+K)"'));
 });

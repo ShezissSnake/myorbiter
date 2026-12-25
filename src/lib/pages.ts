@@ -70,6 +70,12 @@ export const PAGES: Page[] = [
   { id: "guide", label: "Guide", group: "", icon: { line: "guide" }, hint: "What each page is for and how to use it" },
 ];
 
+/** The panels search finds beside the pages: they open over the page on screen and have no place in the sidebar's list. */
+export const PANELS: { id: "settings" | "notifications"; label: string; icon: Page["icon"]; hint: string }[] = [
+  { id: "settings", label: "Settings", icon: { line: "settings" }, hint: "How MyOrbiter works: your platform, the sidebar's pages, notifications, overlays, trades, selling and updates" },
+  { id: "notifications", label: "Notifications", icon: { game: "mail" }, hint: "What MyOrbiter told you lately: messages, alerts and pauses" },
+];
+
 export const pageById = Object.fromEntries(PAGES.map((p) => [p.id, p])) as Record<PageId, Page>;
 
 /**
