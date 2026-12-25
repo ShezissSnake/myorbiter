@@ -111,7 +111,8 @@ export function rivenVerdict(f: RivenSaleFacts): RivenVerdict {
   if (given > 1) return tell("the trade held more than one riven");
   if (fits.length > 1) return tell("more than one of your auctions fits it");
   const a = fits[0];
-  if (f.item.rank == null || f.item.rank !== a.rank) return tell(`its rank in the game (${f.item.rank ?? "not logged"}) isn't the auction's (${a.rank})`);
+  // An auction sent without a rank counts as rank 0 here.
+  if (f.item.rank == null || f.item.rank !== (a.rank ?? 0)) return tell(`its rank in the game (${f.item.rank ?? "not logged"}) isn't the auction's (${a.rank ?? "not given"})`);
   if (!f.held) return tell("your inventory hasn't been read, so another riven of that name can't be ruled out");
   // The held rivens go only with the time of the read that gave them: without it, nothing is closed.
   if (f.held.at == null) return tell("when your inventory was last read isn't known, so another riven of that name can't be ruled out");
@@ -229,7 +230,7 @@ export function rivenSoldShown(list: RivenSold[], open: MyAuction[]): { sold: Ri
  */
 export function stillToClose(meta: RivenMeta, auctions: MyAuction[], id: string, riven: string, rank: number | null): MyAuction | null {
   const a = auctions.find((x) => x.id === id);
-  return a && !a.closed && auctionFits(meta, a, riven) && (rank == null || a.rank === rank) ? a : null;
+  return a && !a.closed && auctionFits(meta, a, riven) && (rank == null || (a.rank ?? 0) === rank) ? a : null;
 }
 
 /** Settings' list as saved: entries of the right shape only; a close found unfinished is told (it may or may not have gone). */

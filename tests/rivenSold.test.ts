@@ -92,6 +92,11 @@ test("case 2: more than one open auction or more than one held riven fits, or th
   assert.match(why(facts({ held: { rivens: [{ weapon: "braton", name: "Crita-hexacan" }, { weapon: null, name: null }], at: AT * 1000 - 60_000 } })), /more than one riven/);
   assert.match(why(facts({ auctions: [auction("a1", { rank: 8 })] })), /rank in the game \(0\) isn't the auction's \(8\)/);
   assert.match(why(facts({ trade: trade({ offered: [riven({ rank: null })] }) })), /not logged/);
+  // An auction sent without its rank closes for the same trades as before, and isn't said to be at rank 0.
+  assert.equal(rivenVerdict(facts({ auctions: [auction("a1", { rank: null })] })).do, "close");
+  assert.match(why(facts({ trade: trade({ offered: [riven({ rank: 3 })] }), auctions: [auction("a1", { rank: null })] })), /rank in the game \(3\) isn't the auction's \(not given\)/);
+  assert.equal(stillToClose(meta, [auction("a1", { rank: null })], "a1", "Braton Crita-hexacan", 0)?.id, "a1");
+  assert.equal(stillToClose(meta, [auction("a1", { rank: null })], "a1", "Braton Crita-hexacan", 3), null);
 });
 
 test("case 2: anything else short of case 1 while an auction fits is told: old, two rivens, an unread or newer inventory", () => {
