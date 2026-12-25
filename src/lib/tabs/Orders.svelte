@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { DAILY_PRICE } from "../core/dailyPrice";
   import { shownPage, whileShown, whileShownEvery } from "../pane.svelte";
   import { links, openUrl } from "../links.svelte";
   import { MARKET_LINE, MARKET_SITE } from "../core/setupWizard";
@@ -13,7 +14,7 @@
   import { onDestroy, untrack } from "svelte";
   import type { Model } from "../core/model";
   import { MAX_SAVED_PRICE, whenStaying, windowGoing, type AdviceSettings, type Sale, type MarketSettings, type OrderSortKey } from "../backend";
-  import { heldFor, holdings, isPaused, listingKey, overAsked, overListed, floorTyped, typedFloor, withOwnFloor, wtsLines, type MyOrder, type Plan } from "../core/market";
+  import { heldFor, holdings, isPaused, listingKey, overAsked, overListed, floorTyped, typedFloor, withOwnFloor, wtsLines, type MarketItem, type MyOrder, type Plan } from "../core/market";
   import { LISTING_LIMIT, minimumForItem, orderLimit } from "../core/bulk";
   import { KEEP_UNCHECKED_WARNING, keepUnchecked, offersMore, raiseLine } from "../core/listGuard";
   import { minimumOf, minimumsText } from "../core/sparesRules";
@@ -551,6 +552,8 @@
     });
   }
   /** A quantity over what you hold can't be delivered: refused, as the List form refuses it. */
+  /** Whether what the listing really goes for comes from sales (a relic's), not the daily price (dailyPrice.ts). */
+  const fromSales = (it: Pick<MarketItem, "tags"> | null | undefined) => !!it?.tags?.includes("relic");
   /**
    * What it really goes for, when every seller online or in game asks more than twice that (the
    * listing follows it instead): judged by the cheapest of them, as plan() judges it. Never from a
@@ -1363,7 +1366,7 @@
               {#if p && p.competitor.price != null}
                 <span class="comp"><P v={p.competitor.price} /> <span class="dim small"><span class="who" title={p.competitor.cheapest?.name ?? undefined}>{p.competitor.cheapest?.name}</span>&nbsp;· <span class="nowrap" title="Sellers online or in game, one order each">{p.competitor.sellers} online</span>{#if p.competitor.lowest && p.competitor.lowest.platinum !== p.competitor.price}<span class="nowrap" title="{p.competitor.lowest.name ?? 'One seller'} asks {p.competitor.lowest.platinum}p, the cheapest. The cheapest alone isn't followed down, the second-cheapest is, so one listing (bait or a mistake) can't pull your price down; a raise stops at this price. Buy it if it's a deal."> · cheapest {p.competitor.lowest.platinum}p</span>{/if}</span></span>
                 {@const goes = goesFor(p)}
-                {#if goes != null}<div class="register goes" title="Every seller online or in game asks more than twice what it really goes for: what it sold for lately, or what sellers on the site ask if that's lower ({p.competitor.askLevel ?? '–'}p, in game or not). Priced at that, so it sells.">goes for ~{goes}p</div>
+                {#if goes != null}<div class="register goes" title={fromSales(it) ? `Every seller online or in game asks more than twice what it really goes for: what it sold for lately, or what sellers on the site ask if that's lower (${p.competitor.askLevel ?? "–"}p, in game or not). Priced at that, so it sells.` : `Every seller online or in game asks more than twice its daily price. ${DAILY_PRICE}. Priced at that, so it sells.`}>{fromSales(it) ? "goes for" : "daily price"} ~{goes}p</div>
                 {:else if p.competitor.ladder.length > 1}<div class="register ladder" title="The market price and the next ones up, sellers online or in game">{p.competitor.ladder.join(" · ")}</div>{/if}
               {:else if p}<span class="dim small" title="The market price needs two sellers online or in game">{p.competitor.sellers ? "One seller online" : "Nobody online"}</span>
               {:else if !shown || paused}<span class="none" title="The order book isn't read for a listing that's {shown ? 'left alone' : 'hidden'}">–</span>
@@ -1376,10 +1379,10 @@
               {/if}
             </td>
             <td class="right fade willset">
-              {#if p?.change && !paused && shown}<span class="target" class:down={p.target < o.platinum} class:up={p.target > o.platinum}><span class="dim">{o.platinum} →</span> <P v={p.target} /> <span class="delta">{p.target > o.platinum ? "+" : "−"}{Math.abs(p.target - o.platinum)}</span>{#if p.reason === "floor" && crackHeld(o, p) != null}<!-- svelte-ignore a11y_no_noninteractive_tabindex --><span class="tag ok" tabindex="0" title="Worth more cracked: a crack of it is worth about {crackHeld(o, p)}p, so it isn't listed under {p.floor}p. Take it down to crack it instead.">crack</span>{:else if p.reason === "floor" && p.competitor.price != null && p.target > p.competitor.price}<!-- svelte-ignore a11y_no_noninteractive_tabindex --><span class="tag alert" tabindex="0" title={minimumHeld(o, p) != null ? `Your ${p.floor}p minimum (Sell spares) is over the market price (${p.competitor.price}p): at this price it's unlikely to sell. Lower the minimum on Sell spares, or take it down.` : `Your floor (${p.floor}p) is over the market price (${p.competitor.price}p): at this price it's unlikely to sell. Lower this listing's floor, or take it down.`}>over market</span>{:else if p.reason === "floor"}<!-- svelte-ignore a11y_no_noninteractive_tabindex --><span class="tag ok" tabindex="0" title={minimumHeld(o, p) != null ? `Held up by your ${p.floor}p minimum (Sell spares)` : "Held up by the floor"}>{minimumHeld(o, p) != null ? "minimum" : "floor"}</span>{:else if p.reason === "median"}<span class="tag" title="Every seller online or in game asks more than twice what it really goes for ({p.competitor.lowest?.platinum ?? p.competitor.price}p and up): priced at that instead">sells for</span>{/if}</span>
+              {#if p?.change && !paused && shown}<span class="target" class:down={p.target < o.platinum} class:up={p.target > o.platinum}><span class="dim">{o.platinum} →</span> <P v={p.target} /> <span class="delta">{p.target > o.platinum ? "+" : "−"}{Math.abs(p.target - o.platinum)}</span>{#if p.reason === "floor" && crackHeld(o, p) != null}<!-- svelte-ignore a11y_no_noninteractive_tabindex --><span class="tag ok" tabindex="0" title="Worth more cracked: a crack of it is worth about {crackHeld(o, p)}p, so it isn't listed under {p.floor}p. Take it down to crack it instead.">crack</span>{:else if p.reason === "floor" && p.competitor.price != null && p.target > p.competitor.price}<!-- svelte-ignore a11y_no_noninteractive_tabindex --><span class="tag alert" tabindex="0" title={minimumHeld(o, p) != null ? `Your ${p.floor}p minimum (Sell spares) is over the market price (${p.competitor.price}p): at this price it's unlikely to sell. Lower the minimum on Sell spares, or take it down.` : `Your floor (${p.floor}p) is over the market price (${p.competitor.price}p): at this price it's unlikely to sell. Lower this listing's floor, or take it down.`}>over market</span>{:else if p.reason === "floor"}<!-- svelte-ignore a11y_no_noninteractive_tabindex --><span class="tag ok" tabindex="0" title={minimumHeld(o, p) != null ? `Held up by your ${p.floor}p minimum (Sell spares)` : "Held up by the floor"}>{minimumHeld(o, p) != null ? "minimum" : "floor"}</span>{:else if p.reason === "median"}<span class="tag" title="Every seller online or in game asks more than twice {fromSales(it) ? 'what it really goes for' : 'its daily price'} ({p.competitor.lowest?.platinum ?? p.competitor.price}p and up): priced at that instead">{fromSales(it) ? "sells for" : "daily price"}</span>{/if}</span>
               {:else if !shown}<span class="register" title="Hidden listings aren't repriced">hidden</span>
               {:else if paused}<span class="register" title="Its Reprice switch is off: neither Reprice nor Apply automatically changes this price">left alone</span>
-              {:else if p && goesFor(p) != null}<span class="register ok" title="At what it really goes for: sellers online or in game ask {p.competitor.lowest?.platinum ?? p.competitor.price}p and up">at its value</span>
+              {:else if p && goesFor(p) != null}<span class="register ok" title="At {fromSales(it) ? 'what it really goes for' : 'its daily price'}: sellers online or in game ask {p.competitor.lowest?.platinum ?? p.competitor.price}p and up">at its value</span>
               {:else if p}{@const u = unchangedWhy(p, o.platinum)}<span class="register ok" title={u.title}>{u.word}</span>{/if}
             </td>
             <td class="right floorcol"><input type="number" min="1" max={MAX_SAVED_PRICE} style:width="4.8rem" placeholder={p ? `auto ${p.floor}` : "auto"} aria-label="Floor: {nm}" aria-invalid={floorRefused[o.id] ? "true" : undefined} title="Your own floor for this listing, up to {MAX_SAVED_PRICE.toLocaleString("en")}p; empty uses the automatic one" value={floorOf(o) ?? ""} onfocus={() => floorRefusalGone(o.id)} onchange={(e) => setFloor(o, e.currentTarget)} />{#if floorRefused[o.id]}<p class="floorerr small" role="status">Not saved: a floor goes up to {MAX_SAVED_PRICE.toLocaleString("en")}p</p>{/if}</td>

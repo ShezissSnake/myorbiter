@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { DAILY_PRICE } from "../core/dailyPrice";
   import { whileShown, whileShownEvery } from "../pane.svelte";
   import Count from "../ui/Count.svelte";
   // Every warframe, weapon, companion and archwing as a card: its artwork, each part as a chip
@@ -85,7 +86,7 @@
     // Not mastered first, then what you own, then the most parts in hand.
     { key: "close", label: "Closest to done", value: (c) => (pieces(c) ? `${pieces(c) - missing(c)}/${pieces(c)} parts` : null), sortValue: (c) => (c.mastered ? -1 : (c.owned ? 2 : 0) + have(c)), align: "right", muted: true, title: "Parts in hand or building. Sorted: not mastered first, then what you own, then the most parts in hand" },
     { key: "points", label: "Mastery", value: (c) => c.points, sortValue: (c) => (c.mastered ? -1 : c.points), align: "right", cell: pointsCell, title: "The mastery points it gives. Sorted: not mastered first" },
-    { key: "price", label: "Set price", value: (c) => (c.setPrice == null ? null : Math.round(c.setPrice)), align: "right", cell: priceCell, title: "What its set sold for lately on warframe.market" },
+    { key: "price", label: "Set price", value: (c) => (c.setPrice == null ? null : Math.round(c.setPrice)), align: "right", cell: priceCell, title: `Its set's price. ${DAILY_PRICE}` },
     { key: "mr", label: "MR", value: (c) => c.masteryReq || null, align: "right", muted: true, minor: true, title: "The Mastery Rank it needs" },
     { key: "state", label: "", value: () => null, cell: stateCell, sortable: false },
   ];

@@ -705,11 +705,11 @@
   }
   /**
    * A Sold from Orders that MyOrbiter last went without seeing through (quit, the window closed, a
-   * reload, an update's restart, a crash): no answer yet, or a failure while it was leaving; or
-   * one still waiting out its Undo when MyOrbiter stopped without leaving (a crash, a kill), never
-   * sent (core/soldOut.ts). Said once for each, under Listing problems, whatever that kind's switch
-   * (as tellSwitchedOff), and in the log in the same words; nothing is sent by itself. Then the
-   * records go.
+   * reload, an update's restart, a crash): no answer yet, or a failure while it was leaving or an
+   * update was under way; or one last saved as waiting out its Undo when MyOrbiter stopped without
+   * leaving (a crash, a kill), which may have been sent if no later save worked (core/soldOut.ts).
+   * Said once for each, under Listing problems, whatever that kind's switch (as tellSwitchedOff),
+   * and in the log in the same words; nothing is sent by itself. Then the records go.
    */
   function tellSoldOut() {
     const told = soldToTell(settings.market.soldOut ?? [], settings.market.soldWaiting ?? []);
@@ -1009,7 +1009,7 @@
     );
   });
 
-  // Each new sale gets the daily median of what was sold (its refinement, its rank) of the day it
+  // Each new sale gets the daily price of what was sold (its refinement, its rank) of the day it
   // sold, so Sales compares it with the market as it was then rather than as it is when you look.
   // Again once warframe.market's item list is in: an item's variants are known from it only.
   $effect(() => {

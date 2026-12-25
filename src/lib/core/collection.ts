@@ -87,7 +87,7 @@ export interface PartState {
   resource: boolean;
   /** Its blueprint or the part is being built in your foundry. */
   building: boolean;
-  /** Trade price at the daily median, for tradable prime parts. */
+  /** Trade price at the daily price, for tradable prime parts. */
   price: number | null;
   ducats: number | null;
   tradable: boolean;
@@ -122,7 +122,7 @@ export interface CollectionItem {
   short: string[];
   /** Every part in hand: how easy building is now (buildPlan.ts); null otherwise. */
   tier: BuildTier | null;
-  /** Set price at the daily median, for primes. */
+  /** Set price at the daily price, for primes. */
   setPrice: number | null;
   wiki: string | null;
   /** Modular gear's next step once its part is in the Foundry or in hand, or it's built: claim, assemble, gild, level (modular.ts). */

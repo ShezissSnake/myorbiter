@@ -174,10 +174,10 @@ const ITEM_SHEET: Walkthrough = {
     {
       title: "What it's worth now",
       lines: [
-        "Daily median: a prime's is for the whole set.",
+        "Daily price: what it sold for, or sellers' asks when few sold; a prime's whole set.",
         "Buy now: the cheapest seller in game, and how many sellers are in game.",
         "Sell now: the best buy order from a player online or in game.",
-        "Parts sold loose: each part's daily median, added up for one set.",
+        "Parts sold loose: each part's daily price, added up for one set.",
       ],
       shot: {
         open: "home",
@@ -197,7 +197,7 @@ const ITEM_SHEET: Walkthrough = {
         "Five pips, filled as far as it's hard to get, and where it comes from.",
         "How to get it, in words.",
         "With parts missing: the chance your relics give them all, cracking each once.",
-        "Or what buying the missing parts would cost, at their daily medians.",
+        "Or what buying the missing parts would cost, at their daily prices.",
       ],
       shot: {
         open: "home",
@@ -214,7 +214,7 @@ const ITEM_SHEET: Walkthrough = {
       lines: [
         "Each part: In hand, Missing, Building now; a resource, how many held and needed.",
         "Where it drops: up to four relics, any Varzia sells first, then yours.",
-        "Its daily median in platinum, and its ducats.",
+        "Its daily price in platinum, and its ducats.",
         "What building it takes now: parts still to get, and each resource held against needed.",
       ],
       shot: {
