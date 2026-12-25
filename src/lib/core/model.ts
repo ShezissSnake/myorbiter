@@ -1,6 +1,7 @@
 // One pass over the bundle that builds every lookup the views need.
 
 import { imprintCounts, type ImprintRaw } from "./imprints";
+import type { ReadKind } from "./readKinds";
 import type { RecipeData } from "./buildPlan";
 import { familyOf, GILDED, MOTE, MOTE_HELD_AS, partOfBlueprint, type ModularHave } from "./modular";
 import type { GearCopy } from "./notNeeded";
@@ -132,6 +133,8 @@ export interface RelicGroup {
 
 export interface Model {
   observedAt: Date | null;
+  /** The kinds of item the read behind this has all but lost since the one before (readKinds.ts), set by App.svelte: what's held of them is unknown. Absent or null: none. */
+  doubted?: ReadonlySet<ReadKind> | null;
   priceDate: string | null;
   /** TennoScope's price file has any item price: none (no file, an empty one) leaves every price blank. */
   hasPrices: boolean;
