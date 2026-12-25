@@ -233,7 +233,7 @@
   /* The Arsenal's mod screen: a sunk plate, slots as small cut plates in rows. */
   .grid { display: grid; gap: .7rem; padding: .8rem; background: var(--well); border: 1px solid var(--rule); box-shadow: var(--struck); }
   .top { display: flex; justify-content: space-between; gap: .6rem; }
-  .top .cell { display: grid; gap: .25rem; width: calc((100% - 1.8rem) / 4); min-width: 9rem; }
+  .top .cell { display: grid; gap: .25rem; width: calc((100% - 1.8rem) / 4); min-width: 9.8rem; }
   .cap { font-size: 11px; letter-spacing: .16em; }
   .notheld { color: var(--oxblood); }
   .mods { display: grid; grid-template-columns: repeat(var(--cols), minmax(0, 1fr)); gap: .45rem; }
@@ -313,8 +313,9 @@
   .fuse { position: absolute; left: -.2rem; top: -.15rem; width: .38rem; height: .38rem; border-radius: 50%; background: var(--gold); }
   .hx b { font-family: var(--face-mark); text-transform: uppercase; font-size: .86rem; }
   .hx .dim { font-size: .78rem; }
-  /* Names whole at every width: room for the longest word (Electromagnetic) beside the picture,
-     which gets smaller, then goes, before the slots go two to a row. */
+  /* Names whole at every width, and no word split: each step leaves a slot room for the longest
+     word (Electromagnetic, 104px) beside the picture, which gets smaller, then goes, before the
+     slots go two to a row. */
   @container (min-width: 46rem) {
     /* The arcanes, shards and Helminth beside the aura and exilus, so the mods come sooner. */
     .grid.beside { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: .7rem .45rem; }
@@ -330,12 +331,14 @@
     .slot:not(.empty) { grid-template-columns: 1.6rem minmax(0, 1fr); gap: .35rem; }
     .art { width: 1.6rem; height: 1.6rem; }
   }
-  @container (max-width: 36rem) {
+  @container (max-width: 41rem) {
+    .grid { padding: .5rem; }
+    .mods { gap: .3rem; }
     .mods .slot:not(.empty) { grid-template-columns: minmax(0, 1fr); }
     .mods .art { display: none; }
     .mods .missing .pips, .mods .short .pips, .mods .unknown .pips { padding-left: 1.1rem; }
   }
-  @container (max-width: 29rem) {
+  @container (max-width: 31rem) {
     .mods, .five .mods { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   }
 </style>

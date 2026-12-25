@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { buildModel } from "../src/lib/core/model";
 import type { Bundle, CatalogItem, InventoryRow } from "../src/lib/core/types";
-import { missing, type Build, type MissingLine } from "../src/lib/core/builds";
+import { missing, PATHS, tierOf, type Build, type MissingLine } from "../src/lib/core/builds";
 import { buildCount, buildStatus, capacityWords, cheapestSeller, extrasWords, heldWord } from "../src/lib/core/buildsPage";
 import { describe } from "../src/lib/core/describe";
 import type { BookOrder } from "../src/lib/core/market";
@@ -209,12 +209,30 @@ test("a Flawed mod's hover card has its own name and copies, and no price", () =
   const at = (inventory: InventoryRow[]) => buildModel({ observed_at: null, inventory, catalog: CATALOG, relics: [], prices: { prices: { Serration: 25 }, max_rank_prices: { Serration: 60 } } } as unknown as Bundle, undefined, null, null, null, null, null);
   const flawed = describe(at(held), "Serration", P.serrationFlawed);
   assert.ok(flawed?.kind === "mod");
-  assert.deepEqual([flawed.name, flawed.price, flawed.priceMax, flawed.row], ["Flawed Serration", null, null, null], "the full mod's three copies aren't its own");
+  assert.deepEqual([flawed.name, flawed.price, flawed.priceMax, flawed.untradable, flawed.row], ["Flawed Serration", null, null, true, null], "the full mod's three copies aren't its own");
   const full = describe(at(held), "Serration", P.serration);
   assert.ok(full?.kind === "mod");
-  assert.deepEqual([full.name, full.price, full.priceMax], ["Serration", 25, 60]);
+  assert.deepEqual([full.name, full.price, full.priceMax, full.untradable], ["Serration", 25, 60, undefined]);
   // By name alone (a listing, a relic's reward) it is the full mod's name and price, as before.
   const byName = describe(at([row(`${P.serrationFlawed}#0`, "Serration", "mod", 1, 0)]), "Serration");
   assert.ok(byName?.kind === "mod");
   assert.deepEqual([byName.name, byName.price], ["Serration", 25]);
+});
+
+test("what is on its way is to build or claim: the item in the Foundry, a Catalyst's blueprint, Forma blueprints for all of it", () => {
+  const b = build(P.braton, [P.serration]);
+  const item = CATALOG.find((c) => c.uniqueName === P.braton)!;
+  const count = (inventory: InventoryRow[], foundry: Record<string, number> = {}) => {
+    const m = buildModel({ observed_at: null, inventory, catalog: CATALOG, relics: [], prices: { prices: PRICES, max_rank_prices: {} } } as unknown as Bundle, undefined, foundry, null, null, null, []);
+    // The build takes a Catalyst and two Forma, whatever its mods drain.
+    const r = missing(b, m, { tier: { ...tierOf(b, item, m.catalogByUnique), catalyst: true, forma: 2, umbraForma: 0, exilusAdapter: false, arcaneAdapter: false } });
+    const c = buildCount(r);
+    assert.equal(c.get + c.build + c.rank, c.todo);
+    return Object.fromEntries(r.lines.map((l) => [l.kind, needOf(l)]));
+  };
+  const bp = (path: string, n: number) => row(path, "Blueprint", "resource", n);
+  assert.deepEqual(count([]), { item: "get", mod: "get", catalyst: "get", forma: "get" });
+  assert.deepEqual(count([row(`${P.serration}#5`, "Serration", "mod", 1, 5), bp(PATHS.catalystBlueprint, 1), bp(PATHS.formaBlueprint, 2)]), { item: "get", mod: "rank", catalyst: "build", forma: "build" });
+  assert.equal(count([bp(PATHS.formaBlueprint, 1)]).forma, "get", "one blueprint of the two");
+  assert.equal(count([], { [PATHS.catalystBlueprint]: 1 }).catalyst, "build", "one building");
 });
