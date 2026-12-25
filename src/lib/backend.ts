@@ -150,7 +150,7 @@ export interface MarketSettings {
   /** Give each trade partner +rep on warframe.market by itself, with repText, once per player (off unless turned on). */
   autoRep: boolean;
   /**
-   * While someone whispers you, hide listings down to their last copy so a second buyer doesn't
+   * When a private chat opens in game, hide listings down to their last copy so a second buyer doesn't
    * find one already promised; each comes back after `minutes`, and only if an inventory read
    * newer than its hide still has the copy (core/lastCopy.ts). `hidden`: the ones MyOrbiter hid,
    * and when; one shown or hidden by hand leaves it.
@@ -486,7 +486,7 @@ export interface NotifySettings {
   invasions: boolean;
   /** A foundry build is ready to claim. */
   foundry: boolean;
-  /** Someone whispered you in game (usually a buyer). */
+  /** A private chat opened in game (the log doesn't say who wrote first). */
   whispers: boolean;
   /** A part or arcane you're after is listed well under its usual price. */
   deals: boolean;

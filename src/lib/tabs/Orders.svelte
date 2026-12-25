@@ -87,7 +87,7 @@
     e.stopPropagation();
     confirmRemoveAll = false;
   };
-  // Who whispered you this game session (from EE.log; the message itself isn't logged), newest first.
+  // Who a private chat opened with this game session (from EE.log, which logs neither the message nor who wrote first), newest first.
   const whisperers = $derived(
     [...new Map([...whispers].sort((a, b) => (a.at ?? a.uptime) - (b.at ?? b.uptime)).map((w) => [w.name, w])).values()].reverse().slice(0, 8),
   );
@@ -1169,9 +1169,9 @@
     {@render statusPlate()}
 
     {#if whisperers.length}
-      <!-- Who whispered you this session: one place to find a buyer again once the toast is gone. -->
-      <section class="whispers" aria-label="Whispered you this session">
-        <span class="register">Whispered you</span>
+      <!-- The private chats of this session: one place to find a buyer again once the toast is gone. -->
+      <section class="whispers" aria-label="Private chats this session">
+        <span class="register" title="Who a private chat opened with in game this session: they whispered you, or you whispered them (the game's log doesn't say which)">Private chats this session</span>
         {#each whisperers as w (w.name)}
           <span class="wh">
             <b>{w.name}</b>{#if w.at != null}<span class="dim small">{agoWord(w.at)}</span>{/if}
@@ -1180,7 +1180,7 @@
           </span>
         {/each}
         <HelpMark part="orders.whispers" />
-        {#if settings.lastCopy.hidden.length}<span class="dim small" title={`The last-copy rule (Settings, Trades): your last copies are hidden while a buyer whispers, so a second buyer doesn't come for the same one. Each comes back after the wait only if an inventory read newer than the whisper still has the copy. ${SYNC_READS_NOW}. To show one sooner, use its Shown switch: the rule then leaves it as you set it until the next whisper`}>{settings.lastCopy.hidden.length} last cop{settings.lastCopy.hidden.length === 1 ? "y" : "ies"} hidden for now</span>{/if}
+        {#if settings.lastCopy.hidden.length}<span class="dim small" title={`The last-copy rule (Settings, Trades): your last copies are hidden when a private chat opens, so a second buyer doesn't come for the same one. Each comes back after the wait only if an inventory read newer than the chat's opening still has the copy. ${SYNC_READS_NOW}. To show one sooner, use its Shown switch: the rule then leaves it as you set it until the next chat opens`}>{settings.lastCopy.hidden.length} last cop{settings.lastCopy.hidden.length === 1 ? "y" : "ies"} hidden for now</span>{/if}
       </section>
     {/if}
 
@@ -1276,9 +1276,9 @@
               </div>
             </section>
             <section class="pg" aria-labelledby="auto-whisper-h">
-              <h3 class="register" id="auto-whisper-h">While someone whispers you</h3>
-              <div class="grp"><Chip bind:on={settings.lastCopy.optIn} label="Hide last copies while someone whispers you" title={`Off unless you turn it on. ${LAST_COPY_LINE.replace("after the time below", `after ${hideMinutesOf(settings.lastCopy.minutes)} min (Settings, Trades)`)}`} /></div>
-              <p class="dim small why">Off unless you turn it on. Any whisper in game hides each listing you have one copy of; it comes back after {hideMinutesOf(settings.lastCopy.minutes)} min if a newer inventory read still has it.</p>
+              <h3 class="register" id="auto-whisper-h">When a private chat opens</h3>
+              <div class="grp"><Chip bind:on={settings.lastCopy.optIn} label="Hide last copies when a private chat opens" title={`Off unless you turn it on. ${LAST_COPY_LINE.replace("after the time below", `after ${hideMinutesOf(settings.lastCopy.minutes)} min (Settings, Trades)`)}`} /></div>
+              <p class="dim small why">Off unless you turn it on. Any private chat that opens in game hides each listing you have one copy of; it comes back after {hideMinutesOf(settings.lastCopy.minutes)} min if a newer inventory read still has it.</p>
             </section>
           {/if}
         </div>
@@ -1604,7 +1604,7 @@
   .fig.none { color: var(--platinum-deep); }
   .tile .note { margin: 8px 0 0; font-size: .74rem; color: var(--platinum-deep); }
   .tile .note.over { color: var(--oxblood); }
-  /* A wide pane: your status, who whispered and Sell spares beside the listings rather than above them. */
+  /* A wide pane: your status, the private chats and Sell spares beside the listings rather than above them. */
   :global(html[data-room~="ge1700"]) .desk { display: grid; grid-template-columns: minmax(0, 1fr) 22rem; column-gap: 24px; align-items: start; }
   :global(html[data-room~="ge1700"]) .side { grid-column: 2; grid-row: 1; display: grid; gap: var(--step); margin-top: var(--step); }
   :global(html[data-room~="ge1700"]) .side > :global(*) { margin: 0; }

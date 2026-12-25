@@ -99,9 +99,9 @@ const ORDERS: Walkthrough = {
       },
     },
     {
-      title: "Whispers, and what happened",
+      title: "Private chats, and what happened",
       lines: [
-        "Whispered you: who whispered you this game session, read from the game's log.",
+        "Private chats this session: who with, from the game's log; not who wrote first.",
         "Invite copies /invite and their name, to paste in game.",
         "Below your listings: buy orders, riven auctions, and Activity, saying what was sent or held back.",
       ],
@@ -437,11 +437,11 @@ const ORDERS_AUTO: Walkthrough = {
       },
     },
     {
-      title: "After a trade, and whispers",
+      title: "After trades, and private chats",
       lines: [
         "Mark sales sold: game sales marked sold; riven auctions closed only if sure.",
         "Give +rep by itself: each partner gets +rep once, posted as you.",
-        "Hide last copies: a whisper hides listings you have one copy of, for a while.",
+        "Hide last copies: a private chat hides listings you have one copy of, for a while.",
         "Each is off unless you turn it on; Settings, Trades has the same switches.",
       ],
       shot: {

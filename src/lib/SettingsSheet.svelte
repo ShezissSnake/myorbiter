@@ -342,7 +342,7 @@
     </label>
     {#if !onConsole}<Switch name="settings.auto-rep" bind:on={settings.market.autoRep} label="Give +rep by itself after a trade">{AUTO_REP_LINE}</Switch>{/if}
     {#if !onConsole}<Switch name="settings.auto-trades" bind:on={settings.market.autoTrades} label="Mark sales sold from the game">{AUTO_TRADES_LINE}</Switch>{/if}
-    {#if !onConsole}<Switch name="settings.hide-last-copies" bind:on={settings.market.lastCopy.optIn} label="Hide last copies while someone whispers you">
+    {#if !onConsole}<Switch name="settings.hide-last-copies" bind:on={settings.market.lastCopy.optIn} label="Hide last copies when a private chat opens">
       Off unless you turn it on. {LAST_COPY_LINE}
     </Switch>
     {#if settings.market.lastCopy.optIn}<label class="field minutes" data-field="settings.last-copy-minutes">
