@@ -155,8 +155,8 @@ const FOUNDRY: Walkthrough = {
       title: "Everything you can master",
       lines: [
         "Each ring: what you've mastered of a category. Click one to show only that category.",
-        "Under them, by name: what to build, assemble, gild or level next.",
-        "Can build now: not mastered, with every part and resource in hand.",
+        "Under them, by name: what to build, assemble, revive, gild or level next.",
+        "Can build now: every part and resource in hand, none still in the Foundry.",
         "Ready to claim: what's done in your foundry, of all that's building.",
       ],
       shot: {
@@ -172,7 +172,7 @@ const FOUNDRY: Walkthrough = {
     },
     {
       title: "What's in your foundry",
-      lines: ["What's building, soonest first, with the time left; Ready once you can claim it.", "Click one for its details; a part opens the gear it goes into."],
+      lines: ["What's building, soonest first, with the time left; Claim it once it's done.", "Click one for its details; a part opens the gear it goes into."],
       shot: {
         open: "foundry",
         part: ".pane.shown .qbox",

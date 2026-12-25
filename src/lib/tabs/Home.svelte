@@ -16,7 +16,7 @@
   import { nextStep } from "../nextStep.svelte";
   import { listsWorthKind, readyToList } from "../core/readyToList";
   import { fullModeOff, FULL_MODE_OFF, NO_READ_YET } from "../core/fullModeOff";
-  import { effortOrder, masteryRows, relicRows, type RelicRow } from "../core/views";
+  import { effortOrder, masteryRows, relicRows, type MasteryRow, type RelicRow } from "../core/views";
   import { sellTargets, KIND_LABEL, type BulkKind } from "../core/bulk";
   import { minimumsText, SPARE_CATEGORIES } from "../core/sparesRules";
   import { partsForDucats, worthSelling, type WorthKind } from "../core/worthSelling";
@@ -51,6 +51,7 @@
   import { drops } from "../drops.svelte";
   import { today } from "../core/today";
   import { foundryBuilds, rankingUp } from "../core/foundry";
+  import { readyTag } from "../core/buildPlan";
   import { crackableFirst, crackableNow, openEras, wishItem, type WishItem } from "../core/wishlist";
   import { eventViews } from "../core/events";
   import type { RelicReward } from "../core/types";
@@ -260,9 +261,10 @@
   const builds = $derived.by(whileShown("home", () => foundryBuilds(model, settings.game.foundryReady, now)));
   // Every part in hand: ready now first, then what's short on star-chart resources, then the ones
   // that need an open world or an event (Hildryn's Lazulite Toroid).
-  const TIER_ORDER = { now: 0, farm: 1, hard: 2, parts: 3 } as const;
+  const TIER_ORDER = { now: 0, wait: 1, farm: 2, hard: 3, parts: 4 } as const;
+  const tierOf = (r: MasteryRow) => Math.max(TIER_ORDER[r.buildTier ?? "now"], r.waiting?.length ? TIER_ORDER.wait : 0);
   // A modular part in hand (a chamber, a MOA's model) is every part too: assembled at its vendor.
-  const buildable = $derived(rows.filter((r) => r.status === "build" || r.status === "assemble").sort((a, b) => TIER_ORDER[a.buildTier ?? "now"] - TIER_ORDER[b.buildTier ?? "now"] || b.points - a.points));
+  const buildable = $derived(rows.filter((r) => r.status === "build" || r.status === "assemble").sort((a, b) => tierOf(a) - tierOf(b) || b.points - a.points));
   // Your wishlist, still to get: what's left and whether a fissure for one of your relics is open now.
   // The ones you can crack a relic for now come first.
   const openNow = $derived(openEras(live.fissures, now));
@@ -883,7 +885,7 @@
             {#snippet body()}
               <Thumb file={b.image} size={26} name={b.name} />
               <span class="fn"><b class="mark">{b.name}</b>{#if b.points}<span class="dim small">+{b.points.toLocaleString("en")} mastery</span>{/if}</span>
-              <span class="when2">{b.ready ? "Ready" : until(new Date(b.readyAt).toISOString(), now)}</span>
+              <span class="when2">{b.ready ? "Claim it" : until(new Date(b.readyAt).toISOString(), now)}</span>
             {/snippet}
             <li class:done={b.ready}>{#if u}<button class="row" data-opens aria-label="{b.name}: details" onclick={() => details.open(u)}>{@render body()}</button>{:else}{@render body()}{/if}</li>
           {/each}
@@ -892,10 +894,10 @@
         <p class="dim small">{settings.game.masteryRank != null ? "Nothing building." : "Shows once TennoScope reads your inventory."}{#if setUpTennoscope} <button class="link" onclick={setUpTennoscope}>Set up TennoScope</button>{/if}</p>
       {/if}
       {#if buildable.length}
-        <div class="register sub" title="Everything you can make now, or nearly: built in the Foundry, or revived with Son for a captured infested companion">Every part in hand</div>
+        <div class="register sub" title="Everything you can make now, or nearly: built in the Foundry, or revived with Son for a captured infested companion">Every part in hand or building</div>
         <ul class="fb">
           {#each buildable.slice(0, 4) as r (r.unique)}
-            <li><button class="row" data-opens aria-label="{r.name}: details" onclick={() => details.open(r.unique)}><Thumb file={model.imageOf(r.name)} name={r.name} size={26} /><span class="fn"><b class="mark">{r.name}</b><span class="small" class:dim={r.buildTier !== "now"} class:good={r.buildTier === "now"} title={r.step ? r.acq.how : r.buildShort ? `Still to get before building: ${r.buildShort}` : undefined}>{r.revive ? "Captured: revive it with Son, in the Necralisk" : r.stepTag ? r.stepTag : r.buildTier === "now" ? "Build now: everything in hand" : r.buildTier === "hard" ? `Needs ${r.buildShort}` : r.buildTier === "farm" ? `Farm ${r.buildShort}` : "every part in hand"}</span></span><span class="pts"><GameIcon name="mastery" size={13} />{r.points.toLocaleString("en")}</span></button></li>
+            <li><button class="row" data-opens aria-label="{r.name}: details" onclick={() => details.open(r.unique)}><Thumb file={model.imageOf(r.name)} name={r.name} size={26} /><span class="fn"><b class="mark">{r.name}</b><span class="small" class:dim={r.buildTier !== "now"} class:good={r.buildTier === "now"} title={r.step || r.waiting?.length ? r.acq.how : r.buildShort ? `Still to get before building: ${r.buildShort}` : undefined}>{r.revive ? "Captured: revive it with Son, in the Necralisk" : r.stepTag ? r.stepTag : r.waiting?.length ? readyTag({ tier: null, short: [], waiting: r.waiting }, "card", undefined, now).label : r.buildTier === "now" ? "Build now: everything in hand" : r.buildTier === "hard" ? `Needs ${r.buildShort}` : r.buildTier === "farm" ? `Farm ${r.buildShort}` : "every part in hand"}</span></span><span class="pts"><GameIcon name="mastery" size={13} />{r.points.toLocaleString("en")}</span></button></li>
           {/each}
         </ul>
       {/if}

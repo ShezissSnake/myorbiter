@@ -237,6 +237,9 @@ export const NEVER_WHY = "On your never-sell list (Sell spares): Sell again puts
 function rankHold(short: string | null, need: number, rule: string): Pick<SellTarget, "hold" | "rule" | "ruleText"> {
   return short ? { hold: { why: keptUntilRank(short), takeDown: false }, rule, ruleText: `Mastery Rank ${need}` } : {};
 }
+/** Why every complete set can go, or that one is kept. One still in the Foundry isn't called built. */
+const setWhy = (s: { mastered: boolean; ownedBuilt: boolean; inFoundry?: boolean }): string =>
+  s.mastered || s.ownedBuilt ? `${s.mastered ? "Mastered" : s.inFoundry ? "In your Foundry" : "Built"}: every complete set can go` : "A spare set: one is kept to build and master";
 const plural =(n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
 /**
@@ -264,7 +267,7 @@ export function sellTargets(m: Model, rules: PlanRules, advice: DucatOptions, in
           unique: null,
           rank: null,
           quantity: s.sellable,
-          why: s.mastered || s.ownedBuilt ? `${s.mastered ? "Mastered" : "Built"}: every complete set can go` : "A spare set: one is kept to build and master",
+          why: setWhy(s),
           rule: "prime.set",
           ruleText: "Spare set",
         };
@@ -291,7 +294,7 @@ export function sellTargets(m: Model, rules: PlanRules, advice: DucatOptions, in
           continue;
         }
         const build = p.keep - p.forSet;
-        let why = build ? `${p.quantity} held, ${build} kept to build ${p.parentName}` : `${p.quantity} held, ${p.parentName} ${p.parentMastered ? "mastered" : "built"}`;
+        let why = build ? `${p.quantity} held, ${build} kept to build ${p.parentName}` : `${p.quantity} held, ${p.parentName} ${p.parentMastered ? "mastered" : p.parentInFoundry ? "in your Foundry" : "built"}`;
         if (p.saving) why = `${why}, ${savedLine(p.forSet, p.saving)}`;
         const part: SellTarget = { kind: "part", cat: "prime", name: p.name, unique: null, rank: null, quantity: n, why: keepN > p.keep ? `${why}, ${keepN} kept in all` : why, rule: keepN ? "prime.keep" : "prime.part", ruleText: keepN ? `Keep ${keepN}` : "Spare part" };
         // Better sold for ducats: kept for ducats, and a listing of yours for it comes down. Not worth a
@@ -316,7 +319,7 @@ export function sellTargets(m: Model, rules: PlanRules, advice: DucatOptions, in
         unique: null,
         rank: null,
         quantity: s.sellable,
-        why: s.mastered || s.ownedBuilt ? `${s.mastered ? "Mastered" : "Built"}: every complete set can go` : "A spare set: one is kept to build and master",
+        why: setWhy(s),
         rule: "gear.set",
         ruleText: "Spare set",
         ...(setWithoutBlueprint(m, s.unique) ? noBlueprint("gear") : {}),

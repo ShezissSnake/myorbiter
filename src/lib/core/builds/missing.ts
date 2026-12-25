@@ -15,7 +15,8 @@
 //   adapter's bit (probably 32) is not verified, so it's read as unknown. `p` is the Forma count.
 //   Shards installed on a frame, slot polarities and the Helminth aren't read yet (TennoScope patch).
 
-import { copiesForRank, masteryRow } from "../views";
+import { copiesForRank, masteryRow, onlyInFoundry } from "../views";
+import { blueprintOf } from "../partPaths";
 import { heldCount, type Model } from "../model";
 import type { GearCopy } from "../notNeeded";
 import type { CatalogItem } from "../types";
@@ -198,6 +199,14 @@ export function whereFrom(c: CatalogItem): string | null {
   return FAMILY_WITH_SOURCE.has(a.rule) && a.why ? a.why[0].toUpperCase() + a.why.slice(1) : null;
 }
 
+/** A modular item held only as the part it goes by (a chamber, a prism): not the thing itself yet. Null when it's built, or not held. */
+export function loosePart(m: Model, unique: string): string | null {
+  const have = m.modular(unique);
+  if (!have?.family.assembleAt || have.built > 0 || have.loose <= 0) return null;
+  const f = have.family;
+  return `You hold the ${f.part}: ${have.known ? `the ${f.build} still has to be put together, at ${f.assembleAt}.` : `MyOrbiter can't see whether you've put a ${f.build} together with another one.`}`;
+}
+
 const whole = (price: number | null): number | null => (price == null ? null : Math.max(1, Math.round(price)));
 
 /** An arcane's copies still to go, priced as Arcanes does: at the unranked price each, or one at max rank when that is what's wanted and it costs less. */
@@ -246,6 +255,8 @@ export function missing(build: Build, m: Model, opts: { tier?: TierResult } = {}
 
   // The item.
   if (!item) lines.push({ kind: "item", name: m.nameOf(build.item), path: build.item, have: "unknown", text: "MyOrbiter doesn't know this item." });
+  else if (onlyInFoundry(m, item.uniqueName)) lines.push({ kind: "item", name: item.name, path: item.uniqueName, have: "short", text: "In your Foundry: claim it once it's built.", how: masteryRow(m, item).acq.how });
+  else if (loosePart(m, item.uniqueName)) lines.push({ kind: "item", name: item.name, path: item.uniqueName, have: "short", text: loosePart(m, item.uniqueName)! });
   else if (m.owned(item.uniqueName) > 0) lines.push({ kind: "item", name: item.name, path: item.uniqueName, have: "ok", text: "You have it." });
   else lines.push({ kind: "item", name: item.name, path: item.uniqueName, have: "missing", text: "You don't have it yet.", how: masteryRow(m, item).acq.how });
 
@@ -254,7 +265,8 @@ export function missing(build: Build, m: Model, opts: { tier?: TierResult } = {}
     const name = m.nameOf(p);
     const inBuild = (m.gear ?? []).some((g) => Array.isArray(g.m) && g.m.includes(p));
     const held = heldCount(m, p);
-    lines.push({ kind: "part", name, path: p, held, have: held > 0 || inBuild ? "ok" : "missing", text: inBuild ? "In a build of yours." : held > 0 ? `${plural(held, "held")}.` : "Not held." });
+    const building = m.inFoundry(blueprintOf(p)) > 0 || m.building(p) > 0;
+    lines.push({ kind: "part", name, path: p, held, have: held > 0 || inBuild ? "ok" : building ? "short" : "missing", text: inBuild ? "In a build of yours." : held > 0 ? `${plural(held, "held")}.` : building ? "In your Foundry: claim it once it's built." : "Not held." });
   }
 
   // Mods, at their rank.

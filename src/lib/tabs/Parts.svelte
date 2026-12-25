@@ -173,7 +173,7 @@
   <Named file={model.imageOf(r.name)} name={r.name}>
     {#if built(r) > 0}<span class="tag" title="Held back so you can build {r.keptFor === r.parentName ? `and master ${r.parentName}` : `${r.parentName} for ${r.keptFor}`}">keep {built(r)}</span>{/if}
     {#if r.saving}<span class="tag good" title={savedLine(r.forSet, r.saving)}>for set {r.forSet}</span>{/if}
-    {#if parent === "all" && !r.parentMastered}<span class="tag warn" title="{r.parentName} isn't mastered">{r.parentOwned ? "built" : "need"}</span>{/if}
+    {#if parent === "all" && !r.parentMastered}<span class="tag warn" title="{r.parentName} isn't mastered">{r.parentInFoundry ? "in Foundry" : r.parentOwned ? "built" : "need"}</span>{/if}
   </Named>
 {/snippet}
 {#snippet priceCell(r: PartRow)}<P v={r.price} />{/snippet}
@@ -202,7 +202,7 @@
     <div class="vline"><P v={r.price} /><P v={r.ducats} d dim /></div>
     {#snippet foot()}
       <Avail v={r.availability} />
-      {#if parent === "all" && !r.parentMastered}<span class="tag warn">{r.parentOwned ? "built" : "need"}</span>{/if}
+      {#if parent === "all" && !r.parentMastered}<span class="tag warn">{r.parentInFoundry ? "in Foundry" : r.parentOwned ? "built" : "need"}</span>{/if}
       <span class="grow"></span>
       <button class="link" title="Open {r.parentName}'s set" aria-label="Open {r.parentName}'s set" onclick={() => details.open(r.parentUnique)}>Set ›</button>
       {@render listCell(r, true)}
@@ -222,7 +222,7 @@
     <span title={VERDICT_TITLE[v]}><span class="register">Best as</span><b class="v-{v}">{LABEL[v]}</b></span>
   </div>
   <p class="small dim">
-    {built(r) ? `${built(r)} kept to build ${r.parentName}${r.keptFor === r.parentName ? "" : ` for ${r.keptFor}`}` : r.parentMastered ? `${r.parentName} is mastered: every copy is spare` : `${r.parentName} is built: every copy is spare`}{r.inSets ? ` · ${r.inSets} go into ${setsFor.get(r.parentName) ?? 0} complete set${setsFor.get(r.parentName) === 1 ? "" : "s"}` : ""}{r.spare - r.inSets > 0 ? ` · ${r.spare - r.inSets} loose${r.price == null ? ", price not known" : looseDucats.has(r.name) ? " for ducats" : " to sell"}` : ""}
+    {built(r) ? `${built(r)} kept to build ${r.parentName}${r.keptFor === r.parentName ? "" : ` for ${r.keptFor}`}` : r.parentMastered ? `${r.parentName} is mastered: every copy is spare` : `${r.parentName} is ${r.parentInFoundry ? "in your Foundry" : "built"}: every copy is spare`}{r.inSets ? ` · ${r.inSets} go into ${setsFor.get(r.parentName) ?? 0} complete set${setsFor.get(r.parentName) === 1 ? "" : "s"}` : ""}{r.spare - r.inSets > 0 ? ` · ${r.spare - r.inSets} loose${r.price == null ? ", price not known" : looseDucats.has(r.name) ? " for ducats" : " to sell"}` : ""}
   </p>
   {#if r.saving}<p class="small saving">{savedLine(r.forSet, r.saving)}. Still to get: {r.saving.missing.map((x) => `${x.count > 1 ? `${x.count}× ` : ""}${x.name.replace(`${r.parentName} `, "")}`).join(", ")}.</p>{/if}
   {#if (r.tradesPerDay ?? 1) > 0}<div class="hist"><PriceHistory name={r.name} height={130} known={r.price != null || r.tradesPerDay != null} /></div>{/if}
