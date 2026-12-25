@@ -272,7 +272,7 @@ test("Home's Ready to list counts what isn't listed yet, and names its units", (
   assert.doesNotMatch(home, /total above counts them/);
   assert.match(home, /const listed = \$derived\(orders\.filter\(\(o\) => o\.visible\)/);
   // Everything listed already is not "Nothing spare".
-  assert.match(home, /\{:else if worthy\.length && !byKind\.length\}\s*<p class="dim">\{kept \? "Everything Sell spares would list" : "Every spare worth your minimum or more"\} is listed already/);
+  assert.match(home, /\{:else if worthy\.length && !byKind\.length\}\s*<p class="dim">\{card\.more \? "Everything counted here" : kept \? "Everything Sell spares would list" : "Every spare worth your minimum or more"\} is listed already/);
 });
 
 // TennoScope is "TennoScope" in the player's words; there is no other one to tell it from.

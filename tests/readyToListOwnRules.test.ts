@@ -18,7 +18,7 @@ const inv = (item_id: string, name: string, category: string, quantity: number, 
   item_id, name, category, quantity, mastered: false, image_name: null, rank: null, max_rank: null, ...extra,
 });
 const EXAMPLE = "/W/ExamplePrime";
-const model = buildModel({
+const bundle = {
   observed_at: 1_700_000_000,
   inventory: [
     // Kept by the usual rule: a maxed copy and an unranked one. Spare: 2 maxed and 9 unranked.
@@ -53,7 +53,8 @@ const model = buildModel({
     max_rank_prices: { "Dear Mod": 40, "Arcane Rare": 105, "Arcane Legend": 160, "Arcane Loose": 90 },
     trade_rate: Object.fromEntries(["Dear Mod", "Plain Mod", "Arcane Rare", "Arcane Legend", "Arcane Loose", "Example Prime Set", "Example Prime Blueprint", "Example Prime Barrel"].map((n) => [n, [8, 0, ""]]).concat([["Slow Mod", [0.2, 0, ""]]])),
   },
-} as unknown as Bundle);
+} as unknown as Bundle;
+const model = buildModel(bundle);
 const item = (id: string, name: string, gameRef: string, maxRank: number | null, tags: string[]): MarketItem => ({ id, slug: id, gameRef, name, maxRank, subtypes: null, tags });
 const index = indexItems([
   item("dear", "Dear Mod", "/M/Dear", 10, ["mod"]),
@@ -69,14 +70,15 @@ const advice = { ...defaultAdvice(), vosforLens: "market" as const };
 const NO_DROPS = new Map<string, number>();
 const never = (id: string, name: string): SparesRules["neverSell"][number] => ({ id, name, cat: null });
 
-interface Setup { masteryRank?: number | null; index?: MarketIndex | null; listings?: ListedCopies[]; minPrice?: number }
+interface Setup { masteryRank?: number | null; index?: MarketIndex | null; listings?: ListedCopies[]; minPrice?: number; minPlat?: number; model?: typeof model }
 /** The card as Home works it out, for these choices. */
-function card(f: (r: SparesRules) => void = () => {}, { masteryRank = null, index: ix = index, listings = [], minPrice = 5 }: Setup = {}) {
+function card(f: (r: SparesRules) => void = () => {}, { masteryRank = null, index: ix = index, listings = [], minPrice = 5, minPlat = advice.minPlat, model: m = model }: Setup = {}) {
+  const rates = { ...advice, minPlat };
   const spares = defaultSparesRules();
   f(spares);
-  const worth = worthSelling(model, advice, undefined, NO_DROPS, masteryRank);
-  const targets = sellTargets(model, spares, advice, ix, undefined, NO_DROPS, masteryRank);
-  return { worth, spares, ...readyToList({ model, worth, targets, spares, minimums: { minPrice }, advice, index: ix, listings }) };
+  const worth = worthSelling(m, rates, undefined, NO_DROPS, masteryRank);
+  const targets = sellTargets(m, spares, rates, ix, undefined, NO_DROPS, masteryRank);
+  return { worth, targets, spares, ...readyToList({ model: m, worth, targets, spares, minimums: { minPrice }, advice: rates, index: ix, listings }) };
 }
 type Card = ReturnType<typeof card>;
 const lines = (c: Card, name: string) => c.ready.filter((t) => t.name === name).map((t) => [t.quantity, t.each, t.plat]);
@@ -172,6 +174,68 @@ test("the lines add up to Worth selling: listed kinds, under the minimum and kep
   assert.deepEqual([c.kept, c.keptSplit], [205, "Arcanes 125p · Mods 80p"]);
   // A kind that isn't ticked isn't on the card at all.
   assert.equal(card((r) => (r.arcanes.on = false)).kept, 0);
+});
+
+/** The same catalog and prices, holding only these. */
+const holding = (...inventory: InventoryRow[]) => buildModel({ ...bundle, inventory } as Bundle);
+const LOOSE = inv("/A/Loose", "Arcane Loose", "arcane", 42);
+const PLAIN = inv("/M/Plain", "Plain Mod", "mod", 6);
+/** What Sell spares' own targets come to, at the daily prices. */
+const offered = (c: Card) => c.targets.filter((t) => !t.hold && !t.noNew).map((t) => [t.name, t.rank, t.quantity]);
+
+test("nothing on the card, but Sell spares lists the unranked copies of an arcane to fuse: said so", () => {
+  const c = card((r) => (r.arcanes.which = "any"), { model: holding(LOOSE) });
+  assert.deepEqual(offered(c), [["Arcane Loose", 0, 21]]);
+  assert.deepEqual([c.byKind, c.kept, c.more, c.keptListed], [[], 90, true, true]);
+  // Maxed copies only: Sell spares lists nothing of it, and "kept back" is the word.
+  const usual = card(undefined, { model: holding(LOOSE) });
+  assert.deepEqual([usual.targets, usual.kept, usual.more, usual.keptListed], [[], 90, false, false]);
+});
+
+test("nothing on the card, but Sell spares lists a whole set's parts loose: said so, and the mod is kept back", () => {
+  const m = holding(PLAIN, inv(EXAMPLE, "Example Prime", "weapon", 1, { mastered: true }), inv("/P/Bp", "Example Prime Blueprint", "prime_part", 2), inv("/P/Barrel", "Example Prime Barrel", "prime_part", 2));
+  const c = card((r) => ((r.prime.sellAs = "parts"), (r.mods.keep = 6)), { model: m });
+  assert.deepEqual(offered(c).sort(), [["Example Prime Barrel", null, 2], ["Example Prime Blueprint", null, 2]]);
+  assert.deepEqual([c.byKind, c.kept, c.more, c.keptListed], [[], 80, true, false]);
+  // Without the parts, nothing is what Sell spares would list.
+  const none = card((r) => (r.mods.keep = 6), { model: holding(PLAIN) });
+  assert.deepEqual([none.byKind, none.kept, none.more, none.keptListed], [[], 80, false, false]);
+});
+
+test("everything on the card is listed: Sell spares is out of copies only when its own targets are", () => {
+  const plain = { name: "Plain Mod", rank: 0, quantity: 4 };
+  const c = card((r) => (r.arcanes.which = "any"), { model: holding(LOOSE, PLAIN), listings: [plain] });
+  assert.ok(c.worthy.length);
+  assert.deepEqual([c.byKind, c.more], [[], true]);
+  const all = card((r) => (r.arcanes.which = "any"), { model: holding(LOOSE, PLAIN), listings: [plain, { name: "Arcane Loose", rank: 0, quantity: 21 }] });
+  assert.deepEqual([all.byKind, all.more], [[], false]);
+  // A listing of unranked copies, its rank given or not, leaves the maxed ones to list.
+  const rare = holding(inv("/A/Rare", "Arcane Rare", "arcane", 3, { rank: 5 }));
+  for (const rank of [0, null]) assert.equal(card(undefined, { model: rare, listings: [{ name: "Arcane Rare", rank, quantity: 2 }] }).more, true);
+  assert.equal(card(undefined, { model: rare, listings: [{ name: "Arcane Rare", rank: 5, quantity: 2 }] }).more, false);
+});
+
+test("under the minimum is judged at each rank's price before the card says nothing is left", () => {
+  // Two maxed at 40p and nine unranked at 12p, 17p on average: the card's line is under 20p, the maxed ones aren't.
+  const m = holding(inv("/M/Dear", "Dear Mod", "mod", 3, { rank: 10 }), inv("/M/Dear", "Dear Mod", "mod", 10));
+  const at = (minPrice: number) => card(undefined, { model: m, minPrice });
+  assert.deepEqual([at(20).byKind, at(20).more], [[], true]);
+  assert.deepEqual([at(50).byKind, at(50).more], [[], false]);
+});
+
+test("too few copies left for a trade: Sell spares would still list them, so not all of it is kept back", () => {
+  const c = card((r) => (r.mods.keep = 5), { model: holding(PLAIN), minPlat: 30 });
+  assert.deepEqual([c.byKind, c.kept, c.more, c.keptListed], [[], 80, true, true]);
+  // Under the minimum, Sell spares leaves that copy too.
+  const under = card((r) => (r.mods.keep = 5), { model: holding(PLAIN), minPlat: 30, minPrice: 25 });
+  assert.deepEqual([under.more, under.keptListed], [false, false]);
+});
+
+test("the page says nothing or everything of Sell spares only when its own targets agree", () => {
+  const home = readFileSync(new URL("../src/lib/tabs/Home.svelte", import.meta.url), "utf8");
+  assert.match(home, /\{card\.more \? "Nothing counted here, but Sell spares may have more to list\." : kept \? "Nothing Sell spares would list, as it is set\."/);
+  assert.match(home, /\{card\.more \? "Everything counted here" : kept \? "Everything Sell spares would list"/);
+  assert.match(home, /\{card\.keptListed \? "of Worth selling not counted here" : "kept back by Sell spares"\}/);
 });
 
 test("whatever is chosen, never more than Worth selling: copies, platinum each, platinum in all", () => {

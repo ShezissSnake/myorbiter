@@ -152,6 +152,18 @@ export interface ReadyToList {
   kept: number;
   /** The same by kind, as `underSplit`. */
   keptSplit: string;
+  /**
+   * Whether Sell spares would still list copies of something in `kept`, counted another way than Worth
+   * selling does: an arcane's unranked copies where that counts a maxed one to fuse, or too few copies
+   * to be worth a trade. "Kept back" isn't the word for those.
+   */
+  keptListed: boolean;
+  /**
+   * Whether Sell spares, by its own targets, has copies at or over their minimum (or with no price to
+   * judge by) that no listing offers, counted on the card or not. Only without any may the card say
+   * that nothing is left to list.
+   */
+  more: boolean;
   /** `worthy` less the copies already on a listing. */
   ready: ReadyLine[];
   /** Copies and platinum not listed yet, by kind; kinds with none are left out. */
@@ -201,6 +213,29 @@ export function readyToList({ model, worth, targets, spares, minimums, advice, i
   const underSplit = split((k) => platOf(under, k));
   const keptSplit = split((k) => platOf(ticked, k) - platOf(own, k));
   const kept = Math.round(ticked.reduce((n, x) => n + x.plat, 0) - own.reduce((n, x) => n + x.plat, 0));
+  // What Sell spares would list by the daily prices: its targets, each at its own rank's price.
+  const mods = new Map((going.some((t) => t.kind === "mod" && t.unique) ? modRows(model) : []).map((m) => [m.unique, m]));
+  const eachOf = (t: SellTarget): number | null => {
+    if (t.each !== undefined) return t.each;
+    const mod = t.kind === "mod" && t.unique ? mods.get(t.unique) : undefined;
+    if (mod) return modRankPrice(mod, t.rank ?? 0);
+    return t.kind === "arcane" && t.rank === 0 ? model.price(t.name) : valueOf(t.kind, t.name);
+  };
+  const wouldList = going.filter((t) => {
+    const each = eachOf(t);
+    return each == null || each >= (t.kind in WORTH_CAT ? minimumFor(minimums, WORTH_CAT[t.kind as WorthKind]) : minOfTarget(t).min);
+  });
+  // A listing of a ranked item with no rank given is of an unranked copy, as the plan reads it.
+  const ranked = new Set(wouldList.filter((t) => t.rank != null).map((t) => t.name));
+  const more = notListedYet(wouldList.map((t) => ({ name: t.name, rank: t.rank, quantity: t.quantity, each: null, plat: 0 })), listings.map((l) => (l.rank == null && l.name != null && ranked.has(l.name) ? { ...l, rank: 0 } : l))).length > 0;
+  const copiesOf = (xs: readonly { kind: BulkKind; name: string; quantity: number }[]) => {
+    const n = new Map<string, number>();
+    for (const x of xs) n.set(`${x.kind}|${x.name}`, (n.get(`${x.kind}|${x.name}`) ?? 0) + x.quantity);
+    return n;
+  };
+  const [lists, counts] = [copiesOf(wouldList), copiesOf(own.map((x) => ({ kind: x.kind, name: x.name, quantity: x.copies })))];
+  const whole = new Set(own);
+  const keptListed = ticked.some((x) => !whole.has(x) && (lists.get(`${x.kind}|${x.name}`) ?? 0) > (counts.get(`${x.kind}|${x.name}`) ?? 0));
   const ready = notListedYet(worthy, listings);
   const byKind = BULK_KINDS
     .map((k) => {
@@ -210,5 +245,5 @@ export function readyToList({ model, worth, targets, spares, minimums, advice, i
     .filter((k) => k.count > 0);
   const listedNames = new Set(listings.map((l) => l.name));
   const unlisted = new Set(worthy.filter((t) => !listedNames.has(t.name)).map((t) => t.name)).size;
-  return { candidates, worthy, under, underMin, underSplit, kept, keptSplit, ready, byKind, unlisted };
+  return { candidates, worthy, under, underMin, underSplit, kept, keptSplit, keptListed, more, ready, byKind, unlisted };
 }

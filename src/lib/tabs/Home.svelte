@@ -134,6 +134,8 @@
   const underSplit = $derived(card.underSplit);
   /** What Sell spares keeps back of the selling pages' Worth selling, as it is set. */
   const kept = $derived(card.kept);
+  /** Copies Sell spares would list beyond what the card counts: why, said wherever the card has nothing left. */
+  const MORE_WHY = "It can be copies Worth selling doesn't count, or counts another way: unranked copies of an arcane, parts that make a whole set, one rank of a mod, or too few to be worth a trade";
   /** What isn't listed yet, by kind: its copies and platinum. */
   const byKind = $derived(card.byKind);
   const KIND_ICON: Record<BulkKind, { game?: GameIconName; line?: string }> = { set: { line: "sets" }, arcane: { game: "vosfor" }, mod: { game: "endo" }, part: { game: "ducats" }, imprint: { game: "companions" }, other: { game: "market" } };
@@ -661,7 +663,7 @@
     </section>
 
     <!-- Ready to list -->
-    {#snippet keptNote()}{#if kept >= 1}<p class="dim small note" title="Counted in Worth selling on their pages, but Sell spares wouldn't list them as it is set. It can be your never-sell list, your numbers to keep, a sort you left out (unranked arcanes without Every spare copy), prime parts priced close to their ducats, or maxed arcanes still to fuse. {card.keptSplit}">+<P v={kept} /> kept back by Sell spares</p>{/if}{/snippet}
+    {#snippet keptNote()}{#if kept >= 1}<p class="dim small note" title="Counted in Worth selling on their pages, but Sell spares, as it is set, wouldn't list them that way. It can be your never-sell list, your numbers to keep, a sort you left out (unranked arcanes without Every spare copy), prime parts priced close to their ducats, or maxed arcanes still to fuse. {card.keptListed ? "Of some of these, Sell spares would still list copies, which this card doesn't count: an arcane's unranked copies as they are, or too few to be worth a trade. " : ""}{card.keptSplit}">+<P v={kept} /> {card.keptListed ? "of Worth selling not counted here" : "kept back by Sell spares"}</p>{/if}{/snippet}
     <section class="panel ready" class:off={off("ready")} class:half={orphan("ready")} class:lone={lone("ready")} style:--n={share("ready")} data-card="ready">
       {@render head("platinum", null, "Ready to list", "spares", "Sell spares", "home.ready")}
       {#if !ticked}
@@ -669,13 +671,13 @@
       {:else if nothingRead}
         <p class="dim">{offFull ? FULL_MODE_OFF : NO_READ_YET}</p>
       {:else if worthy.length && !byKind.length}
-        <p class="dim">{kept ? "Everything Sell spares would list" : "Every spare worth your minimum or more"} is listed already: see <button class="link" onclick={() => go("market")}>Orders</button>.</p>
+        <p class="dim">{card.more ? "Everything counted here" : kept ? "Everything Sell spares would list" : "Every spare worth your minimum or more"} is listed already: see <button class="link" onclick={() => go("market")}>Orders</button>.{#if card.more}{" "}<span title={MORE_WHY}>Sell spares may have more to list.</span>{/if}</p>
         {@render keptNote()}
       {:else if !byKind.length}
-        <p class="dim" title="Your minimum prices (Sell spares): {minimumsText(settings.market)}">{kept ? "Nothing Sell spares would list, as it is set." : "Nothing spare worth your minimum or more in what you ticked."}</p>
+        <p class="dim" title="{card.more ? `${MORE_WHY}. ` : ""}Your minimum prices (Sell spares): {minimumsText(settings.market)}">{card.more ? "Nothing counted here, but Sell spares may have more to list." : kept ? "Nothing Sell spares would list, as it is set." : "Nothing spare worth your minimum or more in what you ticked."}</p>
         {@render keptNote()}
       {:else}
-        <div class="big"><P v={byKind.reduce((n, k) => n + k.plat, 0)} big /><span class="dim small" title="Ready to list: the kinds ticked on Sell spares (arcanes: extra maxed copies, and unranked ones with Every spare copy, as it lists them), at or over your minimum price ({minimumsText(settings.market)}), at the daily price (what it sold for, or what sellers ask when few sold) and no more of each than the market sells in a month. Prime parts, mods and arcanes are their pages' Worth selling (not worth a trade under {settings.advice.minPlat}p, ducat and Vosfor picks left out) less what's under your minimum and what Sell spares keeps back. Copies already on your listings, shown or hidden, are left out: the listings' total above counts the shown ones. Each kind counts copies; not listed yet counts items with no listing at all. Everything you could spare, of every kind, is Spare value on Inventory">if you list the rest of your spares{unlisted ? ` · ${unlisted} item${unlisted === 1 ? "" : "s"} not listed yet` : ""}</span></div>
+        <div class="big"><P v={byKind.reduce((n, k) => n + k.plat, 0)} big /><span class="dim small" title="Ready to list: the kinds ticked on Sell spares (arcanes: extra maxed copies, and unranked ones with Every spare copy, as it lists them), at or over your minimum price ({minimumsText(settings.market)}), at the daily price (what it sold for, or what sellers ask when few sold) and no more of each than the market sells in a month. Prime parts, mods and arcanes are their pages' Worth selling (not worth a trade under {settings.advice.minPlat}p, ducat and Vosfor picks left out) less what's under your minimum and what Sell spares keeps back or lists another way. Copies already on your listings, shown or hidden, are left out: the listings' total above counts the shown ones. Each kind counts copies; not listed yet counts items with no listing at all. Everything you could spare, of every kind, is Spare value on Inventory">if you list the rest of your spares{unlisted ? ` · ${unlisted} item${unlisted === 1 ? "" : "s"} not listed yet` : ""}</span></div>
         <ul class="kinds">
           {#each byKind as k (k.kind)}
             <li>
