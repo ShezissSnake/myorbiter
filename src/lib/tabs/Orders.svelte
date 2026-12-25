@@ -15,7 +15,7 @@
   import type { Model } from "../core/model";
   import { MAX_SAVED_PRICE, settingsNotRead, whenStaying, windowGoing, type AdviceSettings, type Sale, type MarketSettings, type OrderSortKey } from "../backend";
   import { heldFor, holdings, isPaused, listingKey, overListed, floorTyped, typedFloor, withOwnFloor, wtsLines, type MarketItem, type MyOrder, type Plan } from "../core/market";
-  import { heldPricesWords, LISTING_LIMIT, minimumForItem, orderLimit, unreadRepriceWords } from "../core/bulk";
+  import { heldPricesWords, LISTING_LIMIT, minimumForItem, orderLimit, unreadAuctionWords, unreadListingWords, unreadRepriceWords } from "../core/bulk";
   import { KEEP_UNCHECKED_WARNING, keepUnchecked, offersMore, raiseLine } from "../core/listGuard";
   import { holdWords, usedOf, usedTag, usedWhy } from "../core/usedCopy";
   import { minimumOf, minimumsText } from "../core/sparesRules";
@@ -47,6 +47,7 @@
   import Icon from "../ui/Icon.svelte";
   import IconButton from "../ui/IconButton.svelte";
   import { named, refocus } from "../ui/refocus";
+  import SendAnyway from "../ui/SendAnyway.svelte";
   import PriceHistory from "../ui/PriceHistory.svelte";
   import ProgressButton from "../ui/ProgressButton.svelte";
   import CopyButton from "../ui/CopyButton.svelte";
@@ -332,6 +333,8 @@
   }
   function edit(o: MyOrder, field: "quantity" | "platinum", v: string) {
     edits[o.id] = field === "quantity" ? { ...edits[o.id], quantity: v, quantityOf: o.quantity } : { ...edits[o.id], platinum: v };
+    // Typed on under the unread settings' question: that asked about another change, so Save asks again.
+    if (settingsNotRead() && askUnchecked?.id === o.id) askUnchecked = null;
     // Held back from the repricer only while there's an actual change waiting.
     if (changeOf(o)) mkt.editing.add(o.id);
     else mkt.editing.delete(o.id);
@@ -349,12 +352,29 @@
    * Full mode before the first inventory read: a change that offers more copies (shown again, a
    * quantity raised) goes as asked, as the listing form's does, so the row asks first with the
    * form's warning (a line under it, like "Sold?"), and nothing is sent until the answer. So does
-   * one of copies the keep rules can't judge (raiseLine), where the form warns too.
+   * one of copies the keep rules can't judge (raiseLine), where the form warns too. At a start whose
+   * saved settings couldn't be read, a new price asks as well: the lowest prices and the rest of what
+   * holds a sale back aren't known (unreadListingWords).
    */
   const unchecked = $derived(keepUnchecked(model, mkt.fullMode));
   let askUnchecked = $state<{ id: string; show: boolean; line: string } | null>(null);
   /** The warning to answer before a change is sent, or null when it can go at once. */
-  function askLine(o: MyOrder, change: { quantity?: number; visible?: boolean }): string | null {
+  function askLine(o: MyOrder, change: { quantity?: number; platinum?: number; visible?: boolean }): string | null {
+    const notRead = settingsNotRead();
+    const keep = keepLine(o, change);
+    if (!notRead || (change.platinum == null && !offersMore(o, change))) return keep;
+    return keep ? `${unreadListingWords(notRead)} ${keep}` : unreadListingWords(notRead);
+  }
+  /**
+   * Whether a change sent again (the row's Try again) asks first: at a start whose saved settings
+   * couldn't be read, each send has its own answer. The question is then on the row.
+   */
+  function askAgain(o: MyOrder, change: { quantity?: number; platinum?: number; visible?: boolean }, show: boolean): boolean {
+    const line = settingsNotRead() ? askLine(o, change) : null;
+    if (line) askUnchecked = { id: o.id, show, line };
+    return !!line;
+  }
+  function keepLine(o: MyOrder, change: { quantity?: number; visible?: boolean }): string | null {
     if (!offersMore(o, change)) return null;
     if (unchecked) return KEEP_UNCHECKED_WARNING;
     const it = mkt.item(o.itemId);
@@ -372,10 +392,21 @@
     }
     if (askUnchecked?.id === o.id) askUnchecked = null;
     // Refused (or warframe.market turned MyOrbiter away): what you typed stays, to save again.
+    let yes = sure;
     await rowAct(o.id, { working: "Saving…", done: "Saved", fail: "Couldn't save" }, async () => {
-      if (!(await mkt.update(o, change))) return false;
+      if (!yes && askAgain(o, change, false)) return null;
+      const goAhead = yes;
+      yes = false;
+      if (!(await mkt.update(o, change, goAhead))) return false;
       revert(o);
     });
+  }
+
+  /** Don't send, under a row whose saved settings couldn't be read: what was typed stays, and the focus goes back to it. */
+  function dontSave(e: Event) {
+    const listing = (e.currentTarget as HTMLElement).closest("tbody");
+    refocus(e.currentTarget as HTMLElement, () => listing?.querySelector<HTMLElement>("input"));
+    askUnchecked = null;
   }
 
   // ------------------------------------------------------------ each row's own work
@@ -421,11 +452,15 @@
       return;
     }
     if (askUnchecked?.id === o.id) askUnchecked = null;
+    let yes = sure;
     void rowAct(o.id, { working: v ? "Showing…" : "Hiding…", done: v ? "Shown" : "Hidden", fail: v ? "Couldn't show it" : "Couldn't hide it" }, async () => {
+      if (!yes && askAgain(o, { visible: v }, true)) return null;
+      const goAhead = yes;
+      yes = false;
       shownNow[o.id] = v;
       let ok = false;
       try {
-        ok = await mkt.update(o, { visible: v });
+        ok = await mkt.update(o, { visible: v }, goAhead);
         return ok;
       } finally {
         delete shownNow[o.id];
@@ -515,11 +550,23 @@
       return "Reloaded";
     });
   }
-  function showAll() {
+  // At a start whose saved settings couldn't be read, the presses that show hidden listings ask first,
+  // each time: the never-sell list, the copies to keep and the lowest prices aren't known.
+  let askShow = $state<"all" | "under" | null>(null);
+  // Nothing left to show: the question goes, and doesn't come back by itself.
+  $effect(() => {
+    if (askShow && !(askShow === "all" ? hiddenOrders : underBack.back).length) askShow = null;
+  });
+  function showAll(goAhead = false) {
+    askShow = null;
+    if (settingsNotRead() && !goAhead) {
+      askShow = "all";
+      return;
+    }
     const list = hiddenOrders;
     void showJob.run(async (j) => {
       j.step(0, list.length);
-      const n = await mkt.showHidden(list, (d, t) => j.step(d, t));
+      const n = await mkt.showHidden(list, (d, t) => j.step(d, t), goAhead);
       if (n < list.length) throw new JobError(`${list.length - n} failed`, `${plural(list.length - n, "listing")} couldn't be shown; the Activity log below says why`);
       return `${n} shown`;
     });
@@ -560,10 +607,15 @@
       return r.hidden.length ? `${r.hidden.length} hidden` : "None to hide";
     });
   }
-  function showUnder() {
+  function showUnder(goAhead = false) {
+    askShow = null;
+    if (settingsNotRead() && !goAhead) {
+      askShow = "under";
+      return;
+    }
     underTold = null;
     void showUnderJob.run(async (j) => {
-      const r = await mkt.showHiddenUnder((d, t) => j.step(d, t));
+      const r = await mkt.showHiddenUnder((d, t) => j.step(d, t), goAhead);
       if (!r) return null;
       // Changed, sold out or removed since the hide press: left as they are, and said so.
       const left = r.left.length ? ` Left as they are, no longer as this button hid them: ${leftWords(r.left)}.` : "";
@@ -677,18 +729,21 @@
   const auctionEst = (a: MyAuction) => estimateListed(rivens.model, rivens.meta, rivens.trades, a, anyBy[anyKey(a.weapon)]?.auctions);
   const weaponOf = (a: MyAuction) => rivens.meta?.weapons.find((w) => w.slug === a.weapon);
   const auctionTitle = (a: MyAuction) => `${weaponOf(a)?.name ?? a.weapon.replace(/_/g, " ")} ${a.name.replace(/(^|-)\p{L}/gu, (c) => c.toUpperCase())}`;
-  let auctionPrice = $state<{ id: string; buyout: number | null; busy: boolean; error: string | null } | null>(null);
+  let auctionPrice = $state<{ id: string; buyout: number | null; busy: boolean; error: string | null; ask?: boolean } | null>(null);
   let auctionBusy = $state<string | null>(null);
   let auctionError = $state<string | null>(null);
-  async function saveAuctionPrice(a: MyAuction) {
+  async function saveAuctionPrice(a: MyAuction, goAhead = false) {
     const f = auctionPrice;
     if (!f || !f.buyout) return;
+    // At a start whose saved settings couldn't be read, it asks first, each time.
+    f.ask = !!settingsNotRead() && !goAhead;
+    if (f.ask) return;
     const buyout = Math.round(f.buyout);
     f.busy = true;
     f.error = null;
     try {
       // No bidding stays no bidding; bids from where they were, never above the new buyout; the minimum reputation, note and private setting as read.
-      await rivens.reprice(a, buyout);
+      await rivens.reprice(a, buyout, goAhead);
       auctionPrice = null;
     } catch (e) {
       f.error = errorText(e);
@@ -1137,6 +1192,11 @@
   <!-- A row's own work: what it's doing, then done, or why it failed with Try again. A Sold that
        may have gone through says so until the player acts on it: checking (Try again waits for the
        next read of the listings), then still listed (Try again) or gone (Log n sold). -->
+  {#snippet showQuestion(how: "unreadable" | "damaged", n: number, disabled: boolean, onsend: () => void, from: string)}
+    <SendAnyway words={unreadListingWords(how, n > 1)} question={n === 1 ? "Show this listing anyway?" : `Show these ${n} listings anyway?`} send={n === 1 ? "Show it anyway" : "Show them anyway"}
+      title="Make {n === 1 ? 'it' : 'them'} visible to buyers, though your saved never-sell list and lowest prices couldn't be read" keep="Nothing is sent: what is hidden stays hidden" {disabled} {onsend} onkeep={() => (askShow = null)} back={(box) => box?.querySelector<HTMLElement>(from)} />
+  {/snippet}
+
   {#snippet rowStatus(id: string)}
     {@const j = rowBusy.get(id)}
     {@const d = rowWork.doubt[id]}
@@ -1325,7 +1385,8 @@
         </div>
       </Fold>
       {#if nextPass}<span class="register next" title={nextCheckWhy(settings.every, mkt.passFailures, passWait, +nextPass, minute)}>{mkt.pass && !mkt.passManual ? "Checking now" : `Next check ${whenWords(+nextPass, minute)}`}</span>{/if}
-      {#if hiddenOrders.length || showJob.state !== "idle"}<ProgressButton class="showall" variant="link" job={showJob} label={hiddenOrders.length === 1 ? "Make 1 hidden listing visible" : `Make ${hiddenOrders.length} hidden listings visible`} working="Showing {showJob.done}/{showJob.total ?? '…'}" sizer={[`Showing ${hiddenOrders.length}/${hiddenOrders.length}`]} title="Make every hidden listing visible to buyers again" disabled={!!mkt.op} onclick={showAll} />{/if}
+      {#if hiddenOrders.length || showJob.state !== "idle"}<ProgressButton class="showall" variant="link" job={showJob} label={hiddenOrders.length === 1 ? "Make 1 hidden listing visible" : `Make ${hiddenOrders.length} hidden listings visible`} working="Showing {showJob.done}/{showJob.total ?? '…'}" sizer={[`Showing ${hiddenOrders.length}/${hiddenOrders.length}`]} title="Make every hidden listing visible to buyers again" disabled={!!mkt.op} onclick={() => showAll()} />{/if}
+      {#if askShow === "all" && held}{@render showQuestion(held, hiddenOrders.length, !!mkt.op, () => showAll(true), "button.showall")}{/if}
       <HelpMark part="orders.reprice" />
     </div>
 
@@ -1338,9 +1399,10 @@
       <ProgressButton job={hideJob} label={hideLabel(toHide.length, hidePrice)} working="Hiding {hideJob.done}/{hideJob.total ?? '…'}" sizer={[`Hiding ${toHide.length}/${toHide.length}`]}
         title={underWaits ? `Waits until ${underWaits.toLowerCase()} is done: the two don't run at once` : hidePrice == null ? "Type a price first: the button hides your shown listings priced under it" : toHide.length ? `Hide from buyers, one after another, the ${plural(toHide.length, "shown listing")} priced under ${hidePrice}p. Listings at ${hidePrice}p or more, hidden ones and buy orders are left as they are` : `No shown listing is priced under ${hidePrice}p`}
         disabled={!!mkt.busy || !toHide.length} onclick={hideUnder} />
-      {#if underBack.back.length || showUnderJob.state !== "idle"}<ProgressButton variant="link" job={showUnderJob} label={showBackLabel(underBack.entries)} working="Showing {showUnderJob.done}/{showUnderJob.total ?? '…'}" sizer={[`Showing ${underBack.back.length}/${underBack.back.length}`]}
+      {#if underBack.back.length || showUnderJob.state !== "idle"}<ProgressButton class="showunder" variant="link" job={showUnderJob} label={showBackLabel(underBack.entries)} working="Showing {showUnderJob.done}/{showUnderJob.total ?? '…'}" sizer={[`Showing ${underBack.back.length}/${underBack.back.length}`]}
         title={underWaits ? `Waits until ${underWaits.toLowerCase()} is done: the two don't run at once` : "Make visible again the listings this button hid that are still hidden and unchanged, each checked again as it comes up. Each is checked as Make hidden listings visible checks it (never-sell, the minimum, the copies you can spare): one held back stays hidden and is named. Listings hidden another way stay hidden, and one a whisper hid too stays hidden until that wait is over"}
-        disabled={!!mkt.busy || !underBack.back.length} onclick={showUnder} />{/if}
+        disabled={!!mkt.busy || !underBack.back.length} onclick={() => showUnder()} />{/if}
+      {#if askShow === "under" && held}{@render showQuestion(held, underBack.back.length, !!mkt.busy, () => showUnder(true), "button.showunder")}{/if}
       {#if underWaits && (toHide.length || underBack.back.length)}<span class="dim small" role="status">Waits until {underWaits.toLowerCase()} is done</span>{/if}
       {#if !console && trades.left != null}<span class="dim small tradesleft" title="Trades left today, as the Trades left tile counts them. Shown here only: nothing is hidden or shown by itself">{plural(trades.left, "trade")} left today</span>{/if}
       <HelpMark part="orders.hide-under" />
@@ -1506,14 +1568,18 @@
           {#if askUnchecked?.id === o.id}
             {@const ask = askUnchecked}
             {@const q = changeOf(o)?.quantity}
-            <!-- Full mode before the first inventory read, or copies the keep rules can't judge: shown again
+            <!-- Full mode before the first inventory read, or copies the keep rules can't judge, or saved settings that couldn't be read: shown again
                  or raised, it goes as asked, so the listing form's warning comes first. The focus starts on the answer that sends nothing. -->
             <tr class="fixrow unchecked"><td colspan="10">
-                <div class="fix" role="group" aria-label="MyOrbiter can't check what you keep">
+                <div class="fix" role="group" aria-label={settingsNotRead() ? "Send it without your saved settings?" : "MyOrbiter can't check what you keep"}>
                   <span class="small q"><b class="held">! {ask.line}</b></span>
                   {#if ask.show}
                     <button class="stamp" disabled={!rowFree(o.id)} onclick={() => setVisible(o, true, true)} title="Make it visible to buyers as it is ({o.quantity} at {o.platinum}p): MyOrbiter can't check it against what you keep">Show it anyway</button>
                     <button class="stamp" use:focusIt onclick={() => (askUnchecked = null)} onkeydown={onEsc(() => (askUnchecked = null))} title="Nothing is sent: it stays hidden">Keep it hidden</button>
+                  {:else if settingsNotRead()}
+                    {@const c = changeOf(o)}
+                    <button class="stamp" disabled={!rowFree(o.id) || !c || !!overHeld(o)} onclick={() => save(o, true)} title="Send it to warframe.market, though your saved never-sell list and lowest prices couldn't be read">{c?.quantity != null ? `Save ${c.quantity} at ${c.platinum ?? o.platinum}p` : `Save ${c?.platinum ?? o.platinum}p`} anyway</button>
+                    <button class="stamp" use:focusIt onclick={dontSave} onkeydown={(e) => { if (e.key === "Escape") { e.stopPropagation(); dontSave(e); } }} title="Nothing is sent: what you typed stays in the row, to save or undo">Don't send</button>
                   {:else}
                     <button class="stamp" disabled={!rowFree(o.id) || q == null} onclick={() => save(o, true)} title="Raise it to {q} on warframe.market: MyOrbiter can't check it against what you keep">List {q} anyway</button>
                     <button class="stamp" use:focusIt onclick={() => revert(o)} onkeydown={onEsc(() => revert(o))} title="Nothing is sent: it stays at {o.quantity}">Keep {o.quantity}</button>
@@ -1611,6 +1677,8 @@
                 <ProgressButton variant="icon" icon="check" tone="gold" state={auctionPrice.busy ? "working" : "idle"} label="Save the new price" working="Saving…" title="Save: change this auction's buyout on warframe.market" disabled={!auctionPrice.buyout} onclick={() => saveAuctionPrice(a)} />
                 <IconButton icon="close" tone="quiet" label="Cancel" onclick={() => (auctionPrice = null)} />
                 {#if auctionPrice.error}<span class="err small">{auctionPrice.error}</span>{/if}
+                {#if auctionPrice.ask && held}<SendAnyway words={unreadAuctionWords(held)} question="Save it anyway?" send={auctionPrice.buyout ? `Save ${Math.round(auctionPrice.buyout)}p anyway` : "Save anyway"} title="Change this auction's buyout on warframe.market, though your saved settings couldn't be read"
+                  keep="Nothing is sent: the auction keeps its price" disabled={!auctionPrice.buyout || auctionPrice.busy} onsend={() => saveAuctionPrice(a, true)} onkeep={() => auctionPrice && (auctionPrice.ask = false)} back={(box) => box?.querySelector("input")} />{/if}
               {:else}
                 {@const e = auctionEst(a)}
                 <span class="dim small">{a.topBid != null ? `top bid ${a.topBid}p · ` : ""}{a.starting < (a.buyout ?? Infinity) ? `bids from ${a.starting}p` : "no bidding"}</span>

@@ -1,7 +1,8 @@
 // warframe.market's riven data: weapon and stat names (cached for a day on the Rust side; also
 // read for a riven trade that needs them, core/rivenLists.ts) and riven auctions, cached a few
 // minutes per search so opening a card twice doesn't refetch.
-import { market, onSearchWait, saved as disk } from "./backend";
+import { market, onSearchWait, saved as disk, settingsNotRead } from "./backend";
+import { unreadAuctionWords } from "./core/bulk";
 import type { RivenModel } from "./core/rivenModel";
 import { waitWords } from "./core/marketWait";
 import { mayAskFromWindow } from "./proxy.svelte";
@@ -441,6 +442,14 @@ class Rivens {
     const list = await this.readMine(false);
     return list != null || asked !== this.epoch;
   }
+  /**
+   * At a start whose saved settings couldn't be read, no auction is put up or repriced before the
+   * player, told so by the page, goes ahead (unreadAuctionWords): refused, nothing read or sent.
+   */
+  private unreadHolds(goAhead: boolean) {
+    const notRead = settingsNotRead();
+    if (notRead && !goAhead) throw new Error(unreadAuctionWords(notRead));
+  }
   /** Rivens being put up now: a second Sell for one of them is refused until the first has ended. */
   private sending: AuctionItem[] = [];
   /** Rivens whose create failed and wasn't found by the look after it: their next Sell reads first, however fresh the list. */
@@ -451,9 +460,10 @@ class Rivens {
    * other rivens of its weapon and name (core/rivens.ts, othersLike), so that an auction of one
    * of them isn't taken for this one. `account`: the player's Mastery Rank when known (a riven
    * trades only at 8 or more) and whether the warframe.market account is a patron's (no 50-contract
-   * limit), core/tradeRules.ts.
+   * limit), core/tradeRules.ts. `goAhead`: see `unreadHolds`.
    */
-  async sell(item: AuctionItem, buyout: number, starting: number, note = "", minRep = 0, others: AuctionItem[] = [], account: { masteryRank?: number | null; patron?: boolean } = {}) {
+  async sell(item: AuctionItem, buyout: number, starting: number, note = "", minRep = 0, others: AuctionItem[] = [], account: { masteryRank?: number | null; patron?: boolean } = {}, goAhead = false) {
+    this.unreadHolds(goAhead);
     // Nothing is read or sent for a riven the player's rank can't trade.
     const low = rivenShort(account.masteryRank);
     if (low) throw new Error(`Not put up: ${low}.`);
@@ -540,9 +550,10 @@ class Rivens {
    * A new buyout for one of your auctions. It stays what it was: one with no bidding (starting at
    * the buyout) keeps starting at the new buyout; one taking bids keeps its starting bid unless the
    * buyout goes under it. Everything else goes back as it was read: the minimum reputation, the
-   * note and `private`.
+   * note and `private`. `goAhead`: see `unreadHolds`.
    */
-  async reprice(a: MyAuction, buyout: number) {
+  async reprice(a: MyAuction, buyout: number, goAhead = false) {
+    this.unreadHolds(goAhead);
     const starting = startingFor(a, buyout);
     await market.updateAuction(a.id, { starting_price: starting, buyout_price: buyout, minimal_reputation: a.minRep, private: a.private, note: a.note });
     await this.loadMine();

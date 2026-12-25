@@ -9,7 +9,9 @@
   // the ones you want at your price.
   import type { Model } from "../core/model";
   import type { RivenWatch, Settings } from "../backend";
-  import { marketUrl, marketWaitLeft } from "../backend";
+  import { marketUrl, marketWaitLeft, settingsNotRead } from "../backend";
+  import { unreadAuctionWords } from "../core/bulk";
+  import SendAnyway from "../ui/SendAnyway.svelte";
   import { WAIT_ASKED } from "../core/marketErrors";
   import { noTradesWords, tradesFor, type RivenTrade } from "../core/rivens";
   import { attributeSlug, auctionItemFor, auctionOf, checkedWhen, checkFor, curseWord, gradeAuction, KUVA_NOTE, kuvaLine, lastCycle, othersLike, parseRiven, priceCheck, rivenTables, rollChoice, rollKey, rollScore, cycleKey, searchFor, searchKey, statMarket, unpackListed, unpackPrices, weaponChoices, type MyAuction, type Riven, type RivenAuction, type RivenChange, type RollChoice } from "../core/rivens";
@@ -356,12 +358,15 @@
     if (mkt.linked && meta && shownPage("rivens")) void rivens.refreshMine(`${mkt.me?.id ?? ""}|${mkt.platform}`);
   });
   // Each form is for the roll the riven had when it opened (`roll`): a riven cycled since sends nothing from it.
-  let sell = $state<Record<string, { buyout: number | null; bids: boolean; starting: number | null; busy: boolean; error: string | null; roll: string }>>({});
+  let sell = $state<Record<string, { buyout: number | null; bids: boolean; starting: number | null; busy: boolean; error: string | null; ask?: boolean; roll: string }>>({});
+  /** Why the usual settings stand in at this start: selling and repricing a riven then ask first, each time. */
+  const notRead = $derived.by(() => (void settings, settingsNotRead()));
   function openSell(r: Riven, suggest: number | null) {
     sell[r.id] = { buyout: suggest, bids: false, starting: null, busy: false, error: null, roll: rollKey(r) };
   }
-  async function list(r: Riven) {
+  async function list(r: Riven, goAhead = false) {
     const f = sell[r.id];
+    if (f) f.ask = false;
     if (!meta || !f || !f.buyout) return;
     // Mid-switch, the market and the auctions read are still the old platform's: nothing is sent.
     if (!samePlatform(settings.market.platform)) {
@@ -384,10 +389,15 @@
       return;
     }
     const starting = f.bids ? Math.round(f.starting!) : buyout;
+    if (settingsNotRead() && !goAhead) {
+      f.error = null;
+      f.ask = true;
+      return;
+    }
     f.busy = true;
     f.error = null;
     try {
-      await rivens.sell(made.item, buyout, starting, "", 0, othersLike(meta, r, mine), { masteryRank: settings.game.masteryRank, patron: mkt.me?.subscription === true });
+      await rivens.sell(made.item, buyout, starting, "", 0, othersLike(meta, r, mine), { masteryRank: settings.game.masteryRank, patron: mkt.me?.subscription === true }, goAhead);
       delete sell[r.id];
     } catch (e) {
       f.error = errorText(e);
@@ -395,16 +405,18 @@
       if (sell[r.id]) sell[r.id].busy = false;
     }
   }
-  let reprice = $state<Record<string, { buyout: number | null; busy: boolean; error: string | null }>>({});
-  async function savePrice(a: MyAuction) {
+  let reprice = $state<Record<string, { buyout: number | null; busy: boolean; error: string | null; ask?: boolean }>>({});
+  async function savePrice(a: MyAuction, goAhead = false) {
     const f = reprice[a.id];
     if (!f?.buyout) return;
+    f.ask = !!settingsNotRead() && !goAhead;
+    if (f.ask) return;
     f.busy = true;
     f.error = null;
     try {
       const buyout = Math.round(f.buyout);
       // A bid auction keeps its starting price unless the buyout goes under it (see Rivens.reprice).
-      await rivens.reprice(a, buyout);
+      await rivens.reprice(a, buyout, goAhead);
       delete reprice[a.id];
     } catch (e) {
       f.error = errorText(e);
@@ -693,6 +705,8 @@
               <IconButton icon="close" tone="quiet" label="Cancel" onclick={() => delete reprice[up.id]} />
             </span>
             {#if rp.error}<span class="err small">{rp.error}</span>{/if}
+            {#if rp.ask && notRead}<SendAnyway words={unreadAuctionWords(notRead)} question="Save it anyway?" send={rp.buyout ? `Save ${Math.round(rp.buyout)}p anyway` : "Save anyway"} title="Change this auction's buyout on warframe.market, though your saved settings couldn't be read"
+              keep="Nothing is sent: the auction keeps its price" disabled={!rp.buyout || rp.busy} onsend={() => savePrice(up, true)} onkeep={() => (rp.ask = false)} back={(box) => box?.querySelector("input")} />{/if}
           {:else}
             <span>{#if up.buyout != null}buyout <P v={up.buyout} />{/if}{#if up.starting < (up.buyout ?? Infinity)}<span class="dim small">{" · "}bids from {up.starting}p</span>{/if}{#if up.topBid != null}<span class="small">{" · "}top bid <b>{up.topBid}p</b></span>{/if}</span>
             <span class="acts">
@@ -718,6 +732,8 @@
           <!-- searchWait is any queued riven request (it doesn't say which): the note says "may". -->
           {#if f.busy && rivens.searchWait}<span class="dim small" role="status" title="warframe.market takes 10 riven requests a minute, searches and auctions alike: one is queued until {waitTime(rivens.searchWait)}, and this one may be waiting behind it">May wait for warframe.market's request limit…</span>{/if}
           {#if f.error}<span class="err small">{f.error}</span>{/if}
+          {#if f.ask && notRead}<SendAnyway words={unreadAuctionWords(notRead)} question="Sell it anyway?" send={f.buyout ? `Sell it at ${Math.round(f.buyout)}p anyway` : "Sell it anyway"} title="Put it up as an auction on warframe.market, though your saved settings couldn't be read"
+            keep="Nothing is sent: the form stays open" disabled={!f.buyout || f.busy} onsend={() => list(r, true)} onkeep={() => (f.ask = false)} back={(box) => box?.querySelector("input")} />{/if}
         </form>
         </div></div>
       {/if}
