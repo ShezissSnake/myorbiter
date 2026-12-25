@@ -11,6 +11,9 @@
   import { placeName } from "../core/describe";
   import { ERAS, fissureEra, type Model } from "../core/model";
   import { relicRows, unknownRelics, vaultedLine, type RelicRow } from "../core/views";
+  import { relicParts, unheldParts, unheldWords, type PartGroup } from "../core/relicChance";
+  import { BARO, BARO_VISIT_RELICS } from "../core/relicKinds";
+  import type { RelicSource } from "../core/model";
   import type { Fissure } from "../core/types";
   import { marketUrl } from "../backend";
   import Browse from "../ui/Browse.svelte";
@@ -83,8 +86,8 @@
   const pctFmt = (x: number | undefined) => (x == null ? "—" : `${Math.round(x * 10) / 10}%`);
 
   const all = $derived.by(whileShown("relics", () => relicRows(model, { platPerDucat: advice.platPerDucat })));
-  /** Every reward's name: typing one whole shows the relics that hold that item, not longer names containing its words. */
-  const itemNames = $derived(nameSet(all.flatMap((r) => r.rewards.map((x) => x.name))));
+  /** Every relic's rewards by name, held or not: typing one whole shows the relics that hold that item, not longer names containing its words. */
+  const itemNames = $derived(nameSet(model.sourcesByReward.keys()));
   /** The rewards of an open relic the search found, marked so it's clear why the relic is listed (none when its own name matched). */
   const found = (r: RelicRow): string[] => (!q.trim() || matchesNames(q, [r.base]) ? [] : namesHolding(q, r.rewards.map((x) => x.name), itemNames));
   const rows = $derived(
@@ -96,6 +99,29 @@
         (exactBase && q === exactBase ? r.base === exactBase : matchesNames(q, [r.base, ...r.rewards.map((x) => x.name)], itemNames)),
     ),
   );
+
+  /** What each relic's card names: the parts the search found, then the ones needed, with their chance. */
+  const partsOf = $derived(new Map(all.map((r) => [r.base, relicParts(model, r, found(r), squad)])));
+  /** The search found a part, not only relics by their own name: the chance sorted on is that part's. */
+  const byPart = $derived([...partsOf.values()].some((p) => p.found));
+  const chanceOf = (r: RelicRow) => (byPart ? partsOf.get(r.base)?.found : partsOf.get(r.base)?.need)?.any ?? null;
+  /** Several refinements held: a chance says which of them it is for. */
+  const mixed = (r: RelicRow) => Object.values(r.owned).filter((n) => n > 0).length > 1;
+  /** A search for a part no relic held drops: the relics that do (core/relicChance.ts). Whatever the other filters are: they hide none. */
+  const unheld = $derived(rows.length || !q.trim() || all.some((r) => matchesNames(q, [r.base])) ? null : unheldParts(model, (names) => namesHolding(q, names, itemNames)));
+  const unheldText = $derived(unheld ? unheldWords(unheld.what, q, noInventoryRead(model), unknownRelics(model).reduce((n, u) => n + u.total, 0)) : null);
+  /** Parts named at first, and relics for each: a search for one word can find hundreds. */
+  const UNHELD_PARTS = 6;
+  const UNHELD_RELICS = 12;
+  /** The search whose whole list was asked for. */
+  let wholeFor = $state<string | null>(null);
+  const whole = $derived(wholeFor === q);
+  const unheldCut = $derived(!!unheld && (unheld.parts.length > UNHELD_PARTS || unheld.parts.some((p) => p.relics.length > UNHELD_RELICS)));
+  /** The open relic's sheet: a card's, or one of the relics not held listed after a search. */
+  let opened = $state<RelicRow | null>(null);
+  const openRelic = (base: string) => (opened = relicRows(model, { includeUnowned: true, platPerDucat: advice.platPerDucat }).find((r) => r.base === base) ?? null);
+  /** A chance on a card: to a tenth, as the relic's sheet has it; 100% only for a certainty. */
+  const chanceText = (x: number | null) => (x == null ? "unknown" : x < 100 && x >= 99.95 ? "99.9%" : pctFmt(x));
 
   // Active fissures, grouped by era, from api.warframestat.us. The feed can lag and still list
   // fissures that have closed, so only the ones still open count, against a clock that ticks.
@@ -137,23 +163,29 @@
   /** An era's fissures for its hover list: normal ones, then Omnia, Steel Path, Void Storms; soonest to close first. */
   const fissureOrder = (list: Fissure[]) =>
     [...list].sort((a, b) => Number(a.isStorm) - Number(b.isStorm) || Number(a.isHard) - Number(b.isHard) || Number(a.tier === "Omnia") - Number(b.tier === "Omnia") || a.expiry.localeCompare(b.expiry));
-  const rareOf = (r: RelicRow) => r.rewards.find((x) => x.rarity === "Rare")?.name;
+  /** The rare reward under a card's name, unless the parts below name it already. */
+  const rareSub = (r: RelicRow) => {
+    const rare = r.rewards.find((x) => x.rarity === "Rare")?.name;
+    const p = partsOf.get(r.base);
+    return rare && ![...(p?.found?.parts ?? []), ...(p?.need?.parts ?? [])].some((x) => x.name === rare) ? `Rare · ${rare}` : undefined;
+  };
 
   // Widths for the smallest window (900×500, the table at about 760 px): the relic's picture and
   // name ("Requiem III"), the Resurgence tag and a gain with its percent each fit their column.
   // Owned takes one refinement a line there (Owned.svelte), and needs its fifth of the table where
   // it goes back to one line (from 1100 px of room, 1366×768: "11 intact · 3 radiant"). With
-  // Details on, the two minor columns take their room out of the others, and Owned keeps one
+  // Details on, the three minor columns take their room out of the others, and Owned keeps one
   // refinement a line until the wide flag (see .ownedcell below). The chevron keeps what is left.
   const columns: Column<RelicRow>[] = $derived([
-    { key: "base", width: "18.5%", label: "Relic", value: (r) => r.base, sortValue: (r) => {
+    { key: "base", width: "18.3%", label: "Relic", value: (r) => r.base, sortValue: (r) => {
       // "Axi A22" → era order, then letter, then the number padded: A2 < A10 < A22 < B1.
       const [, letter = "", num = "0"] = r.base.split(" ")[1]?.match(/^([A-Za-z]*)(\d*)$/) ?? [];
       return `${ERAS.indexOf(r.era as (typeof ERAS)[number])}${letter}${num.padStart(3, "0")}`;
     }, defaultDesc: false, cell: baseCell },
     { key: "owned", width: "19%", label: "Owned", value: (r) => r.total, cell: ownedCell, align: "right" },
-    { key: "vault", width: "15%", label: "Vault", value: (r) => r.kind, cell: vaultCell, defaultDesc: false },
-    { key: "need", width: "8%", label: "Parts you need", value: (r) => r.neededCount || null, align: "right", title: "Rewards that are parts of something you haven't built or mastered (or of a weapon made from it: Akbronco Prime takes two Bronco Primes), and you don't have enough of yet" },
+    { key: "vault", width: "14.8%", label: "Vault", value: (r) => r.kind, cell: vaultCell, defaultDesc: false },
+    { key: "need", width: "6%", minor: true, label: "Parts you need", value: (r) => r.neededCount || null, align: "right", title: "Rewards that are parts of something you haven't built or mastered (or of a weapon made from it: Akbronco Prime takes two Bronco Primes), and you don't have enough of yet" },
+    { key: "chance", width: "8.4%", label: byPart ? "Found part chance" : "Needed part chance", value: chanceOf, align: "right", cell: chanceCell, title: `${byPart ? "The chance that one crack gives what you searched for" : "The chance that one crack gives a part you need, any of them"}, from the copy of yours that is best for it${squad === 1 ? "" : "; for a radshare, that at least one of four cracks does"}` },
     { key: "evI", width: "8.5%", label: squad === 1 ? "Intact" : "Intact ×4", value: evI, align: "right", cell: evICell, title: squad === 1 ? "Average platinum from one crack of the intact relic" : "Average platinum of the best of four intact cracks (a radshare where everyone brings this relic)" },
     { key: "evR", width: "8.5%", label: squad === 1 ? "Radiant" : "Radiant ×4", value: evR, align: "right", cell: evRCell, title: squad === 1 ? "Average platinum from one crack of the radiant relic" : "Average platinum of the best of four radiant cracks" },
     { key: "gain", width: "13%", label: "Radiant gain", value: gain, align: "right", cell: gainCell, title: "How much more a radiant crack is worth than an intact one, on average. Refining costs 100 Void Traces." },
@@ -172,8 +204,30 @@
 {#snippet listCell(r: RelicRow)}<ListButton {model} name="{r.base} Relic" />{/snippet}
 {#snippet ducatCell(r: RelicRow)}<P v={r.evDucatsIntact || null} d dim />{/snippet}
 {#snippet relicPriceCell(r: RelicRow)}<P v={r.relicPrice} dim />{/snippet}
+{#snippet chanceCell(r: RelicRow)}{@const c = chanceOf(r)}{#if c != null}<span class="ch">{chanceText(c)}</span>{/if}{/snippet}
+{#snippet partGroup(r: RelicRow, g: PartGroup, label: string, tip: string)}
+  <div class="pg">
+    <div class="pg-head register">
+      <span title={tip}>{label}</span>
+      <span title={squad === 1 ? "The chance that one crack of your best copy for it gives it" : "The chance that at least one of four cracks gives it (a radshare where everyone brings this relic, as good as your best copy for it)"}>{squad === 1 ? "Chance" : "Chance ×4"}</span>
+    </div>
+    {#each g.parts as x (x.name)}
+      <div class="pl">
+        <span class="pl-n" class:need={x.needed} use:info={x.name}>{x.name}{#if x.needed}<span class="sr"> (you need it)</span>{/if}</span>
+        <span class="pl-c" title={x.chance == null ? "The relic list has no odds for the copies you hold" : undefined}>{#if mixed(r) && x.refinement}<span class="ref">{x.refinement}</span>{/if}<b>{chanceText(x.chance)}</b></span>
+      </div>
+    {/each}
+    {#if g.parts.length > 1}
+      <div class="pl any" title="One crack gives one reward, so this is the chance that it is any of these, from the one copy of yours that is best for it">
+        <span class="pl-n">Any of these</span>
+        <span class="pl-c">{#if mixed(r) && g.refinement}<span class="ref">{g.refinement}</span>{/if}<b>{chanceText(g.any)}</b></span>
+      </div>
+    {/if}
+  </div>
+{/snippet}
 {#snippet card(r: RelicRow, open: () => void)}
-  <ItemCard hover={r.base} title={r.base} sub={rareOf(r) ? `Rare · ${rareOf(r)}` : undefined} image={model.imageOf(r.base)} fallback={eraIcon(r.base.split(" ")[0])} artSize={78} owned={r.neededCount > 0} ownedNote={r.neededCount === 1 ? "Drops a part you need" : `Drops ${r.neededCount} parts you need`} tint={eraTint(r.base)} onopen={open}>
+  {@const parts = partsOf.get(r.base) ?? { found: null, need: null }}
+  <ItemCard hover={r.base} title={r.base} sub={rareSub(r)} image={model.imageOf(r.base)} fallback={eraIcon(r.base.split(" ")[0])} artSize={78} owned={r.neededCount > 0} ownedNote={r.neededCount === 1 ? "Drops a part you need" : `Drops ${r.neededCount} parts you need`} tint={eraTint(r.base)} onopen={open}>
     <div class="rw">
       {#each r.rewards as x, i (i)}
         <span class="rwc rar-{x.rarity}" class:need={x.needed} class:done={x.parentMastered && !x.needed} use:info={x.name}>
@@ -184,6 +238,8 @@
         </span>
       {/each}
     </div>
+    {#if parts.found}{@render partGroup(r, parts.found, "Found", "What you searched for; a gold dot marks a part you need")}{/if}
+    {#if parts.need}{@render partGroup(r, parts.need, parts.found ? "You also need" : "You need", "Parts of something you haven't built or mastered (or of a weapon made from it), and you don't have enough of yet")}{/if}
     <div class="ev">
       <span><span class="register">{squad === 1 ? "Intact" : "Intact ×4"}</span><P v={evI(r)} /></span>
       <span><span class="register">{squad === 1 ? "Radiant" : "Radiant ×4"}</span><P v={evR(r)} /></span>
@@ -192,11 +248,26 @@
       <Avail relic v={r.kind} seller={r.seller} />
       <Owned owned={r.owned} base={r.base} compact />
       <span class="grow"></span>
-      {#if forWish.has(r.base)}<span class="tag ok" title={wishTitle(r.base)}>wishlist</span>{:else if r.neededCount}<span class="tag warn" title="Rewards you still need">{r.neededCount} you need</span>{/if}
+      {#if forWish.has(r.base)}<span class="tag ok" title={wishTitle(r.base)}>wishlist</span>{/if}
       <ListButton {model} labelled name="{r.base} Relic" />
     {/snippet}
   </ItemCard>
 {/snippet}
+
+<!-- Where a relic comes from: in its sheet, and beside the relics a search for a part not in yours lists. -->
+{#snippet getIt(r: Pick<RelicSource, "base" | "kind" | "seller">, spots: { location: string; chance: number }[])}
+  {#if spots.length}
+    <span class="register">Farm it</span>{#each spots as sp, i (sp.location)}{i ? " · " : ""}{placeName(sp.location)} <span class="dim">{pctFmt(sp.chance)}</span>{/each}
+  {:else if r.kind === "vendor"}
+    <span class="register">Get it</span>No mission drops it: {r.seller ?? "a trader"} sells it
+  {:else if r.kind === "resurgence"}
+    <span class="register">Get it</span>From Varzia this rotation, for 1 Aya
+  {:else if r.kind === "vaulted"}
+    {vaultedLine(model, r.base)}
+  {/if}
+{/snippet}
+
+{#snippet unheldRelic(x: RelicSource)}<button type="button" class="link rel" aria-label="{x.base} Relic: details" title="{pctFmt(x.chanceIntact)} from an intact relic, {pctFmt(x.chanceRadiant)} from a radiant one" onclick={() => openRelic(x.base)}><GameIcon name={eraIcon(x.base.split(" ")[0])} size={16} />{x.base}</button>{/snippet}
 
 {#snippet detail(r: RelicRow)}
   {@const spots = dropSpots(model.relicGroups.get(r.base)?.byRefinement.Intact?.drops ?? [])}
@@ -208,15 +279,7 @@
     <span class="grow"></span>
     {#if r.total}<ListButton {model} name="{r.base} Relic" />{/if}
   </div>
-  {#if spots.length}
-    <p class="small farm"><span class="register">Farm it</span>{#each spots as sp, i (sp.location)}{i ? " · " : ""}{placeName(sp.location)} <span class="dim">{pctFmt(sp.chance)}</span>{/each}</p>
-  {:else if r.kind === "vendor"}
-    <p class="small farm"><span class="register">Get it</span>No mission drops it: {r.seller ?? "a trader"} sells it</p>
-  {:else if r.resurgence}
-    <p class="small farm"><span class="register">Get it</span>From Varzia this rotation, for 1 Aya</p>
-  {:else if r.vaulted}
-    <p class="small farm dim">{vaultedLine(model, r.base)}</p>
-  {/if}
+  {#if spots.length || r.kind !== "farmable"}<p class="small farm" class:dim={r.kind === "vaulted"}>{@render getIt(r, spots)}</p>{/if}
   <table class="rewards">
     <thead>
       <tr>
@@ -313,7 +376,46 @@
   <HelpMark part="relics.filters" />
   {/snippet}
 
-  <Browse {filters} fixed id="relics" heading="Relics" {rows} {columns} key={(r) => r.base} tint={(r) => eraTint(r.base)} bind:sort {detail} {card} title={(r) => `${r.base} Relic`} min="21rem" clear={filtering ? clearFilters : null} empty={emptyText("No relics read yet: press Sync while Warframe is running, and yours go on display here.", offFull)} {why} />
+  <Browse {filters} bind:opened fixed id="relics" heading="Relics" {rows} {columns} key={(r) => r.base} tint={(r) => eraTint(r.base)} bind:sort {detail} {card} title={(r) => `${r.base} Relic`} min="21rem" clear={filtering && !unheld ? clearFilters : null} empty={unheldText ?? emptyText("No relics read yet: press Sync while Warframe is running, and yours go on display here.", offFull)} why={unheld ? null : why} />
+  {#if unheld}
+    <section class="unheld" aria-label="Relics that drop it">
+      <div class="uh-head">
+        <h2 class="register">Relics that drop {unheld.parts.length === 1 ? "it" : "them"}</h2>
+        <button class="link" title="Clear the search and put the filters back as they were" onclick={clearFilters}>Clear the search</button>
+        <HelpMark part="relics.unheld" />
+      </div>
+      {#each whole ? unheld.parts : unheld.parts.slice(0, UNHELD_PARTS) as p (p.name)}
+        {@const shown = whole ? p.relics : p.relics.slice(0, UNHELD_RELICS)}
+        {@const got = shown.filter((x) => x.kind !== "vaulted")}
+        {@const gone = shown.filter((x) => x.kind === "vaulted")}
+        {@const visits = gone.filter((x) => BARO_VISIT_RELICS.has(x.base))}
+        {@const prime = model.partByName.get(p.name)?.[0]}
+        <div class="uh">
+          <h3><span class="rn-name" use:info={p.name}><Thumb file={model.imageOf(p.name)} size={22} /><span>{p.name}</span></span></h3>
+          {#each got as x (x.base)}
+            {@const spots = dropSpots(model.relicGroups.get(x.base)?.byRefinement.Intact?.drops ?? [])}
+            <div class="uh-row">
+              {@render unheldRelic(x)}
+              <Avail v={x.kind} seller={x.seller} />
+              <span class="uh-odds dim">{pctFmt(x.chanceIntact)} intact · {pctFmt(x.chanceRadiant)} radiant</span>
+              <span class="farm">{#if spots.length || x.kind !== "farmable"}{@render getIt(x, spots)}{:else}<span class="dim">Still drops; where isn't in the relic list</span>{/if}</span>
+            </div>
+          {/each}
+          {#if gone.length}
+            <p class="uh-gone">
+              <Avail v="vaulted" />
+              {#each gone as x (x.base)}{@render unheldRelic(x)}{/each}
+              <span class="dim">{gone.length === 1 ? "It drops nowhere now: trade for it" : "They drop nowhere now: trade for one"}{!got.length && prime ?", or for the part" : ""}{visits.length ? `. ${BARO} sells ${visits.map((x) => x.base).join(" and ")} on some visits` : ""}</span>
+            </p>
+          {/if}
+          <!-- Relics made for her shop may not be in the relic list: then only the item says she has it (partAvailability). -->
+          {#if prime && model.inResurgence(prime.parentUnique) && !p.relics.some((x) => x.varzia)}<p><Avail v="resurgence" /> Varzia has {prime.parentName} this rotation, for Aya or Regal Aya</p>{/if}
+          {#if p.relics.length > shown.length}<p class="dim">and {p.relics.length - shown.length} more relics</p>{/if}
+        </div>
+      {/each}
+      {#if unheldCut && !whole}<button class="link" onclick={() => (wholeFor = q)}>{unheld.parts.length > UNHELD_PARTS ? `Show all ${unheld.parts.length} parts and their relics` : "Show every relic"}</button>{/if}
+    </section>
+  {/if}
   {#if unknown.length}
     <div class="unknown">
       <HelpMark part="relics.unknown" corner />
@@ -428,6 +530,31 @@
   .rwc.done img { opacity: .45; }
   /* A part you still need: a gold disc at the bottom corner (the diamond on top is the rare reward). */
   .rwc i { position: absolute; right: -3px; bottom: -3px; width: 9px; height: 9px; border-radius: 50%; background: var(--gold); box-shadow: 0 0 0 2px var(--plate); }
+  /* The parts a card names, each with its chance at the right; a long name wraps, since its last words tell it apart. */
+  .pg { display: grid; gap: .2rem; min-width: 0; font-size: .82rem; }
+  .pg-head { display: flex; justify-content: space-between; gap: .6rem; font-size: 11px; }
+  .pl { display: flex; align-items: baseline; justify-content: space-between; gap: .6rem; min-width: 0; line-height: 1.25; }
+  .pl-n { min-width: 0; color: var(--platinum); }
+  .pl-n.need { padding-left: calc(.4rem + 6px); text-indent: calc(-.4rem - 6px); }
+  .pl-n.need::before { content: ""; display: inline-block; width: 6px; height: 6px; margin-right: .4rem; border-radius: 50%; background: var(--gold); vertical-align: .12em; }
+  .pl-c { flex: none; white-space: nowrap; }
+  .pl-c b, .ch { font-variant-numeric: tabular-nums; font-weight: 600; color: var(--platinum); }
+  .pl .ref { margin-right: .4rem; font-size: .74rem; color: var(--platinum-dim); }
+  .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  .pl.any { padding-top: .2rem; border-top: 1px solid var(--rule); }
+  .pl.any .pl-n { color: var(--platinum-dim); }
+  /* A search none of the relics held can meet: the ones that do, part by part. */
+  .unheld { margin-top: var(--step); padding: 1rem 1.2rem; border: 1px solid var(--rule); background: var(--well); display: grid; gap: .9rem; font-size: .88rem; }
+  .unheld > .link { justify-self: start; }
+  .uh-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .3rem 1rem; }
+  .uh-head h2 { margin-right: auto; }
+  .uh-head h2 { margin-block: 0; }
+  .uh h3, .uh p { margin: 0; }
+  .uh { display: grid; gap: .45rem; padding-top: .8rem; border-top: 1px solid var(--rule); }
+  .uh h3 { font-size: 1rem; }
+  .uh-row, .uh-gone { display: flex; flex-wrap: wrap; align-items: center; gap: .3rem .9rem; }
+  .uh-row .farm { margin: 0; flex: 1 1 100%; }
+  .rel { display: inline-flex; align-items: center; gap: .35rem; white-space: nowrap; }
   .ev { display: flex; gap: 1.1rem; }
   .ev > span { display: grid; gap: .15rem; }
   .ev .register { font-size: 11px; }

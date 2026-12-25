@@ -719,8 +719,9 @@
    * reload, an update's restart, a crash): no answer yet, or a failure while it was leaving or an
    * update was under way; or one last saved as waiting out its Undo when MyOrbiter stopped without
    * leaving (a crash, a kill), which may have been sent if no later save worked (core/soldOut.ts).
-   * Said once for each, under Listing problems, whatever that kind's switch (as tellSwitchedOff),
-   * and in the log in the same words; nothing is sent by itself. Then the records go.
+   * Said once, in one notice for each listing, under Listing problems, whatever that kind's switch
+   * (as tellSwitchedOff), and in the log in the same words; nothing is sent by itself. Then the
+   * records go.
    */
   function tellSoldOut() {
     const told = soldToTell(settings.market.soldOut ?? [], settings.market.soldWaiting ?? []);
