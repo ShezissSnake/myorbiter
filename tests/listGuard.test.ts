@@ -157,6 +157,22 @@ test("requiem: with no mastery in the read, the last check proves nothing spare"
   assert.match(!g.ok ? g.why : "", /no mastery in it/);
 });
 
+// The Plexus counts as mastered from the gear list, which comes apart from the read's mastery.
+const PLEXUS_30 = [{ type: "/Lotus/Types/Game/CrewShip/RailJack/DefaultHarness", f: 0, p: 0, s: "CrewShipHarnesses", x: 900_000 }];
+const withPlexus = (b: Bundle) => buildModel(b, undefined, null, null, null, null, PLEXUS_30);
+
+test("trust: a rank 30 Plexus isn't mastery in the read", () => {
+  const none = withPlexus(account(khra(9, 0), { mastery: false }));
+  assert.equal(none.mastered.size, 1, "the Plexus alone");
+  const t = inventoryTrust(none, NOW);
+  assert.equal(t.ok, false);
+  assert.match(!t.ok ? t.why : "", /no mastery in it/);
+  const g = guard(none, "khra", 1, 7, 0);
+  assert.equal(g.ok, false);
+  assert.match(!g.ok ? g.why : "", /no mastery in it/);
+  assert.deepEqual(inventoryTrust(withPlexus(account(khra(9, 0))), NOW), { ok: true }, "beside the read's own it changes nothing");
+});
+
 // ------------------------------------------------------------------ Bleeding Willow
 
 test("stance: one copy held, nothing is listed", () => {
