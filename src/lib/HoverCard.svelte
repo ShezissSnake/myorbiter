@@ -1,5 +1,6 @@
 <script lang="ts">
   // The one hover card: placed beside whatever the pointer rests on, kept inside the window.
+  import { priceIs } from "./core/dailyPrice";
   import type { Model } from "./core/model";
   import { describe, effectLines, placeName } from "./core/describe";
   import { hover, hide } from "./hover.svelte";
@@ -101,7 +102,7 @@
       </header>
       <div class="figs">
         <span><span class="register">Held</span><b>{d.held}</b></span>
-        <span><span class="register">Price</span><P v={d.price} /></span>
+        <span><span class="register">{d.price != null && priceIs(model, d.name) === "asked" ? "Sellers ask" : "Daily price"}</span><P v={d.price} /></span>
         <span><span class="register">Ducats</span><P v={d.ducats} d /></span>
         {#if d.tradesPerDay != null}<span><span class="register">Sells</span><b>{soldPerDay(d.tradesPerDay)}<small>/day</small></b></span>{/if}
       </div>

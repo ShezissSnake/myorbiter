@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { dailyPriceTitle } from "../core/dailyPrice";
   import NeedTags from "../ui/NeedTags.svelte";
   import { rewardMarks } from "../core/rewardNeed";
   import { whileShown, whileShownEvery } from "../pane.svelte";
@@ -210,7 +211,7 @@
     <div class="rc-art" use:info={c.name}><Art file={model.imageOf(c.name)} size={136} fallback={/Blueprint$/.test(c.name) ? "foundry" : null} /></div>
     <h3 class="rc-name" title={c.name}>{c.name}</h3>
     <div class="rc-val">
-      {#if c.price != null}<span title={c.priceIsYours ? "What a Forma Blueprint is worth to you (Settings → Fissures)" : c.priceIsLive ? "Its price on warframe.market, as TennoScope's overlay shows it" : "Its daily median on warframe.market"}><P v={c.price} /></span>{:else}{@const none = noPriceWords(c)}<span class="dim small" title={none.title}>{none.word}</span>{/if}
+      {#if c.price != null}<span title={c.priceIsYours ? "What a Forma Blueprint is worth to you (Settings → Fissures)" : c.priceIsLive ? "Its price on warframe.market, as TennoScope's overlay shows it" : dailyPriceTitle(model, c.name)}><P v={c.price} /></span>{:else}{@const none = noPriceWords(c)}<span class="dim small" title={none.title}>{none.word}</span>{/if}
       {#if c.ducats}<span title="Ducats at a Ducat Kiosk"><P v={c.ducats} d /></span>{/if}
     </div>
     <div class="rc-marks">
@@ -370,7 +371,7 @@
     <div class="hmark"><h2 class="register">This session{sessionRewards ? ` · ${sessionRewards} relic reward${sessionRewards === 1 ? "" : "s"}` : ""}</h2><HelpMark part="mission.session" /></div>
     <p class="sum small">
       <span>{history.length} mission{history.length === 1 ? "" : "s"}{fissureCount ? ` · ${fissureCount} fissure${fissureCount === 1 ? "" : "s"}` : ""}</span>
-      {#if sessionValue}<span title="What the rewards your relics gave sell for, at daily median prices"><P v={sessionValue} /></span>{/if}
+      {#if sessionValue}<span title="The rewards your relics gave, at their daily prices: what things sold for, or what sellers ask when few sold"><P v={sessionValue} /></span>{/if}
       {#if sessionDucats}<span title="What they'd fetch at a Ducat Kiosk, in ducats"><GameIcon name="ducats" size={13} />{sessionDucats.toLocaleString("en")}</span>{/if}
       {#if sessionForGear.length}<span class="gold" title={`Parts of gear you haven't built or mastered: ${sessionForGear.map((x) => x.name).join(", ")}`}>{sessionForGear.length} toward gear you haven't built</span>{/if}
       <span class="dim" class:near={!!capWord} title="Void Traces you hold (as of the last inventory read) and the most you can: past the cap, a crack's traces are lost"><GameIcon name="void-traces" size={13} />{traces.toLocaleString("en")}{cap != null ? ` / ${cap.toLocaleString("en")}` : ""} traces{capWord ? ` · ${capWord}` : ""}</span>

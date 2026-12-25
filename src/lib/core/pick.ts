@@ -43,7 +43,7 @@ export interface PickCard {
   price: number | null;
   /** The price is your own value for a Forma Blueprint (Settings → Fissures), not a market one. */
   priceIsYours?: boolean;
-  /** The price is the one TennoScope's reward screen gave, not the daily median. */
+  /** The price is the one TennoScope's reward screen gave, not the daily price. */
   priceIsLive?: boolean;
   /** A Prime part whose price isn't known: `score` leaves platinum out, so it is worth at least that. */
   unpriced?: boolean;
@@ -127,7 +127,7 @@ export function setGap(m: Model, name: string): { set: string; missing: number }
 
 /**
  * `live`: prices by card name from the reward screen itself (what TennoScope's overlay shows,
- * checked on warframe.market moments ago). They win over the daily median, so the score and the
+ * checked on warframe.market moments ago). They win over the daily price, so the score and the
  * number on the card agree.
  */
 export function scoreCards(m: Model, names: string[], w: PickWeights = defaultPickWeights(), live: Record<string, number> = {}): PickCard[] {

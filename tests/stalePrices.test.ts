@@ -122,7 +122,7 @@ test("priceFor (a new listing): an old daily price doesn't set it when every sel
   const book = [sell(30), sell(31), sell(40)];
   const fresh = priceFor(ctx(1, {}), part, null, null, book);
   assert.deepEqual([fresh.price, fresh.value], [10, 10]);
-  assert.match(fresh.why, /^what it sells for/);
+  assert.match(fresh.why, /^its daily price: /);
   assert.equal(priceFor(ctx(2, {}), part, null, null, book).price, 10, "exactly 2 days old: still used");
   const old = priceFor(ctx(3, {}), part, null, null, book);
   assert.deepEqual([old.price, old.value], [30, 10], "matched; its worth still says 10p");
@@ -136,7 +136,7 @@ test("priceFor (a new listing): an old daily price doesn't set it when every sel
   const none = priceFor(ctx(3, {}), part, null, null, [sell(30, "offline")]);
   assert.deepEqual([none.price, none.why], [null, OLD_PRICE_WHY]);
   assert.deepEqual([priceFor(ctx(2, {}), part, null, null, [sell(30, "offline")]).price, priceFor(ctx(0, {}), part, null, null, [sell(30, "offline")]).price], [10, 10]);
-  assert.equal(priceFor(ctx(2, {}), part, null, null, [sell(30, "offline")]).why, "nobody in game: the daily median");
+  assert.equal(priceFor(ctx(2, {}), part, null, null, [sell(30, "offline")]).why, "nobody in game: the daily price");
 });
 
 test("relics under an old file price: the far-above check goes by what sellers on the site ask now, not by nothing", () => {

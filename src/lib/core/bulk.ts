@@ -510,7 +510,7 @@ export interface PreviewContext extends SpareContext {
 
 /**
  * What each row of Sell spares would list before a plan is made: every row as if ticked (an
- * unticked row shows what ticking it would add), under its own options, at the daily medians. The
+ * unticked row shows what ticking it would add), under its own options, at the daily prices. The
  * same targets the plan starts from; what the plan then leaves out at the cheapest price in game
  * (or the 100-listing limit) it says itself.
  */
@@ -599,7 +599,7 @@ export const aboveDucats = (worth: number | null) => (worth == null ? null : fir
 export function ducatsWin(plat: number | null, ducats: number, advice: DucatOptions): string | null {
   if (!ducats || plat == null || !(advice.platPerDucat > 0)) return null;
   const worth = ducats * advice.platPerDucat;
-  const words = `${ducats} ducats are ~${Math.round(worth * 10) / 10}p to you, it sells for ${Math.round(plat * 10) / 10}p`;
+  const words = `${ducats} ducats are ~${Math.round(worth * 10) / 10}p to you, its price is ${Math.round(plat * 10) / 10}p`;
   if (worth >= plat) return `Worth more as ducats: ${words}`;
   return ducatsBeat(plat, worth) ? `Close to its ducats, so kept for them: ${words}` : null;
 }
@@ -769,7 +769,7 @@ export function resolve(idx: MarketIndex, t: SellTarget): MarketItem | null {
 }
 
 /**
- * Clearly under your minimum by its daily median (less than half of it): not worth fetching its
+ * Clearly under your minimum by its daily price (less than half of it): not worth fetching its
  * order book to find out. Saves most of the time on a collection of cheap mods.
  */
 export function cheapByMedian(m: Model, it: MarketItem, rank: number | null, minPrice: number, subtype: string | null = it.subtypes?.[0] ?? null): number | null {
@@ -804,7 +804,7 @@ export const noDailyPriceYet = (m: Model, kind: BulkKind, it: MarketItem) => (ki
 /** priceFor's reason when nobody is in game and the daily price is too old to propose one. */
 export const OLD_PRICE_WHY = "nobody in game, and the daily price is too old to propose one";
 
-/** The price to ask: the cheapest seller in game, held at your floors; with nobody in game, the daily median (none while it's too old). */
+/** The price to ask: the cheapest seller in game, held at your floors; with nobody in game, the daily price (none while it's too old). */
 export function priceFor(c: BulkContext, it: MarketItem, rank: number | null, subtype: string | null, book: BookOrder[], existing: MyOrder | null = null, keepAbove: number | null = null): { price: number | null; why: string; value: number | null } {
   const probe: MyOrder = { id: "", itemId: it.id, type: "sell", platinum: 0, quantity: 1, rank, subtype, visible: true, updatedAt: null };
   // Your own floor for this listing, read as repricing and Orders read it (ownFloor): Orders keeps
@@ -824,14 +824,14 @@ export function priceFor(c: BulkContext, it: MarketItem, rank: number | null, su
     // A daily price too old (market.ts › dailyReferenceOld) never sets it this way: a relic goes by
     // what sellers on the site ask now, anything else matches the sellers (overAskedReference).
     const sells = overAsked(comp.price, overAskedReference(value, comp, old, relic));
-    if (sells != null) return sells >= floor ? { price: sells, why: old ? `what sellers on the site ask: in game it's ${comp.price}p and up, far above that` : `what it sells for: in game it's ${comp.price}p and up, far above that`, value } : { price: floor, why: held, value };
+    if (sells != null) return sells >= floor ? { price: sells, why: old ? `what sellers on the site ask: in game it's ${comp.price}p and up, far above that` : `${relic ? "what it sells for" : "its daily price"}: in game it's ${comp.price}p and up, far above that`, value } : { price: floor, why: held, value };
     return comp.price >= floor ? { price: comp.price, why: `cheapest in game: ${comp.cheapest?.name ?? "?"}`, value } : { price: floor, why: held, value };
   }
   // Nobody in game and the daily price too old: no price is proposed, for a relic too (what sellers
   // offline ask is no price to propose: with one or two of them it is the dearer ask), and the
   // player lists it at a price of their own.
   if (old) return { price: null, why: OLD_PRICE_WHY, value };
-  if (value != null) return { price: Math.max(floor, Math.round(value)), why: !relic ? "nobody in game: the daily median" : rule.reference != null && value < rule.reference ? "nobody in game: what sellers on the site ask" : "nobody in game: what it sold for lately", value };
+  if (value != null) return { price: Math.max(floor, Math.round(value)), why: !relic ? "nobody in game: the daily price" : rule.reference != null && value < rule.reference ? "nobody in game: what sellers on the site ask" : "nobody in game: what it sold for lately", value };
   return { price: null, why: "no price to go by", value };
 }
 
@@ -1000,7 +1000,7 @@ export function bulkPlan(c: BulkContext, rules: PlanRules, targets: SellTarget[]
     const book = c.books[it.slug];
     const asked = book ? priceFor(c, it, t.rank, subtype, book, existing, t.crack != null ? aboveCrack(t.crack) : null) : null;
     // Prime parts and sets: what the price you'd list at would fetch against its ducats, at the
-    // cheapest in-game price (it can be well under the daily median the targets were judged by).
+    // cheapest in-game price (it can be well under the daily price the targets were judged by).
     const duc = (t.kind === "part" || t.kind === "set") && c.advice ? ducatWorth(c.model, it, c.advice.platPerDucat) : null;
     const ducatsWhy = duc != null && asked?.price != null && ducatsBeat(asked.price, duc) ? `At ${asked.price}p (${asked.why}) it's ${asked.price <= duc ? "worth more as ducats" : "too close to its ducats to sell"}: ~${Math.round(duc * 10) / 10}p to you` : null;
     // Listed, but nothing new goes up: it is never raised, so one whose ducats beat what sellers ask,
@@ -1025,7 +1025,7 @@ export function bulkPlan(c: BulkContext, rules: PlanRules, targets: SellTarget[]
     const minWords = minCat && c.minByCategory?.[minCat] != null ? `${min}p ${CATEGORY_WORD[minCat]} minimum` : `${min}p minimum`;
     const cheap = cheapByMedian(c.model, it, t.rank, min, subtype);
     if (cheap != null) {
-      const why = `Sells for about ${Math.round(cheap)}p, under your ${minWords}`;
+      const why = `${it.tags?.includes("relic") ? "Sells for about" : "Its daily price is about"} ${Math.round(cheap)}p, under your ${minWords}`;
       if (existing) leaveListed(t.kind, it, existing, why, { ...where, ...minRule(min) });
       else actions.push(skip(why, minRule(min), cheap));
       continue;
@@ -1061,7 +1061,7 @@ export function bulkPlan(c: BulkContext, rules: PlanRules, targets: SellTarget[]
       // No price (none known, or only a daily price too old to propose one): no price is sent. A
       // listing you have keeps its price (its quantity can still come down to what you hold); a
       // new one isn't listed, and the line says to list it yourself.
-      const why = price == null ? (priceWhy === OLD_PRICE_WHY ? upper(OLD_PRICE_WHY) : "No price to go by") : `Sells for ${price}p, under your ${minWords}`;
+      const why = price == null ? (priceWhy === OLD_PRICE_WHY ? upper(OLD_PRICE_WHY) : "No price to go by") : `Its price would be ${price}p, under your ${minWords}`;
       const tag = price == null ? PLAN_RULE.noPrice : minRule(min);
       if (existing) leaveListed(t.kind, it, existing, why, { ...where, ...tag });
       else actions.push(skip(priceWhy === OLD_PRICE_WHY && price == null ? `${why}: list it yourself at a price you choose` : why, tag, price));
@@ -1156,8 +1156,8 @@ const upper = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 
 /**
  * A prime part's or set's ducats against what it sells for, at your rate: why it's better as
- * ducats, or null. A listing is judged at its own price when that's under the daily median (a set
- * listed at 5p sells for 5p, whatever the median says); a set by all its parts' ducats together.
+ * ducats, or null. A listing is judged at its own price when that's under the daily price (a set
+ * listed at 5p sells for 5p, whatever the daily price says); a set by all its parts' ducats together.
  */
 function ducatsFor(c: BulkContext, kind: BulkKind, it: MarketItem, o: MyOrder | null = null): string | null {
   if (!c.advice) return null;

@@ -1284,7 +1284,7 @@ class MarketStore {
             const why = atFloor
               ? `${Math.round(AUTO_FLOOR_SHARE * 100)}% of the ${this.approvedPrice(o, s) ?? "?"}p you last set; it goes no lower by itself (the market says ${p.target}p)`
               : p.reason === "floor" ? `held at your floor (${p.floor}p)`
-              : p.reason === "median" ? (p.referenceOld ? `what sellers on the site ask now: every seller online or in game asks more than twice that` : `what it sells for: every seller online or in game asks more than twice that`)
+              : p.reason === "median" ? (p.referenceOld ? `what sellers on the site ask now: every seller online or in game asks more than twice that` : `${it.tags?.includes("relic") ? "what it sells for" : "its daily price"}: every seller online or in game asks more than twice that`)
               // A raise stops at the cheapest seller (core/market.ts): then it's their price.
               : p.competitor.lowest && target === p.competitor.lowest.platinum && p.competitor.lowest.platinum !== p.competitor.price ? `up to the cheapest seller, ${p.competitor.lowest.name ?? "?"}`
               : `the market: ${p.competitor.sellers} seller${p.competitor.sellers === 1 ? "" : "s"} online or in game, the second-cheapest ${p.competitor.cheapest?.name ?? "?"}`;
@@ -2759,7 +2759,7 @@ class MarketStore {
       const targets = sellTargets(m, s.spares, advice, this.index, s.sellable, drops.recent, this.masteryRank);
       // Fresh order books for everything that might be listed, one at a time (warframe.market
       // allows a few requests a second; the app paces them).
-      // Things clearly under your minimum by their daily median are settled without a fetch, and so
+      // Things clearly under your minimum by their daily price are settled without a fetch, and so
       // is a mod or arcane the daily prices don't know yet that you have no listing of (the plan
       // makes no new listing of it).
       const slugs = [
