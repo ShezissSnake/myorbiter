@@ -74,7 +74,7 @@
       <header>
         <Thumb file={d.image} size={40} />
         <div class="ht"><b class="mark">{d.base} Relic</b><span class="sub">{#if r}{r.total ? `${r.total} held` : "none held"}{:else}not in the relic list yet{/if}</span></div>
-        <Avail v={d.relicKind} seller={d.seller} />
+        <Avail relic v={d.relicKind} seller={d.seller} />
       </header>
       {#if r}
         {#if r.total}<div class="refs">{#each Object.entries(r.owned).filter(([, n]) => n > 0) as [ref, n] (ref)}<span><b>{n}</b> {ref}</span>{/each}</div>{/if}

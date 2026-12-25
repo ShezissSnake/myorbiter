@@ -98,6 +98,8 @@ export interface SetRow {
   completeSets: number;
   sellable: number;
   keptForBuild: boolean;
+  /** What the sets kept are for: the prime itself, or a weapon made from it (Akvasto Prime). Prime sets only. */
+  keptFor?: string;
   mastered: boolean;
   ownedBuilt: boolean;
   setPrice: number | null;
@@ -217,6 +219,7 @@ function computeSetRows(m: Model): SetRow[] {
       completeSets: complete,
       sellable: Math.max(0, complete - build.copies),
       keptForBuild,
+      keptFor: build.for,
       mastered,
       ownedBuilt,
       setPrice: m.price(`${parent.name} Set`),
@@ -247,6 +250,8 @@ export interface PartRow {
   parentUnique: string;
   parentMastered: boolean;
   parentOwned: boolean;
+  /** Owned only as a build in the Foundry: still being built, or waiting to be claimed. */
+  parentInFoundry: boolean;
   /** What the kept copies are for: the item itself, or a weapon built from it (Akvasto Prime). */
   keptFor: string;
   /** Copies held back so you can still build and master the item (none once it is mastered or built). */
@@ -405,6 +410,7 @@ function partRowsFresh(m: Model, save: SaveForSets | null = null): PartRow[] {
     if (!part) continue;
     const parentMastered = m.isMastered(part.parentUnique);
     const parentOwned = m.owned(part.parentUnique) > 0;
+    const parentInFoundry = parentOwned && m.owned(part.parentUnique) <= m.building(part.parentUnique);
     // Copies already being crafted in the foundry count toward the build: fewer held ones are kept.
     // Kept for each copy still to build: to master it, or for a weapon made from it (Akvasto Prime).
     const build = primeToBuild(m, part.parentUnique);
@@ -420,6 +426,7 @@ function partRowsFresh(m: Model, save: SaveForSets | null = null): PartRow[] {
       keptFor: build.for,
       parentMastered,
       parentOwned,
+      parentInFoundry,
       keep: Math.min(qty, keep + forSet),
       spare: Math.max(0, qty - keep - forSet),
       inSets: Math.min(Math.max(0, qty - keep - forSet), inSets.get(name) ?? 0),
@@ -1260,6 +1267,17 @@ export function rewardPlat(m: Model, name: string, platPerDucat = 0): number {
   return Math.max(m.price(name) ?? 0, ducats * platPerDucat);
 }
 
+/**
+ * What one crack of a relic averages in platinum, solo, each reward at rewardPlat, to a tenth: the
+ * one figure for Relics, Home, the hover card and Current fissure. Null when a prime part among the
+ * rewards has no price yet (a new one, say): its ducats alone could make a valuable relic look
+ * cheap. Anything else unpriced is worth 0.
+ */
+export function crackAverage(m: Model, rewards: readonly { name: string; chance?: number | null }[], platPerDucat = 0): number | null {
+  if (rewards.some((rw) => m.price(rw.name) == null && m.partByName.has(rw.name))) return null;
+  return Math.round(sum(rewards.map((rw) => ((rw.chance ?? 0) / 100) * rewardPlat(m, rw.name, platPerDucat))) * 10) / 10;
+}
+
 export const relicRows = perModel(relicRowsFresh, (opts = {}) => `${opts.includeUnowned ? 1 : 0}|${opts.platPerDucat ?? 0}`, (r: RelicRow) => r.base);
 function relicRowsFresh(m: Model, opts: { includeUnowned?: boolean; platPerDucat?: number } = {}): RelicRow[] {
   const rate = opts.platPerDucat ?? 0;
@@ -1299,13 +1317,7 @@ function relicRowsFresh(m: Model, opts: { includeUnowned?: boolean; platPerDucat
     });
     const out = (entry: typeof intact | undefined) =>
       (entry?.rewards ?? []).map((rw) => ({ chance: (rw.chance ?? 0) / 100, value: rewardPlat(m, rw.name, rate) }));
-    const ev = (entry: typeof intact | undefined) => {
-      if (!entry) return null;
-      // A prime part with no price yet (a new one, say) makes the average meaningless: its ducats
-      // alone could make a valuable relic look cheap. Anything else unpriced is worth 0.
-      if (entry.rewards.some((rw) => m.price(rw.name) == null && m.partByName.has(rw.name))) return null;
-      return Math.round(sum(out(entry).map((o) => o.chance * (o.value ?? 0))) * 10) / 10;
-    };
+    const ev = (entry: typeof intact | undefined) => (entry ? crackAverage(m, entry.rewards, rate) : null);
     const evIntact = ev(intact);
     const evRadiant = ev(radiant);
     rows.push({
@@ -1595,7 +1607,8 @@ export function yourRelicIndex(relics: readonly { rewards: readonly { name: stri
   return hits.length === 1 ? hits[0] : null;
 }
 
-export function squadRelics(m: Model, paths: string[]): SquadRelic[] {
+/** `platPerDucat`: your ducat rate, so a relic averages what Relics says of it. */
+export function squadRelics(m: Model, paths: string[], platPerDucat = 0): SquadRelic[] {
   return paths.map((path) => {
     const suffix = path.match(/(Bronze|Silver|Gold|Platinum)$/)?.[1] ?? "Bronze";
     const refinement = REFINEMENT_SUFFIX[suffix];
@@ -1635,11 +1648,6 @@ export function squadRelics(m: Model, paths: string[]): SquadRelic[] {
         parentMastered: part ? m.isMastered(part.parentUnique) : null,
       };
     });
-    let ev: number | null = 0;
-    for (const r of rewards) {
-      if (r.price == null && m.partByName.has(r.name)) { ev = null; break; }
-      ev += (r.chance / 100) * (r.price ?? 0);
-    }
     return {
       path,
       name: base,
@@ -1653,7 +1661,7 @@ export function squadRelics(m: Model, paths: string[]): SquadRelic[] {
       ownOther: Math.max(0, (m.ownedRelicCount.get(base) ?? 0) - youOwn),
       rewards,
       neededCount: rewards.filter((r) => r.needed).length,
-      ev: ev == null ? null : Math.round(ev * 10) / 10,
+      ev: crackAverage(m, entry.rewards, platPerDucat),
     };
   });
 }

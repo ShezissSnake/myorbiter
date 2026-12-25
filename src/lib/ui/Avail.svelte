@@ -1,16 +1,22 @@
 <script lang="ts">
   // Vault state as a struck cartouche. Shape and word together, never colour alone. `own` replaces
   // the state's tip where the mark stands for several parts (Mastery's chip on a prime). `seller`:
-  // who sells a vendor relic, for its tip.
-  let { v, tip: own, seller }: { v: string; tip?: string; seller?: string | null } = $props();
+  // who sells a vendor relic, for its tip. `relic`: the mark is on a relic itself, not on a part.
+  let { v, tip: own, seller, relic = false }: { v: string; tip?: string; seller?: string | null; relic?: boolean } = $props();
   const label: Record<string, string> = { farmable: "Farmable", vendor: "Vendor", vaulted: "Vaulted", resurgence: "Resurgence", unknown: "No relic" };
-  const tip: Record<string, string> = {
+  const partTip: Record<string, string> = {
     farmable: "At least one relic that drops it is in the current drop tables",
     vendor: "No mission drops it, but a trader sells it",
     vaulted: "Every relic that drops it is vaulted",
     resurgence: "No mission drops it, but Varzia sells it in Prime Resurgence right now",
     unknown: "Not found in any relic",
   };
+  /** Of a relic itself, where a part's words would speak of the relics that drop it. */
+  const relicTip: Record<string, string> = {
+    farmable: "It drops in missions now",
+    vaulted: "It drops nowhere now, and no trader sells it",
+  };
+  const tip = $derived(relic ? { ...partTip, ...relicTip } : partTip);
 </script>
 
 <span class="cart {v}" title={own ?? (v === "vendor" && seller ? `No mission drops it, but ${seller} sells it` : tip[v])}>{label[v] ?? v}</span>

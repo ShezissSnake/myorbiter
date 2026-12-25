@@ -4,7 +4,7 @@
   // (lit when a fissure of its era is open right now), farm a relic that still drops, or buy it.
   import { ERAS, type Model } from "../core/model";
   import type { Settings } from "../backend";
-  import { openEras, wishItem, wishlistEras, type FarmSpot, type WishItem } from "../core/wishlist";
+  import { crackableIn, openEras, wishItem, wishlistEras, type FarmSpot, type WishItem } from "../core/wishlist";
   import { readyTag } from "../core/buildPlan";
   import { details } from "../details.svelte";
   import { info } from "../hover.svelte";
@@ -187,7 +187,6 @@
     if (!w.missing.length) return w.how;
     return null;
   };
-  const liveFor = (era: string) => (open[era]?.length ?? 0) + (open.Omnia?.length ?? 0);
   /** As Relics and Home say it: this era's normal fissures + Steel Path, then Omnia ones apart. */
   const fissureCount = (era: string) => {
     const own = open[era] ?? [];
@@ -296,7 +295,7 @@
                       {#if p.yours.length}
                         <span class="relics">
                           {#each p.yours.slice(0, 3) as r (r.base)}
-                            <span class="relic" class:live={liveFor(r.era) > 0} use:info={r.base}><GameIcon name={eraIcon(r.era)} size={15} />{r.base}<em>×{r.total}</em><span class="dim">{Math.round(r.best)}%</span></span>
+                            <span class="relic" class:live={crackableIn(r.era, open)} use:info={r.base}><GameIcon name={eraIcon(r.era)} size={15} />{r.base}<em>×{r.total}</em><span class="dim">{Math.round(r.best)}%</span></span>
                           {/each}
                           {#if p.yours.length > 3}<span class="dim small">+{p.yours.length - 3}</span>{/if}
                         </span>

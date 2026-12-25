@@ -9,7 +9,7 @@
   import { takeIntent } from "../intent.svelte";
   import { dropSpots, wishlistRelics } from "../core/wishlist";
   import { placeName } from "../core/describe";
-  import { ERAS, type Model } from "../core/model";
+  import { ERAS, fissureEra, type Model } from "../core/model";
   import { relicRows, unknownRelics, vaultedLine, type RelicRow } from "../core/views";
   import type { Fissure } from "../core/types";
   import { marketUrl } from "../backend";
@@ -165,7 +165,7 @@
 
 {#snippet baseCell(r: RelicRow)}<Named file={model.imageOf(r.base)} name={r.base} tint={eraTint(r.base)}>{#if forWish.has(r.base)}<span class="tag ok" title={wishTitle(r.base)}>wishlist</span>{/if}</Named>{/snippet}
 {#snippet ownedCell(r: RelicRow)}<span class="ownedcell"><Owned owned={r.owned} base={r.base} /></span>{/snippet}
-{#snippet vaultCell(r: RelicRow)}<Avail v={r.kind} seller={r.seller} />{/snippet}
+{#snippet vaultCell(r: RelicRow)}<Avail relic v={r.kind} seller={r.seller} />{/snippet}
 {#snippet evICell(r: RelicRow)}<P v={evI(r)} />{/snippet}
 {#snippet evRCell(r: RelicRow)}<P v={evR(r)} />{/snippet}
 {#snippet gainCell(r: RelicRow)}{@const g = gain(r)}{@const i = evI(r)}{#if g != null}<span class="gain" class:big={g >= 2}>+<P v={g} dim={g < 2} />{#if i}<span class="pct">{Math.round((g / i) * 100)}%</span>{/if}</span>{/if}{/snippet}
@@ -189,7 +189,7 @@
       <span><span class="register">{squad === 1 ? "Radiant" : "Radiant ×4"}</span><P v={evR(r)} /></span>
     </div>
     {#snippet foot()}
-      <Avail v={r.kind} seller={r.seller} />
+      <Avail relic v={r.kind} seller={r.seller} />
       <Owned owned={r.owned} base={r.base} compact />
       <span class="grow"></span>
       {#if forWish.has(r.base)}<span class="tag ok" title={wishTitle(r.base)}>wishlist</span>{:else if r.neededCount}<span class="tag warn" title="Rewards you still need">{r.neededCount} you need</span>{/if}
@@ -202,7 +202,7 @@
   {@const spots = dropSpots(model.relicGroups.get(r.base)?.byRefinement.Intact?.drops ?? [])}
   {@const hit = found(r)}
   <div class="dhead">
-    <Avail v={r.kind} seller={r.seller} />
+    <Avail relic v={r.kind} seller={r.seller} />
     {#if r.total}<span class="refs">{#each Object.entries(r.owned).filter(([, n]) => n > 0) as [ref, n] (ref)}<span><b>{n}</b> {ref}</span>{/each}</span>{:else}<span class="dim small">None held</span>{/if}
     {#if r.relicPrice != null}<span class="dim small">sells for</span><P v={r.relicPrice} />{/if}
     <span class="grow"></span>
@@ -273,17 +273,17 @@
       <span class="small">you have {(all.reduce((n, r) => n + r.total, 0) + unknown.reduce((n, u) => n + u.total, 0)).toLocaleString("en")}</span>
     </button>
     {#each ERAS.filter((e) => ownedEra(e) > 0 || byEra.has(e)) as e (e)}
-      {@const list = [...(byEra.get(e) ?? []), ...(e === "Requiem" ? [] : omnia)]}
+      {@const list = [...(byEra.get(fissureEra(e)) ?? []), ...(e === "Requiem" ? [] : omnia)]}
       <div class="era-cell">
         <button class="era" class:on={era === e} aria-pressed={era === e} style:--tint={eraTint(e)} onclick={() => (era = era === e ? "all" : e)}>
           <strong><GameIcon name={eraIcon(e)} size={22} /><span class="en">{e}</span></strong>
           <span class="dim small counts">
             {#if list.length}
-              <!-- As Home counts them: this era's own fissures, normal + Steel Path; Omnia ones apart. -->
-              {@const own = (byEra.get(e) ?? []).filter((f) => !f.isStorm)}
+              <!-- As Home counts them: the fissures this era's relics open in (Axi for Vanguard), normal + Steel Path; Omnia ones apart. -->
+              {@const own = (byEra.get(fissureEra(e)) ?? []).filter((f) => !f.isStorm)}
               {@const sp = own.filter((f) => f.isHard).length}
               {@const om = e === "Requiem" ? 0 : omnia.filter((f) => !f.isStorm).length}
-              {#if own.length - sp}<span title="Normal fissures of this era open now">{own.length - sp} fissure{own.length - sp === 1 ? "" : "s"} open</span>{/if}{#if sp}<span class="sp" title="Steel Path fissures of this era open now"><GameIcon name="steel-essence" size={11} />{sp} Steel Path</span>{/if}
+              {#if own.length - sp}<span title="Normal {fissureEra(e)} fissures open now">{own.length - sp} fissure{own.length - sp === 1 ? "" : "s"} open</span>{/if}{#if sp}<span class="sp" title="Steel Path {fissureEra(e)} fissures open now"><GameIcon name="steel-essence" size={11} />{sp} Steel Path</span>{/if}
               {#if om}<span class="om" title="Omnia fissures take a Lith, Meso, Neo or Axi relic (not Requiem)"><GameIcon name="void-tear" size={11} />{om} Omnia</span>{/if}
             {:else}<span title={fissureNow === "unknown" ? "The fissure list (api.warframestat.us) hasn't answered" : fissureNow === "old" ? "The fissure list is out of date: every fissure in it has closed, or it wasn't refreshed" : undefined}>{fissureNow === "unknown" ? "fissures unknown" : fissureNow === "old" ? "list out of date" : "no fissure now"}</span>{/if}
           </span>
@@ -291,7 +291,7 @@
         </button>
         {#if list.length}
           <div class="fz" role="tooltip">
-            <div class="register">{e} fissures now</div>
+            <div class="register">{fissureEra(e)} fissures now</div>
             {#each fissureOrder(list) as f (f.id)}
               <div class="fz-row">
                 <span class="fz-type"><Mission type={f.missionType} storm={f.isStorm} size={12} /> {f.missionType}</span>
@@ -306,7 +306,7 @@
     {/each}
   </section>
   {#snippet filters()}
-  <Seg label="Show" bind:value={vault} options={[{ v: "all", label: "All", title: "Every relic you hold" }, { v: "vaulted", label: "Vaulted", title: "Relics that drop nowhere now and that no trader sells: no new copies, so they tend to sell for more" }, { v: "farmable", label: "Farmable", title: "Relics that still drop in missions, or that a trader sells" }, { v: "resurgence", label: "Varzia", title: "Relics Varzia sells this rotation (Prime Resurgence), for Aya or Regal Aya" }]} />
+  <Seg label="Show" bind:value={vault} options={[{ v: "all", label: "All", title: "Every relic you hold" }, { v: "vaulted", label: "Vaulted", title: "Relics that drop nowhere now and that no trader sells: no new copies, so they tend to sell for more" }, { v: "farmable", label: "Farmable", title: "Relics that still drop in missions, or that a trader sells" }, { v: "resurgence", label: "Varzia", title: "Relics Varzia sells this rotation (Prime Resurgence), for 1 Aya each" }]} />
   <Chip bind:on={neededOnly} label="Has parts I need" title="Only relics that drop a part for something you haven't built or mastered, or for a weapon made from it (Akbronco Prime takes two Bronco Primes)" />
   <Seg label="Squad" bind:value={advice.squad} options={[{ v: 1, label: "Solo", title: "One crack, your own reward" }, { v: 4, label: "Radshare", title: "Four players crack the same relic and you pick the best of the four rewards" }]} />
   <input type="search" aria-label="Filter relics by name or reward" title="Shows only what matches what you type" placeholder="Relic or reward…" bind:value={query} />

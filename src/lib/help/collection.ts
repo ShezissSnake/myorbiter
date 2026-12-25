@@ -156,7 +156,7 @@ const PARTS: Walkthrough = {
       lines: [
         "Best as: Sell, Set, Ducats, Save or Keep, each part's best use.",
         "More filters starts on parts of mastered items; switch Item, or Relics: vaulted, farmable, Varzia's.",
-        "Spare only (with Not mastered or All) leaves out copies kept to build or saved.",
+        "Spare only leaves out copies kept to build, or saved for a set.",
       ],
       shot: {
         open: "parts",

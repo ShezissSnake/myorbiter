@@ -154,7 +154,7 @@ const ITEM_SHEET: Walkthrough = {
     {
       title: "One item, everything about it",
       lines: [
-        "Where it stands: Mastered, Owned, not mastered, Building, Can build now, Vaulted.",
+        "Where it stands: Mastered, Owned, not mastered, Building, Can build now, Vaulted, Resurgence (Varzia has it).",
         "Sell, when you hold a whole set, opens the sell form for it.",
         "Add to wishlist puts it on Wishlist, with ★ on Foundry.",
         "Builds opens it on Builds; Wiki and warframe.market open its pages in your browser.",

@@ -1,6 +1,6 @@
 // What the world's notifications say once: an era opening for the wishlist, a cheap buy, the
 // Duviri Circuit's week. Each takes what was announced before and gives what is news now.
-import { ERAS } from "./model";
+import { ERAS, fissureEra } from "./model";
 import { crackableIn, openEras } from "./wishlist";
 import type { Fissure } from "./types";
 
@@ -8,7 +8,8 @@ import type { Fissure } from "./types";
  * Eras whose relics became crackable since `before` (null: nothing to compare with yet), among the
  * ones `wished` has relics for. An era is crackable while its own fissure or an Omnia one is open
  * (Omnia takes any relic but a Requiem one: wishlist.ts › crackableIn, as the Wishlist page has
- * it), so an era's own fissure opening beside an open Omnia one isn't news again.
+ * it), so an era's own fissure opening beside an open Omnia one isn't news again. Vanguard relics
+ * open in Axi fissures (fissureEra), so they are news under Axi, as wishlistEras files them.
  *
  * `current` (worldAge.ts › liveCurrent): the world state is current. While it isn't (the computer
  * slept, or the reads fail), what the 30 s prune takes out of it isn't the game closing a fissure:
@@ -17,7 +18,7 @@ import type { Fissure } from "./types";
 export function wishlistNews(before: Set<string> | null, fissures: Fissure[], now: number, current: boolean, wished: { has(era: string): boolean }): { baseline: Set<string> | null; fresh: string[] } {
   if (!current) return { baseline: before, fresh: [] };
   const open = openEras(fissures, now);
-  const openNow = new Set<string>(ERAS.filter((e) => crackableIn(e, open)));
+  const openNow = new Set<string>(ERAS.filter((e) => fissureEra(e) === e && crackableIn(e, open)));
   return { baseline: openNow, fresh: before ? [...openNow].filter((e) => !before.has(e) && wished.has(e)) : [] };
 }
 

@@ -514,13 +514,13 @@
   "location": "Maroo's Bazaar (Mars)",
   "inventory": [
    {
-    "uniqueName": "/Lotus/StoreItems/Powersuits/Gauss/GaussPrime",
+    "uniqueName": "/Lotus/StoreItems/Powersuits/Runner/GaussPrime",
     "item": "Gauss Prime",
     "ducats": 3,
     "credits": null
    },
    {
-    "uniqueName": "/Lotus/StoreItems/Powersuits/Vauban/VaubanPrime",
+    "uniqueName": "/Lotus/StoreItems/Powersuits/Trapper/TrapperPrime",
     "item": "Vauban Prime",
     "ducats": 3,
     "credits": null

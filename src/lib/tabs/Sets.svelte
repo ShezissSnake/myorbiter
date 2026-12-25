@@ -10,6 +10,7 @@
   import type { Model } from "../core/model";
   import { almostComplete, SAVE_SOURCE_LABEL, setPartsAway, saveForSets, type SetRow, type SetSave } from "../core/views";
   import { allSetSaves, type SellChoices } from "../core/spares";
+  import { masteredSetTitle } from "../core/keptWords";
   import { finishEase } from "../core/wishlist";
   import { drops } from "../drops.svelte";
   import { allSetRows } from "../core/spares";
@@ -233,7 +234,7 @@
       </dl>
     {:else if mode === "sell"}
       <div class="line sp" title={dailyPriceTitle(model, `${r.name} Set`)}><span class="pbig"><P v={r.setPrice} big /></span><span class="dim small">a set</span></div>
-      <div class="line"><b class="mark n">×{sellableOf(r)}</b><span class="dim small">to sell{#if r.keptForBuild && keepOne} · {r.completeSets - r.sellable} kept to build{/if}</span></div>
+      <div class="line"><b class="mark n">×{sellableOf(r)}</b><span class="dim small">to sell{#if r.keptForBuild && keepOne} · {r.completeSets - r.sellable} kept to build{#if r.keptFor && r.keptFor !== r.name} {r.keptFor}{/if}{/if}</span></div>
     {:else}
       {@const g = completeGain(r)}
       <dl class="kv">
@@ -243,7 +244,7 @@
       </dl>
     {/if}
     {#snippet foot()}
-      {#if r.mastered}<span class="tag good" title="You've mastered it: nothing to keep a set back for">✓ Mastered</span>{:else if r.ownedBuilt}<span class="tag mastery" title="You have it built: not mastered yet">Owned</span>{/if}
+      {#if r.mastered}<span class="tag good" title={masteredSetTitle(r, keepOne)}>✓ Mastered</span>{:else if r.ownedBuilt}<span class="tag mastery" title="You have it built: not mastered yet">Owned</span>{/if}
       {#if r.availability === "vaulted" || r.availability === "resurgence"}<Avail v={r.availability} />{/if}
       {#if forDucats(r)}<span class="tag ok" title="{forDucats(r)}: MyOrbiter won't put it on sale">for ducats</span>{/if}
       <span class="grow"></span>
