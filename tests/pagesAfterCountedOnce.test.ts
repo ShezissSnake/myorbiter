@@ -164,7 +164,7 @@ test("Orders: in Full mode before the first read, the show switch and a raise as
   assert.match(show, /const line = sure \? null : askLine\(o, \{ visible: v \}\);\s*if \(line\) \{\s*askUnchecked = \{ id: o\.id, show: true, line \};\s*return;/);
   // The row's question: the same line Orders has for "Sold?", the form's sentence word for word,
   // the answer that sends, and the one that doesn't (where the focus starts).
-  const row = /\{#if askUnchecked\?\.id === o\.id\}([\s\S]*?)\{\/if\}\s*\{#if held != null/.exec(page)?.[1] ?? "";
+  const row = /\{#if askUnchecked\?\.id === o\.id\}([\s\S]*?)\{\/if\}\s*\{#if have != null/.exec(page)?.[1] ?? "";
   assert.match(row, /<tr class="fixrow unchecked"><td colspan="10">/);
   assert.match(row, /<b class="held">! \{ask\.line\}<\/b>/);
   assert.match(row, /onclick=\{\(\) => setVisible\(o, true, true\)\}[^>]*>Show it anyway<\/button>/);
