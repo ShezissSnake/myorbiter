@@ -148,7 +148,7 @@ test("a never-used Prisma is one to trade, not to sell for credits", () => {
   assert.deepEqual(r.go, [], "nothing is left for credits");
   assert.equal(r.trade.length, 1);
   assert.deepEqual([r.trade[0].name, r.trade[0].copies, r.trade[0].of], ["Prisma Grakata", 1, 2]);
-  assert.deepEqual(r.trade[0].notes, ["1 copy was never used: it can be traded for platinum, so don't sell it for credits"]);
+  assert.deepEqual(r.trade[0].notes, ["1 never-used copy can be traded for platinum: don't sell it for credits"]);
   // Not mastered: one to level, the never-used one to trade.
   const young = notNeeded(held([[GRAKATA, 2, false]]), [copy(GRAKATA, { x: 900 }), copy(GRAKATA)]);
   assert.deepEqual([young.go.length, young.trade[0].copies], [0, 1]);

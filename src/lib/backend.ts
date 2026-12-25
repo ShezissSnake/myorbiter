@@ -135,7 +135,7 @@ export interface MarketSettings {
   /**
    * Sold clicks from Orders still waiting out their Undo (core/soldOut.ts, soldWait.svelte.ts),
    * saved about 50 ms after the click. One found at load was waiting when MyOrbiter stopped without leaving (a
-   * crash, a kill): App.svelte tells the player once that it wasn't sent, and clears it.
+   * crash, a kill): App.svelte tells the player once, and clears it.
    */
   soldWaiting?: SoldOut[];
   /** Every trade from the game log, newest first. */
@@ -353,7 +353,7 @@ export interface Sale {
   subtype?: string;
   /** An Ayatan sculpture's: whether it had stars in, as the listing it sold from says. Absent: not known, or not a sculpture. */
   stars?: boolean;
-  /** The daily median of what was sold, when it sold (recorded within a day or two of the sale), for "vs market". Read with core/market.ts › saleMarket: older versions kept another refinement's or rank's. */
+  /** The daily price (core/dailyPrice.ts) of what was sold, when it sold (recorded within a day or two of the sale), for "vs market". Read with core/market.ts › saleMarket: older versions kept another refinement's or rank's. */
   median?: number;
   /** The rank `median` is for, on a sale of a ranked copy. Absent on older sales: it may be another rank's. */
   medianRank?: number;
@@ -436,7 +436,7 @@ export interface GameState {
 }
 export interface ValuePoint {
   at: number;
-  /** Everything tradable at the daily median. */
+  /** Everything tradable at the daily price. */
   worth: number;
   /** Only what trades at least once a day. */
   liquid: number;
@@ -1876,8 +1876,16 @@ export function beforeLeaving(wait = LEAVE_WAIT, save: () => Promise<unknown> = 
 }
 /** Resolves once the leaving under way, if any, has ended, whatever became of it (the tests start each after the last one's). */
 export const leavingOver = (): Promise<void> => (leavingNow ? leavingNow.then(() => {}, () => {}) : Promise.resolve());
-/** MyOrbiter is quitting, reloading or restarting: a Sold that fails now can't be shown on its row, so it is kept for the next start (core/soldOut.ts). */
+/** MyOrbiter is quitting, reloading or making what waits before an update's install or restart: a Sold clicked now is made at once (madeWhileLeaving). */
 export const leaving = () => leavingNow != null && !stayedOn;
+/** An update is on its way, from the step before its install (beforeUpdating) until the window stays after all (stayed). */
+let updating = false;
+/**
+ * The window is going, or goes once the update under way is installed, its download included: a
+ * Sold that fails now is kept for the next start (core/soldOut.ts), its row going with the window.
+ * `leaving` is false during the download, where a Sold still waits for its Undo.
+ */
+export const windowGoing = () => leaving() || updating;
 /**
  * A Sold or an Undo removal clicked while MyOrbiter is already leaving: true then, and the caller
  * makes it at once rather than after its wait, which would outlast the window; leaving takes it in
@@ -1895,11 +1903,12 @@ export function whenStaying(f: () => void): () => void {
 }
 /**
  * The window stays after all: an update stopped (no longer on offer, the save before the install,
- * the install or the restart failed). From here on nothing counts as leaving, until a quit, and a
+ * the install or the restart failed). From here on nothing counts as leaving, until a quit or another update, and a
  * failure kept for the next start, which its row shows, is let go (whenStaying).
  */
 export function stayed() {
   stayedOn = true;
+  updating = false;
   for (const f of [...onStay]) {
     try {
       f();
@@ -1911,9 +1920,11 @@ export function stayed() {
 /**
  * Update and restart, before the install begins (on Windows the installer closes MyOrbiter
  * itself) and again before the restart: what waits is made as quitting does, held no longer than
- * the cap, and the update goes ahead whatever becomes of this step.
+ * the cap, and the update goes ahead whatever becomes of this step. From here on the window is
+ * going (windowGoing), until it stays after all (stayed).
  */
 export function beforeUpdating(save: () => Promise<unknown> = flushSettings): Promise<void> {
+  updating = true;
   let p: Promise<void>;
   try {
     p = beforeLeaving(LEAVE_WAIT, save);

@@ -2,6 +2,7 @@
   // A mod's or arcane's details, opened from its card or row on Mods or Arcanes: what it does at
   // max rank, the copies you hold by rank, what it sells for, where it drops and its price over
   // time. The page adds its own actions (List…) in `children`.
+  import { dailyPriceTitle } from "../core/dailyPrice";
   import { links, openUrl } from "../links.svelte";
   import Opening from "./Opening.svelte";
   import type { Snippet } from "svelte";
@@ -54,8 +55,8 @@
   <div class="figs">
     <span title="Copies you hold, whatever their rank"><span class="register">Held</span><b>{ranks.reduce((n, x) => n + x.count, 0)}</b></span>
     {#if tradable}
-      <span title="What an unranked copy sells for on warframe.market (daily median)"><span class="register">Unranked</span><P v={price} /></span>
-      <span title="What a max-rank copy sells for (daily median)"><span class="register">Maxed</span><P v={priceMax} /></span>
+      <span title="An unranked copy. {dailyPriceTitle(model, name)}"><span class="register">Unranked</span><P v={price} /></span>
+      <span title="A max-rank copy. {dailyPriceTitle(model, name)}"><span class="register">Maxed</span><P v={priceMax} /></span>
     {:else}<span class="dim small">Can't be traded</span>{/if}
     {#if item?.rarity}<span><span class="register">Rarity</span><b class="small">{item.rarity}</b></span>{/if}
     {#if endoLeft}<span title="Endo it takes to rank {best ? `your best copy (R${best})` : 'an unranked copy'} to max ({item?.maxRank}); credits on top"><span class="register">Endo to max</span><b>{endoLeft.toLocaleString("en")}</b></span>{/if}

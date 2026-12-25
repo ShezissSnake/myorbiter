@@ -1,6 +1,7 @@
 // What a build still needs, as its card says it: the report's lines (builds/missing.ts) in groups,
 // one total for the mods and arcanes to get, and a short text for each line. The count over it is
 // the landing's own (buildStatus of buildCount), so the page and Your builds count alike.
+import { DAILY_PRICE } from "./dailyPrice";
 import type { MissingLine, MissingReport } from "./builds";
 
 export interface BuildNeeds {
@@ -60,6 +61,6 @@ export function needText(l: MissingLine): string {
 export function costTip(l: MissingLine): string {
   if (l.cost == null) return l.untradable ? "Players can't trade it" : "No price known";
   const n = l.kind === "arcane" ? (l.need ?? 0) - (l.held ?? 0) : 1;
-  if (l.costMaxed) return "One at max rank: its daily median on warframe.market, less than the copies still to go cost one by one";
-  return n > 1 ? `${n} copies at the daily median on warframe.market, unranked` : "Daily median on warframe.market, unranked";
+  if (l.costMaxed) return "One at max rank: its daily price on warframe.market (what it sold for, or what sellers ask when few sold), less than the copies still to go cost one by one";
+  return n > 1 ? `${n} copies, unranked. ${DAILY_PRICE}` : `Unranked. ${DAILY_PRICE}`;
 }

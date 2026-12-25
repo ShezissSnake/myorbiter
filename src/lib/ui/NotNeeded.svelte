@@ -47,7 +47,7 @@
 <section class="nn" aria-label="Not needed anymore" bind:this={box}>
   {#if !why}
     <p class="lead dim small">
-      {#if out.go.length}Used gear can't be traded, nor can gear built from parts: sell these for credits in game (Arsenal or Inventory → Sell){out.go.some((g) => g.helminth) ? ", or feed a plain warframe to the Helminth" : ""}. {/if}Kept back: what you haven't mastered, what a recipe you haven't mastered takes{incarnons ? ", one with its Incarnon installed when the better one has none" : ""}, and versions that aren't straight upgrades of each other (a Prime and a Vandal).
+      {#if out.go.length}Used gear can't be traded, nor can gear built from parts: sell these for credits in game (Arsenal or Inventory → Sell){out.go.some((g) => g.helminth) ? ", or feed a plain warframe to the Helminth" : ""}.{" "}{/if}Kept back: what you haven't mastered, what a recipe you haven't mastered takes{incarnons ? ", one with its Incarnon installed when the better one has none" : ""}, and versions that aren't straight upgrades of each other (a Prime and a Vandal).
     </p>
   {/if}
   {#if out.go.length}

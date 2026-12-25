@@ -259,7 +259,7 @@ export function notNeeded(m: Model, gear: GearCopy[] | null, keep: ReadonlySet<s
       credits = Math.max(0, extra - unused - unknown);
       const toTrade = Math.min(extra, unused);
       const say: string[] = [];
-      if (toTrade) say.push(`${plural(toTrade, "copy", "copies")} ${toTrade === 1 ? "was" : "were"} never used: ${toTrade === 1 ? "it" : "they"} can be traded for platinum, so don't sell ${toTrade === 1 ? "it" : "them"} for credits`);
+      if (toTrade) say.push(`${plural(toTrade, "never-used copy", "never-used copies")} can be traded for platinum: don't sell ${toTrade === 1 ? "it" : "them"} for credits`);
       if (credits + toTrade < extra) say.push(`MyOrbiter can't tell ${h.qty === 1 ? "whether it was used" : "which copies were used"}: a never-used one (no affinity, Forma or Orokin Catalyst) can be traded for platinum, so check before selling ${h.qty === 1 ? "it" : "any"} for credits`);
       if (say.length) trade.push({ unique: u, name: h.name, copies: toTrade, of: h.qty, notes: say });
       if (!credits) continue;

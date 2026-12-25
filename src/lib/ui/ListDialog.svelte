@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { dailyPriceTitle } from "../core/dailyPrice";
   import { untrack } from "svelte";
   import HelpMark from "./HelpMark.svelte";
   import { scrim } from "./scrim";
@@ -232,7 +233,7 @@
             {:else}
               <span class="dim">Nobody is selling this in game right now: set the price yourself.</span>
             {/if}
-            {#if median != null}<span class="dim">Daily median <P v={median} dim /></span>{/if}
+            {#if median != null}<span class="dim" title={item ? dailyPriceTitle(model, item.name) : undefined}>Daily price <P v={median} dim /></span>{/if}
             {#if d.available != null}<span class="dim spare">{spareLine(d.available, d.spareWhy ?? null, merging, now)}</span>{/if}
           </div>
 
@@ -245,7 +246,7 @@
           {:else if hiddenListing}<p class="small dim">Your listing is hidden, and stays hidden with these added: show it on Orders when buyers should see it.</p>{/if}
           {#if underMinimum}<p class="err small">Under your {minimum}p {minimumWords} (Sell spares): MyOrbiter never lists under it. <button type="button" class="link" title="Ask {minimum}p, the minimum" onclick={() => { if (d && minimum != null) d.platinum = minimum; }}>Ask {minimum}p</button></p>
           {:else if underFloor && market}<p class="warn small">Under the {floor}p floor Orders keeps it at (Floor on Orders, minimums on Sell spares, its ducats or crack value, or a share of the market value): it goes up at {d.platinum}p, and {market.auto ? "Apply automatically" : "Reprice on Orders"} raises it toward {floor}p when it next reprices, not now.</p>
-          {:else if low}<p class="warn small">Under half the daily median. Check the price before listing.</p>{/if}
+          {:else if low}<p class="warn small">Under half the daily price. Check the price before listing.</p>{/if}
           {#if crackBeats != null}<p class="warn small">{anRefinement} crack of it is worth about {crackBeats}p{(advice?.squad ?? 1) > 1 ? " in a radshare" : ""}: cracking beats selling at {d.platinum}p.</p>{/if}
           {#if ducats}<p class="warn small">Worth more as ducats: {ducats.n} ducats are about {ducats.worth}p to you (your rate, on Prime parts). Sell spares keeps it off the market.</p>{/if}
           {#if unchecked && !repriceOnly}<p class="warn small unchecked">{KEEP_UNCHECKED_WARNING}</p>{/if}

@@ -84,7 +84,7 @@
   const under = (c: SpareCategory, what: string) => {
     const n = preview[c]?.under ?? 0;
     const min = minimumFor(facts, c);
-    return n ? `${n} more spare ${what} sell for under your ${min}p minimum${facts.minByCategory[c] != null ? " for them" : ""}: left out` : "";
+    return n ? `${n} more spare ${what} are priced under your ${min}p minimum${facts.minByCategory[c] != null ? " for them" : ""}: left out` : "";
   };
 
   const off = (c: SpareCategory) => !rules[c].on;
@@ -261,7 +261,7 @@
   <div class="minimums" id="minimums">
     <div class="switches">
       <Switch name="spares.save-for-sets" bind:on={saveForSets} label="Save prime parts for sets">
-        A loose prime part waits for its set instead of being sold on its own when the set sells for clearly more than its parts one by one (at least 10% and 5p more, each part at its price or its ducats at your rate, whichever is more), and you can still get every part it's missing: from a relic you own, a relic that still drops, Varzia, or a part you've been getting lately (Stats, Parts you got). When you put your spares on sale, your listing for a part comes down if every copy you hold is waiting (one you also keep copies of to build stays as you listed it). Sets → Saving up shows what's waiting and what's left to get.
+        A loose prime part waits for its set instead of being sold on its own when the set's price is clearly more than its parts' one by one (at least 10% and 5p more, each part at its price or its ducats at your rate, whichever is more), and you can still get every part it's missing: from a relic you own, a relic that still drops, Varzia, or a part you've been getting lately (Stats, Parts you got). When you put your spares on sale, your listing for a part comes down if every copy you hold is waiting (one you also keep copies of to build stays as you listed it). Sets → Saving up shows what's waiting and what's left to get.
       </Switch>
       <Switch name="spares.sell-veiled-rivens" bind:on={veiledRivens} label="Sell veiled rivens">
         Off keeps every veiled riven to unveil yourself: never counted as spare on Inventory, and never put up by Sell spares (where it's the Veiled rivens line under Resources and more).
@@ -269,7 +269,7 @@
     </div>
     <Minimums bind:minPrice bind:minByCategory />
     <HelpMark part="spares.minimums" corner />
-    <p class="note">Nothing is listed or priced under its minimum (a spare that sells for less is left out), and repricing raises a listing under it to it. Your own floors on Orders, a prime's ducats and a relic's crack value (unless Relics worth more cracked too is on) still hold above it.</p>
+    <p class="note">Nothing is listed or priced under its minimum (a spare priced lower is left out), and repricing raises a listing under it to it. Your own floors on Orders, a prime's ducats and a relic's crack value (unless Relics worth more cracked too is on) still hold above it.</p>
   </div>
 
   <footer class="foot">

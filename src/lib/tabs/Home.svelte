@@ -669,7 +669,7 @@
       {:else if !byKind.length}
         <p class="dim" title="Your minimum prices (Sell spares): {minimumsText(settings.market)}">Nothing spare worth your minimum or more in what you ticked.</p>
       {:else}
-        <div class="big"><P v={byKind.reduce((n, k) => n + k.plat, 0)} big /><span class="dim small" title="Ready to list: the kinds ticked on Sell spares (arcanes: extra maxed copies, and unranked ones with Every spare copy, as it lists them), at or over your minimum price ({minimumsText(settings.market)}), at the daily median and no more of each than the market sells in a month. Prime parts, mods and arcanes are their pages' Worth selling (not worth a trade under {settings.advice.minPlat}p, ducat and Vosfor picks left out) less what's under your minimum. Copies already on your listings, shown or hidden, are left out: the listings' total above counts the shown ones. Each kind counts copies; not listed yet counts items with no listing at all. Everything you could spare, of every kind, is Spare value on Inventory">if you list the rest of your spares{unlisted ? ` · ${unlisted} item${unlisted === 1 ? "" : "s"} not listed yet` : ""}</span></div>
+        <div class="big"><P v={byKind.reduce((n, k) => n + k.plat, 0)} big /><span class="dim small" title="Ready to list: the kinds ticked on Sell spares (arcanes: extra maxed copies, and unranked ones with Every spare copy, as it lists them), at or over your minimum price ({minimumsText(settings.market)}), at the daily price (what it sold for, or what sellers ask when few sold) and no more of each than the market sells in a month. Prime parts, mods and arcanes are their pages' Worth selling (not worth a trade under {settings.advice.minPlat}p, ducat and Vosfor picks left out) less what's under your minimum. Copies already on your listings, shown or hidden, are left out: the listings' total above counts the shown ones. Each kind counts copies; not listed yet counts items with no listing at all. Everything you could spare, of every kind, is Spare value on Inventory">if you list the rest of your spares{unlisted ? ` · ${unlisted} item${unlisted === 1 ? "" : "s"} not listed yet` : ""}</span></div>
         <ul class="kinds">
           {#each byKind as k (k.kind)}
             <li>
@@ -906,7 +906,7 @@
             <li><button class="row" data-opens aria-label="{w.c.name}: details" onclick={() => details.open(w.c.unique)}>
               <Thumb file={w.c.image} name={w.c.name} size={26} />
               <span class="fn"><b class="mark">{w.c.name}</b>{#if !w.missing.length && w.c.step}<span class="small gold" title={w.c.stepHow}>{stepLine(w)}</span>{:else if now2.length}<span class="small gold">Crack {now2.slice(0, 2).join(" or ")} now</span>{:else}<span class="dim small">{w.missing.length} part{w.missing.length === 1 ? "" : "s"} to get{w.odds ? ` · ${Math.round(w.odds * 100)}% from your relics` : ""}</span>{/if}</span>
-              {#if w.buyCost != null}<span class="when2" title="Buying what's missing at the daily median"><P v={w.buyCost} /></span>{/if}
+              {#if w.buyCost != null}<span class="when2" title="Buying what's missing at the daily price"><P v={w.buyCost} /></span>{/if}
             </button></li>
           {/each}
         </ul>
@@ -919,7 +919,7 @@
     <!-- Cheap buys -->
     <section class="panel deals" class:off={off("deals")} class:half={orphan("deals")} class:lone={lone("deals")} style:--n={share("deals")} data-card="deals">
       {@render head("platinum", null, "Cheap buys", null, "", "home.deals")}
-      {#if usualOld != null}<p class="dim small">The usual (daily median) prices are {usualOld} days old, too old to call anything cheap: only your price alerts are watched until TennoScope downloads newer ones.</p>{/if}
+      {#if usualOld != null}<p class="dim small">The usual prices (the daily ones) are {usualOld} days old, too old to call anything cheap: only your price alerts are watched until TennoScope downloads newer ones.</p>{/if}
       {#if mkt.deals.length}
         <ul class="dl">
           {#each mkt.deals.slice(0, 6) as d (d.key)}
@@ -936,7 +936,7 @@
           {/each}
         </ul>
       {:else if !(usualOld != null && mkt.dealsAt && mkt.dealsChecked && !settings.market.buyAlerts.length)}
-        <p class="dim small">{mkt.dealsAt && !mkt.dealsChecked ? (proxy.problem ? `Couldn't reach warframe.market: ${proxy.problem}` : "Couldn't reach warframe.market; it tries again in 10 minutes.") : mkt.dealsAt && usualOld != null ? "Nothing listed at your alerts' prices right now." : mkt.dealsAt ? `Nothing listed at ${Math.round(DEAL_SHARE * 100)}% or less of its usual (daily median) price right now, among the parts you're missing for nearly complete sets and the arcanes you've started collecting. Medians under ${DEAL_MIN_REF}p are skipped; a price alert goes by your own price.` : "Checking warframe.market…"}</p>
+        <p class="dim small">{mkt.dealsAt && !mkt.dealsChecked ? (proxy.problem ? `Couldn't reach warframe.market: ${proxy.problem}` : "Couldn't reach warframe.market; it tries again in 10 minutes.") : mkt.dealsAt && usualOld != null ? "Nothing listed at your alerts' prices right now." : mkt.dealsAt ? `Nothing listed at ${Math.round(DEAL_SHARE * 100)}% or less of its usual price (the daily one) right now, among the parts you're missing for nearly complete sets and the arcanes you've started collecting. Things usually under ${DEAL_MIN_REF}p are skipped; a price alert goes by your own price.` : "Checking warframe.market…"}</p>
       {/if}
       <!-- Price alerts you set from Post a buy order (Alert me): watched with the rest. -->
       {#if settings.market.buyAlerts.length}
@@ -1004,10 +1004,10 @@
           {#if !console && !baroNeed.length}<p class="dim small">Nothing in his stock you don't already have.</p>{/if}
           {#if !console && stock.length > baroNeed.length}<p class="dim small">+{stock.length - baroNeed.length} more you have or that give no mastery (cosmetics and the like).</p>{/if}
           {#if flips.length}
-            <div class="register sub" title="What he sells that trades on warframe.market, by the platinum each ducat turns into when you sell it (its daily median price over his ducat cost). Buy from him, list it, and the ducats become platinum">Best ducats to plat</div>
+            <div class="register sub" title="What he sells that trades on warframe.market, by the platinum each ducat turns into when you sell it (its daily price over his ducat cost). Buy from him, list it, and the ducats become platinum">Best ducats to plat</div>
             <ul class="stock flips">
               {#each flips as f (f.unique)}
-                <li title="{f.name}: sells for about {Math.round(f.price)}p, {f.ducats} ducats{f.credits ? ` and ${f.credits.toLocaleString('en')} credits` : ''} from Baro{f.tradesPerDay != null ? `; about ${f.tradesPerDay < 1 ? f.tradesPerDay.toFixed(1) : Math.round(f.tradesPerDay)} trades a day` : ''}">
+                <li title="{f.name}: daily price about {Math.round(f.price)}p, {f.ducats} ducats{f.credits ? ` and ${f.credits.toLocaleString('en')} credits` : ''} from Baro{f.tradesPerDay != null ? `; about ${f.tradesPerDay < 1 ? f.tradesPerDay.toFixed(1) : Math.round(f.tradesPerDay)} trades a day` : ''}">
                   <span class="sn" use:info={f.name}>{f.name}</span>
                   <span class="mk dim small">{f.perDucat.toFixed(2)}p/ducat · {f.tradesPerDay != null ? `${f.tradesPerDay < 1 ? f.tradesPerDay.toFixed(1) : Math.round(f.tradesPerDay)}/day` : "?/day"}</span>
                   <P v={f.price} />

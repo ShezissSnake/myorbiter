@@ -466,7 +466,7 @@ export interface MasteryRow {
   points: number;
   /** The points are a guess from the item's kind: the catalog doesn't list it yet (gear held that it lacks). */
   estimated?: boolean;
-  /** Primes: plat for the parts you're missing, at the daily median. */
+  /** Primes: plat for the parts you're missing, at the daily price. */
   buyFor: number | null;
   /** Every part in hand: how easy building is now (null when not that far, or the recipes aren't read yet). */
   buildTier: BuildTier | null;

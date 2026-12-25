@@ -191,7 +191,7 @@ export function spareArcanes(m: Model, rows: ArcaneRow[], perVosfor: number, opt
     } else if (eachTrade != null && eachTrade < opts.minPrice) {
       if (vosfor == null) continue;
       verdict = "dissolve";
-      why = `Sells for under ${opts.minPrice}p a trade`;
+      why = `Priced under ${opts.minPrice}p a trade`;
     } else if (dissolvePlat != null && dissolvePlat >= SHOWN_AS_NOTHING && (r.tradesPerDay ?? 0) < SELLS_DAILY && !(sellsSoon(r.tradesPerDay, maxed + (unranked ? 1 : 0)) && sellPlat >= 2 * dissolvePlat)) {
       // A slow seller goes for Vosfor, unless it would still sell within the week for at least
       // twice what its Vosfor is worth (two maxed Virtuos Trojans: 120p against 17p). Only for
