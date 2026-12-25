@@ -1,14 +1,20 @@
-// Gear you no longer need and can't trade: a weapon, frame or companion another version of
-// which you own and does everything it does (the Dual Decurion once you have Prisma Dual
-// Decurions), and extra copies of something mastered. Built gear can't be traded, so these go
-// for credits (or, for a warframe, to the Helminth).
+// Gear you no longer need and can't trade: a weapon, frame or companion a better version of
+// which you own (the Dual Decurion once you have Prisma Dual Decurions; what that version is lower
+// in is named), and extra copies of something mastered. They go for credits (or, for a plain
+// warframe not subsumed yet, to the Helminth).
+//
+// Held apart, to trade: a never-used copy of gear traded built (a Prisma, a syndicate's weapon,
+// usedCopy.ts). A copy MyOrbiter can't tell about isn't put down for credits either.
 //
 // Kept back, and said why: one you haven't mastered yet; one a recipe you haven't mastered takes
 // (two Broncos for the Akbronco); one with its Incarnon Genesis installed when the better one
 // has none; one you chose to keep. Versions side by side (a Prime and a Vandal, a Prime and an
 // Umbra) aren't straight upgrades of each other: neither is offered.
 import { familyOf as modularFamily } from "./modular";
+import type { EmptyWhy } from "./emptyWhy";
 import type { Model } from "./model";
+import { neverUsed, tradedBuilt } from "./usedCopy";
+import { lowerIn } from "./versionStats";
 
 /**
  * One copy of a weapon, frame or companion, as the patched TennoScope read it from the game. Every
@@ -120,11 +126,25 @@ export interface CanGo {
   /** Of how many you have. */
   of: number;
   why: string;
+  /** What each better version you have is lower in, with the figures; empty when one of them is lower in nothing. */
+  lower: string[];
   /** What's in it, and what to do instead (Helminth, which copy to keep). */
   notes: string[];
   /** Something MyOrbiter can't see that would keep it: check before selling. */
   check: string | null;
-  frame: boolean;
+  /** A plain warframe the Helminth hasn't had, as far as MyOrbiter can tell. */
+  helminth: boolean;
+}
+
+/** Copies past what you keep that aren't put down for credits: never used, so traded for platinum, or not known to be used. */
+export interface ToTrade {
+  unique: string;
+  name: string;
+  /** How many of them were never used; 0 when that can't be told. */
+  copies: number;
+  /** Of how many you have. */
+  of: number;
+  notes: string[];
 }
 
 export interface KeptBack {
@@ -164,7 +184,7 @@ export function familyOf(name: string): { base: string; rank: number; key: strin
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 const list = (xs: string[]) => (xs.length <= 1 ? xs.join("") : `${xs.slice(0, -1).join(", ")} and ${xs.at(-1)}`);
 
-export function notNeeded(m: Model, gear: GearCopy[] | null, keep: ReadonlySet<string> = new Set()): { go: CanGo[]; kept: KeptBack[] } {
+export function notNeeded(m: Model, gear: GearCopy[] | null, keep: ReadonlySet<string> = new Set()): { go: CanGo[]; trade: ToTrade[]; kept: KeptBack[] } {
   // Built copies you hold (the foundry's aren't yours yet), by path.
   const held = new Map<string, { name: string; qty: number; slot: string; frame: boolean }>();
   for (const [unique, rows] of m.inventoryByBase) {
@@ -195,6 +215,7 @@ export function notNeeded(m: Model, gear: GearCopy[] | null, keep: ReadonlySet<s
   const genesisFor = (base: string) => GENESIS.has(base) || m.catalogNames.has(`${base} Incarnon Genesis`);
 
   const go: CanGo[] = [];
+  const trade: ToTrade[] = [];
   const kept: KeptBack[] = [];
   for (const [u, h] of held) {
     const fam = familyOf(h.name);
@@ -229,30 +250,65 @@ export function notNeeded(m: Model, gear: GearCopy[] | null, keep: ReadonlySet<s
       continue;
     }
     const mine = copies.get(u) ?? [];
+    // Gear traded built: the never-used copies past what you keep go to a player, and only the ones
+    // known to be used go for credits.
+    let credits = extra;
+    if (tradedBuilt(m.catalogByUnique.get(u))) {
+      const unused = mine.filter((c) => neverUsed(c) === true).length;
+      const unknown = mine.filter((c) => neverUsed(c) === null).length + Math.max(0, h.qty - mine.length);
+      credits = Math.max(0, extra - unused - unknown);
+      const toTrade = Math.min(extra, unused);
+      const say: string[] = [];
+      if (toTrade) say.push(`${plural(toTrade, "copy", "copies")} ${toTrade === 1 ? "was" : "were"} never used: ${toTrade === 1 ? "it" : "they"} can be traded for platinum, so don't sell ${toTrade === 1 ? "it" : "them"} for credits`);
+      if (credits + toTrade < extra) say.push(`MyOrbiter can't tell ${h.qty === 1 ? "whether it was used" : "which copies were used"}: a never-used one (no affinity, Forma or Orokin Catalyst) can be traded for platinum, so check before selling ${h.qty === 1 ? "it" : "any"} for credits`);
+      if (say.length) trade.push({ unique: u, name: h.name, copies: toTrade, of: h.qty, notes: say });
+      if (!credits) continue;
+    }
     const notes: string[] = [];
     const forma = mine.reduce((n, c) => n + (c.p || 0), 0);
     const doubled = mine.some((c) => (c.f & DOUBLED) !== 0);
     if (forma || doubled) notes.push(`${[forma ? plural(forma, "Forma", "Forma") : "", doubled ? (h.frame ? "an Orokin Reactor" : "an Orokin Catalyst") : ""].filter(Boolean).join(" and ")} in ${h.qty > 1 ? "your copies" : "it"}`);
     if (!superseded && h.qty > 1 && mine.length > 1) notes.push("Keep the copy with the most in it");
-    if (h.frame) notes.push("Or feed it to the Helminth, if you haven't subsumed its ability");
+    // The Helminth takes only plain warframes (never a Prime or Umbra), each one once.
+    const helminth = h.frame && fam.rank === 1 && !m.consumedSuits?.has(u);
+    if (helminth) notes.push(m.consumedSuits ? "Or feed it to the Helminth: you haven't subsumed its ability" : "Or feed it to the Helminth, if you haven't subsumed its ability");
     if (need) notes.push(`Keep ${plural(need.qty, "copy", "copies")} for ${list(need.for)}`);
     const check = superseded && !gear && genesisFor(fam.base) ? `MyOrbiter can't see installed Incarnons yet: if you put its Incarnon Genesis in, keep it` : null;
+    const versus = better.map((o) => ({ name: held.get(o)!.name, lower: lowerIn(m.catalogByUnique.get(u), m.catalogByUnique.get(o)) }));
+    const clear = versus.filter((v) => v.lower?.length === 0).map((v) => v.name);
+    const unknownStats = !clear.length && versus.some((v) => v.lower === null);
+    const tail = mastered ? ", and this one is mastered" : `: keep ${plural(keepN, "copy", "copies")} to level first`;
     go.push({
       unique: u,
       name: h.name,
-      copies: extra,
+      copies: credits,
       of: h.qty,
       why: superseded
-        ? `${list(betterNames)} ${betterNames.length === 1 ? "does" : "do"} everything it does${mastered ? ", and it's mastered" : `: keep ${plural(keepN, "copy", "copies")} to level first`}`
+        ? clear.length
+          ? `${list(clear)} ${clear.length === 1 ? "is" : "are"} as good or better in every stat MyOrbiter compares${tail}`
+          : `You have ${list(betterNames)}, ${betterNames.length === 1 ? "another version" : "other versions"} of it${tail}${unknownStats ? ". The stats aren't there for both, so check them before selling" : ""}`
         : mastered
           ? `You have ${h.qty}, and it's mastered: one is enough`
           : `You have ${h.qty}: keep ${plural(keepN, "copy", "copies")} to level it, the rest aren't needed`,
+      lower: clear.length ? [] : versus.filter((v) => v.lower?.length).map((v) => `${v.name} has ${list(v.lower!)}`),
       notes,
       check,
-      frame: h.frame,
+      helminth,
     });
   }
   go.sort((a, b) => a.name.localeCompare(b.name));
+  trade.sort((a, b) => a.name.localeCompare(b.name));
   kept.sort((a, b) => Number(a.yours) - Number(b.yours) || a.name.localeCompare(b.name));
-  return { go, kept };
+  return { go, trade, kept };
+}
+
+/**
+ * The list's words with nothing to sell for credits. `why`: the page's reason when nothing could be
+ * read (emptyWhy.ts, null once it was): then what can go isn't known, and the page says above what to
+ * do. `trade`: whether copies to trade are shown, which aren't "still needed".
+ */
+export function nothingToGo(why: EmptyWhy | null, trade: boolean): string {
+  if (why?.step === "sync") return "Sync first: what can go isn't known until TennoScope reads your inventory.";
+  if (why) return "What can go isn't known: why, and what to do, is said above.";
+  return trade ? "Nothing to sell for credits." : "Nothing to let go: everything you hold is the best version you have of it, or still needed.";
 }

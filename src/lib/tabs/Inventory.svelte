@@ -13,7 +13,7 @@
   // arcanes, resources and blueprints, with what each is worth and a way to list it.
   import { splitRelicName, type Model } from "../core/model";
   import { info } from "../hover.svelte";
-  import { inventoryRows, partRelics, type InventoryItem, type InventoryKind } from "../core/views";
+  import { inventoryRows, partRelics, salesCounted, type InventoryItem, type InventoryKind } from "../core/views";
   import { inventoryValue, spareRows, valueTotals, type SellChoices, type SpareRow } from "../core/spares";
   import { drops } from "../drops.svelte";
   import { mkt } from "../marketStore.svelte";
@@ -78,7 +78,7 @@
   /** The kind line: "Built" for built modular gear, else the spare's kind or the row's. */
   const kindLine = (r: InventoryItem) => (r.builtAs ? "Built" : (spareOf(r)?.type ?? r.type));
   /** Priced under the market's name where the game's own isn't one the market knows. */
-  // Built gear can't be traded (only some unranked copies can, and those show as spare): no price.
+  // Gear has no price here: built gear can't be traded, but for a never-used copy of some (core/usedCopy.ts).
   const priceOf = (r: InventoryItem) => (r.kind === "gear" && !spareOf(r) ? null : (spareOf(r)?.price ?? r.price));
   const worthOf = (r: InventoryItem) => {
     const p = priceOf(r);
@@ -235,7 +235,7 @@
   <!-- No footer at all when there's nothing for it: a resource with no market data. -->
   {#snippet foot()}
     {@render masteryTag(r, true)}
-    {#if perDay(r) != null}<span class="dim small" title="How many times a day it trades on warframe.market">{soldPerDay(perDay(r))} sold/day</span>{:else if r.kind !== "gear"}<span class="dim small" title="warframe.market's daily statistics have no trades of it">no recent sales</span>{/if}
+    {#if perDay(r) != null}<span class="dim small" title="How many times a day it trades on warframe.market">{soldPerDay(perDay(r))} sold/day</span>{:else if salesCounted(r)}<span class="dim small" title="warframe.market's daily statistics have no trades of it">no recent sales</span>{/if}
     <span class="grow"></span>
     {@render listCell(r, true)}
   {/snippet}
@@ -343,11 +343,11 @@
     </Fold>
     <span class="grow"></span>
     <!-- Not a filter: it opens the list of gear you can sell to the game for credits. -->
-    <button type="button" class="letgo" class:on={letGo} aria-pressed={letGo} onclick={() => (letGo = !letGo)} title="Gear you can't trade and no longer need: a weapon, frame or companion once you've mastered it and own a better version of it (the Dual Decurion once you have Prisma Dual Decurions), and extra copies of something mastered. Sell them for credits in game">Gear to sell for credits · <Count value={goCount} /></button>
+    <button type="button" class="letgo" class:on={letGo} aria-pressed={letGo} onclick={() => (letGo = !letGo)} title="Gear you can't trade and no longer need: a weapon, frame or companion once you've mastered it and own a better version of it (the Dual Decurion once you have Prisma Dual Decurions), and extra copies of something mastered. Sell them for credits in game. Never-used copies that can be traded, a Prisma's say, are named apart">Gear to sell for credits · <Count value={goCount} /></button>
     <HelpMark part="inventory.filters" />
   {/snippet}
 
-  {#if letGo}<div class="reveal" transition:reveal><div><NotNeeded {model} out={unneeded} incarnons={!!gear} bind:keep={keepGear} /></div></div>{/if}
+  {#if letGo}<div class="reveal" transition:reveal><div><NotNeeded {model} out={unneeded} why={emptyWhy} incarnons={!!gear} bind:keep={keepGear} /></div></div>{/if}
 
   <Browse {filters} id="inventory" heading="Inventory" bind:opened {rows} {columns} key={(r) => r.key} bind:sort {detail} {card} title={(r) => shown(r)} kicker={kindLine} onopen={(r) => (r.kind === "gear" && r.levels && model.catalogByUnique.has(r.unique) ? details.open(r.unique) : null)} min="16rem" clear={filtered ? clear : null} empty={emptyWhy ? SEE_ABOVE : emptyText("Nothing in your inventory yet: press Sync while Warframe is running, and everything you own goes on display here.", offFull)} />
 </div></div>

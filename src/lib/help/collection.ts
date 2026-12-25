@@ -69,7 +69,7 @@ const INVENTORY: Walkthrough = {
         "Type a name, or pick one kind: prime parts, relics, mods, arcanes and more.",
         "Spare only: just what you hold beyond what you keep.",
         "More filters: Tradable, Sold/day ≥ and Each ≥ a price.",
-        "Gear to sell for credits: gear you can't trade and no longer need.",
+        "Gear to sell for credits: gear you don't need. Trade a never-used Prisma instead.",
       ],
       shot: {
         open: "inventory",
