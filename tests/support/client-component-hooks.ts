@@ -14,8 +14,8 @@ export function clientComponentHooks(virtual: Record<string, string> = {}): Regi
   return {
     resolve(specifier, context, next) {
       const parent = (context.parentURL ?? "").split("?")[0];
-      // A component's `import ... from "svelte"` gets Svelte's client build, as in the app.
-      if (specifier === "svelte" && /\.svelte$/.test(parent)) return next(specifier, { ...context, conditions: ["browser", ...context.conditions] });
+      // A component's `import ... from "svelte"` (or its reactive sets) gets Svelte's client build, as in the app.
+      if ((specifier === "svelte" || specifier === "svelte/reactivity") && /\.svelte$/.test(parent)) return next(specifier, { ...context, conditions: ["browser", ...context.conditions] });
       if (specifier in virtual) return { url: specifier, shortCircuit: true };
       return next(specifier, context);
     },

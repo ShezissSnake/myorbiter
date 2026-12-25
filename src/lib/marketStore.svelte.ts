@@ -2854,6 +2854,10 @@ class MarketStore {
         return;
       }
       if (!kept) throw new Error("Nothing changed: your listings kept changing while they were read (sales being marked). Try again in a minute.");
+      // The read can be another one than the plan was made from: worked out again from one that
+      // proves nothing, the plan would lower and remove listings by it.
+      const trust = inventoryTrust(m, Date.now(), this.fullMode);
+      if (!trust.ok) throw new Error(`Nothing changed: ${trust.why}`);
       // Priced from the books the plan was priced from: one that failed then isn't priced from an older copy now.
       const fresh = bulkPlan(this.bulkContext(m, s, advice, this.me!, shown.books), s.spares, sellTargets(m, s.spares, advice, this.index, s.sellable, drops.recent, this.masteryRank));
       if (planSignature(toApply(fresh, shown.skipped, never)) !== planSignature(toApply(shown.actions, shown.skipped, never))) {

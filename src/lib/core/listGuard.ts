@@ -7,7 +7,7 @@ import { KIND_LABEL, ducatWorth, ducatsBeat, freeToList, inItemCatalog, kindOfIt
 import { maybeUnknown, partUnknown, placedByPath, saysPart, UNKNOWN_KEPT } from "./spares";
 import { countHeld, type MarketItem } from "./market";
 import { readDoubt } from "./readKinds";
-import { baseId, heldCount, type Model } from "./model";
+import { PLEXUS, baseId, heldCount, type Model } from "./model";
 import type { CatalogItem } from "./types";
 import { untoldLine, usedOf, usedWhy } from "./usedCopy";
 import { legendaryArcaneShort, rivenShort } from "./tradeRules";
@@ -68,8 +68,9 @@ export function inventoryTrust(m: Model, now = Date.now(), fullMode: boolean | n
   }
   if (!named) return { ok: false, why: "the item catalog hasn't been read, so the keep rules can't be worked out" };
   // Every account has mastered something: a read without any mastery is a partial one, and the keep
-  // rules (sets to build, Requiem mods while lich weapons are left) depend on it.
-  if (m.mastered.size === 0) return { ok: false, why: "the inventory read has no mastery in it (a partial read)" };
+  // rules (sets to build, Requiem mods while lich weapons are left) depend on it. The Plexus doesn't
+  // say there was any: model.ts takes its mastery from the gear list, which comes apart from it.
+  if (m.mastered.size === (m.mastered.has(PLEXUS) ? 1 : 0)) return { ok: false, why: "the inventory read has no mastery in it (a partial read)" };
   if (!m.observedAt) return { ok: false, why: "when your inventory was read isn't known" };
   const age = now - +m.observedAt;
   if (!Number.isFinite(age)) return { ok: false, why: "when your inventory was read isn't known" };

@@ -9,6 +9,7 @@ import { bulkPlan, sellTargets, unplacedListing, type BulkAction, type BulkConte
 import { heldFor, indexItems, overListed, type BookOrder, type MarketItem, type MyOrder } from "../src/lib/core/market";
 import { guardListing, spareNow } from "../src/lib/core/listGuard";
 import { MANY, doubtedKinds, emptyReadCounts, kindCounts, readDoubt, takeCounts, takeRead, type ReadCounts } from "../src/lib/core/readKinds";
+import { modRows } from "../src/lib/core/views";
 import { readCountsOf } from "../src/lib/core/savedGame";
 import { allOn, defaultSparesRules } from "../src/lib/core/sparesRules";
 import { defaultAdvice } from "../src/lib/backend";
@@ -152,6 +153,54 @@ test("relics gone from a read: relic listings stay, the mods' ones go on as ever
   // The listing is neither over what's held (Home, Orders' Sold?) nor counted as none.
   assert.equal(heldFor(second.m, index.byId.get(relics[0].itemId)!, relics[0]), null);
   assert.deepEqual(overListed(relics, (o) => heldFor(second.m, index.byId.get(o.itemId)!, o)), { shown: [], hidden: [] });
+});
+
+// Which copies of a mod are installed comes with the gear they sit in: a read without that gear
+// counts them as loose. Three maxed Adaptations here, each in the build of another primary weapon.
+const ADAPTATION = items.find((i) => i.name === "Adaptation")!;
+const adaptation = (equipped?: number): InventoryRow => ({ item_id: `${ADAPTATION.gameRef}#10`, name: "Adaptation", category: "mod", quantity: 3, mastered: false, image_name: null, rank: 10, max_rank: 10, ...(equipped == null ? {} : { equipped }) });
+const withAdaptation = (rows: InventoryRow[], equipped?: number) => [...rows.filter((r) => path(r) !== ADAPTATION.gameRef), adaptation(equipped)];
+const spareOf = (m: Model) => modRows(m).find((r) => r.name === "Adaptation")!.extras;
+const linesOf = (m: Model, orders: MyOrder[] = []) => plan(m, orders).filter((a) => (a.type === "skip" ? a.itemId : a.item.id) === ADAPTATION.id);
+/** The last check, asked to list one maxed Adaptation. */
+const askOne = (m: Model, at: number, manual = false) => guardListing({ model: m, index, now: (at + 60) * 1000, fullMode: true, rules: defaultSparesRules() }, { item: ADAPTATION, rank: 10, subtype: null, quantity: 1, platinum: 50, manual });
+
+test("a read without the primary weapons: a mod installed in them isn't put up, and its listing stays as it is", () => {
+  const first = read(emptyReadCounts(), withAdaptation(demo.inventory, 3), T0);
+  assert.equal(spareOf(first.m), 0, "every copy is installed");
+  assert.deepEqual(linesOf(first.m), []);
+  // The read says none is installed, or, with no build left in it that holds a mod, doesn't say.
+  for (const equipped of [0, undefined]) {
+    const lost = withAdaptation(without("primary weapons"), equipped);
+    const second = read(first.log, lost, T0 + 600);
+    assert.deepEqual([...second.m.doubted!], ["primary"]);
+    assert.equal(spareOf(second.m), 1, "counted as loose, one looks spare");
+    const actions = linesOf(second.m);
+    assert.deepEqual(actions.map((a) => [a.type, a.rule]), [["skip", "plan.incomplete"]]);
+    assert.match((actions[0] as { why: string }).why, /^The last inventory read looks incomplete \(primary weapons you had are missing from it\): not listed/);
+    const auto = askOne(second.m, T0 + 600);
+    assert.ok(!auto.ok);
+    assert.match(auto.why, /can't prove it's spare: the last inventory read looks incomplete \(primary weapons/);
+    const mine: MyOrder = { id: "mine", itemId: ADAPTATION.id, type: "sell", platinum: 40, quantity: 2, rank: 10, subtype: null, visible: true, updatedAt: null };
+    assert.deepEqual(linesOf(second.m, [mine]).map((a) => [a.type, a.rule]), [["skip", "plan.incomplete"]], "a listing of it is left as it is");
+    // The weapons back in the next read: counted as ever.
+    const third = read(second.log, withAdaptation(demo.inventory, 3), T0 + 1200);
+    assert.equal(third.m.doubted, null);
+    assert.deepEqual(linesOf(third.m), []);
+  }
+});
+
+test("mods wait for every kind of gear that can hold them; arcanes and the kinds that hold none change nothing", () => {
+  const m = read(emptyReadCounts(), withAdaptation(demo.inventory, 0), T0).m;
+  assert.deepEqual(linesOf(m).map((a) => a.type), ["create"], "a whole read lists the spare one");
+  assert.equal(askOne(m, T0).ok, true);
+  for (const k of ["frame", "melee", "primary", "secondary", "weapon", "companion"] as const) {
+    const doubted: Model = { ...m, doubted: new Set([k]) };
+    assert.deepEqual(linesOf(doubted).map((a) => [a.type, a.rule]), [["skip", "plan.incomplete"]], k);
+    assert.equal(askOne(doubted, T0).ok, false, k);
+    assert.equal(readDoubt(doubted, { name: "Arcane Example", tags: ["arcane_enhancement"] }), null, k);
+  }
+  for (const k of ["relic", "primePart", "blueprint", "arcane", "resource", "imprint"] as const) assert.deepEqual(linesOf({ ...m, doubted: new Set([k]) }).map((a) => a.type), ["create"], k);
 });
 
 test("a doubted listing isn't taken down to make room for a new one", () => {

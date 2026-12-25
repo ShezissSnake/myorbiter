@@ -168,19 +168,22 @@ export function doubtedKinds(log: ReadCounts): ReadonlySet<ReadKind> | null {
   return kinds.length ? new Set(kinds) : null;
 }
 
-const PARTS: readonly ReadKind[] = ["primePart", "part", "primeBlueprint", "blueprint", "resource", "frame", "melee", "primary", "secondary", "weapon", "companion"];
+/** The gear a mod can be installed in. */
+const GEAR: readonly ReadKind[] = ["frame", "melee", "primary", "secondary", "weapon", "companion"];
+const PARTS: readonly ReadKind[] = ["primePart", "part", "primeBlueprint", "blueprint", "resource", ...GEAR];
 /**
  * The kinds a listing's count and its keep rules are worked out from: a set from its blueprint and
  * its parts, what's kept of them from the gear built already, a relic's from the parts it drops. Parts
  * and relics come in one section with the resources, which every account holds many of: a player with
- * a few parts is told by those.
+ * a few parts is told by those. A mod's from the gear too: which copies are installed is read from
+ * the builds on it, so a read without that gear counts them as loose, and spare.
  */
 function countedFrom(it: Pick<MarketItem, "tags" | "name">): readonly ReadKind[] {
   const tags = it.tags ?? [];
   if (tags.includes("imprint")) return ["imprint"];
   if (tags.includes("relic")) return ["relic", ...PARTS];
   if (tags.includes("arcane_enhancement")) return ["arcane", "rankedArcane"];
-  if (tags.includes("mod") || / \(Veiled\)$/.test(it.name)) return ["mod", "rankedMod"];
+  if (tags.includes("mod") || / \(Veiled\)$/.test(it.name)) return ["mod", "rankedMod", ...GEAR];
   if (tags.includes("ayatan_sculpture") || tags.includes("ayatan_star")) return ["ayatan", "resource"];
   return PARTS;
 }
