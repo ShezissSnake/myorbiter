@@ -40,6 +40,7 @@
   import { mergeLogged, recordScreen, resolvePicks } from "./lib/core/relicRuns";
   import { dropBuilding, dropCounts, dropRecounted, laterClaims, partialRead, recentDrops, recordRead, sameDrops } from "./lib/core/drops";
   import { drops } from "./lib/drops.svelte";
+  import { doubtedKinds, takeRead, type ReadKind } from "./lib/core/readKinds";
   import { heldFor, keepMedian, overListed } from "./lib/core/market";
   import type { Bundle, Live, MissionState } from "./lib/core/types";
   import { keepModelLive } from "./lib/core/modelLive";
@@ -532,7 +533,16 @@
       return { model: null, error: `Building your collection failed: ${e instanceof Error ? e.message : String(e)}` };
     }
   });
-  const model = $derived(built.model);
+  // A read that has lost most or all of a kind of item the one before held many of (core/readKinds.ts): worked
+  // out with the model, not after it, so nothing ever counts from that read as if none were held.
+  // `doubted` is a text, so the model is a new object only when the kinds change.
+  const readTaken = $derived(built.model ? takeRead(settings.game.readCounts, built.model) : null);
+  const doubted = $derived([...((readTaken && doubtedKinds(readTaken)) ?? [])].join());
+  const model = $derived(built.model && doubted ? { ...built.model, doubted: new Set(doubted.split(",") as ReadKind[]) } : built.model);
+  $effect(() => {
+    const next = readTaken;
+    if (next && settingsReady && next !== untrack(() => settings.game.readCounts)) settings.game.readCounts = next;
+  });
   // ---------------------------------------------------------------- the first start
   // "Getting set up" (below) works out where it stands from every sign MyOrbiter has
   // (core/firstStart.ts): each wait has a time limit and ends in a plain state with a way on, and

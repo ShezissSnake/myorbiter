@@ -203,7 +203,7 @@
   // In the order Apply sends them: removals first (room under the 100-listing limit), then changes,
   // then new listings. Left out: what you can do something about first, your minimum last.
   const APPLY_ORDER = { remove: 0, update: 1, create: 2, skip: 3 } as const;
-  const LEFT_ORDER = (r: string | undefined) => (r === "plan.unread" ? 0 : r === "plan.limit" ? 1 : r === "never" ? 2 : r === "plan.listed" ? 3 : r === "plan.min" ? 5 : 4);
+  const LEFT_ORDER = (r: string | undefined) => (r === "plan.unread" || r === "plan.incomplete" ? 0 : r === "plan.limit" ? 1 : r === "never" ? 2 : r === "plan.listed" ? 3 : r === "plan.min" ? 5 : 4);
   const word = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
   function rowOf(a: BulkAction, skipped: ReadonlySet<string>): ReviewRow {
     const key = actionKey(a);

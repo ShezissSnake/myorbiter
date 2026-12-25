@@ -9,6 +9,7 @@
 
 import type { Model } from "./model";
 import { baseId, gearSetParts, heldCount } from "./model";
+import { readDoubt } from "./readKinds";
 import type { Sale, TradeLogEntry } from "../backend";
 import { baitProof, drifted } from "./drift";
 import { copiesInCommon, mayBeSale, sameVariant, type TradedLine } from "./sameSale";
@@ -523,9 +524,18 @@ const REFINEMENT_SUBTYPE: Record<string, string> = { Bronze: "intact", Silver: "
 /**
  * How many of what a listing sells you hold: same rank (for ranked items) and same variant.
  * Null when MyOrbiter can't tell (an item TennoScope doesn't track, a set whose parts it doesn't
- * know): callers leave such a listing alone rather than treat it as "you hold none".
+ * know, a kind the last read looks to have missed): callers leave such a listing alone rather
+ * than treat it as "you hold none".
  */
 export function heldFor(m: Model, item: MarketItem, o: { rank: number | null; subtype: string | null } & Stars): number | null {
+  return readDoubt(m, item) ? null : countHeld(m, item, o);
+}
+
+/**
+ * The same as the last read has it, a read that looks incomplete too (readKinds.ts): for the last
+ * check before a listing (listGuard.ts), which must never let more go for not knowing.
+ */
+export function countHeld(m: Model, item: MarketItem, o: { rank: number | null; subtype: string | null } & Stars): number | null {
   const def = item.subtypes?.[0] ?? null;
   // Your inventory tells relic refinements apart, not other variants (an atragraph Serration, a
   // large fish, a crafted item): for any but the first, what you hold is unknown, not none.

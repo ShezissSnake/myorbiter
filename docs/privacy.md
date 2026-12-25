@@ -706,7 +706,8 @@ by you, and offers it to the desktop again the next time *Allow screen capture* 
     listing's approved price your warframe.market account's id and the platform); your records:
     the sales log, the trade log (other players' names, items, platinum), value history, riven
     history, relic runs and drops, notifications, who you gave +rep, the whispers and chats already
-    seen; and what MyOrbiter last learned of your account from TennoScope, kept so alerts and
+    seen; how many of each kind of item the last inventory read held (counts alone, to tell a read
+    that lost most of a kind); and what MyOrbiter last learned of your account from TennoScope, kept so alerts and
     figures outlive a TennoScope restart: the Foundry's builds and their finish times, mastery rank,
     platinum, credits, Endo, rivens, imprints, each copy of your gear, the warframes fed to the
     Helminth, the sets your loose parts were saved for, the gear you chose to keep, and what it has
