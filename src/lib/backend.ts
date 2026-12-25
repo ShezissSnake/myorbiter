@@ -1122,6 +1122,7 @@ export async function loadSettings(): Promise<Settings> {
   // Read whole: a settings object, or no file at all (a new install). Not when the file couldn't be
   // read, was damaged (moved aside) or held something else: then the usual settings stand in for it.
   loadedWhole = loadFailed == null && (raw != null || fresh);
+  loadTried = true;
   // Schema 2: cracking alone became the default for Relics and Planner alike.
   if (raw && (raw.schema ?? 1) < 2 && raw.advice && typeof raw.advice === "object") raw.advice.squad = 1;
   // `view` was never used; settings saved before it went still carry it.
@@ -1423,6 +1424,8 @@ let loadFailed: string | null = null;
 let movedAside: string | null = null;
 /** Whether the settings at start came from a settings object, or there was no file (see loadSettings). */
 let loadedWhole = false;
+/** Whether loadSettings got to its answer at this start: before it, nothing is known to be unread. */
+let loadTried = false;
 let saveListener: ((trouble: SaveTrouble | null) => void) | null = null;
 /** Told when saving settings fails (why, and whether it's because they couldn't be read), and when a save goes through again (null). */
 export function onSaveTrouble(f: (trouble: SaveTrouble | null) => void) {
@@ -1434,6 +1437,13 @@ export const settingsUnreadable = () => loadFailed != null;
 export const settingsUnreadableWhy = () => loadFailed;
 /** Whether the saved settings were read whole at start, or there were none (a new install). */
 export const settingsReadWhole = () => loadedWhole;
+/**
+ * Why the usual settings stand in for the player's own at this start: the file couldn't be read
+ * (a restart reads it again), or it was damaged (nothing is read back from it). Null when they were
+ * read, when there were none (a new install), and before they are loaded. The never-sell list, the
+ * floors and the rest of what holds a sale back aren't known then (marketStore.svelte.ts).
+ */
+export const settingsNotRead = (): "unreadable" | "damaged" | null => (!loadTried || loadedWhole ? null : loadFailed != null ? "unreadable" : "damaged");
 /** The name the settings file was moved aside under at this start, being damaged; null otherwise. */
 export const settingsMovedAside = () => movedAside;
 

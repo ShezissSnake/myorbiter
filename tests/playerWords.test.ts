@@ -110,7 +110,7 @@ test("Will set names why Reprice leaves a price: one text per reason plan return
 test("Orders' Will set takes its word from unchangedWhy, never a bare \"matched\"", () => {
   const orders = src("src/lib/tabs/Orders.svelte");
   assert.doesNotMatch(orders, /<span class="register ok">matched<\/span>/);
-  assert.match(orders, /\{:else if p\}\{@const u = unchangedWhy\(p, o\.platinum\)\}<span class="register ok" title=\{u\.title\}>\{u\.word\}<\/span>/);
+  assert.match(orders, /\{:else if p\}\{@const u = unchangedWhy\(p, o\.platinum, followedAsks\(p, usual\)\)\}<span class="register" class:ok=\{u\.known\} title=\{u\.title\}>\{u\.word\}<\/span>/);
 });
 
 test("Orders, the Guide and the Sell dialog say a raise stops at the cheapest seller", () => {

@@ -47,7 +47,7 @@ const MISSION: Walkthrough = {
     },
     {
       title: "The squad's relics",
-      lines: ["The relics the squad brought, as the mission loads.", "With four, whether they're a 4×4: one relic at one refinement, or which ones are off.", "Once the round is over, the fissures open now come first."],
+      lines: ["The relics the squad brought, as the mission loads.", "With four, whether they're a 4×4: one relic at one refinement, or which ones are off.", "Once the round is over, the fissures open now come first; an old list says so."],
       shot: {
         open: "mission",
         steps: [{ click: ".pane.shown h2.relhead button" }],

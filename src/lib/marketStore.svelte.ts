@@ -1,6 +1,6 @@
 // Shared warframe.market state: account, your orders, cached order books, and the repricer.
 
-import { PLATFORM_LABEL, logLine, market, presence, type ChatSummary, type FeedState, type MarketAccount, type MarketSettings, type MarketUser, type Platform, type Sale, type Presence, type PresenceState } from "./backend";
+import { PLATFORM_LABEL, logLine, market, presence, settingsNotRead, type ChatSummary, type FeedState, type MarketAccount, type MarketSettings, type MarketUser, type Platform, type Sale, type Presence, type PresenceState } from "./backend";
 import {
   canTrade,
   findItem,
@@ -28,7 +28,7 @@ import { dealFromOrder, findDeals, watchItem, type Deal, type FeedOrder, type Wa
 import { recentPrice, type PricePoint } from "./core/priceTrend";
 import type { RelicMarket } from "./core/model";
 import { aboveCrack, relicChoicesIn, relicCrackFor, type RelicChoices } from "./core/spares";
-import { KIND_LABEL, LISTING_LIMIT, aboveDucats, bulkPlan, orderLimit, type BulkContext, cheapByMedian, ducatWorth, minimumForItem, noDailyPriceYet, noRoomWords, planSignature, resolve, sellTargets, neverTest, toApply, type BulkAction, type Listed, unplacedListing, UNPLACED_PRIME } from "./core/bulk";
+import { KIND_LABEL, LISTING_LIMIT, aboveDucats, bulkPlan, orderLimit, type BulkContext, cheapByMedian, ducatWorth, heldPricesWords, minimumForItem, noDailyPriceYet, noRoomWords, planSignature, resolve, sellTargets, neverTest, toApply, type BulkAction, type Listed, unplacedListing, UNPLACED_PRIME } from "./core/bulk";
 import type { DucatOptions } from "./core/advice";
 import { backoff } from "./core/upkeep";
 import { NOT_SIGNED_IN_WORDS, SIGNED_OUT, repFailureWords } from "./core/marketErrors";
@@ -992,7 +992,7 @@ class MarketStore {
     if (!now) return { available: page, why: null };
     const count = now.spare;
     if (page != null && page <= count) return { available: page, why: null };
-    return { available: count, why: now.across ? `, less ${now.across}` : now.kept && count === 0 ? ` (${now.kept})` : null };
+    return { available: count, why: now.across ? `, less ${now.across}` : now.used ? ` (${now.used})` : now.kept && count === 0 ? ` (${now.kept})` : null };
   }
 
   /** A listing MyOrbiter made or changed, and why, in myorbiter.log: a wrong one can be explained from it. */
@@ -1033,6 +1033,8 @@ class MarketStore {
   private floorTold = new Set<string>();
   /** Listings a pass on the timer left as they are (unplacedListing), told once each. */
   private unplacedTold = new Set<string>();
+  /** Said once a start: Apply automatically only checks, the saved settings not read (reprice). */
+  private unreadTold = false;
   /** When warframe.market refused a raise up to a floor, by order id: tried again after the hour. */
   private floorRefused = new Map<string, number>();
 
@@ -1085,10 +1087,17 @@ class MarketStore {
    * Only one pass runs at a time; a pass that fails still counts as a pass, so the timer waits
    * its full interval instead of retrying every few seconds. A change of platform ends it: nothing
    * more is sent for the old platform's listings, and it counts as no pass on the new one, which is
-   * checked at once.
+   * checked at once. On the timer at a start whose saved settings couldn't be read, it only checks:
+   * the floors and the listings left alone aren't known, so nothing is sent unattended.
    */
   async reprice(m: Model, s: MarketSettings, apply: boolean, timed = false): Promise<PassSummary | null> {
     if (!this.linked || this.pass) return null;
+    const notRead = settingsNotRead();
+    if (timed && apply && notRead) {
+      apply = false;
+      if (!this.unreadTold) this.note(heldPricesWords(notRead), "warn");
+      this.unreadTold = true;
+    }
     // What Reprice was showing when you pressed it: a book read since can only move a price up
     // past what you approved, never further down (that waits for you to look again).
     const shown = new Map<string, number>();
@@ -2808,10 +2817,13 @@ class MarketStore {
    * Sends the planned changes, one at a time. What fails is logged and the rest still go. First it
    * works the plan out again from your current inventory and listings (no network: the prices it
    * fetched are reused); if anything changed since you looked, it shows the new plan instead.
+   * At a start whose saved settings couldn't be read, it sends nothing unless `goAhead`: the player
+   * was told so and went ahead (unreadRulesWords).
    */
-  async applyBulk(m: Model, s: MarketSettings, advice: DucatOptions): Promise<BulkResult | null> {
+  async applyBulk(m: Model, s: MarketSettings, advice: DucatOptions, goAhead = false): Promise<BulkResult | null> {
     const shown = this.bulk;
     if (!shown || this.busy || !this.me) return null;
+    if (settingsNotRead() && !goAhead) return { sent: 0, failed: 0, outcome: "unread" };
     // Prices move: a plan looked at a while ago is worked out again from fresh order books first,
     // the lines skipped this time still skipped. One made "in the future" (the clock stepped back) too.
     const age = Date.now() - shown.at;
@@ -3096,12 +3108,13 @@ const isAuthError = (e: unknown) => SIGNED_OUT.test(String(e));
 
 /**
  * How applying the spares plan went: done (sent, some may have failed), stopped part way (the
- * error says why), the plan changed under it (look again), or it was too old and was replanned.
+ * error says why), the plan changed under it (look again), it was too old and was replanned, or the
+ * saved settings weren't read and the player hasn't gone ahead (unread).
  */
 export interface BulkResult {
   sent: number;
   failed: number;
-  outcome: "done" | "stopped" | "changed" | "replanned";
+  outcome: "done" | "stopped" | "changed" | "replanned" | "unread";
 }
 
 /** How a repricing pass went, for the button that started it. */

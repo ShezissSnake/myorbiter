@@ -6,13 +6,32 @@ import { decide, type DucatOptions } from "./advice";
 import { competitor, countHeld, findItem, heldFor, marketValue, overAsked, overAskedReference, type BookOrder, type FloorRule, type Me, type MarketIndex, type MarketItem, type MyOrder, hasStars, isPaused, ownFloor, referencePrice, dailyReferenceOld } from "./market";
 import { aboveCrack, allSetRows, gearSetRows, partPlaced, placedByPath, RELIC_CHOICE_LABEL, RELIC_GROUPS, relicChoicesIn, relicChoicesOf, saysPart, saysPrime, spareRows, type RelicGroupTick, type RelicHold, type SellChoices, type SpareRow } from "./spares";
 import type { Model } from "./model";
+import { buildCopies, buildsWhat, itemState } from "./keptWords";
 import { buildsNamed } from "./builds/uses";
 import { ANTIVIRUS_MOD, arcaneRowFor, arcaneRows, copiesForRank, countsForListing, inventoryRows, keptByBuilds, LICH_KEEP_ALL, MOD_KEEP, modRowFor, modRows, modSpares, partRows, REQUIEM_MOD, saveForSets, savedLine, setRows, type ArcaneRow, type ModRow } from "./views";
 import { allOn, CATEGORY_WORD, LICH_FAMILIES, minimumFor, rulesV2, SPARE_CATEGORIES, type MinByCategory, type ModFamily, type PlanRules, type ResourceFamily, type SpareCategory, type SparesRules } from "./sparesRules";
 import { baseId, gearSetParts } from "./model";
 import { readDoubt } from "./readKinds";
+import { usedOf } from "./usedCopy";
 import { packValues, spareArcanes, vosforWorth } from "./vosfor";
 import { arcaneShort, keptUntilRank, LEGENDARY_ARCANE_MR, RIVEN_MR, rivenShort, SAME_ITEM_LIMIT } from "./tradeRules";
+
+/**
+ * Sell spares' warning at a start whose saved settings couldn't be read (backend.ts ›
+ * settingsNotRead), before anything is sent: what the plan can't go by, and what brings it back.
+ */
+export function unreadRulesWords(how: "unreadable" | "damaged"): string {
+  return `MyOrbiter couldn't read your saved settings at this start, so the never-sell list, copies to keep, lowest prices, listings left alone and saved builds in them aren't known: it started from the usual choices, and a plan can offer things you meant to keep. ${how === "unreadable" ? "A restart tries to read them again, but may not bring them back." : "Nothing is read back from the damaged file: set them again before you sell."}`;
+}
+
+/**
+ * Apply automatically while it is held at such a start (marketStore.svelte.ts › reprice), without the
+ * last full stop: it only checks, and what a restart does. After a damaged file the next start sends
+ * again, by the settings as they are then.
+ */
+export function heldPricesWords(how: "unreadable" | "damaged"): string {
+  return `Apply automatically only checks prices at this start and sends nothing: ${how === "unreadable" ? "your saved floors and the listings you left alone couldn't be read. A restart tries to read them again, but may not bring them back" : "your floors and the listings you left alone are gone with the damaged settings file. Set them again before you restart MyOrbiter: from the next start on, it sends prices by what is set then"}`;
+}
 
 export type BulkKind = "set" | "arcane" | "mod" | "part" | "imprint" | "other";
 
@@ -293,8 +312,9 @@ export function sellTargets(m: Model, rules: PlanRules, advice: DucatOptions, in
           if (p.saving && p.spare <= 0) out.push({ kind: "part", cat: "prime", name: p.name, unique: null, rank: null, quantity: p.forSet, why: `${p.quantity} held`, hold: { why: savedLine(p.forSet, p.saving), takeDown: p.keep === p.forSet }, rule: "prime.saving", ruleText: "Saving for a set" });
           continue;
         }
-        const build = p.keep - p.forSet;
-        let why = build ? `${p.quantity} held, ${build} kept to build ${p.parentName}` : `${p.quantity} held, ${p.parentName} ${p.parentMastered ? "mastered" : p.parentInFoundry ? "in your Foundry" : "built"}`;
+        const build = buildCopies(p);
+        const state = itemState(p);
+        let why = `${p.quantity} held, ${build ? `${build} kept to build ${buildsWhat(p)}` : state ? `${p.parentName} ${state}` : `what ${p.parentName} needs of it is in your Foundry`}`;
         if (p.saving) why = `${why}, ${savedLine(p.forSet, p.saving)}`;
         const part: SellTarget = { kind: "part", cat: "prime", name: p.name, unique: null, rank: null, quantity: n, why: keepN > p.keep ? `${why}, ${keepN} kept in all` : why, rule: keepN ? "prime.keep" : "prime.part", ruleText: keepN ? `Keep ${keepN}` : "Spare part" };
         // Better sold for ducats: kept for ducats, and a listing of yours for it comes down. Not worth a
@@ -1099,6 +1119,9 @@ export function bulkPlan(c: BulkContext, rules: PlanRules, targets: SellTarget[]
       leaveUnread(kind, it, o, unread, where);
       continue;
     }
+    // A weapon traded whole, still held but used: told on Orders, not taken for sold here.
+    const gear = usedOf(c.model, it);
+    if (gear?.used && o.quantity <= gear.held) continue;
     const held = heldFor(c.model, it, o);
     // null: MyOrbiter can't count it (a set it doesn't know the parts of, a renamed mod): leave it.
     if (held == null) continue;
@@ -1315,10 +1338,10 @@ export function provenSpare(c: SpareContext, kind: BulkKind, it: MarketItem, ran
   if (kind === "part") {
     const part = partRows(m, saveForSets(c.sell, c.advice?.platPerDucat ?? 0, c.drops)).find((r) => r.name === it.name);
     if (!part) return null;
-    const build = part.keep - part.forSet;
+    const build = buildCopies(part);
     const keepN = c.rules?.prime.keep ?? 0;
     const spare = Math.max(0, Math.min(part.spare, part.quantity - keepN));
-    const kept = [build ? `the ${build > 1 ? "copies" : "copy"} to build ${part.parentName}` : "", part.forSet ? `${part.forSet} saved for the ${part.parentName} Set` : "", keepN > part.keep ? `${keepN} in all (Sell spares)` : ""].filter(Boolean).join(" and ");
+    const kept = [build ? `the ${build > 1 ? "copies" : "copy"} to build ${buildsWhat(part)}` : "", part.forSet ? `${part.forSet} saved for the ${part.parentName} Set` : "", keepN > part.keep ? `${keepN} in all (Sell spares)` : ""].filter(Boolean).join(" and ");
     return { spare, kept: kept || "nothing", short: kept ? `${kept} ${part.keep === 1 && keepN <= 1 ? "is" : "are"} kept` : "nothing is kept", cap: null };
   }
   if (kind === "imprint") {

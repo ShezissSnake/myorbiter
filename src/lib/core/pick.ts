@@ -12,7 +12,7 @@
 // A Prime part whose price isn't known is not a 0p part: its score leaves platinum out, and a card
 // is named the one to take only when it comes first whatever that part sells for (bestCard).
 
-import type { Model } from "./model";
+import type { Model, PrimePart } from "./model";
 import { partAvailability, partNeeded, primeToBuild, setRows } from "./views";
 
 export interface PickWeights {
@@ -100,13 +100,15 @@ function setGapsByPart(m: Model) {
 }
 
 /**
- * What a needed part is for, on the card: its own prime while that is still to build (a Lex Prime
- * Receiver is for Lex Prime), and a weapon made from it only once the prime is built or mastered
- * (then it's for Aklex Prime, which takes a second Lex Prime).
+ * What a needed part is for, on the card, and how many copies that takes: its own prime while that
+ * is still to build and you hold less than one takes (a first Lex Prime Receiver is for Lex Prime),
+ * else the weapon made from it (the second is for Aklex Prime, which takes two Lex Primes).
  */
-function neededFor(m: Model, part: { parentUnique: string; parentName: string }): string {
-  if (!m.isMastered(part.parentUnique) && m.owned(part.parentUnique) === 0) return part.parentName;
-  return primeToBuild(m, part.parentUnique).for || part.parentName;
+function neededFor(m: Model, part: PrimePart): { item: string; needed: number } {
+  const own = !m.isMastered(part.parentUnique) && m.owned(part.parentUnique) === 0;
+  if (own && m.partHave(part.fullName) < part.required) return { item: part.parentName, needed: part.required };
+  const build = primeToBuild(m, part.parentUnique);
+  return { item: build.for || part.parentName, needed: build.copies * part.required };
 }
 
 /**
@@ -117,7 +119,7 @@ function neededFor(m: Model, part: { parentUnique: string; parentName: string })
 export function partNeed(m: Model, name: string): { item: string; unique: string; have: number; needed: number } | null {
   const part = m.partByName.get(name)?.[0];
   if (!part || !partNeeded(m, part)) return null;
-  return { item: neededFor(m, part), unique: part.parentUnique, have: m.partHave(name), needed: primeToBuild(m, part.parentUnique).copies * part.required };
+  return { ...neededFor(m, part), unique: part.parentUnique, have: m.partHave(name) };
 }
 
 /** The set a prime part would finish (`missing` 1) or bring to one part short (2), if any. */
@@ -142,10 +144,10 @@ export function scoreCards(m: Model, names: string[], w: PickWeights = defaultPi
     const price = forma && formaValue ? forma * formaValue : market;
     const unpriced = price == null && (!!part || PRIME_PART.test(name));
     const ducats = part?.ducats ?? 0;
-    const needed = partNeed(m, name) != null;
+    const need = partNeed(m, name);
     const gap = gaps.get(name);
     const set = gap ? (gap.missing === 1 ? 1 : 0.5) : 0;
-    return { name, price, ...(forma && formaValue ? { priceIsYours: true } : {}), ...(liveP != null ? { priceIsLive: true } : {}), ...(unpriced ? { unpriced } : {}), ducats, needed, neededFor: needed && part ? neededFor(m, part) : null, set, setName: gap?.set ?? null };
+    return { name, price, ...(forma && formaValue ? { priceIsYours: true } : {}), ...(liveP != null ? { priceIsLive: true } : {}), ...(unpriced ? { unpriced } : {}), ducats, needed: need != null, neededFor: need?.item ?? null, set, setName: gap?.set ?? null };
   });
   const best = Math.max(0, ...base.map((c) => c.price ?? 0));
   const total = w.plat + w.needed + w.ducats + w.set || 1;

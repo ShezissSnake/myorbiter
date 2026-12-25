@@ -187,8 +187,8 @@ one gate in `market.rs`; the sockets use `market::socket_request` and `presence:
 that the game log shows marks its listing sold and logs the sale (`autoTrades`, off unless the
 player turns it on); one from before this run first read the log, or from while it wasn't signed in,
 is logged and its listing left (`before` in `tradesToMark`); a riven given in one is looked at on its own (`core/rivenSold.ts`, in
-`App.svelte`): its auction is closed through `rivenStore.closeIfStill` when sure, and otherwise
-the player is told (`ui/RivenSoldBand.svelte` on Orders and Rivens). A trade's sale is logged with
+`App.svelte`): its auction is closed through `rivenStore.closeIfStill` when sure (never for a trade
+from before that first read or that sign-in, `rivenRecent`), and otherwise the player is told (`ui/RivenSoldBand.svelte` on Orders and Rivens). A trade's sale is logged with
 its marking pending (`unmarked.pending`) before the close goes, and given what the close did once
 warframe.market answers: marked, still listed when it was refused or not sent, or unclear when no
 answer says (`soldFailure`), with the listing's copies as it went; a pending one left by a quit is

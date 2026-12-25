@@ -25,6 +25,7 @@
   import { afterLine, findRewards, fissureStage, headLines, notReadWhy, poolGaps, screenUp } from "../core/rewardPage";
   import type { FissureMode } from "../core/board";
   import FissureBoard from "../ui/FissureBoard.svelte";
+  import type { WorldRead } from "../core/worldAge";
   import CopyButton from "../ui/CopyButton.svelte";
   import Art from "../ui/Art.svelte";
   import { arrive, reveal } from "../motion";
@@ -43,8 +44,10 @@
     tennoscopeRunning = true,
     onsettings = null,
     fissures = null,
+    worldRead,
     masteryRank = null,
-  }: { model: Model; masteryRank?: number | null; state: MissionState | null; error: string | null; cards?: ScreenCards | null; cardsTrouble?: string | null; weights: PickWeights; windowMode?: string | null; tennoscopeRunning?: boolean; onsettings?: (() => void) | null; fissures?: Fissure[] | null } = $props();
+    platPerDucat = 0,
+  }: { model: Model; masteryRank?: number | null; platPerDucat?: number; state: MissionState | null; error: string | null; cards?: ScreenCards | null; cardsTrouble?: string | null; weights: PickWeights; windowMode?: string | null; tennoscopeRunning?: boolean; onsettings?: (() => void) | null; fissures?: Fissure[] | null; worldRead: WorldRead } = $props();
 
   // Relics loaded, and the log heard from lately: a squad from hours ago is the last fissure, not this one.
   let liveNow = $state(Date.now());
@@ -52,7 +55,7 @@
   // Without the log's clock, it ends with the fissure's own expiry (core/mission.ts).
   const live = $derived(inFissure(ms, liveNow, fissures));
   const paths = $derived(ms ? (ms.relics.length ? ms.relics : ms.last_relics) : []);
-  const relics = $derived.by(whileShown("mission", () => squadRelics(model, paths)));
+  const relics = $derived.by(whileShown("mission", () => squadRelics(model, paths, platPerDucat)));
   const pool = $derived(squadPool(relics));
   /** The reward the log says your own relic gave, of these relics (the screen's, or the last round's): it names your relic. */
   const gotReward = $derived.by(() => {
@@ -180,11 +183,11 @@
           <h3>{r.name} <span class="ref ref-{r.refinement}">{r.refinement}</span></h3>
           <div class="dim small sub">
             <span>{r.youOwn ? `You hold ${r.youOwn}` : r.ownOther ? `None ${r.refinement.toLowerCase()}; you hold ${r.ownOther} at other refinements` : "Not in your inventory"}</span>
-            {#if r.ev != null}<span>avg <P v={r.ev} /> a crack</span>{/if}
+            {#if r.ev != null}<span title="What one crack gives on average, alone: each reward at its price, or its ducats at your rate when that's more">avg <P v={r.ev} /> a crack</span>{/if}
           </div>
         </div>
       </div>
-      {#if r.known}<Avail v={r.status} seller={r.seller} />{/if}
+      {#if r.known}<Avail relic v={r.status} seller={r.seller} />{/if}
     </header>
     {#if r.known}
       <ul>
@@ -273,7 +276,7 @@
   <section class="after">
     {#if gotReward}<p class="lead got-line" use:info={gotReward}>{afterLine(gotReward)}</p>{/if}
     <h2 class="register">Open fissures</h2>
-    {#if fissures}<FissureBoard {fissures} read={null} bind:mode={kind} now={liveNow} />
+    {#if fissures}<FissureBoard {fissures} read={worldRead} bind:mode={kind} now={liveNow} />
     {:else}<p class="dim small">The list of open fissures hasn't been read.</p>{/if}
   </section>
 {/snippet}

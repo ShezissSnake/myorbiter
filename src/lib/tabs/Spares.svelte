@@ -5,10 +5,10 @@
   // quiet moment after a change (core/bulk.ts, sparesPreview) and the last ones shown meanwhile, so
   // a click only redraws the choices.
   import { tick } from "svelte";
-  import { calm } from "../motion";
+  import { calm, opens } from "../motion";
   import type { Model } from "../core/model";
-  import type { AdviceSettings, MarketSettings } from "../backend";
-  import { actionItemId, actionKey, LIMIT_WHY, LIMIT_WHY_TRADES, LISTING_LIMIT, neverNames, neverTest, planTally, sparesPreview, toApply, unsentWhy, type BulkAction, type SparesTally } from "../core/bulk";
+  import { settingsNotRead, type AdviceSettings, type MarketSettings } from "../backend";
+  import { actionItemId, actionKey, LIMIT_WHY, LIMIT_WHY_TRADES, LISTING_LIMIT, neverNames, neverTest, planTally, sparesPreview, toApply, unreadRulesWords, unsentWhy, type BulkAction, type SparesTally } from "../core/bulk";
   import { SPARE_CATEGORIES, withNeverSell, withoutNeverSell, type SpareCategory, type SparesRules } from "../core/sparesRules";
   import { lichWeaponsLeft } from "../core/views";
   import { listNames, newestPrimeRelease } from "../core/spares";
@@ -28,6 +28,7 @@
   import EmptyNote from "../ui/EmptyNote.svelte";
   import SparesPlan from "../ui/SparesPlan.svelte";
   import PlanReview from "../ui/spares/PlanReview.svelte";
+  import { refocus } from "../ui/refocus";
   import ProgressButton from "../ui/ProgressButton.svelte";
   import GameIcon from "../ui/GameIcon.svelte";
   import P from "../ui/P.svelte";
@@ -121,7 +122,18 @@
   const count = (op: string, verb: string) => (mkt.op === op && mkt.progress ? `${verb} ${mkt.progress.done}/${mkt.progress.total}` : `${verb}…`);
   // This page's own failures (by the store's label for the work), not whatever else last failed.
   const failure = (label: string) => mkt.errorOf(label);
+  // At a start whose saved settings couldn't be read, the page says so and Apply asks first: the
+  // never-sell list and the limits the plan should go by aren't known. Worked out again when the settings arrive: the page can be built before they do.
+  const notRead = $derived.by(() => (void settings, settingsNotRead()));
+  let asking = $state(false);
+  const focusIt = (node: HTMLButtonElement) => node.focus();
+  function dontSend(e: Event) {
+    const bar = (e.currentTarget as HTMLElement).closest(".summary");
+    refocus(e.currentTarget as HTMLElement, () => bar?.querySelector<HTMLElement>("button.apply"));
+    asking = false;
+  }
   function plan() {
+    asking = false;
     void planJob.run(async () => {
       if (!(await makePlan())) return null;
       const e = failure("Working out what to list");
@@ -146,10 +158,12 @@
     }
     return mkt.planBulk(model, settings, advice);
   }
-  function apply() {
+  function apply(goAhead = false) {
+    asking = false;
     void applyJob.run(async () => {
-      const r = await mkt.applyBulk(model, settings, advice);
+      const r = await mkt.applyBulk(model, settings, advice, goAhead);
       if (!r) return null;
+      if (r.outcome === "unread") throw new JobError("Nothing sent", unreadRulesWords(settingsNotRead() ?? "unreadable"));
       if (r.outcome === "changed") throw new JobError("Plan changed", "Your inventory or listings changed since the plan: look over the updated plan and apply again");
       if (r.outcome === "replanned") throw new JobError("Plan refreshed", "That plan was over 10 minutes old, so its prices were read again: look it over and apply again");
       if (r.outcome === "stopped") throw new JobError("Stopped", failure("Updating your listings") ?? `Stopped after ${r.sent} changes`);
@@ -273,6 +287,8 @@
     <p class="signin small"><GameIcon name="market" size={14} /> Plans are made against your listings on warframe.market: <button type="button" class="link" title="Orders: sign in to warframe.market" onclick={() => go("market")}>sign in on Orders</button>. The choices below are kept either way.</p>
   {/if}
 
+  {#if notRead}<p class="small warn" role="note">{unreadRulesWords(notRead)}</p>{/if}
+
   <SparesPlan bind:rules={settings.spares} bind:veiledRivens={settings.sellable.veiledRivens} bind:saveForSets={settings.sellable.saveForSets} bind:minPrice={settings.minPrice} bind:minByCategory={settings.minByCategory} {preview} {facts} bind:open page onsellagain={sellAgain} actions={planButton} />
   <!-- Why the last plan or apply failed, here by its buttons rather than at the top of the page. -->
   <!-- With a plan up, Apply's own is in the plan's bar, which stays in sight. -->
@@ -295,11 +311,15 @@
           <span class="small">{unread ? "Nothing to change among what could be priced." : "Your listings already match: nothing to change."}</span>
         {/if}
         <span class="grow"></span>
-        {#if changes.length}
-          <ProgressButton tone="primary" job={applyJob} label="Apply the plan ({changes.length})" working={count("Updating your listings", "Applying")} progress={fill("Updating your listings")} sizer={["Applying 000/000"]}
-            title={stale ? "You changed what to sell since this plan: plan again first" : "Send these changes to warframe.market, one at a time"} disabled={!!mkt.busy || stale} onclick={apply} />
+        {#if changes.length && asking && !stale}
+          <span class="small warn" in:opens>Your saved never-sell list and limits couldn't be read. Send {changes.length === 1 ? "this change" : `these ${changes.length} changes`} anyway?</span>
+          <button type="button" class="danger" in:opens disabled={!!mkt.busy} title="Send these changes to warframe.market, one at a time, though your saved never-sell list and limits couldn't be read" onclick={() => apply(true)}>Send anyway</button>
+          <button type="button" in:opens title="Nothing is sent: the plan stays here to look over" onclick={dontSend} onkeydown={(e) => { if (e.key === "Escape") { e.stopPropagation(); dontSend(e); } }} use:focusIt>Don't send</button>
+        {:else if changes.length}
+          <ProgressButton tone="primary" class="apply" job={applyJob} label="Apply the plan ({changes.length})" working={count("Updating your listings", "Applying")} progress={fill("Updating your listings")} sizer={["Applying 000/000"]}
+            title={stale ? "You changed what to sell since this plan: plan again first" : "Send these changes to warframe.market, one at a time"} disabled={!!mkt.busy || stale} onclick={() => (settingsNotRead() ? (asking = true) : apply())} />
         {/if}
-        <button type="button" disabled={!!mkt.busy} title="Put this plan away: nothing is sent" onclick={() => (mkt.bulk = null)}>Cancel</button>
+        <button type="button" disabled={!!mkt.busy} title="Put this plan away: nothing is sent" onclick={() => { asking = false; mkt.bulk = null; }}>Cancel</button>
         <HelpMark part="spares.plan" />
         {#if applyJob.state === "failed" && applyJob.error}<p class="small err why-failed" role="status">{applyJob.error}</p>{/if}
       </div>

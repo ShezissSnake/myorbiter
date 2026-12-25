@@ -50,7 +50,7 @@ async function mark(t: Trade, orders: MyOrder[], log: Sale[] = [], o: { model?: 
     sales: () => sales,
     setSales: (s) => (sales = s),
     seen: () => {},
-    salesOf: (x: Trade, soldByHand?: (name: string) => boolean) => (T.salesFromTrade as (...a: unknown[]) => T.TradeSale[] | null)(x, listed, index, o.model === undefined ? model : o.model, null, null, soldByHand),
+    salesOf: (x: Trade, soldByHand?: (name: string) => number) => (T.salesFromTrade as (...a: unknown[]) => T.TradeSale[] | null)(x, listed, index, o.model === undefined ? model : o.model, null, null, soldByHand),
     orders: () => listed,
     sold: async (x, want) => {
       const n = Math.min(want, listed.find((y) => y.id === x.id)!.quantity);
@@ -84,7 +84,7 @@ test("a part traded beside the set sold by hand is a sale of its own, logged wit
   const r = await mark(trade([line(PARTS[0]), line(PARTS[1], 2), line(PARTS[2])], 95), [{ ...chassis, quantity: 2 }], [hand(SET)]);
   assert.deepEqual(r.sent, []);
   assert.deepEqual(r.sales.map((s) => [s.item, s.quantity]), [[PARTS[1], 1], [SET, 1]]);
-  assert.match(r.notice, /Nekros Prime Set \(logged by hand\)[^]*Nothing in this trade was marked sold on warframe\.market\. Still listed: Nekros Prime Chassis Blueprint\. Lower or remove what sold in Orders\./);
+  assert.match(r.notice, /Nekros Prime Set \(logged by hand\)[^]*No listing in this trade was marked sold on warframe\.market\. Still listed: Nekros Prime Chassis Blueprint\. Lower or remove what sold in Orders\./);
 });
 
 test("the parts sold one by one still close their listings: no set sold by hand near, one already a trade's, or a part missing", async () => {
@@ -146,7 +146,7 @@ test("a set whose parts don't carry its whole name, or not all its name: held to
     { id: "barrel", slug: "barrel", gameRef: null, name: "Lex Prime Barrel", maxRank: null, subtypes: null, tags: ["prime", "component"] },
     { id: "gem", slug: "gem", gameRef: "/Gem", name: "Example Gem", maxRank: null, subtypes: null, tags: ["gem"] },
   ] as MarketItem[]);
-  const held = (names: string[], set: string, orders: MyOrder[]) => (T.salesFromTrade as (...a: unknown[]) => T.TradeSale[])(trade(names.map((n) => line(n)), 40), orders, more, null, null, null, (n: string) => n === set).map((x) => x.order?.id ?? null);
+  const held = (names: string[], set: string, orders: MyOrder[]) => (T.salesFromTrade as (...a: unknown[]) => T.TradeSale[])(trade(names.map((n) => line(n)), 40), orders, more, null, null, null, (n: string) => Number(n === set)).map((x) => x.order?.id ?? null);
   assert.deepEqual(held(["Kavasa Prime Buckle"], "Kavasa Prime Kubrow Collar Set", [order("b", "buckle", 40)]), [null]);
   assert.deepEqual(held(["Aklex Prime Link", "Lex Prime Barrel", "Example Gem"], "Aklex Prime Set", [order("l", "link", 10), order("b", "barrel", 10), order("g", "gem", 20)]), [null, null, null]);
   assert.deepEqual(held(["Lex Prime Barrel"], "Aklex Prime Set", [order("b", "barrel", 40)]), ["b"], "nothing of that set in the trade");
@@ -253,7 +253,7 @@ test("over every made-up trade, no more is closed than main closed", async () =>
       const was = new Map((LETTERS[MAIN[row][i]] ?? assert.fail("no answer of main's")).split(" ").filter(Boolean).map((x) => [x[0], +x.slice(1)]));
       const { sent, lines, notice } = await mark(c.t, c.orders, c.log, { model: c.m });
       // Left up where main closed something: said, unless the whole trade was in the log by hand already.
-      if (!sent.length && was.size && lines!.some((l) => l.outcome !== "hand") && !/Nothing in this trade was marked sold on warframe\.market\. Still listed: /.test(notice)) untold.push(`${c.what}: ${notice}`);
+      if (!sent.length && was.size && lines!.some((l) => l.outcome !== "hand") && !/No listing in this trade was marked sold on warframe\.market\. Still listed: /.test(notice)) untold.push(`${c.what}: ${notice}`);
       if (sent.some(([id, n]) => n > (was.get(id) ?? 0))) over.push(`${c.what}: ${closed(sent)}, main ${LETTERS[MAIN[row][i]] || "nothing"}`);
     }
     row++;
@@ -270,7 +270,7 @@ test("a chassis of a set whose parts aren't known and an unranked Condition Over
       const r = await mark(trade([line(PARTS[1]), line("Condition Overload")], 20), [...up, chassis, maxed], log, { model: m });
       assert.deepEqual(r.sent, []);
       assert.deepEqual(r.sales.filter((s) => s.trade).map((s) => s.item).sort(), ["Condition Overload", PARTS[1]]);
-      assert.match(r.notice, new RegExp(`Nothing in this trade was marked sold on warframe\\.market\\. Still listed: .*${PARTS[1]}.*Condition Overload`));
+      assert.match(r.notice, new RegExp(`No listing in this trade was marked sold on warframe\\.market\\. Still listed: .*${PARTS[1]}.*Condition Overload`));
       assert.equal(/Still listed:.*Nekros Prime Set/.test(r.notice), up.length > 0);
     }
 });
@@ -357,7 +357,7 @@ test("App.svelte notes the sign-in at every run, before it waits for anything, a
   const noted = app.indexOf("tradeSignedOut.read(linked, trades, session, Date.now())");
   assert.ok(noted > 0 && noted < app.indexOf("if (!trades.length || !mkt.linked || mkt.ordersAt == null"));
   assert.match(app, /tradesToMark\(.+, tradeSignedOut\);/);
-  assert.match(app, /salesOf: \(t, soldByHand\) => salesFromTrade\(.+, soldByHand\)/);
+  assert.match(app, /salesOf: \(t, soldByHand\) => salesFromTrade\(.+, soldByHand, recipes\)/);
 });
 
 // ---------------------------------------------------------------- words

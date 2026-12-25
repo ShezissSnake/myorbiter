@@ -8,7 +8,7 @@
   import PTick from "../ui/PTick.svelte";
   import Fold from "../ui/Fold.svelte";
   import Tabs from "../ui/Tabs.svelte";
-  import type { Model } from "../core/model";
+  import { fissureEra, type Model } from "../core/model";
   import { crackRows, filterGaps, radiantRows, spendTraces, unknownWorthText, type CrackRow, type RadiantMetric, type RadiantRow, type SetGap } from "../core/advice";
   import type { AdviceSettings } from "../backend";
   import Table from "../ui/Table.svelte";
@@ -50,10 +50,10 @@
   let openOnly = $state(false);
   /** Buying a near-complete set's missing parts at the daily price; null when one has no price. */
   const buyCost = (g: SetGap) => g.missing.reduce<number | null>((n, x) => { const p = model.price(x.name); return n == null || p == null ? null : n + p * x.count; }, 0);
-  // A fissure of the relic's own era open right now (Omnia ones take any relic, but one is nearly
+  // A fissure the relic opens in open right now, by era (Omnia ones take any relic, but one is nearly
   // always open, which would mark every relic).
   const openNow = $derived(openEras(fissures));
-  const isOpen = (base: string) => (openNow[base.split(" ")[0]]?.length ?? 0) > 0;
+  const isOpen = (base: string) => (openNow[fissureEra(base)]?.length ?? 0) > 0;
   const ERAS_SHOWN = ["Lith", "Meso", "Neo", "Axi"];
   // Every era open (the usual case): the filter would leave everything, so it isn't offered.
   $effect(() => {
@@ -155,7 +155,7 @@
 
 {#snippet relicCell(r: { base: string })}<Named file={model.imageOf(r.base)} name={r.base} tint={eraTint(r.base)}>{#if forWish.has(r.base)}<span class="tag ok" title={wishTitle(r.base)}>wishlist</span>{/if}{#if fissures && !isOpen(r.base)}<span class="closed" title={noFissureTitle(r.base.split(" ")[0])}>no fissure now</span>{/if}</Named>{/snippet}
 {#snippet ownedCell(r: CrackRow)}<Owned owned={r.owned} base={r.base} />{/snippet}
-{#snippet vaultCell(r: { kind: string; seller: string | null })}<Avail v={r.kind} seller={r.seller} />{/snippet}
+{#snippet vaultCell(r: { kind: string; seller: string | null })}<Avail relic v={r.kind} seller={r.seller} />{/snippet}
 {#snippet chanceCell(r: CrackRow)}<span class="pct" title={refinementLine(r)}>{(r.chance * 100).toFixed(1)}%</span>{/snippet}
 {#snippet valueCell(r: CrackRow)}<span class="atleast" title={refinementLine(r)}>{#if r.atLeast}<span class="ge" aria-hidden="true">≥</span><span class="sr">at least </span>{/if}<P v={tenth(r.value)} tenths /></span>{/snippet}
 {#snippet hitsCell(r: CrackRow)}

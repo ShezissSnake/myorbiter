@@ -65,7 +65,7 @@ test("step 3's intro: Check automatically only reads; the others act on warframe
   // A console shows two switches: the intro names the other one and no more.
   assert.match(autoIntro(true), /Apply automatically changes your prices on warframe\.market/);
   assert.doesNotMatch(autoIntro(true), /others|Each of these/);
-  assert.match(wizard, /<p class="prose">\{autoIntro\(console\)\}<\/p>/);
+  assert.match(wizard, /<p class="prose">\{autoIntro\(console, held != null\)\}<\/p>/);
 });
 
 test("Use defaults on a run again says in the setup itself what it switched off, on the step it goes on to", () => {
@@ -158,7 +158,7 @@ test("step 3 offers the automatic actions only with a warframe.market sign-in, o
   assert.equal(autoOffered("none", box), false);
   // In their place: what they are, that all are off, and where they are later.
   assert.equal(AUTO_LATER_LINE, "Once you're signed in to warframe.market, MyOrbiter can act there by itself, such as keeping your prices in line. Every such action is off until you turn it on, on Orders or in Settings, Trades.");
-  assert.match(wizard, /\{#if offered \|\| keptOffered\}\s*<p class="prose">\{autoIntro\(console\)\}<\/p>/);
+  assert.match(wizard, /\{#if offered \|\| keptOffered\}\s*<p class="prose">\{autoIntro\(console, held != null\)\}<\/p>/);
   assert.match(wizard, /\{:else\}\s*<p class="prose" data-field="setup\.auto-later">\{AUTO_LATER_LINE\}<\/p>\s*\{\/if\}\s*\{:else\}/);
   // Switching the last one off there doesn't take the switches away under the pointer.
   assert.match(wizard, /if \(step !== "auto"\) keptOffered = false;\s*else if \(offered\) keptOffered = true;/);

@@ -227,12 +227,13 @@ const RIVENS: Walkthrough = {
       lines: [
         "Pick a weapon from the list.",
         "Up to three stats you want, and the curse, if you care which.",
-        "Search: rivens for sale, up to your Max price, each with its Estimate at max rank.",
+        "Search: rivens for sale up to your Max price; Open shows one on warframe.market.",
         "Alert me: a notification when one is listed at or under your price.",
       ],
       shot: {
         open: "rivens",
         steps: [
+          { click: ".pane.shown .views button[role=tab]:has-text('Find a riven')" },
           { fill: ".pane.shown section.finder input[aria-label='Weapon']", text: "Soma" },
           { fill: ".pane.shown section.finder .form .plat input", text: "150" },
         ],

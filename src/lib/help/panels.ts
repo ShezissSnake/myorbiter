@@ -45,7 +45,7 @@ const WATCHING: Walkthrough = {
     {
       title: "What needs you",
       lines: [
-        "Fissures your fissure alerts match, and listings for more copies than you hold.",
+        "Fissures your fissure alerts match, and listings for more than you can deliver.",
         "Alerts and invasions paying something you need for gear you haven't mastered.",
         "Or something rare: Forma, an Orokin Catalyst or Reactor, an Exilus Adapter, Nitain.",
         "Each shows where; alerts the time left, invasions the side. Unread ones are said so.",
@@ -154,7 +154,7 @@ const ITEM_SHEET: Walkthrough = {
     {
       title: "One item, everything about it",
       lines: [
-        "Where it stands: Mastered, Owned, not mastered, Building, Built, Can build now.",
+        "Where it stands: Mastered, Owned, not mastered, Building, Built, Can build now, Vaulted, Resurgence (Varzia's).",
         "Sell, when you hold a whole set, opens the sell form for it.",
         "Add to wishlist puts it on Wishlist, with ★ on Foundry.",
         "Builds opens it on Builds; Wiki and warframe.market open its pages in your browser.",

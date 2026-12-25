@@ -29,7 +29,7 @@ const ORDERS: Walkthrough = {
       title: "The day at a glance",
       lines: [
         "Listings: yours, hidden too, of warframe.market's 100, less your buy orders.",
-        "Undercut: shown listings with a cheaper seller online or in game, at the last check.",
+        "Undercut: a cheaper seller at last check. Too low: far under daily and cheapest prices.",
         "Trades left (PC, rank read): Mastery Rank, none at 0 or 1; resets 00:00 UTC.",
         "Your status: what buyers see. Invisible hides your listings; Offline shows you as offline.",
       ],
@@ -381,7 +381,7 @@ const SELL: Walkthrough = {
       title: "Selling on warframe.market",
       lines: [
         "Price each: the cheapest seller in game, raised to your minimum and floors; else blank.",
-        "Asks in game, daily price, copies you can spare; warns when it can't tell.",
+        "Asks in game, daily price, copies to spare (used Prismas never); warns if unsure.",
         "Listed already? Add to it at its price; another sets all its copies.",
         "Sending checks again: its minimum, and what's spare, less copies your other listings already offer.",
       ],

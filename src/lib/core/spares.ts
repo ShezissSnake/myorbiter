@@ -8,6 +8,7 @@ import { copyValue } from "./vosfor";
 import { buildsNamed } from "./builds/uses";
 import { idOf, perModel } from "./memo";
 import { dropsVersion } from "./drops";
+import { buildCopies, buildsWhat, noneKeptWhy } from "./keptWords";
 import { arcaneRowByPath, countsForListing, inventoryRows, keptByBuilds, MASTERY_CATEGORIES, modRows, modSpares, onlyInFoundry, partNeeded, partRows, relicRows, saveForSets, savedLine, saveSource, setRows, setSaves, worthSaving, type SaveForSets, type SetSave, type InventoryItem, type InventoryKind, type RelicRow, type SetRow } from "./views";
 import { expectedBest } from "./advice";
 import { isResource } from "./collection";
@@ -562,8 +563,8 @@ function spareRowsFresh(m: Model, index: MarketIndex | null = null, sell: SellCh
       // what still needs it, at the end.
       const p = parts.get(r.name)!;
       keep = p.keep;
-      const build = p.keep - p.forSet;
-      why = build ? `${plural(build, "copy", "copies")} to build ${p.keptFor === p.parentName ? p.parentName : `${p.parentName} for ${p.keptFor}`}` : p.parentMastered ? `${p.parentName} is mastered` : p.parentInFoundry ? `${p.parentName} is in your Foundry` : p.parentOwned ? `${p.parentName} is built` : "";
+      const build = buildCopies(p);
+      why = build ? `${plural(build, "copy", "copies")} to build ${buildsWhat(p)}` : noneKeptWhy(p);
       if (p.saving) why = `${why}${why ? ". " : ""}${savedLine(p.forSet, p.saving)}`;
     } else if (r.kind === "mod" && VEILED.test(r.unique)) {
       keep = sell.veiledRivens ? 0 : r.quantity;
