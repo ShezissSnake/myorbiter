@@ -408,6 +408,8 @@ test("riven search results are shape-checked: one odd listing is dropped, the re
     { ...good, id: undefined },
   ]);
   assert.deepEqual(list.map((a) => a.id), ["a", "f"]);
+  // A rank that didn't come isn't rank 0.
+  assert.deepEqual(rivenAuctionsIn([good, { ...good, rank: 0 }, { ...good, rank: null }, { ...good, rank: undefined }, { ...good, rank: "8" }]).map((a) => a.rank), [8, 0, null, null, null]);
   assert.deepEqual(rivenAuctionsIn(null), []);
   assert.deepEqual(rivenAuctionsIn({ auctions: [good] }), []);
   // The page's own reader (backend.ts) goes through it.

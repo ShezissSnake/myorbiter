@@ -371,3 +371,24 @@ test("a trade marked sold during the run: a line lowering that listing takes the
   assert.deepEqual(st.sentQuantity, [null, 1], "Bravo lowered to the 1 copy still spare, not to the plan's 3");
   assert.equal(st.listings.find((o) => o.id === "lb")?.quantity, 1);
 });
+
+test("an inventory read that lost every mod sends nothing for their listings: none removed, none lowered", async () => {
+  const s = settings();
+  const st = standIn({}, [listed("la", "alpha", 3, 20), listed("lb", "bravo", 1, 20)]);
+  // The plan of a whole read keeps both; then a read comes in with no mods in it, doubted (core/readKinds.ts).
+  const whole = model({ Alpha: 5, Bravo: 3, Charlie: 4 });
+  const lost: Model = { ...model({}), doubted: new Set(["mod"]) };
+  assert.equal(await mkt.planBulk(whole, s, advice), true);
+  assert.deepEqual(lines(), ["create charlie 2x20"]);
+  const r = await mkt.applyBulk(lost, s, advice);
+  assert.equal(r?.outcome, "changed", "the plan made before it isn't sent from it");
+  assert.deepEqual(lines(), []);
+  assert.deepEqual(mkt.bulk!.actions.map((a) => [a.type, a.rule]), [["skip", "plan.incomplete"], ["skip", "plan.incomplete"]]);
+  assert.equal(await mkt.planBulk(lost, s, advice), true);
+  await mkt.applyBulk(lost, s, advice);
+  assert.deepEqual(st.writes, [], "nothing sent");
+  // A later read that says the same: believed, and both come down.
+  assert.equal(await mkt.planBulk({ ...lost, doubted: null }, s, advice), true);
+  await mkt.applyBulk({ ...lost, doubted: null }, s, advice);
+  assert.deepEqual(st.writes.sort(), ["remove la", "remove lb"]);
+});

@@ -612,7 +612,7 @@
 {/if}
 
 {#if detail && opened != null}
-  <Sheet bind:open={sheet.v} title={title ? title(opened) : ""} kicker={kicker?.(opened)} wide help={helpSheet}>
+  <Sheet item bind:open={sheet.v} title={title ? title(opened) : ""} kicker={kicker?.(opened)} wide help={helpSheet}>
     {@render detail(opened)}
   </Sheet>
 {/if}

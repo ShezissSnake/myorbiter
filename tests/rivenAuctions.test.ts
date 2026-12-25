@@ -51,6 +51,19 @@ test("your open auction for a riven is found by weapon and name", () => {
   assert.equal(mine[0].topBid, 120);
 });
 
+test("an auction sent without its rank: said to have none, and matched to a riven as before", () => {
+  const made = auctionItemFor(meta, { ...riven, rank: 0 });
+  assert.ok("item" in made);
+  const { mod_rank, ...item } = made.item;
+  const [none] = parseMyAuctions([{ id: "n", closed: false, item }]);
+  const [zero] = parseMyAuctions([{ id: "z", closed: false, item: { ...item, mod_rank } }]);
+  assert.deepEqual([none.rank, zero.rank], [null, 0]);
+  for (const a of [none, zero]) {
+    assert.equal(isAuctionOf(a, made.item), true);
+    assert.equal(isAuctionOf(a, { ...made.item, mod_rank: 8 }), false);
+  }
+});
+
 // ---------------------------------------------------------------- stats shown the other way round
 
 /**
@@ -154,6 +167,11 @@ test("listings as the site shapes them grade: a -94.9 Combo Count curse, a +54.5
   // With the old direction these were out of any range the riven could roll.
   const flipped = gradeAuction(signMeta, signTables, "braton", siteListing([{ url_name: "ammo_efficiency", value: -54.5, positive: true }]));
   assert.deepEqual(flipped.grades, ["?"]);
+  // Sent without its rank, a number can't be told good from poor.
+  // These would grade at rank 0.
+  const l = siteListing([{ url_name: "critical_chance", value: 20.0, positive: true }, { url_name: "critical_damage", value: 16.0, positive: true }]);
+  assert.ok(!gradeAuction(signMeta, signTables, "braton", { ...l, rank: 0 }).grades.includes("?"));
+  assert.deepEqual(gradeAuction(signMeta, signTables, "braton", { ...l, rank: null }), { grades: ["?", "?"], grade: "?", quality: null });
 });
 
 test("an Ammo Efficiency riven put up with the old sign still counts as up, so Sell makes no second auction", () => {

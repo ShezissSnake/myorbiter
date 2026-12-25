@@ -37,6 +37,14 @@ export const askedFor = (c: Check): string => (c.lowest === c.typical ? `${num(c
 
 /** Who asks it: "the cheapest with the same two best stats ask from 35p, around 85p"; "others" only where the player's own was left out. */
 const whoAsks = (c: Check, shared: string) => (c.count === 1 ? `the only ${c.ownOut ? "other " : ""}one with ${shared} asks ${askedFor(c)}` : `the cheapest ${c.ownOut ? "others " : ""}with ${shared} ask ${askedFor(c)}`);
+/** What the similar price is, for a riven's price on the showcase; "other" only where the player's own auction was left out. */
+export const similarAsks = (c: Pick<Check, "ownOut">): string => `what ${c.ownOut ? "other " : ""}similar ones are listed for (asking)`;
+/** The same for several rivens' prices added up: "other" only when one of the player's own was left out of every one. */
+export function similarAsksAll(checks: Pick<Check, "ownOut">[]): string {
+  const out = checks.filter((c) => c.ownOut).length;
+  if (!out) return "What similar ones are listed for (asking, not sold)";
+  return out === checks.length ? "What other similar ones are listed for (asking, not sold)" : "What similar ones are listed for (asking, not sold), your own left out where MyOrbiter can tell";
+}
 const capital = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 
 /** The estimate is for max rank: said of the player's riven while it is below it. */
