@@ -5,7 +5,8 @@
   import { scrim } from "./scrim";
   // Ctrl+K: find anything by name from any page. Gear opens its details; a prime part its item's
   // details (a modular item's identifying part is also offered on Modular, to plan it); a relic,
-  // mod or arcane opens its page searched for it; anything else held opens Inventory at its row; and
+  // mod or arcane opens its page searched for it; anything else held, and a mod its page leaves out
+  // (a riven), opens Inventory at its row; and
   // anything else warframe.market trades opens Browse market searched for it. The best matches
   // first: names that start with what you typed, then names with a word that does, then the rest.
   // After them the pages whose name or line matches, also those hidden from the sidebar, then
@@ -92,18 +93,9 @@
     const held = new Set<string>();
     for (const rows of model.inventoryByBase.values()) for (const r of rows) if (r.category === "relic" && r.quantity > 0) { const b = splitRelicName(r.name)?.base; if (b) held.add(b); }
     for (const base of model.relicGroups.keys()) if (held.has(base)) out.push({ key: `relic|${base}`, name: `${base} Relic`, kind: "Relic you hold", image: null, era: base.split(" ")[0], act: page("relics", { q: base }) });
-    // Everything else you hold: Inventory, at its row.
+    // Everything else you hold: a mod's or arcane's page, or Inventory at its row.
     const listed = new Set([...held].filter((b) => model.relicGroups.has(b)));
-    for (const h of heldHits(model, spareRows(model, mkt.index, sell, platPerDucat, squad, drops.recent), gear, listed)) out.push({ ...h, act: page("inventory", h.want, "inventory-list") });
-    const seen = new Set<string>();
-    for (const rows of model.inventoryByBase.values()) {
-      for (const r of rows) {
-        if ((r.category !== "mod" && r.category !== "arcane") || seen.has(r.name)) continue;
-        seen.add(r.name);
-        const tab = r.category === "mod" ? "mods" : "arcanes";
-        out.push({ key: `${tab}|${r.name}`, name: r.name, kind: r.category === "mod" ? "Mod you hold" : "Arcane you hold", image: model.imageOf(r.name), act: page(tab, { q: r.name }) });
-      }
-    }
+    for (const h of heldHits(model, spareRows(model, mkt.index, sell, platPerDucat, squad, drops.recent), gear, listed)) out.push({ ...h, act: page(h.tab, { ...h.want }, h.tab === "inventory" ? "inventory-list" : "") });
     // Everything else warframe.market trades (cosmetics, Captura, mods you don't hold…), from the
     // item list the app already loads: Browse market, searched for it. Names found above stay theirs.
     const named = new Set(out.map((h) => h.name.toLowerCase()));
@@ -193,7 +185,7 @@
       {:else if typedQuery.trim()}
         <p class="dim small" role="status">Nothing by that name, or close to it.</p>
       {:else}
-        <p class="dim small">Gear opens its details, a prime part its item's, a relic, mod or arcane its page, anything else you hold Inventory, anything else on warframe.market Browse market. The name of a page, of Settings or of Notifications, or what it's for, opens it. ↑↓ to pick, Enter to open, Esc to close.</p>
+        <p class="dim small">Gear opens its details, a prime part its item's, a relic, mod or arcane its page, a riven or anything else you hold Inventory, anything else on warframe.market Browse market. The name of a page, of Settings or of Notifications, or what it's for, opens it. ↑↓ to pick, Enter to open, Esc to close.</p>
       {/if}
       {#if typedQuery.trim() && !found.length}<p class="dim small">{covers}</p>{/if}
     </div>

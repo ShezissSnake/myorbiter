@@ -1239,9 +1239,12 @@
     else settings.tab = page;
     held?.cancel();
     held = null;
+    const asked = ++spotAsk;
     if (!card) return;
     if (page === "home") homeReveal = card;
-    const asked = ++spotAsk;
+    // Leaving for another page ends the look: that page can have a spot of the same name. The tab as
+    // it now is, not `page`: over the setup page the Guide opens without it.
+    const at = settings.tab;
     // After the page has drawn it: a page opened for the first time loads, so look again for a
     // moment. The glow is an animation of its own (the page redraws the spot's classes, which
     // would wipe a class put on by hand), starting once the scroll lands. A spot outside the page
@@ -1249,7 +1252,7 @@
     let tries = 0;
     let waits = 0;
     const look = () => {
-      if (asked !== spotAsk) return;
+      if (asked !== spotAsk || settings.tab !== at) return;
       const sel = `[data-card="${CSS.escape(card)}"]`;
       const el = document.querySelector<HTMLElement>(`.pane.shown ${sel}, .pane.shown #${CSS.escape(card)}`) ?? document.querySelector<HTMLElement>(`.rail ${sel}`);
       if (!el || !el.getClientRects().length) {

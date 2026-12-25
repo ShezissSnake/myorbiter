@@ -42,11 +42,11 @@ Object.assign(globalThis, { HTMLMediaElement: class {} });
 const { default: Wrapper, mount, unmount } = (await import(HARNESS)) as { default: unknown; mount: (c: unknown, o: unknown) => object; unmount: (c: object) => void };
 const { mkt } = await import("../src/lib/marketStore.svelte");
 const { buildModel } = await import("../src/lib/core/model");
-const { inventoryRows } = await import("../src/lib/core/views");
+const { arcaneRows, inventoryRows, modRows } = await import("../src/lib/core/views");
 const { spareRows } = await import("../src/lib/core/spares");
 const { parseTarget } = await import("../src/lib/intent.svelte");
 const { details, itemPanels } = await import("../src/lib/details.svelte");
-const { closestHit, searchOver } = await import("../src/lib/core/lookup");
+const { closestHit, heldHits, searchOver } = await import("../src/lib/core/lookup");
 
 const bundle = JSON.parse(read("demo/dev-bundle.json"));
 // Beside the demo's: gear with no mastery, a built kitgun, a built prime part, a part the game names
@@ -58,6 +58,10 @@ bundle.inventory.push(
   row("/Lotus/Types/Recipes/WarframeRecipes/RhinoPrimeSystemsComponent", "Rhino Prime Systems", "prime_part"),
   row("/Lotus/Types/Recipes/Weapons/WeaponParts/TnConcreteArchgunBarrel", "Tn Concrete Archgun Barrel", "resource"),
   row("/Lotus/Types/Items/MiscItems/UmbraForma", "Umbra Forma", "resource"),
+  // A Requiem mod held only as a used-up copy, and unveiled rivens at two ranks: Mods lists neither.
+  { ...row("/Lotus/Upgrades/Mods/Immortal/ImmortalWildcardMod#3", "Oull", "mod"), rank: 3, max_rank: 3 },
+  { ...row("/Lotus/Upgrades/Mods/Randomized/LotusShotgunRandomModRare", "Shotgun Riven Mod", "mod"), rank: 0, max_rank: 8 },
+  { ...row("/Lotus/Upgrades/Mods/Randomized/LotusShotgunRandomModRare#8", "Shotgun Riven Mod", "mod"), rank: 8, max_rank: 8 },
 );
 const model = buildModel(bundle);
 const empty = buildModel({ observed_at: null, inventory: [], catalog: [], relics: [], prices: { prices: {} } } as never);
@@ -129,6 +133,35 @@ test("every row of Inventory is found, by the name Inventory shows", async () =>
   assert.ok(asked > 30, `${asked} asked`);
 });
 
+test("every mod and arcane held is found by the name Inventory shows, on a page that lists it", () => {
+  const rows = inventoryRows(model).filter((r) => r.kind === "mod" || r.kind === "arcane");
+  const hits = heldHits(model, spareRows(model, mkt.index), new Set(), new Set()).filter((h) => /^(mods|arcanes|inventory)\|/.test(h.key));
+  const on = { mods: new Set(modRows(model).map((r) => r.name)), arcanes: new Set(arcaneRows(model).map((r) => r.name)), inventory: new Set(rows.map((r) => r.name)) };
+  for (const r of rows) {
+    const mine = hits.filter((h) => h.name === r.name);
+    assert.equal(mine.length, 1, `${r.name}: one match`);
+    const [h] = mine;
+    assert.equal(h.want.q, r.name);
+    assert.ok(on[h.tab].has(r.name), `${r.name}: ${h.tab} lists it`);
+    if (h.want.item) assert.equal(h.want.item, r.key, `${r.name}: its own row`);
+  }
+  assert.deepEqual(hits.filter((h) => h.tab === "inventory").map((h) => h.name).sort(), ["Melee Riven Mod (Veiled)", "Oull", "Rifle Riven Mod (Veiled)", "Shotgun Riven Mod"]);
+});
+
+test("a riven and a used-up Requiem mod open Inventory, where they are listed", async () => {
+  mkt.items = items;
+  const key = (name: string) => inventoryRows(model).find((r) => r.name === name)!.key;
+  for (const [text, name] of [["rifle riven", "Rifle Riven Mod (Veiled)"], ["rifle riven mod (veiled)", "Rifle Riven Mod (Veiled)"], ["oull", "Oull"]]) {
+    const hit = await search(text);
+    assert.ok(hit.rows[0].startsWith(name), `${text}: ${hit.rows.join(" / ")}`);
+    assert.deepEqual([hit.opened, hit.want, hit.spot], [["inventory"], { q: name, item: key(name) }, "inventory-list"]);
+  }
+  // Held at two ranks: one match, and Inventory shows both.
+  const both = await search("shotgun riven mod");
+  assert.equal(both.rows.filter((r) => r.startsWith("Shotgun Riven Mod")).length, 1);
+  assert.deepEqual([both.opened, both.want], [["inventory"], { q: "Shotgun Riven Mod" }]);
+});
+
 test("what the game names by its insides goes by the market's name, as on Inventory; built gear by its family", async () => {
   mkt.items = items;
   assert.match((await search("mausolon barrel")).rows[0], /^Mausolon Barrel\b.*you hold$/);
@@ -197,6 +230,25 @@ test("the closest name: swapped, missing, extra and wrong letters, words in anot
   assert.equal(near("nanospores", ...all), "Nano Spores");
   assert.equal(near("formma", ...all), "Forma");
   assert.equal(near("serar", ...all), "Serration", "a word not typed to its end");
+});
+
+test("the closest name: a first word too far off still leaves the whole, spaces left out", () => {
+  assert.equal(near("na nospores", "Rhino", "Nano Spores"), "Nano Spores");
+});
+
+test("the closest name: many mistyped words take no longer than a few", () => {
+  const many = Array.from({ length: 9000 }, (_, i) => ({ name: `${["Rhino", "Nikana", "Gauss", "Serration"][i % 4]} Prime Part${i % 700} Blueprint` }));
+  const took = (text: string) => Math.min(...[0, 1, 2].map(() => {
+    const t = performance.now();
+    closestHit(many, text);
+    return performance.now() - t;
+  }));
+  // Against a search of one word, so a busy computer slows both alike.
+  const one = took("zzqqxxvv");
+  for (const [what, text] of [["unlike any name", Array.from({ length: 100 }, (_, i) => `zzqq${i}xxvv`).join(" ")], ["like common words", "nikna prmie prat blueprnit seration gaus"]]) {
+    const all = took(text);
+    assert.ok(all < one * 15 + 15, `words ${what}: ${all.toFixed(1)} ms, one word ${one.toFixed(1)} ms`);
+  }
 });
 
 test("the closest name: nothing far off, and nothing for a couple of letters", () => {
@@ -288,5 +340,11 @@ test("Inventory shows the one row asked for while the box holds its name", () =>
 });
 
 test("a page still loading is waited for before its spot is given up on", () => {
-  assert.match(read("src/App.svelte"), /document\.querySelector\("\.pane\.shown \.lazyload"\) \? \+\+waits < 375 : \+\+tries < 30/);
+  const app = read("src/App.svelte");
+  assert.match(app, /document\.querySelector\("\.pane\.shown \.lazyload"\) \? \+\+waits < 375 : \+\+tries < 30/);
+  // Left by the sidebar, or by a link to a page without a spot: the look ends, so a spot of the
+  // same name on the next page isn't lit.
+  assert.match(app, /const asked = \+\+spotAsk;\s*if \(!card\) return;/);
+  assert.match(app, /const at = settings\.tab;/);
+  assert.match(app, /if \(asked !== spotAsk \|\| settings\.tab !== at\) return;/);
 });
