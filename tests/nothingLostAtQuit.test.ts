@@ -212,9 +212,9 @@ test("a send that isn't answered doesn't hold the quit: the app leaves, and the 
     assert.equal(r.quantity, 2);
     assert.equal(r.answer, undefined, "no answer known");
     const words = soldOutNotice(r);
-    assert.match(words.title, /Example Prime Set: maybe not marked sold/);
+    assert.match(words.title, /^Example Prime Set: a Sold may not have gone through$/);
     assert.match(words.body, /before warframe\.market answered\. It may or may not have gone through/);
-    assert.match(words.body, /Nothing was sent again/);
+    assert.match(words.body, /MyOrbiter won't send it again by itself/);
     assert.doesNotMatch(words.body, /refused/);
     assert.deepEqual(sent, [["listing-1", 2]], "nothing more sent");
   } finally {
@@ -1115,13 +1115,13 @@ async function failedWhileLeaving(why: string): Promise<SoldOut> {
   }
 }
 
-test("refused by warframe.market while the app leaves: told as not marked sold, refused, with why", async () => {
+test("refused by warframe.market while the app leaves: told as failed, refused, with why", async () => {
   const r = await failedWhileLeaving(REFUSED);
   assert.equal(r.answer, "refused");
   const words = soldOutNotice(r);
-  assert.equal(words.title, "Example Prime Set: not marked sold");
-  assert.match(words.body, /^warframe\.market refused to mark 1 sold/);
-  assert.match(words.body, /Example refusal\. No sale was logged\. Nothing was sent again/);
+  assert.equal(words.title, "Example Prime Set: a Sold failed");
+  assert.match(words.body, /^Look at Sales and at the listing before you mark it again\. Sold of 1: refused\. warframe\.market refused to mark 1 sold/);
+  assert.match(words.body, /Example refusal\. This Sold logged no sale itself\. MyOrbiter won't send it again by itself\.$/);
 });
 
 test("a network error or an unreadable answer while the app leaves is told as maybe, never as refused", async () => {
@@ -1129,9 +1129,9 @@ test("a network error or an unreadable answer while the app leaves is told as ma
     const r = await failedWhileLeaving(why);
     assert.equal(r.answer, "unclear");
     const words = soldOutNotice(r);
-    assert.equal(words.title, "Example Prime Set: maybe not marked sold");
+    assert.equal(words.title, "Example Prime Set: a Sold may not have gone through");
     assert.match(words.body, /It may or may not have gone through/);
-    assert.doesNotMatch(words.body, /refused|not marked sold/);
+    assert.doesNotMatch(words.body, /refused|failed/);
   }
   // An answer that came but couldn't be read is never said not to have come.
   const unread = soldOutNotice({ ...(await failedWhileLeaving(UNREADABLE)) });
@@ -1146,22 +1146,22 @@ test("a server or gateway error while the app leaves is told as maybe, in no wor
   const r = await failedWhileLeaving(SERVER_ERROR);
   assert.equal(r.answer, "unclear");
   const words = soldOutNotice(r);
-  assert.equal(words.title, "Example Prime Set: maybe not marked sold");
+  assert.equal(words.title, "Example Prime Set: a Sold may not have gone through");
   assert.match(words.body, /warframe\.market answered with a server error \(504\), which doesn't say whether the sale was marked\. It may or may not have gone through/);
   assert.doesNotMatch(words.line, /refus|reject|didn't come/);
-  assert.doesNotMatch(words.body, /not marked sold/);
+  assert.doesNotMatch(words.body, /failed/);
 });
 
 test("a listing already gone when the Sold went: told that nothing was sent, not blamed on warframe.market", async () => {
   const r = await failedWhileLeaving(NO_LONGER_LISTED);
   assert.equal(r.answer, "gone");
   const words = soldOutNotice(r);
-  assert.equal(words.title, "Example Prime Set: nothing sent");
+  assert.equal(words.title, "Example Prime Set: a Sold failed");
   assert.match(words.body, /wasn't sent: the listing was already gone from your listings/);
   assert.doesNotMatch(words.line, /refused|warframe\.market answered/);
 });
 
-test("not sent (a wait warframe.market asked for): not marked sold, without blaming a refusal, the wait as the clock says it", async () => {
+test("not sent (a wait warframe.market asked for): told as failed, without blaming a refusal, the wait as the clock says it", async () => {
   // The form the page gets: backend.ts's invoke turns the Rust side's milliseconds into the
   // clock's time (core/marketWait.ts › waitWords) before Orders sees the failure.
   const until = Date.now() + 10 * 60_000;
@@ -1170,7 +1170,7 @@ test("not sent (a wait warframe.market asked for): not marked sold, without blam
   const r = await failedWhileLeaving(why);
   assert.equal(r.answer, "unsent");
   const words = soldOutNotice(r);
-  assert.equal(words.title, "Example Prime Set: not marked sold");
+  assert.equal(words.title, "Example Prime Set: a Sold failed");
   assert.ok(words.body.includes(`didn't go through: warframe.market asked us to wait until ${clockTime(until)}.`), words.body);
   assert.doesNotMatch(words.body, /refused|\d{12}/);
 });
@@ -1187,6 +1187,20 @@ test("a refusal while the app stays open leaves no record: its row says so, with
     assert.deepEqual(file().market.soldOut, []);
   } finally {
     stop();
+  }
+});
+
+test("every kind of failure starts with where to look first and its copies in brief, and ends in the same words: it logged no sale itself", () => {
+  const r: SoldOut = { key: "a|1", id: "a", item: "Example Prime Set", rank: null, quantity: 2, platinum: 20, at: 1 };
+  const kinds: Partial<SoldOut>[] = [{ answer: "refused", why: REFUSED }, { answer: "unsent", why: "Not signed in to warframe.market" }, { answer: "gone", why: NO_LONGER_LISTED }, { answer: "unclear", why: UNREACHABLE }, { answer: "unclear", why: SERVER_ERROR }, {}];
+  const maybe = "may or may not have gone through";
+  const brief = ["refused", "didn't go through", "not sent", maybe, maybe, maybe, "may not have been sent"];
+  for (const [i, { body }] of [...kinds.map((k) => soldOutNotice({ ...r, ...k })), soldWaitingNotice(r)].entries()) {
+    // First, as the pop-up and the bell's list show four lines only.
+    assert.ok(body.startsWith(`Look at Sales and at the listing before you mark it again. Sold of 2: ${brief[i]}. `), body);
+    assert.match(body, /This Sold logged no sale itself\. MyOrbiter won't send it again by itself\.$/);
+    // Nothing of other sales, and never told to mark it sold: it may be marked or logged another way since.
+    assert.doesNotMatch(body, /No sale was logged|if it sold|other sale/i);
   }
 });
 
@@ -1213,13 +1227,12 @@ test("a saved record is read back only when whole", () => {
   assert.deepEqual(soldOutOf("nonsense"), []);
   assert.deepEqual(soldOutOf([{ ...r, quantity: 0 }, { ...r, item: "" }, { ...r, at: "x" }, null, 3]), []);
   assert.deepEqual(soldOutOf([{ ...r, rank: "x" }]), [{ ...r, rank: null }]);
-  assert.equal(soldOutNotice(r).title, "Example Prime Set R3: maybe not marked sold");
-  assert.match(soldOutNotice(r).body, /No sale was logged/);
-  // "That sale" for a trade: the trade logged the sale, so the notice doesn't say none was.
+  assert.equal(soldOutNotice(r).title, "Example Prime Set R3: a Sold may not have gone through");
+  assert.match(soldOutNotice(r).body, /This Sold logged no sale itself\./);
+  // "That sale" for a trade: the trade logged the sale, and the notice says so.
   const t = { ...r, trade: true as const, answer: "refused" as const, why: REFUSED };
   assert.deepEqual(soldOutOf([t, { ...r, key: "b", trade: "yes", why: 3 }]), [t, { ...r, key: "b" }]);
-  assert.match(soldOutNotice(t).body, /The trade from the game logged its sale already/);
-  assert.doesNotMatch(soldOutNotice(t).body, /No sale was logged/);
+  assert.match(soldOutNotice(t).body, /This Sold logged no sale itself: the trade from the game logged it already\./);
   // A reason with no known kind, or a kind not known, says no more than "maybe".
   assert.deepEqual(soldOutOf([{ ...r, why: "Example" }]), [{ ...r, answer: "unclear", why: "Example" }]);
   assert.deepEqual(soldOutOf([{ ...r, answer: "sold" }]), [r]);
@@ -1260,9 +1273,9 @@ test("a Sold still waiting when MyOrbiter stops without leaving is saved just af
     assert.equal(next.market.soldWaiting?.length, 1, "read back as it was saved");
     assert.equal(told.length, 1, "told once");
     const [w] = told;
-    assert.equal(w.title, "Example Prime Set: maybe not marked sold");
-    assert.match(w.body, /^The Sold of 2 on warframe\.market \(45p each\), clicked at .*, was still inside its Undo when MyOrbiter last saved it\. /);
-    assert.match(w.body, /If MyOrbiter closed then, it wasn't sent\. If saving your settings failed after that, it may have been sent\. No sale was logged for this click\. Nothing was sent again: look at the listing on Orders before marking it sold again\.$/);
+    assert.equal(w.title, "Example Prime Set: a Sold may not have gone through");
+    assert.match(w.body, /^Look at Sales and at the listing before you mark it again\. Sold of 2: may not have been sent\. The Sold of 2 on warframe\.market \(45p each\), clicked at .*, was still inside its Undo when MyOrbiter last saved it\. /);
+    assert.match(w.body, /If MyOrbiter closed then, it wasn't sent\. If saving your settings failed after that, it may have been sent\. This Sold logged no sale itself\. MyOrbiter won't send it again by itself\.$/);
     assert.equal(w.line, `${w.title}: ${w.body}`);
     assert.deepEqual(sent, [], "nothing sent by itself");
     // Told once: the start after that finds nothing.
@@ -1336,7 +1349,7 @@ test("a waiting Sold handed to the send is on disk as sent before the request go
     assert.deepEqual(f.market.soldWaiting, [], "no longer saved as waiting");
     assert.deepEqual(f.market.soldOut?.map((x) => [x.id, x.quantity]), [["listing-1", 2]], "saved as out");
     const [w] = soldToTell(f.market.soldOut ?? [], f.market.soldWaiting ?? []);
-    assert.match(w.title, /maybe not marked sold/, "told as a maybe, never as not sent");
+    assert.match(w.title, /a Sold may not have gone through$/, "told as a maybe, never as not sent");
     assert.deepEqual(sent, [["listing-1", 2]]);
   } finally {
     await late.end();
@@ -1360,7 +1373,7 @@ test("a Sold waiting when a quit joins a leaving still held by a save after the 
     assert.deepEqual(sent, [], "not sent");
     const { told } = await nextStart(settings);
     assert.equal(told.length, 1);
-    assert.equal(told[0].title, "Example Prime Set: maybe not marked sold");
+    assert.equal(told[0].title, "Example Prime Set: a Sold may not have gone through");
     assert.match(told[0].body, /it wasn't sent/);
   } finally {
     hang.release();
@@ -1429,7 +1442,7 @@ test("a Sold not sent because its row was busy when MyOrbiter stopped is told at
     // MyOrbiter stops here, with no leaving: the next start.
     const { told } = await nextStart(settings);
     assert.equal(told.length, 1);
-    assert.equal(told[0].title, "Example Prime Set: maybe not marked sold");
+    assert.equal(told[0].title, "Example Prime Set: a Sold may not have gone through");
     assert.match(told[0].body, /it wasn't sent/);
     assert.deepEqual(sent, []);
   } finally {
@@ -1488,9 +1501,9 @@ test("a Sold sent while every save after its click fails is told at the next sta
     const next = file().market;
     const told = soldToTell(soldOutOf(next.soldOut), soldOutOf(next.soldWaiting));
     assert.equal(told.length, 1);
-    assert.equal(told[0].title, "Example Prime Set: maybe not marked sold");
+    assert.equal(told[0].title, "Example Prime Set: a Sold may not have gone through");
     assert.match(told[0].body, /it may have been sent/);
-    assert.match(told[0].body, /look at the listing on Orders before marking it sold again/);
+    assert.match(told[0].body, /^Look at Sales and at the listing before you mark it again\./);
   } finally {
     storage.setItem = setItem;
     flush();
@@ -1505,10 +1518,15 @@ test("a waiting record: one per listing, read back only when whole, its words", 
   assert.deepEqual(withSoldWaiting([r], { ...r, quantity: 2 }), [{ ...r, quantity: 2 }]);
   assert.deepEqual(withSoldWaiting([r], b), [b, r]);
   assert.deepEqual(soldWaitOver([b, r], "a"), [b]);
-  assert.equal(soldWaitingNotice(r).title, "Example Prime Set R3: maybe not marked sold");
+  assert.equal(soldWaitingNotice(r).title, "Example Prime Set R3: a Sold may not have gone through");
   // Told oldest first, beside the sends out.
-  const out = { ...r, key: "o", id: "o", at: r.at - 1000 };
-  assert.deepEqual(soldToTell([out], [r]).map((w) => w.title), [soldOutNotice(out).title, soldWaitingNotice(r).title]);
+  const out = { ...r, key: "o", id: "o", item: "Example Alpha", at: r.at - 1000 };
+  assert.deepEqual(soldToTell([out], [r]), [soldOutNotice(out), soldWaitingNotice(r)]);
+  // The same listing's: one notice, naming each.
+  const both = soldToTell([{ ...out, item: r.item, id: r.id, quantity: 2, answer: "refused", why: REFUSED }], [r]);
+  assert.equal(both.length, 1);
+  assert.equal(both[0].title, "Example Prime Set R3: a Sold may not have gone through");
+  assert.match(both[0].body, /^Look at Sales and at the listing before you mark it again\. Sold of 2: refused\. Sold of 1: may not have been sent\. These may be one sale clicked again\. warframe\.market refused to mark 2 sold .*The Sold of 1 on warframe\.market .*was still inside its Undo.* This Sold logged no sale itself\. MyOrbiter won't send it again by itself\.$/);
 });
 
 test("a Sold from its wait counts its copies after its record's save: a trade that marked some meanwhile is taken off, and one that marked all sends nothing", async () => {

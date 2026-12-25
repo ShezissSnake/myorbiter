@@ -208,7 +208,7 @@ const RIVENS: Walkthrough = {
       lines: [
         "Each roll graded within its range: S the top, B the middle, F the bottom.",
         "Check prices: what to ask at max rank, and whether similar rivens ask far less.",
-        "One up on warframe.market shows its buyout; Sell on another starts at the Estimate.",
+        "One listed shows its buyout; Sell starts at the Estimate at max rank.",
         "While you cycle, both rolls show side by side, with which to keep.",
       ],
       shot: {

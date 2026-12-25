@@ -60,10 +60,10 @@
     "bytes": 51644
   },
   "build-edit-2.webp": {
-    "hash": "cef671c86bd45db4",
+    "hash": "fb43144832a645ec",
     "w": 1056,
     "h": 1000,
-    "bytes": 35536
+    "bytes": 47378
   },
   "builds-1.webp": {
     "hash": "b731d91040dd123c",
@@ -552,10 +552,16 @@
     "bytes": 8792
   },
   "relics-4.webp": {
-    "hash": "17fbdbc64f32673a",
+    "hash": "f7b69d1b3f6bf63f",
     "w": 505,
-    "h": 226,
-    "bytes": 18462
+    "h": 335,
+    "bytes": 27608
+  },
+  "relics-5.webp": {
+    "hash": "48b4001bc8309dcf",
+    "w": 505,
+    "h": 351,
+    "bytes": 32954
   },
   "rivens-1.webp": {
     "hash": "818be40d511b2979",

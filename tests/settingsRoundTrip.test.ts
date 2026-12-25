@@ -132,6 +132,7 @@ function full(now = Date.now()): Settings {
       valueHistory: [{ at: 1_700_000_000_000, worth: 1000, liquid: 400, platinum: 345, credits: 1_000_000, endo: 5000, held: { "/Example/Part": 2 }, complete: true }],
       relicRuns: [{ at: 1_700_000_000_000, cards: ["Example Alpha"], relics: ["/Example/Relic/Radiant"], mission: "Survival", before: { "/Example/Part": 1 } }],
       drops: { at: 1_700_000_000_000, counts: { "/Example/Part": 2 }, windows: [{ from: 1_699_000_000_000, at: 1_700_000_000_000, gains: { "/Example/Part": 1 } }] },
+      readCounts: { at: 1_700_000_000_000, counts: { relic: 40 }, missing: { part: { had: 12, at: 1_700_000_000_000, reads: 1 } } },
       savingFor: { "/Example/Part": { set: "Example Prime Set", complete: 1 } },
       notices: [{ id: "n1", at: 1_700_000_000_000, kind: "sold", title: "Sold", body: "Example Alpha", read: true, outcome: { how: "held", why: "quiet" } }],
       worldNotified: ["wn1"],

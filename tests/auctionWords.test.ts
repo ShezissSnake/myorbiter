@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { dealTitle, estimateWords, foundTitle, priceTag } from "../src/lib/core/auctionWords";
+import { dealTitle, estimateWords, foundTitle, priceTag, rankShown } from "../src/lib/core/auctionWords";
 
 const e = { mid: 540, lo: 304, hi: 1560 };
 
@@ -50,25 +50,40 @@ test("a price inside the range, at either end of it, or no buyout has no tag", (
   assert.equal(priceTag(e, 1561, 8)?.kind, "over");
 });
 
-test("Find a riven: a listing below max rank may sell for less, so a low price is no sure bargain", () => {
+test("Find a riven: a listing below max rank may sell for less", () => {
   for (const rank of [0, 3, 7]) {
     assert.equal(foundTitle(e, rank), `At max rank: the middle half of listings like it ask 304–1560p. This one is listed at rank ${rank} of 8 and may sell for less`);
-    const t = dealTitle(e, rank);
-    assert.match(t, /under the lower end of the estimate's range at max rank \(304p\)/);
-    assert.match(t, new RegExp(`listed at rank ${rank} of 8 and may sell for less, so it may not be cheap for what it is`));
-    assert.doesNotMatch(t, /: cheap for a riven like it/);
   }
   assert.equal(foundTitle(e, 8), "At max rank: the middle half of listings like it ask 304–1560p");
-  assert.match(dealTitle(e, 8), /\(304p\): cheap for a riven like it, unless/);
-  assert.doesNotMatch(dealTitle(e, 8), /may sell for less/);
+  assert.match(dealTitle(e), /under the lower end of the estimate's range at max rank \(304p\): cheap for a riven like it, unless/);
+});
+
+test("an auction sent without its rank isn't said to be at rank 0, nor at max rank", () => {
+  const words = [estimateWords(e, null).title, priceTag(e, 290, null)!.title, priceTag(e, 1600, null)!.title, foundTitle(e, null)];
+  for (const t of words) {
+    assert.match(t, /listed without its rank: below max rank it may sell for less/);
+    assert.doesNotMatch(t, /rank 0|null|leaving platinum/);
+  }
+  assert.deepEqual([null, 0, 8].map(rankShown), ["R?", "R0", "R8"]);
 });
 
 test("Rivens takes the finder's words from here, and says it under the results and on the Estimate column", () => {
   const page = readFileSync(new URL("../src/lib/tabs/Rivens.svelte", import.meta.url), "utf8");
   assert.match(page, /foundTitle\(fe\.e, a\.rank\)/);
-  assert.match(page, /dealTitle\(fe\.e, a\.rank\)/);
+  assert.match(page, /dealTitle\(fe\.e\)/);
+  assert.match(page, /rankShown\(a\.rank\)/);
+  assert.match(page, /dealOf\(a\.price, e, a\.rank\)/);
+  assert.match(page, /byDeal\(list, /);
+  assert.match(page, /only listings at max rank are marked under, and Best deal puts them first/);
   assert.match(page, /Estimates are for the riven at max rank \(one below it may sell for less\)/);
   assert.match(page, /key: "estimate",.*one below max rank may sell for less/);
+});
+
+test("the showcase's estimate and the Rivens help on Sell say at max rank", () => {
+  const page = readFileSync(new URL("../src/lib/tabs/Rivens.svelte", import.meta.url), "utf8");
+  assert.match(page, /of: "estimate at max rank"/);
+  const help = readFileSync(new URL("../src/lib/help/collection-b.ts", import.meta.url), "utf8");
+  assert.match(help, /Sell starts at the Estimate at max rank\./);
 });
 
 test("Orders takes its words from here, and the Guide says the Estimate and Sell's price are for max rank", () => {

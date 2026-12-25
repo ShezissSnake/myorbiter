@@ -219,7 +219,10 @@ seconds, and is told at the next start the same way. When the update stops and t
 (no longer on offer, the save before the install, the install or the restart failed: `stayed`), a
 failure kept is let go, its row showing it; so is one for a listing a later Sold of at least as
 many copies marked sold, and one its row moves on from (Try again, Log n sold, Dismiss:
-`soldSettled`). A quit that joins a leaving still held by a save counts as leaving again.
+`soldSettled`). Any other sale since lets go of nothing, as which copies it was can't be known, so the
+notice says only what is known of the Sold itself (that it failed or may have gone through, and
+logged no sale itself) and starts by sending the player to Sales and the listing, as the pop-up
+and the bell's list show only its first four lines. A listing's Solds are told in one notice that names each (`soldToTell`). A quit that joins a leaving still held by a save counts as leaving again.
 A row's own actions (Save, Shown, Remove, Sold) run one at a time per row (`rowWork.svelte.ts`):
 one pressed while the row works, or while a Sold waits out its Undo on it, is refused and changes
 nothing (a Sold answer is the exception on a row whose Sold waits: it replaces the waiting count and
@@ -542,6 +545,7 @@ demo's files hold no settings: the pictures and the sweep put the demo's saved b
 | --- | --- |
 | What a page shows; the list of pages, their order and hints | `src/lib/tabs/<page>.svelte` (ids differ for three, section 4), rows in `src/lib/core/views.ts`; `src/lib/pages.ts` |
 | A rule for what to sell or keep | `src/lib/core/sparesRules.ts`, `bulk.ts`, `listGuard.ts`; `docs/design/spares-plan.md` |
+| What counts as an inventory read that lost most or all of a kind of item | `src/lib/core/readKinds.ts` (`takeRead`, `readDoubt`); `App.svelte` keeps the counts in `settings.game.readCounts` and sets `Model.doubted`, which `heldFor` (`market.ts`), `bulkPlan` and `guardListing` go by |
 | A call to Rust, or its browser fallback | `src/lib/backend.ts`, then `generate_handler!` in `src-tauri/src/lib.rs` |
 | What is read from TennoScope's folder, and from the game log | `crates/myorbiter-data/src/lib.rs`, `ee_log.rs` |
 | Files and flags shared with TennoScope | `src-tauri/src/bridge.rs`, `companion.rs`, `tennoscope/ORBITER.md` |

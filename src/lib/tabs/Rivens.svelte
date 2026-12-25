@@ -15,9 +15,9 @@
   import { attributeSlug, auctionItemFor, auctionOf, checkedWhen, checkFor, curseWord, gradeAuction, KUVA_NOTE, kuvaLine, lastCycle, othersLike, parseRiven, priceCheck, rivenTables, rollChoice, rollKey, rollScore, cycleKey, searchFor, searchKey, statMarket, unpackListed, unpackPrices, weaponChoices, type MyAuction, type Riven, type RivenAuction, type RivenChange, type RollChoice } from "../core/rivens";
   import { mkt } from "../marketStore.svelte";
   import { rivens } from "../rivenStore.svelte";
-  import { dealOf, estimateListed, estimateRiven, type Estimate } from "../core/rivenModel";
-  import { dealTitle, foundTitle } from "../core/auctionWords";
-  import { checkOthers, listedFigures, rivenAsk, sellHint, sellNote, sharedStats, tradedFigure, type AskFigure } from "../core/rivenAsk";
+  import { byDeal, dealOf, estimateListed, estimateRiven, type Estimate } from "../core/rivenModel";
+  import { dealTitle, foundTitle, rankShown } from "../core/auctionWords";
+  import { checkOthers, listedFigures, rivenAsk, sellHint, sellNote, sharedStats, similarAsks, similarAsksAll, tradedFigure, type AskFigure } from "../core/rivenAsk";
   import PageHead from "../ui/PageHead.svelte";
   import Stat from "../ui/Stat.svelte";
   import Art from "../ui/Art.svelte";
@@ -442,9 +442,9 @@
     const t = tradeValue(r);
     if (t != null) return { v: t, how: "last week's in-game median for the weapon's rivens, whatever their roll", of: "any roll" };
     const sp = similarPrice(r);
-    if (sp != null) return { v: sp, how: "what similar ones are listed for (asking)", of: "similar" };
+    if (sp != null) return { v: sp, how: similarAsks(pricesOf(checkOf(r)?.auctions ?? [])), of: "similar" };
     const e = estimateOf(r);
-    if (e != null) return { v: e, how: "MyOrbiter's estimate at max rank", of: "estimate" };
+    if (e != null) return { v: e, how: "MyOrbiter's estimate at max rank", of: "estimate at max rank" };
     // No estimate without DE's weekly figures, however the riven was checked.
     if (!rivens.trades && rivens.tradesError) return { v: null, how: "no estimate: Digital Extremes' weekly riven figures couldn't be read" };
     return { v: null, how: rollChanged(r) ? "cycled since its price check: press Check prices" : "not priced yet: press Check prices" };
@@ -577,15 +577,14 @@
     if (!f?.auctions || !f.any) return out;
     for (const a of f.auctions) {
       const e = estimateListed(rivens.model, meta, rivens.trades, { weapon: f.weapon.slug, attributes: a.attributes, rerolls: a.rerolls, mr: a.mr, rank: a.rank, polarity: a.polarity }, f.any);
-      if (e) out.set(a.id, { e, deal: dealOf(a.price, e) });
+      if (e) out.set(a.id, { e, deal: dealOf(a.price, e, a.rank) });
     }
     return out;
   });
   const shownAuctions = $derived.by(() => {
     const list = (found?.auctions ?? []).filter((a) => !maxPrice || (a.price ?? Infinity) <= maxPrice);
     if (foundSort !== "deal") return list;
-    const r = (a: RivenAuction) => foundEst.get(a.id)?.deal?.ratio ?? Infinity;
-    return [...list].sort((a, b) => r(a) - r(b));
+    return byDeal(list, (a) => foundEst.get(a.id)?.deal);
   });
   /** The part unfolded on each card, by riven: one at a time. */
   let unfolded = $state<Record<string, string | null>>({});
@@ -789,7 +788,7 @@
       <Stat label="Unveiled" note="Read from your inventory">{mine.length}</Stat>
       <Stat label="Veiled" tone="dim" note="Challenges still to do">{veiled}</Stat>
       <Stat keep label="Best roll" note={best ? `${best.weapon} ${best.name}` : "–"}>{#if best?.grade}<span class="g-{best.grade.replace('+', 'p').replace('−', 'm')}">{best.grade}</span>{:else}–{/if}</Stat>
-      {#if tradedSum.n}<Stat label="Weapons' rates" tone="gold" note={`Any roll: the in-game median for each riven's weapon ${rivens.tradesWeek ? `(${rivens.tradesWeek})` : "last week"}, ${tradedSum.n} of ${mine.length} rivens`}><P v={Math.round(tradedSum.total)} big /></Stat>{:else if priced.length}<Stat label="Listed around" tone="gold" note={`What similar ones are listed for (asking, not sold), ${priced.length} of ${mine.length} checked`}><P v={worth} big /></Stat>{/if}
+      {#if tradedSum.n}<Stat label="Weapons' rates" tone="gold" note={`Any roll: the in-game median for each riven's weapon ${rivens.tradesWeek ? `(${rivens.tradesWeek})` : "last week"}, ${tradedSum.n} of ${mine.length} rivens`}><P v={Math.round(tradedSum.total)} big /></Stat>{:else if priced.length}<Stat label="Listed around" tone="gold" note={`${similarAsksAll(priced)}, ${priced.length} of ${mine.length} checked`}><P v={worth} big /></Stat>{/if}
       {#if estimated.length}<Stat label="Estimated" note={`MyOrbiter's estimate of what each would be listed for at max rank, ${estimated.length} of ${mine.length} estimated`}><P v={estimatedSum} big /></Stat>{/if}
       {/if}
       <Stat extra label="Alerts" note="Rivens you're watching for">{settings.rivenWatch.length}</Stat>
@@ -920,7 +919,7 @@
         {:else}
           <div class="rsort">
             <span class="dim small">{shownAuctions.length > 30 ? `The first 30 of ${shownAuctions.length}` : `${shownAuctions.length} listed`}</span>
-            <label class="sortsel" title="By price as listed, or the best deal against the estimate first"><span class="register">Sort</span><select bind:value={foundSort} aria-label="Sort results"><option value="price">Price</option><option value="deal">Best deal</option></select></label>
+            <label class="sortsel" title="By price as listed, or the best deal against the estimate first: listings at max rank, then the ones below it"><span class="register">Sort</span><select bind:value={foundSort} aria-label="Sort results"><option value="price">Price</option><option value="deal">Best deal</option></select></label>
           </div>
           <table class="results">
             <thead><tr><th>Riven</th><th>Stats</th><th class="right">Roll</th><th class="right">Rank · rerolls</th><th>Seller</th><th class="right" title="MyOrbiter's estimate of what a riven like this one is listed for at max rank, whatever rank the listed one is: one below max rank may sell for less (see Estimate on your rivens' cards)">Estimate</th><th class="right">Price</th></tr></thead>
@@ -932,15 +931,15 @@
                   <td class="nowrap"><b class="name-mark">{found.weapon.name} {a.name}</b></td>
                   <td>{#each a.attributes as x, i (i)}<span class="att" class:curse={!x.positive}>{x.value > 0 && x.positive ? "+" : ""}{x.value}{meta.attributes.find((m) => m.slug === x.url_name)?.unit === "percent" ? "%" : ""} {attrName(x.url_name)}{#if g}<em>{g.grades[i]}</em>{/if}</span>{/each}</td>
                   <td class="right">{#if g}{@render grade(g.grade)}{/if}</td>
-                  <td class="right dim small nowrap">R{a.rank} · {a.rerolls}</td>
+                  <td class="right dim small nowrap">{rankShown(a.rank)} · {a.rerolls}</td>
                   <td class="nowrap"><span class="st st-{a.status}">{statusLabel[a.status] ?? a.status}</span> {a.seller}</td>
                   <td class="right dim small nowrap" title={fe ? foundTitle(fe.e, a.rank) : "No estimate: the weapon's listings or last week's trades aren't read yet"}>{fe ? `~${fe.e.mid.toLocaleString("en")}p` : "–"}</td>
-                  <td class="right nowrap"><P v={a.price} />{#if fe?.deal?.under}<span class="tag ok deal" title={dealTitle(fe.e, a.rank)}>{Math.round((1 - fe.deal.ratio) * 100)}% under</span>{/if}</td>
+                  <td class="right nowrap"><P v={a.price} />{#if fe?.deal?.under}<span class="tag ok deal" title={dealTitle(fe.e)}>{Math.round((1 - fe.deal.ratio) * 100)}% under</span>{/if}</td>
                 </tr>
               {/each}
             </tbody>
           </table>
-          <p class="dim small">Rolls are worked out from the numbers sellers typed in; "?" means a number the riven couldn't have rolled (often a listing from before the disposition change). Estimates are for the riven at max rank (one below it may sell for less) and come from the same numbers, so a typo moves them too.</p>
+          <p class="dim small">Rolls are worked out from the numbers sellers typed in; "?" means a number the riven couldn't have rolled (often a listing from before the disposition change), or a listing without its rank. Estimates are for the riven at max rank (one below it may sell for less), so only listings at max rank are marked under, and Best deal puts them first. Estimates come from the same numbers, so a typo moves them too.</p>
         {/if}
       {/if}
     {/if}

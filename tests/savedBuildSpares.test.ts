@@ -138,6 +138,26 @@ test("a listing already up when the build is saved: nothing automatic adds a cop
   }
 });
 
+test("a read that lost most mods and a saved build: what either holds back stays held back", () => {
+  // Two at rank 7, one of them a build's. The read doubted: nothing goes up, comes down or is lowered.
+  const at = (doubted: boolean, builds = [saved(7)]) => Object.assign(model([[10, 1], [7, 2], [0, 1]], builds), { doubted: doubted ? new Set(["rankedMod"] as const) : null });
+  const both = at(true);
+  assert.deepEqual(created(both), []);
+  const sent = (m: Model) => plan(m, [order(2, 7)]).flatMap((a) => (a.type === "skip" ? [] : [`${a.type} ${a.type === "update" ? a.quantity : ""}`]));
+  assert.deepEqual(sent(both), [], "a listing of both stays as listed");
+  assert.match(plan(both, [order(2, 7)]).flatMap((a) => (a.type === "skip" && a.rank === 7 ? [a.why] : [])).join(), /read looks incomplete/);
+  for (const n of [1, 2]) assert.match(why(guard(both, 7, n)), /read looks incomplete/);
+  assert.deepEqual(spares(both), { 7: 1 }, "the build's copy isn't counted as spare meanwhile");
+  assert.match(guards.spareNow(ctx(both), items[0], 7, null, [])!.build!.line, /your saved build for Rhino Prime uses/i);
+  // Each rule alone: a later read agrees, and the build still keeps its copy; no build, and the read still holds all.
+  assert.deepEqual(created(at(false)), ["R7 x1"]);
+  assert.deepEqual(sent(at(false)), ["update 1"]);
+  assert.equal(guard(at(false), 7, 1).ok, true);
+  assert.match(why(guard(at(false), 7, 2)), /your saved build for Rhino Prime uses/i);
+  assert.deepEqual([created(at(true, [])), sent(at(true, []))], [[], []]);
+  assert.match(why(guard(at(true, []), 7, 1)), /read looks incomplete/);
+});
+
 test("one copy serves several builds; different ranks take a copy each; the nearest copy below is the one ranked up", () => {
   assert.deepEqual(spares(model([[10, 1], [7, 2], [0, 1]], [saved(7), saved(7, { item: GUN, kind: "primary" })])), { 7: 1 });
   assert.deepEqual(spares(model([[10, 1], [7, 1], [5, 1], [3, 1], [0, 1]], [saved(7), saved(5)])), { 3: 1 });

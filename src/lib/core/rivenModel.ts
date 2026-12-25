@@ -139,7 +139,8 @@ export interface ListedRiven {
   attributes: { url_name: string; value: number; positive: boolean }[];
   rerolls: number;
   mr: number;
-  rank: number;
+  /** Null when the listing doesn't give it: its numbers are then read as an unranked riven's. */
+  rank: number | null;
   polarity: string;
 }
 
@@ -157,7 +158,7 @@ const TOP_ROLL = 1.25;
  * good one's number at rank 6), so some such listings are still read a little high.
  */
 function listedAtMax(model: RivenModel, meta: RivenMeta, rivenType: string, r: ListedRiven): ListedRiven["attributes"] {
-  const k = toMax(r.rank);
+  const k = toMax(r.rank ?? 0);
   if (k === 1) return r.attributes;
   const npos = r.attributes.filter((a) => a.positive).length;
   const cfg = `${rivenType}|${npos}|${npos < r.attributes.length ? 1 : 0}`;
@@ -200,8 +201,28 @@ export function estimateRiven(model: RivenModel | null, meta: RivenMeta | null, 
   return estimateListed(model, meta, trades, { weapon: made.item.weapon_url_name, attributes: made.item.attributes, rerolls: r.rerolls, mr: r.mastery, rank: MAX_RANK, polarity: made.item.polarity }, any);
 }
 
-/** A listing against the estimate for a riven like it: its price as a share of the middle guess, and whether it's under the lower quartile. */
-export function dealOf(price: number | null, e: Estimate | null): { ratio: number; under: boolean } | null {
+/**
+ * A listing against the estimate for a riven like it: its price as a share of the middle guess, and
+ * whether it is a bargain: at max rank, as the estimate is, and under the lower quartile. Below max
+ * rank rivens are listed for less: with all else the same, the model puts one never cycled at about
+ * half the price, and more than half of them would read as "under" at what they usually ask. So one
+ * below max rank, or sent without a rank, is never called one.
+ */
+export function dealOf(price: number | null, e: Estimate | null, rank: number | null): { ratio: number; atMax: boolean; under: boolean } | null {
   if (price == null || price <= 0 || !e || e.mid <= 0) return null;
-  return { ratio: price / e.mid, under: price < e.lo };
+  const atMax = rank != null && rank >= MAX_RANK;
+  return { ratio: price / e.mid, atMax, under: atMax && price < e.lo };
+}
+
+/**
+ * Best deal first: listings at max rank by their price against the estimate, then the others by the
+ * same share (only among themselves: it says nothing next to one at max rank), then those with no
+ * estimate, in the order they came.
+ */
+export function byDeal<T>(list: T[], deal: (x: T) => ReturnType<typeof dealOf> | undefined): T[] {
+  const group = (d: ReturnType<typeof dealOf> | undefined) => (!d ? 2 : d.atMax ? 0 : 1);
+  return list
+    .map((x) => ({ x, d: deal(x) }))
+    .sort((a, b) => group(a.d) - group(b.d) || (a.d && b.d ? a.d.ratio - b.d.ratio : 0))
+    .map((r) => r.x);
 }

@@ -5,7 +5,8 @@
 // doesn't, and writes the line it returns to the log.
 import { KIND_LABEL, ducatWorth, ducatsBeat, freeToList, inItemCatalog, kindOfItem, neverHeld, neverNames, neverWhy, platToBeat, provenSpare, setWithoutBlueprint, SET_NO_BLUEPRINT, unknownPart, unplacedPart, UNKNOWN_PART, UNPLACED_PRIME, type Listed, type SpareContext } from "./bulk";
 import { maybeUnknown, partUnknown, placedByPath, saysPart, UNKNOWN_KEPT } from "./spares";
-import { heldFor, type MarketItem } from "./market";
+import { countHeld, type MarketItem } from "./market";
+import { readDoubt } from "./readKinds";
 import { baseId, heldCount, type Model } from "./model";
 import type { CatalogItem } from "./types";
 import { legendaryArcaneShort, rivenShort } from "./tradeRules";
@@ -215,7 +216,7 @@ export function spareNow(c: SpareContext, item: MarketItem, rank: number | null,
   const kind = kindOfItem(m, item);
   const proven = kind ? provenSpare(c, kind, item, rank, subtype, true) : null;
   if (!kind || !proven) {
-    const held = heldFor(m, item, { rank, subtype });
+    const held = countHeld(m, item, { rank, subtype });
     // As the last check says it: none held is said as that, before what can't be placed; with
     // nothing held counted, nothing is counted (null), as before.
     const unplaced = held != null && held !== 0 ? unplacedWhy(m, item) : null;
@@ -379,19 +380,24 @@ export function guardListing(c: GuardContext, r: GuardRequest): GuardResult {
     const why = c.fullMode === true ? "Full mode, before the first inventory read: what you keep wasn't checked" : "no inventory read to check against";
     return { ok: true, audit: `${tag}: ${r.quantity} at ${r.platinum ?? "?"}p, as asked (${why})` };
   }
-  const trust = inventoryTrust(m, c.now ?? Date.now(), c.fullMode ?? null);
+  let trust = inventoryTrust(m, c.now ?? Date.now(), c.fullMode ?? null);
+  // A read that looks to have missed this kind of item proves nothing of it. By hand the counts of
+  // the read still hold, and a refusal by them says that it looks incomplete.
+  const doubt = readDoubt(m, r.item);
+  if (trust.ok && doubt) trust = { ok: false, why: doubt };
+  const short = (why: string) => refuse(doubt ? `${why}. ${upper(doubt)}: sync, then try again` : why);
   if (!trust.ok && !r.manual) return refuse(`MyOrbiter can't prove it's spare: ${trust.why}`);
   // Counted as spare to the last copy, by a rule that can't tell what needs it: by hand only.
   if (!r.manual && unplacedPart(c, r.item)) return refuse(UNPLACED_PRIME);
   if (!r.manual && unknownPart(c, r.item)) return refuse(UNKNOWN_PART);
   const kind = kindOfItem(m, r.item);
   if (!r.manual && kind === "set" && r.item.gameRef && setWithoutBlueprint(m, r.item.gameRef)) return refuse(SET_NO_BLUEPRINT);
-  const held = heldFor(m, r.item, { rank: r.rank, subtype: r.subtype });
+  const held = countHeld(m, r.item, { rank: r.rank, subtype: r.subtype });
   const proven = kind ? provenSpare(c, kind, r.item, r.rank, r.subtype, r.manual === true) : null;
   const stale = trust.ok ? "" : ` (${trust.why})`;
   if (!kind || !proven) {
     if (!r.manual) return refuse("MyOrbiter has no keep rule to count it by");
-    if (held != null && r.quantity + elsewhere > held) return refuse(`you hold ${held}${elsewhere ? `, ${elsewhere} already listed` : ""}`);
+    if (held != null && r.quantity + elsewhere > held) return short(`you hold ${held}${elsewhere ? `, ${elsewhere} already listed` : ""}`);
     const unplaced = held != null ? unplacedWhy(m, r.item) : null;
     if (unplaced) return refuse(unplaced);
     if (held != null && r.quantity + elsewhere >= held && keepsLast(m, r.item)) return refuse(`${UNKNOWN_KEPT} (${held} held${elsewhere ? `, ${elsewhere} already listed` : ""})`);
@@ -402,7 +408,7 @@ export function guardListing(c: GuardContext, r: GuardRequest): GuardResult {
   const allowed = Math.max(0, free);
   if (r.quantity > allowed) {
     const counts = `${held ?? "?"} held, ${proven.spare} spare${elsewhere ? `, ${elsewhere} already listed` : ""}${across ? `, ${across}` : ""}`;
-    return refuse(allowed > 0 ? `only ${allowed} can go (${counts}): ${proven.short}` : across && proven.spare > elsewhere ? `its spare copies are listed already (${counts})` : `${proven.short} (${counts})`);
+    return short(allowed > 0 ? `only ${allowed} can go (${counts}): ${proven.short}` : across && proven.spare > elsewhere ? `its spare copies are listed already (${counts})` : `${proven.short} (${counts})`);
   }
   if (!r.manual) {
     const ducats = ducatRefusal(c, r.item, r.platinum);
