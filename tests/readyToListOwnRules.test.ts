@@ -6,8 +6,8 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { buildModel } from "../src/lib/core/model";
-import { sellTargets } from "../src/lib/core/bulk";
-import { indexItems, type MarketIndex, type MarketItem } from "../src/lib/core/market";
+import { bulkPlan, sellTargets } from "../src/lib/core/bulk";
+import { indexItems, type BookOrder, type MarketIndex, type MarketItem, type Me } from "../src/lib/core/market";
 import { readyToList, type ListedCopies } from "../src/lib/core/readyToList";
 import { defaultSparesRules, SELL_AS, type SparesRules } from "../src/lib/core/sparesRules";
 import { arcanesWorthSelling, arcaneSpares, worthSelling, worthTotal } from "../src/lib/core/worthSelling";
@@ -215,20 +215,60 @@ test("everything on the card is listed: Sell spares is out of copies only when i
   assert.equal(card(undefined, { model: rare, listings: [{ name: "Arcane Rare", rank: 5, quantity: 2 }] }).more, false);
 });
 
-test("under the minimum is judged at each rank's price before the card says nothing is left", () => {
-  // Two maxed at 40p and nine unranked at 12p, 17p on average: the card's line is under 20p, the maxed ones aren't.
-  const m = holding(inv("/M/Dear", "Dear Mod", "mod", 3, { rank: 10 }), inv("/M/Dear", "Dear Mod", "mod", 10));
-  const at = (minPrice: number) => card(undefined, { model: m, minPrice });
-  assert.deepEqual([at(20).byKind, at(20).more], [[], true]);
-  assert.deepEqual([at(50).byKind, at(50).more], [[], false]);
+const me: Me = { id: "me", ingameName: "MadeUpSeller", platform: "pc", crossplay: true };
+/** The cheapest seller in game, asking `platinum` for a copy at `rank`. */
+const seller = (platinum: number, rank: number | null): BookOrder => ({
+  id: `s${platinum}-${rank}`, type: "sell", platinum, quantity: 1, rank, subtype: null, visible: true,
+  user: { id: "u1", ingameName: "ExamplePlayer", status: "ingame", platform: "pc", crossplay: true },
+});
+/** What the plan puts up new, with a seller in game asking `asks` for every item at every rank: name, rank, copies, price. */
+const planned = (c: Card, m: typeof model, minPrice: number, asks: number) => {
+  const books = Object.fromEntries([...index.byId.values()].map((it) => [it.slug, (it.maxRank == null ? [null] : [0, it.maxRank]).map((rank) => seller(asks, rank))]));
+  return bulkPlan({ model: m, index, orders: [], me, books, minPrice, minShare: 0, floors: {}, paused: {}, advice }, c.spares, c.targets)
+    .flatMap((a) => (a.type === "create" ? [[a.item.name, a.rank, a.quantity, a.platinum]] : []));
+};
+
+test("a daily price from half the minimum up to it: the plan goes by the sellers, so the card doesn't say nothing is left", () => {
+  // Plain Mod's daily price is 20p. Dear Mod is never sold: what the card says is kept back.
+  const m = holding(PLAIN, inv("/M/Dear", "Dear Mod", "mod", 10));
+  const at = (minPrice: number, ix: MarketIndex | null = index) => card((r) => (r.neverSell = [never("dear", "Dear Mod")]), { model: m, minPrice, index: ix });
+  assert.deepEqual([at(25).byKind, at(25).kept > 0, at(25).more], [[], true, true]);
+  assert.deepEqual(planned(at(25), m, 25, 26), [["Plain Mod", 0, 4, 26]]);
+  // Half the minimum exactly is still asked about; under it, whatever the sellers ask, it isn't.
+  assert.equal(at(40).more, true);
+  assert.deepEqual(planned(at(40), m, 40, 40), [["Plain Mod", 0, 4, 40]]);
+  assert.equal(at(41).more, false);
+  assert.deepEqual(planned(at(41), m, 41, 41), []);
+  // The same before warframe.market's item list is read.
+  for (const ix of [indexItems([]), null]) assert.deepEqual([at(25, ix).more, at(40, ix).more, at(41, ix).more], [true, true, false]);
 });
 
-test("too few copies left for a trade: Sell spares would still list them, so not all of it is kept back", () => {
-  const c = card((r) => (r.mods.keep = 5), { model: holding(PLAIN), minPlat: 30 });
-  assert.deepEqual([c.byKind, c.kept, c.more, c.keptListed], [[], 80, true, true]);
-  // Under the minimum, Sell spares leaves that copy too.
-  const under = card((r) => (r.mods.keep = 5), { model: holding(PLAIN), minPlat: 30, minPrice: 25 });
-  assert.deepEqual([under.more, under.keptListed], [false, false]);
+test("everything on the card listed, and a spare priced between half the minimum and the minimum: not all Sell spares would list", () => {
+  const m = holding(PLAIN, inv("/A/Rare", "Arcane Rare", "arcane", 3, { rank: 5 }));
+  const at = (minPrice: number) => card(undefined, { model: m, minPrice, listings: [{ name: "Arcane Rare", rank: 5, quantity: 2 }] });
+  for (const [minPrice, more] of [[25, true], [41, false]] as const) {
+    assert.ok(at(minPrice).worthy.length);
+    assert.deepEqual([at(minPrice).byKind, at(minPrice).more], [[], more]);
+  }
+});
+
+test("the minimum is weighed at each rank's own daily price; a rank with none is never ruled out", () => {
+  // Two maxed at 40p and nine unranked at 12p, 17p on average.
+  const m = holding(inv("/M/Dear", "Dear Mod", "mod", 3, { rank: 10 }), inv("/M/Dear", "Dear Mod", "mod", 10));
+  const at = (minPrice: number) => card(undefined, { model: m, minPrice });
+  for (const [minPrice, more] of [[20, true], [50, true], [80, true], [81, false]] as const) assert.deepEqual([at(minPrice).byKind, at(minPrice).more], [[], more], `${minPrice}p`);
+  assert.deepEqual(planned(at(50), m, 50, 55), [["Dear Mod", 10, 2, 55]]);
+  // Ranked part way: the daily prices are for unranked and maxed copies only.
+  const part = holding(inv("/M/Dear", "Dear Mod", "mod", 4, { rank: 5 }));
+  for (const ix of [index, null]) assert.deepEqual([card(undefined, { model: part, minPrice: 81, index: ix }).byKind, card(undefined, { model: part, minPrice: 81, index: ix }).more], [[], true]);
+});
+
+test("too few copies left for a trade: Sell spares may still list them, so not all of it is kept back", () => {
+  const at = (minPrice: number) => card((r) => (r.mods.keep = 5), { model: holding(PLAIN), minPlat: 30, minPrice });
+  assert.deepEqual([at(5).byKind, at(5).kept, at(5).more, at(5).keptListed], [[], 80, true, true]);
+  // From half the minimum up, the sellers decide; under half of it, that copy is left out too.
+  assert.deepEqual([at(25).kept, at(25).more, at(25).keptListed], [80, true, true]);
+  assert.deepEqual([at(41).kept, at(41).more, at(41).keptListed], [80, false, false]);
 });
 
 test("the page says nothing or everything of Sell spares only when its own targets agree", () => {

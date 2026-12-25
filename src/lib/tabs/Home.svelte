@@ -135,8 +135,8 @@
   const underSplit = $derived(card.underSplit);
   /** What Sell spares keeps back of the selling pages' Worth selling, as it is set. */
   const kept = $derived(card.kept);
-  /** Copies Sell spares would list beyond what the card counts: why, said wherever the card has nothing left. */
-  const MORE_WHY = "It can be copies Worth selling doesn't count, or counts another way: unranked copies of an arcane, parts that make a whole set, one rank of a mod, or too few to be worth a trade";
+  /** Copies Sell spares may list beyond what the card counts: why, said wherever the card has nothing left. */
+  const MORE_WHY = "It can be copies Worth selling doesn't count, or counts another way: unranked copies of an arcane, parts that make a whole set, one rank of a mod, or too few to be worth a trade. It can also be copies whose daily price is under your minimum or isn't known: sellers in game may ask enough";
   /** What isn't listed yet, by kind: its copies and platinum. */
   const byKind = $derived(card.byKind);
   const KIND_ICON: Record<BulkKind, { game?: GameIconName; line?: string }> = { set: { line: "sets" }, arcane: { game: "vosfor" }, mod: { game: "endo" }, part: { game: "ducats" }, imprint: { game: "companions" }, other: { game: "market" } };
@@ -664,7 +664,7 @@
     </section>
 
     <!-- Ready to list -->
-    {#snippet keptNote()}{#if kept >= 1}<p class="dim small note" title="Counted in Worth selling on their pages, but Sell spares, as it is set, wouldn't list them that way. It can be your never-sell list, your numbers to keep, a sort you left out (unranked arcanes without Every spare copy), prime parts priced close to their ducats, or maxed arcanes still to fuse. {card.keptListed ? "Of some of these, Sell spares would still list copies, which this card doesn't count: an arcane's unranked copies as they are, or too few to be worth a trade. " : ""}{card.keptSplit}">+<P v={kept} /> {card.keptListed ? "of Worth selling not counted here" : "kept back by Sell spares"}</p>{/if}{/snippet}
+    {#snippet keptNote()}{#if kept >= 1}<p class="dim small note" title="Counted in Worth selling on their pages, but Sell spares, as it is set, wouldn't list them that way. It can be your never-sell list, your numbers to keep, a sort you left out (unranked arcanes without Every spare copy), prime parts priced close to their ducats, or maxed arcanes still to fuse. {card.keptListed ? "Of some of these, Sell spares may still list copies, which this card doesn't count: an arcane's unranked copies as they are, or too few to be worth a trade. " : ""}{card.keptSplit}">+<P v={kept} /> {card.keptListed ? "of Worth selling not counted here" : "kept back by Sell spares"}</p>{/if}{/snippet}
     <section class="panel ready" class:off={off("ready")} class:half={orphan("ready")} class:lone={lone("ready")} style:--n={share("ready")} data-card="ready">
       {@render head("platinum", null, "Ready to list", "spares", "Sell spares", "home.ready")}
       {#if !ticked}

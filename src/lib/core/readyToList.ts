@@ -4,8 +4,8 @@
 // `readyToList` works out every figure the card shows; the page only draws them.
 
 import { worthATrade, type DucatOptions } from "./advice";
-import { BULK_KINDS, catOfItem, catOfTarget, KIND_LABEL, minimumForItem, resolve, type BulkKind, type SellTarget } from "./bulk";
-import type { MarketIndex } from "./market";
+import { BULK_KINDS, catOfItem, catOfTarget, cheapByMedian, KIND_LABEL, minimumForItem, resolve, type BulkKind, type SellTarget } from "./bulk";
+import { referencePrice, type MarketIndex } from "./market";
 import type { Model } from "./model";
 import { sellableCopies, UNKNOWN_TRADES_PER_DAY } from "./spares";
 import { minimumFor, type MinByCategory, type SpareCategory, type SparesRules } from "./sparesRules";
@@ -153,15 +153,15 @@ export interface ReadyToList {
   /** The same by kind, as `underSplit`. */
   keptSplit: string;
   /**
-   * Whether Sell spares would still list copies of something in `kept`, counted another way than Worth
+   * Whether Sell spares may still list copies of something in `kept`, counted another way than Worth
    * selling does: an arcane's unranked copies where that counts a maxed one to fuse, or too few copies
    * to be worth a trade. "Kept back" isn't the word for those.
    */
   keptListed: boolean;
   /**
-   * Whether Sell spares, by its own targets, has copies at or over their minimum (or with no price to
-   * judge by) that no listing offers, counted on the card or not. Only without any may the card say
-   * that nothing is left to list.
+   * Whether Sell spares, by its own targets, has copies that no listing offers and that its plan
+   * doesn't rule out by the daily price alone (known, and under half the minimum), counted on the card
+   * or not. Only without any may the card say that nothing is left to list.
    */
   more: boolean;
   /** `worthy` less the copies already on a listing. */
@@ -213,27 +213,29 @@ export function readyToList({ model, worth, targets, spares, minimums, advice, i
   const underSplit = split((k) => platOf(under, k));
   const keptSplit = split((k) => platOf(ticked, k) - platOf(own, k));
   const kept = Math.round(ticked.reduce((n, x) => n + x.plat, 0) - own.reduce((n, x) => n + x.plat, 0));
-  // What Sell spares would list by the daily prices: its targets, each at its own rank's price.
+  // What Sell spares may still list: its targets, less those its plan rules out by the daily price
+  // alone, known and under half the minimum (`cheapByMedian`). Any other goes by what sellers in game
+  // ask, which can reach a minimum the daily price is under. A mod ranked part way has no daily price.
   const mods = new Map((going.some((t) => t.kind === "mod" && t.unique) ? modRows(model) : []).map((m) => [m.unique, m]));
-  const eachOf = (t: SellTarget): number | null => {
-    if (t.each !== undefined) return t.each;
-    const mod = t.kind === "mod" && t.unique ? mods.get(t.unique) : undefined;
-    if (mod) return modRankPrice(mod, t.rank ?? 0);
-    return t.kind === "arcane" && t.rank === 0 ? model.price(t.name) : valueOf(t.kind, t.name);
+  const ruledOut = (t: SellTarget): boolean => {
+    const { min } = minOfTarget(t);
+    const it = index ? resolve(index, t) : null;
+    if (it) return cheapByMedian(model, it, it.maxRank != null ? (t.rank ?? 0) : null, min, t.subtype ?? it.subtypes?.[0] ?? null) != null;
+    // Before the market's list is read: the target's own price, or the daily one at its rank.
+    const maxRank = (t.kind === "mod" && t.unique ? mods.get(t.unique)?.maxRank : null) ?? t.rank;
+    const each = t.each !== undefined ? t.each : referencePrice(model, { name: t.name, maxRank, subtypes: null, tags: [] }, t.rank);
+    return each != null && each < min / 2;
   };
-  const wouldList = going.filter((t) => {
-    const each = eachOf(t);
-    return each == null || each >= (t.kind in WORTH_CAT ? minimumFor(minimums, WORTH_CAT[t.kind as WorthKind]) : minOfTarget(t).min);
-  });
+  const mayList = going.filter((t) => !ruledOut(t));
   // A listing of a ranked item with no rank given is of an unranked copy, as the plan reads it.
-  const ranked = new Set(wouldList.filter((t) => t.rank != null).map((t) => t.name));
-  const more = notListedYet(wouldList.map((t) => ({ name: t.name, rank: t.rank, quantity: t.quantity, each: null, plat: 0 })), listings.map((l) => (l.rank == null && l.name != null && ranked.has(l.name) ? { ...l, rank: 0 } : l))).length > 0;
+  const ranked = new Set(mayList.filter((t) => t.rank != null).map((t) => t.name));
+  const more = notListedYet(mayList.map((t) => ({ name: t.name, rank: t.rank, quantity: t.quantity, each: null, plat: 0 })), listings.map((l) => (l.rank == null && l.name != null && ranked.has(l.name) ? { ...l, rank: 0 } : l))).length > 0;
   const copiesOf = (xs: readonly { kind: BulkKind; name: string; quantity: number }[]) => {
     const n = new Map<string, number>();
     for (const x of xs) n.set(`${x.kind}|${x.name}`, (n.get(`${x.kind}|${x.name}`) ?? 0) + x.quantity);
     return n;
   };
-  const [lists, counts] = [copiesOf(wouldList), copiesOf(own.map((x) => ({ kind: x.kind, name: x.name, quantity: x.copies })))];
+  const [lists, counts] = [copiesOf(mayList), copiesOf(own.map((x) => ({ kind: x.kind, name: x.name, quantity: x.copies })))];
   const whole = new Set(own);
   const keptListed = ticked.some((x) => !whole.has(x) && (lists.get(`${x.kind}|${x.name}`) ?? 0) > (counts.get(`${x.kind}|${x.name}`) ?? 0));
   const ready = notListedYet(worthy, listings);
