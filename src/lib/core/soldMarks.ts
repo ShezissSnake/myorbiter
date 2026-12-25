@@ -218,7 +218,7 @@ export function tradeSaleAsk(
 ): { sends: boolean; waits: boolean; words: string } {
   const u = soldAfterUnmarked(listing, sales, [], now, out);
   const off = (words: string) => ({ sends: false, waits: false, words });
-  if (!u) return off("Its copies don't wait for this listing any more: they were marked sold since, or the ten minutes to ask are over. Nothing is left to mark for it here.");
+  if (!u) return off("Its copies don't wait for this listing any more: they were marked sold since, or the ten minutes to ask are over. Check this listing's count.");
   if (u.busy) return off("If it's this sale, MyOrbiter is marking it sold right now.");
   if (u.elsewhere) {
     const other = u.elsewhere.length === 1 ? listed.find((l) => l.id === u.elsewhere![0]) : undefined;
