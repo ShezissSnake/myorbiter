@@ -289,19 +289,18 @@ const BUILDS: Walkthrough = {
       title: "Each build, and what's missing",
       lines: [
         "As in the Arsenal: each mod's drain, the Forma, arcanes and shards.",
-        "Its tier and capacity: what the mods drain against what it holds.",
-        "What's left, added up in platinum, Endo, credits; unchecked apart. Find seller: cheapest in game.",
+        "What's left to get or rank up, and its cost. Find seller: cheapest in game.",
+        "Folded: capacity and Forma, what's in hand, what goes with it.",
         "★ puts it first in its tier; Edit a copy changes it, saved as yours.",
       ],
       shot: {
         open: "builds",
         steps: PICK,
-        // The slot grid, the tier and what's missing; the loadout under them is left out.
-        part: `${BUILD} header.hd, ${BUILD} .gridcol, ${BUILD} section.tier, ${BUILD} section.miss`,
+        part: `${BUILD} header.hd, ${BUILD} .gridcol, ${BUILD} section.miss, ${BUILD} .folds`,
         marks: [
           { at: `${BUILD} .gridcol`, is: "n", n: 1, from: "corner" },
-          { at: `${BUILD} section.tier`, is: "n", n: 2, from: "corner" },
-          { at: `${BUILD} section.miss`, is: "n", n: 3, from: "corner" },
+          { at: `${BUILD} section.miss`, is: "n", n: 2, from: "corner" },
+          { at: `${BUILD} .folds`, is: "n", n: 3, from: "corner" },
           { at: `${BUILD} header.hd .acts`, is: "n", n: 4, from: "corner" },
         ],
         size: [1280, 1000],

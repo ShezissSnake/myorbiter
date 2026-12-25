@@ -155,8 +155,11 @@
       <div class="figs">
         {#if d.kind === "mod"}
           <span><span class="register">Held</span><b>{d.row?.total ?? 0}</b></span>
-          <span><span class="register">Unranked</span><P v={d.price} /></span>
-          <span><span class="register">Maxed</span><P v={d.priceMax} /></span>
+          {#if d.untradable}<span class="dim">Can't be traded</span>
+          {:else}
+            <span><span class="register">Unranked</span><P v={d.price} /></span>
+            <span><span class="register">Maxed</span><P v={d.priceMax} /></span>
+          {/if}
           {#if d.row?.extras}<span><span class="register">Spare</span><b>{d.row.extras}</b></span>{/if}
         {:else}
           <span><span class="register">Copies</span><b>{d.row ? `${d.row.copies}/${d.row.needed}` : "0"}</b></span>

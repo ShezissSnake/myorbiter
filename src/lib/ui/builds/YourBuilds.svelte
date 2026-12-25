@@ -9,6 +9,10 @@
     have: number;
     of: number;
     todo: number;
+    /** Of `todo`: to get, to build or claim, and only to rank up. */
+    get: number;
+    build: number;
+    rank: number;
     /** Lines MyOrbiter couldn't check: not counted in have or of. */
     unchecked: number;
     /** Endo and credits to rank its mods (partial when a mod's rarity isn't covered). */

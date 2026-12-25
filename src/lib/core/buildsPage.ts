@@ -12,6 +12,7 @@ import type { IdealStat } from "./builds/riven";
 import { recipeItem, type RecipeFamily } from "./recipes";
 import { familyOf } from "./modular";
 import { tradeWhisper } from "./whisper";
+import { needOf } from "./buildNeeds";
 import { competitor, type BookOrder, type Me } from "./market";
 import { errorText } from "./errorText";
 import { buildsFor, saveBuild, withinAge } from "./builds/store";
@@ -153,12 +154,17 @@ export function yourBuilds(builds: readonly Build[], catalog: ReadonlyMap<string
 
 /**
  * A build's line on the landing: how many of the things it takes MyOrbiter could check you have
- * (`have` of `of`), how many are missing, how many it couldn't check (not counted as done), and
- * what ranking its mods takes.
+ * (`have` of `of`), how many are left (`todo`: to get, to build or claim, or only to rank up), how
+ * many it couldn't check (not counted as done), and what ranking its mods takes.
  */
-export function buildCount(r: Pick<MissingReport, "lines" | "todo" | "unchecked" | "endo" | "credits" | "costUnknown">): { have: number; of: number; todo: number; unchecked: number; endo: number; credits: number; partial: boolean } {
+export function buildCount(r: Pick<MissingReport, "lines" | "todo" | "unchecked" | "endo" | "credits" | "costUnknown">): { have: number; of: number; todo: number; get: number; build: number; rank: number; unchecked: number; endo: number; credits: number; partial: boolean } {
   const of = r.lines.length - r.unchecked;
-  return { have: of - r.todo, of, todo: r.todo, unchecked: r.unchecked, endo: r.endo, credits: r.credits, partial: r.costUnknown.length > 0 };
+  const n = { get: 0, build: 0, rank: 0 };
+  for (const l of r.lines) {
+    const k = needOf(l);
+    if (k) n[k]++;
+  }
+  return { have: of - r.todo, of, todo: r.todo, ...n, unchecked: r.unchecked, endo: r.endo, credits: r.credits, partial: r.costUnknown.length > 0 };
 }
 
 /** The "Hide older than" box's value as days: a number (a number input's binding gives one), text, or empty (0: never hidden). */
@@ -170,10 +176,10 @@ export function ageFromInput(v: unknown): number {
 /** A build you have everything for: nothing missing, and every line could be checked. */
 export const readyBuild = (r: Pick<MissingReport, "todo" | "unchecked">): boolean => r.todo === 0 && r.unchecked === 0;
 
-/** What the landing says under a build's count: "Complete" only when every line was checked and none is missing. */
-export function buildStatus(n: { of: number; todo: number; unchecked: number }): string {
+/** What the landing and the build's card say of its count ("1 to get, 2 to rank up"): "Complete" only when every line was checked and none is left. */
+export function buildStatus(n: { of: number; todo: number; get: number; build: number; rank: number; unchecked: number }): string {
   const unchecked = n.unchecked ? `${n.unchecked} couldn't be checked` : "";
-  if (n.todo) return [`${n.todo} missing`, unchecked].filter(Boolean).join(", ");
+  if (n.todo) return [n.get && `${n.get} to get`, n.build && `${n.build} to build or claim`, n.rank && `${n.rank} to rank up`, unchecked].filter(Boolean).join(", ");
   if (n.unchecked) return n.of ? `None missing, ${unchecked}` : unchecked;
   return n.of ? "Complete" : "Nothing to check";
 }
@@ -566,6 +572,17 @@ export function takesWords(kind: GearKind, t: Pick<TierResult, "catalyst" | "for
     ...(t.catalyst ? [`with a ${doublerShort(kind)}`] : []),
     t.forma ? `${t.forma} Forma${t.umbraForma ? ` (${t.umbraForma} Umbra)` : ""}` : "No Forma",
   ];
+}
+
+/** What the card's fold over the capacity, the Forma and the tier's reasons says: "Capacity 59/60, 6 Forma, and why". */
+export function capacityWords(t: Pick<TierResult, "drain" | "capacity" | "forma" | "umbraForma">): string {
+  return `Capacity ${t.drain}/${t.capacity}, ${t.forma ? `${t.forma} Forma${t.umbraForma ? ` (${t.umbraForma} Umbra)` : ""}` : "no Forma"}, and why`;
+}
+
+/** What the card's fold over what goes with a build says, by what is in it; "" with nothing. */
+export function extrasWords(has: { riven: boolean; withIt: boolean; upgrades: boolean }): string {
+  const s = [has.riven && "ideal riven", has.withIt && "what goes with it", has.upgrades && "better mods to get"].filter((x) => x !== false).join(", ");
+  return s && s[0].toUpperCase() + s.slice(1);
 }
 
 /** Names typed in the editor that the build leaves out, by slot, for the preview to mark (ModGrid.svelte). */

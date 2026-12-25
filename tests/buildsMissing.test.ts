@@ -129,7 +129,7 @@ test("a mod held only above the rank a build wants isn't in hand: it can't be ra
   assert.equal(readyBuild(r), false);
   assert.ok(toGet(line));
   assert.match(needText(line), /^Held only at rank 10, above the rank 7 wanted: another copy is needed\. /);
-  assert.match(buildNeeds(r).total, /^1 mod to get/);
+  assert.match(buildNeeds(r).total, /^1 mod, /);
   // Nothing to rank at rank 0, and no Endo said.
   assert.equal(want(0, [at(10)]).line.text, "Held only at rank 10, above the rank 0 wanted, and a mod can't be ranked down. Another, unranked copy is needed.");
   // A copy at or below the rank is the one to use, whatever else is held.
