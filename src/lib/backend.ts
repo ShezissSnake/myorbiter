@@ -9,6 +9,7 @@ import type { RelicMarket } from "./core/model";
 import type { BaroRate } from "./core/traders";
 import type { LoggedScreen, RelicRun } from "./core/relicRuns";
 import { emptyDropLog, type DropLog } from "./core/drops";
+import { emptyReadCounts, type ReadCounts } from "./core/readKinds";
 import { defaultSellChoices, type SellChoices } from "./core/spares";
 import { defaultBulkRules, type BulkRules } from "./core/bulk";
 import { defaultMinByCategory, defaultSparesRules, minByCategoryOf, minimumFor, sparesSettingsOf, toStored, type MinByCategory, type SparesRules } from "./core/sparesRules";
@@ -427,6 +428,8 @@ export interface GameState {
   relicRuns: RelicRun[];
   /** Parts that turned up between inventory reads, from anything but a trade (core/drops.ts). */
   drops: DropLog;
+  /** How many of each kind of item the last inventory read held, to tell one that lost most or all of a kind (core/readKinds.ts). */
+  readCounts: ReadCounts;
   /** The sets your loose parts were saved for at the last read, with how many complete ones you held then: one more is a set done. */
   savingFor: Record<string, { set: string; complete: number }>;
   /** Notifications sent, newest first (the bell in the sidebar). */
@@ -464,7 +467,7 @@ export interface TradeLogEntry {
   platOut: number;
   platIn: number;
 }
-export const defaultGame = (): GameState => ({ foundryReady: [], masteryRank: null, platinum: null, credits: null, endo: null, rivens: null, imprints: null, gear: null, consumedSuits: null, keepGear: [], rivenHistory: {}, foundryNotified: [], whispersSeen: [], chatsSeen: {}, dealsNotified: [], fissuresNotified: [], rivensNotified: [], cyclesNotified: [], shortNotified: [], valueHistory: [], relicRuns: [], drops: emptyDropLog(), savingFor: {}, notices: [], worldNotified: [] });
+export const defaultGame = (): GameState => ({ foundryReady: [], masteryRank: null, platinum: null, credits: null, endo: null, rivens: null, imprints: null, gear: null, consumedSuits: null, keepGear: [], rivenHistory: {}, foundryNotified: [], whispersSeen: [], chatsSeen: {}, dealsNotified: [], fissuresNotified: [], rivensNotified: [], cyclesNotified: [], shortNotified: [], valueHistory: [], relicRuns: [], drops: emptyDropLog(), readCounts: emptyReadCounts(), savingFor: {}, notices: [], worldNotified: [] });
 
 export interface NotifySettings {
   /** The reward screen opened: which card to take. */
