@@ -405,7 +405,7 @@
   /** Don't send, under a row whose saved settings couldn't be read: what was typed stays, and the focus goes back to it. */
   function dontSave(e: Event) {
     const listing = (e.currentTarget as HTMLElement).closest("tbody");
-    refocus(e.currentTarget as HTMLElement, () => listing?.querySelector<HTMLElement>("input"));
+    refocus(e.currentTarget as HTMLElement, () => listing?.querySelector<HTMLElement>("input.edited"));
     askUnchecked = null;
   }
 
@@ -1765,6 +1765,8 @@
     .auctions li { flex-wrap: wrap; justify-content: flex-end; row-gap: .3rem; }
     .auctions li > :global(.named) { flex-basis: 100%; }
   }
+  /* The question before a new price is sent takes a line of its own, under the row. */
+  .auctions li:has(> :global(.sendanyway)) { flex-wrap: wrap; }
   .buys .plat input { width: 5.5rem; }
   .listhead { display: grid; gap: .7rem; margin-top: var(--step); padding-top: .9rem; border-top: 1px solid var(--rule); }
   .lhtop { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .5rem 1.6rem; }
