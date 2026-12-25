@@ -79,7 +79,7 @@ All of the invented account in `demo/` (`npm run dev:demo`).
 | --- | --- |
 | ![Home: the world's clocks, your orders and status, what's ready to list, and the open fissures with your best relic for each era](screenshots/home.webp) | ![Current fissure: the four reward cards scored, with Take this on the best one, and everything the squad's relics can drop](screenshots/current-fissure.webp) |
 | **Home** | **Current fissure**: the reward screen, scored |
-| ![Foundry: mastery progress by category and every item as a card with its parts](screenshots/foundry.webp) | ![Builds: a mod build by tier for Saryn Prime, with capacity and what's missing](screenshots/builds.webp) |
+| ![Foundry: mastery progress by category and every item as a card with its parts](screenshots/foundry.webp) | ![Builds: a mod build for Saryn Prime, a tab for each suggestion, and what it still needs](screenshots/builds.webp) |
 | **Foundry** | **Builds** |
 | ![Sell spares: choices per category and the plan of new and changed listings, each with its rule](screenshots/sell-spares.webp) | ![Orders: your warframe.market listings against the market price, with what each would be repriced to](screenshots/orders.webp) |
 | **Sell spares** | **Orders** |

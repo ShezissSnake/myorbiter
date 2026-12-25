@@ -250,7 +250,7 @@ export class PerBuild<T> {
 /** A tier in words: "Can't tell" when a mod MyOrbiter doesn't know is all that puts it at Veteran. */
 export const tierWord = (t: Pick<TierResult, "tier" | "unsure">): string => (t.unsure ? "Can't tell" : TIER_NAME[t.tier]);
 /** The tooltip for "Can't tell". */
-export const UNSURE_TIP = "Can't tell: the build holds a mod or arcane MyOrbiter doesn't know (renamed or removed by a game update), so it can't say which tier it needs. It is listed under Veteran.";
+export const UNSURE_TIP = "Can't tell: the build holds a mod or arcane MyOrbiter doesn't know (renamed or removed by a game update), so it can't say which tier it needs. It is counted as Veteran.";
 
 // What MyOrbiter's suggestion invests, as its card counts it: the note says this, never figures of its own.
 const INVEST = /(?:New player: basic mods only, no Orokin (?:Reactor|Catalyst), no Forma: \d+ capacity\.|(?:New player|Intermediate|Veteran)(?: \([^)]*\))?: with an? [^:]*: \d+ capacity\.)/;
