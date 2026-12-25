@@ -49,6 +49,18 @@ test("several private chats: every name goes, in the notification, the log and t
   }
 });
 
+test("a list the log cut at any spot shows no name, whatever the first is", () => {
+  for (const first of NAMES) {
+    const { title, body } = chatNotice([first, "Vexmora_1", "Tamsel"], [TAIL]);
+    const names = "Private chats with ".length;
+    for (let k = names + 1; k <= body.length; k++) {
+      const out = redact(`whispers: ${title} (${body.slice(0, k)})`);
+      assert.ok(out.startsWith("whispers: 3 private chats opened (Private chats with [players]"), `${k}: ${out}`);
+      assert.doesNotMatch(out.replace("[players]", ""), /Vex|Tam/, `${k}: ${out}`);
+    }
+  }
+});
+
 test("a name hidden before the list is read doesn't end the list", () => {
   const known = { self: ["ExamplePlayer"], others: ["Kestrel"] };
   for (const hidden of ["Kestrel", "ExamplePlayer", "Kestrel.x", "0123456789abcdef", "Bryn-0123456789abcdef", "1234567890123456", "10.0.0.12"])

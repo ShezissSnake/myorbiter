@@ -99,7 +99,7 @@ const NAME_LINES: [RegExp, (...m: string[]) => string][] = [
   // notification and the last-copy line). First as those texts end the names, or as the log's
   // cut of a long list does (")"), whatever the names are; then anywhere, but for the words of a
   // sentence ("a private chat with a buyer").
-  [new RegExp(`(\\bPrivate chats? with )${CHATTER}(?:, ${CHATTER})*(?= \\(|: hid | · | → |,? ?\\)|[^\\S\\n]*$)`, "gmu"), (_m, lead) => `${lead}${chatters(lead)}`],
+  [new RegExp(`(\\bPrivate chats? with )${CHATTER}(?:, ${CHATTER})*(?= \\(|: hid | · | → |,?(?: ·?)?\\)|[^\\S\\n]*$)`, "gmu"), (_m, lead) => `${lead}${chatters(lead)}`],
   [new RegExp(`(\\bprivate chat with\\s+)${NO_CHATTER}${CHATTER}`, "giu"), (_m, lead) => `${lead}${chatters(lead)}`],
   [new RegExp(`(\\bprivate chats with\\s+)${NO_CHATTER}${CHATTER}(?:\\s*,\\s*${CHATTER})*`, "giu"), (_m, lead) => `${lead}${chatters(lead)}`],
   // A cheap buy's or a riven's alert, as the log writes it: "deals: … (Ash Prime Set: 20p from Name
