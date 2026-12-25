@@ -992,7 +992,7 @@ class MarketStore {
     if (!now) return { available: page, why: null };
     const count = now.spare;
     if (page != null && page <= count) return { available: page, why: null };
-    return { available: count, why: now.across ? `, less ${now.across}` : now.kept && count === 0 ? ` (${now.kept})` : null };
+    return { available: count, why: now.across ? `, less ${now.across}` : now.used ? ` (${now.used})` : now.kept && count === 0 ? ` (${now.kept})` : null };
   }
 
   /** A listing MyOrbiter made or changed, and why, in myorbiter.log: a wrong one can be explained from it. */

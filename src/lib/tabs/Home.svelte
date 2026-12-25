@@ -11,12 +11,13 @@
   import { defaultAdvice } from "../backend";
   import { proxy } from "../proxy.svelte";
   import { heldFor, overListed, type MyOrder } from "../core/market";
+  import { holdWords, usedOf } from "../core/usedCopy";
   import { mkt } from "../marketStore.svelte";
   import { noInventoryRead } from "../core/listGuard";
   import { nextStep } from "../nextStep.svelte";
   import { homeSellRules, listsWorthKind, readyToList } from "../core/readyToList";
   import { fullModeOff, FULL_MODE_OFF, NO_READ_YET } from "../core/fullModeOff";
-  import { effortOrder, masteryRows, relicRows, type RelicRow } from "../core/views";
+  import { effortOrder, masteryRows, relicRows, type MasteryRow, type RelicRow } from "../core/views";
   import { sellTargets, KIND_LABEL, type BulkKind } from "../core/bulk";
   import { minimumsText, SPARE_CATEGORIES } from "../core/sparesRules";
   import { partsForDucats, worthSelling, type WorthKind } from "../core/worthSelling";
@@ -51,6 +52,7 @@
   import { drops } from "../drops.svelte";
   import { today } from "../core/today";
   import { foundryBuilds, rankingUp } from "../core/foundry";
+  import { readyTag } from "../core/buildPlan";
   import { crackableFirst, crackableNow, openEras, wishItem, type WishItem } from "../core/wishlist";
   import { eventViews } from "../core/events";
   import type { RelicReward } from "../core/types";
@@ -259,9 +261,10 @@
   const builds = $derived.by(whileShown("home", () => foundryBuilds(model, settings.game.foundryReady, now)));
   // Every part in hand: ready now first, then what's short on star-chart resources, then the ones
   // that need an open world or an event (Hildryn's Lazulite Toroid).
-  const TIER_ORDER = { now: 0, farm: 1, hard: 2, parts: 3 } as const;
+  const TIER_ORDER = { now: 0, wait: 1, farm: 2, hard: 3, parts: 4 } as const;
+  const tierOf = (r: MasteryRow) => Math.max(TIER_ORDER[r.buildTier ?? "now"], r.waiting?.length ? TIER_ORDER.wait : 0);
   // A modular part in hand (a chamber, a MOA's model) is every part too: assembled at its vendor.
-  const buildable = $derived(rows.filter((r) => r.status === "build" || r.status === "assemble").sort((a, b) => TIER_ORDER[a.buildTier ?? "now"] - TIER_ORDER[b.buildTier ?? "now"] || b.points - a.points));
+  const buildable = $derived(rows.filter((r) => r.status === "build" || r.status === "assemble").sort((a, b) => tierOf(a) - tierOf(b) || b.points - a.points));
   // Your wishlist, still to get: what's left and whether a fissure for one of your relics is open now.
   // The ones you can crack a relic for now come first.
   const openNow = $derived(openEras(live.fissures, now));
@@ -381,7 +384,7 @@
     for (const a of worldAlerts.rare) rare.push({ key: `alert|${a.key}`, tone: "info", icon: "sortie", image: model?.imageOf(a.reward.replace(/^\d+ × /, "")) ?? null, title: a.reward, sub: `${a.mission} on ${a.node}`, foe: a.faction, expiry: a.expiry, act: "", to: "", hint: `An alert with a rare reward: ${a.reward}. ${a.mission} on ${a.node}`, marks: marksOf(a.item) });
     if (!console) for (const n of invasions) needed.push({ key: `invasion|${n.key}`, tone: "gold", icon: "invasion", image: n.itemImage, title: n.reward, sub: `toward ${n.item}${n.needed > 1 ? ` · ${n.have} of ${n.needed}` : ""} · ${n.node}`, side: n.side, progress: n.completion, sides: n.attacker && n.defender ? [n.attacker, n.defender] : null, opens: opening(n.unique, n.item, false), act: "", to: "", hint: `An invasion at ${n.node} rewards ${n.reward} for ${n.item}, which you haven't mastered: side with the ${n.side}`, marks: marksOf({ uniqueName: n.uniqueName, name: n.reward }) });
     for (const n of rareInvasions) rare.push({ key: `invasion|${n.key}`, tone: "info", icon: "invasion", image: model?.imageOf(n.reward.replace(/^\d+ × /, "")) ?? null, title: n.reward, sub: `invasion · ${n.node}`, side: n.side, progress: n.completion, act: "", to: "", hint: `An invasion at ${n.node} pays a rare reward, ${n.reward}: side with the ${n.side}. Three runs earn it`, marks: marksOf(n.item) });
-    if (shortListings.length) problems.push({ key: null, tone: "gold", icon: "market", title: "Listed more than you hold", sub: `${shortListings.length} listing${shortListings.length === 1 ? "" : "s"}${hiddenShort ? ` (+${hiddenShort} hidden)` : ""}: sold in game, or listed by mistake. Fix them on Orders`, act: "Open Orders", to: "market", hint: "Your visible listings on warframe.market for more copies than your inventory holds" });
+    if (shortListings.length) problems.push({ key: null, tone: "gold", icon: "market", title: "Listed more than you can deliver", sub: `${shortListings.length} listing${shortListings.length === 1 ? "" : "s"}${hiddenShort ? ` (+${hiddenShort} hidden)` : ""}: sold or used in game, or listed by mistake. Fix them on Orders`, act: "Open Orders", to: "market", hint: "Your visible listings on warframe.market for more copies than you can deliver" });
     const statusError = mkt.statusError ?? mkt.status?.error;
     if (statusError) problems.push({ key: null, tone: "red", icon: "market", title: "warframe.market status", sub: statusError, act: "Open Orders", to: "market", hint: `Your status on warframe.market couldn't be set: ${statusError}` });
     const urgent = varzia.filter((v) => v.onlyHere > 0 || v.regalAya != null);
@@ -632,7 +635,7 @@
         <div class="presence"><Presence settings={settings.market} quiet tradesLeft={trades.left} resets={trades.resets} /></div>
         <div class="figs">
           <div title="Your visible listings on warframe.market: price × quantity, and how many{hiddenCount ? ` (${hiddenCount} hidden ones not counted)` : ''}"><P v={listed} /><span class="register">In {orders.length - hiddenCount} listing{orders.length - hiddenCount === 1 ? "" : "s"}</span></div>
-          {#if !console}<div title="Listed more than you hold: visible listings for more copies than you hold now (sold, or used in game). Fix them on Orders, or a buyer finds you can't deliver{hiddenShort ? `. ${hiddenShort} hidden listing${hiddenShort === 1 ? '' : 's'} too, which nobody can buy` : ''}"><b class="mark" class:amber={shortListings.length}>{shortListings.length}</b><span class="register">Overlisted</span></div>{/if}
+          {#if !console}<div title="Listed more than you can deliver: visible listings for more copies than you can hand over now (sold, or used in game). Fix them on Orders, or a buyer comes for nothing{hiddenShort ? `. ${hiddenShort} hidden listing${hiddenShort === 1 ? '' : 's'} too, which nobody can buy` : ''}"><b class="mark" class:amber={shortListings.length}>{shortListings.length}</b><span class="register">Overlisted</span></div>{/if}
           <div title="Platinum from what you sold today, from Sales: since your local midnight (Trades left counts from 00:00 UTC)"><P v={sold(dayStart)} /><span class="register">Sold today</span></div>
           <div title="Platinum from what you sold in the last 7 days"><P v={sold(now - 7 * DAY)} /><span class="register">Last 7 days</span></div>
           {#if !console && trades.limit != null}<div title="{tradesADay(trades.limit)}, each one counting whatever it carried (up to 6 items). {trades.used} since 00:00 UTC, from the game's log while MyOrbiter was reading it. Refreshes in {until(new Date(trades.resets).toISOString(), now)}"><b class="mark" class:amber={trades.left != null && trades.left <= 3}>{trades.left}<small class="dim">/{trades.limit}</small></b><span class="register">Trades left</span></div>{/if}
@@ -641,9 +644,9 @@
           <ul class="mini">
             {#each shortListings.slice(0, 3) as o (o.id)}
               {@const it = mkt.item(o.itemId)}
-              <li><Thumb file={model.imageOf(it?.name ?? "")} name={it?.name ?? ""} size={22} /><span>{it?.name ?? "?"}</span><span class="amber small" title="Listed more than you hold: sold in game, or used">! listed {o.quantity}, you hold {it ? (heldFor(model, it, o) ?? "?") : "?"}</span></li>
+              <li><Thumb file={model.imageOf(it?.name ?? "")} name={it?.name ?? ""} size={22} /><span>{it?.name ?? "?"}</span><span class="amber small" title="Listed more than you can deliver: sold in game, or used">! listed {o.quantity}, {it ? holdWords(usedOf(model, it), heldFor(model, it, o)) : "you hold ?"}</span></li>
             {/each}
-            {#if hiddenShort}<li class="dim small" title="Hidden listings for more than you hold: nobody can buy them, so they're not in the count above. Fix them on Orders">+{hiddenShort} hidden listing{hiddenShort === 1 ? "" : "s"} for more than you hold</li>{/if}
+            {#if hiddenShort}<li class="dim small" title="Hidden listings for more than you can deliver: nobody can buy them, so they're not in the count above. Fix them on Orders">+{hiddenShort} hidden listing{hiddenShort === 1 ? "" : "s"} for more than you can deliver</li>{/if}
           </ul>
         {/if}
         <div class="foot"><button class="link" onclick={() => go("sales")}>Sales log →</button></div>
@@ -878,7 +881,7 @@
             {#snippet body()}
               <Thumb file={b.image} size={26} name={b.name} />
               <span class="fn"><b class="mark">{b.name}</b>{#if b.points}<span class="dim small">+{b.points.toLocaleString("en")} mastery</span>{/if}</span>
-              <span class="when2">{b.ready ? "Ready" : until(new Date(b.readyAt).toISOString(), now)}</span>
+              <span class="when2">{b.ready ? "Claim it" : until(new Date(b.readyAt).toISOString(), now)}</span>
             {/snippet}
             <li class:done={b.ready}>{#if u}<button class="row" data-opens aria-label="{b.name}: details" onclick={() => details.open(u)}>{@render body()}</button>{:else}{@render body()}{/if}</li>
           {/each}
@@ -887,10 +890,10 @@
         <p class="dim small">{settings.game.masteryRank != null ? "Nothing building." : "Shows once TennoScope reads your inventory."}{#if setUpTennoscope} <button class="link" onclick={setUpTennoscope}>Set up TennoScope</button>{/if}</p>
       {/if}
       {#if buildable.length}
-        <div class="register sub" title="Everything you can make now, or nearly: built in the Foundry, or revived with Son for a captured infested companion">Every part in hand</div>
+        <div class="register sub" title="Everything you can make now, or nearly: built in the Foundry, or revived with Son for a captured infested companion">Every part in hand or building</div>
         <ul class="fb">
           {#each buildable.slice(0, 4) as r (r.unique)}
-            <li><button class="row" data-opens aria-label="{r.name}: details" onclick={() => details.open(r.unique)}><Thumb file={model.imageOf(r.name)} name={r.name} size={26} /><span class="fn"><b class="mark">{r.name}</b><span class="small" class:dim={r.buildTier !== "now"} class:good={r.buildTier === "now"} title={r.step ? r.acq.how : r.buildShort ? `Still to get before building: ${r.buildShort}` : undefined}>{r.revive ? "Captured: revive it with Son, in the Necralisk" : r.stepTag ? r.stepTag : r.buildTier === "now" ? "Build now: everything in hand" : r.buildTier === "hard" ? `Needs ${r.buildShort}` : r.buildTier === "farm" ? `Farm ${r.buildShort}` : "every part in hand"}</span></span><span class="pts"><GameIcon name="mastery" size={13} />{r.points.toLocaleString("en")}</span></button></li>
+            <li><button class="row" data-opens aria-label="{r.name}: details" onclick={() => details.open(r.unique)}><Thumb file={model.imageOf(r.name)} name={r.name} size={26} /><span class="fn"><b class="mark">{r.name}</b><span class="small" class:dim={r.buildTier !== "now"} class:good={r.buildTier === "now"} title={r.step || r.waiting?.length ? r.acq.how : r.buildShort ? `Still to get before building: ${r.buildShort}` : undefined}>{r.revive ? "Captured: revive it with Son, in the Necralisk" : r.stepTag ? r.stepTag : r.waiting?.length ? readyTag({ tier: null, short: [], waiting: r.waiting }, "card", undefined, now).label : r.buildTier === "now" ? "Build now: everything in hand" : r.buildTier === "hard" ? `Needs ${r.buildShort}` : r.buildTier === "farm" ? `Farm ${r.buildShort}` : "every part in hand"}</span></span><span class="pts"><GameIcon name="mastery" size={13} />{r.points.toLocaleString("en")}</span></button></li>
           {/each}
         </ul>
       {/if}

@@ -1858,7 +1858,7 @@
 },
 "Prisma Burst Laser": {
 "method": "baro",
-"how": "Comes automatically with the Prisma Shade sentinel, sold by Baro Ki'Teer when stocked (rotating) for 300,000 credits and 500 Ducats; the weapon can also be bought unranked from other players.",
+"how": "Comes automatically with the Prisma Shade sentinel, sold by Baro Ki'Teer when stocked (rotating) for 300,000 credits and 500 Ducats; an unranked one may be tradable by itself, but the wiki doesn't settle it: check in game before paying a player for one.",
 "difficulty": 3,
 "available": true,
 "tradable": true,

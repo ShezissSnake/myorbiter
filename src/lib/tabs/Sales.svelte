@@ -18,6 +18,7 @@
   import Icon from "../ui/Icon.svelte";
   import IconButton from "../ui/IconButton.svelte";
   import Chip from "../ui/Chip.svelte";
+  import { usedOf } from "../core/usedCopy";
   import { heldFor, keepMedian, knownName, monthVsMedian, noMedianWhy, overListed, saleMarket, UNDER_MEDIAN as UNDER } from "../core/market";
   import { isVeiledRiven, tradedName } from "../core/tradedName";
   import { exportFile, market as wfm } from "../backend";
@@ -225,7 +226,7 @@
   const vsTitle = $derived(`What your sales of the last 30 × 24 hours made against the daily price when each sold (what things sold for, or what sellers ask when few sold; today's where none was kept): a relic's at its refinement, a mod's or arcane's unranked or at its maximum rank, a sculpture's with no stars in.${vs.without ? ` ${vs.without} sale${vs.without === 1 ? " has no such price and is" : "s have no such price and are"} left out.` : ""}`);
   // What sold three or more copies in the last 30 × 24 hours: worth keeping listed, and listing more of.
   /** Listings for more than you hold now: Orders asks "Sold?" under each, and a Yes logs the sale here. */
-  const over = $derived.by(whileShown("sales", () => overListed(mkt.orders, (o) => { const it = mkt.item(o.itemId); return it ? heldFor(model, it, o) : null; })));
+  const over = $derived.by(whileShown("sales", () => overListed(mkt.orders, (o) => { const it = mkt.item(o.itemId); return it && !usedOf(model, it)?.used ? heldFor(model, it, o) : null; })));
   const maybeSold = $derived(over.shown.length + over.hidden.length);
   const OFTEN = 3;
   const fast = $derived(new Set([...month.reduce((m, s) => { const item = tradedName(s.item, s.rank); return m.set(item, (m.get(item) ?? 0) + s.quantity); }, new Map<string, number>())].filter(([, n]) => n >= OFTEN).map(([k]) => k)));

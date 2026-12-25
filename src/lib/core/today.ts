@@ -2,6 +2,7 @@
 // Circuit's warframes and Incarnon adapters, Teshin's Steel Path offer, Nightwave, the Sortie and
 // the Archon Hunt; and the week's Archimedeas, 1999 Calendar season and Descendia.
 import type { Model } from "./model";
+import { onlyInFoundry } from "./views";
 import { INCARNON, type GearCopy } from "./notNeeded";
 import type { Live } from "./types";
 
@@ -101,22 +102,24 @@ export function today(m: Model, live: Live, now = Date.now(), gear: GearCopy[] |
           const it = byName.get(name);
           const mastered = !!it && m.isMastered(it.unique);
           const has = !!it && m.owned(it.unique) > 0;
-          return { name, wanted: !mastered && !has, note: mastered ? "mastered" : has ? "you have it" : "not mastered", image: m.imageOf(name) };
+          return { name, wanted: !mastered && !has, note: mastered ? "mastered" : has ? (onlyInFoundry(m, it.unique) ? "in your Foundry" : "you have it") : "not mastered", image: m.imageOf(name) };
         }),
         incarnons: hard.map((name) => {
           const installed = genesisVariants(name).find((v) => installedOn.has(byName.get(v)?.unique ?? ""));
           const adapter = held(`${name} Incarnon Genesis`) > 0;
           // Held now: a weapon you mastered and sold would have to be built again first.
           const weapon = genesisVariants(name).some(owns);
+          // Every copy still in the Foundry: a Genesis goes on once it is claimed.
+          const building = weapon && !genesisVariants(name).some((v) => owns(v) && !onlyInFoundry(m, byName.get(v)!.unique));
           const sold = !weapon && genesisVariants(name).some(mastered);
           // Once a Genesis is installed the adapter is no longer held, so with no read of each copy
           // (an unpatched TennoScope) a weapon you hold may already have it: not a pick to take.
-          const unseen = gear == null && weapon && !adapter;
+          const unseen = gear == null && weapon && !building && !adapter;
           return {
             name,
             wanted: weapon && !adapter && !installed && !unseen,
             unseen,
-            note: installed ? `installed on ${installed}` : adapter ? "adapter in hand" : unseen ? "you have the weapon; MyOrbiter can't see installed Incarnons yet" : weapon ? "you have the weapon" : sold ? "mastered, but you don't have it now" : "no weapon for it",
+            note: installed ? `installed on ${installed}` : adapter ? "adapter in hand" : unseen ? "you have the weapon; MyOrbiter can't see installed Incarnons yet" : building ? "the weapon is in your Foundry" : weapon ? "you have the weapon" : sold ? "mastered, but you don't have it now" : "no weapon for it",
             image: m.imageOf(`${name} Incarnon Genesis`) ?? m.imageOf(name),
           };
         }),
@@ -149,7 +152,7 @@ export function today(m: Model, live: Live, now = Date.now(), gear: GearCopy[] |
 
   const d = live.darvo;
   const darvoItem = d ? (d.uniqueName ? m.catalogByUnique.get(d.uniqueName.replace("/StoreItems/", "/")) : undefined) ?? (byName.has(d.item) ? m.catalogByUnique.get(byName.get(d.item)!.unique) : undefined) : undefined;
-  const darvoNote = darvoItem?.masterable ? (m.isMastered(darvoItem.uniqueName) ? "mastered" : m.owned(darvoItem.uniqueName) > 0 ? "you have it" : "not mastered") : null;
+  const darvoNote = darvoItem?.masterable ? (m.isMastered(darvoItem.uniqueName) ? "mastered" : onlyInFoundry(m, darvoItem.uniqueName) ? "in your Foundry" : m.owned(darvoItem.uniqueName) > 0 ? "you have it" : "not mastered") : null;
   const darvo = d
     ? {
         item: d.item,

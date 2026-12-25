@@ -95,6 +95,24 @@ test("on Mastery, something to level is in your arsenal, built and waiting in th
   assert.deepEqual(levelStage(m, "/W/Nidus", new Map(), NOW), { stage: "building", readyAt: null }, "no time from TennoScope: still building");
 });
 
+test("the Circuit says a frame or weapon is in the Foundry, not that it is held", () => {
+  const bp = (u: string) => [{ uniqueName: `${u}Blueprint`, name: "Blueprint" }];
+  const catalog = [item("/W/Mag", "Mag", "Warframes", { components: bp("/W/Mag") }), item("/P/Braton", "Braton", "Primary", { components: bp("/P/Braton") })];
+  const live = { fissures: null, resurgence: null, resurgenceExpiry: null, duviriCycle: { choices: [{ category: "normal", choices: ["Mag"] }, { category: "hard", choices: ["Braton"] }] } } as unknown as Live;
+  const circuit = (held: InventoryRow[], gear: [] | null = null) => today(buildModel(bundle(held, catalog), undefined, { "/W/MagBlueprint": 1, "/P/BratonBlueprint": 1 }), live, NOW, gear).circuit!;
+  const only = circuit([]);
+  assert.deepEqual(only.frames.map((f) => [f.wanted, f.note]), [[false, "in your Foundry"]]);
+  // Nothing can be installed on a copy not claimed yet, so its Genesis is a pick to take even with no read of the gear.
+  assert.deepEqual(only.incarnons.map((f) => [f.wanted, f.unseen, f.note]), [[true, false, "the weapon is in your Foundry"]]);
+  // One in hand beside it: as before.
+  const held = [inv("/W/Mag", "Mag", "warframe", 1), inv("/P/Braton", "Braton", "weapon", 1)];
+  assert.equal(circuit(held).frames[0].note, "you have it");
+  assert.deepEqual(circuit(held).incarnons.map((f) => [f.wanted, f.unseen]), [[false, true]]);
+  assert.equal(circuit(held, []).incarnons[0].note, "you have the weapon");
+  // The adapter already in hand: nothing to pick, wherever the weapon is.
+  assert.deepEqual(circuit([inv("/X/BratonG", "Braton Incarnon Genesis", "misc", 1)]).incarnons.map((f) => [f.wanted, f.note]), [[false, "adapter in hand"]]);
+});
+
 test("an Incarnon Genesis already installed on a copy (feature bit 512) means no adapter is needed", () => {
   const catalog = [item("/P/Braton", "Braton", "Primary"), item("/P/BratonPrime", "Braton Prime", "Primary"), item("/P/Lato", "Lato", "Secondary")];
   const m = buildModel(bundle([inv("/P/BratonPrime", "Braton Prime", "weapon", 1), inv("/P/Lato", "Lato", "weapon", 1)], catalog));

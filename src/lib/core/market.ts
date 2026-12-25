@@ -15,6 +15,7 @@ import { baitProof, drifted } from "./drift";
 import { copiesInCommon, mayBeSale, sameVariant, type TradedLine } from "./sameSale";
 import { isVeiledRiven, tradedName } from "./tradedName";
 import { dailyPricesTooOld } from "./timers";
+import { usedOf } from "./usedCopy";
 
 export interface MarketItem {
   id: string;
@@ -522,7 +523,8 @@ export function craftVariantOf(idx: MarketIndex, unique: string): { item: Market
 const REFINEMENT_SUBTYPE: Record<string, string> = { Bronze: "intact", Silver: "exceptional", Gold: "flawless", Platinum: "radiant" };
 
 /**
- * How many of what a listing sells you hold: same rank (for ranked items) and same variant.
+ * How many of what a listing sells you hold: same rank (for ranked items) and same variant, and of
+ * a weapon traded whole (a Prisma) only the copies that may be never used (usedCopy.ts).
  * Null when MyOrbiter can't tell (an item TennoScope doesn't track, a set whose parts it doesn't
  * know, a kind the last read looks to have missed): callers leave such a listing alone rather
  * than treat it as "you hold none".
@@ -544,13 +546,15 @@ export function countHeld(m: Model, item: MarketItem, o: { rank: number | null; 
   if (hasStars(o)) return null;
   const held = holdings(m, item);
   if (!held) return null;
-  return held
+  const count = held
     .filter((h) => (item.maxRank == null || (h.rank ?? 0) === (o.rank ?? 0)) && (h.subtype ?? def) === (o.subtype ?? def))
     .reduce((n, h) => n + h.count, 0);
+  // A weapon traded whole is traded only while never used: a copy surely used can't be handed over.
+  return Math.max(0, count - (usedOf(m, item)?.used ?? 0));
 }
 
 /**
- * Listings for more than you hold now (as of the last inventory read): sold or used in game. Split
+ * Listings for more than you can deliver now (as of the last inventory read): sold or used in game. Split
  * as every page counts them: `shown`, which a buyer can find and be let down by (Home, the sidebar's
  * badge, Orders' figure), and `hidden`, which nobody can buy but still ask "Sold?" on Orders. A
  * listing whose holding can't be told (`held` gives null) is neither, nor is a buy order.

@@ -11,6 +11,7 @@ import { ANTIVIRUS_MOD, arcaneRowFor, arcaneRows, copiesForRank, countsForListin
 import { allOn, CATEGORY_WORD, LICH_FAMILIES, minimumFor, rulesV2, SPARE_CATEGORIES, type MinByCategory, type ModFamily, type PlanRules, type ResourceFamily, type SpareCategory, type SparesRules } from "./sparesRules";
 import { baseId, gearSetParts } from "./model";
 import { readDoubt } from "./readKinds";
+import { usedOf } from "./usedCopy";
 import { packValues, spareArcanes, vosforWorth } from "./vosfor";
 import { legendaryArcaneShort, LEGENDARY_ARCANE_MR, RIVEN_MR, rivenShort, SAME_ITEM_LIMIT } from "./tradeRules";
 
@@ -237,6 +238,9 @@ export const NEVER_WHY = "On your never-sell list (Sell spares): Sell again puts
 function rankHold(short: string | null, need: number, rule: string): Pick<SellTarget, "hold" | "rule" | "ruleText"> {
   return short ? { hold: { why: `${short.charAt(0).toUpperCase()}${short.slice(1)}: kept until then`, takeDown: false }, rule, ruleText: `Mastery Rank ${need}` } : {};
 }
+/** Why every complete set can go, or that one is kept. One still in the Foundry isn't called built. */
+const setWhy = (s: { mastered: boolean; ownedBuilt: boolean; inFoundry?: boolean }): string =>
+  s.mastered || s.ownedBuilt ? `${s.mastered ? "Mastered" : s.inFoundry ? "In your Foundry" : "Built"}: every complete set can go` : "A spare set: one is kept to build and master";
 const plural =(n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
 /**
@@ -264,7 +268,7 @@ export function sellTargets(m: Model, rules: PlanRules, advice: DucatOptions, in
           unique: null,
           rank: null,
           quantity: s.sellable,
-          why: s.mastered || s.ownedBuilt ? `${s.mastered ? "Mastered" : "Built"}: every complete set can go` : "A spare set: one is kept to build and master",
+          why: setWhy(s),
           rule: "prime.set",
           ruleText: "Spare set",
         };
@@ -291,7 +295,7 @@ export function sellTargets(m: Model, rules: PlanRules, advice: DucatOptions, in
           continue;
         }
         const build = p.keep - p.forSet;
-        let why = build ? `${p.quantity} held, ${build} kept to build ${p.parentName}` : `${p.quantity} held, ${p.parentName} ${p.parentMastered ? "mastered" : "built"}`;
+        let why = build ? `${p.quantity} held, ${build} kept to build ${p.parentName}` : `${p.quantity} held, ${p.parentName} ${p.parentMastered ? "mastered" : p.parentInFoundry ? "in your Foundry" : "built"}`;
         if (p.saving) why = `${why}, ${savedLine(p.forSet, p.saving)}`;
         const part: SellTarget = { kind: "part", cat: "prime", name: p.name, unique: null, rank: null, quantity: n, why: keepN > p.keep ? `${why}, ${keepN} kept in all` : why, rule: keepN ? "prime.keep" : "prime.part", ruleText: keepN ? `Keep ${keepN}` : "Spare part" };
         // Better sold for ducats: kept for ducats, and a listing of yours for it comes down. Not worth a
@@ -316,7 +320,7 @@ export function sellTargets(m: Model, rules: PlanRules, advice: DucatOptions, in
         unique: null,
         rank: null,
         quantity: s.sellable,
-        why: s.mastered || s.ownedBuilt ? `${s.mastered ? "Mastered" : "Built"}: every complete set can go` : "A spare set: one is kept to build and master",
+        why: setWhy(s),
         rule: "gear.set",
         ruleText: "Spare set",
         ...(setWithoutBlueprint(m, s.unique) ? noBlueprint("gear") : {}),
@@ -1096,6 +1100,9 @@ export function bulkPlan(c: BulkContext, rules: PlanRules, targets: SellTarget[]
       leaveUnread(kind, it, o, unread, where);
       continue;
     }
+    // A weapon traded whole, still held but used: told on Orders, not taken for sold here.
+    const gear = usedOf(c.model, it);
+    if (gear?.used && o.quantity <= gear.held) continue;
     const held = heldFor(c.model, it, o);
     // null: MyOrbiter can't count it (a set it doesn't know the parts of, a renamed mod): leave it.
     if (held == null) continue;

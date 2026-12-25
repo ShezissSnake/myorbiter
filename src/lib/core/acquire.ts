@@ -5,6 +5,7 @@
 import research from "../data/acquisition.json";
 import dojoLabs from "../data/dojo.json";
 import type { Model } from "./model";
+import { waitingLine, type BuildTier } from "./buildPlan";
 import { familyOf } from "./modular";
 import type { CatalogItem, Component } from "./types";
 
@@ -304,6 +305,8 @@ const isPart = (c: Component) => /\/Recipes\//.test(c.uniqueName) || /Blueprint$
 export interface AcquireContext {
   isPrime: boolean;
   owned: boolean;
+  /** Owned, but every copy is still in the Foundry. */
+  inFoundry?: boolean;
   /** Prime parts that drop from relics (0: not a relic prime, like Excalibur Prime). */
   partsTotal: number;
   /** Founders' items and the like: no way to get it. */
@@ -321,13 +324,19 @@ export interface AcquireContext {
   held?: string[];
   toGet?: string[];
   /** Every part in hand: what building still takes (buildPlan.ts), when the recipes are known. */
-  build?: { tier: "now" | "farm" | "hard" | "parts"; short: string } | null;
+  build?: { tier: BuildTier; short: string } | null;
+  /** Every part in hand or in the Foundry: the ones to claim there first. */
+  waiting?: { label: string }[];
 }
 
 /** Every part in hand: as easy as the resources still short make it. */
 function buildAcquisition(ctx: AcquireContext): Pick<Acquisition, "method" | "difficulty" | "how" | "icon" | "available"> {
   const b = ctx.build;
   const base = { method: "build" as const, icon: "foundry", available: true };
+  if (ctx.waiting?.length) {
+    const also = b?.tier === "farm" ? ` Still to farm before building: ${b.short}.` : b?.tier === "hard" ? ` Building also needs ${b.short}, from an open world or an event.` : "";
+    return { ...base, difficulty: b?.tier === "farm" ? 2 : b?.tier === "hard" ? 4 : 1, how: `Nothing left to get, but ${waitingLine(ctx.waiting)}.${also}` };
+  }
   if (b?.tier === "farm") return { ...base, difficulty: 2, how: `You have every part. Still to farm before building: ${b.short}.` };
   if (b?.tier === "hard") return { ...base, difficulty: 4, how: `You have every part, but building needs ${b.short}, from an open world or an event.` };
   return { ...base, difficulty: 1, how: b?.tier === "now" ? "You have every part and resource: build it in the Foundry." : "You have every part: build it in the Foundry." };
@@ -337,7 +346,7 @@ const memo = new WeakMap<Model, Map<string, Acquisition>>();
 
 export function acquisition(m: Model, item: CatalogItem, ctx: AcquireContext): Acquisition {
   if (ctx.owned) {
-    return { method: "level", difficulty: 0, how: "You have it: take it to max rank.", icon: "mastery", available: true, tradable: false, researched: false, wiki: item.wikiaUrl ?? null };
+    return { method: "level", difficulty: 0, how: ctx.inFoundry ? "In your Foundry: claim it once it's built, then take it to max rank." : "You have it: take it to max rank.", icon: "mastery", available: true, tradable: false, researched: false, wiki: item.wikiaUrl ?? null };
   }
   if (ctx.unobtainable) {
     return { method: "other", difficulty: 5, how: "Not obtainable any more.", icon: null, available: false, tradable: false, researched: false, wiki: item.wikiaUrl ?? null };
@@ -490,7 +499,7 @@ function fromDropData(m: Model, item: CatalogItem, seen: Set<string>): Acquisiti
     const r = RESEARCH[sub.name];
     const d = r ? r.difficulty : fromDropData(m, sub, seen).difficulty;
     worst = Math.max(worst, d);
-    needs.push(`${(c.itemCount ?? 1) > 1 ? `${c.itemCount}× ` : ""}${sub.name}${m.owned(sub.uniqueName) > 0 ? " (you have one)" : ""}`);
+    needs.push(`${(c.itemCount ?? 1) > 1 ? `${c.itemCount}× ` : ""}${sub.name}${m.owned(sub.uniqueName) - m.building(sub.uniqueName) > 0 ? " (you have one)" : m.building(sub.uniqueName) > 0 ? " (one is in your Foundry)" : ""}`);
   }
   if (notable.some((c) => RARE.has(c.name)) && worst < 2) worst = 2;
   if (notable.some((c) => !STAR_CHART.has(c.name)) && worst < 3) worst = 3;

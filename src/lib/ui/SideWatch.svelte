@@ -135,7 +135,7 @@
         <div class="hmark"><h3 class="register"><Icon name="bell" size={11} /> Alerts</h3><HelpMark part="watching.alerts" /></div>
         {#if alertsNote}<p class="dim small">{alertsNote}</p>{/if}
         <ul class="cards">
-          {#if shortListings.length}<li class="card era-wash" style:--tint="var(--gold)"><GameIcon name="market" size={20} /><span class="tx wrap"><button class="link" onclick={() => go("market")} title="Visible listings on warframe.market for more copies than you hold now">Listed more than you hold: {shortListings.length} listing{shortListings.length === 1 ? "" : "s"}</button><span class="dim small">Sold, or fix them on Orders</span></span></li>{/if}
+          {#if shortListings.length}<li class="card era-wash" style:--tint="var(--gold)"><GameIcon name="market" size={20} /><span class="tx wrap"><button class="link" onclick={() => go("market")} title="Visible listings on warframe.market for more copies than you can deliver now">Listed more than you can deliver: {shortListings.length} listing{shortListings.length === 1 ? "" : "s"}</button><span class="dim small">Sold or used: fix them on Orders</span></span></li>{/if}
           {#each watched as w (w.fissure.id)}{@render fissureCard(w.fissure)}{/each}
           {#each world.mastery as a (a.key)}<li class="card era-wash" style:--tint="var(--verdigris)" title="Mastery you're missing"><GameIcon name="mastery" size={20} /><span class="tx"><b>{a.reward}</b><span class="dim small">{a.node} · {describeHelp(a.reward, a.help!)}</span></span><span class="t">{left(a.expiry)}</span></li>{/each}
           {#each world.rare as a (a.key)}<li class="card era-wash" style:--tint="var(--gold)" title="A rare reward"><GameIcon name="sortie" size={20} /><span class="tx"><b>{a.reward}</b><span class="dim small where"><span class="loc">{a.mission} · {place(a.node).node}</span>{#if a.faction}<span class="dot"><Foe enemy={a.faction} size={12} name={false} /></span>{/if}</span></span><span class="t">{left(a.expiry)}</span></li>{/each}
@@ -193,7 +193,7 @@
       <section>
         <div class="hmark"><h3 class="register"><GameIcon name="foundry" size={13} /> Foundry</h3><HelpMark part="watching.foundry" /></div>
         {#if !builds.length}<p class="dim small">Nothing building.</p>{/if}
-        <ul class="cards">{#each builds as b (b.key)}<li class="card" class:era-wash={b.ready} style:--tint={b.ready ? "var(--verdigris)" : null}><Thumb file={b.image} name={b.name} size={26} /><span class="tx"><b>{b.name}</b>{#if b.points}<span class="dim small">{b.points.toLocaleString()} mastery</span>{/if}</span><span class="t" class:ready={b.ready}>{b.ready ? "Ready" : left(new Date(b.readyAt).toISOString())}</span></li>{/each}</ul>
+        <ul class="cards">{#each builds as b (b.key)}<li class="card" class:era-wash={b.ready} style:--tint={b.ready ? "var(--verdigris)" : null}><Thumb file={b.image} name={b.name} size={26} /><span class="tx"><b>{b.name}</b>{#if b.points}<span class="dim small">{b.points.toLocaleString()} mastery</span>{/if}</span><span class="t" class:ready={b.ready}>{b.ready ? "Claim it" : left(new Date(b.readyAt).toISOString())}</span></li>{/each}</ul>
       </section>
     {:else if on(k) && k === "bounties" && boards.length}
       <section>

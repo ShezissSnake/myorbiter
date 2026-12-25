@@ -10,12 +10,13 @@
 // (two Broncos for the Akbronco); one with its Incarnon Genesis installed when the better one
 // has none; one you chose to keep. Versions side by side (a Prime and a Vandal, a Prime and an
 // Umbra) aren't straight upgrades of each other: neither is offered.
-import { gearKindOf, usesReactor } from "./builds/gear";
 import { familyOf as modularFamily } from "./modular";
 import type { EmptyWhy } from "./emptyWhy";
 import type { Model } from "./model";
-import { neverUsed, soldAlone, tradedBuilt } from "./usedCopy";
+import { doublerOf, FEATURE, neverUsed, soldAlone, tradedBuilt } from "./usedCopy";
 import { lowerIn } from "./versionStats";
+
+export { FEATURE };
 
 /**
  * One copy of a weapon, frame or companion, as the patched TennoScope read it from the game. Every
@@ -44,24 +45,6 @@ export interface GearCopy {
   /** A Kuva, Tenet or Coda weapon's bonus element: [the game's tag ("InnateHeatDamage"…), its value as the game stores it]. `bonusElement` (adversary.ts) names it. */
   bonus?: [string, number][];
 }
-
-/**
- * The game's feature bits on a copy (`Features`). As the SpaceNinjaServer emulator sets them
- * (`eEquipmentFeatures`, and in its upgrades handler which item sets which): the catalyst or
- * reactor, the Exilus Adapter, the gravimag (`HeavyWeaponCatalyst`, arch-guns), gilding, an
- * arcane adapter (`Weapon…ArcaneUnlocker`: the first slot 32, the second 64), an Incarnon Genesis
- * and the Valence Adapter. Not yet checked against a live account's inventory.
- */
-export const FEATURE = {
-  DOUBLED: 1,
-  EXILUS: 2,
-  GRAVIMAG: 4,
-  GILDED: 8,
-  ARCANE_SLOT: 32,
-  SECOND_ARCANE_SLOT: 64,
-  INCARNON: 512,
-  VALENCE_SWAP: 1024,
-} as const;
 
 /**
  * The game's polarity codes by the catalog's names (WFCD's config/polarities.json, lower-cased the
@@ -258,8 +241,7 @@ export function notNeeded(m: Model, gear: GearCopy[] | null, keep: ReadonlySet<s
     let credits = extra;
     let only: string | null = null;
     const cat = m.catalogByUnique.get(u)!;
-    const kind = gearKindOf(cat);
-    const doubler = kind && usesReactor(kind) ? "Orokin Reactor" : "Orokin Catalyst";
+    const doubler = doublerOf(cat);
     if (tradedBuilt(cat)) {
       const unused = mine.filter((c) => neverUsed(c) === true).length;
       const unknown = mine.filter((c) => neverUsed(c) === null).length + Math.max(0, h.qty - mine.length);

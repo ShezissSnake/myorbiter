@@ -9,6 +9,7 @@ import { countHeld, type MarketItem } from "./market";
 import { readDoubt } from "./readKinds";
 import { PLEXUS, baseId, heldCount, type Model } from "./model";
 import type { CatalogItem } from "./types";
+import { unreadLine, untoldLine, usedOf, usedWhy } from "./usedCopy";
 import { legendaryArcaneShort, rivenShort } from "./tradeRules";
 
 /** The refusal for something on the never-sell list, after "Didn't list Khra R0: ". */
@@ -133,6 +134,8 @@ export interface SpareNow {
   spare: number;
   /** What your other listings took of the same copies, in words ("2 inside your Bronco Prime Set listing"); null when nothing. */
   across: string | null;
+  /** Copies of a weapon traded whole that were used, which the game doesn't trade: said so (usedWhy). */
+  used?: string;
   /** When the keep rules leave none at all: what's kept, in a short sentence. Null otherwise. */
   kept: string | null;
   /** A saved build uses some of the free copies: how many go before those, and what to say past that. */
@@ -224,6 +227,8 @@ export function spareNow(c: SpareContext, item: MarketItem, rank: number | null,
     if (unplaced) return { free: 0, same, spare: 0, across: null, kept: unplaced };
     if (held == null) return null;
     const spare = Math.max(0, held - (keepsLast(m, item) ? 1 : 0));
+    const u = usedOf(m, item);
+    if (u?.used) return { free: Math.max(0, spare - same), same, spare, across: null, used: usedWhy(u), kept: spare ? null : usedWhy(u) };
     return { free: Math.max(0, spare - same), same, spare, across: null, kept: held > 0 && !spare ? UNKNOWN_KEPT : null };
   }
   const { free, across } = freeToList(c, kind, item, rank, proven, same, listed.filter((o) => !sameKey(o)));
@@ -249,11 +254,13 @@ export const SET_NO_RULE_COUNTED_WARNING = "The count of sets you can spare keep
  * last check lets them go: a set no keep rule counts, one counted without its blueprint, or
  * every copy counted as spare of a Prime part it can't place; and for copies of a mod a saved build
  * uses, which build. `quantity`: the copies typed; `now`: spareNow's
- * count. Null when there is nothing to say, or no inventory read (keepUnchecked has its own line).
+ * count. Null when there is nothing to say; with no inventory read (keepUnchecked has its own line),
+ * only what is true of any copy of gear traded whole (unreadLine).
  */
 export function cantTellLine(c: SpareContext, item: MarketItem, quantity: number, now: Pick<SpareNow, "free" | "build"> | null): string | null {
   const m = c.model;
-  if (noInventoryRead(m) || !(quantity > 0)) return null;
+  if (!(quantity > 0)) return null;
+  if (noInventoryRead(m)) return unreadLine(m, item);
   if (now?.build && quantity > now.build.free) return now.build.line;
   if (item.tags?.includes("set") && !item.tags.includes("mod")) {
     // None left to list: the last check refuses it, and says why.
@@ -261,6 +268,8 @@ export function cantTellLine(c: SpareContext, item: MarketItem, quantity: number
     if (kindOfItem(m, item) !== "set" || !provenSpare(c, "set", item, null, null, true)) return now ? SET_NO_RULE_COUNTED_WARNING : SET_NO_RULE_WARNING;
     return item.gameRef && setWithoutBlueprint(m, item.gameRef) ? SET_NO_BLUEPRINT_WARNING : null;
   }
+  const u = usedOf(m, item);
+  if (u) return now && now.free <= 0 ? null : untoldLine(u, quantity, now?.free ?? 0);
   return now && quantity === now.free && unplacedPart(c, item) ? "MyOrbiter can't place this Prime item, so it can't count the copies kept to build it. This lists every copy counted as spare: keep one back if you still want to build it." : null;
 }
 
@@ -269,17 +278,17 @@ export function cantTellLine(c: SpareContext, item: MarketItem, quantity: number
  * (offersMore), which asks first with it. `now`: spareNow's count without that listing. Null too for
  * more copies than can go: the last check refuses them and says why. It can still refuse a change
  * asked about here for another reason (never sold, or under its minimum). The row shows no count of
- * sets, so the words speak of none.
+ * sets, so the words speak of none. Null as well with no inventory read: the change goes as asked.
  */
 export function raiseLine(c: SpareContext, item: MarketItem, quantity: number, now: Pick<SpareNow, "free" | "build"> | null): string | null {
-  if (now && quantity > now.free) return null;
+  if (noInventoryRead(c.model) || (now && quantity > now.free)) return null;
   const line = cantTellLine(c, item, quantity, now);
   if (line === SET_NO_BLUEPRINT_WARNING) return SET_NO_BLUEPRINT_RAISE_WARNING;
   return line === SET_NO_RULE_COUNTED_WARNING ? SET_NO_RULE_WARNING : line;
 }
 
 /** What the listing form says of spareNow: the copies free to go up, those listed already, what other listings took. */
-export type FormSpare = Pick<SpareNow, "free" | "same" | "across">;
+export type FormSpare = Pick<SpareNow, "free" | "same" | "across" | "used">;
 
 /**
  * How many the listing form lets go: what you can spare, less your listing when adding to it, and
@@ -298,7 +307,7 @@ export function spareLine(available: number, why: string | null, merging: boolea
 /** The form's warning when it asks for more than `room`: what holds the other copies, said truly. */
 export function tooManyLine(x: { available: number; room: number; quantity: number; merging: boolean; existingQty: number | null; now: FormSpare | null }): string {
   if (x.merging && x.existingQty != null) return `You can spare ${x.available} and ${x.existingQty} are listed already, so ${x.room} more at most.`;
-  const rest = x.now?.across ? `the rest are kept back for you or offered already (${x.now.across})` : "the rest are copies MyOrbiter keeps back for you";
+  const rest = x.now?.used ? x.now.used : x.now?.across ? `the rest are kept back for you or offered already (${x.now.across})` : "the rest are copies MyOrbiter keeps back for you";
   const listed = x.now?.same ?? 0;
   if (!listed) return `That's more than the ${x.room} you can spare; ${rest}.`;
   const head = `That's more than the ${x.room} that can go up: ${listed} of the ${x.available} you can spare ${listed === 1 ? "is" : "are"} on your listings already`;
@@ -398,7 +407,8 @@ export function guardListing(c: GuardContext, r: GuardRequest): GuardResult {
   const stale = trust.ok ? "" : ` (${trust.why})`;
   if (!kind || !proven) {
     if (!r.manual) return refuse("MyOrbiter has no keep rule to count it by");
-    if (held != null && r.quantity + elsewhere > held) return short(`you hold ${held}${elsewhere ? `, ${elsewhere} already listed` : ""}`);
+    const u = usedOf(m, r.item);
+    if (held != null && r.quantity + elsewhere > held) return short(`${u?.used ? usedWhy(u) : `you hold ${held}`}${elsewhere ? `, ${elsewhere} already listed` : ""}`);
     const unplaced = held != null ? unplacedWhy(m, r.item) : null;
     if (unplaced) return refuse(unplaced);
     if (held != null && r.quantity + elsewhere >= held && keepsLast(m, r.item)) return refuse(`${UNKNOWN_KEPT} (${held} held${elsewhere ? `, ${elsewhere} already listed` : ""})`);
