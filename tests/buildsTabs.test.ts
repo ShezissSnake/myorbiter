@@ -4,7 +4,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { buildStatus, buildTabs, buildTitle, fewTabs, openTab, SITES_TAB, tabStatus, type BuildTab, type Shown } from "../src/lib/core/buildsPage";
+import { buildStatus, buildTabs, buildTitle, fewTabs, openTab, SITES_TAB, sitesWord, tabStatus, type BuildTab, type Shown } from "../src/lib/core/buildsPage";
 import type { Build, Tier, TierResult } from "../src/lib/core/builds";
 
 const NOX = { url: "https://noxsframe.com/b/1", site: "Nox's Frame" };
@@ -76,6 +76,16 @@ test("a build's name on its tab is the one on its card", () => {
   assert.equal(buildTitle(b("a", { source: "orbiter" })), "MyOrbiter's suggestion");
 });
 
+test("the other sites' tab says how many older builds are hidden, also when a site didn't answer", () => {
+  const w = (x: Partial<Parameters<typeof sitesWord>[0]> = {}) => sitesWord({ reading: false, failed: null, hidden: 0, nox: true, ...x });
+  assert.equal(w({ hidden: 2, failed: "Nox's Frame" }), "2 older hidden, Nox's Frame didn't answer");
+  assert.equal(w({ hidden: 2 }), "2 older hidden");
+  assert.equal(w({ failed: "Nox's Frame" }), "Nox's Frame didn't answer");
+  assert.equal(w({ reading: true, hidden: 2 }), "reading…", "the count isn't known yet");
+  assert.equal(w(), "Overframe, Nox's Frame");
+  assert.equal(w({ nox: false }), "Overframe");
+});
+
 const page = readFileSync(new URL("../src/lib/tabs/Builds.svelte", import.meta.url), "utf8");
 
 test("the age setting is in the part for other sites, and saving an Overframe link opens no build", () => {
@@ -83,4 +93,10 @@ test("the age setting is in the part for other sites, and saving an Overframe li
   assert.ok(page.includes('class="sites"') && sites.includes('class="age"'));
   assert.ok(!page.slice(0, page.indexOf('class="sites"')).includes('class="age"'));
   assert.match(page.slice(page.indexOf("  function keep("), page.indexOf("  const later")), /isOverframe\(b\) \? SITES_TAB : b\.id/);
+});
+
+test("the page's tabs hold every saved build whatever its age, and opening one shows no other old ones", () => {
+  assert.match(page, /arrange\(savedAll, site, suggested, tierFor\)/);
+  assert.doesNotMatch(page, /filterByAge\(savedAll/);
+  assert.match(page.slice(page.indexOf("  function unhide("), page.indexOf("  function bring(")), /!savedAll\.some\(\(x\) => x\.id === b\.id\)/);
 });

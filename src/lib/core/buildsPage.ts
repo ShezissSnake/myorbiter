@@ -25,8 +25,6 @@ export const TIERS: Tier[] = ["low", "medium", "high"];
  * capacity); its reasons show under each build as the capacity side of it.
  */
 export const TIER_NAME: Record<Tier, string> = { low: "New player", medium: "Intermediate", high: "Veteran" };
-/** A few words under the tab. */
-export const TIER_MEANS: Record<Tier, string> = { low: "Basic mods", medium: "Catalyst and Forma", high: "Everything" };
 /** The tab's tooltip: what the tier allows. */
 export const TIER_TIP: Record<Tier, string> = {
   low: "New player: basic mods only. No Orokin Catalyst or Reactor, no Forma, no Archon shards, no arcanes.",
@@ -441,6 +439,14 @@ export function arrange(saved: readonly Build[], site: readonly Build[], suggest
 /** The last tab: the builds other sites list for the item, and how old they may be. */
 export const SITES_TAB = "From other sites";
 
+/** What the other sites' tab says: a read under way, builds hidden for their age (said also when a read failed), a read that failed, else the sites. */
+export function sitesWord(s: { reading: boolean; failed: string | null; hidden: number; nox: boolean }): string {
+  if (s.reading) return "reading…";
+  const words = [s.hidden ? `${s.hidden} older hidden` : "", s.failed ? `${s.failed} didn't answer` : ""].filter(Boolean);
+  if (words.length) return words.join(", ");
+  return s.nox ? "Overframe, Nox's Frame" : "Overframe";
+}
+
 /** What a build is called: its own title, else where it is from. A saved suggestion's leaves out whose it is, said beside it. */
 export function buildTitle(b: Pick<Build, "source" | "title">): string {
   if (b.source === "orbiter") return b.title?.replace(/^(?:MyO|o)rbiter's suggestion \((.*)\)$/, "$1") ?? "MyOrbiter's suggestion";
@@ -508,22 +514,22 @@ export function copyTier(c: { f: number; p?: number | null; shards?: readonly un
 
 /**
  * The saved build an item's page opens on, and the kind it is built as (a kitgun chamber has two): a
- * favourite first, else the newest, of those the page shows (no Overframe link, none hidden for its
- * age). Null: none saved.
+ * favourite first, else the newest, whatever its age, of those the page shows (no Overframe link).
+ * Null: none saved.
  */
-export function opensOn(builds: readonly Build[], item: Pick<CatalogItem, "uniqueName" | "category" | "type" | "productCategory">, maxAgeDays: number, now: number): { build: Build; kind: GearKind } | null {
-  const build = buildsFor(builds, item.uniqueName).find((b) => !isOverframe(b) && withinAge(b, maxAgeDays, now));
+export function opensOn(builds: readonly Build[], item: Pick<CatalogItem, "uniqueName" | "category" | "type" | "productCategory">): { build: Build; kind: GearKind } | null {
+  const build = buildsFor(builds, item.uniqueName).find((b) => !isOverframe(b));
   const kind = build ? buildKindFor(build, item) : null;
   return build && kind ? { build, kind } : null;
 }
 
 /**
- * How many of an item's builds the age filter hides (Nox's Frame's list counts its own): saved
- * ones, and a site's that aren't saved too (a saved site build is also among the site's).
+ * How many of an item's builds the age filter hides (Nox's Frame's list counts its own): a site's
+ * that aren't saved. A saved one, pasted or from a site, is the player's own and always shows.
  */
 export function hiddenByAge(saved: readonly Build[], site: readonly Build[], maxAgeDays: number, now: number): number {
   const ids = new Set(saved.map((b) => b.id));
-  return saved.filter((b) => !withinAge(b, maxAgeDays, now)).length + site.filter((b) => !ids.has(b.id) && !withinAge(b, maxAgeDays, now)).length;
+  return site.filter((b) => !ids.has(b.id) && !withinAge(b, maxAgeDays, now)).length;
 }
 
 /**

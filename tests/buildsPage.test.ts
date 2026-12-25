@@ -357,12 +357,13 @@ test("the tier a copy stands at: shards or Umbra Forma, then a Catalyst, Reactor
   assert.equal(copyTier({ f: 0, pol: [[0, "AP_UMBRA"]] }), "high");
 });
 
-test("the count the age filter hides leaves out a site's builds already saved", () => {
+test("the count the age filter hides is of a site's builds only: a saved one is never hidden, pasted or from a site", () => {
   const old = NOW - 3 * 365 * DAY;
   const site = build({ id: "nox-1", source: { url: "https://x/1", site: "Nox's Frame" }, updatedAt: old });
   const saved = [build({ id: "nox-1", source: site.source, updatedAt: old }), build({ id: "p", importedAt: old })];
-  assert.equal(hiddenByAge(saved, [site, build({ id: "nox-2", source: site.source, updatedAt: old })], 730, NOW), 3);
-  assert.equal(hiddenByAge(saved, [site], 0, NOW), 0, "no age limit");
+  assert.equal(hiddenByAge(saved, [site, build({ id: "nox-2", source: site.source, updatedAt: old })], 730, NOW), 1);
+  assert.equal(hiddenByAge(saved, [], 730, NOW), 0, "only saved ones: nothing is hidden");
+  assert.equal(hiddenByAge([], [site], 0, NOW), 0, "no age limit");
 });
 
 test("a site's build changed in place becomes the player's own, based on the site's, in its place", () => {

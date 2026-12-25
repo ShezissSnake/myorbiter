@@ -45,7 +45,7 @@
   import { canSuggest, heldFrom, modIndex, ownedFrom, suggest, toBuild, variantsFor, type RivenContext, type Suggestion } from "../core/builds/suggest";
   import { parseRiven, rivenTables, unpackListed, weaponSlug, type Riven } from "../core/rivens";
   import { rivens } from "../rivenStore.svelte";
-  import { ageLine, ageFromInput, arrange, buildCount, buildStatus, buildTabs, fewTabs, openTab, SITES_TAB, tabStatus, buildableItems, buildKindFor, isOverframe, buildKindOf, kindChoices, kindLabelOf, KIND_LABEL, noxUrl, onLanding, overframeUrl, PerBuild, recentItems, savedFrom, startingItems, tagsIn, TIER_NAME, TIER_TIP, TIERS, unknownItemBuilds, withTags, yourBuilds, type Shown, type Wallet } from "../core/buildsPage";
+  import { ageLine, ageFromInput, arrange, buildCount, buildStatus, buildTabs, fewTabs, openTab, SITES_TAB, sitesWord, tabStatus, buildableItems, buildKindFor, isOverframe, buildKindOf, kindChoices, kindLabelOf, KIND_LABEL, noxUrl, onLanding, overframeUrl, PerBuild, recentItems, savedFrom, startingItems, tagsIn, TIER_NAME, TIER_TIP, TIERS, unknownItemBuilds, withTags, yourBuilds, type Shown, type Wallet } from "../core/buildsPage";
   import { byFamily } from "../ui/builds/tags";
   import { formaOn } from "../core/builds/forma";
   import { copyTier as copyTierOf, hiddenByAge, opensOn, replaceBuild } from "../core/buildsPage";
@@ -219,7 +219,7 @@
     // On the builds saved for it, when there are some (a chamber on the kind they are built as);
     // else on the suggestion for the tier your copy stands at.
     const it = model.catalogByUnique.get(u)!;
-    const own = opensOn(settings.builds.filter((b) => !undo.has(b.id)), it, settings.buildsMaxAgeDays, now);
+    const own = opensOn(settings.builds.filter((b) => !undo.has(b.id)), it);
     chamberKind = own?.kind === "primary" ? "primary" : "secondary";
     sel = own ? own.build.id : `live:${copyTierOf(bestCopy(model.gear, u)) ?? "low"}`;
     browse = null;
@@ -251,7 +251,6 @@
   // never a tab, never drawn or checked against your inventory.
   // A kitgun chamber shows the builds of the kind picked (each kept with its own, or its grip's).
   const savedAll = $derived(pick ? buildsFor(settings.builds, pick).filter((b) => !isOverframe(b) && (kinds.length < 2 || !item || buildKindFor(b, item) === kind)) : []);
-  const saved = $derived(showOld ? savedAll : filterByAge(savedAll, settings.buildsMaxAgeDays, now));
 
   // MyOrbiter's suggestions: from the mods you hold (an aura or stance to get shown, uncounted), for each tier, in the variant picked on its card.
   // These, the suggestions and the tabs' builds wait while the page is hidden, like mostBuilt: a
@@ -353,7 +352,7 @@
     const listed = (net.item === pick ? net.builds : []).filter((b) => isOverframe(b) && !ids.has(b.id));
     return [...mine, ...listed].map((b) => ({ build: b, saved: ids.has(b.id) }));
   });
-  const siteFresh = $derived(siteAll.filter((b) => withinAge(b, settings.buildsMaxAgeDays, now)));
+  const siteFresh = $derived(filterByAge(siteAll, settings.buildsMaxAgeDays, now));
   const site = $derived(showOld ? siteAll : siteFresh);
   /** Nox's Frame's list shows (the setting on, an item that takes a build). */
   const noxShows = $derived(settings.buildsFromNox && !!item && !!kind);
@@ -371,7 +370,7 @@
   const tierFor = (b: Build): TierResult => tiers.get(b, model.catalogByUnique, () => tierOf(b, item!, model.catalogByUnique, kind!, { uncounted: uncountedOf.get(b) }), kind!);
   const reports = new PerBuild<MissingReport>();
   const reportFor = (b: Build): MissingReport => reports.get(b, model, () => missing(b, model, { tier: tierFor(b) }), kind!);
-  const arranged = $derived.by(whileShown("builds", () => (item && kind ? arrange(saved, site, suggested, tierFor) : { low: [], medium: [], high: [] })));
+  const arranged = $derived.by(whileShown("builds", () => (item && kind ? arrange(savedAll, site, suggested, tierFor) : { low: [], medium: [], high: [] })));
   // Tags: the ones on all of this item's builds; picking some keeps the builds carrying them all.
   let picked = $state<string[]>([]);
   const tags = $derived(tagsIn(TIERS.flatMap((t) => arranged[t].map((s) => s.build))));
@@ -390,13 +389,12 @@
     TIER_TIP[t.by === "suggested" ? (t.key.slice(5) as Tier) : t.shown.tier.tier],
     t.by === "suggested" && t.key === `live:${copyTier}` ? "Your copy has what this tier takes." : "",
   ].filter(Boolean).join("\n");
-  /** What the other sites' tab says: a read under way, one that failed, builds hidden for their age, else the sites. */
-  const sitesWord = $derived(
-    net.item === pick && net.state === "reading" ? "reading…"
-      : net.item === pick && net.errors.length ? `${net.errors[0].label} didn't answer`
-      : hiddenOld && !showOld ? `${hiddenOld} older hidden`
-      : noxShows ? "Overframe, Nox's Frame" : "Overframe",
-  );
+  const sitesSay = $derived(sitesWord({
+    reading: net.item === pick && net.state === "reading",
+    failed: net.item === pick ? (net.errors[0]?.label ?? null) : null,
+    hidden: showOld ? 0 : hiddenOld,
+    nox: noxShows,
+  }));
   /** One tab stop for the row; ←/→ open the tab before or after (round), Home and End the first and last. */
   function tabKey(e: KeyboardEvent) {
     const all = [...row.tabs.map((t) => t.key), SITES_TAB];
@@ -468,10 +466,10 @@
   // ---------------------------------------------------------------- Nox's Frame's list
 
   const noxError = $derived(net.item === pick ? (net.errors.find((e) => e.source === NOX_HOST)?.error ?? null) : null);
-  /** Clears the tags and the age that would hide a build. */
+  /** Clears the tags and the age that would hide a build (a saved one is never hidden for its age). */
   function unhide(b: Build) {
     if (picked.length && !withTags([{ build: b }], picked).length) picked = [];
-    if (!showOld && !withinAge(b, settings.buildsMaxAgeDays, now)) showOld = true;
+    if (!showOld && !savedAll.some((x) => x.id === b.id) && !withinAge(b, settings.buildsMaxAgeDays, now)) showOld = true;
   }
   /** Shows a build on the page: its tab open, the tags and age that would hide it cleared, scrolled to, edged in gold. */
   function bring(b: Build) {
@@ -561,7 +559,7 @@
         {/each}
         <button type="button" role="tab" class="bt" aria-selected={open === SITES_TAB} aria-controls="build-panel" tabindex={open === SITES_TAB ? 0 : -1} title="What Overframe and Nox's Frame list for {item.name}, and how old a build may be" onclick={() => (sel = SITES_TAB)} onkeydown={tabKey}>
           <b class="bn">{SITES_TAB}</b>
-          <span class="bs">{sitesWord}</span>
+          <span class="bs">{sitesSay}</span>
         </button>
       </div>
       <div class="tabend">
@@ -619,7 +617,7 @@
          build being opened goes on. -->
     <div class="sites" hidden={open !== SITES_TAB}>
       <div class="sitebar">
-        <label class="age" title="Builds from other people older than this are hidden (by their site's date, else when you added them). 0: never hidden. Yours and MyOrbiter's never are">
+        <label class="age" title="Builds on other sites older than this are hidden, by their site's date. 0: never hidden. The ones you saved, wherever they are from, and MyOrbiter's never are">
           <span class="register">Hide older than</span>
           <input type="number" min="0" step="30" bind:value={ageText} onchange={setAge} onkeydown={(e) => e.key === "Enter" && setAge()} aria-label="Hide builds older than this many days (0: never)" />
           <span class="register">days</span>

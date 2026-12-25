@@ -14,7 +14,7 @@ const rhino = demo.catalog.find((c) => c.name === "Rhino Prime" && c.category ==
 const NOW = Date.UTC(2026, 11, 1);
 const DAY = 86_400_000;
 const b = (id: string, extra: Partial<Build> = {}): Build => ({ id, item: rhino.uniqueName, kind: "warframe", mods: [], arcanes: [], shards: [], source: "mine", importedAt: NOW - DAY, ...extra }) as Build;
-const on = (list: Build[], item: CatalogItem = rhino, age = 730) => opensOn(list, item, age, NOW);
+const on = (list: Build[], item: CatalogItem = rhino) => opensOn(list, item);
 
 test("the page opens on a favourite, else the newest saved build, else on none", () => {
   assert.equal(on([]), null);
@@ -23,11 +23,13 @@ test("the page opens on a favourite, else the newest saved build, else on none",
   assert.equal(on([b("star", { importedAt: NOW - 9 * DAY, favourite: true }), b("new")])?.build.id, "star");
 });
 
-test("never on one the page doesn't show: an Overframe link, or one hidden for its age", () => {
+test("never on an Overframe link, which the page doesn't show; a saved build is never too old, pasted or from a site", () => {
   const link = b("link", { source: { url: "https://overframe.gg/build/1/", site: "Overframe" } });
   const aged = b("aged", { source: "pasted", importedAt: NOW - 800 * DAY });
-  assert.equal(on([link, aged]), null);
-  assert.equal(on([link, aged], rhino, 0)?.build.id, "aged", "with no age limit it shows");
+  const nox = b("nox", { source: { url: "https://noxsframe.com/b/1", site: "Nox's Frame" }, updatedAt: NOW - 900 * DAY });
+  assert.equal(on([link]), null);
+  assert.equal(on([link, aged])?.build.id, "aged");
+  assert.equal(on([link, nox])?.build.id, "nox");
   assert.equal(on([b("mine", { importedAt: NOW - 800 * DAY })])?.build.id, "mine", "the player's own is never too old");
 });
 
