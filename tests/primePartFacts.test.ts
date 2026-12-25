@@ -180,13 +180,15 @@ test("Prime parts shows Spare on mastered items too, and doesn't call them all s
 });
 
 test("Varzia's relics cost Aya, not Regal Aya", () => {
-  assert.doesNotMatch(source("tabs/Relics.svelte"), /Aya or Regal Aya/);
+  assert.match(source("tabs/Relics.svelte"), /"Relics Varzia sells this rotation \(Prime Resurgence\), for 1 Aya each"/);
 });
 
 test("the Vaulted and Farmable marks on a relic speak of the relic", () => {
   assert.match(source("ui/Avail.svelte"), /It drops in missions now/);
-  for (const [f, n] of [["tabs/Relics.svelte", 3], ["tabs/Planner.svelte", 1], ["tabs/InMission.svelte", 1], ["HoverCard.svelte", 1]] as const)
-    assert.equal(source(f).match(/<Avail relic /g)?.length, n, f);
+  for (const [f, mark] of [["tabs/Relics.svelte", "r.kind"], ["tabs/Planner.svelte", "r.kind"], ["tabs/InMission.svelte", "r.status"], ["HoverCard.svelte", "d.relicKind"]] as const) {
+    assert.ok(source(f).includes(`<Avail relic v={${mark}}`), f);
+    assert.ok(!source(f).includes(`<Avail v={${mark}}`), `${f}: a relic's mark with a part's words`);
+  }
 });
 
 test("the demo's Varzia sells the primes by their own paths, so every part of theirs counts as hers", () => {
