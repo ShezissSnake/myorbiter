@@ -5,29 +5,34 @@
   import { scrim } from "./scrim";
   // Ctrl+K: find anything by name from any page. Gear opens its details; a prime part its item's
   // details (a modular item's identifying part is also offered on Modular, to plan it); a relic,
-  // mod or arcane opens its page searched for it; anything else warframe.market
-  // trades opens Browse market searched for it. The best matches first: names
-  // that start with what you typed, then names with a word that does, then the rest. After them the
-  // pages whose name or line matches, also those hidden from the sidebar.
+  // mod or arcane opens its page searched for it; anything else held, and a mod its page leaves out
+  // (a riven), opens Inventory at its row; and
+  // anything else warframe.market trades opens Browse market searched for it. The best matches
+  // first: names that start with what you typed, then names with a word that does, then the rest.
+  // After them the pages whose name or line matches, also those hidden from the sidebar, then
+  // Settings and Notifications. With no match, the closest name, and what the search covers.
   import { tick } from "svelte";
   import { splitRelicName, type Model } from "../core/model";
-  import { details } from "../details.svelte";
-  import { setIntent } from "../intent.svelte";
+  import { details, itemPanels } from "../details.svelte";
+  import { drops } from "../drops.svelte";
+  import { noInventoryRead } from "../core/listGuard";
+  import { defaultSellChoices, spareRows, type SellChoices } from "../core/spares";
   import Thumb from "./Thumb.svelte";
   import GameIcon, { eraIcon, kindIcon } from "./GameIcon.svelte";
   import Icon from "./Icon.svelte";
   import { kindSlot } from "../core/kinds";
-  import { lookupHits, pageHits } from "../core/lookup";
+  import { closestHit, heldHits, lookupHits, pageHits } from "../core/lookup";
   import { modularSearchHits } from "../core/modularPlan";
   import { MASTERY_CATEGORIES, masteryCategory } from "../core/views";
   import { trap } from "./trap";
   import { opens, shade } from "../motion";
   import { mkt } from "../marketStore.svelte";
   import { typed } from "../typed.svelte";
-  import { pagesFor, type Page } from "../pages";
+  import { PANELS, pagesFor, type Page } from "../pages";
 
   // spares: Sell spares' choices, for a match that's on the never-sell list ("Never sold · Sell again").
-  let { open = $bindable(false), model, go, spares = null, onsellagain = () => {} }: { open: boolean; model: Model; go: (tab: string) => void; spares?: SparesRules | null; onsellagain?: (ids: string[]) => void } = $props();
+  // sell, platPerDucat, squad: what Inventory counts spares by, so its rows (and their names) are the ones already worked out.
+  let { open = $bindable(false), model, go, spares = null, sell = defaultSellChoices(), platPerDucat = 0, squad = 1, onsellagain = () => {} }: { open: boolean; model: Model; go: (tab: string) => void; spares?: SparesRules | null; sell?: SellChoices; platPerDucat?: number; squad?: number; onsellagain?: (ids: string[]) => void } = $props();
   // On the list itself or across a set: a part of a never-sell set, a set with a never-sell part.
   const never = $derived(neverTest(spares, model, mkt.index));
   /** The warframe.market item a match trades as (gear as its set), when the never-sell list holds it back, and what holds it. */
@@ -44,7 +49,7 @@
     kind: string;
     image: string | null;
     era?: string;
-    /** A page's own icon and line. */
+    /** A page's (or panel's) own icon and line. */
     page?: Pick<Page, "icon" | "hint">;
     act: () => void;
   }
@@ -62,16 +67,19 @@
     }
   });
 
-  const page = (tab: string, want: Record<string, string>) => () => {
-    setIntent(tab, want);
-    go(tab);
+  /** Opens a page asked for `want`, at `spot` on it: a target as App's links put it (intent.svelte.ts, parseTarget). */
+  const page = (tab: string, want: Record<string, string>, spot = "") => () => {
+    const asked = new URLSearchParams(want).toString();
+    go(`${tab}${asked ? `?${asked}` : ""}${spot ? `#${spot}` : ""}`);
   };
 
-  // Everything findable, built once per inventory read.
+  // Everything findable, worked out as the search opens, once per inventory read.
   const all = $derived.by((): Hit[] => {
     const out: Hit[] = [];
+    const gear = new Set<string>();
     for (const item of model.catalogByUnique.values()) {
       if (!item.masterable || !(item.category in MASTERY_CATEGORIES)) continue;
+      gear.add(item.uniqueName);
       out.push({ key: item.uniqueName, name: item.name, kind: masteryCategory(item) ?? "Item", image: model.imageOf(item.name), act: () => details.open(item.uniqueName) });
     }
     // A chamber, strike, prism, model or subspecies: also planned on Modular, from its best combination.
@@ -85,15 +93,9 @@
     const held = new Set<string>();
     for (const rows of model.inventoryByBase.values()) for (const r of rows) if (r.category === "relic" && r.quantity > 0) { const b = splitRelicName(r.name)?.base; if (b) held.add(b); }
     for (const base of model.relicGroups.keys()) if (held.has(base)) out.push({ key: `relic|${base}`, name: `${base} Relic`, kind: "Relic you hold", image: null, era: base.split(" ")[0], act: page("relics", { q: base }) });
-    const seen = new Set<string>();
-    for (const rows of model.inventoryByBase.values()) {
-      for (const r of rows) {
-        if ((r.category !== "mod" && r.category !== "arcane") || seen.has(r.name)) continue;
-        seen.add(r.name);
-        const tab = r.category === "mod" ? "mods" : "arcanes";
-        out.push({ key: `${tab}|${r.name}`, name: r.name, kind: r.category === "mod" ? "Mod you hold" : "Arcane you hold", image: model.imageOf(r.name), act: page(tab, { q: r.name }) });
-      }
-    }
+    // Everything else you hold: a mod's or arcane's page, or Inventory at its row.
+    const listed = new Set([...held].filter((b) => model.relicGroups.has(b)));
+    for (const h of heldHits(model, spareRows(model, mkt.index, sell, platPerDucat, squad, drops.recent), gear, listed)) out.push({ ...h, act: page(h.tab, { ...h.want }, h.tab === "inventory" ? "inventory-list" : "") });
     // Everything else warframe.market trades (cosmetics, Captura, mods you don't hold…), from the
     // item list the app already loads: Browse market, searched for it. Names found above stay theirs.
     const named = new Set(out.map((h) => h.name.toLowerCase()));
@@ -107,9 +109,22 @@
   // The pages this platform has, hidden from the sidebar or not.
   const pages = $derived(pagesFor(mkt.platform !== "pc").map((p) => ({ key: `page|${p.id}`, name: p.label, kind: "Page", image: null, hint: p.hint, page: p, act: page(p.id, {}) })));
 
+  /** Settings and Notifications: found as the pages are, and opened over the page you're on. */
+  const panels = PANELS.map((p) => ({ key: `panel|${p.id}`, name: p.label, kind: "Panel", image: null, hint: p.hint, page: p, act: () => go(p.id) }));
+
   /** The items first, then the pages on top of the items' own limit, so a full list never hides one. */
-  const hitsFor = (text: string): Hit[] => [...lookupHits(all, text), ...pageHits(pages, text)];
-  const hits = $derived(hitsFor(typedQuery));
+  const hitsFor = (text: string): Hit[] => (text.trim() ? [...lookupHits(all, text), ...pageHits([...pages, ...panels], text)] : []);
+  const found = $derived(hitsFor(typedQuery));
+  /** Nothing found: the closest name, offered as the one match. */
+  const closest = $derived(typedQuery.trim() && !found.length ? closestHit<Hit>([...all, ...pages, ...panels], typedQuery) : null);
+  const hits = $derived(closest ? [closest] : found);
+  /** What a search looks through, as things are now: said when it finds nothing. */
+  const covers = $derived.by(() => {
+    const unread = noInventoryRead(model);
+    const parts = ["gear", "prime parts", ...(unread ? [] : ["everything on your Inventory page"]), ...(mkt.items.length ? ["what warframe.market trades"] : []), "MyOrbiter's pages"];
+    const not = [...(unread ? ["Your inventory hasn't been read yet, so what you hold isn't in it."] : ["Anything else is found only while you hold it."]), ...(mkt.items.length ? [] : ["warframe.market's item list hasn't loaded yet: anything it trades is on Browse market."])];
+    return `Search covers ${parts.slice(0, -1).join(", ")} and ${parts.at(-1)}. ${not.join(" ")}`;
+  });
   $effect(() => {
     hits;
     at = 0;
@@ -118,6 +133,8 @@
   function pick(h: Hit | undefined) {
     if (!h) return;
     open = false;
+    // Over an item's panel: what you picked takes its place.
+    itemPanels.closeAll();
     h.act();
   }
   /** Where the pointer was last. A list scrolled by the arrow keys under a still pointer isn't a move onto a match. */
@@ -137,7 +154,8 @@
       void tick().then(() => document.getElementById(`lk-${at}`)?.scrollIntoView({ block: "nearest" }));
     } else if (e.key === "Enter") {
       e.preventDefault();
-      // Typed and Enter before the list caught up: the best match for what's in the box.
+      // Typed and Enter before the list caught up: the best match for what's in the box. Never the
+      // closest name then: it's a guess, opened only once it has been shown.
       pick(typedQuery === query ? hits[at] : hitsFor(query)[0]);
     }
   }
@@ -147,7 +165,8 @@
   <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
   <div class="scrim" use:scrim={() => (open = false)} in:shade|global out:shade|global>
     <div class="dialog" role="dialog" in:opens|global={{ fade: false }} out:opens|global={{ fade: false }} tabindex="-1" aria-modal="true" aria-label="Find anything" use:trap={{ onescape: () => (open = false) }} onclick={(e) => e.stopPropagation()}>
-      <input bind:this={field} type="search" aria-label="Find an item, part, relic, mod, arcane or page by name" title="Shows only what matches what you type" placeholder="Find an item, part, relic, mod, arcane or page…" bind:value={query} onkeydown={key} aria-controls="lookup-hits" aria-activedescendant={hits[at] ? `lk-${at}` : undefined} />
+      <input bind:this={field} type="search" aria-label="Find an item, anything you hold or a page by name" title="Shows only what matches what you type" placeholder="Find an item, anything you hold or a page…" bind:value={query} onkeydown={key} aria-controls="lookup-hits" aria-activedescendant={hits[at] ? `lk-${at}` : undefined} />
+      {#if closest}<p class="dim small" role="status">Nothing by that name. The closest is:</p>{/if}
       {#if hits.length}
         <ul id="lookup-hits" role="listbox" aria-label="Matches">
           {#each hits as h, i (h.key)}
@@ -164,10 +183,11 @@
           {/each}
         </ul>
       {:else if typedQuery.trim()}
-        <p class="dim small">{mkt.items.length ? "Nothing by that name." : "Nothing by that name. warframe.market's item list hasn't loaded yet: anything it trades is on Browse market."}</p>
+        <p class="dim small" role="status">Nothing by that name, or close to it.</p>
       {:else}
-        <p class="dim small">Gear opens its details, a prime part its item's, a relic, mod or arcane its page, anything else on warframe.market Browse market. A page's name, or what it's for, opens the page. ↑↓ to pick, Enter to open, Esc to close.</p>
+        <p class="dim small">Gear opens its details, a prime part its item's, a relic, mod or arcane its page, a riven or anything else you hold Inventory, anything else on warframe.market Browse market. The name of a page, of Settings or of Notifications, or what it's for, opens it. ↑↓ to pick, Enter to open, Esc to close.</p>
       {/if}
+      {#if typedQuery.trim() && !found.length}<p class="dim small">{covers}</p>{/if}
     </div>
   </div>
 {/if}
