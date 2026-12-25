@@ -116,7 +116,8 @@ test("two at the build's rank: one goes, and the plan's line names the build tha
 
 test("a line that is sent never carries a build's title: its words go to the log", () => {
   const two = model([[10, 1], [7, 2], [0, 1]], [saved(7, { title: "Steel Path" })]);
-  const lowered = plan(model([[10, 1], [7, 1], [0, 3]], [saved(0, { title: "Steel Path" })]), [order(3, 0)]);
+  // Builds that want ranks 7 and 8 use both rank 7 copies: a listing of both is lowered to the one the rule leaves.
+  const lowered = plan(model([[7, 2], [0, 1]], [saved(7, { title: "Steel Path" }), saved(8, { title: "Steel Path" })]), [order(2, 7)]);
   const sent = [...plan(two).filter((a) => a.type === "create"), ...lowered.filter((a) => a.type === "update")];
   assert.deepEqual(sent.map((a) => a.type), ["create", "update"]);
   for (const a of sent) {
