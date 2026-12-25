@@ -4,11 +4,12 @@
 import type { Model } from "./model";
 import { onlyInFoundry } from "./views";
 import { INCARNON, type GearCopy } from "./notNeeded";
+import { noInventoryRead } from "./listGuard";
 import type { Live } from "./types";
 
 export interface CircuitChoice {
   name: string;
-  /** Warframes: you haven't mastered it. Incarnon: you own the weapon and hold no adapter for it. */
+  /** Warframes: you haven't mastered it. Incarnon: you own the weapon and hold no adapter for it. Never before an inventory is read. */
   wanted: boolean;
   note: string;
   image: string | null;
@@ -90,6 +91,9 @@ export function today(m: Model, live: Live, now = Date.now(), gear: GearCopy[] |
     return !!it && m.isMastered(it.unique);
   };
 
+  // No inventory read: what isn't found isn't "not mastered" or "not held", it isn't known.
+  const nothingRead = noInventoryRead(m);
+
   // Item paths with an Incarnon Genesis installed on at least one copy.
   const installedOn = new Set((gear ?? []).filter((g) => g && typeof g.f === "number" && (g.f & INCARNON) !== 0).map((g) => g.type));
 
@@ -102,7 +106,7 @@ export function today(m: Model, live: Live, now = Date.now(), gear: GearCopy[] |
           const it = byName.get(name);
           const mastered = !!it && m.isMastered(it.unique);
           const has = !!it && m.owned(it.unique) > 0;
-          return { name, wanted: !mastered && !has, note: mastered ? "mastered" : has ? (onlyInFoundry(m, it.unique) ? "in your Foundry" : "you have it") : "not mastered", image: m.imageOf(name) };
+          return { name, wanted: !nothingRead && !mastered && !has, note: mastered ? "mastered" : has ? (onlyInFoundry(m, it.unique) ? "in your Foundry" : "you have it") : nothingRead ? "not known yet" : "not mastered", image: m.imageOf(name) };
         }),
         incarnons: hard.map((name) => {
           const installed = genesisVariants(name).find((v) => installedOn.has(byName.get(v)?.unique ?? ""));
@@ -117,9 +121,9 @@ export function today(m: Model, live: Live, now = Date.now(), gear: GearCopy[] |
           const unseen = gear == null && weapon && !building && !adapter;
           return {
             name,
-            wanted: weapon && !adapter && !installed && !unseen,
+            wanted: !nothingRead && weapon && !adapter && !installed && !unseen,
             unseen,
-            note: installed ? `installed on ${installed}` : adapter ? "adapter in hand" : unseen ? "you have the weapon; MyOrbiter can't see installed Incarnons yet" : building ? "the weapon is in your Foundry" : weapon ? "you have the weapon" : sold ? "mastered, but you don't have it now" : "no weapon for it",
+            note: installed ? `installed on ${installed}` : adapter ? "adapter in hand" : unseen ? "you have the weapon; MyOrbiter can't see installed Incarnons yet" : building ? "the weapon is in your Foundry" : weapon ? "you have the weapon" : sold ? "mastered, but you don't have it now" : nothingRead ? "not known yet" : "no weapon for it",
             image: m.imageOf(`${name} Incarnon Genesis`) ?? m.imageOf(name),
           };
         }),
@@ -152,7 +156,7 @@ export function today(m: Model, live: Live, now = Date.now(), gear: GearCopy[] |
 
   const d = live.darvo;
   const darvoItem = d ? (d.uniqueName ? m.catalogByUnique.get(d.uniqueName.replace("/StoreItems/", "/")) : undefined) ?? (byName.has(d.item) ? m.catalogByUnique.get(byName.get(d.item)!.unique) : undefined) : undefined;
-  const darvoNote = darvoItem?.masterable ? (m.isMastered(darvoItem.uniqueName) ? "mastered" : onlyInFoundry(m, darvoItem.uniqueName) ? "in your Foundry" : m.owned(darvoItem.uniqueName) > 0 ? "you have it" : "not mastered") : null;
+  const darvoNote = darvoItem?.masterable ? (m.isMastered(darvoItem.uniqueName) ? "mastered" : onlyInFoundry(m, darvoItem.uniqueName) ? "in your Foundry" : m.owned(darvoItem.uniqueName) > 0 ? "you have it" : nothingRead ? "whether you've mastered it isn't known yet" : "not mastered") : null;
   const darvo = d
     ? {
         item: d.item,

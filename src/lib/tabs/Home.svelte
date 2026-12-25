@@ -783,14 +783,15 @@
       <div class="tgrid">
         {#if day.circuit}
           <div class="tblock">
-            <div class="th" class:done={doneNow("circuit", day.circuit.resets)}><GameIcon name="duviri" size={18} /><b class="mark">Duviri Circuit</b><span class="dim small">{#if !console}<GameIcon name="mastery" size={11} /> not mastered · {/if}new picks in {until(day.circuit.resets, now)}</span>{@render tick("circuit", day.circuit.resets, "This week's Circuit picks")}</div>
+            <div class="th" class:done={doneNow("circuit", day.circuit.resets)}><GameIcon name="duviri" size={18} /><b class="mark">Duviri Circuit</b><span class="dim small">{#if openToday && !console && !nothingRead}<GameIcon name="mastery" size={11} /> not mastered{" · "}{/if}new picks in {until(day.circuit.resets, now)}</span>{@render tick("circuit", day.circuit.resets, "This week's Circuit picks")}</div>
             <div class="chips">
               {#each day.circuit.frames as c (c.name)}<span class="pick" class:want={c.wanted && !console} use:info={c.name}><Thumb file={c.image} size={22} />{c.name}{#if c.wanted && !console}<em title="Not mastered: worth taking" aria-label="not mastered, worth taking"><GameIcon name="mastery" size={11} /></em>{/if}</span>{/each}
             </div>
-            <div class="th sub"><span class="register">Steel Path: Incarnon</span>{#if !console}<span class="dim small"><em class="want">+</em> a weapon you have, with no adapter yet</span>{/if}</div>
+            {#if openToday}<div class="th sub"><span class="register">Steel Path: Incarnon</span>{#if !console && !nothingRead}<span class="dim small"><em class="want">+</em> a weapon you have, with no adapter yet</span>{/if}</div>{/if}
             <div class="chips">
               {#each day.circuit.incarnons as c (c.name)}<span class="pick" class:want={c.wanted && !console} use:info={c.name}><Thumb file={c.image} size={22} />{c.name}{#if c.wanted && !console}<em class="want" title="A weapon you have, with no adapter yet: worth taking" aria-label="worth taking">+</em>{/if}</span>{/each}
             </div>
+            {#if nothingRead}<p class="dim small">What you've mastered and which weapons you have aren't known yet, so no pick is marked: no inventory has been read.</p>{/if}
             {#if !console && day.circuit.incarnons.some((c) => c.unseen)}<p class="dim small">MyOrbiter can't see installed Incarnons yet, so it marks none to take: a weapon you have may already have its Genesis.</p>{/if}
           </div>
         {/if}

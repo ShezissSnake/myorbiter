@@ -48,6 +48,8 @@
   let { model, advice = $bindable(), sell }: { model: Model; advice: AdviceSettings; sell: SellChoices } = $props();
   /** Full mode is off and nothing was read: the empty text says so instead of "press Sync". */
   const offFull = $derived(fullModeOff(mkt.fullMode, noInventoryRead(model)));
+  /** Nothing read: the figures aren't known, so each is a dash, not 0. */
+  const nothingRead = $derived(noInventoryRead(model));
   /** Why there are no parts to show, and the one step (core/emptyWhy.ts); null once an inventory was read. */
   const why = $derived(nextStep.why("parts", model));
 
@@ -243,9 +245,9 @@
       <Showcase items={exhibits} caption={shelf.mode === "held" ? "Nothing to sell: your dearest parts" : "Your most valuable parts to sell"} note={shelf.mode === "held" ? "Each, at the daily price · click one for its details" : "By Worth selling · click one for its details"} empty={emptyText("No prime parts yet: they turn up here from your relics once MyOrbiter has read your inventory (press Sync).", offFull)} {why} />
     {/snippet}
     {#snippet band()}
-      <Stat label="Worth selling" note={`${plural(selling.reduce((n, x) => n + x.copies, 0), "part")} · daily price, no more of each than sells in a month`} title="Worth selling: your spare parts best sold for platinum (Best as Sell, and the loose copies of a part marked Set), at the daily price (what things sold for, or what sellers ask when few sold), no more of each than the market sells in a month. Copies that go out inside a whole set are left out (sell the set, on Sets), as are the ones better sold for ducats or not worth a trade. Counted the same way on Mods and Arcanes; Home leaves out what Sell spares keeps back"><PTick v={model.hasPrices ? asPlat : null} /></Stat>
-      <Stat label="Spares for ducats" tone="gold" note={!model.hasPrices ? "No prices yet to tell which" : `${plural(toBaro.reduce((n, x) => n + x.copies, 0), "part")}, better traded in${unpriced ? ` · ${unpriced} more with no known price` : ""}`}><PTick v={model.hasPrices ? asDucats : null} d /></Stat>
-      <Stat keep label="Ducats held" tone="gold" note={baro ? (baroHere ? `Baro is here · leaves in ${until(baro.expiry)}` : `Baro arrives in ${until(baro.activation)}`) : "Baro's schedule unavailable"}><PTick v={heldDucats} d /></Stat>
+      <Stat label="Worth selling" note={nothingRead ? "No inventory read yet" : `${plural(selling.reduce((n, x) => n + x.copies, 0), "part")} · daily price, no more of each than sells in a month`} title="Worth selling: your spare parts best sold for platinum (Best as Sell, and the loose copies of a part marked Set), at the daily price (what things sold for, or what sellers ask when few sold), no more of each than the market sells in a month. Copies that go out inside a whole set are left out (sell the set, on Sets), as are the ones better sold for ducats or not worth a trade. Counted the same way on Mods and Arcanes; Home leaves out what Sell spares keeps back">{#if nothingRead}–{:else}<PTick v={model.hasPrices ? asPlat : null} />{/if}</Stat>
+      <Stat label="Spares for ducats" tone="gold" note={nothingRead ? "No inventory read yet" : !model.hasPrices ? "No prices yet to tell which" : `${plural(toBaro.reduce((n, x) => n + x.copies, 0), "part")}, better traded in${unpriced ? ` · ${unpriced} more with no known price` : ""}`}>{#if nothingRead}–{:else}<PTick v={model.hasPrices ? asDucats : null} d />{/if}</Stat>
+      <Stat keep label="Ducats held" tone="gold" note={baro ? (baroHere ? `Baro is here · leaves in ${until(baro.expiry)}` : `Baro arrives in ${until(baro.activation)}`) : "Baro's schedule unavailable"}>{#if nothingRead}–{:else}<PTick v={heldDucats} d />{/if}</Stat>
     {/snippet}
   </PageHead>
 
