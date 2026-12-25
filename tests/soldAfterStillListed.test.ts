@@ -425,7 +425,8 @@ test("two listings answered one after the other: one 'that sale' at a time for a
     });
     assert.equal(thrown.out.size, 0);
     assert.equal((thrown.error as Error).message, "network");
-    assert.deepEqual(thrown.sales, [stillListed]);
+    // A throw doesn't say whether it went through: kept as maybe sent, never as plainly not marked.
+    assert.deepEqual(thrown.sales, [{ ...stillListed, unmarked: { ...stillListed.unmarked!, unclear: { from: 0, at: now } } }]);
   });
 
   test("'that sale' while another answer for the trade is out sends nothing and says so", async () => {
