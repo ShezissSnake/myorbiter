@@ -10,10 +10,11 @@
 // (two Broncos for the Akbronco); one with its Incarnon Genesis installed when the better one
 // has none; one you chose to keep. Versions side by side (a Prime and a Vandal, a Prime and an
 // Umbra) aren't straight upgrades of each other: neither is offered.
+import { gearKindOf, usesReactor } from "./builds/gear";
 import { familyOf as modularFamily } from "./modular";
 import type { EmptyWhy } from "./emptyWhy";
 import type { Model } from "./model";
-import { neverUsed, tradedBuilt } from "./usedCopy";
+import { neverUsed, soldAlone, tradedBuilt } from "./usedCopy";
 import { lowerIn } from "./versionStats";
 
 /**
@@ -126,6 +127,8 @@ export interface CanGo {
   /** Of how many you have. */
   of: number;
   why: string;
+  /** Which copies may go, when others are held apart (ToTrade): only used ones. Null when any may. */
+  only: string | null;
   /** What each better version you have is lower in, with the figures; empty when one of them is lower in nothing. */
   lower: string[];
   /** What's in it, and what to do instead (Helminth, which copy to keep). */
@@ -253,28 +256,47 @@ export function notNeeded(m: Model, gear: GearCopy[] | null, keep: ReadonlySet<s
     // Gear traded built: the never-used copies past what you keep go to a player, and only the ones
     // known to be used go for credits.
     let credits = extra;
-    if (tradedBuilt(m.catalogByUnique.get(u))) {
+    let only: string | null = null;
+    const cat = m.catalogByUnique.get(u)!;
+    const kind = gearKindOf(cat);
+    const doubler = kind && usesReactor(kind) ? "Orokin Reactor" : "Orokin Catalyst";
+    if (tradedBuilt(cat)) {
       const unused = mine.filter((c) => neverUsed(c) === true).length;
       const unknown = mine.filter((c) => neverUsed(c) === null).length + Math.max(0, h.qty - mine.length);
       credits = Math.max(0, extra - unused - unknown);
       const toTrade = Math.min(extra, unused);
+      const settled = soldAlone(cat);
+      const worth = settled ? "can be traded for platinum" : "may be tradable for platinum";
       const say: string[] = [];
-      if (toTrade) say.push(`${plural(toTrade, "never-used copy", "never-used copies")} can be traded for platinum: don't sell ${toTrade === 1 ? "it" : "them"} for credits`);
-      if (credits + toTrade < extra) say.push(`MyOrbiter can't tell ${h.qty === 1 ? "whether it was used" : "which copies were used"}: a never-used one (no affinity, Forma or Orokin Catalyst) can be traded for platinum, so check before selling ${h.qty === 1 ? "it" : "any"} for credits`);
+      if (toTrade) say.push(`${plural(toTrade, "never-used copy", "never-used copies")} ${worth}: ${settled ? "don't sell" : "check before selling"} ${toTrade === 1 ? "it" : "them"} for credits`);
+      if (credits + toTrade < extra) {
+        // With used copies to sell, the warning is about the untold ones only, as the credits row is about the rest.
+        const [which, check] = h.qty === 1 ? ["whether it was used", "before selling it"]
+          : !credits ? ["which copies were used", "before selling any"]
+          : unknown === 1 ? ["whether 1 of them was used", "it before selling it"]
+          : [`whether ${unknown} of them were used`, "them before selling them"];
+        say.push(`MyOrbiter can't tell ${which}: a never-used one (no affinity, Forma or ${doubler}) ${worth}, so check ${check} for credits`);
+      }
+      if (credits && credits < extra) {
+        const used = `(with affinity, Forma or an ${doubler} in it)`;
+        only = unknown
+          ? `Sell only a copy you're sure was used ${used}: MyOrbiter can't tell for ${unknown} of them, and a never-used one ${worth}`
+          : `Sell only a used copy ${used}: a never-used one ${worth}`;
+      }
       if (say.length) trade.push({ unique: u, name: h.name, copies: toTrade, of: h.qty, notes: say });
       if (!credits) continue;
     }
     const notes: string[] = [];
     const forma = mine.reduce((n, c) => n + (c.p || 0), 0);
     const doubled = mine.some((c) => (c.f & DOUBLED) !== 0);
-    if (forma || doubled) notes.push(`${[forma ? plural(forma, "Forma", "Forma") : "", doubled ? (h.frame ? "an Orokin Reactor" : "an Orokin Catalyst") : ""].filter(Boolean).join(" and ")} in ${h.qty > 1 ? "your copies" : "it"}`);
+    if (forma || doubled) notes.push(`${[forma ? plural(forma, "Forma", "Forma") : "", doubled ? `an ${doubler}` : ""].filter(Boolean).join(" and ")} in ${h.qty > 1 ? "your copies" : "it"}`);
     if (!superseded && h.qty > 1 && mine.length > 1) notes.push("Keep the copy with the most in it");
     // The Helminth takes only plain warframes (never a Prime or Umbra), each one once.
     const helminth = h.frame && fam.rank === 1 && !m.consumedSuits?.has(u);
     if (helminth) notes.push(m.consumedSuits ? "Or feed it to the Helminth: you haven't subsumed its ability" : "Or feed it to the Helminth, if you haven't subsumed its ability");
     if (need) notes.push(`Keep ${plural(need.qty, "copy", "copies")} for ${list(need.for)}`);
     const check = superseded && !gear && genesisFor(fam.base) ? `MyOrbiter can't see installed Incarnons yet: if you put its Incarnon Genesis in, keep it` : null;
-    const versus = better.map((o) => ({ name: held.get(o)!.name, lower: lowerIn(m.catalogByUnique.get(u), m.catalogByUnique.get(o)) }));
+    const versus = better.map((o) => ({ name: held.get(o)!.name, lower: lowerIn(cat, m.catalogByUnique.get(o)) }));
     const clear = versus.filter((v) => v.lower?.length === 0).map((v) => v.name);
     const unknownStats = !clear.length && versus.some((v) => v.lower === null);
     const tail = mastered ? ", and this one is mastered" : `: keep ${plural(keepN, "copy", "copies")} to level first`;
@@ -288,8 +310,9 @@ export function notNeeded(m: Model, gear: GearCopy[] | null, keep: ReadonlySet<s
           ? `${list(clear)} ${clear.length === 1 ? "is" : "are"} as good or better in every stat MyOrbiter compares${tail}`
           : `You have ${list(betterNames)}, ${betterNames.length === 1 ? "another version" : "other versions"} of it${tail}${unknownStats ? ". The stats aren't there for both, so check them before selling" : ""}`
         : mastered
-          ? `You have ${h.qty}, and it's mastered: one is enough`
-          : `You have ${h.qty}: keep ${plural(keepN, "copy", "copies")} to level it, the rest aren't needed`,
+          ? `You have ${h.qty}, and it's mastered${only ? "" : ": one is enough"}`
+          : `You have ${h.qty}: keep ${plural(keepN, "copy", "copies")} to level it${only ? "" : ", the rest aren't needed"}`,
+      only,
       lower: clear.length ? [] : versus.filter((v) => v.lower?.length).map((v) => `${v.name} has ${list(v.lower!)}`),
       notes,
       check,

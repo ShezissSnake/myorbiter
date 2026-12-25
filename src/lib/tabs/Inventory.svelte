@@ -361,7 +361,7 @@
     </Fold>
     <span class="grow"></span>
     <!-- Not a filter: it opens the list of gear you can sell to the game for credits. -->
-    <button type="button" class="letgo" class:on={letGo} aria-pressed={letGo} onclick={() => (letGo = !letGo)} title="Gear you can't trade and no longer need: a weapon, frame or companion once you've mastered it and own a better version of it (the Dual Decurion once you have Prisma Dual Decurions), and extra copies of something mastered. Sell them for credits in game. Never-used copies that can be traded, a Prisma's say, are named apart">Gear to sell for credits · <Count value={goCount} /></button>
+    <button type="button" class="letgo" class:on={letGo} aria-pressed={letGo} onclick={() => (letGo = !letGo)} title="Gear you can't trade and no longer need: a weapon, frame or companion once you've mastered it and own a better version of it (the Dual Decurion once you have Prisma Dual Decurions), and extra copies of something mastered. Sell them for credits in game. Never-used copies that can be traded, a Prisma's say, are named apart">Gear to sell for credits{#if !emptyWhy}{" · "}<Count value={goCount} />{/if}</button>
     <HelpMark part="inventory.filters" />
   {/snippet}
 

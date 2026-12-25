@@ -24,7 +24,8 @@ export function neverUsed(c: GearCopy): boolean | null {
 /**
  * Whether a never-used copy is traded whole: gear the item data calls tradable with no parts to
  * build it from, or gear whose researched how-to-get has Baro selling it ready-made and players
- * trading it (the item data denies the Mara Detron, which the wiki's list has as traded unranked).
+ * trading it (the item data denies the Mara Detron, Zylok, Gotva Prime, Vastilok and Vericres, which
+ * the wiki's Trading page lists as traded unranked).
  * Gear built from parts trades by its parts, never built.
  */
 export function tradedBuilt(item: CatalogItem | undefined): boolean {
@@ -32,3 +33,10 @@ export function tradedBuilt(item: CatalogItem | undefined): boolean {
   const r = Object.hasOwn(RESEARCH, item.name) ? RESEARCH[item.name] : undefined;
   return item.tradable === true || (r?.method === "baro" && r.tradable);
 }
+
+/**
+ * Whether it is settled that players trade this gear by itself. Not for a companion's weapon: the
+ * wiki's page on the Prisma Burst Laser says both that a never-used one is traded and that it comes
+ * with its companion, and the Trading page doesn't list it.
+ */
+export const soldAlone = (item: CatalogItem): boolean => item.productCategory !== "SentinelWeapons";

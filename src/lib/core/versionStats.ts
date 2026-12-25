@@ -1,6 +1,8 @@
 // What one version of a weapon, frame or companion is lower in than another (the Opticor Vandal's
-// damage beside the Opticor's), by the stats the item's page shows and rounded as it rounds them,
-// so nothing is named that the two pages don't show. Damage counts every pellet of a shot.
+// damage beside the Opticor's), by the stats the item's page shows and rounded as it rounds them.
+// Damage is the item data's, "listed": for some weapons that leaves an explosion out. It is added up
+// over every pellet, where the page shows one pellet's and the multishot apart, and says so.
+import { adversaryKind, BONUS_SHARE } from "./adversary";
 import type { CatalogItem } from "./types";
 
 const round = (v: number, d: number) => Math.round(v * 10 ** d) / 10 ** d;
@@ -19,7 +21,6 @@ interface Stat {
 const percent = (v: number | undefined) => (v == null ? undefined : v * 100);
 const melee = (c: CatalogItem) => /Melee$/.test(c.productCategory ?? "");
 const STATS: Stat[] = [
-  { of: (c) => (c.totalDamage == null ? undefined : c.totalDamage * (c.multishot ?? 1)), d: 1, say: (c) => (melee(c) ? "lower damage" : "lower damage a shot") },
   { of: (c) => percent(c.criticalChance), d: 1, say: () => "a lower critical chance", show: (v) => `${v}%` },
   { of: (c) => c.criticalMultiplier, d: 1, say: () => "a lower critical multiplier", show: (v) => `×${v}` },
   { of: (c) => percent(c.procChance), d: 1, say: () => "a lower status chance", show: (v) => `${v}%` },
@@ -36,7 +37,24 @@ const STATS: Stat[] = [
 ];
 
 /**
- * What `better` is lower in than `plain`, each with both figures ("lower damage a shot (400, not
+ * How the listed damage of `better` falls short of `plain`'s, or null when it doesn't. A Kuva, Tenet
+ * or Coda copy has a bonus element on top, which the item data leaves out: its damage is lower only
+ * if it still is with the highest one, and between the least and the highest it depends on the copy.
+ */
+function lowerDamage(plain: CatalogItem, better: CatalogItem): string | null {
+  const all = (c: CatalogItem) => c.totalDamage! * (c.multishot ?? 1);
+  const [was, is] = [round(all(plain), 1), round(all(better), 1)];
+  const bonus = adversaryKind(better.name) != null;
+  if (is * (bonus ? 1 + BONUS_SHARE.least : 1) >= was) return null;
+  const pellets = [plain, better].some((c) => (c.multishot ?? 1) !== 1) ? ", every pellet counted" : "";
+  if (!bonus) return `lower listed damage${pellets} (${num(is)}, not ${num(was)})`;
+  return is * (1 + BONUS_SHARE.most) < was
+    ? `lower listed damage${pellets} (${num(is)} before its bonus element, not ${num(was)})`
+    : `listed damage that may be lower, depending on its bonus element${pellets} (${num(is)} before the bonus, not ${num(was)})`;
+}
+
+/**
+ * What `better` is lower in than `plain`, each with both figures ("lower listed damage (400, not
  * 1,000)"), a different trigger included; [] when nothing is. Null when they can't be compared: one
  * of them isn't in the item data, no stat is known, or a stat is known for one of them only.
  */
@@ -44,6 +62,12 @@ export function lowerIn(plain: CatalogItem | undefined, better: CatalogItem | un
   if (!plain || !better) return null;
   const out: string[] = [];
   let compared = 0;
+  if ((plain.totalDamage == null) !== (better.totalDamage == null)) return null;
+  if (plain.totalDamage != null) {
+    compared++;
+    const damage = lowerDamage(plain, better);
+    if (damage) out.push(damage);
+  }
   for (const s of STATS) {
     const [a, b] = [s.of(plain), s.of(better)];
     if (a == null && b == null) continue;

@@ -2,7 +2,7 @@
 // lower in: what "Gear to sell for credits" goes by.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { neverUsed, tradedBuilt } from "../src/lib/core/usedCopy";
+import { neverUsed, soldAlone, tradedBuilt } from "../src/lib/core/usedCopy";
 import { lowerIn } from "../src/lib/core/versionStats";
 import type { CatalogItem } from "../src/lib/core/types";
 
@@ -40,7 +40,7 @@ const gun = (name: string, o: Partial<CatalogItem>) => gear(name, { totalDamage:
 
 test("what a better version is lower in is named, with both figures as the item's page rounds them", () => {
   const a = gun("Opticor", { totalDamage: 999.99994 });
-  assert.deepEqual(lowerIn(a, gun("Opticor Vandal", { totalDamage: 400, fireRate: 6 })), ["lower damage a shot (400, not 1,000)"]);
+  assert.deepEqual(lowerIn(a, gun("Opticor Vandal", { totalDamage: 400, fireRate: 6 })), ["lower listed damage (400, not 1,000)"]);
   assert.deepEqual(lowerIn(a, gun("X", { totalDamage: 1000, criticalChance: 0.19999999 })), [], "rounding isn't a difference");
   assert.deepEqual(
     lowerIn(gun("Quartakk", { criticalMultiplier: 2.3, fireRate: 6.3333335, trigger: "Burst" }), gun("Kuva Quartakk", { criticalMultiplier: 1.9, fireRate: 4.8333335 })),
@@ -60,4 +60,26 @@ test("stats that aren't there on both sides can't be compared, and it isn't gues
   assert.equal(lowerIn(gear("A"), gear("A Prime")), null);
   assert.equal(lowerIn(gun("A", {}), gun("A Prime", { magazineSize: undefined })), null);
   assert.equal(lowerIn(gun("A", {}), undefined), null);
+});
+
+test("a companion's weapon comes with its companion: that it is traded alone isn't settled", () => {
+  assert.equal(soldAlone(gear("Prisma Burst Laser", { productCategory: "SentinelWeapons" })), false);
+  assert.equal(soldAlone(gear("Prisma Shade", { productCategory: "Sentinels" })), true);
+  assert.equal(soldAlone(gear("Prisma Grakata")), true);
+});
+
+test("a Kuva, Tenet or Coda weapon's damage is lower only when it is with the highest bonus element too", () => {
+  // The bonus adds 25% to 60%. Ahead even at 25%: nothing is lower.
+  assert.deepEqual(lowerIn(gun("Nukor", { totalDamage: 22 }), gun("Kuva Nukor", { totalDamage: 21 })), []);
+  assert.deepEqual(lowerIn(gun("Detron", { totalDamage: 40, multishot: 7 }), gun("Tenet Detron", { totalDamage: 26, multishot: 10 })), []);
+  // Behind at 25%, ahead at 60%: it depends on the copy, so it is neither lower nor as good.
+  assert.deepEqual(lowerIn(gun("Karak", { totalDamage: 29 }), gun("Kuva Karak", { totalDamage: 23 })), ["listed damage that may be lower, depending on its bonus element (23 before the bonus, not 29)"]);
+  // Behind at 60% too.
+  assert.deepEqual(lowerIn(gun("Grattler", { totalDamage: 535 }), gun("Kuva Grattler", { totalDamage: 205 })), ["lower listed damage (205 before its bonus element, not 535)"]);
+  // Any other version has no such bonus.
+  assert.deepEqual(lowerIn(gun("Nukor", { totalDamage: 22 }), gun("Nukor Prime", { totalDamage: 21 })), ["lower listed damage (21, not 22)"]);
+});
+
+test("damage added up over several pellets says so, as the item's page shows one pellet's", () => {
+  assert.deepEqual(lowerIn(gun("Kohm", { totalDamage: 30, multishot: 12 }), gun("Kohm Prime", { totalDamage: 20, multishot: 12 })), ["lower listed damage, every pellet counted (240, not 360)"]);
 });

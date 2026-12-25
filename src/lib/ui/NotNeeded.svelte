@@ -59,6 +59,7 @@
           <div class="t">
             <span class="nm"><b class="mark" use:info={g.name}>{g.name}</b>{#if g.of > 1}<span class="dim small">{g.copies} of your {g.of}</span>{/if}</span>
             <span class="small">{g.why}</span>
+            {#if g.only}<span class="check small">{g.only}</span>{/if}
             {#each g.lower as l (l)}<span class="check small">{l}</span>{/each}
             {#each g.notes as n (n)}<span class="dim small">{n}</span>{/each}
             {#if g.check}<span class="check small">{g.check}</span>{/if}
