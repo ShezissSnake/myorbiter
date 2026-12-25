@@ -225,5 +225,5 @@ test("Mods says which build keeps a copy", () => {
 });
 
 test("the app hands the model its saved builds", () => {
-  assert.match(readFileSync("src/App.svelte", "utf8"), /buildModel\([^\n]*marketNames, savedNow\)/);
+  assert.match(readFileSync("src/App.svelte", "utf8"), /buildModel\([^\n]*marketNames, savedNow, settings\.game\.foundryReady\)/);
 });
