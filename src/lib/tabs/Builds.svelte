@@ -761,7 +761,7 @@
   .item { display: flex; flex-wrap: wrap; align-items: center; gap: .3rem .9rem; }
   .nm { margin: 0; font-size: 1.9rem; line-height: 1; min-width: 0; overflow-wrap: anywhere; }
   .item > .register { display: inline-flex; align-items: center; }
-  .another { flex: 1 1 10rem; min-width: 0; max-width: 17rem; margin-left: auto; }
+  .another { flex: 1 1 10rem; min-width: 10rem; max-width: 17rem; margin-left: auto; }
   .yours { margin: 0; display: flex; flex-wrap: wrap; align-items: center; gap: .2rem .9rem; font-size: .82rem; color: var(--platinum-deep); }
   .yours .tag { margin: 0; }
   .yours .on { color: var(--platinum); }

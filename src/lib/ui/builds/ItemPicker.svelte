@@ -133,6 +133,7 @@
   .glass { position: absolute; left: .6rem; top: 50%; transform: translateY(-50%); color: var(--platinum-deep); pointer-events: none; display: inline-flex; }
   input { width: 100%; padding-left: 2rem; }
   .list { position: absolute; z-index: 20; top: calc(100% + 3px); left: 0; right: 0; max-height: 22rem; overflow: auto; margin: 0; padding: .25rem 0; list-style: none; background: var(--plate); border: 1px solid var(--rule-bright); box-shadow: 0 1rem 2.4rem rgb(0 0 0 / 55%); }
+  .beside input { min-width: 0; }
   .beside .list { left: auto; width: min(26rem, 80vw); }
   .list.none { padding: .6rem .8rem; }
   .head { padding: .4rem .7rem .2rem; font-size: 11px; }
