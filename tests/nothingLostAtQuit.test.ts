@@ -1120,8 +1120,8 @@ test("refused by warframe.market while the app leaves: told as failed, refused, 
   assert.equal(r.answer, "refused");
   const words = soldOutNotice(r);
   assert.equal(words.title, "Example Prime Set: a Sold failed");
-  assert.match(words.body, /^warframe\.market refused to mark 1 sold/);
-  assert.match(words.body, /Example refusal\. This Sold logged no sale itself\. MyOrbiter won't send it again by itself\. Look at Sales and at the listing on Orders before marking it sold again\.$/);
+  assert.match(words.body, /^Look at Sales and at the listing before you mark it again\. Sold of 1: refused\. warframe\.market refused to mark 1 sold/);
+  assert.match(words.body, /Example refusal\. This Sold logged no sale itself\. MyOrbiter won't send it again by itself\.$/);
 });
 
 test("a network error or an unreadable answer while the app leaves is told as maybe, never as refused", async () => {
@@ -1190,11 +1190,15 @@ test("a refusal while the app stays open leaves no record: its row says so, with
   }
 });
 
-test("every kind of failure ends in the same words: it logged no sale itself, and where to look first", () => {
+test("every kind of failure starts with where to look first and its copies in brief, and ends in the same words: it logged no sale itself", () => {
   const r: SoldOut = { key: "a|1", id: "a", item: "Example Prime Set", rank: null, quantity: 2, platinum: 20, at: 1 };
   const kinds: Partial<SoldOut>[] = [{ answer: "refused", why: REFUSED }, { answer: "unsent", why: "Not signed in to warframe.market" }, { answer: "gone", why: NO_LONGER_LISTED }, { answer: "unclear", why: UNREACHABLE }, { answer: "unclear", why: SERVER_ERROR }, {}];
-  for (const { body } of [...kinds.map((k) => soldOutNotice({ ...r, ...k })), soldWaitingNotice(r)]) {
-    assert.match(body, /This Sold logged no sale itself\. MyOrbiter won't send it again by itself\. Look at Sales and at the listing on Orders before marking it sold again\.$/);
+  const maybe = "may or may not have gone through";
+  const brief = ["refused", "didn't go through", "not sent", maybe, maybe, maybe, "may not have been sent"];
+  for (const [i, { body }] of [...kinds.map((k) => soldOutNotice({ ...r, ...k })), soldWaitingNotice(r)].entries()) {
+    // First, as the pop-up and the bell's list show four lines only.
+    assert.ok(body.startsWith(`Look at Sales and at the listing before you mark it again. Sold of 2: ${brief[i]}. `), body);
+    assert.match(body, /This Sold logged no sale itself\. MyOrbiter won't send it again by itself\.$/);
     // Nothing of other sales, and never told to mark it sold: it may be marked or logged another way since.
     assert.doesNotMatch(body, /No sale was logged|if it sold|other sale/i);
   }
@@ -1270,8 +1274,8 @@ test("a Sold still waiting when MyOrbiter stops without leaving is saved just af
     assert.equal(told.length, 1, "told once");
     const [w] = told;
     assert.equal(w.title, "Example Prime Set: a Sold may not have gone through");
-    assert.match(w.body, /^The Sold of 2 on warframe\.market \(45p each\), clicked at .*, was still inside its Undo when MyOrbiter last saved it\. /);
-    assert.match(w.body, /If MyOrbiter closed then, it wasn't sent\. If saving your settings failed after that, it may have been sent\. This Sold logged no sale itself\. MyOrbiter won't send it again by itself\. Look at Sales and at the listing on Orders before marking it sold again\.$/);
+    assert.match(w.body, /^Look at Sales and at the listing before you mark it again\. Sold of 2: may not have been sent\. The Sold of 2 on warframe\.market \(45p each\), clicked at .*, was still inside its Undo when MyOrbiter last saved it\. /);
+    assert.match(w.body, /If MyOrbiter closed then, it wasn't sent\. If saving your settings failed after that, it may have been sent\. This Sold logged no sale itself\. MyOrbiter won't send it again by itself\.$/);
     assert.equal(w.line, `${w.title}: ${w.body}`);
     assert.deepEqual(sent, [], "nothing sent by itself");
     // Told once: the start after that finds nothing.
@@ -1499,7 +1503,7 @@ test("a Sold sent while every save after its click fails is told at the next sta
     assert.equal(told.length, 1);
     assert.equal(told[0].title, "Example Prime Set: a Sold may not have gone through");
     assert.match(told[0].body, /it may have been sent/);
-    assert.match(told[0].body, /Look at Sales and at the listing on Orders before marking it sold again/);
+    assert.match(told[0].body, /^Look at Sales and at the listing before you mark it again\./);
   } finally {
     storage.setItem = setItem;
     flush();
@@ -1522,7 +1526,7 @@ test("a waiting record: one per listing, read back only when whole, its words", 
   const both = soldToTell([{ ...out, item: r.item, id: r.id, quantity: 2, answer: "refused", why: REFUSED }], [r]);
   assert.equal(both.length, 1);
   assert.equal(both[0].title, "Example Prime Set R3: a Sold may not have gone through");
-  assert.match(both[0].body, /refused to mark 2 sold .*The Sold of 1 on warframe\.market .*was still inside its Undo.*These may be one sale clicked again\. MyOrbiter won't send it again by itself\. Look at Sales and at the listing on Orders before marking it sold again\.$/);
+  assert.match(both[0].body, /^Look at Sales and at the listing before you mark it again\. Sold of 2: refused\. Sold of 1: may not have been sent\. These may be one sale clicked again\. warframe\.market refused to mark 2 sold .*The Sold of 1 on warframe\.market .*was still inside its Undo.* This Sold logged no sale itself\. MyOrbiter won't send it again by itself\.$/);
 });
 
 test("a Sold from its wait counts its copies after its record's save: a trade that marked some meanwhile is taken off, and one that marked all sends nothing", async () => {

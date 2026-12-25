@@ -626,7 +626,10 @@ function rightlyTold(s: Story, order: string) {
   assert.equal(times(/This Sold logged no sale itself: the trade from the game logged it already\./g), s.kept.filter((f) => f.trade).length, what);
   assert.equal(times(/These may be one sale clicked again\./g), s.kept.length > 1 ? 1 : 0, what);
   assert.doesNotMatch(said, /No sale was logged|if it sold|other sale|after it|\d cop(y|ies)/i, what);
-  assert.match(said, /MyOrbiter won't send it again by itself\. Look at Sales and at the listing on Orders before marking it sold again\.$/, what);
+  // The advice first, then each Sold in brief: the pop-up and the bell's list show four lines only.
+  const brief = s.kept.map((f) => `Sold of ${f.n}: ${f.unclear ? "may or may not have gone through" : "refused"}.`).join(" ");
+  assert.ok(said.startsWith(`Look at Sales and at the listing before you mark it again. ${brief} `), what);
+  assert.match(said, /MyOrbiter won't send it again by itself\.$/, what);
 }
 
 for (const first of [REFUSED_2, LOST_2, TRADE_IN_WAIT, TRADE_OUT, TRADE_AFTER, THAT_REFUSED])

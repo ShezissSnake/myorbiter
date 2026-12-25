@@ -156,9 +156,10 @@ export function sentWhen(at: number, now = Date.now()): string {
   return d.toDateString() === new Date(now).toDateString() ? `at ${time}` : `on ${d.toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "short" })} at ${time}`;
 }
 
-/** What a notice says of one Sold: whether it is known to have failed, and what became of it. */
+/** What a notice says of one Sold: whether it is known to have failed, what became of it in a few words, and in full. */
 interface SoldSaid {
   failed: boolean;
+  brief: string;
   how: string;
 }
 
@@ -170,6 +171,7 @@ interface SoldSaid {
  */
 const waitingSaid = (r: SoldOut, now: number): SoldSaid => ({
   failed: false,
+  brief: "may not have been sent",
   how: `The Sold of ${r.quantity} on warframe.market (${r.platinum}p each), clicked ${sentWhen(r.at, now)}, was still inside its Undo when MyOrbiter last saved it. If MyOrbiter closed then, it wasn't sent. If saving your settings failed after that, it may have been sent.`,
 });
 
@@ -183,9 +185,9 @@ function sentSaid(r: SoldOut, now: number): SoldSaid {
   // A wait asked for is said as the clock shows it ("until 14:05"), not as the Rust side's milliseconds.
   const until = r.why ? deferredUntil(r.why) : null;
   const why = (r.why ?? "").replace(DEFERRED_MS, (m) => (until != null && Number(m) === until ? new Date(until).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" }) : m)).replace(/[.\s]+$/, "");
-  if (r.answer === "refused") return { failed: true, how: `warframe.market refused to mark ${what}, sent ${when} while MyOrbiter was closing or updating: ${why}.` };
-  if (r.answer === "unsent") return { failed: true, how: `The Sold of ${r.quantity} on warframe.market (${r.platinum}p each) ${when}, while MyOrbiter was closing or updating, didn't go through: ${why}.` };
-  if (r.answer === "gone") return { failed: true, how: `The Sold of ${r.quantity} (${r.platinum}p each) ${when}, while MyOrbiter was closing or updating, wasn't sent: the listing was already gone from your listings (sold or removed).` };
+  if (r.answer === "refused") return { failed: true, brief: "refused", how: `warframe.market refused to mark ${what}, sent ${when} while MyOrbiter was closing or updating: ${why}.` };
+  if (r.answer === "unsent") return { failed: true, brief: "didn't go through", how: `The Sold of ${r.quantity} on warframe.market (${r.platinum}p each) ${when}, while MyOrbiter was closing or updating, didn't go through: ${why}.` };
+  if (r.answer === "gone") return { failed: true, brief: "not sent", how: `The Sold of ${r.quantity} (${r.platinum}p each) ${when}, while MyOrbiter was closing or updating, wasn't sent: the listing was already gone from your listings (sold or removed).` };
   // A failure kept came while the window was still open, maybe minutes before an update's restart.
   const marking = `MyOrbiter ${r.answer === "unclear" ? "was closing or updating" : "closed"} while it was marking ${what}, sent ${when}`;
   // Said as it happened: an answer that came is never said not to have come, and a server's
@@ -204,7 +206,7 @@ function sentSaid(r: SoldOut, now: number): SoldSaid {
           : SOLD_UNREACHABLE.test(w)
             ? `${marking}, and warframe.market's answer didn't come through, or not in full (${why}).`
             : `${marking}, and what warframe.market made of it isn't known${why ? ` (${why})` : ""}.`;
-  return { failed: false, how: `${how} It may or may not have gone through.` };
+  return { failed: false, brief: "may or may not have gone through", how: `${how} It may or may not have gone through.` };
 }
 
 export interface SoldNotice {
@@ -215,17 +217,19 @@ export interface SoldNotice {
 }
 
 /**
- * One notice for a listing's Solds, oldest first: each with its copies, when and how it ended, and
- * that it logged no sale itself. Nothing is said of other sales: this one may have been marked or
- * logged another way since, so the end is always where to look first.
+ * One notice for a listing's Solds. It starts with where to look first, then each Sold's copies and
+ * end in brief, as the pop-up and the bell's list show only the first four lines. The details
+ * follow, oldest first: when and how each ended, and that it logged no sale itself. Nothing is said
+ * of other sales: a Sold may have been marked or logged another way since.
  */
 function listingNotice(told: { r: SoldOut; waiting: boolean }[], now: number): SoldNotice {
   const said = told.map(({ r, waiting }) => (waiting ? waitingSaid(r, now) : sentSaid(r, now)));
   const { item, rank } = told[told.length - 1].r;
   const title = `${item}${rank != null ? ` R${rank}` : ""}: ${said.every((s) => s.failed) ? "a Sold failed" : "a Sold may not have gone through"}`;
-  const parts = said.map((s, i) => `${s.how} This Sold logged no sale itself${told[i].r.trade ? ": the trade from the game logged it already" : ""}.`);
+  const parts = ["Look at Sales and at the listing before you mark it again.", ...said.map((s, i) => `Sold of ${told[i].r.quantity}: ${s.brief}.`)];
   if (said.length > 1) parts.push("These may be one sale clicked again.");
-  parts.push("MyOrbiter won't send it again by itself. Look at Sales and at the listing on Orders before marking it sold again.");
+  parts.push(...said.map((s, i) => `${s.how} This Sold logged no sale itself${told[i].r.trade ? ": the trade from the game logged it already" : ""}.`));
+  parts.push("MyOrbiter won't send it again by itself.");
   const body = parts.join(" ");
   return { title, body, line: `${title}: ${body}` };
 }

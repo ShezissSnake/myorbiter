@@ -221,8 +221,8 @@ failure kept is let go, its row showing it; so is one for a listing a later Sold
 many copies marked sold, and one its row moves on from (Try again, Log n sold, Dismiss:
 `soldSettled`). Any other sale since lets go of nothing, as which copies it was can't be known, so the
 notice says only what is known of the Sold itself (that it failed or may have gone through, and
-logged no sale itself) and sends the player to Sales and the listing. A listing's Solds are told in
-one notice that names each (`soldToTell`). A quit that joins a leaving still held by a save counts as leaving again.
+logged no sale itself) and starts by sending the player to Sales and the listing, as the pop-up
+and the bell's list show only its first four lines. A listing's Solds are told in one notice that names each (`soldToTell`). A quit that joins a leaving still held by a save counts as leaving again.
 A row's own actions (Save, Shown, Remove, Sold) run one at a time per row (`rowWork.svelte.ts`):
 one pressed while the row works, or while a Sold waits out its Undo on it, is refused and changes
 nothing (a Sold answer is the exception on a row whose Sold waits: it replaces the waiting count and
