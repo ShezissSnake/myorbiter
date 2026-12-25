@@ -2,6 +2,7 @@
   import { imageUrl } from "../backend";
   import GameIcon, { type GameIconName } from "./GameIcon.svelte";
   import { marketThumb } from "../marketStore.svelte";
+  import { pictureFile } from "./pictureFile";
   // An item's artwork, large, in a lit picture well. Without it (none, or it didn't
   // load), warframe.market's thumbnail for `name` (a new arcane), then the game's icon for its kind
   // when the caller knows one, else a faint Orokin diamond.
@@ -17,7 +18,7 @@
 <span class="art picwell" class:plain class:dim class:small={size < 56} style:width="{size}px">
   {#if src}
     <!-- A market thumbnail has no large copy. -->
-    <img src={imageUrl(src, large && !src.startsWith("wfm."))} {alt} width={size} height={size} loading="lazy" decoding="async" onerror={() => src && (failed = [...failed, src])} />
+    <img src={imageUrl(src, large && !src.startsWith("wfm."))} {alt} width={size} height={size} loading="lazy" decoding="async" data-file={src} onerror={(e) => { const f = pictureFile(e); if (f) failed = [...failed, f]; }} />
   {:else if fallback}
     <span class="kind"><GameIcon name={fallback} size={Math.round(size * 0.55)} /></span>
   {:else}

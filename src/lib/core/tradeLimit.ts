@@ -1,4 +1,4 @@
-// The daily trade limit: as many trades a day as your Mastery Rank (Founders get two more), every
+// The daily trade limit: as many trades a day as your Mastery Rank (extra trades from Founder status are not added), every
 // completed trade counting once whatever it carried, refreshed at 00:00 UTC. Up to 6 items go each
 // way in one trade. Counted from the trades MyOrbiter read in the game's log.
 
@@ -32,6 +32,11 @@ export function tradeAllowance(trades: { at: number }[], masteryRank: number | n
   const used = trades.filter((t) => t.at >= start && t.at <= now + TRADE_CLOCK_LEEWAY_MS).length;
   const limit = masteryRank == null || masteryRank < 2 ? (masteryRank == null ? null : 0) : masteryRank;
   return { limit, used, left: limit == null ? null : Math.max(0, limit - used), resets: start + 86_400_000 };
+}
+
+/** The trade tiles' sentence for `limit` (tradeAllowance's): none at Mastery Rank 0 and 1, then your rank. */
+export function tradesADay(limit: number): string {
+  return limit > 0 ? `Trades a day are your Mastery Rank (${limit}; extra trades from Founder status are not added)` : "No trades before Mastery Rank 2; from then, trades a day are your Mastery Rank (extra trades from Founder status are not added)";
 }
 
 /**

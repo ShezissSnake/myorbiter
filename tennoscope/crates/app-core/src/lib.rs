@@ -9,13 +9,13 @@ use local_store::{SnapshotMeta, SqliteStore, StoreError};
 use serde::Serialize;
 use thiserror::Error;
 use warframe_acquisition::{
-    AcquisitionError, AcquisitionFailure, AcquisitionResult, AcquisitionStage, CatalogIndex,
-    CatalogLoadSource, DucatTable, Holdings, MarketPriceCache, MasteryEvidence, MasteryFacts,
-    MasteryLedger, PriceTable, StageState,
+    AcquisitionDiagnostic, AcquisitionError, AcquisitionFailure, AcquisitionResult,
+    AcquisitionStage, CatalogIndex, CatalogLoadSource, DucatTable, Holdings, MarketPriceCache,
+    MasteryEvidence, MasteryFacts, MasteryLedger, PriceTable, StageState,
 };
 use warframe_domain::{
     CatalogItem, Category, Collection, DomainError, InventoryEntry, InventorySnapshot,
-    KioskMastery, MasteryMark, RewardAdvisor, RewardCandidate, RewardView,
+    MasteryMark, RewardAdvisor, RewardCandidate, RewardView,
 };
 use warframe_market::{CredentialBacking, MarketItems, MarketOrder, OrderKind};
 use warframe_status::Presence;
@@ -78,12 +78,6 @@ impl MasteryView {
     pub fn set_view(&self, reward_name: &str) -> Option<warframe_domain::SetView> {
         let catalog = self.catalog.as_deref()?;
         MasteryLedger::new(catalog, &self.holdings, self.facts.as_ref()).set_view(reward_name)
-    }
-
-    /// The strip a kiosk tile carries, or nothing without live facts or for mastered parts.
-    pub fn kiosk_mastery(&self, part_name: &str) -> Option<KioskMastery> {
-        let catalog = self.catalog.as_deref()?;
-        MasteryLedger::new(catalog, &self.holdings, self.facts.as_ref()).kiosk_mastery(part_name)
     }
 }
 
@@ -238,7 +232,7 @@ impl AppCore {
     }
 
     /// A snapshot of what mastery marks may say, taken once per overlay publish. The
-    /// collection loads once here so a reward and a kiosk tile never disagree mid-render.
+    /// collection loads once here so the rewards on one screen never disagree mid-render.
     pub fn mastery_view(&self) -> Result<MasteryView, AppError> {
         let collection = self.store.load_collection()?;
         Ok(MasteryView {
@@ -1359,12 +1353,37 @@ impl HealthView {
 pub struct AcquisitionStageView {
     stage: &'static str,
     state: HealthState,
+    /// The diagnostic by a fixed name (orbiter's change): orbiter words each fault by it, so it
+    /// never goes by `message`, which may be reworded.
+    code: &'static str,
     message: String,
 }
 
 impl AcquisitionStageView {
     pub fn state(&self) -> HealthState {
         self.state
+    }
+
+    pub fn code(&self) -> &'static str {
+        self.code
+    }
+}
+
+/// The fixed name of each diagnostic, as `AcquisitionStageView::code` gives it.
+fn diagnostic_code(diagnostic: AcquisitionDiagnostic) -> &'static str {
+    match diagnostic {
+        AcquisitionDiagnostic::Ready => "ready",
+        AcquisitionDiagnostic::GameNotRunning => "game_not_running",
+        AcquisitionDiagnostic::LauncherRunning => "launcher_running",
+        AcquisitionDiagnostic::ProcessDiscoveryFailed => "process_discovery_failed",
+        AcquisitionDiagnostic::MemoryPermissionDenied => "memory_permission_denied",
+        AcquisitionDiagnostic::MemoryReadFailed => "memory_read_failed",
+        AcquisitionDiagnostic::AuthorizationNotFound => "authorization_not_found",
+        AcquisitionDiagnostic::AuthorizationAmbiguous => "authorization_ambiguous",
+        AcquisitionDiagnostic::AuthorizationUnconfirmed => "authorization_unconfirmed",
+        AcquisitionDiagnostic::InventoryRequestFailed => "inventory_request_failed",
+        AcquisitionDiagnostic::InventoryResponseTooLarge => "inventory_response_too_large",
+        AcquisitionDiagnostic::SnapshotInvalid => "snapshot_invalid",
     }
 }
 
@@ -1386,6 +1405,7 @@ impl From<warframe_acquisition::StageHealth> for AcquisitionStageView {
         Self {
             stage,
             state,
+            code: diagnostic_code(value.diagnostic()),
             message: value.diagnostic().to_string(),
         }
     }

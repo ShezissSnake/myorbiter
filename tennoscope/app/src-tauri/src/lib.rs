@@ -32,11 +32,6 @@ use warframe_acquisition::LinuxProc as GameMemory;
 use warframe_acquisition::WindowsProc as GameMemory;
 
 mod access;
-mod kiosk_geometry;
-mod kiosk_log;
-mod kiosk_ocr;
-mod kiosk_scroll;
-mod kiosk_view;
 #[cfg(target_os = "linux")]
 pub mod linux_renderer;
 pub mod market_account;
@@ -46,6 +41,8 @@ mod overlay_window;
 mod preferences;
 pub mod report;
 pub mod reward_capture;
+mod reader_log;
+mod reward_cards;
 mod reward_log;
 mod reward_observer;
 mod reward_ocr;
@@ -56,11 +53,7 @@ mod reward_source;
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 mod update;
 pub use access::{AccessMode, AccessPolicy};
-pub use kiosk_ocr::{BasketRow, GridCell};
-pub use kiosk_view::{KioskState, KioskView};
-pub use overlay_window::{
-    OverlayGeometry, WindowRect, kiosk_overlay_geometry, placement_notice, reward_overlay_geometry,
-};
+pub use overlay_window::{OverlayGeometry, WindowRect, placement_notice, reward_overlay_geometry};
 pub use preferences::Preferences;
 pub use reward_capture::x11::{largest_warframe_window, warframe_window_from_xwininfo_tree};
 pub use reward_log::{RewardLogEvent, RewardLogMachine};
@@ -626,6 +619,8 @@ fn bridge_status(shared: &SharedRuntime) -> Option<serde_json::Value> {
     let setup = current_setup_status(stored, game_running);
     let market = serde_json::to_value(view.market_account()).ok()?;
     Some(serde_json::json!({
+        // The status file's shape (orbiter_bridge::BRIDGE).
+        "bridge": orbiter_bridge::BRIDGE,
         "health": view.health(),
         "snapshot": view.collection().snapshot(),
         "market": { "link": market["link"], "backing": market["backing"], "presence": market["presence"] },
@@ -654,6 +649,10 @@ fn bridge_status(shared: &SharedRuntime) -> Option<serde_json::Value> {
         // The warframes fed to the Helminth, by path (null until this run read the inventory).
         "consumed_suits": consumed,
         "last_error": orbiter_bridge::last_error(),
+        // For orbiter's Copy diagnostics: the sign-in scan's last counts line (counts only) and
+        // the level TennoScope's own lines reach its log at.
+        "sign_in_scan": warframe_acquisition::last_scan_line(),
+        "log_level": reader_log::level_name(),
     }))
 }
 
@@ -1961,6 +1960,8 @@ fn initialize_runtime(app: &AppHandle) -> Result<SharedRuntime, Box<dyn std::err
     let setup = read_setup_status(&paths.setup).map_err(std::io::Error::other)?;
     let mut core = AppCore::open(&paths.database)?;
     keep_private(&app_data, &paths.database);
+    reward_cards::start(&app_data);
+    reader_log::start();
     let live_prices = MarketPriceCache::new();
     core.set_live_prices(live_prices.clone());
     Ok(Arc::new(Mutex::new(Runtime {
@@ -2024,13 +2025,13 @@ fn start_collection_prices(shared: SharedRuntime) {
             .unwrap_or_default();
         let cache = CollectionPriceCache::new(&app_data);
         let cached = cache.load_cached();
-        if let Some(table) = cached.as_ref() {
-            if let Ok(mut runtime) = shared.lock() {
-                let priced = table.len();
-                let date = table.dump_date().to_owned();
-                runtime.core.set_collection_prices(Arc::new(table.clone()));
-                let _ = runtime.core.record_collection_prices_ready(priced, date);
-            }
+        if let Some(table) = cached.as_ref()
+            && let Ok(mut runtime) = shared.lock()
+        {
+            let priced = table.len();
+            let date = table.dump_date().to_owned();
+            runtime.core.set_collection_prices(Arc::new(table.clone()));
+            let _ = runtime.core.record_collection_prices_ready(priced, date);
         }
         if !cached
             .as_ref()
@@ -2201,14 +2202,6 @@ fn hide_reward_overlay(app: AppHandle) {
     overlay_window::hide_reward_overlay(&app);
 }
 
-/// The kiosk window pulls the latest epoch through this rather than receiving the payload in the
-/// event, so a missed `kiosk-updated` (window still loading, webview busy) costs one fetch
-/// instead of a stale overlay until the next poll.
-#[tauri::command]
-fn get_kiosk_view(kiosk: State<'_, KioskState>) -> Option<KioskView> {
-    kiosk.get()
-}
-
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     // Thread panics otherwise die in whatever terminal spawned the dev server; the log is
@@ -2303,7 +2296,8 @@ pub fn run() {
             let mut targets = vec![if cfg!(debug_assertions) {
                 file
             } else {
-                file.filter(|metadata| metadata.level() <= log::Level::Info)
+                // orbiter's Detailed logging lets TennoScope's own debug lines through too.
+                file.filter(reader_log::file_keeps)
             }];
             if cfg!(debug_assertions) {
                 targets.push(tauri_plugin_log::Target::new(
@@ -2352,6 +2346,9 @@ pub fn run() {
                         if let Some(status) = bridge_status(app.state::<SharedRuntime>().inner()) {
                             orbiter_bridge::publish_status(status);
                         }
+                        // orbiter's developer option turned off: its kept card pictures go.
+                        reward_cards::follow_switch();
+                        reader_log::follow_switch();
                         std::thread::sleep(std::time::Duration::from_secs(3));
                     }
                 });
@@ -2376,7 +2373,7 @@ pub fn run() {
                         if hidden {
                             tries += 1;
                         }
-                        if key != shown || (hidden && tries % 4 == 0) {
+                        if key != shown || (hidden && tries.is_multiple_of(4)) {
                             match &key {
                                 Some(_) => overlay_window::show_riven_overlay(&app),
                                 None => overlay_window::hide_riven_overlay(&app),
@@ -2392,9 +2389,6 @@ pub fn run() {
             }
             // Started by orbiter with a request (`--sync`…) rather than to be looked at.
             run_asks(app.handle(), &std::env::args().collect::<Vec<_>>());
-            // The kiosk window's whole IPC surface: `get_kiosk_view` pulls whatever the poller
-            // last published, so the cell exists from the start, empty until a kiosk opens.
-            app.manage(kiosk_view::KioskState::default());
             if let Some(access_mode) = startup.access_mode {
                 start_collection_prices(Arc::clone(app.state::<SharedRuntime>().inner()));
                 // The stored mode is installed here without a transition, so the switch a
@@ -2444,7 +2438,6 @@ pub fn run() {
             load_fake_session,
             show_reward_overlay,
             hide_reward_overlay,
-            get_kiosk_view,
             market_status,
             market_sign_in,
             market_link_token,
@@ -2466,68 +2459,6 @@ pub fn run() {
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
-}
-
-#[cfg(test)]
-mod live_bench {
-    use crate::{kiosk_ocr, reward_capture::GameCapture};
-    use image::GenericImageView;
-    use std::time::Instant;
-
-    /// Live-machine cost of one whole kiosk pass. Ignored by default: needs the game running.
-    #[test]
-    #[ignore]
-    fn bench_live_kiosk_pass() {
-        let candidates: Vec<warframe_acquisition::RewardCatalogEntry> = std::iter::repeat_n(
-            warframe_acquisition::RewardCatalogEntry {
-                name: "Fulmin Prime Receiver".into(),
-                ducats: 100,
-            },
-            12,
-        )
-        .collect();
-
-        let t0 = Instant::now();
-        let frame = GameCapture::new()
-            .capture_candidates()
-            .expect("capture")
-            .into_iter()
-            .next()
-            .expect("game capture candidate")
-            .image;
-        println!("capture: {:?}", t0.elapsed());
-
-        let (w, h) = frame.dimensions();
-        println!("frame: {w}x{h}");
-
-        let t1 = Instant::now();
-        let dy: i32 = std::env::var("KIOSK_BENCH_DY")
-            .ok()
-            .and_then(|v| v.parse().ok())
-            .unwrap_or(0);
-        println!("bench dy: {dy}");
-        let cells = kiosk_ocr::read_grid(&frame, &candidates, dy);
-        println!(
-            "read_grid (24 crops): {:?} -> {} cells",
-            t1.elapsed(),
-            cells.len()
-        );
-
-        let t2 = Instant::now();
-        let rows = kiosk_ocr::read_basket(&frame, &candidates);
-        for row in &rows {
-            println!(
-                "  basket row {} = {:?} score {:.2}",
-                row.index, row.name, row.score
-            );
-        }
-        println!(
-            "read_basket (8 crops): {:?} -> {} rows",
-            t2.elapsed(),
-            rows.len()
-        );
-        println!("TOTAL pass: {:?}", t0.elapsed());
-    }
 }
 
 #[cfg(test)]

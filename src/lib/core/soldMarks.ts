@@ -1,0 +1,466 @@
+// A Sold click on Orders and the marking of sales from the game's trades lower the same listings:
+// what a click sends, and when it asks first because a trade lowered that listing just before.
+import type { Sale, TradeLogEntry } from "../backend";
+import { sameSaleItem } from "./sameSale";
+
+/** How long after a trade lowered a listing a Sold click on it asks first. */
+export const SOLD_ASK_MS = 10 * 60_000;
+
+/**
+ * What a Sold click of `n` sends once its undo wait is over, or on its Try again: the copies a
+ * trade's marking took meanwhile are taken off, and never more than is listed. 0: nothing to send.
+ * The copies taken are the more of `marked`, what the trades' sales record they marked on this
+ * listing since the click (tradesMarked), and the listing's fall since the click
+ * (`quantityAtClick` to `quantityNow`). So a fall nobody explains (a quantity saved lower
+ * elsewhere) still counts, erring low, and copies added to the listing from outside the row
+ * don't hide a trade's marking.
+ */
+export function copiesToSend(n: number, quantityAtClick: number, quantityNow: number, marked = 0): number {
+  const already = Math.max(0, marked, quantityAtClick - quantityNow);
+  return n - already < 1 ? 0 : Math.min(n - already, quantityNow);
+}
+
+/**
+ * `copiesToSend` for listing `id` as the listings stand now (Orders' count when a Sold's wait is
+ * up, again right before its request, and on Try again). 0 when the listing is gone (a trade from
+ * the game closed it, or it was removed): nothing to send and nothing to say.
+ */
+export function copiesLeftToSend(orders: readonly { id: string; quantity: number }[], id: string, n: number, quantityAtClick: number, marked = 0): number {
+  const cur = orders.find((o) => o.id === id);
+  return cur ? copiesToSend(n, quantityAtClick, cur.quantity, marked) : 0;
+}
+
+/**
+ * A read of the listings answers a Sold's wait (Orders' nextRead): kept (`at`, the store's
+ * `ordersAt`) since the wait began (`w.seen`), and of the account and platform the Sold went out
+ * on (`w.whose`: the store's `whose` as the close was sent). Another account's listings lack the
+ * listing, which would read as its copies gone: such a read leaves the wait as it is, until one
+ * of the Sold's account. A wait that holds no account is never answered.
+ */
+export function readAnswers(w: { seen: number | null; whose: string | null }, at: number | null, whose: string | null): boolean {
+  return at != null && at !== w.seen && whose != null && whose === w.whose;
+}
+
+/**
+ * The copies of listing `id` the trades from the game marked sold since `since` (unix ms), as
+ * their sales record it (`lowered`, written once the marking was back; "that sale" too). A
+ * marking still on its way at `since` already lowered the listing on screen and is counted here
+ * as well: that errs low.
+ */
+export function tradesMarked(sales: readonly Sale[], id: string, since: number): number {
+  let n = 0;
+  for (const s of sales) if (s.lowered && s.lowered.listing === id && s.lowered.at >= since) n += s.lowered.count;
+  return n;
+}
+
+/**
+ * What a Sold whose send ended unclearly (soldFailure "unclear": it may have gone through) comes
+ * to, once a read of the listings newer than the failure is in (`orders`). `sent` copies went,
+ * when the listing showed `quantityAtSend`, at `sentAt`; the click was of `n`, with
+ * `quantityAtClick` listed, at `clickAt`.
+ * - "gone": the listing fell since the send by at least `sent` more than the trades from the game
+ *   marked: the Sold most likely went through (a close takes all its copies or none). Nothing is
+ *   sent; the row offers to log the `log` copies.
+ * - "listed": not so, and copies are still owed: Try again sends `send`, counted as any Try again
+ *   (copiesToSend). A smaller fall is not the Sold's: it counts as copies sold elsewhere.
+ * - "none": the trades' markings took every copy clicked, or the listing is gone with the
+ *   trades explaining it: nothing to send or log (the trades logged their own sales).
+ * A raise from outside the row between the send and the read hides the Sold's own fall: it reads
+ * as "listed" (the limits of a quantity read, as on any Try again). A fall from outside the row
+ * (Sell spares, the website) reads as "gone": the row's words say it may be that.
+ */
+export type SoldChecked = { kind: "gone"; log: number } | { kind: "listed"; send: number } | { kind: "none" };
+export function soldChecked(o: { orders: readonly { id: string; quantity: number }[]; sales: readonly Sale[]; id: string; n: number; quantityAtClick: number; clickAt: number; sent: number; quantityAtSend: number; sentAt: number }): SoldChecked {
+  const cur = o.orders.find((x) => x.id === o.id);
+  const now = cur?.quantity ?? 0;
+  if (o.sent >= 1 && o.quantityAtSend - now - tradesMarked(o.sales, o.id, o.sentAt) >= o.sent) return { kind: "gone", log: o.sent };
+  const send = cur ? copiesToSend(o.n, o.quantityAtClick, now, tradesMarked(o.sales, o.id, o.clickAt)) : 0;
+  return send >= 1 ? { kind: "listed", send } : { kind: "none" };
+}
+
+/**
+ * A failed Sold's row, in the next-start notice's terms (core/soldOut.ts): a refusal, or a send
+ * that didn't go, "Couldn't mark sold"; an unclear end only that it may or may not have gone
+ * through, then what the read after it showed.
+ */
+export const SOLD_COULDNT = "Couldn't mark sold";
+export const SOLD_MAYBE = "Sold may or may not have gone through";
+export function soldDoubtWords(stage: "checking" | "listed" | "gone", count: number): string {
+  if (stage === "checking") return "Checking your listing on warframe.market: Try again waits for its next read.";
+  if (stage === "listed") return `warframe.market still lists the copies, so it most likely didn't go through. Try again sends ${count}.`;
+  return `warframe.market shows the ${count} gone, and no trade from the game marked them: the Sold most likely went through. No sale was logged. Copies taken off the listing another way since the Sold (Remove all my listings, Sell spares, the website) look the same.`;
+}
+
+/**
+ * What trades lowered this listing in the last ten minutes (the sales they logged say so in
+ * `lowered`): the copies, and the partner of the latest. Null when none did: a Sold click goes
+ * ahead. Otherwise it asks first, since the click may be the same sale.
+ */
+export function soldAfterTrade(listing: string, sales: readonly Sale[], trades: readonly TradeLogEntry[], now: number): { count: number; partner: string | null } | null {
+  let count = 0;
+  let latest: Sale | null = null;
+  for (const s of sales) {
+    const l = s.lowered;
+    if (!l || l.listing !== listing || now - l.at >= SOLD_ASK_MS) continue;
+    count += l.count;
+    if (!latest || l.at > latest.lowered!.at) latest = s;
+  }
+  if (!latest) return null;
+  const partner = trades.find((t) => t.key === latest!.trade)?.partner ?? null;
+  return { count, partner };
+}
+
+/** A listing as the trade's-sale question sees it: its id, its item's name, its rank and its subtype (a relic's refinement, a variant). */
+export interface SoldListing {
+  id: string;
+  name: string;
+  rank: number | null;
+  subtype: string | null;
+}
+
+/**
+ * The sale a trade's line logs (placeTradeLine's `left` copies, at the platinum each it was paid),
+ * with what its marking did: `lowered`, the `marked` copies sold on its listing; `unmarked`, the
+ * copies logged but not marked (warframe.market refused, no listing was a sure match, or the
+ * listing held fewer), with the listing it tried while that listing still holds them (none when
+ * no listing was a sure match, or the marking closed it), and the refinement the line names.
+ * `variant`: the refinement sold, kept on the sale (TradeSale's `variant`).
+ * `unclear`: nothing came back to say whether the marking went through (soldFailure "unclear",
+ * or MyOrbiter may stop before the answer): the listing's copies as it went, and when. Kept on
+ * the copies not marked only when the listing is known; "that sale" then reads it again first.
+ * `pending`: the marking is still on its way (markTrades writes this before it sends).
+ */
+export function tradeLineSale(o: { at: number; name: string; rank: number | null; subtype: string | null; variant?: string; left: number; platinumEach: number; key: string; order: { id: string } | null; marked: number; now: number; unclear?: { from: number; at: number }; pending?: boolean }): Sale {
+  const sale: Sale = { at: o.at, item: o.name, rank: o.rank, quantity: o.left, platinum: o.platinumEach, ...(o.variant ? { subtype: o.variant } : {}), trade: o.key };
+  if (o.order && o.marked > 0) sale.lowered = { listing: o.order.id, count: o.marked, at: o.now };
+  const short = o.left - o.marked;
+  const listing = o.marked > 0 ? null : (o.order?.id ?? null);
+  if (short > 0)
+    sale.unmarked = {
+      listing,
+      count: short,
+      at: o.now,
+      ...(o.subtype ? { subtype: o.subtype } : {}),
+      ...(listing && o.unclear ? { unclear: o.unclear } : {}),
+      ...(listing && o.pending ? { pending: true as const } : {}),
+    };
+  return sale;
+}
+
+/**
+ * Whether a trade's copies not marked may be this listing's: only the listing the trade tried,
+ * when it is known; else a listing of the refinement the trade's line names, when it names one (a
+ * relic's: a listing without one is intact, as listingFor reads it); else any listing of the item.
+ */
+const mayBe = (u: NonNullable<Sale["unmarked"]>, l: SoldListing) => (u.listing != null ? u.listing === l.id : !u.subtype || (l.subtype ?? "intact") === u.subtype);
+
+/**
+ * The sales a trade logged in the last ten minutes without marking them sold that may be this
+ * listing's (same item and rank, mayBe), newest first. Not one whose marking is still on its way
+ * (`pending`): a "that sale" then could close the copies a second time.
+ */
+const unmarkedFor = (l: SoldListing, sales: readonly Sale[], now: number) =>
+  sales.filter((s) => s.trade != null && s.unmarked && !s.unmarked.pending && now - s.unmarked.at < SOLD_ASK_MS && sameSaleItem(s, l) && mayBe(s.unmarked, l)).sort((a, b) => b.unmarked!.at - a.unmarked!.at);
+
+/**
+ * A Sold click on `listing` soon after a trade logged a sale of it but could not mark it sold:
+ * the copies not marked, summed over `trades` trades, and the partner of the latest. `guess`: one
+ * of them knows no listing and no refinement, so the question says which listing "that sale"
+ * lowers. `busy`: a "that sale" for one of these trades is out already (claimTradeSale). Null
+ * when there are none: the click goes ahead. Otherwise it asks first: the sale's notification
+ * sends the player to Orders for that very sale, and logging it again would count it twice.
+ * `unclear`: one of them may have been marked sold after all (no clear answer): "that sale" reads
+ * the listing again before it sends anything (markTradeSale).
+ */
+export function soldAfterUnmarked(listing: SoldListing, sales: readonly Sale[], trades: readonly TradeLogEntry[], now: number, out: ReadonlySet<string> = new Set()): { count: number; partner: string | null; trades: number; guess: boolean; busy: boolean; unclear?: true } | null {
+  const mine = unmarkedFor(listing, sales, now);
+  if (!mine.length) return null;
+  const keys = new Set(mine.map((s) => s.trade!));
+  return {
+    count: mine.reduce((n, s) => n + s.unmarked!.count, 0),
+    partner: trades.find((t) => t.key === mine[0].trade)?.partner ?? null,
+    trades: keys.size,
+    guess: mine.some((s) => s.unmarked!.listing == null && !s.unmarked!.subtype),
+    busy: [...keys].some((k) => out.has(k)),
+    ...(mine.some((s) => !!s.unmarked!.unclear) ? { unclear: true as const } : {}),
+  };
+}
+
+/**
+ * Once a read of the listings newer than "that sale" is in (`orders`): how many of the copies
+ * waiting for `listing` whose marking may have gone through (`unclear`) most likely did, or null
+ * when it can't be told (a record with no measure of the listing as it was sent: nothing is sent
+ * for any of them). Measured as soldChecked measures a Sold: the listing's fall since the oldest
+ * such marking went (from its `from` to the copies now, none when it is gone), less the copies
+ * the trades from the game marked sold on it since (`lowered`, tradesMarked), at most the copies
+ * in doubt. A fall from outside (a Sold on Orders, the website) counts as theirs too: that errs
+ * toward sending less. Copies added to the listing since hide a fall, as on any Try again.
+ */
+export function unclearWent(listing: SoldListing, sales: readonly Sale[], orders: readonly { id: string; quantity: number }[], now: number): number | null {
+  const doubt = unmarkedFor(listing, sales, now).filter((s) => s.unmarked!.unclear && s.unmarked!.listing === listing.id);
+  if (!doubt.length) return 0;
+  if (doubt.some((s) => s.unmarked!.unclear!.from < 1)) return null;
+  const first = doubt.reduce((a, b) => (b.unmarked!.unclear!.at < a.unmarked!.unclear!.at ? b : a));
+  const { from, at } = first.unmarked!.unclear!;
+  const left = orders.find((o) => o.id === listing.id)?.quantity ?? 0;
+  // Only trades marked strictly after the close went: one marked in the same moment (an earlier
+  // line of the same batch, answered just before) was already off `from`, the listing as read then.
+  const fall = from - left - (tradesMarked(sales, listing.id, at) - markedAt(sales, listing.id, at));
+  const copies = doubt.reduce((n, s) => n + s.unmarked!.count, 0);
+  return Math.max(0, Math.min(copies, fall));
+}
+
+/**
+ * How long "that sale" on an unclear marking waits for the next read of the listings (a routine
+ * read comes about every 30 s): four of them. Signed out, another account, or reads failing, none
+ * comes; then it ends with nothing sent, and Try again waits afresh.
+ */
+export const READ_WAIT_MS = 120_000;
+async function readWithin(read: Promise<void>, ms: number): Promise<void> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<never>((_, fail) => (timer = setTimeout(() => fail(new Error("no new read of your listings came, so nothing was sent: try again once Orders shows them")), ms)));
+  try {
+    await Promise.race([read, late]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/** Copies the trades' sales say were marked on listing `id` at exactly `at`. */
+const markedAt = (sales: readonly Sale[], id: string, at: number) => sales.reduce((n, s) => n + (s.lowered?.listing === id && s.lowered.at === at ? s.lowered.count : 0), 0);
+
+/**
+ * The trades' sales once a read settled their unclear markings on `listing` (unclearWent): `went`
+ * copies are recorded as marked (`lowered`, nothing sent for them), oldest first; what is left
+ * waits as plainly not marked, so "that sale" sends it.
+ */
+export function settleUnclear(sales: readonly Sale[], listing: SoldListing, went: number, now: number): Sale[] {
+  const out = [...sales];
+  let left = went;
+  const doubt = unmarkedFor(listing, sales, now).filter((s) => s.unmarked!.unclear && s.unmarked!.listing === listing.id).reverse();
+  for (const s of doubt) {
+    const u = s.unmarked!;
+    const take = Math.min(left, u.count);
+    left -= take;
+    const next: Sale = { ...s };
+    if (take > 0) next.lowered = { listing: listing.id, count: (s.lowered?.listing === listing.id ? s.lowered.count : 0) + take, at: now };
+    if (take < u.count) {
+      const rest = { ...u, count: u.count - take };
+      delete rest.unclear;
+      next.unmarked = rest;
+    } else delete next.unmarked;
+    out[out.indexOf(s)] = next;
+  }
+  return out;
+}
+
+/**
+ * The trades' sales after "that sale" for `listing` ended with no clear answer (soldFailure
+ * "unclear"): its copies still waiting are recorded as unclear again, with the listing's copies
+ * as the close went (`from`) and when, so its Try again reads the listing first.
+ */
+export function unclearAgain(sales: readonly Sale[], listing: SoldListing, keys: readonly string[], from: number, now: number): Sale[] {
+  const mine = new Set(unmarkedFor(listing, sales, now).filter((s) => keys.includes(s.trade!) && s.unmarked!.listing === listing.id));
+  return sales.map((s) => (mine.has(s) ? { ...s, unmarked: { ...s.unmarked!, unclear: { from, at: now } } } : s));
+}
+
+/**
+ * The sales as MyOrbiter starts: a trade's marking still on its way when it last stopped
+ * (`pending`) may or may not have gone through, so it becomes unclear, its ten minutes for
+ * "that sale" counted from now. `told`: one line each, for the next-start notice. Null when there
+ * are none.
+ */
+export function pendingAtStart(sales: readonly Sale[], now: number): { sales: Sale[]; told: { item: string; rank: number | null; count: number; at: number }[] } | null {
+  if (!sales.some((s) => s.unmarked?.pending)) return null;
+  const told: { item: string; rank: number | null; count: number; at: number }[] = [];
+  const out = sales.map((s) => {
+    const u = s.unmarked;
+    if (!u?.pending) return s;
+    told.push({ item: s.item, rank: s.rank, count: u.count, at: u.unclear?.at ?? u.at });
+    const next = { ...u, at: now, unclear: u.unclear ?? { from: 0, at: u.at } };
+    delete next.pending;
+    return { ...s, unmarked: next };
+  });
+  return { sales: out, told };
+}
+
+/**
+ * What a Sold click on `listing` asks first, if anything: `marked`, copies a trade's sale marked
+ * sold on this listing in the last ten minutes (soldAfterTrade); `unmarked`, copies of a trade's
+ * sale that wait, not marked, for this listing (soldAfterUnmarked). Null: neither, and the click
+ * goes ahead. With `marked` alone it asks whether one more sold since; with `unmarked` whether the
+ * click is that sale. With both, one question with three answers (soldAnswers): that sale (marks
+ * the copies that wait, logs nothing), the one already marked (sends nothing), or another (marks
+ * and logs). Whichever was sold, an answer is true and logs no sale a trade already logged.
+ */
+export function soldQuestion(listing: SoldListing, sales: readonly Sale[], trades: readonly TradeLogEntry[], now: number, out: ReadonlySet<string> = new Set()): { marked: { count: number; partner: string | null } | null; unmarked: ReturnType<typeof soldAfterUnmarked> } | null {
+  const marked = soldAfterTrade(listing.id, sales, trades, now);
+  const unmarked = listing.name ? soldAfterUnmarked(listing, sales, trades, now, out) : null;
+  return marked || unmarked ? { marked, unmarked } : null;
+}
+
+/**
+ * Before "that sale" (or its Try again) is sent: the trades whose copies it marks, added to `out`
+ * (the trades with a "that sale" out), and `send`, the copies to send: the fewer of `asked` (what
+ * the question showed) and what is still not marked for them now, as an answer from another
+ * listing may have marked some since the question opened. `send` 0, with no keys: nothing is
+ * waiting any more, and nothing is sent. Null when one of them is out already, from this listing
+ * or another: nothing is sent. So two answers never close the same copies twice. The caller takes
+ * the keys out of `out` once its call is back.
+ */
+export function claimTradeSale(listing: SoldListing, sales: readonly Sale[], now: number, out: Set<string>, asked: number): { keys: string[]; send: number } | null {
+  const mine = unmarkedFor(listing, sales, now);
+  const keys = [...new Set(mine.map((s) => s.trade!))];
+  if (keys.some((k) => out.has(k))) return null;
+  const send = Math.min(asked, mine.reduce((n, s) => n + s.unmarked!.count, 0));
+  if (send < 1) return { keys: [], send: 0 };
+  for (const k of keys) out.add(k);
+  return { keys, send };
+}
+
+/**
+ * The row's line once "that sale" is back: `Sold n` when all `asked` went. When fewer went, the
+ * rest was marked from another listing or is past the ten minutes. The record can't always tell
+ * which (it may still call copies another listing closed unmarked), so the line names both and
+ * sends the player to the listing's count, never to Sold.
+ */
+export function tradeSaleLine(send: number, asked: number, went = 0): string {
+  // The trade's own marking had gone through (unclearWent): those copies weren't sent again.
+  if (went > 0) return `warframe.market shows ${went} gone already: the trade's own marking went through${send ? `. Sold ${send} more` : ", so nothing was sent"}.`;
+  if (send >= asked) return `Sold ${send}`;
+  return `${send ? `${send} marked: the rest of that trade` : "None marked: that trade"} was marked already or is past the ten minutes; check this listing's count.`;
+}
+
+/**
+ * "That sale" (or its Try again) for `listing`, asked with the `asked` copies the question showed:
+ * claims the trades' copies still not marked (claimTradeSale), sets the row's `words` for what is
+ * sent, sends nothing when nothing is left, else closes `send` copies with `close` (the store's
+ * `sold` for the listing) and records what it closed on the trades' sales (markedForTrade). The
+ * claim is given back whatever the call did. Throws when the call fails or another answer for
+ * these trades is out. `io.sales` is read when needed, so the record is made on the sales as they
+ * are when the call is back.
+ *
+ * When one of those copies' marking may have gone through (`unclear`), nothing is sent before a
+ * read of the listings newer than this answer is in (`io.read`, Orders' wait for the routine
+ * read; `io.orders`, the listings then): the copies its fall shows gone are recorded as marked
+ * and not sent (unclearWent, settleUnclear), and only the rest go. With no read to wait for, or
+ * no measure of the listing, nothing is sent. A close of its own that ends with no clear answer
+ * (`io.unclear`, soldFailure's verdict) records the copies as unclear again, so Try again reads
+ * first too.
+ */
+export async function markTradeSale(
+  listing: SoldListing,
+  asked: number,
+  words: { working: string; done: string },
+  io: {
+    sales: () => readonly Sale[];
+    setSales: (sales: Sale[]) => void;
+    out: Set<string>;
+    now: () => number;
+    close: (n: number, failed: (why: string) => void) => Promise<{ quantity: number } | null>;
+    phase?: (working: string) => void;
+    read?: () => Promise<void>;
+    /** How long to wait for that read (READ_WAIT_MS): then nothing is sent, and the row says so. */
+    readWait?: number;
+    orders?: () => readonly { id: string; quantity: number }[];
+    unclear?: (why: string) => boolean;
+  },
+): Promise<void> {
+  // Never more than is still not marked: another listing's answer may have marked some.
+  const claim = claimTradeSale(listing, io.sales(), io.now(), io.out, asked);
+  if (!claim) throw new Error("already being marked sold from another listing");
+  try {
+    let send = claim.send;
+    let went = 0;
+    const doubt = send > 0 && unmarkedFor(listing, io.sales(), io.now()).some((s) => claim.keys.includes(s.trade!) && s.unmarked!.unclear);
+    if (doubt) {
+      if (!io.read || !io.orders) throw new Error("it may have been marked sold already: check this listing's count on warframe.market");
+      words.working = "Checking your listing on warframe.market…";
+      io.phase?.(words.working);
+      await readWithin(io.read(), io.readWait ?? READ_WAIT_MS);
+      const w = unclearWent(listing, io.sales(), io.orders(), io.now());
+      if (w == null) throw new Error("it may have been marked sold already, and MyOrbiter can't tell from the listing: check its count on warframe.market");
+      went = w;
+      io.setSales(settleUnclear(io.sales(), listing, went, io.now()));
+      // What is still not marked now, never more than the question showed less what went.
+      const waiting = unmarkedFor(listing, io.sales(), io.now()).filter((s) => claim.keys.includes(s.trade!)).reduce((n, s) => n + s.unmarked!.count, 0);
+      send = Math.max(0, Math.min(asked - went, waiting));
+    }
+    // Set afresh on each try (Try again runs this again): the count sent.
+    words.done = tradeSaleLine(send, asked, went);
+    words.working = `Sending ${send} sold…`;
+    io.phase?.(words.working);
+    // A close call with 0 would close a copy: the store raises any count under 1 to 1.
+    if (!send) return;
+    let why = "";
+    const before = io.orders?.().find((o) => o.id === listing.id)?.quantity ?? 0;
+    const sale = await io.close(send, (r) => (why = r));
+    if (!sale) {
+      if (io.unclear?.(why) && before >= 1) io.setSales(unclearAgain(io.sales(), listing, claim.keys, before, io.now()));
+      throw new Error(why || "warframe.market didn't take it");
+    }
+    io.setSales(markedForTrade(io.sales(), listing, sale.quantity, io.now()));
+  } finally {
+    for (const k of claim.keys) io.out.delete(k);
+  }
+}
+
+/**
+ * The copies each answer of that question sends: "that sale" the trades' `count` they could not
+ * mark (and logs nothing), "another sale" the click's `n` (and logs it). The focus starts on the
+ * one that sends least; on "that sale" when both send as many, as it logs nothing more. `marked`:
+ * copies of a trade were also marked sold on this listing in the last ten minutes (soldQuestion),
+ * so a third answer, `same`, says the click was that sale: it sends nothing, and the focus starts
+ * there.
+ */
+export const soldAnswers = (n: number, count: number, marked = false) => ({
+  that: count,
+  another: n,
+  same: marked,
+  focus: marked ? ("same" as const) : count <= n ? ("that" as const) : ("another" as const),
+});
+
+/**
+ * "That sale": `sent` copies of `listing` were marked sold for the trades' sales that
+ * soldAfterUnmarked counted, newest first. Each records its copies in `lowered` (so a further
+ * click asks soldAfterTrade's question) and keeps in `unmarked` only what is still not marked. No
+ * sale is added. A sale whose `lowered` names another listing had that listing closed by the
+ * marking (it held fewer copies than were sold), so it is replaced.
+ */
+export function markedForTrade(sales: readonly Sale[], listing: SoldListing, sent: number, now: number): Sale[] {
+  const out = [...sales];
+  let left = sent;
+  for (const s of unmarkedFor(listing, sales, now)) {
+    if (left < 1) break;
+    const u = s.unmarked!;
+    const take = Math.min(left, u.count);
+    left -= take;
+    const had = s.lowered?.listing === listing.id ? s.lowered.count : 0;
+    const next: Sale = { ...s, lowered: { listing: listing.id, count: had + take, at: now } };
+    if (take < u.count) next.unmarked = { ...u, count: u.count - take };
+    else delete next.unmarked;
+    out[out.indexOf(s)] = next;
+  }
+  return out;
+}
+
+/**
+ * A sale typed on the Sales page at `at`, of `item`: the trades' sales of the same item and rank
+ * from the ten minutes before (their copies, summed over `trades` trades, and the partner of the
+ * latest). Stats counts such a trade by its own sale, so the typed one would be a second; the page
+ * says so before it adds it. Null when there are none.
+ */
+export function tradeSaleNear(sales: readonly Sale[], trades: readonly TradeLogEntry[], item: { name: string; rank: number | null }, at: number): { count: number; partner: string | null; trades: number } | null {
+  const mine = sales.filter((s) => s.trade != null && at - s.at >= 0 && at - s.at < SOLD_ASK_MS && sameSaleItem(s, item)).sort((a, b) => b.at - a.at);
+  if (!mine.length) return null;
+  const partner = trades.find((t) => t.key === mine[0].trade)?.partner ?? null;
+  return { count: mine.reduce((n, s) => n + s.quantity, 0), partner, trades: new Set(mine.map((s) => s.trade)).size };
+}
+
+/**
+ * The Sales page's Add, a second time for the same sale after it named a trade: the second,
+ * explicit press only when it comes at least `SECOND_PRESS_MS` after the first (a double press or
+ * double-click is one), with the same fields.
+ */
+export const SECOND_PRESS_MS = 600;
+export const secondPress = (asked: { key: string; at: number } | null, key: string, now: number) => !!asked && asked.key === key && now - asked.at >= SECOND_PRESS_MS;

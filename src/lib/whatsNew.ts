@@ -33,6 +33,62 @@ export interface NewsEntry {
 
 export const NEWS: NewsEntry[] = [
   {
+    id: 29,
+    date: "2026-12-13",
+    items: [
+      { title: "Developer options", icon: { line: "list" }, text: "Settings ends with Developer options, folded until you open it: tools for tracking down a fault, all off to start. The first keeps pictures of reward cards TennoScope read poorly: only the strip with the card's name, never the whole screen, with what it read beside it, on this computer only, in TennoScope's data folder, for 7 days and at most 200. Turning the switch off removes them all.", open: "settings#developer" },
+      { title: "What it read, listed", icon: { line: "list" }, text: "Under the switch, the newest 20 kept reads: when, what TennoScope read, the card it matched and how sure it was, with a button to copy the list and the folder's path to copy, to pass on with a report.", open: "settings#developer" },
+      { title: "Copy recent trades", icon: { line: "list" }, text: "Copies the last 10 trades of the game session as MyOrbiter read them from the game's log: the log's own lines, with the other player's name written PLAYER, then each item as it was understood and the listing or auction it matched. It changes nothing.", open: "settings#developer" },
+      { title: "Copy diagnostics", icon: { line: "list" }, text: "One button copies a short description of your setup to pass on with a report: MyOrbiter's version and channel, TennoScope's health, the sign-in scan's last counts, which game log is read, with your home folder and account name hidden in its path, the screen's size and the system. Read it before you pass it on.", open: "settings#developer" },
+      { title: "Detailed logging for one game session", icon: { line: "list" }, text: "A switch that has TennoScope's log keep its step-by-step lines too, to look into a fault. It turns itself off the next time MyOrbiter starts.", open: "settings#developer" },
+    ],
+  },
+  {
+    id: 28,
+    date: "2026-12-07",
+    items: [
+      { title: "Hide the cheap listings for a while", icon: { page: "market" }, text: "Few trades left today? On Orders, type a price under Check prices and Reprice: one press hides every shown sell listing priced under it, so buyers find only the dearer ones. Listings at that price or over and buy orders stay as they are, and so does one already hidden, by you or by Hide last copies after a whisper: that one comes back after its wait once a newer inventory read still has the copy, and a second press hides it then. On PC, once your Mastery Rank has been read from the game, the trades you have left today show beside the button. Nothing hides by itself.", open: "market#hide-under" },
+      { title: "And back with one press", icon: { line: "refresh" }, text: "MyOrbiter remembers which listings that press hid, after a restart too, and one more press shows those again, only the ones still hidden and unchanged. Each is checked as Make hidden listings visible checks it; one that stays hidden is named, with why.", open: "market#hide-under" },
+    ],
+  },
+  {
+    id: 27,
+    date: "2026-12-04",
+    items: [
+      { title: "You choose which relics may go", icon: { game: "relic-axi-intact" }, text: "Sell spares' Relics row has new choices. Relics worth more cracked too (off to start) lets a relic go at what it fetches even when a crack of it is worth more; Never under, the minimums and the copies you keep still hold. Sell these too has three ticks: the newest Prime release and vaulted relics (both on, as before) and relics for parts you need (off). With the usual choices the plan sends what it did before.", open: "spares?open=relics#cat-relics" },
+      { title: "Why a relic stays", icon: { page: "spares" }, text: "When a relic rule keeps every copy of a relic back, the plan's Left out list says which, in the option's own words. On a PC with the Relics row ticked, the last check before a listing, the repricer's crack floor and Orders' crack tag follow your choices too; on a console the crack value stays a floor.", open: "spares?open=relics#cat-relics" },
+    ],
+  },
+  {
+    id: 26,
+    date: "2026-12-01",
+    items: [
+      { title: "Overframe's page for an item", icon: { line: "external" }, text: "Above the builds in Popular on Overframe, a link opens Overframe's own page for the item in your browser: all its builds, its most used mods and more. It shows only when MyOrbiter's list gives that page's address for the item.", open: "builds?item=Saryn Prime#popular" },
+      { title: "That link instead of a search", icon: { line: "external" }, text: "Where MyOrbiter's list holds no popular build of an item but does give its page on Overframe, Popular on Overframe offers that page instead of a search of Overframe. Without a page it still offers the search.", open: "builds?item=Saryn Prime#popular" },
+    ],
+  },
+  {
+    id: 25,
+    date: "2026-11-26",
+    items: [
+      { title: "A riven trade loads the lists itself", icon: { game: "riven" }, text: "A riven you gave in a trade is now looked at even when you didn't open Orders, Rivens or Builds in that run: signed in to warframe.market, MyOrbiter loads warframe.market's riven names itself to tell which auction fits, whether or not Mark sales sold from the game is on. The auction is still closed only when MyOrbiter is sure it's the one and that switch is on; otherwise, when an auction fits it, a notification and the line above your riven auctions on Orders say which riven and why.", open: "market" },
+      { title: "If the names won't load", icon: { line: "list" }, text: "When warframe.market's riven names can't be loaded, MyOrbiter tries up to three times for a trade in a run, a minute apart, then waits until a page or a riven cycle loads them. Nothing is decided or closed meanwhile, and the log says what happened.", open: "rivens" },
+    ],
+  },
+  {
+    id: 24,
+    date: "2026-11-25",
+    items: [
+      { title: "Updates on every page", icon: { line: "refresh" }, text: "A new build now shows in a line over every page, with Update and restart: it downloads, checks its signature and restarts into it, never without your click. Later hides it for that build, and a diamond by the version stays. Your channel has no build yet? The same line offers the channel that has yours. A click on the version, from any page, shows your channel, Check now and the channel to choose.", open: "home#version" },
+      { title: "A riven sold in game", icon: { game: "riven" }, text: "Sold a riven for platinum in a trade while its auction is up on warframe.market? With Mark sales sold from the game on, MyOrbiter closes that auction itself when it is sure it's the one: a single auction fits, at the same rank, and you hold no other riven that could be it. Otherwise nothing is closed, and when an auction fits that riven, a notification and a line above your riven auctions on Orders say which riven and why, with Close auction in one click.", open: "market" },
+      { title: "The same line on Rivens", icon: { page: "rivens" }, text: "While that auction is up, the line shows at the top of Rivens too. Close auction reads your auctions first and sends nothing if it is gone or no longer that riven; Keep it up puts the line away.", open: "rivens" },
+      { title: "The most stable channel with a build", icon: { line: "refresh" }, text: "A channel MyOrbiter chose for a new install now follows the most stable build: it moves to Beta or Stable by itself once that channel has your build or a newer one, never to a less stable channel or an older build. A channel picked by hand, or kept from before, stays; Follow the most stable build, by the version or in Settings, Updates, turns following on.", open: "home#version" },
+      { title: "Fewer notifications to start", icon: { line: "bell" }, text: "Most kinds of notification now start off, so MyOrbiter tells you about your listings, sales, whispers and warframe.market messages, the reward to take, the fissures and rivens you watch for, riven cycles and TennoScope trouble, and the rest only once you turn them on. This update turned off cheap parts and arcanes, listings repriced, sets you saved for being complete, Foundry builds, wishlist fissures, invasions, alerts and their rare rewards, Baro, Varzia and the Duviri Circuit picks: turn back on the ones you want in Settings, Notifications. The pause, pop-ups, desktop notifications and Discord stay as they were.", open: "settings#notifications" },
+      { title: "Notifications in Settings", icon: { line: "bell" }, text: "Settings has a Notifications tab: a switch for every kind, in their groups, and how they reach you (the pause, pop-ups, the desktop, a test, Discord). The envelope keeps what MyOrbiter told you, with the pause, and Choose what it tells you about opens the tab.", open: "settings#notifications" },
+      { title: "Every sale on one chart", icon: { page: "sales" }, text: "On Sales, All now charts every day since your first sale (past three months a bar covers a week or more, and the chart says so), with a scale and a dashed line at the average over the days shown.", open: "sales" },
+    ],
+  },
+  {
     id: 23,
     date: "2026-11-09",
     items: [
@@ -142,7 +198,7 @@ export const NEWS: NewsEntry[] = [
       { title: "Your relics on a plate", icon: { game: "relic-axi-radiant" }, text: "Relics and Planner open on each era's relics and radiant copies, with the Void Traces meter against your cap. Click an era to show only it.", open: "relics#hero" },
       { title: "The Codex rings", icon: { game: "mastery" }, text: "Mastery, Foundry and Wishlist open on the Codex: a ring for each category, filled by what you've mastered of it, with its name and count. On Mastery and Foundry, click one to show only that category, or All for every one; the line under them names what to build, level or get next. On Wishlist, a gold ★ counts what you starred in each.", open: "mastery#hero" },
       { title: "The Arsenal showcase", icon: { game: "warframes" }, text: "Inventory, Prime parts, Sets, Mods, Arcanes and Rivens open on up to five pieces, large, the way the Arsenal shows gear: your most valuable spares (Sets: the sets to sell; Rivens: your best-graded rivens). Click one for its details.", open: "inventory#hero" },
-      { title: "The market ticker", icon: { game: "market" }, text: "Orders, Browse market, Sales and Stats carry a line of live figures (two on a narrow window) (trades left, listed value, today's sales), with a gold ▲ or ▼ on any that moved since you last looked.", open: "market#hero" },
+      { title: "The market ticker", icon: { game: "market" }, text: "Orders, Browse market, Sales and Stats carry a line of live figures (two on a narrow window) (trades left, listed value, today's sales), with a gold ▲ or ▼ on any that moved since you last looked.", open: "browse#hero" },
       { title: "An update screen, with a tour", icon: { line: "guide" }, text: "What's New opens like the game's own: the biggest change first, the rest in a list, older ones folded. Take the tour shows you each change on its own page. Every update stays listed at the end of the Guide.", open: "guide#news" },
       { title: "Show me", icon: { line: "search" }, text: "Press it on any change to open that page with the changed part lit up.", open: "guide#showme" },
       { title: "Icons in the text, like the wiki", icon: { game: "platinum" }, text: "In What's New and the Guide, a page's name takes you there, and platinum, ducats, Void Traces, Kuva and the rest carry their game icon.", open: "guide#walks" },

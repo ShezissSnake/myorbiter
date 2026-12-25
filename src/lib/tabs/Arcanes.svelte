@@ -12,16 +12,22 @@
   import ItemCard from "../ui/ItemCard.svelte";
   import ModCard from "../ui/ModCard.svelte";
   import { mkt } from "../marketStore.svelte";
+  import { noInventoryRead } from "../core/listGuard";
+  import { nextStep } from "../nextStep.svelte";
+  import { SEE_ABOVE } from "../core/emptyWhy";
+  import { emptyText, fullModeOff } from "../core/fullModeOff";
   import P from "../ui/P.svelte";
   import Named from "../ui/Named.svelte";
   import Seg from "../ui/Seg.svelte";
   import Stat from "../ui/Stat.svelte";
   import PageHead from "../ui/PageHead.svelte";
-  import { matches, type Column } from "../ui/table";
+  import { matches, soldPerDay, type Column } from "../ui/table";
   import ListButton from "../ui/ListButton.svelte";
   import GameIcon from "../ui/GameIcon.svelte";
   import Thumb from "../ui/Thumb.svelte";
+  import WikiCredit from "../ui/WikiCredit.svelte";
   import type { AdviceSettings } from "../backend";
+  import { collectionLabel, sellWhy } from "../core/arcaneText";
   import { collections, packValues, spareArcanes, vosforHeld, vosforWorth, type SpareArcane } from "../core/vosfor";
   import { info } from "../hover.svelte";
   import { arcanesWorthSelling, worthTotal } from "../core/worthSelling";
@@ -32,12 +38,12 @@
   import Segments from "../ui/Segments.svelte";
 
   let { model, advice = $bindable() }: { model: Model; advice: AdviceSettings } = $props();
-  /** Your copies of an arcane by rank. */
-  const ranksOf = (r: ArcaneRow) => {
-    const by = new Map<number, number>();
-    for (const x of model.inventoryByBase.get(r.unique) ?? []) by.set(x.rank ?? 0, (by.get(x.rank ?? 0) ?? 0) + x.quantity);
-    return [...by].map(([rank, count]) => ({ rank, count }));
-  };
+  /** Full mode is off and nothing was read: the empty text says so instead of "press Sync". */
+  const offFull = $derived(fullModeOff(mkt.fullMode, noInventoryRead(model)));
+  /** Why nothing held can be told, and the one step (core/emptyWhy.ts): no pack advice from an empty collection. Null once an inventory was read. */
+  const why = $derived(nextStep.why("arcanes", model));
+  /** Your copies of an arcane by rank, under every path its row merges (arcaneRows). */
+  const ranksOf = (r: ArcaneRow) => r.ranks;
 
 
   let query = $state("");
@@ -149,6 +155,10 @@
   const toDissolve = $derived(spares.filter((x) => x.verdict === "dissolve"));
   const held = $derived(vosforHeld(model));
   const gain = $derived(toDissolve.reduce((n, x) => n + (x.vosfor ?? 0), 0));
+  /** Still collecting: the packs that can give arcanes you still need, by how many of a pack's three are
+   *  ones you need on average (packValues' needCopies, the figure each row shows); and those with none. */
+  const toOpen = $derived([...packs].filter((p) => p.wanted.length).sort((a, b) => b.needCopies - a.needCopies || b.wanted.length - a.wanted.length));
+  const done = $derived(packs.filter((p) => !p.wanted.length));
   const rankedPacks = $derived([...packs].sort((a, b) => (lens === "need" ? b.needPlat - a.needPlat || b.needCopies - a.needCopies : b.plat - a.plat)));
   const short = (pack: string) => pack.replace(/ Arcane Collection$/, "");
   /** The usual reasons go without saying on every row; the hover still has them. */
@@ -157,10 +167,10 @@
   const spareColumns: Column<SpareArcane>[] = [
     { key: "name", label: "Arcane", value: (x) => x.row.name, defaultDesc: false, cell: spareName },
     { key: "have", label: "Spare", value: (x) => x.maxed * 1000 + x.unranked, cell: spareHave, align: "right", title: "Maxed copies beyond the one you keep, and loose unranked copies" },
-    { key: "sell", label: "Sell for", value: (x) => x.sellPlat, cell: sellCell, align: "right", title: "Priced as maxed arcanes: maxed copies at the max-rank price, loose ones at their share of one (a maxed arcane is 21 copies). Unranked copies sell a few at a time, so their own price overstates them" },
+    { key: "sell", label: "Sell for", value: (x) => x.sellPlat, cell: sellCell, align: "right", title: "Priced as maxed arcanes: maxed copies at the max-rank price, loose ones at their share of one (a maxed arcane is 21 copies, 10 for one that maxes at R3) or their own price, whichever is less" },
     { key: "vosfor", label: "Dissolve for", value: (x) => x.vosfor, cell: vosforCell, align: "right", title: "Vosfor from Loid's Arcane Dissolution, and what it's worth through the best pack" },
     { key: "best", label: "Best as", value: (x) => x.verdict, sortValue: (x) => (x.verdict === "sell" ? (x.sellPlat ?? 0) : (x.dissolvePlat ?? 0)), cell: verdictCell },
-    { key: "trades", minor: true, label: "Sold/day", value: (x) => (x.row.tradesPerDay == null ? null : Math.round(x.row.tradesPerDay * 10) / 10), align: "right", muted: true },
+    { key: "trades", minor: true, label: "Sold/day", value: (x) => soldPerDay(x.row.tradesPerDay), sortValue: (x) => (x.row.tradesPerDay == null ? null : Math.round(x.row.tradesPerDay * 10) / 10), align: "right", muted: true, title: "How many sold a day on warframe.market: <0.1 less than once in ten days" },
     { key: "list", label: "", value: () => null, cell: spareList, sortable: false, align: "right" },
   ];
 
@@ -175,24 +185,21 @@
     // All arcanes needs the room for Spare and List; the slot filter and the hover card still say it.
     ...(show === "all" ? [] : [{ key: "type", minor: true, label: "Slot", value: (r: ArcaneRow) => r.type, muted: true, defaultDesc: false }] as Column<ArcaneRow>[]),
     { key: "progress", label: "Collection", value: (r) => r.copies / r.needed, cell: progressCell, title: "Rank-0 copies you hold (fused ones counted at what they cost) out of what a maxed one needs" },
-    { key: "price", minor: true, label: "R0 price", title: "Price of an unranked copy", value: (r) => r.price, align: "right", cell: priceCell },
+    { key: "price", minor: true, label: "R0 price", title: "The daily price of an unranked copy: what it sold for, or what sellers ask when few sold", value: (r) => r.price, align: "right", cell: priceCell },
     { key: "priceMax", label: "Max price", value: (r) => r.priceMax, align: "right", cell: maxCell },
     { key: "cost", label: "To finish", value: (r) => (r.complete ? null : r.costToFinish), align: "right", cell: costCell, defaultDesc: false, title: "Cheapest of buying the missing copies or one maxed copy" },
     ...(show !== "all" ? [] : [{ key: "spare", label: "Spare", value: (r: ArcaneRow) => r.extraSets * 1000 + leftover(r) || null, cell: rowSpare, align: "right", title: "Maxed copies beyond the one you keep, and loose unranked copies beyond what it needs" }] as Column<ArcaneRow>[]),
-    { key: "trades", minor: true, label: "Sold/day", value: (r) => (r.tradesPerDay == null ? null : Math.round(r.tradesPerDay * 10) / 10), align: "right", muted: true, title: "Demand on warframe.market" },
+    { key: "trades", minor: true, label: "Sold/day", value: (r) => soldPerDay(r.tradesPerDay), sortValue: (r) => (r.tradesPerDay == null ? null : Math.round(r.tradesPerDay * 10) / 10), align: "right", muted: true, title: "Demand on warframe.market: how many sold a day, <0.1 less than once in ten days" },
     // Still collecting has nothing spare, so nothing to list.
     ...(show !== "all" ? [] : [{ key: "list", label: "", value: () => null, cell: listCell, sortable: false, align: "right" }] as Column<ArcaneRow>[]),
   ] as Column<ArcaneRow>[]));
-  /** How the sale price adds up, for its tooltip. */
-  const sellWhy = (x: SpareArcane) =>
-    [x.maxed ? `${x.maxed} maxed at ${x.row.priceMax ?? "?"}p` : "", x.unranked ? `${x.unranked} loose at ${x.each == null ? "?" : Math.round(x.each * 10) / 10}p each (1/${x.row.needed} of a maxed one${x.row.price != null ? `; ${x.row.price}p unranked` : ""})` : ""].filter(Boolean).join(" + ");
   const things = (n: number, one = "thing", many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 </script>
 
 {#snippet progressCell(r: ArcaneRow)}
   <div class="prog" title="{r.copies} / {r.needed}{r.highestRank != null ? ` · best copy R${r.highestRank}` : ''}">
     <Segments key="arcane:{r.name}" value={Math.min(r.copies, r.needed)} max={r.needed} fill label="{r.copies} of {r.needed} copies to max" />
-    <span class="dim small">{r.complete && r.copies <= r.needed ? "maxed" : `${r.copies}/${r.needed}`}</span>
+    <span class="dim small">{collectionLabel(r)}</span>
   </div>
 {/snippet}
 {#snippet listCell(r: ArcaneRow, labelled = false)}
@@ -243,7 +250,7 @@
       {#if !r.complete && r.costToFinish != null}<span title="Cheapest of buying the missing copies or one maxed copy"><span class="register">To finish</span><P v={r.costToFinish} /></span>{/if}
     </div>
     {#snippet foot()}
-      {#if r.tradesPerDay != null}<span class="dim small" title="How many times a day it trades on warframe.market">{Math.round(r.tradesPerDay * 10) / 10} sold/day</span>{/if}
+      {#if r.tradesPerDay != null}<span class="dim small" title="How many times a day it trades on warframe.market">{soldPerDay(r.tradesPerDay)} sold/day</span>{/if}
       <span class="grow"></span>
       {@render listCell(r, true)}
     {/snippet}
@@ -284,44 +291,76 @@
 <div class="page"><div class="page-inner">
   <PageHead help={{ band: "arcanes.band", hero: "arcanes.showcase" }} title="Arcanes" brief="Arcanes by worth, and how close to maxed." blurb="What each arcane is worth, and how close you are to maxing it.">
     {#snippet hero()}
-      <Showcase items={exhibits} caption={shelf.mode === "held" ? "Nothing marked Sell: your dearest arcanes" : "Your most valuable arcanes to sell"} note={shelf.mode === "held" ? "Each, at the daily median · click one for its details" : "By Worth selling · click one for its details"} empty="No arcanes read yet: press Sync while Warframe is running, and they go on display here." />
+      <Showcase items={exhibits} caption={shelf.mode === "held" ? "Nothing marked Sell: your dearest arcanes" : "Your most valuable arcanes to sell"} note={shelf.mode === "held" ? "Each, at the daily price · click one for its details" : "By Worth selling · click one for its details"} empty={emptyText("No arcanes read yet: press Sync while Warframe is running, and they go on display here.", offFull)} {why} />
     {/snippet}
     {#snippet band()}
-      <Stat label="Maxed" note="Arcanes you have at max rank"><Count value={completeCount} /><span class="of">/{all.length}</span></Stat>
-      <Stat label="Worth selling" note={`${things(toSell.length, "arcane")} marked Sell · no more of each than sells in a month`} title="Worth selling: the spare arcanes marked Sell (not the ones worth more dissolved, or under a trade's worth), maxed copies at the max-rank price and loose ones at their share of one, no more of each than the market sells in a month. Counted the same way on Prime parts, Mods and Home"><PTick v={sellWorth} /></Stat>
+      <Stat label="Maxed" note="Arcanes at max rank, or with enough copies to max one"><Count value={completeCount} /><span class="of">/{all.length}</span></Stat>
+      <Stat label="Worth selling" note={`${things(toSell.length, "arcane")} marked Sell · no more of each than sells in a month`} title="Worth selling: the spare arcanes marked Sell (not the ones worth more dissolved, or under a trade's worth), maxed copies at the max-rank price and loose ones at their share of one, at the daily price (what things sold for, or what sellers ask when few sold), no more of each than the market sells in a month. Counted the same way on Prime parts, Mods and Home"><PTick v={sellWorth} /></Stat>
       <Stat label="Vosfor held" note={gain ? `+${gain.toLocaleString("en")} from the ${toDissolve.length} marked Dissolve` : "Nothing marked Dissolve"}><GameIcon name="vosfor" size={30} /><Count value={held} /></Stat>
     {/snippet}
   </PageHead>
 
+
+  <p class="dim small floor">Worth selling counts a trade of {advice.minPlat}p or more (set under Your rates on Prime parts). Sell spares lists only what is at or over its own minimum, Never under: if that is higher, an arcane in between is counted here and not listed there; if it is lower, nothing is left out that way.</p>
   <!-- The page's modes as tabs (they change the whole page), the filters under them. -->
   <div class="modes"><Tabs bind:value={show} label="Arcanes view" options={[
     { v: "unfinished", label: "Still collecting", title: "Arcanes you haven't maxed (or got enough copies to max)" },
     { v: "spares", label: "Sell or dissolve", title: "Copies beyond the one you keep: sell them, or dissolve them for Vosfor" },
     { v: "all", label: "All arcanes", title: "Every arcane, held or not" },
   ]} /></div>
-  <!-- Loid's packs above the filters, so the filters and the sort row under them stay together. -->
+  <!-- Loid's packs above the filters, so the filters and the sort row under them stay together.
+       Still collecting: which packs to open, ranked by how many of the arcanes still to collect
+       each can give (the same figures as below, from packValues). Sell or dissolve: what a pack is
+       worth, for weighing a dissolution. -->
+  <!-- Not from an empty collection: with nothing read, the showcase above says why instead. -->
+  {#if show === "unfinished" && packs.length && !why}
+  <section class="vosfor toopen" aria-labelledby="packs-open-h">
+    <header>
+      <h2 class="register" id="packs-open-h"><GameIcon name="vosfor" size={18} /> Which packs to open</h2>
+      <HelpMark part="arcanes.open" />
+    </header>
+    {#if toOpen.length}
+      <p class="lead">Open <b>{short(toOpen[0].name)}</b> packs first: about {toOpen[0].needCopies.toFixed(1)} of each pack's 3 arcanes are ones you're still collecting{toOpen.length > 1 ? `, then ${toOpen.slice(1, 3).map((p) => `${short(p.name)} (${p.needCopies.toFixed(1)})`).join(", ")}` : ""}.</p>
+      <p class="small dim">Each pack at Loid costs 200 Vosfor and gives 3 arcanes from its collection, so the larger the share of a collection you still need, the more of each pack you can use. You hold {held.toLocaleString("en")} Vosfor: {Math.floor(held / 200)} pack{Math.floor(held / 200) === 1 ? "" : "s"}.</p>
+      <ol class="openlist">
+        {#each toOpen as p (p.name)}
+          <li>
+            <span class="oh"><b class="mark">{short(p.name)}</b><span class="dim small" title="On average {p.needCopies.toFixed(1)} of a pack's three arcanes are ones you're still collecting">{p.wanted.length} you still need · about {p.needCopies.toFixed(1)} of each pack's 3</span></span>
+            <span class="wanted">{#each p.wanted as w (w.name)}<span use:info={w.name}><Thumb file={model.imageOf(w.name)} size={18} />{w.name}</span>{/each}</span>
+          </li>
+        {/each}
+      </ol>
+      {#if done.length}<p class="small dim">Nothing you still need from {done.map((p) => short(p.name)).join(", ")}.</p>{/if}
+    {:else}
+      <p class="small dim">Every arcane in Loid's packs is maxed or has enough copies to max: no pack has anything you still need.</p>
+    {/if}
+    <p class="small dim credit"><WikiCredit /></p>
+  </section>
+  {/if}
   {#if show === "spares"}
   <section class="vosfor">
     <header>
       <span class="register"><GameIcon name="vosfor" size={18} /> Loid's arcane packs · 200 Vosfor each</span>
       <Seg label="Value Vosfor by" bind:value={advice.vosforLens} options={[
-        { v: "need", label: "Arcanes I'm collecting", title: "A pack is worth the arcanes in it you haven't finished, at what buying those copies would cost" },
-        { v: "market", label: "Market price", title: "A pack is worth all three arcanes at their unranked market price" },
+        { v: "need", label: "Arcanes I'm collecting", title: "A pack is worth the arcanes in it you haven't finished, each copy at its own price or its share of a maxed one, whichever is less" },
+        { v: "market", label: "Market price", title: "A pack is worth its three arcanes, each copy at its own price or its share of a maxed one, whichever is less; arcanes trading under 5 a day count as nothing" },
       ]} />
       <HelpMark part="arcanes.packs" />
     </header>
     <p class="small dim">You hold <b>{held.toLocaleString("en")}</b> Vosfor{gain ? `, ${(held + gain).toLocaleString("en")} after dissolving what's marked Dissolve` : ""}: {Math.floor((held + gain) / 200)} pack{Math.floor((held + gain) / 200) === 1 ? "" : "s"}. Best pack {lens === "need" ? "for what you're collecting" : "by market value"}: <b>{worth.best ? short(worth.best.name) : "none"}</b>, about {worth.perVosfor ? (worth.perVosfor * 200).toFixed(0) : 0}p a pack.</p>
     <p class="small dim" title="The wiki lists Vosfor per unranked arcane and doesn't say how rank changes it">A ranked copy is counted as the copies it's made of (a maxed one is 21, or 10 for arcanes that max at R3). Loid shows the exact Vosfor before you confirm a dissolution.</p>
+    <p class="small dim">{lens === "market" ? "“≈ …p / pack” is what one pack's three arcanes would sell for, on average, each copy at its own price or its share of a maxed one, whichever is less." : "“≈ …p / pack” is what the arcanes in one pack that you're still collecting would cost to buy, on average."} The best pack sets what a Vosfor is worth when weighing a dissolution.</p>
     <div class="packs">
       {#each rankedPacks as p (p.name)}
         <div class="pack" class:best={p === worth.best}>
-          <div class="ph"><b class="mark">{short(p.name)}</b>{#if lens === "market"}<span class="dim small" title="All three arcanes at their unranked market price">≈ {Math.round(p.plat)}p / pack</span>{:else if p.needCopies}<span class="dim small" title="On average {p.needCopies.toFixed(1)} of a pack's three arcanes are ones you're still collecting, worth what buying those copies would cost">{p.needPlat < 0.5 ? "under 1p" : `≈ ${Math.round(p.needPlat)}p`} / pack</span>{/if}</div>
+          <div class="ph"><b class="mark">{short(p.name)}</b>{#if lens === "market"}<span class="dim small" title="Its three arcanes, each copy at its own price or its share of a maxed one, whichever is less; arcanes trading under 5 a day count as nothing">≈ {Math.round(p.plat)}p / pack</span>{:else if p.needCopies}<span class="dim small" title="On average {p.needCopies.toFixed(1)} of a pack's three arcanes are ones you're still collecting, worth each copy's own price or its share of a maxed one, whichever is less">{p.needPlat < 0.5 ? "under 1p" : `≈ ${Math.round(p.needPlat)}p`} / pack</span>{/if}</div>
           {#if p.wanted.length}
             <div class="wanted">{#each p.wanted.slice(0, 4) as w (w.name)}<span use:info={w.name}><Thumb file={model.imageOf(w.name)} size={18} />{w.name}</span>{/each}{#if p.wanted.length > 4}<span class="dim small" title={p.wanted.slice(4).map((w) => w.name).join(", ")}>+{p.wanted.length - 4}</span>{/if}</div>
           {:else}<span class="dim small">Nothing you still need</span>{/if}
         </div>
       {/each}
     </div>
+    <p class="small dim credit"><WikiCredit /></p>
   </section>
   {/if}
   {#snippet filters()}
@@ -331,7 +370,7 @@
     {#each types as t (t)}<option value={t}>{t}</option>{/each}
   </select>
   <Fold active={(show !== "spares" && owned !== "all" ? 1 : 0) + (collection !== "all" ? 1 : 0)} reset={() => { owned = "all"; collection = "all"; }}>
-  {#if show !== "spares"}<Seg bind:value={owned} options={[{ v: "all", label: "All", title: "Held or not" }, { v: "owned", label: "Started", title: "Arcanes you hold at least one copy of" }, { v: "unowned", label: "None yet", title: "Arcanes you don't have a copy of" }]} />{/if}
+  {#if show !== "spares"}<Seg label="Held" bind:value={owned} options={[{ v: "all", label: "All", title: "Held or not" }, { v: "owned", label: "Started", title: "Arcanes you hold at least one copy of" }, { v: "unowned", label: "None yet", title: "Arcanes you don't have a copy of" }]} />{/if}
   <select bind:value={collection} aria-label="Collection" title="The collection at Loid whose packs hold it">
     <option value="all">All collections</option>
     {#each collections() as c (c.name)}<option value={c.name}>{c.name}</option>{/each}
@@ -342,13 +381,14 @@
   {/snippet}
 
   {#if show === "spares"}
-    <Browse {filters} id="arcane-spares" bind:opened={spareOpened} rows={spareRows} columns={spareColumns} key={(x) => x.row.unique} bind:sort={spareSort} detail={spareDetail} card={spareCard} title={(x) => x.row.name} min="18rem" clear={filtered ? clear : null} empty="No spare arcanes: you keep one of each and have nothing extra." />
+    <Browse {filters} id="arcane-spares" heading="Arcanes to sell or dissolve" bind:opened={spareOpened} rows={spareRows} columns={spareColumns} key={(x) => x.row.unique} bind:sort={spareSort} detail={spareDetail} card={spareCard} title={(x) => x.row.name} min="18rem" clear={filtered ? clear : null} empty={why ? SEE_ABOVE : "Nothing to sell or dissolve: no copies beyond the one you keep, or the extra ones are neither worth selling nor can be dissolved."} />
   {:else}
-    <Browse {filters} id="arcanes" bind:opened {rows} {columns} key={(r) => r.unique} bind:sort {detail} {card} title={(r) => r.name} min="18rem" clear={filtered ? clear : null} empty={show === "unfinished" ? "Every arcane maxed: nothing left to collect." : "No arcanes."} />
+    <Browse {filters} id="arcanes" heading="Arcanes" bind:opened {rows} {columns} key={(r) => r.unique} bind:sort {detail} {card} title={(r) => r.name} min="18rem" clear={filtered ? clear : null} empty={why ? SEE_ABOVE : show === "unfinished" ? "Every arcane maxed: nothing left to collect." : "No arcanes."} />
   {/if}
 </div></div>
 
 <style>
+  .floor { margin: .4rem 0 .6rem; }
   .have { white-space: nowrap; }
   .have b { font-family: var(--face-mark); font-size: 1rem; }
   .coll { display: grid; gap: .3rem; }
@@ -375,6 +415,12 @@
   .vosfor header .register { display: inline-flex; align-items: center; gap: .5rem; color: var(--platinum); }
   .vosfor p { margin: 0; }
   .vosfor p b { color: var(--platinum); font-weight: 600; }
+  .toopen h2 { margin: 0; display: inline-flex; align-items: center; gap: .5rem; color: var(--platinum); font-size: inherit; }
+  .toopen .lead { margin: 0; color: var(--platinum); }
+  .openlist { list-style: none; margin: 0; padding: 0; display: grid; gap: .55rem; }
+  .openlist li { display: grid; gap: .3rem; padding: .5rem .7rem; border: 1px solid var(--rule); background: var(--raised); }
+  .openlist li:first-child { border-color: color-mix(in srgb, var(--gold) 45%, var(--rule)); }
+  .openlist .oh { display: flex; flex-wrap: wrap; align-items: baseline; gap: .3rem .8rem; }
   .packs { display: grid; grid-template-columns: repeat(auto-fill, minmax(14rem, 1fr)); gap: .5rem; }
   .pack { border: 1px solid var(--rule); padding: .55rem .7rem; display: grid; gap: .45rem; align-content: start; background: var(--well); }
   .pack.best { border-color: var(--verdigris); box-shadow: inset 3px 0 0 var(--verdigris); }

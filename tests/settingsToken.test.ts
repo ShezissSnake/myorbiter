@@ -1,4 +1,4 @@
-// The settings page token (load_settings in src-tauri/src/lib.rs, SaveGate) is one per process:
+// The settings page token (load_settings in src-tauri/src/settings.rs, SaveGate) is one per process:
 // each load hands out a new one, and saves from an older one are refused. That holds only while a
 // single page loads the settings, once. These tests fail if a second caller or window appears.
 import { test } from "node:test";

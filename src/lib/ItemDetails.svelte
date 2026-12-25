@@ -1,16 +1,18 @@
 <script lang="ts">
+  import { dailyPriceTitle, priceIs } from "./core/dailyPrice";
   import { links, openUrl } from "./links.svelte";
   import Opening from "./ui/Opening.svelte";
   import { untrack } from "svelte";
   import { info } from "./hover.svelte";
   import { placeName } from "./core/describe";
+  import { damageName } from "./core/builds/element";
   // One item, everything about it: artwork, stats and abilities, what it's built from with where
   // each piece comes from (the relics you hold first), how to get it, and what it's worth now.
   import type { Model } from "./core/model";
   import type { Settings } from "./backend";
   import { imageUrl, marketUrl, wikiUrl } from "./backend";
   import { collectionItem, type PartState } from "./core/collection";
-  import { masteryRow, partAvailability } from "./core/views";
+  import { masteryRow, partAvailability, partRelics, partSellers } from "./core/views";
   import { vendorBlueprint } from "./core/acquire";
   import { familyOf } from "./core/modular";
   import { competitor, findItem, type BookOrder } from "./core/market";
@@ -23,7 +25,7 @@
   import Art from "./ui/Art.svelte";
   import PartChip from "./ui/PartChip.svelte";
   import Thumb from "./ui/Thumb.svelte";
-  import { buildPlan, TIER_LABEL, TIER_TIP } from "./core/buildPlan";
+  import { buildPlan, readyTag, TIER_LABEL, TIER_TIP } from "./core/buildPlan";
   import P from "./ui/P.svelte";
   import Effort from "./ui/Effort.svelte";
   import Avail from "./ui/Avail.svelte";
@@ -31,7 +33,8 @@
   import Metal from "./ui/Metal.svelte";
   import ListButton from "./ui/ListButton.svelte";
   import NeverSoldTag from "./ui/spares/NeverSoldTag.svelte";
-  import { neverSells, withoutNeverSell } from "./core/sparesRules";
+  import { withoutNeverSell } from "./core/sparesRules";
+  import { neverHeld } from "./core/bulk";
   import { pop } from "./motion";
   import { gearKindOf } from "./core/builds/gear";
   import { setIntent } from "./intent.svelte";
@@ -97,15 +100,13 @@
 
   const isFrame = $derived(!!item && item.health != null);
   const isWeapon = $derived(!!item && item.criticalChance != null && (item.totalDamage ?? 0) > 0);
-  const DAMAGE: Record<string, string> = { impact: "Impact", puncture: "Puncture", slash: "Slash", heat: "Heat", cold: "Cold", electricity: "Electricity", toxin: "Toxin", blast: "Blast", corrosive: "Corrosive", gas: "Gas", magnetic: "Magnetic", radiation: "Radiation", viral: "Viral", void: "Void", tau: "Tau", true: "True" };
+  const DAMAGE: Record<string, string> = { impact: "Impact", puncture: "Puncture", slash: "Slash", heat: "Heat", cold: "Cold", electricity: "Electricity", toxin: "Toxin", blast: "Blast", corrosive: "Corrosive", gas: "Gas", magnetic: "Magnetic", radiation: "Radiation", viral: "Viral", void: "Void", tau: "Tau", bind: "Bind", marrow: "Marrow", rend: "Rend", true: "True" };
 
   // Where each piece comes from.
   function where(p: PartState) {
     if (p.resource) return { kind: "resource" as const };
-    const relics = (model.sourcesByReward.get(p.name) ?? [])
-      .map((s) => ({ ...s, owned: model.ownedRelicCount.get(s.base) ?? 0 }))
-      .sort((a, b) => b.owned - a.owned || Number(a.vaulted) - Number(b.vaulted) || b.chanceRadiant - a.chanceRadiant);
-    if (relics.length) return { kind: "relics" as const, relics, availability: partAvailability(model, p.name) };
+    const relics = partRelics(model, p.name);
+    if (relics.length) return { kind: "relics" as const, relics, availability: partAvailability(model, p.name), sellers: partSellers(model, p.name).join(" and ") || null };
     if (vendor && p.label === "Blueprint") return { kind: "vendor" as const, who: vendor.who, step: vendor.step };
     const comp = item?.components?.find((x) => x.name === p.label);
     const drops = (comp?.drops ?? []).slice(0, 4);
@@ -151,10 +152,14 @@
     const parts = c?.isPrime ? c.parts.filter((p) => p.tradable) : [];
     return parts.length ? Math.min(...parts.map((p) => Math.floor(p.have / Math.max(1, p.required)))) : 0;
   });
-  /** The set (or the item) on the never-sell list, if it is: "Never sold · Sell again" among the actions. */
+  /**
+   * The set (or the item) when the never-sell list holds it back, on the list itself or across a
+   * set (a part of it on the list), with what holds it: "Never sold · Sell again" among the actions.
+   */
   const neverItem = $derived.by(() => {
     const it = tradeName && mkt.index ? findItem(mkt.index, tradeName, null) : null;
-    return it && neverSells(settings.market.spares, it.id) ? it : null;
+    const held = it ? neverHeld(settings.market.spares, model, mkt.index, it) : null;
+    return it && held ? { name: it.name, held } : null;
   });
   const bookNote = $derived(bookState === "failed" ? "warframe.market didn't answer" : bookState === "missing" ? "not listed on warframe.market" : "Checking…");
 
@@ -162,7 +167,7 @@
 </script>
 
 {#if item && c}
-  <Sheet bind:open={open.v} title={item.name} kind={c.type} kicker={`${c.type}${c.masteryReq ? ` · Mastery rank ${c.masteryReq}` : ""}`} wide help="item-sheet">
+  <Sheet item bind:open={open.v} title={item.name} kind={c.type} kicker={`${c.type}${c.masteryReq ? ` · Mastery rank ${c.masteryReq}` : ""}`} wide help="item-sheet">
     <span class="anchor" bind:this={anchor} hidden></span>
     <section class="hero">
       <Art file={c.image} size={230} alt={item.name} fallback={kindIcon(c.type, item.name) ?? "foundry"} />
@@ -170,8 +175,8 @@
         <div class="tags">
           {#if c.mastered}<span class="tag good">Mastered</span>{:else if c.owned}<span class="tag mastery">Owned, not mastered</span>{/if}
           {#if c.building}<span class="tag">Building</span>{/if}
-          {#if c.partBuilt && !c.owned && c.stepTag}<span class="tag ok" title={c.stepHow}>{c.stepTag}</span>{/if}
-          {#if c.buildable && plan}<span class="tag" class:ok={plan.tier === "now"} class:warn={plan.tier === "farm"} class:bad={plan.tier === "hard"} title={TIER_TIP[plan.tier]}>{plan.tier === "now" ? "Can build now" : `Parts ready · ${TIER_LABEL[plan.tier].toLowerCase()}`}</span>{:else if c.buildable}<span class="tag ok">Can build now</span>{/if}
+          {#if !c.owned && c.stepTag}<span class="tag" class:ok={c.step !== "claim"} title={c.stepHow}>{c.stepTag}</span>{/if}
+          {#if c.buildable}{@const t = readyTag(c, "sheet")}<span class="tag {t.tone}" title={t.title}>{t.label}</span>{/if}
           {#if c.resurgence}<Avail v="resurgence" />{:else if c.vaulted}<Avail v="vaulted" />{/if}
           {#if c.unobtainable}<span class="tag">No longer available</span>{/if}
         </div>
@@ -181,7 +186,7 @@
           {#if item.releaseDate}<span class="dim">Released {new Date(item.releaseDate).getFullYear()}</span>{/if}
         </div>
         <div class="detail-acts">
-          {#if neverItem}<NeverSoldTag name={neverItem.name} onsellagain={() => (settings.market.spares.neverSell = withoutNeverSell(settings.market.spares, [neverItem!.id]).neverSell)} />
+          {#if neverItem}<NeverSoldTag name={neverItem.name} held={neverItem.held} onsellagain={() => (settings.market.spares.neverSell = withoutNeverSell(settings.market.spares, neverItem!.held.by.map((b) => b.id)).neverSell)} />
           {:else if tradeName && setsHeld > 0 && bookState !== "missing"}<ListButton {model} labelled name={tradeName} req={{ quantity: setsHeld }} />{/if}
           <button class="star" class:on={fav} title={fav ? "On your wishlist: click to take it off" : "Add it to your wishlist (Wishlist, and ★ on Foundry)"} onclick={toggleFav}><span class="glyph" aria-hidden="true" use:pop={{ on: fav, of: item.uniqueName }}>{fav ? "★" : "☆"}</span> {fav ? "On your wishlist" : "Add to wishlist"}</button>
           {#if buildable}<button title="Builds for {item.name}: yours, MyOrbiter's suggestion, and what you're missing for each" onclick={openBuilds}>Builds</button>{/if}
@@ -193,7 +198,7 @@
 
     {#if tradeName}
       <section class="market">
-        <div class="cell"><span class="register">Daily median{c.isPrime ? ", set" : ""}</span><P v={c.setPrice ?? model.price(item.name)} big /></div>
+        <div class="cell" title={dailyPriceTitle(model, c.isPrime ? (tradeName ?? item.name) : item.name)}><span class="register">Daily price{c.isPrime ? ", set" : ""}</span><P v={c.setPrice ?? model.price(item.name)} big />{#if (c.setPrice ?? model.price(item.name)) != null && priceIs(model, c.isPrime ? (tradeName ?? item.name) : item.name) === "asked"}<span class="dim small">what sellers ask</span>{/if}</div>
         <div class="cell sell"><span class="register">Buy now</span>{#if book}<P v={book.sell} big /><span class="dim small">{book.sellers ? `cheapest of ${book.sellers} seller${book.sellers === 1 ? "" : "s"} in game` : "nobody in game selling"}</span>{:else}<span class="dim small">{bookNote}</span>{/if}</div>
         <div class="cell buy"><span class="register">Sell now</span>{#if book}<P v={book.buy} big /><span class="dim small">{book.buyers ? `best of ${book.buyers} buyer${book.buyers === 1 ? "" : "s"} online` : "no buyers online"}</span>{:else}<span class="dim small">{bookNote}</span>{/if}</div>
         {#if c.isPrime}
@@ -235,17 +240,17 @@
               </div>
               <div class="src">
                 {#if w.kind === "relics"}
-                  <Avail v={w.availability} />
+                  <Avail v={w.availability} seller={w.sellers} />
                   {#each w.relics.slice(0, 4) as r, j (j)}
-                    <span class="relic" class:held={r.owned > 0} class:vaulted={r.vaulted} use:info={r.base}>
-                      <GameIcon name={eraIcon(r.base.split(" ")[0])} size={15} />{r.base}{#if r.owned}<em>×{r.owned}</em>{/if}
+                    <span class="relic" class:held={r.owned > 0} class:vaulted={r.kind === "vaulted"} use:info={r.base}>
+                      <GameIcon name={eraIcon(r.base.split(" ")[0])} size={15} />{r.base}{#if r.owned}<em>×{r.owned}</em>{/if}{#if r.varzia}<i>Varzia</i>{/if}
                     </span>
                   {/each}
                   {#if w.relics.length > 4}<span class="dim small">+{w.relics.length - 4}</span>{/if}
                 {:else if w.kind === "vendor"}
                   <span class="drop vendor" title={w.step}>{w.who}</span>
                 {:else if w.kind === "drops"}
-                  {#each w.drops as d, j (j)}<span class="drop" title="{Math.round(d.chance * 100) / 100}% a run">{placeName(d.location)}</span>{:else}<span class="dim small">{p.label === "Blueprint" && (item.bpCost || item.marketCost) ? "Market" : ""}</span>{/each}
+                  {#each w.drops as d, j (j)}<span class="drop" title="{Math.round(d.chance * 100) / 100}% a drop">{placeName(d.location)}</span>{:else}<span class="dim small">{p.label === "Blueprint" && (item.bpCost || item.marketCost) ? "Market" : ""}</span>{/each}
                 {/if}
               </div>
               <div class="pval">
@@ -294,7 +299,7 @@
           <div><span class="register">Energy</span><b>{num(item.power, 0)}</b></div>
           <div><span class="register">Sprint</span><b>{num(item.sprintSpeed)}</b></div>
           {#if item.aura || item.polarities?.length}
-            <div class="pols"><span class="register">Polarities</span><span>{#if item.aura}<img src="/game/pol/{item.aura}.png" alt={item.aura} title="Aura: {item.aura}" class="pol aura" />{/if}{#each item.polarities ?? [] as pol, i (i)}<img src="/game/pol/{pol}.png" alt={pol} title={pol} class="pol" />{/each}</span></div>
+            <div class="pols"><span class="register">Polarities</span><span>{#each [item.aura || []].flat() as aura, i (i)}<img src="/game/pol/{aura}.png" alt={aura} title="Aura: {aura}" class="pol aura" />{/each}{#each item.polarities ?? [] as pol, i (i)}<img src="/game/pol/{pol}.png" alt={pol} title={pol} class="pol" />{/each}</span></div>
           {/if}
         </div>
         {#if item.passiveDescription}<p class="prose passive"><span class="register">Passive</span> {clean(item.passiveDescription)}</p>{/if}
@@ -325,7 +330,7 @@
         </div>
         {#if item.damage}
           <div class="damage">
-            {#each Object.entries(item.damage).sort((a, b) => b[1] - a[1]) as [k, v] (k)}<span class="dmg"><span class="register">{DAMAGE[k] ?? k}</span> {num(v, 1)}</span>{/each}
+            {#each Object.entries(item.damage).sort((a, b) => b[1] - a[1]) as [k, v] (k)}<span class="dmg"><span class="register">{Object.hasOwn(DAMAGE, k) ? DAMAGE[k] : damageName(k)}</span> {num(v, 1)}</span>{/each}
           </div>
         {/if}
       </section>
@@ -367,6 +372,7 @@
   .relic { display: inline-flex; align-items: center; gap: .25rem; padding: .12rem .4rem .12rem .25rem; border: 1px solid var(--rule); font-size: .76rem; color: var(--platinum-dim); }
   .relic.held { border-color: var(--gold-dim); color: var(--platinum); }
   .relic.vaulted { opacity: .6; }
+  .relic i { font-style: normal; color: var(--verdigris); }
   .relic em { font-style: normal; color: var(--gold); font-weight: 600; }
   .drop { font-size: .76rem; color: var(--platinum-dim); padding: .12rem .4rem; border: 1px solid var(--rule); }
   .pval { display: grid; justify-items: end; gap: .15rem; }

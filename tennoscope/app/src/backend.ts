@@ -67,27 +67,6 @@ export interface SetupStatus {
   desktop_capture_action_available: boolean
 }
 
-/**
- * Copies of a part the recipe takes (`uses`) and copies held. The strip's fraction starts at two
- * uses: for a part needed once, the game's own owned badge beside the strip already shows the count.
- */
-export interface KioskMastery { held: number; uses: number }
-/** One grid tile's corner chip, kept when its price, its mastery or both resolve. */
-export interface CellChip { col: number; row: number; name: string; platinum: number | null; mastery: KioskMastery | null }
-/** One basket row's platinum value; the game already draws the row's ducats. */
-export interface BasketChip { index: number; name: string; platinum: number | null }
-/** One poller epoch's whole overlay payload. */
-export interface KioskView {
-  session: number
-  epoch: number
-  cells: CellChip[]
-  basket: BasketChip[]
-  total_plat: number
-  scroll_dy: number
-  /** `unavailable` is the preference on with no live inventory behind it; the overlay says so once. */
-  mastery_status: 'off' | 'live' | 'unavailable'
-}
-
 export const getView = () => invoke<AppView>('get_view')
 /** orbiter (a companion app) scores the cards on screen by the player's own priorities. */
 /** Where a reward can still be had, as orbiter knows it (Prime Resurgence included). */
@@ -101,7 +80,6 @@ export interface RivenStatLine { label: string; display: string; grade: string; 
 export interface RivenRoll { name: string; grade: string; stats: RivenStatLine[]; price?: number | null }
 export interface OrbiterRiven { key: string; at: number; until: number; weapon: string; verdict: 'take' | 'keep' | 'close'; why: string; current: RivenRoll; next: RivenRoll }
 export const getOrbiterRiven = () => invoke<OrbiterRiven | null>('orbiter_riven')
-export const getKioskView = () => invoke<KioskView | null>('get_kiosk_view')
 export const refreshInventory = () => invoke<AppView>('refresh_inventory')
 export const refreshPrices = (ids: string[]) => invoke<AppView>('refresh_prices', { itemIds: ids })
 export const loadFakeSession = () => invoke<AppView>('load_fake_session')

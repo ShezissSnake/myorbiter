@@ -10,8 +10,11 @@ import { guideOf } from "./guide";
 /** The element whose own "?" is `part`'s: a part's head bar or box. */
 const holder = (part: string) => `.pane.shown :has(> [data-help="${part}"])`;
 /** The list's cards (Browse, cards layout: a fresh window has no layout remembered). */
-const CARDS = ".pane.shown .cards.swap .grid > article.card";
-const FIRST = `${CARDS}:first-child`;
+// Each card sits in its list item (Browse draws the rows near the window): the places are the items'.
+const SLOT = ".pane.shown .cards.swap .grid > .slot";
+const CARDS = `${SLOT} > article.card`;
+const FIRST = `${SLOT}:first-child > article.card`;
+const firstCards = (n: number) => `${SLOT}:nth-child(-n+${n}) > article.card`;
 /** The band of figures under a page's head, and its cells (the first ones always show). */
 const BAND = ".pane.shown section.band.helped";
 const cell = (n: number) => `${BAND} > .cell:nth-child(${n})`;
@@ -22,11 +25,17 @@ const INVENTORY: Walkthrough = {
   app: "inventory",
   title: "Inventory",
   guide: guideOf("inventory"),
+  does: [
+    { text: "Lists everything you own with what it is worth", icon: "locker" },
+    { text: "Shows which copies are spare and what they sell for", icon: "platinum" },
+    { text: "Shows how many copies you keep, and why" },
+    { text: "Opens the sell form for your spare copies" },
+  ],
   pages: [
     {
       title: "What your inventory is worth",
       lines: [
-        "Spare value: copies beyond what you keep, at the daily median, capped at a month's sales.",
+        "Spare value: copies beyond what you keep, at the daily price, capped at a month's sales.",
         "Spare copies: every copy beyond what you keep, of how many items.",
         "Sell daily: items you have spares of that trade at least once a day.",
         "The filters below narrow all three: they add up the rows shown.",
@@ -45,7 +54,7 @@ const INVENTORY: Walkthrough = {
       title: "Your most valuable spares",
       lines: [
         "Up to five items, by their share of Spare value; pick a kind to change them.",
-        "Nothing spare: the dearest things you hold, at the daily median.",
+        "Nothing spare: the dearest things you hold, at the daily price.",
         "Click one for its details.",
       ],
       shot: {
@@ -78,12 +87,12 @@ const INVENTORY: Walkthrough = {
       lines: [
         "Sort: it starts on Spare sells for, highest first.",
         "×: how many you hold, and how many of them are spare.",
-        "Each: one copy at the daily median. Spares: the spare copies' share of Spare value.",
+        "Each: one copy at the daily price. Spares: the spare copies' share of Spare value.",
         "Sell opens the sell form for the spare copies; a padlock: every copy is kept.",
       ],
       shot: {
         open: "inventory",
-        part: `${holder("inventory.filters")}, ${CARDS}:nth-child(-n+3)`,
+        part: `${holder("inventory.filters")}, ${firstCards(3)}`,
         marks: [
           { at: `${holder("inventory.filters")} select`, is: "n", n: 1, from: "corner" },
           { at: `${FIRST} .have`, is: "n", n: 2, from: "corner" },
@@ -116,13 +125,19 @@ const PARTS: Walkthrough = {
   app: "parts",
   title: "Prime parts",
   guide: guideOf("parts"),
+  does: [
+    { text: "Shows each prime part's best use, from keeping to ducats", icon: "ducats" },
+    { text: "Shows a part's daily price and its ducat value", icon: "platinum" },
+    { text: "Shows your ducats, and when Baro comes or leaves", icon: "baro" },
+    { text: "Lists the parts with the most ducats per platinum", icon: "ducats" },
+  ],
   pages: [
     {
       title: "What your spare parts are worth",
       lines: [
         "Up to five parts worth most in Worth selling, each on the item it builds.",
-        "Worth selling: loose spares best sold for plat, daily median, capped at a month's sales.",
-        "Spares for ducats: what your spares best traded to Baro would bring.",
+        "Worth selling: loose spares best sold for plat, daily price, capped at a month's sales.",
+        "Spares for ducats: the ducats your spares would bring.",
         "Ducats held, and when Baro Ki'Teer comes or leaves.",
       ],
       shot: {
@@ -140,7 +155,7 @@ const PARTS: Walkthrough = {
       title: "Narrow the list",
       lines: [
         "Best as: Sell, Set, Ducats, Save or Keep, each part's best use.",
-        "More filters starts on parts of mastered items; switch Item, or Relics: vaulted or farmable.",
+        "More filters starts on parts of mastered items; switch Item, or Relics: vaulted, farmable, Varzia's.",
         "Spare only (with Not mastered or All) leaves out copies kept to build or saved.",
       ],
       shot: {
@@ -156,13 +171,13 @@ const PARTS: Walkthrough = {
       title: "Each part's best use",
       lines: [
         "Best as: Keep, Save for set, Sell as set, Sell, or Ducats.",
-        "Its price, the daily median, and the ducats Baro gives for one.",
+        "Its daily price, and its ducat value.",
         "Sell opens the sell form for your spare copies; Sell set, for its complete sets.",
         "Your rates: what a ducat is worth to you, the smallest sale worth a trade.",
       ],
       shot: {
         open: "parts",
-        part: `${holder("parts.filters")}, ${CARDS}:nth-child(-n+3)`,
+        part: `${holder("parts.filters")}, ${firstCards(3)}`,
         marks: [
           { at: `${CARDS}:has(button.list) .verdict`, is: "n", n: 1, from: "corner" },
           { at: `${CARDS}:has(button.list) .vline`, is: "n", n: 2, from: "corner" },
@@ -174,7 +189,7 @@ const PARTS: Walkthrough = {
     {
       title: "One part's details",
       lines: [
-        "Price is the daily median; Got (30d): copies you got in 30 days, trades left out.",
+        "Price is the daily price; Got (30d): copies you got in 30 days, trades left out.",
         "Sell (or Sell set); Or list … loose: the sell form for copies outside whole sets.",
         "Under the figures: why copies are kept, its price history and the relics that drop it.",
       ],
@@ -191,7 +206,7 @@ const PARTS: Walkthrough = {
     {
       title: "Ducats for less",
       lines: [
-        "Per plat: ducats each platinum buys at the daily median; gold at your rate or better.",
+        "Per plat: ducats each platinum buys at the daily price; gold at your rate or better.",
         "Buy order opens the buy form for five; sellers whisper you once it's posted.",
         "Parts that sell at least daily, most ducats per platinum first, twelve at most.",
       ],
@@ -199,14 +214,14 @@ const PARTS: Walkthrough = {
         open: "parts",
         part: ".pane.shown #ducat-buys header, .pane.shown #ducat-buys table.dt thead, .pane.shown #ducat-buys table.dt tbody tr:nth-child(-n+3)",
         marks: [
-          { at: ".pane.shown #ducat-buys table.dt thead th:nth-child(4)", is: "n", n: 1, from: "top" },
+          { at: ".pane.shown #ducat-buys table.dt thead th:nth-child(4)", is: "n", n: 1, from: "bottom" },
           { at: ".pane.shown #ducat-buys table.dt tbody tr:first-child button.link", is: "n", n: 2, from: "right" },
         ],
       },
     },
   ],
   good: {
-    text: "Best as Ducats: ducats are worth as much at your rate, a trade brings under your smallest sale worth a trade, it sells slowly and ducats come close, or no price.",
+    text: "Ducats: worth as much at your rate, a trade is under your smallest sale, or it sells slowly and ducats come close. Price not known: neither Sell nor Ducats.",
   },
   covers: { "parts.band": 1, "parts.showcase": 1, "parts.filters": 2, "parts.list": 3, "parts.sheet": 4, "parts.ducats-for-less": 5 },
 };
@@ -216,13 +231,19 @@ const SETS: Walkthrough = {
   app: "sets",
   title: "Sets",
   guide: guideOf("sets"),
+  does: [
+    { text: "Lists complete sets you can sell, with their price", icon: "prime-plate" },
+    { text: "Lists sets one or two parts short, with the cost" },
+    { text: "Shows sets your loose parts are worth more as" },
+    { text: "Holds back sets of gear you haven't built or mastered" },
+  ],
   pages: [
     {
       title: "Sets worth selling",
       lines: [
         "Up to five sets worth most: how many you can sell × the set price.",
         "Sets to sell: complete sets you can sell, and how many are kept back to build.",
-        "At set price: those sets at warframe.market's daily median.",
+        "At set price: those sets at warframe.market's daily price.",
         "The figures follow the view below: Almost complete and Saving up have their own.",
       ],
       shot: {
@@ -238,7 +259,7 @@ const SETS: Walkthrough = {
     {
       title: "Three views of your sets",
       lines: [
-        "Sets you can sell: complete sets, and what each sells for.",
+        "Sets you can sell: complete sets, and each one's daily price.",
         "Almost complete: one or two parts short, what they cost, and what finishing earns.",
         "Saving up: sets your loose parts wait for, worth more whole.",
         "Keep one to build: holds back sets of what you haven't built or mastered yet.",
@@ -257,14 +278,14 @@ const SETS: Walkthrough = {
     {
       title: "Each set, card by card",
       lines: [
-        "A set's price: warframe.market's daily median.",
+        "A set's price: warframe.market's daily price.",
         "How many to sell, and how many are kept to build.",
         "Sell opens the sell form for the sets you can sell.",
         "Click a card for the set's own details: what it's built from, and its prices.",
       ],
       shot: {
         open: "sets",
-        part: `${holder("sets.filters")}, ${CARDS}:nth-child(-n+3)`,
+        part: `${holder("sets.filters")}, ${firstCards(3)}`,
         marks: [
           { at: `${FIRST} .line.sp`, is: "n", n: 1, from: "corner" },
           { at: `${FIRST} .line.sp + .line`, is: "n", n: 2, from: "corner" },
@@ -284,7 +305,7 @@ const SETS: Walkthrough = {
         open: "sets",
         // Switching the view is the last step any Sets picture takes: the page keeps it.
         steps: [{ click: ".pane.shown .modes button[role=tab]:has-text('Saving up')" }],
-        part: `${BAND}, .pane.shown .modes, ${CARDS}:nth-child(-n+2)`,
+        part: `${BAND}, .pane.shown .modes, ${firstCards(2)}`,
         marks: [
           { at: cell(1), is: "n", n: 1, from: "corner" },
           { at: cell(2), is: "n", n: 2, from: "corner" },
@@ -301,13 +322,19 @@ const MODS: Walkthrough = {
   app: "mods",
   title: "Mods",
   guide: guideOf("mods"),
+  does: [
+    { text: "Lists mod copies you can spare, keeping your best", icon: "endo" },
+    { text: "Shows spares' worth and the days of trades to sell them", icon: "platinum" },
+    { text: "Shows the Endo to max your best copy", icon: "endo" },
+    { text: "Starts by hiding mods that can't sell or don't sell daily" },
+  ],
   pages: [
     {
       title: "Your spare mods",
       lines: [
         "Up to five mods worth most in Worth selling.",
         "Spare copies, beyond your best and one to give away; days of trades to sell them.",
-        "Worth selling: spares of mods sold daily, at the daily median, capped at a month's sales.",
+        "Worth selling: spares of mods sold daily, maxed ones at the maxed price, the rest unranked.",
         "Left out: spares under Not worth a trade, judged on up to six copies a trade.",
       ],
       shot: {
@@ -342,13 +369,13 @@ const MODS: Walkthrough = {
       title: "Each mod, card by card",
       lines: [
         "×: copies you hold, and how many are spare.",
-        "Each: an unranked copy's daily median. Spares: the spare copies, capped at a month's sales.",
+        "Each: an unranked copy's daily price. Spares: the spare copies, capped at a month's sales.",
         "Sell opens the sell form for your spare copies of the lowest rank.",
         "“under 5p a trade”: under your smallest sale worth a trade; left out of Worth selling.",
       ],
       shot: {
         open: "mods",
-        part: `${holder("mods.filters")}, ${CARDS}:nth-child(-n+3)`,
+        part: `${holder("mods.filters")}, ${firstCards(3)}`,
         marks: [
           { at: `${FIRST} .have`, is: "n", n: 1, from: "corner" },
           { at: `${FIRST} .prices`, is: "n", n: 2, from: "corner" },
@@ -359,7 +386,7 @@ const MODS: Walkthrough = {
     {
       title: "One mod's details",
       lines: [
-        "Unranked and Maxed: what a copy sells for, at the daily median.",
+        "Unranked and Maxed: a copy's daily price.",
         "Your copies by rank, the Endo to max your best, and where it drops.",
         "How many are spare; Sell spares opens the sell form for the lowest-ranked ones.",
       ],
@@ -372,7 +399,7 @@ const MODS: Walkthrough = {
     },
   ],
   good: {
-    text: "Your best copy and one to give away are always kept; installed copies never count as spare. Requiem and Antivirus mods keep five while their Kuva, Tenet or Coda weapons are left.",
+    text: "Your best copy and one to give away are kept; installed copies are never spare. Requiem and Antivirus mods keep five while their weapons are left; used-up Requiem copies don't count.",
   },
   covers: { "mods.band": 1, "mods.showcase": 1, "mods.filters": 2, "mods.list": 3, "mods.sheet": 4 },
 };

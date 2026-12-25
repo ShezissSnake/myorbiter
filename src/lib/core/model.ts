@@ -1,9 +1,12 @@
 // One pass over the bundle that builds every lookup the views need.
 
 import { imprintCounts, type ImprintRaw } from "./imprints";
+import type { ReadKind } from "./readKinds";
 import type { RecipeData } from "./buildPlan";
-import { familyOf, GILDED, MOTE, MOTE_HELD_AS, type ModularHave } from "./modular";
+import { familyOf, GILDED, MOTE, MOTE_HELD_AS, partOfBlueprint, type ModularHave } from "./modular";
+import type { PriceIs } from "./dailyPrice";
 import type { GearCopy } from "./notNeeded";
+import { BARO, FIXED_SELLERS, relicKind, type RelicKind } from "./relicKinds";
 import type {
   Bundle,
   CatalogItem,
@@ -17,6 +20,38 @@ import type {
 export const REFINEMENTS = ["Intact", "Exceptional", "Flawless", "Radiant"] as const;
 export type Refinement = (typeof REFINEMENTS)[number];
 export const ERAS = ["Lith", "Meso", "Neo", "Axi", "Requiem", "Vanguard"] as const;
+/**
+ * "Lith|Meso|…|Vanguard": every era in ERAS, for a pattern that reads one off a name. Each place
+ * that does builds its own pattern from it (its own anchors and case), so a new era goes into
+ * ERAS once and every one of them knows it.
+ */
+export const ERA_ALT = ERAS.join("|");
+const ERA_FIRST = new RegExp(`^(${ERA_ALT})\\s`, "i");
+/** The era a name starts with ("Axi A1 Relic", "vanguard c1 radiant" → "Axi", "Vanguard"), as ERAS spells it; null when it starts with none. */
+export function eraOfName(name: string): string | null {
+  const m = ERA_FIRST.exec(typeof name === "string" ? name.trim() : "");
+  return m ? (ERAS.find((e) => e.toLowerCase() === m[1].toLowerCase()) ?? null) : null;
+}
+/**
+ * A relic's base name as trades and listings write it ("Axi A22", "Vanguard C1", "Requiem IV",
+ * "Requiem Eterna"): an era and a code, or a named Requiem relic.
+ */
+export const RELIC_BASE = new RegExp(`^(?:${ERA_ALT}) (?:[A-Z]+\\d+|[IVX]+)$|^Requiem [A-Z][a-z]+$`);
+/** A traded item's name is a relic's: "… Relic", or a base name alone (Stats' profit by type). */
+export const isRelicTradeName = (name: string): boolean => / Relic$/.test(name) || RELIC_BASE.test(name);
+const RELIC_NAME = new RegExp(`^(${ERA_ALT}) [A-Z]\\d+\\b`);
+/** A relic's era from its name, as written ("Axi A1 Relic" → "Axi"), for its icon; null for any other name. */
+export const relicEraOf = (name: string | null | undefined): string | null => RELIC_NAME.exec(name ?? "")?.[1] ?? null;
+/** A relic's path says its era by its tier: `/Projections/T4VoidProjection…` is Axi. */
+export const TIER_ERA: Record<string, string> = { T1: "Lith", T2: "Meso", T3: "Neo", T4: "Axi", T5: "Requiem" };
+/**
+ * The era a relic's path names, or null when it has no tier (or one the game doesn't have). The
+ * Vanguard relics' paths name their era after the tier (`/T4VanguardVault…`).
+ */
+export const eraOfPath = (path: string): string | null =>
+  /\/T\d+Vanguard/.test(path) ? "Vanguard" : (TIER_ERA[path.match(/\/(T\d)VoidProjection/)?.[1] ?? ""] ?? null);
+/** Eras with a picture of their own (`Relic<Era><letter>.png`); Vanguard has none. */
+const PICTURED_ERAS: readonly string[] = ["Lith", "Meso", "Neo", "Axi", "Requiem"];
 
 const RARITY_CHANCE: Record<string, [string, number][]> = {
   Intact: [["Common", 25.33], ["Uncommon", 11], ["Rare", 2]],
@@ -33,13 +68,16 @@ const RARITY_CHANCE: Record<string, [string, number][]> = {
 /**
  * Relics have one picture per era and refinement, not one each: any name that is a relic ("Lith
  * A13", "Neo V8 Radiant", "Axi C12 Relic", "Requiem Eterna Intact") gets its era's, intact unless
- * it names another refinement. The game files call Requiem relics "Immortal".
+ * it names another refinement. The game files call Requiem relics "Immortal". An era with no
+ * picture (Vanguard) gets none: the caller shows its fallback icon.
  */
 const REFINEMENT_LETTER: Record<string, string> = { Exceptional: "A", Flawless: "B", Radiant: "C", Intact: "D" };
+const RELIC_IMAGE_NAME = new RegExp(`^(${ERA_ALT}) \\S+(?: (Intact|Exceptional|Flawless|Radiant))?(?: Relic)?$`, "i");
 export function relicImage(name: string): string | null {
-  const m = name.match(/^(Lith|Meso|Neo|Axi|Requiem) \S+(?: (Intact|Exceptional|Flawless|Radiant))?(?: Relic)?$/i);
+  const m = name.match(RELIC_IMAGE_NAME);
   if (!m) return null;
   const era = m[1][0].toUpperCase() + m[1].slice(1).toLowerCase();
+  if (!PICTURED_ERAS.includes(era)) return null;
   const ref = m[2] ? m[2][0].toUpperCase() + m[2].slice(1).toLowerCase() : "Intact";
   return `Relic${era === "Requiem" ? "Immortal" : era}${REFINEMENT_LETTER[ref]}.png`;
 }
@@ -67,21 +105,40 @@ export interface RelicSource {
   rarity: string;
   chanceIntact: number;
   chanceRadiant: number;
+  /** Its group's kind (relicKinds.ts): farmable, vendor, resurgence or vaulted. */
+  kind: RelicKind;
+  /** Who sells it, when it is a vendor relic. */
+  seller: string | null;
+  /** No new copies but from Varzia, or none at all: resurgence or vaulted. */
   vaulted: boolean;
   resurgence: boolean;
+  /** In Varzia's stock, whatever its kind (a farmable relic she also sells too). */
+  varzia: boolean;
 }
 
 export interface RelicGroup {
   base: string;
   era: string;
+  /** What kind of relic it is now (relicKinds.ts): farmable, vendor, resurgence or vaulted. */
+  kind: RelicKind;
+  /** Who sells it, when it is a vendor relic: a fixed seller, or Baro Ki'Teer while he stocks it. */
+  seller: string | null;
+  /** No new copies but from Varzia, or none at all: resurgence or vaulted. A vendor relic isn't. */
   vaulted: boolean;
+  /** In Varzia's stock and in no drop table (a farmable relic she also sells is farmable). */
   resurgence: boolean;
+  /** In Varzia's stock, whatever its kind: what her filters and "Varzia has it" go by. */
+  varzia: boolean;
   byRefinement: Partial<Record<Refinement, RelicEntry>>;
 }
 
 export interface Model {
   observedAt: Date | null;
+  /** The kinds of item the read behind this has under a quarter left of since the one before (readKinds.ts), set by App.svelte: what's held of them is unknown. Absent or null: none. */
+  doubted?: ReadonlySet<ReadKind> | null;
   priceDate: string | null;
+  /** TennoScope's price file has any item price: none (no file, an empty one) leaves every price blank. */
+  hasPrices: boolean;
   catalogByUnique: Map<string, CatalogItem>;
   inventoryByBase: Map<string, InventoryRow[]>;
   mastered: Set<string>;
@@ -109,10 +166,33 @@ export interface Model {
   price(name: string): number | null;
   priceMax(name: string): number | null;
   tradesPerDay(name: string): number | null;
-  /** On how many days it sold lately (TennoScope's trade count window). */
-  saleDays(name: string): number | null;
+  /**
+   * Sales a day over every price file read (at most the last 30): TennoScope averages an item over
+   * the files since its first sale in them only, so the files before it, with none, are counted in.
+   */
+  salesPace(name: string): number | null;
+  /**
+   * How many days' price files the trade counts come from, at the least: 0 without trade counts,
+   * null when they carry no dates.
+   */
+  priceDays: number | null;
+  /**
+   * How many days' files there can be at the most: no more than the files read (the same one read
+   * again counts there), nor than the days from the oldest last sale to the newest. priceDays stays
+   * low for good when the files are read days apart, as a count goes 30 days after its last sale.
+   * 0 and null as priceDays.
+   */
+  priceDaysAtMost: number | null;
+  /** What an item's daily price is, as far as the file tells: see core/dailyPrice.ts. */
+  priceIs(name: string): PriceIs;
   /** A relic's price on warframe.market: intact, or radiant when asked (null if unknown). */
   relicPrice(base: string, refinement?: string): number | null;
+  /**
+   * The day relicPrice's figure for it is of, when it came from TennoScope's price file: the file's
+   * date, or for a price carried from an earlier file, that file's date. Null when the figure is
+   * MyOrbiter's own read of what it sold for, when there is none, or when the file has no date.
+   */
+  relicPriceDate(base: string, refinement?: string): string | null;
   /** Copies you hold, counting one being built in the foundry (you'll have it once it's claimed). */
   owned(unique: string): number;
   /** Copies of an item being built in the foundry right now. */
@@ -138,10 +218,15 @@ export interface Model {
   consumedSuits: Set<string> | null;
   /**
    * A kitgun chamber, zaw strike, amp prism, MOA or hound model, Predasite or Vulpaphyla, or K-Drive
-   * board: the parts you hold, the copies built from it and how many of those are gilded (modular.ts).
+   * board: the parts you hold, those in the Foundry, the copies built from it and how many of those are gilded (modular.ts).
    * Null for anything else.
    */
   modular(unique: string): ModularHave | null;
+  /**
+   * warframe.market's mods and arcanes by game path (marketNamesOf): the rarity of one the catalog
+   * doesn't list yet (its name is in the inventory already). Empty before the market list is read.
+   */
+  marketNames: ReadonlyMap<string, MarketName>;
 }
 
 export function baseId(itemId: string): string {
@@ -174,6 +259,17 @@ export function gearSetParts(m: Model, unique: string): GearSetPart[] | null {
   return parts.length ? parts : null;
 }
 
+/**
+ * Infested companions caught and not revived yet: the game holds a "Weakened" Predasite or
+ * Vulpaphyla under the creature's own name, at a path under `/Deimos/WoundedInfested`. Mastery and
+ * Recipes both go by this count.
+ */
+export function capturedCount(m: Model, name: string): number {
+  return (m.inventoryByName.get(name) ?? []).reduce((n, r) => n + (r.quantity > 0 && r.item_id.includes("/Deimos/WoundedInfested") ? r.quantity : 0), 0);
+}
+/** What's left for a captured one. */
+export const REVIVE_WITH_SON = "revive it with Son in the Necralisk (Revivification, with a Mutagen and an Antigen)";
+
 /** How many of a thing you hold, every copy of it in your inventory. */
 export function heldCount(m: Model, unique: string): number {
   return (m.inventoryByBase.get(unique) ?? []).reduce((n, r) => n + r.quantity, 0);
@@ -182,12 +278,13 @@ export function heldCount(m: Model, unique: string): number {
 /**
  * Relics TennoScope only knows by their path show up under a name made from it ("T 4 Void
  * Projection Citrine Prime C Bronze"). Their real name comes from the relic list, which the drop
- * tables bring up to date (relicData.ts): "Axi C13 Intact".
+ * tables bring up to date (relicData.ts): "Axi C13 Intact". Mods and arcanes the catalog doesn't
+ * list yet take warframe.market's name for their path (`marketNames`, marketNamesOf).
  */
-export function withKnownNames(bundle: Bundle): Bundle {
+export function withKnownNames(bundle: Bundle, marketNames: ReadonlyMap<string, MarketName> | null = null): Bundle {
   const relic = (r: InventoryRow) => r.category === "relic" && !splitRelicName(r.name);
   // By the path without its rank ("…AvatarSlideBoostMod#5").
-  const known = (r: InventoryRow) => NAME_BY_PATH[r.item_id.split("#")[0]];
+  const known = (r: InventoryRow) => NAME_BY_PATH[r.item_id.split("#")[0]] ?? marketNameOf(bundle, marketNames, r);
   if (!bundle.inventory.some((r) => relic(r) || known(r))) return bundle;
   const byPath = new Map(bundle.relics.map((r) => [r.uniqueName, r.name]));
   return {
@@ -199,6 +296,51 @@ export function withKnownNames(bundle: Bundle): Bundle {
       return name && splitRelicName(name) ? { ...r, name } : r;
     }),
   };
+}
+
+/**
+ * warframe.market's name and rarity for a mod or arcane, by its game path. A game update adds mods
+ * and arcanes the catalog TennoScope carries doesn't list yet; TennoScope names those from their
+ * path ("Weapon Tau Damage Mod" for Sensate Rounds, and for Sensate Shot too), so their prices,
+ * trade rates and rarity, all looked up by name, would stay unknown until it does.
+ */
+export interface MarketName {
+  name: string;
+  /** As the catalog spells it ("Uncommon"); null when the market's tags don't say. */
+  rarity: string | null;
+}
+
+const MARKET_RARITY: Record<string, string> = { common: "Common", uncommon: "Uncommon", rare: "Rare", legendary: "Legendary" };
+
+/**
+ * The market list's mods and arcanes by game path (their `gameRef`). Only those: a set or an
+ * imprint shares its path with the frame or companion it builds, which keeps its own name.
+ */
+export function marketNamesOf(items: readonly { gameRef: string | null; name: string; tags: string[] | null }[]): Map<string, MarketName> {
+  const out = new Map<string, MarketName>();
+  for (const it of items) {
+    const tags = it.tags ?? [];
+    if (!it.gameRef || !it.name || tags.includes("set") || !(tags.includes("mod") || tags.includes("arcane_enhancement"))) continue;
+    const rarity = tags.find((t) => t in MARKET_RARITY);
+    out.set(it.gameRef, { name: it.name, rarity: rarity ? MARKET_RARITY[rarity] : null });
+  }
+  return out;
+}
+
+/** The catalog's paths, kept per catalog list (a sync keeps the list: backend.ts, bundleLoader). */
+const catalogPaths = new WeakMap<object, Set<string>>();
+function inCatalog(bundle: Bundle, path: string): boolean {
+  let set = catalogPaths.get(bundle.catalog);
+  if (!set) catalogPaths.set(bundle.catalog, (set = new Set(bundle.catalog.map((c) => c?.uniqueName))));
+  return set.has(path);
+}
+
+/** warframe.market's name for a mod or arcane the catalog doesn't list (rivens aside), if it lists it. */
+function marketNameOf(bundle: Bundle, marketNames: ReadonlyMap<string, MarketName> | null, r: InventoryRow): string | undefined {
+  if (!marketNames?.size || (r.category !== "mod" && r.category !== "arcane")) return undefined;
+  const path = r.item_id.split("#")[0];
+  if (path.includes("/Randomized/") || inCatalog(bundle, path)) return undefined;
+  return marketNames.get(path)?.name;
 }
 
 /**
@@ -438,8 +580,8 @@ interface RelicPart {
   relicByUnique: Map<string, RelicEntry>;
   /** A relic's picture by its "Era Code" (the first relic of a code wins). */
   imageByBase: Map<string, string>;
-  /** Groups and rewards' relics, by Varzia's stock they were worked out with (relicGroupsOf). */
-  groups: WeakMap<object, { relicGroups: Map<string, RelicGroup>; sourcesByReward: Map<string, RelicSource[]> }>;
+  /** Groups and rewards' relics, by Varzia's and then Baro's stock they were worked out with (relicGroupsOf). */
+  groups: WeakMap<object, WeakMap<object, { relicGroups: Map<string, RelicGroup>; sourcesByReward: Map<string, RelicSource[]> }>>;
 }
 
 /** The parts of a model worked out from the relic list alone, kept per list (as catalogPart). */
@@ -469,16 +611,17 @@ function relicPart(raw: RelicEntry[]): RelicPart {
   return part;
 }
 
-/** No Varzia stock read: the key relicGroupsOf keeps that case under. */
-const NO_RESURGENCE = {};
+/** No Varzia or Baro stock read: the key relicGroupsOf keeps that case under. */
+const NO_STOCK = {};
 /**
- * Relics grouped by "Era Code" (vaulted, and in Varzia's stock), and each reward's relics. Kept
- * per relic list and stock: the worldstate keeps her stock as one object until it changes
- * (modelLive.ts).
+ * Relics grouped by "Era Code" with their kind (relicKinds.ts), and each reward's relics. Kept per
+ * relic list and per stock (Varzia's, Baro's): the worldstate keeps each as one object until it
+ * changes (modelLive.ts). `fromBaro`: whether a relic (by its path or its "Era Code") is in Baro's stock.
  */
-function relicGroupsOf(rel: RelicPart, resurgence: object | null, inResurgence: (unique: string) => boolean) {
-  const key = resurgence ?? NO_RESURGENCE;
-  const hit = rel.groups.get(key);
+function relicGroupsOf(rel: RelicPart, resurgence: object | null, inResurgence: (unique: string) => boolean, baro: object | null, fromBaro: (unique: string, base: string) => boolean) {
+  let byBaro = rel.groups.get(resurgence ?? NO_STOCK);
+  if (!byBaro) rel.groups.set(resurgence ?? NO_STOCK, (byBaro = new WeakMap()));
+  const hit = byBaro.get(baro ?? NO_STOCK);
   if (hit) return hit;
   const relicGroups = new Map<string, RelicGroup>();
   for (const relic of rel.relics) {
@@ -489,16 +632,25 @@ function relicGroupsOf(rel: RelicPart, resurgence: object | null, inResurgence: 
       group = {
         base: split.base,
         era: split.base.split(" ")[0],
+        kind: "farmable",
+        seller: null,
         vaulted: false,
         resurgence: false,
+        varzia: false,
         byRefinement: {},
       };
       relicGroups.set(split.base, group);
     }
     group.byRefinement[split.refinement] = relic;
     if (split.refinement === "Intact") {
-      group.vaulted = relic.vaulted === true;
-      group.resurgence = inResurgence(relic.uniqueName);
+      // In a drop table: farmable, whoever else sells it. Else a seller, Varzia, or vaulted.
+      const inTables = relic.vaulted !== true;
+      const seller = inTables ? null : (FIXED_SELLERS[split.base] ?? (fromBaro(relic.uniqueName, split.base) ? BARO : null));
+      group.varzia = inResurgence(relic.uniqueName);
+      group.kind = relicKind(inTables, seller, group.varzia);
+      group.seller = group.kind === "vendor" ? seller : null;
+      group.vaulted = group.kind === "vaulted" || group.kind === "resurgence";
+      group.resurgence = group.kind === "resurgence";
     }
   }
 
@@ -514,8 +666,11 @@ function relicGroupsOf(rel: RelicPart, resurgence: object | null, inResurgence: 
         rarity: relicRewardRarity("Intact", reward.chance, reward.rarity),
         chanceIntact: reward.chance ?? 0,
         chanceRadiant: rad?.chance ?? reward.chance ?? 0,
+        kind: group.kind,
+        seller: group.seller,
         vaulted: group.vaulted,
         resurgence: group.resurgence,
+        varzia: group.varzia,
       };
       const list = sourcesByReward.get(reward.name);
       if (list) list.push(src);
@@ -523,15 +678,15 @@ function relicGroupsOf(rel: RelicPart, resurgence: object | null, inResurgence: 
     }
   }
   const out = { relicGroups, sourcesByReward };
-  rel.groups.set(key, out);
+  byBaro.set(baro ?? NO_STOCK, out);
   return out;
 }
 
-export function buildModel(bundle: Bundle, live: Live = { fissures: null, resurgence: null, resurgenceExpiry: null }, foundry: Record<string, number> | null = null, relicMarket: RelicMarket | null = null, imprints: ImprintRaw[] | null = null, recipes: RecipeData | null = null, gear: GearCopy[] | null = null, consumedSuits: string[] | null = null): Model {
+export function buildModel(bundle: Bundle, live: Live = { fissures: null, resurgence: null, resurgenceExpiry: null }, foundry: Record<string, number> | null = null, relicMarket: RelicMarket | null = null, imprints: ImprintRaw[] | null = null, recipes: RecipeData | null = null, gear: GearCopy[] | null = null, consumedSuits: string[] | null = null, marketNames: ReadonlyMap<string, MarketName> | null = null): Model {
   // A row without a path, or still without a name once the known ones are filled in (a damaged
   // read), is left out rather than breaking every page.
   const whole = (ok: (r: InventoryRow) => boolean) => (b: Bundle): Bundle => (b.inventory.every(ok) ? b : { ...b, inventory: b.inventory.filter(ok) });
-  bundle = whole((r) => typeof r.name === "string")(withKnownNames(whole((r) => !!r && typeof r.item_id === "string")(bundle)));
+  bundle = whole((r) => typeof r.name === "string")(withKnownNames(whole((r) => !!r && typeof r.item_id === "string")(bundle), marketNames));
   // The catalog and the relic list are most of the data and change only with a new game update:
   // the desktop app keeps them across syncs (backend.ts, bundleLoader), so what's worked out from
   // them alone is kept per list (catalogPart, relicPart) and a sync redoes only the inventory's part.
@@ -588,6 +743,7 @@ export function buildModel(bundle: Bundle, live: Live = { fissures: null, resurg
     return {
       family,
       loose: whole ? 0 : held(unique),
+      building: whole ? 0 : (building.get(unique) ?? 0),
       built: Math.max(inArsenal, b?.built ?? 0),
       gilded: b?.gilded ?? 0,
       known: copies != null,
@@ -605,10 +761,16 @@ export function buildModel(bundle: Bundle, live: Live = { fissures: null, resurg
     return n === 0 && unique === PLEXUS && inventoryByBase.has(PLEXUS) ? 1 : n;
   };
 
+  // Only entries with a path (loadLive keeps no other): one odd entry doesn't stop the collection.
   const resurgence = new Set<string>(
-    (live.resurgence ?? []).map((v) => normaliseStoreUnique(v.uniqueName)),
+    (Array.isArray(live.resurgence) ? live.resurgence : []).filter((v) => typeof v?.uniqueName === "string").map((v) => normaliseStoreUnique(v.uniqueName)),
   );
   const inResurgence = (unique: string) => resurgence.has(normaliseStoreUnique(unique));
+  // Baro's stock while he is here, by path (as Varzia's) and by relic name ("Neo O1 Relic").
+  const baroStock = Array.isArray(live.baro?.inventory) ? live.baro.inventory.filter((v) => typeof v?.uniqueName === "string") : [];
+  const baroPaths = new Set(baroStock.map((v) => normaliseStoreUnique(v.uniqueName)));
+  const baroBases = new Set(baroStock.map((v) => (typeof v.item === "string" ? splitRelicName(v.item)?.base : undefined)).filter((b): b is string => !!b));
+  const fromBaro = (unique: string, base: string) => baroPaths.has(normaliseStoreUnique(unique)) || baroBases.has(base);
 
   // Owned parts. TennoScope stores warframe part blueprints under a different path than the
   // catalog's component, so fall back to the name when the path does not match.
@@ -636,7 +798,7 @@ export function buildModel(bundle: Bundle, live: Live = { fissures: null, resurg
     if (!(count > 0)) continue;
     const recipe = baseId(path);
     foundryRecipes.set(recipe, (foundryRecipes.get(recipe) ?? 0) + count);
-    const parent = mainBlueprint.get(recipe);
+    const parent = mainBlueprint.get(recipe) ?? partOfBlueprint(recipe);
     if (parent) {
       building.set(parent, (building.get(parent) ?? 0) + count);
       continue;
@@ -647,7 +809,7 @@ export function buildModel(bundle: Bundle, live: Live = { fissures: null, resurg
 
   // Relics, grouped by "Era Code", and each reward's relics: kept with the relic list while Varzia's
   // stock is the same.
-  const { relicGroups, sourcesByReward } = relicGroupsOf(rel, live.resurgence ?? null, inResurgence);
+  const { relicGroups, sourcesByReward } = relicGroupsOf(rel, live.resurgence ?? null, inResurgence, live.baro ?? null, fromBaro);
 
   // Names by path: the catalog's (its parts by their trade names), then the inventory's for the rest.
   const heldName = new Map<string, string>();
@@ -720,23 +882,54 @@ export function buildModel(bundle: Bundle, live: Live = { fissures: null, resurg
     const t = lookup(p.trade_rate, name);
     return t ? t[0] : null;
   };
-  /** On how many days it sold lately: a price from one or two days of sales can be a joke. */
-  const saleDays = (name: string) => {
+  // A trade count is [sales a day, the files that average covers, the last file that saw a sale].
+  // The second is not days sold: it goes up by one with each download, sales or not, and with the
+  // same file downloaded again.
+  const counts = Object.values(p.trade_rate ?? {});
+  const filesRead = counts.reduce((n, t) => Math.max(n, t[1]), 0);
+  const isDay = (d: unknown): d is string => typeof d === "string" && /^\d{4}-\d{2}-\d{2}$/.test(d);
+  const saleDates = new Set(counts.map((t) => t[2]).filter(isDay));
+  const priceDays = counts.length ? saleDates.size || null : 0;
+  const saleTimes = [...saleDates].map((d) => Date.parse(`${d}T00:00:00Z`)).filter(Number.isFinite);
+  const daysSpanned = saleTimes.length ? Math.round((saleTimes.reduce((a, b) => Math.max(a, b)) - saleTimes.reduce((a, b) => Math.min(a, b))) / 86_400_000) + 1 : 0;
+  const priceDaysAtMost = priceDays ? Math.min(filesRead, daysSpanned) : priceDays;
+  const salesPace = (name: string) => {
     const t = lookup(p.trade_rate, name);
-    return t ? t[1] : null;
+    return t ? (t[0] * t[1]) / Math.max(1, filesRead) : null;
+  };
+  /** A sale price takes this many sales in the day (MIN_CLOSED_VOLUME in TennoScope's collection_prices.rs). */
+  const SALES_FOR_A_PRICE = 3;
+  const priceIs = (name: string): PriceIs => {
+    if (/ Relic(?: \(\w+\))?$/.test(name)) return "sold";
+    if (!saleDates.size || !isDay(p.dump_date)) return "either";
+    const t = lookup(p.trade_rate, name);
+    if (!t) return "asked";
+    if (!isDay(t[2])) return "either";
+    // Last sold in an earlier file, or counted over this one alone and too few for a sale price.
+    return t[2] < p.dump_date || (t[1] === 1 && t[0] < SALES_FOR_A_PRICE) ? "asked" : "either";
   };
   /** A relic's price at a refinement (intact when none is named): what it sold for lately on warframe.market, else TennoScope's daily price. */
-  const relicPrice = (base: string, refinement?: string) => {
-    const sold = relicMarket?.[base]?.prices[(refinement ?? "Intact").toLowerCase()];
-    if (sold != null) return sold;
+  const relicSold = (base: string, refinement?: string) => relicMarket?.[base]?.prices[(refinement ?? "Intact").toLowerCase()] ?? null;
+  /** A relic's price from the price file, with the day it's of (a carried one: its own file's day). */
+  const relicFromFile = (base: string, refinement?: string): { price: number; date: string | null } | null => {
     const key = refinement === "Radiant" ? `${base} Relic (Radiant)` : `${base} Relic`;
     if (refinement && refinement !== "Intact" && refinement !== "Radiant") return null;
-    return p.prices?.[key] ?? p.carried_relic_prices?.[key]?.[0] ?? null;
+    const today = p.prices?.[key];
+    if (today != null) return { price: today, date: p.dump_date ?? null };
+    const carried = p.carried_relic_prices?.[key];
+    if (!carried) return null;
+    // A carried price is as old as its own file; a date that isn't a day, or one later than the
+    // file it's carried in, is no date to go by: then it is as old as that file, never newer.
+    const from = carried[1];
+    const day = typeof from === "string" && /^\d{4}-\d{2}-\d{2}$/.test(from) && Number.isFinite(Date.parse(`${from}T00:00:00Z`)) && (!p.dump_date || from <= p.dump_date) ? from : null;
+    return { price: carried[0], date: day ?? p.dump_date ?? null };
   };
+  const relicPrice = (base: string, refinement?: string) => relicSold(base, refinement) ?? relicFromFile(base, refinement)?.price ?? null;
 
   return {
     observedAt: bundle.observed_at ? new Date(bundle.observed_at * 1000) : null,
     priceDate: p.dump_date ?? null,
+    hasPrices: !!p.prices && Object.keys(p.prices).length > 0,
     catalogByUnique,
     inventoryByBase,
     mastered,
@@ -754,9 +947,13 @@ export function buildModel(bundle: Bundle, live: Live = { fissures: null, resurg
     ownedRelicCount,
     price,
     priceMax,
-    saleDays,
+    salesPace,
+    priceDays,
+    priceDaysAtMost,
+    priceIs,
     tradesPerDay,
     relicPrice,
+    relicPriceDate: (base: string, refinement?: string) => (relicSold(base, refinement) != null ? null : (relicFromFile(base, refinement)?.date ?? null)),
     owned,
     craftingPartQty,
     building: (unique) => building.get(unique) ?? 0,
@@ -771,5 +968,6 @@ export function buildModel(bundle: Bundle, live: Live = { fissures: null, resurg
     gearOf: (path) => copiesByType.get(path) ?? [],
     consumedSuits: Array.isArray(consumedSuits) ? new Set(consumedSuits.filter((s) => typeof s === "string")) : null,
     modular,
+    marketNames: marketNames ?? new Map(),
   };
 }

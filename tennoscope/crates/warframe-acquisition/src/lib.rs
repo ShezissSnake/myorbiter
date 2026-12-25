@@ -21,7 +21,7 @@ mod reward_ui_memory;
 #[cfg(windows)]
 mod windows_proc;
 
-pub use authorization::AuthorizationScanner;
+pub use authorization::{AuthorizationScanner, last_scan_line};
 pub use catalog::{
     CatalogError, CatalogIndex, CatalogMetadata, ComponentKind, DucatTable, Recipe,
     RecipeComponent, RewardCatalogEntry, holding_matches_reward, reward_name_matches,
@@ -171,6 +171,7 @@ pub struct ReadableRegion {
     start: u64,
     len: usize,
     scan_priority: RegionScanPriority,
+    inert: bool,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -210,7 +211,22 @@ impl ReadableRegion {
             start,
             len,
             scan_priority,
+            inert: false,
         }
+    }
+
+    /// A mapping whose unreadable pages hold nothing the process wrote: a named file's pages
+    /// past the file's end, or a graphics or compute driver's memory mapped shared or read-only. The memory reader marks
+    /// these; a page it cannot read there does not count against a scan's coverage.
+    pub const fn marked_inert(self) -> Self {
+        Self {
+            inert: true,
+            ..self
+        }
+    }
+
+    pub const fn inert(self) -> bool {
+        self.inert
     }
 
     pub const fn start(self) -> u64 {
@@ -280,6 +296,15 @@ pub trait MemoryReader {
         Ok(None)
     }
 
+    /// Whether the page holding `address` is a guard page: one the process marked so that any
+    /// access to it faults (on Linux, a guard region of `MADV_GUARD_INSTALL`, which recent C
+    /// libraries use for the guard of each thread's stack). Nothing can be stored in such a page,
+    /// so a read that returned nothing there hides nothing. Asked only after a read returned
+    /// nothing; `false` whenever it is not known.
+    fn guard_page(&self, _process: &GameProcess, _address: u64) -> bool {
+        false
+    }
+
     fn readable_region_containing(
         &self,
         process: &GameProcess,
@@ -320,6 +345,9 @@ impl<T: MemoryReader + ?Sized> MemoryReader for &T {
         process: &GameProcess,
     ) -> Result<Option<Vec<MemorySnapshotRegion>>, AcquisitionError> {
         (**self).recently_written_snapshot(process)
+    }
+    fn guard_page(&self, process: &GameProcess, address: u64) -> bool {
+        (**self).guard_page(process, address)
     }
     fn readable_region_containing(
         &self,
@@ -387,7 +415,7 @@ impl fmt::Display for AcquisitionError {
                 formatter.write_str("multiple inventory authorizations were found")
             }
             Self::AuthorizationUnconfirmed => formatter
-                .write_str("inventory authorization could not be confirmed from a partial scan"),
+                .write_str("inventory authorization could not be confirmed: some of Warframe's memory could not be read"),
             Self::InventoryRequestFailed => formatter.write_str("inventory request failed"),
             Self::InventoryResponseTooLarge => {
                 formatter.write_str("inventory response exceeded the size limit")
@@ -447,7 +475,7 @@ impl fmt::Display for AcquisitionDiagnostic {
             Self::AuthorizationNotFound => "inventory authorization was not found",
             Self::AuthorizationAmbiguous => "multiple inventory authorizations were found",
             Self::AuthorizationUnconfirmed => {
-                "inventory authorization could not be confirmed from a partial scan"
+                "inventory authorization could not be confirmed: some of Warframe's memory could not be read"
             }
             Self::InventoryRequestFailed => "inventory request failed",
             Self::InventoryResponseTooLarge => "inventory response exceeded the size limit",

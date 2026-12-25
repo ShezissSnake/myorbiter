@@ -1,4 +1,9 @@
 <script lang="ts">
+  import { DAILY_PRICE } from "../core/dailyPrice";
+  import { noInventoryRead } from "../core/listGuard";
+  import { emptyText, fullModeOff } from "../core/fullModeOff";
+  import { nextStep } from "../nextStep.svelte";
+  import { SEE_ABOVE } from "../core/emptyWhy";
   import HelpMark from "../ui/HelpMark.svelte";
   import { links, openUrl } from "../links.svelte";
   import Opening from "../ui/Opening.svelte";
@@ -9,7 +14,7 @@
   // arcanes, resources and blueprints, with what each is worth and a way to list it.
   import { splitRelicName, type Model } from "../core/model";
   import { info } from "../hover.svelte";
-  import { inventoryRows, type InventoryItem, type InventoryKind } from "../core/views";
+  import { inventoryRows, partRelics, type InventoryItem, type InventoryKind } from "../core/views";
   import { inventoryValue, spareRows, valueTotals, type SellChoices, type SpareRow } from "../core/spares";
   import { drops } from "../drops.svelte";
   import { mkt } from "../marketStore.svelte";
@@ -29,7 +34,7 @@
   import Icon from "../ui/Icon.svelte";
   import GameIcon, { kindIcon } from "../ui/GameIcon.svelte";
   import PriceHistory from "../ui/PriceHistory.svelte";
-  import { matches, type Column } from "../ui/table";
+  import { matches, soldPerDay, type Column } from "../ui/table";
   import NotNeeded from "../ui/NotNeeded.svelte";
   import { notNeeded, type GearCopy } from "../core/notNeeded";
   import Showcase, { type Exhibit } from "../ui/Showcase.svelte";
@@ -37,9 +42,14 @@
   import { reveal } from "../motion";
   import { whileShown } from "../pane.svelte";
   import { typed } from "../typed.svelte";
+  import { takeIntent } from "../intent.svelte";
   import Kind from "../ui/Kind.svelte";
 
   let { model, sell, platPerDucat = 0, squad = 1, gear = null, keepGear = $bindable([]) }: { model: Model; sell: SellChoices; platPerDucat?: number; squad?: number; gear?: GearCopy[] | null; keepGear?: string[] } = $props();
+  /** Full mode is off and nothing was read: the empty texts say so instead of "press Sync". */
+  const offFull = $derived(fullModeOff(mkt.fullMode, noInventoryRead(model)));
+  /** Why there is nothing to show, and the one step (core/emptyWhy.ts); null once an inventory was read. */
+  const emptyWhy = $derived(nextStep.why("inventory", model));
   // Gear you no longer need and can't trade (core/notNeeded.ts), shown above the list when asked.
   let letGo = $state(false);
   const unneeded = $derived.by(whileShown("inventory", () => notNeeded(model, gear, new Set(keepGear))));
@@ -54,6 +64,20 @@
   let query = $state("");
   /** What the list is filtered on: the box, a moment later while you type (typed.svelte.ts). */
   const q = $derived.by(typed(() => query));
+  /** The one row Ctrl+K asked for, while the box still holds its name: Forma, not Umbra Forma too. */
+  let exact = $state<{ q: string; item: string } | null>(null);
+  $effect(() => {
+    const want = takeIntent("inventory");
+    if (!want?.q) return;
+    clear();
+    letGo = false;
+    query = want.q;
+    exact = want.item ? { q: want.q, item: want.item } : null;
+  });
+  // Typed over: the box searches as usual from then on, also for the same name typed again.
+  $effect(() => {
+    if (exact && query !== exact.q) exact = null;
+  });
   // What selling would bring first: 532 Thumpers at 4p each aren't where to start.
   let sort = $state({ key: "sellable", desc: true });
 
@@ -65,8 +89,10 @@
   const ledger = $derived.by(whileShown("inventory", () => new Map(spareRows(model, mkt.index, sell, platPerDucat, squad, drops.recent).map((x) => [x.key, x]))));
   const spareOf = (r: InventoryItem): SpareRow | undefined => ledger.get(r.key);
   const spare = (r: InventoryItem) => spareOf(r)?.spare ?? 0;
-  /** The market's name, where the game's own is an internal one. */
-  const shown = (r: InventoryItem) => (spareOf(r)?.heldAs ? spareOf(r)!.name : r.name);
+  /** The market's name, where the game's own is an internal one; a built kitgun, zaw, amp, MOA, hound or K-Drive by its family. */
+  const shown = (r: InventoryItem) => r.builtAs ?? (spareOf(r)?.heldAs ? spareOf(r)!.name : r.name);
+  /** The kind line: "Built" for built modular gear, else the spare's kind or the row's. */
+  const kindLine = (r: InventoryItem) => (r.builtAs ? "Built" : (spareOf(r)?.type ?? r.type));
   /** Priced under the market's name where the game's own isn't one the market knows. */
   // Built gear can't be traded (only some unranked copies can, and those show as spare): no price.
   const priceOf = (r: InventoryItem) => (r.kind === "gear" && !spareOf(r) ? null : (spareOf(r)?.price ?? r.price));
@@ -87,9 +113,15 @@
     for (const x of all) if (x.rank != null) out.set(`${x.kind}|${x.name}`, [...(out.get(`${x.kind}|${x.name}`) ?? []), x]);
     return out;
   });
+  /** A Requiem mod with every charge spent (views.ts, requiemUsedUp). */
+  const USED_UP = "Every charge spent: it kills no lich. Sell spares never counts it as one of the copies kept, and never offers it";
+  /** The same copy where the mod's max rank isn't known: only that a charge is spent is certain (views.ts, requiemUsedUp). */
+  const MAYBE_USED_UP = "A charge is spent, and the mod's max rank isn't known, so every one may be: if so it kills no lich. Sell spares never counts it as one of the copies kept, and never offers it";
+  /** A Requiem mod above rank 0 with charges left (views.ts, partlyUsed). */
+  const PARTLY_USED = "Some charges spent: it still kills liches and counts as one of the copies kept, but Sell spares offers only whole, unranked copies, so it has no price here";
   /** "+1 at R3": the same mod or arcane held at other ranks, so ×193 here and ×194 on Mods both add up. */
   const otherRanks = (r: InventoryItem) =>
-    r.rank == null ? "" : (byName.get(`${r.kind}|${r.name}`) ?? []).filter((x) => x.rank !== r.rank).map((x) => `+${x.quantity.toLocaleString("en")} at R${x.rank}`).join(", ");
+    r.rank == null ? "" : (byName.get(`${r.kind}|${r.name}`) ?? []).filter((x) => x.rank !== r.rank).map((x) => `+${x.quantity.toLocaleString("en")} ${x.usedUp ? (x.maxRank && x.maxRank > 0 ? "used up" : "charge spent") : `at R${x.rank}`}`).join(", ");
   /** The item's page, by the market's own slug when its item list is loaded ("…_(veiled)"). */
   const itemUrl = (name: string) => {
     const it = mkt.index.byName.get(name.toLowerCase());
@@ -107,7 +139,9 @@
 
   /** The kind the list is filtered on: the select shows a pick at once, the list a frame later (typed.svelte.ts). */
   const kindNow = $derived.by(typed(() => kind));
-  const rows = $derived(all.filter((r) => (kindNow === "all" || r.kind === kindNow) && (!tradableOnly || spareOf(r)) && (minTrades == null || (perDay(r) ?? 0) >= minTrades) && (minEach == null || (priceOf(r) ?? 0) >= minEach) && (!spareOnly || spare(r) > 0) && matches(q, r.name, r.type, shown(r), spareOf(r)?.type ?? "")));
+  /** The row asked for, while it's still held: gone at the next read, the box searches as usual. */
+  const only = $derived(exact && q === exact.q && all.some((r) => r.key === exact!.item) ? exact.item : null);
+  const rows = $derived(all.filter((r) => (kindNow === "all" || r.kind === kindNow) && (!tradableOnly || spareOf(r)) && (minTrades == null || (perDay(r) ?? 0) >= minTrades) && (minEach == null || (priceOf(r) ?? 0) >= minEach) && (!spareOnly || spare(r) > 0) && (only ? r.key === only : matches(q, r.name, r.type, shown(r), spareOf(r)?.type ?? ""))));
   const pctOf = (x: number | null | undefined) => (x == null ? "–" : `${Math.round(x * 10) / 10}%`);
   const why = (r: InventoryItem) => spareOf(r)?.why ?? "Nothing to spare";
 
@@ -156,8 +190,8 @@
         name: shown(r),
         sub: spares ? `×${spareN.toLocaleString("en")} spare · ${spareOf(r)?.type ?? r.type}` : priceOf(r) == null ? `${r.type} · its set` : `×${heldN.toLocaleString("en")} held · each`,
         value: Math.round(value),
-        title: spares ? `${shown(r)}: ${spareN.toLocaleString("en")} spare, about ${Math.round(value).toLocaleString("en")}p (no more than the market sells in a month: its part of Spare value). Click for its details` : priceOf(r) == null ? `${shown(r)}: built gear can't be traded; its set sells for ${Math.round(value).toLocaleString("en")}p. Click for its details` : `${shown(r)}: ${Math.round(value).toLocaleString("en")}p each, ${heldN.toLocaleString("en")} held. Click for its details`,
-        open: () => (r.kind === "gear" && c ? details.open(r.unique) : (opened = r)),
+        title: spares ? `${shown(r)}: ${spareN.toLocaleString("en")} spare, about ${Math.round(value).toLocaleString("en")}p (no more than the market sells in a month: its part of Spare value). Click for its details` : priceOf(r) == null ? `${shown(r)}: built gear can't be traded; its set's daily price is ${Math.round(value).toLocaleString("en")}p. Click for its details` : `${shown(r)}: ${Math.round(value).toLocaleString("en")}p each, ${heldN.toLocaleString("en")} held. Click for its details`,
+        open: () => (r.kind === "gear" && r.levels && c ? details.open(r.unique) : (opened = r)),
         image: imageFor(r),
         look: r.kind === "mod" ? "mod" : r.kind === "arcane" ? "arcane" : "art",
         fallback: kindIcon(r.kind === "relic" ? "relic" : (spareOf(r)?.type ?? r.type), r.name) ?? "foundry",
@@ -169,14 +203,14 @@
 
   const columns: Column<InventoryItem>[] = [
     { key: "name", label: "Item", value: (r) => r.name, cell: nameCell, defaultDesc: false, width: "min(26rem, 40%)" },
-    { key: "type", label: "Kind", value: (r) => spareOf(r)?.type ?? r.type, muted: true, defaultDesc: false, minor: true, cell: kindCell },
+    { key: "type", label: "Kind", value: kindLine, muted: true, defaultDesc: false, minor: true, cell: kindCell },
     { key: "qty", label: "Have", value: (r) => r.quantity, align: "right", cell: qtyCell },
     { key: "spare", label: "Spare", value: (r) => (spareOf(r) ? spare(r) : null), align: "right", cell: spareCell, title: "What you can sell: what you hold beyond what you keep (hover a number for why)" },
-    { key: "price", label: "Each", value: (r) => priceOf(r), align: "right", cell: priceCell },
+    { key: "price", label: "Each", value: (r) => priceOf(r), align: "right", cell: priceCell, title: `One copy. ${DAILY_PRICE}` },
     { key: "worth", label: "Worth", value: (r) => worthOf(r), align: "right", cell: worthCell },
     { key: "sellable", label: "Spare sells for", value: (r) => sellable(r), align: "right", cell: sellableCell, title: "What your spare copies would bring: no more of each item than the market sells in a month, shared between its ranks or refinements (Spare value, row by row: the rows add up to it)" },
     { key: "ducats", label: "Ducats (all)", value: (r) => (r.ducats == null ? null : r.ducats * r.quantity), align: "right", cell: ducatCell, minor: true, title: "Ducats for every copy you hold: ducats each × copies" },
-    { key: "trades", spare: true, label: "Sold/day", value: (r) => { const t = perDay(r); return t == null ? null : Math.round(t * 10) / 10; }, align: "right", muted: true, title: "How quickly it sells on warframe.market" },
+    { key: "trades", spare: true, label: "Sold/day", value: (r) => soldPerDay(perDay(r)), sortValue: (r) => { const t = perDay(r); return t == null ? null : Math.round(t * 10) / 10; }, align: "right", muted: true, title: "How quickly it sells on warframe.market: how many sold a day, <0.1 less than once in ten days" },
     { key: "list", label: "", value: () => null, cell: listCell, sortable: false, align: "right" },
   ];
 </script>
@@ -185,11 +219,19 @@
   {@const s = spareOf(r)}
   {#if s}<span class="sp" class:none={!s.spare} title={s.keep ? `Keeps ${s.keep}: ${s.why}` : s.why}>{s.spare.toLocaleString("en")}</span>{/if}
 {/snippet}
-{#snippet kindCell(r: InventoryItem)}<Kind kind={spareOf(r)?.type ?? r.type} />{/snippet}
+{#snippet kindCell(r: InventoryItem)}<Kind kind={kindLine(r)} />{/snippet}
+<!-- Gear's mastery: a modular part or build says its next step (modular.ts), as on Foundry and Mastery. -->
+{#snippet masteryTag(r: InventoryItem, flush = false)}
+  {#if r.kind === "gear" && r.levels}
+    {#if r.mastered}<span class="tag good" class:flush>✓ mastered</span>
+    {:else if r.step}<span class="tag" class:flush class:mastery={r.step.step === "level"} class:ok={r.step.step !== "level"} title={r.step.how}>{r.step.tag}</span>
+    {:else}<span class="tag mastery" class:flush title="Not mastered: rank it up for its mastery">level it</span>{/if}
+  {/if}
+{/snippet}
 {#snippet nameCell(r: InventoryItem)}
   <Named file={model.imageOf(r.name) ?? model.imageOf(shown(r))} name={shown(r)}>
-    {#if r.rank && r.maxRank}<span class="tag" class:ok={r.rank >= r.maxRank}>{r.rank >= r.maxRank ? "maxed" : `R${r.rank}`}</span>{/if}
-    {#if r.kind === "gear"}{#if r.mastered}<span class="tag good">✓ mastered</span>{:else}<span class="tag mastery" title="Not mastered: rank it up for its mastery">level it</span>{/if}{/if}
+    {#if r.usedUp && r.maxRank && r.maxRank > 0}<span class="tag" title={USED_UP}>used up</span>{:else if r.usedUp}<span class="tag" title={MAYBE_USED_UP}>charge spent</span>{:else if r.partlyUsed}<span class="tag" title={PARTLY_USED}>partly used</span>{:else if r.rank && r.maxRank}<span class="tag" class:ok={r.rank >= r.maxRank}>{r.rank >= r.maxRank ? "maxed" : `R${r.rank}`}</span>{/if}
+    {@render masteryTag(r)}
   </Named>
 {/snippet}
 {#snippet qtyCell(r: InventoryItem)}{r.quantity.toLocaleString("en")}{#if otherRanks(r)}<span class="dim small ranks" title="The same {r.kind} held at other ranks: each rank is a row of its own"> {otherRanks(r)}</span>{/if}{/snippet}
@@ -210,12 +252,12 @@
 {#snippet card(r: InventoryItem, open: () => void)}
   <!-- No footer at all when there's nothing for it: a resource with no market data. -->
   {#snippet foot()}
-    {#if r.kind === "gear"}{#if r.mastered}<span class="tag good flush">✓ mastered</span>{:else}<span class="tag mastery flush" title="Not mastered: rank it up for its mastery">level it</span>{/if}{/if}
-    {#if perDay(r) != null}<span class="dim small" title="How many times a day it trades on warframe.market">{Math.round(perDay(r)! * 10) / 10} sold/day</span>{:else if r.kind !== "gear"}<span class="dim small" title="warframe.market's daily statistics have no trades of it">no recent sales</span>{/if}
+    {@render masteryTag(r, true)}
+    {#if perDay(r) != null}<span class="dim small" title="How many times a day it trades on warframe.market">{soldPerDay(perDay(r))} sold/day</span>{:else if r.kind !== "gear"}<span class="dim small" title="warframe.market's daily statistics have no trades of it">no recent sales</span>{/if}
     <span class="grow"></span>
     {@render listCell(r, true)}
   {/snippet}
-  <ItemCard hover={r.name} title={shown(r)} sub={spareOf(r)?.type ?? r.type} fallback={kindIcon(r.kind === "relic" ? "relic" : (spareOf(r)?.type ?? r.type), r.name)} image={model.imageOf(r.kind === "relic" ? (r.marketName ?? r.name).replace(/ Relic$/, "") : r.name) ?? model.imageOf(shown(r))} artSize={64} owned={r.kind === "gear" && !r.mastered} ownedNote="Not mastered" onopen={open} foot={r.kind === "gear" || perDay(r) != null || spareOf(r) ? foot : undefined}>
+  <ItemCard hover={r.name} title={shown(r)} sub={kindLine(r)} fallback={kindIcon(r.kind === "relic" ? "relic" : (spareOf(r)?.type ?? r.type), r.name)} image={model.imageOf(r.kind === "relic" ? (r.marketName ?? r.name).replace(/ Relic$/, "") : r.name) ?? model.imageOf(shown(r))} artSize={64} owned={r.kind === "gear" && r.levels && !r.mastered} ownedNote="Not mastered" onopen={open} foot={(r.kind === "gear" && r.levels) || perDay(r) != null || spareOf(r) ? foot : undefined}>
     {#snippet art()}
       {#if r.kind === "mod" || r.kind === "arcane"}
         {@const c = model.catalogByUnique.get(r.unique)}
@@ -225,13 +267,13 @@
       {/if}
     {/snippet}
     <!-- As on Mods: what you hold, how many of those are spare, then what the spares sell for. -->
-    <div class="have"><b class="mark qty">×{r.quantity.toLocaleString("en")}</b>{#if spareOf(r) && spare(r) > 0}<span class="dim small" title={why(r)}>{spare(r) === r.quantity ? "all spare" : `${spare(r).toLocaleString("en")} spare`}</span>{/if}{#if otherRanks(r)}<span class="dim small" title="The same {r.kind} held at other ranks: each rank is a card of its own">at R{r.rank}, {otherRanks(r)}</span>{/if}{#if r.rank && r.maxRank}<span class="tag" class:ok={r.rank >= r.maxRank}>{r.rank >= r.maxRank ? "maxed" : `R${r.rank}`}</span>{/if}</div>
+    <div class="have"><b class="mark qty">×{r.quantity.toLocaleString("en")}</b>{#if spareOf(r) && spare(r) > 0}<span class="dim small" title={why(r)}>{spare(r) === r.quantity ? "all spare" : `${spare(r).toLocaleString("en")} spare`}</span>{/if}{#if otherRanks(r)}<span class="dim small" title="The same {r.kind} held at other ranks: each rank is a card of its own">{r.usedUp ? "" : `at R${r.rank}, `}{otherRanks(r)}</span>{/if}{#if r.usedUp && r.maxRank && r.maxRank > 0}<span class="tag" title={USED_UP}>used up</span>{:else if r.usedUp}<span class="tag" title={MAYBE_USED_UP}>charge spent</span>{:else if r.partlyUsed}<span class="tag" title={PARTLY_USED}>partly used</span>{:else if r.rank && r.maxRank}<span class="tag" class:ok={r.rank >= r.maxRank}>{r.rank >= r.maxRank ? "maxed" : `R${r.rank}`}</span>{/if}</div>
     {#if priceOf(r) != null || r.ducats}
       <div class="vals">
         {#if priceOf(r) != null}<span><span class="register">Each</span><P v={priceOf(r)} dim /></span>{/if}
         <!-- One total: what the spares sell for, or with none spare, what every copy is worth. -->
         {#if sellable(r) != null}<span title="What your spare copies would bring: no more of the item than the market sells in a month, shared between its ranks or refinements (its part of Spare value; the order the cards are in)"><span class="register">Spares</span><P v={sellable(r)} /></span>
-        {:else if r.quantity > 1 && worthOf(r) != null}<span title="Every copy you hold, at the daily median: none of them spare"><span class="register">All</span><P v={worthOf(r)} /></span>{/if}
+        {:else if r.quantity > 1 && worthOf(r) != null}<span title="Every copy you hold, at the daily price. Shown instead of Spares when none of your spare copies count toward Spare value: none are spare, or the market sells none of them"><span class="register">All</span><P v={worthOf(r)} /></span>{/if}
         {#if r.ducats}<span title="Ducats for every copy you hold: ducats each × copies"><span class="register">Ducats (all)</span><P v={r.ducats * r.quantity} d dim /></span>{/if}
       </div>
     {/if}
@@ -242,7 +284,7 @@
   {@const s = spareOf(r)}
   {@const price = s?.price ?? r.price}
   <p class="small dim">
-    {r.quantity} held{r.rank != null ? ` at rank ${r.rank}` : ""}{price != null ? ` · ${price}p each on warframe.market` : " · no market price"}{#if s}{" · "}you keep {s.keep}, can spare {s.spare}{/if}{#if s?.heldAs}{" · "}listed as {s.name} (the game calls it {s.heldAs}){/if}
+    {r.quantity} held{r.usedUp ? (r.maxRank && r.maxRank > 0 ? ", used up" : `, a charge spent (rank ${r.rank}), maybe every one`) : r.partlyUsed ? `, partly used (rank ${r.rank})` : r.rank != null ? ` at rank ${r.rank}` : ""}{price != null ? ` · ${price}p each on warframe.market` : " · no market price"}{#if s}{" · "}you keep {s.keep}, can spare {s.spare}{/if}{#if s?.heldAs}{" · "}listed as {s.name} (the game calls it {s.heldAs}){/if}
   </p>
   {#if s && (s.tradesPerDay ?? 1) > 0}<div class="hist"><PriceHistory name={s.name} unique={r.kind === "relic" || s.type === "Veiled riven" ? null : r.unique} rank={r.rank} subtype={r.subtype} height={130} known={price != null || perDay(r) != null} /></div>{/if}
   {#if s}<p class="small why">{s.keep ? `Kept: ${s.why}.` : `${s.why}.`}{#if s.crack != null && r.kind === "relic"}{" "}A crack is worth about {Math.round(s.crack * 10) / 10}p on average.{/if}</p>{/if}
@@ -253,11 +295,11 @@
     </div>
   {/if}
   {#if r.kind === "part"}
-    {@const src = model.sourcesByReward.get(r.name) ?? []}
+    {@const src = partRelics(model, r.name)}
     {#if src.length}
       <div class="odds">
         <span class="register">Drops from (intact → radiant)</span>
-        {#each src.slice(0, 8) as s (s.base)}<span class="src" class:vaulted={s.vaulted && !s.resurgence} use:info={s.base}>{s.base} <span class="dim">{s.rarity} · {pctOf(s.chanceIntact)} → {pctOf(s.chanceRadiant)}</span></span>{/each}
+        {#each src.slice(0, 8) as s (s.base)}<span class="src" class:vaulted={s.kind === "vaulted"} use:info={s.base}>{s.base} <span class="dim">{s.rarity} · {pctOf(s.chanceIntact)} → {pctOf(s.chanceRadiant)}</span>{#if s.varzia} <span class="hers">Varzia</span>{/if}</span>{/each}
         {#if src.length > 8}<span class="dim small">+{src.length - 8} more</span>{/if}
       </div>
     {/if}
@@ -285,16 +327,17 @@
       <Showcase
         items={exhibits}
         caption={shelf.mode === "empty" ? (kind === "all" ? "Your inventory" : `Your ${KIND_LABEL}`) : shelf.mode === "held" ? (kind === "all" ? "Nothing spare: your dearest" : `No spare ${KIND_LABEL}: your dearest`) : kind === "all" ? "Your most valuable spares" : `Your most valuable spare ${KIND_LABEL}`}
-        note={shelf.mode === "empty" ? "" : shelf.mode === "held" ? (kind === "gear" ? "By what its set sells for · click one for its details" : "Each, at the daily median · click one for its details") : "By what they'd sell for (Spare value) · click one for its details"}
-        empty={all.length ? `Nothing here with a market price: ${KIND_LABEL} that trade on warframe.market go on display.` : "Nothing read yet: press Sync while Warframe is running, and your gear goes on display here."}
+        note={shelf.mode === "empty" ? "" : shelf.mode === "held" ? (kind === "gear" ? "By its set's daily price · click one for its details" : "Each, at the daily price · click one for its details") : "By what they'd sell for (Spare value) · click one for its details"}
+        empty={all.length ? `Nothing here with a market price: ${KIND_LABEL} that trade on warframe.market go on display.` : emptyText("Nothing read yet: press Sync while Warframe is running, and your gear goes on display here.", offFull)}
+        why={all.length ? null : emptyWhy}
       />
     {/snippet}
     {#snippet band()}
-      <Stat label="Spare value" tone="gold" note="Beyond what you keep, no more of each than the market sells in a month" title={`Spare value: every copy beyond what you keep, ${filtered ? "of what the filters show" : "of every kind"}, at the daily median, no more of each item than the market sells in a month (slow sellers count only that; unranked arcanes as their share of a maxed one).${spareSplit ? ` By kind: ${spareSplit}.` : ""} Worth selling, on Prime parts, Mods and Arcanes, is the narrower figure: it leaves out what's better as ducats or Vosfor, what isn't worth a trade and mods that don't sell daily.`}><PTick v={value.spare} /></Stat>
-      <Stat label="Spare copies" note={`Of ${spareItems.size.toLocaleString("en")} items, beyond what you keep`} title="Every copy you hold beyond what you keep: what your unbuilt items take, two of each mod, one maxed arcane, one of each Captura scene"><Count value={spareCopies} /></Stat>
+      <Stat label="Spare value" tone="gold" note="Beyond what you keep, no more of each than the market sells in a month" title={`Spare value: every copy beyond what you keep, ${filtered ? "of what the filters show" : "of every kind"}, at the daily price (what things sold for, or what sellers ask when few sold), no more of each item than the market sells in a month (slow sellers count only that; unranked arcanes as their share of a maxed one).${spareSplit ? ` By kind: ${spareSplit}.` : ""} Worth selling, on Prime parts, Mods and Arcanes, is the narrower figure: it leaves out what's better as ducats or Vosfor, what isn't worth a trade and mods that don't sell daily.`}><PTick v={value.spare} /></Stat>
+      <Stat label="Spare copies" note={`Of ${spareItems.size.toLocaleString("en")} items, beyond what you keep`} title="Every copy you hold beyond what you keep: what your unbuilt items take, your best copy and one to give away of each mod (five of each Requiem or Antivirus mod while a lich weapon is left to master; installed copies count as kept), one maxed arcane, one of each Captura scene"><Count value={spareCopies} /></Stat>
       <Stat label="Sell daily" note="Items with copies to spare that trade every day on warframe.market: where to start" title="Items you have copies to spare of that trade at least once a day on warframe.market (their daily statistics): the ones that sell quickly"><Count value={sellDaily} /></Stat>
       <Stat extra label="Quick-sale value" note="Everything you hold of what trades daily, kept copies too, no more of each than the market sells in a month"><PTick v={value.easy} /></Stat>
-      <Stat extra label="Market value" tone="dim" note="Every copy at the daily median, slow sellers included"><PTick v={value.market} /></Stat>
+      <Stat extra label="Market value" tone="dim" note="Every copy at the daily price, slow sellers included" title={`Every copy you hold at its daily price, slow sellers included. ${DAILY_PRICE}`}><PTick v={value.market} /></Stat>
     {/snippet}
   </PageHead>
 
@@ -303,14 +346,14 @@
     <select bind:value={kind} aria-label="Kind" class="kinds" title="Only one kind of item">
       {#each KINDS as k (k.v)}<option value={k.v}>{k.label} ({count(k.v).toLocaleString("en")})</option>{/each}
     </select>
-    <Chip bind:on={spareOnly} label="Spare only" title="Only what you hold more of than you need: beyond what your unbuilt items take, two of each mod, one maxed arcane, one of each Captura scene" />
+    <Chip bind:on={spareOnly} label="Spare only" title="Only what you hold more of than you need: beyond what your unbuilt items take, your best copy and one to give away of each mod (five of each Requiem or Antivirus mod while a lich weapon is left to master; installed copies count as kept), one maxed arcane, one of each Captura scene" />
     <Fold active={(tradableOnly ? 1 : 0) + (minTrades != null ? 1 : 0) + (minEach != null ? 1 : 0)} reset={() => { tradableOnly = false; minTrades = null; minEach = null; }}>
       <Chip bind:on={tradableOnly} label="Tradable" title="Only things warframe.market trades" />
       <label class="min" title="Only what trades at least this many times a day on warframe.market (1: it actually sells). Empty: any.">
         <span class="register">Sold/day ≥</span>
         <input type="number" min="0" step="any" placeholder="any" bind:value={minTrades} aria-label="Minimum sold a day" />
       </label>
-      <label class="min" title="Only what's worth at least this much a copy, at the daily median. Empty: any.">
+      <label class="min" title="Only what's worth at least this much a copy, at the daily price. Empty: any.">
         <span class="register">Each ≥</span>
         <input type="number" min="0" step="1" placeholder="any" bind:value={minEach} aria-label="Minimum platinum each" />
         <GameIcon name="platinum" size={14} />
@@ -324,7 +367,8 @@
 
   {#if letGo}<div class="reveal" transition:reveal><div><NotNeeded {model} out={unneeded} incarnons={!!gear} bind:keep={keepGear} /></div></div>{/if}
 
-  <Browse {filters} id="inventory" bind:opened {rows} {columns} key={(r) => r.key} bind:sort {detail} {card} title={(r) => shown(r)} kicker={(r) => spareOf(r)?.type ?? r.type} onopen={(r) => (r.kind === "gear" && model.catalogByUnique.has(r.unique) ? details.open(r.unique) : null)} min="16rem" clear={filtered ? clear : null} empty="Nothing in your inventory yet: press Sync while Warframe is running, and everything you own goes on display here." />
+  <!-- Where Ctrl+K lands: the filters and the row it asked for. -->
+  <div id="inventory-list"><Browse {filters} id="inventory" heading="Inventory" bind:opened {rows} {columns} key={(r) => r.key} bind:sort {detail} {card} title={(r) => shown(r)} kicker={kindLine} onopen={(r) => (r.kind === "gear" && r.levels && model.catalogByUnique.has(r.unique) ? details.open(r.unique) : null)} min="16rem" clear={filtered ? clear : null} empty={emptyWhy ? SEE_ABOVE : emptyText("Nothing in your inventory yet: press Sync while Warframe is running, and everything you own goes on display here.", offFull)} /></div>
 </div></div>
 
 <style>
@@ -348,6 +392,7 @@
   .odds { display: flex; flex-wrap: wrap; align-items: center; gap: .3rem .45rem; margin: 0 0 .7rem; font-size: .8rem; }
   .odds .register { flex-basis: 100%; font-size: 11px; }
   .src { padding: .12rem .45rem; border: 1px solid var(--rule-bright); }
+  .hers { color: var(--verdigris); }
   .src.vaulted { opacity: .7; border-style: dashed; }
   .min { display: inline-flex; align-items: center; gap: .45rem; }
   .min .register { font-size: 11px; white-space: nowrap; }

@@ -61,7 +61,7 @@ test("nothing waits when the set isn't worth more, the setting is off, or a part
   assert.equal(row(partRows(buildModel(bundle(three()))), BP).forSet, 0, "off: partRows without the setting");
   // Only a vaulted relic you don't own drops the Systems.
   assert.equal(row(partRows(buildModel(bundle(three(), { vaulted: true })), on()), BP).forSet, 0);
-  // At 1p a ducat the blueprint alone is worth 100p at Baro: the 80p set doesn't beat the parts.
+  // At 1p a ducat the blueprint alone is worth 100p as ducats: the 80p set doesn't beat the parts.
   assert.equal(row(partRows(buildModel(bundle(three())), on(new Map(), 1)), BP).forSet, 0);
 });
 
@@ -140,7 +140,7 @@ test("the drop log after a big sale, an empty first read, and a read missing a w
   const t0 = 1_800_000_000_000;
   // Nothing held yet (or nothing read): no baseline, so the first real read isn't all drops.
   assert.equal(recordRead(emptyDropLog(), {}, t0), null);
-  // Most of it traded in at Baro: the first low read is set aside, the second one believed, with nothing counted.
+  // Most of it sold for ducats: the first low read is set aside, the second one believed, with nothing counted.
   let log = recordRead(emptyDropLog(), { a: 100, b: 100 }, t0)!;
   log = recordRead(log, { a: 20, b: 30 }, t0 + 1000)!;
   log = recordRead(log, { a: 21, b: 30 }, t0 + 2000)!;

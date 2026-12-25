@@ -6,26 +6,44 @@
   import ProgressButton from "./ProgressButton.svelte";
   import { profileUrl } from "../backend";
   import { mkt } from "../marketStore.svelte";
+  import { giveWhileOpen } from "../core/saleNotice";
 
   // label: the button's words ("+rep" where the partner is named beside it). named: "+rep Bob", on a
   // notification; the name keeps its case (warframe.market names are case-sensitive), unlike the
   // register-type button around it.
-  let { partner, text, given = false, ongiven, label = "+rep", named = false }: { partner: string; text: string; given?: boolean; ongiven?: () => void; label?: string; named?: boolean } = $props();
+  // open: whether the offer is still open at a time (its window); asked at the click, and again with
+  // the time the give leaves, so a click after the window ended gives nothing.
+  // ongiven: records the give; taken at the click, so a parent hands it bound to its trade's key
+  // (a closure that reads the offer when called would read it after warframe.market answered).
+  // onreported: records that the review there is a report (left as it is), taken at the click the same way.
+  let { partner, text, given = false, ongiven, onreported, label = "+rep", named = false, open = () => true }: { partner: string; text: string; given?: boolean; ongiven?: () => void; onreported?: () => void; label?: string; named?: boolean; open?: (now: number) => boolean } = $props();
 
   let busy = $state(false);
   let error = $state<string | null>(null);
   let reported = $state(false);
   const known = $derived(mkt.users[partner.toLowerCase()]);
 
-  async function give() {
+  // A click: the give is the clicked offer's. Its window is asked now, and the partner, the words and
+  // the record are taken now, since the offer can change while the give is on its way (its window
+  // ends, or a newer trade lands: the strip then draws a fresh button for that trade, and this one's
+  // give still ends for its own). giveAs's parameters stand for the props from here on.
+  function give() {
+    if (!open(Date.now())) return; // its window is over: nothing given
+    void giveAs(partner, text, open, ongiven, onreported);
+  }
+  async function giveAs(partner: string, text: string, open: (now: number) => boolean, done: (() => void) | undefined, report: (() => void) | undefined) {
     busy = true;
     error = null;
     try {
       // No account under that name: nothing to give it to.
       if (!(await mkt.user(partner))) return;
-      const r = await mkt.giveRep(partner, text);
-      if (r === "reported") reported = true;
-      else ongiven?.();
+      const r = await giveWhileOpen(open, Date.now, () => mkt.giveRep(partner, text));
+      // Its window ended: nothing given (the offer goes on the page's next tick).
+      if (r === undefined) return;
+      if (r === "reported") {
+        reported = true;
+        report?.();
+      } else done?.();
     } catch (e) {
       error = e instanceof Error ? e.message : String(e);
     } finally {

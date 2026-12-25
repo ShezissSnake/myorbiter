@@ -4,7 +4,13 @@
 // (the star, List); every other card and the buttons in it are skipped by Tab but can still be
 // clicked, and the arrows reach them. Enter and Space open the focused card (ItemCard does that).
 //
-// The grid's items are its direct children that can take the focus (a card with `tabindex`).
+// The grid's items are its direct children that can take the focus (a card with `tabindex`), or,
+// where the grid says so (`item`), what each child holds: a list's card inside its list item.
+//
+// A list drawn in part (Browse.svelte draws only the cards near the window) says so with `place`:
+// an item's place in the whole list, the list's length and its columns, and the item at a place,
+// drawn first if it isn't. The arrow keys, Home and End then go by the whole list, not by the cards
+// drawn.
 
 const FOCUSABLE = 'a[href], button, input, select, textarea, summary, [tabindex]';
 /** On what the action set to -1 inside a card that isn't the one Tab lands on: its own tabindex, to give back. */
@@ -61,10 +67,18 @@ export interface KeyLike {
  * The grid's keydown: an arrow key on one of its items focuses another. A key pressed in a field
  * or button inside a card is left alone. Returns whether it moved the focus.
  */
-export function rovingKey(e: KeyLike, items: { focus: () => void; getBoundingClientRect: () => { top: number } }[]): boolean {
+export function rovingKey<I extends { focus: () => void; getBoundingClientRect: () => { top: number } }>(e: KeyLike, items: I[], place?: Place<I>): boolean {
   if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return false;
-  const from = items.indexOf(e.target as never);
-  if (from < 0) return false;
+  if (!items.includes(e.target as never)) return false;
+  const target = e.target as I;
+  if (place) {
+    const to = arrowTarget(e.key, place.of(target), place.count(), Math.max(1, place.columns()));
+    if (to == null) return false;
+    e.preventDefault();
+    place.at(to)?.focus();
+    return true;
+  }
+  const from = items.indexOf(target);
   const to = arrowTarget(e.key, from, items.length, columnsOf(items.map((i) => i.getBoundingClientRect().top)));
   if (to == null) return false;
   e.preventDefault();
@@ -72,8 +86,30 @@ export function rovingKey(e: KeyLike, items: { focus: () => void; getBoundingCli
   return true;
 }
 
-export function roving(node: HTMLElement) {
-  const items = () => [...node.children].filter((c): c is HTMLElement => c instanceof HTMLElement && c.hasAttribute("tabindex"));
+/** A list drawn in part: where an item is in the whole list, and the item at a place (drawn first if it isn't). */
+export interface Place<I = HTMLElement> {
+  /** The item's index in the whole list. */
+  of: (item: I) => number;
+  /** The whole list's length. */
+  count: () => number;
+  /** Cards a row. */
+  columns: () => number;
+  /** The item at index `i`, drawn now if it wasn't; null if there's none. */
+  at: (i: number) => I | null;
+}
+
+export interface RovingOptions {
+  /** The item a child of the grid holds; by default the child itself, when it can take the focus. */
+  item?: (child: Element) => HTMLElement | null;
+  /** The list drawn in part: see `Place`. */
+  place?: Place;
+}
+
+export function roving(node: HTMLElement, options: RovingOptions = {}) {
+  let opts = options;
+  const own = (c: Element): HTMLElement | null => (c instanceof HTMLElement && c.hasAttribute("tabindex") ? c : null);
+  const itemIn = (c: Element) => (opts.item ? opts.item(c) : own(c));
+  const items = () => [...node.children].map(itemIn).filter((c): c is HTMLElement => !!c);
   let active: HTMLElement | null = null;
 
   /** `item` and what's in it: Tab-reachable (the active one) or skipped. */
@@ -106,7 +142,10 @@ export function roving(node: HTMLElement) {
   const itemOf = (el: EventTarget | Node | null): HTMLElement | null => {
     let n = el instanceof Node ? el : null;
     while (n && n.parentNode !== node) n = n.parentNode;
-    return n instanceof HTMLElement && n.hasAttribute("tabindex") ? n : null;
+    if (!(n instanceof Element)) return null;
+    const item = itemIn(n);
+    // Something drawn inside the child but outside its item (none today) isn't the item's.
+    return item && item.contains(el as Node) ? item : item && el === n ? item : null;
   };
 
   function onfocusin(e: FocusEvent) {
@@ -118,7 +157,7 @@ export function roving(node: HTMLElement) {
     set(item, true);
   }
   function onkeydown(e: KeyboardEvent) {
-    rovingKey(e, items());
+    rovingKey(e, items(), opts.place);
   }
 
   settle();
@@ -140,6 +179,9 @@ export function roving(node: HTMLElement) {
   node.addEventListener("focusin", onfocusin);
   node.addEventListener("keydown", onkeydown);
   return {
+    update(next: RovingOptions = {}) {
+      opts = next;
+    },
     destroy() {
       mo.disconnect();
       node.removeEventListener("focusin", onfocusin);

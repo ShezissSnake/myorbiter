@@ -3,6 +3,12 @@
 // sale. A good entry comes back as it was saved.
 import type { Sale, TradeLogEntry } from "../backend";
 
+/**
+ * Said with Delete on Sales: a sale leaves the log only. What Sold changed on warframe.market (the
+ * listing closed, or its quantity lowered, and the sale on the player's profile) stays there.
+ */
+export const SALE_DELETE_KEEPS = "warframe.market keeps what Sold changed there: the listing stays closed or lowered, and the sale stays on your profile";
+
 const fine = (n: unknown): n is number => typeof n === "number" && Number.isFinite(n);
 const obj = (x: unknown): x is Record<string, unknown> => !!x && typeof x === "object" && !Array.isArray(x);
 const rankOf = (r: unknown) => (r == null ? null : Number.isInteger(r) && (r as number) >= 0 ? (r as number) : undefined);
@@ -17,8 +23,36 @@ export function salesOf(raw: unknown): Sale[] {
     if (rank === undefined) continue;
     const s: Sale = { ...(x as unknown as Sale), rank };
     if (s.median !== undefined && !fine(s.median)) delete s.median;
+    if (s.medianRank !== undefined && !(Number.isInteger(s.medianRank) && s.medianRank >= 0)) delete s.medianRank;
+    if (s.stars !== undefined && typeof s.stars !== "boolean") delete s.stars;
+    if (s.subtype !== undefined && (typeof s.subtype !== "string" || !s.subtype)) delete s.subtype;
     if (s.trade !== undefined && typeof s.trade !== "string") delete s.trade;
     if (s.wfm !== undefined && typeof s.wfm !== "string") delete s.wfm;
+    // Fields newer records carry; an older record has neither and loads as it was.
+    if (s.wfmParts !== undefined) {
+      const ids = Array.isArray(s.wfmParts) ? s.wfmParts.filter((id): id is string => typeof id === "string") : [];
+      if (ids.length) s.wfmParts = ids;
+      else delete s.wfmParts;
+    }
+    const l = s.lowered as unknown;
+    if (l !== undefined && !(obj(l) && typeof l.listing === "string" && Number.isInteger(l.count) && (l.count as number) >= 1 && fine(l.at))) delete s.lowered;
+    const u = s.unmarked as unknown;
+    if (u !== undefined && !(obj(u) && (u.listing === null || typeof u.listing === "string") && (u.subtype === undefined || typeof u.subtype === "string") && Number.isInteger(u.count) && (u.count as number) >= 1 && fine(u.at))) delete s.unmarked;
+    else if (obj(u)) {
+      // A marking that may have gone through: kept only whole, with the listing it was sent to. A
+      // damaged one reads as unclear with nothing to measure by (`from` 0: "that sale" finds no
+      // fall and sends nothing it can't account for, unclearWent), never as plainly not marked.
+      const c = u.unclear;
+      const bad = c !== undefined && !(obj(c) && Number.isInteger(c.from) && (c.from as number) >= 0 && fine(c.at));
+      const next = { ...(u as NonNullable<Sale["unmarked"]>) };
+      if (bad) next.unclear = { from: 0, at: next.at };
+      if (u.pending !== undefined && u.pending !== true) delete next.pending;
+      if ((next.unclear || next.pending) && typeof next.listing !== "string") {
+        delete next.unclear;
+        delete next.pending;
+      }
+      s.unmarked = next;
+    }
     out.push(s);
   }
   return out;

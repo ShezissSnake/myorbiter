@@ -11,13 +11,22 @@ import { guideOf } from "./guide";
 const holder = (part: string) => `.pane.shown :has(> [data-help="${part}"])`;
 const SPARES_TAB = { click: ".pane.shown .modes button[role=tab]:has-text('Sell or dissolve')" };
 /** The first cards of the list on show. */
-const CARDS = ".pane.shown .cards.swap:not(.off) .grid > article.card";
+// Each card sits in its list item (Browse draws the rows near the window): the places are the items'.
+const SLOT = ".pane.shown .cards.swap:not(.off) .grid > .slot";
+const FIRST = `${SLOT}:first-child > article.card`;
+const firstCards = (n: number) => `${SLOT}:nth-child(-n+${n}) > article.card`;
 
 const ARCANES: Walkthrough = {
   id: "arcanes",
   app: "arcanes",
   title: "Arcanes",
   guide: guideOf("arcanes"),
+  does: [
+    { text: "Shows each arcane's price and how close you are to max" },
+    { text: "Sorts spare copies into sell or dissolve for Vosfor", icon: "vosfor" },
+    { text: "Shows which of Loid's packs to open first" },
+    { text: "Shows your Vosfor and what dissolving would add", icon: "vosfor" },
+  ],
   pages: [
     {
       title: "Your arcanes at a glance",
@@ -48,6 +57,9 @@ const ARCANES: Walkthrough = {
       ],
       shot: {
         open: "arcanes",
+        // All arcanes: no packs between the tabs and the filters (Still collecting opens with which
+        // packs to open, a page of its own; Sell or dissolve with Loid's packs).
+        steps: [{ click: ".pane.shown .modes button[role=tab]:has-text('All arcanes')" }, { wait: 1200 }],
         part: `.pane.shown .modes, ${holder("arcanes.filters")}`,
         marks: [
           { at: ".pane.shown .modes [role=tablist]", is: "n", n: 1, from: "corner" },
@@ -67,10 +79,11 @@ const ARCANES: Walkthrough = {
       ],
       shot: {
         open: "arcanes",
-        part: `${holder("arcanes.filters")}, ${CARDS}:nth-child(-n+3)`,
+        steps: [{ click: ".pane.shown .modes button[role=tab]:has-text('Still collecting')" }, { wait: 1200 }],
+        part: `${holder("arcanes.filters")}, ${firstCards(3)}`,
         marks: [
-          { at: `${CARDS}:first-child .coll`, is: "n", n: 1, from: "left" },
-          { at: `${CARDS}:first-child .prices`, is: "n", n: 2, from: "left" },
+          { at: `${FIRST} .coll`, is: "n", n: 1, from: "left" },
+          { at: `${FIRST} .prices`, is: "n", n: 2, from: "left" },
           { at: `${holder("arcanes.filters")} label.sort`, is: "n", n: 3, from: "corner" },
         ],
       },
@@ -86,11 +99,11 @@ const ARCANES: Walkthrough = {
       shot: {
         open: "arcanes",
         steps: [SPARES_TAB],
-        part: `${holder("arcanes.filters")}, ${CARDS}:nth-child(-n+3)`,
+        part: `${holder("arcanes.filters")}, ${firstCards(3)}`,
         marks: [
-          { at: `${CARDS}:first-child .choice > span:nth-child(1)`, is: "n", n: 1, from: "left" },
-          { at: `${CARDS}:first-child .choice > span:nth-child(2)`, is: "n", n: 2, from: "right" },
-          { at: `${CARDS}:first-child span.verdict`, is: "n", n: 3, from: "bottom" },
+          { at: `${FIRST} .choice > span:nth-child(1)`, is: "n", n: 1, from: "left" },
+          { at: `${FIRST} .choice > span:nth-child(2)`, is: "n", n: 2, from: "right" },
+          { at: `${FIRST} span.verdict`, is: "n", n: 3, from: "bottom" },
         ],
       },
     },
@@ -128,11 +141,49 @@ const ARCANES: Walkthrough = {
   },
 };
 
+// Still collecting's "Which packs to open": the same pack figures as Sell or dissolve's (core/vosfor.ts,
+// packValues), ranked by how many of the arcanes still to collect each pack can give.
+const OPEN = ".pane.shown section.toopen";
+const ARCANES_OPEN: Walkthrough = {
+  id: "arcanes-open",
+  app: "arcanes",
+  title: "Arcanes: which packs to open",
+  guide: guideOf("arcanes"),
+  pages: [
+    {
+      title: "Which packs to open",
+      lines: [
+        "First: the pack whose three arcanes are most often ones you're still collecting.",
+        "Each pack: how many you still need from it, and those arcanes.",
+        "About n of each pack's 3: on average, how many of its arcanes you need.",
+        "Packs with nothing you need are named at the foot. Each costs 200 Vosfor.",
+      ],
+      shot: {
+        open: "arcanes",
+        part: `${OPEN} > header, ${OPEN} .lead, ${OPEN} .openlist > li:nth-child(-n+2)`,
+        marks: [
+          { at: `${OPEN} .lead`, is: "n", n: 1, from: "corner" },
+          { at: `${OPEN} .openlist > li:first-child .oh .dim`, is: "n", n: 2, from: "right" },
+          { at: `${OPEN} .openlist > li:first-child .wanted > span:last-child`, is: "n", n: 3, from: "right" },
+        ],
+      },
+    },
+  ],
+  good: { text: "Sell or dissolve values the same packs in platinum, for weighing a dissolution." },
+  covers: { "arcanes.open": 1 },
+};
+
 const RIVENS: Walkthrough = {
   id: "rivens",
   app: "rivens",
   title: "Rivens",
   guide: guideOf("rivens"),
+  does: [
+    { text: "Grades each roll of your rivens, from S to F", icon: "riven" },
+    { text: "Estimates what a riven like yours is listed for", icon: "platinum" },
+    { text: "Shows both rolls side by side while you cycle" },
+    { text: "Alerts you when a riven you want is at your price" },
+  ],
   pages: [
     {
       title: "Your rivens at a glance",
@@ -140,7 +191,7 @@ const RIVENS: Walkthrough = {
         "Unveiled: the rivens read from your inventory.",
         "Veiled: rivens with their challenge still to do.",
         "Best roll: your riven whose stats rolled highest in their ranges, on average.",
-        "Your rivens' going rate adds up last week's in-game median for each one's weapon.",
+        "Weapons' rates: last week's in-game median for each one's weapon, any roll, added up.",
       ],
       shot: {
         open: "rivens",
@@ -156,18 +207,18 @@ const RIVENS: Walkthrough = {
       title: "Your rivens, graded",
       lines: [
         "Each roll graded within its range: S the top, B the middle, F the bottom.",
-        "Check prices: the cheapest for the weapon, similar ones' asks, and MyOrbiter's Estimate.",
-        "One up on warframe.market shows its buyout; Sell on another starts at the Estimate.",
-        "While you cycle one, both rolls show side by side, with which to keep.",
+        "Check prices: what to ask at max rank, and whether similar rivens ask far less.",
+        "One listed shows its buyout; Sell starts at the Estimate at max rank.",
+        "While you cycle, both rolls show side by side, with which to keep.",
       ],
       shot: {
         // The invented account's two best rolls: the Soma riven it has up for sale, and the Hek one.
         open: "rivens",
-        part: ".pane.shown .cards article.riven:nth-child(-n+2)",
+        part: ".pane.shown .cards .grid > .slot:nth-child(-n+2) > article.riven",
         marks: [
-          { at: ".pane.shown .cards article.riven:nth-child(1) .grade.big", is: "n", n: 1, from: "corner" },
-          { at: ".pane.shown .cards article.riven:nth-child(2) footer button[aria-label='Check prices']", is: "n", n: 2, from: "corner" },
-          { at: ".pane.shown .cards article.riven:nth-child(1) .selling.on", is: "n", n: 3, from: "corner" },
+          { at: ".pane.shown .cards .grid > .slot:nth-child(1) > article.riven .grade.big", is: "n", n: 1, from: "corner" },
+          { at: ".pane.shown .cards .grid > .slot:nth-child(2) > article.riven footer button[aria-label='Check prices']", is: "n", n: 2, from: "corner" },
+          { at: ".pane.shown .cards .grid > .slot:nth-child(1) > article.riven .selling.on", is: "n", n: 3, from: "corner" },
         ],
       },
     },
@@ -176,7 +227,7 @@ const RIVENS: Walkthrough = {
       lines: [
         "Pick a weapon from the list.",
         "Up to three stats you want, and the curse, if you care which.",
-        "Search: rivens for sale, at your Max price or less if set, each with its Estimate.",
+        "Search: rivens for sale, up to your Max price, each with its Estimate at max rank.",
         "Alert me: a notification when one is listed at or under your price.",
       ],
       shot: {
@@ -207,4 +258,4 @@ const RIVENS: Walkthrough = {
   },
 };
 
-export const COLLECTION_B: Walkthrough[] = [ARCANES, RIVENS];
+export const COLLECTION_B: Walkthrough[] = [ARCANES, ARCANES_OPEN, RIVENS];

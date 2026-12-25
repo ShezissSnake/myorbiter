@@ -39,6 +39,11 @@ test("each kind's tax: parts and sets by their parts, mods and arcanes by rarity
   assert.equal(taxEach(model, "other", item("Lith K1 Relic", null, ["relic"])), 2_000);
   assert.equal(taxEach(model, "other", item("Axi A1 Relic", null, ["relic"])), 4_000);
   assert.equal(taxEach(model, "other", item("Requiem I Relic", null, ["relic"])), null);
+  assert.equal(taxEach(model, "other", item("Meso N1 Relic", null, ["relic"])), 2_000);
+  assert.equal(taxEach(model, "other", item("Neo B2 Relic", null, ["relic"])), 4_000);
+  // An era with no tier here (Vanguard, or one the game adds) is one it can't tell: never a guess.
+  assert.equal(taxEach(model, "other", item("Vanguard C1 Relic", null, ["relic"])), null);
+  assert.equal(taxEach(model, "other", item("Zeta A1 Relic", null, ["relic"])), null);
   assert.equal(taxEach(model, "other", item("Rifle Riven Mod (Veiled)", null, ["mod"])), TAX.rare);
   assert.equal(taxEach(model, "other", item("Ayatan Anasa Sculpture", null, ["ayatan_sculpture"])), 4_000);
   assert.equal(taxEach(model, "other", item("Ayatan Anasa Sculpture", null, ["ayatan_sculpture"]), null, true), 12_000, "with its stars in");

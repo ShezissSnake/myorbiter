@@ -17,7 +17,7 @@ import { normName } from "./match";
 import type { BuildSource, SourceContext, SourcePermission } from "./source";
 import { withinAge } from "./store";
 import { newBuildId, polarityOf, SHARD_COLOURS, type Build, type BuildMod, type BuildShard, type BuildSourceRef, type GearKind, type Polarity, type ShardColour } from "./types";
-import { cleanBlock, cleanLine } from "../untrusted";
+import { cleanBlock, cleanLine, cutChars } from "../untrusted";
 
 export const NOX_SITE = "Nox's Frame";
 export const NOX_HOST = "noxsframe.com";
@@ -196,7 +196,7 @@ function excerpt(s: string | null, max = 300): string | null {
   if (!s) return null;
   const first = s.split(/\n\s*\n/).map((p) => p.replace(/[#*_`>[\]]/g, "").replace(/\s+/g, " ").trim()).find((p) => p.length > 0);
   if (!first) return null;
-  return first.length > max ? `${first.slice(0, max - 1).trimEnd()}…` : first;
+  return cutChars(first, max) === first ? first : `${cutChars(first, max - 1).trimEnd()}…`;
 }
 
 export interface NoxMapped {
@@ -224,7 +224,7 @@ export function noxToBuild(raw: unknown, item: CatalogItem, catalog: ReadonlyMap
   const [sectionKey, sectionKind] = found;
   const sec = obj(o[sectionKey]) as Obj;
   const kind: GearKind = sectionKind === "exalted" ? "exalted" : (gearKindOf(item) ?? sectionKind);
-  const layout = slotLayout(kind);
+  const layout = slotLayout(kind, item);
   const notes: string[] = [];
   const unknownPolarities = new Set<string>();
 
@@ -271,15 +271,35 @@ export function noxToBuild(raw: unknown, item: CatalogItem, catalog: ReadonlyMap
     importedAt: opts.now ?? Date.now(),
   };
   const title = text(opts.page?.title) ?? text(o.name);
-  if (title) b.title = title.slice(0, 120);
+  if (title) b.title = cutChars(title, 120);
 
   const polarities: NonNullable<Build["polarities"]> = {};
-  for (const k of ["aura", "exilus", "stance"] as const) {
-    if (k === "aura" && !layout.aura) continue;
-    if (k === "exilus" && !layout.exilus) continue;
-    if (k === "stance" && !layout.stance) continue;
-    if (!(k in sec)) continue;
-    const s = slot(sec[k], k === "aura" ? "Aura" : k === "exilus" ? "Exilus" : "Stance");
+  // The aura; a second one (Jade's) in a list with it, or under a key of its own. How the site writes
+  // that one hasn't been seen, so it is told by what it holds, and one with no slot here is said.
+  if (layout.aura) {
+    const isSlot = (v: unknown) => !!text(obj(v)?.modId);
+    const beside = Object.keys(sec).filter((k) => k !== "aura" && /aura/i.test(k)).flatMap((k) => sec[k]).filter(isSlot);
+    const listed = Array.isArray(sec.aura) ? sec.aura : "aura" in sec ? [sec.aura] : [];
+    const auras = [...listed, ...beside];
+    if (auras.length) {
+      const s = slot(auras[0], "Aura");
+      if (s.mod) b.aura = s.mod;
+      polarities.aura = s.polarity;
+    }
+    if (layout.aura2 && auras.length > 1) {
+      const s = slot(auras[1], "Second aura");
+      if (s.mod && s.mod.path === b.aura?.path) notes.push(`${catalog.get(s.mod.path)!.name} is set in both aura slots on Nox's Frame: kept once`);
+      else if (s.mod) b.aura2 = s.mod;
+      polarities.aura2 = s.polarity;
+    }
+    for (const v of auras.slice(layout.aura2 ? 2 : 1).filter(isSlot)) {
+      const path = text(obj(v)?.modId)!;
+      notes.push(`${catalog.get(path)?.name ?? tail(path)} left out: ${item.name} has ${layout.aura2 ? "2 aura slots" : "one aura slot"}`);
+    }
+  }
+  for (const k of ["exilus", "stance"] as const) {
+    if (!layout[k] || !(k in sec)) continue;
+    const s = slot(sec[k], k === "exilus" ? "Exilus" : "Stance");
     if (s.mod) b[k] = s.mod;
     polarities[k] = s.polarity;
   }
@@ -289,7 +309,7 @@ export function noxToBuild(raw: unknown, item: CatalogItem, catalog: ReadonlyMap
   polarities.mods = Array.from({ length: layout.mods }, (_, i) => read[i]?.polarity ?? null);
   const extra = read.slice(layout.mods).filter((s) => s.mod);
   if (extra.length) notes.push(`${extra.length} more mod${extra.length > 1 ? "s" : ""} than MyOrbiter has slots for here, left out`);
-  const anyPolarity = [polarities.aura, polarities.exilus, polarities.stance, ...polarities.mods].some((p) => p != null);
+  const anyPolarity = [polarities.aura, polarities.aura2, polarities.exilus, polarities.stance, ...polarities.mods].some((p) => p != null);
   if (anyPolarity) b.polarities = polarities;
   if (unknownPolarities.size) notes.push(`Polarities MyOrbiter doesn't know: ${[...unknownPolarities].join(", ")}`);
 
@@ -324,10 +344,12 @@ export function noxToBuild(raw: unknown, item: CatalogItem, catalog: ReadonlyMap
   if (abilityId) {
     const slotIndex = int(helminth?.slot);
     const replaces = slotIndex != null ? item.abilities?.[slotIndex]?.name : undefined;
-    const wanted = normName(abilityId.replace(/Ability$/, ""));
+    // The site's ids run the words together ("BrokenRotAbility"): compared with the spaces taken out.
+    const bare = (s: string) => normName(s).replace(/ /g, "");
+    const wanted = bare(abilityId.replace(/Ability$/, ""));
     let named: string | undefined;
     for (const c of catalog.values()) {
-      const hit = c.abilities?.find((a) => normName(a.name) === wanted);
+      const hit = wanted ? c.abilities?.find((a) => bare(a.name) === wanted) : undefined;
       if (hit) {
         named = hit.name;
         break;
@@ -347,7 +369,7 @@ export function noxToBuild(raw: unknown, item: CatalogItem, catalog: ReadonlyMap
   const page = opts.page;
   if (page) {
     const author = text(page.author);
-    if (author) b.author = author.slice(0, 80);
+    if (author) b.author = cutChars(author, 80);
     if (page.votes != null) b.votes = page.votes;
     const when = Date.parse(page.modified ?? page.published ?? "");
     if (Number.isFinite(when)) b.updatedAt = when;
@@ -357,14 +379,14 @@ export function noxToBuild(raw: unknown, item: CatalogItem, catalog: ReadonlyMap
 
   const author = excerpt(page?.description ?? text(o.notes));
   const note = [...notes, ...(author ? [`Author's notes: ${author}${page ? " (more on Nox's Frame)" : ""}`] : [])].join("\n");
-  if (note) b.note = note.slice(0, 4000);
+  if (note) b.note = cutChars(note, 4000);
   return { build: b, notes };
 }
 
 // ---------------------------------------------------------------- reading on demand
 
 const DAY = 86_400_000;
-/** At most this many builds listed for an item: the most voted among those within the age limit. */
+/** At most this many builds listed for an item: the most voted among those within the age limit (and as many older ones, for "show"). */
 export const NOX_LISTED = 5;
 
 export interface NoxListed extends NoxListing {
@@ -373,7 +395,10 @@ export interface NoxListed extends NoxListing {
 }
 
 export interface NoxListResult {
+  /** The most voted within the age limit (NOX_LISTED at most), then the most voted older ones (as many), for "show". */
   entries: NoxListed[];
+  /** Every card the list holds, most voted first: the Builds page picks its own from these (noxTopListed) as the age box changes. */
+  all: NoxListed[];
   /** Left out by the age filter (settings.buildsMaxAgeDays), by the card's date. */
   hiddenByAge: number;
   fetchedAt: number;
@@ -400,6 +425,13 @@ export interface Nox {
 
 const OFF = "Reading builds from Nox's Frame is off (Settings)";
 
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+/** "Nox's Frame's page as read on 3 Sep 2026: it may have changed since. Open it in the list to read it again." */
+export function keptCopyNote(fetchedAt: number): string {
+  const d = new Date(fetchedAt);
+  return `Nox's Frame's page as read on ${d.getUTCDate()} ${MONTHS[d.getUTCMonth()]} ${d.getUTCFullYear()}: it may have changed since. Open it in the list to read it again.`;
+}
+
 /** Whether a listed build passes the age filter (settings.buildsMaxAgeDays, 0: no limit) by its card's date (no date: kept). */
 export const noxListedWithinAge = (l: Pick<NoxListing, "date">, maxAgeDays: number, now: number): boolean => {
   if (!(maxAgeDays > 0) || !l.date) return true;
@@ -408,27 +440,54 @@ export const noxListedWithinAge = (l: Pick<NoxListing, "date">, maxAgeDays: numb
 };
 
 /**
+ * The builds an item's list shows: the NOX_LISTED most voted among those within the age limit, then
+ * the NOX_LISTED most voted older ones, which show only when the player asks for old ones. The age
+ * filter comes first, so newer builds below five old top-voted ones are still offered.
+ */
+export function noxTopListed<T extends Pick<NoxListing, "date" | "votes">>(all: readonly T[], maxAgeDays: number, now: number): { shown: T[]; hiddenByAge: number } {
+  const byVotes = (a: T, b: T) => (b.votes ?? 0) - (a.votes ?? 0);
+  const fresh = all.filter((l) => noxListedWithinAge(l, maxAgeDays, now));
+  const old = all.filter((l) => !noxListedWithinAge(l, maxAgeDays, now));
+  return { shown: [...[...fresh].sort(byVotes).slice(0, NOX_LISTED), ...[...old].sort(byVotes).slice(0, NOX_LISTED)], hiddenByAge: old.length };
+}
+
+/** How long a list read is reused for the same item without asking the Rust side again (the page's read, then its list's). */
+const LIST_REUSE_MS = 60_000;
+
+/**
  * Nox's Frame for the Builds page. `enabled` reads `settings.buildsFromNox` at call time.
  *
  *   const nox = makeNox(noxFetcher, () => settings.buildsFromNox);
  *   registerSource(nox.source);
  */
 export function makeNox(fetcher: NoxFetcher, enabled: () => boolean): Nox {
+  /**
+   * The last list answered, per item: the page's read and its list's read a moment later share it,
+   * so a stale copy served because the site failed (which the Rust side tries the site again for)
+   * costs one request, not two. A refresh always asks.
+   */
+  let last: { item: string; at: number; answer: NoxAnswer<NoxListing[]> } | null = null;
+  async function list(item: string, refresh: boolean): Promise<NoxAnswer<NoxListing[]>> {
+    if (!refresh && last?.item === item && Date.now() - last.at < LIST_REUSE_MS) return last.answer;
+    const answer = await fetcher.list(item, refresh);
+    last = { item, at: Date.now(), answer };
+    return answer;
+  }
   /** The list, and the pages already kept (read from the cache, never the network). */
   async function read(item: CatalogItem, ctx: SourceContext, refresh: boolean): Promise<[NoxListResult, Map<string, NoxAnswer<NoxPage>>]> {
     const kept = new Map<string, NoxAnswer<NoxPage>>();
-    if (!gearKindOf(item)) return [{ entries: [], hiddenByAge: 0, fetchedAt: ctx.now, fromCache: true, stale: false }, kept];
-    const answer = await fetcher.list(item.uniqueName, refresh);
-    const all = (Array.isArray(answer.data) ? answer.data : []).map(cleanNoxListing).filter((l): l is NoxListing => !!l);
-    const fresh = all.filter((l) => noxListedWithinAge(l, ctx.maxAgeDays, ctx.now));
-    const shown = [...fresh].sort((a, b) => (b.votes ?? 0) - (a.votes ?? 0)).slice(0, NOX_LISTED);
-    const entries: NoxListed[] = [];
-    for (const l of shown) {
+    if (!gearKindOf(item)) return [{ entries: [], all: [], hiddenByAge: 0, fetchedAt: ctx.now, fromCache: true, stale: false }, kept];
+    const answer = await list(item.uniqueName, refresh);
+    const cards = (Array.isArray(answer.data) ? answer.data : []).map(cleanNoxListing).filter((l): l is NoxListing => !!l);
+    const all: NoxListed[] = [];
+    for (const l of [...cards].sort((a, b) => (b.votes ?? 0) - (a.votes ?? 0))) {
+      if (all.some((x) => x.path === l.path)) continue;
       const page = await fetcher.build(l.path, { cachedOnly: true });
       if (page) kept.set(l.path, { ...page, data: cleanNoxPage(page.data, l.path) });
-      entries.push({ ...l, opened: !!page });
+      all.push({ ...l, opened: !!page });
     }
-    return [{ entries, hiddenByAge: all.length - fresh.length, fetchedAt: answer.fetchedAt, fromCache: answer.fromCache, stale: answer.stale, ...(answer.error ? { error: answer.error } : {}) }, kept];
+    const top = noxTopListed(all, ctx.maxAgeDays, ctx.now);
+    return [{ entries: top.shown, all, hiddenByAge: top.hiddenByAge, fetchedAt: answer.fetchedAt, fromCache: answer.fromCache, stale: answer.stale, ...(answer.error ? { error: answer.error } : {}) }, kept];
   }
 
   async function listing(item: CatalogItem, ctx: SourceContext, opts: { refresh?: boolean } = {}): Promise<NoxListResult> {
@@ -454,12 +513,17 @@ export function makeNox(fetcher: NoxFetcher, enabled: () => boolean): Nox {
     permission: NOX_PERMISSION,
     async builds(item, ctx) {
       if (!enabled() || !gearKindOf(item)) return [];
-      const [list, kept] = await read(item, ctx, false);
+      // Every build of the list already opened (kept), whatever its place: the page shows the ones the list does.
+      const [got, kept] = await read(item, ctx, false);
       const out: Build[] = [];
-      for (const l of list.entries) {
+      for (const l of got.all) {
         const answer = kept.get(l.path);
         const mapped = answer && noxToBuild(answer.data.build, item, ctx.catalog, { page: answer.data, now: ctx.now });
-        if (mapped && withinAge(mapped.build, ctx.maxAgeDays, ctx.now)) out.push(mapped.build);
+        if (!mapped || !withinAge(mapped.build, ctx.maxAgeDays, ctx.now)) continue;
+        // A copy older than the week's cache (kept, never read again since): said with its age, first
+        // in its note, as the page may have changed since.
+        const b = mapped.build;
+        out.push(answer.stale ? { ...b, note: b.note ? `${keptCopyNote(answer.fetchedAt)}\n${b.note}` : keptCopyNote(answer.fetchedAt) } : b);
       }
       return out;
     },

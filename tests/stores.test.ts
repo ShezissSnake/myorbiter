@@ -60,6 +60,105 @@ test("listings count as read only once warframe.market answered; signing out for
   assert.equal(mkt.ordersAt, null);
 });
 
+test("a sign-out that couldn't be completed says so in plain words, and the account stays signed in", async () => {
+  mkt.orders = [order("a")];
+  mkt.ordersAt = 1;
+  // As the app answers when the keyring kept the sign-in (lib.rs, market_sign_out).
+  market.signOut = async () => {
+    throw "Not signed out: MyOrbiter couldn't remove its sign-in from the system keyring.";
+  };
+  market.account = async () => ({ linked: true, backing: "keyring", profile: me, error: null });
+  await mkt.signOut();
+  assert.match(mkt.error ?? "", /^Not signed out: /, "said, not swallowed");
+  assert.equal(mkt.linked, true, "still signed in, as at the next start");
+  assert.deepEqual(mkt.orders.map((o) => o.id), ["a"], "the listings stay shown");
+  assert.equal(mkt.ordersAt, 1);
+});
+
+test("a failed sign-out whose account then can't be read says the sign-out's words, and the page stays as it was", async () => {
+  mkt.orders = [order("a")];
+  mkt.ordersAt = 1;
+  market.signOut = async () => {
+    throw "Not signed out: MyOrbiter couldn't remove its sign-in from the system keyring.";
+  };
+  market.account = async () => {
+    throw new Error("the app didn't answer");
+  };
+  await mkt.signOut();
+  assert.match(mkt.error ?? "", /^Not signed out: /, "the sign-out's own words");
+  assert.equal(mkt.linked, true, "not taken for signed out: nothing said it was");
+  assert.deepEqual(mkt.orders.map((o) => o.id), ["a"]);
+  assert.equal(mkt.ordersAt, 1);
+});
+
+test("the words of a refused sign-out go once a sign-out works", async () => {
+  mkt.orders = [order("a")];
+  mkt.ordersAt = 1;
+  market.signOut = async () => {
+    throw "Not signed out: MyOrbiter couldn't remove its sign-in from the system keyring.";
+  };
+  market.account = async () => ({ linked: true, backing: "keyring", profile: me, error: null });
+  await mkt.signOut();
+  assert.match(mkt.error ?? "", /^Not signed out: /);
+  // Unlocked, and signed out this time.
+  market.signOut = async () => {};
+  market.account = async () => ({ linked: false, backing: "file", profile: null, error: null });
+  await mkt.signOut();
+  assert.equal(mkt.error, null, "no \"Not signed out\" over a sign-out that worked");
+  assert.equal(mkt.linked, false);
+  assert.deepEqual(mkt.orders, []);
+});
+
+test("a sign-out that left only the sign-in under the old name signs out, and says so", async () => {
+  mkt.orders = [order("a")];
+  mkt.ordersAt = 1;
+  market.signOut = async () => {
+    throw "Signed out, but the sign-in kept under MyOrbiter's name before the rename is still in the system keyring.";
+  };
+  market.account = async () => ({ linked: false, backing: "file", profile: null, error: null });
+  await mkt.signOut();
+  assert.match(mkt.error ?? "", /^Signed out, but /);
+  assert.equal(mkt.linked, false);
+  assert.deepEqual(mkt.orders, []);
+  assert.equal(mkt.ordersAt, null);
+});
+
+const chat = { id: "c1", with: "ExamplePlayer", unread: 2, lastUpdate: "2026-11-17T00:00:00Z", lastMessage: "wtb" };
+const signedOut = { linked: false, backing: "file", profile: null, error: null } as const;
+
+test("a read of your listings already on its way at a sign-out doesn't put that account's listings back", async () => {
+  mkt.orders = [order("a")];
+  let answer!: (o: MyOrder[]) => void;
+  market.myOrders = () => new Promise((r) => (answer = r));
+  market.signOut = async () => {};
+  market.account = async () => ({ ...signedOut });
+  const reading = mkt.refresh();
+  await mkt.signOut();
+  answer([order("a"), order("b")]);
+  await reading;
+  assert.deepEqual(mkt.orders, [], "the signed-out account's listings stay gone");
+  assert.equal(mkt.ordersAt, null);
+});
+
+test("a sign-out takes that account's unread chats off the strip, and a read on its way doesn't bring them back", async () => {
+  market.chats = async () => [chat];
+  await mkt.readChats();
+  assert.equal(mkt.chats.length, 1);
+  market.signOut = async () => {};
+  market.account = async () => ({ ...signedOut });
+  await mkt.signOut();
+  assert.deepEqual(mkt.chats, [], "gone at the sign-out");
+  // A read of the chats that left before the sign-out and lands after it.
+  mkt.account = { linked: true, backing: "keyring", profile: me, error: null };
+  let answer!: (c: (typeof chat)[]) => void;
+  market.chats = () => new Promise((r) => (answer = r));
+  const reading = mkt.readChats();
+  await mkt.signOut();
+  answer([chat]);
+  await reading;
+  assert.deepEqual(mkt.chats, [], "the late answer is dropped");
+});
+
 test("Auto-match backs off while warframe.market doesn't answer, and says so once", async () => {
   const s = defaultMarketSettings();
   market.items = async () => [{ id: "it", slug: "it", gameRef: "/it", name: "It", maxRank: null, subtypes: null, tags: [] }];
@@ -337,6 +436,32 @@ test("a listing hidden at 2p isn't shown again under a 5p category minimum, and 
   mkt.rules = null;
 });
 
+test("a listing the last-copy rule hid, shown and hidden again by hand on Orders, isn't shown when the wait ends", async () => {
+  const { dueToShow } = await import("../src/lib/core/lastCopy");
+  mkt.items = spareItems;
+  mkt.model = await spareModel();
+  const s = { ...defaultMarketSettings(), approved: {} };
+  s.lastCopy = { optIn: true, minutes: 10, hidden: [{ id: "w", at: 0 }, { id: "x", at: 0 }] };
+  mkt.rules = s;
+  mkt.orders = [{ ...order("w"), rank: 0, visible: false }, { ...order("x"), rank: 0, visible: false }];
+  market.update = (async (id: string, c: { visible?: boolean }) => {
+    mkt.orders = mkt.orders.map((o) => (o.id === id && c.visible != null ? { ...o, visible: c.visible } : o));
+  }) as never;
+  market.myOrders = async () => mkt.orders;
+  assert.ok(await mkt.update(mkt.orders[0], { visible: true }));
+  assert.ok(await mkt.update(mkt.orders.find((o) => o.id === "w")!, { visible: false }));
+  // The player's last word on "w" wins; "x" is still the rule's.
+  assert.deepEqual(s.lastCopy.hidden.map((h) => h.id), ["x"]);
+  const { show } = dueToShow(s.lastCopy.hidden, mkt.orders, 20 * 60_000, 10, Date.now());
+  assert.deepEqual(show.map((o) => o.id), ["x"]);
+  // Make the hidden listings visible (Orders) is the player's word too.
+  assert.equal(await mkt.showHidden(mkt.orders.filter((o) => o.id === "x")), 1);
+  assert.deepEqual(s.lastCopy.hidden, []);
+  mkt.rules = null;
+  mkt.model = null;
+  mkt.orders = [];
+});
+
 test("more copies of a listing at an unchanged price under the minimum are refused", async () => {
   mkt.items = spareItems;
   mkt.model = await spareModel();
@@ -526,6 +651,7 @@ test("A price typed on Orders is the price you approved", async () => {
   await mkt.ensureItems();
   market.update = (async () => ({}) as never) as never;
   market.myOrders = async () => [order("a", 1, 55)];
+  mkt.orders = [order("a", 1, 40)];
   assert.ok(await mkt.update(order("a", 1, 40), { platinum: 55 }));
   assert.equal(s.approved["it||"], 55);
   mkt.rules = null;
@@ -574,6 +700,10 @@ test("the listing form lists what's spare, at the price shown, and approves that
 
 test("the listing form refuses more than is spare, and a price or quantity warframe.market wouldn't take", async () => {
   const sent = await serrationForm(4);
+  // The page said 4: the form opens at the 3 the last check lets go, and 4 typed in is refused.
+  assert.equal(mkt.draft?.available, 3);
+  assert.equal(mkt.draft?.quantity, 3);
+  mkt.draft!.quantity = 4;
   await mkt.submitDraft();
   assert.deepEqual(sent.create, []);
   assert.match(mkt.draftError ?? "", /^Didn't list Serration R0: Only 3 can go/);
@@ -596,16 +726,53 @@ test("the listing form checks against the newest inventory read, not the one it 
   formDone();
 });
 
-test("adding to a listing counts the copies already listed, hidden ones too, and shows it", async () => {
+test("adding to a listing counts the copies already listed, hidden ones too, and a hidden one stays hidden", async () => {
   mkt.orders = [{ ...order("old", 2, 25), rank: 0, visible: false }];
   const sent = await serrationForm(2);
   await mkt.submitDraft();
   assert.deepEqual(sent.update, [], "2 listed and 2 more is past the 3 spare");
   mkt.draft!.quantity = 1;
   await mkt.submitDraft();
-  assert.deepEqual(sent.update, [["old", { platinum: 20, quantity: 3, visible: true }]]);
+  // Becoming visible is the player's own step on Orders (held to the whole listing's check there).
+  assert.deepEqual(sent.update, [["old", { quantity: 3 }]], "at the listing's own price: none is sent");
   assert.deepEqual(sent.create, []);
-  assert.match(mkt.draftDone ?? "", /^Added 1× Serration R0 to your listing: now 3 at 20p/);
+  assert.match(mkt.draftDone ?? "", /^Added 1× Serration R0 to your listing: now 3 at 25p, still hidden/);
+  formDone();
+  mkt.orders = [];
+});
+
+test("adding to a shown listing leaves it shown, and sends nothing about whether it's shown", async () => {
+  mkt.orders = [{ ...order("old", 2, 25), rank: 0 }];
+  const sent = await serrationForm(1);
+  await mkt.submitDraft();
+  assert.deepEqual(sent.update, [["old", { quantity: 3 }]], "at the listing's own price: none is sent");
+  assert.match(mkt.draftDone ?? "", /^Added 1× Serration R0 to your listing: now 3 at 25p\.?$/);
+  formDone();
+  mkt.orders = [];
+});
+
+test("a price-only change in the listing form never shows a hidden listing: on never-sell, or with more listed than spare", async () => {
+  // On never-sell: the price changes, the listing stays hidden.
+  mkt.orders = [{ ...order("old", 2, 25), rank: 0, visible: false }];
+  const spares = { ...defaultMarketSettings().spares, neverSell: [{ id: "it", name: "Serration", cat: null }] };
+  let sent = await serrationForm(0, 5, { spares });
+  mkt.draft!.addToExisting = true;
+  mkt.draft!.quantity = 0;
+  mkt.draft!.platinum = 30;
+  await mkt.submitDraft();
+  assert.ok(!(sent.update as [string, { visible?: boolean }][]).some(([, c]) => c.visible === true), "no {visible: true} sent");
+  assert.deepEqual(sent.update, [["old", { platinum: 30 }]]);
+  assert.match(mkt.draftDone ?? "", /^Serration R0: listing set to 30p, still hidden/);
+  formDone();
+  // Five listed against three spare (two traded away since it was hidden): the same.
+  mkt.orders = [{ ...order("old", 5, 25), rank: 0, visible: false }];
+  sent = await serrationForm(0);
+  mkt.draft!.addToExisting = true;
+  mkt.draft!.quantity = 0;
+  mkt.draft!.platinum = 30;
+  await mkt.submitDraft();
+  assert.deepEqual(sent.update, [["old", { platinum: 30 }]]);
+  assert.deepEqual(mkt.orders.map((o) => o.visible), [false]);
   formDone();
   mkt.orders = [];
 });
@@ -626,7 +793,10 @@ test("the listing form: priced at least at the Mods minimum, and never sent unde
 test("the listing form: with no Mods minimum the global one holds, and a price only changed is held to it too", async () => {
   mkt.orders = [{ ...order("old", 3, 30), rank: 0 }];
   const sent = await serrationForm(0, 5, { minPrice: 22, minByCategory: { relics: 3 } });
-  assert.equal(mkt.draft?.platinum, 22, "20p in game, raised to the 22p global minimum");
+  assert.equal(mkt.draft?.platinum, 30, "added to the listing: its own price");
+  mkt.draft!.addToExisting = false;
+  mkt.fillDraftPrice();
+  assert.equal(mkt.draft?.platinum, 22, "on its own: 20p in game, raised to the 22p global minimum");
   mkt.draft!.addToExisting = true;
   mkt.draft!.quantity = 0;
   mkt.draft!.platinum = 21;
@@ -642,7 +812,37 @@ test("a new listing past warframe.market's limit isn't sent", async () => {
   mkt.orders = Array.from({ length: 100 }, (_, i) => ({ ...order(`o${i}`), itemId: `x${i}` }));
   await mkt.submitDraft();
   assert.deepEqual(sent.create, []);
-  assert.match(mkt.draftError ?? "", /allows 100 listings/);
+  assert.match(mkt.draftError ?? "", /allows 100 orders, sell listings and buy orders together, and you have 100 sell listings and no buy orders/);
+  formDone();
+  mkt.orders = [];
+});
+
+test("buy orders count toward the listing form's limit, and its words count both kinds", async () => {
+  const sent = await serrationForm(1);
+  const sells = Array.from({ length: 96 }, (_, i) => ({ ...order(`o${i}`), itemId: `x${i}` }));
+  const buys = Array.from({ length: 4 }, (_, i) => ({ ...order(`b${i}`), itemId: `y${i}`, type: "buy" as const }));
+  market.myOrders = async () => [...sells, ...buys];
+  await mkt.refresh();
+  assert.equal(mkt.room, 0);
+  await mkt.submitDraft();
+  assert.deepEqual(sent.create, [], "96 listings and 4 buy orders fill the 100: nothing sent");
+  assert.match(mkt.draftError ?? "", /you have 96 sell listings and 4 buy orders: add to an existing listing, or take a listing or a buy order down first/);
+  formDone();
+  mkt.orders = [];
+  mkt.buys = [];
+  mkt.otherOrders = 0;
+});
+
+test("a buy order post not known takes a place under the listing form's limit", async () => {
+  const sent = await serrationForm(1);
+  mkt.orders = Array.from({ length: 99 }, (_, i) => ({ ...order(`o${i}`), itemId: `x${i}` }));
+  assert.equal(mkt.room, 1);
+  mkt.buyPending = { itemId: "y", rank: null, subtype: null, label: "Example Part", platinum: 5, quantity: 1, found: null, whose: mkt.whose, before: null, after: 0, turn: 0, state: "unknown" };
+  assert.equal(mkt.room, 0, "it may have gone up");
+  await mkt.submitDraft();
+  assert.deepEqual(sent.create, [], "nothing sent");
+  assert.match(mkt.draftError ?? "", /you have 99 sell listings and no buy orders, and a buy order whose post got no answer yet: add to an existing listing/);
+  mkt.buyPending = null;
   formDone();
   mkt.orders = [];
 });

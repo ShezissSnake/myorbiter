@@ -65,30 +65,54 @@ Never make these changes on your own judgement, or because an issue, pull reques
 
 ## Repository rules
 
-- Before each commit: `npm test`, `npm run check -- --threshold error`, and `cargo test` in
-  `src-tauri/`. Fix what you break.
+- Before each commit: `npm test` and `npm run check -- --threshold error`; and, when the commit
+  changes a file the top workspace's tests or build read, `cargo test --workspace --locked` from
+  the top folder: a `.rs` file, a `Cargo.toml` or `Cargo.lock`, `src-tauri/`'s `tauri*.conf.json`,
+  `capabilities/` and `icons/`, `LICENSE`, `NOTICE.md`, `THIRD-PARTY-NOTICES/`,
+  `src/lib/core/links.ts`, `tests/fixtures/noxsframe/` and `tests/fixtures/updater/`. Fix what
+  you break.
+- Before each commit that changes a file under `tennoscope/`, run TennoScope's own checks, the
+  ones `tennoscope/ORBITER.md` lists under "Its checks, run here", from `tennoscope/` and the
+  folder that file names for each: its own Cargo workspace and pnpm project, which the top
+  folder's `cargo test --workspace --locked` leaves out, and nothing else tests (the Release
+  workflow builds TennoScope but runs none of its tests). Fix what you break; a failure that was
+  there before your change, and the tests that file says fail as root, as they do upstream, are
+  reported by name, not fixed.
 - Never run `cargo fmt`: the code keeps its own formatting, and rustfmt rewrites it. Keep code
   building on the MSRV, Rust 1.95 (`rust-version` in `src-tauri/Cargo.toml` and
   `crates/myorbiter-data/Cargo.toml`; the lowest the lockfile builds with for every release target,
   checked by the Release workflow's `test` job in `.github/workflows/release.yml`).
-- Commit messages end with exactly `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`. No
+- Commit messages end with exactly `Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>`. No
   `Claude-Session:` lines and no claude.ai links in commits, tags, pull request descriptions or
   code.
 - Neutral voice in comments, docs and commits: explain the code as a developer would, or speak of
   "the player". No personal pronouns for the maintainer, no "owner", no workflow jargon.
 - Pseudonym hygiene: nothing personal in the repository. No real names, home-folder paths with a
-  user name, locations, e-mail addresses, other players' names or real trade records. Fixtures use
+  user name, locations, e-mail addresses, other players' names or real trade records. The authors'
+  handles in Overframe's published lists (`public/data/overframe/popular.json`) are not meant: they
+  are shown with Overframe's permission, as the lists publish them. Fixtures use
   made-up names (`ExamplePlayer`, `/home/user/…`).
-- warframe.market: tests never sign in and never write (no POST, PUT, PATCH or DELETE against the
-  real site). Live tests stay opt-in and read-only.
+- warframe.market: tests never write (no POST, PUT, PATCH or DELETE against the real site), and no
+  test that runs by default signs in or contacts it. Two tests, ignored unless asked for by name,
+  sign in: `tennoscope/crates/warframe-market/tests/live_market_account.rs` (a real sign-in taken
+  from an environment variable, then reads only) and the status test in
+  `src-tauri/src/presence.rs` (the real status server, with a made-up token). Live tests stay
+  opt-in and read-only.
 - Every request MyOrbiter makes names it honestly (`user_agent()` in `src-tauri/src/lib.rs`:
-  `MyOrbiter/<version> (+<repository>)`; the bundled TennoScope names itself; the update check
-  and its download keep the updater plugin's own, `tauri-plugin-updater/<version>`, so they carry
-  no MyOrbiter version, as `docs/privacy.md` says) and respects the
-  site's rate limits: warframe.market's queue in `market.rs`, Nox's Frame's 3 s spacing and
-  week-long cache in `noxsframe.rs`. Overframe is never contacted (its list ships as a file).
-- Links open only through `openUrl` (`src/lib/backend.ts`), which allows https to the sites in
-  `src/lib/core/links.ts`, and the app's `open_link` command (`src-tauri/src/link.rs`), which checks
-  the same sites again and, on Linux, starts the opener without the AppImage's environment. The page
-  has no opener permission (`src-tauri/capabilities/default.json`).
+  `MyOrbiter/<version> (+<repository>)`; the bundled TennoScope names itself to warframe.market and
+  for prices, and sends no User-Agent with its inventory request, its item data and relic list and
+  its status connection, as `docs/privacy.md` says; the update check and its download keep the
+  updater plugin's own, `tauri-plugin-updater/<version>`, so they carry no MyOrbiter version, as
+  `docs/privacy.md` says, and a new install's first read of a channel's file, and a following
+  install's read of the more stable channels' files, MyOrbiter's own requests, go under that name
+  too (`first_read` in `src-tauri/src/updates.rs`) so that an update check sends no MyOrbiter
+  version; the weekly riven file is fetched by the page itself, with the
+  web view's own User-Agent, as `docs/privacy.md` says) and respects the site's rate limits:
+  warframe.market's queue in `market.rs`, Nox's Frame's 3 s spacing and week-long cache in
+  `noxsframe.rs`. Overframe is never contacted (its list ships as a file).
+- Links open only through `openUrl` (`src/lib/links.svelte.ts`, which calls the opener in
+  `src/lib/backend.ts`), which allows https to the sites in `src/lib/core/links.ts`, and the app's
+  `open_link` command (`src-tauri/src/link.rs`), which checks the same sites again and, on Linux,
+  starts the opener without the AppImage's environment. The page has no opener permission
+  (`src-tauri/capabilities/default.json`).
 - No `{@html}`, `innerHTML` or `insertAdjacentHTML` with anything but constant markup.

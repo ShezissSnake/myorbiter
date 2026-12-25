@@ -5,9 +5,9 @@
 // writes: no star, no Save, no Buy order, no Find seller; switching Mastery's view, typing in a
 // filter or the item picker and opening the paste dialog or the editor only read.
 //
-// Page order matters where a page keeps its state between pictures: Mastery's Buy with plat view
-// stays chosen once clicked (its page is last), and once Builds has an item picked its landing is
-// gone (the landing's pages come first; the later ones pick through the item picker, which is there
+// Page order matters where a page keeps its state between pictures: Mastery's view stays chosen
+// once clicked (Buy with plat's page comes after the list's, the Adversary view's last), and once
+// Builds has an item picked its landing is gone (the landing's pages come first; the later ones pick through the item picker, which is there
 // either way).
 
 import type { Step, Walkthrough } from "./types";
@@ -17,6 +17,8 @@ import { guideOf } from "./guide";
 const holder = (part: string) => `.pane.shown :has(> [data-help="${part}"])`;
 /** Mastery's view on screen (the other stays drawn, hidden). */
 const SHOWN_VIEW = ".pane.shown .view.swap:not(.off)";
+/** The Adversary view's first group (Kuva). */
+const ADV = `${SHOWN_VIEW} section.adv[data-kind=kuva]`;
 /** Builds: pick a warframe (its MyOrbiter suggestion carries tags), through the picker in the head. */
 const PICK: Step[] = [{ fill: ".pane.shown .picker input", text: "Excalibur" }, { press: "Enter" }, { wait: 3000 }];
 const BUILD = ".pane.shown ul.builds > li:first-child article.build";
@@ -28,6 +30,12 @@ const MASTERY: Walkthrough = {
   app: "mastery",
   title: "Mastery",
   guide: guideOf("mastery"),
+  does: [
+    { text: "Shows what you've mastered of each category", icon: "mastered" },
+    { text: "Lists what's left to master, easiest first" },
+    { text: "Shows how hard each is to get, and how" },
+    { text: "Lists what platinum can buy, cheapest first", icon: "platinum" },
+  ],
   pages: [
     {
       title: "What's left to master",
@@ -53,8 +61,8 @@ const MASTERY: Walkthrough = {
       lines: [
         "Easiest first, or Buy with plat: what platinum gets you, cheapest first.",
         "Filter by name, kind or how you get it, or pick a kind beside it.",
-        "Prime, Non-prime, or All.",
-        "More filters: how hard (Easy, Moderate, Hard) and Show unavailable, for what you can't get now.",
+        "Prime, Non-prime, or All. Vaulted adds primes you can only trade for.",
+        "Show unavailable: what you can't get now. More filters: how hard it is.",
       ],
       shot: {
         open: "mastery",
@@ -77,12 +85,12 @@ const MASTERY: Walkthrough = {
       ],
       shot: {
         open: "mastery",
-        part: `${holder("mastery.filters")}, ${SHOWN_VIEW} .cards.swap .grid > article.card:nth-child(-n+3)`,
+        part: `${holder("mastery.filters")}, ${SHOWN_VIEW} .cards.swap .grid > .slot:nth-child(-n+3) > article.card`,
         marks: [
           { at: `${holder("mastery.filters")} select`, is: "n", n: 1, from: "corner" },
-          { at: `${SHOWN_VIEW} .cards.swap .grid > article.card:first-child .body`, is: "n", n: 2, from: "corner" },
-          { at: `${SHOWN_VIEW} .cards.swap .grid > article.card:first-child footer`, is: "n", n: 3, from: "corner" },
-          { at: `${SHOWN_VIEW} .cards.swap .grid > article.card:first-child button.star`, is: "n", n: 4, from: "corner" },
+          { at: `${SHOWN_VIEW} .cards.swap .grid > .slot:first-child > article.card .body`, is: "n", n: 2, from: "corner" },
+          { at: `${SHOWN_VIEW} .cards.swap .grid > .slot:first-child > article.card footer`, is: "n", n: 3, from: "corner" },
+          { at: `${SHOWN_VIEW} .cards.swap .grid > .slot:first-child > article.card button.star`, is: "n", n: 4, from: "corner" },
         ],
       },
     },
@@ -106,9 +114,29 @@ const MASTERY: Walkthrough = {
         ],
       },
     },
+    {
+      title: "Adversary weapons",
+      lines: [
+        "Every weapon, or only what's left; one adversary or all.",
+        "Each group: how many you hold and have mastered, of how many.",
+        "The mods that finish its adversary, and a warning when yours fall short.",
+        "Each weapon: held or mastered, how it's got, its own page on Overframe.",
+      ],
+      shot: {
+        open: "mastery",
+        steps: [{ click: ".pane.shown .views button[role=tab]:has-text('Adversary weapons')" }, { wait: 1500 }],
+        part: `${holder("mastery.adversary")}, ${ADV} > header, ${ADV} .needs, ${ADV} ol.ws > li:nth-child(-n+3)`,
+        marks: [
+          { at: `${holder("mastery.adversary")} [role=radiogroup][aria-label='Show']`, is: "n", n: 1, from: "corner" },
+          { at: `${ADV} > header .counts`, is: "n", n: 2, from: "right" },
+          { at: `${ADV} .needs .mods .chips > .chip:last-child`, is: "n", n: 3, from: "right" },
+          { at: `${ADV} ol.ws > li:first-child`, is: "n", n: 4, from: "corner" },
+        ],
+      },
+    },
   ],
   good: { text: "Buy order only opens the buy form, for as many as you need; nothing is posted until you press Post buy order." },
-  covers: { "mastery.band": 1, "mastery.codex": 1, "mastery.filters": 2, "mastery.list": 3, "mastery.sheet": 3, "mastery.plat-order": 4 },
+  covers: { "mastery.band": 1, "mastery.codex": 1, "mastery.filters": 2, "mastery.list": 3, "mastery.sheet": 3, "mastery.plat-order": 4, "mastery.adversary": 5 },
 };
 
 const FOUNDRY: Walkthrough = {
@@ -116,6 +144,12 @@ const FOUNDRY: Walkthrough = {
   app: "foundry",
   title: "Foundry",
   guide: guideOf("foundry"),
+  does: [
+    { text: "Lists every item with its parts, gold when you hold them", icon: "foundry" },
+    { text: "Shows what you can build now" },
+    { text: "Shows what is building and the time left" },
+    { text: "Stars what you're after for your Wishlist", icon: "wishlist" },
+  ],
   pages: [
     {
       title: "Everything you can master",
@@ -167,12 +201,12 @@ const FOUNDRY: Walkthrough = {
       ],
       shot: {
         open: "foundry",
-        part: `${holder("foundry.filters")}, .pane.shown .cards.swap .grid > article.card:nth-child(-n+3)`,
+        part: `${holder("foundry.filters")}, .pane.shown .cards.swap .grid > .slot:nth-child(-n+3) > article.card`,
         marks: [
           { at: `${holder("foundry.filters")} select`, is: "n", n: 1, from: "corner" },
-          { at: ".pane.shown .cards.swap .grid > article.card:first-child .chips", is: "n", n: 2, from: "corner" },
-          { at: ".pane.shown .cards.swap .grid > article.card:first-child footer", is: "n", n: 3, from: "corner" },
-          { at: ".pane.shown .cards.swap .grid > article.card:first-child button.star", is: "n", n: 4, from: "corner" },
+          { at: ".pane.shown .cards.swap .grid > .slot:first-child > article.card .chips", is: "n", n: 2, from: "corner" },
+          { at: ".pane.shown .cards.swap .grid > .slot:first-child > article.card footer", is: "n", n: 3, from: "corner" },
+          { at: ".pane.shown .cards.swap .grid > .slot:first-child > article.card button.star", is: "n", n: 4, from: "corner" },
         ],
       },
     },
@@ -185,39 +219,50 @@ const BUILDS: Walkthrough = {
   app: "builds",
   title: "Builds",
   guide: guideOf("builds"),
+  does: [
+    { text: "Lists mod and arcane builds for anything that takes them", icon: "forma" },
+    { text: "Sorts builds into three tiers, by what they take" },
+    { text: "Shows what you're missing for each build" },
+    { text: "Reads a pasted build or a Nox's Frame build code" },
+  ],
   pages: [
     {
-      title: "Pick something to build",
+      title: "Your builds, or pick something",
       lines: [
-        "Find anything that takes mods: a warframe, weapon, companion, archwing… Yours come first.",
-        "Your most built: items you saved most builds for; before any, your most invested gear.",
-        "Also often built: the next few, by the same count.",
-        "New build, at the top right, asks what it's for, then opens an empty build.",
+        "Find anything that takes mods: a warframe, weapon, companion… Yours come first.",
+        "Your builds: what each one misses; amber Endo is more than you hold.",
+        "New build, beside them, asks what for and opens it empty.",
+        "Each kind: how many things take a build; click one to list them.",
       ],
       shot: {
         open: "builds",
-        // The picker opens its list when it takes the focus: closed, so it covers nothing.
-        steps: [{ press: "Escape" }],
-        part: `.pane.shown .hero.helped, ${holder("builds.most-built")}, .pane.shown .landing > .row:has(ul.cards)`,
+        // Browse by kind is under Your builds on the pictures' width: a taller window.
+        part: ".pane.shown .hero.helped, .pane.shown .landing section[aria-label='Your builds'], .pane.shown .landing section[aria-label='Browse by kind']",
         marks: [
           { at: ".pane.shown .hero.helped .picker input", is: "n", n: 1, from: "corner" },
-          { at: ".pane.shown .landing ul.cards > li:first-child", is: "n", n: 2, from: "corner" },
-          { at: ".pane.shown .landing section[aria-label='Also often built']", is: "n", n: 3, from: "corner" },
+          { at: ".pane.shown .landing section[aria-label='Your builds'] tbody:first-of-type tr.grp", is: "n", n: 2, from: "corner" },
+          { at: ".pane.shown .landing section[aria-label='Your builds'] button.newb", is: "n", n: 3, from: "corner" },
+          { at: ".pane.shown .landing section[aria-label='Browse by kind'] ul.kinds", is: "n", n: 4, from: "corner" },
         ],
+        size: [1280, 1400],
       },
     },
     {
-      title: "Recent builds, or browse by kind",
+      title: "Your most built",
       lines: [
-        "Each kind: how many things take a build; click one to list them to pick from.",
-        "Recent builds: the ones you saved or changed last, each against your inventory.",
-        "Click one to open it, in its tier.",
+        "Your most built: the items you saved most builds for.",
+        "Also often built: the next few, by the same count.",
+        "With no builds: your gear by Forma once it's read, else by name.",
+        "On an item, New build at the top right opens an empty build.",
       ],
       shot: {
         open: "builds",
-        steps: [{ press: "Escape" }],
-        part: ".pane.shown .landing section[aria-label='Browse by kind']",
-        marks: [{ at: ".pane.shown .landing section[aria-label='Browse by kind'] ul.kinds > li:first-child button", is: "n", n: 1, from: "corner" }],
+        part: `${holder("builds.most-built")}, .pane.shown .landing > .row:has(ul.cards)`,
+        marks: [
+          { at: ".pane.shown .landing ul.cards > li:first-child", is: "n", n: 1, from: "corner" },
+          { at: ".pane.shown .landing section[aria-label='Also often built']", is: "n", n: 2, from: "corner" },
+        ],
+        size: [1280, 1400],
       },
     },
     {
@@ -245,7 +290,7 @@ const BUILDS: Walkthrough = {
       lines: [
         "As in the Arsenal: each mod's drain, the Forma, arcanes and shards.",
         "Its tier and capacity: what the mods drain against what it holds.",
-        "What you're missing, and the Endo to rank it. Find seller: the cheapest in game.",
+        "What's left, added up in platinum, Endo, credits; unchecked apart. Find seller: cheapest in game.",
         "★ puts it first in its tier; Edit a copy changes it, saved as yours.",
       ],
       shot: {
@@ -265,8 +310,8 @@ const BUILDS: Walkthrough = {
     {
       title: "Builds on other sites",
       lines: [
-        "Popular on Overframe: up to 5 of its most voted builds, from MyOrbiter's own copy.",
-        "Each opens on overframe.gg in your browser: MyOrbiter shows the list, never the build.",
+        "Popular on Overframe: up to 5 most voted builds; MyOrbiter shows the list, never the build.",
+        "Each opens on overframe.gg, as does the item's page there, with all its builds.",
         "Saved from Overframe: the Overframe links you kept, as links only.",
         "On Nox's Frame: its most voted builds; Open shows one here, with what you're missing.",
       ],
@@ -281,10 +326,10 @@ const BUILDS: Walkthrough = {
   good: { text: "MyOrbiter never contacts Overframe. Nox's Frame is read only when you open an item or one of its builds; turn it off in Settings, Builds." },
   covers: {
     "builds.arsenal": 1,
-    "builds.most-built": 1,
-    "builds.also-built": 1,
-    "builds.browse-kinds": 2,
-    "builds.recent": 2,
+    "builds.most-built": 2,
+    "builds.also-built": 2,
+    "builds.browse-kinds": 1,
+    "builds.yours": 1,
     "builds.tier-bar": 3,
     "builds.tags": 3,
     "builds.saved-links": 5,
@@ -346,7 +391,7 @@ const BUILD_EDIT: Walkthrough = {
       },
     },
   ],
-  good: { text: "Nothing is kept until you press Save; Cancel or Esc leaves your builds as they were. New build opens the same editor, empty." },
+  good: { text: "Nothing is kept until you press Save; Cancel or Esc leaves your builds as they were, and asks first when you changed something. New build opens the same editor, empty." },
   covers: { "builds.paste": 1, "builds.editor": 2 },
 };
 
@@ -355,6 +400,12 @@ const WISHLIST: Walkthrough = {
   app: "wishlist",
   title: "Wishlist",
   guide: guideOf("wishlist"),
+  does: [
+    { text: "Lists the things you starred and the parts you lack", icon: "wishlist" },
+    { text: "Shows which relics you hold for each missing part", icon: "relic-axi-intact" },
+    { text: "Says where to farm a part, or what buying it costs", icon: "platinum" },
+    { text: "Shows the chance your relics finish each item" },
+  ],
   pages: [
     {
       title: "Star what you're after",
@@ -404,4 +455,78 @@ const WISHLIST: Walkthrough = {
   covers: { "wishlist.add": 1, "wishlist.codex": 2, "wishlist.band": 2, "wishlist.crack-now": 3 },
 };
 
-export const PROGRESS: Walkthrough[] = [MASTERY, FOUNDRY, BUILDS, BUILD_EDIT, WISHLIST];
+const MODULAR: Walkthrough = {
+  id: "modular",
+  app: "modular",
+  title: "Modular",
+  guide: guideOf("modular"),
+  does: [
+    { text: "Shows a modular item's numbers from the parts you pick", icon: "amp" },
+    { text: "Marks each part built, a blueprint, or still to get", icon: "foundry" },
+    { text: "Counts the resources still to get, less what you hold", icon: "credits" },
+    { text: "Lists what you've built of the family already" },
+  ],
+  pages: [
+    {
+      title: "Pick a family and its parts",
+      lines: [
+        "Family: a kitgun, zaw, amp, MOA, hound, Predasite, Vulpaphyla or K-Drive.",
+        "Each part: the chamber, strike or model first; the rest start at MyOrbiter's best, change any.",
+        "Above: the parts still to build or get, the resources short, and how many you've built.",
+      ],
+      shot: {
+        open: "modular",
+        part: ".pane.shown section.band.helped, .pane.shown section.pick",
+        marks: [
+          { at: ".pane.shown section.band.helped", is: "n", n: 1, from: "corner" },
+          { at: ".pane.shown section.pick .bar", is: "n", n: 2, from: "corner" },
+          { at: ".pane.shown section.pick .roles", is: "n", n: 3, from: "corner" },
+        ],
+        size: [1280, 1000],
+      },
+    },
+    {
+      title: "Its numbers, part by part",
+      lines: [
+        "The combination's numbers, the same as Builds' Recipes card; none where the data has none.",
+        "Each part: built, being built, a blueprint in hand, or to get, and where it's got.",
+      ],
+      shot: {
+        open: "modular",
+        part: ".pane.shown section.numbers, .pane.shown section.plist",
+        marks: [
+          { at: ".pane.shown section.numbers dl.stats", is: "n", n: 1, from: "corner" },
+          { at: ".pane.shown section.plist ul", is: "n", n: 2, from: "corner" },
+        ],
+        size: [1280, 1000],
+      },
+    },
+    {
+      title: "What's still to get",
+      lines: [
+        "Every resource the parts still to build take, less what you hold; short ones in gold.",
+        "A part whose recipe isn't in the data is named, and nothing is counted for it.",
+      ],
+      shot: {
+        open: "modular",
+        part: ".pane.shown section.resources",
+        marks: [{ at: ".pane.shown section.resources table", is: "n", n: 1, from: "corner" }],
+        size: [1280, 1300],
+      },
+    },
+    {
+      title: "What you've built already",
+      lines: ["Your built ones of the family, gilded or not, from TennoScope's read of your gear.", "Parts held loose, not yet put together, and the ones you've mastered."],
+      shot: {
+        open: "modular",
+        part: ".pane.shown section.built",
+        marks: [{ at: ".pane.shown section.built h2", is: "outline" }],
+        size: [1280, 1300],
+      },
+    },
+  ],
+  good: { text: "The pick stays on this page: nothing is saved, bought or listed." },
+  covers: { "modular.pick": 1, "modular.numbers": 2, "modular.parts": 2, "modular.resources": 3, "modular.band": 1, "modular.built": 4 },
+};
+
+export const PROGRESS: Walkthrough[] = [MASTERY, FOUNDRY, MODULAR, BUILDS, BUILD_EDIT, WISHLIST];

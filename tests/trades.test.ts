@@ -85,17 +85,25 @@ test("only a sure listing is marked sold: unranked arcanes, refinements, unknown
     ...items,
     { id: "ab", slug: "arcane_barrier", gameRef: "/A/Barrier", name: "Arcane Barrier", maxRank: 5, subtypes: null, tags: ["arcane_enhancement"] },
     { id: "a1", slug: "axi_a1_relic", gameRef: "/R/AxiA1", name: "Axi A1 Relic", maxRank: null, subtypes: ["intact", "exceptional", "flawless", "radiant"], tags: ["relic"] },
+    { id: "v1", slug: "vanguard_c1_relic", gameRef: "/R/VanguardC1", name: "Vanguard C1 Relic", maxRank: null, subtypes: ["intact", "exceptional", "flawless", "radiant"], tags: ["relic"] },
   ];
   const idx = indexItems(more);
   const sell = (name: string, rank: number | null, orders: MyOrder[], platinum = 5) => salesFromTrade(trade({ offered: [{ name, rank, count: 1 }], platinum_received: platinum }), orders, idx)![0].order?.id ?? null;
   // An unranked arcane has no pips in the log: it's rank 0, never the maxed listing.
   assert.equal(sell("Arcane Barrier", null, [order("max", "ab", 1, 80, 5), order("r0", "ab", 3, 5, 0)]), "r0");
   assert.equal(sell("Arcane Barrier", null, [order("max", "ab", 1, 80, 5)]), null);
-  // Relics: by the refinement when the log names it; with none named, only if one refinement is listed.
+  // Relics: by the refinement when the log names it; with none named, only if one refinement is listed, intact.
   const relics = [{ ...order("rad", "a1", 2, 20), subtype: "radiant" }, { ...order("int", "a1", 5, 3), subtype: "intact" }];
   assert.equal(sell("Axi A1 Relic [Radiant]", null, relics, 18), "rad");
   assert.equal(sell("Axi A1 Relic", null, relics), null);
   assert.equal(sell("Axi A1 Relic", null, [relics[1]]), "int");
+  // Only a refined one listed: the plain line may be an intact copy, so it closes nothing.
+  assert.equal(sell("Axi A1 Relic", null, [relics[0]]), null, "only radiant listed, refinement not logged: none");
+  // Vanguard's relics the same way.
+  const vanguard = [{ ...order("vrad", "v1", 1, 30), subtype: "radiant" }, { ...order("vint", "v1", 4, 6), subtype: "intact" }];
+  assert.equal(sell("Vanguard C1 Relic [Radiant]", null, vanguard, 28), "vrad");
+  assert.equal(sell("Vanguard C1 Relic [Intact]", null, vanguard, 6), "vint");
+  assert.equal(sell("Vanguard C1 Relic", null, vanguard), null, "refinement not logged, two listed: none");
   // A ranked mod with no rank logged: only when it has a single listing.
   assert.equal(sell("Condition Overload", null, [order("o1", "co", 2, 20, 0), order("o2", "co", 1, 55, 3)]), null);
   assert.equal(sell("Condition Overload", null, [order("o2", "co", 1, 55, 3)], 52), "o2");
@@ -199,7 +207,7 @@ test("a trade read again after a restart is acted on once", () => {
   assert.equal(first.recent.length, 1);
   // The same game session's log, read again by the next run: the key was kept.
   const again = tradesToMark([t], 1_791_918_527, first.fresh, now + 5_000, true);
-  assert.deepEqual(again, { fresh: [], recent: [] });
+  assert.deepEqual(again, { fresh: [], recent: [], before: [], untimed: [] });
   // And the sales log, by the trade's identity, says it's logged.
   const sales: Sale[] = [{ at: now, item: "Condition Overload", rank: 0, quantity: 1, platinum: 20, trade: first.fresh[0] }];
   assert.ok(takeLogged(loggedForTrade(sales, first.fresh[0]), { name: "Condition Overload", rank: 0, count: 1 }));

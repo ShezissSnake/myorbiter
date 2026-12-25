@@ -5,11 +5,15 @@
   import { ERAS, type Model } from "../core/model";
   import type { Settings } from "../backend";
   import { openEras, wishItem, wishlistEras, type FarmSpot, type WishItem } from "../core/wishlist";
+  import { readyTag } from "../core/buildPlan";
   import { details } from "../details.svelte";
   import { info } from "../hover.svelte";
   import { placeName } from "../core/describe";
   import { until } from "../core/traders";
+  import { DAILY_PRICE, dailyPriceTitle } from "../core/dailyPrice";
   import PageHead from "../ui/PageHead.svelte";
+  import { nextStep as emptySteps } from "../nextStep.svelte";
+  import EmptyNote from "../ui/EmptyNote.svelte";
   import HelpMark from "../ui/HelpMark.svelte";
   import Stat from "../ui/Stat.svelte";
   import Art from "../ui/Art.svelte";
@@ -32,6 +36,8 @@
   import Kind from "../ui/Kind.svelte";
 
   let { model, settings = $bindable(), go = null }: { model: Model; settings: Settings; go?: ((to: string) => void) | null } = $props();
+  /** Why every part counts as missing, and the one step (core/emptyWhy.ts); null once an inventory was read. */
+  const why = $derived(emptySteps.why("wishlist", model));
 
   let now = $state(Date.now());
   $effect(() => whileShownEvery("wishlist", 30_000, () => (now = Date.now()), () => now));
@@ -159,10 +165,15 @@
   // The next thing to do: what's ready to build, else what's closest (fewest parts missing).
   const nextLine = $derived.by(() => {
     const todo = items.filter((w) => !w.c.mastered && !w.c.owned && !w.c.building && !w.c.step && !undo.has(w.c.unique));
-    const ready = todo.filter((w) => !w.missing.length);
-    if (ready.length) return `Can build now: ${ready.map((w) => w.c.name).join(", ")}`;
-    const [w] = [...todo].sort((a, b) => a.missing.length - b.missing.length || (b.odds ?? 0) - (a.odds ?? 0));
-    if (!w) return "Everything you starred is built or mastered";
+    // What the tag on each card says (readyTag), so the line agrees with them.
+    const readyNow = todo.filter((w) => w.c.buildable && readyTag(w.c).tier === "now");
+    if (readyNow.length) return `Can build now: ${readyNow.map((w) => w.c.name).join(", ")}`;
+    const parts = todo.filter((w) => w.c.buildable);
+    if (parts.length) return `Parts ready: ${parts.map((w) => w.c.name).join(", ")}`;
+    const [w] = todo.filter((w) => w.missing.length).sort((a, b) => a.missing.length - b.missing.length || (b.odds ?? 0) - (a.odds ?? 0));
+    // A strike in the Foundry or in hand, or a zaw to gild, is not the finished thing yet.
+    if (!w && !todo.length && items.some((x) => !x.c.mastered && x.c.step && x.c.step !== "level" && !undo.has(x.c.unique))) return "Nothing left to collect: the cards say each one's next step";
+    if (!w) return todo.length ? "Nothing to collect or build on what you starred: the cards say how to get each" : "Everything you starred is built or mastered";
     const how = w.odds ? ` · ${pct(w.odds)} from your relics` : w.buyCost != null ? ` · ${Math.round(w.buyCost)}p to buy` : "";
     return `Closest: ${w.c.name}, ${w.missing.length} part${w.missing.length === 1 ? "" : "s"} missing${how}`;
   });
@@ -172,7 +183,8 @@
     if (w.c.stepHow) return w.c.stepHow;
     if (w.c.owned) return "In your arsenal: rank it to max for the mastery.";
     if (w.c.building) return "Building in your Foundry: claim it once it's done, then rank it to max.";
-    if (!w.missing.length) return "Every part in hand: build it in your Foundry.";
+    if (w.c.buildable) return readyTag(w.c).sentence;
+    if (!w.missing.length) return w.how;
     return null;
   };
   const liveFor = (era: string) => (open[era]?.length ?? 0) + (open.Omnia?.length ?? 0);
@@ -185,7 +197,7 @@
   };
 </script>
 
-<!-- The band only once something is starred: four zeros say nothing. -->
+<!-- The band only once something is starred and an inventory was read: four zeros say nothing. -->
 {#snippet band()}
   <Stat label="Wished for" note="Star anything in Foundry, Mastery or its details"><Count value={staying.length} /></Stat>
   <Stat label="Parts missing" tone="dim" note="Across everything you starred"><Count value={missingCount} /></Stat>
@@ -196,7 +208,9 @@
 {#snippet codex()}<CodexRings {rings} {marks} jumps onpick={pickRing} all={{ onpick: () => (items.length ? jump(null) : go?.("foundry?show=todo")), action: items.length ? "Click to go to the first thing you starred" : "Nothing starred yet: click to pick from everything you haven't mastered, on Foundry" }} action={(r) => (marks[r.group] ? `Click to go to the first one you starred` : `Nothing starred here: click to pick from the ${r.label.toLowerCase()} you haven't mastered, on Foundry`)} line={items.length ? nextLine : "Click a category to pick from what you haven't mastered in it, on Foundry"} />{/snippet}
 
 <div class="page"><div class="page-inner">
-  <PageHead title="Wishlist" help={{ band: "wishlist.band", hero: "wishlist.codex" }} brief="What you starred, and how to get each part." blurb="What you've starred, and the quickest way to each missing part: a relic you hold, where to farm one, or what it costs." band={items.length ? band : undefined} hero={codex} />
+  <PageHead title="Wishlist" help={{ band: "wishlist.band", hero: "wishlist.codex" }} brief="What you starred, and how to get each part." blurb="What you've starred, and the quickest way to each missing part: a relic you hold, where to farm one, or what it costs." band={items.length && !why ? band : undefined} hero={codex} />
+  <!-- Something starred, nothing read: its parts all count as missing, so the band is held back and this says why. -->
+  {#if why && items.length}<EmptyNote {why} />{/if}
 
   <div class="bar">
     <input list="wish-names" placeholder="Add something to your wishlist…" bind:value={adding} onfocus={() => (namesWanted = true)} onkeydown={(e) => e.key === "Enter" && add()} aria-label="Item to add" />
@@ -239,7 +253,7 @@
         {:else}
         {@const next = nextStep(w)}
         <div class="reveal" transition:reveal><div>
-        <article class="wish" class:done={!w.missing.length && !next} class:new={added === w.c.unique} data-unique={w.c.unique} data-groups={w.c.groups.join(" ")}>
+        <article class="wish" class:done={w.c.mastered} class:new={added === w.c.unique} data-unique={w.c.unique} data-groups={w.c.groups.join(" ")}>
           <div class="who">
             <button class="art" onclick={() => details.open(w.c.unique)} aria-label="{w.c.name}: details" use:info={w.c.name}><Art file={w.c.image} size={96} fallback="foundry" /></button>
             <div class="wt">
@@ -250,14 +264,14 @@
               <div class="sum">
                 {#if w.c.mastered}<span class="tag good">✓ Mastered</span><button class="link quiet" title="You've mastered it: take it off your wishlist" onclick={() => remove(w.c.unique)}>Done: remove it</button>
                 {:else if w.c.step === "level"}<span class="tag mastery" title={w.c.stepHow}>{w.c.stepTag}</span>
-                {:else if w.c.step}<span class="tag ok" title={w.c.stepHow}>{w.c.stepTag}</span>
+                {:else if w.c.step}<span class="tag" class:ok={w.c.step !== "claim"} title={w.c.stepHow}>{w.c.stepTag}</span>
                 {:else if w.c.owned}<span class="tag mastery">Owned · level it</span>
                 {:else if w.c.building}<span class="tag">Building</span>
-                {:else if !w.missing.length}<span class="tag ok" title="Every part in hand: build it in your foundry">Can build now</span>
+                {:else if w.c.buildable}{@const t = readyTag(w.c)}<span class="tag {t.tone}" title={t.title}>{t.label}</span>
                 {:else}
                   {#if w.odds != null && w.odds > 0}<span class="odds" title="Chance your relics give every missing part if you crack each of them once">{pct(w.odds)} <span class="dim small">from your relics</span></span>
                   {:else if uncovered(w)}<span class="dim small">{uncovered(w) === w.missing.length ? "None of the missing parts are in your relics" : `${uncovered(w)} of ${w.missing.length} missing parts aren't in your relics`}</span>{/if}
-                  {#if w.buyCost != null}<span class="buy"><span class="dim small">{w.odds ? "or buy for" : "Buy what's missing for"}</span><P v={w.buyCost} /></span>{/if}
+                  {#if w.buyCost != null}<span class="buy" title="Buying every missing part, each at its daily price. {DAILY_PRICE}"><span class="dim small">{w.odds ? "or buy for" : "Buy what's missing for"}</span><P v={w.buyCost} /></span>{/if}
                 {/if}
               </div>
             </div>
@@ -296,11 +310,12 @@
                       {:else if p.drops.length}
                         <div class="farm">{#each p.drops as d, i (i)}<span class="small">{placeName(d.location)} <span class="dim">· {Math.round(d.chance * 100) / 100}%</span></span>{/each}</div>
                       {:else if p.how}<span class="small" title={p.how}>{p.how}</span>
+                      {:else if p.sellers.length}<span class="small" title="No mission drops a relic for it, but {p.sellers.join(' and ')} sells one">Relic from {p.sellers.join(" and ")}</span>
                       {:else if p.resurgence}<span class="tag ok">Varzia has it</span>
                       {:else if p.vaulted}<span class="dim small">Vaulted</span>
                       {:else}<span class="dim small">–</span>{/if}
                     </td>
-                    <td class="r"><span class="buycell"><P v={p.price == null ? null : Math.round(p.price)} /><button class="link buyo" title="Post a buy order on warframe.market for {p.name}: sellers whisper you" onclick={() => mkt.startBuy(p.name, { quantity: Math.max(1, p.required - p.have), known: p.price })}>Buy order</button></span></td>
+                    <td class="r"><span class="buycell"><span title={p.price == null ? undefined : dailyPriceTitle(model, p.name)}><P v={p.price == null ? null : Math.round(p.price)} /></span><button class="link buyo" title="Open the buy order form for {p.name}: nothing is posted until you confirm" onclick={() => mkt.startBuy(p.name, { quantity: Math.max(1, p.required - p.have), known: p.price })}>Buy order</button></span></td>
                   </tr>
                 {/each}
               </tbody>

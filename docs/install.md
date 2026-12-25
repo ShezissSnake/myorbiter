@@ -29,16 +29,23 @@ the Steam button.
 `myorbiter_<version>_x64-setup.exe`. It installs for your user only, so no administrator is needed.
 It isn't signed, so SmartScreen warns the first time: *More info → Run anyway*.
 
+An antivirus may also remove `tennoscope\tennoscope.exe`, the TennoScope that comes inside MyOrbiter
+(it is in the `tennoscope` folder beside `myorbiter.exe`), because it is unsigned and reads another
+program's memory. MyOrbiter then says the copy is missing and names its path. Restore it from the
+antivirus's quarantine (in Windows Security: *Virus & threat protection → Protection history*,
+the item, *Restore*) or allow it; or run the installer again once it is
+allowed. A copy restored while MyOrbiter runs is found within seconds, without reopening it.
+
 Known cosmetic: the installer, the Start menu and Settings → Apps show the name in lower case,
 `myorbiter`. Windows takes it from the package name, which stays lower case for the Linux packages;
 the window itself says MyOrbiter.
 
 ### macOS
 
-There is no macOS download: the release pipeline builds for Linux and Windows only. MyOrbiter can be
-built on a Mac from source (`docs/development.md`). Such a build isn't notarised: copied to another
-Mac, it's refused the first time it opens, and *System Settings → Privacy & Security → Open Anyway*
-lets it run.
+There is no macOS download: the release pipeline builds for Linux and Windows only. MyOrbiter may
+build on a Mac from source, but nothing builds or tests it there, and there are no instructions for
+it. Such a build isn't notarised: copied to another Mac, it's refused the first time it opens, and
+*System Settings → Privacy & Security → Open Anyway* lets it run.
 TennoScope doesn't run on macOS, so a Mac has no inventory. Your warframe.market listings and
 sales, fissures, Baro and Varzia, the world's clocks and the riven finder work; the collection pages
 stay empty. A macOS build never updates itself.
@@ -48,8 +55,8 @@ stay empty. A macOS build never updates itself.
 Use the same download on a PC and pick your platform in Settings → *Platform* (signing in to
 warframe.market sets it from your account). MyOrbiter then reads and lists on that platform's market.
 It can't read a game running on a console, so it shows only what works without it: Home (your
-market, fissures, the world's clocks, what's worth doing today, Baro), Orders (list anything, keep
-your listings at the market price, Sold when you sell one), Sales and the riven finder.
+market, fissures, the world's clocks, what's worth doing today, Baro), Orders (list anything, reprice
+your listings to the market price, Sold when you sell one), Sales and the riven finder.
 It doesn't know what you own or when a trade goes through, so it can't list things or mark them
 sold by itself. The collection pages are PC only, and MyOrbiter doesn't start TennoScope.
 
@@ -58,8 +65,9 @@ sold by itself. The collection pages are PC only, and MyOrbiter doesn't start Te
 Every release lists the SHA-256 of each of its files in `SHA256SUMS`, beside them. The README shows
 the check on Linux and Windows; on macOS it's `shasum -a 256 --check --ignore-missing SHA256SUMS`.
 
-The files are also in the project's package registry, at the addresses the release links to; the
-release's `SHA256SUMS` covers them all.
+The builds made on GitLab (0.2.100 to 0.2.119) also have their files in the project's package
+registry on gitlab.com, at the addresses their release page links to; each one's `SHA256SUMS` covers
+them all. Builds made since (from 0.2.120) are on GitHub's *Releases* only.
 
 ## If the window stays blank (Linux)
 
@@ -90,9 +98,10 @@ On the first start MyOrbiter walks you through what TennoScope needs, once, and 
 TennoScope should read your inventory: **Full mode**, off unless you turn it on (*Read my inventory
 (Full mode)* there, in the TennoScope panel or in Settings). Full mode reads Warframe's memory to
 fetch your inventory. Digital Extremes publishes no list of allowed or forbidden third-party
-programs and leaves using them at your own risk: Full mode could put your account at risk. MyOrbiter
-only reads, and only sends your login session to Digital Extremes and the names of reward items
-read from the screen to warframe.market, for their prices. ([Digital Extremes' forum
+programs and leaves using them at your own risk: Full mode could put your account at risk. Nothing
+is written to the game's memory; the login session found there goes to Digital Extremes, for your
+inventory. Everything MyOrbiter and TennoScope read and send is listed on the page What MyOrbiter
+reads and sends. ([That page](privacy.md); [Digital Extremes' forum
 post](https://forums.warframe.com/topic/1383123/).)
 
 Without Full mode, TennoScope reads only the game's log and the reward screen (Overlay mode), and
@@ -116,7 +125,9 @@ files; it is never rebuilt.
 How each kind updates:
 
 - The Linux AppImage replaces its own file. It needs a folder you can write to; MyOrbiter says so if
-  it can't.
+  it can't. If the app no longer starts after an update was interrupted (a power cut, say), the file
+  may be cut short: download the AppImage again from *Releases* and put it in the old one's place.
+  Your settings are kept elsewhere and stay.
 - The Windows installer runs by itself (passive mode) and restarts MyOrbiter.
 - The `.deb`, a `.rpm` (only from a build of your own) and a macOS build are not updated by
   MyOrbiter: install a newer one by hand.
@@ -128,11 +139,17 @@ matches the key it was built with.
 
 The first install is by hand, like any first install: download the AppImage or the setup.exe of a
 build on the channel you want from *Releases*, then pick the channel in Settings → *Updates*. From
-then on it updates itself. A build made on your own computer is version 0.1.0 and never updates
-itself. A copy of a build made before the project's time on GitLab (builds below 100) looks for
-updates at an older address that isn't offered current builds: install a current build by hand
-once. Builds made on GitLab (from 0.2.100) ask GitLab, whose channels keep offering the last build
-made there; that build asks GitHub first, so a copy on it follows GitHub's builds from then on.
+then on it updates itself. A build made on your own computer is version 0.1.0 and is offered the
+channel's update like any older build (one given another version counts as a published build of
+that version, so one above every channel's build finds no channel with it and reads *Couldn't
+check* until you pick a channel): its AppImage and its Windows
+installer check, and installing the update replaces your build with the published one (an
+AppImage in a folder MyOrbiter can't write to is only told of it). A development build
+(`npm run tauri dev`), the .deb and .rpm, and a build run straight from its folder don't check. A
+copy of a build made before the project's time on GitLab (builds below 100) looks for updates at an
+older address that isn't offered current builds: install a current build by hand once. Builds
+made on GitLab (from 0.2.100) ask GitLab, whose channels keep offering the last build made there;
+that build asks GitHub first, so a copy on it follows GitHub's builds from then on.
 
 ### From orbiter to MyOrbiter
 

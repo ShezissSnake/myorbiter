@@ -1,7 +1,8 @@
 // backend.ts: saving before quitting, an unreachable worldstate, and loading the bundle in two parts.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { assembleBundle, bundleLoader, defaultSettings, flushSettings, loadLive, loadSettings, quit, saveSettings } from "../src/lib/backend";
+import { readdirSync, readFileSync } from "node:fs";
+import { assembleBundle, bundleLoader, defaultSettings, flushSettings, loadLive, loadSettings, quit, saveSettings, whenQuitting } from "../src/lib/backend";
 import type { CatalogPart, CollectionPart } from "../src/lib/core/types";
 
 test("quitting saves a change made in the last 300 ms", async () => {
@@ -18,6 +19,36 @@ test("quitting saves a change made in the last 300 ms", async () => {
   assert.equal(built, 1, "put together once for the burst");
   await flushSettings();
   assert.equal(built, 1, "nothing left to save");
+});
+
+test("one waiting removal that fails at quit stops neither the others, the save nor the quit", async () => {
+  const stored: Record<string, string> = {};
+  (globalThis as { localStorage?: unknown }).localStorage = { setItem: (k: string, v: string) => (stored[k] = v) };
+  const s = defaultSettings();
+  s.tab = "stats";
+  saveSettings(() => s);
+  let made = 0;
+  const said: unknown[][] = [];
+  const realError = console.error;
+  console.error = (...args: unknown[]) => void said.push(args);
+  const stops = [
+    whenQuitting(() => {
+      throw new Error("example failure");
+    }),
+    whenQuitting(() => void made++),
+  ];
+  try {
+    await quit();
+  } finally {
+    console.error = realError;
+    for (const stop of stops) stop();
+  }
+  assert.equal(made, 1, "the other waiting removal is made");
+  assert.equal(JSON.parse(stored["orbiter-settings"]).tab, "stats", "and the settings saved");
+  // Told by what it says: anything else on the console meanwhile, such as a warning Node raises
+  // itself (it goes out through console.error), isn't a line of this failure.
+  const ofTheFailure = said.filter((a) => a.some((x) => x instanceof Error && x.message === "example failure"));
+  assert.equal(ofTheFailure.length, 1, `the failure is said once in the log: ${JSON.stringify(said.map((a) => a.map(String)))}`);
 });
 
 test("an unreachable worldstate is an error, so the last one read stays on screen", async () => {
@@ -175,6 +206,102 @@ test("only Discord webhook addresses are posted to", async () => {
   assert.ok(!isDiscordWebhook("https://discord.com.evil.example/api/webhooks/1/x"));
   assert.ok(!isDiscordWebhook("http://discord.com/api/webhooks/1/x"));
   assert.ok(!isDiscordWebhook("https://discord.com/api/webhooks/1/x?wait=true"));
+});
+
+test("the Discord field removes the kept address only when emptied, and asks about a webhook only when left", async () => {
+  const { discordFieldAction } = await import("../src/lib/backend");
+  const hook = "https://discord.com/api/webhooks/1234567890/AbC_dEf-123";
+  for (const event of ["input", "change", "blur"] as const) {
+    assert.equal(discordFieldAction("", event), "forget", `empty, on ${event}`);
+    assert.equal(discordFieldAction("   ", event), "forget", `blank, on ${event}`);
+    assert.equal(discordFieldAction("https://discord.com/api/webhooks/", event), "none", `half an address, on ${event}`);
+    assert.equal(discordFieldAction("not an address", event), "none", `not an address, on ${event}`);
+    assert.equal(discordFieldAction("https://evil.example/api/webhooks/1/x", event), "none", `another site, on ${event}`);
+  }
+  assert.equal(discordFieldAction(hook, "change"), "confirm", "a webhook is asked about when the field changes");
+  assert.equal(discordFieldAction(hook, "blur"), "confirm", "and when the field is left, changed or not");
+  assert.equal(discordFieldAction(hook, "input"), "none", "but not while it is typed or pasted");
+});
+
+test("a yes that comes back after the Discord field was emptied is undone, for every caller", async () => {
+  const { discordAsk } = await import("../src/lib/backend");
+  const hook = "https://discord.com/api/webhooks/1234567890/AbC_dEf-123";
+  const run = async (answer: boolean, fieldThen: string) => {
+    const forgot: string[] = [];
+    const io = { confirm: async () => answer, forget: async (f: string) => void forgot.push(f) };
+    return { result: await discordAsk(hook, () => fieldThen, io), forgot };
+  };
+  assert.deepEqual(await run(true, hook), { result: "yes", forgot: [] }, "a yes with the address still there");
+  assert.deepEqual(await run(true, "https://discord.com/api/webhooks/2/other"), { result: "yes", forgot: [] }, "another address there: not emptied");
+  assert.deepEqual(await run(true, ""), { result: "emptied", forgot: [""] }, "a yes after the field was emptied is removed again");
+  assert.deepEqual(await run(true, "  "), { result: "emptied", forgot: ["  "] }, "blank counts as emptied");
+  assert.deepEqual(await run(false, ""), { result: "no", forgot: [] }, "a no removes nothing");
+  // The field is read when the answer comes back, not when the question goes.
+  let field = hook;
+  const forgot: string[] = [];
+  const result = await discordAsk(hook, () => field, { confirm: async () => ((field = ""), true), forget: async (f) => void forgot.push(f) });
+  assert.deepEqual({ result, forgot }, { result: "emptied", forgot: [""] });
+});
+
+test("at start, with no Discord address saved, the confirmed address's file is removed; with one, it is asked about", async () => {
+  const { discordAtStart } = await import("../src/lib/backend");
+  const hook = "https://discord.com/api/webhooks/1234567890/AbC_dEf-123";
+  const run = async (field: string, readWhole: boolean) => {
+    const asked: string[] = [];
+    const forgot: string[] = [];
+    const io = { confirm: async (u: string) => (asked.push(u), true), forget: async (f: string) => void forgot.push(f) };
+    return { result: await discordAtStart(() => field, readWhole, io), asked, forgot };
+  };
+  // None saved: the file goes, given the saved (empty) value, so the app refuses anything else.
+  assert.deepEqual(await run("", true), { result: "forgot", asked: [], forgot: [""] }, "no address saved");
+  assert.deepEqual(await run("  ", true), { result: "forgot", asked: [], forgot: ["  "] }, "a blank one is none, as in the field");
+  // One saved: asked about as before, and nothing removed.
+  assert.deepEqual(await run(hook, true), { result: "asked", asked: [hook], forgot: [] }, "an address saved");
+  assert.deepEqual(await run("not an address", true), { result: "asked", asked: ["not an address"], forgot: [] }, "anything in the field keeps the file");
+  // Settings not read whole (unreadable, damaged): not "none saved", so nothing at all.
+  assert.deepEqual(await run("", false), { result: "none", asked: [], forgot: [] }, "settings not read whole");
+  assert.deepEqual(await run(hook, false), { result: "none", asked: [], forgot: [] });
+  // A failure to remove reaches the caller as a rejection, which the start drops.
+  await assert.rejects(discordAtStart(() => "", true, { confirm: async () => true, forget: async () => { throw new Error("couldn't remove the Discord address: denied"); } }));
+  // Outside the app (the browser preview, the demo): no call that needs it, so nothing fails.
+  assert.equal(await discordAtStart(() => "", true), "forgot");
+  assert.equal(await discordAtStart(() => hook, true), "asked");
+});
+
+test("settings are read whole when they are a settings object or there are none, and only then", async () => {
+  const { loadSettings, settingsReadWhole } = await import("../src/lib/backend");
+  const cases: [() => string | null, boolean, string][] = [
+    [() => JSON.stringify({ notifyOptions: { discord: { url: "" } } }), true, "a settings object"],
+    [() => JSON.stringify({}), true, "an empty one"],
+    [() => null, true, "none at all: a new install"],
+    [() => "{damaged", false, "damaged"],
+    [() => JSON.stringify(42), false, "not a settings object"],
+    [() => JSON.stringify(["x"]), false, "a list"],
+    [() => { throw new Error("denied"); }, false, "couldn't be read"],
+  ];
+  for (const [getItem, whole, what] of cases) {
+    (globalThis as { localStorage?: unknown }).localStorage = { getItem };
+    const s = await loadSettings();
+    assert.equal(settingsReadWhole(), whole, what);
+    if (!whole) assert.equal(s.notifyOptions.discord.url, "", `${what}: the defaults, which say nothing of an address`);
+  }
+});
+
+test("the start removes the Discord file only once the settings are read, and nothing else removes it", () => {
+  const app = readFileSync(new URL("../src/App.svelte", import.meta.url), "utf8");
+  const read = app.indexOf("settings = await loadSettings();");
+  const ready = app.indexOf("settingsReady = true;", read);
+  const call = app.indexOf("void discordAtStart(() => settings.notifyOptions.discord.url, settingsReadWhole()).catch(() => {});");
+  assert.ok(read > 0 && ready > read && call > ready, "called once the settings are read and ready");
+  assert.equal(app.split("discordAtStart(").length - 1, 1, "called once");
+  // The app's removal is reached through discordForget alone: the field (Settings, Notifications:
+  // NoticeChoices), a yes after it was emptied (discordAsk) and the start (discordAtStart).
+  const src = new URL("../src/", import.meta.url);
+  const files = readdirSync(src, { recursive: true, encoding: "utf8" }).filter((f) => /\.(ts|svelte)$/.test(f)).map((f) => f.replaceAll("\\", "/"));
+  const invoking = files.filter((f) => readFileSync(new URL(f, src), "utf8").includes('"discord_forget"'));
+  assert.deepEqual(invoking, ["lib/backend.ts"]);
+  const callers = files.filter((f) => /\bdiscordForget\(/.test(readFileSync(new URL(f, src), "utf8"))).sort();
+  assert.deepEqual(callers, ["lib/NoticeChoices.svelte", "lib/backend.ts"]);
 });
 
 test("a kept worldstate part whose end has passed isn't kept", async () => {
@@ -341,4 +468,52 @@ test("minimum prices: saved with the relic minimum an older build reads", async 
   assert.equal(JSON.parse(JSON.stringify(lightSettings(s))).market.minRelicPrice, 12, "no Relics minimum: the global one");
   s.market.minByCategory = { relics: 5 };
   assert.equal(JSON.parse(JSON.stringify(lightSettings(s))).market.minRelicPrice, 5);
+});
+
+test("Baro's and Varzia's stock: an odd entry is left out and a value that isn't a list reads as none, read or kept, so the collection still builds", async () => {
+  const { restoreLive } = await import("../src/lib/backend");
+  const { buildModel } = await import("../src/lib/core/model");
+  const { baroStock } = await import("../src/lib/core/traders");
+  const bundle = { observed_at: 1, inventory: [], catalog: [], relics: [], prices: { prices: {}, trade_rate: {} } } as never;
+  const now = Date.parse("2026-11-01T12:00:00Z");
+  const at = (min: number) => new Date(now + min * 60_000).toISOString();
+  const item = { uniqueName: "/Lotus/StoreItems/Example/Item", item: "Example Item", ducats: 100, credits: 1000 };
+  const builds = (live: unknown) => {
+    const m = buildModel(bundle, live as never);
+    baroStock(m);
+    return m;
+  };
+  // The collection itself, handed one: it builds, with nothing of it in resurgence.
+  for (const resurgence of [[null], [null, { uniqueName: 5 }, item]]) {
+    assert.doesNotThrow(() => buildModel(bundle, { fissures: null, resurgence, resurgenceExpiry: null } as never), JSON.stringify(resurgence));
+  }
+  // A read: the service's answer, as fetch gives it (stood in for here; nothing is asked of any host).
+  const answer = (vaultTrader: unknown, voidTrader: unknown) => async (url: string | URL) => {
+    const name = /\/pc\/([^?]+)/.exec(String(url))?.[1];
+    const body = name === "vaultTrader" ? vaultTrader : name === "voidTrader" ? voidTrader : null;
+    return new Response(JSON.stringify(body), { status: 200, headers: { "Content-Type": "application/json" } });
+  };
+  const realFetch = globalThis.fetch;
+  try {
+    globalThis.fetch = answer({ inventory: [null, { uniqueName: 5 }, item, "x"], expiry: at(600) }, { activation: at(-60), expiry: at(600), location: "Relay", inventory: [item, null, { item: "no path" }] }) as typeof fetch;
+    const live = await loadLive();
+    assert.deepEqual(live.resurgence, [item]);
+    assert.deepEqual(live.baro?.inventory, [item]);
+    assert.doesNotThrow(() => builds(live));
+    globalThis.fetch = answer({ inventory: { a: item }, expiry: at(600) }, { activation: at(-60), expiry: at(600), location: "Relay", inventory: "x" }) as typeof fetch;
+    const other = await loadLive();
+    assert.equal(other.resurgence, null);
+    assert.equal(other.baro?.inventory, undefined);
+    assert.doesNotThrow(() => builds(other));
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+  // A kept copy that holds one (saved by an earlier build): the next start builds from it.
+  for (const [resurgence, inventory] of [[[null, item], [item, null]], [{ a: 1 }, 7]] as const) {
+    const kept = restoreLive({ at: now, live: { fissures: [], resurgence, resurgenceExpiry: at(600), baro: { activation: at(-60), expiry: at(600), location: "Relay", inventory } } }, now + 60_000)!;
+    assert.ok(kept, "the copy is still used");
+    assert.ok(kept.live.resurgence === null || kept.live.resurgence.every((x) => typeof x?.uniqueName === "string"), JSON.stringify(kept.live.resurgence));
+    assert.ok(kept.live.baro?.inventory === undefined || kept.live.baro.inventory.every((x) => typeof x?.uniqueName === "string"), JSON.stringify(kept.live.baro?.inventory));
+    assert.doesNotThrow(() => builds(kept.live), JSON.stringify(resurgence));
+  }
 });

@@ -1,6 +1,7 @@
 // Bookkeeping for a session that stays open for hours: how long to wait after failures, how the
 // remembered lists stay bounded, and which hand-logged sale a trade from the game log stands for.
 import type { Sale, ValuePoint } from "../backend";
+import { copiesInCommon, mayBeSale, sameVariant, type TradedLine } from "./sameSale";
 
 /** `base`, doubled for each failure in a row (up to 2^6 times), never more than `cap`. */
 export const backoff = (base: number, failures: number, cap: number) => Math.min(cap, base * 2 ** Math.min(Math.max(0, failures), 6));
@@ -43,24 +44,40 @@ export function thinHistory(points: ValuePoint[], now = Date.now(), fullDays = 3
 export const SAME_SALE_MS = 10 * 60_000;
 
 /**
- * The sale you logged yourself (not from a trade) that this trade's sale already counts, or -1.
- * A hand-logged sale stands for one trade only: once a trade claims it (its `trade` is set), a
- * second sale of the same item minutes later is a sale of its own.
+ * The sale you logged yourself (not from a trade) that this trade's line already counts, or null:
+ * the nearest one of the same item at the same rank within ten minutes (mayBeSale), and how
+ * many of the line's copies it stands for (copiesInCommon). A relic's sale of another refinement
+ * than the line names is another sale; one of the very refinement goes before one that has none. A hand-logged sale stands for one
+ * trade only: once a trade claims it (its `trade` is set), a second sale of the same item minutes
+ * later is a sale of its own.
  */
-export function handLoggedSale(sales: Sale[], item: string, at: number): number {
-  return sales.findIndex((x) => x.trade == null && x.item === item && Math.abs(x.at - at) < SAME_SALE_MS);
+export function handLoggedSale(sales: Sale[], line: TradedLine & { count: number }, at: number): { index: number; copies: number } | null {
+  let best = -1;
+  for (let i = 0; i < sales.length; i++) {
+    const x = sales[i];
+    if (x.trade != null || !mayBeSale(x, line) || Math.abs(x.at - at) >= SAME_SALE_MS) continue;
+    const surer = best < 0 ? 1 : Number(sameVariant(x, line)) - Number(sameVariant(sales[best], line));
+    if (surer > 0 || (surer === 0 && Math.abs(x.at - at) < Math.abs(sales[best].at - at))) best = i;
+  }
+  return best < 0 ? null : { index: best, copies: copiesInCommon(sales[best], line) };
 }
 
 /** TennoScope's reason for not starting, and what to do about it where that's known. */
 export function failureWords(message: string, retryIn: number): string {
   const wait = retryIn > 0 ? ` MyOrbiter tries again in ${Math.max(1, Math.round(retryIn / 60_000))} min.` : "";
   if (/schema version \d+ is not supported/.test(message))
-    return `TennoScope stops as it starts: it's older than the TennoScope that last opened your data ("${message}"). Update the TennoScope MyOrbiter starts (Settings → TennoScope; with your own build, rebuild it as tennoscope/ORBITER.md says).${wait}`;
+    return `TennoScope stops as it starts: it's older than the TennoScope that last opened your data ("${message}"). Update MyOrbiter, which brings the TennoScope inside it (Settings, Updates); with a program you chose in Settings, TennoScope, update that one (your own build: rebuild it as tennoscope/ORBITER.md says).${wait}`;
   return `TennoScope stops as it starts. Its log says: "${message}".${wait}`;
 }
 
-/** TennoScope ended `tries` times in a row soon after starting: MyOrbiter stopped starting it. */
-export function gaveUpWords(tries: number, message: string | null): string {
+/**
+ * TennoScope failed to start or ended soon after starting `tries` times in a row: MyOrbiter stopped
+ * starting it. `startError`: the last of those was a start that never began (an antivirus blocking
+ * the file, a wrong permission), in the system's words; TennoScope's own log has nothing then.
+ */
+export function gaveUpWords(tries: number, message: string | null, startError: string | null = null): string {
+  const again = "Press Start TennoScope in the TennoScope panel to try again.";
+  if (startError) return `TennoScope failed to start or stopped soon after starting ${tries} times in a row, so MyOrbiter has stopped starting it. The last start failed: "${startError}". If an antivirus blocks it, allow it there. ${again}`;
   const why = message ? ` Its log says: "${message}".` : "";
-  return `TennoScope stopped ${tries} times in a row soon after it started, so MyOrbiter has stopped starting it.${why} Press Start in Settings, TennoScope to try again.`;
+  return `TennoScope stopped ${tries} times in a row soon after it started, so MyOrbiter has stopped starting it.${why} ${again}`;
 }

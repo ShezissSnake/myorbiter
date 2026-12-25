@@ -1,11 +1,15 @@
 <script lang="ts">
+  import { mkt } from "../marketStore.svelte";
+  import { noInventoryRead } from "../core/listGuard";
+  import { emptyText, fullModeOff } from "../core/fullModeOff";
+  import { nextStep } from "../nextStep.svelte";
   import { arrive, fresh } from "../motion";
   import Count from "../ui/Count.svelte";
   import PTick from "../ui/PTick.svelte";
   import Fold from "../ui/Fold.svelte";
   import Tabs from "../ui/Tabs.svelte";
   import type { Model } from "../core/model";
-  import { crackRows, filterGaps, radiantRows, type CrackRow, type RadiantMetric, type RadiantRow, type SetGap } from "../core/advice";
+  import { crackRows, filterGaps, radiantRows, spendTraces, unknownWorthText, type CrackRow, type RadiantMetric, type RadiantRow, type SetGap } from "../core/advice";
   import type { AdviceSettings } from "../backend";
   import Table from "../ui/Table.svelte";
   import HelpMark from "../ui/HelpMark.svelte";
@@ -17,11 +21,11 @@
   import Avail from "../ui/Avail.svelte";
   import Seg from "../ui/Seg.svelte";
   import Chip from "../ui/Chip.svelte";
-  import { eraTint, matches, type Column } from "../ui/table";
+  import { eraTint, matchesNames, nameSet, type Column } from "../ui/table";
   import Owned from "../ui/Owned.svelte";
   import { info } from "../hover.svelte";
   import { details } from "../details.svelte";
-  import { openEras, wishlistRelics } from "../core/wishlist";
+  import { noFissureTitle, openEras, wishlistRelics } from "../core/wishlist";
   import type { Fissure } from "../core/types";
   import RelicPlate from "../ui/RelicPlate.svelte";
   import { keepWhile, shownPage, whenIdle, whileShown } from "../pane.svelte";
@@ -32,11 +36,19 @@
   // fissures: the live ones, so a relic you can crack right now says so.
   // wishlist: what you starred; relics you hold for it are marked, and can be the only ones shown.
   let { model, settings = $bindable(), mode = $bindable("sets"), fissures = null, wishlist = [], masteryRank = null }: { model: Model; settings: AdviceSettings; mode?: "sets" | "radiant"; fissures?: Fissure[] | null; wishlist?: string[]; masteryRank?: number | null } = $props();
+  /** Full mode is off and nothing was read: the empty texts say so instead of "press Sync". */
+  const offFull = $derived(fullModeOff(mkt.fullMode, noInventoryRead(model)));
+  /** Why there is nothing to show, and the one step (core/emptyWhy.ts); null once an inventory was read. */
+  const why = $derived(nextStep.why("planner", model));
   const forWish = $derived.by(whileShown("planner", () => wishlistRelics(model, wishlist)));
   let wishOnly = $state(false);
+  // Its chip shows only while a relic of yours is for the wishlist: once none is, the filter goes off with it.
+  $effect(() => {
+    if (wishOnly && !forWish.size) wishOnly = false;
+  });
   const wishTitle = (base: string) => `For your wishlist: ${(forWish.get(base) ?? []).map((x) => x.part).join(", ")}`;
   let openOnly = $state(false);
-  /** Buying a near-complete set's missing parts at the daily median; null when one has no price. */
+  /** Buying a near-complete set's missing parts at the daily price; null when one has no price. */
   const buyCost = (g: SetGap) => g.missing.reduce<number | null>((n, x) => { const p = model.price(x.name); return n == null || p == null ? null : n + p * x.count; }, 0);
   // A fissure of the relic's own era open right now (Omnia ones take any relic, but one is nearly
   // always open, which would mark every relic).
@@ -55,19 +67,24 @@
   let sortSets = $state({ key: "value", desc: true });
   let sortRad = $state({ key: "gain", desc: true });
 
+  /** One decimal, or nothing when the figure isn't known. */
+  const tenth = (v: number | null) => (v == null ? null : Math.round(v * 10) / 10);
   /** "Intact ×18: 38.0%, 4.3p · Radiant ×1: 70.0%, 7.9p (solo)" */
-  const refinementLine = (r: CrackRow) => `${r.perRefinement.map((x) => `${x.refinement} ×${x.copies}: ${(x.chance * 100).toFixed(1)}%, ${Math.round(x.value * 10) / 10}p`).join(" · ")} (${settings.squad > 1 ? "radshare, best of four" : "solo"}; the figure is the average over your copies)`;
+  const refinementLine = (r: CrackRow) => `${r.perRefinement.map((x) => `${x.refinement} ×${x.copies}: ${(x.chance * 100).toFixed(1)}%, ${x.value == null ? "worth not known" : `${x.unknown.length ? "at least " : ""}${tenth(x.value)}p`}`).join(" · ")} (${settings.squad > 1 ? "radshare, best of four" : "solo"}; the figure is the average over your copies)${unknownWorthText(r)}`;
   const traces = $derived((model.inventoryByBase.get("/Lotus/Types/Items/MiscItems/VoidTearDrop") ?? []).reduce((n, r) => n + r.quantity, 0));
 
   // ------------------------------------------------ crack for sets
   const plan = $derived.by(whileShown("planner", () => crackRows(model, settings.maxMissing, settings.squad)));
-  const crack = $derived(plan.relics.filter((r) => (!vaultedOnly || r.vaulted) && (!openOnly || isOpen(r.base)) && (!wishOnly || forWish.has(r.base)) && matches(q, r.base, ...r.hits.map((h) => h.reward))));
+  /** Every part a relic here can give: typing one whole name finds that part, not longer names containing its words. */
+  const itemNames = $derived(nameSet(plan.relics.flatMap((r) => r.hits.map((h) => h.reward))));
+  const crack = $derived(plan.relics.filter((r) => (!vaultedOnly || r.kind === "vaulted") && (!openOnly || isOpen(r.base)) && (!wishOnly || forWish.has(r.base)) && matchesNames(q, [r.base, ...r.hits.map((h) => h.reward)], itemNames)));
   /** The gap lists show a few at first: the table above them is the plan. */
   const GAPS_SHOWN = 10;
   let open = $state<Record<string, boolean>>({});
-  // The stats and the lists below follow the table's filters.
+  // The set stats and the lists below follow the search and "Vaulted only"; the wishlist and fissure
+  // filters narrow the relics only (a set has neither), so the set notes don't count them.
   const filtered = $derived(vaultedOnly || !!q.trim());
-  const gaps = $derived.by(whileShown("planner", () => filterGaps(model, plan, vaultedOnly, (...fields) => matches(q, ...fields))));
+  const gaps = $derived.by(whileShown("planner", () => filterGaps(model, plan, vaultedOnly, (...fields) => matchesNames(q, fields, itemNames))));
   const lastParts = $derived(gaps.filter((g) => g.missingCount === 1));
   const uncovered = $derived(gaps.filter((g) => g.relicsOwned === 0));
   /** Any filter on, for the tables' empty line: Clear puts them all back. */
@@ -86,7 +103,7 @@
     { key: "owned", label: "You have", value: (r) => Object.values(r.owned).reduce((a, b) => a + b, 0), cell: ownedCell, align: "right" },
     { key: "vault", label: "Vault", spare: true, value: (r) => (r.vaulted ? 1 : 0), cell: vaultCell, align: "center", title: "Vaulted: no new copies drop" },
     { key: "chance", label: "Part chance", value: (r) => r.chance, cell: chanceCell, align: "right", title: "Chance one crack gives a part a near-complete set is missing: the average over the copies you hold (hover a figure for each refinement), solo or radshare as set on Relics" },
-    { key: "value", label: "Sets\u00a0/\u00a0crack", value: (r) => r.value, cell: valueCell, align: "right", title: "Toward sets, per crack: platinum per crack toward finishing sets, each missing part at what it adds to its set (the set's price over what your other parts already sell for loose), never less than the part's own price. Not the Relics page's plat per crack, which counts every reward at its own price" },
+    { key: "value", label: "Sets\u00a0/\u00a0crack", value: (r) => r.value, cell: valueCell, align: "right", title: "Toward sets, per crack: platinum per crack toward finishing sets, each missing part at what it adds to its set (the set's price over what your other parts already sell for loose), never less than the part's own price (with no set price, the part's own). When a set has a price but a part you hold for it has none, or neither the missing part nor its set has one, what the missing part would add isn't known: ≥ marks a figure that counts only the parts whose worth is known, and a dash means none is. Not the Relics page's plat per crack, which counts every reward at its own price" },
     { key: "finishes", label: "Finishes", value: (r) => finishes(r), cell: finishesCell, align: "right", title: "Sets one of its parts would complete: the last part you're missing" },
     { key: "hits", label: "Parts it can give", value: (r) => r.hits.length, cell: hitsCell, sortable: false, width: "38%", title: "The missing parts it drops; gold, with a ◆: the last part of a set" },
   ];
@@ -95,26 +112,15 @@
   const radiant = $derived.by(
     whileShown("planner", () =>
       radiantRows(model, { squad: settings.squad, metric, platPerDucat: settings.platPerDucat }).filter(
-        (r) => r.refinable > 0 && (!vaultedOnly || r.vaulted) && (!openOnly || isOpen(r.base)) && (!wishOnly || forWish.has(r.base)) && matches(q, r.base, r.rare?.name),
+        (r) => r.refinable > 0 && (!vaultedOnly || r.kind === "vaulted") && (!openOnly || isOpen(r.base)) && (!wishOnly || forWish.has(r.base)) && matchesNames(q, [r.base, r.rare?.name], itemNames),
       ),
     ),
   );
   /** Your traces spent where each one gains the most: how many relics that refines, and what it adds altogether. */
-  const spend = $derived.by(() => {
-    let left = traces;
-    let total = 0;
-    let copies = 0;
-    const options = radiant.flatMap((r) => r.upgrades).filter((u) => u.gain > 0).sort((a, b) => b.gain / b.traces - a.gain / a.traces);
-    for (const u of options) {
-      const n = Math.min(u.count, Math.floor(left / u.traces));
-      if (n <= 0) continue;
-      total += n * u.gain;
-      copies += n;
-      left -= n * u.traces;
-    }
-    return { total, copies };
-  });
-  const unit = (v: number) => (metric === "need" ? `${Math.round(v * 1000) / 10}%` : null);
+  const spend = $derived(spendTraces(radiant, traces));
+  /** Why nothing is refined: too few traces, or nothing that gains (or nothing known to). */
+  const spendNone = $derived(!radiant.length ? (anyFilter ? "No relic to refine matches the filters" : "No relic left to refine") : spend.gaining ? "Not enough traces to refine one" : spend.unknown ? "No gain known: a Prime part here has no price yet" : "Refining gains nothing here");
+  const unit = (v: number | null) => (metric === "need" && v != null ? `${Math.round(v * 1000) / 10}%` : null);
 
   // Both tabs stay drawn once drawn (the other one too, once the page is on screen and idle), the
   // one not chosen hidden: switching is then only showing it. The hidden one keeps its rows until
@@ -138,20 +144,20 @@
   // The squad and ducat rate are shared with Relics: while hidden, these wait for the next visit (lib/pane.svelte.ts).
   const radCols: Column<RadiantRow>[] = $derived.by(whileShown("planner", () => [
     { key: "base", label: "Relic", value: (r) => r.base, defaultDesc: false, cell: radRelicCell },
-    { key: "owned", label: "You have", value: (r) => r.refinable, cell: radOwnedCell, align: "right", title: "Copies you could still refine" },
+    { key: "owned", label: "You have", value: (r) => r.refinable, cell: radOwnedCell, align: "right", title: "Copies you could still refine (radiant ones aren't counted)" },
     { key: "vault", label: "Vault", spare: true, value: (r) => (r.vaulted ? 1 : 0), cell: vaultCell, align: "center", title: "Vaulted: no new copies drop" },
     { key: "rare", label: "Rare reward", value: (r) => r.rare?.price ?? null, cell: rareCell, title: "The rare drop: 2% from an intact relic, 10% from a radiant one" },
     { key: "intact", label: `${metric === "need" ? "Need, intact" : "Avg intact"}${settings.squad > 1 ? " ×4" : ""}`, value: (r) => r.intact, cell: intactCell, align: "right" },
     { key: "radiant", label: `${metric === "need" ? "Need, radiant" : "Avg radiant"}${settings.squad > 1 ? " ×4" : ""}`, value: (r) => r.radiant, cell: radiantCell, align: "right" },
-    { key: "gain", label: "Gain", value: (r) => r.gain, cell: gainCell, align: "right", title: settings.squad > 1 ? "What 100 Void Traces add: the best reward of a 4-person radshare, radiant vs intact" : "What 100 Void Traces add: one crack, radiant vs intact" },
+    { key: "gain", label: "Gain", value: (r) => r.gain, cell: gainCell, align: "right", title: `What refining one copy adds, from the lowest refinement you hold (Intact takes 100 Void Traces, Exceptional 75, Flawless 50; hover a figure for which): ${settings.squad > 1 ? "the best reward of a 4-person radshare" : "one crack"}, radiant vs that` },
   ]));
 </script>
 
-{#snippet relicCell(r: { base: string })}<Named file={model.imageOf(r.base)} name={r.base} tint={eraTint(r.base)}>{#if forWish.has(r.base)}<span class="tag ok" title={wishTitle(r.base)}>wishlist</span>{/if}{#if fissures && !isOpen(r.base)}<span class="closed" title="No {r.base.split(' ')[0]} fissure is open right now: an Omnia one takes it, or wait for the next">no fissure now</span>{/if}</Named>{/snippet}
+{#snippet relicCell(r: { base: string })}<Named file={model.imageOf(r.base)} name={r.base} tint={eraTint(r.base)}>{#if forWish.has(r.base)}<span class="tag ok" title={wishTitle(r.base)}>wishlist</span>{/if}{#if fissures && !isOpen(r.base)}<span class="closed" title={noFissureTitle(r.base.split(" ")[0])}>no fissure now</span>{/if}</Named>{/snippet}
 {#snippet ownedCell(r: CrackRow)}<Owned owned={r.owned} base={r.base} />{/snippet}
-{#snippet vaultCell(r: { vaulted: boolean })}<Avail v={r.vaulted ? "vaulted" : "farmable"} />{/snippet}
+{#snippet vaultCell(r: { kind: string; seller: string | null })}<Avail v={r.kind} seller={r.seller} />{/snippet}
 {#snippet chanceCell(r: CrackRow)}<span class="pct" title={refinementLine(r)}>{(r.chance * 100).toFixed(1)}%</span>{/snippet}
-{#snippet valueCell(r: CrackRow)}<span title={refinementLine(r)}><P v={Math.round(r.value * 10) / 10} tenths /></span>{/snippet}
+{#snippet valueCell(r: CrackRow)}<span class="atleast" title={refinementLine(r)}>{#if r.atLeast}<span class="ge" aria-hidden="true">≥</span><span class="sr">at least </span>{/if}<P v={tenth(r.value)} tenths /></span>{/snippet}
 {#snippet hitsCell(r: CrackRow)}
   <span class="hits">
     {#each r.hits as h (h.reward + h.set)}
@@ -165,13 +171,13 @@
 {#snippet finishesCell(r: CrackRow)}{#if finishes(r)}<b class="fin" title="Sets it can complete">{finishes(r)}</b>{:else}<span class="dim">–</span>{/if}{/snippet}
 
 {#snippet radRelicCell(r: RadiantRow)}{@render relicCell(r)}{/snippet}
-{#snippet radOwnedCell(r: RadiantRow)}<Owned owned={r.owned} base={r.base} />{/snippet}
+{#snippet radOwnedCell(r: RadiantRow)}<Owned owned={{ ...r.owned, Radiant: 0 }} base={r.base} />{/snippet}
 {#snippet rareCell(r: RadiantRow)}
   {#if r.rare}<span class="rr"><span class="rr-name" use:info={r.rare.name}><Thumb file={model.imageOf(r.rare.name)} size={22} />{r.rare.name}</span><P v={r.rare.price} dim /></span>{/if}
 {/snippet}
-{#snippet intactCell(r: RadiantRow)}{#if unit(r.intact)}<span class="pct dim">{unit(r.intact)}</span>{:else}<P v={Math.round(r.intact * 10) / 10} d={metric === "ducats"} dim tenths />{/if}{/snippet}
-{#snippet radiantCell(r: RadiantRow)}{#if unit(r.radiant)}<span class="pct">{unit(r.radiant)}</span>{:else}<P v={Math.round(r.radiant * 10) / 10} d={metric === "ducats"} tenths />{/if}{/snippet}
-{#snippet gainCell(r: RadiantRow)}{#if unit(r.gain)}<span class="pct gain">+{unit(r.gain)}</span>{:else}<span class="gain">+<P v={Math.round(r.gain * 10) / 10} d={metric === "ducats"} tenths /></span>{/if}{/snippet}
+{#snippet intactCell(r: RadiantRow)}{#if unit(r.intact)}<span class="pct dim">{unit(r.intact)}</span>{:else}<P v={tenth(r.intact)} d={metric === "ducats"} dim tenths />{/if}{/snippet}
+{#snippet radiantCell(r: RadiantRow)}{#if unit(r.radiant)}<span class="pct">{unit(r.radiant)}</span>{:else}<P v={tenth(r.radiant)} d={metric === "ducats"} tenths />{/if}{/snippet}
+{#snippet gainCell(r: RadiantRow)}<span title={r.upgrades[0] ? `From ${r.upgrades[0].refinement}: ${r.upgrades[0].traces} Void Traces a copy` : undefined}>{#if unit(r.gain)}<span class="pct gain">+{unit(r.gain)}</span>{:else if r.gain == null}<P v={null} />{:else}<span class="gain">+<P v={tenth(r.gain)} d={metric === "ducats"} tenths /></span>{/if}</span>{/snippet}
 
 {#snippet gapList(list: SetGap[], key: string)}
   <div class="gaps">
@@ -182,8 +188,8 @@
         </button>
         <span class="dim small needs">needs {#each g.missing as x, i (x.name)}{i ? ", " : ""}<span class="miss" use:info={x.name}>{x.name.replace(g.set + " ", "")}{x.count > 1 ? ` ×${x.count}` : ""}</span>{/each}</span>
         {#if key === "last"}<span class="dim small src" title="Relics you hold that drop the missing part (see the table above)">{g.relicsOwned} relic{g.relicsOwned === 1 ? "" : "s"}</span>{/if}
-        {#if buyCost(g) != null}<span class="buyp" title="Buying what's missing, at the daily median"><span class="register">buy</span> <P v={Math.round(buyCost(g)!)} /></span>{/if}
-        {#if g.setPrice != null}<span class="setp" title="What the complete set sells for"><span class="register">set</span> <P v={g.setPrice} dim /></span>{/if}
+        {#if buyCost(g) != null}<span class="buyp" title="Buying what's missing, at the daily price: what things sold for, or what sellers ask when few sold"><span class="register">buy</span> <P v={Math.round(buyCost(g)!)} /></span>{/if}
+        {#if g.setPrice != null}<span class="setp" title="The complete set, at the daily price: what it sold for, or what sellers ask when few sold"><span class="register">set</span> <P v={g.setPrice} dim /></span>{/if}
       </div>
     {/each}
   </div>
@@ -198,20 +204,21 @@
     brief={mode === "sets" ? "Relics to crack for sets you're close to." : "Where your Void Traces gain the most."}
     blurb={mode === "sets"
       ? "Your relics most likely to finish a set you're close to."
-      : "Where 100 Void Traces gain the most."}
+      : "Where your Void Traces gain the most."}
     help={{ band: "planner.band", hero: "planner.plate" }}
   >
     {#snippet band()}
       {#if mode === "sets"}
         <Stat label="Sets close to done" note={`${settings.maxMissing === 1 ? "One part" : `Up to ${settings.maxMissing} parts`} away${filtered ? ", matching the filters" : ""}`}><Count value={gaps.length} /></Stat>
         <Stat label="One part away" tone="gold" note="A single drop completes them"><Count value={lastParts.length} /></Stat>
-        <Stat label="Relics that help" note={filtered ? "Matching the filters" : "From your inventory"}><Count value={crack.length} /></Stat>
+        <Stat label="Relics that help" note={anyFilter ? "Matching the filters" : "From your inventory"}><Count value={crack.length} /></Stat>
         <Stat extra label="Sets with no relic" tone="dim" note="None of your relics drop what's missing: buy the part or farm relics"><Count value={uncovered.length} /></Stat>
       {:else}
-        <Stat label="Best gain" tone="gold" note={radiant[0] ? `${radiant[0].base}${filtered ? ", of the relics matching the filters" : ""}` : "—"}>
-          {#if radiant[0]}{#if unit(radiant[0].gain)}+{unit(radiant[0].gain)}{:else}+<PTick v={Math.round(radiant[0].gain * 10) / 10} d={metric === "ducats"} />{/if}{:else}—{/if}
+        {@const best = radiant[0]?.gain != null ? radiant[0] : null}
+        <Stat label="Best gain" tone="gold" note={best ? `${best.base}, from ${best.upgrades[0].refinement}${anyFilter ? ", of the relics matching the filters" : ""}` : radiant[0] ? "No gain known: a Prime part has no price yet" : "—"}>
+          {#if best?.gain != null}{#if unit(best.gain)}+{unit(best.gain)}{:else}+<PTick v={tenth(best.gain)} d={metric === "ducats"} />{/if}{:else}—{/if}
         </Stat>
-        <Stat label="Your traces, spent best" note={spend.copies ? `Refining your top ${spend.copies} cop${spend.copies === 1 ? "y" : "ies"}${filtered ? " matching the filters" : ""}${metric === "need" ? `: ${spend.copies === 1 ? "its gain" : "their gains"} in chance of a part you need, added up` : ""}` : "Not enough traces to refine one"}>
+        <Stat label="Your traces, spent best" note={spend.copies ? `Refining your top ${spend.copies} cop${spend.copies === 1 ? "y" : "ies"}${anyFilter ? " matching the filters" : ""}${metric === "need" ? `: ${spend.copies === 1 ? "its gain" : "their gains"} in chance of a part you need, added up` : ""}` : spendNone}>
           {#if !spend.copies}—{:else if unit(spend.total)}+{unit(spend.total)}{:else}+<PTick v={Math.round(spend.total * 10) / 10} d={metric === "ducats"} />{/if}
         </Stat>
       {/if}
@@ -222,26 +229,26 @@
   <!-- The page's modes as tabs (they change the whole page), the filters under them. -->
   <div class="modes"><Tabs bind:value={mode} label="Planner view" options={[{ v: "sets", label: "Complete sets", title: "Which relics to crack to finish sets you're close to" }, { v: "radiant", label: "Make radiant", title: "Where your Void Traces gain the most, refining relics to radiant" }]} /><HelpMark part="planner.modes" /></div>
   <div class="bar">
-    <input type="search" aria-label="Filter relics by name, part or reward" title="Shows only what matches what you type" placeholder={mode === "sets" ? "Relic or part…" : "Relic or reward…"} bind:value={query} />
+    <input type="search" aria-label={mode === "sets" ? "Filter relics by name or a missing part they drop" : "Filter relics by name or rare reward"} title="Shows only what matches what you type" placeholder={mode === "sets" ? "Relic or part…" : "Relic or rare reward…"} bind:value={query} />
     {#if mode === "sets"}
       <select bind:value={settings.maxMissing} aria-label="How close" title="How close a set must be to complete to count">
         {#each [1, 2, 3, 4] as n (n)}<option value={n}>{n === 1 ? "One part away" : `Up to ${n} parts away`}</option>{/each}
       </select>
     {:else}
       <Seg bind:value={settings.squad} label="Squad" options={[{ v: 1, label: "Solo", title: "One crack, your own reward" }, { v: 4, label: "Radshare", title: "Four players crack the same relic and you pick the best of the four rewards" }]} />
-      <Seg bind:value={metric} label="Rank by" options={[{ v: "plat", label: "Platinum", title: "Rank by what a crack is worth in platinum" }, { v: "ducats", label: "Ducats", title: "Rank by the ducats a crack gives, for Baro" }, { v: "need", label: "Parts I need", title: "Chance of a part for something you haven't built or mastered" }]} />
+      <Seg bind:value={metric} label="Rank by" options={[{ v: "plat", label: "Platinum", title: "Rank by what a crack is worth in platinum" }, { v: "ducats", label: "Ducats", title: "Rank by the ducats a crack gives" }, { v: "need", label: "Parts I need", title: "Chance of a part you still need: for something you haven't built or mastered, or a weapon made from it (Akbronco Prime takes two Bronco Primes)" }]} />
     {/if}
     <Fold active={(vaultedOnly ? 1 : 0) + (wishOnly ? 1 : 0) + (openOnly ? 1 : 0)} reset={() => { vaultedOnly = false; wishOnly = false; openOnly = false; }}>
-      <Chip bind:on={vaultedOnly} label="Vaulted only" title="Only relics that drop nowhere now" />
-      {#if forWish.size}<Chip bind:on={wishOnly} label="For my wishlist" title="Only relics you hold that drop a part for something on your wishlist" />{/if}
-      {#if fissures && ERAS_SHOWN.some((e) => !openNow[e]?.length)}<Chip bind:on={openOnly} label="Fissure open now" title="Only relics with a fissure of their era open right now (some eras have none at the moment)" />{/if}
+      <Chip bind:on={vaultedOnly} label="Vaulted only" title="Only relics that drop nowhere now and that no trader sells" />
+      {#if forWish.size}<Chip bind:on={wishOnly} label="For my wishlist" title={`Only relics you hold that drop a part for something on your wishlist${mode === "sets" ? " (the set counts and lists keep every set)" : ""}`} />{/if}
+      {#if fissures && ERAS_SHOWN.some((e) => !openNow[e]?.length)}<Chip bind:on={openOnly} label="Fissure open now" title={`Only relics with a fissure of their era open right now (some eras have none at the moment)${mode === "sets" ? "; the set counts and lists keep every set" : ""}`} />{/if}
     </Fold>
     <HelpMark part="planner.filters" />
   </div>
 
   {#if drawnSets}
     <div class="view swap" class:off={mode !== "sets"} use:fresh={mode === "sets"} in:arrive={{ y: 0 }}>
-      <div class="sets-table"><Table rows={setsRows} columns={crackCols} key={(r) => r.base} tint={(r) => eraTint(r.base)} bind:sort={sortSets} clear={setsAnyFilter ? clear : null} empty="None of your relics drop a missing part." /></div>
+      <div class="sets-table"><Table rows={setsRows} columns={crackCols} key={(r) => r.base} tint={(r) => eraTint(r.base)} bind:sort={sortSets} clear={setsAnyFilter ? clear : null} empty="None of your relics drop a missing part." {why} /></div>
       {#if setsLast.length}
         <div class="hmark"><h2 class="register">One part from a complete set, and your relics drop it</h2><HelpMark part="planner.last" /></div>
         {@render gapList(setsLast, "last")}
@@ -254,7 +261,7 @@
   {/if}
   {#if drawnRadiant}
     <div class="view swap" class:off={mode !== "radiant"} use:fresh={mode === "radiant"} in:arrive={{ y: 0 }}>
-      <Table rows={radRows} columns={radCols} key={(r) => r.base} tint={(r) => eraTint(r.base)} bind:sort={sortRad} clear={radAnyFilter ? clear : null} empty="No relics left to refine: every relic you hold is radiant already, or none has been read yet (press Sync while Warframe is running)." />
+      <Table rows={radRows} columns={radCols} key={(r) => r.base} tint={(r) => eraTint(r.base)} bind:sort={sortRad} clear={radAnyFilter ? clear : null} empty={emptyText("No relics left to refine: every relic you hold is radiant already, or none has been read yet (press Sync while Warframe is running).", offFull)} {why} />
     </div>
   {/if}
 </div></div>
@@ -301,6 +308,10 @@
   .set { display: inline-flex; align-items: center; gap: .6rem; padding: 0; border: 0; background: none; font: inherit; letter-spacing: normal; text-transform: none; text-align: left; color: var(--platinum); }
   .set:hover:not(:disabled) .name-mark { color: var(--gold); }
   .set .name-mark { white-space: nowrap; }
+  .atleast { display: inline-flex; align-items: center; gap: .2rem; white-space: nowrap; }
+  .ge { color: var(--platinum-dim); }
+  /* Read out, not shown: "at least" for the ≥ beside a floor. */
+  .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; margin: 0; }
   .rr { display: inline-flex; align-items: center; gap: .6rem; white-space: nowrap; }
   .rr-name { display: inline-flex; align-items: center; gap: .45rem; }
 </style>

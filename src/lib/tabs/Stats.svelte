@@ -1,6 +1,9 @@
 <script lang="ts">
+  import { mkt } from "../marketStore.svelte";
+  import { noInventoryRead } from "../core/listGuard";
+  import { emptyText, fullModeOff } from "../core/fullModeOff";
   import HelpMark from "../ui/HelpMark.svelte";
-  import { whileShown } from "../pane.svelte";
+  import { whileShown, whileShownEvery } from "../pane.svelte";
   import { exportFile } from "../backend";
   import { numberFormat } from "../ui/table";
   import { tradesCsv } from "../core/exportCsv";
@@ -9,9 +12,10 @@
   import { info } from "../hover.svelte";
   // Your account over time and every trade you've made. The charts get a point each time
   // TennoScope reads your inventory; the history comes from Warframe's own log of the trade window.
-  import type { Model } from "../core/model";
+  import { isRelicTradeName, type Model } from "../core/model";
   import type { Settings, TradeLogEntry } from "../backend";
   import { salesCoveredByTrades } from "../core/market";
+  import { tradeReading } from "../core/trades";
   import PageHead from "../ui/PageHead.svelte";
   import Ticker, { type Tick } from "../ui/Ticker.svelte";
   import Stat from "../ui/Stat.svelte";
@@ -25,8 +29,11 @@
   import { dropTotals } from "../core/drops";
   import Count from "../ui/Count.svelte";
   import { reveal } from "../motion";
+  import { errorText } from "../core/errorText";
 
   let { model, settings }: { model: Model; settings: Settings } = $props();
+  /** Full mode is off and nothing was read: the empty texts say so instead of "press Sync". */
+  const offFull = $derived(fullModeOff(mkt.fullMode, noInventoryRead(model)));
   // Export: a tick on the button when saved, the reason in oxblood beside it when not.
   let exported = $state<string | null>(null);
   const exportJob = new Job();
@@ -37,7 +44,7 @@
         exported = `Saved to ${await exportFile("trades", tradesCsv(settings.market.trades))}`;
         return "Saved";
       } catch (e) {
-        exported = `Couldn't save the export (${String(e).replace(/^Error:\s*/, "")})`;
+        exported = `Couldn't save the export (${errorText(e)})`;
         throw e;
       }
     });
@@ -46,7 +53,10 @@
   const DAY = 86_400_000;
   // A month, like Sales: the span most questions are about.
   let span = $state<"30" | "90" | "all">("30");
-  const since = $derived(span === "all" ? 0 : Date.now() - Number(span) * DAY);
+  // The page stays open for days: the span moves on with the time, as Sales' does.
+  let now = $state(Date.now());
+  $effect(() => whileShownEvery("stats", 60_000, () => (now = Date.now()), () => now));
+  const since = $derived(span === "all" ? 0 : now - Number(span) * DAY);
   const hist = $derived.by(whileShown("stats", () => settings.game.valueHistory.filter((p) => p.at >= since)));
   const at = $derived(hist.map((p) => p.at));
   /** The read the figures beside the value chart's title are from. */
@@ -59,10 +69,10 @@
   const signed = (v: number) => `${v > 0 ? "+" : v < 0 ? "−" : "±"}${Math.abs(Math.round(v)).toLocaleString("en")}`;
   const day = (t: number) => new Date(t).toLocaleDateString(undefined, { day: "numeric", month: "short" });
   const tape = $derived<Tick[]>([
-    { key: "worth", label: "Inventory value", value: last ? Math.round(last.worth) : null, plat: true, title: "Inventory value: every copy you hold at the daily median (Market value), at the last inventory read" },
+    { key: "worth", label: "Inventory value", value: last ? Math.round(last.worth) : null, plat: true, title: "Inventory value: every copy you hold at the daily price (what things sold for, or what sellers ask when few sold; Market value on Inventory), at the last inventory read" },
     { key: "change", label: "Change", value: last && prev ? Math.round(last.worth - prev.worth) : null, text: last && prev ? signed(last.worth - prev.worth) : "–", plat: !!(last && prev), sub: prev ? `since ${day(prev.at)}` : "shows after the next read", tone: last && prev && last.worth < prev.worth ? "dim" : undefined, title: last && prev ? `Change in inventory value between the read of ${day(prev.at)} and the last one, ${day(last.at)}` : "Change in inventory value: shows from the next inventory read" },
     { key: "liquid", label: "Quick-sale value", value: last ? Math.round(last.liquid) : null, plat: true, sub: last && prev ? signed(last.liquid - prev.liquid) : undefined, title: "Quick-sale value: everything you hold of what trades daily, kept copies too, no more of each than the market sells in a month, at the last read (beside it, the change since the read before)" },
-    { key: "read", label: "Last read", value: last?.at ?? null, text: last ? day(last.at) : "none yet", still: true, tone: "dim", title: last ? `The last inventory read MyOrbiter worked these out at: ${new Date(last.at).toLocaleString()}` : "No inventory read yet: press Sync while Warframe is running" },
+    { key: "read", label: "Last read", value: last?.at ?? null, text: last ? day(last.at) : "none yet", still: true, tone: "dim", title: last ? `The last inventory read MyOrbiter worked these out at: ${new Date(last.at).toLocaleString()}` : emptyText("No inventory read yet: press Sync while Warframe is running", offFull) },
   ]);
   // CSS colours (app.css tokens): the chart draws its lines with them as styles.
   const GOLD = "var(--chart-gold)";
@@ -103,7 +113,7 @@
   const categoryOf = $derived(new Map([...model.catalogByUnique.values()].map((c) => [c.name, c.category])));
   function groupOf(name: string): Group {
     if (/ Set$/.test(name)) return "Sets";
-    if (/ Relic$|^(Lith|Meso|Neo|Axi|Requiem) [A-Z]+\d+$|^Requiem [A-Z][a-z]+$/.test(name)) return "Relics";
+    if (isRelicTradeName(name)) return "Relics";
     if (/Riven/.test(name)) return "Rivens";
     if (model.partByName.has(name)) return "Prime parts";
     const c = categoryOf.get(name) ?? model.inventoryByName.get(name)?.[0]?.category;
@@ -127,10 +137,14 @@
       const n = xs.reduce((c, x) => c + x.count, 0) || 1;
       for (const x of xs) add(groupOf(x.name), k === "sale" ? "revenue" : "spent", ((k === "sale" ? t.platIn : t.platOut) * x.count) / n);
     }
-    // Plus sales that no logged trade covers: a sale names its trade when one logged or matched
-    // it; one logged by hand pairs with the nearest unclaimed trade of that item, within a day.
-    const covered = salesCoveredByTrades(settings.market.sales, settings.market.trades.filter((t) => kindOf(t) === "sale"));
-    for (const s of settings.market.sales) if (s.at >= since && !covered.has(s)) add(groupOf(s.item), "revenue", s.quantity * s.platinum);
+    // Plus the copies sold that no logged trade covers: a sale names its trade when one logged or
+    // matched it; one logged by hand pairs with unclaimed trades of that item at that rank (a set
+    // with its parts), within a day, nearest first, for as many copies as both have.
+    const covered = salesCoveredByTrades(settings.market.sales, settings.market.trades.filter((t) => kindOf(t) === "sale"), tradeReading(model, mkt.index));
+    for (const s of settings.market.sales) {
+      const copies = s.quantity - (covered.get(s) ?? 0);
+      if (s.at >= since && copies > 0) add(groupOf(s.item), "revenue", copies * s.platinum);
+    }
     return [...out.entries()].map(([g, v]) => ({ group: g, revenue: Math.round(v.revenue), spent: Math.round(v.spent), profit: Math.round(v.revenue - v.spent) })).sort((a, b) => b.profit - a.profit);
   }));
   const revenue = $derived(byType.reduce((n, r) => n + r.revenue, 0));
@@ -166,13 +180,13 @@
 
   <div class="bar"><Seg bind:value={span} label="Span" options={[{ v: "30", label: "30 days", title: "Figures, charts and trades from the last 30 days" }, { v: "90", label: "90 days", title: "Figures, charts and trades from the last 90 days" }, { v: "all", label: "All", title: "Everything MyOrbiter has logged" }]} /><HelpMark part="stats.span" /></div>
 
-  <div title="Worked out as Inventory does, at each inventory read. Market value: every copy at the daily median. Quick-sale value: everything you hold of what trades daily, kept copies too, no more of each than the market sells in a month. The figures by the title are from the last read">
+  <div title="Worked out as Inventory does, at each inventory read. Market value: every copy at the daily price (what things sold for, or what sellers ask when few sold). Quick-sale value: everything you hold of what trades daily, kept copies too, no more of each than the market sells in a month. The figures by the title are from the last read">
     <TimeChart single={hist.length === 1 ? "" : undefined} title={lastRead ? `Inventory value · at last read, ${new Date(lastRead).toLocaleDateString(undefined, { day: "numeric", month: "short" })}` : "Inventory value"} {at} series={[{ label: "Market value", color: "var(--chart-plat)", values: hist.map((p) => p.worth) }, { label: "Quick-sale value", color: GOLD, values: hist.map((p) => p.liquid) }]} height={190} />
   </div>
 
   {#if hist.length === 1}<p class="dim small one" title="Each chart's line starts with the next read; the figures beside each title are from this one">One inventory read so far. The charts start with the next.</p>{/if}
   {#snippet chart(c: (typeof CHARTS)[number])}
-    <TimeChart single="" title={c.title} {at} series={[{ label: c.title, color: GOLD, values: hist.map(c.get) }]} empty={c.key === "credits" || c.key === "endo" || c.key === "platinum" ? "Needs the patched TennoScope; fills in from its next reads." : undefined}>
+    <TimeChart single="" title={c.title} {at} series={[{ label: c.title, color: GOLD, values: hist.map(c.get) }]} empty={c.key === "credits" || c.key === "endo" || c.key === "platinum" ? "Needs TennoScope; fills in from its next reads." : undefined}>
       {#snippet icon()}<GameIcon name={c.icon} size={18} />{/snippet}
     </TimeChart>
   {/snippet}
@@ -232,7 +246,7 @@
               <div class="who"><b class="name-mark">{t.partner}</b><span class="dim small">{when(t.at)}</span></div>
               <div class="swap" title="What you gave ⇄ what you got">{@render items(t.offered, t.platOut)}<span class="arrow" aria-label="for">⇄</span>{@render items(t.received, t.platIn)}</div>
               <span class="kind k-{k}">{k === "sale" ? "Sale" : k === "purchase" ? "Purchase" : "Swap"}</span>
-              <RepButton partner={t.partner} text={settings.market.repText} given={repGiven.has(t.partner.toLowerCase())} ongiven={() => (settings.market.rep = { ...settings.market.rep, [t.key]: "given" })} />
+              <RepButton partner={t.partner} text={settings.market.repText} given={repGiven.has(t.partner.toLowerCase())} ongiven={() => (settings.market.rep = { ...settings.market.rep, [t.key]: "given" })} onreported={() => (settings.market.rep = { ...settings.market.rep, [t.key]: "skipped" })} />
             </li>
           {/each}
         </ul>

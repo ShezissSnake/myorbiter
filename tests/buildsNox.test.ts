@@ -18,6 +18,8 @@ import {
   looksLikeNoxCode,
   makeNox,
   noxItems,
+  noxListedWithinAge,
+  noxTopListed,
   noxToBuild,
   parseNoxCode,
   registerSource,
@@ -104,6 +106,32 @@ test("a Nox's Frame warframe build becomes MyOrbiter's, with what it can't carry
   assert.deepEqual(sanitizeBuilds([b])[0], b);
 });
 
+test("a build's title, author and notes are cut between characters, never inside an emoji, and stay so when read back", () => {
+  // Half an emoji is text the desktop app can't read, so a save holding one would fail.
+  const half = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
+  const long = (n: number) => `a${"\u{1F600}".repeat(n)}`;
+  // As cleanNoxPage hands them over: capped by characters, so longer than the cap in UTF-16 units.
+  const page = cleanNoxPage({ ...READ.mirage, title: long(180), author: long(79), description: long(3000) }, READ.mirage.path);
+  const b = noxToBuild(READ.mirage.build, CAT.get(MIRAGE)!, CAT, { page, now: NOW })!.build;
+  assert.equal(b.title, long(119), "120 characters");
+  assert.equal(b.author, long(79), "80 characters");
+  assert.match(b.note!, /\u{1F600}…/u, "the author's words, cut short");
+  assert.doesNotMatch(b.note!, half);
+  // A pasted code's name, and a note longer than its cap.
+  const pasted = noxToBuild({ ...(READ.mirage.build as object), name: long(300), notes: "" }, CAT.get(MIRAGE)!, CAT, { now: NOW })!.build;
+  assert.equal(pasted.title, long(119));
+  const back = sanitizeBuilds([{ ...b, note: long(5000) }])[0];
+  assert.deepEqual([back.title, back.author, back.note], [b.title, b.author, long(3999)]);
+});
+
+test("a Helminth ability id of two words run together is named when the catalog has it", () => {
+  // The site writes ids without spaces ("BrokenRotAbility"); a frame in the catalog with a "Broken Rot" names it.
+  const cat = new Map(CAT);
+  cat.set("/Lotus/Powersuits/Example/ExampleFrame", { uniqueName: "/Lotus/Powersuits/Example/ExampleFrame", name: "Example Frame", category: "Warframes", productCategory: "Suits", abilities: [{ name: "Broken Rot" }] } as CatalogItem);
+  const b = noxToBuild(READ.mirage.build, CAT.get(MIRAGE)!, cat, { page: READ.mirage, now: NOW })!.build;
+  assert.deepEqual(b.helminth, { ability: "Broken Rot", replaces: "Sleight Of Hand" });
+});
+
 test("the same page gives the weapon its own build, and a page without the item gives none", () => {
   const glaive = noxToBuild(READ.mirage.build, CAT.get(GLAIVE)!, CAT, { page: READ.mirage, now: NOW })!.build;
   assert.equal(glaive.kind, "melee");
@@ -182,8 +210,10 @@ test("opening an item's builds reads its list once; a build's page only when it'
   assert.ok(calls.filter((c) => c.startsWith("build")).every((c) => c.endsWith(" cached")), "never a page from the network");
 
   const list = await nox.listing(mirage, ctx());
-  assert.equal(list.entries.length, 5, "five at most: the most voted within the age limit");
+  assert.equal(list.entries.filter((l) => l.date !== "2024-01-01").length, 5, "five at most: the most voted within the age limit");
+  assert.equal(list.entries.at(-1)?.path, "aaaaaaaaaaaa-old", "then the older one, for \"show\"");
   assert.equal(list.hiddenByAge, 1);
+  assert.equal(calls.filter((c) => c.startsWith("list")).length, 1, "the page's read and the list's share one request");
   assert.equal(list.entries[0].path, READ.mirage.path, "the site's order: top-voted first");
   assert.equal(list.entries[0].opened, false);
 
@@ -215,6 +245,22 @@ test("the age filter applies to the list and to opened builds", async () => {
   const later = { catalog: CAT, maxAgeDays: 30, now: NOW + 60 * DAY };
   assert.deepEqual(await nox.source.builds(CAT.get(MIRAGE)!, later), [], "updated 2 months before: hidden");
   assert.equal((await nox.listing(CAT.get(MIRAGE)!, { ...later, maxAgeDays: 0 })).hiddenByAge, 0, "0: no limit");
+});
+
+test("a kept page older than the week's cache is given with its age; a fresh one without a note", async () => {
+  const { fetcher } = fakeFetcher();
+  const nox = makeNox(fetcher, () => true);
+  const mirage = CAT.get(MIRAGE)!;
+  const fresh = (await nox.source.builds(mirage, ctx()))[0].note ?? "";
+  assert.doesNotMatch(fresh, /as read on/, "fresh: no age line");
+  // The same page, kept since 3 Aug (three months): cachedOnly serves it, marked stale.
+  const build = fetcher.build.bind(fetcher);
+  fetcher.build = async (path, opts = {}) => {
+    const got = await build(path, opts);
+    return got && opts.cachedOnly ? { ...got, fetchedAt: NOW - 92 * DAY, stale: true } : got;
+  };
+  const [old] = await nox.source.builds(mirage, ctx());
+  assert.equal(old.note, `Nox's Frame's page as read on 3 Aug 2026: it may have changed since. Open it in the list to read it again.\n${fresh}`, "first, before the page's own notes");
 });
 
 // ---------------------------------------------------------------- permission
@@ -261,8 +307,11 @@ test("reading Nox's Frame is on unless turned off", async () => {
   assert.equal(defaultSettings().buildsFromNox, true);
   (globalThis as { localStorage?: unknown }).localStorage = { getItem: () => JSON.stringify({ buildsFromNox: false }) };
   assert.equal((await loadSettings()).buildsFromNox, false);
-  (globalThis as { localStorage?: unknown }).localStorage = { getItem: () => JSON.stringify({ buildsFromNox: "yes" }) };
+  (globalThis as { localStorage?: unknown }).localStorage = { getItem: () => JSON.stringify({ buildsFromNox: true }) };
   assert.equal((await loadSettings()).buildsFromNox, true);
+  // A damaged value is not a yes: nothing is asked of Nox's Frame (settingsAsLoaded.test.ts has the rest).
+  (globalThis as { localStorage?: unknown }).localStorage = { getItem: () => JSON.stringify({ buildsFromNox: "yes" }) };
+  assert.equal((await loadSettings()).buildsFromNox, false);
   (globalThis as { localStorage?: unknown }).localStorage = { getItem: () => JSON.stringify({}) };
   assert.equal((await loadSettings()).buildsFromNox, true, "settings from before it: on");
 });
@@ -312,4 +361,37 @@ test("a list from the Rust side with a bad card: the card is dropped, the rest r
   assert.ok(r.entries.length > 0);
   for (const e of r.entries) assert.ok(isNoxBuildUrl(e.url), e.url);
   await assert.rejects(nox.open(CAT.get(MIRAGE)!, "../evil", ctx()), /isn't a Nox's Frame build/);
+});
+
+// ---------------------------------------------------------------- the list after the age filter
+
+test("the five listed are the most voted after the age filter, as the page asks (no age to the source, the setting's to the list)", async () => {
+  const card = (n: number, date: string, votes: number): NoxListing => ({ ...READ.list[3], path: `cccccccccc${String(n).padStart(2, "0")}-x`, url: `https://noxsframe.com/builds/cccccccccc${String(n).padStart(2, "0")}-x`, date, votes });
+  // Five old builds with the most votes, then five recent ones (6 to 10 on the site).
+  const cards = [...Array.from({ length: 5 }, (_, i) => card(i, "2022-01-01", 900 - i)), ...Array.from({ length: 5 }, (_, i) => card(5 + i, "2026-10-01", 50 - i))];
+  const fetcher: NoxFetcher = { async list() { return { fetchedAt: NOW, fromCache: false, stale: false, data: cards }; }, async build() { return null; }, async decode() { return null; } };
+  const nox = makeNox(fetcher, () => true);
+  const mirage = CAT.get(MIRAGE)!;
+  // NoxList reads with no age (as the page's own read does) and picks its rows by the setting's.
+  const got = await nox.listing(mirage, ctx(0));
+  assert.equal(got.all.length, 10, "every card kept, for the age box to pick from");
+  const top = noxTopListed(got.all, 730, NOW);
+  assert.deepEqual(top.shown.slice(0, 5).map((l) => l.votes), [50, 49, 48, 47, 46], "the recent ones are offered");
+  assert.deepEqual(top.shown.slice(5).map((l) => l.votes), [900, 899, 898, 897, 896], "the old ones stay, behind \"show\"");
+  assert.equal(top.hiddenByAge, 5);
+  assert.ok(top.shown.slice(0, 5).every((l) => noxListedWithinAge(l, 730, NOW)));
+  // No age limit: the five most voted, as before.
+  assert.deepEqual(noxTopListed(got.all, 0, NOW).shown.map((l) => l.votes), [900, 899, 898, 897, 896]);
+});
+
+test("an opened build below the five most voted still comes back from the source", async () => {
+  const card = (n: number, votes: number): NoxListing => ({ ...READ.list[3], path: n === 6 ? READ.mirage.path : `dddddddddd${n}-x`, url: `https://noxsframe.com/builds/dddddddddd${n}-x`, votes });
+  const cards = Array.from({ length: 7 }, (_, i) => card(i, 100 - i));
+  const fetcher: NoxFetcher = {
+    async list() { return { fetchedAt: NOW, fromCache: false, stale: false, data: cards }; },
+    async build(path, opts = {}) { return path === READ.mirage.path && opts.cachedOnly ? { fetchedAt: NOW, fromCache: true, stale: false, data: READ.mirage } : null; },
+    async decode() { return null; },
+  };
+  const builds = await makeNox(fetcher, () => true).source.builds(CAT.get(MIRAGE)!, ctx(0));
+  assert.deepEqual(builds.map((b) => b.id), ["nox-02OZ99LT_8kP-warframe"]);
 });

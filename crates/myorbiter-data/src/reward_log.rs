@@ -9,17 +9,33 @@
 //!
 //! A screen it couldn't read leaves a `read failed` warning instead: still a screen (and so a
 //! fissure round's worth of time), just without its cards. Read-only; the log is TennoScope's.
+//!
+//! The lines carry the logging module's path. It reads `app_lib::reward_recognition` while the
+//! code lives in TennoScope's app crate, and `game_watch::reward_recognition` once that code is in
+//! its own `game_watch` crate; both are read, since rotated logs keep the old name.
 
 use serde::Serialize;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-const PUBLISHED: &str = "][app_lib::reward_recognition][INFO] reward: published cards=[";
-const READ_FAILED: &str = "][app_lib::reward_recognition][WARN] [DEBUG-recognition] read failed";
+/// A screen's cards, under either module path (see the module comment).
+const PUBLISHED: [&str; 2] = [
+    "][app_lib::reward_recognition][INFO] reward: published cards=[",
+    "][game_watch::reward_recognition][INFO] reward: published cards=[",
+];
+/// A screen that couldn't be read, under either module path.
+const READ_FAILED: [&str; 2] = [
+    "][app_lib::reward_recognition][WARN] [DEBUG-recognition] read failed",
+    "][game_watch::reward_recognition][WARN] [DEBUG-recognition] read failed",
+];
 const PROJECTION_PREFIX: &str = "/Lotus/Types/Game/Projections/";
 /// TennoScope logs a screen once, but a screen it read again (a second look while it stayed up,
 /// or a failed read before the good one) lands within this many seconds of the first.
 const SAME_SCREEN_SECS: i64 = 90;
+/// The most of one log file read. TennoScope moves its log aside at 5 MB and keeps three
+/// (`max_file_size`, `KeepSome(3)` in its setup), so a real one is never much past 5 MB; a file
+/// larger than this under one of its names isn't its log, and is passed over.
+const LOG_MAX: u64 = 64 << 20;
 
 /// One relic reward screen TennoScope saw.
 #[derive(Clone, Debug, Default, Serialize, PartialEq)]
@@ -35,6 +51,54 @@ pub struct LoggedScreen {
 /// Every reward screen in TennoScope's logs (the current file and the ones it rotated out),
 /// oldest first. Logs that can't be read are skipped: this is history, not something to fail on.
 pub fn read_reward_logs(dirs: &[PathBuf]) -> Vec<LoggedScreen> {
+    reward_logs_since_with(dirs, None, &mut |f| crate::read_capped(f, LOG_MAX)).screens.unwrap_or_default()
+}
+
+/// A pass over TennoScope's logs: what they are now (`key`), and the screens in them, or `None`
+/// when they are as they were at the pass whose key was given.
+#[derive(Clone, Debug, Default, Serialize, PartialEq)]
+pub struct LoggedScreens {
+    pub key: String,
+    pub screens: Option<Vec<LoggedScreen>>,
+}
+
+/// `read_reward_logs`, skipped when the logs are as they were at the pass whose key is `since`.
+pub fn reward_logs_since(dirs: &[PathBuf], since: Option<&str>) -> LoggedScreens {
+    reward_logs_since_with(dirs, since, &mut |f| crate::read_capped(f, LOG_MAX))
+}
+
+/// `reward_logs_since`, each file read with `read`. The key is every log file's name, size and
+/// time: a file that grew, one rotated out and a new one each change it, and then every file is
+/// read whole, as without a key. Empty when a file couldn't be looked at or read, so the next pass
+/// reads again.
+fn reward_logs_since_with(dirs: &[PathBuf], since: Option<&str>, read: &mut dyn FnMut(&Path) -> std::io::Result<Vec<u8>>) -> LoggedScreens {
+    use std::hash::{Hash, Hasher};
+    let files = log_files(dirs);
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    let mut known = true;
+    for file in &files {
+        match fs::metadata(file).and_then(|m| Ok((m.len(), m.modified()?))) {
+            Ok(stamp) => (file, stamp).hash(&mut hasher),
+            Err(_) => known = false,
+        }
+    }
+    let mut key = if known && !files.is_empty() { format!("{}:{:016x}", files.len(), hasher.finish()) } else { String::new() };
+    if !key.is_empty() && since == Some(key.as_str()) {
+        return LoggedScreens { key, screens: None };
+    }
+    let mut screens = Vec::new();
+    for file in &files {
+        match read(file) {
+            Ok(bytes) => screens.extend(parse_reward_log(&String::from_utf8_lossy(&bytes))),
+            Err(_) => key.clear(),
+        }
+    }
+    screens.sort_by_key(|s| s.at);
+    LoggedScreens { key, screens: Some(merge_repeats(screens)) }
+}
+
+/// TennoScope's log files: those in the first of `dirs` that has any.
+fn log_files(dirs: &[PathBuf]) -> Vec<PathBuf> {
     let mut files: Vec<PathBuf> = Vec::new();
     for dir in dirs {
         let Ok(entries) = fs::read_dir(dir) else { continue };
@@ -49,14 +113,9 @@ pub fn read_reward_logs(dirs: &[PathBuf]) -> Vec<LoggedScreen> {
             break;
         }
     }
-    let mut screens = Vec::new();
-    for file in &files {
-        if let Ok(bytes) = fs::read(file) {
-            screens.extend(parse_reward_log(&String::from_utf8_lossy(&bytes)));
-        }
-    }
-    screens.sort_by_key(|s| s.at);
-    merge_repeats(screens)
+    // In one order whatever order the folder lists them in, for `reward_logs_since`'s key.
+    files.sort();
+    files
 }
 
 /// The log folders to look in: `<data dir>/logs`, the default TennoScope folder's, and where
@@ -125,15 +184,14 @@ pub fn parse_reward_log(text: &str) -> Vec<LoggedScreen> {
 }
 
 fn parse_line(line: &str) -> Option<LoggedScreen> {
-    let published = line.contains(PUBLISHED);
-    if !published && !line.contains(READ_FAILED) {
+    let published = PUBLISHED.iter().find_map(|p| line.split_once(p)).map(|(_, rest)| rest);
+    if published.is_none() && !READ_FAILED.iter().any(|f| line.contains(f)) {
         return None;
     }
     let at = line_time(line)?;
-    if !published {
+    let Some(rest) = published else {
         return Some(LoggedScreen { at, ..Default::default() });
-    }
-    let rest = line.split_once(PUBLISHED)?.1;
+    };
     let (cards, rest) = rest.split_once("] pool=")?;
     let relics = rest
         .split_once("relics=[")
@@ -259,6 +317,42 @@ Failed to setup app: error encountered during setup hook: local store operation 
 
     const GOOD: &str = r#"[2026-10-13][12:12:29][app_lib::reward_recognition][INFO] reward: published cards=["Bronco Prime Blueprint" 0.95, "Vadarya Prime Barrel" 1.00, "Forma Blueprint" 1.00] pool=22 relics=["T3VoidProjectionYareliPrimeABronze", "T2VoidProjectionStyanaxPrimeDPlatinum"]"#;
 
+    /// A named pipe under a log's name, planted in the data folder: passed over at once, and the
+    /// real log beside it still read.
+    #[cfg(unix)]
+    #[test]
+    fn a_pipe_named_like_the_log_is_passed_over_at_once() {
+        let dir = std::env::temp_dir().join(format!("myorbiter-reward-fifo-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        crate::test_support::fifo(&dir.join("tennoscope.log"));
+        fs::write(dir.join("tennoscope_2026-10-13.log"), format!("{GOOD}\n")).unwrap();
+        let dirs = vec![dir.clone()];
+        let screens = crate::test_support::within(move || read_reward_logs(&dirs)).expect("returns at once");
+        assert_eq!(screens.len(), 1);
+        fs::remove_dir_all(&dir).ok();
+    }
+
+    /// A file far larger than TennoScope ever writes, under a log's name: not read.
+    #[test]
+    fn a_log_past_the_cap_is_passed_over() {
+        let dir = std::env::temp_dir().join(format!("myorbiter-reward-big-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let big = dir.join("tennoscope.log");
+        // Sparse: the screen's line after LOG_MAX bytes of nothing.
+        let mut f = fs::File::create(&big).unwrap();
+        use std::io::{Seek, Write};
+        f.seek(std::io::SeekFrom::Start(LOG_MAX)).unwrap();
+        f.write_all(format!("\n{GOOD}\n").as_bytes()).unwrap();
+        drop(f);
+        assert!(read_reward_logs(&[dir.clone()]).is_empty());
+        // At the cap and under, read as before.
+        fs::write(&big, format!("{GOOD}\n")).unwrap();
+        assert_eq!(read_reward_logs(&[dir.clone()]).len(), 1);
+        fs::remove_dir_all(&dir).ok();
+    }
+
     #[test]
     fn reads_a_published_screen() {
         let s = parse_reward_log(GOOD);
@@ -289,6 +383,42 @@ Failed to setup app: error encountered during setup hook: local store operation 
     }
 
     #[test]
+    fn reads_screens_under_the_game_watch_name() {
+        let good = GOOD.replace("[app_lib::", "[game_watch::");
+        assert_eq!(parse_reward_log(&good), parse_reward_log(GOOD));
+        let s = parse_reward_log(&good);
+        assert_eq!(s.len(), 1);
+        assert_eq!(s[0].cards, vec!["Bronco Prime Blueprint", "Vadarya Prime Barrel", "Forma Blueprint"]);
+        assert_eq!(s[0].at, 1_791_893_549_000);
+        let failed = parse_reward_log("[2026-10-18][09:24:19][game_watch::reward_recognition][WARN] [DEBUG-recognition] read failed: x");
+        assert_eq!(failed.len(), 1);
+        assert!(failed[0].cards.is_empty() && failed[0].relics.is_empty());
+        // A log that spans the rename holds both names, in file order.
+        let both = format!("{GOOD}\n{}", GOOD.replace("[12:12:29][app_lib::", "[12:20:00][game_watch::"));
+        let s = parse_reward_log(&both);
+        assert_eq!(s.iter().map(|s| s.at).collect::<Vec<_>>(), vec![1_791_893_549_000, 1_791_894_000_000]);
+    }
+
+    #[test]
+    fn still_reads_screens_under_the_app_lib_name() {
+        let s = parse_reward_log(GOOD);
+        assert_eq!(s.len(), 1);
+        assert_eq!(s[0].cards.len(), 3);
+        assert_eq!(s[0].relics.len(), 2);
+        assert_eq!(parse_reward_log("[2026-10-18][09:24:19][app_lib::reward_recognition][WARN] [DEBUG-recognition] read failed: x").len(), 1);
+    }
+
+    #[test]
+    fn ignores_screens_under_any_other_name() {
+        for name in ["tennoscope::reward_recognition", "game_watch::reward_capture", "game_watch", "app_lib", "xgame_watch::reward_recognition"] {
+            let line = GOOD.replace("[app_lib::reward_recognition]", &format!("[{name}]"));
+            assert!(parse_reward_log(&line).is_empty(), "{name}");
+            let failed = format!("[2026-10-18][09:24:19][{name}][WARN] [DEBUG-recognition] read failed: x");
+            assert!(parse_reward_log(&failed).is_empty(), "{name}");
+        }
+    }
+
+    #[test]
     fn a_screen_read_twice_is_one_screen() {
         let failed = "[2026-10-13][12:12:20][app_lib::reward_recognition][WARN] [DEBUG-recognition] read failed: x";
         let again = GOOD.replace("12:12:29", "12:12:31");
@@ -302,6 +432,63 @@ Failed to setup app: error encountered during setup hook: local store operation 
     #[test]
     fn unescapes_names() {
         assert_eq!(quoted(r#""A \"quoted\" name" 1.00, "" 0.5, "B" 0.9"#), vec![r#"A "quoted" name"#, "B"]);
+    }
+
+    /// A pass every 10 minutes: one where no log file's size or time changed reads nothing and says
+    /// so; a file that grew, a log rotated and a new file are read as before, so no screen that a
+    /// whole read finds is missed. Reads counted with the reader.
+    #[test]
+    fn a_pass_reads_nothing_when_no_log_changed() {
+        let dir = std::env::temp_dir().join(format!("myorbiter-reward-since-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let dirs = [dir.join("missing"), dir.clone()];
+        let at = |t: &str| GOOD.replace("12:12:29", t);
+        fs::write(dir.join("tennoscope_2026-10-12.log"), format!("{GOOD}\n")).unwrap();
+        fs::write(dir.join("tennoscope.log"), format!("{}\n", at("13:00:00"))).unwrap();
+        let mut reads = 0;
+        let mut pass = |since: Option<&str>| reward_logs_since_with(&dirs, since, &mut |f| { reads += 1; crate::read_capped(f, LOG_MAX) });
+        let first = pass(None);
+        assert_eq!(first.screens.as_ref().map(Vec::len), Some(2));
+        let second = pass(Some(&first.key));
+        let third = pass(Some(&second.key));
+        drop(pass);
+        assert_eq!(reads, 2, "three passes with nothing changed read the two files once");
+        assert_eq!((second.screens, third.screens), (None, None), "and say nothing changed");
+        assert_eq!(second.key, first.key);
+
+        // Each change, read as a whole read reads it: the same screens, the new one among them.
+        let changes: [(&str, &dyn Fn()); 3] = [
+            ("a file that grew", &|| {
+                let mut f = fs::OpenOptions::new().append(true).open(dir.join("tennoscope.log")).unwrap();
+                use std::io::Write;
+                writeln!(f, "{}", at("13:10:00")).unwrap();
+            }),
+            ("a log rotated", &|| {
+                fs::rename(dir.join("tennoscope.log"), dir.join("tennoscope_2026-10-13.log")).unwrap();
+                fs::write(dir.join("tennoscope.log"), format!("{}\n", at("13:20:00"))).unwrap();
+            }),
+            ("a new file", &|| fs::write(dir.join("tennoscope_extra.log"), format!("{}\n", at("13:30:00"))).unwrap()),
+        ];
+        let mut key = first.key;
+        let mut count = 2;
+        for (what, change) in changes {
+            change();
+            count += 1;
+            let after = reward_logs_since(&dirs, Some(&key));
+            let screens = after.screens.unwrap_or_else(|| panic!("{what}: read"));
+            assert_eq!(screens, read_reward_logs(&dirs), "{what}: as a whole read");
+            assert_eq!(screens.len(), count, "{what}: the new screen found");
+            assert_ne!(after.key, key, "{what}");
+            key = after.key;
+            assert_eq!(reward_logs_since(&dirs, Some(&key)).screens, None, "{what}: then nothing until the next change");
+        }
+        // A file that can't be read isn't passed over at the next pass: no key is given.
+        let mut failing = |_: &Path| Err(std::io::Error::other("locked"));
+        let failed = reward_logs_since_with(&dirs, None, &mut failing);
+        assert!(failed.key.is_empty());
+        assert!(reward_logs_since(&dirs, Some(&failed.key)).screens.is_some());
+        fs::remove_dir_all(&dir).ok();
     }
 
     #[test]

@@ -1,6 +1,7 @@
 <script lang="ts">
   // Nox's Frame's top-voted builds for the item (at most 5, NOX_LISTED: the most voted within the age
-  // limit, settings.buildsMaxAgeDays, two years unless changed), read on demand through the source in
+  // limit, settings.buildsMaxAgeDays, two years unless changed; as many older ones behind "show"),
+  // picked from every card the list holds as the age changes (noxTopListed), read on demand through the source in
   // nox.ts: the list when the item is opened (one request a week at most), a build's page only when
   // you open it. An opened build joins the page's tiers as a full card (the page's onopen); one
   // already opened shows from the copy kept on this computer, with no request. Credit to the
@@ -8,11 +9,12 @@
   import { links, openUrl } from "../../links.svelte";
   import Opening from "../Opening.svelte";
   import type { CatalogItem } from "../../core/types";
-  import { noxListedWithinAge, NOX_SITE, type Build, type Nox, type NoxListed, type NoxOpened } from "../../core/builds";
+  import { noxListedWithinAge, noxTopListed, NOX_SITE, type Build, type Nox, type NoxListed, type NoxOpened } from "../../core/builds";
   import { ago, copyLine, dayOf, listedAt, savedFrom } from "../../core/buildsPage";
   import { arrive } from "../../motion";
   import ProgressButton from "../ProgressButton.svelte";
   import Icon from "../Icon.svelte";
+  import { errorText } from "../../core/errorText";
 
   let {
     nox,
@@ -58,7 +60,7 @@
   let rows = $state<Record<string, { st: "working" | "done" | "failed"; error?: string; copy?: string | null }>>({});
 
   const ctx = () => ({ catalog, maxAgeDays: 0, now: Date.now() });
-  const clean = (e: unknown) => String(e).replace(/^Error:\s*/, "");
+  const clean = (e: unknown) => errorText(e);
 
   async function read(refresh: boolean) {
     const it = item;
@@ -66,15 +68,15 @@
     else refreshing = true;
     try {
       const r = await nox.listing(it, ctx(), { refresh });
-      if (it !== item) return;
-      list = { item: it.uniqueName, st: "done", all: r.entries, fetchedAt: r.fetchedAt, stale: r.stale, error: r.error, fromCache: r.fromCache };
+      if (it.uniqueName !== item.uniqueName) return;
+      list = { item: it.uniqueName, st: "done", all: r.all, fetchedAt: r.fetchedAt, stale: r.stale, error: r.error, fromCache: r.fromCache };
     } catch (e) {
-      if (it !== item) return;
+      if (it.uniqueName !== item.uniqueName) return;
       // A failed refresh keeps the list it had, and says why.
       if (refresh && list?.st === "done") list = { ...list, error: clean(e) };
       else list = { item: it.uniqueName, st: "failed", all: [], fetchedAt: 0, stale: false, error: clean(e), fromCache: false };
     } finally {
-      if (it === item) refreshing = false;
+      if (it.uniqueName === item.uniqueName) refreshing = false;
     }
   }
 
@@ -99,7 +101,8 @@
 
   const now = Date.now();
   const fresh = (l: NoxListed) => noxListedWithinAge(l, maxAgeDays, now);
-  const all = $derived(list?.item === item.uniqueName ? list.all : []);
+  /** The ones listed: the most voted within the age limit, then the most voted older ones. */
+  const all = $derived(list?.item === item.uniqueName ? noxTopListed(list.all, maxAgeDays, now).shown : []);
   const shown = $derived(showOld ? all : all.filter(fresh));
   $effect(() => {
     hidden = all.filter((l) => !fresh(l) && !l.opened).length;
@@ -143,7 +146,7 @@
   {#if !list || list.st === "reading"}
     <p class="state" role="status"><span class="run" aria-hidden="true"></span>Reading {NOX_SITE}'s top builds for {item.name}…</p>
   {:else if list.st === "failed"}
-    <p class="state bad" role="alert">{NOX_SITE} didn't answer: {list.error}. <button type="button" class="link" title="Ask again" onclick={() => read(false)}>Try again</button></p>
+    <p class="state bad" role="alert">Couldn't read {NOX_SITE}'s builds: {list.error}. <button type="button" class="link" title="Ask again" onclick={() => read(false)}>Try again</button></p>
   {:else}
     {#if listCopy || list.error}<p class="state warn" role="status">{listCopy ?? `Couldn't read it again: ${list.error}`}</p>{/if}
     {#if !all.length}

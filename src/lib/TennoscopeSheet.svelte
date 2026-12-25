@@ -8,6 +8,12 @@
   import ProgressButton from "./ui/ProgressButton.svelte";
   import { Job } from "./job.svelte";
   import FullMode from "./FullMode.svelte";
+  import { unpatchedWords, type ReaderFault } from "./core/readerFault";
+  import { lostCopy, lostTailFor, LOST_LEAD, LOST_NO_PLACE, MISSING_LEAD, MISSING_TAIL, missingPath } from "./core/tsMissing";
+  /** Where the TennoScope inside MyOrbiter should be, when it is gone. */
+  const gone = $derived(missingPath(ts.status));
+  /** A build installed with a TennoScope has none at all: where it was installed, when known. */
+  const lost = $derived(ts.status ? lostCopy(ts.status) : null);
 
   // `onsync` is the sidebar's Sync: TennoScope reads the inventory, then MyOrbiter reloads it; `job`
   // is that sync's progress, shown here as on the sidebar's button.
@@ -19,7 +25,8 @@
     onsync,
     windowMode = null,
     opaqueOverlay = $bindable(false),
-  }: { open: boolean; synced: string; job: Job; onsync: () => void; windowMode?: string | null; opaqueOverlay?: boolean } = $props();
+    fault = null,
+  }: { open: boolean; synced: string; job: Job; onsync: () => void; windowMode?: string | null; opaqueOverlay?: boolean; fault?: ReaderFault | null } = $props();
   const MODE_WORD: Record<string, string> = { MODE_BORDERLESS: "Borderless", MODE_FULLSCREEN: "Fullscreen (exclusive)", MODE_WINDOWED: "Windowed" };
   /** On Windows nothing can draw over exclusive fullscreen: the overlay can't show at all. */
   const blocksOverlay = $derived(onWindows && windowMode === "MODE_FULLSCREEN");
@@ -41,7 +48,7 @@
     { key: "collection_prices", label: "Daily prices" },
     { key: "market_account", label: "warframe.market" },
   ];
-  const STATE_WORD: Record<HealthState, string> = { ready: "OK", idle: "Waiting", degraded: "Needs attention", failed: "Not working" };
+  const STATE_WORD: Record<HealthState, string> = { ready: "OK", idle: "Waiting", degraded: "Needs attention", failed: "Not working", unknown: "Not known" };
 
   const ACCESS: Record<string, { name: string; note: string }> = {
     full: { name: "Full", note: "Reads your inventory when the game starts, and the reward screen." },
@@ -95,14 +102,14 @@
     {:else if !ts.running}
       <div class="line"><i class="dot failed"></i><strong>Not running</strong></div>
       <p class="prose">
-        {#if ts.status.binary}MyOrbiter starts it in the background when it opens. Start it now, or check Settings if it keeps stopping.{:else}MyOrbiter couldn't find TennoScope. Set its program in Settings.{/if}
+        {#if ts.status.binary}{#if ts.status.restart?.gave_up}It kept failing to start or stopping soon after, so MyOrbiter has stopped starting it by itself. Start it now to try again.{:else if ts.launch}MyOrbiter starts it in the background when it opens. Start it now, or check Settings if it keeps stopping.{:else if ts.onConsole}MyOrbiter doesn't start it by itself: your warframe.market platform is a console one, and TennoScope reads Warframe on a PC only.{:else}MyOrbiter doesn't start it by itself: Start TennoScope with MyOrbiter is off in Settings. Start it now.{/if}{:else if lost}{#if lost.path}{LOST_LEAD} <code class="path">{lost.path}</code>.{:else}{LOST_NO_PLACE}{/if} {lostTailFor(onWindows)}{:else if gone}{MISSING_LEAD} <code class="path">{gone}</code> {MISSING_TAIL}{:else if ts.status.custom}The program chosen in Settings isn't there any more: <code class="path">{ts.status.custom}</code>. Choose it again in Settings, or press Find it there to use the one MyOrbiter finds.{:else}MyOrbiter couldn't find TennoScope. Set its program in Settings.{/if}
       </p>
       {#if ts.status.binary}<div><ProgressButton job={startJob} label="Start TennoScope" working="Starting…" failLabel="Didn't start" status title="Start TennoScope in the background now" onclick={start} /></div>{/if}
     {:else}
       <div class="line">
         <i class="dot ready"></i>
         <strong>Running{ts.status.started_by_myorbiter ? " in the background" : ""}</strong>
-        <span class="dim small">{ts.status.started_by_myorbiter ? `MyOrbiter started ${ts.status.bundled ? "the copy inside it" : "it"} and closes it when you close MyOrbiter` : "you started it; MyOrbiter leaves it running"}</span>
+        <span class="dim small">{ts.status.started_by_myorbiter ? "MyOrbiter started it and closes it when you close MyOrbiter" : "you started it; MyOrbiter leaves it running"}</span>
       </div>
       <div class="row">
         <ProgressButton job={openJob} stamp={false} label="Open its window" working="Opening…" failLabel="Couldn't open" status title="Bring TennoScope's own window up" onclick={openWindow} />
@@ -112,10 +119,22 @@
     {#if recentError}<p class="err small">TennoScope: {recentError}</p>{/if}
   </section>
 
-  {#if ts.unpatched}
+  <!-- Why the inventory isn't read (core/readerFault.ts), in MyOrbiter's words; TennoScope's own
+       message only under Details. Covered by the panel's "?" (its heading isn't a part's head). -->
+  {#if fault}
+    <section class="callout fault {fault.tone}" role="status" data-fault={fault.kind}>
+      <h3 class="fault-head">{fault.short}</h3>
+      <p class="prose">{fault.words}</p>
+      {#if fault.details}
+        <details class="small"><summary>Details</summary><p class="dim">TennoScope says: <code>{fault.details}</code></p></details>
+      {/if}
+    </section>
+  {/if}
+
+  {#if ts.status && ts.unpatched}
     <section class="callout">
       <div class="hmark"><h3 class="register">This TennoScope doesn't talk to MyOrbiter</h3><HelpMark part="tennoscope.unpatched" /></div>
-      <p class="prose">It's an unpatched build, so MyOrbiter can't show its state, read the reward cards or run it without a window. Build MyOrbiter's TennoScope (see <code>tennoscope/ORBITER.md</code> in MyOrbiter's folder) and point Settings at it.</p>
+      <p class="prose">{unpatchedWords(ts.status, onWindows)}</p>
     </section>
   {/if}
 
@@ -179,6 +198,8 @@
 </Sheet>
 
 <style>
+  /* The missing program's path, plain text to select and copy. */
+  code.path { font-family: var(--face-register); font-size: .8rem; word-break: break-all; user-select: text; }
   section { display: grid; gap: .7rem; }
   h3 { margin: 0; color: var(--platinum-dim); display: flex; align-items: center; }
   .hmark > :global(.helpmark) { margin-left: auto; }
@@ -195,6 +216,11 @@
   .callout { border: 1px solid var(--rule-bright); background: var(--well); padding: 1rem 1.1rem; }
   .callout.gold { border-color: var(--gold-dim); box-shadow: inset 3px 0 0 var(--gold); }
   .callout h3 { color: var(--platinum); }
+  .callout.fault { box-shadow: inset 3px 0 0 var(--gold); border-color: var(--gold-dim); }
+  .callout.fault.bad { box-shadow: inset 3px 0 0 var(--oxblood); border-color: var(--rule-bright); }
+  .fault-head { font-family: var(--face-mark); font-size: 1.05rem; text-transform: uppercase; letter-spacing: .01em; }
+  .fault details summary { cursor: pointer; color: var(--platinum-dim); }
+  .fault code { overflow-wrap: anywhere; }
   .health { list-style: none; margin: 0; padding: 0; display: grid; }
   .health li { display: grid; grid-template-columns: .55rem 8.5rem 7.5rem 1fr; align-items: baseline; gap: .7rem; padding: .5rem 0; border-bottom: 1px solid var(--rule); font-size: .82rem; }
   .health li:first-child { border-top: 1px solid var(--rule); }

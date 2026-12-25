@@ -79,6 +79,8 @@ test("what you're missing: the item, mods at rank with Endo, arcane copies, Cata
   assert.equal(forma.blueprints, 2);
   assert.ok(r.endo >= 19_840);
   assert.equal(r.todo, r.lines.filter((l) => l.have === "short" || l.have === "missing").length);
+  assert.equal(r.unchecked, r.lines.filter((l) => l.have === "unknown").length);
+  assert.ok(r.unchecked >= 1, "the arcane adapter line couldn't be checked");
 });
 
 test("without TennoScope's gear read, what's on your copy is unknown, not missing", () => {

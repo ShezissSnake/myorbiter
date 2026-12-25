@@ -4,6 +4,8 @@
 // editor, MyOrbiter's suggestions, or later a permitted fetcher (see source.ts). Paths are the
 // game's unique names, as the catalog has them.
 
+import { cutChars } from "../untrusted";
+
 /**
  * Slot polarities, in the catalog's words. "universal" is Omni (Aura Forma, Stance Forma): it
  * matches every mod but Umbra ones. The catalog also writes "aura" for a few slots; that is read
@@ -77,15 +79,18 @@ export interface Build {
   /** The build's own title, if it has one. */
   title?: string;
   aura?: BuildMod | null;
+  /** The second aura, on a frame with two aura slots (Jade). Absent in builds saved before it, and on every other frame. */
+  aura2?: BuildMod | null;
   exilus?: BuildMod | null;
   stance?: BuildMod | null;
   /** Mod slots in order: 8, 10 for companions, 12 for Necramechs. Null: empty. */
   mods: (BuildMod | null)[];
   /**
-   * Slot polarities the build's author set, when the source says (the user's editor does).
-   * Kept as stated; the tier engine works out its own minimal Forma from the item's innate ones.
+   * Slot polarities the build's author set, when the source says. Kept as stated (the editor
+   * keeps them as they came, and sets none); the tier engine works out its own minimal Forma from
+   * the item's innate ones.
    */
-  polarities?: { aura?: Polarity | null; exilus?: Polarity | null; stance?: Polarity | null; mods?: (Polarity | null)[] };
+  polarities?: { aura?: Polarity | null; aura2?: Polarity | null; exilus?: Polarity | null; stance?: Polarity | null; mods?: (Polarity | null)[] };
   arcanes: BuildMod[];
   shards: BuildShard[];
   helminth?: BuildHelminth | null;
@@ -99,6 +104,11 @@ export interface Build {
   parts?: string[];
   source: BuildSourceRef;
   author?: string;
+  /**
+   * The player's own build made from a site's, by editing it in place: the site's page, the site's
+   * name and its author. Optional: builds saved without it load as they were.
+   */
+  basedOn?: BuildBasis;
   votes?: number | null;
   /** When the source last changed it (ms), if it says. */
   updatedAt?: number | null;
@@ -110,6 +120,18 @@ export interface Build {
   /** What it's for, as its source labels it ("Steel Path", "Farming"), or as the user tags it. */
   tags?: string[];
   note?: string;
+  /**
+   * MyOrbiter's suggestion: the tier it was made for (low New player, medium Intermediate, high
+   * Veteran). It is counted as that tier has it (capacity.ts) and reads as that tier.
+   */
+  madeFor?: "low" | "medium" | "high";
+}
+
+/** What a build edited from a site's was based on. */
+export interface BuildBasis {
+  url: string;
+  site: string;
+  author?: string;
 }
 
 /** A fresh id for a build. */
@@ -121,7 +143,7 @@ export function newBuildId(now = Date.now()): string {
 
 const MAX_BUILDS = 2000;
 const MAX_TEXT = 4000;
-const str = (v: unknown, max = 200): string | undefined => (typeof v === "string" && v.trim() ? v.slice(0, max) : undefined);
+const str = (v: unknown, max = 200): string | undefined => (typeof v === "string" && v.trim() ? cutChars(v, max) : undefined);
 const num = (v: unknown): number | null => (typeof v === "number" && Number.isFinite(v) ? v : null);
 const rankOf = (v: unknown): number | null => {
   const n = num(v);
@@ -150,6 +172,25 @@ function sourceOf(v: unknown): BuildSourceRef {
   return "pasted";
 }
 
+/**
+ * A saved `basedOn`: a web page with its site, or nothing. The same rule as a build's source link
+ * (sourceOf), so a site's build edited in place always keeps its credit; it is opened only through
+ * the link check (openable/openUrl), as the source link is.
+ */
+export function basisOf(v: unknown): BuildBasis | null {
+  const o = v as { url?: unknown; site?: unknown; author?: unknown } | null;
+  if (!o || typeof o !== "object" || typeof o.url !== "string" || !/^https?:\/\//i.test(o.url)) return null;
+  let host = "";
+  try {
+    host = new URL(o.url).hostname;
+  } catch {
+    return null;
+  }
+  if (!host) return null;
+  const author = str(o.author, 80);
+  return { url: o.url.slice(0, 500), site: str(o.site, 80) ?? host, ...(author ? { author } : {}) };
+}
+
 function shardOf(v: unknown): BuildShard | null {
   const o = v as { colour?: unknown; tauforged?: unknown; stat?: unknown } | null;
   if (!o || typeof o !== "object" || !SHARD_COLOURS.includes(o.colour as ShardColour)) return null;
@@ -176,16 +217,16 @@ export function sanitizeBuild(v: unknown): Build | null {
   };
   const title = str(o.title, 120);
   if (title) b.title = title;
-  for (const k of ["aura", "exilus", "stance"] as const) {
+  for (const k of ["aura", "aura2", "exilus", "stance"] as const) {
     const m = modOf(o[k]);
     if (m) b[k] = m;
   }
   if (pol && typeof pol === "object") {
     b.polarities = {};
-    for (const k of ["aura", "exilus", "stance"] as const) if (k in pol) b.polarities[k] = polarityOf(pol[k]);
+    for (const k of ["aura", "aura2", "exilus", "stance"] as const) if (k in pol) b.polarities[k] = polarityOf(pol[k]);
     if (Array.isArray(pol.mods)) b.polarities.mods = pol.mods.slice(0, 12).map(polarityOf);
   }
-  if (helminth && typeof helminth === "object" && typeof helminth.ability === "string" && typeof helminth.replaces === "string") b.helminth = { ability: helminth.ability.slice(0, 80), replaces: helminth.replaces.slice(0, 80) };
+  if (helminth && typeof helminth === "object" && typeof helminth.ability === "string" && typeof helminth.replaces === "string") b.helminth = { ability: cutChars(helminth.ability, 80), replaces: cutChars(helminth.replaces, 80) };
   if (typeof o.catalyst === "boolean") b.catalyst = o.catalyst;
   if (adapters && typeof adapters === "object") b.adapters = { ...(typeof adapters.exilus === "boolean" ? { exilus: adapters.exilus } : {}), ...(typeof adapters.arcane === "boolean" ? { arcane: adapters.arcane } : {}) };
   const forma = num(o.forma);
@@ -193,6 +234,8 @@ export function sanitizeBuild(v: unknown): Build | null {
   if (Array.isArray(o.parts)) b.parts = o.parts.filter((p): p is string => typeof p === "string" && !!p).slice(0, 6);
   const author = str(o.author, 80);
   if (author) b.author = author;
+  const basedOn = basisOf(o.basedOn);
+  if (basedOn) b.basedOn = basedOn;
   const votes = num(o.votes);
   if (votes != null) b.votes = Math.round(votes);
   const updatedAt = num(o.updatedAt);
@@ -206,6 +249,12 @@ export function sanitizeBuild(v: unknown): Build | null {
   }
   const note = str(o.note, MAX_TEXT);
   if (note) b.note = note;
+  // MyOrbiter's suggestion: the tier it was made for; one saved before this was kept says it in its title.
+  if (b.source === "orbiter") {
+    const was = /^(?:MyO|o)rbiter's suggestion \((New player|Intermediate|Veteran)\b/.exec(b.title ?? "")?.[1];
+    const madeFor = o.madeFor === "low" || o.madeFor === "medium" || o.madeFor === "high" ? o.madeFor : was === "New player" ? "low" : was === "Intermediate" ? "medium" : was === "Veteran" ? "high" : undefined;
+    if (madeFor) b.madeFor = madeFor;
+  }
   return b;
 }
 
@@ -224,8 +273,10 @@ export function sanitizeBuilds(raw: unknown): Build[] {
   return out;
 }
 
-/** `settings.buildsMaxAgeDays`: whole days, 0 for no limit; 365 when unset or odd. */
-/** Builds updated within two years show by default: older ones are often out of date. */
+/**
+ * `settings.buildsMaxAgeDays`: whole days, 0 for no limit; this default when unset or odd. Builds
+ * updated within two years show by default: older ones are often out of date.
+ */
 export const DEFAULT_BUILDS_MAX_AGE_DAYS = 730;
 export function sanitizeMaxAgeDays(v: unknown): number {
   return typeof v === "number" && Number.isFinite(v) && v >= 0 ? Math.min(36500, Math.round(v)) : DEFAULT_BUILDS_MAX_AGE_DAYS;

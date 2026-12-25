@@ -27,10 +27,10 @@ export const NOTICE_KINDS: NoticeKindInfo[] = [
   { kind: "sold", group: "Trading", label: "Something sold", hint: "You sold something in a trade in game: what, to whom, for how much; with +rep for the buyer when you give it by hand.", icon: "platinum", to: "sales", pcOnly: true },
   { kind: "setDone", group: "Trading", label: "A set you saved for is complete", hint: "The parts your loose ones were waiting for came in: the whole set is in your inventory, ready to sell (Sets → Sets you can sell).", icon: "foundry", to: "sets", pcOnly: true },
   { kind: "repriced", group: "Trading", label: "Listings repriced", hint: "Apply automatically moved some of your listings to the market price: which, from what, to what.", icon: "market", to: "market", pcOnly: false },
-  { kind: "market", group: "Trading", label: "Listing problems", hint: "A listing for more than you now hold, warframe.market refusing a change or not answering, or your sign-in expiring.", consoleHint: "warframe.market refusing a change or not answering, or your sign-in expiring.", icon: "market", to: "market", pcOnly: false },
+  { kind: "market", group: "Trading", label: "Listing problems", hint: "A listing for more than you now hold, warframe.market refusing a change or not answering, or your sign-in expiring. Noted even with this kind off, never sent to Discord: which automatic actions leaving the setup page switched off, and, at the next start, a Sold from Orders that MyOrbiter closed before warframe.market answered, or that failed meanwhile, and a sale from a trade whose listing MyOrbiter was marking sold when it closed.", consoleHint: "warframe.market refusing a change or not answering, or your sign-in expiring. Noted even with this kind off, never sent to Discord: at the next start, a Sold from Orders that MyOrbiter closed before warframe.market answered, or that failed meanwhile.", icon: "market", to: "market", pcOnly: false },
   { kind: "siteChat", group: "Trading", label: "Messages on warframe.market", hint: "A buyer writes to you on the website's chat rather than whispering in game (read each minute while you're signed in).", icon: "market", to: "market", pcOnly: false },
   { kind: "whispers", group: "Trading", label: "Someone whispers you", hint: "A private chat opens in game: usually a buyer from warframe.market. Their name and reputation.", icon: "market", to: "market", pcOnly: true },
-  { kind: "deals", group: "Trading", label: "Cheap parts and arcanes", hint: "Someone lists a part you're missing, or an arcane you're collecting, well under its usual price.", icon: "platinum", to: "home#deals", pcOnly: true },
+  { kind: "deals", group: "Trading", label: "Cheap parts and arcanes", hint: "Someone lists a part you're missing, or an arcane you're collecting, well under its usual price. Once for each deal: again once it's gone from Cheap buys, at most once an hour for an item.", icon: "platinum", to: "home#deals", pcOnly: true },
   { kind: "cycle", group: "Trading", label: "Riven cycles", hint: "You cycled a riven and TennoScope read the new roll before you chose: which to keep, the one it has or the new one.", icon: "riven", to: "rivens", pcOnly: true },
   { kind: "rivens", group: "Trading", label: "Rivens you watch for", hint: "A riven matching one of your riven alerts is listed at or under your price (checked every 5 minutes).", icon: "riven", to: "rivens", pcOnly: false },
 
@@ -39,10 +39,10 @@ export const NOTICE_KINDS: NoticeKindInfo[] = [
   { kind: "alertLoot", group: "World", label: "Alerts and invasions with rare rewards", hint: "An alert or invasion rewards an Orokin Catalyst or Reactor (or its blueprint), Forma, an Exilus Adapter or Nitain: things you otherwise buy or grind for. Invasions say which side to take.", icon: "sortie", to: "home#alerts", pcOnly: false },
   { kind: "baro", group: "World", label: "Baro arrives", hint: "Baro Ki'Teer arrives with gear you haven't mastered or mods you don't have: what, and how many ducats you hold.", consoleHint: "Baro Ki'Teer arrives: where, and until when.", icon: "baro", to: "home#baro", pcOnly: false },
   { kind: "varzia", group: "World", label: "Varzia's new rotation", hint: "Prime Resurgence changes and brings primes you haven't mastered or can't build yet.", icon: "varzia", to: "home#varzia", pcOnly: true },
-  { kind: "circuit", group: "World", label: "Duviri Circuit picks", hint: "The weekly Circuit offers warframes you haven't mastered, or an Incarnon adapter for a weapon you have.", icon: "mastery", to: "home#today", pcOnly: true },
+  { kind: "circuit", group: "World", label: "Duviri Circuit picks", hint: "The weekly Circuit offers warframes you haven't mastered, or an Incarnon adapter for a weapon you have. Once a week for each.", icon: "mastery", to: "home#today", pcOnly: true },
 
   { kind: "fissures", group: "Fissures", label: "Fissures you watch for", hint: "A fissure opens that matches one of your fissure alerts (set them on Home, under Fissures now).", icon: "void-tear", to: "home#fissures", pcOnly: false },
-  { kind: "wishlist", group: "Fissures", label: "Fissures for your wishlist", hint: "An era that had no fissure open gets one, and you hold relics of it for something on your wishlist.", icon: "void-tear", to: "wishlist", pcOnly: true },
+  { kind: "wishlist", group: "Fissures", label: "Fissures for your wishlist", hint: "An era that had no fissure open gets one (or an Omnia fissure opens, which takes any relic but Requiem), and you hold relics of it for something on your wishlist.", icon: "void-tear", to: "wishlist", pcOnly: true },
   { kind: "reward", group: "Fissures", label: "Which reward to take", hint: "When the reward screen opens: the card with the best score, and why. Sent even while you're in a fissure.", icon: "void-tear", to: "mission", pcOnly: true },
 
   { kind: "foundry", group: "Your account", label: "Foundry builds ready", hint: "Something you're building is ready to claim, with the mastery it gives if you haven't mastered it.", icon: "foundry", to: "home#foundry", pcOnly: true },
@@ -68,6 +68,33 @@ export function splitTarget(to: string): { page: string; card: string | null } {
   return { page, card: card ?? null };
 }
 
+/** The page a notification opens (its own target, else its kind's), without the card. */
+export function pageOf(n: Pick<Notice, "kind" | "to">): string {
+  return splitTarget(n.to ?? noticeKind[n.kind]?.to ?? "home").page;
+}
+
+/** What is on screen when a notification arrives: what `onItsPage` decides by. */
+export interface OnScreen {
+  /** The page chosen in the sidebar. */
+  tab: string;
+  /** That page is drawn: not the setup page, a "Can't read" page or the first read in its place. */
+  drawn: boolean;
+  /** A sheet (Settings, Notifications, an item's details…), the help or another dialog is over it. */
+  covered: boolean;
+  /** The notification's own pop-up is already up (a repricing pass's, kept up to date as it grows). */
+  up: boolean;
+}
+
+/**
+ * Whether notification `n` (of the kind `gate`; "test" for the Settings test) is held because the
+ * page it opens is the one on screen. Only the reward to take: over Current fissure its pop-up
+ * would cover the very cards it names, which the page marks itself. Only while that page is drawn
+ * with nothing over it; every other kind pops up as usual, so none goes unseen.
+ */
+export function onItsPage(gate: NoticeKind | "test", n: Pick<Notice, "kind" | "to">, s: OnScreen): boolean {
+  return gate === "reward" && pageOf(n) === s.tab && s.drawn && !s.covered && !s.up;
+}
+
 /** One notification, as kept in the history. */
 export interface Notice {
   id: string;
@@ -84,8 +111,8 @@ export interface Notice {
   read: boolean;
 }
 
-/** Why a notification's pop-up was held back: all three leave it in Recent only. */
-export type HeldWhy = "paused" | "quiet" | "fissure";
+/** Why a notification's pop-up was held back: each leaves it in Recent only. */
+export type HeldWhy = "paused" | "quiet" | "fissure" | "page";
 /** Which place's switch was off when it would have popped up. */
 export type OffWhere = "app" | "desktop";
 
@@ -118,18 +145,21 @@ export interface PopupFacts {
   toasts: boolean;
   /** "Desktop notifications" is on. */
   desktop: boolean;
+  /** Held by `onItsPage`: the reward to take, while Current fissure is drawn with nothing over it. */
+  onItsPage: boolean;
 }
 
 /**
  * Where a notification goes, before anything is sent: held back (paused, then the quiet list, then a
- * fissure), a pop-up inside MyOrbiter while its window has focus, else the desktop's; or nowhere
+ * fissure), a pop-up inside MyOrbiter while its window has focus (unless it is the reward to take
+ * and Current fissure is on screen: held then, under the bell only), else the desktop's; or nowhere
  * because the switch for that place is off. "desktop" here is the intent: the send may still fail.
  */
 export function routeOf(f: PopupFacts): Exclude<NoticeOutcome, { how: "failed" }> {
   if (f.paused) return { how: "held", why: "paused" };
   if (f.quietKind) return { how: "held", why: "quiet" };
   if (f.quietFissure) return { how: "held", why: "fissure" };
-  if (f.focused) return f.toasts ? { how: "app" } : { how: "off", where: "app" };
+  if (f.focused) return !f.toasts ? { how: "off", where: "app" } : f.onItsPage ? { how: "held", why: "page" } : { how: "app" };
   return f.desktop ? { how: "desktop" } : { how: "off", where: "desktop" };
 }
 
@@ -141,7 +171,7 @@ export function outcomeText(o: NoticeOutcome): string {
     case "app":
       return "Shown in the app";
     case "held":
-      return o.why === "paused" ? "Held: paused" : o.why === "quiet" ? "Held: on the quiet list" : "Held: quiet in a fissure";
+      return o.why === "paused" ? "Held: paused" : o.why === "quiet" ? "Held: on the quiet list" : o.why === "fissure" ? "Held: quiet in a fissure" : "Held: its page was on screen";
     case "off":
       return o.where === "app" ? "Not shown: pop-ups inside MyOrbiter are off" : "Not sent: desktop notifications are off";
     case "failed":
@@ -154,7 +184,7 @@ export function outcomeOf(x: unknown): NoticeOutcome | undefined {
   if (!x || typeof x !== "object") return undefined;
   const o = x as Record<string, unknown>;
   if (o.how === "desktop" || o.how === "app") return { how: o.how };
-  if (o.how === "held" && (o.why === "paused" || o.why === "quiet" || o.why === "fissure")) return { how: "held", why: o.why };
+  if (o.how === "held" && (o.why === "paused" || o.why === "quiet" || o.why === "fissure" || o.why === "page")) return { how: "held", why: o.why };
   if (o.how === "off" && (o.where === "app" || o.where === "desktop")) return { how: "off", where: o.where };
   if (o.how === "failed" && typeof o.why === "string") return { how: "failed", why: o.why.slice(0, 300) };
   return undefined;
@@ -180,3 +210,11 @@ export function logNotice(log: Notice[], n: Omit<Notice, "id" | "read">): Notice
   const notice: Notice = { ...n, id: `${n.at}-${Math.random().toString(36).slice(2, 8)}`, read: false };
   return [notice, ...log].slice(0, NOTICE_LOG);
 }
+
+/** Pop-ups inside MyOrbiter: the switch's line, in Settings, Notifications and in the setup. */
+export const toastsLine = (console: boolean) =>
+  `While you're looking at MyOrbiter: a notification shows by the sidebar for a few seconds. Click it to open what it's about.${console ? "" : " Which reward to take doesn't while Current fissure is on screen with nothing over it: that page marks the card itself."}`;
+
+/** Desktop notifications: the switch's line, in Settings, Notifications and in the setup. */
+export const desktopLine = (console: boolean) =>
+  `While MyOrbiter is behind other windows (or you're in the game): your desktop's notifications${console ? "" : ", where a click brings MyOrbiter up on what it's about (Linux and Windows)"}. Off: only Recent. Your desktop can still hold them back: Do Not Disturb does, and recent KDE Plasma turns it on by itself while a fullscreen window such as the game is in front (System Settings → Notifications).`;

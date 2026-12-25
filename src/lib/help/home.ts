@@ -3,9 +3,10 @@
 // what's measured against the collection (Foundry and Wishlist, Cheap buys, mastery, Baro, Varzia).
 // Every sentence about listings and prices is checked against the code that works it out
 // (tabs/Home.svelte, core/worthSelling.ts, core/spares.ts, core/deals.ts, core/traders.ts). The
-// world is read live in the demo, so the pictures crop a panel's head and first rows; Needs you,
-// Events and some rows come and go with the day's worldstate. The steps only open things (the
-// Customise gear, Add alert's menus); no tick, chip, status, dismiss, copy or add is pressed.
+// demo's world is a file of its own (demo/dev-worldstate.json), the same on every run; the pictures
+// still crop a panel's head and first rows, as a real day's world is longer. The steps only open
+// things (the Customise gear, Add alert's menus); no tick, chip, status, dismiss, copy or add is
+// pressed.
 
 import type { Walkthrough } from "./types";
 import { guideOf } from "./guide";
@@ -23,7 +24,7 @@ const CARDS: Walkthrough = {
     {
       title: "Start here",
       lines: [
-        "Five steps that make the rest work, each ticked once done. Click one to go there.",
+        "The first steps, your inventory first, each ticked once done. Click one to go there.",
         "Not now puts the card away; it goes by itself once every step is done.",
       ],
       shot: {
@@ -52,17 +53,18 @@ const CARDS: Walkthrough = {
     {
       title: "Needs you",
       lines: [
-        "Alerts and invasions paying toward gear you haven't mastered, in gold; rare rewards too.",
+        "Alerts and invasions, unmastered gear in gold (click it); +3 › shows more.",
+        "Each reward marked: need, completes set, wishlist, held. Resources get none.",
         "× dismisses one for good, with a few seconds to undo.",
-        "Listings for more than you hold, a status problem and Varzia's rotation ending show too.",
-        "Listings and status problems can't be dismissed: they go once fixed.",
+        "Rare rewards, too-high listing counts, status problems and Varzia's ending show too.",
       ],
       shot: {
         open: "home",
         part: card("alerts"),
         marks: [
           { at: `${card("alerts")} .aslot:first-child .alert`, is: "n", n: 1, from: "corner" },
-          { at: `${card("alerts")} button[aria-label='Dismiss']`, is: "n", n: 2, from: "corner" },
+          { at: `${card("alerts")} .alert .marks .tag.warn`, is: "n", n: 2, from: "right" },
+          { at: `${card("alerts")} button[aria-label='Dismiss']`, is: "n", n: 3, from: "corner" },
         ],
       },
     },
@@ -71,7 +73,7 @@ const CARDS: Walkthrough = {
       lines: [
         "Seen as: what buyers see; pick Offline, Invisible, Online or Online in game.",
         "The platinum your visible listings ask, price × quantity, and how many.",
-        "Listed more than you hold: listings for more copies than your inventory has.",
+        "Overlisted: listings for more copies than your inventory has.",
         "Sold today counts from your local midnight; Trades left from 00:00 UTC.",
       ],
       shot: {
@@ -88,7 +90,7 @@ const CARDS: Walkthrough = {
     {
       title: "Ready to list",
       lines: [
-        "If you list your spares: the kinds ticked on Sell spares, at your minimum or over.",
+        "Spares not listed yet: the kinds ticked on Sell spares, at your minimum or over.",
         "Each kind: its copies, and their platinum, counting no more than a month's sales.",
         "Under it: what your minimum leaves out, though worth a trade.",
         "Spares better as ducats or Vosfor, or not worth a trade, aren't counted.",
@@ -129,7 +131,7 @@ const WORLD: Walkthrough = {
       },
     },
     {
-      title: "Every fissure open now",
+      title: "Fissures open now, by kind",
       lines: [
         "Normal, Steel Path or Void Storms, and how many of each are open.",
         "Each era: your relic worth most to crack there, and the plat you'd average.",
@@ -150,7 +152,7 @@ const WORLD: Walkthrough = {
     {
       title: "Fissure alerts",
       lines: [
-        "Tick any kinds, eras, missions and planets; Void Storms count only when ticked.",
+        "Tick kinds, eras, missions or planets; Void Storms count only when ticked, or on Proxima places.",
         "Add this alert: you get a notification when a matching fissure opens.",
         "Matches show under your alerts; Only my alerts, above the board, shows just those.",
         "Click an alert to change it; × removes it.",
@@ -232,7 +234,7 @@ const COLLECTION: Walkthrough = {
       title: "Cheap buys",
       lines: [
         "Parts missing from sets one or two short, and arcanes you've started collecting.",
-        "A seller who's on lists it at 60% of its daily median or less (medians 6p+).",
+        "A seller who's on lists it at 60% of its daily price or less (prices 6p+).",
         "Copy whisper puts a message to the seller on your clipboard, for the game.",
         "Your price alerts (Alert me at this price): any listing at your price or under.",
       ],
@@ -265,7 +267,7 @@ const COLLECTION: Walkthrough = {
         "When he comes and where; while he's here, when he leaves.",
         "Ducats you hold, and more from spare parts better traded in than sold.",
         "While he's here: what he brings that's new to you, with its ducats and credits.",
-        "Best ducats to plat: his stock that sells on warframe.market, by daily median per ducat.",
+        "Best ducats to plat: his stock that sells on warframe.market, by daily price per ducat.",
       ],
       shot: {
         open: "home",

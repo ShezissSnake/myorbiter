@@ -9,14 +9,16 @@
   import type { Model } from "../../core/model";
   import type { CatalogItem } from "../../core/types";
   import { heldCount } from "../../core/model";
-  import { arcaneFits, matchName, modFits, nameIndex, newBuildId, SHARD_COLOURS, slotLayout, tierOf, type Build, type BuildMod, type BuildShard, type GearKind, type ShardColour, type Unmatched } from "../../core/builds";
+  import { fitsSlot, matchName, nameIndex, newBuildId, SHARD_COLOURS, slotLayout, slotNames, tierOf, type Build, type BuildMod, type BuildShard, type GearKind, type ShardColour, type Unmatched } from "../../core/builds";
   import { opens, shade } from "../../motion";
   import { trap } from "../trap";
   import ModGrid from "./ModGrid.svelte";
   import { parseTags } from "../../core/buildsPage";
+  import { basisFrom, editedInPlace, editorBuild, editorSlots, heldElsewhere, helminthFrom } from "../../core/buildsPage";
   import { KNOWN_TAGS, TAG_FAMILIES } from "./tags";
+  import { leaving } from "./leaving";
 
-  let { model, item, kind, build, copy, onsave, onclose }: { model: Model; item: CatalogItem; kind: GearKind; build: Build; copy: boolean; onsave: (b: Build) => void; onclose: () => void } = $props();
+  let { model, item, kind, build, copy, onsave, onclose }: { model: Model; item: CatalogItem; kind: GearKind; build: Build; copy: boolean; onsave: (b: Build, was?: string) => void; onclose: () => void } = $props();
 
   type Role = "aura" | "exilus" | "stance" | "mod" | "arcane";
   interface Slot {
@@ -31,21 +33,14 @@
 
   // The dialog edits one item's build: what it is is read once, as it opens.
   // svelte-ignore state_referenced_locally
-  const layout = slotLayout(kind);
+  const layout = slotLayout(kind, item);
   // svelte-ignore state_referenced_locally
   const idx = nameIndex(model.catalogByUnique);
   const held = (p: string) => heldCount(model, p);
   const nameOf = (m: BuildMod | null | undefined) => (m ? (model.catalogByUnique.get(m.path)?.name ?? model.nameOf(m.path)) : "");
-  const slotOf = (key: string, role: Role, label: string, m: BuildMod | null | undefined): Slot => ({ key, role, label, text: nameOf(m), path: m?.path ?? null, rank: m?.rank ?? null, problem: null });
 
   // svelte-ignore state_referenced_locally
-  let slots = $state<Slot[]>([
-    ...(layout.aura ? [slotOf("aura", "aura", "Aura", build.aura)] : []),
-    ...(layout.stance ? [slotOf("stance", "stance", "Stance", build.stance)] : []),
-    ...(layout.exilus ? [slotOf("exilus", "exilus", "Exilus", build.exilus)] : []),
-    ...Array.from({ length: layout.mods }, (_, i) => slotOf(`m${i}`, "mod", `Slot ${i + 1}`, build.mods[i])),
-    ...Array.from({ length: layout.arcanes }, (_, i) => slotOf(`a${i}`, "arcane", `Arcane ${i + 1}`, build.arcanes[i])),
-  ]);
+  let slots = $state<Slot[]>(editorSlots(build, layout).map(({ mod: m, ...s }) => ({ ...s, text: nameOf(m), path: m?.path ?? null, rank: m?.rank ?? null, problem: null })));
   // svelte-ignore state_referenced_locally
   let shards = $state<{ colour: ShardColour | ""; tauforged: boolean; stat: string }[]>(Array.from({ length: kind === "warframe" ? 5 : 0 }, (_, i) => ({ colour: build.shards[i]?.colour ?? "", tauforged: build.shards[i]?.tauforged ?? false, stat: build.shards[i]?.stat ?? "" })));
   // svelte-ignore state_referenced_locally
@@ -66,27 +61,14 @@
   // svelte-ignore state_referenced_locally
   let note = $state(build.source === "orbiter" ? "" : (build.note ?? ""));
 
-  // What each slot's list offers: the names that fit this item, by kind of slot.
-  const names = (() => {
-    const out: Record<Role, Set<string>> = { aura: new Set(), exilus: new Set(), stance: new Set(), mod: new Set(), arcane: new Set() };
-    for (const list of idx.byName.values()) {
-      const c = list.find((x) => !/\/(PvPMods|Beginner|Intermediate|Expert\/.*Beginner)\//.test(x.uniqueName)) ?? list[0];
-      if (c.category === "Arcanes") {
-        if (layout.arcanes && arcaneFits(c, item, kind).fits !== false) out.arcane.add(c.name);
-        continue;
-      }
-      if (modFits(c, item, kind).fits === false) continue;
-      if ((c.compatName ?? "").toUpperCase() === "AURA") out.aura.add(c.name);
-      else if (c.type === "Stance Mod") out.stance.add(c.name);
-      else {
-        out.mod.add(c.name);
-        out.exilus.add(c.name);
-      }
-    }
-    return Object.fromEntries(Object.entries(out).map(([k, v]) => [k, [...v].sort()])) as Record<Role, string[]>;
-  })();
+  // What each slot's list offers: the names that fit this item, by kind of slot, each read as the
+  // entry the name means (the same rule as pasting and MyOrbiter's suggestions).
+  // svelte-ignore state_referenced_locally
+  const names = slotNames(idx, item, kind, layout.arcanes > 0);
   const listId = (r: Role) => `be-${r}`;
 
+  // Each slot takes its own kind: an aura in an aura slot, a stance in the stance slot, an exilus
+  // mod in the exilus slot, regular mods in the rest (matchName says "wrong-slot" otherwise).
   function commit(s: Slot) {
     const text = s.text.trim();
     if (!text) {
@@ -94,8 +76,13 @@
       s.problem = null;
       return;
     }
-    const r = matchName(text, idx, item, kind, s.role === "arcane" ? "arcane" : "mod", held);
-    if (r.ok) {
+    const r = matchName(text, idx, item, kind, s.role, held);
+    // A mod or arcane goes in one slot only (capacity would count it twice; the game refuses it).
+    const twice = r.ok ? heldElsewhere(slots, s.key, r.path) : null;
+    if (r.ok && twice) {
+      s.path = null;
+      s.problem = { ok: false, text, reason: "wrong-slot", why: `already in ${twice}`, suggestions: [] };
+    } else if (r.ok) {
       s.path = r.path;
       s.text = r.name;
       s.problem = null;
@@ -105,6 +92,13 @@
     }
   }
   function choose(s: Slot, name: string, path: string) {
+    const twice = heldElsewhere(slots, s.key, path);
+    if (twice) {
+      s.text = name;
+      s.path = null;
+      s.problem = { ok: false, text: name, reason: "wrong-slot", why: `already in ${twice}`, suggestions: [] };
+      return;
+    }
     s.text = name;
     s.path = path;
     s.problem = null;
@@ -112,28 +106,28 @@
   const maxOf = (s: Slot) => (s.path ? (model.catalogByUnique.get(s.path)?.maxRank ?? 0) : 0);
 
   const draft = $derived.by((): Build => {
-    const mod = (s: Slot | undefined): BuildMod | null => (s?.path ? (s.rank != null && Number.isFinite(s.rank) ? { path: s.path, rank: Math.max(0, Math.min(maxOf(s), Math.round(s.rank))) } : { path: s.path }) : null);
-    const by = (k: string) => slots.find((s) => s.key === k);
+    const mod = (s: Slot): BuildMod | null => (s.path ? (s.rank != null && Number.isFinite(s.rank) ? { path: s.path, rank: Math.max(0, Math.min(maxOf(s), Math.round(s.rank))) } : { path: s.path }) : null);
     const sh: BuildShard[] = shards.filter((x) => x.colour).map((x) => ({ colour: x.colour as ShardColour, tauforged: x.tauforged, ...(x.stat.trim() ? { stat: x.stat.trim() } : {}) }));
     const b: Build = {
       ...build,
       id: copy ? newBuildId() : build.id,
       source: copy ? "mine" : build.source,
       kind,
-      aura: mod(by("aura")),
-      stance: mod(by("stance")),
-      exilus: mod(by("exilus")),
-      mods: Array.from({ length: layout.mods }, (_, i) => mod(by(`m${i}`))),
-      arcanes: slots.filter((s) => s.role === "arcane").map(mod).filter((x): x is BuildMod => !!x),
+      ...editorBuild(slots.map((s) => ({ key: s.key, mod: mod(s) })), layout),
       shards: sh,
-      helminth: kind === "warframe" && helminth.ability.trim() && helminth.replaces.trim() ? { ability: helminth.ability.trim(), replaces: helminth.replaces.trim() } : null,
+      helminth: kind === "warframe" ? helminthFrom(helminth.ability, helminth.replaces).helminth : null,
       favourite: copy ? false : build.favourite,
       importedAt: copy ? Date.now() : build.importedAt,
     };
     if (copy) {
+      // A copy of a site's build is the player's, based on the site's: its page, site and author.
+      const basedOn = basisFrom(build);
+      if (basedOn) b.basedOn = basedOn;
+      else delete b.basedOn;
       delete b.author;
       delete b.votes;
       delete b.updatedAt;
+      delete b.madeFor;
     }
     const tg = parseTags([...tags, ...parseTags(tagText)].join(","));
     if (tg.length) b.tags = tg;
@@ -145,7 +139,9 @@
     return b;
   });
   const tier = $derived(tierOf(draft, item, model.catalogByUnique, kind));
-  const problems = $derived(slots.filter((s) => s.problem).length);
+  /** The Helminth ability typed without the one it replaces: said, and Save waits for it. */
+  const helminthProblem = $derived(kind === "warframe" ? helminthFrom(helminth.ability, helminth.replaces).problem : null);
+  const problems = $derived(slots.filter((s) => s.problem).length + (helminthProblem ? 1 : 0));
   // svelte-ignore state_referenced_locally
   const abilities = (item.abilities ?? []).map((a) => a.name);
 
@@ -153,20 +149,49 @@
   $effect(() => {
     void tick().then(() => first?.focus());
   });
+  /** A mod already in a slot (a pasted or saved build) that isn't that slot's kind: matched again, to say so. */
+  function misplaced(s: Slot): boolean {
+    if (!s.path || s.role === "arcane") return false;
+    const c = model.catalogByUnique.get(s.path);
+    return !!c && !fitsSlot(s.role, c, idx);
+  }
+  /** What the player can change, as one string: compared with how it was when the dialog opened. */
+  const typed = () => JSON.stringify([slots.map((s) => [s.text, s.rank]), shards, helminth, title, tags, tagText, note]);
+  // svelte-ignore state_referenced_locally
+  const atOpen = typed();
+  /** Leaving with something changed asks first (leaving.ts); the question takes the focus on Keep editing. */
+  let asking = $state(false);
+  let cancelButton = $state<HTMLButtonElement | null>(null);
+  function leave() {
+    const step = leaving(typed() !== atOpen, asking);
+    if (step === "close") onclose();
+    else if (step === "ask") asking = true;
+    else keepEditing();
+  }
+  function keepEditing() {
+    asking = false;
+    void tick().then(() => cancelButton?.focus());
+  }
+  const focusIt = (node: HTMLButtonElement) => node.focus();
+  // Kept reachable while names are left to fix (aria-disabled), so the keyboard gets its reason too;
+  // pressed then, it does nothing.
   function save() {
-    for (const s of slots) if (s.text.trim() && !s.path) commit(s);
+    if (problems > 0) return;
+    for (const s of slots) if (s.text.trim() && (!s.path || misplaced(s))) commit(s);
     if (slots.some((s) => s.problem)) return;
-    onsave(draft);
+    // A site's build changed in place is the player's now, under a new id, in the old one's place.
+    if (copy) onsave(draft);
+    else onsave(editedInPlace(draft, typed() !== atOpen), build.id);
   }
   const COLOUR_WORD: Record<ShardColour, string> = { crimson: "Crimson", azure: "Azure", amber: "Amber", violet: "Violet", topaz: "Topaz", emerald: "Emerald" };
 </script>
 
-{#each ["aura", "stance", "mod", "arcane"] as const as r (r)}<datalist id={listId(r)}>{#each names[r] as n (n)}<option value={n}></option>{/each}</datalist>{/each}
+{#each ["aura", "stance", "exilus", "mod", "arcane"] as const as r (r)}<datalist id={listId(r)}>{#each names[r] as n (n)}<option value={n}></option>{/each}</datalist>{/each}
 
 <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
-<div class="scrim" use:scrim in:shade|global out:shade|global onclick={onclose}>
+<div class="scrim" use:scrim={leave} in:shade|global out:shade|global>
   <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
-  <div class="dialog" role="dialog" aria-modal="true" aria-label="{copy ? 'Edit a copy' : 'Edit the build'} for {item.name}" tabindex="-1" in:opens|global={{ fade: false }} out:opens|global={{ fade: false }} use:trap={{ onescape: onclose }} onclick={(e) => e.stopPropagation()}>
+  <div class="dialog" role="dialog" aria-modal="true" aria-label="{copy ? 'Edit a copy' : 'Edit the build'} for {item.name}" tabindex="-1" in:opens|global={{ fade: false }} out:opens|global={{ fade: false }} use:trap={{ onescape: leave }} onclick={(e) => e.stopPropagation()}>
     <div class="register head"><span>{copy ? "Edit a copy" : "Edit"} · {item.name}</span><HelpMark part="builds.editor" /></div>
     <div class="cols">
       <div class="slots">
@@ -174,11 +199,11 @@
         {#each slots as s (s.key)}
           <div class="slotrow" class:bad={!!s.problem}>
             <span class="register lab">{s.label}</span>
-            <input class="nm" list={listId(s.role === "exilus" ? "mod" : s.role)} bind:value={s.text} placeholder={s.role === "arcane" ? "Arcane" : s.role === "aura" ? "Aura mod" : s.role === "stance" ? "Stance" : "Mod"} aria-label="{s.label}: {s.role === 'arcane' ? 'arcane' : 'mod'} name" title="Type a name; the list offers what fits {item.name}" onchange={() => commit(s)} onkeydown={(e) => e.key === "Enter" && (e.preventDefault(), commit(s))} />
+            <input class="nm" list={listId(s.role)} bind:value={s.text} placeholder={s.role === "arcane" ? "Arcane" : s.role === "aura" ? "Aura mod" : s.role === "stance" ? "Stance" : s.role === "exilus" ? "Exilus mod" : "Mod"} aria-label="{s.label}: {s.role === 'arcane' ? 'arcane' : 'mod'} name" title="Type a name; the list offers what fits {item.name}" onchange={() => commit(s)} onkeydown={(e) => e.key === "Enter" && (e.preventDefault(), commit(s))} />
             <input class="rk" type="number" min="0" max={maxOf(s) || 10} bind:value={s.rank} placeholder="max" aria-label="{s.label}: rank" title="Rank wanted: empty for max{maxOf(s) ? ` (${maxOf(s)})` : ''}" />
             {#if s.problem}
               <span class="prob small">
-                {s.problem.reason === "wrong-gear" ? `${s.problem.why ?? "For other gear"}, not ${item.name}.` : s.problem.reason === "no-flawed" ? "No Flawed version." : "Not found."}
+                {s.problem.reason === "wrong-gear" ? `${s.problem.why ?? "For other gear"}, not ${item.name}.` : s.problem.reason === "wrong-slot" ? `${(s.problem.why ?? "Not for this slot").replace(/^./, (c) => c.toUpperCase())}.` : s.problem.reason === "no-flawed" ? "No Flawed version." : "Not found."}
                 {#each s.problem.suggestions as g (g.path)}<button type="button" class="sug" title="Use {g.name}" onclick={() => choose(s, g.name, g.path)}>{g.name}</button>{/each}
               </span>
             {/if}
@@ -196,8 +221,10 @@
           <span class="register sub">Helminth</span>
           <div class="shardrow">
             <input bind:value={helminth.ability} placeholder="Ability (optional)" aria-label="Helminth ability" title="The ability you subsume onto {item.name}" />
-            <select bind:value={helminth.replaces} aria-label="Ability it replaces" title="Which of {item.name}'s abilities it replaces"><option value="">Replaces…</option>{#each abilities as a (a)}<option value={a}>{a}</option>{/each}</select>
+            {#if abilities.length}<select bind:value={helminth.replaces} aria-label="Ability it replaces" title="Which of {item.name}'s abilities it replaces"><option value="">Replaces…</option>{#each abilities as a (a)}<option value={a}>{a}</option>{/each}</select>
+            {:else}<input bind:value={helminth.replaces} placeholder="Replaces (ability)" aria-label="Ability it replaces" title="Which of {item.name}'s abilities it replaces: MyOrbiter doesn't know them by name, so type it" />{/if}
           </div>
+          {#if helminthProblem}<span class="prob small">{helminthProblem}.</span>{/if}
         {/if}
         <span class="register sub">Tags</span>
         <div class="tagpick" role="group" aria-label="Tags">
@@ -212,9 +239,15 @@
       <div class="pv"><ModGrid {model} build={draft} {tier} /><p class="dim small">{tier.reasons[0]}</p></div>
     </div>
     <div class="row end">
+      {#if asking}
+        <span class="warn small">Discard what you changed?</span>
+        <button type="button" class="danger" title="Close it and lose what you changed" onclick={onclose}>Discard</button>
+        <button type="button" title="Go back to the build: nothing is lost" onclick={keepEditing} use:focusIt>Keep editing</button>
+      {:else}
       {#if problems}<span class="warn small">{problems} name{problems === 1 ? "" : "s"} to fix</span>{/if}
-      <button type="button" onclick={onclose} title="Close without saving">Cancel</button>
-      <button type="button" class="stamp gold" disabled={problems > 0} title={problems ? "Fix or clear the names MyOrbiter couldn't match first" : copy ? "Save it as your own build" : "Save the changes"} onclick={save}>{copy ? "Save as mine" : "Save"}</button>
+      <button type="button" onclick={leave} bind:this={cancelButton} title="Close without saving">Cancel</button>
+      <button type="button" class="stamp gold" aria-disabled={problems > 0 || undefined} title={problems ? "Fix or clear the names MyOrbiter couldn't match first (and the Helminth line, if it says so)" : copy ? "Save it as your own build" : "Save the changes"} onclick={save}>{copy ? "Save as mine" : "Save"}</button>
+      {/if}
     </div>
   </div>
 </div>

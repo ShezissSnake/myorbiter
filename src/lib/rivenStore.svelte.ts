@@ -1,10 +1,21 @@
-// warframe.market's riven data: weapon and stat names (cached for a day on the Rust side) and
-// riven auctions, cached a few minutes per search so opening a card twice doesn't refetch.
+// warframe.market's riven data: weapon and stat names (cached for a day on the Rust side; also
+// read for a riven trade that needs them, core/rivenLists.ts) and riven auctions, cached a few
+// minutes per search so opening a card twice doesn't refetch.
 import { market, onSearchWait, saved as disk } from "./backend";
 import type { RivenModel } from "./core/rivenModel";
-import { packListed, packPrices, startingFor, parseMyAuctions, parseWeeklyRivens, readSavedPrices, tradeUrl, withSaved, type AuctionItem, type MyAuction, type RivenAuction, type RivenMeta, type RivenTrade, type SavedRivenPrices } from "./core/rivens";
+import { waitWords } from "./core/marketWait";
+import { mayAskFromWindow } from "./proxy.svelte";
+import { RivenListsTries, RivenListsWait, rivenListsUsable } from "./core/rivenLists";
+import { untrack } from "svelte";
+import { packListed, packPrices, startingFor, isAuctionOf, mayBeAuctionOf, sameRiven, myAuctionsList, parseMyAuctions, parseWeeklyRivens, readSavedPrices, tradeUrl, withSaved, type AuctionItem, type MyAuction, type RivenAuction, type RivenMeta, type RivenTrade, type SavedRivenPrices } from "./core/rivens";
+import { errorText } from "./core/errorText";
+import { contractLimitShort, rivenShort } from "./core/tradeRules";
 
 const TTL = 10 * 60_000;
+/** Why a read of your auctions told nothing though it was answered. */
+const NOT_A_LIST = "warframe.market's answer wasn't a list of auctions";
+/** A search answered after a platform switch: the old platform's listings, not given back. */
+const SWITCHED = "The platform changed while warframe.market was being searched: search again";
 /** How often the pages read your riven auctions at most (`refreshMine`). */
 export const MINE_EVERY_MS = 5 * 60_000;
 /** After a failed read, how long until the pages try again. */
@@ -19,12 +30,17 @@ class Rivens {
   private loading: Promise<RivenMeta | null> | null = null;
 
   /**
-   * While a search waits for warframe.market's contract budget (10 a minute, kept in market.rs):
-   * when the queued one goes (unix ms). Searches wait their turn; none is dropped. Null otherwise.
+   * While a search, or a riven being put up, waits for warframe.market's contract budget (10 a
+   * minute, kept in market.rs): when the queued one goes (unix ms). Requests wait their turn; none
+   * is dropped. Null otherwise.
    */
   searchWait = $state<number | null>(null);
   private waitDone: ReturnType<typeof setTimeout> | undefined;
   private waitListener: Promise<() => void> | null = null;
+  /** Hears from the Rust side when a riven request (a search, or putting one up) waits its turn. */
+  private listenForWaits() {
+    this.waitListener ??= onSearchWait((until) => this.waiting(until)).catch(() => () => {});
+  }
   /** A search queued until `until`: shown until then, or a later one's time. */
   waiting(until: number) {
     if (this.searchWait != null && this.searchWait > until) return;
@@ -33,41 +49,160 @@ class Rivens {
     this.waitDone = setTimeout(() => (this.searchWait = null), Math.max(0, until - Date.now()) + 500);
   }
 
-  async loadMeta(): Promise<RivenMeta | null> {
+  /**
+   * warframe.market's riven lists (weapons and stats), signed out, for the pages: read once and
+   * kept for the run, whatever came back; a read already out is shared. One that failed is shown
+   * (`metaError`), and the next is sent only once the wait after it is over (core/rivenLists.ts,
+   * RivenListsWait: a minute, growing to ten while the failures go on); a call inside the wait
+   * sends nothing and gets what a failed read gives (null, `metaError` set). `now`: the player
+   * asked to try again (Rivens' Try now), so the wait is skipped. The Rust side answers from its
+   * copy while that is under a day old. Asked for by Orders, Rivens and Builds, and a riven cycle
+   * shown. Usable lists a riven trade's read brought (`loadMetaForTrades`) are kept here too.
+   */
+  async loadMeta(now = false): Promise<RivenMeta | null> {
     if (this.meta) return this.meta;
-    this.loading ??= market
+    if (this.loading) return this.loading;
+    if (!now && this.listsWait.holds(this.clock())) {
+      // A wait a riven trade's failed read started shows on the pages only once a page asks.
+      untrack(() => {
+        if (this.metaError == null) this.metaError = this.listsWait.reason ?? "no answer";
+      });
+      return null;
+    }
+    this.pageReadOut = true;
+    this.loading = market
       .rivenMeta()
       .then((m) => {
-        this.meta = m;
+        this.pageReadOut = false;
+        this.listsWait.worked();
+        if (!rivenListsUsable(this.meta)) this.meta = m;
         this.metaError = null;
-        return m;
+        return this.meta;
       })
       .catch((e) => {
-        this.metaError = String(e).replace(/^Error:\s*/, "");
+        this.pageReadOut = false;
+        const why = errorText(e);
+        this.listsWait.failed(why, this.clock());
+        this.metaError = why;
         this.loading = null;
         return null;
       });
     return this.loading;
+  }
+  /** The wait after a failed read of the lists, kept for every page's call (core/rivenLists.ts). */
+  private listsWait = new RivenListsWait();
+  /** The time the wait goes by (unix ms); replaced in tests. */
+  clock = () => Date.now();
+  /** Whether a page's read of the lists (`loading`) is out. */
+  private pageReadOut = false;
+  /** Why the last read of the lists for riven trades brought no usable lists; null after one that did. */
+  metaFailure: string | null = null;
+
+  /**
+   * One read of the lists for riven trades: a page's read that is out, shared, or else one of its
+   * own through the same call. It answers only usable lists (with weapons), never what is kept, and
+   * keeps usable lists for the pages when they have no usable ones; a failure, or lists with no weapon, are
+   * not kept and not shown on the pages, only told by `metaFailure`. Its own read is not held by the
+   * pages' wait (the trade keeps its own tries), but its failure starts or grows that wait, and its
+   * answer ends it.
+   */
+  private async readForTrades(): Promise<RivenMeta | null> {
+    const fail = (why: string) => {
+      this.metaFailure = why;
+      return null;
+    };
+    const noWeapon = "warframe.market's riven list came back with no weapon MyOrbiter can read";
+    if (this.pageReadOut && this.loading) {
+      const m = await this.loading;
+      if (!rivenListsUsable(m)) return fail(m ? noWeapon : (this.metaError ?? "no answer"));
+      this.metaFailure = null;
+      return m;
+    }
+    let m: RivenMeta;
+    try {
+      m = await market.rivenMeta();
+    } catch (e) {
+      // Counted in the pages' wait, without showing on them (`metaError` is left as it is).
+      const why = errorText(e);
+      this.listsWait.failed(why, this.clock());
+      return fail(why);
+    }
+    this.listsWait.worked();
+    if (!rivenListsUsable(m)) return fail(noWeapon);
+    if (!rivenListsUsable(this.meta)) {
+      this.meta = m;
+      this.metaError = null;
+    }
+    this.metaFailure = null;
+    return m;
+  }
+
+  /** The tries at the lists made for riven trades in this run (core/rivenLists.ts). */
+  private tradeTries = new RivenListsTries();
+  /**
+   * The lists for riven trades that are due while there are no usable ones (`keys`: the trades'
+   * keys, core/rivenLists.ts): one read (`readForTrades`), when a try may go now. `try`: its number
+   * for these trades, out of RIVEN_LISTS_TRIES; `done`: the lists if usable ones came, and whether
+   * any of these trades has a try left. Null when usable lists are here already, or no try may go
+   * now: one is out, the gap after a failed one isn't over, or every one of these trades has had
+   * its tries.
+   */
+  loadMetaForTrades(keys: string[], now = Date.now()): { try: number; done: Promise<{ meta: RivenMeta | null; again: boolean }> } | null {
+    if (rivenListsUsable(this.meta)) return null;
+    const n = this.tradeTries.take(keys, now);
+    if (n == null) return null;
+    const done = this.readForTrades().then((m) => {
+      this.tradeTries.done(m != null, Date.now());
+      return { meta: m, again: m == null && this.tradeTries.left(keys) };
+    });
+    return { try: n, done };
   }
 
   static key(weapon: string, positive: string[], negative: string | null) {
     return `${weapon}|${[...positive].sort().join(",")}|${negative ?? ""}`;
   }
 
+  /**
+   * Moved by each platform switch (`platformChanged`): a search sent before it is the old
+   * platform's, so its answer is neither kept nor given back.
+   */
+  private searchGen = 0;
   async search(weapon: string, positive: string[], negative: string | null, maxAge = TTL): Promise<RivenAuction[]> {
     const key = Rivens.key(weapon, positive, negative);
     const hit = this.results[key];
     // Results are reused for a while; a failure isn't, so "Try again" really tries again.
     if (hit && !("error" in hit) && Date.now() - hit.at < maxAge) return hit.auctions;
-    this.waitListener ??= onSearchWait((until) => this.waiting(until)).catch(() => () => {});
+    this.listenForWaits();
+    const gen = this.searchGen;
+    let auctions: RivenAuction[];
     try {
-      const auctions = await market.rivenAuctions(weapon, positive, negative);
-      this.keep(key, { at: Date.now(), auctions });
-      return auctions;
+      auctions = await market.rivenAuctions(weapon, positive, negative);
     } catch (e) {
-      this.keep(key, { at: Date.now(), error: String(e) });
+      if (gen === this.searchGen) this.keep(key, { at: Date.now(), error: String(e) });
       throw e;
     }
+    if (gen !== this.searchGen) throw new Error(SWITCHED);
+    this.keep(key, { at: Date.now(), auctions });
+    return auctions;
+  }
+  /**
+   * When the listings a search answers with were read (unix ms): the time of the answer kept for
+   * it, which may be up to the cache's life (10 minutes) before the search was asked. Null when
+   * nothing is kept.
+   */
+  searchedAt(weapon: string, positive: string[], negative: string | null): number | null {
+    const hit = this.results[Rivens.key(weapon, positive, negative)];
+    return hit && !("error" in hit) ? hit.at : null;
+  }
+  /**
+   * The market's platform changed (marketStore.switchPlatform): every search answer kept was the old
+   * platform's, and so was the list of your auctions. Searches still out are dropped when they
+   * answer (`searchGen`), and so are reads of your auctions (`forgetMine`).
+   */
+  platformChanged() {
+    this.searchGen++;
+    this.results = {};
+    this.forgetMine();
   }
 
   // ------------------------------------------------------------ the price model
@@ -103,10 +238,11 @@ class Rivens {
     return this.savedRead.done;
   }
   /** Keeps a check of one of your rivens; written to disk a moment later, once for a run of them. */
-  remember(platform: string, id: string, key: string, similar: RivenAuction[], weapon: string, listed: RivenAuction[] | undefined) {
+  remember(platform: string, id: string, key: string, similar: RivenAuction[], weapon: string, listed: RivenAuction[] | undefined, at = Date.now()) {
     // Kept per platform: a check made after switching isn't filed under the old one.
     if (this.saved?.platform !== platform) return void this.loadSaved(platform);
-    this.saved = withSaved(this.saved, Date.now(), { id, key, prices: packPrices(similar) }, listed ? { slug: weapon, listed: packListed(listed) } : undefined);
+    // Kept with when its listings were read (`at`), not when it was asked for (a search answered from the cache).
+    this.saved = withSaved(this.saved, at, { id, key, prices: packPrices(similar) }, listed ? { slug: weapon, listed: packListed(listed) } : undefined);
     clearTimeout(this.writeSoon);
     this.writeSoon = setTimeout(() => void disk.write("riven-prices", this.saved).catch(() => {}), 3000);
   }
@@ -122,7 +258,16 @@ class Rivens {
   private tradesFor: { platform: string; at: number } | null = null;
   /** The platform `trades` are for. */
   private tradesPlatform: string | null = null;
-  /** Read once per platform, and again after six hours: the file changes on Mondays. */
+  /**
+   * Whether the window may make this read itself (proxy.svelte.ts, `windowMayAsk`): the read goes
+   * through neither the agent nor the sockets, so a proxy set that can't be used stops it here.
+   */
+  tradesMayAsk: () => Promise<boolean> = mayAskFromWindow;
+  /**
+   * Read once per platform, and again after six hours: the file changes on Mondays. Not made while
+   * a proxy is set that can't be used: what was read before stays, the next visit asks again,
+   * and nothing is said here (Home gives the reason).
+   */
   async loadTrades(platform: string) {
     if (this.tradesFor?.platform === platform && Date.now() - this.tradesFor.at < 6 * 3600_000) return;
     this.tradesFor = { platform, at: Date.now() };
@@ -135,6 +280,10 @@ class Rivens {
         this.tradesWeek = kept ? (k!.week ?? null) : null;
         this.tradesPlatform = platform;
       }
+    }
+    if (!(await this.tradesMayAsk())) {
+      if (this.tradesFor?.platform === platform) this.tradesFor = null;
+      return;
     }
     try {
       const res = await fetch(tradeUrl(platform), { cache: "no-cache" });
@@ -151,7 +300,7 @@ class Rivens {
     } catch (e) {
       // Tried again on the next visit to the page rather than in six hours.
       this.tradesFor = null;
-      this.tradesError = String(e).replace(/^Error:\s*/, "");
+      this.tradesError = errorText(e);
     }
   }
 
@@ -160,7 +309,14 @@ class Rivens {
   /** Your riven auctions on warframe.market (signed in), from the last read. */
   mine = $state.raw<MyAuction[]>([]);
   mineAt = $state<number | null>(null);
+  /**
+   * When the read kept as `mine` was sent (unix ms), if its answer was a list of auctions; null
+   * otherwise. A riven sold in game goes by this time, never by when the answer came back.
+   */
+  mineSentAt: number | null = null;
   mineError = $state<string | null>(null);
+  /** Why the last `readNow` gave nothing: its read failed, or its answer wasn't a list. */
+  nowError: string | null = null;
   /** When the pages last asked for your auctions (`refreshMine`), and for whose. */
   private mineAsked: { at: number; who: string } | null = null;
   /**
@@ -172,59 +328,264 @@ class Rivens {
   async refreshMine(who: string, now = Date.now()) {
     const last = this.mineAsked;
     if (last && last.who === who && now - last.at < MINE_EVERY_MS) return;
+    // Another account or platform: the list read before is not its own.
+    if (last && last.who !== who) this.forgetMine();
     const asked = (this.mineAsked = { at: now, who });
     const ok = await this.loadMine();
     if (!ok && this.mineAsked === asked) this.mineAsked = { at: now - MINE_EVERY_MS + MINE_RETRY_MS, who };
   }
-  /** Reads your auctions; whether the read worked. */
-  async loadMine(): Promise<boolean> {
+  /**
+   * A create failed and the read after it did too, or its answer wasn't a list of auctions: it may
+   * have been made, so the next Sell reads first. Only a read whose answer was a list clears it.
+   */
+  private unchecked = false;
+  /**
+   * Moved each time a create ends, and each time one of Sell's own reads is kept as `mine`. A read
+   * sent before that and answered after it is out of date (each request runs on its own thread in
+   * the app, so answers can come back in any order): its list could lack an auction just made,
+   * which would let that riven be sent again. Such an answer changes neither the list nor its time.
+   * A create that ends also makes the list not fresh (`mineAt` null) until a read is kept, so if
+   * the look after it is the answer dropped, the next Sell reads first.
+   */
+  private epoch = 0;
+  /**
+   * Reads your auctions: the list, or null if the read failed. Kept as `mine` unless the answer is
+   * out of date (`epoch`); one of Sell's own reads (`own`) that is kept moves `epoch`, so a page
+   * read sent before it and answered after can't put an older list back.
+   */
+  private async readMine(own: boolean): Promise<MyAuction[] | null> {
+    return (await this.readMineAnswer(own))?.list ?? null;
+  }
+  /**
+   * `readMine`, also saying whether the answer was a list at all (`sure`: `myAuctionsList`; one
+   * that isn't is still kept as no auctions, as the pages always have).
+   */
+  private async readMineAnswer(own: boolean): Promise<{ list: MyAuction[]; sure: boolean } | null> {
+    const asked = this.epoch;
+    const whose = this.whose;
+    const sent = Date.now();
     try {
-      this.mine = parseMyAuctions(await market.myAuctions());
-      this.mineAt = Date.now();
-      this.mineError = null;
-      return true;
+      const raw = await market.myAuctions();
+      const list = parseMyAuctions(raw);
+      const sure = myAuctionsList(raw) != null;
+      if (asked === this.epoch) {
+        this.mine = list;
+        // An answer that isn't a list says nothing about a create whose check was lost.
+        if (sure) this.unchecked = false;
+        this.mineAt = Date.now();
+        this.mineSentAt = sure ? sent : null;
+        this.mineError = sure ? null : NOT_A_LIST;
+        if (own) this.epoch++;
+      }
+      return { list, sure };
     } catch (e) {
-      this.mineError = String(e).replace(/^Error:\s*/, "");
-      return false;
+      const why = errorText(e);
+      // Sell's own read keeps its reason for the message it shows, however late it came back
+      // (`ownError`; after an account or platform change Sell says that instead). The page's line
+      // shows it only while the account and platform are the ones it was asked for: a late failure
+      // for the old ones isn't the new account's.
+      if (own) this.ownError = why;
+      if (whose === this.whose && (own || asked === this.epoch)) this.mineError = why;
+      return null;
     }
   }
   /**
-   * Puts a riven up: `buyout` is the price to buy it outright; `starting` the lowest bid taken
-   * (the same as the buyout: no bidding, it just sells at that price).
+   * Moved each time the list of your auctions stops being anyone's (`forgetMine`: a platform switch,
+   * a sign-out, the pages reading for another account). A Sell that began before it sends nothing.
    */
-  async sell(item: AuctionItem, buyout: number, starting: number, note = "", minRep = 0) {
+  private whose = 0;
+  /** Sign-ins, sign-outs and platform switches under way (`accountChanging`): Sell sends nothing meanwhile. */
+  private changing = 0;
+  /**
+   * A sign-in, sign-out or platform switch begins (`true`) or ends (`false`). warframe.market may
+   * answer for the new account or platform at any point in between, so the list of your auctions is
+   * forgotten at both ends, and Sell refuses while one is under way.
+   */
+  accountChanging(begins: boolean) {
+    this.changing = Math.max(0, this.changing + (begins ? 1 : -1));
+    this.forgetMine();
+  }
+  /** Why Sell's own last read failed, for its message (`mineError` is the page's, and may be dropped). */
+  private ownError: string | null = null;
+  /**
+   * The list of your auctions is no one's now (signed out, or another account or platform): it goes,
+   * with its time and the last read's error, and reads still out are dropped when they answer.
+   * What makes Sell read first (`unchecked`, `notFound`) and the rivens being sent stay: forgetting
+   * them could only let a riven be sent twice.
+   */
+  forgetMine() {
+    this.epoch++;
+    this.whose++;
+    this.mine = [];
+    this.mineAt = null;
+    this.mineSentAt = null;
+    this.mineError = null;
+    this.mineAsked = null;
+  }
+  /** A create has ended: older reads are out of date, and the list isn't fresh until one is kept. */
+  private createEnded() {
+    this.epoch++;
+    this.mineAt = null;
+    this.mineSentAt = null;
+  }
+  /**
+   * Reads your auctions (the pages, a reprice, a close); whether the read worked. An answer that
+   * came back out of date is dropped and counts as worked, a failed one too, so nothing tries it
+   * again sooner. The list kept is not always the fresher one. After a create has ended, the
+   * Sell's own read that follows keeps the fresher list; but a Sell's own read kept meanwhile may
+   * have been asked for before a reprice or a close was done, and then the page shows the old
+   * price, or the closed auction as open, until the next read.
+   */
+  async loadMine(): Promise<boolean> {
+    const asked = this.epoch;
+    const list = await this.readMine(false);
+    return list != null || asked !== this.epoch;
+  }
+  /** Rivens being put up now: a second Sell for one of them is refused until the first has ended. */
+  private sending: AuctionItem[] = [];
+  /** Rivens whose create failed and wasn't found by the look after it: their next Sell reads first, however fresh the list. */
+  private notFound: AuctionItem[] = [];
+  /**
+   * Puts a riven up: `buyout` is the price to buy it outright; `starting` the lowest bid taken
+   * (the same as the buyout: no bidding, it just sells at that price). `others`: the player's
+   * other rivens of its weapon and name (core/rivens.ts, othersLike), so that an auction of one
+   * of them isn't taken for this one. `account`: the player's Mastery Rank when known (a riven
+   * trades only at 8 or more) and whether the warframe.market account is a patron's (no 50-contract
+   * limit), core/tradeRules.ts.
+   */
+  async sell(item: AuctionItem, buyout: number, starting: number, note = "", minRep = 0, others: AuctionItem[] = [], account: { masteryRank?: number | null; patron?: boolean } = {}) {
+    // Nothing is read or sent for a riven the player's rank can't trade.
+    const low = rivenShort(account.masteryRank);
+    if (low) throw new Error(`Not put up: ${low}.`);
+    // One Sell at a time per riven, whatever the page does (a form cancelled and opened again
+    // while the first create is out): until the first has ended (made, failed, or failed and
+    // looked for), a second one can't tell whether the first was made. Marked before anything is
+    // awaited, so two calls in a row can't both pass.
+    if (this.sending.some((s) => sameRiven(s, item))) throw new Error("This riven is still being put up: wait for it to finish.");
+    this.sending.push(item);
+    // A create waits in the same queue as searches; the form says so while it does (`searchWait`).
+    this.listenForWaits();
+    try {
+      await this.put(item, buyout, starting, note, minRep, others, account.patron === true);
+    } finally {
+      const at = this.sending.indexOf(item);
+      if (at >= 0) this.sending.splice(at, 1);
+    }
+  }
+  private async put(item: AuctionItem, buyout: number, starting: number, note: string, minRep: number, others: AuctionItem[], patron: boolean) {
     // What you have up already, read first if it hasn't been, or not in the last half minute (the
     // pages read it only every few minutes): without it, one that timed out but was made can't be
     // told from one that wasn't, and sending again would put the riven up twice; with an old list,
     // one put up meanwhile on the site could be taken for this one.
-    if (this.mineAt == null || Date.now() - this.mineAt > SELL_FRESH_MS) await this.loadMine();
+    // When that read fails nothing is sent: an earlier create may have been made, and the list
+    // can't say. The same, however fresh the list, after a create whose check failed
+    // (`unchecked`), and for a riven whose create failed and wasn't found (`notFound`): the site
+    // may have made it after that look.
+    // What this Sell goes by is its own read's answer, even when that answer came back too late to
+    // be kept as `mine` (another Sell's create ended meanwhile).
+    // An answer that wasn't a list of auctions (`mineSentAt` null) says nothing about what is up:
+    // it is never gone by, however fresh, and one to Sell's own read sends nothing.
+    const retry = this.notFound.some((s) => sameRiven(s, item));
+    // The account and platform this Sell goes by: if they change before the create, nothing is sent.
+    const whose = this.whose;
+    const moved = () => new Error("The warframe.market account or platform changed while this riven was being checked, so nothing was sent. Try again.");
+    if (this.changing > 0) throw new Error("The warframe.market account or platform is being changed, so nothing was sent. Try again in a moment.");
+    let list = this.mine;
+    if (retry || this.unchecked || this.mineAt == null || this.mineSentAt == null || Date.now() - this.mineAt > SELL_FRESH_MS) {
+      this.ownError = null;
+      const read = await this.readMineAnswer(true);
+      if (whose !== this.whose) throw moved();
+      if (!read) {
+        // The read's own reason: where the site asked to wait or the sign-in ended, a moment won't do.
+        const why = (this.ownError ? waitWords(this.ownError) : "").replace(/[.\s]+$/, "").replace(/^[A-Z](?=[a-z'])/, (c) => c.toLowerCase());
+        throw new Error(`MyOrbiter could not check the auctions already up on warframe.market, so nothing was sent${why ? `: ${why}.` : ". Try again in a moment."}`);
+      }
+      if (!read.sure) throw new Error(`MyOrbiter could not check the auctions already up on warframe.market, so nothing was sent: ${NOT_A_LIST}. Try again in a moment.`);
+      // Cleared only by this Sell's own read, not by a page's read that may have begun earlier.
+      if (retry) this.notFound = this.notFound.filter((s) => !sameRiven(s, item));
+      list = read.list;
+    }
     // Already up (put up on the site since the page last read your auctions): not a second time.
-    // The same match as the page's "up for sale" mark (core/rivens.ts, auctionOf).
-    if (this.mine.some((a) => !a.closed && a.weapon === item.weapon_url_name && a.name === item.name)) throw new Error("This riven is already up on warframe.market: reprice or close that auction instead");
-    const before = this.mineAt != null ? new Set(this.mine.map((a) => a.id)) : null;
+    // The same match as the page's "up for sale" mark (core/rivens.ts, auctionOf): weapon and
+    // name, unless the auction is exactly another of your rivens of that name and not this one.
+    if (list.some((a) => !a.closed && mayBeAuctionOf(a, item, others))) throw new Error("This riven is already up on warframe.market: reprice or close that auction instead");
+    // warframe.market's 50 contracts at once ("Only patrons can have more than 50 auctions."), from
+    // the same fresh list. It holds rivens only, so other contracts up aren't counted.
+    const full = contractLimitShort(list.filter((a) => !a.closed).length, patron);
+    if (full) throw new Error(`Not put up: ${full}.`);
+    const before = new Set(list.map((a) => a.id));
+    // Checked last thing before the create: a switch that landed after the read refuses.
+    if (whose !== this.whose) throw moved();
     try {
       await market.createAuction({ starting_price: starting, buyout_price: buyout, minimal_reputation: minRep, private: false, note, item });
     } catch (e) {
+      // Ended: a read sent before now and answered later is out of date (`epoch`).
+      this.createEnded();
       // No answer in time doesn't mean it wasn't made: look before letting you send it again.
-      await this.loadMine().catch(() => {});
-      if (before && this.mine.some((a) => !before.has(a.id) && a.weapon === item.weapon_url_name)) return;
+      // If that look fails too, the next Sell reads first (and sends nothing if that fails).
+      // A look whose answer wasn't a list counts as a failed one.
+      const look = await this.readMineAnswer(true);
+      this.unchecked = !look?.sure;
+      // Only this riven counts: another one for the same weapon, put up meanwhile, doesn't.
+      if (look?.sure && look.list.some((a) => !before.has(a.id) && !a.closed && isAuctionOf(a, item))) return;
+      // Not found: it may still be made after this look, so this riven's next Sell reads first.
+      if (!this.notFound.some((s) => sameRiven(s, item))) this.notFound.push(item);
       throw e;
     }
-    await this.loadMine();
+    this.createEnded();
+    // The create worked; if the read after it fails, the next Sell reads first (the list lacks this auction).
+    this.unchecked = !(await this.readMineAnswer(true))?.sure;
   }
   /**
    * A new buyout for one of your auctions. It stays what it was: one with no bidding (starting at
    * the buyout) keeps starting at the new buyout; one taking bids keeps its starting bid unless the
-   * buyout goes under it; a hidden one stays hidden.
+   * buyout goes under it. Everything else goes back as it was read: the minimum reputation, the
+   * note and `private`.
    */
   async reprice(a: MyAuction, buyout: number) {
     const starting = startingFor(a, buyout);
-    await market.updateAuction(a.id, { starting_price: starting, buyout_price: buyout, minimal_reputation: a.minRep, private: !a.visible, note: a.note });
+    await market.updateAuction(a.id, { starting_price: starting, buyout_price: buyout, minimal_reputation: a.minRep, private: a.private, note: a.note });
     await this.loadMine();
   }
   async close(a: MyAuction) {
     await market.closeAuction(a.id);
     await this.loadMine();
+  }
+  /**
+   * Reads your auctions now, for a decision that can't go by an older list (a riven sold in game):
+   * that read's own answer, or null if it failed or wasn't a list of auctions (then `nowError` says
+   * which). Kept as `mine` as any read is (`readMine`).
+   */
+  async readNow(): Promise<MyAuction[] | null> {
+    const r = await this.readMineAnswer(false);
+    this.nowError = !r ? (this.mineError ?? "no answer") : r.sure ? null : NOT_A_LIST;
+    return r?.sure ? r.list : null;
+  }
+  /**
+   * Closes auction `id` for a riven sold in game, only if a read made now still has it open and
+   * `still` (core/rivenSold.ts, stillToClose) still finds it on that read. "closed": closed now,
+   * or found closed already by a read after a close that failed; "gone": not open any more, so
+   * nothing was sent; "changed": open but no longer the riven sold, nothing sent; "unread": the
+   * read failed, or its answer wasn't a list of auctions, nothing sent. A close that fails and is
+   * still open after it throws its reason. "gone" and "closed" come only from answers that were lists.
+   */
+  async closeIfStill(id: string, still: (auctions: MyAuction[]) => MyAuction | null): Promise<"closed" | "gone" | "changed" | "unread"> {
+    const read = await this.readMineAnswer(false);
+    if (!read?.sure) return "unread";
+    const list = read.list;
+    if (!list.some((a) => a.id === id && !a.closed)) return "gone";
+    const a = still(list);
+    if (!a || a.id !== id) return "changed";
+    try {
+      await market.closeAuction(id);
+    } catch (e) {
+      // No answer in time doesn't mean it wasn't closed: a read that no longer has it open says so.
+      const look = await this.readMineAnswer(false);
+      if (look?.sure && !look.list.some((x) => x.id === id && !x.closed)) return "closed";
+      throw e;
+    }
+    await this.loadMine();
+    return "closed";
   }
 
   /** Stores a result; ones older than three times the cache life go, so hours of browsing don't pile up. */

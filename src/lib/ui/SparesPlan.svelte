@@ -37,6 +37,7 @@
     type MinByCategory,
     type SparesRules,
   } from "../core/sparesRules";
+  import { RELIC_CHOICE_LABEL } from "../core/spares";
   import type { SparesFacts, SparesPreview } from "./spares/types";
 
   let {
@@ -83,7 +84,7 @@
   const under = (c: SpareCategory, what: string) => {
     const n = preview[c]?.under ?? 0;
     const min = minimumFor(facts, c);
-    return n ? `${n} more spare ${what} sell for under your ${min}p minimum${facts.minByCategory[c] != null ? " for them" : ""}: left out` : "";
+    return n ? `${n} more spare ${what} are priced under your ${min}p minimum${facts.minByCategory[c] != null ? " for them" : ""}: left out` : "";
   };
 
   const off = (c: SpareCategory) => !rules[c].on;
@@ -105,12 +106,14 @@
     <div class="totals" title={estimate ? "From the daily prices: the plan reads the cheapest in-game price for each" : "From the last plan"}>
       <span class="register">{ticked.length} of {SPARE_CATEGORIES.length} kinds</span>
       {#if ticked.every((c) => preview[c])}
-        <span><b><Count value={total.listings} /></b> listings</span>
+        <span><b><Count value={total.listings} /></b> {total.listings === 1 ? "listing" : "listings"}</span>
         <span class="pl">{estimate ? "~" : ""}<P v={Math.round(total.plat)} /></span>
       {:else}<span title="Working out what each kind would list">…</span>{/if}
       {#if !usual}<button type="button" class="link quiet" title="Every choice back to MyOrbiter's usual one (what you never sell stays as it is)" onclick={() => (rules = usualKeeping(rules))}>Back to the usual rules</button>{/if}
     </div>
     <HelpMark part="spares.kinds" />
+    <!-- The page's one action, at the top: the plan is what this page is for, and below the kinds it was out of sight. -->
+    {#if actions}<span class="act">{@render actions()}<HelpMark part="spares.plan-button" /></span>{/if}
   </header>
 
   <div class="cats">
@@ -148,7 +151,7 @@
           {@const lich = f === "requiem" ? facts.lichLeft.requiem : f === "antivirus" ? facts.lichLeft.antivirus : null}
           <FamilyLine disabled={off("mods")} bind:on={rules.mods.families[f].on} bind:keep={rules.mods.families[f].keep} keepMin={KEEP_MIN.family} label={MOD_FAMILY_LABEL[f]} tally={fam("mods", f)} estimate={preview.mods?.estimate}
             note={lich == null ? "" : lich ? `while ${lich} ${f === "requiem" ? "Kuva or Tenet" : "Coda"} weapon${lich === 1 ? " is" : "s are"} left to master, then ${rules.mods.keep}` : `all mastered: ${rules.mods.keep}, as other mods`}
-            title={f === "requiem" ? "Requiem mods (Khra, Lohk and the rest, and Oull): Kuva Liches and Sisters of Parvos take them" : f === "antivirus" ? "Antivirus mods: the Technocyte Coda take them" : f === "galvanized" ? "Galvanized and Archon mods" : f === "augment" ? "Warframe augment mods (an ability's augment)" : f === "primed" ? "Primed mods" : "Stance mods"} />
+            title={f === "requiem" ? "Requiem mods (Khra, Lohk and the rest, and Oull): Kuva Liches and Sisters of Parvos take them. Only copies with charges left count toward the number kept, and only whole, unranked ones are sold" : f === "antivirus" ? "Antivirus mods: the Technocyte Coda take them" : f === "galvanized" ? "Galvanized and Archon mods" : f === "augment" ? "Warframe augment mods (an ability's augment)" : f === "primed" ? "Primed mods" : "Stance mods"} />
         {/each}
       </fieldset>
       {#if under("mods", "mods")}<p class="note">{under("mods", "mods")}.</p>{/if}
@@ -180,11 +183,26 @@
 
     <!-- Relics -->
     <CategoryRow id="cat-relics" bind:on={rules.relics.on} open={open === "relics"} ontoggle={() => toggle("relics")} label={CATEGORY_LABEL.relics} icon={ICON.relics} summary={summaryOf("relics", rules, facts.lichLeft)} preview={preview.relics}
-      always="Always kept: relics that drop a part you still need, and any relic that sells for no more than a crack of it is worth ({facts.squad > 1 ? 'in a radshare' : 'cracked solo'}, as chosen on Relics). Each refinement is weighed on its own.">
+      always="Always kept: relics whose price isn't known, and the copies you keep. While Relics worth more cracked too is off, relics that sell for no more than a crack of them is worth, and relics whose crack value isn't known, stay too. Unless Relics for parts you need is ticked, relics that drop a part you still need stay too (tagged need on Relics: for a prime you haven't built or mastered, or for a weapon made from it, as Akbronco Prime takes two Bronco Primes). A relic in more than one of the groups above goes only when every group it's in is ticked; each refinement is weighed on its own, and when a rule keeps every copy of a relic back, the plan says which (copies kept only by your number to keep are just not listed).">
       <fieldset class="opts" disabled={off("relics")}>
         <div class="opt">
           <span class="ol"><span class="register">Keep</span><Stepper bind:value={rules.relics.keep} min={KEEP_MIN.relics} disabled={off("relics")} label="Copies of each relic to keep" /><span class="register">of each</span></span>
           <p class="note">To crack yourself, of each relic and refinement. 0 sells every one worth selling.</p>
+        </div>
+        <div class="opt">
+          <Switch name="spares.relics-crack-too" bind:on={rules.relics.crackToo} disabled={off("relics")} label={RELIC_CHOICE_LABEL.crackToo} title="Sell a relic even when cracking it is worth more than its price">Off keeps any relic that sells for no more than a crack of it is worth ({facts.squad > 1 ? "in a radshare" : "cracked solo"}, as chosen on Relics), and no relic's price goes under that worth. On sells them at their price all the same.</Switch>
+        </div>
+      </fieldset>
+      <fieldset class="opts" disabled={off("relics")}>
+        <legend class="register">Sell these too</legend>
+        <div class="opt">
+          <Switch name="spares.relics-newest" bind:on={rules.relics.newest} disabled={off("relics")} label={RELIC_CHOICE_LABEL.newest} title="Relics that drop a part of the newest Prime release">{facts.newest ? `${facts.newest}: the` : "The"} relics that drop its parts. Off keeps them.</Switch>
+        </div>
+        <div class="opt">
+          <Switch name="spares.relics-vaulted" bind:on={rules.relics.vaulted} disabled={off("relics")} label={RELIC_CHOICE_LABEL.vaulted} title="Relics no mission drops any more">Relics no mission drops any more and no trader always sells, and the ones Varzia or Baro Ki'Teer has in stock for now (counted as vaulted). Off keeps them.</Switch>
+        </div>
+        <div class="opt">
+          <Switch name="spares.relics-needed" bind:on={rules.relics.needed} disabled={off("relics")} label={RELIC_CHOICE_LABEL.needed} title="Relics that drop a part you still need">Relics tagged need on Relics: a part for a prime you haven't built or mastered, or for a weapon made from it (Akbronco Prime takes two Bronco Primes). Off keeps them.</Switch>
         </div>
       </fieldset>
       {#if under("relics", "relics")}<p class="note">{under("relics", "relics")}.</p>{/if}
@@ -243,7 +261,7 @@
   <div class="minimums" id="minimums">
     <div class="switches">
       <Switch name="spares.save-for-sets" bind:on={saveForSets} label="Save prime parts for sets">
-        A loose prime part waits for its set instead of being sold on its own when the set sells for clearly more than its parts one by one (at least 10% and 5p more, each part at its price or its ducats at your rate, whichever is more), and you can still get every part it's missing: from a relic you own, a relic that still drops, Varzia, or a part you've been getting lately (Stats, Parts you got). When you put your spares on sale, your listing for a part comes down if every copy you hold is waiting (one you also keep copies of to build stays as you listed it). Sets → Saving up shows what's waiting and what's left to get.
+        A loose prime part waits for its set instead of being sold on its own when the set's price is clearly more than its parts' one by one (at least 10% and 5p more, each part at its price or its ducats at your rate, whichever is more), and you can still get every part it's missing: from a relic you own, a relic that still drops, Varzia, or a part you've been getting lately (Stats, Parts you got). When you put your spares on sale, your listing for a part comes down if every copy you hold is waiting (one you also keep copies of to build stays as you listed it). Sets → Saving up shows what's waiting and what's left to get.
       </Switch>
       <Switch name="spares.sell-veiled-rivens" bind:on={veiledRivens} label="Sell veiled rivens">
         Off keeps every veiled riven to unveil yourself: never counted as spare on Inventory, and never put up by Sell spares (where it's the Veiled rivens line under Resources and more).
@@ -251,7 +269,7 @@
     </div>
     <Minimums bind:minPrice bind:minByCategory />
     <HelpMark part="spares.minimums" corner />
-    <p class="note">Nothing is listed or priced under its minimum (a spare that sells for less is left out), and repricing raises a listing under it to it. Your own floors on Orders, a prime's ducats and a relic's crack value still hold above it.</p>
+    <p class="note">Nothing is listed or priced under its minimum (a spare priced lower is left out), and repricing raises a listing under it to it. Your own floors on Orders, a prime's ducats and a relic's crack value (unless Relics worth more cracked too is on) still hold above it.</p>
   </div>
 
   <footer class="foot">
@@ -261,9 +279,6 @@
         { v: "trades", label: "Sells most often", title: "The listings that sell most often, so your slots keep turning over" },
       ]} />
     </span>
-    <span class="grow"></span>
-    {#if actions}{@render actions()}{/if}
-    <HelpMark part="spares.plan-button" />
   </footer>
 </div>
 
@@ -277,6 +292,7 @@
   .cats { border-top: 1px solid var(--rule-bright); background: var(--plate); }
   fieldset { margin: 0; min-width: 0; }
   .opts { display: grid; grid-template-columns: repeat(auto-fill, minmax(17rem, 1fr)); gap: .9rem 1.6rem; align-items: start; border: 0; padding: 0; }
+  .opts legend { padding: 0; margin-bottom: .5rem; }
   /* Greyed out by colour, not opacity, so the text stays above 4.5:1. */
   .opts:disabled .note, .opts:disabled .register { color: var(--platinum-deep); }
   .opt { display: grid; gap: .35rem; min-width: 0; }
@@ -288,8 +304,7 @@
   .families :global(.seg button) { height: 26px; padding: 0 .55rem; }
   .foot { display: flex; flex-wrap: wrap; align-items: center; gap: .6rem 1.2rem; padding-top: .3rem; }
   /* The plan button keeps to the right, wrapped onto its own line or not. */
-  .foot :global(.planbtn) { margin-left: auto; }
+  .act { display: inline-flex; align-items: center; gap: .4rem; }
   .switches { display: grid; grid-template-columns: repeat(auto-fit, minmax(20rem, 1fr)); gap: .7rem 2rem; padding-bottom: .5rem; margin-bottom: .2rem; border-bottom: 1px solid var(--rule); }
   .minimums { position: relative; display: grid; gap: .35rem; padding: .55rem 2.6rem .55rem .7rem; border: 1px solid var(--rule); background: var(--well); }
-  .grow { flex: 1; }
 </style>

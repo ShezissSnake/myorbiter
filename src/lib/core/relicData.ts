@@ -13,7 +13,7 @@ export interface RelicData {
   /** When MyOrbiter last checked (s). */
   checkedAt: number;
   relics: { name: string; rewards: RelicReward[] }[];
-  /** Where each relic drops, by "Era Code" ("Lith A13"); a relic that drops nowhere is vaulted. */
+  /** Where each relic drops, by "Era Code" ("Lith A13"); a relic that drops nowhere is vaulted, unless sold (relicKinds.ts). */
   drops: Record<string, Drop[]>;
   /** In-game path → name ("Lith A13 Intact"), for relics TennoScope doesn't know yet. */
   paths: Record<string, string>;
@@ -29,11 +29,10 @@ const keyOf = (name: string) => {
 };
 
 /**
- * Requiem relics are never vaulted: Requiem Eterna drops from Kuva Siphons and Floods (and Lich
- * thralls), and the retired Requiem I–IV are sold by Palladino for Riven Slivers.
+ * The tables' relics over TennoScope's. `vaulted` here says only that no drop table has the relic:
+ * whether a trader sells it (Palladino's Requiem I–IV, Baro's stock) or Varzia has it is the
+ * model's to say (relicKinds.ts).
  */
-const alwaysThere = (base: string) => base.startsWith("Requiem ");
-
 export function mergeRelics(theirs: RelicEntry[], data: RelicData | null | undefined): RelicEntry[] {
   if (!data?.relics?.length) return theirs;
   const byKey = new Map<string, RelicEntry>();
@@ -68,7 +67,7 @@ export function mergeRelics(theirs: RelicEntry[], data: RelicData | null | undef
       imageName: old?.imageName ?? imageOfEra.get(base.split(" ")[0]),
       rewards: r.rewards,
       drops,
-      vaulted: drops.length === 0 && !alwaysThere(base),
+      vaulted: drops.length === 0,
     });
   }
   for (const r of theirs) {
@@ -78,3 +77,14 @@ export function mergeRelics(theirs: RelicEntry[], data: RelicData | null | undef
   return out;
 }
 
+/** What an answer holds, leaving out `checkedAt` (when it was checked, a new time at every check). */
+const heldIn = (x: { checkedAt: number }) => JSON.stringify({ ...x, checkedAt: 0 });
+
+/**
+ * The answer to keep, of `held` and the new answer `next` (the relic tables, or the recipes): `held`
+ * when `next` holds the same, so the model built from it stands. These come again at start and
+ * every 3 hours, nearly always the same; a new object would build the model again.
+ */
+export function keepSame<T extends { checkedAt: number }>(held: T | null, next: T): T {
+  return held && heldIn(held) === heldIn(next) ? held : next;
+}

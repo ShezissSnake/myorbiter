@@ -216,7 +216,7 @@
 },
 "Burst Laser Prime": {
 "method": "relics",
-"how": "Comes automatically with Shade Prime; build Shade Prime from its relic parts (all vaulted as of Oct 2026: buy the parts from players or wait for Prime Resurgence). Takes a companion slot.",
+"how": "Comes automatically with Shade Prime; build Shade Prime from its relic parts. Takes a companion slot.",
 "difficulty": 4,
 "available": true,
 "tradable": true,
@@ -305,7 +305,7 @@
 },
 "Citrine": {
 "method": "mission-drop",
-"how": "All four blueprints drop from rotation C of Mirror Defense on Tyana Pass, Mars (parts 6.10%, main 9.30%), after Heart of Deimos; or buy them from Otak for 1,550 Rania and 1,500 Belric Crystal Fragments earned in the same mode. Crafting needs Entrati Rank 2. In-game Market: 325 platinum.",
+"how": "All four blueprints drop from rotation C of Mirror Defense on Tyana Pass, Mars (parts 5.65%, main 8.62%), after Heart of Deimos; or buy them from Otak for 1,550 Rania and 1,500 Belric Crystal Fragments earned in the same mode. Crafting needs Entrati Rank 2. In-game Market: 325 platinum.",
 "difficulty": 4,
 "available": true,
 "tradable": false,
@@ -515,7 +515,7 @@
 },
 "Deconstructor Prime": {
 "method": "relics",
-"how": "Comes automatically with Helios Prime; build Helios Prime from its relic parts (all vaulted as of Oct 2026: buy the parts from players or wait for Prime Resurgence). Takes a companion slot.",
+"how": "Comes automatically with Helios Prime; build Helios Prime from its relic parts. Takes a companion slot.",
 "difficulty": 4,
 "available": true,
 "tradable": true,
@@ -547,7 +547,7 @@
 },
 "Deth Machine Rifle Prime": {
 "method": "relics",
-"how": "Comes automatically with Dethcube Prime; build Dethcube Prime from its relic parts (all vaulted as of Oct 2026: buy the parts from players or wait for Prime Resurgence). Takes a companion slot.",
+"how": "Comes automatically with Dethcube Prime; build Dethcube Prime from its relic parts. Takes a companion slot.",
 "difficulty": 4,
 "available": true,
 "tradable": true,
@@ -1842,7 +1842,7 @@
 },
 "Prime Laser Rifle": {
 "method": "relics",
-"how": "Comes automatically with Wyrm Prime; build Wyrm Prime from its relic parts (all vaulted as of Oct 2026: buy the parts from players or wait for Prime Resurgence). Takes a companion slot.",
+"how": "Comes automatically with Wyrm Prime; build Wyrm Prime from its relic parts. Takes a companion slot.",
 "difficulty": 4,
 "available": true,
 "tradable": true,
@@ -1946,7 +1946,7 @@
 },
 "Prisma Tetra": {
 "method": "baro",
-"how": "Bought fully built from Baro Ki'Teer for 50,000 credits + 400 Ducats when in stock (last offered 2026-10-16); otherwise buy an unranked copy from a player (MR 4).",
+"how": "Bought fully built from Baro Ki'Teer for 50,000 credits + 400 Ducats when in stock; otherwise buy an unranked copy from a player (MR 4).",
 "difficulty": 3,
 "available": true,
 "tradable": true,
@@ -1984,7 +1984,7 @@
 },
 "Prova Vandal": {
 "method": "baro",
-"how": "Bought fully built from Baro Ki'Teer for 250,000 credits + 410 Ducats when in stock (last offered 2026-08-21); otherwise buy an unranked copy from a player (MR 3).",
+"how": "Bought fully built from Baro Ki'Teer for 250,000 credits + 410 Ducats when in stock; otherwise buy an unranked copy from a player (MR 3).",
 "difficulty": 3,
 "available": true,
 "tradable": true,
@@ -2354,7 +2354,7 @@
 },
 "Sweeper Prime": {
 "method": "relics",
-"how": "Comes automatically with Carrier Prime; build Carrier Prime from its relic parts (all vaulted as of Oct 2026: buy the parts from players or wait for Prime Resurgence). Takes a companion slot.",
+"how": "Comes automatically with Carrier Prime; build Carrier Prime from its relic parts. Takes a companion slot.",
 "difficulty": 4,
 "available": true,
 "tradable": true,
@@ -2642,7 +2642,7 @@
 },
 "Verglas Prime": {
 "method": "relics",
-"how": "Comes automatically with Nautilus Prime; build Nautilus Prime from its relic parts (all vaulted as of Oct 2026: buy the parts from players or wait for Prime Resurgence). Takes a companion slot.",
+"how": "Comes automatically with Nautilus Prime; build Nautilus Prime from its relic parts. Takes a companion slot.",
 "difficulty": 4,
 "available": true,
 "tradable": true,
@@ -2650,7 +2650,7 @@
 },
 "Vericres": {
 "method": "baro",
-"how": "Originally a TennoCon 2022 Twitch drop; now bought fully built from Baro Ki'Teer for 200,000 credits + 410 Ducats when in stock (last offered 2026-10-16), or buy an unranked copy from a player.",
+"how": "Originally a TennoCon 2022 Twitch drop; now bought fully built from Baro Ki'Teer for 200,000 credits + 410 Ducats when in stock, or buy an unranked copy from a player.",
 "difficulty": 3,
 "available": true,
 "tradable": true,
@@ -2747,7 +2747,7 @@
 },
 "Vulkar Wraith": {
 "method": "baro",
-"how": "Originally an Operation: Shadow Debt reward; now bought fully built from Baro Ki'Teer for 300,000 credits + 450 Ducats when in stock (last offered 2026-10-02), or buy an unranked copy from a player (MR 7).",
+"how": "Originally an Operation: Shadow Debt reward; now bought fully built from Baro Ki'Teer for 300,000 credits + 450 Ducats when in stock, or buy an unranked copy from a player (MR 7).",
 "difficulty": 3,
 "available": true,
 "tradable": true,

@@ -2,6 +2,8 @@
 // that's known), done (a short word for a moment), or failed (why). A button that is working keeps
 // its look and ignores more clicks, so a double click can't start the work twice.
 
+import { errorText } from "./core/errorText";
+
 export type JobState = "idle" | "working" | "done" | "failed";
 
 /**
@@ -143,4 +145,4 @@ export class Jobs {
 }
 
 const clamp = (n: number) => Math.max(0, Math.min(1, n));
-const clean = (e: unknown) => (e instanceof Error ? e.message : String(e)).replace(/^Error:\s*/, "");
+const clean = (e: unknown) => errorText(e instanceof Error ? e.message : e);

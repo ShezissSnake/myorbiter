@@ -194,7 +194,7 @@ test("bronco: at the default 0.1p a ducat the set (75 ducats, ~7.5p) is kept for
   const m = buildModel(account(bronco()));
   const t = sellTargets(m, RULES, advice, index, defaultSellChoices()).find((x) => x.name === "Bronco Prime Set")!;
   assert.ok(t.hold?.takeDown, "the 8p median is too close to 7.5p of ducats");
-  assert.match(t.hold!.why, /75 ducats are ~7.5p to you, it sells for 8p/);
+  assert.match(t.hold!.why, /75 ducats are ~7.5p to you, its price is 8p/);
   assert.deepEqual(created(plan(m)), []);
   // Your 5p listing of it comes down.
   const down = plan(m, [order("b", "bronco", 1, 5)]);
@@ -242,6 +242,26 @@ test("manual: the listing form still keeps the keep rules, but an old read doesn
   assert.equal(g.ok, true);
   assert.match(g.ok ? g.audit : "", /as asked \(no inventory read to check against\)/);
   assert.equal(guard(consoleModel, "khra", 3, 7, 0).ok, false, "but nothing goes up by itself");
+});
+
+test("full mode before the first inventory read: a listing by hand goes as typed and the form warns first; nothing goes up by itself", async () => {
+  const { keepUnchecked, KEEP_UNCHECKED_WARNING } = await import("../src/lib/core/listGuard");
+  const none = buildModel({ observed_at: null, inventory: [], catalog: catalog(), relics: [], prices: null });
+  const full = (manual: boolean) => guardListing({ model: none, index, sell: defaultSellChoices(), advice, now: NOW, fullMode: true }, { item: byId("khra"), rank: 0, subtype: null, quantity: 5, platinum: 7, manual });
+  const g = full(true);
+  assert.equal(g.ok, true, "allowed, as the rule says");
+  assert.match(g.ok ? g.audit : "", /as asked \(Full mode, before the first inventory read: what you keep wasn't checked\)/);
+  assert.equal(full(false).ok, false, "nothing automatic");
+  assert.equal(keepUnchecked(none, true), true);
+  assert.equal(keepUnchecked(none, false), false, "a console, or Full mode off: no read is expected");
+  assert.equal(keepUnchecked(none, null), false);
+  assert.equal(keepUnchecked(buildModel(account(khra(6, 1))), true), false, "once read, the keep rules are checked");
+  assert.match(KEEP_UNCHECKED_WARNING, /hasn't read your inventory yet, so it can't check what you keep/);
+  // The listing form shows it before the listing is sent.
+  const { readFileSync } = await import("node:fs");
+  const form = readFileSync("src/lib/ui/ListDialog.svelte", "utf8");
+  assert.match(form, /const unchecked = \$derived\(keepUnchecked\(model, mkt\.fullMode\)\)/);
+  assert.match(form, /\{#if unchecked && !repriceOnly\}<p class="warn small unchecked">\{KEEP_UNCHECKED_WARNING\}<\/p>\{\/if\}/);
 });
 
 test("audit: what a listing was proven spare by, for the log", () => {

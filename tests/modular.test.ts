@@ -119,7 +119,7 @@ test("a built kitgun is read from each copy's parts, a primary build or a second
   for (const [type, s] of [["/Lotus/Weapons/SolarisUnited/Primary/LotusModularPrimary", "LongGuns"], ["/Lotus/Weapons/SolarisUnited/Secondary/LotusModularSecondary", "Pistols"]]) {
     const parts = [CATCHMOON, "/Lotus/Weapons/SolarisUnited/Primary/SUModularPrimarySet1/Handles/SUModularPrimaryHandleAPart"];
     const ungilded = buildModel(bundle(), undefined, null, null, null, null, [copy(type, s, parts)]);
-    assert.deepEqual(ungilded.modular(CATCHMOON), { family: ungilded.modular(CATCHMOON)!.family, loose: 0, built: 1, gilded: 0, known: true, sections: [s] });
+    assert.deepEqual(ungilded.modular(CATCHMOON), { family: ungilded.modular(CATCHMOON)!.family, loose: 0, building: 0, built: 1, gilded: 0, known: true, sections: [s] });
     const r = row(ungilded, "Catchmoon")!;
     assert.equal(r.status, "gild", s);
     assert.match(r.acq.how, /^Gild it at Rude Zuud in Fortuna \(Solaris United, Doer: 10 Shelter Debt-Bonds and 5,000 standing\) or Father in the Necralisk \(25 Father Tokens and 5,000 Entrati standing\), once it's rank 30/);
@@ -229,9 +229,9 @@ test("the Plexus is mastered at rank 30, read from its copy", () => {
 
 test("the next step, worded per family", () => {
   const f = familyOf(BAD_BABY)!;
-  assert.equal(modularNext({ family: f, loose: 1, built: 0, gilded: 0, known: true, sections: [] }, false)!.how, "Assemble it at Roky in Fortuna, with a reactor, a nose and a jet; then rank it to 30 for the mastery.");
-  assert.equal(modularNext({ family: f, loose: 0, built: 0, gilded: 0, known: true, sections: [] }, false), null, "nothing in hand: how to get it is the researched entry");
-  assert.equal(modularNext({ family: f, loose: 0, built: 1, gilded: 0, known: true, sections: [] }, true), null, "mastered");
+  assert.equal(modularNext({ family: f, loose: 1, building: 0, built: 0, gilded: 0, known: true, sections: [] }, false)!.how, "Assemble it at Roky in Fortuna, with a reactor, a nose and a jet; then rank it to 30 for the mastery.");
+  assert.equal(modularNext({ family: f, loose: 0, building: 0, built: 0, gilded: 0, known: true, sections: [] }, false), null, "nothing in hand: how to get it is the researched entry");
+  assert.equal(modularNext({ family: f, loose: 0, building: 0, built: 1, gilded: 0, known: true, sections: [] }, true), null, "mastered");
 });
 
 test("Wishlist: a vendor's blueprint says where to buy it", () => {

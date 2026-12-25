@@ -71,7 +71,7 @@ const resolveComponents = (item) =>
 
 const ITEM_FIELDS = ["uniqueName", "name", "category", "type", "tradable", "masterable", "isPrime", "vaulted", "masteryReq", "rarity", "imageName", "productCategory", "excludeFromCodex", "marketCost", "bpCost", "isAugment"];
 // Left out: wikiaUrl (the app makes the wiki link from the name), to keep the files small.
-const DETAIL_FIELDS = ["description", "buildPrice", "buildTime", "buildQuantity", "health", "shield", "armor", "power", "sprintSpeed", "polarities", "aura", "exilusPolarity", "passiveDescription", "criticalChance", "criticalMultiplier", "procChance", "fireRate", "totalDamage", "magazineSize", "reloadTime", "multishot", "accuracy", "trigger", "disposition", "omegaAttenuation", "slot", "releaseDate", "range", "followThrough", "noise"];
+const DETAIL_FIELDS = ["description", "buildPrice", "buildTime", "buildQuantity", "health", "shield", "armor", "power", "sprintSpeed", "polarities", "aura", "exilusPolarity", "stancePolarity", "passiveDescription", "criticalChance", "criticalMultiplier", "procChance", "fireRate", "totalDamage", "magazineSize", "reloadTime", "multishot", "accuracy", "trigger", "disposition", "omegaAttenuation", "slot", "releaseDate", "range", "followThrough", "noise"];
 const pickFields = (src, fields) => Object.fromEntries(fields.filter((f) => src[f] !== undefined).map((f) => [f, src[f]]));
 
 /** Drop sources, one per place, best chance first; fewer than the app keeps, to keep the files small. */
@@ -130,7 +130,7 @@ function slimUpgrade(x) {
   out.drops = slimDrops(x.drops, x.category === "Mods" && x.rarity === "Common" ? 0 : 1);
   const last = Array.isArray(x.levelStats) ? x.levelStats.at(-1)?.stats : null;
   if (Array.isArray(last)) out.maxStats = last.filter((s) => typeof s === "string").map((s) => s.replace(/\\n/g, "\n"));
-  Object.assign(out, pickFields(x, ["polarity", "baseDrain", "compatName"]));
+  Object.assign(out, pickFields(x, ["polarity", "baseDrain", "compatName", "isUtility"]));
   return out;
 }
 const mods = modsRaw.map(slimUpgrade);
@@ -344,7 +344,9 @@ for (const name of [...WANTED, ...READY]) for (const p of partsOf(gearByName.get
 // refinements only where held.
 const heldRelics = new Set(inventory.filter((r) => r.category === "relic").map((r) => r.item_id));
 const squadPaths = new Set(squadRelics.map((r) => r.uniqueName));
-const relics = relicsAll.filter((r) => keepBases.has(r.base) && (r.ref === "Intact" || r.ref === "Radiant" || heldRelics.has(r.uniqueName) || squadPaths.has(r.uniqueName))).map(({ base, ref, ...r }) => r);
+// The file's `vaulted` is "in no drop table", as mergeRelics writes it: Palladino's Requiem I–IV are
+// in none (the app names them Vendor). The choices above still count them as gettable.
+const relics = relicsAll.filter((r) => keepBases.has(r.base) && (r.ref === "Intact" || r.ref === "Radiant" || heldRelics.has(r.uniqueName) || squadPaths.has(r.uniqueName))).map(({ base, ref, ...r }) => ({ ...r, vaulted: r.drops.length === 0 }));
 
 // ------------------------------------------------------------------ prices (made up, in the range such things sell for)
 
@@ -601,6 +603,7 @@ const tennoscope = {
   report: {
     at: DEMO_NOW,
     pid: 4242,
+    bridge: 1,
     game_running: true,
     health: {
       game_reader: health("Reading the game"),
@@ -806,7 +809,8 @@ const trade = (name, gameRef, tags, extra, [lo, hi], [mlo, mhi] = [0, 0]) => {
 
 // Requiem mods (Kuva Liches and Sisters of Parvos take them) and an Antivirus mod (the Technocyte
 // Coda), with Kuva, Tenet and Coda weapons still to master: two to four copies of each Requiem mod
-// (Khra four, one of them maxed), Computer Cop fifteen. @wfcd/items marks these mods untradable, as
+// (Khra four, one of them at rank 3: for a Requiem mod that is a copy with every charge spent, which
+// the app counts apart as used up), Computer Cop fifteen. @wfcd/items marks these mods untradable, as
 // the catalog the app reads does; warframe.market pricing them is what makes them tradable there.
 const LICH_MODS = [["Lohk", 2, true], ["Xata", 2, false], ["Jahu", 1, true], ["Vome", 3, false], ["Ris", 2, false], ["Fass", 4, false], ["Netra", 2, true], ["Khra", 3, true], ["Computer Cop", 15, false]];
 for (const [name, unranked, maxed] of LICH_MODS) {

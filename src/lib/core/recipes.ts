@@ -14,7 +14,7 @@
 import pathsData from "../data/modular-parts-paths.json";
 import { wikiData, wikiGeneration } from "./wikiData";
 import research from "../data/acquisition.json";
-import { heldCount, type Model } from "./model";
+import { capturedCount, heldCount, REVIVE_WITH_SON, type Model } from "./model";
 import type { GearCopy } from "./notNeeded";
 
 export const RANKING_LABEL = "MyOrbiter's ranking from part stats";
@@ -167,11 +167,13 @@ export interface RecipeResult {
 export interface Holdings {
   held(unique: string): number;
   gear?: GearCopy[] | null;
+  /** Predasites and Vulpaphylas caught and not revived yet, by the creature's name (capturedCount). */
+  captured?(name: string): number;
 }
 
 /** Holdings from MyOrbiter's model: inventory rows by path, plus what's building in the foundry. */
 export function holdingsOf(m: Model): Holdings {
-  return { held: (u) => heldCount(m, u) + m.building(u), gear: m.gear };
+  return { held: (u) => heldCount(m, u) + m.building(u), gear: m.gear, captured: (name) => capturedCount(m, name) };
 }
 
 const NONE: Holdings = { held: () => 0, gear: null };
@@ -663,10 +665,14 @@ function creatureCombos(item: RecipeItem, goal: string, h: Holdings): Raw[] {
   const kind = item.family === "predasite" ? "Predasite" : "Vulpaphyla";
   const data = extra()[kind];
   const out: Raw[] = [];
-  // The subspecies is caught (Conservation), not held as a part: MyOrbiter can't see a Weakened one.
+  // The subspecies is caught (Conservation), not held as a part: a caught one is held as a
+  // Weakened creature under its own name, as Mastery sees it (capturedCount).
+  const caught = h.captured?.(item.name) ?? 0;
   const sub: RecipePart = {
-    role: "subspecies", name: item.key, unique: null, blueprint: null, held: 0, blueprints: 0, status: "missing", identifying: true,
-    where: `Catch a Weakened ${item.name} by Conservation in the Cambion Drift (Deimos), once Infested have weakened it`,
+    role: "subspecies", name: item.key, unique: null, blueprint: null, held: caught, blueprints: 0, status: caught > 0 ? "held" : "missing", identifying: true,
+    where: caught > 0
+      ? `You've captured one: ${REVIVE_WITH_SON}`
+      : `Catch a Weakened ${item.name} by Conservation in the Cambion Drift (Deimos), once Infested have weakened it`,
   };
   const son = (p: CreaturePart) => `Son in the Necralisk (Entrati, ${p.rankName}, ${p.standing.toLocaleString("en-US")} standing)`;
   const claws = data.Subspecies[item.key].claws;
@@ -712,8 +718,8 @@ const GAPS = (): Record<RecipeFamily, string[]> => ({
   amp: [extra().Amp._gaps, "Scaffolds are read as area or single-target from the page's words; that reading is MyOrbiter's."],
   moa: ["Core and gyro bonuses are fractions of the MOA's base stats, which the data doesn't give."],
   hound: ["Health, shields and armor apply the bracket's percentages to the core's values: MyOrbiter's estimate.", "Precept effects aren't in the data."],
-  predasite: [extra().Predasite._gaps, "MyOrbiter can't see a caught Weakened subspecies in your inventory."],
-  vulpaphyla: [extra().Vulpaphyla._gaps, "MyOrbiter can't see a caught Weakened subspecies in your inventory."],
+  predasite: [extra().Predasite._gaps],
+  vulpaphyla: [extra().Vulpaphyla._gaps],
 });
 
 /**
@@ -792,4 +798,59 @@ export function recipesFor(itemPathOrName: string, goal?: string | null, invento
       : `${item.name}: ${fire}`;
   }
   return result;
+}
+
+// ---------------------------------------------------------------------------------------------
+// For the Modular planner (modularPlan.ts): the parts each family can be put together from, and a
+// part's name by its path. Read-only views of the same bundled tables; nothing above uses them.
+
+/** The roles of a family's parts, the identifying one first: a kitgun's chamber, grip and loader. */
+export const FAMILY_ROLES: Record<RecipeFamily, PartRole[]> = {
+  kitgun: ["chamber", "grip", "loader"],
+  zaw: ["strike", "grip", "link"],
+  amp: ["prism", "scaffold", "brace"],
+  moa: ["model", "core", "gyro", "bracket"],
+  hound: ["model", "core", "bracket", "stabilizer"],
+  predasite: ["subspecies", "mutagen", "antigen"],
+  vulpaphyla: ["subspecies", "mutagen", "antigen"],
+};
+
+/**
+ * The names a family's part can take, role by role, as the bundled tables list them (the keys
+ * recipesFor's combos use). A kitgun's grips and loaders depend on the slot (default secondary).
+ * Empty when the wiki's file didn't load.
+ */
+export function partChoices(family: RecipeFamily, slot: KitgunSlot = "secondary"): Partial<Record<PartRole, string[]>> {
+  if (!wikiData()) return {};
+  const ids = items().filter((i) => i.family === family).map((i) => i.key);
+  switch (family) {
+    case "kitgun": {
+      const s = slot === "primary" ? modular().KitgunPrimary : modular().KitgunSecondary;
+      return { chamber: ids, grip: Object.keys(s.Grip), loader: Object.keys(s.Loader) };
+    }
+    case "zaw": return { strike: ids, grip: Object.keys(modular().Zaw.Grip), link: Object.keys(modular().Zaw.Link) };
+    case "amp": return { prism: ids, scaffold: Object.keys(extra().Amp.Scaffold), brace: Object.keys(extra().Amp.Brace) };
+    case "moa": return { model: ids, core: Object.keys(modular().MOA.Core), gyro: Object.keys(modular().MOA.Gyro), bracket: Object.keys(modular().MOA.Bracket) };
+    case "hound": return { model: ids, core: Object.keys(modular().Hound.Core), bracket: Object.keys(modular().Hound.Bracket), stabilizer: Object.keys(modular().Hound.Stabilizer) };
+    default: {
+      const kind = family === "predasite" ? "Predasite" : "Vulpaphyla";
+      return { subspecies: ids, mutagen: Object.keys(extra()[kind].Mutagen), antigen: Object.keys(extra()[kind].Antigen) };
+    }
+  }
+}
+
+let byPathMemo: Map<string, string> | null = null;
+/** A modular part's name ("Gibber", "Para") by its path or its blueprint's; null for anything else. */
+export function partNameOf(unique: string): string | null {
+  if (!byPathMemo) {
+    byPathMemo = new Map();
+    for (const [group, list] of Object.entries(PATHS)) {
+      if (group.startsWith("_")) continue;
+      for (const [name, p] of Object.entries(list)) {
+        if (p?.u) byPathMemo.set(p.u, name);
+        if (p?.bp) byPathMemo.set(p.bp, name);
+      }
+    }
+  }
+  return byPathMemo.get(unique) ?? null;
 }

@@ -13,6 +13,7 @@ export type PageId =
   | "relics"
   | "planner"
   | "foundry"
+  | "modular"
   | "builds"
   | "wishlist"
   | "inventory"
@@ -52,20 +53,27 @@ export const PAGES: Page[] = [
   { id: "planner", label: "Planner", group: "Fissures", icon: { game: "planner-slate" }, hint: "Which relics to crack to complete sets, and which to make radiant" },
   { id: "mastery", label: "Mastery", group: "Progress", icon: { game: "mastered" }, hint: "Everything you haven't mastered, easiest first, and how to get it" },
   { id: "foundry", label: "Foundry", group: "Progress", icon: { game: "foundry" }, hint: "Every warframe, weapon and companion with its parts: what you own, what you've mastered, what you can build" },
+  { id: "modular", label: "Modular", group: "Progress", icon: { game: "amp" }, hint: "Plan a kitgun, zaw, amp or companion part by part: its numbers, the parts you hold, and the resources still to get" },
   { id: "builds", label: "Builds", group: "Progress", icon: { game: "forma" }, hint: "Mod and arcane builds for anything that takes them, in three tiers, and what you're missing for each" },
   { id: "wishlist", label: "Wishlist", group: "Progress", icon: { game: "wishlist" }, hint: "The things you starred, and the quickest way to each missing part: a relic you hold, where to farm one, or what it costs" },
   { id: "inventory", label: "Inventory", group: "Collection", icon: { game: "locker" }, hint: "Everything you own, with what it's worth" },
-  { id: "parts", label: "Prime parts", group: "Collection", icon: { game: "ducats" }, hint: "Every prime part: keep it, sell it, or trade it to Baro for ducats" },
+  { id: "parts", label: "Prime parts", group: "Collection", icon: { game: "ducats" }, hint: "Every prime part: keep it, sell it, or turn it into ducats" },
   { id: "sets", label: "Sets", group: "Collection", icon: { game: "prime-plate" }, hint: "Complete prime sets you could sell, and sets almost done" },
   { id: "mods", label: "Mods", group: "Collection", icon: { game: "endo" }, hint: "Spare mod copies to sell, beyond your best one and one to give away" },
   { id: "arcanes", label: "Arcanes", group: "Collection", icon: { game: "vosfor" }, hint: "Arcanes by price, how close you are to maxing each, and spares to sell or dissolve for Vosfor" },
   { id: "rivens", label: "Rivens", group: "Collection", icon: { game: "riven" }, hint: "Your rivens graded, what similar ones sell for, and alerts for the ones you want", consoleHint: "Find rivens for sale, each roll graded, and alerts for the ones you want" },
-  { id: "market", label: "Orders", group: "Trade", icon: { game: "market" }, hint: "Your warframe.market listings, kept at the market price" },
+  { id: "market", label: "Orders", group: "Trade", icon: { game: "market" }, hint: "Your warframe.market listings, repriced to the market price" },
   { id: "spares", label: "Sell spares", group: "Trade", icon: { game: "duplicates" }, hint: "Choose what to sell and how, look over the plan, list it in one go" },
   { id: "browse", label: "Browse market", group: "Trade", icon: { game: "browse-lens" }, hint: "Everything warframe.market trades, yours or not: browse by category, price and how often it sells" },
   { id: "sales", label: "Sales", group: "Trade", icon: { game: "platinum" }, hint: "What you've sold and the platinum it made" },
   { id: "stats", label: "Stats", group: "Trade", icon: { game: "player" }, hint: "Your platinum, credits, Endo and more over time, and every trade you've made" },
   { id: "guide", label: "Guide", group: "", icon: { line: "guide" }, hint: "What each page is for and how to use it" },
+];
+
+/** The panels search finds beside the pages: they open over the page on screen and have no place in the sidebar's list. */
+export const PANELS: { id: "settings" | "notifications"; label: string; icon: Page["icon"]; hint: string }[] = [
+  { id: "settings", label: "Settings", icon: { line: "settings" }, hint: "How MyOrbiter works: your platform, the sidebar's pages, notifications, overlays, trades, selling and updates" },
+  { id: "notifications", label: "Notifications", icon: { game: "mail" }, hint: "What MyOrbiter told you lately: messages, alerts and pauses" },
 ];
 
 export const pageById = Object.fromEntries(PAGES.map((p) => [p.id, p])) as Record<PageId, Page>;
@@ -90,7 +98,8 @@ export function pagesFor(console: boolean): Page[] {
 /** Pages from before the redesign, as they were saved in settings. */
 export function migrateTab(tab: string): PageId {
   if (tab === "ducats") return "parts";
-  return (tab in pageById ? tab : "home") as PageId;
+  // One of the pages' own names only: "constructor" and the like are every object's, not a page.
+  return (Object.hasOwn(pageById, tab) ? tab : "home") as PageId;
 }
 
 /**

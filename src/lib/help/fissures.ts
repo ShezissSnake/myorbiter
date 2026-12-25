@@ -12,13 +12,19 @@ const MISSION: Walkthrough = {
   app: "mission",
   title: "Current fissure",
   guide: guideOf("mission"),
+  does: [
+    { text: "Shows each reward's platinum and ducat value", icon: "platinum" },
+    { text: "Marks parts for gear you haven't built or mastered", icon: "mastered" },
+    { text: "Marks the reward that completes a set", icon: "prime-plate" },
+    { text: "Scores each card by your weights and says which to take" },
+  ],
   pages: [
     {
       title: "Which reward to take",
       lines: [
-        "The one to take glows, marked Take this.",
+        "The one to take glows, marked Take this; none if an unknown price could change it.",
         "Each card: its plat and ducats, and marks for gear you need and sets it completes.",
-        "Copy for squad chat puts the four cards and their prices on your clipboard.",
+        "Copy for squad chat puts the cards and their prices on your clipboard.",
       ],
       shot: {
         open: "mission",
@@ -32,7 +38,7 @@ const MISSION: Walkthrough = {
     },
     {
       title: "Everything the relics can drop",
-      lines: ["Every reward the squad's relics can drop: how many you hold, its plat and ducats.", "Need marks a part for gear you haven't built yet."],
+      lines: ["Every reward the squad's relics can drop: how many you hold, its plat and ducats.", "Need marks a part for gear you haven't built yet.", "Cards not read? The whole list comes first, best pick on top, with a search."],
       shot: {
         open: "mission",
         part: ".pane.shown .pool-head, .pane.shown table.pool:not(.history) thead, .pane.shown table.pool:not(.history) tbody tr:nth-child(-n+3)",
@@ -41,7 +47,7 @@ const MISSION: Walkthrough = {
     },
     {
       title: "The squad's relics",
-      lines: ["The relics the squad brought, as the mission loads.", "With four, whether they're a 4×4: one relic at one refinement, or which ones are off."],
+      lines: ["The relics the squad brought, as the mission loads.", "With four, whether they're a 4×4: one relic at one refinement, or which ones are off.", "Once the round is over, the fissures open now come first."],
       shot: {
         open: "mission",
         steps: [{ click: ".pane.shown h2.relhead button" }],
@@ -69,6 +75,12 @@ const RELICS: Walkthrough = {
   app: "relics",
   title: "Relics",
   guide: guideOf("relics"),
+  does: [
+    { text: "Lists your relics by era, and how many are radiant", icon: "relic-axi-intact" },
+    { text: "Shows what one crack is worth, intact and radiant", icon: "platinum" },
+    { text: "Shows the parts you need in each relic, with their chance" },
+    { text: "Shows Void Traces against the cap, and open fissures by era", icon: "void-traces" },
+  ],
   pages: [
     {
       title: "Your relics, era by era",
@@ -107,6 +119,23 @@ const RELICS: Walkthrough = {
       },
     },
     {
+      title: "Which relic for a part",
+      lines: [
+        "Type a part: cards name it first, with its chance from your best copy.",
+        "Parts you need are named too, with a gold dot.",
+        "You can sort by that chance.",
+        "None of yours drop it? The relics that do are listed, and where each comes from.",
+      ],
+      shot: {
+        open: "relics",
+        steps: [{ fill: ".pane.shown input[type=search]", text: "gauss prime" }, { wait: 900 }],
+        part: ".pane.shown .cards.swap .grid > .slot:first-child > article.card",
+        marks: [
+          { at: ".pane.shown .cards.swap .grid > .slot:first-child .pg .pl", is: "n", n: 1, from: "left" },
+        ],
+      },
+    },
+    {
       title: "What one crack is worth",
       lines: [
         "Intact and Radiant: the average plat one crack brings.",
@@ -115,12 +144,13 @@ const RELICS: Walkthrough = {
       ],
       shot: {
         open: "relics",
-        part: ".pane.shown article.card:first-of-type",
+        steps: [{ fill: ".pane.shown input[type=search]", text: "" }, { wait: 900 }],
+        part: ".pane.shown .cards.swap .grid > .slot:first-child > article.card",
         marks: [],
       },
     },
   ],
-  covers: { "relics.plate": 1, "relics.band": 1, "relics.eras": 2, "relics.filters": 3, "relics.list": 4, "relics.sheet": 4, "relics.unknown": 4 },
+  covers: { "relics.plate": 1, "relics.band": 1, "relics.eras": 2, "relics.filters": 3, "relics.list": 4, "relics.unheld": 4, "relics.sheet": 5, "relics.unknown": 5 },
 };
 
 const PLANNER: Walkthrough = {
@@ -128,6 +158,11 @@ const PLANNER: Walkthrough = {
   app: "planner",
   title: "Planner",
   guide: guideOf("planner"),
+  does: [
+    { text: "Lists sets close to done and the relics that finish them", icon: "prime-plate" },
+    { text: "Ranks relics by what a crack adds toward sets" },
+    { text: "Shows where your Void Traces gain the most", icon: "void-traces" },
+  ],
   pages: [
     {
       title: "Complete sets or make radiant",

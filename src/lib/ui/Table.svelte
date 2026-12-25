@@ -3,7 +3,10 @@
   import { fixedScale, sortRows, type Column } from "./table";
   import { nearEnd } from "./nearEnd";
   import { sideways } from "./sideways";
+  import { roving } from "./roving";
   import NoMatch from "./NoMatch.svelte";
+  import EmptyNote from "./EmptyNote.svelte";
+  import type { EmptyWhy } from "../core/emptyWhy";
   import { inView, progressive } from "../progress.svelte";
 
   let {
@@ -13,10 +16,13 @@
     sort = $bindable(),
     detail,
     empty = "Nothing matches these filters.",
+    why = null,
     limit = 50,
     tint,
     clear = null,
     fixed = false,
+    name,
+    opens = false,
   }: {
     rows: T[];
     columns: Column<T>[];
@@ -24,6 +30,8 @@
     sort: { key: string; desc: boolean };
     detail?: Snippet<[T]>;
     empty?: string;
+    /** Why the table has nothing true to show, and its one step (core/emptyWhy.ts): in place of `empty` while it's empty. */
+    why?: EmptyWhy | null;
     limit?: number;
     /** A row's era colour (table.ts, eraTint): drawn as a faint wash (app.css, .era-wash). */
     tint?: (r: T) => string | null;
@@ -31,15 +39,23 @@
     clear?: (() => void) | null;
     /** Columns of the same widths whatever the rows hold (every column has a `width`, one `grow`s): the table doesn't re-flow when a filter changes which rows show. */
     fixed?: boolean;
+    /** A row's name, as its card's title: a row that opens is named "<name>: details", as a card that opens is (ItemCard). */
+    name?: (r: T) => string;
+    /** Rows open elsewhere on a click or Enter (Browse's `onopen`, handled there), even with no `detail` in place. */
+    opens?: boolean;
   } = $props();
+  /** Whether a row opens: its details in place, or what the page opens for it. */
+  const clickable = $derived(!!detail || opens);
 
   let open = $state<string | null>(null);
   /** The table is wider than the room it has: it scrolls sideways (sideways.ts). */
   let wide = $state(false);
-  // A first screenful of rows at once, then more as you scroll.
+  // A first screenful of rows at once, then more as you scroll; back to it when a filter changes
+  // how many rows there are, not when a sync brings the same rows again (see Browse).
   let shown = $state(50);
+  const rowCount = $derived(rows.length);
   $effect(() => {
-    rows;
+    rowCount;
     shown = limit;
   });
 
@@ -81,16 +97,21 @@
         {#if detail}<th class="chev" aria-label="Details"></th>{/if}
       </tr>
     </thead>
-    <tbody bind:this={body}>
+    <!-- Rows that open are one Tab stop for the whole table, as a grid of cards is (roving.ts): the
+         arrow keys move between them, Enter or Space opens one, and the controls of the row last
+         focused are the ones Tab reaches. An open row's details stay in the Tab order. Each such row is
+         named as its card is ("<name>: details"), so a screen reader says which one has the focus. -->
+    <tbody bind:this={body} use:roving>
       {#each drawn as r (key(r))}
         {@const k = key(r)}
         {@const t = tint?.(r) ?? null}
         <tr
           class:era-wash={!!t}
           style:--tint={t}
-          class:clickable={!!detail}
+          class:clickable
           class:open={open === k}
-          tabindex={detail ? 0 : undefined}
+          tabindex={clickable ? 0 : undefined}
+          aria-label={clickable && name ? `${name(r)}: details` : undefined}
           aria-expanded={detail ? open === k : undefined}
           onclick={() => detail && (open = open === k ? null : k)}
           onkeydown={(e) => detail && (e.key === "Enter" || e.key === " ") && e.target === e.currentTarget && (e.preventDefault(), (open = open === k ? null : k))}
@@ -106,7 +127,7 @@
           <tr class="detail"><td colspan={columns.length + 1}>{@render detail(r)}</td></tr>
         {/if}
       {:else}
-        <tr><td class="nothing" colspan={columns.length + (detail ? 1 : 0)}>{#if clear}<NoMatch {clear} />{:else}{empty}{/if}</td></tr>
+        <tr><td class="nothing" colspan={columns.length + (detail ? 1 : 0)}>{#if clear}<NoMatch {clear} />{:else if why}<EmptyNote {why} bare />{:else}{empty}{/if}</td></tr>
       {/each}
     </tbody>
   </table>

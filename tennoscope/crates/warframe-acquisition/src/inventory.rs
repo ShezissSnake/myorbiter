@@ -531,7 +531,8 @@ impl InventoryJsonDecoder<'_> {
         // hound, K-Drive) was made from, and its affinity: orbiter reads what each is and whether
         // it's gilded, since mastery goes by the chamber, strike, prism, model or board. And what a
         // build needs from the copy: its slots' polarities, its archon shards and the Helminth
-        // ability each config puts in, for orbiter's Builds. Necramechs and exalted weapons too.
+        // ability each config puts in, for orbiter's Builds; a Kuva, Tenet or Coda weapon's bonus
+        // element, for orbiter's Mastery. Necramechs and exalted weapons too.
         let gear = [
             ("Suits", &raw.suits),
             ("LongGuns", &raw.long_guns),
@@ -577,6 +578,7 @@ impl InventoryJsonDecoder<'_> {
                 ("pol", slot_polarities(v)),
                 ("shards", archon_shards(v)),
                 ("ab", ability_overrides(v)),
+                ("bonus", innate_bonus(v)),
             ] {
                 if !list.is_empty() {
                     row[key] = serde_json::Value::Array(list);
@@ -815,7 +817,7 @@ impl InventoryJsonDecoder<'_> {
             if entry.masterable
                 && entry
                     .max_rank
-                    .and_then(|rank| mastery_threshold(entry.category, rank))
+                    .and_then(|rank| mastery_threshold(affinity_class(entry.category, &path), rank))
                     .is_some_and(|threshold| xp.xp >= threshold)
             {
                 entry.mastered = true;
@@ -917,6 +919,35 @@ fn archon_shards(row: &serde_json::Value) -> Vec<serde_json::Value> {
             let upgrade = shard.get("UpgradeType")?.as_str()?;
             let colour = shard.get("Color").and_then(serde_json::Value::as_str);
             Some(serde_json::json!([slot, colour, upgrade]))
+        })
+        .collect()
+}
+
+/// A Kuva, Tenet or Coda weapon's bonus element, from the copy's own `UpgradeFingerprint` (a JSON
+/// string, `{"buffs": [{"Tag", "Value"}]}`), as `[tag, value]`: only the buffs whose tag is an
+/// innate element's (`Innate…Damage`), passed as the game writes them; orbiter names the element.
+/// Nothing else of the fingerprint is passed. A copy without one, or one that isn't JSON, gives
+/// nothing.
+fn innate_bonus(row: &serde_json::Value) -> Vec<serde_json::Value> {
+    let Some(fingerprint) = row
+        .get("UpgradeFingerprint")
+        .and_then(serde_json::Value::as_str)
+        .and_then(|text| serde_json::from_str::<serde_json::Value>(text).ok())
+    else {
+        return Vec::new();
+    };
+    fingerprint
+        .get("buffs")
+        .and_then(serde_json::Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|buff| {
+            let tag = buff.get("Tag")?.as_str()?;
+            if !(tag.starts_with("Innate") && tag.ends_with("Damage")) {
+                return None;
+            }
+            let value = buff.get("Value")?;
+            value.is_number().then(|| serde_json::json!([tag, value]))
         })
         .collect()
 }
@@ -1304,6 +1335,25 @@ fn category_from_path(path: &str) -> Category {
         Category::Companion
     } else {
         Category::Resource
+    }
+}
+
+/// The category whose affinity curve an item ranks on. A MOA's weapon
+/// (`/Pets/MoaPets/MoaPetComponents/…Weapon`, such as Helstrum) and a hound's
+/// (`/Pets/ZanukaPets/ZanukaPetMeleeWeapon…`, such as Akaten) sit with their companion and are
+/// stored as Companion, but the game ranks them as weapons: 500 affinity per rank squared, not
+/// the companion's 1,000. Only the curve changes here; the stored category does not. The MOA's
+/// and the hound's own model (`…/MoaPetParts/MoaPetHead…`, `…/ZanukaPetParts/ZanukaPetPartHead…`)
+/// and every other companion keep the companion's curve.
+fn affinity_class(category: Category, path: &str) -> Category {
+    let name = path.rsplit('/').next().unwrap_or_default();
+    let companion_weapon = (path.contains("/Pets/MoaPets/MoaPetComponents/")
+        && name.ends_with("Weapon"))
+        || (path.contains("/Pets/ZanukaPets/") && name.starts_with("ZanukaPetMeleeWeapon"));
+    if category == Category::Companion && companion_weapon {
+        Category::Weapon
+    } else {
+        category
     }
 }
 

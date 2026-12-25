@@ -16,29 +16,32 @@
   // `keep`: a panel that's costly to build (Settings) is built on its first open and then stays in
   // the DOM, hidden and inert, so the next open is a class change: it slides on a CSS transform
   // transition, not a Svelte transition, and its blurred shadow comes only once it has settled
-  // (a blur repainted every frame of the slide made the window redraw).
+  // (a blur repainted every frame of the slide made the window redraw): a transition of no length
+  // that waits out the slide, so no timer and no class change lands on the page a frame later.
+  // `built`: with `keep`, built now though closed (in the background at start), so even the first
+  // open is only that class change.
 
   import HelpMark from "./HelpMark.svelte";
+  import { itemPanels } from "../details.svelte";
   // `help`: the panel's part id, for its "?" beside Close.
-  let { open = $bindable(), title, kicker, kind, wide = false, keep = false, help, children }: { open: boolean; title: string; kicker?: string; /** The kicker names this kind: its slot's icon leads it. */ kind?: string; wide?: boolean; keep?: boolean; help?: string; children: Snippet } = $props();
+  // `item`: the panel is about one item, so Ctrl+K opens over it and what it finds takes its place,
+  // except while a form is open in it (core/lookup.ts, searchOver).
+  let { open = $bindable(), item = false, title, kicker, kind, wide = false, keep = false, built = false, help, children }: { open: boolean; item?: boolean; title: string; kicker?: string; /** The kicker names this kind: its slot's icon leads it. */ kind?: string; wide?: boolean; keep?: boolean; built?: boolean; help?: string; children: Snippet } = $props();
+
+  $effect(() => {
+    if (item && open) return itemPanels.add(() => (open = false));
+  });
 
   let seen = $state(false);
   $effect.pre(() => {
-    if (open) seen = true;
+    if (open || built) seen = true;
   });
-  let settled = $state(false);
   let body = $state<HTMLElement>();
   $effect(() => {
-    if (!keep) return;
-    if (!open) {
-      settled = false;
-      return;
-    }
+    if (!keep || !open) return;
     // Opens at the top, as a freshly built one did.
     if (body) body.scrollTop = 0;
     moving(ms(SETTLE));
-    const t = setTimeout(() => (settled = true), ms(SETTLE) + 30);
-    return () => clearTimeout(t);
   });
 </script>
 
@@ -62,12 +65,12 @@
 {/if}
 {#if !keep}
   {#if open}
-    <div class="sheet" class:wide role="dialog" in:fly|global={{ x: 40, opacity: 0, duration: ms(SETTLE), easing: out }} out:fly|global={{ x: 32, opacity: 0, duration: ms(100), easing: out }} aria-modal="true" aria-label={title} tabindex="-1" use:sheetBuilt use:trap={{ onescape: () => (open = false) }}>
+    <div class="sheet" class:wide role="dialog" in:fly|global={{ x: 40, opacity: 0, duration: ms(SETTLE), easing: out }} out:fly|global={{ x: 32, opacity: 0, duration: ms(100), easing: out }} aria-modal="true" data-item={item ? "" : undefined} aria-label={title} tabindex="-1" use:sheetBuilt use:trap={{ onescape: () => (open = false) }}>
       {@render panel()}
     </div>
   {/if}
 {:else if seen}
-  <div class="sheet keep" class:wide class:on={open} class:settled role="dialog" inert={!open} aria-modal={open ? "true" : undefined} aria-label={title} tabindex="-1" use:sheetBuilt use:trap={{ onescape: () => (open = false), active: open }}>
+  <div class="sheet keep" class:wide class:on={open} role="dialog" inert={!open} aria-modal={open ? "true" : undefined} aria-label={title} tabindex="-1" use:sheetBuilt use:trap={{ onescape: () => (open = false), active: open }}>
     {@render panel()}
   </div>
 {/if}
@@ -83,13 +86,12 @@
   .sheet.wide { width: min(58rem, 100vw); }
   /* Kept: shut, it's invisible and takes no clicks (visibility turns off once the slide-out ends). */
   .sheet.keep { transform: translateX(40px); opacity: 0; visibility: hidden; box-shadow: inset 2px 0 0 var(--rule-control); transition: transform 100ms var(--out), opacity 100ms var(--out), visibility 0s linear 100ms; }
-  .sheet.keep.on { transform: none; opacity: 1; visibility: visible; transition: transform var(--settle) var(--out), opacity var(--settle) var(--out), visibility 0s; }
-  .sheet.keep.settled { box-shadow: -1.5rem 0 4rem rgb(0 0 0 / 45%), inset 2px 0 0 var(--rule-control); }
-  header { display: flex; justify-content: space-between; align-items: flex-start; gap: 1rem; padding: 1.4rem 1.6rem 1.1rem; border-bottom: 1px solid var(--rule); }
+  .sheet.keep.on { transform: none; opacity: 1; visibility: visible; box-shadow: -1.5rem 0 4rem rgb(0 0 0 / 45%), inset 2px 0 0 var(--rule-control); transition: transform var(--settle) var(--out), opacity var(--settle) var(--out), visibility 0s, box-shadow 0s linear var(--settle); }
+  /* The "?" and Close on one line, the middle of the title's block. */
+  header { display: flex; justify-content: space-between; align-items: center; gap: 1rem; padding: 1.4rem 1.6rem 1.1rem; border-bottom: 1px solid var(--rule); }
   header .register { color: var(--platinum-dim); margin-bottom: .45rem; }
   /* The title takes the room, so the "?" sits beside Close at the right end. */
   header > div:first-child { flex: 1; min-width: 0; }
-  header > :global(.helpmark) { align-self: center; }
   h2 { font-size: 2.1rem; }
   .close { padding: .5rem; line-height: 0; }
   /* One column no wider than the sheet: a long unbreakable line (a path) can't widen every section

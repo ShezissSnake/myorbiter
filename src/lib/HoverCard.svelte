@@ -1,5 +1,6 @@
 <script lang="ts">
   // The one hover card: placed beside whatever the pointer rests on, kept inside the window.
+  import { priceIs } from "./core/dailyPrice";
   import type { Model } from "./core/model";
   import { describe, effectLines, placeName } from "./core/describe";
   import { hover, hide } from "./hover.svelte";
@@ -21,6 +22,8 @@
   });
   import { imageUrl } from "./backend";
   import { expectedBest } from "./core/advice";
+  import { readyTag } from "./core/buildPlan";
+  import { soldPerDay } from "./ui/table";
   import Thumb from "./ui/Thumb.svelte";
   import ModCard from "./ui/ModCard.svelte";
   import Art from "./ui/Art.svelte";
@@ -71,7 +74,7 @@
       <header>
         <Thumb file={d.image} size={40} />
         <div class="ht"><b class="mark">{d.base} Relic</b><span class="sub">{#if r}{r.total ? `${r.total} held` : "none held"}{:else}not in the relic list yet{/if}</span></div>
-        <Avail v={r?.resurgence ? "resurgence" : d.vaulted ? "vaulted" : "farmable"} />
+        <Avail v={d.relicKind} seller={d.seller} />
       </header>
       {#if r}
         {#if r.total}<div class="refs">{#each Object.entries(r.owned).filter(([, n]) => n > 0) as [ref, n] (ref)}<span><b>{n}</b> {ref}</span>{/each}</div>{/if}
@@ -95,19 +98,19 @@
       <header>
         <Thumb file={d.image} size={40} />
         <div class="ht"><b class="mark">{d.name}</b><span class="sub">{d.parent}{d.parentMastered ? " · mastered" : ""}</span></div>
-        <Avail v={d.availability} />
+        <Avail v={d.availability} seller={d.sellers.join(" and ") || null} />
       </header>
       <div class="figs">
         <span><span class="register">Held</span><b>{d.held}</b></span>
-        <span><span class="register">Price</span><P v={d.price} /></span>
+        <span><span class="register">{d.price != null && priceIs(model, d.name) === "asked" ? "Sellers ask" : "Daily price"}</span><P v={d.price} /></span>
         <span><span class="register">Ducats</span><P v={d.ducats} d /></span>
-        {#if d.tradesPerDay != null}<span><span class="register">Sells</span><b>{Math.round(d.tradesPerDay * 10) / 10}<small>/day</small></b></span>{/if}
+        {#if d.tradesPerDay != null}<span><span class="register">Sells</span><b>{soldPerDay(d.tradesPerDay)}<small>/day</small></b></span>{/if}
       </div>
       {#if d.relics.length}
         <div class="register lbl">Drops from</div>
         <ul class="srcs">
           {#each d.relics.slice(0, 6) as s, i (i)}
-            <li class:held={s.owned > 0} class:vaulted={s.vaulted}><GameIcon name={eraIcon(s.base.split(" ")[0])} size={16} /><b>{s.base}</b><span class="dim">{s.rarity}</span><span class="grow"></span><span class="dim">{pct(s.chanceIntact)} → {pct(s.chanceRadiant)}</span><span class="tail">{#if s.owned}<em>×{s.owned}</em>{:else if s.vaulted}<span class="vt">vaulted</span>{/if}</span></li>
+            <li class:held={s.owned > 0} class:vaulted={s.kind === "vaulted"}><GameIcon name={eraIcon(s.base.split(" ")[0])} size={16} /><b>{s.base}</b><span class="dim">{s.rarity}</span>{#if s.varzia && s.owned}<em>×{s.owned}</em>{/if}<span class="grow"></span><span class="dim">{pct(s.chanceIntact)} → {pct(s.chanceRadiant)}</span><span class="tail">{#if s.varzia}<span class="vt hers">Varzia</span>{:else if s.owned}<em>×{s.owned}</em>{:else if s.kind === "vaulted"}<span class="vt">vaulted</span>{/if}</span></li>
           {/each}
         </ul>
         {#if d.relics.length > 6}<p class="more dim">+{d.relics.length - 6} more relics</p>{/if}
@@ -129,7 +132,7 @@
         <div class="ht">
           <b class="mark">{it.name}</b>
           <span class="sub"><Kind kind={c.type} size={12} label="{c.type}{c.masteryReq ? ` · MR ${c.masteryReq}` : ``}" /></span>
-          <span class="tags">{#if c.mastered}<span class="tag good">✓ Mastered</span>{:else if c.owned}<span class="tag mastery" title="Owned, not mastered yet">Owned</span>{:else if c.building}<span class="tag">Building</span>{:else if c.step}<span class="tag ok">{c.stepTag}</span>{:else if c.buildable}<span class="tag ok">Can build now</span>{/if}{#if c.resurgence}<Avail v="resurgence" />{:else if c.vaulted}<Avail v="vaulted" />{/if}</span>
+          <span class="tags">{#if c.mastered}<span class="tag good">✓ Mastered</span>{:else if c.step}<span class="tag" class:mastery={c.step === "level"} class:ok={c.step === "assemble" || c.step === "gild"}>{c.stepTag}</span>{:else if c.owned}<span class="tag mastery" title="Owned, not mastered yet">Owned</span>{:else if c.building}<span class="tag">Building</span>{:else if c.buildable}{@const t = readyTag(c)}<span class="tag {t.tone}" title={t.title}>{t.label}</span>{/if}{#if c.resurgence}<Avail v="resurgence" />{:else if c.vaulted}<Avail v="vaulted" />{/if}</span>
         </div>
       </header>
       {#if it.health != null}
@@ -170,7 +173,7 @@
         <div class="ht"><b class="mark">{d.name}</b><span class="sub">{d.held ? `${d.held.toLocaleString("en")} held` : "none held"}</span></div>
         {#if d.price != null}<P v={d.price} />{/if}
       </header>
-      {#if d.tradesPerDay != null}<p class="more dim">Sells about {Math.round(d.tradesPerDay * 10) / 10} a day on warframe.market.</p>{/if}
+      {#if d.tradesPerDay != null}{@const pace = soldPerDay(d.tradesPerDay)}<p class="more dim">{pace === "<0.1" ? "Sells less than once in ten days" : `Sells about ${pace} a day`} on warframe.market.</p>{/if}
     {/if}
   </div>
 {/if}
@@ -220,9 +223,10 @@
   .parts li { gap: .7rem; }
   .srcs li.held b { color: var(--gold); }
   .srcs li.vaulted { opacity: .65; }
-  /* Held count or "vaulted": one width, so the chances above it line up. */
+  /* Held count, "vaulted" or "Varzia": one width, so the chances above it line up. */
   .tail { flex: none; width: 3.4rem; text-align: right; }
   .vt { font-family: var(--face-register); font-size: .72rem; letter-spacing: .1em; text-transform: uppercase; color: var(--platinum-deep); }
+  .vt.hers { color: var(--verdigris); }
   .grow { flex: 1; }
   .chips { display: flex; flex-wrap: wrap; gap: .4rem; }
   .pts { color: var(--platinum-dim); }

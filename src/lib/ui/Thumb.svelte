@@ -3,6 +3,8 @@
   import { info } from "../hover.svelte";
   import GameIcon, { eraIcon, kindIcon, type GameIconName } from "./GameIcon.svelte";
   import { marketThumb } from "../marketStore.svelte";
+  import { pictureFile } from "./pictureFile";
+  import { relicEraOf } from "../core/model";
   // An item's artwork in a sunk square. Without art in the game data, warframe.market's thumbnail
   // for it (a new arcane); without any, the game's icon for its kind (a blueprint the Foundry, a
   // relic its era), else a small Orokin diamond.
@@ -14,19 +16,20 @@
   let failed = $state<string[]>([]);
   const src = $derived([file, marketThumb(name ?? of ?? alt)].find((f): f is string => !!f && !failed.includes(f)) ?? null);
   const what = $derived(name ?? of ?? alt);
-  const relic = $derived(/^(Lith|Meso|Neo|Axi|Requiem) [A-Z]\d+\b/.exec(what ?? ""));
+  // A relic's name, its era first ("Axi A1 Relic"): its era's icon.
+  const relic = $derived(relicEraOf(what));
   // Until the picture has loaded, the well shows its fallback icon faintly, not a dark square: the
   // icon is the well's own background (CSS), under the picture, and the load takes it away. `loaded`
   // is the picture that has: a new `src` (the next one tried) is not loaded until its own onload.
   let loadedSrc = $state<string | null>(null);
   const loaded = $derived(loadedSrc !== null && loadedSrc === src);
-  const icon = $derived<GameIconName | null>(fallback ?? (/\bBlueprint$/.test(what ?? "") ? "foundry" : relic ? eraIcon(relic[1]) : kindIcon(null, what ?? "")));
+  const icon = $derived<GameIconName | null>(fallback ?? (/\bBlueprint$/.test(what ?? "") ? "foundry" : relic ? eraIcon(relic) : kindIcon(null, what ?? "")));
 </script>
 
 <span class="thumb" class:ready={loaded} use:info={name} style:width="{size}px" style:height="{size}px" style:border-color={tint ?? null} style:--wait={src && icon ? `url(/game/${icon}.png)` : null}>
   {#if src}
     {#if !icon && !loaded}<span class="wait" aria-hidden="true"><i class="none"></i></span>{/if}
-    <img src={imageUrl(src)} {alt} loading="lazy" decoding="async" width={size} height={size} onload={() => (loadedSrc = src)} onerror={() => src && (failed = [...failed, src])} />
+    <img src={imageUrl(src)} {alt} loading="lazy" decoding="async" width={size} height={size} data-file={src} onload={(e) => { const f = pictureFile(e); if (f) loadedSrc = f; }} onerror={(e) => { const f = pictureFile(e); if (f) failed = [...failed, f]; }} />
   {:else if icon}
     <span class="kind"><GameIcon name={icon} size={Math.round(size * 0.7)} /></span>
   {:else}

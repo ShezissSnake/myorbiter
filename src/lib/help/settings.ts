@@ -4,13 +4,18 @@
 // rather than `.pane.shown`. Every sentence about repricing is checked against the code that does it
 // (core/drift.ts, core/approved.ts, core/market.ts, marketStore.svelte.ts), not the panel's text
 // alone. The pictures' steps never press a switch, Check now, a test notification, Report a bug or
-// anything TennoScope runs; they only open the panels and switch Notifications to Choose.
+// anything TennoScope runs; they only open the panels, open Settings' Notifications tab, and pick
+// Stable in the demo's empty channels (core/standIn.ts) for the picture of a channel with no build.
 
 import type { Walkthrough } from "./types";
 import { guideCard } from "./guide";
+import { AUTO_FLOOR_SHARE } from "../core/approved";
+import { DEFAULT_HIDE_MINUTES, MAX_HIDE_MINUTES } from "../core/lastCopy";
 
 /** Every picture here at one size: the panels run the window's full height, and a taller window keeps a section whole. */
 const SIZE: [number, number] = [1280, 1080];
+/** Updates, from the channel to the empty channel's switch, runs taller than SIZE keeps clear of the sheet's header. */
+const TALL: [number, number] = [1280, 1280];
 
 const S = `.sheet[aria-label="Settings"]`;
 /** A Settings section, by its "?". */
@@ -22,17 +27,21 @@ const field = (name: string) => `[data-field="${name}"]`;
 const UPDATES = `${S} #settings-updates`;
 const LOGS = `${S} #settings-logs`;
 const REPORT = `${S} #settings-report`;
+const DEV = `${S} #settings-developer`;
 
+/** Settings' Notifications tab (SettingsSheet.svelte's tabs; NoticeChoices.svelte below them). */
+const NTAB = `${S} .tabs .seg button[role=radio]:has-text('Notifications')`;
+const NOTIFY = [{ click: NTAB }, { wait: 800 }];
+const C = `${S} .choices`;
+/** The first group of kinds. */
+const GROUP = `${C} > section.grp:first-of-type`;
+/** The envelope's panel: what MyOrbiter told you lately. */
 const N = `.sheet[aria-label="Notifications"]`;
 const BELL = { click: ".rail .foot button.bell" };
-const CHOOSE = { click: `${N} .top button[role=radio]:has-text('Choose')` };
-/** The first group of kinds under Choose. */
-const GROUP = `${N} section.how + section.grp`;
 
 const T = `.sheet[aria-label="TennoScope"]`;
-/** TennoScope's panel opens from the foot's More menu. */
-const MORE = { click: ".rail .foot button.more" };
-const TSBTN = { click: ".moremenu [data-item='TennoScope']" };
+/** TennoScope's panel opens from its button in the full sidebar's foot. */
+const TSBTN = { click: ".rail .foot [data-item='TennoScope']" };
 const tsSec = (part: string) => `${T} section:has([data-help="${part}"])`;
 
 const SETTINGS_MAIN: Walkthrough = {
@@ -42,17 +51,21 @@ const SETTINGS_MAIN: Walkthrough = {
   guide: "guide",
   pages: [
     {
-      title: "Where you play",
+      title: "Tabs, and where you play",
       lines: [
+        "Notifications tab: a switch for every kind, and how they reach you.",
         "Where you play: the warframe.market MyOrbiter reads and lists on; signing in sets it.",
         "Prices count other platforms' sellers when you both have cross-play on; Switch only its own.",
-        "On a console MyOrbiter can't read your game: everything built on your inventory is PC only.",
+        "On a console MyOrbiter can't read your game: inventory features are PC only.",
       ],
       shot: {
         open: "settings",
         size: SIZE,
-        part: `${S} > header, ${sec("settings.platform")}`,
-        marks: [{ at: `${sec("settings.platform")} ${field("settings.platform")} select`, is: "n", n: 1, from: "corner" }],
+        part: `${S} > header, ${S} .tabs, ${sec("settings.platform")}`,
+        marks: [
+          { at: `${S} .tabs .seg > button:nth-child(2)`, is: "n", n: 1, from: "corner" },
+          { at: `${sec("settings.platform")} ${field("settings.platform")} select`, is: "n", n: 2, from: "corner" },
+        ],
       },
     },
     {
@@ -77,40 +90,40 @@ const SETTINGS_MAIN: Walkthrough = {
       },
     },
     {
-      title: "Builds and notifications",
+      title: "Builds from Nox's Frame",
       lines: [
         "Read builds from Nox's Frame: an item's top-voted builds, read when you open its builds.",
-        "Open notifications: the envelope's panel, a switch for each kind and a pause.",
         "Nothing is read in the background; each page is kept a week, read 3 seconds apart.",
         "Nox's Frame off: Builds lists none; its link still opens the site.",
       ],
       shot: {
         open: "settings",
         size: SIZE,
-        part: `${sec("settings.builds")}, ${sec("settings.notifications")}`,
-        marks: [
-          { at: `${sec("settings.builds")} ${sw("settings.builds-from-nox")}`, is: "n", n: 1, from: "corner" },
-          { at: `${sec("settings.notifications")} button.stamp`, is: "n", n: 2, from: "corner" },
-        ],
+        part: sec("settings.builds"),
+        marks: [{ at: `${sec("settings.builds")} ${sw("settings.builds-from-nox")}`, is: "n", n: 1, from: "corner" }],
       },
     },
     {
       title: "Updates, on your channel",
       lines: [
-        "Channel: Stable is tested, Beta the next Stable early, Experimental every change and may break.",
-        "Check now looks at once; MyOrbiter also looks when it starts and every 6 hours.",
-        "Release notes opens this build's page in your browser.",
-        "Nothing installs without your click, not even a more stable channel's older build.",
+        "Channel: Stable tested, Beta the next Stable early, Experimental every change, may break.",
+        "Check now: at once. MyOrbiter also looks at start and every 6 hours.",
+        "A channel MyOrbiter chose follows the most stable build; empty ones offer the nearest.",
+        "Release notes: this build's page. Nothing installs, or changes a channel you picked, without your click.",
       ],
       shot: {
         open: "settings",
-        size: SIZE,
+        size: TALL,
+        // Pictured with the demo's channels as a new channel has them (core/standIn.ts): Stable
+        // and Beta empty, Experimental with this build.
+        emptyChannel: true,
+        steps: [{ click: `${UPDATES} > .seg-wrap .seg button[role=radio]:has-text('Stable')` }, { wait: 2500 }],
         // From the channel down: the line above it says only what a development build can't do.
-        part: `${UPDATES} > .seg-wrap, ${UPDATES} > .seg-wrap + p.hint, ${UPDATES} > div.row`,
+        part: `${UPDATES} > .seg-wrap, ${UPDATES} > .seg-wrap + p.hint, ${UPDATES} > div.row, ${UPDATES} ${field("settings.updates-empty")}`,
         marks: [
           { at: `${UPDATES} > .seg-wrap .seg`, is: "n", n: 1, from: "corner" },
           { at: `${UPDATES} > div.row button.pb`, is: "n", n: 2, from: "corner" },
-          { at: `${UPDATES} > div.row button.link.out`, is: "n", n: 3, from: "corner" },
+          { at: `${UPDATES} ${field("settings.updates-switch")}`, is: "n", n: 3, from: "corner" },
         ],
       },
     },
@@ -140,7 +153,6 @@ const SETTINGS_MAIN: Walkthrough = {
     "settings.platform": 1,
     "settings.pages": 2,
     "settings.builds": 3,
-    "settings.notifications": 3,
     "settings.updates": 4,
     "settings.logs": 5,
     "settings.report-bug": 5,
@@ -158,7 +170,7 @@ const SETTINGS_GAME: Walkthrough = {
       lines: [
         "Start TennoScope with MyOrbiter: in the background, closed again when you close MyOrbiter.",
         "Read my inventory (Full mode): reads Warframe's memory, at your own risk; off to start.",
-        "Program: MyOrbiter finds it, or Choose picks one in your system's file picker.",
+        "Program: found by MyOrbiter, or chosen. Missing: restore or allow it in your antivirus, or reinstall.",
         "Choose only a TennoScope you built or downloaded yourself: it runs at each start.",
       ],
       shot: {
@@ -215,7 +227,6 @@ const SETTINGS_GAME: Walkthrough = {
         "Fissure reward screen: under each card, its worth and whether to take it.",
         "The chips pick what cards show: mastered, vaulted, set parts, plat, ducats, MyOrbiter's pick.",
         "Cycling a riven: both rolls graded side by side, and which to keep.",
-        "Baro's Ducat Kiosk: each Prime part's plat, or how many more you need.",
       ],
       shot: {
         open: "settings",
@@ -225,12 +236,30 @@ const SETTINGS_GAME: Walkthrough = {
           { at: `${sec("settings.overlays")} ${sw("settings.overlay-reward")}`, is: "n", n: 1, from: "corner" },
           { at: `${sec("settings.overlays")} > .shows`, is: "n", n: 2, from: "corner" },
           { at: `${sec("settings.overlays")} ${sw("settings.overlay-riven")}`, is: "n", n: 3, from: "corner" },
-          { at: `${sec("settings.overlays")} ${sw("settings.overlay-kiosk")}`, is: "n", n: 4, from: "corner" },
+        ],
+      },
+    },
+    {
+      title: "Developer options",
+      lines: [
+        "Folded until opened: tools for tracking down a fault, all off to start.",
+        "Keep pictures of reward cards that read poorly: title strips, for 7 days, on this computer.",
+        "Copy recent trades or diagnostics, or log in detail until MyOrbiter's next start. Nothing is sent.",
+      ],
+      shot: {
+        open: "settings",
+        size: SIZE,
+        steps: [{ click: `${DEV} details.dev > summary` }, { wait: 400 }],
+        part: DEV,
+        marks: [
+          { at: `${DEV} details.dev > summary`, is: "n", n: 1, from: "corner" },
+          { at: `${DEV} ${sw("settings.keep-card-pictures")}`, is: "n", n: 2, from: "corner" },
+          { at: `${DEV} ${sw("settings.detailed-logging")}`, is: "n", n: 3, from: "corner" },
         ],
       },
     },
   ],
-  covers: { "settings.tennoscope": 1, "settings.where-things-are": 2, "settings.fissures": 3, "settings.overlays": 4 },
+  covers: { "settings.tennoscope": 1, "settings.where-things-are": 2, "settings.fissures": 3, "settings.overlays": 4, "settings.developer": 5 },
 };
 
 const SETTINGS_TRADES: Walkthrough = {
@@ -244,7 +273,7 @@ const SETTINGS_TRADES: Walkthrough = {
       lines: [
         "+rep message: what goes with +rep on a trade partner's warframe.market profile.",
         "Give +rep by itself (off to start): each trade partner gets it once, posted as you.",
-        "Mark sales sold from the game (off to start): marks the listing sold, logs the sale.",
+        "Mark sales sold from the game (off to start): marks sales sold, riven auctions when sure.",
         "With +rep by itself off, a +rep button shows after a trade instead.",
       ],
       shot: {
@@ -263,8 +292,8 @@ const SETTINGS_TRADES: Walkthrough = {
       lines: [
         "Hide last copies (off to start): any whisper hides each listing you have one copy of.",
         "Selling rules live on Sell spares: sets, veiled rivens, minimum prices.",
-        "Each comes back after 10 minutes, or the time you set, unless it sold.",
-        "A later whisper doesn't make the wait longer.",
+        `Hidden for minutes (start ${DEFAULT_HIDE_MINUTES}, 1 to ${MAX_HIDE_MINUTES}); back if newer reads have it.`,
+        "A later whisper doesn't lengthen the wait; showing or hiding one ends its wait.",
       ],
       shot: {
         open: "settings",
@@ -277,24 +306,38 @@ const SETTINGS_TRADES: Walkthrough = {
       },
     },
     {
-      title: "Automatic repricing",
+      title: "Checking prices on a timer",
       lines: [
-        "Off unless you turn it on; it's Apply automatically on Orders too.",
-        "It follows the second-cheapest seller online or in game, never a lone bait listing.",
-        "Only a gap over 2p and over 5% of its price moves it.",
-        "At most once an hour and six times a day per listing.",
+        "Check my prices on a timer (off to start): reads them, sends nothing.",
+        "How often is set on Orders: every minute up to once a week.",
+        "The same switch as Check automatically on Orders.",
       ],
       shot: {
         open: "settings",
         size: SIZE,
-        part: `${TRADES} > :is(.hmark, h3), ${TRADES} ${sw("settings.auto-reprice")}`,
+        part: `${TRADES} > :is(.hmark, h3), ${TRADES} ${sw("settings.auto-check")}`,
+        marks: [{ at: `${TRADES} ${sw("settings.auto-check")} .track`, is: "arrow", from: "left" }],
+      },
+    },
+    {
+      title: "Apply automatically",
+      lines: [
+        "Change my prices by itself (Apply automatically, off to start): sends them; on Orders too.",
+        "Lowers to the second-cheapest seller, raises no higher than the cheapest, beyond a 2p/5% gap.",
+        "Hourly at most, six a day per listing; a floor lift waits for neither.",
+        `Never lowered under ${Math.round(AUTO_FLOOR_SHARE * 100)}% of the price you set or approved, nor your floors.`,
+      ],
+      shot: {
+        open: "settings",
+        size: SIZE,
+        part: `${TRADES} ${sw("settings.auto-reprice")} .label, ${TRADES} ${sw("settings.auto-reprice")} .track`,
         marks: [{ at: `${TRADES} ${sw("settings.auto-reprice")} .track`, is: "arrow", from: "left" }],
       },
     },
   ],
   good: {
     warn: true,
-    text: "Unattended, a price never goes under 70% of the one you last set or approved, nor under your floors, and is never more than halved.",
+    text: `Unattended, a price is never lowered under ${Math.round(AUTO_FLOOR_SHARE * 100)}% of the one you last set or approved for that listing in MyOrbiter, nor under your floors, nor more than halved.`,
   },
   covers: { "settings.trades": 3, "settings.selling": 2 },
 };
@@ -308,20 +351,21 @@ const NOTICES: Walkthrough = {
     {
       title: "What MyOrbiter told you",
       lines: [
+        "Choose what it tells you about: Settings, Notifications, a switch for each kind.",
+        "Pause: the same pause as in Settings; Recent still fills while paused.",
         "Recent: what MyOrbiter told you, newest first; click one to open what it's about.",
-        "Choose: which kinds it tells you about, and a pause for all of them.",
-        "The number on the envelope is how many are new.",
-        "Once you've had Recent open, closing the panel marks them all read.",
+        "The envelope's number is how many are new; closing the panel marks them read.",
       ],
       shot: {
         open: "home",
         size: SIZE,
         steps: [BELL, { wait: 1500 }],
-        // The head and the view switch, then the first few entries (or the line saying there are none yet).
-        part: `${N} > header, ${N} .top, ${N} p.empty, ${N} .days > .dayblock:first-child > h3, ${N} .days > .dayblock:first-child li:nth-child(-n+3)`,
+        // The head, Choose and the pause, then the first few entries (or the line saying there are none yet).
+        part: `${N} > header, ${N} .top, ${N} .pause,${N} p.empty, ${N} .days > .dayblock:first-child > h3, ${N} .days > .dayblock:first-child li:nth-child(-n+3)`,
         marks: [
-          { at: `${N} .top .seg > button:nth-child(1)`, is: "n", n: 1, from: "corner" },
-          { at: `${N} .top .seg > button:nth-child(2)`, is: "n", n: 2, from: "corner" },
+          { at: `${N} .top button.choose`, is: "n", n: 1, from: "corner" },
+          { at: `${N} .pausebtns`, is: "n", n: 2, from: "corner" },
+          { at: `${N} .days > .dayblock:first-child li:first-child button.notice`, is: "n", n: 3, from: "corner" },
         ],
       },
     },
@@ -329,20 +373,20 @@ const NOTICES: Walkthrough = {
       title: "When they pop up",
       lines: [
         "Pause: nothing pops up for an hour, until 8 tomorrow, or until you turn it off.",
-        "Pop-ups inside MyOrbiter: shown by the sidebar while you're looking at MyOrbiter.",
+        "Pop-ups inside MyOrbiter: by the sidebar, but not the reward over Current fissure.",
         "Desktop notifications: while MyOrbiter is behind other windows, or you're in the game.",
         "Quiet while I'm in a fissure: only which reward to take pops up then.",
       ],
       shot: {
-        open: "home",
+        open: "settings",
         size: SIZE,
-        steps: [BELL, { wait: 1500 }, CHOOSE],
-        part: `${N} section.how > .pause, ${N} section.how ${sw("notices.toasts")}, ${N} section.how ${sw("notices.desktop")}, ${N} section.how ${sw("notices.quiet-in-fissure")}`,
+        steps: NOTIFY,
+        part: `${C} section.how > .pause, ${C} section.how ${sw("notices.toasts")}, ${C} section.how ${sw("notices.desktop")}, ${C} section.how ${sw("notices.quiet-in-fissure")}`,
         marks: [
-          { at: `${N} section.how .pausebtns`, is: "n", n: 1, from: "corner" },
-          { at: `${N} section.how ${sw("notices.toasts")}`, is: "n", n: 2, from: "corner" },
-          { at: `${N} section.how ${sw("notices.desktop")}`, is: "n", n: 3, from: "corner" },
-          { at: `${N} section.how ${sw("notices.quiet-in-fissure")}`, is: "n", n: 4, from: "corner" },
+          { at: `${C} section.how .pausebtns`, is: "n", n: 1, from: "corner" },
+          { at: `${C} section.how ${sw("notices.toasts")}`, is: "n", n: 2, from: "corner" },
+          { at: `${C} section.how ${sw("notices.desktop")}`, is: "n", n: 3, from: "corner" },
+          { at: `${C} section.how ${sw("notices.quiet-in-fissure")}`, is: "n", n: 4, from: "corner" },
         ],
       },
     },
@@ -350,33 +394,33 @@ const NOTICES: Walkthrough = {
       title: "Try it, or add Discord",
       lines: [
         "Send a test notification: one goes in 5 seconds, and it says what became of it.",
-        "Discord: paste a channel's webhook address; the kinds you pick go there too, unless paused.",
+        "Discord: paste a channel's webhook; kinds you pick go there too, if on and not paused.",
         "Click away during the countdown to try your desktop's notification.",
         "MyOrbiter asks once, in its own window, before sending to a new address.",
       ],
       shot: {
-        open: "home",
+        open: "settings",
         size: SIZE,
-        steps: [BELL, { wait: 1500 }, CHOOSE],
-        part: `${N} section.how > .testrow, ${N} section.how > .discord`,
+        steps: NOTIFY,
+        part: `${C} section.how > .testrow, ${C} section.how > .discord`,
         marks: [
-          { at: `${N} section.how .testrow button.stamp`, is: "n", n: 1, from: "corner" },
-          { at: `${N} section.how .discord input`, is: "n", n: 2, from: "corner" },
+          { at: `${C} section.how .testrow button.stamp`, is: "n", n: 1, from: "corner" },
+          { at: `${C} section.how .discord input`, is: "n", n: 2, from: "corner" },
         ],
       },
     },
     {
       title: "Choose which kinds you get",
       lines: [
-        "Kinds come in groups: Trading, World, Fissures, Your account.",
-        "A switch for each kind: off, it's dropped, not even kept in Recent.",
+        "Kinds come in groups: Trading, World, Fissures, Your account; most start off.",
+        "A switch for each kind: off, it's dropped, even from Recent; only setup's switch-off notice isn't.",
         "Recent only: kept in Recent without popping up.",
         "All off or All on: a whole group at once.",
       ],
       shot: {
-        open: "home",
+        open: "settings",
         size: SIZE,
-        steps: [BELL, { wait: 1500 }, CHOOSE],
+        steps: NOTIFY,
         // The first group's head and its first three kinds; the marks are on its first, Something sold.
         part: `${GROUP} > header, ${GROUP} > div.kind:nth-of-type(-n+3)`,
         marks: [
@@ -404,12 +448,12 @@ const TENNOSCOPE: Walkthrough = {
         "Whether it runs; one MyOrbiter started closes with MyOrbiter, one you started is left.",
         "Allow screen capture: your desktop asks once which screen TennoScope may read.",
         "Reward overlay: shows on a fissure's reward screen with two or more cards.",
-        "An unpatched TennoScope can't talk to MyOrbiter: build MyOrbiter's own, then point Settings at it.",
+        "Chosen program can't talk to MyOrbiter? Press Find it in Settings, then restart MyOrbiter.",
       ],
       shot: {
         open: "home",
         size: SIZE,
-        steps: [MORE, TSBTN, { wait: 2000 }],
+        steps: [TSBTN, { wait: 2000 }],
         part: `${T} > header, ${T} section.state, ${tsSec("tennoscope.screen-capture")}, ${tsSec("tennoscope.reward-overlay")}`,
         marks: [
           { at: `${T} section.state .line`, is: "n", n: 1, from: "corner" },
@@ -429,7 +473,7 @@ const TENNOSCOPE: Walkthrough = {
       shot: {
         open: "home",
         size: SIZE,
-        steps: [MORE, TSBTN, { wait: 2000 }],
+        steps: [TSBTN, { wait: 2000 }],
         part: `${tsSec("tennoscope.inventory")}, ${tsSec("tennoscope.health")}`,
         marks: [
           { at: `${tsSec("tennoscope.inventory")} .kv`, is: "n", n: 1, from: "corner" },

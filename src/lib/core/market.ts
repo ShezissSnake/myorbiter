@@ -9,8 +9,12 @@
 
 import type { Model } from "./model";
 import { baseId, gearSetParts, heldCount } from "./model";
+import { readDoubt } from "./readKinds";
 import type { Sale, TradeLogEntry } from "../backend";
 import { baitProof, drifted } from "./drift";
+import { copiesInCommon, mayBeSale, sameVariant, type TradedLine } from "./sameSale";
+import { isVeiledRiven, tradedName } from "./tradedName";
+import { dailyPricesTooOld } from "./timers";
 
 export interface MarketItem {
   id: string;
@@ -68,6 +72,8 @@ export interface Me {
   platform?: string | null;
   crossplay?: boolean | null;
   status?: string | null;
+  /** A patron's account (the signed-in profile only): no 100-order or 50-contract limit. */
+  subscription?: boolean | null;
 }
 
 export interface Competitor {
@@ -199,6 +205,17 @@ export interface Plan {
   hard: number;
   /** What it's realistically worth, as the floor and the far-above check went by. */
   value: number | null;
+  /**
+   * The reference is TennoScope's daily price and too old (FloorRule.referenceOld): the far-above
+   * check didn't go by it, but by what stood in for it (askedValue, a relic's) or by nothing, when
+   * the price follows the sellers. Absent otherwise.
+   */
+  referenceOld?: true;
+  /**
+   * With referenceOld, what the far-above check went by instead: a relic's ask level (what
+   * sellers on the site ask now, Competitor.askLevel). Absent when nothing stood in for it.
+   */
+  askedValue?: number;
 }
 
 export interface FloorRule {
@@ -208,6 +225,12 @@ export interface FloorRule {
   minShare: number;
   /** The daily market price TennoScope downloaded, if known. */
   reference: number | null;
+  /**
+   * The reference is TennoScope's daily price and more than DAILY_PRICE_MAX_DAYS old
+   * (dailyReferenceOld): it no longer sets the price when every seller asks more than twice it,
+   * and the listing matches the sellers as if none were over-asked. The floors still go by it.
+   */
+  referenceOld?: boolean;
   /** The item's first variant, for orders that don't name one. */
   defaultSubtype?: string | null;
   /** Your minimum for anything you sell (Orders): never repriced below it. */
@@ -219,23 +242,27 @@ export interface FloorRule {
   capByAsks?: boolean;
   /**
    * Repricing a listing (core/drift.ts): the target ignores bait (the second-lowest seller online
-   * or in game), and a change smaller than the dead band isn't one. Off for new listings, which
-   * start at the cheapest in game.
+   * or in game; a raise goes no higher than the cheapest), and a change smaller than the dead
+   * band isn't one. Off for new listings, which start at the cheapest in game.
    */
   drift?: boolean;
 }
 
 export function plan(order: MyOrder, book: BookOrder[], me: Me, rule: FloorRule): Plan {
   const comp = competitor(order, book, me, rule.defaultSubtype ?? null, !!rule.drift);
-  const value = rule.capByAsks ? marketValue(rule.reference, comp) : (rule.reference ?? null);
+  // A market value that isn't a number (NaN, infinite) is no value: with it, no floor below would hold.
+  const known = (v: number | null | undefined) => (v != null && Number.isFinite(v) ? v : null);
+  const value = known(rule.capByAsks ? marketValue(known(rule.reference), comp) : rule.reference);
+  const overRef = known(overAskedReference(value, comp, !!rule.referenceOld, !!rule.capByAsks));
+  const marked = (p: Plan): Plan => (rule.referenceOld ? { ...p, referenceOld: true, ...(overRef != null ? { askedValue: overRef } : {}) } : p);
   // The hard floors (yours, which includes a relic's crack value and a prime's ducats, and the
   // minimum) stay put; the share of the market value moves with the asks, pass to pass.
   const hard = Math.max(1, rule.floor ?? 0, rule.min ?? 0);
   const floor = Math.max(hard, value != null ? Math.ceil(value * rule.minShare) : 0);
   // Nobody in game: the price stays, unless it's under the floor (you raised it since).
   if (comp.price == null) {
-    if (order.platinum < floor) return { target: floor, change: true, reason: "floor", competitor: comp, floor, hard, value };
-    return { target: order.platinum, change: false, reason: "no-sellers", competitor: comp, floor, hard, value };
+    if (order.platinum < floor) return marked({ target: floor, change: true, reason: "floor", competitor: comp, floor, hard, value });
+    return marked({ target: order.platinum, change: false, reason: "no-sellers", competitor: comp, floor, hard, value });
   }
   let target = comp.price;
   if (!rule.drift && comp.lowest && comp.lowest.platinum !== comp.price && order.platinum > 0 && target > order.platinum) {
@@ -245,7 +272,9 @@ export function plan(order: MyOrder, book: BookOrder[], me: Me, rule: FloorRule)
   let reason: Plan["reason"] = "match";
   // "Everyone asks too much" goes by the cheapest seller who can trade now, never the bait-proof
   // target: a cheap seller under twice what it sells for means it isn't over-asked.
-  const sells = overAsked(rule.drift ? (comp.lowest?.platinum ?? comp.price) : comp.price, value);
+  // An old daily price never sets the price this way (referenceOld): a relic goes by what sellers
+  // on the site ask now, anything else matches the sellers (overAskedReference).
+  const sells = overAsked(rule.drift ? (comp.lowest?.platinum ?? comp.price) : comp.price, overRef);
   if (sells != null) {
     target = sells;
     reason = "median";
@@ -264,9 +293,9 @@ export function plan(order: MyOrder, book: BookOrder[], me: Me, rule: FloorRule)
   // to it whatever the gap (it's never left broken to save a change); anything else moves only
   // past the dead band (a share floor that follows the asks would otherwise lift it 1p at a time).
   if (rule.drift && target !== order.platinum && order.platinum >= hard && !drifted(order.platinum, target)) {
-    return { target: order.platinum, change: false, reason: "steady", competitor: comp, floor, hard, value };
+    return marked({ target: order.platinum, change: false, reason: "steady", competitor: comp, floor, hard, value });
   }
-  return { target, change: target !== order.platinum, reason, competitor: comp, floor, hard, value };
+  return marked({ target, change: target !== order.platinum, reason, competitor: comp, floor, hard, value });
 }
 
 /**
@@ -275,12 +304,139 @@ export function plan(order: MyOrder, book: BookOrder[], me: Me, rule: FloorRule)
  * the price is what it sells for, rounded; null when matching the cheapest is fine.
  */
 export const OVER_ASKED = 2;
+/**
+ * What the far-above check goes by: the market value; with the daily price too old
+ * (dailyReferenceOld), only fresher data: a relic's ask level (what sellers on the site ask now,
+ * as marketValue holds a relic to it), and nothing for anything else.
+ */
+export function overAskedReference(value: number | null, comp: Pick<Competitor, "askLevel">, referenceOld: boolean, capByAsks: boolean): number | null {
+  if (!referenceOld) return value;
+  return capByAsks ? comp.askLevel : null;
+}
 export function overAsked(cheapest: number, reference: number | null | undefined): number | null {
   return reference != null && reference > 0 && cheapest > reference * OVER_ASKED ? Math.max(1, Math.round(reference)) : null;
 }
 
-/** Stable key for per-listing settings (floor, paused): item, rank and subtype. */
-export const listingKey = (o: Pick<MyOrder, "itemId" | "rank" | "subtype">) => `${o.itemId}|${o.rank ?? ""}|${o.subtype ?? ""}`;
+type Keyed = Pick<MyOrder, "itemId" | "rank" | "subtype"> & Stars;
+
+/**
+ * Stable key for per-listing settings (floor, paused, approved price, recent changes): item, rank
+ * and subtype, and an Ayatan sculpture's stars when it has any ("ay|||2|2"). A filled sculpture is
+ * a listing of its own; every other key, an empty sculpture's included, reads as it always has.
+ */
+export const listingKey = (o: Keyed) => `${o.itemId}|${o.rank ?? ""}|${o.subtype ?? ""}${hasStars(o) ? `|${o.amberStars ?? 0}|${o.cyanStars ?? 0}` : ""}`;
+
+/** The same listing with its stars left out: the key a filled sculpture's settings were saved under before it had its own. */
+const starless = <T extends Keyed>(o: T): T => (hasStars(o) ? { ...o, amberStars: null, cyanStars: null } : o);
+
+/** The key Orders' Floor field saves a listing's floor under: its own, with its variant named (an unnamed one is the item's first). */
+const typedKey = (o: Keyed, defaultSubtype: string | null) => listingKey({ ...o, subtype: o.subtype ?? defaultSubtype });
+
+/**
+ * The keys a listing's own floor may be saved under, the first that has one counting: its own key
+ * with its variant named (warframe.market can leave an intact relic's unnamed: that is the item's
+ * first); its key as the site gave it; the same with no variant at all (a floor saved for a
+ * listing that named none, or by Sell spares, which every variant of the item falls back on); and
+ * for a filled sculpture, the same keys without its stars (saved before a filled one was a
+ * listing of its own).
+ */
+function floorKeys(o: Keyed, defaultSubtype: string | null): string[] {
+  const keys = (x: Keyed) => [typedKey(x, defaultSubtype), listingKey(x), listingKey({ ...x, subtype: null })];
+  return [...new Set([...keys(o), ...(hasStars(o) ? keys(starless(o)) : [])])];
+}
+
+/**
+ * A floor typed here for a listing the site gives with no variant (an intact relic's, left
+ * unnamed) is also written under the key with no variant, where older builds read that listing's
+ * floor, when the one there is lower or missing. These two keys say so: `#raised` is the floor it
+ * was raised to, `#before` the one it had (none when missing). Older builds keep them and read
+ * neither.
+ */
+const raisedKey = (k: string) => `${k}#raised`;
+const beforeKey = (k: string) => `${k}#before`;
+/** The floor saved under `k`, as this build counts it: one raised for older builds counts as what it was before. */
+function floorAt(floors: Readonly<Record<string, number>>, k: string): number | undefined {
+  const raised = floors[raisedKey(k)];
+  return raised != null && floors[k] === raised ? floors[beforeKey(k)] : floors[k];
+}
+
+/** The listing's own floor (Orders' Floor column), wherever it was saved; null when it has none. */
+export function ownFloor(floors: Readonly<Record<string, number>>, o: Keyed, defaultSubtype: string | null): number | null {
+  for (const k of floorKeys(o, defaultSubtype)) {
+    const f = floorAt(floors, k);
+    if (f != null) return f;
+  }
+  return null;
+}
+
+/**
+ * The floor typed for this very listing, as Orders' Floor field shows it: one it only falls back on
+ * (the empty sculpture's for a filled one, a relic's saved with no refinement, which the item's
+ * other refinements fall back on too) isn't, since clearing the field doesn't take that one away;
+ * the plan still counts it (ownFloor).
+ */
+export function typedFloor(floors: Readonly<Record<string, number>>, o: Keyed, defaultSubtype: string | null): number | null {
+  return floors[typedKey(o, defaultSubtype)] ?? null;
+}
+
+/**
+ * What Orders' Floor field makes of `typed`: a floor (whole platinum, a fraction rounded up, so it
+ * is never under what was typed), null to clear it (the box emptied: the automatic floor), "over"
+ * when it is above `max`, which the field refuses rather than save a floor the next start would
+ * not keep, or "keep" for what is no floor: 0 or less, or what the browser couldn't read as a
+ * number (`badInput`: it then gives an empty value, which isn't an emptied box).
+ */
+export function floorTyped(typed: string, max: number, badInput = false): number | null | "over" | "keep" {
+  if (badInput) return "keep";
+  if (!typed.trim()) return null;
+  const x = Number(typed);
+  if (!Number.isFinite(x) || x <= 0) return "keep";
+  const n = Math.ceil(x);
+  return n > max ? "over" : n;
+}
+
+/**
+ * The floors with this listing's own floor set to `floor` (null clears it), under its own key with
+ * its variant named. Every other floor stays: the one saved with no variant, which the item's other
+ * variants fall back on (a relic's other refinements), and the empty sculpture's a filled one fell
+ * back on. The one typed counts first for this listing (ownFloor).
+ */
+export function withOwnFloor(floors: Readonly<Record<string, number>>, o: Keyed, defaultSubtype: string | null, floor: number | null): Record<string, number> {
+  const out = { ...floors };
+  const key = typedKey(o, defaultSubtype);
+  delete out[key];
+  const bare = listingKey({ ...o, subtype: null });
+  if (defaultSubtype != null && bare !== key && (o.subtype ?? defaultSubtype) === defaultSubtype) {
+    // The item's first variant: a raise of the floor with no variant made for it before goes back
+    // to what that floor was (unless it was changed since, by an older build).
+    const raised = out[raisedKey(bare)];
+    if (raised != null) {
+      if (out[bare] === raised) {
+        const before = out[beforeKey(bare)];
+        if (before != null) out[bare] = before;
+        else delete out[bare];
+      }
+      delete out[raisedKey(bare)];
+      delete out[beforeKey(bare)];
+    }
+    // Typed on a row the site gives with no variant: older builds read its floor with no variant,
+    // so that one is raised to it when lower or missing (this build still counts what it was).
+    const had = out[bare];
+    if (floor != null && o.subtype == null && (had == null || had < floor)) {
+      if (had != null) out[beforeKey(bare)] = had;
+      out[bare] = floor;
+      out[raisedKey(bare)] = floor;
+    }
+  }
+  if (floor != null) out[key] = floor;
+  return out;
+}
+
+/** Whether the player set this listing to be left alone; a filled sculpture also by a pause saved before it had its own key. */
+export function isPaused(paused: Readonly<Record<string, boolean>>, o: Keyed): boolean {
+  const own = paused[listingKey(o)];
+  return own ?? (hasStars(o) ? paused[listingKey(starless(o))] === true : false);
+}
 
 // ---------------------------------------------------------------- matching to your collection
 
@@ -311,8 +467,22 @@ export function findItem(idx: MarketIndex, name: string, unique?: string | null)
   return idx.byName.get(name.toLowerCase()) ?? null;
 }
 
+/**
+ * The listing's reference is TennoScope's daily price and too old to set a price on its own
+ * (timers.ts › dailyPricesTooOld): FloorRule.referenceOld, and a cheap buy's usual price (deals.ts).
+ * A relic goes by the day its own price is of (Model.relicPriceDate): a price carried from an
+ * earlier file is as old as that file, and one from MyOrbiter's own read of what it sold for is
+ * never counted old here. `subtype` is the relic's refinement, as referencePrice reads it.
+ */
+export function dailyReferenceOld(m: Pick<Model, "priceDate"> & Partial<Pick<Model, "relicPriceDate">>, item: Pick<MarketItem, "tags" | "name">, now = Date.now(), subtype: string | null = null): boolean {
+  if (!item.tags?.includes("relic")) return dailyPricesTooOld(m.priceDate, now);
+  const base = item.name.replace(/ Relic$/, "");
+  const day = m.relicPriceDate?.(base, subtype ? subtype.charAt(0).toUpperCase() + subtype.slice(1) : undefined) ?? null;
+  return dailyPricesTooOld(day, now);
+}
+
 /** TennoScope's daily price for a listing, by rank when the item has ranks, by refinement for relics. */
-export function referencePrice(m: Model, item: MarketItem, rank: number | null, subtype: string | null = null): number | null {
+export function referencePrice(m: Pick<Model, "price" | "priceMax" | "relicPrice">, item: Pick<MarketItem, "name" | "maxRank" | "subtypes" | "tags">, rank: number | null, subtype: string | null = null): number | null {
   if (item.tags?.includes("relic")) {
     const base = item.name.replace(/ Relic$/, "");
     // By refinement: "radiant" → "Radiant"; none named is intact.
@@ -354,9 +524,18 @@ const REFINEMENT_SUBTYPE: Record<string, string> = { Bronze: "intact", Silver: "
 /**
  * How many of what a listing sells you hold: same rank (for ranked items) and same variant.
  * Null when MyOrbiter can't tell (an item TennoScope doesn't track, a set whose parts it doesn't
- * know): callers leave such a listing alone rather than treat it as "you hold none".
+ * know, a kind the last read looks to have missed): callers leave such a listing alone rather
+ * than treat it as "you hold none".
  */
 export function heldFor(m: Model, item: MarketItem, o: { rank: number | null; subtype: string | null } & Stars): number | null {
+  return readDoubt(m, item) ? null : countHeld(m, item, o);
+}
+
+/**
+ * The same as the last read has it, a read that looks incomplete too (readKinds.ts): for the last
+ * check before a listing (listGuard.ts), which must never let more go for not knowing.
+ */
+export function countHeld(m: Model, item: MarketItem, o: { rank: number | null; subtype: string | null } & Stars): number | null {
   const def = item.subtypes?.[0] ?? null;
   // Your inventory tells relic refinements apart, not other variants (an atragraph Serration, a
   // large fish, a crafted item): for any but the first, what you hold is unknown, not none.
@@ -474,10 +653,139 @@ export function holdings(m: Model, item: MarketItem): Holding[] | null {
 
 // ------------------------------------------------------------ the sales log
 
+/** What of the model a sale's median needs. */
+type SalePrices = Pick<Model, "price" | "priceMax" | "relicPrice" | "catalogByUnique">;
+/** What of a sale says which copy was sold. */
+type SoldCopy = Pick<Sale, "item" | "rank" | "subtype" | "stars" | "median" | "medianRank">;
+
+/**
+ * The variant a listing's sale is logged with: the listing's own (a relic's refinement, a mod's or a
+ * fish's variant); a relic listed without one is intact. Undefined for a listing without variants.
+ */
+export const listedVariant = (item: Pick<MarketItem, "tags"> | null | undefined, order: Pick<MyOrder, "subtype">): string | undefined => order.subtype ?? (item?.tags?.includes("relic") ? "intact" : undefined);
+
+/** An Ayatan sculpture, by its tag, or by its name before warframe.market's list is in. */
+export const isSculpture = (it: Pick<MarketItem, "name" | "tags">) => !!it.tags?.includes("ayatan_sculpture") || /^Ayatan .+ Sculpture$/.test(it.name);
+
+/**
+ * Whether a sale's item comes in variants (regular or atragraph, the blueprint or built, a fish's
+ * size) and which one sold wasn't logged: the daily price is the first one's only. A veiled riven's
+ * two (its challenge unrevealed or revealed) aren't meant: both go by the one price. A relic's
+ * refinements are asked for on their own, so that they are before the item list is in too.
+ */
+const variantUnknown = (it: Pick<MarketItem, "name" | "subtypes">, s: Pick<Sale, "subtype">) => !s.subtype && (it.subtypes?.length ?? 0) > 1 && !isVeiledRiven(it.name);
+
+/** Each name's maximum rank in the catalog (several entries of one name: the highest, the one that trades). */
+const catalogRanks = new WeakMap<Model["catalogByUnique"], Map<string, number>>();
+function maxRankOf(m: SalePrices, name: string): number | null {
+  let ranks = catalogRanks.get(m.catalogByUnique);
+  if (!ranks) {
+    ranks = new Map();
+    for (const c of m.catalogByUnique.values()) if ((c.maxRank ?? 0) > (ranks.get(c.name) ?? 0)) ranks.set(c.name, c.maxRank!);
+    catalogRanks.set(m.catalogByUnique, ranks);
+  }
+  return ranks.get(name) ?? null;
+}
+
+/** The market item a sale is of; before warframe.market's list is in, what its name and the catalog tell of it. */
+function soldItem(m: SalePrices, idx: MarketIndex, s: SoldCopy): Pick<MarketItem, "name" | "maxRank" | "subtypes" | "tags"> {
+  const name = tradedName(s.item, s.rank);
+  return findItem(idx, name) ?? { name, maxRank: maxRankOf(m, name), subtypes: null, tags: / Relic$/.test(name) ? ["relic"] : [] };
+}
+
+/**
+ * The daily price a sale is compared with: that of the refinement and the rank sold, as the
+ * listings are priced (referencePrice). Null when there is none: a relic whose refinement wasn't
+ * logged or has no price, a copy between unranked and maxed, a maxed one with no maxed price, a
+ * rank with no maximum known, another variant than the one the daily prices are for or one that
+ * wasn't logged, a sculpture not known to be empty.
+ */
+export function saleMedian(m: SalePrices, idx: MarketIndex, s: SoldCopy): number | null {
+  const it = soldItem(m, idx, s);
+  const relic = !!it.tags?.includes("relic");
+  if (relic && !s.subtype) return null;
+  if (isSculpture(it) && s.stars !== false) return null;
+  if (variantUnknown(it, s)) return null;
+  if ((s.rank ?? 0) > 0 && it.maxRank == null) return null;
+  // A variant named, and not known which one the daily prices are for.
+  if (!relic && s.subtype && !it.subtypes?.length) return null;
+  return referencePrice(m, it, s.rank, s.subtype ?? null);
+}
+
+/** `s` with today's median kept on it, and the rank that is for when it was sold ranked; `s` itself when it has none. */
+export function keepMedian(m: SalePrices, idx: MarketIndex, s: Sale): Sale {
+  const v = saleMedian(m, idx, s);
+  if (v == null) return s;
+  return { ...s, median: Math.round(v * 10) / 10, ...((s.rank ?? 0) > 0 ? { medianRank: s.rank! } : {}) };
+}
+
+/**
+ * Whether the median kept with a sale may be another copy's: older versions kept the intact price
+ * for any relic, the first variant's for any other item sold in them, the empty one's for a
+ * sculpture with stars in, the maxed price for any rank, and the unranked one for a maxed copy with
+ * no maxed price. A ranked copy's counts only with the rank it is for kept beside it.
+ */
+const doubtfulMedian = (it: Pick<MarketItem, "name" | "tags" | "subtypes">, s: SoldCopy) => ((s.rank ?? 0) > 0 && s.medianRank !== s.rank) || (!!it.tags?.includes("relic") && !s.subtype) || (isSculpture(it) && s.stars !== false) || variantUnknown(it, s);
+
+/**
+ * The median Sales shows beside a sale: the one kept when it sold, today's (saleMedian) when none
+ * was, and none when the one kept may be another copy's (doubtfulMedian).
+ */
+export function saleMarket(m: SalePrices, idx: MarketIndex, s: SoldCopy): number | null {
+  if (s.median == null) return saleMedian(m, idx, s);
+  return doubtfulMedian(soldItem(m, idx, s), s) ? null : s.median;
+}
+
+/** Why a sale has no median beside it (saleMarket gave none). */
+export function noMedianWhy(m: SalePrices, idx: MarketIndex, s: SoldCopy): string {
+  const it = soldItem(m, idx, s);
+  if (it.tags?.includes("relic") && !s.subtype) return "Its refinement wasn't logged, so there's no price to compare with.";
+  if (variantUnknown(it, s)) return `It comes in variants (${it.subtypes!.join(", ")}), and which one sold wasn't logged, so there's no price to compare with.`;
+  if ((s.rank ?? 0) > 0 && it.maxRank != null && s.rank! < it.maxRank) return `Rank ${s.rank} of ${it.maxRank}: only unranked and maxed copies have a daily price.`;
+  if (isSculpture(it) && s.stars) return "The daily price is for an empty one, and this one had stars in.";
+  if (isSculpture(it) && s.stars == null) return "The daily price is for an empty one, and whether this one had stars in it wasn't logged.";
+  if ((s.rank ?? 0) > 0 && s.median != null && s.medianRank !== s.rank) return "The daily price an older version kept with it may be the unranked one's, so it isn't shown.";
+  if (s.subtype) return `No daily price for ${/^[aeiou]/i.test(s.subtype) ? "an" : "a"} ${s.subtype} one.`;
+  return "No daily price known for it.";
+}
+
+/** A sale for less than this share of its median is marked "under". */
+export const UNDER_MEDIAN = 0.8;
+
+/**
+ * What `sales` made as a share of their medians (`medianOf`; null when none has one), how many went
+ * for under UNDER_MEDIAN of theirs, and how many have no median and are left out of both.
+ */
+export function monthVsMedian(sales: readonly Sale[], medianOf: (s: Sale) => number | null): { share: number | null; under: number; without: number } {
+  let got = 0;
+  let ref = 0;
+  let under = 0;
+  let without = 0;
+  for (const s of sales) {
+    const median = medianOf(s);
+    if (!median) {
+      without++;
+      continue;
+    }
+    got += s.platinum * s.quantity;
+    ref += median * s.quantity;
+    if (s.platinum / median < UNDER_MEDIAN) under++;
+  }
+  return { share: ref ? got / ref : null, under, without };
+}
+
 /** The item name you typed, spelled the way MyOrbiter knows it (any case), or null when it doesn't know it. */
 export function knownName(names: readonly string[], typed: string): string | null {
   const t = typed.trim().toLowerCase();
   return t ? (names.find((n) => n.toLowerCase() === t) ?? null) : null;
+}
+
+/** What the names in the trade history stand for (core/trades.ts › tradeReading). */
+export interface TradeReading {
+  /** A line's name without its refinement ("Axi A1 Relic [Radiant]"), and the refinement. */
+  split: (name: string) => { name: string; subtype: string | null };
+  /** A set's parts as the game's trades name them, and how many of each it takes; null for anything else. */
+  setParts: (name: string) => { name: string; required: number }[] | null;
 }
 
 /** How far apart a sale logged by hand and an unclaimed sale trade of the same item can be and still be one sale. */
@@ -485,38 +793,62 @@ export const HAND_SALE_MS = 24 * 3_600_000;
 
 /**
  * The sales whose platinum a sale trade from the game log counts already, so revenue doesn't
- * count them twice. A sale a trade logged (or matched) names it in `trade`. One logged by hand
- * pairs with the nearest sale trade of the same item, within a day, that no other sale has: each
- * trade stands for one sale at most.
+ * count them twice, with how many of each sale's copies it counts. A sale a trade logged (or
+ * matched) names it in `trade`: all of it. One logged by hand pairs with the lines of sale
+ * trades, within a day, of the same item at the same rank (mayBeSale, as the trade marking
+ * asks it) in trades no sale names, nearest first, for as many copies as both still have
+ * (copiesInCommon). A set's sale takes its parts from one trade's lines, as the game lists them.
+ * Each line's copies and each sale's copies are counted once, as parts or as a set; the
+ * hand-logged sale's copies no line takes are sales of their own. `read`: what the lines' names
+ * stand for (core/trades.ts › tradeReading); without it, names are taken as logged.
  */
-export function salesCoveredByTrades(sales: readonly Sale[], saleTrades: readonly TradeLogEntry[]): Set<Sale> {
-  const out = new Set<Sale>();
+export function salesCoveredByTrades(sales: readonly Sale[], saleTrades: readonly TradeLogEntry[], read: TradeReading | null = null): Map<Sale, number> {
+  const out = new Map<Sale, number>();
   const keys = new Set(saleTrades.map((t) => t.key));
   const used = new Set<string>();
   for (const s of sales) {
     if (s.trade == null) continue;
     used.add(s.trade);
-    if (keys.has(s.trade)) out.add(s);
+    if (keys.has(s.trade)) out.set(s, s.quantity);
   }
-  // The log and warframe.market sometimes name a thing differently ("… Blueprint", "… Relic").
-  const norm = (n: string) => n.toLowerCase().replace(/ (blueprint|relic)$/, "");
-  const byItem = new Map<string, TradeLogEntry[]>();
-  for (const t of saleTrades) {
-    if (used.has(t.key)) continue;
-    for (const name of new Set(t.offered.map((x) => norm(x.name)))) byItem.set(name, [...(byItem.get(name) ?? []), t]);
-  }
-  const pairs: { s: Sale; key: string; gap: number }[] = [];
+  // Every trade no sale names, its lines with the copies they have left to cover.
+  const open = saleTrades
+    .filter((t) => !used.has(t.key))
+    .map((t) => ({ t, lines: t.offered.map((x) => ({ ...(read?.split(x.name) ?? { name: x.name, subtype: null }), rank: x.rank, left: x.count })) }));
+  // A sale and what of one trade it may be: the copies of it still there, and how to take some.
+  const pairs: { s: Sale; gap: number; sure: number; left: () => number; take: (n: number) => void }[] = [];
   for (const s of sales) {
     if (s.trade != null) continue;
-    for (const t of byItem.get(norm(s.item)) ?? []) {
+    const parts = s.rank ? null : (read?.setParts(s.item) ?? null);
+    for (const { t, lines } of open) {
       const gap = Math.abs(t.at - s.at);
-      if (gap < HAND_SALE_MS) pairs.push({ s, key: t.key, gap });
+      if (gap >= HAND_SALE_MS) continue;
+      for (const line of lines) if (mayBeSale(s, line satisfies TradedLine)) pairs.push({ s, gap, sure: Number(sameVariant(s, line)), left: () => line.left, take: (n) => (line.left -= n) });
+      if (!parts?.length) continue;
+      const of = (part: string) => lines.filter((x) => x.rank == null && x.name === part);
+      const sets = () => Math.min(...parts.map((p) => Math.floor(of(p.name).reduce((n, x) => n + x.left, 0) / p.required)));
+      const takeSets = (n: number) => {
+        for (const p of parts) {
+          let need = n * p.required;
+          for (const x of of(p.name)) {
+            const k = Math.min(need, x.left);
+            x.left -= k;
+            need -= k;
+          }
+        }
+      };
+      if (sets() > 0) pairs.push({ s, gap, sure: 0, left: sets, take: takeSets });
     }
   }
-  for (const p of pairs.sort((a, b) => a.gap - b.gap)) {
-    if (out.has(p.s) || used.has(p.key)) continue;
-    out.add(p.s);
-    used.add(p.key);
+  // Nearest first (of one trade's lines, the one that names the sale's refinement first), each pair
+  // takes the copies both still have: a hand-logged sale of 2 can be one copy of each of two
+  // trades, as the trade marking splits it (placeTradeLine).
+  for (const p of pairs.sort((a, b) => a.gap - b.gap || b.sure - a.sure)) {
+    const had = out.get(p.s) ?? 0;
+    const n = copiesInCommon({ quantity: p.s.quantity - had }, { count: p.left() });
+    if (!n) continue;
+    out.set(p.s, had + n);
+    p.take(n);
   }
   return out;
 }

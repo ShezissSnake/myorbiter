@@ -73,7 +73,7 @@ Game Acquisition hides Wine/Proton process topology, log formats, memory layouts
 
 Production adapters cover `EE.log` and passive local artifacts, process memory, and process lifecycle. These are real internal seams because replay and synthetic adapters exercise the same acquisition behavior in tests.
 
-Memory access has one adapter per platform behind the same `MemoryReader`/`ProcessDiscovery` traits: procfs with `process_vm_readv` on Linux, `VirtualQueryEx` with `ReadProcessMemory` on Windows. They differ in one observable way. Linux resets and reads `/proc/<pid>/clear_refs` soft-dirty bits, so a poll rescans only the pages the game wrote; Windows has no equivalent that works on another process, so its adapter falls back to the trait defaults and rescans everything. Neither crate contains `unsafe`: every platform call is made through a crate that encapsulates its own.
+Memory access has one adapter per platform behind the same `MemoryReader`/`ProcessDiscovery` traits: procfs with `process_vm_readv` on Linux, `VirtualQueryEx` with `ReadProcessMemory` on Windows. They differ in two observable ways. Linux reads the soft-dirty bit of each present page in the game's writable anonymous regions from `/proc/<pid>/pagemap`, so a poll rescans only those pages; TennoScope never resets the bits (it writes nothing to `/proc/<pid>/clear_refs`), so they mark every page written since the game started or since something else cleared them; Windows has no equivalent that works on another process, so its adapter falls back to the trait defaults and rescans everything. Linux also reads, for a page a read could not reach, whether `pagemap` marks it as a guard page (`MADV_GUARD_INSTALL`, as below a thread's stack), so the sign-in scan passes it at no coverage cost; on Windows that answer is always no. Neither crate's code contains `unsafe`: every platform call is made through a crate that encapsulates its own. Only one Linux test of `warframe-acquisition` calls `mmap` and `madvise` directly, to install a real guard page in its own process.
 
 Access authorization is a closed Rust `AccessMode` and one derived `AccessPolicy`, never frontend
 visibility. Each running monitor generation receives an immutable policy. A mode transition stops
@@ -92,7 +92,7 @@ A native-Wayland game then tries wlroots screencopy, KWin ScreenShot2, and final
 already-live portal ScreenCast session; gameplay never negotiates a portal session or opens a
 desktop chooser. Windows uses the `win-capture` crate's DXGI Desktop Duplication backend rather
 than WGC, avoiding WGC's capture border without falling back to GDI for flip-model game content.
-Reward and kiosk readers share one serialized, lazily created duplication session; the last active
+Reward readers share one serialized, lazily created duplication session; the last active
 reader releases it. Frame acquisition and GPU readback waits are bounded, failures use a shared
 retry cooldown, and monitor changes recreate the session on the output's owning adapter. The
 crate confines unsafe Windows calls to one module; the application remains unsafe-free. Cropping

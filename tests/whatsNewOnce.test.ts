@@ -72,5 +72,57 @@ test("App says ready after the settings and after the first start's question, an
   assert.ok(loaded > 0 && answered > loaded && ready > answered, "settings, the question, then What's New");
   assert.equal(app.match(/news\.ready\(\)/g)?.length, 1);
   assert.equal(app.match(/showNews = true/g)?.length, 1, "only whatsNewOnce's open");
-  assert.match(app, /whatsNewOnce\(\(\) => settings\.newsSeen, \(\) => \(showNews = true\)\)/);
+  assert.match(app, /whatsNewOnce\(\(\) => settings\.newsSeen, \(\) => \(showNews = true\)/);
+});
+
+/** App's start with the setup's steps: `setup` is App's `wizard`, open or not. */
+function startWithSetup() {
+  const app = internal.proxy({ settings: { newsSeen: NEWEST }, setup: false });
+  let opened = 0;
+  let news!: ReturnType<typeof whatsNewOnce>;
+  const stop = effectRoot(() => {
+    news = whatsNewOnce(() => app.settings.newsSeen, () => opened++, () => app.setup);
+  });
+  flush();
+  return { app, news, opened: () => opened, stop };
+}
+
+test("a new install: What's New waits under the setup and opens once it closes", () => {
+  const s = startWithSetup();
+  s.app.settings = { newsSeen: older };
+  // The setup opens by itself, then App says ready.
+  s.app.setup = true;
+  s.news.ready();
+  flush();
+  assert.equal(s.opened(), 0, "not while the setup is open");
+  // Done, Esc, Close or Use defaults on the last step: the setup closes.
+  s.app.setup = false;
+  flush();
+  assert.equal(s.opened(), 1, "once the setup closes");
+  // Run again from Settings later, and closed: not again.
+  s.app.setup = true;
+  flush();
+  s.app.setup = false;
+  flush();
+  assert.equal(s.opened(), 1, "once a start");
+  s.stop();
+});
+
+test("an update with no setup: What's New opens as App says ready, and a setup run again later changes nothing", () => {
+  const s = startWithSetup();
+  s.app.settings = { newsSeen: older };
+  s.news.ready();
+  flush();
+  assert.equal(s.opened(), 1, "at once");
+  s.app.setup = true;
+  flush();
+  s.app.setup = false;
+  flush();
+  assert.equal(s.opened(), 1);
+  s.stop();
+});
+
+test("App holds What's New while the setup is open", () => {
+  const app = readFileSync(new URL("../src/App.svelte", import.meta.url), "utf8");
+  assert.match(app, /whatsNewOnce\(\(\) => settings\.newsSeen, \(\) => \(showNews = true\), \(\) => wizard != null\)/);
 });

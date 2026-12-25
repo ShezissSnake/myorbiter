@@ -41,6 +41,15 @@ first (`https://github.com/ShezissSnake/myorbiter/releases/download/<channel>/la
 `src-tauri/src/updates.rs`). Their second address is the same channel on GitLab's package registry,
 which keeps the manifests GitLab's last build left there.
 
+Installed copies download an update only from the two address forms the release scripts write, for
+the version on offer and their own system (`download_allowed` in `src-tauri/src/updates.rs`):
+`https://github.com/ShezissSnake/myorbiter/releases/download/build-<digits>/myorbiter_<version>_<file>`
+and, for the builds GitLab made,
+`https://gitlab.com/api/v4/projects/sheziss-group%2Fmyorbiter/packages/generic/myorbiter/<version>/myorbiter_<version>_<file>`,
+where `<file>` is `amd64.AppImage` on Linux and `x64-setup.exe` on Windows. A manifest that names
+any other address is refused before anything is downloaded. Changing either form takes a build
+that accepts the new one first (`docs/maintaining.md`).
+
 - **A build on `main` becomes Experimental.** With the signing key available, the `sign` job signs
   the final AppImage (after `scripts/repack-appimage.sh`) and the Windows installer with
   `scripts/updater-sign.mjs` (plain Node, no dependencies, signatures of the form
@@ -77,8 +86,9 @@ key it was built with (`plugins.updater.pubkey` in `src-tauri/tauri.conf.json`, 
 `npx tauri signer generate -w ~/.tauri/orbiter.key`. Its private key and password are the secrets
 `TAURI_SIGNING_PRIVATE_KEY` and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` of the GitHub environment
 `release-signing` (*Settings* → *Environments*), which only `main` may deploy to. Only the `sign`
-job is in that environment, so only it is given them; it runs on `main` only, and builds and
-installs nothing. GitLab keeps its own copy as CI/CD variables of the same names, with the
+job is in that environment, so only it is given them; it runs on `main`, and on another branch only
+with the *experimental* box unticked and if the environment allows that branch (above), and builds
+and installs nothing. GitLab keeps its own copy as CI/CD variables of the same names, with the
 environment scope `release-signing`, unused since its runner stopped. The builds themselves
 never see the key: Tauri's own updater files (`createUpdaterArtifacts`) stay off, since `tauri build` would need the key to make them, and the
 updater takes the AppImage and the setup.exe as they are.

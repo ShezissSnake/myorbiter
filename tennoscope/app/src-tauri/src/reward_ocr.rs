@@ -43,10 +43,6 @@ fn set_matched_rect(snapshot: &std::sync::Mutex<Option<WindowRect>>, rect: Windo
         .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(rect);
 }
 
-pub(crate) fn publish_latest_matched_rect(rect: WindowRect) {
-    set_matched_rect(&LATEST_MATCHED_RECT, rect);
-}
-
 fn clear_matched_rect(snapshot: &std::sync::Mutex<Option<WindowRect>>) {
     *snapshot
         .lock()
@@ -112,17 +108,25 @@ pub fn card_block_width(cards: usize, height: u32) -> f32 {
 /// on screen. The bottom reached past the title into the divider ornament below each card, which
 /// tesseract read as a trailing `4` or `ty` on every single card, costing every read an edit.
 ///
-/// y=408 clears the tallest ascender and height=58 stops above the divider. Thresholding cannot
-/// substitute for this: clipped pixels are not on the screen to be recovered.
+/// y=408 clears the tallest ascender. The title's last line sits on the same rows whether or not
+/// it wraps (y=436-453, descenders to 458), and the highlighted card's frame draws a full-width
+/// bright line at y=460, directly under it. Height 58 took that line in: thresholded, it became a
+/// rule under the title that Tesseract 5.5.5 merges into the letters, reading `2X Forma Blueprint`
+/// with three letters wrong (0.81) and leaving a one-character difference between OCR builds
+/// nowhere to go. Height 52 ends on y=459, after the last descender and before the frame, and
+/// since both edges are rounded down the band stays above the frame at every height. It also
+/// stays above the divider ornament further down. Thresholding cannot substitute for this:
+/// clipped pixels are not on the screen to be recovered, and pixels that are not the title cannot
+/// be told from it once they cross the cutoff.
 const TITLE_TOP: f32 = 408.0 / 1080.0;
-const TITLE_HEIGHT: f32 = 58.0 / 1080.0;
+const TITLE_HEIGHT: f32 = 52.0 / 1080.0;
 
 /// Below this, the read is treated as a failure rather than published as a guess.
 const MATCH_FLOOR: f32 = 0.6;
 /// Below this a read is still published, but its crop is kept for diagnosis. Every labelled card
 /// reads exactly once the title is separated from the card art, so anything under 0.85 is an
-/// anomaly worth having the pixels for.
-#[cfg(debug_assertions)]
+/// anomaly worth having the pixels for. Kept in `reward-cards` while orbiter's developer option
+/// says so (`reward_cards`), and in a debug build left in the temp folder otherwise.
 const CROP_KEEP_BELOW: f32 = 0.85;
 
 /// Distinguishes the crop files of concurrent readers.
@@ -146,6 +150,7 @@ fn scratch_file(kind: &str, extension: &str) -> PathBuf {
 /// Warframe window and its current monitor again.
 pub struct ScreenRewardSource {
     capture: crate::reward_capture::GameCapture,
+    screen: SameScreen,
 }
 
 impl Default for ScreenRewardSource {
@@ -158,6 +163,7 @@ impl ScreenRewardSource {
     pub fn new() -> Self {
         Self {
             capture: crate::reward_capture::GameCapture::new(),
+            screen: SameScreen::default(),
         }
     }
 }
@@ -171,10 +177,70 @@ impl VisualRewardSource for ScreenRewardSource {
         // Once per poll, not per frame: with a frame per monitor, the first monitor would take
         // the learning slot every time and the one with the game would never learn its colour.
         let learn = learn_due();
+        let screen = &mut self.screen;
         read_capture_candidates(&frames, &LATEST_MATCHED_RECT, |frame| {
-            read_cards_learning(frame, candidates, learn)
+            screen.read(frame, candidates, learn)
         })
     }
+}
+
+/// The cards a reader last read, so that while they stay up the same screen is told from a new one.
+///
+/// The screen is polled every 400ms once its cards are read, and two failed polls in a row count
+/// as it closing: the overlay goes and that screen is not shown again. A full read can fail on a
+/// screen still up, as the background moves beside a two-card block, so a poll whose full read
+/// fails looks for the cards already read, at the layout they were read at and with the grades
+/// that read them. The same names in the same slots are the same screen, and that reads as it
+/// did. A screen that has closed fails both reads, as it failed before. The full read still comes
+/// first, so whatever it reads (other cards in their place, or all four cards of a screen whose
+/// first read found only its middle two) is read as it would be without this.
+///
+/// A reader lives for one reward screen: the recognition worker drops it when the screen is
+/// gone, when the log closes it and while the game is not running, so nothing is carried from
+/// one screen to the next.
+#[derive(Default)]
+struct SameScreen {
+    cards: Option<Vec<String>>,
+}
+
+impl SameScreen {
+    fn read(
+        &mut self,
+        image: &DynamicImage,
+        candidates: CardCandidates<'_>,
+        learn: bool,
+    ) -> Result<Vec<(String, f32)>, &'static str> {
+        match read_cards_learning(image, candidates, learn) {
+            Ok(read) => {
+                self.cards = Some(read.iter().map(|(name, _)| name.clone()).collect());
+                Ok(read)
+            }
+            Err(reason) => self
+                .cards
+                .as_deref()
+                .and_then(|cards| read_same_cards(image, candidates, cards))
+                .ok_or(reason),
+        }
+    }
+}
+
+/// `cards` read again at their own layout, or `None` when that layout no longer reads them all.
+fn read_same_cards(
+    image: &DynamicImage,
+    candidates: CardCandidates<'_>,
+    cards: &[String],
+) -> Option<Vec<(String, f32)>> {
+    let (width, height) = image.dimensions();
+    let remembered = *LEARNED_TITLE_COLOUR
+        .lock()
+        .unwrap_or_else(|poison| poison.into_inner());
+    std::iter::once(Grade::Brightest)
+        .chain(remembered.map(Grade::Near))
+        .find_map(|grade| {
+            read_cards_at(image, width, height, cards.len(), candidates, grade)
+                .ok()
+                .filter(|read| read.iter().map(|(name, _)| name).eq(cards))
+        })
 }
 
 fn read_capture_candidates<T>(
@@ -401,20 +467,45 @@ fn read_cards_graded(
     }
     // Ordering alone does not settle the four-against-two ambiguity, because it is the same pixels
     // either way: "two cards" and "four cards whose outer two would not match" are indistinguishable
-    // at the two positions they share. The four-card slot 0 is the tiebreak. Blank means there is
-    // genuinely nothing out there and the block really is narrower; any text at all means a wider
-    // screen with a pool gap, and publishing its middle two as the whole screen would be a confident
-    // half-answer. That case fails closed, exactly as it did before there was anything to guess.
+    // at the two positions they share. The four-card layout's outer slots are the tiebreak, both of
+    // them. Blank means no card title out there and the block really is narrower; a title means a
+    // wider screen with a pool gap, and publishing its middle two as the whole screen would be a
+    // confident half-answer. That case fails closed, exactly as it did before there was anything
+    // to guess.
+    //
+    // Blank is judged by whether a read looks like a title, not by whether it is empty: a two-card
+    // screen's outer slots show the moving background, and a bright speck there reads as a
+    // character or two (`"@D‘"`, `"Y il"`). Taking that for a title is what kept squads of two
+    // from being read, on some polls and not on others as the background moved. Both outer slots
+    // must look blank, so that one title read as nothing (a blue UI theme once did that to a
+    // silver card) cannot let a four-card screen through on its first slot alone.
     let outside_the_block_is_empty = matches!(&widest, Err((0, BLANK_CARD)));
     for cards in (2..MAX_CARDS).rev() {
         // Dropping one card shifts the block half a pitch, so a layout two cards narrower is shifted
         // a whole pitch and its slots land exactly on the widest layout's. Those are the ambiguous
         // ones, and only those need the tiebreak.
-        let shares_slots_with_the_widest = (MAX_CARDS - cards) % 2 == 0;
+        let shares_slots_with_the_widest = (MAX_CARDS - cards).is_multiple_of(2);
         if shares_slots_with_the_widest && !outside_the_block_is_empty {
             break;
         }
         if let Ok(read) = read_cards_at(image, width, height, cards, candidates, grade) {
+            // The far outer slot is read only once the narrower layout has read, so a poll off the
+            // reward screen still costs one crop per layout. Under a learned title colour both
+            // outer slots are read by brightness as well: a colour that separates the middle two
+            // titles can still miss a bright one beside them, and a title in either grade is one.
+            let mut outer = vec![(MAX_CARDS - 1, grade)];
+            if grade != Grade::Brightest {
+                outer.extend([(0, Grade::Brightest), (MAX_CARDS - 1, Grade::Brightest)]);
+            }
+            let blank = |(slot, grade): (usize, Grade)| {
+                matches!(
+                    read_slot(image, width, height, MAX_CARDS, slot, candidates, grade),
+                    Err((_, BLANK_CARD))
+                )
+            };
+            if shares_slots_with_the_widest && !outer.into_iter().all(blank) {
+                break;
+            }
             return Ok(read);
         }
     }
@@ -422,6 +513,21 @@ fn read_cards_graded(
 }
 
 const BLANK_CARD: &str = "a reward card read as blank";
+
+/// The shortest word that makes a read a card title. Most relic reward names have a word this long
+/// (`Prime`, `Forma`, `Blueprint`), and a title read with a few letters wrong still keeps one. A
+/// speck or streak of the background reads as one to three characters at a time: over the
+/// two-card screens in `tests/reward_ocr.rs` the longest was three (`"oSS"`, `"ity"`). Seven
+/// Requiem rewards in `demo/dev-bundle.json` have no such word (Fass, Jahu, Khra, Lohk, Ris,
+/// Vome, Xata). Such a name still counts as a title whenever it matches, and reads as blank only
+/// when its read does not match.
+const TITLE_WORD: usize = 5;
+
+/// Whether a read holds a word long enough to be a card title.
+fn reads_as_a_title(text: &str) -> bool {
+    text.split(|character: char| !character.is_ascii_alphanumeric())
+        .any(|word| word.len() >= TITLE_WORD)
+}
 
 /// Reads the `cards` title slots of one layout, stopping at the first that will not match. The
 /// failing slot comes back with the reason because `read_cards` needs to know whether the *first*
@@ -434,50 +540,7 @@ fn read_cards_at(
     candidates: CardCandidates<'_>,
     grade: Grade,
 ) -> Result<Vec<(String, f32)>, (usize, &'static str)> {
-    let left = card_block_left(cards, width, height);
-    let read_slot = |slot: usize| -> Result<(String, f32), (usize, &'static str)> {
-        let (text, crop) = read_region(
-            image,
-            (left + CARD_PITCH * slot as f32 * height as f32) as u32,
-            (TITLE_TOP * height as f32) as u32,
-            (CARD_WIDTH * height as f32) as u32,
-            (TITLE_HEIGHT * height as f32) as u32,
-            grade,
-        )
-        .map_err(|reason| (slot, reason))?;
-        let matched = best_card_match(&text, candidates);
-        // Without the raw text a failed read is unattributable: reading the wrong place, reading a
-        // screen that is not the reward screen, and reading a card whose name is not in the pool
-        // all surface as the same error. The text alone is not enough either: a misplaced crop
-        // yields clean-looking wrong words rather than obvious garbage, which is how the title box
-        // stayed 10px too low for five live runs. Keep the pixels behind a poor read.
-        #[cfg(debug_assertions)]
-        let keep_crop = matched
-            .as_ref()
-            .is_none_or(|(_, score)| *score < CROP_KEEP_BELOW);
-        #[cfg(not(debug_assertions))]
-        let keep_crop = false;
-        log::debug!(
-            "[DEBUG-card] cards={cards} slot={slot} raw={text:?} match={matched:?} crop={}",
-            if keep_crop {
-                crop.display().to_string()
-            } else {
-                "-".to_owned()
-            }
-        );
-        if !keep_crop {
-            let _ = std::fs::remove_file(&crop);
-        }
-        // Blank means no text, not no match: with an empty pool an unmatched card has no match
-        // either, and taking it for blank would let `read_cards_in` read a four-card screen's
-        // middle two as a whole two-card screen.
-        if normalise(&text).is_empty() {
-            return Err((slot, BLANK_CARD));
-        }
-        matched
-            .filter(|(_, score)| *score >= MATCH_FLOOR)
-            .ok_or((slot, "reward card text did not match the relic pool"))
-    };
+    let read_slot = |slot: usize| read_slot(image, width, height, cards, slot, candidates, grade);
     // The first card alone, so a wrong layout or a screen that is not painted yet still costs a
     // single tesseract run. Once it matches, the layout is right and the rest are read side by
     // side: one spawn per card in a row cost a second or more on Windows, long enough for the
@@ -503,6 +566,88 @@ fn read_cards_at(
         read.push(card?);
     }
     Ok(read)
+}
+
+/// Reads title slot `slot` of the `cards`-card layout and matches it.
+fn read_slot(
+    image: &DynamicImage,
+    width: u32,
+    height: u32,
+    cards: usize,
+    slot: usize,
+    candidates: CardCandidates<'_>,
+    grade: Grade,
+) -> Result<(String, f32), (usize, &'static str)> {
+    let left = card_block_left(cards, width, height);
+    let (text, crop) = read_region(
+        image,
+        (left + CARD_PITCH * slot as f32 * height as f32) as u32,
+        (TITLE_TOP * height as f32) as u32,
+        (CARD_WIDTH * height as f32) as u32,
+        (TITLE_HEIGHT * height as f32) as u32,
+        grade,
+    )
+    .map_err(|reason| (slot, reason))?;
+    let matched = best_card_match(&text, candidates);
+    // Without the raw text a failed read is unattributable: reading the wrong place, reading a
+    // screen that is not the reward screen, and reading a card whose name is not in the pool
+    // all surface as the same error. The text alone is not enough either: a misplaced crop
+    // yields clean-looking wrong words rather than obvious garbage, which is how the title box
+    // stayed 10px too low for five live runs. Keep the pixels behind a poor read.
+    let kept = settle_crop(
+        &crop,
+        &crate::reward_cards::CardRead {
+            text: &text,
+            matched: matched.as_ref().map(|(name, score)| (name.as_str(), *score)),
+            cards,
+            slot,
+            screen: (width, height),
+        },
+        crate::reward_cards::keep_if_on,
+        cfg!(debug_assertions),
+    );
+    log::debug!(
+        "[DEBUG-card] cards={cards} slot={slot} raw={text:?} match={matched:?} crop={}",
+        kept.map_or_else(|| "-".to_owned(), |path| crate::reward_cards::shown(&path))
+    );
+    if let Some(card) = matched.filter(|(_, score)| *score >= MATCH_FLOOR) {
+        return Ok(card);
+    }
+    // Blank means no title, not no match: with an empty pool an unmatched card has no match
+    // either, and taking it for blank would let `read_cards_in` read a four-card screen's
+    // middle two as a whole two-card screen.
+    if !reads_as_a_title(&text) {
+        return Err((slot, BLANK_CARD));
+    }
+    Err((slot, "reward card text did not match the relic pool"))
+}
+
+/// What becomes of a read's crop: a poor read (no match, or a score under [`CROP_KEEP_BELOW`])
+/// whose text looks like a title is handed to `keep`, orbiter's developer option; a poor read it
+/// did not keep stays in the temp folder when `debug_keep` (a debug build) says so; every other
+/// crop is removed. A blank read (the background, or a slot outside the block) is never handed
+/// to `keep`: it holds no title to look at, only whatever the game showed there. Returns where
+/// the crop is kept, if anywhere.
+fn settle_crop(
+    crop: &Path,
+    read: &crate::reward_cards::CardRead<'_>,
+    keep: impl FnOnce(&Path, &crate::reward_cards::CardRead<'_>) -> Option<PathBuf>,
+    debug_keep: bool,
+) -> Option<PathBuf> {
+    let poor = read
+        .matched
+        .is_none_or(|(_, score)| score < CROP_KEEP_BELOW);
+    if poor
+        && reads_as_a_title(read.text)
+        && let Some(kept) = keep(crop, read)
+    {
+        return Some(kept);
+    }
+    if poor && debug_keep {
+        return Some(crop.to_owned());
+    }
+    let _ = std::fs::remove_file(crop);
+    None
 }
 
 /// Crop one region and OCR it. Returns the text and the crop, which the caller deletes. It is
@@ -563,12 +708,12 @@ fn prepare_graded(
     let prepared = threshold_inverted(&normalize_contrast(&grey));
     let prepared = GrayImage::from_raw(width, height, prepared)
         .unwrap_or_else(|| GrayImage::new(width, height));
-    // 300%, matching what `magick -resize` did: tesseract reads a 58px title band poorly and a
-    // 174px one exactly. ImageMagick's default filter is Mitchell, which `image` does not offer, so
-    // the replacement was swept over the eleven labelled fixture cards rather than guessed at:
-    // Nearest reads `Burston Prime Stock` at 0.89 and Triangle at 0.94, while CatmullRom and
-    // Lanczos3 both read every card exactly bar the wrapped screen's known speck at 0.954. Either
-    // of the last two would do; CatmullRom is the cheaper kernel.
+    // 300%, matching what `magick -resize` did: tesseract read the title band at its own 58px
+    // height poorly and at 174px exactly. ImageMagick's default filter is Mitchell, which `image`
+    // does not offer, so the replacement was swept over the eleven labelled fixture cards rather
+    // than guessed at: Nearest reads `Burston Prime Stock` at 0.89 and Triangle at 0.94, while
+    // CatmullRom and Lanczos3 both read every card exactly bar the wrapped screen's known speck at
+    // 0.954. Either of the last two would do; CatmullRom is the cheaper kernel.
     image::imageops::resize(
         &prepared,
         width * 3,
@@ -707,18 +852,6 @@ pub fn ocr_crop(image: &Path) -> Result<String, &'static str> {
     run_tesseract(image, "11", None)
 }
 
-/// Kiosk label slots: `--psm 6`, one uniform block of text.
-///
-/// The deliberate counterpart to [`ocr_crop`]'s `psm 11`, not a contradiction of it. Reward
-/// title bands are mostly empty room with a possible speck, and `psm 6` calls the speck the
-/// block. Kiosk label crops are the inverse: the label fills the bottom of the crop and the
-/// card art fills the top, and bright art is a large white mass, not a speck. Under `psm 11`
-/// that mass joins the segmentation and eats any glyphs touching it; `psm 6` makes the
-/// narrower claim (one ordered block) for a one-label crop.
-pub fn ocr_crop_block(image: &Path) -> Result<String, &'static str> {
-    run_tesseract(image, "6", None)
-}
-
 fn run_tesseract(
     image: &Path,
     page_segmentation_mode: &str,
@@ -734,7 +867,7 @@ fn run_tesseract(
     #[cfg(windows)]
     command.creation_flags(0x0800_0000);
     // One recognition thread per spawn: tesseract's own OpenMP pooling oversubscribes the
-    // machine when several crops are read side by side, and the kiosk poller does exactly that.
+    // machine when several crops are read side by side.
     command.env("OMP_THREAD_LIMIT", "1");
     // The bundled engine's `eng.traineddata` sits beside it, not in the install prefix it was
     // compiled with, so it has to be told where to look. `--tessdata-dir` rather than the
@@ -960,6 +1093,97 @@ mod tests {
 
     use super::{clear_matched_rect, read_capture_candidates};
 
+    mod crops {
+        use std::path::{Path, PathBuf};
+        use std::time::SystemTime;
+
+        use super::super::settle_crop;
+        use crate::reward_cards::{CardRead, FOLDER, Keeper};
+
+        fn setup(name: &str) -> (PathBuf, PathBuf) {
+            let dir = std::env::temp_dir().join(format!(
+                "tennoscope-settle-crop-{name}-{}",
+                std::process::id()
+            ));
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(&dir).unwrap();
+            let crop = dir.join("crop.png");
+            image::GrayImage::from_pixel(60, 10, image::Luma([255]))
+                .save(&crop)
+                .unwrap();
+            (dir, crop)
+        }
+
+        fn read<'a>(text: &'a str, matched: Option<(&'a str, f32)>) -> CardRead<'a> {
+            CardRead {
+                text,
+                matched,
+                cards: 3,
+                slot: 1,
+                screen: (2560, 1440),
+            }
+        }
+
+        /// The developer option turned on, keeping into `folder`.
+        fn on(folder: &Path) -> impl FnOnce(&Path, &CardRead<'_>) -> Option<PathBuf> {
+            let folder = folder.to_owned();
+            move |crop, read| Keeper::default().keep(&folder, crop, read, SystemTime::now())
+        }
+
+        #[test]
+        fn switch_off_a_poor_reads_crop_is_removed() {
+            let (dir, crop) = setup("off");
+            let kept = settle_crop(&crop, &read("Forma Blueprnt", Some(("Forma Blueprint", 0.7))), |_, _| None, false);
+            assert!(kept.is_none());
+            assert!(!crop.exists());
+            std::fs::remove_dir_all(&dir).unwrap();
+        }
+
+        #[test]
+        fn switch_on_a_poor_read_is_kept_with_its_text_file() {
+            let (dir, crop) = setup("on");
+            let folder = dir.join(FOLDER);
+            let kept = settle_crop(&crop, &read("Wukong Prlme Chassls", None), on(&folder), false)
+                .expect("kept");
+            assert!(kept.starts_with(&folder) && kept.exists());
+            assert!(!crop.exists());
+            let text = std::fs::read_to_string(kept.with_extension("txt")).unwrap();
+            assert!(text.contains("raw: \"Wukong Prlme Chassls\"\nmatch: none\nscore: none\ncards: 3\nslot: 1\nscreen: 2560x1440\n"), "{text}");
+            std::fs::remove_dir_all(&dir).unwrap();
+        }
+
+        #[test]
+        fn switch_on_a_good_read_is_not_kept() {
+            let (dir, crop) = setup("good");
+            let folder = dir.join(FOLDER);
+            let kept = settle_crop(&crop, &read("Forma Blueprint", Some(("Forma Blueprint", 1.0))), on(&folder), false);
+            assert!(kept.is_none());
+            assert!(!crop.exists());
+            assert!(!folder.exists());
+            std::fs::remove_dir_all(&dir).unwrap();
+        }
+
+        #[test]
+        fn switch_on_a_blank_read_is_not_kept() {
+            let (dir, crop) = setup("blank");
+            let folder = dir.join(FOLDER);
+            let kept = settle_crop(&crop, &read("@D", None), on(&folder), false);
+            assert!(kept.is_none());
+            assert!(!crop.exists());
+            assert!(!folder.exists());
+            std::fs::remove_dir_all(&dir).unwrap();
+        }
+
+        #[test]
+        fn a_debug_build_with_the_switch_off_leaves_a_poor_crop_where_it_is() {
+            let (dir, crop) = setup("debug");
+            let kept = settle_crop(&crop, &read("@D", None), |_, _| None, true);
+            assert_eq!(kept.as_deref(), Some(crop.as_path()));
+            assert!(crop.exists());
+            std::fs::remove_dir_all(&dir).unwrap();
+        }
+    }
+
     /// A flat monitor capture, tagged so a frame can be traced back to the screen it came from.
     fn monitor(width: u32, height: u32, tag: u8) -> image::RgbaImage {
         image::RgbaImage::from_pixel(width, height, image::Rgba([tag, tag, tag, 255]))
@@ -1072,6 +1296,131 @@ mod tests {
             name: name.to_owned(),
             ducats: 0,
         }
+    }
+
+    fn card_names(cards: &[(String, f32)]) -> Vec<&str> {
+        cards.iter().map(|(name, _)| name.as_str()).collect()
+    }
+
+    /// A squad of two made from the calibrated capture, as in `tests/reward_ocr.rs`: its first and
+    /// last title strips at the two-card positions, its own background beside them. With
+    /// `word_beside`, a stretch of title-like text (the word `Prime` from the last card) also stands
+    /// where a four-card screen's last title would be: the one thing the reader rightly will not
+    /// call a two-card screen, whatever else it reads.
+    fn two_card_screen(word_beside: bool) -> image::DynamicImage {
+        let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/reward-screen-1920x1080.png");
+        let original = image::open(fixture).unwrap().to_rgb8();
+        let mut screen = original.clone();
+        for y in 400..470 {
+            for dx in 0..244 {
+                screen.put_pixel(718 + dx, y, *original.get_pixel(476 + dx, y));
+                screen.put_pixel(960 + dx, y, *original.get_pixel(1202 + dx, y));
+                screen.put_pixel(474 + dx, y, *original.get_pixel(dx, y));
+                screen.put_pixel(1204 + dx, y, *original.get_pixel(1446 + dx, y));
+            }
+            if word_beside {
+                for dx in 0..56 {
+                    screen.put_pixel(1262 + dx, y, *original.get_pixel(1280 + dx, y));
+                }
+            }
+        }
+        image::DynamicImage::ImageRgb8(screen)
+    }
+
+    /// The reward screen is polled every 400ms while it is up, and in a squad of two the full read
+    /// may fail on one poll and not the next as the background moves beside the cards. Two failed
+    /// polls in a row used to count as the screen closing, which took the read back while the
+    /// cards were still there and never showed it again. A screen already read is now looked for
+    /// first where it was: the same cards at the same places are the same screen.
+    #[test]
+    fn a_screen_already_read_stays_read_while_its_cards_are_there() {
+        let pool = [
+            "Braton Prime Blueprint",
+            "2X Forma Blueprint",
+            "Burston Prime Stock",
+            "Trumna Prime Blueprint",
+        ]
+        .map(pool_entry);
+        let candidates = crate::reward_source::CardCandidates {
+            pool: &pool,
+            catalog: &[],
+        };
+        let mut screen = super::SameScreen::default();
+        let first = screen
+            .read(&two_card_screen(false), candidates, false)
+            .expect("a two-card screen reads");
+        assert_eq!(
+            card_names(&first),
+            ["Braton Prime Blueprint", "Trumna Prime Blueprint"]
+        );
+
+        // A poll on which the full read is refused, the cards still up.
+        let busy = two_card_screen(true);
+        assert!(
+            super::read_cards_learning(&busy, candidates, false).is_err(),
+            "this frame is meant to be one the full read refuses"
+        );
+        let still = screen
+            .read(&busy, candidates, false)
+            .expect("the cards already read are still there");
+        assert_eq!(
+            card_names(&still),
+            ["Braton Prime Blueprint", "Trumna Prime Blueprint"]
+        );
+
+        // The screen gone: nothing reads, so the poll fails as it always did.
+        let gone = image::DynamicImage::new_rgb8(1920, 1080);
+        assert!(screen.read(&gone, candidates, false).is_err());
+
+        // Other cards in their place are read as what they are.
+        let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/reward-screen-1920x1080.png");
+        let four = image::open(fixture).unwrap();
+        let next = screen
+            .read(&four, candidates, false)
+            .expect("a four-card screen reads");
+        assert_eq!(next.len(), 4);
+    }
+
+    /// The cards already read never stand in for a full read that succeeds: a screen first read as
+    /// its middle two (its outer titles not painted yet, say) is read as all four once they are.
+    #[test]
+    fn a_screen_already_read_does_not_hide_the_cards_beside_it() {
+        let pool = [
+            "Braton Prime Blueprint",
+            "2X Forma Blueprint",
+            "Burston Prime Stock",
+            "Trumna Prime Blueprint",
+        ]
+        .map(pool_entry);
+        let candidates = crate::reward_source::CardCandidates {
+            pool: &pool,
+            catalog: &[],
+        };
+        let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/reward-screen-1920x1080.png");
+        let four = image::open(fixture).unwrap();
+        let original = four.to_rgb8();
+        let mut middle = original.clone();
+        for y in 400..470 {
+            for dx in 0..244 {
+                middle.put_pixel(474 + dx, y, *original.get_pixel(dx, y));
+                middle.put_pixel(1204 + dx, y, *original.get_pixel(1446 + dx, y));
+            }
+        }
+        let mut screen = super::SameScreen::default();
+        let first = screen
+            .read(&image::DynamicImage::ImageRgb8(middle), candidates, false)
+            .expect("the middle two read as a screen of two");
+        assert_eq!(
+            card_names(&first),
+            ["2X Forma Blueprint", "Burston Prime Stock"]
+        );
+        let all = screen
+            .read(&four, candidates, false)
+            .expect("the four-card screen reads");
+        assert_eq!(all.len(), 4);
     }
 
     /// The 2026-08-22 report's own slot 1: Tesseract returns three noise fragments above the

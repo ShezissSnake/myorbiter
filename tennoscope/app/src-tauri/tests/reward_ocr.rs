@@ -364,13 +364,13 @@ fn a_16_10_screen_is_read_where_a_16_10_screen_actually_sits() {
     // a half-clipped crop, so only the score proves the geometry. Under the width-based geometry
     // the outer two cards read 0.85 and 0.75 here.
     //
-    // The floor is 0.85, the same value and for the same reason as the three-card test: it is deep
-    // in the gap between what the true crop reads and what misplaced geometry reads, so it still
-    // fails any drift of a fifth of a card (0.71-0.80 at +-48px, 0.90 at +-32px) while absorbing the
-    // difference between tesseract traineddata builds. Upstream's combined legacy+LSTM `tessdata`
-    // (what tesseract-data-eng ships) reads `2X Forma Blueprint` at 0.875 here where `tessdata_fast`
-    // clears 0.9; one character of OCR difference on a short name is worth ~0.06. 0.85 is a
-    // traineddata-independent geometry floor, so the test passes on every machine.
+    // The floor is 0.85, the same value and for the same reason as the three-card test: it sits in
+    // the gap between what the true crop reads and what misplaced geometry reads, while absorbing
+    // the difference between tesseract traineddata builds. With the title band ending above the
+    // highlighted card's frame, tesseract 5.5.5 with the combined legacy+LSTM `tessdata` (what
+    // tesseract-data-eng ships) reads all four cards here at 1.0. Before, when the band took in the
+    // frame line under the title, the same build read `2X Forma Blueprint` at 0.875; one character
+    // of OCR difference on a short name is worth ~0.06.
     for (name, score) in cards {
         assert!(score >= 0.85, "{name} read at only {score}");
     }
@@ -406,17 +406,21 @@ fn a_three_card_screen_is_read_where_a_three_card_screen_actually_sits() {
     // would pass against a crop that is half off the card. The score is what proves the geometry.
     //
     // 0.85 is the middle of a measured gap, not a tuned peak. All three cards read exactly here on
-    // tesseract 5.5.2, and every card of every other fixture does too bar the wrapped screen's
-    // speck at 0.954 -- but CI's tesseract 5.3.x differs by one character on `Burston Prime Stock`,
-    // and that name is 17 normalised characters, so one edit is already 0.944 and two are 0.895.
-    // 0.95 had room for neither.
+    // tesseract 5.5.2. On tesseract 5.5.5 Braton and Burston read 1.0 and `2X Forma Blueprint`
+    // 0.9375 (one letter, `r` read as `f`). CI's tesseract 5.3.x differs by one character on
+    // `Burston Prime Stock`, and that name is 17 normalised characters, so one edit is already
+    // 0.944 and two are 0.895. 0.95 had room for neither.
     //
-    // The other side of the gap is what misplaced geometry actually reads. Sweeping the crop
-    // sideways from the true position: 1.0 out to +-16px, 0.90 at +-32px, 0.71-0.80 at +-48px,
-    // 0.47-0.65 at +-64px, and the half-pitch 121px shift this test exists to catch reads 0.26-0.50
-    // across its three slots. So 0.85 still fails any drift of a fifth of a card width or more, at
-    // 0.35 clear of the failure it guards, while absorbing a two-character difference between OCR
-    // builds. It is also the line `CROP_KEEP_BELOW` already draws around an anomalous read.
+    // The other side of the gap is what misplaced geometry actually reads; the lowest card decides.
+    // On tesseract 5.5.2, sweeping the crop sideways from the true position read 1.0 out to +-16px,
+    // 0.90 at +-32px, 0.71-0.80 at +-48px and 0.47-0.65 at +-64px. On tesseract 5.5.5 the lowest
+    // card reads 0.94 at +-16px, 0.90-0.94 at +-32px, 0.65 at -48px and 0.65 at +64px, so the test
+    // fails a drift from 44px to the left and from 52px to the right. At +44px and +48px the lowest
+    // card, Braton, reads exactly 0.85 and passes: on 5.5.5 a fifth of a card to the right is not
+    // caught. The half-pitch 121px shift this test exists to catch reads 0.21-0.53 across its
+    // three slots on 5.5.5 (0.26-0.50 on 5.5.2), far below the line, while 0.85 still absorbs a
+    // two-character difference between OCR builds. It is also the line `CROP_KEEP_BELOW` already
+    // draws around an anomalous read.
     for (name, score) in cards {
         assert!(score >= 0.85, "{name} read at only {score}");
     }
@@ -515,6 +519,91 @@ fn an_unnamed_card_fails_closed_when_the_pool_is_empty() {
         .is_err(),
         "read two of four cards as a whole two-card screen"
     );
+}
+
+/// The calibrated capture's background beside the card block, `shift` pixels in from the screen's
+/// edge on the left and from the block's edge on the right, laid where the four-card block's outer
+/// cards stand. The background behind the reward screen moves, so a shift is the same screen a
+/// moment later. It has bright specks in it, which is what makes it hard to read past.
+fn background_over_the_outer_cards(
+    screen: &mut image::RgbImage,
+    original: &image::RgbImage,
+    shift: u32,
+) {
+    for y in 400..470 {
+        for dx in 0..244 {
+            screen.put_pixel(474 + dx, y, *original.get_pixel(shift + dx, y));
+            screen.put_pixel(1204 + dx, y, *original.get_pixel(1446 + shift + dx, y));
+        }
+    }
+}
+
+/// A squad of two: the calibrated capture's first and last title strips re-laid at the two-card
+/// positions (a block 482 px wide, centred, from x=720), with the moving background where a
+/// four-card screen's outer cards would be. Made from `fixtures/reward-screen-1920x1080.png`, so
+/// the pixels read are real ones; no capture of a two-card screen is used.
+fn two_card_screen(shift: u32) -> image::DynamicImage {
+    let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/reward-screen-1920x1080.png");
+    let original = image::open(fixture).unwrap().to_rgb8();
+    let mut screen = original.clone();
+    for y in 400..470 {
+        for dx in 0..244 {
+            screen.put_pixel(718 + dx, y, *original.get_pixel(476 + dx, y));
+            screen.put_pixel(960 + dx, y, *original.get_pixel(1202 + dx, y));
+        }
+    }
+    background_over_the_outer_cards(&mut screen, &original, shift);
+    image::DynamicImage::ImageRgb8(screen)
+}
+
+/// Fissures in a squad of two, reported 2026-11-16: two cards, centred, over a bright background
+/// that moves, and nothing was shown, or it showed for a moment and went. The four-card layout is
+/// tried first, and its first slot falls on that background. A bright speck there read as a
+/// character (`"@D‘"`), which the tiebreak took for a card title, so the two-card layout was never
+/// tried. A speck that read as punctuation alone normalised to nothing and the screen read: so
+/// the read came and went as the background moved under it.
+#[test]
+fn a_two_card_screen_is_read_over_a_moving_background() {
+    common::isolate_debug_log();
+    let mut failed = Vec::new();
+    for shift in (0..=210).step_by(30) {
+        match app_lib::read_cards_in(&two_card_screen(shift), pool_only(&pool())) {
+            Ok(cards)
+                if names(cards.clone()) == ["Braton Prime Blueprint", "Trumna Prime Blueprint"]
+                    && cards.iter().all(|(_, score)| *score >= 0.85) => {}
+            other => failed.push((shift, other)),
+        }
+    }
+    assert!(failed.is_empty(), "two-card screens not read: {failed:?}");
+}
+
+/// The four-card screen with its first title gone, as when a title reads as nothing (a blue UI
+/// theme once did that to a silver card) and the moving background shows there instead. Its middle
+/// two still sit exactly on the two-card positions. A blank first slot alone used to let them
+/// through as a whole two-card screen; the last card's title, still there, now keeps it from that.
+#[test]
+fn a_four_card_screen_missing_its_first_title_is_not_read_as_two() {
+    common::isolate_debug_log();
+    let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/reward-screen-1920x1080.png");
+    let original = image::open(fixture).unwrap().to_rgb8();
+    for shift in (0..=210).step_by(30) {
+        let mut screen = original.clone();
+        for y in 400..470 {
+            for dx in 0..244 {
+                screen.put_pixel(474 + dx, y, *original.get_pixel(shift + dx, y));
+            }
+        }
+        let read = app_lib::read_cards_in(
+            &image::DynamicImage::ImageRgb8(screen),
+            pool_only(&pool()),
+        );
+        assert!(
+            !matches!(&read, Ok(cards) if cards.len() == 2),
+            "shift {shift}: read the middle two of four as a whole screen: {read:?}"
+        );
+    }
 }
 
 /// `fixtures/reward-crop-ornament.png` is a real prepared crop kept by the live run of 2026-07-28 --

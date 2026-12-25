@@ -149,8 +149,141 @@ test("a captured Infested companion is one revive away; a listed Plexus is yours
   assert.equal(none.status, "missing");
 });
 
+// A dual-pistol prime is built from its Blueprint, its Link and two of the single pistol. Holding
+// the first two but not the pistols once read "0 missing parts from relics" at "Easy".
+const dual = (): { catalog: CatalogItem[]; blueprint: InventoryRow; link: InventoryRow } => ({
+  catalog: [
+    { uniqueName: "/W/BroncoPrime", name: "Bronco Prime", category: "Secondary", masterable: true, isPrime: true, components: [{ uniqueName: "/W/BroncoPrimeBarrel", name: "Barrel", ducats: 25, itemCount: 1 }] },
+    { uniqueName: "/W/AkbroncoPrime", name: "Akbronco Prime", category: "Secondary", masterable: true, isPrime: true, components: [
+      { uniqueName: "/W/AkbroncoPrimeBlueprint", name: "Blueprint", ducats: 15, itemCount: 1 },
+      { uniqueName: "/W/AkbroncoPrimeLink", name: "Link", ducats: 15, itemCount: 1 },
+      { uniqueName: "/W/BroncoPrime", name: "Bronco Prime", itemCount: 1 },
+      { uniqueName: "/W/BroncoPrime", name: "Bronco Prime", itemCount: 1 },
+    ] },
+  ] as CatalogItem[],
+  blueprint: inv("/W/AkbroncoPrimeBlueprint", "Akbronco Prime Blueprint", "prime_part", 1),
+  link: inv("/W/AkbroncoPrimeLink", "Akbronco Prime Link", "prime_part", 1),
+});
+const akbronco = (inventory: InventoryRow[], catalog: CatalogItem[]) =>
+  masteryRows(buildModel({ observed_at: 1, inventory, catalog, relics: [], prices: {} } as unknown as Bundle)).find((r) => r.name === "Akbronco Prime")!;
+
+test("a dual-pistol prime with every part in hand but not the two pistols names the pistols, never '0 missing parts'", () => {
+  const d = dual();
+  const none = akbronco([d.blueprint, d.link], d.catalog);
+  assert.equal(none.status, "parts");
+  assert.doesNotMatch(none.acq.how, /^0 missing/);
+  assert.match(none.acq.how, /2× Bronco Prime \(you have none\)/);
+  assert.ok(none.acq.difficulty > 2, `not "Easy": ${none.acq.difficulty}`);
+  // One pistol held: it says how many.
+  const one = akbronco([d.blueprint, d.link, inv("/W/BroncoPrime", "Bronco Prime", "weapon", 1)], d.catalog);
+  assert.match(one.acq.how, /2× Bronco Prime \(you have 1\)/);
+  // Both held: every part and both pistols, so build it.
+  const both = akbronco([d.blueprint, d.link, inv("/W/BroncoPrime", "Bronco Prime", "weapon", 2)], d.catalog);
+  assert.equal(both.status, "build");
+  assert.match(both.acq.how, /build it in the Foundry/);
+});
+
+test("holding more parts of a dual-pistol prime never makes it look harder", () => {
+  const d = dual();
+  const relic = { uniqueName: "/R/X", name: "Axi A1 Intact", vaulted: false, rewards: [{ name: "Akbronco Prime Blueprint", rarity: "Common", chance: 25 }] };
+  const row = (inventory: InventoryRow[], relics: unknown[]) =>
+    masteryRows(buildModel({ observed_at: 1, inventory, catalog: d.catalog, relics, prices: {} } as unknown as Bundle)).find((r) => r.name === "Akbronco Prime")!.acq.difficulty;
+  const every = row([d.blueprint, d.link], []);
+  // A relic part missing, with and without a relic of yours that drops it: never below having every part.
+  assert.ok(row([d.link], []) >= every, "missing part, no relic held");
+  assert.ok(row([d.link, inv("/R/X", "Axi A1 Intact", "relic", 1)], [relic]) >= every, "missing part, relic held for it");
+  assert.ok(row([], []) >= every, "no part held");
+});
+
+test("a dual-pistol prime short a relic part and the pistols says both", () => {
+  const d = dual();
+  const r = akbronco([d.blueprint], d.catalog);
+  // No relic in these tables drops the Link: the card says so, never "from relics".
+  assert.match(r.acq.how, /^No relic in the drop tables has the missing part\./);
+  assert.match(r.acq.how, /also built from 2× Bronco Prime \(you have none\)/);
+});
+
+test("every prime in the demo catalog built from other weapons says what is missing, with every relic part held", async () => {
+  const { readFileSync } = await import("node:fs");
+  const demo = JSON.parse(readFileSync(new URL("../demo/dev-bundle.json", import.meta.url), "utf8")) as Bundle;
+  const byUnique = new Map(demo.catalog.map((i) => [i.uniqueName, i]));
+  const duals = demo.catalog.filter((i) => i.isPrime && (i.components ?? []).some((c) => byUnique.get(c.uniqueName)?.masterable));
+  assert.deepEqual(duals.map((i) => i.name).sort(), ["Akbronco Prime", "Aklex Prime", "Akmagnus Prime", "Akvasto Prime"]);
+  const heldBack: string[] = [];
+  for (const item of duals) {
+    const parts = (item.components ?? []).filter((c) => !byUnique.get(c.uniqueName)?.masterable).map((c) => inv(c.uniqueName, `${item.name} ${c.name}`, "prime_part", c.itemCount ?? 1));
+    const weapon = (item.components ?? []).find((c) => byUnique.get(c.uniqueName)?.masterable)!;
+    const rows = masteryRows(buildModel({ ...demo, inventory: parts }));
+    const r = rows.find((x) => x.name === item.name)!;
+    assert.doesNotMatch(r.acq.how, /^0 missing/, `${item.name}: ${r.acq.how}`);
+    assert.ok(r.acq.how.includes(weapon.name), `${item.name} names ${weapon.name}: ${r.acq.how}`);
+    // A weapon it's built from that only trading gets (Magnus Prime here) holds it back with it.
+    const traded = rows.find((x) => x.unique === weapon.uniqueName)!.acq.tradeOnly === true;
+    assert.equal(r.acq.tradeOnly === true, traded, item.name);
+    assert.equal(r.acq.difficulty, traded ? 4 : 3, item.name);
+    if (traded) heldBack.push(item.name);
+  }
+  // Both kinds are here: Magnus and Vasto Prime only trading gets on the demo account.
+  assert.deepEqual(heldBack.sort(), ["Akmagnus Prime", "Akvasto Prime"]);
+});
+
+test("a Necramech is a Necramech on Mastery as on Foundry, with its points and rank 40 as before", () => {
+  const voidrig = { uniqueName: "/Lotus/Powersuits/EntratiMech/NechroTech", name: "Voidrig", category: "Warframes", type: "Necramech", productCategory: "MechSuits", masterable: true } as CatalogItem;
+  const warframe = { uniqueName: "/Lotus/Powersuits/Excalibur/Excalibur", name: "Excalibur", category: "Warframes", type: "Warframe", productCategory: "Suits", masterable: true } as CatalogItem;
+  const m = buildModel({ observed_at: 1, inventory: [], catalog: [voidrig, warframe], relics: [], prices: {} } as unknown as Bundle);
+  const row = masteryRows(m).find((r) => r.name === "Voidrig")!;
+  assert.equal(row.category, "Necramech");
+  assert.equal(row.category, collection(m).find((c) => c.name === "Voidrig")!.type);
+  assert.equal(masteryRows(m).find((r) => r.name === "Excalibur")!.category, "Warframe");
+  // Points and rank 40 (the Mastery card's 8,000) are the same as when it read "Warframe".
+  assert.equal(row.points, 8000);
+  assert.equal(masteryPoints(voidrig), 8000);
+});
+
 test("Kahl's Garrison titles map to their ranks: 1 Shelter … 5 Home (the wiki's Kahl's Garrison page)", async () => {
   const { syndicateOf } = await import("../src/lib/core/acquire");
   assert.deepEqual(["Shelter", "Encampment", "Fort", "Settlement", "Home"].map((t) => syndicateOf(`Kahl's Garrison, ${t}`)?.rank), [1, 2, 3, 4, 5]);
   assert.equal(syndicateOf("Vox Solaris, Hand")?.rank, 3);
+});
+
+test("Operational Supply titles map to their ranks: 1 Collaborator, 2 Defender, 3 Champion (the wiki's Operational Supply page)", async () => {
+  const { syndicateOf } = await import("../src/lib/core/acquire");
+  assert.deepEqual(["Collaborator", "Defender", "Champion"].map((t) => syndicateOf(`Operational Supply, ${t}`)?.rank), [1, 2, 3]);
+});
+
+test("a relay-syndicate weapon costs 100,000 standing for six of them and 125,000 for the rest (the wiki's offer boxes)", () => {
+  const cheap = ["Rakta Ballistica", "Sancti Castanas", "Secura Dual Cestra", "Synoid Gammacor", "Telos Akbolto", "Vaykor Marelok"];
+  const dear = ["Rakta Cernos", "Sancti Tigris", "Secura Penta", "Synoid Simulor", "Telos Boltor", "Vaykor Hek"];
+  const weapons = [...cheap, ...dear].map((name, i) => ({ uniqueName: `/Lotus/Weapons/Syndicate/W${i}`, name, category: "Primary", masterable: true }) as CatalogItem);
+  const m = buildModel({ observed_at: 1, inventory: [], catalog: weapons, relics: [], prices: {} } as unknown as Bundle);
+  const how = new Map(masteryRows(m).map((r) => [r.name, r.acq.how]));
+  for (const n of cheap) assert.match(how.get(n)!, /for 100,000 standing/, n);
+  for (const n of dear) assert.match(how.get(n)!, /for 125,000 standing/, n);
+});
+
+test("a syndicate the game adds is shown by its name and rank, with no sigil, not filed as a mission drop", async () => {
+  const { syndicateOf } = await import("../src/lib/core/acquire");
+  assert.deepEqual(syndicateOf("Example Covenant, Rank 2: Sworn"), { name: "Example Covenant", vendor: null, title: "Sworn", rank: 2 });
+  assert.deepEqual(syndicateOf("Example Covenant (Quartermaster), Rank 0: Neutral"), { name: "Example Covenant", vendor: "Quartermaster", title: "Neutral", rank: 0 });
+  // Without "Rank N:" in its title an unknown name is no syndicate: an event's, a quest's or a
+  // mission's place has the same "Name, Stage" shape.
+  assert.equal(syndicateOf("Example Covenant, Sworn"), null);
+  assert.equal(syndicateOf("Plague Star Event, Final Stage"), null);
+  assert.equal(syndicateOf("Dark Refractory, Deimos/Recall: Example (Example Quest)"), null);
+  assert.equal(syndicateOf("Operation: Example Event, Stage 2"), null);
+  // A known syndicate keeps its own ranks; an unknown title on it falls back to the number given.
+  assert.equal(syndicateOf("Vox Solaris, Rank 3: Hand")?.rank, 3);
+  assert.equal(syndicateOf("Vox Solaris, Rank 4: Some New Title")?.rank, 4);
+  const NEW = "/Lotus/Powersuits/Example/ExampleFrame";
+  const m = buildModel({ ...bundle(), catalog: [{ uniqueName: NEW, name: "Example Frame", category: "Warframes", masterable: true, components: [
+    part("/Lotus/Types/Recipes/WarframeRecipes/ExampleFrameBlueprint", "Blueprint", "Example Covenant, Rank 4: Sworn"),
+  ] } as CatalogItem, { uniqueName: "/Lotus/Weapons/Example/EventBlade", name: "Example Event Blade", category: "Melee", masterable: true, components: [
+    part("/Lotus/Types/Recipes/Weapons/ExampleEventBladeBlueprint", "Blueprint", "Plague Star Event, Final Stage"),
+  ] } as CatalogItem] });
+  const row = masteryRows(m).find((r) => r.name === "Example Frame")!;
+  assert.equal(row.acq.method, "syndicate");
+  assert.equal(row.acq.icon, null);
+  assert.equal(row.acq.difficulty, 4, "rank 4");
+  assert.match(row.acq.how, /Example Covenant/);
+  assert.equal(masteryRows(m).find((r) => r.name === "Example Event Blade")!.acq.method, "event", "an event's stage stays an event");
 });

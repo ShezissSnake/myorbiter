@@ -3,13 +3,14 @@
 // rivens. What you need is worked out from what you haven't built yet: every unmastered thing
 // you don't own keeps the parts, blueprints and resources its recipe takes.
 import { baseId, gearSetParts, heldCount, UNOBTAINABLE, type Model, type Refinement } from "./model";
-import { craftVariantOf, findItem, type MarketIndex } from "./market";
+import { craftVariantOf, findItem, type MarketIndex, type MarketItem } from "./market";
 import { copyValue } from "./vosfor";
 import { idOf, perModel } from "./memo";
 import { dropsVersion } from "./drops";
-import { arcaneRows, inventoryRows, MASTERY_CATEGORIES, modRows, modSpares, partRows, relicRows, saveForSets, savedLine, saveSource, setRows, setSaves, worthSaving, type SaveForSets, type SetSave, type InventoryItem, type InventoryKind, type RelicRow, type SetRow } from "./views";
+import { arcaneRowByPath, countsForListing, inventoryRows, MASTERY_CATEGORIES, modRows, modSpares, partNeeded, partRows, relicRows, saveForSets, savedLine, saveSource, setRows, setSaves, worthSaving, type SaveForSets, type SetSave, type InventoryItem, type InventoryKind, type RelicRow, type SetRow } from "./views";
 import { expectedBest } from "./advice";
 import { isResource } from "./collection";
+import { BARO } from "./relicKinds";
 
 /** Something unbuilt that a held item goes into, and how many of it the recipe takes. */
 export interface Need {
@@ -52,6 +53,106 @@ export interface SpareRow {
   inSets: number;
   /** Copies waiting for a set worth more whole (Sell spares), counted in `keep`. */
   forSet: number;
+  /** Relics: the rules that keep every copy back, the one `why` names first (see RelicHold). Empty when it can go. */
+  relicHold?: RelicHold[];
+  /**
+   * Copies of a Prime blueprint or part under a path the item catalog doesn't place are in the
+   * count: what needs them can't be told, so `spare` may hold the copy kept to build its item. By
+   * hand they go as counted; nothing automatic offers them (bulk.ts, unplacedPart).
+   */
+  unplaced?: true;
+  /**
+   * Copies of a blueprint or part that isn't Prime are in the count and the item data doesn't say
+   * what they go into (partUnknown): one is in `keep` for it, and nothing automatic offers the rest.
+   */
+  unknown?: true;
+}
+
+/** The paths of every catalog item's components (parts and blueprints), once per catalog. */
+const componentPaths = new WeakMap<Model["catalogByUnique"], Set<string>>();
+function componentPathsOf(m: Model): Set<string> {
+  let set = componentPaths.get(m.catalogByUnique);
+  if (!set) {
+    set = new Set();
+    for (const item of m.catalogByUnique.values()) for (const c of item.components ?? []) if (c?.uniqueName) set.add(c.uniqueName);
+    componentPaths.set(m.catalogByUnique, set);
+  }
+  return set;
+}
+
+/** Whether the item catalog lists a game path: as an item, an item's own blueprint, or a component. */
+export function placedByPath(m: Model, ref: string): boolean {
+  return m.catalogByUnique.has(ref) || m.catalogByUnique.has(ref.replace(/Blueprint$/, "")) || componentPathsOf(m).has(ref);
+}
+
+/** Whether a market item is a Prime one: by its tags, or its name. */
+export const saysPrime = (it: Pick<MarketItem, "name" | "tags">) => !!it.tags?.includes("prime") || /\bPrime\b/.test(it.name);
+
+/** Whether a market item is something an item is built from: a blueprint or a part, by its tags, or its name. */
+export const saysPart = (it: Pick<MarketItem, "name" | "tags">) => !!it.tags?.includes("blueprint") || !!it.tags?.includes("component") || / Blueprint$/.test(it.name);
+
+/**
+ * Whether what needs a blueprint or part held under a path can be told from the catalog, as
+ * spareRows reads it: a component, or the blueprint of one. An item's own blueprint (its path +
+ * "Blueprint") only when the catalog lists it as a component: with the item alone listed nothing
+ * says a copy is kept to build it, even when another item takes the built one (that is a need for
+ * the item, not for its blueprint). Stricter than placedByPath, which the checks by hand read.
+ */
+export function partPlaced(m: Model, path: string): boolean {
+  const parts = componentPathsOf(m);
+  if (parts.has(path) || m.catalogByUnique.has(path)) return true;
+  const stem = path.replace(/Blueprint$/, "");
+  if (m.catalogByUnique.get(stem)?.masterable) return false;
+  return parts.has(stem) || parts.has(`${stem}Component`);
+}
+
+/** The paths of what gear is built from (weapons, warframes, companions), once per catalog. A piece of modular gear isn't one of those: what is built from its blueprint is one more part. Nor is anything that gives no mastery, whatever it is listed as: nothing here counts what it is still needed for. */
+const builtFrom = new WeakMap<Model["catalogByUnique"], Set<string>>();
+function builtFromPaths(m: Model): Set<string> {
+  let set = builtFrom.get(m.catalogByUnique);
+  if (!set) {
+    set = new Set();
+    for (const item of m.catalogByUnique.values()) {
+      if (!item.masterable || item.category === "Misc" || MODULAR_PIECE.test(item.type ?? "")) continue;
+      for (const c of item.components ?? []) if (c?.uniqueName) set.add(c.uniqueName);
+    }
+    builtFrom.set(m.catalogByUnique, set);
+  }
+  return set;
+}
+/** What the item data calls a piece of modular gear: "Zaw Component", "Kitgun Component", a hound's or MOA's "Pet Resource" (under Misc, "Amp" and others). */
+const MODULAR_PIECE = / (Component|Resource|Parts?)$/;
+/** Pieces no weapon or part of one is built from, which the item data never says more of: companion mutagens and antigens, K-Drive parts, landing craft parts, lens blueprints. */
+const NEVER_PLACED = /\/CreaturePetParts\/|\/DeimosRecipes\/Pets\/|Hoverboard|LandingCraftRecipes|\/Recipes\/Lens\//;
+
+/**
+ * Whether the item data doesn't say what a held blueprint or part (not Prime) goes into: a new
+ * update's, before its weapon is listed, or a piece of a modular family FAMILIES doesn't have, listed
+ * or not. A piece of one it has is counted by the family, so it is unknown only when the item data
+ * lists the family's pieces of its kind and not this one: "every hound is mastered" isn't so then.
+ */
+export function partUnknown(m: Model, path: string): boolean {
+  if (NEVER_PLACED.test(path) || DAMAGED.test(path) || KEYS.some((k) => k.test.test(path))) return false;
+  const family = FAMILIES.find((f) => f.part.test(path));
+  if (family) return family.listed.test(path) && !placedByPath(m, path);
+  const parts = builtFromPaths(m);
+  const stem = path.replace(/Blueprint$/, "");
+  return !(parts.has(path) || parts.has(stem) || parts.has(`${stem}Component`));
+}
+
+/** What warframe.market tags as something else than a part gear is built with. */
+const OTHER_USE = ["lens", "gem", "fish", "scene", "simulacrum", "ayatan_sculpture", "ayatan_star", "relic", "mod", "arcane_enhancement", "imprint", "set"];
+/** Whether a market item is one partUnknown is asked about: not a Prime one (partPlaced), a key, or something its tags say another use of. */
+export const maybeUnknown = (it: Pick<MarketItem, "name" | "tags">) => !saysPrime(it) && !it.tags?.some((t) => OTHER_USE.includes(t)) && !KEYS.some((k) => k.test.test(it.name));
+
+/** The names TennoScope gives what is held under a path `is` says yes to. By name, as inventoryRows makes one row of every path with a name. */
+function heldNames(m: Model, is: (path: string) => boolean): Set<string> {
+  const out = new Set<string>();
+  for (const [path, rows] of m.inventoryByBase) {
+    if (!is(path)) continue;
+    for (const r of rows) if (r.quantity > 0) out.add(r.name);
+  }
+  return out;
 }
 
 /**
@@ -128,7 +229,7 @@ function gearSetRowsFresh(m: Model, index: MarketIndex | null, needs: Map<string
       setPrice: m.price(it.name),
       partsPrice: prices.every((x) => x != null) ? sum(parts.map((p, i) => (prices[i] as number) * p.required)) : null,
       ducats: 0,
-      vaulted: false,
+      availability: null,
       tradesPerDay: m.tradesPerDay(it.name),
       missing: parts.map((p, i) => ({ name: p.name, count: Math.max(0, p.required - (owned[i] - complete * p.required)), price: prices[i] })).filter((x) => x.count > 0),
       parts: parts.map((p, i) => ({ name: p.name, owned: owned[i], required: p.required })),
@@ -216,6 +317,11 @@ function typeOf(r: InventoryItem, tradeName: string): string {
   return "Resource";
 }
 
+/** The types (typeOf) of what gear is built with: not a gem, a fish, a lens, a scene or a ship's part. */
+const BUILT_WITH = /^(Weapon part|Necramech part|Blueprint|Resource)/;
+/** Why the last copy of a part partUnknown says yes to is kept. */
+export const UNKNOWN_KEPT = "The item data doesn't say yet what this goes into, so the last copy is kept in case you need it";
+
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
 /** Things you choose to keep whatever the rules say (Settings): off means never counted as spare. */
@@ -223,7 +329,9 @@ export interface SellChoices {
   veiledRivens: boolean;
   /**
    * Relics worth more sold than cracked (each reward at its price, or its ducats at your rate when
-   * that's more) count as spare; relics that drop a part you still need are kept either way.
+   * that's more) count as spare; relics that drop a part you still need (partNeeded: for a prime
+   * still to build, or for a weapon made from it, as Akvasto Prime takes two Vasto Primes) are kept
+   * either way.
    * Off keeps every relic. (Named anew when it became conditional and on by default, so an older
    * "keep every relic" doesn't carry over.)
    */
@@ -237,16 +345,71 @@ export interface SellChoices {
 export const defaultSellChoices = (): SellChoices => ({ veiledRivens: false, relicsWorthSelling: true, saveForSets: true });
 
 /**
+ * Which relics Sell spares may offer (settings.market.spares.relics). `crackToo`: relics worth more
+ * cracked are offered too, at what they fetch. The other three are groups a relic may be in, each
+ * "sell these too": the newest Prime release's relics, vaulted ones (Varzia's stock counted as
+ * vaulted), and ones that drop a part still needed. A relic in several groups goes only when every
+ * one of them is ticked. The usual choices are what Sell spares did before they existed.
+ */
+export interface RelicChoices {
+  crackToo: boolean;
+  newest: boolean;
+  vaulted: boolean;
+  needed: boolean;
+}
+export const defaultRelicChoices = (): RelicChoices => ({ crackToo: false, newest: true, vaulted: true, needed: false });
+/** The choices given, each one missing (or not true or false) read as the usual one. */
+export function relicChoicesOf(r: Partial<RelicChoices> | undefined): RelicChoices {
+  const d = defaultRelicChoices();
+  const pick = (k: keyof RelicChoices) => {
+    const v = r?.[k];
+    return typeof v === "boolean" ? v : d[k];
+  };
+  return { crackToo: pick("crackToo"), newest: pick("newest"), vaulted: pick("vaulted"), needed: pick("needed") };
+}
+/**
+ * The choices that decide outside Sell spares' own plan (the last check, the repricer's and the
+ * listing form's crack floor): the saved ones while Sell spares' Relics row is ticked on a PC, the
+ * usual ones otherwise. A console has no Sell spares, and an unticked row's choices are greyed
+ * out, so then none of them decides anything, whatever was saved. A platform not known to be a PC
+ * (missing) is the safe side: the usual ones.
+ */
+export function relicChoicesIn(relics: (Partial<RelicChoices> & { on?: boolean }) | null | undefined, platform: string | null | undefined): RelicChoices {
+  return relics?.on === true && platform === "pc" ? relicChoicesOf(relics) : defaultRelicChoices();
+}
+/** The three groups, in the panel's order. */
+export type RelicGroupTick = "newest" | "vaulted" | "needed";
+export const RELIC_GROUPS: readonly RelicGroupTick[] = ["newest", "vaulted", "needed"];
+/** Each choice in the panel's words: the plan names the one that keeps a relic back. */
+export const RELIC_CHOICE_LABEL: Record<keyof RelicChoices, string> = {
+  crackToo: "Relics worth more cracked too",
+  newest: "Newest Prime release",
+  vaulted: "Vaulted relics",
+  needed: "Relics for parts you need",
+};
+/**
+ * Why every copy of a relic is kept: a group whose tick is off, worth more cracked, no price, no
+ * crack value known, or relics kept altogether (the old Settings switch).
+ */
+export type RelicHold = RelicGroupTick | "crack" | "noPrice" | "noCrack" | "off";
+const relicChoicesKey = (r: Partial<RelicChoices> | undefined) => {
+  const x = relicChoicesOf(r);
+  return `${+x.crackToo}${+x.newest}${+x.vaulted}${+x.needed}`;
+};
+
+/**
  * Modular gear: hounds, MOAs, kitguns, zaws and amps are built from parts, and each family's
  * masterable pieces (a hound's model, a kitgun's chamber, a zaw's strike) are mastered one by one.
  * Its parts aren't in any recipe, so they're kept while anything in the family is unmastered.
+ * `listed`: the pieces the item data lists (every one, but for kitgun grips and loaders and an
+ * amp's scaffolds and braces), so one of them it doesn't have is new.
  */
-const FAMILIES: { name: string; plural: string; part: RegExp; gear: RegExp }[] = [
-  { name: "Hound", plural: "hounds", part: /ZanukaPet/, gear: /ZanukaPets\/ZanukaPetParts\/ZanukaPetPartHead/ },
-  { name: "MOA", plural: "MOAs", part: /MoaPet/, gear: /MoaPets\/MoaPetParts\/MoaPetHead/ },
-  { name: "Kitgun", plural: "kitguns", part: /SUModular|InfKitGun|KitGun/i, gear: /(SUModular(Primary|Secondary)Set\d+|InfKitGun)\/Barrels?\// },
-  { name: "Zaw", plural: "zaws", part: /ModularMelee|OstronMelee/, gear: /ModularMelee(\d+|Infested)\/Tips?\// },
-  { name: "Amp", plural: "amps", part: /OperatorAmplifiers|OperatorAmp|SentAmp/, gear: /OperatorAmplifiers\/.*Barrel/ },
+const FAMILIES: { name: string; plural: string; part: RegExp; gear: RegExp; listed: RegExp }[] = [
+  { name: "Hound", plural: "hounds", part: /ZanukaPet/, gear: /ZanukaPets\/ZanukaPetParts\/ZanukaPetPartHead/, listed: /./ },
+  { name: "MOA", plural: "MOAs", part: /MoaPet/, gear: /MoaPets\/MoaPetParts\/MoaPetHead/, listed: /./ },
+  { name: "Kitgun", plural: "kitguns", part: /SUModular|InfKitGun|KitGun/i, gear: /(SUModular(Primary|Secondary)Set\d+|InfKitGun)\/Barrels?\//, listed: /\/Barrels?\// },
+  { name: "Zaw", plural: "zaws", part: /ModularMelee|OstronMelee/, gear: /ModularMelee(\d+|Infested)\/Tips?\//, listed: /./ },
+  { name: "Amp", plural: "amps", part: /OperatorAmplifiers|OperatorAmp|SentAmp/, gear: /OperatorAmplifiers\/.*Barrel/, listed: /Barrel/ },
 ];
 
 /** For each family, how many of its masterable pieces you haven't mastered. */
@@ -304,18 +467,26 @@ export function relicCrackFor(m: Model, name: string, subtype: string | null, pl
 /** The lowest whole price that beats a crack worth `crack`. */
 export const aboveCrack = (crack: number | null) => (crack == null ? null : Math.floor(crack) + 1);
 
-export const spareRows = perModel(spareRowsFresh, (index = null, sell = undefined, platPerDucat = 0, squad = 1, drops = undefined) => `${idOf(index)}|${sell ? JSON.stringify(sell) : "-"}|${platPerDucat}|${squad}|${dropsVersion(drops)}`, (r: SpareRow) => r.key);
-function spareRowsFresh(m: Model, index: MarketIndex | null = null, sell: SellChoices = defaultSellChoices(), platPerDucat = 0, squad = 1, drops: ReadonlyMap<string, number> = new Map()): SpareRow[] {
+export const spareRows = perModel(spareRowsFresh, (index = null, sell = undefined, platPerDucat = 0, squad = 1, drops = undefined, relics = undefined) => `${idOf(index)}|${sell ? JSON.stringify(sell) : "-"}|${platPerDucat}|${squad}|${dropsVersion(drops)}|${relicChoicesKey(relics)}`, (r: SpareRow) => r.key);
+/**
+ * `relics`: which relics may go (Sell spares' Relics row); left out, the usual choices, as every
+ * page but Sell spares and its last check counts them.
+ */
+function spareRowsFresh(m: Model, index: MarketIndex | null = null, sell: SellChoices = defaultSellChoices(), platPerDucat = 0, squad = 1, drops: ReadonlyMap<string, number> = new Map(), relicsIn: Partial<RelicChoices> = {}): SpareRow[] {
   const families = unmasteredByFamily(m);
   const needs = needsByUnique(m);
   const display = partNames(m);
   const save = saveForSets(sell, platPerDucat, drops);
   const parts = new Map(partRows(m, save).map((p) => [p.name, p]));
   const modList = modRows(m);
-  const modKept = new Map(modList.filter((r) => r.keptFor).map((r) => [r.name, r.keptFor!]));
-  const mods = new Map(modList.map((r) => [r.name, new Map(modSpares(r).map((x) => [x.rank, x.count]))]));
-  const arcanes = new Map(arcaneRows(m).map((a) => [a.name, a]));
+  // By path: two mods or arcanes can share a name (new ones TennoScope names from their paths).
+  const modKept = new Map(modList.filter((r) => r.keptFor).map((r) => [r.unique, r.keptFor!]));
+  const mods = new Map(modList.map((r) => [r.unique, new Map(modSpares(r).map((x) => [x.rank, x.count]))]));
+  const arcanes = arcaneRowByPath(m);
+  // A choice missing (rules made before it existed) reads as the usual one.
+  const relics = relicChoicesOf(relicsIn);
   const relicKeep = relicsYouNeed(m);
+  const newest = newestPrimeRelease(m);
   // A crack counts each reward at its price, or its ducats at your rate when that's more.
   const relicEv = new Map(relicRows(m, { platPerDucat }).map((r) => [r.base, r]));
   // Parts that go out inside whole sets you can sell.
@@ -336,6 +507,8 @@ function spareRowsFresh(m: Model, index: MarketIndex | null = null, sell: SellCh
   }
   const keyWants = new Map(KEYS.map((k) => [k.mission, partsStillNeededFrom(m, k.mission)]));
   const damaged = damagedPartNeeds(m);
+  const unplaced = heldNames(m, (path) => !partPlaced(m, path));
+  const unknown = heldNames(m, (path) => partUnknown(m, path));
   const out: SpareRow[] = [];
 
   for (const r of inventoryRows(m)) {
@@ -378,6 +551,7 @@ function spareRowsFresh(m: Model, index: MarketIndex | null = null, sell: SellCh
     let why = "";
     let need: Need[] = [];
     let crack: number | null = null;
+    let relicHold: RelicHold[] | undefined;
     // What a spare copy counts for, when it isn't the price (unranked arcanes).
     let spareEach: number | null | undefined;
     if (r.kind === "part" && parts.has(r.name)) {
@@ -391,12 +565,17 @@ function spareRowsFresh(m: Model, index: MarketIndex | null = null, sell: SellCh
     } else if (r.kind === "mod" && VEILED.test(r.unique)) {
       keep = sell.veiledRivens ? 0 : r.quantity;
       why = sell.veiledRivens ? "Veiled rivens all count as spare: unveil any you'd rather roll yourself first" : "You keep veiled rivens (Sell spares, Sell veiled rivens)";
+    } else if (r.kind === "mod" && !countsForListing(m, index, { name, unique: r.unique })) {
+      // The mod held under a second path with its name: the listing counts the copies under the
+      // path warframe.market lists (the last check does too), so these are kept.
+      keep = r.quantity;
+      why = "Held under a second path: only the copies under the one warframe.market lists are counted";
     } else if (r.kind === "mod") {
-      const spare = mods.get(r.name)?.get(r.rank ?? 0) ?? 0;
+      const spare = mods.get(r.unique)?.get(r.rank ?? 0) ?? 0;
       keep = r.quantity - spare;
-      why = keep ? (mods.get(r.name) && modKept.get(r.name)) || "Your best copy and one to give away" : "";
+      why = keep ? (mods.get(r.unique) && modKept.get(r.unique)) || "Your best copy and one to give away" : "";
     } else if (r.kind === "arcane") {
-      const a = arcanes.get(r.name);
+      const a = arcanes.get(r.unique);
       const spare = !a ? 0 : r.rank != null && r.rank >= a.maxRank ? a.extraMaxed : r.rank === 0 ? Math.min(r.quantity, a.unranked, a.spare) : 0;
       keep = r.quantity - spare;
       why = keep ? (a?.complete ? "Your maxed copy" : `Toward a maxed one (${a?.copies ?? 0}/${a?.needed ?? 21})`) : "";
@@ -420,22 +599,42 @@ function spareRowsFresh(m: Model, index: MarketIndex | null = null, sell: SellCh
       price = m.relicPrice(base, refinement);
       const words = refinement.toLowerCase();
       const aWords = `${/^[aeiou]/.test(words) ? "an" : "a"} ${words}`;
-      if (wanted) {
+      const radshare = squad > 1 ? " in a radshare" : "";
+      // The groups it is in whose "sell these too" is off: each keeps every copy back.
+      const group = relicGroupOf(m, base);
+      const held = RELIC_GROUPS.filter((g) => !relics[g] && (g === "needed" ? !!wanted : g === "vaulted" ? group.vaulted : newest.relics.has(base)));
+      if (held.length) {
         keep = r.quantity;
-        need = wanted.map((w) => ({ item: w, count: 1 }));
-        why = `Drops ${listNeeds(need)}, which you still need`;
+        relicHold = held;
+        const reasons = held.map((g) => {
+          if (g === "needed") {
+            need = wanted!.map((w) => ({ item: w, count: 1 }));
+            return `Drops ${listNeeds(need)}, which you still need`;
+          }
+          if (g === "vaulted") return group.resurgence ? "In Varzia's stock, counted as vaulted" : group.baro ? `${BARO} sells it this visit, counted as vaulted` : "Vaulted";
+          return `From the newest Prime release${newest.names.length ? ` (${listNames(newest.names)})` : ""}`;
+        });
+        why = reasons.map((x, i) => (i ? x.charAt(0).toLowerCase() + x.slice(1) : x)).join("; ");
       } else if (!sell.relicsWorthSelling) {
         keep = r.quantity;
+        relicHold = ["off"];
         why = "You keep relics (Sell spares, Relics)";
-      } else if (crack == null || price == null) {
-        // Only sold when it's sure to beat cracking: without both numbers, it's kept.
+      } else if (price == null || (crack == null && !relics.crackToo)) {
+        // Only sold when it's sure to beat cracking: without both numbers, it's kept. With
+        // "worth more cracked too", only the price is needed.
         keep = r.quantity;
+        relicHold = [price == null ? "noPrice" : "noCrack"];
         why = price == null ? `Too few ${words} ones sold lately to price it: kept to crack` : "What a crack is worth isn't known: kept to crack";
-      } else if (crack >= price) {
+      } else if (crack != null && crack >= price && !relics.crackToo) {
         keep = r.quantity;
-        why = `Worth more cracked: about ${round1(crack)}p ${aWords} crack${squad > 1 ? " in a radshare" : ""}, ${price}p sold`;
+        relicHold = ["crack"];
+        why = `Worth more cracked: about ${round1(crack)}p ${aWords} crack${radshare}, ${price}p sold`;
+      } else if (crack == null) {
+        why = `What a crack is worth isn't known: sold anyway (${RELIC_CHOICE_LABEL.crackToo})`;
+      } else if (crack >= price) {
+        why = `Worth more cracked (about ${round1(crack)}p ${aWords} crack${radshare}, ${price}p sold): sold anyway (${RELIC_CHOICE_LABEL.crackToo})`;
       } else {
-        why = `Sells for more than ${aWords} crack is worth (about ${round1(crack)}p${squad > 1 ? " in a radshare" : ""}, ${price}p sold)`;
+        why = `Sells for more than ${aWords} crack is worth (about ${round1(crack)}p${radshare}, ${price}p sold)`;
       }
     } else if (FAMILIES.some((f) => f.part.test(r.unique)) && (r.kind === "resource" || r.kind === "blueprint")) {
       const f = FAMILIES.find((x) => x.part.test(r.unique))!;
@@ -473,6 +672,21 @@ function spareRowsFresh(m: Model, index: MarketIndex | null = null, sell: SellCh
       why = !total ? "Nothing you still need to build takes it" : keep || !built ? `For ${listNeeds(need)}` : `You already hold the built part for ${listNeeds(need)}`;
     }
     keep = Math.max(0, Math.min(r.quantity, keep));
+    const loose = r.kind === "blueprint" || r.kind === "resource";
+    // The market's item, for what it says this is.
+    const tagged = (): Pick<MarketItem, "name" | "tags"> => (index && findItem(index, name, r.unique)) ?? { name, tags: [] };
+    // A part nothing known takes, because the item data doesn't say what it is for: the last copy
+    // may be the one to build with, so one more is kept than what is known needs.
+    let isNew = false;
+    if (loose && keep < r.quantity && unknown.has(r.name)) {
+      const it = tagged();
+      const type = typeOf(r, name);
+      isNew = maybeUnknown(it) && !KEYS.some((k) => k.test.test(r.name)) && BUILT_WITH.test(type) && (r.kind === "blueprint" || saysPart(it) || type !== "Resource");
+      if (isNew) {
+        why = keep ? `${why}. ${UNKNOWN_KEPT}` : UNKNOWN_KEPT;
+        keep++;
+      }
+    }
     // Shared out between rows of the same thing (the set counts every copy held).
     const waits = gearSaved.get(baseId(r.unique));
     let forSet = 0;
@@ -483,6 +697,11 @@ function spareRowsFresh(m: Model, index: MarketIndex | null = null, sell: SellCh
       why = `${why}${why ? ". " : ""}${savedLine(forSet, waits.save)}`;
     }
     const spare = r.quantity - keep;
+    let odd = false;
+    if (loose && unplaced.has(r.name)) {
+      const it = tagged();
+      odd = saysPrime(it) && (r.kind === "blueprint" || saysPart(it));
+    }
     const counted = spareEach === undefined ? price : spareEach;
     if (!why) why = spare === r.quantity ? "Nothing keeps it" : "";
     const setsOf = Math.min(spare, inSets.get(baseId(r.unique)) ?? 0);
@@ -508,6 +727,9 @@ function spareRowsFresh(m: Model, index: MarketIndex | null = null, sell: SellCh
       crack,
       inSets: setsOf,
       forSet,
+      ...(r.kind === "relic" ? { relicHold: relicHold ?? [] } : {}),
+      ...(odd ? { unplaced: true as const } : {}),
+      ...(isNew ? { unknown: true as const } : {}),
     });
   }
   return merge(out);
@@ -530,19 +752,24 @@ function merge(rows: SpareRow[]): SpareRow[] {
     had.spare += r.spare;
     had.inSets += r.inSets;
     had.forSet += r.forSet;
+    if (r.unplaced) had.unplaced = true;
+    if (r.unknown) had.unknown = true;
     had.worth = had.spareEach == null ? null : had.spareEach * had.spare;
   }
   return [...by.values()];
 }
 
-/** Relics (by base, "Axi A1") that drop a part you still need for something unbuilt, with those parts. */
+/**
+ * Relics (by base, "Axi A1") that drop a part you still need, with those parts: the rule Prime
+ * parts keeps copies by and Relics tags "need" by (partNeeded), so a Lex Prime Barrel counts while
+ * Aklex Prime still wants a second Lex Prime, not only while Lex Prime is unbuilt.
+ */
 export const relicsYouNeed = perModel(relicsYouNeedFresh, () => "");
 function relicsYouNeedFresh(m: Model): Map<string, string[]> {
   const out = new Map<string, string[]>();
-  for (const [parent, parts] of m.partsByParent) {
-    if (m.isMastered(parent) || m.owned(parent) > 0) continue;
+  for (const parts of m.partsByParent.values()) {
     for (const p of parts) {
-      if (m.partHave(p.fullName) >= p.required) continue;
+      if (!partNeeded(m, p)) continue;
       for (const s of m.sourcesByReward.get(p.fullName) ?? []) {
         const list = out.get(s.base) ?? [];
         if (!list.includes(p.fullName)) list.push(p.fullName);
@@ -551,6 +778,85 @@ function relicsYouNeedFresh(m: Model): Map<string, string[]> {
     }
   }
   return out;
+}
+
+/**
+ * A relic's group by base ("Axi A1"): vaulted, or in Varzia's or Baro's stock (both counted as
+ * vaulted: they sell it for a short while, so it stays scarce). Unknown: neither. Palladino's
+ * Requiem relics are always sold, so gettable: neither.
+ */
+function relicGroupOf(m: Model, base: string): { vaulted: boolean; resurgence: boolean; baro: boolean } {
+  const g = m.relicGroups.get(base);
+  const baro = g?.kind === "vendor" && g.seller === BARO;
+  return { vaulted: !!g && (g.vaulted || g.resurgence || baro), resurgence: !!g?.resurgence, baro };
+}
+
+/** "Citrine Prime, Steflos Prime and Corufell Prime". */
+export const listNames = (xs: string[]) => (xs.length <= 1 ? xs.join("") : `${xs.slice(0, -1).join(", ")} and ${xs.at(-1)}`);
+
+/** The newest Prime release: its items, by name, and the relics (by base) that drop their parts. */
+export interface NewestRelease {
+  /** The release date the item table gives it ("2026-09-23"); null when told by the drop tables alone. */
+  date: string | null;
+  names: string[];
+  relics: Set<string>;
+}
+
+/**
+ * The newest Prime release, from what is on the machine: the latest release date the item table
+ * gives a Prime warframe, and every Prime item released that day (the warframe and the weapons
+ * that came with it). Its relics are the ones still in the drop tables that drop a part of one of
+ * them. Relics in Varzia's stock are old releases come back: vaulted, never newest.
+ * The relic list comes from the drop tables, which MyOrbiter reads itself and which can be newer
+ * than the item table: a relic still in the drop tables that drops a reward of a Prime item the
+ * item table doesn't know at all is a release the item table doesn't know yet, and when there are
+ * such relics, they are the newest release instead. A reward of a Prime item it does know, with no
+ * part entry of its own, tells nothing.
+ */
+export const newestPrimeRelease = perModel(newestPrimeReleaseFresh, () => "");
+function newestPrimeReleaseFresh(m: Model): NewestRelease {
+  // Still in the drop tables: a trader's relic (Baro's, Palladino's) is an old one, never newest.
+  const farmable = (base: string) => m.relicGroups.get(base)?.kind === "farmable";
+  // Prime items the item table knows by name ("Kavasa Prime" from "Kavasa Prime Kubrow Collar"):
+  // a reward of one of them is an old release, even when the table has no part entry for that
+  // reward (a part without ducats, not tradable, or spelled otherwise).
+  const knownPrimes = new Set<string>();
+  for (const name of m.catalogNames) {
+    const at = name.indexOf(" Prime");
+    if (at > 0 && (name.length === at + 6 || name[at + 6] === " ")) knownPrimes.add(name.slice(0, at + 6));
+  }
+  // Prime rewards of an item the item table doesn't know at all, in relics still in the drop tables.
+  const unknown = new Set<string>();
+  const unknownNames = new Set<string>();
+  for (const g of m.relicGroups.values()) {
+    if (!farmable(g.base)) continue;
+    for (const rw of g.byRefinement.Intact?.rewards ?? []) {
+      if (!/ Prime /.test(rw.name) || m.partByName.has(rw.name)) continue;
+      const parent = rw.name.replace(/ Prime .*$/, " Prime");
+      if (knownPrimes.has(parent)) continue;
+      unknown.add(g.base);
+      unknownNames.add(parent);
+    }
+  }
+  if (unknown.size) return { date: null, names: [...unknownNames].sort(), relics: unknown };
+  const day = (item: { releaseDate?: string }) => (typeof item.releaseDate === "string" ? item.releaseDate.slice(0, 10) : "");
+  let date = "";
+  for (const item of m.catalogByUnique.values()) {
+    if (item.category === "Warframes" && / Prime$/.test(item.name) && day(item) > date) date = day(item);
+  }
+  const relics = new Set<string>();
+  const frames: string[] = [];
+  const others: string[] = [];
+  if (!date) return { date: null, names: [], relics };
+  for (const item of m.catalogByUnique.values()) {
+    if (!/ Prime$/.test(item.name) || day(item) !== date) continue;
+    const parts = m.partsByParent.get(item.uniqueName) ?? [];
+    if (!parts.length) continue;
+    (item.category === "Warframes" ? frames : others).push(item.name);
+    for (const p of parts) for (const s of m.sourcesByReward.get(p.fullName) ?? []) if (farmable(s.base)) relics.add(s.base);
+  }
+  // The warframe first, then what came with it.
+  return { date, names: [...frames.sort(), ...others.sort()], relics };
 }
 
 /** How long a pile of copies may take to sell and still count: a month of the whole market's sales. */
@@ -586,7 +892,7 @@ export interface ValueTotals {
 /**
  * What your inventory comes to on warframe.market, worked out one way for every page that shows it
  * (Inventory's figures and rows, the value chart on Stats):
- * - market: every tradable copy at the daily median, slow sellers included;
+ * - market: every tradable copy at the daily price, slow sellers included;
  * - easy (Quick-sale value): copies of what trades at least daily, kept ones too, no more of each
  *   item than the market sells in a month;
  * - spare (Spare value): the copies beyond what you keep, slow sellers too, no more of each item
