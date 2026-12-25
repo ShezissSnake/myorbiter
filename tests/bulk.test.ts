@@ -150,7 +150,7 @@ test("plan: a listing of yours under your minimum stays up while you hold it, lo
   // Priced under the minimum by its order book.
   const cheap = bulkPlan(ctx(m, [order("r0", "ser", 3, 6, 0)], { serration: [seller(6, 0)] }), rules, targets);
   assert.deepEqual(cheap.map((a) => a.type), ["skip"]);
-  assert.equal(cheap[0].type === "skip" && cheap[0].why, "Sells for 6p, under your 10p minimum: left as you listed it");
+  assert.equal(cheap[0].type === "skip" && cheap[0].why, "Its price would be 6p, under your 10p minimum: left as you listed it");
   // More listed than you hold: lowered to what you hold, never removed.
   const over = bulkPlan(ctx(m, [order("r0", "ser", 9, 6, 0)], { serration: [seller(6, 0)] }), rules, targets);
   assert.deepEqual(over.map((a) => a.type), ["update"]);
@@ -281,7 +281,7 @@ test("ducats: a set or part worth more to you as ducats isn't sold, and your lis
   const targets = sellTargets(m, rules, advice);
   const set = targets.find((t) => t.name === "Rhino Prime Set");
   assert.ok(set?.hold?.takeDown);
-  assert.match(set!.hold!.why, /145 ducats are ~72.5p to you, it sells for 60p/);
+  assert.match(set!.hold!.why, /145 ducats are ~72.5p to you, its price is 60p/);
   const plan = bulkPlan(ctx(m, [order("s1", "set", 2, 60)], {}, { advice }), rules, targets);
   const gone = plan.find((a) => a.type === "remove");
   assert.ok(gone && gone.type === "remove" && gone.order.id === "s1" && /Worth more as ducats/.test(gone.why));
@@ -353,7 +353,7 @@ test("minimums by category: a category's own replaces the global one, an empty o
   // Mods' own 20p: never listed under it, and the plan says whose minimum it was.
   const mods20 = bulkPlan(ctx(m, [], books, { minByCategory: { mods: 20 } }), rules, targets);
   assert.deepEqual(created(mods20), []);
-  assert.match(mods20[0].type === "skip" ? mods20[0].why : "", /Sells for 14p, under your 20p mod minimum/);
+  assert.match(mods20[0].type === "skip" ? mods20[0].why : "", /Its price would be 14p, under your 20p mod minimum/);
   // Another category's minimum leaves mods on the global one.
   assert.deepEqual(created(bulkPlan(ctx(m, [], books, { minByCategory: { relics: 50, prime: 50 } }), rules, targets)), ["Serration@14"]);
   // Mods' own minimum under the global one replaces it: 14p goes up under a 20p global minimum.

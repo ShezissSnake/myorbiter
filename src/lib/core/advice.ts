@@ -474,7 +474,7 @@ export function filterGaps(m: Model, plan: { relics: CrackRow[]; gaps: SetGap[] 
 export interface DucatBuy {
   name: string;
   ducats: number;
-  /** Daily median. */
+  /** Daily price. */
   price: number;
   /** Ducats per platinum at that price. */
   rate: number;
@@ -483,7 +483,7 @@ export interface DucatBuy {
 
 /**
  * Prime parts that turn platinum into ducats cheapest, for a Baro week: ducats per platinum at
- * the daily median, best first. Only parts that sell at least once a day: a median of one sale
+ * the daily price, best first. Only parts that sell at least once a day: a median of one sale
  * isn't a price you'll find again.
  */
 export function ducatBuys(m: Model, opts: { limit?: number } = {}): DucatBuy[] {

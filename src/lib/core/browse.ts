@@ -1,5 +1,5 @@
 // Everything warframe.market trades, priced: for browsing the market by category, price and how
-// often things sell, owned or not. Prices are TennoScope's daily medians of what sold; the live
+// often things sell, owned or not. Prices are TennoScope's daily prices (dailyPrice.ts); the live
 // order book (cheapest seller, best buyer) is a click away, in the buy order form.
 import { holdings, type MarketItem } from "./market";
 import type { Model } from "./model";
@@ -56,14 +56,14 @@ export interface MarketRow {
   slug: string;
   gameRef: string | null;
   category: MarketCategory;
-  /** What it sold for lately (daily median); a relic's is intact, a mod's or arcane's unranked. */
+  /** The daily price (dailyPrice.ts); a relic's is intact, a mod's or arcane's unranked. */
   price: number | null;
   /** The same for a maxed mod or arcane. */
   priceMax: number | null;
   maxRank: number | null;
   tradesPerDay: number | null;
-  /** On how many days it sold lately. */
-  saleDays: number | null;
+  /** Sells often enough to be shown under Sold weekly (sellsWeekly). */
+  weekly: boolean;
   ducats: number | null;
   /** How many you hold (sets: complete sets; relics: every refinement); null when unknown. */
   have: number | null;
@@ -89,7 +89,7 @@ export function marketRows(m: Model, items: MarketItem[]): MarketRow[] {
       priceMax: it.maxRank ? m.priceMax(it.name) : null,
       maxRank: it.maxRank,
       tradesPerDay: m.tradesPerDay(it.name),
-      saleDays: m.saleDays(it.name),
+      weekly: sellsWeekly(m, it.name),
       ducats: m.partByName.get(it.name)?.[0]?.ducats ?? null,
       // Arcanes: holdings also counts the maxed ones your copies would make, so use the copies.
       have: held == null ? null : categoryOf(it.tags) === "arcane" ? (it.gameRef ? arcaneCopies(m, it.gameRef) : 0) : held.reduce((n, h) => n + h.count, 0),
@@ -98,11 +98,46 @@ export function marketRows(m: Model, items: MarketItem[]): MarketRow[] {
   });
 }
 
-/** Sales a day that make a price believable: about one a week… */
+/** Sales a day that make a price believable: about one a week. */
 export const WEEKLY = 1 / 7;
-/** …on at least this many different days: Xiphos Set "sold" for 80,000p on three. */
-export const SALE_DAYS = 5;
-export const steady = (r: MarketRow) => (r.tradesPerDay ?? 0) >= WEEKLY && (r.saleDays ?? 0) >= SALE_DAYS;
+/** With fewer days of prices than this (Model.priceDaysAtMost), how often a thing sells is still being gathered. */
+export const WEEK_DAYS = 7;
+/** Too few days of prices to tell what sells once a week: how many there are, else null. */
+export const gathering = (m: Pick<Model, "priceDays" | "priceDaysAtMost">): number | null => (m.priceDays && (m.priceDaysAtMost ?? 0) < WEEK_DAYS ? m.priceDays : null);
+/**
+ * Whether an item sells at least once a week, over every day of prices read. While those are too few
+ * to tell, whatever sold in them does; without trade counts nothing is held back.
+ */
+export function sellsWeekly(m: Pick<Model, "priceDays" | "priceDaysAtMost" | "salesPace">, name: string): boolean {
+  if (m.priceDays === 0) return true;
+  const pace = m.salesPace(name) ?? 0;
+  // The averages are running ones: once in seven files can come out a hair under a seventh.
+  return gathering(m) != null ? pace > 0 : pace >= WEEKLY - 1e-9;
+}
+
+/**
+ * How often a row sells, for the cards and the tooltips: sold/day as everywhere, by the week when
+ * it's under one a day. TennoScope counts a relic's sales only on days with three or more of it
+ * (`from_dump_json` in its collection_prices.rs), so a low count or none doesn't say it sold rarely.
+ */
+export function paceWords(m: Pick<Model, "priceDays" | "priceDaysAtMost">, r: Pick<MarketRow, "category" | "tradesPerDay">): string {
+  const t = r.tradesPerDay;
+  if (t == null && m.priceDays === 0) return "Sales not known";
+  if (r.category === "relic" && (t ?? 0) < WEEKLY) return "Too few sales counted to tell";
+  if (t == null) return gathering(m) != null ? "None sold so far" : "No recent sales";
+  return t >= 1 ? `${Math.round(t * 10) / 10} sold/day` : t >= WEEKLY ? `~${Math.round(t * 7)} sold/week` : "Sold rarely";
+}
+
+/** What Sold weekly hides, in sentences: relics apart, as few or no counted sales don't show they didn't sell. */
+export function hiddenWords(m: Pick<Model, "priceDays" | "priceDaysAtMost">, hidden: Pick<MarketRow, "category">[]): string[] {
+  const relics = hidden.filter((r) => r.category === "relic").length;
+  const rest = hidden.length - relics;
+  const days = gathering(m);
+  const out: string[] = [];
+  if (rest) out.push(`${rest.toLocaleString("en")} more ${days != null ? `didn't sell in the ${days === 1 ? "day" : `${days} days`} of prices read so far` : `${rest === 1 ? "sells" : "sell"} less than once a week`}: ${rest === 1 ? "its price" : "their prices"} may not be real.`);
+  if (relics) out.push(`${relics.toLocaleString("en")} ${relics === 1 ? "relic" : "relics"} had too few sales counted to tell how often ${relics === 1 ? "it sells" : "they sell"}: under three of one in a day aren't counted.`);
+  return out;
+}
 
 export interface MarketFilter {
   category: MarketCategory | "all";
@@ -117,8 +152,8 @@ export interface MarketFilter {
   /** Only what you hold. */
   owned: boolean;
   /**
-   * Only what sells at least once a week, on several days (steady): a price from one or two days
-   * of sales can be a joke (Xiphos Set "sold" for 80,000p).
+   * Only what sells at least once a week (sellsWeekly): a price with next to no sales behind it can
+   * be a joke (Xiphos Set at 80,000p).
    */
   weekly?: boolean;
 }
@@ -135,7 +170,7 @@ export function filterRows(rows: MarketRow[], f: MarketFilter): MarketRow[] {
     if (f.max != null && (low == null || low > f.max)) return false;
     if (f.minTrades != null && (r.tradesPerDay ?? 0) < f.minTrades) return false;
     if (f.owned && !r.have) return false;
-    if (f.weekly && !steady(r)) return false;
+    if (f.weekly && !r.weekly) return false;
     return true;
   });
 }

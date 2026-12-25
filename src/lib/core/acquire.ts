@@ -315,7 +315,7 @@ export interface AcquireContext {
   ownedRelicsForIt: number;
   /** Primes built from other weapons (Akbronco Prime takes two Bronco Primes): the ones still short, with how many it takes and how many you hold. */
   lackingWeapons?: { name: string; need: number; have: number }[];
-  /** Plat for the parts you're missing, at the daily median, if all are priced. */
+  /** Plat for the parts you're missing, at the daily price, if all are priced. */
   buyFor: number | null;
   /** Not relic primes: the blueprint and parts you hold, and the ones still to get ("Chassis"). */
   held?: string[];

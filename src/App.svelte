@@ -1009,7 +1009,7 @@
     );
   });
 
-  // Each new sale gets the daily median of what was sold (its refinement, its rank) of the day it
+  // Each new sale gets the daily price of what was sold (its refinement, its rank) of the day it
   // sold, so Sales compares it with the market as it was then rather than as it is when you look.
   // Again once warframe.market's item list is in: an item's variants are known from it only.
   $effect(() => {

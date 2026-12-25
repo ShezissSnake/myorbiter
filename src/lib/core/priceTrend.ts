@@ -32,6 +32,20 @@ export function daysFor(points: PricePoint[], rank: number | null, subtype: stri
     .sort((a, b) => a.at - b.at);
 }
 
+/**
+ * What a price chart draws: one kind of the item, never several under one line (a fish's sizes, a
+ * part sold built and as a blueprint, a relic's refinements each sell at their own price), and which
+ * one, for its title. `subtype` null: a relic's intact one, else `first`, the item's first kind, as
+ * Orders takes it; with that unknown too, the first kind the history names. `kind` is null when the
+ * history names no kinds.
+ */
+export function chartOf(points: PricePoint[], rank: number | null, subtype: string | null, first: string | null): { days: Day[]; kind: string | null } {
+  const named = points.map((p) => p.subtype).filter((s) => s != null);
+  if (!named.length) return { days: daysFor(points, rank, null), kind: null };
+  const kind = subtype ?? (named.includes("intact") ? "intact" : (first ?? named[0]));
+  return { days: daysFor(points.filter((p) => p.subtype === kind), rank, kind), kind };
+}
+
 export interface Trend {
   /** What a sale went for over the last 7 days (weighted by how many sold each day). */
   week: number | null;
@@ -95,19 +109,23 @@ export function trendWords(t: Trend): string | null {
 
 /**
  * The price chart's title, by the rank its line is drawn for: a ranked item's history is drawn for
- * one rank (unranked when none is asked for: PriceHistory), an unranked item's for every sale.
+ * one rank (unranked when none is asked for: PriceHistory). `kind`: the one it is drawn for
+ * (chartOf), named after it.
  */
-export function historyTitle(drawnRank: number | null): string {
-  if (drawnRank === 0) return "Unranked copies sold for, last 90 days";
-  if (drawnRank != null) return `Rank ${drawnRank} sold for, last 90 days`;
-  return "Sold for, last 90 days";
+export function historyTitle(drawnRank: number | null, kind: string | null = null): string {
+  const of = kind ? ` (${kind})` : "";
+  if (drawnRank === 0) return `Unranked copies sold for, last 90 days${of}`;
+  if (drawnRank != null) return `Rank ${drawnRank} sold for, last 90 days${of}`;
+  return `Sold for, last 90 days${of}`;
 }
 
 /**
  * What the chart's place says when it has no sales to draw. `known`: the page already shows a price
- * or how often it sells (TennoScope's daily figures), so it isn't "nobody sold one".
+ * or how often it sells (TennoScope's daily figures), so it isn't "nobody sold one". `kind`: the
+ * one the chart is for (chartOf), when others of the item did sell.
  */
-export function noHistoryLine(known: boolean, drawnRank: number | null): string {
+export function noHistoryLine(known: boolean, drawnRank: number | null, kind: string | null = null): string {
+  if (kind) return `No price history for this kind (${kind}) in the last 90 days.`;
   if (!known) return "Nobody has sold one on warframe.market in 90 days.";
   if (drawnRank === 0) return "No price history for unranked copies in the last 90 days.";
   if (drawnRank != null) return "No price history for this rank.";
