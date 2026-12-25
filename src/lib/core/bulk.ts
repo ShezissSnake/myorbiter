@@ -6,7 +6,8 @@ import { decide, type DucatOptions } from "./advice";
 import { competitor, countHeld, findItem, heldFor, marketValue, overAsked, overAskedReference, type BookOrder, type FloorRule, type Me, type MarketIndex, type MarketItem, type MyOrder, hasStars, isPaused, ownFloor, referencePrice, dailyReferenceOld } from "./market";
 import { aboveCrack, allSetRows, gearSetRows, partPlaced, placedByPath, RELIC_CHOICE_LABEL, RELIC_GROUPS, relicChoicesIn, relicChoicesOf, saysPart, saysPrime, spareRows, type RelicGroupTick, type RelicHold, type SellChoices, type SpareRow } from "./spares";
 import type { Model } from "./model";
-import { ANTIVIRUS_MOD, arcaneRowFor, arcaneRows, copiesForRank, countsForListing, inventoryRows, LICH_KEEP_ALL, MOD_KEEP, modRowFor, modRows, modSpares, partRows, REQUIEM_MOD, saveForSets, savedLine, setRows, type ArcaneRow, type ModRow } from "./views";
+import { buildsNamed } from "./builds/uses";
+import { ANTIVIRUS_MOD, arcaneRowFor, arcaneRows, copiesForRank, countsForListing, inventoryRows, keptByBuilds, LICH_KEEP_ALL, MOD_KEEP, modRowFor, modRows, modSpares, partRows, REQUIEM_MOD, saveForSets, savedLine, setRows, type ArcaneRow, type ModRow } from "./views";
 import { allOn, CATEGORY_WORD, LICH_FAMILIES, minimumFor, rulesV2, SPARE_CATEGORIES, type MinByCategory, type ModFamily, type PlanRules, type ResourceFamily, type SpareCategory, type SparesRules } from "./sparesRules";
 import { baseId, gearSetParts } from "./model";
 import { readDoubt } from "./readKinds";
@@ -359,7 +360,8 @@ export function sellTargets(m: Model, rules: PlanRules, advice: DucatOptions, in
       if (r.mods.dailyOnly && (mod.tradesPerDay == null ? m.catalogByUnique.has(mod.unique) : mod.tradesPerDay < 1)) continue;
       const k = modKeepOf(r, mod);
       const spares = modSpares({ ...mod, keep: k });
-      if (!spares.length) continue;
+      const forBuilds = keptByBuilds({ ...mod, keep: k });
+      if (!spares.length && !forBuilds.length) continue;
       const best = mod.ranks[0];
       const installed = mod.ranks.reduce((n, x) => n + (x.installed ?? 0), 0);
       const lich = !!mod.keptFor;
@@ -371,16 +373,22 @@ export function sellTargets(m: Model, rules: PlanRules, advice: DucatOptions, in
           ? `${copies}: your best (R${best?.rank ?? 0}) and one to give away kept`
           : `${copies}: ${k} kept${installed ? `, ${installed} of them installed in a build` : `, your best (R${best?.rank ?? 0}) counted`}`;
       const label = fam ? (fam === "galvanized" && /^Archon /.test(mod.name) ? "Archon" : FAMILY_WORD[fam]) : null;
+      const line = { kind: "mod", cat: "mods", family: fam ?? "ordinary", name: mod.name, unique: mod.unique } as const;
+      // Every copy at a rank that the rule would let go is one a saved build uses: shown, never put
+      // up. A listing of yours for it is left as you listed it, or lowered to what the rule leaves.
+      // `why` goes to the log once its line is sent, so it names a build by its item: the title is
+      // the player's own text, and stays on the page (`hold`, a line that is never sent).
+      for (const b of forBuilds) {
+        if (spares.some((x) => x.rank === b.rank)) continue;
+        out.push({ ...line, rank: mod.maxRank != null ? b.rank : null, quantity: b.count, why: `${why}; ${b.count} more for ${buildsNamed(b.builds, false)}`, hold: { why: `Kept for ${buildsNamed(b.builds)}`, takeDown: false, lower: true }, rule: "mods.build", ruleText: "Saved build" });
+      }
       for (const x of spares) {
+        const b = forBuilds.find((y) => y.rank === x.rank);
         out.push({
-          kind: "mod",
-          cat: "mods",
-          family: fam ?? "ordinary",
-          name: mod.name,
-          unique: mod.unique,
+          ...line,
           rank: mod.maxRank != null ? x.rank : null,
           quantity: x.count,
-          why,
+          why: b ? `${why}; ${b.count} more for ${buildsNamed(b.builds, false)}` : why,
           rule: fam ? `mods.${fam}` : "mods.keep",
           ruleText: label ? `${label} ${k}` : `Keep ${k}`,
         });
@@ -1259,7 +1267,8 @@ export function unplacedListing(c: SpareContext, it: MarketItem): boolean {
  * applies (MyOrbiter can't count it): a set and the parts to build anything unbuilt, two copies of
  * each mod (five of a Requiem or Antivirus mod while lich weapons are left, every one while that
  * isn't known), copies installed in a build never, the copies of your one maxed arcane. An arcane
- * at a rank between 0 and its max has a rule only `byHand` (the listing form, an edit).
+ * at a rank between 0 and its max has a rule only `byHand` (the listing form, an edit). The copies of
+ * a mod your saved builds use are kept too, but not `byHand`: that is the player's own call.
  */
 export function provenSpare(c: SpareContext, kind: BulkKind, it: MarketItem, rank: number | null, subtype: string | null, byHand = false): ProvenSpare | null {
   const m = c.model;
@@ -1270,7 +1279,11 @@ export function provenSpare(c: SpareContext, kind: BulkKind, it: MarketItem, ran
     if (!mod) return heldRequiem(m, it) ? { spare: 0, kept: "every copy: none can still be used", short: REQUIEM_RANKED, cap: 0 } : null;
     const at = (r: { rank: number }) => it.maxRank == null || r.rank === (rank ?? 0);
     const keep = c.rules ? modKeepOf(c.rules, mod) : (mod.keep ?? MOD_KEEP);
-    const spare = modSpares({ ...mod, keep }).filter(at).reduce((n, r) => n + r.count, 0);
+    const count = (rows: { rank: number; count: number }[]) => rows.filter(at).reduce((n, r) => n + r.count, 0);
+    // By hand, and for the most a hard rule leaves up (`cap`): without the saved builds.
+    const hand = count(modSpares({ ...mod, keep, builds: undefined }));
+    const forBuilds = byHand ? [] : keptByBuilds({ ...mod, keep }).filter(at);
+    const spare = hand - count(forBuilds);
     const installed = mod.ranks.filter(at).reduce((n, r) => n + (r.installed ?? 0), 0);
     const lich = /\/Immortal\/Antivirus/.test(mod.unique) ? "Antivirus mods are kept while Coda weapons are left to master" : "Requiem mods are kept while Kuva and Tenet weapons are left to master";
     const usual = keep === MOD_KEEP;
@@ -1286,7 +1299,15 @@ export function provenSpare(c: SpareContext, kind: BulkKind, it: MarketItem, ran
         : usual ? "your best copy and one to give away are kept" : `${keep} of each are kept (Sell spares), your best counted`;
     // Installed copies: the count a listing was made from likely took them for loose ones.
     const kept = mod.keptFor ? mod.keptFor.split(":")[0].replace(/^\d+ kept/, `${keep} kept`) : installed ? `the ${installed} installed and one to give away` : usual ? "your own copy and one to give away" : `${keep} copies, your best counted`;
-    return { spare, kept, short, cap: mod.keptFor || installed ? spare : null };
+    const cap = mod.keptFor || installed ? hand : null;
+    if (forBuilds.length) {
+      // By the item alone: these words go to the log, and a build's title is the player's own text.
+      const n = count(forBuilds);
+      const builds = forBuilds.flatMap((b) => b.builds);
+      const named = buildsNamed(builds, false);
+      return { spare, kept: `${kept}, and ${n === 1 ? "the copy" : `the ${n} copies`} ${named} use${/^your saved builds /.test(named) ? "" : "s"}`, short: `${named} use${/^your saved builds /.test(named) ? "" : "s"} ${n === 1 ? "one" : n} of these; ${short}`, cap };
+    }
+    return { spare, kept, short, cap };
   }
   if (kind === "set") {
     const set = it.gameRef ? allSetRows(m, c.index).find((r) => r.unique === it.gameRef) : undefined;

@@ -27,6 +27,7 @@
   import { allSetRows, allSetSaves, damagedPartNeeds, gearSetRows, inventoryValue, needsByUnique, relicsYouNeed, spareRows } from "./lib/core/spares";
   import { baroRate, until } from "./lib/core/traders";
   import { buildModel, marketNamesOf, type Model } from "./lib/core/model";
+  import { savedBuilds, type SavedBuild } from "./lib/core/builds/uses";
   import { readKey, sameRead } from "./lib/core/sameRead";
   import { keepSame, mergeRelics, type RelicData } from "./lib/core/relicData";
   import { BUILD } from "./lib/build";
@@ -524,12 +525,15 @@
    * (a new update's): rebuilt only when the market list is read again, about once a day.
    */
   const marketNames = $derived(marketNamesOf(mkt.items));
+  // The mods your saved builds use, kept as one list until those change: a star or a note on a build rebuilds nothing.
+  let savedKept: readonly SavedBuild[] = [];
+  const savedNow = $derived.by(() => (savedKept = savedBuilds(savedKept, settings.builds)));
   // A read the model can't be built from says so (with Try again) rather than leaving the app on
   // "Reading your collection…" for good.
   const built = $derived.by((): { model: Model | null; error: string | null } => {
     if (!withTables) return { model: null, error: null };
     try {
-      return { model: buildModel(withTables, modelLive, foundry, settings.market.relicPrices, settings.game.imprints, recipes, settings.game.gear, settings.game.consumedSuits, marketNames), error: null };
+      return { model: buildModel(withTables, modelLive, foundry, settings.market.relicPrices, settings.game.imprints, recipes, settings.game.gear, settings.game.consumedSuits, marketNames, savedNow), error: null };
     } catch (e) {
       console.error("Building the collection failed:", e);
       return { model: null, error: `Building your collection failed: ${e instanceof Error ? e.message : String(e)}` };
