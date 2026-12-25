@@ -101,7 +101,8 @@ take from the Foundry recipes.
   saved, and so does a platform not known to be a PC (Settings and the market read must both say
   PC). Orders' spare count ("N spare" on its search) and the listing form's spare line are counted
   by the last check, so they read the saved choices on a PC with the row ticked too, and Home's
-  Ready to list counts from the plan's own targets (`homeSellRules`). Inventory's "can spare" and
+  Ready to list counts from the plan's own targets, every kind (`readyToList`; prime parts, mods and
+  arcanes never past their pages' Worth selling). Inventory's "can spare" and
   the other pages keep the usual ones.
 - **An unticked row's options are greyed out**, and its line says "Not sold".
 - **Stored beside the old switches.** Version 2 lives under `settings.market.spares`, and the old

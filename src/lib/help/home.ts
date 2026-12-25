@@ -92,7 +92,7 @@ const CARDS: Walkthrough = {
       lines: [
         "Spares not listed yet: the kinds ticked on Sell spares, at your minimum or over.",
         "Each kind: its copies, and their platinum, counting no more than a month's sales.",
-        "Under it: what your minimum leaves out, though worth a trade.",
+        "Under it: what your minimum leaves out, and what Sell spares keeps back.",
         "Spares better as ducats or Vosfor, or not worth a trade, aren't counted.",
       ],
       shot: {
