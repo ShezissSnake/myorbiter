@@ -5,7 +5,7 @@
   import { proxy } from "../proxy.svelte";
   import { untrack } from "svelte";
   // Your rivens, read from the game: each stat as the game shows it, how good each roll is, and
-  // what comparable rivens sell for. Below, a finder for rivens on warframe.market, and alerts for
+  // what comparable rivens sell for. A second tab finds rivens on warframe.market, with alerts for
   // the ones you want at your price.
   import type { Model } from "../core/model";
   import type { RivenWatch, Settings } from "../backend";
@@ -39,12 +39,18 @@
   import { arrive, calm, confirm, flip, leave, reveal } from "../motion";
   import Kind from "../ui/Kind.svelte";
   import Segments from "../ui/Segments.svelte";
+  import Tabs from "../ui/Tabs.svelte";
+  import Opening from "../ui/Opening.svelte";
   import RivenSoldBand from "../ui/RivenSoldBand.svelte";
   import { errorText } from "../core/errorText";
 
   // console: you play on a console or phone, where MyOrbiter can't read your rivens: the finder and
   // alerts only.
   let { model, settings = $bindable(), console = false }: { model: Model; settings: Settings; console?: boolean } = $props();
+
+  // The page's two views. On a console there are no rivens of your own to show: only the finder.
+  let tab = $state<"mine" | "find">("mine");
+  const view = $derived(console ? "find" : tab);
 
   const tables = $derived(rivenTables(model.catalogByUnique.values()));
   const mine = $derived((settings.game.rivens ?? []).map((r) => parseRiven(model, tables, r)).filter((r): r is Riven => !!r));
@@ -460,7 +466,11 @@
         of: g.v == null ? undefined : g.of,
         grade: r.grade,
         title: `${r.weapon} ${r.name} (${r.rerolls ? `${r.rerolls} cycle${r.rerolls === 1 ? "" : "s"}` : "unrolled"}): grade ${r.grade}, its stats rolled ${r.quality == null ? "?" : Math.round(r.quality * 100)}% of the way up their ranges on average. ${g.v == null ? "No price yet" : `About ${Math.round(g.v).toLocaleString("en")}p`}: ${g.how}. Click for its card`,
-        open: () => (opened = r),
+        open: () => {
+          // The card is in the list under My rivens.
+          tab = "mine";
+          opened = r;
+        },
         image: r.image,
         look: "riven",
         card: { rank: r.rank, maxRank: 8, label: `${r.kind} riven`, polarity: r.polarity ?? null },
@@ -678,14 +688,17 @@
           <span class="register">On warframe.market</span>
           {#if rp}
             <span class="plat"><input type="number" min="1" bind:value={rp.buyout} aria-label="New buyout price" /><GameIcon name="platinum" size={14} /></span>
-            <IconButton icon="check" tone="gold" label={rp.busy ? "Saving…" : "Save the new price"} disabled={rp.busy || !rp.buyout} onclick={() => savePrice(up)} />
-            <IconButton icon="close" tone="quiet" label="Cancel" onclick={() => delete reprice[up.id]} />
+            <span class="acts">
+              <IconButton icon="check" tone="gold" label={rp.busy ? "Saving…" : "Save the new price"} disabled={rp.busy || !rp.buyout} onclick={() => savePrice(up)} />
+              <IconButton icon="close" tone="quiet" label="Cancel" onclick={() => delete reprice[up.id]} />
+            </span>
             {#if rp.error}<span class="err small">{rp.error}</span>{/if}
           {:else}
             <span>{#if up.buyout != null}buyout <P v={up.buyout} />{/if}{#if up.starting < (up.buyout ?? Infinity)}<span class="dim small">{" · "}bids from {up.starting}p</span>{/if}{#if up.topBid != null}<span class="small">{" · "}top bid <b>{up.topBid}p</b></span>{/if}</span>
-            <span class="grow"></span>
-            <IconButton icon="pencil" tone="quiet" label="Change price" onclick={() => (reprice[up.id] = { buyout: up.buyout, busy: false, error: null })} />
-            <IconButton icon="stop" tone="danger quiet" label={closing[up.id] ? "Taking down…" : "Take down"} title="Take down: close the auction (it stays in your profile's closed auctions)" disabled={!!closing[up.id]} onclick={() => takeDown(up)} />
+            <span class="acts">
+              <IconButton icon="pencil" tone="quiet" label="Change price" onclick={() => (reprice[up.id] = { buyout: up.buyout, busy: false, error: null })} />
+              <button type="button" class="stamp danger" title="Take down: close the auction (it stays in your profile's closed auctions)" disabled={!!closing[up.id]} onclick={() => takeDown(up)}>{closing[up.id] ? "Taking down…" : "Take down"}</button>
+            </span>
             {#if closeError[up.id]}<span class="err small">{closeError[up.id]}</span>{/if}
           {/if}
         </div>
@@ -695,9 +708,11 @@
           <label><span class="register">Buyout</span><span class="plat"><input type="number" min="1" bind:value={f.buyout} aria-label="Buyout price" /><GameIcon name="platinum" size={14} /></span></label>
           <Chip bind:on={f.bids} label="Take bids from" title="Let buyers bid below the buyout, from a starting price" />
           {#if f.bids}<span class="plat"><input type="number" min="1" bind:value={f.starting} aria-label="Starting bid" /><GameIcon name="platinum" size={14} /></span>{/if}
-          <button class="stamp" title="Put it up as an auction on warframe.market at this buyout" disabled={f.busy || !f.buyout}>{f.busy ? "Listing…" : "Sell it"}</button>
-          <!-- Off while it's being sent: closing the form can't take the create back. -->
-          <IconButton icon="close" tone="quiet" label="Cancel" title={f.busy ? "It's being sent: wait for warframe.market's answer" : undefined} disabled={f.busy} onclick={() => delete sell[r.id]} />
+          <span class="acts">
+            <button class="stamp" title="Put it up as an auction on warframe.market at this buyout" disabled={f.busy || !f.buyout}>{f.busy ? "Listing…" : "Sell it"}</button>
+            <!-- Off while it's being sent: closing the form can't take the create back. -->
+            <IconButton icon="close" tone="quiet" label="Cancel" title={f.busy ? "It's being sent: wait for warframe.market's answer" : undefined} disabled={f.busy} onclick={() => delete sell[r.id]} />
+          </span>
           {#if sellHint(estimates[r.id] ?? null, pc, r.rank)}<span class="dim small hint">{sellHint(estimates[r.id] ?? null, pc, r.rank)}</span>{/if}
           {#if ask && pc}{@const note = sellNote(f.buyout, ask, pc, shared)}{#if note}<span class="apart small hint" role="status">{note}</span>{/if}{/if}
           <!-- searchWait is any queued riven request (it doesn't say which): the note says "may". -->
@@ -812,7 +827,7 @@
                 <span class="register">{x.label}</span>
                 <span class="rn"><b>{x.r.name}</b>{@render grade(x.r.grade)}</span>
                 <ul>{#each x.r.stats as s, i (i)}<li class:curse={!s.buff}><b>{s.display}</b> {s.label} {#if s.buff}{@render grade(s.grade)}{:else}{@render curse(s)}{/if}</li>{/each}</ul>
-                {#if estimateFor(x.r, pc?.any)}{@const e = estimateFor(x.r, pc?.any)!}<span class="small" title="MyOrbiter's estimate of what a riven like this roll is listed for at max rank (see Estimate on the cards below)"><span class="dim">Estimate</span> <b>{e.mid.toLocaleString("en")}p</b> <span class="dim">at max rank ({e.lo.toLocaleString("en")}–{e.hi.toLocaleString("en")}p)</span></span>{/if}
+                {#if estimateFor(x.r, pc?.any)}{@const e = estimateFor(x.r, pc?.any)!}<span class="small" title="MyOrbiter's estimate of what a riven like this roll is listed for at max rank (see Estimate on your rivens' cards)"><span class="dim">Estimate</span> <b>{e.mid.toLocaleString("en")}p</b> <span class="dim">at max rank ({e.lo.toLocaleString("en")}–{e.hi.toLocaleString("en")}p)</span></span>{/if}
               </div>
             {/each}
           </div>
@@ -823,6 +838,11 @@
     </section>
   {/if}
 
+  {#if !console}
+    <div class="views"><Tabs bind:value={tab} label="Rivens view" options={[{ v: "mine", label: "My rivens", title: "Your unveiled rivens, graded" }, { v: "find", label: "Find a riven", title: "Rivens for sale on warframe.market, and alerts" }]} /></div>
+  {/if}
+
+  <div hidden={view !== "mine"}>
   {#if console}
     <!-- No rivens of your own to show on a console: straight to the finder. -->
   {:else if settings.game.rivens == null}
@@ -833,7 +853,7 @@
         <li>Full mode on (Settings → TennoScope → <i>Read my inventory</i>).</li>
         <li>A read of your inventory: press <b>Sync</b> while Warframe is running.</li>
       </ol>
-      <p class="prose dim">Find a riven and alerts, below, work without any of this.</p>
+      <p class="prose dim">Find a riven and its alerts, in the other tab, work without any of this.</p>
     </section>
   {:else if !mine.length}
     <p class="dim">No unveiled rivens in your inventory.</p>
@@ -868,8 +888,10 @@
     </Browse>
   {/if}
 
-  <section class="finder">
-    <div class="hmark"><h2 class="register lead">Find a riven</h2><HelpMark part="rivens.finder" /></div>
+  </div>
+
+  <section class="finder" aria-label="Find a riven" hidden={view !== "find"}>
+    <HelpMark part="rivens.finder" corner />
     {#if !meta}
       <p class="dim small">{#if rivens.metaError && proxy.problem}{proxy.problem}{:else if rivens.metaError}Couldn't load warframe.market's riven list ({rivens.metaError}); MyOrbiter waits at least a minute before trying again, then longer after each failure in a row, up to about 10 minutes. <button class="link" onclick={() => void rivens.loadMeta(true)}>Try now</button>{:else}Loading warframe.market's riven list…{/if}</p>
     {:else}
@@ -927,12 +949,16 @@
               {#each shownAuctions.slice(0, 30) as a (a.id)}
                 {@const g = gradeAuction(meta, tables, found.weapon.slug, a)}
                 {@const fe = foundEst.get(a.id)}
+                {@const url = `https://warframe.market/auction/${encodeURIComponent(a.id)}`}
                 <tr>
                   <td class="nowrap"><b class="name-mark">{found.weapon.name} {a.name}</b></td>
                   <td>{#each a.attributes as x, i (i)}<span class="att" class:curse={!x.positive}>{x.value > 0 && x.positive ? "+" : ""}{x.value}{meta.attributes.find((m) => m.slug === x.url_name)?.unit === "percent" ? "%" : ""} {attrName(x.url_name)}{#if g}<em>{g.grades[i]}</em>{/if}</span>{/each}</td>
                   <td class="right">{#if g}{@render grade(g.grade)}{/if}</td>
                   <td class="right dim small nowrap">{rankShown(a.rank)} · {a.rerolls}</td>
-                  <td class="nowrap"><span class="st st-{a.status}">{statusLabel[a.status] ?? a.status}</span> {a.seller}</td>
+                  <td class="nowrap">
+                    <span class="st st-{a.status}">{statusLabel[a.status] ?? a.status}</span> {a.seller}
+                    <div><button type="button" class="link" aria-label="Open {found.weapon.name} {a.name} on warframe.market" title="Open this auction on warframe.market in your browser" aria-busy={links.isOpening(url)} onclick={() => openUrl(url)}><Opening {url}>Open</Opening></button></div>
+                  </td>
                   <td class="right dim small nowrap" title={fe ? foundTitle(fe.e, a.rank) : "No estimate: the weapon's listings or last week's trades aren't read yet"}>{fe ? `~${fe.e.mid.toLocaleString("en")}p` : "–"}</td>
                   <td class="right nowrap"><P v={a.price} />{#if fe?.deal?.under}<span class="tag ok deal" title={dealTitle(fe.e)}>{Math.round((1 - fe.deal.ratio) * 100)}% under</span>{/if}</td>
                 </tr>
@@ -980,6 +1006,8 @@
   .selling :global(.ib) { --ib: 34px; }
   .selling .plat { display: inline-flex; align-items: center; gap: .3rem; }
   .selling .hint { flex-basis: 100%; }
+  /* A form's or a listing's buttons wrap as one, to the right, so none is left on a line alone. */
+  .selling .acts { display: inline-flex; align-items: center; gap: .5rem; margin-left: auto; }
   .err { color: var(--oxblood); flex-basis: 100%; }
   .note { margin: var(--step) 0; padding: 1.2rem 1.4rem; border: 1px solid var(--rule); background: var(--plate); clip-path: var(--cut); }
   .riven { display: flex; flex-direction: column; border: 1px solid var(--rule); background: linear-gradient(180deg, color-mix(in srgb, var(--rarity-riven) 6%, var(--plate)), var(--plate) 45%); clip-path: var(--cut); padding: .8rem .9rem .6rem; gap: .6rem; }
@@ -1028,10 +1056,8 @@
   .g-S { color: var(--gold); }
   .g-Ap, .g-A, .g-Am { color: var(--verdigris); }
   .g-Cp, .g-C, .g-Cm, .g-F { color: var(--oxblood); }
-  .finder { margin-top: var(--course); }
-  .finder h2 { margin: 0 0 .8rem; }
-  .finder .hmark { margin: 0 0 .8rem; }
-  .finder .hmark > h2 { margin: 0; }
+  .views { margin: .2rem 0 var(--step); }
+  .finder { position: relative; padding-top: 30px; }
   /* Four even columns, so the second row lines up under the first. */
   .form { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: .5rem; align-items: center; }
   .form > input, .form > select { width: 100%; min-height: 36px; }
@@ -1058,6 +1084,10 @@
   .results td { padding: var(--row-pad) .5rem; border-bottom: 1px solid var(--rule); vertical-align: middle; }
   .right { text-align: right; }
   .nowrap { white-space: nowrap; }
+  /* Less room (the smallest windows): names wrap and the "under" mark goes below its price, so the table fits. */
+  :global(html[data-room~="lt950"]) .results :is(th, td) { padding-left: .3rem; padding-right: .3rem; }
+  :global(html[data-room~="lt950"]) .results .nowrap { white-space: normal; }
+  :global(html[data-room~="lt950"]) .results .deal { display: table; margin: .2rem 0 0 auto; white-space: nowrap; }
   .att { display: inline-flex; gap: .25rem; align-items: baseline; margin-right: .7rem; font-size: .8rem; color: var(--verdigris); white-space: nowrap; }
   .att.curse { color: var(--oxblood); }
   .att em { font-style: normal; font-family: var(--face-register); font-size: .72rem; color: var(--platinum-deep); }
