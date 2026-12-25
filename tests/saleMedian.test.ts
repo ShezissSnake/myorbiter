@@ -92,10 +92,54 @@ test("older sales: a kept median that was the intact relic's or the maxed copy's
   assert.equal(saleMarket(m, index, sale("Condition Overload", 5, 70, { median: 75, medianRank: 0 })), null, "marked for another rank");
   assert.equal(saleMarket(m, index, sale("Condition Overload", 0, 9, { median: 7 })), 7);
   assert.equal(saleMarket(m, index, sale("Example Prime Barrel", null, 9, { median: 8 })), 8);
-  assert.equal(saleMarket(m, index, sale("Axi A1 Relic", null, 20, { median: 18, subtype: "radiant" })), 18);
+  assert.equal(saleMarket(m, index, sale("Axi A1 Relic", null, 20, { median: 18, subtype: "radiant", medianSubtype: "radiant" })), 18);
+  assert.equal(saleMarket(m, index, sale("Axi A1 Relic", null, 20, { median: 18, subtype: "radiant" })), null, "nothing says it is the radiant one's");
   // None kept: today's.
   assert.equal(saleMarket(m, index, sale("Example Prime Barrel", null, 9)), 11);
   assert.equal(saleMarket(m, index, sale("Condition Overload", 5, 58)), 60);
+});
+
+test("a veiled riven reads alike with or without its variant logged: one daily price, the cheaper variant's", () => {
+  const riven = (name: string, more: Partial<Sale>) => sale(`${name} Riven Mod (Veiled)`, null, 30, more);
+  const logged: Partial<Sale>[] = [{}, { subtype: "unrevealed" }, { subtype: "revealed" }];
+  for (const idx of [index, none]) {
+    assert.deepEqual(logged.map((x) => saleMedian(m, idx, riven("Rifle", x))), [30, 30, 30]);
+    assert.deepEqual(logged.map((x) => saleMarket(m, idx, keepMedian(m, idx, riven("Rifle", x)))), [30, 30, 30]);
+    assert.deepEqual(logged.map((x) => saleMarket(m, idx, riven("Rifle", { ...x, median: 28 }))), [28, 28, 28], "one an older version kept");
+    // With no price it is the same dash, for the same reason.
+    assert.deepEqual(logged.map((x) => saleMedian(m, idx, riven("Zaw", x))), [null, null, null]);
+    for (const x of logged) assert.equal(noMedianWhy(m, idx, riven("Zaw", x)), "No daily price known for it.");
+  }
+});
+
+test("a median an older version filled in for another refinement or variant isn't shown", () => {
+  // What the version before refinements were kept did with every sale of the last two days that had none.
+  const olderFill = (s: Sale): Sale => (s.median != null ? s : { ...s, median: m.price(s.item)! });
+  const readBack = (s: Sale) => salesOf(JSON.parse(JSON.stringify([s])))[0];
+  const there = (s: Sale) => readBack(olderFill(readBack(keepMedian(m, index, s))));
+  for (const [name, subtype, filled] of [["Axi A1 Relic", "flawless", 5], ["Serration", "atragraph", 3], ["Example Receiver", "crafted", 5]] as const) {
+    const back = there(sale(name, null, 9, { subtype }));
+    assert.equal(back.median, filled, "the older version filled it in");
+    for (const idx of [index, none]) assert.equal(saleMarket(m, idx, back), null, `${name} ${subtype}`);
+    assert.match(noMedianWhy(m, index, back), /older version kept with it may be another (refinement|variant)'s/);
+  }
+  // One this version kept is left alone there, and shown here as it was kept.
+  const radiant = there(sale("Axi A1 Relic", null, 18, { subtype: "radiant" }));
+  assert.deepEqual([radiant.median, radiant.medianSubtype], [20, "radiant"]);
+  assert.equal(saleMarket(m, index, radiant), 20);
+  assert.equal(saleMarket(m, index, { ...radiant, subtype: "flawless" }), null, "kept for another refinement");
+  // An intact relic's and a first variant's are what an older version kept too.
+  assert.equal(saleMarket(m, index, sale("Axi A1 Relic", null, 5, { subtype: "intact", median: 6 })), 6);
+  assert.equal(saleMarket(m, index, sale("Serration", 0, 5, { subtype: "regular", median: 4 })), 4);
+  // Before warframe.market's list is in, which variant is the first isn't known.
+  assert.equal(saleMarket(m, none, sale("Serration", 0, 5, { subtype: "regular", median: 4 })), null);
+});
+
+test("the refinement a median is for is read back whole, and goes with a damaged median", () => {
+  const kept = sale("Axi A1 Relic", null, 20, { subtype: "radiant", median: 20, medianSubtype: "radiant" });
+  assert.deepEqual(salesOf([kept]), [kept]);
+  for (const bad of [5, null, {}, ""]) assert.equal("medianSubtype" in salesOf([{ ...kept, medianSubtype: bad }])[0], false);
+  assert.equal("medianSubtype" in salesOf([{ ...kept, median: "20" }])[0], false, "nothing left for it to speak of");
 });
 
 test("a new sale's median is kept with the rank it is for", () => {
@@ -223,7 +267,7 @@ test("the saved log keeps the refinement and drops a damaged one; a filled-in ra
 });
 
 test("the export has the refinement, and leaves out a median that wasn't for what was sold", () => {
-  const sales = [sale("Axi A1 Relic", null, 20, { median: 5 }), sale("Axi A1 Relic", null, 20, { at: NOW + 1000, median: 18, subtype: "radiant" })];
+  const sales = [sale("Axi A1 Relic", null, 20, { median: 5 }), sale("Axi A1 Relic", null, 20, { at: NOW + 1000, median: 18, subtype: "radiant", medianSubtype: "radiant" })];
   const rows = salesCsv(sales, (s) => (s.median != null && saleMarket(m, index, s) === s.median ? s.median : null)).trim().split("\n");
   assert.match(rows[0], /,median_then,source,variant$/);
   assert.match(rows[1], /,20,20,,by hand,$/);

@@ -431,7 +431,7 @@ export const EXTRA_MASTERABLE: CatalogItem[] = [
  * The Railjack's Plexus. The game lists it (with its XP) once you have one, but with no count: being
  * listed at all means you have one, on every page that asks what you own.
  */
-const PLEXUS = "/Lotus/Types/Game/CrewShip/RailJack/DefaultHarness";
+export const PLEXUS = "/Lotus/Types/Game/CrewShip/RailJack/DefaultHarness";
 /** Held as something else: the game gives the Mote Amp as a built training amp. */
 const HELD_AS: Record<string, string> = { [MOTE]: MOTE_HELD_AS };
 /** The Plexus is mastered at rank 30: 200 a rank, so 1,000 × 30² affinity. */
