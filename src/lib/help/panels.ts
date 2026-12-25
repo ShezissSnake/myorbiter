@@ -45,7 +45,7 @@ const WATCHING: Walkthrough = {
     {
       title: "What needs you",
       lines: [
-        "Fissures your fissure alerts match, and listings for more copies than you hold.",
+        "Fissures your fissure alerts match, and listings for more than you can deliver.",
         "Alerts and invasions paying something you need for gear you haven't mastered.",
         "Or something rare: Forma, an Orokin Catalyst or Reactor, an Exilus Adapter, Nitain.",
         "Each shows where; alerts the time left, invasions the side. Unread ones are said so.",

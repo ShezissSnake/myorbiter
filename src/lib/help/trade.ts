@@ -381,7 +381,7 @@ const SELL: Walkthrough = {
       title: "Selling on warframe.market",
       lines: [
         "Price each: the cheapest seller in game, raised to your minimum and floors; else blank.",
-        "Asks in game, daily price, copies you can spare; warns when it can't tell.",
+        "Asks in game, daily price, copies to spare (used Prismas never); warns if unsure.",
         "Listed already? Add to it at its price; another sets all its copies.",
         "Sending checks again: its minimum, and what's spare, less copies your other listings already offer.",
       ],

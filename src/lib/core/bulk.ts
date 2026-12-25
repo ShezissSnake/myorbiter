@@ -11,6 +11,7 @@ import { ANTIVIRUS_MOD, arcaneRowFor, arcaneRows, copiesForRank, countsForListin
 import { allOn, CATEGORY_WORD, LICH_FAMILIES, minimumFor, rulesV2, SPARE_CATEGORIES, type MinByCategory, type ModFamily, type PlanRules, type ResourceFamily, type SpareCategory, type SparesRules } from "./sparesRules";
 import { baseId, gearSetParts } from "./model";
 import { readDoubt } from "./readKinds";
+import { usedOf } from "./usedCopy";
 import { packValues, spareArcanes, vosforWorth } from "./vosfor";
 import { legendaryArcaneShort, LEGENDARY_ARCANE_MR, RIVEN_MR, rivenShort, SAME_ITEM_LIMIT } from "./tradeRules";
 
@@ -1099,6 +1100,9 @@ export function bulkPlan(c: BulkContext, rules: PlanRules, targets: SellTarget[]
       leaveUnread(kind, it, o, unread, where);
       continue;
     }
+    // A weapon traded whole, still held but used: told on Orders, not taken for sold here.
+    const gear = usedOf(c.model, it);
+    if (gear?.used && o.quantity <= gear.held) continue;
     const held = heldFor(c.model, it, o);
     // null: MyOrbiter can't count it (a set it doesn't know the parts of, a renamed mod): leave it.
     if (held == null) continue;
