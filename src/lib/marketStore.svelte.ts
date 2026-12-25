@@ -1919,9 +1919,12 @@ class MarketStore {
 
   /**
    * Show all hidden, pressed on Orders: as one change you asked for (so the timer waits for it),
-   * saying how far it got. Returns how many warframe.market took.
+   * saying how far it got. Returns how many warframe.market took. At a start whose saved settings
+   * couldn't be read, it shows none unless `goAhead`: the player was told so and went ahead
+   * (unreadListingWords).
    */
-  async showHidden(orders: MyOrder[], step?: (done: number, total: number) => void): Promise<number> {
+  async showHidden(orders: MyOrder[], step?: (done: number, total: number) => void, goAhead = false): Promise<number> {
+    if (this.unreadHolds(goAhead)) return 0;
     let shown = 0;
     const turn = this.platformTurn;
     await this.guard("Showing hidden listings", async () => {
@@ -1940,6 +1943,17 @@ class MarketStore {
       await this.refresh().catch(() => {});
     });
     return shown;
+  }
+
+  /**
+   * At a start whose saved settings couldn't be read, a press that shows several hidden listings does
+   * nothing before the player goes ahead. Orders asks first; the log says so if a page didn't.
+   */
+  private unreadHolds(goAhead: boolean): boolean {
+    const notRead = settingsNotRead();
+    if (!notRead || goAhead) return false;
+    this.note(`Hidden listings not shown: ${unreadListingWords(notRead, true)}`, "warn");
+    return true;
   }
 
   /** Kept to tell at the next show-again press: entries leaving the memory because their listing is no longer as the press hid it. */
@@ -2035,12 +2049,13 @@ class MarketStore {
    * shown or removed meanwhile is dropped from the memory, not shown. One a whisper's last-copy
    * rule still holds is let go and stays hidden until that rule's wait is over (setShown). Null
    * when nothing ran (another change of yours or a repricing pass is running, the rules or the
-   * account aren't known yet).
+   * account aren't known yet), or, at a start whose saved settings couldn't be read, without
+   * `goAhead` (as showHidden).
    */
-  async showHiddenUnder(step?: (done: number, total: number) => void): Promise<{ shown: MyOrder[]; stayed: { o: MyOrder; why: string }[]; left: LeftUnder[] } | null> {
+  async showHiddenUnder(step?: (done: number, total: number) => void, goAhead = false): Promise<{ shown: MyOrder[]; stayed: { o: MyOrder; why: string }[]; left: LeftUnder[] } | null> {
     const s = this.rules;
     const whose = this.whose;
-    if (this.busy || !s || !whose) return null;
+    if (this.busy || !s || !whose || this.unreadHolds(goAhead)) return null;
     const shown: MyOrder[] = [];
     const stayed: { o: MyOrder; why: string }[] = [];
     let left: LeftUnder[] = [];
@@ -2088,8 +2103,12 @@ class MarketStore {
     return { shown, stayed, left };
   }
 
-  /** True when warframe.market took the change. */
-  async update(o: MyOrder, change: { platinum?: number; quantity?: number; visible?: boolean }): Promise<boolean> {
+  /**
+   * True when warframe.market took the change. At a start whose saved settings couldn't be read, a new
+   * price, more copies or a listing shown again isn't sent unless `goAhead`: the player was told so and
+   * went ahead (unreadListingWords). Hiding one, or listing fewer, goes as ever.
+   */
+  async update(o: MyOrder, change: { platinum?: number; quantity?: number; visible?: boolean }, goAhead = false): Promise<boolean> {
     const blocked = this.orderBlock(o);
     if (blocked) {
       this.error = blocked;
@@ -2100,6 +2119,11 @@ class MarketStore {
     // More copies, or shown again: the keep rules first (your own change, so an old read doesn't stop it).
     const it = this.item(o.itemId);
     const raising = offersMore(o, change);
+    const notRead = settingsNotRead();
+    if (notRead && !goAhead && (raising || (change.platinum != null && change.platinum !== o.platinum))) {
+      this.error = unreadListingWords(notRead);
+      return false;
+    }
     let why = "";
     // A new price, typed on Orders: never under the item's minimum, as the listing form.
     const cheap = it && this.rules && change.platinum != null && change.platinum !== o.platinum ? minimumRefusal(change.platinum, minimumForItem(this.rules, this.model, it)) : null;

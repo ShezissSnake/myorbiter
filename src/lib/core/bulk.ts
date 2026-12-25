@@ -29,9 +29,20 @@ export function unreadRepriceWords(how: "unreadable" | "damaged"): string {
   return `MyOrbiter couldn't read your saved settings at this start, so the lowest prices and the listings left alone saved in them aren't known: Reprice goes by what is set now, and can lower listings you meant to hold. ${how === "unreadable" ? "A restart tries to read them again, but may not bring them back." : "Nothing is read back from the damaged file: set them again before you reprice."}`;
 }
 
-/** The same start, said by the listing form before it sends. */
-export function unreadListingWords(how: "unreadable" | "damaged"): string {
-  return `MyOrbiter couldn't read your saved settings at this start, so the never-sell list, copies to keep, lowest prices and saved builds in them aren't known: this may be something you meant to keep, or a price under your lowest. ${how === "unreadable" ? "A restart tries to read them again, but may not bring them back." : "Nothing is read back from the damaged file: set them again before you sell."}`;
+/**
+ * The same start, said by the listing form before it sends, and by Orders before a price or quantity
+ * typed in a row is sent or a hidden listing is shown (`many`: several at once).
+ */
+export function unreadListingWords(how: "unreadable" | "damaged", many = false): string {
+  return `MyOrbiter couldn't read your saved settings at this start, so the never-sell list, copies to keep, lowest prices and saved builds in them aren't known: ${many ? "among these may be something you meant to keep" : "this may be something you meant to keep"}, or a price under your lowest. ${how === "unreadable" ? "A restart tries to read them again, but may not bring them back." : "Nothing is read back from the damaged file: set them again before you sell."}`;
+}
+
+/**
+ * The same start, said before a riven auction is put up or its price changed. No saved rule is checked
+ * for an auction at any start, so the words say that, and don't send the player to set them again for it.
+ */
+export function unreadAuctionWords(how: "unreadable" | "damaged"): string {
+  return `MyOrbiter couldn't read your saved settings at this start, so what you had set in them isn't known. MyOrbiter never checks a riven auction against the never-sell list or the lowest prices: check the riven and its price yourself. ${how === "unreadable" ? "A restart tries to read them again, but may not bring them back." : "Nothing is read back from the damaged file."}`;
 }
 
 /**

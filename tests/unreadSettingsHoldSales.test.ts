@@ -1,7 +1,8 @@
 // What is sent to warframe.market at a start whose saved settings couldn't be read (a damaged file
 // moved aside, or a file that can't be read at all): the never-sell list, the copies to keep, the
 // lowest prices and the saved builds then count as none. Apply automatically sends nothing, and
-// Sell spares, Reprice and the listing form send nothing until the player, told so, goes ahead. A start with readable settings,
+// Sell spares, Reprice, the listing form, a price typed on Orders, hidden listings shown and riven
+// auctions send nothing until the player, told so, goes ahead. A start with readable settings,
 // or with none yet, sends as ever. The app's side is a stand-in `invoke` and every warframe.market
 // call is replaced: the settings are made up, and nothing reaches the disk or the network.
 //
@@ -33,6 +34,7 @@ let file: unknown = null;
 const backend = await import("../src/lib/backend");
 const { market, loadSettings } = backend;
 const { mkt } = await import("../src/lib/marketStore.svelte");
+const { rivens } = await import("../src/lib/rivenStore.svelte");
 const { buildModel } = await import("../src/lib/core/model");
 const bulk = await import("../src/lib/core/bulk");
 const { saveTroubleWords } = await import("../src/lib/core/gettingIn");
@@ -70,7 +72,15 @@ beforeEach(() => {
     writes.push(`create ${c.itemId} ${c.quantity}x${c.platinum}`);
     return { ...listed(c.platinum), id: "new", quantity: c.quantity };
   }) as never;
-  market.update = (async (id: string, c: { platinum?: number }) => void writes.push(`update ${id} ${c.platinum}`)) as never;
+  market.update = (async (id: string, c: { platinum?: number; quantity?: number; visible?: boolean }) => {
+    writes.push(c.visible != null ? `${c.visible ? "show" : "hide"} ${id}` : c.platinum != null ? `update ${id} ${c.platinum}` : `quantity ${id} ${c.quantity}`);
+    mine = mine.map((o) => (o.id === id ? { ...o, ...c } : o));
+  }) as never;
+  market.myAuctions = async () => [];
+  market.createAuction = (async (a: { buyout_price: number }) => void writes.push(`auction ${a.buyout_price}`)) as never;
+  market.updateAuction = (async (id: string, c: { buyout_price: number }) => void writes.push(`auction ${id} ${c.buyout_price}`)) as never;
+  market.closeAuction = (async (id: string) => void writes.push(`close ${id}`)) as never;
+  Object.assign(rivens as unknown as object, { mine: [], mineAt: null, mineSentAt: null, unchecked: false, sending: [], notFound: [], mineAsked: null });
   market.remove = (async (id: string) => void writes.push(`remove ${id}`)) as never;
   Object.assign(mkt, { items: [], orders: [], books: {}, log: [], op: null, pass: null, error: null, bulk: null, applying: null, draft: null, draftError: null, model: null, rules: null, advice: null, fullMode: null });
   // Each case is a start of its own: said once in each.
@@ -132,6 +142,32 @@ async function form(s: MarketSettings, goAhead?: boolean, up: MyOrder[] = []) {
   await mkt.submitDraft(goAhead);
   return writes.splice(0);
 }
+/** Orders with one listing up, as warframe.market has it. */
+function orders(s: MarketSettings, o: Partial<MyOrder> = {}) {
+  mine = [{ ...listed(25), ...o }];
+  mkt.items = [item];
+  mkt.orders = mine.map((x) => ({ ...x }));
+  mkt.rules = s;
+  mkt.model = spares();
+  mkt.error = null;
+  return mkt.orders[0];
+}
+/** Every press that shows hidden listings: the two over the table, and a row's own switch. */
+const SHOWS: [string, (s: MarketSettings, goAhead?: boolean) => Promise<unknown>][] = [
+  ["Make hidden listings visible", (s, goAhead) => (orders(s, { visible: false }), mkt.showHidden(mkt.orders, undefined, goAhead))],
+  [
+    "show those hidden under a price",
+    async (s, goAhead) => {
+      orders(s);
+      await mkt.hideUnderPrice(30);
+      assert.deepEqual(writes.splice(0), ["hide a"], "hiding never waits for an answer");
+      return mkt.showHiddenUnder(undefined, goAhead);
+    },
+  ],
+  ["the row's switch", (s, goAhead) => mkt.update(orders(s, { visible: false }), { visible: true }, goAhead)],
+];
+const riven = { type: "riven", weapon_url_name: "braton", name: "visi-critatis", attributes: [], re_rolls: 0, mastery_level: 8, mod_rank: 0, polarity: "madurai" } as never;
+const auction = { id: "x", weapon: "braton", name: "visi-critatis", starting: 100, buyout: 100, minRep: 0, note: "", private: false, visible: true, closed: false } as never;
 const said = () => mkt.log.map((l) => l.text);
 
 async function sendsLikeEver(t: TestContext, answer: unknown) {
@@ -145,6 +181,15 @@ async function sendsLikeEver(t: TestContext, answer: unknown) {
   assert.deepEqual(sent, ["update a 20"]);
   assert.equal(pass?.unread, undefined);
   assert.deepEqual(await form(s.market), ["create alpha 1x20"]);
+  assert.equal(await mkt.update(orders(s.market), { platinum: 20 }), true, mkt.error ?? "");
+  assert.deepEqual(writes.splice(0), ["update a 20"]);
+  for (const [name, show] of SHOWS) {
+    await show(s.market);
+    assert.deepEqual(writes.splice(0), ["show a"], name);
+  }
+  await rivens.sell(riven, 100, 100);
+  await rivens.reprice(auction, 90);
+  assert.deepEqual(writes.splice(0), ["auction 100", "auction x 90"]);
 }
 
 async function held(t: TestContext, answer: unknown) {
@@ -192,6 +237,45 @@ async function held(t: TestContext, answer: unknown) {
     assert.deepEqual(await form(s.market, false, [listed(25)]), []);
     assert.equal(mkt.draftError, words);
     assert.deepEqual(await form(s.market, true, [listed(25)]), ["update a 20"]);
+  });
+
+  await t.test("a price or more copies typed on Orders send nothing before the player goes ahead, and say why", async () => {
+    for (const [change, sent] of [[{ platinum: 20 }, "update a 20"], [{ quantity: 2 }, "quantity a 2"]] as const) {
+      assert.equal(await mkt.update(orders(s.market), change), false);
+      assert.deepEqual(writes, []);
+      assert.equal(mkt.error, bulk.unreadListingWords(backend.settingsNotRead()!));
+      assert.equal(await mkt.update(orders(s.market), change, true), true, mkt.error ?? "");
+      assert.deepEqual(writes.splice(0), [sent]);
+    }
+  });
+
+  await t.test("what lists less goes as ever: fewer copies, a listing hidden, an auction taken down", async () => {
+    assert.equal(await mkt.update(orders(s.market, { quantity: 3 }), { quantity: 1 }), true);
+    assert.equal(await mkt.update(orders(s.market), { visible: false }), true);
+    await rivens.close(auction);
+    assert.deepEqual(writes, ["quantity a 1", "hide a", "close x"]);
+  });
+
+  await t.test("no press shows a hidden listing before the player goes ahead", async () => {
+    for (const [name, show] of SHOWS) {
+      await show(s.market);
+      assert.deepEqual(writes, [], name);
+      await show(s.market, true);
+      assert.deepEqual(writes.splice(0), ["show a"], name);
+    }
+  });
+
+  await t.test("a riven auction isn't put up or repriced before the player goes ahead", async () => {
+    let reads = 0;
+    market.myAuctions = async () => (reads++, []);
+    const words = { message: bulk.unreadAuctionWords(backend.settingsNotRead()!) };
+    await assert.rejects(rivens.sell(riven, 100, 100), words);
+    await assert.rejects(rivens.reprice(auction, 90), words);
+    assert.deepEqual(writes, []);
+    assert.equal(reads, 0);
+    await rivens.sell(riven, 100, 100, "", 0, [], {}, true);
+    await rivens.reprice(auction, 90, true);
+    assert.deepEqual(writes, ["auction 100", "auction x 90"]);
   });
 }
 
@@ -251,6 +335,29 @@ test("Reprice's and the listing form's words: what isn't known, and what brings 
       }
     }
   }
+});
+
+test("a riven auction's words claim no saved rule was lost for it, and say what a restart does", () => {
+  for (const how of ["unreadable", "damaged"] as const) {
+    const w = bulk.unreadAuctionWords(how);
+    assert.match(w, /^MyOrbiter couldn't read your saved settings at this start/);
+    assert.match(w, /never checks a riven auction against the never-sell list or the lowest prices/);
+  }
+  assert.match(bulk.unreadAuctionWords("unreadable"), /A restart tries to read them again, but may not bring them back\.$/);
+  assert.match(bulk.unreadAuctionWords("damaged"), /Nothing is read back from the damaged file\.$/);
+  assert.match(bulk.unreadListingWords("damaged", true), /among these may be something you meant to keep, or a price under your lowest\./);
+});
+
+test("both pages with riven auctions ask before a send, and only the answer goes ahead", () => {
+  const orders = readFileSync("src/lib/tabs/Orders.svelte", "utf8");
+  assert.match(orders, /f\.ask = !!settingsNotRead\(\) && !goAhead;\s*if \(f\.ask\) return;[\s\S]*?await rivens\.reprice\(a, buyout, goAhead\);/);
+  assert.equal(orders.match(/saveAuctionPrice\(a, true\)/g)?.length, 1);
+  const page = readFileSync("src/lib/tabs/Rivens.svelte", "utf8");
+  assert.match(page, /if \(settingsNotRead\(\) && !goAhead\) \{\s*f\.error = null;\s*f\.ask = true;\s*return;\s*\}[\s\S]*?await rivens\.sell\([^;]*, goAhead\);/);
+  assert.match(page, /f\.ask = !!settingsNotRead\(\) && !goAhead;\s*if \(f\.ask\) return;[\s\S]*?await rivens\.reprice\(a, buyout, goAhead\);/);
+  assert.equal(page.match(/list\(r, true\)/g)?.length, 1);
+  assert.equal(page.match(/savePrice\(up, true\)/g)?.length, 1);
+  assert.equal(page.match(/<SendAnyway words=\{unreadAuctionWords\(notRead\)\}/g)?.length, 2);
 });
 
 test("Apply automatically's words while it is held and switched off don't read as if it were on", () => {
