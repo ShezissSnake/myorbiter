@@ -48,6 +48,8 @@
   let { model, sell, platPerDucat = 0, squad = 1, gear = null, keepGear = $bindable([]) }: { model: Model; sell: SellChoices; platPerDucat?: number; squad?: number; gear?: GearCopy[] | null; keepGear?: string[] } = $props();
   /** Full mode is off and nothing was read: the empty texts say so instead of "press Sync". */
   const offFull = $derived(fullModeOff(mkt.fullMode, noInventoryRead(model)));
+  /** Nothing read: the figures aren't known, so each is a dash, not 0. */
+  const nothingRead = $derived(noInventoryRead(model));
   /** Why there is nothing to show, and the one step (core/emptyWhy.ts); null once an inventory was read. */
   const emptyWhy = $derived(nextStep.why("inventory", model));
   // Gear you no longer need and can't trade (core/notNeeded.ts), shown above the list when asked.
@@ -333,11 +335,11 @@
       />
     {/snippet}
     {#snippet band()}
-      <Stat label="Spare value" tone="gold" note="Beyond what you keep, no more of each than the market sells in a month" title={`Spare value: every copy beyond what you keep, ${filtered ? "of what the filters show" : "of every kind"}, at the daily price (what things sold for, or what sellers ask when few sold), no more of each item than the market sells in a month (slow sellers count only that; unranked arcanes as their share of a maxed one).${spareSplit ? ` By kind: ${spareSplit}.` : ""} Worth selling, on Prime parts, Mods and Arcanes, is the narrower figure: it leaves out what's better as ducats or Vosfor, what isn't worth a trade and mods that don't sell daily.`}><PTick v={value.spare} /></Stat>
-      <Stat label="Spare copies" note={`Of ${spareItems.size.toLocaleString("en")} items, beyond what you keep`} title="Every copy you hold beyond what you keep: what your unbuilt items take, your best copy and one to give away of each mod (five of each Requiem or Antivirus mod while a lich weapon is left to master; installed copies count as kept), one maxed arcane, one of each Captura scene"><Count value={spareCopies} /></Stat>
-      <Stat label="Sell daily" note="Items with copies to spare that trade every day on warframe.market: where to start" title="Items you have copies to spare of that trade at least once a day on warframe.market (their daily statistics): the ones that sell quickly"><Count value={sellDaily} /></Stat>
-      <Stat extra label="Quick-sale value" note="Everything you hold of what trades daily, kept copies too, no more of each than the market sells in a month"><PTick v={value.easy} /></Stat>
-      <Stat extra label="Market value" tone="dim" note="Every copy at the daily price, slow sellers included" title={`Every copy you hold at its daily price, slow sellers included. ${DAILY_PRICE}`}><PTick v={value.market} /></Stat>
+      <Stat label="Spare value" tone="gold" note="Beyond what you keep, no more of each than the market sells in a month" title={`Spare value: every copy beyond what you keep, ${filtered ? "of what the filters show" : "of every kind"}, at the daily price (what things sold for, or what sellers ask when few sold), no more of each item than the market sells in a month (slow sellers count only that; unranked arcanes as their share of a maxed one).${spareSplit ? ` By kind: ${spareSplit}.` : ""} Worth selling, on Prime parts, Mods and Arcanes, is the narrower figure: it leaves out what's better as ducats or Vosfor, what isn't worth a trade and mods that don't sell daily.`}>{#if nothingRead}–{:else}<PTick v={value.spare} />{/if}</Stat>
+      <Stat label="Spare copies" note={nothingRead ? "No inventory read yet" : `Of ${spareItems.size.toLocaleString("en")} items, beyond what you keep`} title="Every copy you hold beyond what you keep: what your unbuilt items take, your best copy and one to give away of each mod (five of each Requiem or Antivirus mod while a lich weapon is left to master; installed copies count as kept), one maxed arcane, one of each Captura scene">{#if nothingRead}–{:else}<Count value={spareCopies} />{/if}</Stat>
+      <Stat label="Sell daily" note="Items with copies to spare that trade every day on warframe.market: where to start" title="Items you have copies to spare of that trade at least once a day on warframe.market (their daily statistics): the ones that sell quickly">{#if nothingRead}–{:else}<Count value={sellDaily} />{/if}</Stat>
+      <Stat extra label="Quick-sale value" note="Everything you hold of what trades daily, kept copies too, no more of each than the market sells in a month">{#if nothingRead}–{:else}<PTick v={value.easy} />{/if}</Stat>
+      <Stat extra label="Market value" tone="dim" note="Every copy at the daily price, slow sellers included" title={`Every copy you hold at its daily price, slow sellers included. ${DAILY_PRICE}`}>{#if nothingRead}–{:else}<PTick v={value.market} />{/if}</Stat>
     {/snippet}
   </PageHead>
 
