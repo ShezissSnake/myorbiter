@@ -100,6 +100,9 @@ export interface FissureRule {
  */
 export const missionName = (m: string) => (m === "Extermination" ? "Exterminate" : m);
 
+/** Whether a fissure's mission is `m`, an alert's or a choice's, by its name or by what it was called before it had one. */
+export const isMission = (f: Fissure, m: string) => missionName(m) === missionName(f.missionType) || !!f.missionWords?.includes(m);
+
 export const planetOf = (node: string) => node.match(/\(([^)]+)\)\s*$/)?.[1] ?? "";
 
 const PROXIMA = " Proxima";
@@ -131,7 +134,7 @@ const kindOf = (f: Fissure): FissureKind => (f.isStorm ? "storm" : f.isHard ? "s
 
 export function ruleMatches(r: FissureRule, f: Fissure): boolean {
   if (r.tiers.length && !r.tiers.includes(f.tier)) return false;
-  if (r.missions.length && !r.missions.some((m) => missionName(m) === missionName(f.missionType))) return false;
+  if (r.missions.length && !r.missions.some((m) => isMission(f, m))) return false;
   // A Proxima place asks for its Void Storms by itself; the kinds are for the other places.
   if (f.isStorm && r.planets.some((p) => planetName(p) === placeOf(f))) return true;
   const kind = kindOf(f);

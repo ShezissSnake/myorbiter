@@ -161,6 +161,8 @@ export interface Fissure {
   id: string;
   node: string;
   missionType: string;
+  /** What the mission was called before it had its name ("Convoy defense", now "Convoy"): alerts and choices may be saved under it (`isMission`, timers.ts). */
+  missionWords?: string[];
   enemy: string;
   tier: string; // Lith | Meso | Neo | Axi | Requiem | Omnia
   tierNum: number;
