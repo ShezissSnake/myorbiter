@@ -13,7 +13,7 @@
   import type { Model } from "../../core/model";
   import { bonusElement, ELEMENT_LABEL, missing, type Build, type MissingLine, type MissingReport } from "../../core/builds";
   import type { Loadout, LoadoutPick, WeaponRiven } from "../../core/builds/suggest";
-  import { basedOnLine, buildCount, buildStatus, capacityWords, extrasWords, heldWord, readyBuild } from "../../core/buildsPage";
+  import { basedOnLine, buildCount, buildStatus, buildTitle, capacityWords, extrasWords, heldWord, readyBuild } from "../../core/buildsPage";
   import { buildNeeds, buyable, costTip, lineName, needText, toGet } from "../../core/buildNeeds";
   import { ageLine, BASIS_WORD, emptySlots, rankCost, type Wallet, haveAllWord, helminthShow, noteShown, rivenShort, shardSlots, sourceName, tierWord, withItLines, TIER_TIP, UNSURE_TIP, type Shown, type WithItLine } from "../../core/buildsPage";
   import { familyOfTag } from "./tags";
@@ -109,7 +109,7 @@
   });
   const site = $derived(typeof b.source === "object" ? b.source : null);
   // MyOrbiter's suggestion: the source line says whose it is; the title says which variant.
-  const title = $derived(b.source === "orbiter" && !shown.saved ? (variantLabel ?? "Suggested build") : b.source === "orbiter" ? (b.title?.replace(/^(?:MyO|o)rbiter's suggestion \((.*)\)$/, "$1") ?? "MyOrbiter's suggestion") : (b.title ?? (b.source === "mine" ? "Your build" : site ? `${site.site} build` : "Pasted build")));
+  const title = $derived(b.source === "orbiter" && !shown.saved ? (variantLabel ?? "Suggested build") : buildTitle(b));
   // MyOrbiter's live suggestion with a copy saved: the star is the copy's.
   const fav = $derived(!!(b.favourite || shown.copy?.favourite));
   // Capacity: how full, and how far over when it doesn't fit.
@@ -127,7 +127,7 @@
 </script>
 
 {#snippet foldButton(k: keyof typeof open, label: string, what: string)}
-  <button type="button" class="link fold" data-fold={k} aria-expanded={open[k]} title={open[k] ? "Fold it away" : what} onclick={() => (open[k] = !open[k])}><span class="chev" class:open={open[k]} aria-hidden="true">›</span><span>{label}</span></button>
+  <button type="button" class="link fold" data-fold={k} data-card={k === "extras" && !open.extras ? "withit" : undefined} aria-expanded={open[k]} title={open[k] ? "Fold it away" : what} onclick={() => (open[k] = !open[k])}><span class="chev" class:open={open[k]} aria-hidden="true">›</span><span>{label}</span></button>
 {/snippet}
 
 {#snippet line(l: MissingLine)}
@@ -152,6 +152,7 @@
       <span class="src" class:myorbiter={b.source === "orbiter"} title={b.source === "orbiter" ? "MyOrbiter's own starting point, from the mods you hold (an aura or stance to get is marked not owned): not a player's build" : site ? `From ${site.site}` : b.source === "mine" ? "A build you made" : "A build you pasted"}>{sourceName(b.source)}</span>
       <h3 class="name-mark">{title}</h3>
       <span class="meta">
+        <span class="intier" title={t.unsure ? UNSURE_TIP : TIER_TIP[t.tier]}><span class="tmark t-{t.unsure ? 'unsure' : t.tier}" aria-hidden="true"><i></i><i></i><i></i></span>{tierWord(t)}</span>
         <!-- One the player made says Yours above already. -->
         {#if shown.saved && b.source !== "mine"}<span class="tag good" title="Saved in your builds">Yours</span>{/if}
         {#if shown.copy}<span class="tag ok" title="A copy of it as it is now is in your builds ({shown.copy.favourite ? 'starred' : 'saved'}): this one goes on changing with your mods">Saved</span>{/if}
@@ -174,7 +175,7 @@
       {/if}
     </div>
     <div class="acts">
-      <button type="button" class="star" class:on={fav} aria-pressed={fav} title={fav ? "A favourite: shown first. Click to unstar" : shown.saved ? "Star it: favourites come first" : "Star it: saves it to your builds, first in its tier"} onclick={onfav}><span class="glyph" aria-hidden="true" use:pop={{ on: fav, of: b.id }}>{fav ? "★" : "☆"}</span></button>
+      <button type="button" class="star" class:on={fav} aria-pressed={fav} title={fav ? "A favourite: shown first. Click to unstar" : shown.saved ? "Star it: favourites come first" : "Star it: saves it to your builds, first of the item's builds"} onclick={onfav}><span class="glyph" aria-hidden="true" use:pop={{ on: fav, of: b.id }}>{fav ? "★" : "☆"}</span></button>
       {#if onsave}<button type="button" title="Save a copy to your builds, to keep it and change it" onclick={onsave}>Save</button>{/if}
       <button type="button" title={shown.saved && b.source !== "orbiter" ? "Change its mods, arcanes, shards and Helminth" : "Change a copy of it: saved as yours"} onclick={onedit}><Icon name="pencil" size={12} /> {shown.saved && b.source !== "orbiter" ? "Edit" : "Edit a copy"}</button>
       {#if ondelete}<button type="button" class="del" title="Delete it from your builds (you get a few seconds to undo)" onclick={ondelete}><Icon name="trash" size={12} /></button>{/if}
@@ -323,6 +324,8 @@
   .src.myorbiter::before { content: "◆ "; color: var(--sec); }
   .who h3 { margin: 0; font-size: 1.15rem; line-height: 1; }
   .meta { display: flex; flex-wrap: wrap; align-items: center; gap: .2rem .9rem; font-size: .78rem; color: var(--platinum-deep); }
+  /* The build's tier, as on its tab: rising bars and the word. */
+  .intier { display: inline-flex; align-items: center; gap: .4rem; color: var(--platinum-dim); }
   .out { display: inline-flex; align-items: center; gap: .25rem; font-size: .78rem; }
   .acts { display: flex; align-items: center; gap: .35rem; flex: none; }
   .acts button { padding: .32rem .6rem; font-size: 11px; display: inline-flex; align-items: center; gap: .3rem; }
