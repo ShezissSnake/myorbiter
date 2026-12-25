@@ -1,0 +1,205 @@
+// What is sent to warframe.market at a start whose saved settings couldn't be read (a damaged file
+// moved aside, or a file that can't be read at all): the never-sell list, the copies to keep, the
+// lowest prices and the saved builds then count as none. Apply automatically sends nothing, and
+// Sell spares sends nothing until the player, told so, goes ahead. A start with readable settings,
+// or with none yet, sends as ever. The app's side is a stand-in `invoke` and every warframe.market
+// call is replaced: the settings are made up, and nothing reaches the disk or the network.
+//
+// The tests run in this order on purpose: backend.ts keeps "couldn't be read" for the rest of the
+// start, so the file that can't be read comes last.
+import "./support/runes";
+import { test, beforeEach, type TestContext } from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import type { MarketSettings } from "../src/lib/backend";
+import type { MarketItem, MyOrder } from "../src/lib/core/market";
+
+globalThis.fetch = (() => {
+  throw new Error("test: no network");
+}) as never;
+/** What load_settings answers; an Error is thrown. */
+let file: unknown = null;
+(globalThis as { window?: unknown }).window = {
+  addEventListener: () => {},
+  removeEventListener: () => {},
+  __TAURI_INTERNALS__: {
+    invoke: async (cmd: string) => {
+      if (cmd !== "load_settings") return null;
+      if (file instanceof Error) throw file;
+      return file;
+    },
+  },
+};
+const backend = await import("../src/lib/backend");
+const { market, loadSettings } = backend;
+const { mkt } = await import("../src/lib/marketStore.svelte");
+const { buildModel } = await import("../src/lib/core/model");
+const bulk = await import("../src/lib/core/bulk");
+
+const item: MarketItem = { id: "alpha", slug: "example_alpha", gameRef: "/Example/Mods/Alpha", name: "Example Alpha", maxRank: 5, subtypes: null, tags: ["mod"] };
+const me = { id: "me", ingameName: "ExamplePlayer", platform: "pc", crossplay: true };
+const spares = (count = 5) =>
+  buildModel({
+    observed_at: Math.floor(Date.now() / 1000) - 60,
+    inventory: [
+      { item_id: item.gameRef, name: item.name, category: "mod", quantity: count, mastered: false, image_name: null, rank: null, max_rank: null },
+      { item_id: "/Example/Weapon", name: "Example Rifle", category: "weapon", quantity: 1, mastered: true, image_name: null, rank: null, max_rank: null },
+    ],
+    catalog: [
+      { uniqueName: item.gameRef, name: item.name, category: "Mods", maxRank: 5 },
+      { uniqueName: "/Example/Weapon", name: "Example Rifle", category: "Primary", masterable: true },
+    ],
+    relics: [],
+    prices: { prices: { [item.name]: 20 }, trade_rate: { [item.name]: [5, 0, ""] } },
+  } as never);
+const listed = (platinum: number): MyOrder => ({ id: "a", itemId: "alpha", type: "sell", platinum, quantity: 1, rank: 0, subtype: null, visible: true, updatedAt: null });
+const seller = (i: number) => ({ id: `b${i}`, type: "sell", platinum: 20, quantity: 1, rank: 0, subtype: null, visible: true, user: { id: `u${i}`, ingameName: `Tenno_${i}`, status: "ingame", platform: "pc", crossplay: true } });
+
+/** Every write to the stand-in warframe.market, in order. */
+let writes: string[] = [];
+let mine: MyOrder[] = [];
+beforeEach(() => {
+  writes = [];
+  mine = [];
+  market.items = async () => [item];
+  market.myOrders = async () => mine.map((o) => ({ ...o }));
+  market.book = (async () => [0, 1, 2].map(seller)) as never;
+  market.create = (async (c: { itemId: string; platinum: number; quantity: number }) => {
+    writes.push(`create ${c.itemId} ${c.quantity}x${c.platinum}`);
+    return { ...listed(c.platinum), id: "new", quantity: c.quantity };
+  }) as never;
+  market.update = (async (id: string, c: { platinum?: number }) => void writes.push(`update ${id} ${c.platinum}`)) as never;
+  market.remove = (async (id: string) => void writes.push(`remove ${id}`)) as never;
+  Object.assign(mkt, { items: [], orders: [], books: {}, log: [], op: null, pass: null, error: null, bulk: null, applying: null, draft: null, draftError: null, model: null, rules: null, advice: null, fullMode: null });
+  // Each case is a start of its own: said once in each.
+  (mkt as unknown as { unreadTold: boolean }).unreadTold = false;
+  mkt.account = { linked: true, backing: "keyring", profile: me, error: null } as never;
+});
+
+/** Loads the settings as this start's app answers; the tries for an unreadable file run out on the mocked clock. */
+async function load(t: TestContext, answer: unknown) {
+  file = answer;
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const loading = loadSettings();
+  for (let i = 0; i < 5; i++) {
+    for (let k = 0; k < 30; k++) await Promise.resolve();
+    t.mock.timers.tick(1000);
+  }
+  const s = await loading;
+  t.mock.timers.reset();
+  return s;
+}
+
+const NEVER = { market: { minPrice: 1, floors: { "alpha|0|": 35 }, spares: { version: 2, neverSell: [{ id: "alpha", name: "Example Alpha" }] } } };
+const readable = (settings: unknown = NEVER) => ({ settings, page: 1, fresh: false });
+const DAMAGED = { settings: null, page: 1, fresh: false, movedAside: "settings.json.broken-1793814960" };
+const UNREADABLE = new Error("couldn't read settings.json: Permission denied (os error 13)");
+
+/** One pass on the timer with Apply automatically switched on, over a listing priced above the market. */
+async function timed(s: MarketSettings) {
+  s.auto = true;
+  mine = [listed(25)];
+  mkt.rules = s;
+  await mkt.reprice(spares(), s, s.auto, true);
+  return writes.splice(0);
+}
+const plan = async (s: Awaited<ReturnType<typeof loadSettings>>) => {
+  mine = [];
+  mkt.orders = [];
+  mkt.rules = s.market;
+  assert.equal(await mkt.planBulk(spares(), s.market, s.advice), true, mkt.error ?? "");
+};
+/** The listing form, opened on the item, 1 copy at 20p, and pressed. */
+async function form(s: MarketSettings) {
+  mine = [];
+  mkt.orders = [];
+  mkt.rules = s;
+  mkt.model = spares();
+  await mkt.startListing(spares(), item.name, { quantity: 1 });
+  mkt.draft!.platinum = 20;
+  await mkt.submitDraft();
+  return writes.splice(0);
+}
+const said = () => mkt.log.map((l) => l.text);
+
+async function sendsLikeEver(t: TestContext, answer: unknown) {
+  const s = await load(t, answer);
+  await plan(s);
+  const r = await mkt.applyBulk(spares(), s.market, s.advice);
+  assert.equal(r?.outcome, "done");
+  assert.deepEqual(writes.splice(0), ["create alpha 3x20"]);
+  assert.deepEqual(await timed(s.market), ["update a 20"]);
+}
+
+async function held(t: TestContext, answer: unknown) {
+  const s = await load(t, answer);
+  assert.equal(s.market.auto, false, "Apply automatically starts off");
+  assert.deepEqual(s.market.spares.neverSell, [], "the never-sell list isn't known");
+  assert.deepEqual(s.market.floors, {});
+
+  await t.test("Apply automatically, switched on since, sends nothing and says why once", async () => {
+    assert.deepEqual(await timed(s.market), []);
+    mkt.books = {};
+    assert.deepEqual(await timed(s.market), []);
+    assert.equal(said().filter((x) => /^Apply automatically sends nothing until MyOrbiter starts with settings it can read/.test(x)).length, 1, said().join(" / "));
+  });
+
+  await t.test("Sell spares sends nothing before the player goes ahead, then sends the plan", async () => {
+    await plan(s);
+    const shown = mkt.bulk;
+    const r = await mkt.applyBulk(spares(), s.market, s.advice);
+    assert.deepEqual(writes, [], "nothing sent");
+    assert.deepEqual(r, { sent: 0, failed: 0, outcome: "unread" });
+    assert.equal(mkt.bulk, shown, "the plan stays up");
+    assert.equal((await mkt.applyBulk(spares(), s.market, s.advice, true))?.outcome, "done");
+    assert.deepEqual(writes, ["create alpha 3x20"]);
+  });
+
+  await t.test("the listing form still lists what the player presses", async () => {
+    assert.deepEqual(await form(s.market), ["create alpha 1x20"]);
+  });
+}
+
+test("a start with readable settings goes by them: the never-sell item is in no plan and not listed by the form", async (t) => {
+  const s = await load(t, readable());
+  assert.equal(backend.settingsNotRead(), null);
+  await plan(s);
+  await mkt.applyBulk(spares(), s.market, s.advice);
+  assert.deepEqual(writes, []);
+  assert.deepEqual(await form(s.market), []);
+});
+
+test("readable settings with nothing held back, and a new install, send as ever", async (t) => {
+  await t.test("readable", (u) => sendsLikeEver(u, readable({ market: { minPrice: 10 } })));
+  await t.test("no file yet", (u) => sendsLikeEver(u, { settings: null, page: 1, fresh: true }));
+});
+
+test("a damaged file, moved aside", (t) => held(t, DAMAGED));
+
+test("a damaged file whose new name isn't known", (t) => held(t, { settings: null, page: 1, fresh: false }));
+
+test("the start after a damaged file sends as ever, its banner dismissed or not", async (t) => {
+  await t.test("not dismissed", (u) => sendsLikeEver(u, readable({ movedAside: DAMAGED.movedAside, market: { minPrice: 10 } })));
+  await t.test("dismissed", (u) => sendsLikeEver(u, readable({ movedAside: null, market: { minPrice: 10 } })));
+});
+
+test("Sell spares' words: what isn't known, and what brings it back in each case", () => {
+  for (const how of ["unreadable", "damaged"] as const) {
+    const w = bulk.unreadRulesWords(how);
+    for (const x of ["never-sell list", "copies to keep", "lowest prices", "listings left alone", "saved builds"]) assert.ok(w.includes(x), `${how}: ${x}`);
+    assert.match(w, /couldn't read your saved settings/);
+  }
+  assert.match(bulk.unreadRulesWords("unreadable"), /Restart MyOrbiter to read them again/);
+  assert.doesNotMatch(bulk.unreadRulesWords("damaged"), /Restart/, "a restart doesn't bring a damaged file back");
+  assert.match(bulk.unreadRulesWords("damaged"), /set them again/);
+});
+
+test("Sell spares' page shows those words, and Apply asks before it sends", () => {
+  const page = readFileSync("src/lib/tabs/Spares.svelte", "utf8");
+  assert.match(page, /const notRead = settingsNotRead\(\);/);
+  assert.match(page, /\{#if notRead\}<p class="small warn" role="note">\{unreadRulesWords\(notRead\)\}<\/p>\{\/if\}/);
+  assert.match(page, /onclick=\{\(\) => \(notRead \? \(asking = true\) : apply\(\)\)\}/);
+  assert.match(page, /mkt\.applyBulk\(model, settings, advice, goAhead\)/);
+});
+
+test("a file that can't be read", (t) => held(t, UNREADABLE));
