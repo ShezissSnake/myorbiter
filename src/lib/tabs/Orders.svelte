@@ -350,6 +350,14 @@
     mkt.editing.delete(o.id);
   }
   /**
+   * The quantity typed in a row no longer answers its listing, and never will again, whatever count
+   * the listing comes to. The number stays only to tell whether the listing has what was asked.
+   */
+  function letGo(id: string) {
+    const e = edits[id];
+    if (e?.quantityOf != null) edits[id] = { quantity: e.quantity, platinum: e.platinum };
+  }
+  /**
    * Full mode before the first inventory read: a change that offers more copies (shown again, a
    * quantity raised) goes as asked, as the listing form's does, so the row asks first with the
    * form's warning (a line under it, like "Sold?"), and nothing is sent until the answer. So does
@@ -395,19 +403,29 @@
     if (askUnchecked?.id === o.id) askUnchecked = null;
     // Refused (or warframe.market turned MyOrbiter away): what you typed stays, to save again.
     let yes = sure;
-    await rowAct(o.id, { working: "Saving…", done: "Saved", fail: "Couldn't save" }, async () => {
+    // A number let go before this press isn't part of it: the box shows the listing's own.
+    if (edits[o.id] && typedQuantity(edits[o.id], o.quantity) == null) edits[o.id] = { platinum: edits[o.id].platinum };
+    const words = { working: "Saving…", done: "Saved", fail: "Couldn't save" };
+    await rowAct(o.id, words, async () => {
       // The listing as it is now, Try again's included, read again first when the last change may
       // have gone through. A quantity typed for another count is dropped (typedQuantity): nothing
       // else typed, nothing is sent.
       const read = await rowNow(o);
       if (!read) return false;
-      const { now, lost, dropped } = read;
-      if (now && dropped) throw new Error(`Nothing sent: the last change may have gone through, and the listing has changed since (${now.quantity} at ${now.platinum}p now). Type the quantity again if it should still change`);
+      const { now, lost } = read;
       const change = now && changeOf(now);
+      const typed = edits[o.id];
+      // The number typed was let go, and the listing has another one.
+      const missed = !!now && typed?.quantity != null && change?.quantity == null && Number(typed.quantity) !== now.quantity;
+      if (missed && lost) {
+        edits[o.id] = { platinum: typed.platinum };
+        throw new Error(`Nothing sent: the last change may have gone through, and the listing has ${now.quantity} at ${now.platinum}p now. Type the quantity again if it should still change`);
+      }
       if (!change) {
         revert(o);
         return lost === "went" ? undefined : null;
       }
+      words.done = missed ? "Price saved" : "Saved";
       const over = overHeld(now);
       if (over) throw new Error(over);
       if (!yes && askAgain(now, change, false)) return null;
@@ -445,16 +463,18 @@
   /**
    * The listing of a row as it is now, before its action sends anything (Try again included): read
    * again first when the last change may have gone through (mkt.listingNow); false when it couldn't
-   * be. That change may be up with copies sold since, the count the same as before it: a higher
-   * quantity still typed then answers neither, and goes whichever action found it (`dropped`).
+   * be. Whichever action settles that change, a quantity typed for another count is let go; so is a
+   * higher one when the change may be up with copies sold since, the count the same as before it.
    */
   async function rowNow(o: MyOrder) {
     const read = await mkt.listingNow(o);
     if (!read) return false;
-    const typed = read.lost === "unclear" && read.now ? changeOf(read.now)?.quantity : undefined;
-    const dropped = typed != null && typed > read.now!.quantity;
-    if (dropped) edits[o.id] = { platinum: edits[o.id]?.platinum };
-    return { ...read, dropped };
+    const { now, lost } = read;
+    if (now && lost) {
+      const typed = changeOf(now)?.quantity;
+      if (typedQuantity(edits[o.id], now.quantity) == null || (lost === "unclear" && typed != null && typed > now.quantity)) letGo(o.id);
+    }
+    return read;
   }
   /** A Sold button can't be pressed: the row works, or an earlier Sold there may have gone through and the listing is still to be read again. */
   const soldOff = (id: string) => rowBusy.busy(id) || rowWork.checking(id);
@@ -527,7 +547,7 @@
       if (!read) return false;
       const { now, lost } = read;
       if (now && now.quantity > n) return mkt.update(now, { quantity: n });
-      return lost === "went" ? undefined : null;
+      return lost === "went" && now?.quantity === n ? undefined : null;
     });
   }
 
@@ -723,12 +743,14 @@
     }
   }
   // A row whose only change was a quantity dropped as stale (the listing's quantity changed under
-  // it) no longer holds the repricer back.
+  // it) no longer holds the repricer back; and the number is let go for good, so it doesn't come
+  // back as unsaved when the listing has the old count again.
   $effect(() => {
     const byId = new Map(mkt.orders.map((o) => [o.id, o]));
     for (const id of Object.keys(edits)) {
       const o = byId.get(id);
       if (o && !changeOf(o)) untrack(() => mkt.editing.delete(id));
+      if (o && edits[id].quantity != null && typedQuantity(edits[id], o.quantity) == null) letGo(id);
     }
   });
   // Edits that never got saved don't hold the repricer back once the page is gone.

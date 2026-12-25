@@ -37,6 +37,7 @@ const harness = `<script module lang="ts">
   export { mount, unmount } from "svelte";
 </script>
 <script lang="ts">
+  import { untrack } from "svelte";
   import { settingsNotRead } from "${src("backend")}";
   import { unreadListingWords } from "${src("core/bulk")}";
   import { KEEP_UNCHECKED_WARNING, keepUnchecked, offersMore, raiseLine } from "${src("core/listGuard")}";
@@ -58,10 +59,11 @@ ${piece("  const rowBusy = rowWork.jobs;", "  /** A Sold button can't be pressed
 ${piece("  let shownNow = $state<", "  /** A switch that went back")}
 ${piece("  function lowerTo(o: MyOrder", "  // The buttons above the table.")}
 ${piece("  function overHeld(o: MyOrder)", "  function editKey(")}
+${piece("  // A row whose only change was a quantity dropped", "  // Edits that never got saved")}
 </script>
 {#each mkt.orders as o (o.id)}
   <p>[{o.quantity} at {o.platinum}p, typed {typedQuantity(edits[o.id], o.quantity) ?? "none"}]</p>
-  {#each [4, 6, 7] as n (n)}<button type="button" onclick={() => edit(o, "quantity", String(n))}>Type {n}</button>{/each}
+  {#each [2, 3, 4, 6, 7] as n (n)}<button type="button" onclick={() => edit(o, "quantity", String(n))}>Type {n}</button>{/each}
   <button type="button" onclick={() => edit(o, "platinum", "30")}>Type 30p</button>
   <button type="button" onclick={() => save(o)}>Save</button>
   <button type="button" onclick={() => setVisible(o, true)}>Show</button>
@@ -281,7 +283,7 @@ rowTest("7 typed over 5, the answer lost, 2 sold since: at 5 again, Try again se
   r.site.change({ quantity: 5 });
   await r.press("Try again");
   assert.deepEqual(sentCounts(r), [7]);
-  assert.match(r.text(), /Nothing sent: .*may have gone through.*changed since \(5 at 25p now\)/);
+  assert.match(r.text(), /Nothing sent: .*may have gone through.*has 5 at 25p now/);
   assert.match(r.text(), /typed none/);
   // Pressed again, there is nothing left of it to send; typed again, it goes.
   await r.press("Try again");
@@ -425,4 +427,111 @@ rowTest("Show answered for 2 copies, and the read before it finds 7: it asks aga
   assert.deepEqual(r.site.sent, [{ quantity: 7 }], "nothing shown yet");
   await r.press("Show it anyway");
   assert.deepEqual(r.site.sent, [{ quantity: 7 }, { visible: true }]);
+});
+
+// ------------------------------------------------------------------ another number typed since, or an old one left
+
+const NOT_SENT = (n: number) => new RegExp(`failed: Nothing sent: .*the listing has ${n} at 25p now\\. Type the quantity again`);
+for (const [first, then, sold, listed] of [[4, 3, 0, 4], [7, 6, 0, 7], [7, 4, 1, 6]] as const)
+  for (const button of ["Save", "Try again"] as const)
+    rowTest(`${first} typed, the answer lost but it is up${sold ? `, ${sold} sold since` : ""}, then ${then} typed and ${button}: not called Saved with ${listed} listed`, [5], async (r) => {
+      r.site.update = "answer lost";
+      await r.press(`Type ${first}`);
+      await r.press("Save");
+      r.site.update = "taken";
+      if (sold) r.site.change({ quantity: first - sold });
+      await r.press(`Type ${then}`);
+      await r.press(button);
+      assert.deepEqual(sentCounts(r), [first]);
+      assert.match(r.text(), NOT_SENT(listed));
+      assert.match(r.text(), /typed none/);
+      // Typed again over the count the row shows now, it goes.
+      await r.press(`Type ${then}`);
+      await r.press("Save");
+      assert.deepEqual(sentCounts(r), [first, then]);
+      assert.match(r.text(), /done: Saved/);
+    });
+
+rowTest("4 taken but the read after it failed, then 3 typed and Save: not called Saved with 4 listed", [5], async (r) => {
+  r.site.readFails = true;
+  await r.press("Type 4");
+  await r.press("Save");
+  r.site.readFails = false;
+  await r.press("Type 3");
+  await r.press("Save");
+  assert.deepEqual(sentCounts(r), [4]);
+  assert.match(r.text(), NOT_SENT(4));
+});
+
+rowTest("4 typed, the answer lost, 3 typed, then the routine read finds 4: Try again isn't called Saved", [5], async (r) => {
+  r.site.update = "answer lost";
+  await r.press("Type 4");
+  await r.press("Save");
+  r.site.update = "taken";
+  await r.press("Type 3");
+  await r.read();
+  await r.press("Try again");
+  assert.deepEqual(sentCounts(r), [4]);
+  assert.match(r.text(), NOT_SENT(4));
+});
+
+rowTest('2 typed, the answer lost but it is up, then "List 3 instead": not called Listed 3 with 2 listed', [5], async (r) => {
+  r.site.update = "answer lost";
+  await r.press("Type 2");
+  await r.press("Save");
+  r.site.update = "taken";
+  await r.press("List 3 instead");
+  assert.deepEqual(sentCounts(r), [2]);
+  assert.equal(r.here().quantity, 2);
+  assert.doesNotMatch(r.text(), /done:/);
+});
+
+rowTest("Show, the answer lost, 4 typed and 2 sold on the site: Save isn't called Saved with 3 listed", [5, { visible: false }], async (r) => {
+  r.site.update = "answer lost";
+  await r.press("Show");
+  r.site.update = "taken";
+  await r.press("Type 4");
+  r.site.change({ quantity: 3 });
+  await r.press("Save");
+  assert.equal(r.site.sent.length, 1);
+  assert.match(r.text(), NOT_SENT(3));
+});
+
+rowTest("4 and 30p typed, refused, a trade leaves 2: Try again says only the price was saved", [5], async (r) => {
+  r.site.update = "refused";
+  await r.press("Type 4");
+  await r.press("Type 30p");
+  await r.press("Save");
+  r.site.update = "taken";
+  await r.trade(3);
+  await r.press("Try again");
+  assert.match(r.text(), /done: Price saved/);
+});
+
+rowTest("7 typed over a hidden 5, the answer lost but it is up, Show, then a trade sells 2: the 7 doesn't come back at 5", [5, { visible: false }], async (r) => {
+  r.site.update = "answer lost";
+  await r.press("Type 7");
+  await r.press("Save");
+  r.site.update = "taken";
+  await r.press("Show");
+  assert.equal(r.here().quantity, 7);
+  await r.trade(2);
+  assert.match(r.text(), /\[5 at 25p, typed none\]/);
+  await r.press("Save");
+  assert.deepEqual(r.site.sent, [{ quantity: 7 }, { visible: true }]);
+});
+
+rowTest("7 typed over 5, refused, a trade leaves 3 and the listing is back at 5: the 7 doesn't come back", [5], async (r) => {
+  r.site.update = "refused";
+  await r.press("Type 7");
+  await r.press("Save");
+  r.site.update = "taken";
+  await r.trade(2);
+  assert.match(r.text(), /\[3 at 25p, typed none\]/);
+  r.site.change({ quantity: 5 });
+  await r.read();
+  assert.match(r.text(), /\[5 at 25p, typed none\]/);
+  await r.press("Try again");
+  await r.press("Save");
+  assert.deepEqual(sentCounts(r), [7]);
 });
