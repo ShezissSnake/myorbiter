@@ -15,7 +15,7 @@ path beside each.
 | The game's memory, read only | your login session goes to Digital Extremes, for your inventory; the rest stays on your PC | only in Full mode, which is off until you choose it |
 | Pictures of the game's screen (the monitor it's on, its own window, or whole monitors, by system: below), captured and read on your PC | the pictures stay on your PC; the item names on them are priced on warframe.market | in TennoScope's Overlay mode (what the first start's "Not now" picks) and Full mode, during void fissure missions |
 | Running programs' names; on Linux, the memory maps of Chromium-based apps while the game is closed | stays on your PC | while TennoScope watches for the game, to find it and its launcher |
-| The game's log (`EE.log`) | a trade that sold one of your listings marks it sold on warframe.market (off unless you turn it on); each player you traded with in the last 24 hours, whatever the trade, gets +rep there, a review in your name, unless they aren't on it or already have a review from you (off unless you turn it on, whether or not sales are marked); the names of players you trade with or who whisper you are looked up there, and appear in your Discord notifications if you set them up; the rest stays on your PC | while MyOrbiter runs, on PC |
+| The game's log (`EE.log`) | a trade that sold one of your listings marks it sold on warframe.market (off unless you turn it on); each player you traded with in the last 24 hours, whatever the trade, gets +rep there, a review in your name, unless they aren't on it or already have a review from you (off unless you turn it on, whether or not sales are marked); the names of players you trade with or a private chat opens with in game are looked up there, and appear in your Discord notifications if you set them up; the rest stays on your PC | while MyOrbiter runs, on PC |
 | Order books, prices, the live feed of new orders; signed in: your profile, orders, auctions, chats, status and your changes | warframe.market | while MyOrbiter runs (below) |
 | Item data, drop tables, world state, pictures | WFCD (`api.warframestat.us`, `drops.warframestat.us`, `cdn.warframestat.us`, `raw.githubusercontent.com`), Digital Extremes, relics.run, warframe.market | at start, on timers, and as pages need them (below) |
 | Builds | Nox's Frame | when you open an item or a build on Builds (on unless you turn it off) |
@@ -148,7 +148,7 @@ MyOrbiter's own log with your home folder written `~`; your user name stays in i
 outside your home is named after you (`/run/media/<your name>/Games`).
 
 What is kept: every trade (partner, items, platinum) in your trade history, up to 2000; the names of
-players who whispered you, up to 300; and the sale and whisper notifications, with names, in the
+players a private chat opened with in game, up to 300; and the sale and private chat notifications, with names, in the
 notification history and in MyOrbiter's own log. When you're signed in to warframe.market and
 marking sales automatically is on (it is off unless you turn it on), a trade from the last 30
 minutes that sold one of your listings goes into your sales log, the listing is marked sold on
@@ -158,8 +158,8 @@ with in the last 24 hours gets +rep, once per player, whatever the trade was (a 
 swap or a gift), whether marking sales is on or not; a player who isn't on warframe.market, or who
 already has a +rep or a negative review from you there, gets none. A +rep is a positive review,
 with your +rep message, posted on the other player's warframe.market profile in your name. The
-names of players you trade with, and of a player who whispers you (with whisper notifications on),
-are looked up on warframe.market to show their reputation.
+names of players you trade with, and of a player a private chat opens with in game, whoever wrote
+first (with that notification on), are looked up on warframe.market to show their reputation.
 
 MyOrbiter reads `EE.cfg` beside the log and keeps only the display mode (`Graphics.WindowMode`): at
 start, every 5 minutes, and when you change the log's path (not on console).
@@ -207,7 +207,7 @@ platform (`Platform`), `Crossplay: true` and `Language: en`, except the item and
     is on screen, and, on Orders, every 30 minutes for each weapon you have an auction for;
   - pictures of items WFCD has no picture of (once per size, then kept; a missing one is asked for
     again after a day);
-  - the in-game names of players you trade with or who whisper you (their profile and reputation),
+  - the in-game names of players you trade with or a private chat opens with in game (their profile and reputation),
     signed in or not;
   - your closed orders, when you press Import on Sales;
   - warframe.market's live feed of new orders on your platform: one connection, held while there
@@ -233,9 +233,9 @@ platform (`Platform`), `Crossplay: true` and `Language: en`, except the item and
   while MyOrbiter ran, shows you sold a listing, or sold a riven whose auction it can tell apart
   from every other (the same switch: off unless you turn it on in Settings, Trades or on Orders; otherwise you are told, and the
   auction is closed only on your click); to give each player
-  you trade with +rep with your message (off unless you turn it on); to hide your last copies while someone
-  whispers you and show each again after the minutes you set, once an inventory read newer than the
-  whisper still has the copy (if you turn it on); and with automatic
+  you trade with +rep with your message (off unless you turn it on); to hide your last copies when a
+  private chat opens in game and show each again after the minutes you set, once an inventory read
+  newer than the chat's opening still has the copy (if you turn it on); and with automatic
   repricing (off unless you turn it on; its limits are in Settings, Trades).
 - **How often, at most.** API calls go out one at a time, at least 0.4 seconds apart (1.5 seconds
   for a minute and a half after warframe.market says to slow down), which keeps them under 3 a
@@ -330,11 +330,11 @@ web requests; its status connection sends no User-Agent.
 
 If you give MyOrbiter a Discord webhook, the notifications of the kinds ticked under *Send these to
 Discord* are posted there. Five are ticked to begin with: Rivens you watch for, Cheap parts and
-arcanes, Fissures you watch for, Someone whispers you and Something sold; all of them but the
-fissures carry other players' names (the seller of a riven or a cheap part, whoever whispered you,
+arcanes, Fissures you watch for, A private chat opens and Something sold; all of them but the
+fissures carry other players' names (the seller of a riven or a cheap part, whoever a private chat opened with,
 the buyer). A kind is posted only while its switch is on: Cheap parts and arcanes starts off, like
 most kinds, so nothing about cheap buys goes to Discord until you turn it on. Posts are text, the same title and text MyOrbiter shows: item names, prices, places, your ducats, other
-players' names (buyers, sellers, whoever whispered you, with their reputation) and, if you pick
+players' names (buyers, sellers, whoever a private chat opened with, with their reputation) and, if you pick
 warframe.market messages, the first 140 characters of each. Posts are cut to 1,900 characters,
 @mentions are off, and they're signed "MyOrbiter". Only Discord webhook addresses are accepted
 (`discord.com`, `discordapp.com`, `ptb.discord.com`, `canary.discord.com`). When you enter a new

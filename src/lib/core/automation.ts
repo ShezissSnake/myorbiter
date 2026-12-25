@@ -22,7 +22,7 @@ export const autoApplyShort = (console: boolean) =>
 
 /** Hide last copies' line under its switch, on Orders and in the setup. */
 export const lastCopyShort = (minutes: number) =>
-  `Off unless you turn it on. Any whisper in game hides each listing you have one copy of; it comes back after ${minutes} min if a newer inventory read still has it.`;
+  `Off unless you turn it on. Any private chat that opens in game hides each listing you have one copy of; it comes back after ${minutes} min if a newer inventory read still has it.`;
 
 /** `auto` (Apply automatically): sends new prices by itself on that timer. Orders' and the setup's line. */
 export const autoApplyLine = (console: boolean) =>
@@ -40,6 +40,6 @@ export const AUTO_REP_LINE =
 export const AUTO_TRADES_SHORT = "Off unless you turn it on. A sale in game marks its listing sold on warframe.market and logs it; a riven's auction is closed only when sure.";
 export const AUTO_REP_SHORT = "Off unless you turn it on. Each partner gets +rep on warframe.market once, posted as you.";
 
-/** `lastCopy.optIn`: listings with one copy hidden on warframe.market while someone whispers you. */
+/** `lastCopy.optIn`: listings with one copy hidden on warframe.market when a private chat opens in game. */
 export const LAST_COPY_LINE =
-  `When anyone whispers you in game (a buyer, a friend, or you whispering a seller), MyOrbiter hides every listing you have one copy of, so a second buyer doesn't message you for one that's already promised. The game's log says who whispered, not what about, so that's usually most of your listings. Each comes back after the time below, and only if an inventory read newer than the whisper still has the copy; until then it stays hidden. ${SYNC_READS_NOW}, and a listing's Shown switch on Orders shows it at any time, with the checks any listing you show yourself gets. A later whisper doesn't make the wait longer, and one you show or hide yourself is left as you set it until the next whisper.`;
+  `When a private chat opens in game (with a buyer, a friend, or a seller you whisper), MyOrbiter hides every listing you have one copy of, so a second buyer doesn't message you for one that's already promised. The game's log says who the chat is with, not who wrote first or what about, so that's usually most of your listings. Each comes back after the time below, and only if an inventory read newer than the chat's opening still has the copy; until then it stays hidden. ${SYNC_READS_NOW}, and a listing's Shown switch on Orders shows it at any time, with the checks any listing you show yourself gets. A later chat doesn't make the wait longer, and one you show or hide yourself is left as you set it until the next chat opens.`;

@@ -316,3 +316,54 @@ export function suggest(key: string, idx: NameIndex, item: CatalogItem, kind: Ge
     .slice(0, 3)
     .map(({ name, path }) => ({ name, path }));
 }
+
+// ---------------------------------------------------------------- a name as it is typed
+
+/**
+ * The names a half-typed one could become, likeliest first: every word typed starts a word of the
+ * name ("prime fl" is Primed Flow). The whole name first, then those that begin with the text, then
+ * the rest, each by the alphabet. "Flawed " asks for the Flawed versions. Nothing typed: every name.
+ */
+export function nameMatches(text: string, names: readonly string[], idx: NameIndex): string[] {
+  const key = normName(text);
+  if (!key) return text.trim() ? [] : [...names];
+  const from = (rest: string, list: readonly string[]) => {
+    const words = rest.split(" ").filter(Boolean);
+    const found: { n: string; at: number }[] = [];
+    for (const n of list) {
+      const k = normName(n);
+      const left = k.split(" ");
+      const all = words.every((w) => {
+        const i = left.findIndex((x) => x.startsWith(w));
+        if (i >= 0) left.splice(i, 1);
+        return i >= 0;
+      });
+      if (all) found.push({ n, at: k === rest ? 0 : k.startsWith(rest) ? 1 : 2 });
+    }
+    return found.sort((a, b) => a.at - b.at || a.n.localeCompare(b.n)).map((x) => x.n);
+  };
+  const plain = from(key, names);
+  const [first, ...rest] = key.split(" ");
+  if (first.length < 4 || !"flawed".startsWith(first)) return plain;
+  const flawed = names.filter((n) => idx.byName.get(normName(n))?.some((c) => /\/Beginner\//.test(c.uniqueName)));
+  return [...plain, ...from(rest.join(" "), flawed).map((n) => `Flawed ${n}`)];
+}
+
+/**
+ * What a name being typed is so far: a whole name that fits (`match`); the start of names that do,
+ * so not wrong yet; or wrong (`problem`): no name of the slot's begins so, or it is one for another
+ * slot or other gear. `matches`: the names to offer, the one it was read as first.
+ */
+export type Typed =
+  | { is: "match"; match: Matched; matches: string[] }
+  | { is: "partial"; matches: string[] }
+  | { is: "wrong"; problem: Unmatched; matches: string[] };
+
+/** Reads a name while it is typed into one of the editor's slots; `names` as slotNames gives them. */
+export function checkTyped(text: string, names: readonly string[], idx: NameIndex, item: CatalogItem, kind: GearKind, want: NameSlot, held: (path: string) => number = () => 0): Typed {
+  const r = matchName(text, idx, item, kind, want, held);
+  const matches = nameMatches(text, names, idx);
+  if (r.ok) return { is: "match", match: r, matches: [r.name, ...matches.filter((n) => n !== r.name)] };
+  if (r.reason === "unknown" && matches.length) return { is: "partial", matches };
+  return { is: "wrong", problem: r, matches };
+}

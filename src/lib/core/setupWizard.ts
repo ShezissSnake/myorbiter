@@ -159,7 +159,7 @@ export const AUTO_LABEL: Record<AutoKey, { orders: string; settings: string }> =
   auto: { orders: "Apply automatically", settings: "Change my prices on warframe.market by itself (Apply automatically)" },
   autoTrades: { orders: "Mark sales sold from the game", settings: "Mark sales sold from the game" },
   autoRep: { orders: "Give +rep by itself", settings: "Give +rep by itself after a trade" },
-  lastCopy: { orders: "Hide last copies while someone whispers you", settings: "Hide last copies while someone whispers you" },
+  lastCopy: { orders: "Hide last copies when a private chat opens", settings: "Hide last copies when a private chat opens" },
 };
 
 /**

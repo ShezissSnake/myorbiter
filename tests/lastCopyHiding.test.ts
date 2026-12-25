@@ -122,7 +122,7 @@ test("one whisper: each last copy shown is hidden in turn and recorded as warfra
     "update b visible=false",
     "write hidden [a@0,b@0]",
     "myOrders",
-    "note info: Buyer whispered you: hid 2 last-copy listings (Serration, Khra) for 10 min, back after that if a newer inventory read still has it",
+    "note info: Private chat with Buyer: hid 2 last-copy listings (Serration, Khra) for 10 min, back after that if a newer inventory read still has it",
   ]);
   assert.deepEqual(mkt.orders.map((o) => `${o.id}:${o.visible}`), ["a:false", "b:false", "c:true", "d:false"]);
 });
@@ -152,7 +152,7 @@ test("two listings of one item: both hidden, and when due each is shown again on
     "update x visible=false",
     "write hidden [r0@0,r10@0,x@0]",
     "myOrders",
-    "note info: Buyer, Other whispered you: hid 3 last-copy listings (Serration, Serration, a listing) for 10 min, back after that if a newer inventory read still has it",
+    "note info: Private chats with Buyer, Other: hid 3 last-copy listings (Serration, Serration, a listing) for 10 min, back after that if a newer inventory read still has it",
     "update r0 visible=true",
     "note warn: Didn't list Serration R10: Your best copy and one to give away are kept (0 held, 0 spare)",
     "myOrders",
@@ -174,7 +174,7 @@ test("a listing already on the list keeps its time; one already hidden isn't ask
     "update b visible=false",
     "write hidden [a@-300,s@-300,b@0]",
     "myOrders",
-    "note info: Buyer whispered you: hid 2 last-copy listings (Serration, Khra) for 10 min, back after that if a newer inventory read still has it",
+    "note info: Private chat with Buyer: hid 2 last-copy listings (Serration, Khra) for 10 min, back after that if a newer inventory read still has it",
   ]);
 });
 
@@ -195,7 +195,7 @@ test("a failure in the middle: the refused one isn't recorded and the rest go on
     "update c visible=false",
     "write hidden [a@0,c@0]",
     "myOrders",
-    "note info: Buyer whispered you: hid 2 last-copy listings (Serration, Khra) for 10 min, back after that if a newer inventory read still has it",
+    "note info: Private chat with Buyer: hid 2 last-copy listings (Serration, Khra) for 10 min, back after that if a newer inventory read still has it",
     "write hidden [a@0,c@0,b@0]",
     "update a visible=true",
     KHRA_KEPT,
@@ -246,7 +246,7 @@ test("showing again when due: kept until the wait is over and a newer read holds
     "update g visible=false",
     "write hidden [a@0,b@0,g@0]",
     "myOrders",
-    "note info: Buyer whispered you: hid 3 last-copy listings (Serration, Khra, Serration) for 10 min, back after that if a newer inventory read still has it",
+    "note info: Private chat with Buyer: hid 3 last-copy listings (Serration, Khra, Serration) for 10 min, back after that if a newer inventory read still has it",
     `note info: Still hidden: Serration, Khra, Serration. ${STILL_ONE}`,
     "write hidden [a@0,b@0]",
     "update a visible=true",
@@ -303,7 +303,7 @@ test("settings loaded again during a hide: the rest is recorded in the settings 
     "write hidden [z@-1,a@0,b@0]",
     "myOrders",
     // The line names the minutes as they were when the whisper came.
-    "note info: Buyer whispered you: hid 2 last-copy listings (Serration, Serration) for 7 min, back after that if a newer inventory read still has it",
+    "note info: Private chat with Buyer: hid 2 last-copy listings (Serration, Serration) for 7 min, back after that if a newer inventory read still has it",
   ]);
 });
 
@@ -316,7 +316,7 @@ test("the hiding waits the minutes Orders shows: 2.5 typed is 3, an emptied fiel
     const { trace, rule } = setup({ optIn: true, minutes: typed as number, hidden: [] });
     mkt.orders = [listing("a")];
     await rule.hide(["Buyer"]);
-    assert.ok(trace.includes(`note info: Buyer whispered you: hid Serration for ${shown} min, back after that if a newer inventory read still has it`), `${typed}: ${trace.join(" | ")}`);
+    assert.ok(trace.includes(`note info: Private chat with Buyer: hid Serration for ${shown} min, back after that if a newer inventory read still has it`), `${typed}: ${trace.join(" | ")}`);
     // A read newer than the whisper: only the wait holds it.
     mkt.model = readAt(T0 + MIN / 2);
     clock = T0 + shown * MIN - MIN / 4;
