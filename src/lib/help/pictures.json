@@ -404,8 +404,8 @@
   "notices-2.webp": {
     "hash": "b792b62af0bae806",
     "w": 575,
-    "h": 418,
-    "bytes": 52938
+    "h": 400,
+    "bytes": 53174
   },
   "notices-3.webp": {
     "hash": "94a4f0b73d1a52d3",
@@ -603,7 +603,13 @@
     "hash": "bc3e2da4a71daba8",
     "w": 596,
     "h": 459,
-    "bytes": 38088
+    "bytes": 37782
+  },
+  "sell-2.webp": {
+    "hash": "0de067a0426f2264",
+    "w": 997,
+    "h": 95,
+    "bytes": 5740
   },
   "sets-1.webp": {
     "hash": "840abb0636fdebaa",
@@ -735,31 +741,37 @@
     "hash": "cd0c8f92e76de2de",
     "w": 704,
     "h": 609,
-    "bytes": 60444
+    "bytes": 60278
   },
   "spares-1.webp": {
-    "hash": "285fee3d0408d891",
+    "hash": "09f0bcf3d9f12b8f",
     "w": 1009,
-    "h": 204,
-    "bytes": 15954
+    "h": 191,
+    "bytes": 14282
   },
   "spares-2.webp": {
+    "hash": "285fee3d0408d891",
+    "w": 1009,
+    "h": 215,
+    "bytes": 17138
+  },
+  "spares-3.webp": {
     "hash": "5a0b62ac665894a8",
     "w": 974,
     "h": 526,
     "bytes": 33428
   },
-  "spares-3.webp": {
+  "spares-4.webp": {
     "hash": "d87acadfde6fa47b",
     "w": 920,
     "h": 121,
     "bytes": 11752
   },
-  "spares-4.webp": {
+  "spares-5.webp": {
     "hash": "1f301ba2ea5ba7ee",
     "w": 1026,
-    "h": 291,
-    "bytes": 28866
+    "h": 300,
+    "bytes": 27244
   },
   "stats-1.webp": {
     "hash": "811e53c3d68f0f0f",

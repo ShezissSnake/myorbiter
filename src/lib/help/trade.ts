@@ -144,6 +144,23 @@ const SPARES: Walkthrough = {
   ],
   pages: [
     {
+      title: "Sell your spares, step by step",
+      lines: [
+        "Tick each kind of thing you want to sell.",
+        "Press Plan the changes: it works out prices and changes, and nothing is sent yet.",
+        "Look the plan over: the ⋯ on a line leaves that one out.",
+        "Press Apply the plan to send it to warframe.market.",
+      ],
+      shot: {
+        open: "spares",
+        part: ".pane.shown .spares-plan header.top, .pane.shown #cat-prime, .pane.shown #cat-mods",
+        marks: [
+          { at: ".pane.shown #cat-prime button.box", is: "n", n: 1, from: "left" },
+          { at: ".pane.shown .spares-plan header.top .planbtn", is: "n", n: 2, from: "corner" },
+        ],
+      },
+    },
+    {
       title: "Tick what to sell",
       lines: [
         "One row per kind: its box says whether it's sold.",
@@ -215,7 +232,7 @@ const SPARES: Walkthrough = {
     },
   ],
   good: { text: "Applying a plan over 10 minutes old prices it again: look it over, then apply. MyOrbiter never lists by itself what it can't count: parts it can't place, sets counted without blueprint." },
-  covers: { "spares.kinds": 1, "spares.minimums": 3, "spares.plan-button": 4, "spares.plan": 4 },
+  covers: { "spares.kinds": 1, "spares.minimums": 4, "spares.plan-button": 5, "spares.plan": 5 },
 };
 
 const SALES: Walkthrough = {
@@ -394,6 +411,24 @@ const SELL: Walkthrough = {
           { at: "[role=dialog]:has([data-help='sell']) .facts", is: "n", n: 2, from: "left" },
           { at: "[role=dialog]:has([data-help='sell']) label.merge", is: "n", n: 3, from: "left" },
           { at: "[role=dialog]:has([data-help='sell']) .row.end button.gold", is: "n", n: 4, from: "bottom" },
+        ],
+      },
+    },
+    {
+      title: "How its price follows the market",
+      lines: [
+        "Check prices, on Orders, compares your listings with the other sellers.",
+        "Reprice follows the second-cheapest seller online or in game down.",
+        "Apply automatically does it on a timer: off until you turn it on.",
+        "Either way a raise goes no higher than the cheapest, unless your own floor is higher.",
+      ],
+      shot: {
+        open: "market",
+        part: ".pane.shown .bar.tools",
+        marks: [
+          { at: ".pane.shown .bar.tools .grp > button:nth-child(1)", is: "n", n: 1, from: "corner" },
+          { at: ".pane.shown .bar.tools .grp > button:nth-child(2)", is: "n", n: 2, from: "corner" },
+          { at: ".pane.shown .bar.tools button.fold", is: "n", n: 3, from: "corner" },
         ],
       },
     },

@@ -22,7 +22,8 @@
   import { CHANNELS } from "./core/updates";
   import { AUTO_CHECK_LINE, AUTO_REP_LINE, AUTO_REP_SHORT, AUTO_TRADES_LINE, AUTO_TRADES_SHORT, LAST_COPY_LINE, autoApplyLine, autoApplyShort, autoCheckShort, lastCopyShort } from "./core/automation";
   import { heldPricesWords } from "./core/bulk";
-  import { desktopLine, toastsLine } from "./notices";
+  import { DESKTOP_LABEL, TOASTS_LABEL, desktopLine, toastsLine } from "./notices";
+  import { systemOf } from "./core/gettingIn";
   import { hideMinutesOf } from "./core/lastCopy";
   import { ACCOUNT_LINE, FINISH_LATER_LINE, LAUNCH_LINE, MARKET_LINE, MARKET_SITE, defaultsTitle, offSaid, STEP_TITLE, autoIntro, AUTO_LATER_LINE, autoOffered, autoOn, marketTitles, signInState, nextOf, prevOf, setAuto, stepWords, switchedOffBy, useDefaults, type AutoKey, type WizardStep } from "./core/setupWizard";
 
@@ -162,8 +163,8 @@
         <p class="dim small">{CHANNELS.find((c) => c.v === settings.updates.channel)?.title}. {updates.unsettled ?? "MyOrbiter looks for a newer build when it starts and every 6 hours, and installs nothing without your click."} The rest is in Settings, Updates.</p>
       </div>
       <div class="switches">
-        <Switch name="setup.toasts" bind:on={settings.notifyOptions.toasts} label="Pop-ups inside MyOrbiter">{toastsLine(console)}</Switch>
-        <Switch name="setup.desktop" bind:on={settings.notifyOptions.desktop} label="Desktop notifications">{desktopLine(console)}</Switch>
+        <Switch name="setup.toasts" bind:on={settings.notifyOptions.toasts} label={TOASTS_LABEL}>{toastsLine(console)}</Switch>
+        <Switch name="setup.desktop" bind:on={settings.notifyOptions.desktop} label={DESKTOP_LABEL}>{desktopLine(console, systemOf(navigator.userAgent))}</Switch>
         {#if !noTennoScope}<Switch name="setup.tennoscope-launch" bind:on={settings.tennoscope.launch} label="Start TennoScope with MyOrbiter">{LAUNCH_LINE}</Switch>{/if}
       </div>
       <p class="dim small">Which kinds of notification you get is in Settings, Notifications.</p>

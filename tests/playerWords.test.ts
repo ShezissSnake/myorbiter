@@ -19,6 +19,7 @@ import * as buildWords from "../src/lib/core/buildsPage";
 import type { Build } from "../src/lib/core/builds";
 import * as guardWords from "../src/lib/core/listGuard";
 import * as tradeWords from "../src/lib/core/tradeLimit";
+import { walkthroughById } from "../src/lib/help/index";
 
 const root = join(import.meta.dirname, "..");
 const src = (f: string) => readFileSync(join(root, f), "utf8");
@@ -135,8 +136,8 @@ test("Orders, the Guide and the Sell dialog say a raise stops at the cheapest se
   assert.match(orders, /The cheapest alone isn't followed down, the second-cheapest is, so one listing \(bait or a mistake\) can't pull your price down; a raise stops at this price\./);
   assert.doesNotMatch(orders, /Reprice follows the second-cheapest, not this/);
   assert.doesNotMatch(orders, /The cheapest alone isn't followed, the second-cheapest is/);
-  // The Sell dialog.
-  assert.match(dialog.slice(dialog.indexOf("It joins your Orders"), dialog.indexOf("</p>", dialog.indexOf("It joins your Orders"))), RAISE);
+  // The sell box says how a sale goes; its "?" gives the rule, on the page after the box's own.
+  assert.match(walkthroughById.sell.pages[1].lines.join("\n"), RAISE);
 });
 
 test("the Undercut tile says how many of its listings Reprice leaves, and why", () => {

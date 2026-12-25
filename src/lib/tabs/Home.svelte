@@ -427,7 +427,7 @@
     // First, since most pages stand on it. Not on macOS, where there's no TennoScope to read it.
     ...(nextStep.without === "mac" ? [] : [{ label: "Read your inventory", why: "in Full mode, while Warframe runs: most pages show your collection", hint: "Opens the TennoScope panel: Full mode is turned on there, beside what it means for your account", done: !nothingRead, go: () => nextStep.take("tennoscope") }]),
     { label: "Sign in to warframe.market", why: "to list, reprice and see your orders", hint: "On Orders: MyOrbiter keeps its own sign-in", done: mkt.linked, go: () => go("market") },
-    { label: "Set your rates", why: "what a ducat is worth to you, and the smallest sale worth a trade", hint: "Prime parts → Your rates", done: settings.advice.platPerDucat !== defaultAdvice().platPerDucat || settings.advice.minPlat !== defaultAdvice().minPlat, go: () => go("parts") },
+    { label: "Set your rates", why: "what a ducat is worth to you, and the smallest sale worth a trade", hint: "Prime parts → Your rates", done: settings.advice.platPerDucat !== defaultAdvice().platPerDucat || settings.advice.minPlat !== defaultAdvice().minPlat, go: () => go("parts?rates=open#rates") },
     { label: "Star what you're after", why: "Wishlist shows the relics for each missing part", hint: "The ☆ on any card in Foundry or Mastery", done: settings.favourites.length > 0, go: () => go("foundry") },
     { label: "Add a fissure alert", why: "a notification when a fissure you want opens", hint: "Fissures now → Add alert", done: settings.fissureRules.length > 0, go: () => go("home#addalert") },
     { label: "Choose Home's cards", why: "hide what you don't use", hint: "The ⚙ at the head's right", done: homeCardsChosen(settings), go: () => (customising = true) },
