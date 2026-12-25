@@ -6,6 +6,7 @@
   import type { Settings } from "../backend";
   import { crackableIn, openEras, wishItem, wishlistEras, type FarmSpot, type WishItem } from "../core/wishlist";
   import { readyTag } from "../core/buildPlan";
+  import { foundryTag } from "../core/foundry";
   import { details } from "../details.svelte";
   import { info } from "../hover.svelte";
   import { placeName } from "../core/describe";
@@ -168,8 +169,10 @@
     // What the tag on each card says (readyTag), so the line agrees with them.
     const readyNow = todo.filter((w) => w.c.buildable && readyTag(w.c).tier === "now");
     if (readyNow.length) return `Can build now: ${readyNow.map((w) => w.c.name).join(", ")}`;
-    const parts = todo.filter((w) => w.c.buildable);
+    const parts = todo.filter((w) => w.c.buildable && !w.c.waiting.length);
     if (parts.length) return `Parts ready: ${parts.map((w) => w.c.name).join(", ")}`;
+    const waits = todo.filter((w) => w.c.waiting.length);
+    if (waits.length) return `Parts to claim from the Foundry first: ${waits.map((w) => w.c.name).join(", ")}`;
     const [w] = todo.filter((w) => w.missing.length).sort((a, b) => a.missing.length - b.missing.length || (b.odds ?? 0) - (a.odds ?? 0));
     // A strike in the Foundry or in hand, or a zaw to gild, is not the finished thing yet.
     if (!w && !todo.length && items.some((x) => !x.c.mastered && x.c.step && x.c.step !== "level" && !undo.has(x.c.unique))) return "Nothing left to collect: the cards say each one's next step";
@@ -180,10 +183,11 @@
   /** What to do next once nothing's left to collect: assemble, gild, level or build. Null when mastered. */
   const nextStep = (w: WishItem): string | null => {
     if (w.c.mastered) return null;
-    if (w.c.stepHow) return w.c.stepHow;
+    if (w.c.stepHow && w.c.step !== "claim") return w.c.stepHow;
     if (w.c.owned) return "In your arsenal: rank it to max for the mastery.";
-    if (w.c.building) return "Building in your Foundry: claim it once it's done, then rank it to max.";
-    if (w.c.buildable) return readyTag(w.c).sentence;
+    const inFoundry = foundryTag(model, w.c, now, "then rank it to max");
+    if (inFoundry) return inFoundry.sentence;
+    if (w.c.buildable) return readyTag(w.c, "card", undefined, now).sentence;
     if (!w.missing.length) return w.how;
     return null;
   };
@@ -263,10 +267,10 @@
               <div class="sum">
                 {#if w.c.mastered}<span class="tag good">✓ Mastered</span><button class="link quiet" title="You've mastered it: take it off your wishlist" onclick={() => remove(w.c.unique)}>Done: remove it</button>
                 {:else if w.c.step === "level"}<span class="tag mastery" title={w.c.stepHow}>{w.c.stepTag}</span>
-                {:else if w.c.step}<span class="tag" class:ok={w.c.step !== "claim"} title={w.c.stepHow}>{w.c.stepTag}</span>
+                {:else if w.c.step && w.c.step !== "claim"}<span class="tag ok" title={w.c.stepHow}>{w.c.stepTag}</span>
                 {:else if w.c.owned}<span class="tag mastery">Owned · level it</span>
-                {:else if w.c.building}<span class="tag">Building</span>
-                {:else if w.c.buildable}{@const t = readyTag(w.c)}<span class="tag {t.tone}" title={t.title}>{t.label}</span>
+                {:else if foundryTag(model, w.c, now)}{@const f = foundryTag(model, w.c, now)!}<span class="tag {f.tone}" title={f.title}>{f.label}</span>
+                {:else if w.c.buildable}{@const t = readyTag(w.c, "card", undefined, now)}<span class="tag {t.tone}" title={t.title}>{t.label}</span>
                 {:else}
                   {#if w.odds != null && w.odds > 0}<span class="odds" title="Chance your relics give every missing part if you crack each of them once">{pct(w.odds)} <span class="dim small">from your relics</span></span>
                   {:else if uncovered(w)}<span class="dim small">{uncovered(w) === w.missing.length ? "None of the missing parts are in your relics" : `${uncovered(w)} of ${w.missing.length} missing parts aren't in your relics`}</span>{/if}
@@ -290,7 +294,7 @@
               <tbody>
                 {#each w.missing as p (p.name)}
                   <tr>
-                    <td><span class="part"><PartChip part={{ label: p.label, name: p.name, image: p.image, required: p.required, have: p.have, resource: false, building: p.building, price: p.price, ducats: null, tradable: true, blueprint: p.label === "Blueprint" }} size={28} /><b class="name-mark" use:info={p.name}>{p.label}</b></span></td>
+                    <td><span class="part"><PartChip part={{ label: p.label, name: p.name, image: p.image, required: p.required, have: p.have, built: 0, resource: false, building: p.building, readyAt: null, price: p.price, ducats: null, tradable: true, blueprint: p.label === "Blueprint" }} size={28} /><b class="name-mark" use:info={p.name}>{p.label}</b></span></td>
                     <td>
                       {#if p.yours.length}
                         <span class="relics">

@@ -1,7 +1,7 @@
 // Your wishlist (the items you starred), and how to get each missing part fastest: crack a relic
 // you hold (and whether its era has a fissure open right now), farm a relic that still drops, buy
 // the part, or Varzia. Also the odds of finishing an item from the relics you already hold.
-import { collectionItem, type CollectionItem } from "./collection";
+import { collectionItem, covered, type CollectionItem } from "./collection";
 import { researchedStep, vendorBlueprint } from "./acquire";
 import { fissureEra, REFINEMENTS, splitRelicName, type Model, type Refinement } from "./model";
 import { masteryRow, partSellers } from "./views";
@@ -33,7 +33,7 @@ export interface WantedPart {
   image: string | null;
   required: number;
   have: number;
-  building: boolean;
+  building: number;
   price: number | null;
   /** Relics you hold that drop it, best chance first. */
   yours: RelicChance[];
@@ -220,7 +220,7 @@ export function wishItem(m: Model, unique: string): WishItem | null {
     // A vendor's blueprint (a zaw strike's at Hok) says where to buy it, never Conclave's twin's drops.
     const vendor = vendorBlueprint(item.name, unique);
     for (const p of c.parts) {
-      if (p.resource || p.have >= p.required || p.building) continue;
+      if (p.resource || covered(p)) continue;
       const sources = m.sourcesByReward.get(p.name) ?? [];
       missing.push({
         name: p.name,

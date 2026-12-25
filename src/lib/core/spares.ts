@@ -9,7 +9,7 @@ import { buildsNamed } from "./builds/uses";
 import { idOf, perModel } from "./memo";
 import { dropsVersion } from "./drops";
 import { buildCopies, buildsWhat, noneKeptWhy } from "./keptWords";
-import { arcaneRowByPath, countsForListing, inventoryRows, keptByBuilds, MASTERY_CATEGORIES, modRows, modSpares, partNeeded, partRows, relicRows, saveForSets, savedLine, saveSource, setRows, setSaves, worthSaving, type SaveForSets, type SetSave, type InventoryItem, type InventoryKind, type RelicRow, type SetRow } from "./views";
+import { arcaneRowByPath, countsForListing, inventoryRows, keptByBuilds, MASTERY_CATEGORIES, modRows, modSpares, onlyInFoundry, partNeeded, partRows, relicRows, saveForSets, savedLine, saveSource, setRows, setSaves, worthSaving, type SaveForSets, type SetSave, type InventoryItem, type InventoryKind, type RelicRow, type SetRow } from "./views";
 import { expectedBest } from "./advice";
 import { isResource } from "./collection";
 import { BARO } from "./relicKinds";
@@ -228,6 +228,7 @@ function gearSetRowsFresh(m: Model, index: MarketIndex | null, needs: Map<string
       keptForBuild: complete > sellable,
       mastered: m.isMastered(it.gameRef),
       ownedBuilt: m.owned(it.gameRef) > 0,
+      ...(onlyInFoundry(m, it.gameRef) ? { inFoundry: true } : {}),
       setPrice: m.price(it.name),
       partsPrice: prices.every((x) => x != null) ? sum(parts.map((p, i) => (prices[i] as number) * p.required)) : null,
       ducats: 0,

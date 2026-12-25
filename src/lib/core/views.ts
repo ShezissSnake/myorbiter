@@ -1,10 +1,10 @@
 // Each function turns the model into the rows one tab shows. Pure, so they are tested directly.
 
-import { collectionItem, inCodex } from "./collection";
+import { collectionItem, covered, inCodex, reviveNext, waitsForFoundry } from "./collection";
 import { familyOf, isOtherPart, modularNext, type ModularNext, type ModularStep } from "./modular";
-import { buildPlan, shortLine, type BuildTier } from "./buildPlan";
+import { buildPlan, shortLine, type BuildTier, type WaitingPart } from "./buildPlan";
 import { BARO, BARO_VISIT_RELICS, type RelicKind } from "./relicKinds";
-import { NO_MASTERY, REFINEMENTS, REVIVE_WITH_SON, TIER_ERA, UNOBTAINABLE, baseId, capturedCount, relicRewardRarity, splitRelicName, type Model, type PrimePart, type Refinement, type RelicSource } from "./model";
+import { NO_MASTERY, REFINEMENTS, TIER_ERA, UNOBTAINABLE, baseId, relicRewardRarity, splitRelicName, type Model, type PrimePart, type Refinement, type RelicSource } from "./model";
 export { relicRewardRarity };
 import type { CatalogItem, InventoryRow } from "./types";
 import { acquisition, comesWith, masteryPoints, vendorBlueprint, type Acquisition } from "./acquire";
@@ -103,6 +103,8 @@ export interface SetRow {
   keptFor?: string;
   mastered: boolean;
   ownedBuilt: boolean;
+  /** The only copy is still in the Foundry: it counts as built for what to keep, but isn't in hand yet. */
+  inFoundry?: boolean;
   setPrice: number | null;
   partsPrice: number | null;
   ducats: number;
@@ -125,6 +127,9 @@ export interface SetRow {
   /** A prime set (with ducats and relics), or one of the gear sets warframe.market also trades. */
   prime: boolean;
 }
+
+/** Every copy of an item is still in the Foundry, building or waiting to be claimed: none is in hand. */
+export const onlyInFoundry = (m: Model, unique: string): boolean => m.building(unique) > 0 && m.owned(unique) <= m.building(unique);
 
 /**
  * Copies of a prime still to build, and what for: one to master it, and as many as an unbuilt
@@ -223,6 +228,7 @@ function computeSetRows(m: Model): SetRow[] {
       keptFor: build.for,
       mastered,
       ownedBuilt,
+      ...(onlyInFoundry(m, parent.uniqueName) ? { inFoundry: true } : {}),
       setPrice: m.price(`${parent.name} Set`),
       partsPrice: partPrices.every((x) => x != null)
         ? sum(parts.map((p, i) => (partPrices[i] as number) * p.required))
@@ -251,8 +257,8 @@ export interface PartRow {
   parentUnique: string;
   parentMastered: boolean;
   parentOwned: boolean;
-  /** Owned only as a build in the Foundry: still being built, or waiting to be claimed. */
-  parentInFoundry: boolean;
+  /** The only copy is still in the Foundry (SetRow.inFoundry). */
+  parentInFoundry?: boolean;
   /** What the kept copies are for: the item itself, or a weapon built from it (Akvasto Prime). */
   keptFor: string;
   /** Copies held back so you can still build and master the item (none once it is mastered or built). */
@@ -411,7 +417,6 @@ function partRowsFresh(m: Model, save: SaveForSets | null = null): PartRow[] {
     if (!part) continue;
     const parentMastered = m.isMastered(part.parentUnique);
     const parentOwned = m.owned(part.parentUnique) > 0;
-    const parentInFoundry = parentOwned && m.owned(part.parentUnique) <= m.building(part.parentUnique);
     // Copies already being crafted in the foundry count toward the build: fewer held ones are kept.
     // Kept for each copy still to build: to master it, or for a weapon made from it (Akvasto Prime).
     const build = primeToBuild(m, part.parentUnique);
@@ -427,7 +432,7 @@ function partRowsFresh(m: Model, save: SaveForSets | null = null): PartRow[] {
       keptFor: build.for,
       parentMastered,
       parentOwned,
-      parentInFoundry,
+      ...(onlyInFoundry(m, part.parentUnique) ? { parentInFoundry: true } : {}),
       keep: Math.min(qty, keep + forSet),
       spare: Math.max(0, qty - keep - forSet),
       inSets: Math.min(Math.max(0, qty - keep - forSet), inSets.get(name) ?? 0),
@@ -478,6 +483,8 @@ export interface MasteryRow {
   buyFor: number | null;
   /** Every part in hand: how easy building is now (null when not that far, or the recipes aren't read yet). */
   buildTier: BuildTier | null;
+  /** Parts still in the Foundry, to claim before it can be built, once nothing is left to get. */
+  waiting?: WaitingPart[];
   /** A captured infested companion: revived with Son in the Necralisk, not built in the Foundry. */
   revive?: boolean;
   /** What's short to build it, in a line. */
@@ -680,17 +687,18 @@ export function masteryRow(m: Model, item: CatalogItem, again = false): MasteryR
   const lackingWeapons = owned ? [] : (item.components ?? []).filter((c) => m.catalogByUnique.get(c.uniqueName)?.masterable && m.owned(c.uniqueName) < (c.itemCount ?? 1));
   // Not a relic prime (Hildryn, Aeolak, Sagek Prime): its blueprint and parts as the Foundry
   // counts them, so what you already hold isn't sent to be farmed again.
-  let pieces: { label: string; held: boolean }[] = [];
+  let pieces: { label: string; held: boolean; name: string }[] = [];
   if (!owned && !parts.length) {
     pieces = collectionItem(m, item)
       .parts.filter((p) => !p.resource)
-      .map((p) => ({ label: p.label, held: p.have >= p.required || p.building }));
+      .map((p) => ({ label: p.label, held: covered(p), name: waitsForFoundry(p) ? `${p.label} (in your Foundry)` : p.label }));
     partsOwned = pieces.filter((p) => p.held).length;
   }
   const total = parts.length || pieces.length;
   // Infested companions you've captured (held as a "Weakened" creature under its own name):
   // only reviving it with Son is left.
-  const captured = !owned && capturedCount(m, item.name) > 0;
+  const revive = owned ? null : reviveNext(m, item);
+  const captured = !!revive;
   let status: MasteryStatus = "missing";
   if (owned) status = "level";
   else if (captured) status = "build";
@@ -699,19 +707,22 @@ export function masteryRow(m: Model, item: CatalogItem, again = false): MasteryR
 
   // Every part in hand: what building still takes, parts' own blueprints included.
   const plan = status === "build" && !captured && m.recipes ? buildPlan(m, item, m.recipes) : null;
+  const waiting = status === "build" && !captured ? collectionItem(m, item).waiting : [];
   const vaulted = isPrime && missingParts.some((p) => p.availability === "vaulted");
   const partPrices = missingParts.map((p) => m.price(p.name));
   // Each missing copy is bought: two Blades still to get cost two Blades.
   const buyFor = missingParts.length && partPrices.every((x) => x != null) ? Math.round(missingParts.reduce((a, p, i) => a + (partPrices[i] as number) * p.need, 0)) : null;
-  const made: Acquisition = captured
-    ? { method: "revive", difficulty: 1, how: `You've captured one: ${REVIVE_WITH_SON}.`, icon: "mastery", available: true, tradable: false, researched: true, wiki: item.wikiaUrl ?? null }
+  const made: Acquisition = revive
+    ? { method: "revive", difficulty: 1, how: revive.how, icon: "mastery", available: true, tradable: false, researched: true, wiki: item.wikiaUrl ?? null }
     : acquisition(m, item, {
     isPrime,
     owned,
+    inFoundry: owned && onlyInFoundry(m, item.uniqueName),
     buildable: status === "build",
     build: plan ? { tier: plan.tier, short: shortLine(plan.short) } : null,
     partsTotal: parts.length,
-    held: pieces.filter((p) => p.held).map((p) => p.label),
+    held: pieces.filter((p) => p.held).map((p) => p.name),
+    waiting,
     toGet: pieces.filter((p) => !p.held).map((p) => p.label),
     unobtainable: UNOBTAINABLE.has(item.name),
     missingParts,
@@ -741,6 +752,7 @@ export function masteryRow(m: Model, item: CatalogItem, again = false): MasteryR
     points: masteryPoints(item),
     buyFor: isPrime ? buyFor : null,
     buildTier: plan?.tier ?? null,
+    waiting,
     buildShort: plan ? shortLine(plan.short) : "",
     buildNames: plan ? plan.short.map((r) => r.name) : status === "build" && !captured ? collectionItem(m, item).short : [],
     revive: captured,

@@ -21,16 +21,16 @@ export function buildsWhat(r: Pick<Kept, "parentName" | "keptFor" | "parentMaste
 export const keptTitle = (r: Parameters<typeof buildsWhat>[0]): string => `Held back to build ${buildsWhat(r)}, which you haven't built or mastered`;
 
 /**
- * Where the item a part builds stands; null when it is neither mastered nor had. "In the Foundry"
+ * Where the item a part builds stands; null when it is neither mastered nor had. "In your Foundry"
  * covers one still being built and one waiting to be claimed.
  */
-export const itemState = (r: Pick<Kept, "parentMastered" | "parentOwned" | "parentInFoundry">): "mastered" | "built" | "in the Foundry" | null =>
-  r.parentMastered ? "mastered" : r.parentInFoundry ? "in the Foundry" : r.parentOwned ? "built" : null;
+export const itemState = (r: Pick<Kept, "parentMastered" | "parentOwned" | "parentInFoundry">): "mastered" | "built" | "in your Foundry" | null =>
+  r.parentMastered ? "mastered" : r.parentInFoundry ? "in your Foundry" : r.parentOwned ? "built" : null;
 
 /** Why no copy is kept to build with (buildCopies is 0): the item is had, or its share of the part is in the Foundry. */
 export function noneKeptWhy(r: Pick<Kept, "parentName" | "parentMastered" | "parentOwned" | "parentInFoundry">): string {
   const state = itemState(r);
-  return state ? `${r.parentName} is ${state}` : `What ${r.parentName} needs of it is in the Foundry`;
+  return state ? `${r.parentName} is ${state}` : `What ${r.parentName} needs of it is in your Foundry`;
 }
 
 /** The sentence under a prime part: what is kept and why, or that every copy is spare. */

@@ -191,7 +191,7 @@
 {#snippet kindCell(r: SetRow)}<Kind kind={r.category} />{/snippet}
 {#snippet nameCell(r: SetRow)}
   <Named file={model.imageOf(r.name)} name={r.name}>
-    {#if r.mastered}<span class="tag good">✓ mastered</span>{:else if r.ownedBuilt}<span class="tag" title="You own it built, not mastered yet">owned</span>{/if}
+    {#if r.mastered}<span class="tag good">✓ mastered</span>{:else if r.ownedBuilt}<span class="tag" title={r.inFoundry ? "It's still in your Foundry: not claimed yet" : "You own it built, not mastered yet"}>{r.inFoundry ? "in Foundry" : "owned"}</span>{/if}
   </Named>
 {/snippet}
 {#snippet sellCell(r: SetRow)}
@@ -244,7 +244,7 @@
       </dl>
     {/if}
     {#snippet foot()}
-      {#if r.mastered}<span class="tag good" title={masteredSetTitle(r, keepOne)}>✓ Mastered</span>{:else if r.ownedBuilt}<span class="tag mastery" title="You have it built: not mastered yet">Owned</span>{/if}
+      {#if r.mastered}<span class="tag good" title={masteredSetTitle(r, keepOne)}>✓ Mastered</span>{:else if r.ownedBuilt}<span class="tag mastery" title={r.inFoundry ? "It's still in your Foundry: not claimed yet" : "You have it built: not mastered yet"}>{r.inFoundry ? "In your Foundry" : "Owned"}</span>{/if}
       {#if r.availability === "vaulted" || r.availability === "resurgence"}<Avail v={r.availability} />{/if}
       {#if forDucats(r)}<span class="tag ok" title="{forDucats(r)}: MyOrbiter won't put it on sale">for ducats</span>{/if}
       <span class="grow"></span>

@@ -69,7 +69,7 @@ test("every copy is spare once the item is mastered, built or in the Foundry, an
   const line = (rows: InventoryRow[], foundry = {}) => copiesLine(rowOf(modelOf([systems, ...rows], [ASH], { foundry }), "Ash Prime Systems"));
   assert.equal(line([inv("/W/AshPrime", "Ash Prime", "frame", 1, { mastered: true })]), "Ash Prime is mastered: every copy is spare");
   assert.equal(line([inv("/W/AshPrime", "Ash Prime", "frame", 1)]), "Ash Prime is built: every copy is spare");
-  assert.equal(line([], { "/W/AshPrimeBlueprint": 1 }), "Ash Prime is in the Foundry: every copy is spare", "not built yet, or waiting to be claimed");
+  assert.equal(line([], { "/W/AshPrimeBlueprint": 1 }), "Ash Prime is in your Foundry: every copy is spare", "not built yet, or waiting to be claimed");
 });
 
 test("an item neither built nor mastered whose part is in the Foundry isn't called built, nor the part still being crafted", async () => {
@@ -77,12 +77,12 @@ test("an item neither built nor mastered whose part is in the Foundry isn't call
   const r = rowOf(modelOf([part("AshPrimeSystems", "Ash Prime Systems", 1)], [ASH], { foundry: { "/W/AshPrimeSystems": 1 } }), "Ash Prime Systems");
   assert.deepEqual([r.keep, r.spare, r.parentOwned, r.parentMastered], [0, 1, false, false]);
   // The Foundry's count holds a finished build waiting to be claimed too.
-  assert.equal(copiesLine(r), "What Ash Prime needs of it is in the Foundry: every copy is spare");
+  assert.equal(copiesLine(r), "What Ash Prime needs of it is in your Foundry: every copy is spare");
   const rules = defaultSparesRules();
   rules.prime.sellAs = "parts";
   const m = modelOf([part("AshPrimeSystems", "Ash Prime Systems", 1)], [ASH], { foundry: { "/W/AshPrimeSystems": 1 } });
   const plan = sellTargets(m, rules, { platPerDucat: 0, minPlat: 0 } as never).find((t) => t.name === "Ash Prime Systems");
-  assert.equal(plan!.why, "1 held, what Ash Prime needs of it is in the Foundry");
+  assert.equal(plan!.why, "1 held, what Ash Prime needs of it is in your Foundry");
 });
 
 test("a copy kept to build says so, and names the Ak weapon it is for", async () => {

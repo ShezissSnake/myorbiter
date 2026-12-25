@@ -11,7 +11,7 @@
   import type { Model } from "./core/model";
   import type { Settings } from "./backend";
   import { imageUrl, marketUrl, wikiUrl } from "./backend";
-  import { collectionItem, type PartState } from "./core/collection";
+  import { collectionItem, covered, partWords, type PartState } from "./core/collection";
   import { masteryRow, partAvailability, partRelics, partSellers } from "./core/views";
   import { vendorBlueprint } from "./core/acquire";
   import { familyOf } from "./core/modular";
@@ -25,6 +25,7 @@
   import Art from "./ui/Art.svelte";
   import PartChip from "./ui/PartChip.svelte";
   import Thumb from "./ui/Thumb.svelte";
+  import { foundryTag } from "./core/foundry";
   import { buildPlan, readyTag, TIER_LABEL, TIER_TIP } from "./core/buildPlan";
   import P from "./ui/P.svelte";
   import Effort from "./ui/Effort.svelte";
@@ -56,6 +57,7 @@
   const c = $derived(item ? collectionItem(model, item) : null);
   // What building it still takes from where you are, parts' own blueprints included.
   const plan = $derived(item && c && !c.owned && !c.mastered && !c.building && !c.partBuilt && c.parts.some((p) => !p.resource) ? buildPlan(model, item, model.recipes) : null);
+  const inFoundry = $derived(c ? foundryTag(model, c) : null);
   /** Nothing left to collect for it: owned, mastered, or a modular part already built (a chamber in hand). */
   const done = $derived(!!c && (c.owned || c.mastered || c.partBuilt));
   // A vendor's blueprint (a zaw strike's at Hok): the vendor, never the drop tables (Conclave's twin's).
@@ -174,8 +176,8 @@
       <div class="intro">
         <div class="tags">
           {#if c.mastered}<span class="tag good">Mastered</span>{:else if c.owned}<span class="tag mastery">Owned, not mastered</span>{/if}
-          {#if c.building}<span class="tag">Building</span>{/if}
-          {#if !c.owned && c.stepTag}<span class="tag" class:ok={c.step !== "claim"} title={c.stepHow}>{c.stepTag}</span>{/if}
+          {#if inFoundry}<span class="tag {inFoundry.tone}" title={inFoundry.title}>{inFoundry.label}</span>{:else if c.building}<span class="tag" title="Another copy, beside the one you hold">One more in your Foundry</span>{/if}
+          {#if !c.owned && c.stepTag && c.step !== "claim"}<span class="tag ok" title={c.stepHow}>{c.stepTag}</span>{/if}
           {#if c.buildable}{@const t = readyTag(c, "sheet")}<span class="tag {t.tone}" title={t.title}>{t.label}</span>{/if}
           {#if c.resurgence}<Avail v="resurgence" />{:else if c.vaulted}<Avail v="vaulted" />{/if}
           {#if c.unobtainable}<span class="tag">No longer available</span>{/if}
@@ -234,8 +236,8 @@
               <PartChip part={p} size={40} />
               <div class="pname">
                 <b class="name-mark">{p.resource ? p.label : p.label === "Blueprint" ? "Blueprint" : p.label}</b>
-                <span class="small" class:missing={p.have < p.required && !p.building && !done} class:inhand={!p.resource && p.have >= p.required && !done} class:dim={done || (p.resource && p.have >= p.required)}>
-                  {#if p.building}Building now{:else if p.resource}{p.have.toLocaleString("en")} held · {p.required} needed{:else if p.have >= p.required}In hand{p.have > p.required ? ` (${p.have})` : ""}{:else if c.partBuilt}Used{:else if done}{p.have ? `${p.have} held` : "None held"}{:else}Missing{p.required > 1 ? ` ${p.required - p.have} of ${p.required}` : ""}{/if}
+                <span class="small" class:missing={!covered(p) && !done && !c.building} class:inhand={!p.resource && p.have >= p.required && !done && !c.building} class:dim={done || (p.resource && p.have >= p.required)}>
+                  {partWords(c, p)}
                 </span>
               </div>
               <div class="src">
@@ -266,12 +268,12 @@
     {#if plan && plan.resources.length}
       <section class="plan">
         <div class="hmark"><h3 class="register lead">What building it takes now <span class="tier t-{plan.tier}" title={TIER_TIP[plan.tier]}>{TIER_LABEL[plan.tier]}</span>{#if plan.credits} <span class="dim cost"><GameIcon name="credits" size={13} /> {plan.credits.toLocaleString("en")}</span>{/if}</h3><HelpMark part="item-sheet.plan" /></div>
-        {#if plan.parts.some((p) => p.state === "blueprint" || p.state === "missing")}
+        {#if plan.parts.some((p) => p.state !== "built")}
           <ul class="steps">
             {#each plan.parts.filter((p) => p.state !== "built") as p (p.label)}
               <li class="s-{p.state}">
-                <PartChip part={{ label: p.label, name: p.name, image: p.image, required: 1, have: p.state === "missing" ? 0 : 1, resource: false, building: p.state === "building", price: null, ducats: null, tradable: false }} size={30} />
-                <span><b>{p.label}</b> <span class="dim small">{p.state === "missing" ? "still to get, blueprint and all" : p.state === "building" ? "building now" : p.needs.length ? `blueprint in hand; building it takes ${p.needs.map((n) => `${n.need.toLocaleString("en")} ${n.name}`).join(", ")}` : "blueprint in hand"}</span></span>
+                <PartChip part={{ label: p.label, name: p.name, image: p.image, required: 1, have: p.state === "blueprint" || p.state === "built" ? 1 : 0, built: 0, resource: false, building: p.state === "building" ? 1 : 0, readyAt: null, price: null, ducats: null, tradable: false }} size={30} />
+                <span><b>{p.label}</b> <span class="dim small">{p.state === "missing" ? "still to get, blueprint and all" : p.state === "building" ? "in your Foundry: claim it there first" : p.needs.length ? `blueprint in hand; building it takes ${p.needs.map((n) => `${n.need.toLocaleString("en")} ${n.name}`).join(", ")}` : "blueprint in hand"}</span></span>
               </li>
             {/each}
           </ul>
@@ -397,6 +399,7 @@
   /* What building takes now: each part still to build or get, then every resource, short ones first. */
   .tier { margin-left: .5rem; padding: .1rem .45rem; border: 1px solid var(--rule-bright); font-size: 11px; color: var(--platinum); }
   .tier.t-now { color: var(--verdigris); border-color: color-mix(in srgb, var(--verdigris) 50%, transparent); }
+  .tier.t-wait { color: var(--platinum-dim); }
   .tier.t-farm { color: var(--gold); border-color: var(--gold-dim); }
   .tier.t-hard, .tier.t-parts { color: var(--oxblood); border-color: color-mix(in srgb, var(--oxblood) 70%, transparent); }
   .steps { list-style: none; margin: 0 0 .8rem; padding: 0; display: grid; gap: .45rem; }
