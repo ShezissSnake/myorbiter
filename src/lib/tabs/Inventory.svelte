@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { DAILY_PRICE } from "../core/dailyPrice";
   import { noInventoryRead } from "../core/listGuard";
   import { emptyText, fullModeOff } from "../core/fullModeOff";
   import { nextStep } from "../nextStep.svelte";
@@ -189,7 +190,7 @@
         name: shown(r),
         sub: spares ? `×${spareN.toLocaleString("en")} spare · ${spareOf(r)?.type ?? r.type}` : priceOf(r) == null ? `${r.type} · its set` : `×${heldN.toLocaleString("en")} held · each`,
         value: Math.round(value),
-        title: spares ? `${shown(r)}: ${spareN.toLocaleString("en")} spare, about ${Math.round(value).toLocaleString("en")}p (no more than the market sells in a month: its part of Spare value). Click for its details` : priceOf(r) == null ? `${shown(r)}: built gear can't be traded; its set sells for ${Math.round(value).toLocaleString("en")}p. Click for its details` : `${shown(r)}: ${Math.round(value).toLocaleString("en")}p each, ${heldN.toLocaleString("en")} held. Click for its details`,
+        title: spares ? `${shown(r)}: ${spareN.toLocaleString("en")} spare, about ${Math.round(value).toLocaleString("en")}p (no more than the market sells in a month: its part of Spare value). Click for its details` : priceOf(r) == null ? `${shown(r)}: built gear can't be traded; its set's daily price is ${Math.round(value).toLocaleString("en")}p. Click for its details` : `${shown(r)}: ${Math.round(value).toLocaleString("en")}p each, ${heldN.toLocaleString("en")} held. Click for its details`,
         open: () => (r.kind === "gear" && r.levels && c ? details.open(r.unique) : (opened = r)),
         image: imageFor(r),
         look: r.kind === "mod" ? "mod" : r.kind === "arcane" ? "arcane" : "art",
@@ -205,7 +206,7 @@
     { key: "type", label: "Kind", value: kindLine, muted: true, defaultDesc: false, minor: true, cell: kindCell },
     { key: "qty", label: "Have", value: (r) => r.quantity, align: "right", cell: qtyCell },
     { key: "spare", label: "Spare", value: (r) => (spareOf(r) ? spare(r) : null), align: "right", cell: spareCell, title: "What you can sell: what you hold beyond what you keep (hover a number for why)" },
-    { key: "price", label: "Each", value: (r) => priceOf(r), align: "right", cell: priceCell },
+    { key: "price", label: "Each", value: (r) => priceOf(r), align: "right", cell: priceCell, title: `One copy. ${DAILY_PRICE}` },
     { key: "worth", label: "Worth", value: (r) => worthOf(r), align: "right", cell: worthCell },
     { key: "sellable", label: "Spare sells for", value: (r) => sellable(r), align: "right", cell: sellableCell, title: "What your spare copies would bring: no more of each item than the market sells in a month, shared between its ranks or refinements (Spare value, row by row: the rows add up to it)" },
     { key: "ducats", label: "Ducats (all)", value: (r) => (r.ducats == null ? null : r.ducats * r.quantity), align: "right", cell: ducatCell, minor: true, title: "Ducats for every copy you hold: ducats each × copies" },
@@ -272,7 +273,7 @@
         {#if priceOf(r) != null}<span><span class="register">Each</span><P v={priceOf(r)} dim /></span>{/if}
         <!-- One total: what the spares sell for, or with none spare, what every copy is worth. -->
         {#if sellable(r) != null}<span title="What your spare copies would bring: no more of the item than the market sells in a month, shared between its ranks or refinements (its part of Spare value; the order the cards are in)"><span class="register">Spares</span><P v={sellable(r)} /></span>
-        {:else if r.quantity > 1 && worthOf(r) != null}<span title="Every copy you hold, at the daily median. Shown instead of Spares when none of your spare copies count toward Spare value: none are spare, or the market sells none of them"><span class="register">All</span><P v={worthOf(r)} /></span>{/if}
+        {:else if r.quantity > 1 && worthOf(r) != null}<span title="Every copy you hold, at the daily price. Shown instead of Spares when none of your spare copies count toward Spare value: none are spare, or the market sells none of them"><span class="register">All</span><P v={worthOf(r)} /></span>{/if}
         {#if r.ducats}<span title="Ducats for every copy you hold: ducats each × copies"><span class="register">Ducats (all)</span><P v={r.ducats * r.quantity} d dim /></span>{/if}
       </div>
     {/if}
@@ -326,17 +327,17 @@
       <Showcase
         items={exhibits}
         caption={shelf.mode === "empty" ? (kind === "all" ? "Your inventory" : `Your ${KIND_LABEL}`) : shelf.mode === "held" ? (kind === "all" ? "Nothing spare: your dearest" : `No spare ${KIND_LABEL}: your dearest`) : kind === "all" ? "Your most valuable spares" : `Your most valuable spare ${KIND_LABEL}`}
-        note={shelf.mode === "empty" ? "" : shelf.mode === "held" ? (kind === "gear" ? "By what its set sells for · click one for its details" : "Each, at the daily median · click one for its details") : "By what they'd sell for (Spare value) · click one for its details"}
+        note={shelf.mode === "empty" ? "" : shelf.mode === "held" ? (kind === "gear" ? "By its set's daily price · click one for its details" : "Each, at the daily price · click one for its details") : "By what they'd sell for (Spare value) · click one for its details"}
         empty={all.length ? `Nothing here with a market price: ${KIND_LABEL} that trade on warframe.market go on display.` : emptyText("Nothing read yet: press Sync while Warframe is running, and your gear goes on display here.", offFull)}
         why={all.length ? null : emptyWhy}
       />
     {/snippet}
     {#snippet band()}
-      <Stat label="Spare value" tone="gold" note="Beyond what you keep, no more of each than the market sells in a month" title={`Spare value: every copy beyond what you keep, ${filtered ? "of what the filters show" : "of every kind"}, at the daily median, no more of each item than the market sells in a month (slow sellers count only that; unranked arcanes as their share of a maxed one).${spareSplit ? ` By kind: ${spareSplit}.` : ""} Worth selling, on Prime parts, Mods and Arcanes, is the narrower figure: it leaves out what's better as ducats or Vosfor, what isn't worth a trade and mods that don't sell daily.`}><PTick v={value.spare} /></Stat>
+      <Stat label="Spare value" tone="gold" note="Beyond what you keep, no more of each than the market sells in a month" title={`Spare value: every copy beyond what you keep, ${filtered ? "of what the filters show" : "of every kind"}, at the daily price (what things sold for, or what sellers ask when few sold), no more of each item than the market sells in a month (slow sellers count only that; unranked arcanes as their share of a maxed one).${spareSplit ? ` By kind: ${spareSplit}.` : ""} Worth selling, on Prime parts, Mods and Arcanes, is the narrower figure: it leaves out what's better as ducats or Vosfor, what isn't worth a trade and mods that don't sell daily.`}><PTick v={value.spare} /></Stat>
       <Stat label="Spare copies" note={`Of ${spareItems.size.toLocaleString("en")} items, beyond what you keep`} title="Every copy you hold beyond what you keep: what your unbuilt items take, your best copy and one to give away of each mod (five of each Requiem or Antivirus mod while a lich weapon is left to master; installed copies count as kept), one maxed arcane, one of each Captura scene"><Count value={spareCopies} /></Stat>
       <Stat label="Sell daily" note="Items with copies to spare that trade every day on warframe.market: where to start" title="Items you have copies to spare of that trade at least once a day on warframe.market (their daily statistics): the ones that sell quickly"><Count value={sellDaily} /></Stat>
       <Stat extra label="Quick-sale value" note="Everything you hold of what trades daily, kept copies too, no more of each than the market sells in a month"><PTick v={value.easy} /></Stat>
-      <Stat extra label="Market value" tone="dim" note="Every copy at the daily median, slow sellers included"><PTick v={value.market} /></Stat>
+      <Stat extra label="Market value" tone="dim" note="Every copy at the daily price, slow sellers included" title={`Every copy you hold at its daily price, slow sellers included. ${DAILY_PRICE}`}><PTick v={value.market} /></Stat>
     {/snippet}
   </PageHead>
 
@@ -352,7 +353,7 @@
         <span class="register">Sold/day ≥</span>
         <input type="number" min="0" step="any" placeholder="any" bind:value={minTrades} aria-label="Minimum sold a day" />
       </label>
-      <label class="min" title="Only what's worth at least this much a copy, at the daily median. Empty: any.">
+      <label class="min" title="Only what's worth at least this much a copy, at the daily price. Empty: any.">
         <span class="register">Each ≥</span>
         <input type="number" min="0" step="1" placeholder="any" bind:value={minEach} aria-label="Minimum platinum each" />
         <GameIcon name="platinum" size={14} />

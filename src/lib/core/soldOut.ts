@@ -4,19 +4,22 @@
 // left for the next start:
 // - one still out when MyOrbiter went (quit, the window closed, a reload, an update's install or
 //   restart, a crash): the sale may or may not have gone through;
-// - one that failed while MyOrbiter was leaving (`answer`, `why`): the row that would have said
-//   so, with Try again, is gone with the window. What is said depends on what is known
-//   (`soldFailure`): warframe.market answered with a refusal; it wasn't sent; the listing was
-//   already gone; or the answer didn't come or couldn't be read, which says no more than "maybe".
+// - one that failed while MyOrbiter was leaving or an update was on its way, its download included
+//   (`answer`, `why`): the row that would have said so, with Try again, is gone with the window.
+//   What is said depends on what is known (`soldFailure`): warframe.market answered with a refusal;
+//   it wasn't sent; the listing was already gone; or the answer didn't come or couldn't be read,
+//   which says no more than "maybe".
 // A third kind is kept apart (`soldWaiting`): a Sold still inside its Undo wait
 // (soldWait.svelte.ts), written at the click and saved about 50 ms later, gone when it is undone or
 // handed to the send (whose record is saved before the request goes, unless that save fails or
 // runs past its 500 ms cap). A stop with no leaving (a crash, a kill, the machine going down)
-// leaves it, and it is told as not sent.
+// leaves it. So does a Sold sent while every later save failed, and the file can't tell the two
+// apart: it is told as maybe sent.
 // The player is told once at the next start, with when the Sold was sent, and nothing is sent
 // again by itself. If the window stays after all (an update that stopped: no longer on offer, the
 // save before the install, the install or the restart failed), a failure kept is let go
-// (`soldStayed`): its row shows it.
+// (`soldStayed`): its row shows it. So is one the player settles on its row meanwhile
+// (`soldSettled`).
 import { deferredUntil } from "./marketWait";
 import { DEFERRED_MS, SOLD_NOT_KEPT, SOLD_NOT_SIGNED_IN, SOLD_REFUSED, SOLD_REJECTED, SOLD_SERVER_ERROR, SOLD_SIGN_IN_REFUSED, SOLD_UNREACHABLE, SOLD_UNREAD, SOLD_WAIT_ASKED } from "./marketErrors";
 import { errorText } from "./errorText";
@@ -36,7 +39,7 @@ export interface SoldOut {
   at: number;
   /** "That sale" for a trade from the game: the trade logged the sale already. */
   trade?: true;
-  /** What became of it while MyOrbiter was leaving (soldFailure); none: no answer yet. */
+  /** What became of it while MyOrbiter was leaving or updating (soldFailure); none: no answer yet. */
   answer?: SoldFailure;
   /** The reason that came with it, as said. */
   why?: string;
@@ -101,8 +104,9 @@ export const withSoldOut = (list: SoldOut[], r: SoldOut): SoldOut[] => [r, ...li
 
 /**
  * The list once that send is answered: its record taken away, or, when it failed while MyOrbiter
- * was leaving (`leaving`), kept with what is known of it (soldFailure) for the next start. A
- * failure while MyOrbiter stays is said on its row, with Try again: no record.
+ * was leaving or an update was on its way (`leaving`: backend.ts › windowGoing), kept with what is
+ * known of it (soldFailure) for the next start. A failure while MyOrbiter stays is said on its
+ * row, with Try again: no record.
  */
 export function soldAnswered(list: SoldOut[], key: string, answer: { ok: boolean; why: string; leaving: boolean }): SoldOut[] {
   if (answer.ok) {
@@ -126,6 +130,14 @@ export function soldAnswered(list: SoldOut[], key: string, answer: { ok: boolean
 export const soldStayed = (list: SoldOut[]): SoldOut[] => list.filter((x) => !x.answer);
 
 /**
+ * The list once the row of listing `id` moves on from a failure kept since `since` (its Sold's
+ * click, or "That sale"'s with `trade`): Try again, "Log n sold", Dismiss, or nothing left to send.
+ * The row stays in use while an update downloads, so without this the next start would tell a
+ * failure already settled, or one sale's failures one by one. A send still out keeps its record.
+ */
+export const soldSettled = (list: SoldOut[], id: string, since: number, trade = false): SoldOut[] => list.filter((x) => !(x.id === id && x.answer && !!x.trade === trade && x.at >= since));
+
+/**
  * The list of Sold clicks still waiting out their Undo, with this one (one per listing: clicked
  * again, the wait restarts with the new count).
  */
@@ -142,14 +154,15 @@ export function sentWhen(at: number, now = Date.now()): string {
 }
 
 /**
- * What the player is told at the next start about a Sold that was still waiting out its Undo when
- * MyOrbiter stopped without leaving (a crash, a kill, the machine going down): it was not sent,
- * and nothing is sent now. In the words of a Sold whose answer never came (soldOutNotice).
+ * What the player is told at the next start about a Sold whose last saved record says it was
+ * waiting out its Undo. MyOrbiter stopped then without leaving (a crash, a kill, the machine going
+ * down), and it wasn't sent; or it was sent and every save since failed, and it may have gone
+ * through. The file is the same either way, so both are said, and nothing is sent now.
  */
 export function soldWaitingNotice(r: SoldOut, now = Date.now()): { title: string; body: string; line: string } {
   const name = `${r.item}${r.rank != null ? ` R${r.rank}` : ""}`;
-  const title = `${name}: not marked sold`;
-  const body = `MyOrbiter closed while it was waiting to mark ${r.quantity} sold on warframe.market (${r.platinum}p each), clicked ${sentWhen(r.at, now)}, still inside its Undo: it wasn't sent. No sale was logged for this click. Nothing was sent: if it sold, mark it sold on Orders.`;
+  const title = `${name}: maybe not marked sold`;
+  const body = `The Sold of ${r.quantity} on warframe.market (${r.platinum}p each), clicked ${sentWhen(r.at, now)}, was still inside its Undo when MyOrbiter last saved it. If MyOrbiter closed then, it wasn't sent. If saving your settings failed after that, it may have been sent. No sale was logged for this click. Nothing was sent again: look at the listing on Orders before marking it sold again.`;
   return { title, body, line: `${title}: ${body}` };
 }
 
@@ -181,16 +194,17 @@ export function soldOutNotice(r: SoldOut, now = Date.now()): { title: string; bo
   let title: string, body: string;
   if (r.answer === "refused") {
     title = `${name}: not marked sold`;
-    body = `warframe.market refused to mark ${what}, sent ${when} while MyOrbiter was closing: ${why}. ${log} Nothing was sent again: if it sold, mark it sold on Orders.`;
+    body = `warframe.market refused to mark ${what}, sent ${when} while MyOrbiter was closing or updating: ${why}. ${log} Nothing was sent again: if it sold, mark it sold on Orders.`;
   } else if (r.answer === "unsent") {
     title = `${name}: not marked sold`;
-    body = `The Sold of ${r.quantity} on warframe.market (${r.platinum}p each) ${when}, while MyOrbiter was closing, didn't go through: ${why}. ${log} Nothing was sent again: if it sold, mark it sold on Orders.`;
+    body = `The Sold of ${r.quantity} on warframe.market (${r.platinum}p each) ${when}, while MyOrbiter was closing or updating, didn't go through: ${why}. ${log} Nothing was sent again: if it sold, mark it sold on Orders.`;
   } else if (r.answer === "gone") {
     title = `${name}: nothing sent`;
-    body = `The Sold of ${r.quantity} (${r.platinum}p each) ${when}, while MyOrbiter was closing, wasn't sent: the listing was already gone from your listings (sold or removed). ${log} Nothing was sent again: look at the listing on Orders and at Sales.`;
+    body = `The Sold of ${r.quantity} (${r.platinum}p each) ${when}, while MyOrbiter was closing or updating, wasn't sent: the listing was already gone from your listings (sold or removed). ${log} Nothing was sent again: look at the listing on Orders and at Sales.`;
   } else {
     title = `${name}: maybe not marked sold`;
-    const marking = `MyOrbiter closed while it was marking ${what}, sent ${when}`;
+    // A failure kept came while the window was still open, maybe minutes before an update's restart.
+    const marking = `MyOrbiter ${r.answer === "unclear" ? "was closing or updating" : "closed"} while it was marking ${what}, sent ${when}`;
     // Said as it happened: an answer that came is never said not to have come, and a server's
     // error is said without the words of a refusal.
     const w = errorText(r.why ?? "").trim();

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { dailyPriceTitle, priceIs } from "./core/dailyPrice";
   import { links, openUrl } from "./links.svelte";
   import Opening from "./ui/Opening.svelte";
   import { untrack } from "svelte";
@@ -197,7 +198,7 @@
 
     {#if tradeName}
       <section class="market">
-        <div class="cell"><span class="register">Daily median{c.isPrime ? ", set" : ""}</span><P v={c.setPrice ?? model.price(item.name)} big /></div>
+        <div class="cell" title={dailyPriceTitle(model, c.isPrime ? (tradeName ?? item.name) : item.name)}><span class="register">Daily price{c.isPrime ? ", set" : ""}</span><P v={c.setPrice ?? model.price(item.name)} big />{#if (c.setPrice ?? model.price(item.name)) != null && priceIs(model, c.isPrime ? (tradeName ?? item.name) : item.name) === "asked"}<span class="dim small">what sellers ask</span>{/if}</div>
         <div class="cell sell"><span class="register">Buy now</span>{#if book}<P v={book.sell} big /><span class="dim small">{book.sellers ? `cheapest of ${book.sellers} seller${book.sellers === 1 ? "" : "s"} in game` : "nobody in game selling"}</span>{:else}<span class="dim small">{bookNote}</span>{/if}</div>
         <div class="cell buy"><span class="register">Sell now</span>{#if book}<P v={book.buy} big /><span class="dim small">{book.buyers ? `best of ${book.buyers} buyer${book.buyers === 1 ? "" : "s"} online` : "no buyers online"}</span>{:else}<span class="dim small">{bookNote}</span>{/if}</div>
         {#if c.isPrime}

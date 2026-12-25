@@ -10,6 +10,7 @@
   import { info } from "../hover.svelte";
   import { placeName } from "../core/describe";
   import { until } from "../core/traders";
+  import { DAILY_PRICE, dailyPriceTitle } from "../core/dailyPrice";
   import PageHead from "../ui/PageHead.svelte";
   import { nextStep as emptySteps } from "../nextStep.svelte";
   import EmptyNote from "../ui/EmptyNote.svelte";
@@ -270,7 +271,7 @@
                 {:else}
                   {#if w.odds != null && w.odds > 0}<span class="odds" title="Chance your relics give every missing part if you crack each of them once">{pct(w.odds)} <span class="dim small">from your relics</span></span>
                   {:else if uncovered(w)}<span class="dim small">{uncovered(w) === w.missing.length ? "None of the missing parts are in your relics" : `${uncovered(w)} of ${w.missing.length} missing parts aren't in your relics`}</span>{/if}
-                  {#if w.buyCost != null}<span class="buy"><span class="dim small">{w.odds ? "or buy for" : "Buy what's missing for"}</span><P v={w.buyCost} /></span>{/if}
+                  {#if w.buyCost != null}<span class="buy" title="Buying every missing part, each at its daily price. {DAILY_PRICE}"><span class="dim small">{w.odds ? "or buy for" : "Buy what's missing for"}</span><P v={w.buyCost} /></span>{/if}
                 {/if}
               </div>
             </div>
@@ -314,7 +315,7 @@
                       {:else if p.vaulted}<span class="dim small">Vaulted</span>
                       {:else}<span class="dim small">–</span>{/if}
                     </td>
-                    <td class="r"><span class="buycell"><P v={p.price == null ? null : Math.round(p.price)} /><button class="link buyo" title="Open the buy order form for {p.name}: nothing is posted until you confirm" onclick={() => mkt.startBuy(p.name, { quantity: Math.max(1, p.required - p.have), known: p.price })}>Buy order</button></span></td>
+                    <td class="r"><span class="buycell"><span title={p.price == null ? undefined : dailyPriceTitle(model, p.name)}><P v={p.price == null ? null : Math.round(p.price)} /></span><button class="link buyo" title="Open the buy order form for {p.name}: nothing is posted until you confirm" onclick={() => mkt.startBuy(p.name, { quantity: Math.max(1, p.required - p.have), known: p.price })}>Buy order</button></span></td>
                   </tr>
                 {/each}
               </tbody>
