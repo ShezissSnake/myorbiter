@@ -51,7 +51,7 @@
     "hash": "d40e1831476fc3b5",
     "w": 944,
     "h": 800,
-    "bytes": 28044
+    "bytes": 27980
   },
   "build-edit-1.webp": {
     "hash": "d427b6304a24101c",
@@ -182,8 +182,8 @@
   "home-collection-2.webp": {
     "hash": "412f12929429d41e",
     "w": 422,
-    "h": 216,
-    "bytes": 18716
+    "h": 217,
+    "bytes": 19450
   },
   "home-collection-3.webp": {
     "hash": "93803ab0d7fa7d34",
@@ -273,7 +273,7 @@
     "hash": "d4a2bdfeaa55341a",
     "w": 926,
     "h": 152,
-    "bytes": 8716
+    "bytes": 8616
   },
   "item-sheet-3.webp": {
     "hash": "d305353b466bd8ef",
@@ -315,7 +315,7 @@
     "hash": "299685fe11e5d37a",
     "w": 989,
     "h": 407,
-    "bytes": 33934
+    "bytes": 36688
   },
   "mastery-5.webp": {
     "hash": "cc0bd8a78b0ba9ab",
@@ -495,7 +495,7 @@
     "hash": "857fe49c802d31d0",
     "w": 989,
     "h": 240,
-    "bytes": 24132
+    "bytes": 24400
   },
   "planner-1.webp": {
     "hash": "1cd741af71d96b13",
@@ -585,7 +585,7 @@
     "hash": "c0274fb5b54a5ce1",
     "w": 1026,
     "h": 171,
-    "bytes": 10740
+    "bytes": 10868
   },
   "sales-2.webp": {
     "hash": "6cdea383297d7107",
@@ -597,13 +597,13 @@
     "hash": "67574a2a807a0796",
     "w": 1007,
     "h": 102,
-    "bytes": 6564
+    "bytes": 6716
   },
   "sell-1.webp": {
     "hash": "bc3e2da4a71daba8",
     "w": 596,
-    "h": 444,
-    "bytes": 34066
+    "h": 459,
+    "bytes": 38088
   },
   "sets-1.webp": {
     "hash": "840abb0636fdebaa",
@@ -747,13 +747,13 @@
     "hash": "5a0b62ac665894a8",
     "w": 974,
     "h": 526,
-    "bytes": 33298
+    "bytes": 33428
   },
   "spares-3.webp": {
     "hash": "d87acadfde6fa47b",
     "w": 920,
     "h": 121,
-    "bytes": 11702
+    "bytes": 11752
   },
   "spares-4.webp": {
     "hash": "1f301ba2ea5ba7ee",

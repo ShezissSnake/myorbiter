@@ -10,7 +10,7 @@ export interface PlatBuy {
   name: string;
   /** Copies. */
   need: number;
-  /** Each, at the daily median. */
+  /** Each, at the daily price. */
   price: number;
 }
 

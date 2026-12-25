@@ -194,7 +194,7 @@ test("bronco: at the default 0.1p a ducat the set (75 ducats, ~7.5p) is kept for
   const m = buildModel(account(bronco()));
   const t = sellTargets(m, RULES, advice, index, defaultSellChoices()).find((x) => x.name === "Bronco Prime Set")!;
   assert.ok(t.hold?.takeDown, "the 8p median is too close to 7.5p of ducats");
-  assert.match(t.hold!.why, /75 ducats are ~7.5p to you, it sells for 8p/);
+  assert.match(t.hold!.why, /75 ducats are ~7.5p to you, its price is 8p/);
   assert.deepEqual(created(plan(m)), []);
   // Your 5p listing of it comes down.
   const down = plan(m, [order("b", "bronco", 1, 5)]);

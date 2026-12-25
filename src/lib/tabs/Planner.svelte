@@ -48,7 +48,7 @@
   });
   const wishTitle = (base: string) => `For your wishlist: ${(forWish.get(base) ?? []).map((x) => x.part).join(", ")}`;
   let openOnly = $state(false);
-  /** Buying a near-complete set's missing parts at the daily median; null when one has no price. */
+  /** Buying a near-complete set's missing parts at the daily price; null when one has no price. */
   const buyCost = (g: SetGap) => g.missing.reduce<number | null>((n, x) => { const p = model.price(x.name); return n == null || p == null ? null : n + p * x.count; }, 0);
   // A fissure of the relic's own era open right now (Omnia ones take any relic, but one is nearly
   // always open, which would mark every relic).
@@ -188,8 +188,8 @@
         </button>
         <span class="dim small needs">needs {#each g.missing as x, i (x.name)}{i ? ", " : ""}<span class="miss" use:info={x.name}>{x.name.replace(g.set + " ", "")}{x.count > 1 ? ` ×${x.count}` : ""}</span>{/each}</span>
         {#if key === "last"}<span class="dim small src" title="Relics you hold that drop the missing part (see the table above)">{g.relicsOwned} relic{g.relicsOwned === 1 ? "" : "s"}</span>{/if}
-        {#if buyCost(g) != null}<span class="buyp" title="Buying what's missing, at the daily median"><span class="register">buy</span> <P v={Math.round(buyCost(g)!)} /></span>{/if}
-        {#if g.setPrice != null}<span class="setp" title="What the complete set sells for"><span class="register">set</span> <P v={g.setPrice} dim /></span>{/if}
+        {#if buyCost(g) != null}<span class="buyp" title="Buying what's missing, at the daily price: what things sold for, or what sellers ask when few sold"><span class="register">buy</span> <P v={Math.round(buyCost(g)!)} /></span>{/if}
+        {#if g.setPrice != null}<span class="setp" title="The complete set, at the daily price: what it sold for, or what sellers ask when few sold"><span class="register">set</span> <P v={g.setPrice} dim /></span>{/if}
       </div>
     {/each}
   </div>

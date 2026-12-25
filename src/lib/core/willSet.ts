@@ -30,7 +30,7 @@ export function unchangedWhy(p: Pick<Plan, "reason" | "competitor" | "floor">, p
     // A change of these is never "no change" (`plan` turns a target equal to the price into
     // "already"); said all the same, so every reason has its words.
     match: () => ({ word: "matched", title: `Already at the market price (${market ?? price}p)` }),
-    median: () => ({ word: "matched", title: `Already at what it sells for (${price}p)` }),
+    median: () => ({ word: "matched", title: `Already at its usual price (${price}p)` }),
   };
   return why[p.reason]();
 }

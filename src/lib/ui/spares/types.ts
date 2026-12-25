@@ -9,7 +9,7 @@ export type { Tally };
 
 export interface CategoryPreview extends Tally {
   /**
-   * From the daily medians, before a plan has read the order books (shown with "~"); false once
+   * From the daily prices, before a plan has read the order books (shown with "~"); false once
    * the plan has priced it.
    */
   estimate: boolean;

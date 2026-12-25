@@ -58,7 +58,7 @@ export interface WishItem {
   missing: WantedPart[];
   /** Chance of every missing part from the relics you hold (0..1); null when nothing's missing. */
   odds: number | null;
-  /** Buying the missing parts at the daily median. */
+  /** Buying the missing parts at the daily price. */
   buyCost: number | null;
   /**
    * Nothing missing and nothing to build either: the catalog lists no parts for it (a Kuva or Tenet

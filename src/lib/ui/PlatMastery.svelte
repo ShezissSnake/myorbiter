@@ -41,7 +41,7 @@
 
 <div class="bar">
   <Seg label="Order" bind:value={order} options={[{ v: "plat", label: "Least plat", title: "Cheapest first: the least you can spend for each item" }, { v: "perK", label: "Plat per mastery", title: "Least platinum per 1,000 mastery points first: the most mastery for your platinum" }]} />
-  <span class="dim small">Prices are warframe.market's daily median, or the in-game Market's platinum price when that's cheaper. Prime sets count the parts you're missing, or the whole set when you hold none of its parts and the set is cheaper.</span>
+  <span class="dim small">Prices are warframe.market's daily ones (what things sold for, or what sellers ask when few sold), or the in-game Market's platinum price when that's cheaper. Prime sets count the parts you're missing, or the whole set when you hold none of its parts and the set is cheaper.</span>
   <HelpMark part="mastery.plat-order" />
 </div>
 
