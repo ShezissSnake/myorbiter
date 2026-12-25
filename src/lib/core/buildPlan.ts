@@ -100,10 +100,11 @@ export type ReadyTier = BuildTier | "unchecked";
  * (`waiting`) comes before all of that: `now` tells one still building from one to claim.
  */
 export function readyTag(b: { tier: BuildTier | null; short: readonly string[]; waiting?: readonly WaitingPart[] }, form: TagForm = "card", line?: string, now = Date.now()): { tier: ReadyTier; label: string; tone: TagTone; title: string; sentence: string } {
-  if (b.waiting?.length) {
+  if (b.waiting?.length || b.tier === "wait") {
     const lack = line || b.short.join(", ");
-    const said = `Nothing left to get, but ${waitingLine(b.waiting)}.${lack ? ` Building also needs ${lack}${b.tier === "hard" ? ", from an open world or an event" : ""}.` : ""}`;
-    const label = waitingTag(b.waiting, now);
+    const waiting = b.waiting ?? [];
+    const said = `Nothing left to get, but ${waitingLine(waiting) || "a part is still in your Foundry: claim it there first"}.${lack ? ` Building also needs ${lack}${b.tier === "hard" ? ", from an open world or an event" : ""}.` : ""}`;
+    const label = waiting.length ? waitingTag(waiting, now) : buildTag("wait").label;
     return { tier: "wait", label, tone: label.startsWith("Claim") ? "ok" : "", title: said, sentence: said };
   }
   const tier: ReadyTier = b.tier === "hard" ? "hard" : b.tier === "farm" || b.short.length ? "farm" : b.tier === "now" ? "now" : "unchecked";

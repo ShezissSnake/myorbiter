@@ -95,6 +95,30 @@ for (const n of ["Gauss", "Trumna", "Ambassador", "Arbucep", "Voidrig", "Aksondo
   });
 }
 
+test("a relic prime, whose parts are counted by name: held as blueprints it can be built, with one in the Foundry it waits", () => {
+  const parts = item("Rhino Prime").components!.filter((c) => c.ducats != null && c.name !== "Blueprint");
+  const bp = (c: { uniqueName: string }) => c.uniqueName.replace(/Component$/, "Blueprint");
+  const hold = (cs: typeof parts) => [...rest("Rhino Prime"), ...cs.map((c) => inv(bp(c), `Rhino Prime ${c.name} Blueprint`, "prime_part"))];
+  const orokin = rest("Rhino Prime");
+  assert.ok(parts.length === 3 && orokin.length > 1);
+  assert.equal(card(model({ held: hold(parts) }), "Rhino Prime").waiting.length, 0);
+  assert.equal(row(model({ held: hold(parts) }), "Rhino Prime").status, "build");
+  const [one, ...others] = parts;
+  const m = model({ held: hold(others), foundry: { [bp(one)]: 1 }, ready: [[bp(one), NOW + HOUR]] });
+  assert.equal(readyTag(card(m, "Rhino Prime"), "card", undefined, NOW).label, `${one.name} still building`);
+  assert.deepEqual([row(m, "Rhino Prime").status, row(m, "Rhino Prime").waiting!.map((w) => w.label)], ["build", [one.name]]);
+  assert.match(row(m, "Rhino Prime").acq.how, /still in your Foundry: claim it there first/);
+  // Claimed: the built part is no blueprint, and nothing waits.
+  const claimed = model({ held: [...hold(others), inv(one.uniqueName, `Rhino Prime ${one.name}`, "prime_part")] });
+  assert.deepEqual([card(claimed, "Rhino Prime").waiting, card(claimed, "Rhino Prime").parts.find((p) => p.label === one.name)!.built], [[], 1]);
+});
+
+test("a build that waits never says it can be built, even with the parts unnamed", () => {
+  const t = readyTag({ tier: "wait", short: [] });
+  assert.deepEqual([t.tier, t.label], ["wait", "Parts in the Foundry"]);
+  assert.match(t.sentence, /still in your Foundry: claim it there first/);
+});
+
 test("one of two in the Foundry isn't enough, and one held and one building is", () => {
   const [[part, bp], ...others] = PARTS.Aksondol;
   assert.equal(need("Aksondol", part), 2);

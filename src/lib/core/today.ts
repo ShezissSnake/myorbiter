@@ -109,15 +109,17 @@ export function today(m: Model, live: Live, now = Date.now(), gear: GearCopy[] |
           const adapter = held(`${name} Incarnon Genesis`) > 0;
           // Held now: a weapon you mastered and sold would have to be built again first.
           const weapon = genesisVariants(name).some(owns);
+          // Every copy still in the Foundry: a Genesis goes on once it is claimed.
+          const building = weapon && !genesisVariants(name).some((v) => owns(v) && !onlyInFoundry(m, byName.get(v)!.unique));
           const sold = !weapon && genesisVariants(name).some(mastered);
           // Once a Genesis is installed the adapter is no longer held, so with no read of each copy
           // (an unpatched TennoScope) a weapon you hold may already have it: not a pick to take.
-          const unseen = gear == null && weapon && !adapter;
+          const unseen = gear == null && weapon && !building && !adapter;
           return {
             name,
             wanted: weapon && !adapter && !installed && !unseen,
             unseen,
-            note: installed ? `installed on ${installed}` : adapter ? "adapter in hand" : unseen ? "you have the weapon; MyOrbiter can't see installed Incarnons yet" : weapon ? "you have the weapon" : sold ? "mastered, but you don't have it now" : "no weapon for it",
+            note: installed ? `installed on ${installed}` : adapter ? "adapter in hand" : unseen ? "you have the weapon; MyOrbiter can't see installed Incarnons yet" : building ? "the weapon is in your Foundry" : weapon ? "you have the weapon" : sold ? "mastered, but you don't have it now" : "no weapon for it",
             image: m.imageOf(`${name} Incarnon Genesis`) ?? m.imageOf(name),
           };
         }),
