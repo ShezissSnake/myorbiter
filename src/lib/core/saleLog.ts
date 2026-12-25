@@ -43,12 +43,14 @@ export function salesOf(raw: unknown): Sale[] {
       // damaged one reads as unclear with nothing to measure by (`from` 0: "that sale" finds no
       // fall and sends nothing it can't account for, unclearWent), never as plainly not marked.
       const c = u.unclear;
-      const bad = c !== undefined && !(obj(c) && Number.isInteger(c.from) && (c.from as number) >= 0 && fine(c.at));
+      // The listing "that sale" was sent to, for a sale that knows none itself (sendingFor).
+      const on = obj(c) && typeof c.listing === "string" && c.listing ? c.listing : null;
+      const bad = c !== undefined && !(obj(c) && Number.isInteger(c.from) && (c.from as number) >= 0 && fine(c.at) && (c.listing === undefined || on));
       const next = { ...(u as NonNullable<Sale["unmarked"]>) };
-      if (bad) next.unclear = { from: 0, at: next.at };
+      if (bad) next.unclear = { from: 0, at: next.at, ...(on ? { listing: on } : {}) };
       if (u.pending !== undefined && u.pending !== true) delete next.pending;
-      if ((next.unclear || next.pending) && typeof next.listing !== "string") {
-        delete next.unclear;
+      if (typeof next.listing !== "string") {
+        if (!on) delete next.unclear;
         delete next.pending;
       }
       s.unmarked = next;
