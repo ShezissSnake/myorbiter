@@ -42,8 +42,9 @@ test("the page uses it when an item is picked, and marks the saved ones", () => 
   const page = readFileSync(new URL("../src/lib/tabs/Builds.svelte", import.meta.url), "utf8");
   const choose = page.slice(page.indexOf("  function choose("), page.indexOf("  // A link may ask for an item"));
   assert.match(choose, /opensOn\(/);
-  assert.match(choose, /tier = own \? tierOf\(own\.build/);
-  assert.match(page, /\{yoursIn\(t\)\} yours/);
+  assert.match(choose, /sel = own \? own\.build\.id : `live:/);
+  // Its tab says whose it is (buildTabs, tests/buildsTabs.test.ts).
+  assert.match(page, /class:own=\{t\.by === "yours"\}>\{t\.by\}</);
   assert.match(readFileSync(new URL("../src/lib/ui/builds/BuildCard.svelte", import.meta.url), "utf8"), /\{#if shown\.saved && b\.source !== "mine"\}<span class="tag good"[^>]*>Yours</);
 });
 

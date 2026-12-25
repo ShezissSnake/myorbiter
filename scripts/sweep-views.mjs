@@ -40,7 +40,7 @@ export const PAGE_VIEWS = {
 
 /** The pages and views the sweep doesn't open, and why: its summary names them (notSweptLine), so its counts don't read as the whole app. */
 export const NOT_SWEPT = [
-  ...["New player", "Intermediate", "Veteran"].map((tab) => ({ name: `Builds: ${tab}`, why: "shown once an item is picked" })),
+  ...["New player", "Intermediate", "Veteran", "From other sites"].map((tab) => ({ name: `Builds: ${tab}`, why: "shown once an item is picked" })),
 ];
 /** The summary's line for them, each reason said once. */
 export function notSweptLine() {

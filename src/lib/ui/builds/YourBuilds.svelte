@@ -71,7 +71,7 @@
       {#each shown as g (g.item.uniqueName)}
         <tbody>
           <tr class="grp">
-            <th colspan="5" scope="rowgroup"><button type="button" class="link gi" title="Every build for {g.item.name}, in its tiers" onclick={() => onitem(g.item.uniqueName)}><Kind kind={g.label} label={g.item.name} size={12} /></button><span class="gn dim">{g.rows.length} build{g.rows.length === 1 ? "" : "s"}</span></th>
+            <th colspan="5" scope="rowgroup"><button type="button" class="link gi" title="Every build for {g.item.name}" onclick={() => onitem(g.item.uniqueName)}><Kind kind={g.label} label={g.item.name} size={12} /></button><span class="gn dim">{g.rows.length} build{g.rows.length === 1 ? "" : "s"}</span></th>
           </tr>
           {#each g.rows as r (r.b.id)}
             <tr>
