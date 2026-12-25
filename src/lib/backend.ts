@@ -428,7 +428,7 @@ export interface GameState {
   relicRuns: RelicRun[];
   /** Parts that turned up between inventory reads, from anything but a trade (core/drops.ts). */
   drops: DropLog;
-  /** How many of each kind of item the last inventory read held, to tell one that missed a whole kind (core/readKinds.ts). */
+  /** How many of each kind of item the last inventory read held, to tell one that lost most or all of a kind (core/readKinds.ts). */
   readCounts: ReadCounts;
   /** The sets your loose parts were saved for at the last read, with how many complete ones you held then: one more is a set done. */
   savingFor: Record<string, { set: string; complete: number }>;

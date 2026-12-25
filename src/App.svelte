@@ -532,7 +532,7 @@
       return { model: null, error: `Building your collection failed: ${e instanceof Error ? e.message : String(e)}` };
     }
   });
-  // A read that misses a whole kind of item the one before held many of (core/readKinds.ts): worked
+  // A read that has lost most or all of a kind of item the one before held many of (core/readKinds.ts): worked
   // out with the model, not after it, so nothing ever counts from that read as if none were held.
   // `doubted` is a text, so the model is a new object only when the kinds change.
   const readTaken = $derived(built.model ? takeRead(settings.game.readCounts, built.model) : null);

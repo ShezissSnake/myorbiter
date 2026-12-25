@@ -134,7 +134,7 @@ export interface RelicGroup {
 
 export interface Model {
   observedAt: Date | null;
-  /** The kinds of item the read behind this has all but lost since the one before (readKinds.ts), set by App.svelte: what's held of them is unknown. Absent or null: none. */
+  /** The kinds of item the read behind this has under a quarter left of since the one before (readKinds.ts), set by App.svelte: what's held of them is unknown. Absent or null: none. */
   doubted?: ReadonlySet<ReadKind> | null;
   priceDate: string | null;
   /** TennoScope's price file has any item price: none (no file, an empty one) leaves every price blank. */

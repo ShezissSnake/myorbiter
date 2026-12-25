@@ -1,8 +1,9 @@
-// A read of the inventory that misses a whole kind of item. After a game update TennoScope can stop
-// understanding one section of the game's answer (every relic, every Prime part): the read still
-// comes in, with none of that kind in it, and "none in the read" is then not "none held". What each
-// read held of every kind is remembered, counts alone; a kind that held many and has all but
-// vanished is doubted until a later read says the same (as core/drops.ts does for the drop log).
+// A read of the inventory that has lost most or all of a kind of item. After a game update
+// TennoScope can stop understanding one section of the game's answer (every relic, every Prime
+// part): the read still comes in, without what that section held, and "none in the read" is then not
+// "none held". What each read held of every kind is remembered, counts alone; a kind that held many
+// and has under a quarter left is doubted until a later read says the same (as core/drops.ts does
+// for the drop log). A big sale can look like that too: it only waits for the next read.
 //
 // While a kind is doubted, what the player holds of anything counted from it is unknown, not none:
 // heldFor (market.ts) says so, the Sell spares plan leaves its listings alone (bulk.ts), and nothing
@@ -12,26 +13,41 @@ import { baseId, type Model } from "./model";
 import type { InventoryRow } from "./types";
 
 /**
- * The kinds a read is counted by, close to the sections the game's answer comes in: mods and arcanes
- * together, the fused copies apart from the rest; blueprints apart from the parts that come built.
+ * The kinds a read is counted by, no wider than the sections the game's answer comes in: mods apart
+ * from arcanes, and their ranked copies from the rest; Prime parts apart from ordinary ones, and
+ * blueprints from the parts that come built; weapons by slot, `weapon` for those with none of the
+ * three (Archwing, companion and modular ones, one the catalog doesn't list).
  */
-export const READ_KINDS = ["relic", "blueprint", "part", "unranked", "ranked", "ayatan", "resource", "frame", "weapon", "companion", "imprint"] as const;
+export const READ_KINDS = ["relic", "primeBlueprint", "blueprint", "primePart", "part", "mod", "rankedMod", "arcane", "rankedArcane", "ayatan", "resource", "frame", "melee", "primary", "secondary", "weapon", "companion", "imprint"] as const;
 export type ReadKind = (typeof READ_KINDS)[number];
 export type KindCounts = Partial<Record<ReadKind, number>>;
 
 const KIND_WORDS: Record<ReadKind, string> = {
   relic: "relics",
-  blueprint: "blueprints",
-  part: "parts",
-  unranked: "unranked mods and arcanes",
-  ranked: "ranked mods and arcanes",
+  primeBlueprint: "Prime blueprints",
+  blueprint: "ordinary blueprints",
+  primePart: "Prime parts",
+  part: "ordinary parts",
+  mod: "unranked mods",
+  rankedMod: "ranked mods",
+  arcane: "unranked arcanes",
+  rankedArcane: "ranked arcanes",
   ayatan: "Ayatan sculptures",
   resource: "resources",
   frame: "warframes",
-  weapon: "weapons",
+  melee: "melee weapons",
+  primary: "primary weapons",
+  secondary: "secondary weapons",
+  weapon: "other weapons",
   companion: "companions",
   imprint: "imprints",
 };
+
+/**
+ * Kinds that would go together: a few of each, all gone, are many. Without this an account with
+ * three melee, three primary and three secondary weapons would have no kind that held many.
+ */
+const TOGETHER: readonly (readonly ReadKind[])[] = [["primeBlueprint", "blueprint"], ["primePart", "part"], ["mod", "arcane"], ["rankedMod", "rankedArcane"], ["melee", "primary", "secondary", "weapon"]];
 
 /** What was held of each kind at the last read, kept in the saved game state. Counts alone. */
 export interface ReadCounts {
@@ -43,10 +59,15 @@ export interface ReadCounts {
 }
 export const emptyReadCounts = (): ReadCounts => ({ at: 0, counts: {} });
 
-/** "Many": more than one trade can take (six items a side), so one sale between two reads is never doubted. */
+/** "Many": more than one trade can take (six items a side), so what one trade can empty is never doubted. */
 export const MANY = 7;
-/** All but vanished: under this share of what was held. A few copies can come in another section (an unranked mod in a build). */
-const LEFT_SHARE = 0.1;
+/**
+ * Vanished: under this share of what was held. Some copies can come in another section (an
+ * unranked mod in a build), so a lost section can leave more than a few. A usual evening can go under
+ * it as well (80 Prime parts traded for ducats down to 15): that waits for the next read, where a
+ * lost section taken for a sale would take listings down.
+ */
+const LEFT_SHARE = 0.25;
 /**
  * How many reads in a row must miss a kind before it's believed: the one that first did and a later
  * one. Imprints come with TennoScope's report, which can arrive after the inventory it goes with, so
@@ -54,25 +75,34 @@ const LEFT_SHARE = 0.1;
  */
 const readsNeeded = (k: ReadKind) => (k === "imprint" ? 3 : 2);
 
-const vanished = (had: number, now: number) => had >= MANY && now < had * LEFT_SHARE;
+const fewLeft = (had: number, now: number) => now < had * LEFT_SHARE;
+const vanished = (had: number, now: number) => had >= MANY && fewLeft(had, now);
 
-function kindOfRow(r: InventoryRow): ReadKind {
+const SLOTS: Record<string, ReadKind> = { Melee: "melee", Primary: "primary", Secondary: "secondary" };
+
+function kindOfRow(r: InventoryRow, m: Pick<Model, "catalogByUnique">): ReadKind {
   const path = baseId(r.item_id);
   if (r.category === "relic" || path.includes("/Projections/")) return "relic";
-  if (r.category === "mod" || r.category === "arcane") return (r.rank ?? 0) > 0 || /\/Randomized\/(?!Raw)/.test(path) ? "ranked" : "unranked";
+  if (r.category === "arcane") return (r.rank ?? 0) > 0 ? "rankedArcane" : "arcane";
+  if (r.category === "mod") return (r.rank ?? 0) > 0 || /\/Randomized\/(?!Raw)/.test(path) ? "rankedMod" : "mod";
   if (path.includes("/FusionTreasures/")) return "ayatan";
-  if (r.category === "prime_part" || r.category === "blueprint") return /Blueprint$/.test(path) ? "blueprint" : "part";
-  if (r.category === "frame" || r.category === "weapon" || r.category === "companion") return r.category;
+  if (r.category === "prime_part" || r.category === "blueprint") {
+    // By its own name too: TennoScope can file a Prime one it can't place as a plain blueprint.
+    const prime = r.category === "prime_part" || /Prime[^/]*$/.test(path);
+    return /Blueprint$/.test(path) ? (prime ? "primeBlueprint" : "blueprint") : prime ? "primePart" : "part";
+  }
+  if (r.category === "weapon") return SLOTS[m.catalogByUnique.get(path)?.category ?? ""] ?? "weapon";
+  if (r.category === "frame" || r.category === "companion") return r.category;
   return "resource";
 }
 
 /** What the read behind `m` holds of each kind: copies, but for resources how many different ones (a player spends thousands of one). */
-export function kindCounts(m: Pick<Model, "inventoryByBase" | "imprints">): KindCounts {
+export function kindCounts(m: Pick<Model, "inventoryByBase" | "imprints" | "catalogByUnique">): KindCounts {
   const out: KindCounts = {};
   for (const k of READ_KINDS) if (k !== "imprint") out[k] = 0;
   for (const rows of m.inventoryByBase.values()) for (const r of rows) {
     if (!(r.quantity > 0)) continue;
-    const k = kindOfRow(r);
+    const k = kindOfRow(r, m);
     out[k]! += k === "resource" ? 1 : r.quantity;
   }
   // Not known before TennoScope has passed any: left out, not none.
@@ -82,7 +112,7 @@ export function kindCounts(m: Pick<Model, "inventoryByBase" | "imprints">): Kind
 
 /**
  * The record with a read taken in; the same object when nothing changed. A kind that held many and
- * has all but vanished keeps its old count as `missing` until enough later reads miss it too; one
+ * has under a quarter left keeps its old count as `missing` until enough later reads miss it too; one
  * that is back is counted as usual. The same read seen again (the model rebuilt, MyOrbiter started
  * again) confirms nothing. A read older than the one before (the clock set back) starts the wait again.
  */
@@ -91,6 +121,9 @@ export function takeCounts(log: ReadCounts, now: KindCounts, at: number): ReadCo
   const again = at === log.at;
   const counts: KindCounts = { ...log.counts };
   const missing: NonNullable<ReadCounts["missing"]> = {};
+  const hadOf = (k: ReadKind) => log.missing?.[k]?.had ?? log.counts[k] ?? 0;
+  const sum = (ks: readonly ReadKind[], of: (k: ReadKind) => number) => ks.reduce((a, k) => a + of(k), 0);
+  const together = new Set(TOGETHER.filter((ks) => vanished(sum(ks, hadOf), sum(ks, (k) => now[k] ?? 0))).flat());
   for (const k of READ_KINDS) {
     const n = now[k];
     const was = log.missing?.[k];
@@ -105,8 +138,8 @@ export function takeCounts(log: ReadCounts, now: KindCounts, at: number): ReadCo
       else counts[k] = n;
       continue;
     }
-    const had = was?.had ?? log.counts[k] ?? 0;
-    if (!vanished(had, n)) counts[k] = n;
+    const had = hadOf(k);
+    if (!(vanished(had, n) || (together.has(k) && fewLeft(had, n)))) counts[k] = n;
     else if (!was) missing[k] = { had, at, reads: 1 };
     else if (at === was.at) missing[k] = was;
     else if (at < log.at) missing[k] = { had, at, reads: 1 };
@@ -127,7 +160,7 @@ function sameCounts(a: ReadCounts, b: ReadCounts): boolean {
 }
 
 /** `takeCounts` for the read behind a model; the record as it was when nothing says when it was read. */
-export const takeRead = (log: ReadCounts, m: Pick<Model, "observedAt" | "inventoryByBase" | "imprints">): ReadCounts => (m.observedAt ? takeCounts(log, kindCounts(m), +m.observedAt) : log);
+export const takeRead = (log: ReadCounts, m: Pick<Model, "observedAt" | "inventoryByBase" | "imprints" | "catalogByUnique">): ReadCounts => (m.observedAt ? takeCounts(log, kindCounts(m), +m.observedAt) : log);
 
 /** The kinds doubted by a record, as `Model.doubted` holds them; null when none is. */
 export function doubtedKinds(log: ReadCounts): ReadonlySet<ReadKind> | null {
@@ -135,7 +168,7 @@ export function doubtedKinds(log: ReadCounts): ReadonlySet<ReadKind> | null {
   return kinds.length ? new Set(kinds) : null;
 }
 
-const PARTS: readonly ReadKind[] = ["part", "blueprint", "resource", "frame", "weapon", "companion"];
+const PARTS: readonly ReadKind[] = ["primePart", "part", "primeBlueprint", "blueprint", "resource", "frame", "melee", "primary", "secondary", "weapon", "companion"];
 /**
  * The kinds a listing's count and its keep rules are worked out from: a set from its blueprint and
  * its parts, what's kept of them from the gear built already, a relic's from the parts it drops. Parts
@@ -146,7 +179,8 @@ function countedFrom(it: Pick<MarketItem, "tags" | "name">): readonly ReadKind[]
   const tags = it.tags ?? [];
   if (tags.includes("imprint")) return ["imprint"];
   if (tags.includes("relic")) return ["relic", ...PARTS];
-  if (tags.includes("arcane_enhancement") || tags.includes("mod") || / \(Veiled\)$/.test(it.name)) return ["unranked", "ranked"];
+  if (tags.includes("arcane_enhancement")) return ["arcane", "rankedArcane"];
+  if (tags.includes("mod") || / \(Veiled\)$/.test(it.name)) return ["mod", "rankedMod"];
   if (tags.includes("ayatan_sculpture") || tags.includes("ayatan_star")) return ["ayatan", "resource"];
   return PARTS;
 }

@@ -1,4 +1,4 @@
-// A read of the inventory that misses a whole kind of item (core/readKinds.ts): its listings stay as
+// A read of the inventory that has lost most or all of a kind of item (core/readKinds.ts): its listings stay as
 // they are until a later read agrees. The demo account stands in for a player: a kind is taken out of
 // its inventory, as a section TennoScope stops understanding would be.
 import { test } from "node:test";
@@ -28,7 +28,8 @@ function read(log: ReadCounts, inventory: InventoryRow[], at: number, imprints: 
 const full = read(emptyReadCounts(), demo.inventory, T0);
 
 const path = (r: InventoryRow) => r.item_id.split("#")[0];
-/** The sections of the game's answer, by what each holds. */
+const slotOf = (r: InventoryRow) => full.m.catalogByUnique.get(path(r))?.category;
+/** The sections of the game's answer, by what each holds, and the kinds counted apart in them. */
 const SECTIONS: Record<string, (r: InventoryRow) => boolean> = {
   misc: (r) => ["relic", "resource"].includes(r.category) && !path(r).includes("/FusionTreasures/") || (["prime_part", "blueprint"].includes(r.category) && !/Blueprint$/.test(path(r))),
   recipes: (r) => ["prime_part", "blueprint"].includes(r.category) && /Blueprint$/.test(path(r)),
@@ -36,6 +37,13 @@ const SECTIONS: Record<string, (r: InventoryRow) => boolean> = {
   ranked: (r) => ["mod", "arcane"].includes(r.category) && !!r.rank,
   relics: (r) => r.category === "relic",
   weapons: (r) => r.category === "weapon",
+  "melee weapons": (r) => r.category === "weapon" && slotOf(r) === "Melee",
+  "primary weapons": (r) => r.category === "weapon" && slotOf(r) === "Primary",
+  "secondary weapons": (r) => r.category === "weapon" && slotOf(r) === "Secondary",
+  "unranked mods": (r) => r.category === "mod" && !r.rank,
+  "unranked arcanes": (r) => r.category === "arcane" && !r.rank,
+  "ranked arcanes": (r) => r.category === "arcane" && !!r.rank,
+  "Prime parts": (r) => r.category === "prime_part" && !/Blueprint$/.test(path(r)),
   frames: (r) => r.category === "frame",
 };
 const without = (s: string) => demo.inventory.filter((r) => !SECTIONS[s](r));
@@ -97,6 +105,31 @@ for (const s of Object.keys(SECTIONS)) {
     assert.deepEqual(cuts(plan(third.m)), plain, "the plan is as ever");
   });
 }
+
+test("one weapon section gone is told by its own name", () => {
+  for (const [s, k] of [["melee weapons", "melee"], ["primary weapons", "primary"], ["secondary weapons", "secondary"]] as const) {
+    const second = read(full.log, without(s), T0 + 600);
+    assert.deepEqual([...second.m.doubted!], [k]);
+    assert.match(readDoubt(second.m, { name: "Example Prime Blade", tags: ["prime", "component"] })!, new RegExp(`\\(${s} you had`));
+  }
+});
+
+test("arcanes gone: their listings stay, the mods' ones go on as ever, and the other way round", () => {
+  const isArcane = (id: string) => !!index.byId.get(id)!.tags?.includes("arcane_enhancement");
+  const told = (s: string) => plan(read(full.log, without(s), T0 + 600).m).flatMap((a) => (a.type === "skip" && a.rule === "plan.incomplete" ? [a.itemId!] : []));
+  const arcanes = told("unranked arcanes"), mods = told("unranked mods");
+  assert.ok(arcanes.length && arcanes.every(isArcane));
+  assert.ok(mods.length && !mods.some(isArcane));
+});
+
+test("unranked mods lost but for the 15% that come in another section: nothing is taken down for it", () => {
+  const isIt = SECTIONS["unranked mods"];
+  let left = Math.floor(demo.inventory.filter(isIt).reduce((n, r) => n + r.quantity, 0) * 0.15);
+  const some = demo.inventory.filter((r) => !isIt(r) || (left -= r.quantity) >= 0);
+  const second = read(full.log, some, T0 + 600);
+  assert.ok(second.m.doubted?.has("mod"));
+  for (const [id, n] of cuts(plan(second.m))) assert.ok(n >= (usual.get(id) ?? Infinity), index.byId.get(listings.find((o) => o.id === id)!.itemId)!.name);
+});
 
 test("a kind that comes back is counted as ever", () => {
   const second = read(full.log, without("relics"), T0 + 600);
@@ -164,9 +197,43 @@ const gone = (l: ReadCounts) => Object.keys(l.missing ?? {});
 test("few held before is a sale, many is doubted; a few left of many still is", () => {
   assert.deepEqual(gone(takeCounts(log(MANY - 1), { relic: 0 }, 2000)), []);
   assert.deepEqual(gone(takeCounts(log(MANY), { relic: 0 }, 2000)), ["relic"]);
-  assert.deepEqual(gone(takeCounts(log(MANY), { relic: 1 }, 2000)), []);
-  assert.deepEqual(gone(takeCounts(log(400), { relic: 39 }, 2000)), ["relic"]);
-  assert.deepEqual(gone(takeCounts(log(400), { relic: 40 }, 2000)), []);
+  assert.deepEqual(gone(takeCounts(log(MANY), { relic: 1 }, 2000)), ["relic"], "six of seven sold in one trade: doubted for one read");
+  assert.deepEqual(gone(takeCounts(log(MANY), { relic: 2 }, 2000)), []);
+  assert.deepEqual(gone(takeCounts(log(400), { relic: 99 }, 2000)), ["relic"]);
+  assert.deepEqual(gone(takeCounts(log(400), { relic: 100 }, 2000)), [], "a quarter left");
+});
+
+test("a usual evening that leaves under a quarter is doubted, and believed at the next read", () => {
+  // 80 spare Prime parts traded for ducats down to 15; the next read has a few more sold.
+  const evening = takeCounts({ at: 1000, counts: { primePart: 80 } }, { primePart: 15 }, 2000);
+  assert.deepEqual(gone(evening), ["primePart"]);
+  assert.deepEqual(takeCounts(evening, { primePart: 12 }, 3000), { at: 3000, counts: { primePart: 12 } });
+});
+
+test("kinds counted apart: one gone is doubted alone, however many of the other are left", () => {
+  const one = (counts: ReadCounts["counts"], now: ReadCounts["counts"]) => gone(takeCounts({ at: 1000, counts }, now, 2000));
+  assert.deepEqual(one({ part: 9, primePart: 300 }, { part: 0, primePart: 300 }), ["part"]);
+  assert.deepEqual(one({ part: 300, primePart: 9 }, { part: 300, primePart: 0 }), ["primePart"]);
+  assert.deepEqual(one({ blueprint: 300, primeBlueprint: 9 }, { blueprint: 300, primeBlueprint: 0 }), ["primeBlueprint"]);
+  assert.deepEqual(one({ mod: 900, arcane: 9 }, { mod: 900, arcane: 0 }), ["arcane"]);
+  assert.deepEqual(one({ rankedMod: 90, rankedArcane: 9 }, { rankedMod: 90, rankedArcane: 0 }), ["rankedArcane"]);
+});
+
+test("a few of each, all gone together, are doubted by what they add up to", () => {
+  const few = { melee: 3, primary: 3, secondary: 3 };
+  const none = { melee: 0, primary: 0, secondary: 0 };
+  const missed = takeCounts({ at: 1000, counts: few }, none, 2000);
+  assert.deepEqual(gone(missed), ["melee", "primary", "secondary"]);
+  assert.deepEqual(takeCounts(missed, none, 3000), { at: 3000, counts: none }, "a later read is believed");
+  assert.deepEqual(gone(takeCounts({ at: 1000, counts: few }, { ...few, melee: 0 }, 2000)), [], "three gone of nine is a sale");
+  assert.deepEqual(gone(takeCounts({ at: 1000, counts: { mod: 600, arcane: 3 } }, { mod: 0, arcane: 3 }, 2000)), ["mod"], "what is still there isn't doubted");
+});
+
+test("parts are Prime or ordinary by their own path, however they are filed", () => {
+  const row = (item_id: string, category: string): InventoryRow => ({ item_id, name: "Example", category, quantity: 1, mastered: false, image_name: null, rank: null, max_rank: null });
+  const m = buildModel({ ...demo, inventory: [row("/Lotus/Types/Recipes/Weapons/WeaponParts/ExamplePrimeBarrel", "blueprint"), row("/Lotus/Types/Recipes/Weapons/WeaponParts/ExampleBarrel", "blueprint"), row("/Lotus/Types/Recipes/Weapons/ExamplePrimeBlueprint", "prime_part"), row("/Lotus/Types/Recipes/Weapons/ExampleBlueprint", "blueprint"), row("/Lotus/Weapons/Example/ExampleGun", "weapon")] });
+  const { primePart, part, primeBlueprint, blueprint, weapon } = kindCounts(m);
+  assert.deepEqual({ primePart, part, primeBlueprint, blueprint, weapon }, { primePart: 1, part: 1, primeBlueprint: 1, blueprint: 1, weapon: 1 });
 });
 
 test("a first read is only remembered", () => {
@@ -196,5 +263,5 @@ test("imprints come with a report of their own: one read more, and one that land
 test("the record holds counts and nothing else, and an odd one starts again", () => {
   assert.ok(Object.values(kindCounts(full.m)).every(Number.isInteger));
   assert.deepEqual(readCountsOf({ at: "x", counts: { relic: 4 } }), emptyReadCounts());
-  assert.deepEqual(readCountsOf({ at: 5, counts: { relic: 4, part: -1, other: 3 }, missing: { ranked: { had: 9, at: 5, reads: 1 }, weapon: 4 } }), { at: 5, counts: { relic: 4 }, missing: { ranked: { had: 9, at: 5, reads: 1 } } });
+  assert.deepEqual(readCountsOf({ at: 5, counts: { relic: 4, part: -1, other: 3 }, missing: { rankedMod: { had: 9, at: 5, reads: 1 }, weapon: 4 } }), { at: 5, counts: { relic: 4 }, missing: { rankedMod: { had: 9, at: 5, reads: 1 } } });
 });

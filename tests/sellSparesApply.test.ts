@@ -377,7 +377,7 @@ test("an inventory read that lost every mod sends nothing for their listings: no
   const st = standIn({}, [listed("la", "alpha", 3, 20), listed("lb", "bravo", 1, 20)]);
   // The plan of a whole read keeps both; then a read comes in with no mods in it, doubted (core/readKinds.ts).
   const whole = model({ Alpha: 5, Bravo: 3, Charlie: 4 });
-  const lost: Model = { ...model({}), doubted: new Set(["unranked"]) };
+  const lost: Model = { ...model({}), doubted: new Set(["mod"]) };
   assert.equal(await mkt.planBulk(whole, s, advice), true);
   assert.deepEqual(lines(), ["create charlie 2x20"]);
   const r = await mkt.applyBulk(lost, s, advice);

@@ -541,7 +541,7 @@ demo's files hold no settings: the pictures and the sweep put the demo's saved b
 | --- | --- |
 | What a page shows; the list of pages, their order and hints | `src/lib/tabs/<page>.svelte` (ids differ for three, section 4), rows in `src/lib/core/views.ts`; `src/lib/pages.ts` |
 | A rule for what to sell or keep | `src/lib/core/sparesRules.ts`, `bulk.ts`, `listGuard.ts`; `docs/design/spares-plan.md` |
-| What counts as an inventory read that missed a whole kind of item | `src/lib/core/readKinds.ts` (`takeRead`, `readDoubt`); `App.svelte` keeps the counts in `settings.game.readCounts` and sets `Model.doubted`, which `heldFor` (`market.ts`), `bulkPlan` and `guardListing` go by |
+| What counts as an inventory read that lost most or all of a kind of item | `src/lib/core/readKinds.ts` (`takeRead`, `readDoubt`); `App.svelte` keeps the counts in `settings.game.readCounts` and sets `Model.doubted`, which `heldFor` (`market.ts`), `bulkPlan` and `guardListing` go by |
 | A call to Rust, or its browser fallback | `src/lib/backend.ts`, then `generate_handler!` in `src-tauri/src/lib.rs` |
 | What is read from TennoScope's folder, and from the game log | `crates/myorbiter-data/src/lib.rs`, `ee_log.rs` |
 | Files and flags shared with TennoScope | `src-tauri/src/bridge.rs`, `companion.rs`, `tennoscope/ORBITER.md` |
