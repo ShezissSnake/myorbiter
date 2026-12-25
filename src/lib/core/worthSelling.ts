@@ -1,8 +1,9 @@
 // "Worth selling": what your spares come to on the selling pages (Prime parts, Mods, Arcanes) and
-// on Home's Ready to list, worked out one way per kind so the four always agree. Your spares, less
-// the ones better sold for ducats or dissolved for Vosfor, less what isn't worth a trade,
+// under Home's Ready to list, worked out one way per kind so the four always agree. Your spares, less
+// the ones better sold for ducats or dissolved for Vosfor, less what isn't worth a trade, less the
+// arcanes the player's Mastery Rank can't trade yet,
 // and no more copies of each than the market sells in a month (as Inventory's Spare value counts
-// them). Inventory's Spare value is the wider figure: every kind, slow sellers and small change too.
+// them). Home then leaves out what Sell spares keeps back (readyToList.ts). Inventory's Spare value is the wider figure: every kind, slow sellers and small change too.
 import { decide, worthATrade, type DucatOptions } from "./advice";
 import type { Model } from "./model";
 import { sellableCopies, type SellChoices } from "./spares";
@@ -99,13 +100,14 @@ export function modsWorthSelling(rows: ModRow[], minPlat: number): WorthItem[] {
 }
 
 /**
- * Arcanes: the spares marked Sell (not Dissolve, which also takes the ones under a trade's worth):
+ * Arcanes: the spares marked Sell (not Dissolve, which also takes the ones under a trade's worth, nor
+ * the ones kept until the player's Mastery Rank can trade them):
  * maxed copies at the max-rank price, loose ones at their share of a maxed one (vosfor.ts).
  */
 export function arcanesWorthSelling(spares: SpareArcane[]): WorthItem[] {
   const out: WorthItem[] = [];
   for (const x of spares) {
-    if (x.verdict !== "sell" || x.sellPlat == null) continue;
+    if (x.verdict !== "sell" || x.held || x.sellPlat == null) continue;
     if (x.maxed > 0 && x.row.priceMax != null) out.push(item("arcane", x.row.name, x.row.maxRank, x.maxed, x.row.priceMax, x.row.tradesPerDay));
     if (x.unranked > 0 && x.each != null) out.push(item("arcane", x.row.name, 0, x.unranked, x.each, x.row.tradesPerDay));
   }
@@ -113,19 +115,19 @@ export function arcanesWorthSelling(spares: SpareArcane[]): WorthItem[] {
 }
 
 /** The spare arcanes, sorted into sell and dissolve with your Vosfor lens (as Arcanes shows them). */
-export function arcaneSpares(m: Model, advice: DucatOptions): SpareArcane[] {
+export function arcaneSpares(m: Model, advice: DucatOptions, masteryRank: number | null = null): SpareArcane[] {
   const rows = arcaneRows(m);
   const lens = advice.vosforLens ?? "need";
   const { perVosfor } = vosforWorth(packValues(m, rows), lens);
-  return spareArcanes(m, rows, perVosfor, { lens, minPrice: advice.minPlat });
+  return spareArcanes(m, rows, perVosfor, { lens, minPrice: advice.minPlat, masteryRank });
 }
 
-/** Every kind at once, for Home: the same items each selling page counts. */
-export function worthSelling(m: Model, advice: DucatOptions, sell?: SellChoices, drops: ReadonlyMap<string, number> = new Map()): WorthItem[] {
+/** Every kind at once, for Home: the same items each selling page counts. `masteryRank`: the player's, when known. */
+export function worthSelling(m: Model, advice: DucatOptions, sell?: SellChoices, drops: ReadonlyMap<string, number> = new Map(), masteryRank: number | null = null): WorthItem[] {
   return [
     ...partsWorthSelling(partRows(m, saveForSets(sell, advice.platPerDucat, drops)), advice),
     ...modsWorthSelling(modRows(m), advice.minPlat),
-    ...arcanesWorthSelling(arcaneSpares(m, advice)),
+    ...arcanesWorthSelling(arcaneSpares(m, advice, masteryRank)),
   ];
 }
 

@@ -107,7 +107,7 @@
   const each = (r: ModRow) => (r.extrasValue == null ? null : r.extrasValue / Math.max(1, r.extras));
   const tradeWorthy = (r: ModRow) => worthATrade(each(r), r.extras, minPlat);
   /**
-   * Worth selling, counted as Prime parts, Arcanes and Home's Ready to list count it
+   * Worth selling, counted as Prime parts and Arcanes count it, and Home before Sell spares' choices
    * (core/worthSelling.ts): every mod's spares, whatever the filters show.
    */
   const value = $derived.by(whileShown("mods", () => worthTotal(modsWorthSelling(all, minPlat))));
@@ -196,7 +196,7 @@
     {/snippet}
     {#snippet band()}
       <Stat label="Spare copies" note={tradeDays != null && tradeDays > 1 ? `Beyond your best copy and one to give away · ${tradeDays} days of trades to sell them all` : "Beyond your best copy and one to give away"} title={tradeDays != null ? `Beyond your best copy and one to give away, of the mods you can trade. The filters don't change it. Trades a day are your Mastery Rank (${masteryRank}), up to 6 items each: selling every spare copy would take ${tradeDays} days of trading, at best` : null}><Count value={extras} /></Stat>
-      <Stat label="Worth selling" tone="dim" note={`Mods that sell daily, no more of each than the market sells in a month; only what's worth ${minPlat}p a trade`} title={`Worth selling: the spare copies of tradable mods that sell at least daily (as Sell spares lists them), at the daily price (what things sold for, or what sellers ask when few sold), no more of each than the market sells in a month, and only what's worth ${minPlat}p a trade. The filters don't change it. Counted the same way on Prime parts, Arcanes and Home; Inventory's Spare value adds slow sellers and small change`}><PTick v={value} /></Stat>
+      <Stat label="Worth selling" tone="dim" note={`Mods that sell daily, no more of each than the market sells in a month; only what's worth ${minPlat}p a trade`} title={`Worth selling: the spare copies of tradable mods that sell at least daily (as Sell spares lists them), at the daily price (what things sold for, or what sellers ask when few sold), no more of each than the market sells in a month, and only what's worth ${minPlat}p a trade. The filters don't change it. Counted the same way on Prime parts and Arcanes; Home leaves out what Sell spares keeps back. Inventory's Spare value adds slow sellers and small change`}><PTick v={value} /></Stat>
     {/snippet}
   </PageHead>
 

@@ -251,7 +251,10 @@ test("Home's Ready to list counts what isn't listed yet, and names its units", (
       { kind: "mod", name: "Example Mod", rank: 0, copies: 3, counted: 3, each: 20, plat: 60 },
       { kind: "part", name: "Example Prime Barrel", rank: null, copies: 2, counted: 2, each: 15, plat: 30 },
     ],
-    targets: [],
+    targets: [
+      { kind: "mod", name: "Example Mod", unique: null, rank: 0, quantity: 3, why: "" },
+      { kind: "part", name: "Example Prime Barrel", unique: null, rank: null, quantity: 2, why: "" },
+    ],
     spares: defaultSparesRules(),
     minimums: { minPrice: 10 },
     advice: { minPlat: 5 },
@@ -269,7 +272,7 @@ test("Home's Ready to list counts what isn't listed yet, and names its units", (
   assert.doesNotMatch(home, /total above counts them/);
   assert.match(home, /const listed = \$derived\(orders\.filter\(\(o\) => o\.visible\)/);
   // Everything listed already is not "Nothing spare".
-  assert.match(home, /\{:else if worthy\.length && !byKind\.length\}\s*<p class="dim">Every spare worth your minimum or more is listed already/);
+  assert.match(home, /\{:else if worthy\.length && !byKind\.length\}\s*<p class="dim">\{kept \? "Everything Sell spares would list" : "Every spare worth your minimum or more"\} is listed already/);
 });
 
 // TennoScope is "TennoScope" in the player's words; there is no other one to tell it from.

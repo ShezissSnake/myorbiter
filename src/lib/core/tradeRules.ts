@@ -27,6 +27,10 @@ export function rankShort(masteryRank: number | null | undefined, need: number, 
   return `trading ${what} needs Mastery Rank ${need}, and yours is ${masteryRank}`;
 }
 export const legendaryArcaneShort = (masteryRank: number | null | undefined) => rankShort(masteryRank, LEGENDARY_ARCANE_MR, "Legendary arcanes");
+/** The same for one arcane, by its rarity: null for any that isn't Legendary. */
+export const arcaneShort = (rarity: string | null | undefined, masteryRank: number | null | undefined) => (rarity === "Legendary" ? legendaryArcaneShort(masteryRank) : null);
+/** That reason as a sentence of its own, for something held back: "Trading Legendary arcanes needs …: kept until then". */
+export const keptUntilRank = (short: string) => `${short.charAt(0).toUpperCase()}${short.slice(1)}: kept until then`;
 export const rivenShort = (masteryRank: number | null | undefined) => rankShort(masteryRank, RIVEN_MR, "rivens");
 
 /**

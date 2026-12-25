@@ -14,7 +14,7 @@
   import { mkt } from "../marketStore.svelte";
   import { noInventoryRead } from "../core/listGuard";
   import { nextStep } from "../nextStep.svelte";
-  import { homeSellRules, listsWorthKind, readyToList } from "../core/readyToList";
+  import { listsWorthKind, readyToList } from "../core/readyToList";
   import { fullModeOff, FULL_MODE_OFF, NO_READ_YET } from "../core/fullModeOff";
   import { effortOrder, masteryRows, relicRows, type RelicRow } from "../core/views";
   import { sellTargets, KIND_LABEL, type BulkKind } from "../core/bulk";
@@ -113,13 +113,12 @@
   // ------------------------------------------------------------ ready to list
   // Every figure on the card is worked out by readyToList (core/readyToList.ts); the page draws them.
   // Prime parts, mods and arcanes: Worth selling, the items their pages count (core/worthSelling.ts),
-  // so each line here and what's under your minimum add up to the page's figure.
-  const worth = $derived.by(whileShown("home", () => worthSelling(model, settings.advice, settings.market.sellable, drops.recent)));
-  // Sets, imprints and everything else: what Sell spares would list, not what's held back for ducats
-  // or never sold. Prime parts, mods and arcanes come from Worth selling above instead.
+  // so each line here, what's under your minimum and what Sell spares keeps back add up to the page's figure.
+  const worth = $derived.by(whileShown("home", () => worthSelling(model, settings.advice, settings.market.sellable, drops.recent, settings.game.masteryRank)));
+  // What Sell spares would list under your own choices there: sets, imprints and everything else as
+  // they are, and which of the prime parts, mods and arcanes above are ready at all.
   const spares = $derived(settings.market.spares);
-  const homeRules = $derived(homeSellRules(spares));
-  const targets = $derived.by(whileShown("home", () => sellTargets(model, homeRules, settings.advice, mkt.index, settings.market.sellable, drops.recent, settings.game.masteryRank)));
+  const targets = $derived.by(whileShown("home", () => sellTargets(model, spares, settings.advice, mkt.index, settings.market.sellable, drops.recent, settings.game.masteryRank)));
   /** Whether Sell spares lists Worth selling's kind: loose prime parts, mods, arcanes. */
   const listsKind = (k: WorthKind) => listsWorthKind(spares, k);
   /** Your listings, shown or hidden: their copies are left out of the card. The listings' total above counts the shown ones only, so a hidden listing's copies are counted nowhere on Home. */
@@ -127,11 +126,13 @@
   const card = $derived(readyToList({ model, worth, targets, spares, minimums: settings.market, advice: settings.advice, index: mkt.index, listings }));
   // At least your minimum price each, as Sell spares lists them.
   const worthy = $derived(card.worthy);
-  /** What your minimum leaves out, so the lines here add up to the selling pages' Worth selling. */
+  /** What your minimum leaves out. */
   const under = $derived(card.under);
   const underMin = $derived(card.underMin);
   /** "Mods 9,476p · Prime parts 893p": what the minimum leaves out of each kind. */
   const underSplit = $derived(card.underSplit);
+  /** What Sell spares keeps back of the selling pages' Worth selling, as it is set. */
+  const kept = $derived(card.kept);
   /** What isn't listed yet, by kind: its copies and platinum. */
   const byKind = $derived(card.byKind);
   const KIND_ICON: Record<BulkKind, { game?: GameIconName; line?: string }> = { set: { line: "sets" }, arcane: { game: "vosfor" }, mod: { game: "endo" }, part: { game: "ducats" }, imprint: { game: "companions" }, other: { game: "market" } };
@@ -658,6 +659,7 @@
     </section>
 
     <!-- Ready to list -->
+    {#snippet keptNote()}{#if kept >= 1}<p class="dim small note" title="Counted in Worth selling on their pages, but Sell spares wouldn't list them as it is set: on your never-sell list, within your numbers to keep, a sort you left out (unranked arcanes without Every spare copy), or arcanes still to fuse to max rank. {card.keptSplit}">+<P v={kept} /> kept back by Sell spares</p>{/if}{/snippet}
     <section class="panel ready" class:off={off("ready")} class:half={orphan("ready")} class:lone={lone("ready")} style:--n={share("ready")} data-card="ready">
       {@render head("platinum", null, "Ready to list", "spares", "Sell spares", "home.ready")}
       {#if !ticked}
@@ -665,11 +667,13 @@
       {:else if nothingRead}
         <p class="dim">{offFull ? FULL_MODE_OFF : NO_READ_YET}</p>
       {:else if worthy.length && !byKind.length}
-        <p class="dim">Every spare worth your minimum or more is listed already: see <button class="link" onclick={() => go("market")}>Orders</button>.</p>
+        <p class="dim">{kept ? "Everything Sell spares would list" : "Every spare worth your minimum or more"} is listed already: see <button class="link" onclick={() => go("market")}>Orders</button>.</p>
+        {@render keptNote()}
       {:else if !byKind.length}
-        <p class="dim" title="Your minimum prices (Sell spares): {minimumsText(settings.market)}">Nothing spare worth your minimum or more in what you ticked.</p>
+        <p class="dim" title="Your minimum prices (Sell spares): {minimumsText(settings.market)}">{kept ? "Nothing Sell spares would list, as it is set." : "Nothing spare worth your minimum or more in what you ticked."}</p>
+        {@render keptNote()}
       {:else}
-        <div class="big"><P v={byKind.reduce((n, k) => n + k.plat, 0)} big /><span class="dim small" title="Ready to list: the kinds ticked on Sell spares (arcanes: extra maxed copies, and unranked ones with Every spare copy, as it lists them), at or over your minimum price ({minimumsText(settings.market)}), at the daily price (what it sold for, or what sellers ask when few sold) and no more of each than the market sells in a month. Prime parts, mods and arcanes are their pages' Worth selling (not worth a trade under {settings.advice.minPlat}p, ducat and Vosfor picks left out) less what's under your minimum. Copies already on your listings, shown or hidden, are left out: the listings' total above counts the shown ones. Each kind counts copies; not listed yet counts items with no listing at all. Everything you could spare, of every kind, is Spare value on Inventory">if you list the rest of your spares{unlisted ? ` · ${unlisted} item${unlisted === 1 ? "" : "s"} not listed yet` : ""}</span></div>
+        <div class="big"><P v={byKind.reduce((n, k) => n + k.plat, 0)} big /><span class="dim small" title="Ready to list: the kinds ticked on Sell spares (arcanes: extra maxed copies, and unranked ones with Every spare copy, as it lists them), at or over your minimum price ({minimumsText(settings.market)}), at the daily price (what it sold for, or what sellers ask when few sold) and no more of each than the market sells in a month. Prime parts, mods and arcanes are their pages' Worth selling (not worth a trade under {settings.advice.minPlat}p, ducat and Vosfor picks left out) less what's under your minimum and what Sell spares keeps back. Copies already on your listings, shown or hidden, are left out: the listings' total above counts the shown ones. Each kind counts copies; not listed yet counts items with no listing at all. Everything you could spare, of every kind, is Spare value on Inventory">if you list the rest of your spares{unlisted ? ` · ${unlisted} item${unlisted === 1 ? "" : "s"} not listed yet` : ""}</span></div>
         <ul class="kinds">
           {#each byKind as k (k.kind)}
             <li>
@@ -679,6 +683,7 @@
           {/each}
         </ul>
         {#if underMin >= 1}<p class="dim small note" title="Spares in the kinds you ticked that are worth a trade but priced under your minimum (Sell spares): counted in Worth selling on their pages, but not listed. {underSplit}">+<P v={underMin} /> under your {under.some((t) => t.own) ? "minimums" : `${settings.market.minPrice}p minimum`}</p>{/if}
+        {@render keptNote()}
         {#if !console && !listsKind("part")}<p class="dim small note">Loose prime parts aren't sold on Sell spares: <button class="link" onclick={() => go("parts?best=Sell")}>Prime parts</button> has them.</p>{/if}
       {/if}
     </section>

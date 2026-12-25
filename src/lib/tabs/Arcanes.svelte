@@ -28,6 +28,7 @@
   import WikiCredit from "../ui/WikiCredit.svelte";
   import type { AdviceSettings } from "../backend";
   import { collectionLabel, sellWhy } from "../core/arcaneText";
+  import { arcaneShort, keptUntilRank } from "../core/tradeRules";
   import { collections, packValues, spareArcanes, vosforHeld, vosforWorth, type SpareArcane } from "../core/vosfor";
   import { info } from "../hover.svelte";
   import { arcanesWorthSelling, worthTotal } from "../core/worthSelling";
@@ -37,7 +38,7 @@
   import { typed } from "../typed.svelte";
   import Segments from "../ui/Segments.svelte";
 
-  let { model, advice = $bindable() }: { model: Model; advice: AdviceSettings } = $props();
+  let { model, advice = $bindable(), masteryRank = null }: { model: Model; advice: AdviceSettings; masteryRank?: number | null } = $props();
   /** Full mode is off and nothing was read: the empty text says so instead of "press Sync". */
   const offFull = $derived(fullModeOff(mkt.fullMode, noInventoryRead(model)));
   /** Why nothing held can be told, and the one step (core/emptyWhy.ts): no pack advice from an empty collection. Null once an inventory was read. */
@@ -104,10 +105,14 @@
   const lens = $derived(advice.vosforLens ?? "need");
   const packs = $derived.by(whileShown("arcanes", () => packValues(model, all)));
   const worth = $derived(vosforWorth(packs, lens));
-  const spares = $derived.by(whileShown("arcanes", () => spareArcanes(model, all, worth.perVosfor, { lens, minPrice: advice.minPlat })));
+  const spares = $derived.by(whileShown("arcanes", () => spareArcanes(model, all, worth.perVosfor, { lens, minPrice: advice.minPlat, masteryRank })));
   const spareRows = $derived(spares.filter((x) => matches(q, x.row.name, x.row.type) && (type === "all" || x.row.type === type) && inCollection(x.row.name)));
-  const toSell = $derived(spares.filter((x) => x.verdict === "sell"));
-  // Worth selling, counted as Prime parts, Mods and Home's Ready to list count it
+  const toSell = $derived(spares.filter((x) => x.verdict === "sell" && !x.held));
+  /** What a spare is marked: Sell, Dissolve, or Keep while your Mastery Rank can't trade it yet. */
+  const markOf = (x: SpareArcane): "sell" | "dissolve" | "keep" => (x.held ? "keep" : x.verdict);
+  /** Why your Mastery Rank can't trade an arcane yet, or null. */
+  const rankWhy = (r: ArcaneRow) => { const short = arcaneShort(r.rarity, masteryRank); return short && keptUntilRank(short); };
+  // Worth selling, counted as Prime parts and Mods count it, and Home before Sell spares' choices
   // (core/worthSelling.ts): the ones marked Sell, no more of each than the market sells in a month.
   const sellWorth = $derived(worthTotal(arcanesWorthSelling(spares)));
   // The showcase: the five arcanes worth most in Worth selling (maxed and loose copies together), as
@@ -169,7 +174,7 @@
     { key: "have", label: "Spare", value: (x) => x.maxed * 1000 + x.unranked, cell: spareHave, align: "right", title: "Maxed copies beyond the one you keep, and loose unranked copies" },
     { key: "sell", label: "Sell for", value: (x) => x.sellPlat, cell: sellCell, align: "right", title: "Priced as maxed arcanes: maxed copies at the max-rank price, loose ones at their share of one (a maxed arcane is 21 copies, 10 for one that maxes at R3) or their own price, whichever is less" },
     { key: "vosfor", label: "Dissolve for", value: (x) => x.vosfor, cell: vosforCell, align: "right", title: "Vosfor from Loid's Arcane Dissolution, and what it's worth through the best pack" },
-    { key: "best", label: "Best as", value: (x) => x.verdict, sortValue: (x) => (x.verdict === "sell" ? (x.sellPlat ?? 0) : (x.dissolvePlat ?? 0)), cell: verdictCell },
+    { key: "best", label: "Best as", value: (x) => markOf(x), sortValue: (x) => (x.verdict === "sell" ? (x.sellPlat ?? 0) : (x.dissolvePlat ?? 0)), cell: verdictCell },
     { key: "trades", minor: true, label: "Sold/day", value: (x) => soldPerDay(x.row.tradesPerDay), sortValue: (x) => (x.row.tradesPerDay == null ? null : Math.round(x.row.tradesPerDay * 10) / 10), align: "right", muted: true, title: "How many sold a day on warframe.market: <0.1 less than once in ten days" },
     { key: "list", label: "", value: () => null, cell: spareList, sortable: false, align: "right" },
   ];
@@ -204,9 +209,9 @@
 {/snippet}
 {#snippet listCell(r: ArcaneRow, labelled = false)}
   {#if r.tradable && r.extraSets > 0}
-    <ListButton {model} {labelled} name={r.name} label="Sell {r.extraSets}× R{r.maxRank}" req={{ unique: r.unique, rank: r.maxRank, quantity: r.extraSets }} hint={fuseHint(r)} />
+    <ListButton {model} {labelled} name={r.name} label="Sell {r.extraSets}× R{r.maxRank}" req={{ unique: r.unique, rank: r.maxRank, quantity: r.extraSets }} why={rankWhy(r)} hint={fuseHint(r)} />
   {:else if r.tradable && looseSpare(r) > 0}
-    <ListButton {model} {labelled} name={r.name} req={{ unique: r.unique, rank: 0, quantity: looseSpare(r) }} />
+    <ListButton {model} {labelled} name={r.name} req={{ unique: r.unique, rank: 0, quantity: looseSpare(r) }} why={rankWhy(r)} />
   {/if}
 {/snippet}
 {#snippet nameCell(r: ArcaneRow)}<Named file={model.imageOf(r.name)} name={r.name} />{/snippet}
@@ -220,16 +225,16 @@
 {#snippet spareHave(x: SpareArcane)}
   <span class="have" title={fuseHint(x.row) ?? undefined}>{#if x.maxed}<b>{x.maxed}</b> <span class="dim small">maxed{x.row.toFuse ? `, ${x.row.toFuse} to fuse` : ""}</span>{/if}{#if x.maxed && x.unranked}<span class="dim">&nbsp;·&nbsp;</span>{/if}{#if x.unranked}<b>{x.unranked}</b> <span class="dim small">unranked</span>{/if}</span>
 {/snippet}
-{#snippet sellCell(x: SpareArcane)}<span title={sellWhy(x)}><P v={x.sellPlat == null ? null : Math.round(x.sellPlat)} dim={x.verdict !== "sell"} /></span>{/snippet}
+{#snippet sellCell(x: SpareArcane)}<span title={sellWhy(x)}><P v={x.sellPlat == null ? null : Math.round(x.sellPlat)} dim={markOf(x) !== "sell"} /></span>{/snippet}
 {#snippet vosforCell(x: SpareArcane)}
   {#if x.vosfor == null}<span class="dim small">can't</span>
   {:else}<span class="vf" class:dim={x.verdict !== "dissolve"}><b>{x.vosfor.toLocaleString("en")}</b><GameIcon name="vosfor" size={14} /><span class="dim small">≈ {Math.round(x.dissolvePlat ?? 0)}p</span></span>{/if}
 {/snippet}
-{#snippet verdictCell(x: SpareArcane)}<span class="vc" title={x.why}><span class="verdict v-{x.verdict}">{x.verdict === "sell" ? "Sell" : "Dissolve"}</span>{#if !PLAIN.has(x.why)}<span class="why">{x.why}</span>{/if}</span>{/snippet}
+{#snippet verdictCell(x: SpareArcane)}<span class="vc" title={x.held ?? x.why}><span class="verdict v-{markOf(x)}">{x.held ? "Keep" : x.verdict === "sell" ? "Sell" : "Dissolve"}</span>{#if x.held || !PLAIN.has(x.why)}<span class="why">{x.held ?? x.why}</span>{/if}</span>{/snippet}
 {#snippet spareList(x: SpareArcane)}
-  {#if x.verdict === "sell" && x.row.tradable && x.maxed > 0}
+  {#if markOf(x) === "sell" && x.row.tradable && x.maxed > 0}
     <ListButton {model} name={x.row.name} label="Sell {x.maxed}× R{x.row.maxRank}" req={{ unique: x.row.unique, rank: x.row.maxRank, quantity: x.maxed }} hint={fuseHint(x.row)} />
-  {:else if x.verdict === "sell" && x.row.tradable && x.unranked > 0}
+  {:else if markOf(x) === "sell" && x.row.tradable && x.unranked > 0}
     <ListButton {model} name={x.row.name} req={{ unique: x.row.unique, rank: 0, quantity: x.unranked }} />
   {/if}
 {/snippet}
@@ -257,16 +262,16 @@
   </ItemCard>
 {/snippet}
 {#snippet spareCard(x: SpareArcane, open: () => void)}
-  <ItemCard hover={x.row.name} title={x.row.name} sub={x.row.type} image={model.imageOf(x.row.name)} owned={x.verdict === "sell"} ownedNote="Worth more sold than dissolved: sell it" onopen={open}>
+  <ItemCard hover={x.row.name} title={x.row.name} sub={x.row.type} image={model.imageOf(x.row.name)} owned={markOf(x) === "sell"} ownedNote="Worth more sold than dissolved: sell it" onopen={open}>
     {#snippet art()}{@render arcaneCard(x.row)}{/snippet}
     {@render spareHave(x)}
     <div class="choice">
-      <span class:win={x.verdict === "sell"}><span class="register">Sell</span>{@render sellCell(x)}</span>
+      <span class:win={markOf(x) === "sell"}><span class="register">Sell</span>{@render sellCell(x)}</span>
       <span class:win={x.verdict === "dissolve"}><span class="register">Dissolve</span>{@render vosforCell(x)}</span>
     </div>
-    {#if !PLAIN.has(x.why)}<p class="why small">{x.why}</p>{/if}
+    {#if x.held || !PLAIN.has(x.why)}<p class="why small">{x.held ?? x.why}</p>{/if}
     {#snippet foot()}
-      <span class="verdict v-{x.verdict}" title={x.why}>{x.verdict === "sell" ? "Sell" : "Dissolve at Loid"}</span>
+      <span class="verdict v-{markOf(x)}" title={x.held ?? x.why}>{x.held ? "Keep" : x.verdict === "sell" ? "Sell" : "Dissolve at Loid"}</span>
       <span class="grow"></span>
       {@render spareList(x)}
     {/snippet}
@@ -275,7 +280,7 @@
 
 {#snippet spareDetail(x: SpareArcane)}
   <UpgradeDetail {model} name={x.row.name} unique={x.row.unique} ranks={ranksOf(x.row)} tradable={x.row.tradable}>
-    <p class="small"><b class="verdict v-{x.verdict}">{x.verdict === "sell" ? "Sell" : "Dissolve at Loid"}</b> <span class="dim">· {x.why}</span></p>
+    <p class="small"><b class="verdict v-{markOf(x)}">{x.held ? "Keep" : x.verdict === "sell" ? "Sell" : "Dissolve at Loid"}</b> <span class="dim">· {x.held ?? x.why}</span></p>
     <p class="small dim">Sold as maxed arcanes: {x.sellPlat == null ? "no price" : `about ${Math.round(x.sellPlat)}p`} ({sellWhy(x)}).{#if x.vosfor != null} Dissolved: {x.vosfor.toLocaleString("en")} Vosfor, about {Math.round(x.dissolvePlat ?? 0)}p through the best pack.{/if}</p>
     <div class="actions">{@render spareList(x)}</div>
   </UpgradeDetail>
@@ -284,7 +289,7 @@
 {#snippet detail(r: ArcaneRow)}
   <UpgradeDetail {model} name={r.name} unique={r.unique} ranks={ranksOf(r)} tradable={r.tradable}>
     <p class="small dim">{r.complete ? "Maxed, or enough copies to max it" : `${r.copies} of ${r.needed} copies to max it`}{r.maxedCopies ? ` · ${r.maxedCopies} maxed` : ""}</p>
-    {#if r.tradable && r.extraSets > 0 && leftover(r) > 0}<div><button class="stamp" title="Sell on warframe.market the unranked copies left over beyond the ones that make up maxed arcanes" onclick={(e) => { e.stopPropagation(); mkt.startListing(model, r.name, { unique: r.unique, rank: 0, quantity: leftover(r) }); }}>Sell {leftover(r)} unranked</button></div>{/if}
+    {#if r.tradable && !rankWhy(r) && r.extraSets > 0 && leftover(r) > 0}<div><button class="stamp" title="Sell on warframe.market the unranked copies left over beyond the ones that make up maxed arcanes" onclick={(e) => { e.stopPropagation(); mkt.startListing(model, r.name, { unique: r.unique, rank: 0, quantity: leftover(r) }); }}>Sell {leftover(r)} unranked</button></div>{/if}
   </UpgradeDetail>
 {/snippet}
 
@@ -295,7 +300,7 @@
     {/snippet}
     {#snippet band()}
       <Stat label="Maxed" note="Arcanes at max rank, or with enough copies to max one"><Count value={completeCount} /><span class="of">/{all.length}</span></Stat>
-      <Stat label="Worth selling" note={`${things(toSell.length, "arcane")} marked Sell · no more of each than sells in a month`} title="Worth selling: the spare arcanes marked Sell (not the ones worth more dissolved, or under a trade's worth), maxed copies at the max-rank price and loose ones at their share of one, at the daily price (what things sold for, or what sellers ask when few sold), no more of each than the market sells in a month. Counted the same way on Prime parts, Mods and Home"><PTick v={sellWorth} /></Stat>
+      <Stat label="Worth selling" note={`${things(toSell.length, "arcane")} marked Sell · no more of each than sells in a month`} title="Worth selling: the spare arcanes marked Sell (not the ones worth more dissolved, under a trade's worth, or kept until your Mastery Rank can trade them), maxed copies at the max-rank price and loose ones at their share of one, at the daily price (what things sold for, or what sellers ask when few sold), no more of each than the market sells in a month. Counted the same way on Prime parts and Mods; Home leaves out what Sell spares keeps back"><PTick v={sellWorth} /></Stat>
       <Stat label="Vosfor held" note={gain ? `+${gain.toLocaleString("en")} from the ${toDissolve.length} marked Dissolve` : "Nothing marked Dissolve"}><GameIcon name="vosfor" size={30} /><Count value={held} /></Stat>
     {/snippet}
   </PageHead>
@@ -408,6 +413,7 @@
   /* A verdict, not a button: a tinted label (hover for why). */
   .verdict { display: inline-block; padding: .18rem .5rem; font-family: var(--face-register); font-size: .72rem; font-weight: 600; letter-spacing: .12em; text-transform: uppercase; cursor: help; }
   .v-sell { color: var(--platinum); background: rgb(241 243 246 / 8%); }
+  .v-keep { color: var(--platinum-dim); background: rgb(241 243 246 / 5%); }
   .v-dissolve { color: var(--verdigris); background: rgb(111 183 163 / 12%); }
   .why { font-size: .74rem; color: var(--platinum-deep); }
   .vosfor { border: 1px solid var(--rule); background: var(--plate); padding: 1rem 1.2rem; margin-bottom: var(--step); display: grid; gap: .7rem; }

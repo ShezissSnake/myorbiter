@@ -1,5 +1,6 @@
 // Home's Ready to list: the spares not listed yet. Copies already on warframe.market, shown or
 // hidden, are taken out here. The listings' total on the same page counts the shown ones only.
+// What the player's choices on Sell spares keep back is not ready to list.
 // `readyToList` works out every figure the card shows; the page only draws them.
 
 import { worthATrade, type DucatOptions } from "./advice";
@@ -8,6 +9,7 @@ import type { MarketIndex } from "./market";
 import type { Model } from "./model";
 import { sellableCopies, UNKNOWN_TRADES_PER_DAY } from "./spares";
 import { minimumFor, type MinByCategory, type SpareCategory, type SparesRules } from "./sparesRules";
+import { modRankPrice, modRows } from "./views";
 import type { WorthItem, WorthKind } from "./worthSelling";
 
 /** One line of Ready to list: copies of an item and their platinum (no more than a month sells). */
@@ -55,21 +57,54 @@ export function notListedYet<T extends ReadyRow>(rows: readonly T[], listed: rea
   return out;
 }
 
-/**
- * The Sell spares rules Home asks `sellTargets` for: sets, imprints and everything else, not what's
- * held back for ducats or never sold. Prime parts, mods and arcanes come from Worth selling
- * instead, so their rows are off here, and prime sets are counted whole unless Sell spares sells
- * prime parts loose only.
- */
-export function homeSellRules(spares: SparesRules): SparesRules {
-  return { ...spares, prime: { ...spares.prime, on: spares.prime.on && spares.prime.sellAs !== "parts", sellAs: "sets" as const }, mods: { ...spares.mods, on: false }, arcanes: { ...spares.arcanes, on: false } };
-}
-
 /** Whether Sell spares lists Worth selling's kind: loose prime parts, mods, arcanes. */
 export const listsWorthKind = (spares: SparesRules, k: WorthKind) => (k === "part" ? spares.prime.on && spares.prime.sellAs !== "sets" : k === "mod" ? spares.mods.on : spares.arcanes.on);
 
 /** Worth selling's kinds by their row on Sell spares, whose minimums they're held to. */
 const WORTH_CAT: Record<WorthKind, SpareCategory> = { part: "prime", mod: "mods", arcane: "arcanes" };
+
+/**
+ * Worth selling's lines, each cut down to the copies Sell spares would list of it under the player's
+ * own choices (`targets`): none of what is never sold or a rule keeps, and no more than what is left
+ * beyond a number to keep. Never more than the line had, in copies or platinum, whatever Sell spares
+ * would list beyond it. Mods left at other ranks than the line's are priced at those ranks. A line
+ * with too few copies left to be worth a trade goes.
+ */
+function asSellSparesLists(worth: readonly WorthItem[], targets: readonly SellTarget[], model: Model, minPlat: number): WorthItem[] {
+  // Prime parts and mods are one line whatever the rank; maxed and unranked arcanes are two.
+  const key = (kind: BulkKind, name: string, rank: number | null) => `${kind}|${name}|${kind === "arcane" ? (rank ?? "") : ""}`;
+  const listed = new Map<string, SellTarget[]>();
+  for (const t of targets) {
+    const k = key(t.kind, t.name, t.rank);
+    const at = listed.get(k);
+    if (at) at.push(t);
+    else listed.set(k, [t]);
+  }
+  const used = new Map<string, number>();
+  const out: WorthItem[] = [];
+  for (const x of worth) {
+    const k = key(x.kind, x.name, x.rank);
+    const ts = listed.get(k) ?? [];
+    const all = ts.reduce((n, t) => n + t.quantity, 0);
+    const copies = Math.min(x.copies, all - (used.get(k) ?? 0));
+    if (copies <= 0) continue;
+    used.set(k, (used.get(k) ?? 0) + copies);
+    if (copies === x.copies) {
+      out.push(x);
+      continue;
+    }
+    let each = x.each;
+    if (x.kind === "mod") {
+      const row = modRows(model).find((r) => r.unique === ts[0].unique);
+      const prices = ts.map((t) => (row ? modRankPrice(row, t.rank ?? 0) : null));
+      if (prices.every((p) => p != null)) each = Math.min(each, ts.reduce((n, t, i) => n + prices[i]! * t.quantity, 0) / all);
+    }
+    if (!worthATrade(each, copies, minPlat)) continue;
+    const counted = Math.min(x.counted, copies);
+    out.push({ ...x, copies, counted, each, plat: each * counted });
+  }
+  return out;
+}
 
 /** One line the card counts: what it is, how many to list, each, and the platinum no more than a month of sales comes to. */
 export interface ReadyLine extends ReadyRow {
@@ -84,7 +119,7 @@ export interface ReadyToListInput {
   model: Model;
   /** `worthSelling` for the collection: prime parts, mods and arcanes. */
   worth: readonly WorthItem[];
-  /** `sellTargets` under `homeSellRules`: sets, imprints and everything else (held ones, and ones nothing new goes up of, are left out here). */
+  /** `sellTargets` under the player's own choices, every kind (held ones, and ones nothing new goes up of, are left out here). */
   targets: readonly SellTarget[];
   spares: SparesRules;
   /** The minimum prices (Sell spares): the global one and those by category. */
@@ -102,12 +137,20 @@ export interface ReadyToList {
   candidates: ReadyLine[];
   /** At least the minimum price each, as Sell spares lists them. */
   worthy: ReadyLine[];
-  /** What the minimum leaves out, so the lines add up to the selling pages' Worth selling. */
+  /** What the minimum leaves out. */
   under: ReadyLine[];
   /** Its platinum, rounded. */
   underMin: number;
   /** "Mods 9,476p · Prime parts 893p": what the minimum leaves out of each kind. */
   underSplit: string;
+  /**
+   * The platinum of Worth selling, in the kinds ticked, that Sell spares wouldn't list as it is set:
+   * never sold, within a number to keep, a sort of mod or arcane left out, arcanes still to fuse.
+   * With it, and what the minimum leaves out, the lines add up to the selling pages' Worth selling.
+   */
+  kept: number;
+  /** The same by kind, as `underSplit`. */
+  keptSplit: string;
   /** `worthy` less the copies already on a listing. */
   ready: ReadyLine[];
   /** Copies and platinum not listed yet, by kind; kinds with none are left out. */
@@ -117,10 +160,10 @@ export interface ReadyToList {
 }
 
 /**
- * Home's Ready to list. Prime parts, mods and arcanes: Worth selling's lines in the kinds Sell
- * spares lists (arcanes: extra maxed copies, and unranked ones only with Every spare copy). Sets and
- * the rest: what Sell spares would list, worth a trade at its price, no more than a month of sales
- * counted. Each line is held to its category's minimum, and copies on listings are taken out.
+ * Home's Ready to list: what Sell spares would list under the player's own choices. Prime parts, mods
+ * and arcanes: Worth selling's lines in the kinds ticked there, less what those choices keep back
+ * (`asSellSparesLists`). Sets and the rest: its targets, worth a trade at their price, no more than a
+ * month of sales counted. Each line is held to its category's minimum, and copies on listings are taken out.
  */
 export function readyToList({ model, worth, targets, spares, minimums, advice, index, listings }: ReadyToListInput): ReadyToList {
   const valueOf = (kind: BulkKind, name: string) => (kind === "arcane" ? (model.priceMax(name) ?? model.price(name)) : model.price(name));
@@ -132,13 +175,17 @@ export function readyToList({ model, worth, targets, spares, minimums, advice, i
     const cat = it ? catOfItem(model, it) : catOfTarget(t);
     return { min: it ? minimumForItem(minimums, model, it) : minimumFor(minimums, cat), own: !!cat && minimums.minByCategory?.[cat] != null };
   };
+  // Never sold is known by warframe.market's item list; until it is read, by the names saved with it.
+  const never = new Set(index ? [] : spares.neverSell.map((x) => x.name));
+  const going = targets.filter((t) => !t.hold && !t.noNew && !never.has(t.name));
+  const ticked = worth.filter((x) => listsWorthKind(spares, x.kind));
+  const own = asSellSparesLists(ticked, going, model, advice.minPlat);
   // Worth a trade: "Not worth a trade under Np" (Prime parts), judged on one trade of up to six copies.
   const candidates: ReadyLine[] = [
-    ...worth
-      .filter((x) => listsWorthKind(spares, x.kind) && !(x.kind === "arcane" && x.rank === 0 && spares.arcanes.which !== "any"))
+    ...own
       .map((x) => ({ kind: x.kind as BulkKind, min: minimumFor(minimums, WORTH_CAT[x.kind]), own: minimums.minByCategory?.[WORTH_CAT[x.kind]] != null, name: x.name, quantity: x.copies, each: x.each as number | null, plat: x.plat })),
-    ...targets
-      .filter((t) => !t.hold && !t.noNew)
+    ...going
+      .filter((t) => !(t.kind in WORTH_CAT))
       .map((t) => ({ ...t, each: t.each !== undefined ? t.each : valueOf(t.kind, t.name) }))
       .filter((t) => t.each != null && worthATrade(t.each, t.quantity, advice.minPlat))
       .map((t) => ({ kind: t.kind, ...minOfTarget(t), name: t.name, quantity: t.quantity, each: t.each, plat: (t.each ?? 0) * sellableCopies(t.quantity, paceOf(t.name)) })),
@@ -146,7 +193,12 @@ export function readyToList({ model, worth, targets, spares, minimums, advice, i
   const worthy = candidates.filter((t) => t.each != null && t.each >= t.min);
   const under = candidates.filter((t) => t.each != null && t.each < t.min);
   const underMin = Math.round(under.reduce((n, t) => n + t.plat, 0));
-  const underSplit = BULK_KINDS.map((k) => [k, Math.round(under.filter((t) => t.kind === k).reduce((n, t) => n + t.plat, 0))] as const).filter(([, v]) => v >= 1).sort((a, b) => b[1] - a[1]).map(([k, v]) => `${KIND_LABEL[k]}s ${v.toLocaleString("en")}p`).join(" · ");
+  /** "Mods 9,476p · Prime parts 893p", dearest first. */
+  const split = (of: (k: BulkKind) => number) => BULK_KINDS.map((k) => [k, Math.round(of(k))] as const).filter(([, v]) => v >= 1).sort((a, b) => b[1] - a[1]).map(([k, v]) => `${KIND_LABEL[k]}s ${v.toLocaleString("en")}p`).join(" · ");
+  const platOf = (xs: readonly { kind: BulkKind; plat: number }[], kind: BulkKind) => xs.reduce((n, t) => n + (t.kind === kind ? t.plat : 0), 0);
+  const underSplit = split((k) => platOf(under, k));
+  const keptSplit = split((k) => platOf(ticked, k) - platOf(own, k));
+  const kept = Math.round(ticked.reduce((n, x) => n + x.plat, 0) - own.reduce((n, x) => n + x.plat, 0));
   const ready = notListedYet(worthy, listings);
   const byKind = BULK_KINDS
     .map((k) => {
@@ -156,5 +208,5 @@ export function readyToList({ model, worth, targets, spares, minimums, advice, i
     .filter((k) => k.count > 0);
   const listedNames = new Set(listings.map((l) => l.name));
   const unlisted = new Set(worthy.filter((t) => !listedNames.has(t.name)).map((t) => t.name)).size;
-  return { candidates, worthy, under, underMin, underSplit, ready, byKind, unlisted };
+  return { candidates, worthy, under, underMin, underSplit, kept, keptSplit, ready, byKind, unlisted };
 }

@@ -1,0 +1,213 @@
+// Home's Ready to list under the player's own choices on Sell spares: what is on the never-sell list,
+// within a number to keep, or not tradable yet at the player's Mastery Rank is not ready to list, and
+// nothing the choices do makes the card promise more than Worth selling does. Worked out from a whole
+// made-up collection, as the page does.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { buildModel } from "../src/lib/core/model";
+import { sellTargets } from "../src/lib/core/bulk";
+import { indexItems, type MarketIndex, type MarketItem } from "../src/lib/core/market";
+import { readyToList, type ListedCopies } from "../src/lib/core/readyToList";
+import { defaultSparesRules, SELL_AS, type SparesRules } from "../src/lib/core/sparesRules";
+import { arcanesWorthSelling, arcaneSpares, worthSelling, worthTotal } from "../src/lib/core/worthSelling";
+import { defaultAdvice } from "../src/lib/backend";
+import type { Bundle, InventoryRow } from "../src/lib/core/types";
+
+const inv = (item_id: string, name: string, category: string, quantity: number, extra: Partial<InventoryRow> = {}): InventoryRow => ({
+  item_id, name, category, quantity, mastered: false, image_name: null, rank: null, max_rank: null, ...extra,
+});
+const EXAMPLE = "/W/ExamplePrime";
+const model = buildModel({
+  observed_at: 1_700_000_000,
+  inventory: [
+    // Kept by the usual rule: a maxed copy and an unranked one. Spare: 2 maxed and 9 unranked.
+    inv("/M/Dear", "Dear Mod", "mod", 3, { rank: 10 }), inv("/M/Dear", "Dear Mod", "mod", 10),
+    inv("/M/Plain", "Plain Mod", "mod", 6),
+    inv("/M/Slow", "Slow Mod", "mod", 6),
+    inv("/A/Rare", "Arcane Rare", "arcane", 3, { rank: 5 }), inv("/A/Rare", "Arcane Rare", "arcane", 7),
+    inv("/A/Legend", "Arcane Legend", "arcane", 3, { rank: 5 }),
+    // Two maxed ones' worth of copies, none fused yet.
+    inv("/A/Loose", "Arcane Loose", "arcane", 42),
+    inv(EXAMPLE, "Example Prime", "weapon", 1, { mastered: true }),
+    inv("/P/Bp", "Example Prime Blueprint", "prime_part", 1), inv("/P/Barrel", "Example Prime Barrel", "prime_part", 5),
+  ],
+  catalog: [
+    { uniqueName: "/M/Dear", name: "Dear Mod", category: "Mods", maxRank: 10, tradable: true },
+    { uniqueName: "/M/Plain", name: "Plain Mod", category: "Mods", maxRank: 5, tradable: true },
+    { uniqueName: "/M/Slow", name: "Slow Mod", category: "Mods", maxRank: 5, tradable: true },
+    { uniqueName: "/A/Rare", name: "Arcane Rare", category: "Arcanes", type: "Warframe Arcane", maxRank: 5, tradable: true, rarity: "Rare" },
+    { uniqueName: "/A/Legend", name: "Arcane Legend", category: "Arcanes", type: "Warframe Arcane", maxRank: 5, tradable: true, rarity: "Legendary" },
+    { uniqueName: "/A/Loose", name: "Arcane Loose", category: "Arcanes", type: "Warframe Arcane", maxRank: 5, tradable: true, rarity: "Rare" },
+    {
+      uniqueName: EXAMPLE, name: "Example Prime", category: "Primary", masterable: true, isPrime: true,
+      components: [
+        { uniqueName: "/P/Bp", name: "Blueprint", ducats: 15, itemCount: 1 },
+        { uniqueName: "/P/Barrel", name: "Barrel", ducats: 15, itemCount: 1 },
+      ],
+    },
+  ],
+  relics: [],
+  prices: {
+    prices: { "Dear Mod": 12, "Plain Mod": 20, "Slow Mod": 20, "Arcane Rare": 8, "Arcane Legend": 8, "Arcane Loose": 8, "Example Prime Set": 60, "Example Prime Blueprint": 20, "Example Prime Barrel": 30 },
+    max_rank_prices: { "Dear Mod": 40, "Arcane Rare": 105, "Arcane Legend": 160, "Arcane Loose": 90 },
+    trade_rate: Object.fromEntries(["Dear Mod", "Plain Mod", "Arcane Rare", "Arcane Legend", "Arcane Loose", "Example Prime Set", "Example Prime Blueprint", "Example Prime Barrel"].map((n) => [n, [8, 0, ""]]).concat([["Slow Mod", [0.2, 0, ""]]])),
+  },
+} as unknown as Bundle);
+const item = (id: string, name: string, gameRef: string, maxRank: number | null, tags: string[]): MarketItem => ({ id, slug: id, gameRef, name, maxRank, subtypes: null, tags });
+const index = indexItems([
+  item("dear", "Dear Mod", "/M/Dear", 10, ["mod"]),
+  item("plain", "Plain Mod", "/M/Plain", 5, ["mod"]),
+  item("slow", "Slow Mod", "/M/Slow", 5, ["mod"]),
+  item("rare", "Arcane Rare", "/A/Rare", 5, ["arcane_enhancement"]),
+  item("legend", "Arcane Legend", "/A/Legend", 5, ["arcane_enhancement", "legendary"]),
+  item("loose", "Arcane Loose", "/A/Loose", 5, ["arcane_enhancement"]),
+  item("set", "Example Prime Set", EXAMPLE, null, ["set", "prime"]),
+  item("barrel", "Example Prime Barrel", "/P/Barrel", null, ["component", "prime"]),
+]);
+const advice = { ...defaultAdvice(), vosforLens: "market" as const };
+const NO_DROPS = new Map<string, number>();
+const never = (id: string, name: string): SparesRules["neverSell"][number] => ({ id, name, cat: null });
+
+interface Setup { masteryRank?: number | null; index?: MarketIndex | null; listings?: ListedCopies[]; minPrice?: number }
+/** The card as Home works it out, for these choices. */
+function card(f: (r: SparesRules) => void = () => {}, { masteryRank = null, index: ix = index, listings = [], minPrice = 5 }: Setup = {}) {
+  const spares = defaultSparesRules();
+  f(spares);
+  const worth = worthSelling(model, advice, undefined, NO_DROPS, masteryRank);
+  const targets = sellTargets(model, spares, advice, ix, undefined, NO_DROPS, masteryRank);
+  return { worth, ...readyToList({ model, worth, targets, spares, minimums: { minPrice }, advice, index: ix, listings }) };
+}
+type Card = ReturnType<typeof card>;
+const lines = (c: Card, name: string) => c.ready.filter((t) => t.name === name).map((t) => [t.quantity, t.each, t.plat]);
+
+test("the usual choices: Worth selling's own lines", () => {
+  const c = card();
+  assert.deepEqual(lines(c, "Plain Mod"), [[4, 20, 80]]);
+  assert.deepEqual(lines(c, "Dear Mod"), [[11, 188 / 11, 188]]);
+  assert.deepEqual(lines(c, "Arcane Rare"), [[2, 105, 210]]);
+  assert.deepEqual(lines(c, "Arcane Legend"), [[2, 160, 320]]);
+  assert.deepEqual(lines(c, "Example Prime Barrel"), [[4, 30, 120]]);
+  assert.deepEqual(lines(c, "Example Prime Set"), [[1, 60, 60]]);
+  assert.deepEqual(lines(c, "Slow Mod"), []);
+});
+
+test("a mod on the never-sell list isn't ready to list", () => {
+  const c = card((r) => (r.neverSell = [never("plain", "Plain Mod")]));
+  assert.deepEqual(lines(c, "Plain Mod"), []);
+  assert.deepEqual(lines(c, "Dear Mod"), lines(card(), "Dear Mod"), "the others stay");
+  assert.equal(c.unlisted, card().unlisted - 1);
+});
+
+test("a never-sold arcane or set: nothing of it is ready, the set's loose parts included", () => {
+  assert.deepEqual(lines(card((r) => (r.neverSell = [never("rare", "Arcane Rare")])), "Arcane Rare"), []);
+  const c = card((r) => (r.neverSell = [never("set", "Example Prime Set")]));
+  assert.deepEqual([lines(c, "Example Prime Set"), lines(c, "Example Prime Barrel")], [[], []]);
+});
+
+test("never sold holds before warframe.market's item list is read: by the names saved with it", () => {
+  const c = card((r) => (r.neverSell = [never("plain", "Plain Mod")]), { index: null });
+  assert.deepEqual(lines(c, "Plain Mod"), []);
+  assert.deepEqual(lines(c, "Arcane Rare"), [[2, 105, 210]]);
+});
+
+test("a higher number to keep: only the copies beyond it, at the price of the ranks left", () => {
+  assert.deepEqual(lines(card((r) => (r.mods.keep = 5)), "Plain Mod"), [[1, 20, 20]]);
+  assert.deepEqual(lines(card((r) => (r.mods.keep = 6)), "Plain Mod"), []);
+  // Four kept: every maxed copy and one unranked. Nine unranked are left, at 12p each, not at the
+  // average with the maxed ones.
+  assert.deepEqual(lines(card((r) => (r.mods.keep = 4)), "Dear Mod"), [[9, 12, 108]]);
+  assert.deepEqual(lines(card((r) => (r.arcanes.keepMaxed = 2)), "Arcane Rare"), [[1, 105, 105]]);
+  assert.deepEqual(lines(card((r) => (r.prime.keep = 3)), "Example Prime Barrel"), [[1, 30, 30]]);
+});
+
+test("too few copies left to be worth a trade: not ready", () => {
+  // Four at 20p are an 80p trade, one is 20p: under a 30p trade.
+  const spares = defaultSparesRules();
+  spares.mods.keep = 5;
+  const rates = { ...advice, minPlat: 30 };
+  const c = readyToList({ model, worth: worthSelling(model, rates), targets: sellTargets(model, spares, rates, index), spares, minimums: { minPrice: 5 }, advice: rates, index, listings: [] });
+  assert.ok(!c.ready.some((t) => t.name === "Plain Mod"));
+});
+
+test("Legendary arcanes: left out of Ready to list and Worth selling under Mastery Rank 11, the same as ever at 11", () => {
+  const low = card(undefined, { masteryRank: 10 });
+  assert.deepEqual(lines(low, "Arcane Legend"), []);
+  assert.ok(!low.worth.some((x) => x.name === "Arcane Legend"), "Worth selling");
+  assert.deepEqual(lines(low, "Arcane Rare"), [[2, 105, 210]], "other arcanes at any rank");
+  assert.deepEqual(card(undefined, { masteryRank: 11 }), card());
+  assert.equal(worthTotal(card().worth) - worthTotal(low.worth), 320);
+});
+
+test("maxed arcanes still to fuse aren't ready to list: Sell spares lists fused ones only", () => {
+  const c = card();
+  assert.ok(c.worth.some((x) => x.name === "Arcane Loose"), "Arcanes counts it, with a word to fuse it first");
+  assert.deepEqual(lines(c, "Arcane Loose"), []);
+});
+
+test("the lines add up to Worth selling: listed kinds, under the minimum and kept back", () => {
+  for (const f of [() => {}, (r: SparesRules) => (r.mods.keep = 4), (r: SparesRules) => (r.neverSell = [never("plain", "Plain Mod"), never("rare", "Arcane Rare")])]) {
+    const c = card(f, { minPrice: 15 });
+    const ownKinds = c.candidates.filter((t) => t.kind !== "set" && t.kind !== "other").reduce((n, t) => n + t.plat, 0);
+    assert.equal(Math.round(ownKinds) + c.kept, worthTotal(c.worth));
+  }
+  // Arcane Rare's 7 unranked copies (5p each) and Arcane Loose's maxed one to fuse (90p), by the
+  // usual choices; the never-sold mod's 80p on top.
+  assert.deepEqual([card().kept, card().keptSplit], [125, "Arcanes 125p"]);
+  const c = card((r) => (r.neverSell = [never("plain", "Plain Mod")]));
+  assert.deepEqual([c.kept, c.keptSplit], [205, "Arcanes 125p · Mods 80p"]);
+  // A kind that isn't ticked isn't on the card at all.
+  assert.equal(card((r) => (r.arcanes.on = false)).kept, 0);
+});
+
+test("whatever is chosen, never more than Worth selling: copies, platinum each, platinum in all", () => {
+  const some: ((r: SparesRules) => void)[] = [
+    () => {},
+    (r) => (r.mods.keep = 1),
+    (r) => (r.mods.keep = 3),
+    (r) => (r.mods.dailyOnly = false),
+    (r) => (r.arcanes.which = "any"),
+    (r) => (r.arcanes.legendary = false),
+    (r) => ((r.arcanes.which = "any"), (r.arcanes.keepMaxed = 2)),
+    (r) => (r.prime.keep = 2),
+    (r) => (r.neverSell = [never("dear", "Dear Mod")]),
+  ];
+  for (const sellAs of SELL_AS) for (const f of some) for (const masteryRank of [null, 10, 11]) for (const minPrice of [5, 15]) for (const listings of [[], [{ name: "Dear Mod", rank: 0, quantity: 2 }, { name: "Arcane Rare", rank: 5, quantity: 1 }]]) {
+    const c = card((r) => ((r.prime.sellAs = sellAs), f(r)), { masteryRank, minPrice, listings });
+    const said = `${sellAs} ${f} ${masteryRank} ${minPrice} ${listings.length}`;
+    for (const name of new Set(c.candidates.filter((x) => x.kind === "part" || x.kind === "mod" || x.kind === "arcane").map((x) => x.name))) {
+      const got = c.candidates.filter((x) => x.name === name);
+      const most = c.worth.filter((x) => x.name === name);
+      assert.ok(got.reduce((n, x) => n + x.quantity, 0) <= most.reduce((n, x) => n + x.copies, 0), `${name}, copies: ${said}`);
+      assert.ok(got.reduce((n, x) => n + x.plat, 0) <= most.reduce((n, x) => n + x.plat, 0) + 1e-9, `${name}, platinum: ${said}`);
+      assert.ok(got.every((x) => most.some((w) => x.quantity <= w.copies && x.each! <= w.each)), `${name}, each: ${said}`);
+    }
+    assert.ok(c.kept >= 0, said);
+  }
+});
+
+test("Arcanes: a Legendary one better sold is kept under Mastery Rank 11, and its row says why", () => {
+  const at = (mr: number | null) => arcaneSpares(model, advice, mr);
+  const row = (mr: number | null) => at(mr).find((x) => x.row.name === "Arcane Legend")!;
+  assert.equal(row(10).held, "Trading Legendary arcanes needs Mastery Rank 11, and yours is 10: kept until then");
+  assert.ok(!arcanesWorthSelling(at(10)).some((x) => x.name === "Arcane Legend"));
+  // At 11, or with no rank read, nothing changes, and no other arcane is ever held for it.
+  assert.deepEqual(at(11), at(null));
+  assert.equal(row(11).held, undefined);
+  assert.ok(at(1).every((x) => !x.held || x.row.rarity === "Legendary"));
+  // The page is handed the rank, says the reason on the row, card and details, and offers no Sell.
+  const src = (f: string) => readFileSync(new URL(`../${f}`, import.meta.url), "utf8");
+  assert.match(src("src/App.svelte"), /<Page model=\{modelFor\("arcanes"\)\}[^>]* masteryRank=\{settings\.game\.masteryRank\}/);
+  const page = src("src/lib/tabs/Arcanes.svelte");
+  assert.match(page, /spareArcanes\(model, all, worth\.perVosfor, \{ lens, minPrice: advice\.minPlat, masteryRank \}\)/);
+  assert.equal(page.match(/\{x\.held \?\? x\.why\}<\/(span|p)>/g)?.length, 3);
+  assert.equal(page.match(/why=\{rankWhy\(r\)\}/g)?.length, 2);
+  assert.doesNotMatch(page, /#if x\.verdict === "sell"|:else if x\.verdict === "sell"/);
+});
+
+test("Home hands the card the player's own choices, whole", () => {
+  const home = readFileSync(new URL("../src/lib/tabs/Home.svelte", import.meta.url), "utf8");
+  assert.match(home, /sellTargets\(model, spares, settings\.advice, mkt\.index, settings\.market\.sellable, drops\.recent, settings\.game\.masteryRank\)/);
+  assert.match(home, /worthSelling\(model, settings\.advice, settings\.market\.sellable, drops\.recent, settings\.game\.masteryRank\)/);
+  assert.equal(home.match(/@render keptNote\(\)/g)?.length, 3, "said whatever else the card says");
+});

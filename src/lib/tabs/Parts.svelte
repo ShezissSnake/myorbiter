@@ -95,7 +95,7 @@
   const qty = (r: PartRow) => (spareOnly && spareMatters ? r.spare : r.quantity);
 
   // What every spare is worth the way it's best sold: plat on warframe.market, or ducats at a Ducat Kiosk.
-  // Worth selling, counted as Mods, Arcanes and Home's Ready to list count it (core/worthSelling.ts):
+  // Worth selling, counted as Mods and Arcanes count it, and Home before Sell spares' choices (core/worthSelling.ts):
   // the loose spares best sold for platinum, no more of each than the market sells in a month.
   const selling = $derived.by(whileShown("parts", () => partsWorthSelling(all, advice)));
   const asPlat = $derived(worthTotal(selling));
@@ -247,7 +247,7 @@
       <Showcase items={exhibits} caption={shelf.mode === "held" ? "Nothing to sell: your dearest parts" : "Your most valuable parts to sell"} note={shelf.mode === "held" ? "Each, at the daily price · click one for its details" : "By Worth selling · click one for its details"} empty={emptyText("No prime parts yet: they turn up here from your relics once MyOrbiter has read your inventory (press Sync).", offFull)} {why} />
     {/snippet}
     {#snippet band()}
-      <Stat label="Worth selling" note={`${plural(selling.reduce((n, x) => n + x.copies, 0), "part")} · daily price, no more of each than sells in a month`} title="Worth selling: your spare parts best sold for platinum (Best as Sell, and the loose copies of a part marked Set), at the daily price (what things sold for, or what sellers ask when few sold), no more of each than the market sells in a month. Copies that go out inside a whole set are left out (sell the set, on Sets), as are the ones better sold for ducats or not worth a trade. Counted the same way on Mods, Arcanes and Home"><PTick v={model.hasPrices ? asPlat : null} /></Stat>
+      <Stat label="Worth selling" note={`${plural(selling.reduce((n, x) => n + x.copies, 0), "part")} · daily price, no more of each than sells in a month`} title="Worth selling: your spare parts best sold for platinum (Best as Sell, and the loose copies of a part marked Set), at the daily price (what things sold for, or what sellers ask when few sold), no more of each than the market sells in a month. Copies that go out inside a whole set are left out (sell the set, on Sets), as are the ones better sold for ducats or not worth a trade. Counted the same way on Mods and Arcanes; Home leaves out what Sell spares keeps back"><PTick v={model.hasPrices ? asPlat : null} /></Stat>
       <Stat label="Spares for ducats" tone="gold" note={!model.hasPrices ? "No prices yet to tell which" : `${plural(toBaro.reduce((n, x) => n + x.copies, 0), "part")}, better traded in${unpriced ? ` · ${unpriced} more with no known price` : ""}`}><PTick v={model.hasPrices ? asDucats : null} d /></Stat>
       <Stat keep label="Ducats held" tone="gold" note={baro ? (baroHere ? `Baro is here · leaves in ${until(baro.expiry)}` : `Baro arrives in ${until(baro.activation)}`) : "Baro's schedule unavailable"}><PTick v={heldDucats} d /></Stat>
     {/snippet}
