@@ -6,6 +6,7 @@
 import { wikiData, wikiGeneration } from "./wikiData";
 import type { Model } from "./model";
 import { copiesForRank, type ArcaneRow } from "./views";
+import { arcaneShort, keptUntilRank } from "./tradeRules";
 
 interface Pool {
   rarity: string;
@@ -143,12 +144,16 @@ export interface SpareArcane {
   dissolvePlat: number | null;
   verdict: "sell" | "dissolve";
   why: string;
+  /** Better sold, but not yet: the player's Mastery Rank can't trade it (tradeRules.ts), and why. Kept until then. */
+  held?: string;
 }
 
 export interface SpareOptions {
   lens: VosforLens;
   /** Below this a sale isn't worth a trade. */
   minPrice: number;
+  /** The player's Mastery Rank, when known: what it can't trade yet is `held`, not to sell. */
+  masteryRank?: number | null;
 }
 
 /** Vosfor worth less than this in platinum shows as "≈ 0p" (Arcanes rounds to whole platinum), and counts as nothing. */
@@ -206,7 +211,8 @@ export function spareArcanes(m: Model, rows: ArcaneRow[], perVosfor: number, opt
       why = opts.lens === "need" ? "Worth more as packs toward arcanes you're collecting" : "Worth more as Vosfor packs";
     } else if (vosfor == null) why = "Can't be dissolved";
     else why = r.tradesPerDay != null && r.tradesPerDay < SELLS_DAILY ? "Sells slowly, but for well over what its Vosfor is worth" : "Sells for more than its Vosfor is worth";
-    out.push({ row: r, maxed, unranked, sellPlat, each, vosfor, dissolvePlat, verdict, why });
+    const short = verdict === "sell" ? arcaneShort(r.rarity, opts.masteryRank) : null;
+    out.push({ row: r, maxed, unranked, sellPlat, each, vosfor, dissolvePlat, verdict, why, ...(short ? { held: keptUntilRank(short) } : {}) });
   }
   return out;
 }

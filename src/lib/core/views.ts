@@ -1102,6 +1102,13 @@ function ruleSpares(mod: Kept): { rank: number; count: number }[] {
   return left.filter((r) => r.count > 0);
 }
 
+/**
+ * What a mod copy at a rank sells for a day, as a listing of it is priced (market.ts,
+ * referencePrice): a maxed copy at the maxed price. A copy between unranked and maxed has no daily
+ * price of its own; it is counted at the unranked one, as is a maxed copy without a maxed price.
+ */
+export const modRankPrice = (mod: Pick<ModRow, "maxRank" | "price" | "priceMax">, rank: number) => (mod.maxRank != null && rank >= mod.maxRank && mod.priceMax != null ? mod.priceMax : mod.price);
+
 /** Requiem mods (the eight and Oull) and the Coda's Antivirus mods, by their paths. */
 export const REQUIEM_MOD = /^\/Lotus\/Upgrades\/Mods\/Immortal\/Immortal[A-Za-z]+Mod$/;
 export const ANTIVIRUS_MOD = /^\/Lotus\/Upgrades\/Mods\/Immortal\/Antivirus[A-Za-z]+Mod$/;
@@ -1199,11 +1206,8 @@ function modRowsFresh(m: Model): ModRow[] {
     const spares = modSpares({ ranks, keptFor, keep, charges: requiem, builds });
     const extras = sum(spares.map((r) => r.count));
     const priceMax = m.priceMax(name);
-    // Each spare copy at the price of its own rank, as a listing of it is priced (market.ts,
-    // referencePrice): a maxed copy at the maxed price. A copy between unranked and maxed has no
-    // daily price of its own; it is counted at the unranked one, as is a maxed copy without a
-    // maxed price.
-    const rankPrice = (rank: number) => (maxRank != null && rank >= maxRank && priceMax != null ? priceMax : price);
+    // Each spare copy at the price of its own rank.
+    const rankPrice = (rank: number) => modRankPrice({ maxRank, price, priceMax }, rank);
     const extrasValue = !spares.length ? (price != null ? 0 : null) : spares.every((r) => rankPrice(r.rank) != null) ? sum(spares.map((r) => rankPrice(r.rank)! * r.count)) : null;
     rows.push({
       name,

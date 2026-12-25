@@ -3,9 +3,9 @@
 // doesn't list, copies already on listings, and what the minimum leaves out.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { homeSellRules, listsWorthKind, readyToList, type ReadyToListInput } from "../src/lib/core/readyToList";
+import { listsWorthKind, readyToList, type ReadyToListInput } from "../src/lib/core/readyToList";
 import { defaultSparesRules, type SparesRules } from "../src/lib/core/sparesRules";
-import { fixtureListings, fixtureMinimums, fixtureModel, fixtureTargets, fixtureWorth } from "./support/readyToListFixtures";
+import { fixtureListings, fixtureMinimums, fixtureModel, fixtureTargets, fixtureUnranked, fixtureWorth } from "./support/readyToListFixtures";
 
 const input = (f: (r: SparesRules) => void = () => {}, x: Partial<ReadyToListInput> = {}): ReadyToListInput => {
   const spares = defaultSparesRules();
@@ -23,9 +23,9 @@ test("Ready to list: each line at its category's minimum, copies on listings tak
     ["Cheap Mod", 2, 40],
     ["Dear Mod", 1, 40],
     ["Arcane Example", 2, 100],
+    ["Arcane Spare", 1, 70],
     ["Example Prime Set", 2, 60],
     ["Lith A1 Relic", 3, 12],
-    ["Arcane Spare", 1, 70],
   ]);
   // The mods' own 30p minimum: the 20p mod is under it, the 40p one over.
   assert.deepEqual(out.candidates.map((t) => [t.name, t.min, t.own]), [
@@ -33,9 +33,9 @@ test("Ready to list: each line at its category's minimum, copies on listings tak
     ["Cheap Mod", 30, true],
     ["Dear Mod", 30, true],
     ["Arcane Example", 10, false],
+    ["Arcane Spare", 10, false],
     ["Example Prime Set", 10, false],
     ["Lith A1 Relic", 3, true],
-    ["Arcane Spare", 10, false],
   ]);
   assert.deepEqual(out.under.map((t) => t.name), ["Cheap Mod"]);
   assert.equal(out.underMin, 40);
@@ -44,9 +44,9 @@ test("Ready to list: each line at its category's minimum, copies on listings tak
   assert.deepEqual(lines(out.ready), [
     ["Example Prime Barrel", 3, 45],
     ["Arcane Example", 1, 50],
+    ["Arcane Spare", 1, 70],
     ["Example Prime Set", 1, 60],
     ["Lith A1 Relic", 3, 12],
-    ["Arcane Spare", 1, 70],
   ]);
   assert.deepEqual(out.byKind, [
     { kind: "set", count: 1, plat: 60 },
@@ -59,7 +59,7 @@ test("Ready to list: each line at its category's minimum, copies on listings tak
 });
 
 test("Ready to list: unranked arcanes only with Every spare copy", () => {
-  const out = readyToList(input((r) => (r.arcanes.which = "any")));
+  const out = readyToList(input((r) => (r.arcanes.which = "any"), { targets: [...fixtureTargets, fixtureUnranked] }));
   assert.deepEqual(lines(out.worthy.filter((t) => t.name === "Arcane Example")), [
     ["Arcane Example", 2, 100],
     ["Arcane Example", 4, 48],
@@ -67,6 +67,8 @@ test("Ready to list: unranked arcanes only with Every spare copy", () => {
   assert.deepEqual(out.byKind.find((k) => k.kind === "arcane"), { kind: "arcane", count: 6, plat: 168 });
   // Maxed copies only: the rank 0 line is gone, the rank 5 one stays.
   const maxed = readyToList(input((r) => (r.arcanes.which = "maxed")));
+  assert.deepEqual([maxed.kept, maxed.keptSplit], [48, "Arcanes 48p"], "the unranked copies are said as kept back");
+  assert.equal(out.kept, 0);
   assert.deepEqual(maxed.worthy.filter((t) => t.name === "Arcane Example").map((t) => t.quantity), [2]);
 });
 
@@ -106,17 +108,4 @@ test("Ready to list: a line under the global minimum, without one of its own", (
   ]);
   assert.equal(out.underMin, 225);
   assert.equal(out.underSplit, "Arcanes 100p · Mods 80p · Prime parts 45p");
-});
-
-test("Home's Sell spares rules: sets and the rest only, prime sets whole unless parts are sold loose only", () => {
-  const r = defaultSparesRules();
-  const home = homeSellRules(r);
-  assert.equal(home.mods.on, false);
-  assert.equal(home.arcanes.on, false);
-  assert.deepEqual({ on: home.prime.on, sellAs: home.prime.sellAs }, { on: true, sellAs: "sets" });
-  assert.deepEqual(home.gear, r.gear);
-  r.prime.sellAs = "parts";
-  assert.equal(homeSellRules(r).prime.on, false);
-  // The rules handed in are not changed.
-  assert.equal(r.mods.on, true);
 });

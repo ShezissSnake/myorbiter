@@ -14,7 +14,7 @@ import { baseId, gearSetParts } from "./model";
 import { readDoubt } from "./readKinds";
 import { usedOf } from "./usedCopy";
 import { packValues, spareArcanes, vosforWorth } from "./vosfor";
-import { legendaryArcaneShort, LEGENDARY_ARCANE_MR, RIVEN_MR, rivenShort, SAME_ITEM_LIMIT } from "./tradeRules";
+import { arcaneShort, keptUntilRank, LEGENDARY_ARCANE_MR, RIVEN_MR, rivenShort, SAME_ITEM_LIMIT } from "./tradeRules";
 
 /**
  * Sell spares' warning at a start whose saved settings couldn't be read (backend.ts ›
@@ -254,7 +254,7 @@ export const NEVER_WHY = "On your never-sell list (Sell spares): Sell again puts
  * the rule in its words. A listing of yours for it is left as you listed it.
  */
 function rankHold(short: string | null, need: number, rule: string): Pick<SellTarget, "hold" | "rule" | "ruleText"> {
-  return short ? { hold: { why: `${short.charAt(0).toUpperCase()}${short.slice(1)}: kept until then`, takeDown: false }, rule, ruleText: `Mastery Rank ${need}` } : {};
+  return short ? { hold: { why: keptUntilRank(short), takeDown: false }, rule, ruleText: `Mastery Rank ${need}` } : {};
 }
 /** Why every complete set can go, or that one is kept. One still in the Foundry isn't called built. */
 const setWhy = (s: { mastered: boolean; ownedBuilt: boolean; inFoundry?: boolean }): string =>
@@ -358,7 +358,7 @@ export function sellTargets(m: Model, rules: PlanRules, advice: DucatOptions, in
       if (!a.tradable || dissolve.has(a.name)) continue;
       if (!r.arcanes.legendary && a.rarity === "Legendary") continue;
       // Trading a Legendary arcane takes Mastery Rank 11 (the wiki's Trading page, Update 36).
-      const low = a.rarity === "Legendary" ? rankHold(legendaryArcaneShort(masteryRank), LEGENDARY_ARCANE_MR, "arcanes.rank") : {};
+      const low = rankHold(arcaneShort(a.rarity, masteryRank), LEGENDARY_ARCANE_MR, "arcanes.rank");
       const extra = Math.max(0, a.maxedCopies - k);
       if (extra > 0) out.push({ kind: "arcane", cat: "arcanes", name: a.name, unique: a.unique, rank: a.maxRank, quantity: extra, why: `${a.maxedCopies} maxed, ${k === 1 ? "one" : k} kept`, rule: "arcanes.maxed", ruleText: `Keep ${k} maxed`, ...low });
       const unranked = r.arcanes.which === "any" ? arcaneUnrankedSpare(a, k) : 0;
