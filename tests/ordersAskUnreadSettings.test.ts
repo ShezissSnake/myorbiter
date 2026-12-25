@@ -72,7 +72,7 @@ ${piece("  {#snippet showQuestion(", "  {#snippet rowStatus(")}
   <button type="button" onclick={() => setVisible(o, true)}>Show</button>
   {#if rowBusy.get(o.id).state === "working" || showJob.state === "working"}(working){/if}
   {#if rowBusy.get(o.id).state === "failed"}<button type="button" onclick={rowWork.retryOf[o.id]}>Try again</button>{/if}
-${piece("          {#if askUnchecked?.id === o.id}", "          {#if held != null && held < o.quantity}")}
+${piece("          {#if askUnchecked?.id === o.id}", "          {#if have != null && have < o.quantity}")}
 {/each}
 `;
 registerHooks(clientComponentHooks({ [HARNESS]: harness }));
