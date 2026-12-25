@@ -890,8 +890,13 @@
 
   </div>
 
-  <section class="finder" aria-label="Find a riven" hidden={view !== "find"}>
-    <HelpMark part="rivens.finder" corner />
+  <section class="finder" class:tabbed={!console} aria-label="Find a riven" hidden={view !== "find"}>
+    <!-- Under its tab the finder needs no title; on a console there are no tabs. -->
+    {#if console}
+      <div class="hmark"><h2 class="register lead">Find a riven</h2><HelpMark part="rivens.finder" /></div>
+    {:else}
+      <HelpMark part="rivens.finder" corner />
+    {/if}
     {#if !meta}
       <p class="dim small">{#if rivens.metaError && proxy.problem}{proxy.problem}{:else if rivens.metaError}Couldn't load warframe.market's riven list ({rivens.metaError}); MyOrbiter waits at least a minute before trying again, then longer after each failure in a row, up to about 10 minutes. <button class="link" onclick={() => void rivens.loadMeta(true)}>Try now</button>{:else}Loading warframe.market's riven list…{/if}</p>
     {:else}
@@ -1057,7 +1062,10 @@
   .g-Ap, .g-A, .g-Am { color: var(--verdigris); }
   .g-Cp, .g-C, .g-Cm, .g-F { color: var(--oxblood); }
   .views { margin: .2rem 0 var(--step); }
-  .finder { position: relative; padding-top: 30px; }
+  .finder { position: relative; }
+  .finder.tabbed { padding-top: 30px; }
+  .finder .hmark { margin: 0 0 .8rem; }
+  .finder .hmark > h2 { margin: 0; }
   /* Four even columns, so the second row lines up under the first. */
   .form { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: .5rem; align-items: center; }
   .form > input, .form > select { width: 100%; min-height: 36px; }
