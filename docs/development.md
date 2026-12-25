@@ -72,8 +72,8 @@ so one from the environment or the desktop could carry these past the rule); rep
 sends by itself (`Report-To`, `NEL`, a CSP `report-uri`); and a page icon on another host. The
 demo's pages use none of these today.
 
-A picture the cache lacks is not fetched: the run lists it by address and fails, and keeps its
-address for the fill step. That step is the one part written to fetch: by GET, from those two hosts
+A picture the cache lacks is not fetched: the run lists it by address, with the page or panel that
+asked for it, and fails, and keeps its address for the fill step. That step is the one part written to fetch: by GET, from those two hosts
 only, only addresses shaped as the demo's are, a few at a time, each with a time and size limit.
 It is run by hand:
 
