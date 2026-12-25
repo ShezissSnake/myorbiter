@@ -9,7 +9,7 @@ import { countHeld, type MarketItem } from "./market";
 import { readDoubt } from "./readKinds";
 import { PLEXUS, baseId, heldCount, type Model } from "./model";
 import type { CatalogItem } from "./types";
-import { untoldLine, usedOf, usedWhy } from "./usedCopy";
+import { unreadLine, untoldLine, usedOf, usedWhy } from "./usedCopy";
 import { legendaryArcaneShort, rivenShort } from "./tradeRules";
 
 /** The refusal for something on the never-sell list, after "Didn't list Khra R0: ". */
@@ -254,11 +254,13 @@ export const SET_NO_RULE_COUNTED_WARNING = "The count of sets you can spare keep
  * last check lets them go: a set no keep rule counts, one counted without its blueprint, or
  * every copy counted as spare of a Prime part it can't place; and for copies of a mod a saved build
  * uses, which build. `quantity`: the copies typed; `now`: spareNow's
- * count. Null when there is nothing to say, or no inventory read (keepUnchecked has its own line).
+ * count. Null when there is nothing to say; with no inventory read (keepUnchecked has its own line),
+ * only what is true of any copy of gear traded whole (unreadLine).
  */
 export function cantTellLine(c: SpareContext, item: MarketItem, quantity: number, now: Pick<SpareNow, "free" | "build"> | null): string | null {
   const m = c.model;
-  if (noInventoryRead(m) || !(quantity > 0)) return null;
+  if (!(quantity > 0)) return null;
+  if (noInventoryRead(m)) return unreadLine(m, item);
   if (now?.build && quantity > now.build.free) return now.build.line;
   if (item.tags?.includes("set") && !item.tags.includes("mod")) {
     // None left to list: the last check refuses it, and says why.
@@ -276,10 +278,10 @@ export function cantTellLine(c: SpareContext, item: MarketItem, quantity: number
  * (offersMore), which asks first with it. `now`: spareNow's count without that listing. Null too for
  * more copies than can go: the last check refuses them and says why. It can still refuse a change
  * asked about here for another reason (never sold, or under its minimum). The row shows no count of
- * sets, so the words speak of none.
+ * sets, so the words speak of none. Null as well with no inventory read: the change goes as asked.
  */
 export function raiseLine(c: SpareContext, item: MarketItem, quantity: number, now: Pick<SpareNow, "free" | "build"> | null): string | null {
-  if (now && quantity > now.free) return null;
+  if (noInventoryRead(c.model) || (now && quantity > now.free)) return null;
   const line = cantTellLine(c, item, quantity, now);
   if (line === SET_NO_BLUEPRINT_WARNING) return SET_NO_BLUEPRINT_RAISE_WARNING;
   return line === SET_NO_RULE_COUNTED_WARNING ? SET_NO_RULE_WARNING : line;

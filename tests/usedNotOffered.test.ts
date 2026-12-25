@@ -125,6 +125,23 @@ test("anything else is counted as before: gear built from parts, and with no inv
   assert.equal(list(empty, market(GORGON)).ok, true, "a console: as typed");
 });
 
+test("with no inventory read the form still says only a never-used copy can be traded, and it goes as typed", () => {
+  const empty = buildModel({ observed_at: null, inventory: [], catalog: CATALOG, relics: [], prices: null } as unknown as Bundle);
+  const say = (it: MarketItem, quantity = 1) => cantTellLine(ctx(empty, it), it, quantity, spareNow(ctx(empty, it), it, null, null, []));
+  const line = "MyOrbiter can't tell whether yours was used: only a never-used copy (no affinity, Forma or Orokin Catalyst) can be traded, so check in game before listing.";
+  assert.equal(say(market(GORGON)), line);
+  assert.equal(say(market(ZYLOK), 2), line);
+  assert.equal(say({ ...market(GORGON), gameRef: null } as unknown as MarketItem), line, "found by its name");
+  assert.match(say(market(SHADE, ["sentinel"])) ?? "", /Forma or Orokin Reactor\) can be traded/);
+  assert.match(say(market(LASER)) ?? "", /Orokin Catalyst\) may be tradable, so check/);
+  assert.equal(say(market(GORGON), 0), null, "only its price changed");
+  assert.equal(say(market(WRAITH)), null, "built from parts");
+  assert.equal(say(market(GORGON, ["weapon", "set"])), null);
+  assert.equal(say({ ...market(GORGON), gameRef: "/Lotus/Unknown", name: "Unknown" }), null, "not in the item data");
+  assert.equal(list(empty, market(GORGON), 2).ok, true, "said, never refused");
+  assert.equal(raiseLine(ctx(empty, market(GORGON)), market(GORGON), 2, null), null, "Orders asks as before");
+});
+
 test("a listing of a used one is flagged with what is true, never taken down or logged as a sale by the plan", () => {
   const it = market(GORGON);
   const m = model(GORGON, 1, [copy({ x: 9 })]);

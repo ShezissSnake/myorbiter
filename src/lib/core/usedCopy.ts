@@ -78,13 +78,16 @@ export interface UsedHeld {
   alone: boolean;
 }
 
+/** A market item that is never gear traded built, whatever it is of. */
+const notGear = (item: Pick<MarketItem, "tags">) => !!item.tags?.some((t) => t === "set" || t === "blueprint" || t === "imprint" || t === "mod");
+
 /**
  * The copies held of a market item that is gear traded built, or null for anything else (a set, a
  * blueprint, gear built from parts) and with none held. Copies the gear read doesn't list can't be
  * told; when it lists more than are held, any of them may be the one that went.
  */
 export function usedOf(m: Model, item: Pick<MarketItem, "gameRef" | "name" | "tags">): UsedHeld | null {
-  if (item.tags?.some((t) => t === "set" || t === "blueprint" || t === "imprint" || t === "mod")) return null;
+  if (notGear(item)) return null;
   const at = item.gameRef ? (m.inventoryByBase.get(item.gameRef) ?? []) : [];
   const rows = at.length ? at : (m.inventoryByName.get(item.name) ?? []);
   const held = rows.reduce((n, r) => n + r.quantity, 0);
@@ -98,7 +101,7 @@ export function usedOf(m: Model, item: Pick<MarketItem, "gameRef" | "name" | "ta
   return { held, used, untold: held - used - count(true), doubler: doublerOf(cat), alone: soldAlone(cat) };
 }
 
-const onlyUnused = (u: UsedHeld) => `only a never-used copy (no affinity, Forma or ${u.doubler}) ${u.alone ? "can be traded" : "may be tradable"}`;
+const onlyUnused = (u: Pick<UsedHeld, "doubler" | "alone">) => `only a never-used copy (no affinity, Forma or ${u.doubler}) ${u.alone ? "can be traded" : "may be tradable"}`;
 
 /** Why used copies can't go: "the one you hold was used, and only a never-used copy (…) can be traded". */
 export const usedWhy = (u: UsedHeld) =>
@@ -109,6 +112,14 @@ export function untoldLine(u: UsedHeld, quantity: number, free: number): string 
   if (u.untold && quantity > free - u.untold)
     return `MyOrbiter can't tell whether ${u.held === 1 ? "it was" : `${u.untold} of the ${u.held} you hold ${u.untold === 1 ? "was" : "were"}`} used: ${onlyUnused(u)}, so check in game before listing.`;
   return u.alone ? null : "Whether players can trade this by itself, without the companion it comes with, isn't settled: check in game before listing it.";
+}
+
+/** The same with no inventory read, when nothing is known of the copies: null for anything but gear traded built. */
+export function unreadLine(m: Model, item: Pick<MarketItem, "gameRef" | "name" | "tags">): string | null {
+  if (notGear(item)) return null;
+  const cat = m.catalogByUnique.get(item.gameRef ?? "") ?? [...m.catalogByUnique.values()].find((c) => c.name === item.name);
+  if (!cat?.masterable || !tradedBuilt(cat)) return null;
+  return `MyOrbiter can't tell whether yours was used: ${onlyUnused({ doubler: doublerOf(cat), alone: soldAlone(cat) })}, so check in game before listing.`;
 }
 
 /** "you hold 2", for a listing that can offer `free` of them; of used copies, that they were. */
