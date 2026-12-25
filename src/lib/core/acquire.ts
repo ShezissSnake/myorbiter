@@ -75,6 +75,12 @@ export interface Acquisition {
   /** The syndicate or vendor icon that says where it comes from, when there is one. */
   icon: string | null;
   available: boolean;
+  /**
+   * Not available, but other players can sell it: a vaulted prime with a missing part that no relic
+   * in the drop tables, at Varzia or in the player's hands gives. Mastery holds these behind its
+   * Vaulted checkbox, apart from what can't be got at all.
+   */
+  tradeOnly?: boolean;
   /** Its blueprint or parts can be bought from players. */
   tradable: boolean;
   /** Researched on the wiki rather than worked out from drop data. */
@@ -109,6 +115,15 @@ export function researchedStep(name: string): string | null {
   if (!how) return null;
   const cut = how.search(/; |\. /);
   return cut < 0 ? how.replace(/\.$/, "") : how.slice(0, cut);
+}
+
+/**
+ * A prime companion's weapon, researched as coming with its companion ("Comes automatically with
+ * Dethcube Prime; …"): the companion's name. Null for anything else.
+ */
+export function comesWith(name: string): string | null {
+  // Only a prime companion's name: the researched text names others in prose ("the Helios sentinel (…").
+  return /^Comes automatically with ([A-Z][\w' -]*? Prime);/.exec(RESEARCH[name]?.how ?? "")?.[1] ?? null;
 }
 
 /** Researched ways in that are a vendor: bought with standing, or from an event's vendor. */
@@ -159,7 +174,7 @@ const RANKS: Record<string, string[]> = {
   "The Perrin Sequence": ["Associate", "Senior Associate", "Executive", "Senior Executive", "Partner"],
   "Cephalon Suda": ["Competent", "Intriguing", "Intelligent", "Wise", "Genius"],
   "Arbiters of Hexis": ["Principled", "Authentic", "Lawful", "Crusader", "Maxim"],
-  "Operational Supply": ["Collaborator", "Champion"],
+  "Operational Supply": ["Collaborator", "Defender", "Champion"],
 };
 
 const SYNDICATE_ICON: Record<string, string> = {
@@ -204,16 +219,26 @@ const RELAY_WEAPONS: Record<string, string> = {
   Telos: "Arbiters of Hexis",
 };
 
-/** "Vox Solaris, Hand" → syndicate, vendor and rank (1–5, or null if the title isn't known). */
+/** The six relay-syndicate weapons that cost 100,000 standing; the other twelve cost 125,000 (the wiki's offer boxes). */
+export const RELAY_WEAPONS_100K = new Set(["Rakta Ballistica", "Sancti Castanas", "Secura Dual Cestra", "Synoid Gammacor", "Telos Akbolto", "Vaykor Marelok"]);
+
+/**
+ * "Vox Solaris, Hand" → syndicate, vendor and rank (1–5, or null if the title isn't known). A
+ * syndicate RANKS doesn't have (one the game adds) is one when its title carries its rank ("New
+ * Syndicate, Rank 2: Title"): its name and rank are shown, with no icon, rather than a mission drop.
+ */
 export function syndicateOf(loc: string): { name: string; vendor: string | null; title: string; rank: number | null } | null {
   const m = /^([^,(]+?)(?: \(([^)]+)\))?, (.+)$/.exec(loc);
   if (!m) return null;
   const name = m[1].trim();
-  if (!(name in RANKS) && name !== "Cephalon Simaris" && name !== "Conclave") return null;
+  const ranked = /^Rank (\d+):/.exec(m[3]);
+  // An unknown name counts as a syndicate only when its title gives "Rank N:": events, quests and
+  // bounties also write their places as "Name, Stage".
+  if (!(name in RANKS) && name !== "Cephalon Simaris" && name !== "Conclave" && !ranked) return null;
   const title = m[3].replace(/^Rank \d+:/, "").trim();
   if (title === "Neutral") return { name, vendor: m[2] ?? null, title, rank: 0 };
   const i = RANKS[name]?.indexOf(title) ?? -1;
-  return { name, vendor: m[2] ?? null, title, rank: i >= 0 ? i + 1 : null };
+  return { name, vendor: m[2] ?? null, title, rank: i >= 0 ? i + 1 : ranked ? Number(ranked[1]) : null };
 }
 
 // ---------------------------------------------------------------- one source of one part
@@ -288,7 +313,9 @@ export interface AcquireContext {
   /** `need`: copies still to get (two Blades), 1 when not given. */
   missingParts: { name: string; need?: number; availability: string; sources: { owned: number }[] }[];
   ownedRelicsForIt: number;
-  /** Plat for the parts you're missing, at the daily median, if all are priced. */
+  /** Primes built from other weapons (Akbronco Prime takes two Bronco Primes): the ones still short, with how many it takes and how many you hold. */
+  lackingWeapons?: { name: string; need: number; have: number }[];
+  /** Plat for the parts you're missing, at the daily price, if all are priced. */
   buyFor: number | null;
   /** Not relic primes: the blueprint and parts you hold, and the ones still to get ("Chassis"). */
   held?: string[];
@@ -359,25 +386,53 @@ function primeAcquisition(m: Model, item: CatalogItem, ctx: AcquireContext): Acq
   const base = { icon: "relic-axi-intact", tradable: true, researched: false, wiki: item.wikiaUrl ?? null };
   if (ctx.buildable) return { ...base, ...buildAcquisition(ctx) };
   const missing = ctx.missingParts;
+  // The weapons it is built from that you don't hold enough of count as missing too.
+  const lacking = ctx.lackingWeapons ?? [];
+  const weapons = list(lacking.map((w) => `${w.need > 1 ? `${w.need}× ` : ""}${w.name} (you have ${w.have > 0 ? w.have : "none"})`));
+  if (!missing.length && lacking.length) {
+    return {
+      ...base,
+      method: "relics",
+      // Every relic part is in hand: what is left is the weapons, each a prime of its own (a guess at 3).
+      difficulty: 3,
+      how: `You have every part from relics, but it is built from ${weapons} too: get the rest of those first.`,
+      available: true,
+    };
+  }
+  const also = lacking.length ? ` It is also built from ${weapons}.` : "";
   const vaulted = missing.filter((p) => p.availability === "vaulted");
   const resurgence = missing.filter((p) => p.availability === "resurgence");
+  // A trader's relic (relicKinds.ts): as gettable as a farmable one, but said where it comes from.
+  const vendor = missing.filter((p) => p.availability === "vendor");
   const covered = missing.filter((p) => p.sources.some((s) => s.owned > 0)).length;
   const copies = missing.reduce((n, p) => n + (p.need ?? 1), 0);
   const buy = ctx.buyFor != null ? ` Or buy the ${copies === 1 ? "part" : `${copies} parts`} for about ${ctx.buyFor}p.` : "";
+  // A part no relic in the drop tables gives ("unknown"): still counted as farmable, never said to
+  // drop from relics still in the tables.
+  const noRelic = missing.filter((p) => p.availability === "unknown").length;
+  const noRelicNote = noRelic ? ` ${noRelic} of ${missing.length} ${noRelic === 1 ? "has" : "have"} no relic in the drop tables.` : "";
   if (vaulted.length) {
+    // Farmable only if every missing part is: from the drop tables, Varzia or a relic in hand.
+    const farmable = missing.every((p) => p.availability !== "vaulted" || p.sources.some((s) => s.owned > 0));
     return {
       ...base,
       method: "relics",
       difficulty: covered === missing.length ? 3 : 4,
-      how: `${vaulted.length === missing.length ? "Vaulted" : `${vaulted.length} of ${missing.length} missing parts vaulted`}: ${covered ? `your relics cover ${covered} of ${missing.length}` : "only from relics you'd have to trade for"}.${buy}`,
-      available: covered > 0 || resurgence.length > 0,
+      how: `${vaulted.length === missing.length ? "Vaulted" : `${vaulted.length} of ${missing.length} missing parts vaulted`}: ${covered ? `your relics cover ${covered} of ${missing.length}` : "only from relics you'd have to trade for"}.${noRelicNote}${buy}${also}`,
+      available: farmable,
+      ...(farmable ? {} : { tradeOnly: true }),
     };
   }
+  const fromRelics =
+    noRelic && noRelic === missing.length
+      ? `No relic in the drop tables has ${missing.length === 1 ? "the missing part" : `any of the ${missing.length} missing parts`}.`
+      : `${noRelic ? `${missing.length - noRelic} of ${missing.length} missing parts` : `${missing.length} missing part${missing.length === 1 ? "" : "s"}`} from ${resurgence.length && vendor.length ? "relics, some only from Varzia or a trader" : resurgence.length ? "relics, some only from Varzia" : vendor.length ? "relics, some only from a trader" : "relics still in the drop tables"}${covered ? `; you own relics for ${covered === missing.length ? "all of them" : `${covered} of ${missing.length}`}` : ""}.${noRelicNote}`;
   return {
     ...base,
     method: "relics",
-    difficulty: covered === missing.length ? 2 : 3,
-    how: `${missing.length} missing part${missing.length === 1 ? "" : "s"} from ${resurgence.length ? "relics, some only from Varzia" : "relics still in the drop tables"}${covered ? `; you own relics for ${covered === missing.length ? "all of them" : `${covered} of ${missing.length}`}` : ""}.${buy}`,
+    // Never easier than the one with every relic part in hand and the weapons missing (3).
+    difficulty: Math.max(lacking.length ? 3 : 0, covered === missing.length ? 2 : 3),
+    how: `${fromRelics}${buy}${also}`,
     available: true,
   };
 }
@@ -447,7 +502,7 @@ function fromDropData(m: Model, item: CatalogItem, seen: Set<string>): Acquisiti
     return {
       method: "syndicate",
       difficulty: 3,
-      how: `Bought from ${syn} at its top rank (${RANKS[syn].at(-1)}) for 125,000 standing; standing comes from daily missions with its sigil equipped.`,
+      how: `Bought from ${syn} at its top rank (${RANKS[syn].at(-1)}) for ${RELAY_WEAPONS_100K.has(item.name) ? "100,000" : "125,000"} standing; standing comes from daily missions with its sigil equipped.`,
       icon: SYNDICATE_ICON[syn],
       available: true,
       tradable: false,

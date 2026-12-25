@@ -2,7 +2,7 @@
 // blueprint, its parts and resources), whether you own and have mastered it, and what it's worth.
 import { masteryPoints } from "./acquire";
 import { partFullName, UNOBTAINABLE, type Model } from "./model";
-import { primeVaulted } from "./views";
+import { primeAvailability, primeVaulted } from "./views";
 import type { CatalogItem, Component } from "./types";
 import { buildPlan, type BuildTier } from "./buildPlan";
 import { familyOf, modularNext, type ModularStep } from "./modular";
@@ -34,6 +34,9 @@ const GROUP_OF: Record<string, Group> = {
   Misc: "other",
 };
 
+/** Catalog categories that are never in the Codex, whatever an entry says. */
+const NOT_CODEX = new Set(["Mods", "Arcanes"]);
+
 /** The Codex category an item's catalog category falls in ("Arch-Gun" → archwing); null outside them. */
 export const groupOf = (category: string): Group | null => GROUP_OF[category] ?? null;
 
@@ -43,10 +46,11 @@ const PLEXUS = "/Lotus/Types/Game/CrewShip/RailJack/DefaultHarness";
 /**
  * The Codex categories an item counts in, its own first: a kitgun chamber is a Primary and a
  * Secondary (the game masters it once, so totals count it once); amps (Sirocco too) and K-Drive
- * boards have their own; companion weapons and the Plexus go with Companions. Empty outside the
- * Codex (mods, resources).
+ * boards have their own; companion weapons and the Plexus go with Companions. A masterable item of
+ * a category the game adds goes in Other rather than nowhere. Empty outside the Codex (mods,
+ * resources).
  */
-export function groupsOf(item: { uniqueName: string; category: string; type?: string; productCategory?: string }): Group[] {
+export function groupsOf(item: { uniqueName: string; category: string; type?: string; productCategory?: string; masterable?: boolean }): Group[] {
   const family = familyOf(item.uniqueName);
   if (family) return family.groups;
   if (item.productCategory === "OperatorAmps" || item.type === "Amp") return ["amps"];
@@ -54,7 +58,7 @@ export function groupsOf(item: { uniqueName: string; category: string; type?: st
   if (item.productCategory === "SentinelWeapons" || item.type === "Companion Weapon") return ["companions"];
   if (item.uniqueName === PLEXUS || item.type === "Plexus") return ["companions"];
   const g = GROUP_OF[item.category];
-  return g ? [g] : [];
+  return g ? [g] : item.masterable && !NOT_CODEX.has(item.category) ? ["other"] : [];
 }
 
 /** What a modular part is, in the Foundry's words: "Kitgun chamber", "Zaw strike", "MOA"; null for anything else. */
@@ -83,7 +87,7 @@ export interface PartState {
   resource: boolean;
   /** Its blueprint or the part is being built in your foundry. */
   building: boolean;
-  /** Trade price at the daily median, for tradable prime parts. */
+  /** Trade price at the daily price, for tradable prime parts. */
   price: number | null;
   ducats: number | null;
   tradable: boolean;
@@ -118,10 +122,10 @@ export interface CollectionItem {
   short: string[];
   /** Every part in hand: how easy building is now (buildPlan.ts); null otherwise. */
   tier: BuildTier | null;
-  /** Set price at the daily median, for primes. */
+  /** Set price at the daily price, for primes. */
   setPrice: number | null;
   wiki: string | null;
-  /** Modular gear's next step once you hold its part or have built it: assemble, gild, level (modular.ts). */
+  /** Modular gear's next step once its part is in the Foundry or in hand, or it's built: claim, assemble, gild, level (modular.ts). */
   step: ModularStep | null;
   /** That step in a few words ("Built · gild it"), in a sentence, and in a short one naming only who to see. */
   stepTag: string | null;
@@ -235,7 +239,7 @@ export function collectionItem(m: Model, item: CatalogItem): CollectionItem {
     building,
     isPrime,
     vaulted: isPrime ? primeVaulted(m, item) : item.vaulted === true,
-    resurgence: isPrime && m.inResurgence(item.uniqueName),
+    resurgence: isPrime && primeAvailability(m, item) === "resurgence",
     unobtainable: UNOBTAINABLE.has(item.name),
     masteryReq: item.masteryReq ?? 0,
     points: masteryPoints(item),

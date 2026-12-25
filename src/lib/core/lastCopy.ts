@@ -1,8 +1,11 @@
-// While a buyer is whispering you, your last copy of something shouldn't draw a second buyer.
+// While a buyer is writing to you, your last copy of something shouldn't draw a second buyer.
 //
-// The game log says someone whispered you, and who, but not what they want, so on any new whisper
-// every listing down to its last copy is hidden from warframe.market. Each comes back after a while
-// unless it sold in the meantime (the sale closes the listing) or you showed it again yourself.
+// The game log says a private chat opened, and with whom, but not who wrote first or what about, so
+// on any new one every listing down to its last copy is hidden from warframe.market. Each comes back after a while
+// unless it sold in the meantime (the sale closes the listing) or the player showed or hid it by
+// hand since (the player's last word wins: it leaves the list). A copy can also sell in game without
+// warframe.market hearing of it (Mark sales sold off), so a listing comes back only once an
+// inventory read taken after it was hidden still holds the copy; until then it waits.
 
 import type { MyOrder } from "./market";
 
@@ -13,6 +16,16 @@ export interface HiddenForWhisper {
 }
 
 export const DEFAULT_HIDE_MINUTES = 10;
+/** The longest time that can be set for "Hidden for", in minutes: the field's `max`, and the most a saved time loads as. (A listing can stay hidden longer, until an inventory read holds the copy again.) */
+export const MAX_HIDE_MINUTES = 120;
+
+/**
+ * A saved "hidden for" time as it loads: a number of 1 or more, rounded to a whole number and cut
+ * to MAX_HIDE_MINUTES. Anything else (text, 0, a fraction under 1, nothing) is the default.
+ */
+export function hideMinutesOf(v: unknown): number {
+  return typeof v === "number" && v >= 1 ? Math.min(Math.round(v), MAX_HIDE_MINUTES) : DEFAULT_HIDE_MINUTES;
+}
 
 /** Sell listings still shown with one copy left: the ones a second buyer would find already gone. */
 export function lastCopies(orders: MyOrder[]): MyOrder[] {
@@ -32,17 +45,37 @@ export function hideNow(hidden: HiddenForWhisper[], orders: MyOrder[], now: numb
 /**
  * What to do with the listings MyOrbiter hid: the ones whose wait is over and are still listed and
  * hidden, to show again; and the list to keep. A listing that's gone (sold, or taken down) or that
- * you showed yourself is dropped from the list, and never touched.
+ * was shown since is dropped from the list, and never touched. `readAt` is when the newest
+ * inventory read was taken (unix ms; null: none): a listing is shown again only against a read
+ * taken after it was hidden. One whose wait is over without such a read stays on the list with its
+ * time, and is in `waiting` too.
  */
-export function dueToShow(hidden: HiddenForWhisper[], orders: MyOrder[], now: number, minutes: number): { show: MyOrder[]; keep: HiddenForWhisper[] } {
+export function dueToShow(
+  hidden: HiddenForWhisper[],
+  orders: MyOrder[],
+  now: number,
+  minutes: number,
+  readAt: number | null,
+): { show: MyOrder[]; keep: HiddenForWhisper[]; waiting: HiddenForWhisper[] } {
   const byId = new Map(orders.map((o) => [o.id, o]));
   const show: MyOrder[] = [];
   const keep: HiddenForWhisper[] = [];
+  const waiting: HiddenForWhisper[] = [];
   for (const h of hidden) {
     const o = byId.get(h.id);
     if (!o || o.visible) continue;
-    if (now - h.at >= minutes * 60_000) show.push(o);
-    else keep.push(h);
+    if (now - h.at < minutes * 60_000) keep.push(h);
+    else if (readAt != null && readAt > h.at) show.push(o);
+    else {
+      keep.push(h);
+      waiting.push(h);
+    }
   }
-  return { show, keep };
+  return { show, keep, waiting };
+}
+
+/** The list without `ids`: the player showed or hid them by hand, and that word wins. */
+export function forget(hidden: HiddenForWhisper[], ids: string[]): HiddenForWhisper[] {
+  const gone = new Set(ids);
+  return hidden.some((h) => gone.has(h.id)) ? hidden.filter((h) => !gone.has(h.id)) : hidden;
 }

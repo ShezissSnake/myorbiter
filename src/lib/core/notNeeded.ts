@@ -7,6 +7,7 @@
 // (two Broncos for the Akbronco); one with its Incarnon Genesis installed when the better one
 // has none; one you chose to keep. Versions side by side (a Prime and a Vandal, a Prime and an
 // Umbra) aren't straight upgrades of each other: neither is offered.
+import { familyOf as modularFamily } from "./modular";
 import type { Model } from "./model";
 
 /**
@@ -33,6 +34,8 @@ export interface GearCopy {
   shards?: [number, string | null, string][];
   /** The Helminth ability each of a warframe's configs puts in: [config, the ability's path, the ability slot it replaces]. */
   ab?: [number, string, number][];
+  /** A Kuva, Tenet or Coda weapon's bonus element: [the game's tag ("InnateHeatDamage"…), its value as the game stores it]. `bonusElement` (adversary.ts) names it. */
+  bonus?: [string, number][];
 }
 
 /**
@@ -132,7 +135,7 @@ export interface KeptBack {
   yours: boolean;
 }
 
-/** The slots whose gear is compared: same slot, same family. Modular gear (kitguns, zaws, amps) isn't. */
+/** The slots whose gear is compared: same slot, same family. Modular parts (a chamber, a strike, a MOA's model, a K-Drive's board) aren't. */
 const SLOTS = new Set(["LongGuns", "Pistols", "Melee", "Suits", "SpaceGuns", "SpaceMelee", "SpaceSuits", "SentinelWeapons", "Sentinels"]);
 const LOWER = /^mk1-/i;
 // Mutalist and Proboscis versions play differently from the plain ones: not counted as upgrades.
@@ -166,7 +169,7 @@ export function notNeeded(m: Model, gear: GearCopy[] | null, keep: ReadonlySet<s
   const held = new Map<string, { name: string; qty: number; slot: string; frame: boolean }>();
   for (const [unique, rows] of m.inventoryByBase) {
     const cat = m.catalogByUnique.get(unique);
-    if (!cat?.masterable || !cat.productCategory || !SLOTS.has(cat.productCategory) || /Modular|InfKitGun/.test(unique)) continue;
+    if (!cat?.masterable || !cat.productCategory || !SLOTS.has(cat.productCategory) || /Modular|InfKitGun/.test(unique) || modularFamily(unique)) continue;
     const qty = rows.filter((r) => r.category === "weapon" || r.category === "frame" || r.category === "companion").reduce((n, r) => n + r.quantity, 0);
     if (qty > 0) held.set(unique, { name: cat.name, qty, slot: cat.productCategory, frame: cat.productCategory === "Suits" });
   }
@@ -212,7 +215,7 @@ export function notNeeded(m: Model, gear: GearCopy[] | null, keep: ReadonlySet<s
       continue;
     }
     // A spare Kuva, Tenet or Coda copy is worth fusing into the one you keep (Valence Fusion), not selling.
-    if (!superseded && /^(Kuva|Tenet|Coda) /.test(h.name)) {
+    if (!superseded && /^(Kuva|Tenet|(Dual )?Coda) /.test(h.name)) {
       kept.push({ unique: u, name: h.name, why: `You have ${h.qty}: fuse the spare into the one you keep (Valence Fusion) to raise its bonus, rather than selling it`, yours: false });
       continue;
     }
@@ -239,7 +242,11 @@ export function notNeeded(m: Model, gear: GearCopy[] | null, keep: ReadonlySet<s
       name: h.name,
       copies: extra,
       of: h.qty,
-      why: superseded ? `${list(betterNames)} ${betterNames.length === 1 ? "does" : "do"} everything it does, and it's mastered` : `You have ${h.qty}, and it's mastered: one is enough`,
+      why: superseded
+        ? `${list(betterNames)} ${betterNames.length === 1 ? "does" : "do"} everything it does${mastered ? ", and it's mastered" : `: keep ${plural(keepN, "copy", "copies")} to level first`}`
+        : mastered
+          ? `You have ${h.qty}, and it's mastered: one is enough`
+          : `You have ${h.qty}: keep ${plural(keepN, "copy", "copies")} to level it, the rest aren't needed`,
       notes,
       check,
       frame: h.frame,

@@ -1,23 +1,29 @@
 <script lang="ts">
+  import { dailyPriceTitle } from "../core/dailyPrice";
+  import { untrack } from "svelte";
   import HelpMark from "./HelpMark.svelte";
   import { scrim } from "./scrim";
   // The Sell form, over whatever page you're on: priced at the cheapest seller who is
-  // in game right now, with the quantity set to what you can spare.
+  // in game right now, with the quantity set to what you can spare. Added to a listing already
+  // up, at that listing's own price, unless another is typed: that one sets every copy's.
   import type { Model } from "../core/model";
-  import { listingKey, referencePrice } from "../core/market";
+  import { referencePrice } from "../core/market";
   import type { MarketSettings } from "../backend";
   import type { DucatOptions } from "../core/advice";
   import { relicCrackFor } from "../core/spares";
-  import { aboveDucats, catOfItem, ducatWorth, minimumForItem } from "../core/bulk";
+  import { catOfItem, minimumForItem, neverHeld, neverNames, neverWhy, sellAgainTakes } from "../core/bulk";
+  import { KEEP_UNCHECKED_WARNING, cantTellLine, formRoom, keepUnchecked, spareLine, tooManyLine } from "../core/listGuard";
   import { mkt } from "../marketStore.svelte";
-  import { MAX_PLAT, MAX_QTY, amountProblem, shown, wholeIn } from "../core/amounts";
+  import { proxy } from "../proxy.svelte";
+  import { MAX_PLAT, MAX_QTY, amountProblem, overQtyCap, shown, wholeIn } from "../core/amounts";
+  import { addLabel, addNote, type Adding } from "../core/listingAdd";
   import Named from "./Named.svelte";
   import P from "./P.svelte";
   import GameIcon from "./GameIcon.svelte";
   import ProgressButton from "./ProgressButton.svelte";
   import { trap } from "./trap";
   import { opens, pulse, shade } from "../motion";
-  import { CATEGORY_WORD, neverSells } from "../core/sparesRules";
+  import { CATEGORY_WORD } from "../core/sparesRules";
 
   // market: your Orders settings, so the form can say when a price is under the floor the
   // repricer holds listings at.
@@ -37,14 +43,12 @@
     return cat && market?.minByCategory?.[cat] != null ? `${CATEGORY_WORD[cat]} minimum` : "minimum";
   });
   const underMinimum = $derived(d?.platinum != null && minimum != null && d.platinum < minimum);
-  /** The lowest price Orders' repricer keeps this listing at: your minimum, the share of the median, a floor you set. */
-  const floor = $derived.by(() => {
-    if (!market || !d) return null;
-    const own = existing ? market.floors[listingKey(existing)] : null;
-    // A prime part or set is never repriced to (or under) what its ducats are worth to you.
-    const ducats = item && advice ? aboveDucats(ducatWorth(model, item, advice.platPerDucat)) : null;
-    return Math.max(1, minimum ?? 1, median != null ? Math.ceil(median * market.minShare) : 0, own ?? 0, ducats ?? 0);
-  });
+  /**
+   * The lowest price Orders' repricer keeps this listing at, asked of the store (marketStore ›
+   * formFloor, which is planFor's floor): your floors, a relic's crack value, a prime's ducats, the
+   * minimum and the share of the market value. Null until the order book is read.
+   */
+  const floor = $derived(market && d ? mkt.formFloor(model, market, d) : null);
   const underFloor = $derived(d?.platinum != null && floor != null && d.platinum < floor);
   /** A relic: what one crack at this refinement is worth, when the price is no more than that. */
   const crackBeats = $derived.by(() => {
@@ -68,7 +72,12 @@
   });
   /** Copies already on your listing count against what you can spare. */
   const merging = $derived(!!existing && !!d?.addToExisting);
-  const room = $derived(d?.available == null ? null : Math.max(0, d.available - (merging && existing ? existing.quantity : 0)));
+  /** The last check's own count (spareNow): what's free to go up, what's listed of it, what other listings took. */
+  const now = $derived(d && item ? mkt.spareNow(model, item, d.rank, d.subtype) : null);
+  /** What MyOrbiter can't tell about these copies, though they may go by hand. */
+  const cantTell = $derived(d && item && typeof d.quantity === "number" ? cantTellLine({ model, index: mkt.index }, item, d.quantity, now) : null);
+  /** Never more than the last check lets go, added to your listing or listed on its own. */
+  const room = $derived(d?.available == null ? null : formRoom(d.available, merging, existing?.quantity ?? null, now));
   const tooMany = $derived(room != null && !!d && d.quantity > room);
   /** More than you hold at this rank / variant (counting what's listed already): that can't be delivered. */
   const heldHere = $derived.by(() => {
@@ -91,8 +100,23 @@
     sized = key;
     if (existing && room != null) d.quantity = room;
   });
+  // The price box follows the listing it adds to (or the order book, for a listing of its own)
+  // until a price is typed.
+  $effect(() => {
+    if (!d) return;
+    void merging;
+    void existing?.platinum;
+    untrack(() => mkt.fillDraftPrice());
+  });
+  /** The copies and price typed, against the listing they go to: what the button and the line above it say. */
+  const add = $derived<Adding | null>(d && merging && existing ? { adding: d.quantity, platinum: d.platinum, listed: existing.quantity, own: existing.platinum } : null);
   /** Nothing left to add: the form only changes the listing's price. */
   const repriceOnly = $derived(merging && !!d && d.quantity === 0);
+  /**
+   * The listing it would change is hidden (by hand, by the last-copy rule, or left after its copies
+   * went): it stays hidden. Showing it is a new offer, made on Orders and checked there.
+   */
+  const hiddenListing = $derived(merging && !!existing && !existing.visible);
   /** The order book couldn't be read (offline, or warframe.market down): the price is yours to set. */
   const bookFailed = $derived(!!d && !d.priced && !!mkt.draftError);
 
@@ -109,15 +133,21 @@
 
   // Whole numbers only: warframe.market takes whole platinum and copies, and an empty box isn't 0.
   const badNumber = $derived(d ? amountProblem(d.quantity, d.platinum, merging ? 0 : 1) : null);
-  // On the never-sell list (Sell spares): refused by the last check too; Sell again takes it off.
-  const neverSold = $derived(!!d && !!market?.spares && neverSells(market.spares, d.itemId));
+  /** Added to the listing, more copies than one listing can hold (warframe.market's limit). */
+  const overCap = $derived(d && merging && existing && typeof d.quantity === "number" ? overQtyCap(existing.quantity, d.quantity) : null);
+  // On the never-sell list (Sell spares), or a set with a part on it, or a part of a set on it:
+  // refused by the last check too; Sell again takes the entry off.
+  const never = $derived(d && item && market?.spares ? neverHeld(market.spares, model, mkt.index, item) : null);
+  const neverSold = $derived(!!never);
   function sellAgain() {
-    if (!d || !market?.spares) return;
-    onsellagain([d.itemId]);
+    if (!d || !never) return;
+    onsellagain(never.by.map((b) => b.id));
     mkt.draftError = null;
   }
+  /** Full mode before the first inventory read: the listing goes as typed, nothing can be checked. */
+  const unchecked = $derived(keepUnchecked(model, mkt.fullMode));
   const ready = $derived(
-    !!d && wholeIn(d.platinum, 1, MAX_PLAT) && wholeIn(d.quantity, merging ? 0 : 1, MAX_QTY) && !oversell && !underMinimum && !(repriceOnly && existing?.platinum === d.platinum) && !mkt.busy,
+    !!d && wholeIn(d.platinum, 1, MAX_PLAT) && wholeIn(d.quantity, merging ? 0 : 1, MAX_QTY) && !oversell && !overCap && !underMinimum && !(repriceOnly && existing?.platinum === d.platinum) && !mkt.busy,
   );
   /** Enter in the quantity or price box lists it, as Save does on Orders. */
   function enter(e: KeyboardEvent) {
@@ -135,7 +165,7 @@
 
 {#if open}
   <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
-  <div class="scrim" use:scrim in:shade|global out:shade|global onclick={() => mkt.closeDraft()}>
+  <div class="scrim" use:scrim={() => mkt.closeDraft()} in:shade|global out:shade|global>
     <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
     <div class="dialog" role="dialog" in:opens|global={{ fade: false }} out:opens|global={{ fade: false }} tabindex="-1" aria-modal="true" aria-label="Sell on warframe.market" use:trap={{ onescape: () => mkt.closeDraft() }} onclick={(e) => e.stopPropagation()}>
       <div class="register head"><span>Sell on warframe.market</span><HelpMark part="sell" /></div>
@@ -158,7 +188,8 @@
             <button class="stamp gold" onclick={() => { mkt.closeDraft(); go("market"); }}>Open Orders</button>
           </div>
         {:else if mkt.accountError}
-          <p class="prose">You're signed in, but warframe.market can't be reached right now: {mkt.accountError}. MyOrbiter tries again every minute; list it once it answers.</p>
+          {#if proxy.problem}<p class="prose">You're signed in, but {proxy.problem}</p>
+          {:else}<p class="prose">You're signed in, but warframe.market can't be reached right now: {mkt.accountError}. MyOrbiter tries again every minute; list it once it answers.</p>{/if}
           <div class="row end"><button onclick={() => mkt.closeDraft()}>Close</button></div>
         {:else if !mkt.linked}
           <p class="prose">Sign in to warframe.market first. MyOrbiter keeps its own sign-in; you only do it once.</p>
@@ -198,39 +229,47 @@
             {:else if !d.priced}
               <span class="dim">Reading the order book…</span>
             {:else if d.inGame}
-              <span>Matched to the cheapest seller in game: <P v={d.ladder[0]} />{#if d.ladder.length > 1}<span class="dim">{" · "}then {d.ladder.slice(1, 4).map((x) => `${x}p`).join(", ")}</span>{/if}</span>
+              <span>{merging ? "Cheapest seller in game" : "Matched to the cheapest seller in game"}: <P v={d.ladder[0]} />{#if d.ladder.length > 1}<span class="dim">{" · "}then {d.ladder.slice(1, 4).map((x) => `${x}p`).join(", ")}</span>{/if}</span>
             {:else}
               <span class="dim">Nobody is selling this in game right now: set the price yourself.</span>
             {/if}
-            {#if median != null}<span class="dim">Daily median <P v={median} dim /></span>{/if}
-            {#if d.available != null}<span class="dim">You can spare {d.available}</span>{/if}
+            {#if median != null}<span class="dim" title={item ? dailyPriceTitle(model, item.name) : undefined}>Daily price <P v={median} dim /></span>{/if}
+            {#if d.available != null}<span class="dim spare">{spareLine(d.available, d.spareWhy ?? null, merging, now)}</span>{/if}
           </div>
 
           {#if badNumber}<p class="err small">{badNumber}</p>
+          {:else if overCap}<p class="err small">{overCap}</p>
           {:else if noneHere}<p class="err small">You hold none at this {d.maxRank != null ? "rank" : "variant"}: pick one you have.</p>
           {:else if oversell}<p class="err small">You hold {heldHere} at this {d.maxRank != null ? "rank" : "variant"}{merging && existing ? `, ${existing.quantity} listed already` : ""}: you can't list more than that.</p>
-          {:else if tooMany}<p class="warn small">{merging && existing ? `You can spare ${d.available} and ${existing.quantity} are listed already, so ${room} more at most.` : `That's more than the ${d.available} you can spare; the rest are copies MyOrbiter keeps back for you.`}</p>{/if}
-          {#if repriceOnly && existing}<p class="small dim">All you can spare is listed already ({existing.quantity} at {existing.platinum}p). This only changes the price.</p>{/if}
+          {:else if tooMany && d.available != null && room != null}<p class="warn small">{tooManyLine({ available: d.available, room, quantity: d.quantity, merging, existingQty: existing?.quantity ?? null, now })}</p>{/if}
+          {#if repriceOnly && existing}<p class="small dim">{room === 0 ? `All you can spare is listed already (${existing.quantity} at ${existing.platinum}p).` : room != null ? `No copies added (you could add ${room} more).` : "No copies added."} This only changes the price{hiddenListing ? ": the listing stays hidden" : ""}.</p>
+          {:else if hiddenListing}<p class="small dim">Your listing is hidden, and stays hidden with these added: show it on Orders when buyers should see it.</p>{/if}
           {#if underMinimum}<p class="err small">Under your {minimum}p {minimumWords} (Sell spares): MyOrbiter never lists under it. <button type="button" class="link" title="Ask {minimum}p, the minimum" onclick={() => { if (d && minimum != null) d.platinum = minimum; }}>Ask {minimum}p</button></p>
-          {:else if underFloor && market}<p class="warn small">Under your {floor}p floor{market.auto ? `: Apply automatically lifts it to at least ${floor}p while anyone in game sells it` : " (Floor on Orders, minimums on Sell spares)"}.</p>
-          {:else if low}<p class="warn small">Under half the daily median. Check the price before listing.</p>{/if}
+          {:else if underFloor && market}<p class="warn small">Under the {floor}p floor Orders keeps it at (Floor on Orders, minimums on Sell spares, its ducats or crack value, or a share of the market value): it goes up at {d.platinum}p, and {market.auto ? "Apply automatically" : "Reprice on Orders"} raises it toward {floor}p when it next reprices, not now.</p>
+          {:else if low}<p class="warn small">Under half the daily price. Check the price before listing.</p>{/if}
           {#if crackBeats != null}<p class="warn small">{anRefinement} crack of it is worth about {crackBeats}p{(advice?.squad ?? 1) > 1 ? " in a radshare" : ""}: cracking beats selling at {d.platinum}p.</p>{/if}
           {#if ducats}<p class="warn small">Worth more as ducats: {ducats.n} ducats are about {ducats.worth}p to you (your rate, on Prime parts). Sell spares keeps it off the market.</p>{/if}
-          {#if neverSold && !repriceOnly}<p class="warn small never">On your never-sell list (Sell spares), so MyOrbiter won't list it. <button type="button" class="link" title="Take it off the never-sell list: it can be listed here, and Sell spares lists it again when it's spare" onclick={(e) => { pulse(e.currentTarget.parentElement!); sellAgain(); }}>Sell again</button></p>{/if}
+          {#if unchecked && !repriceOnly}<p class="warn small unchecked">{KEEP_UNCHECKED_WARNING}</p>{/if}
+          {#if cantTell && !neverSold}<p class="warn small cant-tell">{cantTell}</p>{/if}
+          {#if neverSold && never && !repriceOnly}
+            <!-- Across a set, the line and the button name the entry Sell again takes off: the part (or set) on the list, not this one. -->
+            {#if never.self}<p class="warn small never">On your never-sell list (Sell spares), so MyOrbiter won't list it. <button type="button" class="link" title="{sellAgainTakes(never, d.name)}: it can be listed here, and Sell spares lists it again when it's spare" onclick={(e) => { pulse(e.currentTarget.parentElement!); sellAgain(); }}>Sell again</button></p>
+            {:else}<p class="warn small never">{neverWhy(never)}, so MyOrbiter won't list it. <button type="button" class="link" title="{sellAgainTakes(never, d.name)}: then it can be listed here" onclick={(e) => { pulse(e.currentTarget.parentElement!); sellAgain(); }}>Sell again</button> takes {neverNames(never)} off the list.</p>{/if}
+          {/if}
 
           {#if existing}
             <label class="merge small">
               <input type="checkbox" bind:checked={d.addToExisting} />
-              Add to your listing ({existing.quantity} at {existing.platinum}p) instead of making a second one
+              Add to your {existing.visible ? "" : "hidden "}listing ({existing.quantity} at {existing.platinum}p) instead of making a second one{add ? addNote(add) : ""}
             </label>
           {/if}
           {#if mkt.draftError && !bookFailed}<p class="err small">{mkt.draftError}</p>{/if}
 
-          {#if !merging}<p class="dim small foot">It joins your Orders, where Reprice (or Apply automatically) keeps it at the market price: the second-cheapest seller online or in game.</p>{/if}
+          {#if !merging}<p class="dim small foot">It joins your Orders, where Reprice (or Apply automatically) follows the market price: down to the second-cheapest seller online or in game, and a raise goes no higher than the cheapest.</p>{/if}
           <div class="row end">
             <button onclick={() => mkt.closeDraft()}>Cancel</button>
-            <ProgressButton tone="gold" busy={mkt.op === "Listing"} label={repriceOnly ? (d.platinum ? `Set price to ${d.platinum}p` : "Set the price") : `${merging ? "Add" : "Sell"} ${shown(d.quantity)}${d.platinum ? ` at ${d.platinum}p` : ""}`} working={repriceOnly ? "Setting…" : merging ? "Adding…" : "Listing…"}
-              title={repriceOnly ? "Change your listing's price on warframe.market" : merging ? "Add these to your listing on warframe.market" : "Put it up for sale on warframe.market"} disabled={!ready} onclick={() => mkt.submitDraft()} />
+            <ProgressButton tone="gold" busy={mkt.op === "Listing"} label={add ? addLabel(add) : `Sell ${shown(d.quantity)}${d.platinum ? ` at ${d.platinum}p` : ""}`} working={repriceOnly ? "Setting…" : merging ? "Adding…" : "Listing…"}
+              title={repriceOnly ? `Change your listing's price on warframe.market${hiddenListing ? " (it stays hidden)" : ""}` : merging ? `Add these to your listing on warframe.market${hiddenListing ? " (it stays hidden)" : ""}` : "Put it up for sale on warframe.market"} disabled={!ready} onclick={() => mkt.submitDraft()} />
           </div>
         {/if}
       {/if}

@@ -6,6 +6,7 @@
 
 import type { Walkthrough } from "./types";
 import { guideOf } from "./guide";
+import { AUTO_FLOOR_SHARE } from "../core/approved";
 
 /** The element whose own "?" is `part`'s: a part's head bar or box. */
 const holder = (part: string) => `.pane.shown :has(> [data-help="${part}"])`;
@@ -17,13 +18,19 @@ const ORDERS: Walkthrough = {
   app: "market",
   title: "Orders",
   guide: guideOf("market"),
+  does: [
+    { text: "Compares your listings with the market price", icon: "market" },
+    { text: "Reprices listings, never under your floors", icon: "platinum" },
+    { text: "Shows trades left today and how many are undercut" },
+    { text: "Marks a listing sold and logs the sale" },
+  ],
   pages: [
     {
       title: "The day at a glance",
       lines: [
         "Listings: yours, hidden too, of warframe.market's 100, less your buy orders.",
         "Undercut: shown listings with a cheaper seller online or in game, at the last check.",
-        "Trades left today: as many as your Mastery Rank, reset at 00:00 UTC.",
+        "Trades left (PC, rank read): Mastery Rank, none at 0 or 1; resets 00:00 UTC.",
         "Your status: what buyers see. Invisible hides your listings; Offline shows you as offline.",
       ],
       shot: {
@@ -55,9 +62,9 @@ const ORDERS: Walkthrough = {
     {
       title: "Check prices, then Reprice",
       lines: [
-        "Check prices reads the order books and shows what each shown, auto-priced listing would change to.",
+        "Check prices reads the order books: what each shown listing, Reprice on, would change to.",
         "Reprice sends the changes shown, and never lower than shown.",
-        "This line holds Check and Apply automatically, the floor and your minimum prices.",
+        "This line opens the automatic settings: checking and changing prices, the floor, after a trade.",
       ],
       shot: {
         open: "market",
@@ -73,9 +80,9 @@ const ORDERS: Walkthrough = {
     {
       title: "Each listing, row by row",
       lines: [
-        "Will set: what Reprice would change the price to, tagged when not the market price.",
-        "Auto-price off leaves that listing's price as you set it.",
-        "Shown off hides the listing from buyers.",
+        "Will set: what Reprice would set; else why not (matched, held at cheapest, within 2p/5%).",
+        "Reprice off leaves that listing's price alone, Apply automatically too.",
+        "Shown off hides it from buyers; back on asks first if spares can't be told.",
         "Sold marks one copy sold and logs the sale, with a few seconds to undo.",
       ],
       shot: {
@@ -92,9 +99,9 @@ const ORDERS: Walkthrough = {
       },
     },
     {
-      title: "Whispers, and what happened",
+      title: "Private chats, and what happened",
       lines: [
-        "Whispered you: who whispered you this game session, read from the game's log.",
+        "Private chats this session: who with, from the game's log; not who wrote first.",
         "Invite copies /invite and their name, to paste in game.",
         "Below your listings: buy orders, riven auctions, and Activity, saying what was sent or held back.",
       ],
@@ -107,7 +114,7 @@ const ORDERS: Walkthrough = {
   ],
   good: {
     warn: true,
-    text: "Apply automatically is off unless you turn it on. Unattended, it never goes under 70% of the price you last set or approved in MyOrbiter.",
+    text: `Apply automatically is off unless you turn it on. Unattended, it never lowers a listing under ${Math.round(AUTO_FLOOR_SHARE * 100)}% of the price you last set or approved for it in MyOrbiter.`,
   },
   covers: {
     "orders.tiles": 1,
@@ -129,6 +136,12 @@ const SPARES: Walkthrough = {
   app: "spares",
   title: "Sell spares",
   guide: guideOf("spares"),
+  does: [
+    { text: "Lists everything you can spare, one row per kind", icon: "duplicates" },
+    { text: "Lists nothing under your minimum prices" },
+    { text: "Shows the plan to look over before anything is sent" },
+    { text: "Lists it all at once when you apply the plan" },
+  ],
   pages: [
     {
       title: "Tick what to sell",
@@ -168,8 +181,8 @@ const SPARES: Walkthrough = {
       lines: [
         "Never under: the minimum for everything, the same one as on Orders.",
         "A kind's own box replaces it for that kind; relics start at 3p.",
-        "MyOrbiter lists nothing under its minimum: a spare that sells for less is left out.",
-        "Reprice raises a shown listing under its minimum up to it, unless Auto-price is off.",
+        "MyOrbiter lists nothing under its minimum: a spare priced lower is left out.",
+        "Reprice lifts a shown listing under its minimum to it, unless its Reprice switch is off.",
       ],
       shot: {
         open: "spares",
@@ -201,7 +214,7 @@ const SPARES: Walkthrough = {
       },
     },
   ],
-  good: { text: "A plan over 10 minutes old is priced again when you press Apply: look it over and apply again." },
+  good: { text: "Applying a plan over 10 minutes old prices it again: look it over, then apply. MyOrbiter never lists by itself what it can't count: parts it can't place, sets counted without blueprint." },
   covers: { "spares.kinds": 1, "spares.minimums": 3, "spares.plan-button": 4, "spares.plan": 4 },
 };
 
@@ -210,12 +223,18 @@ const SALES: Walkthrough = {
   app: "sales",
   title: "Sales",
   guide: guideOf("sales"),
+  does: [
+    { text: "Shows what you sold today, in 7 days and in 30", icon: "platinum" },
+    { text: "Charts platinum per day over 7 days, 30 or everything" },
+    { text: "Lists each sale against the daily price when it sold" },
+    { text: "Logs sales made in game, once you turn that on" },
+  ],
   pages: [
     {
       title: "What your sales made",
       lines: [
         "The tape: today, the last 7 days and your best sale.",
-        "Under it: the last 30 days against the daily median, and everything logged.",
+        "Under it: 30 days against the daily price, where there is one, and all logged.",
       ],
       shot: {
         open: "sales",
@@ -229,8 +248,9 @@ const SALES: Walkthrough = {
     {
       title: "Platinum per day, best sellers",
       lines: [
-        "Platinum per day over 7 or 30 days; All widens Best sellers only.",
-        "Best sellers: what made the most. Sells often marks what's worth listing more of.",
+        "Platinum per day over 7 days, 30, or All: every day since your first sale.",
+        "Best sellers: what made the most. Sells often: 3 or more copies in 30 days.",
+        "Dashed: the average, empty days counted. Past three months, a bar is a week or more.",
       ],
       shot: {
         open: "sales",
@@ -268,6 +288,12 @@ const BROWSE: Walkthrough = {
   app: "browse",
   title: "Browse market",
   guide: guideOf("browse"),
+  does: [
+    { text: "Lists everything warframe.market trades, yours or not", icon: "browse-lens" },
+    { text: "Shows each item's daily price, and how often it sells", icon: "platinum" },
+    { text: "Sorts by price, sales a day, ducats or what you hold" },
+    { text: "Opens the buy order form for anything it lists" },
+  ],
   pages: [
     {
       title: "Find something on the market",
@@ -275,7 +301,7 @@ const BROWSE: Walkthrough = {
         "The tape: how many items show, how many sell daily, how many you hold.",
         "Type to filter by name.",
         "Pick a kind: prime parts, sets, relics, mods, arcanes and more.",
-        "Sold weekly hides what sells under once a week, or on fewer than 5 days.",
+        "Sold weekly hides what sells under once a week.",
       ],
       shot: {
         open: "browse",
@@ -341,7 +367,7 @@ const BUY: Walkthrough = {
       },
     },
   ],
-  good: { text: "Your buy orders are listed on Orders, to take down." },
+  good: { text: "Not posted when your orders, as last read, fill warframe.market's 100 (listings and buy orders together): the form says so first. Your buy orders are on Orders, to take down." },
   covers: { buy: 1 },
 };
 
@@ -355,9 +381,9 @@ const SELL: Walkthrough = {
       title: "Selling on warframe.market",
       lines: [
         "Price each: the cheapest seller in game, raised to your minimum and floors; else blank.",
-        "Sellers' asks in game, the daily median, and how many you can spare.",
-        "Listed already? Add to that listing, at this price, rather than making a second.",
-        "Sending checks again: not under its minimum, not over what your inventory says is spare.",
+        "Asks in game, daily price, copies you can spare; warns when it can't tell.",
+        "Listed already? Add to it at its price; another sets all its copies.",
+        "Sending checks again: its minimum, and what's spare, less copies your other listings already offer.",
       ],
       shot: {
         open: "market",
@@ -372,8 +398,103 @@ const SELL: Walkthrough = {
       },
     },
   ],
-  good: { warn: true, text: "Something on your never-sell list (Sell spares) isn't listed from here either." },
+  good: { warn: true, text: "Something on your never-sell list (Sell spares) isn't listed from here either, nor a set with a part on it, nor a part of a set on it." },
   covers: { sell: 1 },
 };
 
-export const TRADE: Walkthrough[] = [ORDERS, SPARES, SALES, BROWSE, BUY, SELL];
+// Orders' automatic panel (the fold under Check prices and Reprice), opened. Every sentence is
+// checked against core/schedule.ts, core/drift.ts, core/approved.ts and the pass in
+// marketStore.svelte.ts; the steps open the fold and press nothing in it.
+const AUTO = ".pane.shown .autopanel";
+const autoGroup = (h: string) => `${AUTO} section[aria-labelledby='${h}']`;
+// Opens the panel, or clicks its first heading (nothing) when an earlier page left it open: the pane stays mounted.
+const OPEN_AUTO = { click: ".pane.shown .bar.tools :is(button.fold[aria-expanded='false'], #auto-check-h)" };
+
+const ORDERS_AUTO: Walkthrough = {
+  id: "orders-automatic",
+  app: "market",
+  title: "Orders: automatic",
+  guide: guideOf("market"),
+  pages: [
+    {
+      title: "Checking and changing prices",
+      lines: [
+        "Check automatically only reads prices, every minute to weekly.",
+        "Apply automatically sends past a 2p/5% gap; lifts to your floors, ducats and Never under.",
+        `Never lowered under ${Math.round(AUTO_FLOOR_SHARE * 100)}% of your approved price, nor your floors; never more than halved.`,
+        "Hourly, six a day per listing, floor lifts aside. Missed checks run once after restart.",
+      ],
+      shot: {
+        open: "market",
+        steps: [OPEN_AUTO, { wait: 800 }],
+        part: `${autoGroup("auto-check-h")}, ${autoGroup("auto-apply-h")}`,
+        marks: [
+          { at: `${autoGroup("auto-check-h")} button.chip`, is: "n", n: 1, from: "corner" },
+          { at: `${autoGroup("auto-apply-h")} button.chip`, is: "n", n: 2, from: "right" },
+          { at: `${autoGroup("auto-apply-h")} button.link`, is: "n", n: 3, from: "right" },
+          { at: `${autoGroup("auto-check-h")} select`, is: "n", n: 4, from: "corner" },
+        ],
+      },
+    },
+    {
+      title: "After trades, and private chats",
+      lines: [
+        "Mark sales sold: game sales marked sold; riven auctions closed only if sure.",
+        "Give +rep by itself: each partner gets +rep once, posted as you.",
+        "Hide last copies: a private chat hides listings you have one copy of, for a while.",
+        "Each is off unless you turn it on; Settings, Trades has the same switches.",
+      ],
+      shot: {
+        open: "market",
+        steps: [OPEN_AUTO, { wait: 800 }],
+        part: `${autoGroup("auto-trade-h")}, ${autoGroup("auto-whisper-h")}`,
+        marks: [
+          { at: `${autoGroup("auto-trade-h")} .pair > div:nth-child(1) button.chip`, is: "n", n: 1, from: "right" },
+          { at: `${autoGroup("auto-trade-h")} .pair > div:nth-child(2) button.chip`, is: "n", n: 2, from: "right" },
+          { at: `${autoGroup("auto-whisper-h")} button.chip`, is: "n", n: 3, from: "right" },
+        ],
+      },
+    },
+  ],
+  good: {
+    warn: true,
+    text: "warframe.market calls automation like this a grey area and may limit apps that do it. The timer never lowers a Prime part the catalog can't place, only raises it to your floors.",
+  },
+  covers: { "orders.automatic": 1 },
+};
+
+// Orders' Hide under a price (the row under Check prices and Reprice). Every sentence is checked
+// against core/hideUnder.ts and hideUnderPrice and showHiddenUnder in marketStore.svelte.ts; the
+// step types a figure and presses nothing.
+const HIDE = ".pane.shown section.hideunder";
+
+const ORDERS_HIDE: Walkthrough = {
+  id: "orders-hide-under",
+  app: "market",
+  title: "Orders: hide under a price",
+  guide: guideOf("market"),
+  pages: [
+    {
+      title: "Keep your trades for dearer listings",
+      lines: [
+        "Type a whole price; the button counts shown listings under it.",
+        "One press hides them, one by one. Listings already hidden stay as they are.",
+        "On PC, rank read: trades left today, beside it. Nothing hides by itself.",
+        "Show again: unchanged only. A whisper's hides return after its wait and a newer inventory read.",
+      ],
+      shot: {
+        open: "market",
+        steps: [{ fill: `${HIDE} input`, text: "20" }, { wait: 500 }],
+        part: HIDE,
+        marks: [
+          { at: `${HIDE} input`, is: "n", n: 1, from: "corner" },
+          { at: `${HIDE} button.pb`, is: "n", n: 2, from: "corner" },
+          { at: `${HIDE} .tradesleft`, is: "n", n: 3, from: "corner" },
+        ],
+      },
+    },
+  ],
+  covers: { "orders.hide-under": 1 },
+};
+
+export const TRADE: Walkthrough[] = [ORDERS, ORDERS_AUTO, ORDERS_HIDE, SPARES, SALES, BROWSE, BUY, SELL];

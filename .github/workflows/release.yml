@@ -15,6 +15,8 @@ name: Release
 #                      stops after the builds and leaves the downloads as the run's artifacts, for
 #                      3 days. With `experimental` off it signs and publishes build-<n> from any
 #                      branch and leaves Experimental alone (a fix for Beta, then promoted).
+#                      Whenever the Windows job runs, it ends with the Rust tests on Windows: if
+#                      they fail, nothing is signed or published.
 #   promote            promote-check ─ promote ─ site ─ deploy: moves build <n> to Beta or Stable,
 #                      then rebuilds the website (main only).
 #   pages              site ─ deploy: the website (scripts/site.mjs) on GitHub Pages (main only).
@@ -157,8 +159,7 @@ jobs:
       - run: npm test
       - run: npm run check -- --threshold error
       - run: cargo check --workspace --tests --locked
-      - run: cargo test --locked
-        working-directory: src-tauri
+      - run: cargo test --workspace --locked
 
       # A prebuilt cargo-audit, checksum-verified by the action; no fallback to building it.
       - uses: taiki-e/install-action@b80e2bb2635f28eb98b9fce1e2f0887e1535c6b2 # v2.90.0
@@ -291,7 +292,8 @@ jobs:
         run: echo "**Not published:** built from \`$REF\`, not main. The downloads are this run's artifacts, for 3 days." >>"$GITHUB_STEP_SUMMARY"
 
   # Windows, natively on Windows (as before the move; GitLab cross-compiled only because its builds
-  # ran on Linux): TennoScope's program with its Tesseract, then MyOrbiter's installer carrying it.
+  # ran on Linux): TennoScope's program with its Tesseract, then MyOrbiter's installer carrying it,
+  # then the Rust tests the test job runs.
   windows:
     name: Windows installer
     needs: test
@@ -361,6 +363,10 @@ jobs:
           cp -r tennoscope/app/src-tauri/vendor/tesseract/. vendor/tennoscope/tesseract/
           # Its licence, its notices and its Tesseract's, and NOTICE.md (where its source is).
           scripts/tennoscope-notice.sh vendor/tennoscope
+          # The packages compiled into it, with their licences and texts; the build stops at one
+          # the allowed list doesn't allow (scripts/dependency-licences.mjs). MyOrbiter's own list is
+          # made the same way by tauri build, before it packs (src-tauri/tauri.bundle.json).
+          node scripts/dependency-licences.mjs tennoscope x86_64-pc-windows-msvc
 
       # No updater files and no key here: the sign job signs the installer. tauri.windows.conf.json
       # (NSIS only, per-user, the WebView2 bootstrapper) is merged by Tauri on Windows.
@@ -385,6 +391,12 @@ jobs:
           if-no-files-found: error
           retention-days: 3
           compression-level: 0
+
+      # The test job's Rust tests again, on Windows: the code built only for Windows (network paths,
+      # replacing a file in use, the process checks, the folder lookups) and its tests run nowhere
+      # else. Last, so a run where only this fails still leaves the installer to look at; a failure
+      # fails the job, and then nothing is signed or published.
+      - run: cargo test --workspace --locked
 
   # Signs the AppImage and the setup.exe for the updater. Only on main (or with `experimental` off),
   # once every build that was asked for has succeeded. The key comes from the release-signing

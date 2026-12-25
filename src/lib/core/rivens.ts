@@ -149,9 +149,20 @@ export function rollOf(def: RivenStatDef, value: number, buff: boolean, nBuffs: 
   return (value / (def.value * factor(buff, nBuffs, nCurses, rank, disposition)) - 0.9) / 0.2;
 }
 
+/**
+ * Stats the game shows as −100v%, the other way round from the raw value (the game's wiki, Riven
+ * Mods). Their catalog base is negative, so an Ammo Efficiency buff is a negative raw value the card
+ * shows as "+50.1%", and a Chance to Gain Combo Count curse a positive one it shows as "−90%".
+ * Weapon Recoil also has a negative base, but shows as it is: a buff reads "−50%".
+ */
+const SHOWN_NEGATED = new Set(["WeaponAmmoEfficiency", "WeaponMeleeComboPointsOnHitMod"]);
+/** The raw value in the direction the game's card shows it. */
+export const shownValue = (tag: string, value: number) => (SHOWN_NEGATED.has(tag) ? -value : value);
+
 /** As the game shows it, from the raw value (a fraction for percentages). */
-export function displayValue(tag: string, value: number): string {
-  if (FACTION.test(tag)) return `×${(1 + value).toFixed(2)}`;
+export function displayValue(tag: string, raw: number): string {
+  if (FACTION.test(tag)) return `×${(1 + raw).toFixed(2)}`;
+  const value = shownValue(tag, raw);
   const sign = value > 0 ? "+" : "";
   if (PLAIN.has(tag)) return `${sign}${Math.round(value * 10) / 10}${tag === "ComboDurationMod" ? "s" : ""}`;
   return `${sign}${Math.round(value * 1000) / 10}%`;
@@ -290,7 +301,7 @@ export function rollChoice(m: Model, tables: Map<string, RivenStatDef[]>, raw: R
   const best = (r: Riven) => r.stats.filter((x) => x.buff).sort((x, y) => statWant(y.tag) - statWant(x.tag))[0]?.label ?? "";
   const curse = (r: Riven) => r.stats.find((x) => !x.buff);
   const curseLine = (r: Riven) => (curse(r) ? (curseWord(curse(r)!.tag) === "hurts" ? `, though its ${curse(r)!.label} curse hurts` : `, and its ${curse(r)!.label} curse costs nothing`) : ", with no curse");
-  if (Math.abs(a - b) < 0.6) return { current, next, verdict: "close", why: "About as good either way on the stats: what similar rivens sell for decides." };
+  if (Math.abs(a - b) < 0.6) return { current, next, verdict: "close", why: "About as good either way on the stats: what similar rivens are listed for decides." };
   return b > a
     ? { current, next, verdict: "take", why: `The new roll is better: ${best(next)} leads it${curseLine(next)}.` }
     : { current, next, verdict: "keep", why: `The one it has is better: ${best(current)} leads it${curseLine(current)}.` };
@@ -308,12 +319,25 @@ export interface RivenSnap {
 export const KUVA_COSTS = [900, 1000, 1200, 1400, 1700, 2000, 2350, 2750, 3150, 3500];
 /** What the next cycle costs after `done` of them. */
 export const cycleCost = (done: number) => KUVA_COSTS[Math.min(done, KUVA_COSTS.length - 1)];
-/** Kuva spent on a riven cycled `rerolls` times. */
+/**
+ * Kuva spent on a riven cycled `rerolls` times with no trait locked: the least it can have cost. A
+ * cycle with a trait locked costs double, and the riven keeps no record of which cycles were (a
+ * spliced trait's own lock costs nothing extra).
+ */
 export function kuvaSpent(rerolls: number): number {
+  // The costs up to the tenth, then the last one for every cycle after it: no loop over the
+  // count, so a count however large is summed at once.
+  const head = Math.max(0, Math.min(rerolls, KUVA_COSTS.length));
   let t = 0;
-  for (let i = 0; i < rerolls; i++) t += cycleCost(i);
-  return t;
+  for (let i = 0; i < head; i++) t += KUVA_COSTS[i];
+  return t + Math.max(0, Math.ceil(rerolls) - KUVA_COSTS.length) * KUVA_COSTS[KUVA_COSTS.length - 1];
 }
+
+/** The Kuva line on a cycled riven's card: a floor, since locked cycles cost double. */
+export const kuvaLine = (rerolls: number) => `at least ${kuvaSpent(rerolls).toLocaleString("en")} Kuva spent · next roll ${cycleCost(rerolls).toLocaleString("en")}`;
+/** The Kuva line's tooltip. */
+export const KUVA_NOTE =
+  "The least its cycles have cost (counting any before it was yours): a cycle with a trait locked costs double, and the riven doesn't record which were. The next cycle costs the figure shown, double with a trait locked (a spliced trait's own lock costs nothing extra).";
 
 const sameRoll = (a: { buffs: RivenStatRaw[]; curses: RivenStatRaw[] }, b: { buffs: RivenStatRaw[]; curses: RivenStatRaw[] }) =>
   JSON.stringify([a.buffs, a.curses]) === JSON.stringify([b.buffs, b.curses]);
@@ -394,7 +418,8 @@ export interface RivenAuction {
   price: number | null;
   starting: number | null;
   name: string;
-  rank: number;
+  /** Null when the listing came without one. */
+  rank: number | null;
   rerolls: number;
   mr: number;
   polarity: string;
@@ -426,12 +451,33 @@ export function compatWeapon(m: Model, compat: string): CatalogItem | undefined 
   return best;
 }
 
-/** A riven's buffs as market slugs, and its curse, to find comparable ones for sale. */
+/**
+ * A riven's buffs as market slugs, best first, and its curse, to find comparable ones for sale.
+ * Best: the stats players want most (`statWant`: crit, multishot, damage and elements first), then
+ * the better roll; buffs that tie keep the riven's own order. The first two are the "two best
+ * stats" the similar search and its link use.
+ */
 export function searchFor(meta: RivenMeta, r: Riven): { weapon: string | null; positive: string[]; negative: string | null } {
   const weapon = weaponSlug(meta, r.weaponUnique, r.weapon);
-  const positive = r.stats.filter((s) => s.buff).map((s) => attributeSlug(meta, s.tag)).filter((x): x is string => !!x).slice(0, 3);
+  const positive = r.stats
+    .filter((s) => s.buff)
+    .map((s) => ({ slug: attributeSlug(meta, s.tag), want: statWant(s.tag), q: s.quality ?? -1 }))
+    .filter((x): x is { slug: string; want: number; q: number } => !!x.slug)
+    .sort((a, b) => b.want - a.want || b.q - a.q)
+    .map((x) => x.slug)
+    .slice(0, 3);
   const curse = r.stats.find((s) => !s.buff);
   return { weapon, positive, negative: curse ? attributeSlug(meta, curse.tag) : null };
+}
+
+/**
+ * The roll a price check was made for: each stat, buff or curse, and how it rolled. A riven cycled
+ * since (a new roll) has another, and the check is not its own; ranking it up keeps it.
+ */
+export const rollKey = (r: Pick<Riven, "stats">) => r.stats.map((s) => `${s.buff ? "+" : "-"}${s.tag}:${s.quality ?? "?"}`).join(",");
+/** A price check, if it was made for the roll the riven has now (`rollKey`); undefined otherwise. */
+export function checkFor<C extends { roll?: string }>(c: C | undefined, r: Pick<Riven, "stats">): C | undefined {
+  return c && c.roll === rollKey(r) ? c : undefined;
 }
 
 /** What comparable rivens sell for: the cheapest, and the middle of the five cheapest. */
@@ -515,9 +561,10 @@ export function gradeAuction(meta: RivenMeta, tables: Map<string, RivenStatDef[]
   const grades = a.attributes.map((x) => {
     const tag = type ? tagFor(meta, x.url_name, type) : null;
     const def = tag ? table.find((d) => d.tag === tag) : undefined;
-    if (!def || !tag) return "?";
+    // Without its rank, a number can't be told good from poor.
+    if (!def || !tag || a.rank == null) return "?";
     const unit = meta.attributes.find((m) => m.slug === x.url_name)?.unit;
-    const raw = unit === "percent" ? x.value / 100 : unit === "multiply" ? x.value - 1 : x.value;
+    const raw = marketDirection(tag, unit === "percent" ? x.value / 100 : unit === "multiply" ? x.value - 1 : x.value);
     const roll = rollOf(def, raw, x.positive, nb, nc, a.rank);
     if (!(roll >= -0.075 && roll <= 1.075)) return "?";
     const q = Math.min(1, Math.max(0, x.positive ? roll : 1 - roll));
@@ -542,6 +589,18 @@ export interface AuctionItem {
   polarity: string;
 }
 
+/**
+ * Stats whose number on warframe.market is the card's (`shownValue`) rather than the raw value.
+ * The site's riven attribute list marks only `recoil` as `positiveIsNegative` (a buff is a negative
+ * number there, as on the card and as the raw value), not `ammo_efficiency`, so an Ammo Efficiency
+ * buff is a positive number on the site, as on the card. Chance to Gain Combo Count, a curse only
+ * (`negativeOnly`), is a negative number on the site, as on the card: public auctions list it as
+ * −94.9 or −102.2, where its raw value is positive.
+ */
+const MARKET_AS_SHOWN = new Set(["WeaponAmmoEfficiency", "WeaponMeleeComboPointsOnHitMod"]);
+/** A raw value in warframe.market's direction, and back: the flip is its own inverse. */
+const marketDirection = (tag: string, value: number) => (MARKET_AS_SHOWN.has(tag) ? shownValue(tag, value) : value);
+
 /** The number warframe.market shows for a stat: percentages as 93.8, multipliers as 1.45, plain amounts (range, combo time) as 1.23. */
 export function marketValue(meta: RivenMeta, slug: string, value: number): number {
   const unit = meta.attributes.find((a) => a.slug === slug)?.unit;
@@ -558,7 +617,10 @@ export function auctionItemFor(meta: RivenMeta, r: Riven): { item: AuctionItem }
   for (const s of r.stats) {
     const slug = attributeSlug(meta, s.tag);
     if (!slug) return { error: `warframe.market has no stat for ${s.label}` };
-    attributes.push({ url_name: slug, positive: s.buff, value: marketValue(meta, slug, s.value) });
+    // A stat MyOrbiter's tables lack (its value would go up as 0), or a roll it can't read (a made-up
+    // middle value): never sent. Such a stat also leaves its syllable out of the riven's name.
+    if (s.display === "?" || s.quality == null) return { error: `MyOrbiter couldn't read the value of the riven's ${s.label} stat, so it can't be put up: press Sync to read your rivens again, and if it still can't, wait for a MyOrbiter update that knows the stat` };
+    attributes.push({ url_name: slug, positive: s.buff, value: marketValue(meta, slug, marketDirection(s.tag, s.value)) });
   }
   if (!r.name) return { error: "The riven's name couldn't be worked out" };
   // Listed with the wrong polarity, it would show the wrong one to buyers.
@@ -566,6 +628,45 @@ export function auctionItemFor(meta: RivenMeta, r: Riven): { item: AuctionItem }
   return {
     item: { type: "riven", weapon_url_name: weapon, name: r.name.toLowerCase(), attributes, mastery_level: r.mastery, mod_rank: r.rank, re_rolls: r.rerolls, polarity: r.polarity },
   };
+}
+
+/**
+ * A riven search's answer, checked: only listings MyOrbiter can read (an id, a list of stats each
+ * with a slug and a number, a price that is a number or none), so one odd listing (stats sent as
+ * null) can't break a page that reads them; anything else in the answer is dropped.
+ */
+export function rivenAuctionsIn(raw: unknown): RivenAuction[] {
+  if (!Array.isArray(raw)) return [];
+  const out: RivenAuction[] = [];
+  const num = (v: unknown, or: number) => (typeof v === "number" && Number.isFinite(v) ? v : or);
+  /** A number, or null where there is none. */
+  const maybe = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : null);
+  for (const a of raw as unknown[]) {
+    if (!a || typeof a !== "object") continue;
+    const x = a as Record<string, unknown>;
+    if ((typeof x.id !== "string" && typeof x.id !== "number") || !Array.isArray(x.attributes)) continue;
+    if (x.price != null && maybe(x.price) == null) continue;
+    const attributes = (x.attributes as unknown[]).filter(
+      (t): t is RivenAuction["attributes"][number] => !!t && typeof t === "object" && typeof (t as Record<string, unknown>).url_name === "string" && typeof (t as Record<string, unknown>).value === "number" && Number.isFinite((t as Record<string, unknown>).value) && typeof (t as Record<string, unknown>).positive === "boolean",
+    ).map((t) => ({ url_name: t.url_name, value: t.value, positive: t.positive }));
+    if (attributes.length !== (x.attributes as unknown[]).length) continue;
+    out.push({
+      ...(x as object),
+      id: String(x.id),
+      price: maybe(x.price),
+      starting: maybe(x.starting),
+      name: String(x.name ?? ""),
+      rank: maybe(x.rank),
+      rerolls: num(x.rerolls, 0),
+      mr: num(x.mr, 0),
+      polarity: String(x.polarity ?? ""),
+      attributes,
+      seller: String(x.seller ?? ""),
+      status: String(x.status ?? ""),
+      updated: String(x.updated ?? ""),
+    } as RivenAuction);
+  }
+  return out;
 }
 
 /** One of your auctions on warframe.market. */
@@ -578,6 +679,11 @@ export interface MyAuction {
   topBid: number | null;
   closed: boolean;
   visible: boolean;
+  /**
+   * The answer's own `private` field, kept as read so a price change can send it back unchanged.
+   * An answer without one (not a boolean) falls back to what MyOrbiter always sent: private when hidden.
+   */
+  private: boolean;
   note: string;
   minRep: number;
   updated: string;
@@ -585,8 +691,18 @@ export interface MyAuction {
   attributes: { url_name: string; value: number; positive: boolean }[];
   rerolls: number;
   mr: number;
-  rank: number;
+  /** Null when the answer came without one. */
+  rank: number | null;
   polarity: string;
+}
+
+/**
+ * Your riven auctions, or null when the answer isn't a list at all: for a decision that mustn't
+ * take a bad answer for "no auctions" (a riven sold in game). `parseMyAuctions` reads such an
+ * answer as none, as the pages always have.
+ */
+export function myAuctionsList(raw: unknown): MyAuction[] | null {
+  return Array.isArray(raw) ? parseMyAuctions(raw) : null;
 }
 
 /** `v1/profile/auctions` → your riven auctions. */
@@ -607,24 +723,86 @@ export function parseMyAuctions(raw: unknown): MyAuction[] {
       topBid: a.top_bid == null ? null : Number(a.top_bid),
       closed: a.closed === true,
       visible: a.visible !== false,
+      private: typeof a.private === "boolean" ? a.private : a.visible === false,
       note: String(a.note_raw ?? a.note ?? ""),
       minRep: Number(a.minimal_reputation ?? 0),
       updated: String(a.updated ?? ""),
       attributes: Array.isArray(item.attributes) ? (item.attributes as MyAuction["attributes"]).filter((x) => x && typeof x.url_name === "string" && typeof x.value === "number") : [],
       rerolls: Number(item.re_rolls ?? 0),
       mr: Number(item.mastery_level ?? 0),
-      rank: Number(item.mod_rank ?? 0),
+      rank: item.mod_rank == null ? null : Number(item.mod_rank),
       polarity: String(item.polarity ?? ""),
     });
   }
   return out;
 }
 
-/** Your open auction for this riven, if you have one: same weapon, same name. */
-export function auctionOf(meta: RivenMeta, r: Riven, mine: MyAuction[]): MyAuction | undefined {
+/**
+ * Your open auction for this riven, if you have one (`mayBeAuctionOf`): same weapon and name,
+ * unless it is exactly one of `rivens` (your others of that weapon and name) and not this one.
+ * Without `rivens`, or for a riven that can't be put in the auction form, weapon and name alone.
+ */
+export function auctionOf(meta: RivenMeta, r: Riven, mine: MyAuction[], rivens: Riven[] = []): MyAuction | undefined {
+  const made = auctionItemFor(meta, r);
+  if ("error" in made) {
+    const weapon = weaponSlug(meta, r.weaponUnique, r.weapon);
+    const name = r.name.toLowerCase();
+    return mine.find((a) => !a.closed && a.weapon === weapon && a.name.toLowerCase() === name);
+  }
+  const others = othersLike(meta, r, rivens);
+  return mine.find((a) => !a.closed && mayBeAuctionOf(a, made.item, others));
+}
+
+/** Your other rivens of this one's weapon and name, in the auction form (the ones `mayBeAuctionOf` tells it from). */
+export function othersLike(meta: RivenMeta, r: Riven, rivens: Riven[]): AuctionItem[] {
   const weapon = weaponSlug(meta, r.weaponUnique, r.weapon);
   const name = r.name.toLowerCase();
-  return mine.find((a) => !a.closed && a.weapon === weapon && a.name === name);
+  const out: AuctionItem[] = [];
+  for (const o of rivens) {
+    if (o.id === r.id || o.name.toLowerCase() !== name || weaponSlug(meta, o.weaponUnique, o.weapon) !== weapon) continue;
+    const made = auctionItemFor(meta, o);
+    if ("item" in made) out.push(made.item);
+  }
+  return out;
+}
+
+/** What tells one riven from another in an auction: `MyAuction`'s fields that `isAuctionOf` reads. */
+type RivenFacts = Pick<MyAuction, "weapon" | "name" | "rerolls" | "mr" | "rank" | "polarity" | "attributes">;
+
+/**
+ * Whether one of your auctions is this riven, as warframe.market gives it back: the weapon and
+ * name, and what tells two rivens of one weapon with one name apart (stats with their values and
+ * signs, cycles, mastery, rank, polarity; an auction sent without a rank counts as rank 0 here).
+ * Values are compared to the second decimal, the
+ * precision they are sent with. An auction it doesn't know as this riven may still be it (a value
+ * given back rounded another way, the riven ranked or cycled since): see `mayBeAuctionOf`.
+ */
+export function isAuctionOf(a: RivenFacts, item: AuctionItem): boolean {
+  if (a.weapon !== item.weapon_url_name || a.name.toLowerCase() !== item.name.toLowerCase()) return false;
+  if (a.rerolls !== (item.re_rolls ?? 0) || a.mr !== (item.mastery_level ?? 0) || (a.rank ?? 0) !== (item.mod_rank ?? 0) || a.polarity !== (item.polarity ?? "")) return false;
+  const want = item.attributes ?? [];
+  if (a.attributes.length !== want.length) return false;
+  return want.every((w) => a.attributes.some((x) => x.url_name === w.url_name && x.positive === w.positive && Math.abs(x.value - w.value) < 0.01));
+}
+
+/** Whether two rivens in the auction form are one, told apart as `isAuctionOf` does. */
+export function sameRiven(x: AuctionItem, y: AuctionItem): boolean {
+  return isAuctionOf({ weapon: x.weapon_url_name, name: x.name, rerolls: x.re_rolls ?? 0, mr: x.mastery_level ?? 0, rank: x.mod_rank ?? 0, polarity: x.polarity ?? "", attributes: x.attributes ?? [] }, y);
+}
+
+/**
+ * Whether one of your auctions may be this riven, so that putting it up would make a second: the
+ * same weapon and name, unless the auction is exactly one of `others` (your other rivens of that
+ * weapon and name, `othersLike`) and not this one. It errs to "up": an auction that can't be told
+ * apart (a value given back rounded another way, no stats in the answer, one of the rivens ranked
+ * or cycled since) counts for each of them, as weapon and name alone did; except an auction of
+ * this riven given back changed (a value altered on the way, or the riven ranked since it was put
+ * up) so that it is exactly another of `others`: it counts as that one's, and this riven can be
+ * put up again. A known corner, kept: telling auctions apart by their id would close it.
+ */
+export function mayBeAuctionOf(a: MyAuction, item: AuctionItem, others: AuctionItem[] = []): boolean {
+  if (a.weapon !== item.weapon_url_name || a.name.toLowerCase() !== item.name.toLowerCase()) return false;
+  return isAuctionOf(a, item) || !others.some((o) => isAuctionOf(a, o));
 }
 
 // ---------------------------------------------------------------- what rivens traded for in game
@@ -699,24 +877,34 @@ export function parseWeeklyRivens(text: string): RivenTrade[] {
 }
 
 /**
- * Last week's trades for rivens like this one: same kind and weapon (a Rubico Prime riven is a
- * Rubico one), cycled or never cycled as it is; `other` is the other way round.
+ * Last week's trades for rivens like this one: same kind and weapon, cycled or never cycled as it
+ * is; `other` is the other way round. A variant with no rivens of its own takes its family's (a
+ * Rubico Prime riven is a Rubico one). Which weapons have their own comes from `meta`,
+ * warframe.market's riven list (by game path or name): one that does never shows another's figures,
+ * even in a week it had no trade. Without the list, only the weapon's own lines count.
  */
-export function tradesFor(trades: RivenTrade[], kind: string, weapon: string, rerolled: boolean): { same: RivenTrade | null; other: RivenTrade | null } {
+export function tradesFor(trades: RivenTrade[], kind: string, weapon: string, rerolled: boolean, meta: RivenMeta | null, unique: string | null): { same: RivenTrade | null; other: RivenTrade | null } {
   const ofKind = trades.filter((t) => t.kind === kind && t.weapon);
-  const w = weapon.toLowerCase();
-  const exact = ofKind.filter((t) => t.weapon!.toLowerCase() === w);
-  const family = exact.length
-    ? exact
-    : (() => {
-        const fits = ofKind.filter((t) => {
-          const n = t.weapon!.toLowerCase();
-          return w.startsWith(`${n} `) || w.endsWith(` ${n}`);
-        });
-        const longest = Math.max(0, ...fits.map((t) => t.weapon!.length));
-        return fits.filter((t) => t.weapon!.length === longest);
-      })();
-  return { same: family.find((t) => t.rerolled === rerolled) ?? null, other: family.find((t) => t.rerolled !== rerolled) ?? null };
+  const linesOf = (name: string) => ofKind.filter((t) => t.weapon!.toLowerCase() === name.toLowerCase());
+  let lines = linesOf(weapon);
+  if (!lines.length && meta) {
+    // The listed weapon this one's rivens are: itself when it has its own, else its family's.
+    const slug = weaponSlug(meta, unique, weapon);
+    const listed = meta.weapons.find((w) => w.slug === slug);
+    // As DE's file names it once read (parseWeeklyRivens).
+    if (listed) lines = linesOf(listed.name.replace(/ \((Melee|Primary|Secondary)\)$/, ""));
+  }
+  return { same: lines.find((t) => t.rerolled === rerolled) ?? null, other: lines.find((t) => t.rerolled !== rerolled) ?? null };
+}
+
+/**
+ * Said, with its tooltip, where the weekly figures have no line for a riven's weapon. Until
+ * warframe.market's riven list is read (`listRead`), a variant can't be told from a weapon with
+ * rivens of its own (`tradesFor`), so nothing says that none traded.
+ */
+export function noTradesWords(weapon: string, week: string, listRead: boolean): { text: string; title: string } {
+  if (!listRead) return { text: `warframe.market's riven list isn't read yet, so no trade figures for ${weapon} rivens`, title: "Until that list is read, MyOrbiter can't tell whether this weapon's rivens go by another weapon's name, as a variant's do" };
+  return { text: `No ${weapon} rivens traded in game ${week}`, title: `Digital Extremes' weekly figures list no in-game trade of a riven for this weapon ${week}: little demand` };
 }
 
 // ---------------------------------------------------------------- price checks kept between runs

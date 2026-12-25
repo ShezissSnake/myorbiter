@@ -4,6 +4,7 @@
 import { collectionItem, type CollectionItem } from "./collection";
 import { researchedStep, vendorBlueprint } from "./acquire";
 import { REFINEMENTS, splitRelicName, type Model, type Refinement } from "./model";
+import { masteryRow, partSellers } from "./views";
 import type { Fissure } from "./types";
 
 export interface RelicChance {
@@ -38,9 +39,12 @@ export interface WantedPart {
   yours: RelicChance[];
   /** Relics that still drop it but you don't hold, and where to farm them. */
   farm: FarmSpot[];
-  /** Every relic for it is vaulted (and none of yours drop it): buy it, or wait for Varzia. */
+  /** Every relic for it is vaulted (and none of yours drop it): trade for it. */
   vaulted: boolean;
+  /** Varzia has a relic for it (one she sells, farmable or not), or the item itself. */
   resurgence: boolean;
+  /** Who sells the relics for it when no mission drops one (Palladino, Baro Ki'Teer): views.ts' partSellers. */
+  sellers: string[];
   /** Chance of the copies still needed from cracking every relic you hold for it once (0..1). */
   odds: number;
   /** For parts that don't come from relics: where they drop (bosses, bounties…), best first. */
@@ -54,8 +58,13 @@ export interface WishItem {
   missing: WantedPart[];
   /** Chance of every missing part from the relics you hold (0..1); null when nothing's missing. */
   odds: number | null;
-  /** Buying the missing parts at the daily median. */
+  /** Buying the missing parts at the daily price. */
   buyCost: number | null;
+  /**
+   * Nothing missing and nothing to build either: the catalog lists no parts for it (a Kuva or Tenet
+   * weapon), so there is nothing to collect or build here. How to get it, as Mastery says it.
+   */
+  how: string | null;
 }
 
 const ownedCache = new WeakMap<Model, Map<string, Partial<Record<Refinement, number>>>>();
@@ -224,7 +233,8 @@ export function wishItem(m: Model, unique: string): WishItem | null {
         yours: relicsFor(m, p.name),
         farm: farmFor(m, p.name),
         vaulted: sources.length > 0 && sources.every((s) => s.vaulted),
-        resurgence: sources.some((s) => s.resurgence) || m.inResurgence(unique),
+        resurgence: sources.some((s) => s.varzia) || m.inResurgence(unique),
+        sellers: partSellers(m, p.name),
         odds: partOdds(m, p.name, p.required - p.have),
         drops: sources.length || (vendor && p.label === "Blueprint") ? [] : dropSpots(item.components?.find((x) => x.name === p.label)?.drops ?? []),
         how: null,
@@ -237,12 +247,21 @@ export function wishItem(m: Model, unique: string): WishItem | null {
   // Only meaningful when every missing part comes from relics.
   const odds = missing.length && relicParts.length === missing.length ? finishOdds(m, missing.map((p) => ({ name: p.name, need: p.required - p.have }))) : null;
   const prices = missing.map((p) => (p.price == null ? null : p.price * (p.required - p.have)));
-  return { c, missing, odds, buyCost: missing.length && prices.every((x) => x != null) ? Math.round(prices.reduce((a: number, b) => a + (b ?? 0), 0)) : null };
+  const partless = !missing.length && !c.buildable && !c.owned && !c.mastered && !c.building && !c.step && !c.partBuilt;
+  return {
+    c,
+    missing,
+    odds,
+    buyCost: missing.length && prices.every((x) => x != null) ? Math.round(prices.reduce((a: number, b) => a + (b ?? 0), 0)) : null,
+    how: partless ? masteryRow(m, item).acq.how : null,
+  };
 }
 
 /** Open fissures by era (normal and Steel Path; Omnia takes any relic but a Requiem one). */
 export function openEras(fissures: Fissure[] | null, now = Date.now()): Record<string, Fissure[]> {
-  const out: Record<string, Fissure[]> = {};
+  // No prototype: a tier the game adds is kept by its key, and a key such as "constructor" must not
+  // land on Object's own members.
+  const out: Record<string, Fissure[]> = Object.create(null);
   for (const f of fissures ?? []) {
     if (f.isStorm || Date.parse(f.expiry) <= now) continue;
     (out[f.tier] ??= []).push(f);
@@ -250,10 +269,23 @@ export function openEras(fissures: Fissure[] | null, now = Date.now()): Record<s
   return out;
 }
 
+/**
+ * A relic of this era can be cracked in a fissure open now (`open`, from openEras): its era's own,
+ * or an Omnia one, which takes any but Requiem. The one answer for the Wishlist page, Home and the
+ * wishlist notification.
+ */
+export const crackableIn = (era: string, open: Record<string, Fissure[]>) => (open[era]?.length ?? 0) + (era === "Requiem" ? 0 : (open.Omnia?.length ?? 0)) > 0;
+
+/**
+ * The hover text of a relic's "no fissure now" (Planner): its own era has none open. An Omnia one
+ * takes any relic but a Requiem one (crackableIn), so a Requiem relic is only told to wait.
+ */
+export const noFissureTitle = (era: string) =>
+  era === "Requiem" ? "No Requiem fissure is open right now, and an Omnia one doesn't take a Requiem relic: wait for the next" : `No ${era} fissure is open right now: an Omnia one takes it, or wait for the next`;
+
 /** The relics you hold for a wished-for item whose era has a fissure open now (an Omnia one takes any but Requiem). */
 export function crackableNow(w: WishItem, open: Record<string, Fissure[]>): string[] {
-  const isOpen = (era: string) => (open[era]?.length ?? 0) + (era === "Requiem" ? 0 : (open.Omnia?.length ?? 0)) > 0;
-  return [...new Set(w.missing.flatMap((p) => p.yours.filter((r) => isOpen(r.era)).map((r) => r.base)))];
+  return [...new Set(w.missing.flatMap((p) => p.yours.filter((r) => crackableIn(r.era, open)).map((r) => r.base)))];
 }
 
 /** Your wishlist with what you can crack a relic for right now first; otherwise in the order you starred them. */

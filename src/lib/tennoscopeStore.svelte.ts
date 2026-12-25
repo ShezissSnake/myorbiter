@@ -4,6 +4,9 @@
 
 import { tennoscope, type TennoscopeAccess, type TennoscopeAsk, type TennoscopeStatus } from "./backend";
 import { failureWords, gaveUpWords } from "./core/upkeep";
+import { statusOf } from "./core/tsReport";
+import { unpatchedShown } from "./core/readerFault";
+import { errorText } from "./core/errorText";
 
 class TennoscopeStore {
   status = $state.raw<TennoscopeStatus | null>(null);
@@ -11,14 +14,20 @@ class TennoscopeStore {
   /**
    * Takes in a status check: read every 15 s and mostly the same, so the status stays the object it
    * was unless something in it changed (the strips under every page head and the buttons read it).
+   * Every status comes in here, its report checked first (core/tsReport.ts).
    */
   private put(next: TennoscopeStatus | null) {
-    if (JSON.stringify(next) !== JSON.stringify(this.status)) this.status = next;
+    const checked = statusOf(next);
+    if (JSON.stringify(checked) !== JSON.stringify(this.status)) this.status = checked;
   }
   /** A request just sent, until the next report shows its effect. */
   pending = $state<TennoscopeAsk | null>(null);
-  /** Start it whenever it isn't running. */
-  launch = true;
+  /** The last Full or Overlay asked for, and when (the first start's access step times it). */
+  askedAccess = $state<{ mode: "full" | "overlay"; at: number } | null>(null);
+  /** Start it whenever it isn't running (Settings, Start TennoScope with MyOrbiter). The panel says which. */
+  launch = $state(true);
+  /** The player's warframe.market platform is a console one: TennoScope isn't started by itself then (App.svelte). */
+  onConsole = $state(false);
   /**
    * The first start's question is open (FirstRun.svelte): TennoScope isn't started and isn't asked
    * anything until it's answered.
@@ -43,10 +52,19 @@ class TennoscopeStore {
   get report() {
     return this.status?.report ?? null;
   }
-  /** Running, but not the patched build that reports its state. */
+  /** When the last check was, so what waits on time (`unpatched`) is looked at again each check. */
+  private checkedAt = $state(0);
+  /** Running, but not the patched build that reports its state, once it has had time to report (core/readerFault.ts `unpatchedShown`). */
   get unpatched() {
-    return this.running && !this.report;
+    const st = this.status;
+    return unpatchedShown({ now: this.checkedAt, running: this.running, hasReport: !!this.report, noReport: st?.no_report ?? null, runningSince: this.runningSince, ours: !!st?.started_by_myorbiter, bundled: !!st?.started_bundled });
   }
+  /** When TennoScope was first seen running, this run of it (null while it isn't). */
+  get runningSince() {
+    return this.upSince || null;
+  }
+  /** When MyOrbiter last asked TennoScope to read the inventory (core/readerFault.ts goes by it). */
+  syncAskedAt = $state<number | null>(null);
 
   /**
    * Reads the state; with `start`, also starts TennoScope in the background if it isn't running.
@@ -55,7 +73,7 @@ class TennoscopeStore {
    * a restart, and once TennoScope has ended four times in a row within two minutes of starting,
    * until it's pressed Start (`force`). Here that shows as the status's `restart`.
    */
-  private upSince = 0;
+  private upSince = $state(0);
   /** The note that MyOrbiter gave up is up, until TennoScope runs again or is asked for again. */
   private gaveUpShown = false;
 
@@ -90,15 +108,17 @@ class TennoscopeStore {
         this.upSince ||= now;
         this.gaveUpShown = false;
       } else this.upSince = 0;
+      this.checkedAt = now;
       if (this.error && this.status?.running && now - this.upSince > 30_000) this.error = null;
       // Stopped again right after a few starts: say why, from its own log; and once MyOrbiter has
-      // stopped starting it, say that (a notice under the bell, App.svelte), once.
+      // stopped starting it, say that (a notice under the bell, App.svelte), once. A start that
+      // never began (the system refused it) has its cause from MyOrbiter's side, not the log.
       const r = this.status?.restart;
       if (!this.status?.running && r && (r.gave_up || r.tries >= 3) && !this.gaveUpShown) {
         const f = await tennoscope.failure(this.dataDir).catch(() => null);
         const why = f && now - f.at < 15 * 60_000 ? f.message : null;
         if (r.gave_up) {
-          this.error = gaveUpWords(r.tries, why);
+          this.error = gaveUpWords(r.tries, why, r.start_error ?? null);
           this.gaveUpShown = true;
         } else if (why) this.error = failureWords(why, r.retry_in_ms ?? 0);
       }
@@ -146,9 +166,11 @@ class TennoscopeStore {
       this.wanted = null;
       this.follows = 0;
     }
+    if (ask === "--access=full" || ask === "--access=overlay") this.askedAccess = { mode: ask === "--access=full" ? "full" : "overlay", at: Date.now() };
     try {
       this.pending = ask;
       await tennoscope.ask(ask);
+      if (ask === "--sync") this.syncAskedAt = Date.now();
       this.error = null;
       // The running TennoScope acts on it and reports within a few seconds.
       for (const ms of [1200, 3500, 7000]) setTimeout(() => this.check(), ms);
@@ -162,12 +184,12 @@ class TennoscopeStore {
   /** Settings → TennoScope → Program → Choose: the native file dialog. Throws why a pick was refused. */
   async chooseProgram() {
     const status = await tennoscope.chooseProgram();
-    if (status) this.status = status;
+    if (status) this.put(status);
   }
 
   /** Settings → TennoScope → Program → Find it: MyOrbiter finds TennoScope again. */
   async forgetProgram() {
-    this.status = await tennoscope.forgetProgram();
+    this.put(await tennoscope.forgetProgram());
   }
 
   async show() {
@@ -181,6 +203,6 @@ class TennoscopeStore {
   }
 }
 
-const clean = (e: unknown) => String(e).replace(/^Error: /, "");
+const clean = (e: unknown) => errorText(e);
 
 export const ts = new TennoscopeStore();

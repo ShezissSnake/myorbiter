@@ -1,6 +1,7 @@
 <script lang="ts">
+  import { SALE_DELETE_KEEPS } from "../core/saleLog";
   import { whileShown, whileShownEvery } from "../pane.svelte";
-  import { localDayStart, salesByDay } from "../core/salesDays";
+  import { barWords, localDayStart, salesChart } from "../core/salesDays";
   // What you've sold and what it made, and how each sale compares with the market. Sales log
   // themselves from trades in the game log, or when you press Sold on a listing in Orders, or are
   // added here by hand for trades made outside warframe.market.
@@ -17,17 +18,20 @@
   import Icon from "../ui/Icon.svelte";
   import IconButton from "../ui/IconButton.svelte";
   import Chip from "../ui/Chip.svelte";
-  import { heldFor, knownName, overListed } from "../core/market";
+  import { heldFor, keepMedian, knownName, monthVsMedian, noMedianWhy, overListed, saleMarket, UNDER_MEDIAN as UNDER } from "../core/market";
+  import { isVeiledRiven, tradedName } from "../core/tradedName";
   import { exportFile, market as wfm } from "../backend";
   import { salesCsv } from "../core/exportCsv";
-  import { importClosed } from "../core/closedOrders";
+  import { importedLog } from "../core/closedOrders";
   import { mkt } from "../marketStore.svelte";
-  import { imprintNaming } from "../core/trades";
+  import { imprintNaming, setPartsOf } from "../core/trades";
+  import { secondPress, tradeSaleNear } from "../core/soldMarks";
   import { imprintSaleName } from "../core/imprints";
   import ProgressButton from "../ui/ProgressButton.svelte";
   import { Job } from "../job.svelte";
   import Count from "../ui/Count.svelte";
-  import { arrive, flip, leave, reveal } from "../motion";
+  import { leave, reveal } from "../motion";
+  import { errorText } from "../core/errorText";
 
   let { model, settings = $bindable(), go }: { model: Model; settings: Settings; go: (t: string) => void } = $props();
 
@@ -44,11 +48,11 @@
   function exportSales() {
     void exportJob.run(async () => {
       try {
-        imported = `Saved to ${await exportFile("sales", salesCsv(settings.market.sales))}`;
+        imported = `Saved to ${await exportFile("sales", salesCsv(settings.market.sales, (s) => (s.median != null && market(s) === s.median ? s.median : null)))}`;
         importFailed = false;
         return "Saved";
       } catch (e) {
-        imported = `Couldn't save the export (${String(e).replace(/^Error:\s*/, "")})`;
+        imported = `Couldn't save the export (${errorText(e)})`;
         importFailed = true;
         throw e;
       }
@@ -68,12 +72,11 @@
     importFailed = false;
     try {
       const closed = await wfm.closedOrders(me);
-      const r = importClosed(settings.market.sales, closed);
-      if (r.added || r.matched) settings.market.sales = r.sales.slice(0, 2000);
-      const sells = closed.filter((c) => c.kind === "sell").length;
-      imported = !sells ? "warframe.market has no closed sales on your profile." : r.added ? `Added ${r.added} sale${r.added === 1 ? "" : "s"} from warframe.market; the other ${sells - r.added} ${sells - r.added === 1 ? "was" : "were"} already logged.` : `All ${sells} closed sale${sells === 1 ? " on warframe.market was" : "s on warframe.market were"} already logged.`;
+      const r = importedLog(settings.market.sales, closed, setPartsOf(model));
+      if (r.sales) settings.market.sales = r.sales;
+      imported = r.words;
     } catch (e) {
-      imported = `Couldn't read your closed orders: ${String(e).replace(/^Error:\s*/, "")}`;
+      imported = `Couldn't read your closed orders: ${errorText(e)}`;
       importFailed = true;
     }
   }
@@ -95,7 +98,7 @@
   const best = $derived.by(whileShown("sales", () => sales.reduce<Sale | null>((b, s) => (!b || s.quantity * s.platinum > b.quantity * b.platinum ? s : b), null)));
   const tape = $derived<Tick[]>([
     { key: "today", label: "Today", value: plat(today), plat: true, subN: trades(today), sub: "sold", title: `Today: ${trades(today)} sold since your local midnight (Trades left, on Home and Orders, counts from 00:00 UTC)` },
-    { key: "week", label: "7 days", value: plat(week), plat: true, subN: trades(week), sub: "sold", title: `Last 7 days: ${trades(week)} sold` },
+    { key: "week", label: "7 days", value: plat(week), plat: true, subN: trades(week), sub: "sold", title: `Last 7 days: ${trades(week)} sold in the last 7 × 24 hours (the chart's 7 days are calendar days, today's included)` },
     best
       ? { key: "best", label: "Best sale", value: best.quantity * best.platinum, plat: true, sub: `${best.quantity > 1 ? `${best.quantity}× ` : ""}${best.item} · ${new Date(best.at).toLocaleDateString(undefined, { day: "numeric", month: "short" })}`, title: `Best sale: the most platinum one sale brought, of everything logged: ${best.quantity > 1 ? `${best.quantity} × ${best.platinum}p for ` : ""}${best.item}` }
       : { key: "best", label: "Best sale", value: null, tone: "dim", title: "Best sale: the most platinum one sale brought, once you've logged some" },
@@ -103,15 +106,30 @@
   let span = $state<"7" | "30" | "all">("30");
   /** Span picks so far: the chart's bars grow from nothing when a pick redraws them (not on load). */
   let picks = $state(0);
-  const inSpan = $derived.by(whileShown("sales", () => span === "all" ? sales : since(now - Number(span) * DAY)));
+  // The chart's days: calendar days from its first bar's midnight, so the two panels count the same
+  // sales. (The tape's 7 days and the band's 30 are the last 7 and 30 × 24 hours, as they say.)
+  const inSpan = $derived.by(whileShown("sales", () => span === "all" ? sales : since(chart.bars[0].at)));
   const top = $derived(
-    [...inSpan.reduce((m, s) => m.set(s.item, { item: s.item, qty: (m.get(s.item)?.qty ?? 0) + s.quantity, plat: (m.get(s.item)?.plat ?? 0) + s.quantity * s.platinum }), new Map<string, { item: string; qty: number; plat: number }>()).values()]
+    [...inSpan.reduce((m, s) => { const item = tradedName(s.item, s.rank); return m.set(item, { item, qty: (m.get(item)?.qty ?? 0) + s.quantity, plat: (m.get(item)?.plat ?? 0) + s.quantity * s.platinum }); }, new Map<string, { item: string; qty: number; plat: number }>()).values()]
       .sort((a, b) => b.plat - a.plat)
       .slice(0, 8),
   );
-  // Platinum per day, for the bar chart. Days are calendar days (a clock change makes one 23 or 25 hours).
-  const days = $derived.by(whileShown("sales", () => salesByDay(sales, dayStart, span === "7" ? 7 : 30)));
-  const peak = $derived(Math.max(1, ...days.map((d) => d.plat)));
+  // Platinum per day, for the bar chart: the span's days, or under All every day since the first
+  // sale; past three months a bar covers a week or more (salesChart). Days are calendar days (a
+  // clock change makes one 23 or 25 hours).
+  const chart = $derived.by(whileShown("sales", () => salesChart(sales, dayStart, span)));
+  /** What one bar covers, in words: "day", "week", "2 weeks". */
+  const unit = $derived(barWords(chart.per));
+  /** The average line's height: platinum a day over the days shown, times a bar's days. */
+  const perBar = $derived(chart.daily == null ? null : chart.daily * chart.per);
+  // The scale's numbers: 1,500 or 15k, kept short beside the bars.
+  const tickText = (v: number) => (v >= 10_000 ? `${Math.round(v / 1000)}k` : v.toLocaleString("en"));
+  // An average under 10 keeps a tenth (3.4p a day), and one under a tenth says so; above, whole platinum.
+  const avgText = (v: number) => (v < 0.05 ? "under 0.1" : v < 10 ? (Math.round(v * 10) / 10).toLocaleString("en") : Math.round(v).toLocaleString("en"));
+  const dayText = (t: number, opts: Intl.DateTimeFormatOptions = {}) =>
+    new Date(t).toLocaleDateString(undefined, { day: "numeric", month: "short", ...(new Date(t).getFullYear() !== new Date(dayStart).getFullYear() ? { year: "numeric" } : {}), ...opts });
+  const barTitle = (b: { at: number; end: number; plat: number }) =>
+    `${chart.per === 1 ? dayText(b.at, { weekday: "short" }) : `${dayText(b.at)} – ${dayText(b.end - 1)}`}: ${b.plat.toLocaleString("en")}p`;
 
   // Adding one by hand.
   let item = $state("");
@@ -132,16 +150,28 @@
   const ranked = $derived(known ? ([...model.catalogByUnique.values()].filter((c) => c.name === known && (c.maxRank ?? 0) > 0).sort((a, b) => (b.maxRank ?? 0) - (a.maxRank ?? 0))[0] ?? null) : null);
   /** Why Add is off, when it is. */
   const blocked = $derived(!item.trim() ? "Name the item sold" : qty != null && Math.round(qty) < 1 ? "Sold at least 1" : !price || price < 1 ? "Set the price each" : null);
+  /**
+   * A trade logged this item at this rank in the ten minutes before (tradeSaleNear): Stats would
+   * count the sale typed now as a second one, so the page says so and adds it only on a second,
+   * separate press (secondPress: a double press or double-click of Add is one press).
+   */
+  let twice = $state<{ key: string; at: number; count: number; partner: string | null; trades: number } | null>(null);
+  const typedKey = $derived(`${known ?? item.trim()}|${ranked ? (maxed ? ranked.maxRank : 0) : ""}|${Math.round(qty ?? 1)}|${price}`);
   function add() {
     const n = Math.round(qty ?? 1);
     if (blocked || !price) return;
     const rank = ranked ? (maxed ? (ranked.maxRank ?? null) : 0) : null;
     const sale: Sale = { at: Date.now(), item: known ?? item.trim(), rank, quantity: n, platinum: Math.round(price) };
+    if (!secondPress(twice, typedKey, sale.at)) {
+      if (twice?.key === typedKey) return;
+      const near = tradeSaleNear(sales, settings.market.trades, { name: sale.item, rank }, sale.at);
+      twice = near ? { key: typedKey, at: sale.at, ...near } : null;
+      if (near) return;
+    }
+    twice = null;
     // Stamped with today's median here, as App stamps every new sale: done now, the log changes once,
     // so its rows close up and the new one arrives (a second rewrite in the same moment loses that).
-    const median = rank != null && rank > 0 ? (model.priceMax(sale.item) ?? model.price(sale.item)) : model.price(sale.item);
-    if (median != null) sale.median = Math.round(median * 10) / 10;
-    settings.market.sales = [sale, ...sales].slice(0, 2000);
+    settings.market.sales = [keepMedian(model, mkt.index, sale), ...sales].slice(0, 2000);
     added = keyOf(sale);
     item = "";
     maxed = false;
@@ -149,7 +179,7 @@
     price = null;
   }
   // The delete confirm sticks to its sale, not its row: a sale logged meanwhile shifts the rows.
-  const keyOf = (s: Sale) => `${s.at}|${s.item}|${s.rank ?? ""}|${s.quantity}|${s.platinum}|${s.trade ?? ""}`;
+  const keyOf = (s: Sale) => `${s.at}|${s.item}|${s.rank ?? ""}|${s.subtype ?? ""}|${s.stars ?? ""}|${s.quantity}|${s.platinum}|${s.trade ?? ""}`;
   let removing = $state<string | null>(null);
   /** The sale you just added by hand: it arrives in the log with a gold wash. */
   let added = $state<string | null>(null);
@@ -174,44 +204,31 @@
     const d = new Date(t);
     return t >= dayStart ? d.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" }) : d.toLocaleDateString(undefined, { day: "numeric", month: "short" });
   };
-  const image = (name: string) => model.imageOf(name.replace(/ Set$/, ""));
+  const image = (name: string) => model.imageOf(name.replace(/ Set$| \(Veiled\)$/, ""));
 
   // An imprint sale logged by its pet's name ("Imprint of Biscuit", before MyOrbiter named imprints by
   // breed): the market item it is, when the inventory or the name says its breed. Else none, and no price.
   const naming = $derived(imprintNaming(mkt.index, settings.game.imprints));
-  const itemOf = (s: Sale) => imprintSaleName(s.item, naming) ?? s.item;
+  // A veiled riven logged by the game's name for it goes by the market's too (tradedName).
+  const itemOf = (s: Sale) => imprintSaleName(s.item, naming) ?? tradedName(s.item, s.rank);
   const unnamedImprint = (s: Sale) => /^\s*imprint of\s/i.test(s.item) && itemOf(s) === s.item;
 
-  // Against the market: what each sale made next to the daily median for that item (the max-rank
-  // price for a ranked arcane or mod).
-  // The median when it sold, where MyOrbiter recorded one; older sales go by today's.
-  const market = (s: Sale) => {
-    const item = itemOf(s);
-    return s.median ?? (s.rank != null && s.rank > 0 ? (model.priceMax(item) ?? model.price(item)) : model.price(item));
-  };
-  const UNDER = 0.8;
+  // Against the market: what each sale made next to the daily price for that item at the refinement
+  // or rank sold; none when there is no such price (saleMarket).
+  // The daily price when it sold, where MyOrbiter recorded one; other sales go by today's.
+  const market = (s: Sale) => saleMarket(model, mkt.index, { ...s, item: itemOf(s) });
   const ratio = (s: Sale) => {
     const m = market(s);
     return m && m > 0 ? s.platinum / m : null;
   };
-  const vsMonth = $derived.by(() => {
-    let got = 0;
-    let ref = 0;
-    for (const s of month) {
-      const m = market(s);
-      if (!m) continue;
-      got += s.platinum * s.quantity;
-      ref += m * s.quantity;
-    }
-    return ref ? got / ref : null;
-  });
-  const underCount = $derived(month.filter((s) => (ratio(s) ?? 1) < UNDER).length);
-  // What sold three or more times in 30 days: worth keeping listed, and listing more copies of.
+  const vs = $derived(monthVsMedian(month, market));
+  const vsTitle = $derived(`What your sales of the last 30 × 24 hours made against the daily price when each sold (what things sold for, or what sellers ask when few sold; today's where none was kept): a relic's at its refinement, a mod's or arcane's unranked or at its maximum rank, a sculpture's with no stars in.${vs.without ? ` ${vs.without} sale${vs.without === 1 ? " has no such price and is" : "s have no such price and are"} left out.` : ""}`);
+  // What sold three or more copies in the last 30 × 24 hours: worth keeping listed, and listing more of.
   /** Listings for more than you hold now: Orders asks "Sold?" under each, and a Yes logs the sale here. */
   const over = $derived.by(whileShown("sales", () => overListed(mkt.orders, (o) => { const it = mkt.item(o.itemId); return it ? heldFor(model, it, o) : null; })));
   const maybeSold = $derived(over.shown.length + over.hidden.length);
   const OFTEN = 3;
-  const fast = $derived(new Set([...month.reduce((m, s) => m.set(s.item, (m.get(s.item) ?? 0) + s.quantity), new Map<string, number>())].filter(([, n]) => n >= OFTEN).map(([k]) => k)));
+  const fast = $derived(new Set([...month.reduce((m, s) => { const item = tradedName(s.item, s.rank); return m.set(item, (m.get(item) ?? 0) + s.quantity); }, new Map<string, number>())].filter(([, n]) => n >= OFTEN).map(([k]) => k)));
 </script>
 
 <div class="page"><div class="page-inner">
@@ -219,8 +236,8 @@
   <PageHead title="Sales" brief="What you've sold, and the platinum it made." blurb="What you've sold, and the platinum it made." band={sales.length ? band : undefined} hero={ticker} help={{ band: "sales.band", hero: "sales.ticker" }} />
     {#snippet ticker()}<Ticker id="sales" label="Your sales, live" items={tape} />{/snippet}
     {#snippet band()}
-      <Stat label="Last 30 days" note={`${trades(month)} sold`}><P v={plat(month)} big tick /></Stat>
-      {#if vsMonth != null}<Stat label="Vs market, 30 days" tone={vsMonth < UNDER ? "gold" : "platinum"} note={underCount ? `${underCount} sale${underCount === 1 ? "" : "s"} under ${Math.round(UNDER * 100)}% of the median` : "Every sale near the daily median or better"}><Count value={Math.round(vsMonth * 100)} format={(n) => `${Math.round(n)}%`} /></Stat>{/if}
+      <Stat label="Last 30 days" title="The last 30 × 24 hours (the chart's 30 days are calendar days, today's included)" note={`${trades(month)} sold`}><P v={plat(month)} big tick /></Stat>
+      {#if vs.share != null}<Stat label="Vs daily price, 30 days" title={vsTitle} tone={vs.share < UNDER ? "gold" : "platinum"} note={`${vs.under || "No"} sale${vs.under === 1 ? "" : "s"} under ${Math.round(UNDER * 100)}% of it`}><Count value={Math.round(vs.share * 100)} format={(n) => `${Math.round(n)}%`} /></Stat>{/if}
       <Stat label="All logged" note={sales.length ? `since ${new Date(Math.min(...sales.map((s) => s.at))).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" })}` : "Nothing yet"}><P v={plat(sales)} big tick /></Stat>
     {/snippet}
 
@@ -234,7 +251,7 @@
       {#if settings.market.platform !== "pc"}
       <p class="prose">Press <span class="ic"><Icon name="sold" size={13} /></span> on a listing in <button class="link" onclick={() => go("market")}>Orders</button> when it sells, or import your warframe.market sales below.</p>
       {:else}
-      <p class="prose">Sales log themselves when you trade items for platinum in game. For anything else, press <span class="ic"><Icon name="sold" size={13} /></span> on a listing in <button class="link" onclick={() => go("market")}>Orders</button>, or add it below.</p>
+      <p class="prose">Signed in, with Mark sales sold from the game on (Settings, Trades), a platinum sale in game logs itself. Otherwise press <span class="ic"><Icon name="sold" size={13} /></span> on a listing in <button class="link" onclick={() => go("market")}>Orders</button>, or add it below.</p>
       {/if}
       {#if maybeSold}<p><button class="link" title="Listings for more than you hold now: on Orders, answer Sold? and a Yes logs the sale here" onclick={() => go("market")}>{maybeSold} possible sale{maybeSold === 1 ? "" : "s"} waiting on Orders →</button></p>{/if}
     </section>
@@ -243,23 +260,31 @@
     <div class="reveal" transition:reveal><div>
     <div class="grid">
       <section class="chart">
-        <div class="head"><span class="register">Platinum per day</span>{#if days.some((d) => d.plat > 0)}<span class="dim small">best day <P v={peak} tick /></span>{/if}<span class="grow"></span><Seg bind:value={span} label="Span" onchange={() => picks++} options={[{ v: "7", label: "7 days", title: "The chart and best sellers over the last 7 days" }, { v: "30", label: "30 days", title: "The chart and best sellers over the last 30 days" }, { v: "all", label: "All", title: "Best sellers over everything logged; the chart shows 30 days" }]} /><HelpMark part="sales.chart" /></div>
-        <!-- A span picked redraws the bars growing up from the axis (scaleY, QUICK); a new sale just changes them. -->
-        {#key picks}
-        <div class="bars" class:grow={picks > 0} role="img" aria-label="Platinum made per day">
-          {#each days as d (d.at)}
-            <div class="col" title="{new Date(d.at).toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short' })}: {d.plat}p">
-              <div class="fill" style:height="{(d.plat / peak) * 100}%"></div>
-            </div>
-          {/each}
+        <div class="head"><span class="register">Platinum per {unit}</span>{#if chart.best > 0}<span class="dim small">best {unit} <P v={chart.best} tick /></span>{/if}<span class="grow"></span><Seg bind:value={span} label="Span" onchange={() => picks++} options={[{ v: "7", label: "7 days", title: "The chart and best sellers over the last 7 calendar days, today's included" }, { v: "30", label: "30 days", title: "The chart and best sellers over the last 30 calendar days, today's included" }, { v: "all", label: "All", title: "The chart and best sellers over everything logged: every day since the first sale, a bar a week or more past three months" }]} /><HelpMark part="sales.chart" /></div>
+        <!-- The scale (round values, none with nothing sold), then the bars with the average as a
+             dashed line across them. -->
+        <div class="plot">
+          <div class="yaxis register" aria-hidden="true">{#if chart.ticks.length}<span class="widest">{chart.ticks.map(tickText).reduce((w, t) => (t.length > w.length ? t : w), "")}</span>{/if}{#each chart.ticks as t (t)}<span class="tick" style:bottom="{(t / chart.top) * 100}%">{tickText(t)}</span>{/each}</div>
+          <!-- A span picked redraws the bars growing up from the axis (scaleY, QUICK); a new sale just changes them. -->
+          {#key picks}
+          <div class="bars" class:grow={picks > 0} class:dense={chart.bars.length > 31} role="img" aria-label="Platinum made per {unit}{perBar != null ? `, averaging ${avgText(perBar)} platinum a ${unit}` : ""}">
+            {#each chart.ticks as t (t)}{#if t > 0}<i class="rule" style:bottom="{(t / chart.top) * 100}%"></i>{/if}{/each}
+            {#each chart.bars as b (b.at)}
+              <div class="col" title={barTitle(b)}>
+                <div class="fill" style:height="{(b.plat / chart.top) * 100}%"></div>
+              </div>
+            {/each}
+            {#if perBar != null}<i class="avg" style:bottom="{(perBar / chart.top) * 100}%"></i>{/if}
+          </div>
+          {/key}
         </div>
-        {/key}
-        <div class="axis register"><span>{new Date(days[0].at).toLocaleDateString(undefined, { day: "numeric", month: "short" })}</span><span>today</span></div>
+        <div class="axis register"><span>{dayText(chart.bars[0].at)}</span><span>today</span></div>
+        <p class="key small dim">{#if perBar != null}<i class="dash" aria-hidden="true"></i><span title="The dashed line: the platinum made over the {chart.days} days shown, shared out over every one of them, days with no sale counted">Average <b>{avgText(perBar)}p</b> a {unit}{#if chart.per > 1}{" "}({avgText(chart.daily ?? 0)}p a day){/if} over {chart.days} days</span>{:else}<span>Nothing sold in these {chart.days} days.</span>{/if}{#if chart.per > 1}<span class="grow"></span><span>One bar: {chart.per} days</span>{/if}</p>
       </section>
       <section class="top">
         <div class="head"><span class="register">Best sellers</span><span class="grow"></span><HelpMark part="sales.best" /></div>
         {#each top as t (t.item)}
-          <div class="trow"><Named file={image(t.item)} name={t.item} size={30}>{#if fast.has(t.item)}<span class="tag fast" title="Sold {OFTEN} or more times in the last 30 days: keep it listed, and list more copies if you have them">sells often</span>{/if}</Named><span class="dim small n">{t.qty}×</span><P v={t.plat} /></div>
+          <div class="trow"><Named file={image(t.item)} name={t.item} size={30}>{#if fast.has(t.item)}<span class="tag fast" title="{OFTEN} or more copies sold in the last 30 days (30 × 24 hours): keep it listed, and list more copies if you have them">sells often</span>{/if}</Named><span class="dim small n">{t.qty}×</span><P v={t.plat} /></div>
         {:else}
           <p class="dim small">Nothing sold in this span.</p>
         {/each}
@@ -279,33 +304,34 @@
     <form class="addsale" onsubmit={(e) => { e.preventDefault(); add(); }}>
       <input class="it" list="sale-names" placeholder="Add a sale by hand: item" title="The item you sold, as warframe.market names it (pick from the list as you type)" bind:value={item} onfocus={() => (namesWanted = true)} aria-label="Item sold" />
       {#if namesWanted}<datalist id="sale-names">{#each names as n (n)}<option value={n}></option>{/each}</datalist>{/if}
-      {#if ranked}<Chip bind:on={maxed} label="Maxed" title="Sold at max rank (R{ranked.maxRank}), compared with the maxed price" />{/if}
+      {#if ranked}<Chip bind:on={maxed} label="Maxed" title="Sold at max rank (R{ranked.maxRank}), compared with the maxed price unless it comes in variants" />{/if}
       <input type="number" min="1" placeholder="Qty 1" title="How many you sold (1 if left empty)" bind:value={qty} aria-label="How many" />
       <span class="dim">×</span>
       <span class="plat"><input type="number" min="1" placeholder="Price" title="The platinum you got for each one" bind:value={price} aria-label="Platinum each" /><Metal kind="plat" size={14} /></span>
       <IconButton icon="plus" tone="gold" type="submit" label="Add sale" title={blocked ?? "Add it to the log"} disabled={!!blocked} />
       <HelpMark part="sales.add" />
     </form>
-    {#if unknown}<p class="small warn note">Not an item MyOrbiter knows: it won't be compared with the market.</p>
+    {#if twice?.key === typedKey}<p class="small warn note" role="status">{twice.trades > 1 ? `${twice.trades} trades (the last with ${twice.partner ?? "a buyer"}) logged ${twice.count} of this between them` : `A trade${twice.partner ? ` with ${twice.partner}` : ""} logged ${twice.count} of this`} minutes ago: if this is that sale, it's in the log already, and Stats would count it twice. Press Add again if it's another sale.</p>
+    {:else if unknown}<p class="small warn note">Not an item MyOrbiter knows: it won't be compared with the market.</p>
     {:else if qty != null && Math.round(qty) < 1}<p class="small warn note">Quantity is at least 1.</p>{/if}
   </div>
 
   {#if sales.length}
     <div class="reveal" transition:reveal><div>
     <table class="log">
-      <thead><tr><th>When</th><th>Item</th><th class="right">Qty</th><th class="right">Each</th><th class="right" title="The sale price next to the item's daily median on warframe.market when it sold (today's, for sales from before MyOrbiter recorded it)">Vs market</th><th class="right">Total</th><th></th></tr></thead>
+      <thead><tr><th>When</th><th>Item</th><th class="right">Qty</th><th class="right">Each</th><th class="right" title="The sale price next to the item's daily price on warframe.market when it sold (today's, for sales from before MyOrbiter recorded it): what it sold for that day, or what sellers asked when few sold, not Orders' Market price, which is the second-cheapest seller now">Vs daily price</th><th class="right">Total</th><th></th></tr></thead>
       <tbody>
         {#each log as { s, key } (key)}
-          <tr class:added={added === keyOf(s)} in:arrive out:leave animate:flip>
+          <tr class:added={added === keyOf(s)} out:leave>
             <td class="dim when">{when(s.at)}</td>
-            <td><Named file={image(itemOf(s))} name={itemOf(s)}>{#if s.rank != null}<span class="tag">R{s.rank}</span>{/if}</Named></td>
+            <td><Named file={image(itemOf(s))} name={itemOf(s)}>{#if s.rank != null && !isVeiledRiven(itemOf(s))}<span class="tag">R{s.rank}</span>{/if}{#if s.subtype}<span class="tag">{s.subtype}</span>{/if}{#if s.stars}<span class="tag">with stars</span>{/if}</Named></td>
             <td class="right">{s.quantity}</td>
             <td class="right"><P v={s.platinum} dim /></td>
-            <td class="right">{#if ratio(s) != null}{@const r = ratio(s) ?? 0}<span class="vs" class:under={r < UNDER} class:over={r >= 1.1} title="Median {Math.round(market(s) ?? 0)}p">{Math.round(r * 100)}%</span>{:else}<span class="dim" title={unnamedImprint(s) ? `${s.item}: an imprint, logged by its pet's name. Its breed isn't in the last inventory read or the name, so there's no market price to compare with.` : undefined}>–</span>{/if}</td>
+            <td class="right">{#if ratio(s) != null}{@const r = ratio(s) ?? 0}<span class="vs" class:under={r < UNDER} class:over={r >= 1.1} title="Daily price {Math.round(market(s) ?? 0)}p">{Math.round(r * 100)}%</span>{:else}<span class="dim" title={unnamedImprint(s) ? `${s.item}: an imprint, logged by its pet's name. Its breed isn't in the last inventory read or the name, so there's no market price to compare with.` : noMedianWhy(model, mkt.index, { ...s, item: itemOf(s) })}>–</span>{/if}</td>
             <td class="right"><P v={s.quantity * s.platinum} /></td>
             <td class="right">
-              {#if removing === keyOf(s)}<span class="acts"><span class="ask register">Delete?</span><IconButton icon="trash" tone="danger" label="Delete it" onclick={() => drop(keyOf(s))} /><IconButton icon="close" tone="quiet" label="Keep" onclick={() => (removing = null)} /></span>
-              {:else}<span class="del"><IconButton icon="trash" tone="danger quiet" label="Delete" title="Delete: take this sale out of the log (warframe.market isn't touched)" onclick={() => (removing = keyOf(s))} /></span>{/if}
+              {#if removing === keyOf(s)}<span class="acts"><span class="ask register" title={SALE_DELETE_KEEPS}>Delete from the log only?</span><IconButton icon="trash" tone="danger" label="Delete it" onclick={() => drop(keyOf(s))} /><IconButton icon="close" tone="quiet" label="Keep" onclick={() => (removing = null)} /></span>
+              {:else}<span class="del"><IconButton icon="trash" tone="danger quiet" label="Delete" title={`Delete: take this sale out of the log. ${SALE_DELETE_KEEPS}`} onclick={() => (removing = keyOf(s))} /></span>{/if}
             </td>
           </tr>
         {/each}
@@ -327,7 +353,23 @@
   .chart, .top { border: 1px solid var(--rule); background: var(--plate); padding: 1rem 1.2rem; }
   .head { display: flex; align-items: center; margin-bottom: .8rem; gap: 1rem; }
   .head .small { display: inline-flex; align-items: center; gap: .4rem; }
-  .bars { display: flex; align-items: flex-end; gap: 3px; height: 9rem; }
+  /* The scale beside the bars: each number centred on its height, its rule drawn across the bars. */
+  .plot { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: .5rem; }
+  .yaxis { position: relative; color: var(--platinum-deep); font-size: 11px; text-align: right; }
+  /* The top value, unseen and in the flow, makes the column as wide as the widest number. */
+  .widest { display: block; line-height: 1; visibility: hidden; }
+  .tick { position: absolute; right: 0; line-height: 1; transform: translateY(50%); white-space: nowrap; }
+  .bars { position: relative; display: flex; align-items: flex-end; gap: 3px; height: 9rem; }
+  /* Past a month of bars, a 1 px gap leaves the bar itself the room. */
+  .bars.dense { gap: 1px; }
+  .rule, .avg { position: absolute; left: 0; right: 0; height: 0; pointer-events: none; }
+  .rule { border-top: 1px solid rgb(255 255 255 / 6%); }
+  /* The average: a thin dashed line over the bars, in gold so it reads against them. */
+  .avg { z-index: 1; border-top: 1px dashed var(--gold); }
+  .key { display: flex; flex-wrap: wrap; align-items: center; gap: .2rem .45rem; margin: .5rem 0 0; }
+  .key > span { white-space: nowrap; }
+  .key b { color: var(--platinum); font-weight: 600; font-variant-numeric: tabular-nums; }
+  .dash { display: inline-block; flex: none; width: 1.1rem; border-top: 1px dashed var(--gold); }
   .col { flex: 1; height: 100%; display: flex; align-items: flex-end; background: rgb(255 255 255 / 2%); }
   .fill { width: 100%; background: linear-gradient(var(--platinum), var(--platinum-deep)); transform-origin: bottom; }
   .grow .fill { animation: bar-grow var(--quick) var(--out) both; }

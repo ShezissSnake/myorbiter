@@ -3,10 +3,11 @@
 // situation these tests look at). Each test changes one choice from the usual ones and looks at
 // what the plan starts from (sellTargets), what it then does (bulkPlan), and the last check before
 // a listing (listGuard), so a choice can't hold something back in one and let it through another.
-// The last test runs the plan on the player's own dev data (public/dev-*.json), when it's there.
+// The last test runs the plan on the player's own dev data (public/dev-*.json) when it's there, else on the demo's files again.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
+import { catalogFile } from "./support/catalogFiles";
 import { buildModel, type Model } from "../src/lib/core/model";
 import {
   actionKey,
@@ -65,9 +66,11 @@ const item = (name: string): MarketItem => dev().index.byName.get(name.toLowerCa
 const nowOf = (m: Model) => +m.observedAt! + 10 * 60_000;
 const guard = (r: SparesRules, name: string, rank: number | null, quantity: number, manual = false) =>
   guardListing({ model: dev().m, index: dev().index, sell, advice, rules: r, now: nowOf(dev().m) }, { item: item(name), rank, subtype: null, quantity, platinum: 50, manual });
+// Planned at the demo's own time (nowOf), as the guard is: the demo's daily prices are current
+// then, and they don't turn too old to price by (bulk.ts › priceFor) as the real days go by.
 const ctx = (m: Model, extra: Partial<BulkContext> = {}): BulkContext => ({
   model: m, index: dev().index, orders: [], me: { id: "me", ingameName: "ExamplePlayer", platform: "pc", crossplay: true }, books: {},
-  minPrice: 10, minByCategory: { relics: 3 }, minShare: 0.5, floors: {}, paused: {}, sell, advice, ...extra,
+  minPrice: 10, minByCategory: { relics: 3 }, minShare: 0.5, floors: {}, paused: {}, sell, advice, now: nowOf(m), ...extra,
 });
 
 test("mods: Requiem and Antivirus keep their own number while lich weapons are left", () => {
@@ -75,17 +78,26 @@ test("mods: Requiem and Antivirus keep their own number while lich weapons are l
   // Five of each kept: the account holds at most four of any Requiem mod.
   assert.equal(usual.filter((t) => t.family === "requiem").length, 0);
   const one = of(targets(rules((r) => (r.mods.families.requiem.keep = 1))), "mods").filter((t) => t.family === "requiem");
-  assert.deepEqual(named(one, "Khra").map((t) => [t.quantity, t.ruleText]), [[3, "Requiem 1"]], "4 Khra, one kept");
-  assert.ok(one.length >= 8, "every Requiem mod held twice or more gives one up");
-  assert.ok(one.every((t) => /^\d+ copies: 1 kept for the \d+ Kuva and Tenet weapons/.test(t.why)), one[0]?.why);
+  // The demo's rank-3 copies of Khra, Lohk, Jahu and Netra are used up (every charge spent): not counted.
+  assert.deepEqual(named(one, "Khra").map((t) => [t.quantity, t.ruleText]), [[2, "Requiem 1"]], "3 whole Khra and 1 used up, one kept");
+  // Every Requiem mod with two or more usable copies gives all but one up: exactly these.
+  assert.deepEqual(
+    one.map((t) => [t.name, t.rank, t.quantity]).sort(),
+    [["Fass", 0, 3], ["Khra", 0, 2], ["Lohk", 0, 1], ["Netra", 0, 1], ["Ris", 0, 1], ["Vome", 0, 2], ["Xata", 0, 1]],
+    "Lohk and Netra hold 2 usable and 1 used up each, Jahu 1 and 1",
+  );
+  assert.equal(named(one, "Jahu").length, 0, "one whole Jahu and one used up: the whole one is kept");
+  assert.ok(one.every((t) => /^\d+ copies(?: that can still be used \(\d+ used up, not counted\))?: 1 kept for the \d+ Kuva and Tenet weapons/.test(t.why)), one[0]?.why);
+  assert.match(named(one, "Khra")[0].why, /^3 copies that can still be used \(1 used up, not counted\): 1 kept/);
   // Antivirus: Computer Cop held 15, five kept.
   assert.deepEqual(named(usual, "Computer Cop").map((t) => [t.quantity, t.ruleText]), [[10, "Antivirus 5"]]);
   assert.equal(count(named(of(targets(rules((r) => (r.mods.families.antivirus.keep = 8))), "mods"), "Computer Cop")), 7);
   assert.equal(of(targets(rules((r) => (r.mods.families.antivirus.on = false))), "mods").filter((t) => t.family === "antivirus").length, 0);
-  // The last check counts the same: three Khra can go at a keep of 1, none at the usual 5.
-  assert.equal(guard(rules((r) => (r.mods.families.requiem.keep = 1)), "Khra", 0, 3).ok, true);
+  // The last check counts the same: two Khra can go at a keep of 1, none at the usual 5.
+  assert.equal(guard(rules((r) => (r.mods.families.requiem.keep = 1)), "Khra", 0, 2).ok, true);
+  assert.equal(guard(rules((r) => (r.mods.families.requiem.keep = 1)), "Khra", 0, 3).ok, false);
   assert.equal(guard(rules(), "Khra", 0, 1).ok, false);
-  assert.equal(provenSpare({ model: dev().m, index: dev().index, rules: rules((r) => (r.mods.families.requiem.keep = 1)) }, "mod", item("Khra"), 0, null)?.spare, 3);
+  assert.equal(provenSpare({ model: dev().m, index: dev().index, rules: rules((r) => (r.mods.families.requiem.keep = 1)) }, "mod", item("Khra"), 0, null)?.spare, 2);
 });
 
 test("mods: Primed off, stances by their own keep, every other mod by its own", () => {
@@ -167,9 +179,10 @@ test("arcanes: maxed copies or every spare copy, Legendary ones, how many maxed 
 });
 
 test("relics: a keep number on top of the crack rule", () => {
-  const usual = of(targets(rules()), "relics");
+  // What goes: the plan also shows the relics a relic rule keeps back, as held lines (tests/sparesRelicOptions.test.ts).
+  const usual = going(of(targets(rules()), "relics"));
   assert.ok(usual.length > 0 && usual.every((t) => t.ruleText === "Beats a crack" && t.crack != null));
-  const two = of(targets(rules((r) => (r.relics.keep = 2))), "relics");
+  const two = going(of(targets(rules((r) => (r.relics.keep = 2))), "relics"));
   for (const t of two) assert.equal(t.quantity, named(usual, t.name).find((u) => u.subtype === t.subtype)!.quantity - 2, t.name);
   assert.ok(two.length < usual.length, "relics held twice or less are kept whole");
   assert.equal(of(targets(rules((r) => (r.relics.on = false))), "relics").length, 0);
@@ -285,7 +298,7 @@ test("the developer's old settings: every box ticked, keep 10 parts, sells most 
   assert.deepEqual(r, {
     ...defaultSparesRules(),
     prime: { on: true, sellAs: "setsFirst", onlyRelicsHeld: false, keep: 10 },
-    relics: { on: true, keep: 0 },
+    relics: { on: true, keep: 0, crackToo: false, newest: true, vaulted: true, needed: false },
     gear: { on: true, sellAs: "setsFirst" },
     resources: { ...defaultSparesRules().resources, on: true },
     priority: "trades",
@@ -312,11 +325,13 @@ test("saved: Sell spares' choices, and the old switches beside them for an older
   assert.deepEqual(sparesSettingsOf(saved), s.market.spares, "read back as saved");
 });
 
-// The player's own dev data (public/dev-*.json, from `npm run dev-bundle` and `npm run dev-data`):
-// no counts, since an account moves on; only that the plan runs and says why for every line.
-const own = (f: string) => new URL(`../public/${f}`, import.meta.url);
-const OWN = ["dev-bundle.json", "dev-recipe-data.json", "dev-market-items.json"];
-test("on the player's own dev data: every target names its rule and a positive count", { skip: !OWN.every((f) => existsSync(own(f))) && "public/dev-*.json isn't here: run `npm run dev-bundle` and `npm run dev-data`" }, () => {
+// The player's own dev data (public/dev-*.json, from `npm run dev-bundle` and `npm run dev-data`)
+// when it is there, else the demo's files: no counts, since an account moves on; only that the plan
+// runs and says why for every line. The name says which of the two it read; the three files come
+// from one folder, so a half-made set in `public/` is not mixed with the demo's.
+const ownSource = ["dev-bundle.json", "dev-recipe-data.json", "dev-market-items.json"].every((f) => catalogFile(f).source === "public/") ? "public/" : "demo/";
+const own = (f: string) => new URL(`../${ownSource}${f}`, import.meta.url);
+test(`on the dev data (${ownSource}dev-*.json): every target names its rule and a positive count`, () => {
   const m = buildModel(read(own("dev-bundle.json")) as Bundle, undefined, null, null, null, read(own("dev-recipe-data.json")));
   const index = indexItems(read(own("dev-market-items.json")));
   for (const r of [defaultSparesRules(), rules((x) => ((x.arcanes.which = "any"), (x.mods.dailyOnly = false), (x.prime.sellAs = "parts")))]) {

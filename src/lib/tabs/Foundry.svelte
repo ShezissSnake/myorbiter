@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { DAILY_PRICE } from "../core/dailyPrice";
   import { whileShown, whileShownEvery } from "../pane.svelte";
   import Count from "../ui/Count.svelte";
   // Every warframe, weapon, companion and archwing as a card: its artwork, each part as a chip
@@ -10,10 +11,13 @@
   import { collection, GROUPS, type CollectionItem, type Group } from "../core/collection";
   import { details } from "../details.svelte";
   import { foundryBuilds } from "../core/foundry";
+  import { readyTag, type TagForm } from "../core/buildPlan";
   import { describe } from "../core/describe";
   import { until } from "../core/traders";
   import Thumb from "../ui/Thumb.svelte";
   import PageHead from "../ui/PageHead.svelte";
+  import { nextStep } from "../nextStep.svelte";
+  import EmptyNote from "../ui/EmptyNote.svelte";
   import HelpMark from "../ui/HelpMark.svelte";
   import Stat from "../ui/Stat.svelte";
   import Seg from "../ui/Seg.svelte";
@@ -30,6 +34,8 @@
   import Kind from "../ui/Kind.svelte";
 
   let { model, settings = $bindable() }: { model: Model; settings: Settings } = $props();
+  /** Why no part counts as held, and the one step: no figures or parts missing from an empty collection (core/emptyWhy.ts); null once an inventory was read. */
+  const why = $derived(nextStep.why("foundry", model));
 
   const all = $derived(collection(model));
 
@@ -80,7 +86,7 @@
     // Not mastered first, then what you own, then the most parts in hand.
     { key: "close", label: "Closest to done", value: (c) => (pieces(c) ? `${pieces(c) - missing(c)}/${pieces(c)} parts` : null), sortValue: (c) => (c.mastered ? -1 : (c.owned ? 2 : 0) + have(c)), align: "right", muted: true, title: "Parts in hand or building. Sorted: not mastered first, then what you own, then the most parts in hand" },
     { key: "points", label: "Mastery", value: (c) => c.points, sortValue: (c) => (c.mastered ? -1 : c.points), align: "right", cell: pointsCell, title: "The mastery points it gives. Sorted: not mastered first" },
-    { key: "price", label: "Set price", value: (c) => (c.setPrice == null ? null : Math.round(c.setPrice)), align: "right", cell: priceCell, title: "What its set sold for lately on warframe.market" },
+    { key: "price", label: "Set price", value: (c) => (c.setPrice == null ? null : Math.round(c.setPrice)), align: "right", cell: priceCell, title: `Its set's price. ${DAILY_PRICE}` },
     { key: "mr", label: "MR", value: (c) => c.masteryReq || null, align: "right", muted: true, minor: true, title: "The Mastery Rank it needs" },
     { key: "state", label: "", value: () => null, cell: stateCell, sortable: false },
   ];
@@ -88,11 +94,14 @@
   // rings names what to build and level in the one picked.
   const mastered = $derived(all.filter((c) => c.mastered).length);
   const ownedOnly = $derived(all.filter((c) => c.owned && !c.mastered).length);
+  /** Of those, builds to gild before levelling gives their mastery. */
+  const toGild = $derived(all.filter((c) => c.step === "gild").length);
   // Only what would still give mastery: a part set for something mastered is just spares.
-  // Can build now means everything in hand: parts with resources still to farm count apart.
-  const canBuild = (c: CollectionItem) => c.buildable && !c.mastered && (c.tier == null || c.tier === "now");
-  const buildable = $derived(all.filter(canBuild).length);
-  const partsReady = $derived(all.filter((c) => c.buildable && !c.mastered && c.tier != null && c.tier !== "now").length);
+  // Can build now means everything in hand, resources too: parts with resources still to farm, or
+  // with the recipes not read yet (so no resource counted), are named apart.
+  const canBuild = (c: CollectionItem) => c.buildable && !c.mastered;
+  const buildable = $derived(all.filter((c) => canBuild(c) && readyTag(c).tier === "now").length);
+  const partsReady = $derived(all.filter((c) => canBuild(c) && readyTag(c).tier !== "now").length);
   const groupLabel = $derived(GROUPS.find((g) => g.v === group)?.label ?? "");
 
   function toggleFav(u: string) {
@@ -140,16 +149,16 @@
 {#snippet nameCell(c: CollectionItem)}<Named file={c.image} name={c.name}>{#if favs.has(c.unique)}<span class="star" title="On your wishlist">★</span>{/if}</Named>{/snippet}
 {#snippet pointsCell(c: CollectionItem)}<span class="pts" class:dim={c.mastered}><GameIcon name="mastery" size={12} />{c.points.toLocaleString("en")}</span>{/snippet}
 {#snippet priceCell(c: CollectionItem)}{#if c.setPrice != null}<P v={Math.round(c.setPrice)} />{/if}{/snippet}
-{#snippet stateCell(c: CollectionItem)}
+{#snippet stateCell(c: CollectionItem, form: TagForm = "row")}
   {#if c.mastered}<span class="tag good">✓ Mastered</span>
   {:else if c.step === "level"}<span class="tag mastery" title={c.stepHow}>{c.stepTag}</span>
-  {:else if c.step}<span class="tag ok" title={c.stepHow}>{c.stepTag}</span>
+  {:else if c.step}<span class="tag" class:ok={c.step !== "claim"} title={c.stepHow}>{c.stepTag}</span>
   {:else if c.owned}<span class="tag mastery">Owned · level it</span>
   {:else if c.building}<span class="tag">Building</span>
-  {:else if c.buildable && c.tier === "hard"}<span class="tag bad" title="Every part in hand, but building needs {c.short.join(', ')}: from an open world or an event. Open it for what each part takes">Parts ready · needs {c.short[0]}{c.short.length > 1 ? ` +${c.short.length - 1}` : ""}</span>
-  {:else if c.buildable && c.short.length}<span class="tag warn" title="Every part in hand; still to farm: {c.short.join(', ')}. Open it for what each part takes">Parts ready · farm {c.short[0]}{c.short.length > 1 ? ` +${c.short.length - 1}` : ""}</span>
-  {:else if c.buildable}<span class="tag ok" title="Every part and resource in hand: build it in your foundry">Can build now</span>
-  {:else if c.parts.some((p) => !p.resource)}<span class="tag" title="Parts or blueprints you don't hold yet: open it for where each comes from">{missing(c)} part{missing(c) === 1 ? "" : "s"} missing</span>{/if}
+  {:else if c.buildable}
+    {@const t = readyTag(c, form)}
+    <span class="tag {t.tone}" title={t.title}>{t.label}</span>
+  {:else if !why && c.parts.some((p) => !p.resource)}<span class="tag" title="Parts or blueprints you don't hold yet: open it for where each comes from">{missing(c)} part{missing(c) === 1 ? "" : "s"} missing</span>{/if}
   {#if c.resurgence}<Avail v="resurgence" />{:else if c.vaulted}<Avail v="vaulted" />{/if}
 {/snippet}
 {#snippet card(c: CollectionItem, open: () => void)}
@@ -178,23 +187,24 @@
     </div>
     {/if}
     {#snippet foot()}
-      {@render stateCell(c)}
+      {@render stateCell(c, "card")}
       <span class="grow"></span>
       {#if c.setPrice != null}<P v={Math.round(c.setPrice)} />{:else if !c.mastered}<span class="pts" title="The mastery points it gives"><GameIcon name="mastery" size={12} />{c.points.toLocaleString("en")}</span>{/if}
     {/snippet}
   </ItemCard>
 {/snippet}
 
+<!-- With no inventory read, no figures and no rings: they would count an empty collection as yours. -->
+{#snippet band()}
+  <Stat label="Mastered" note={`Of all ${all.length.toLocaleString("en")}, every category`}><GameIcon name="mastery" size={30} /><Count value={mastered} /><span class="of">/{all.length}</span></Stat>
+  <Stat label="Owned, not mastered" tone="gold" note={toGild ? `Every category · ${toGild} to gild first, level the rest` : "Every category · level these"}><Count value={ownedOnly} /></Stat>
+  <Stat label="Can build now" note={partsReady ? `Every category · ${partsReady} more with every part, resources short or not checked` : "Every category · every part and resource in hand"}><Count value={buildable} /></Stat>
+  <Stat label="Ready to claim" spot={builds.length ? null : "queue"} tone={readyToClaim ? "gold" : "dim"} note={builds.length ? `Of ${builds.length} in your foundry` : "Nothing building"}><Count value={readyToClaim} /></Stat>
+{/snippet}
+{#snippet hero()}<CodexRings {rings} lit={group === "all" ? null : group} onpick={(g) => (group = group === g ? "all" : g)} all={{ onpick: () => (group = "all"), action: "Click to show every category" }} action={(r) => (group === r.group ? "Click to show every category" : `Click to show only ${r.label.toLowerCase()}`)} line={nextLine} />{/snippet}
 <div class="page"><div class="page-inner">
-  <PageHead title="Foundry" help={{ band: "foundry.band", hero: "foundry.codex" }} brief="Everything you can master, part by part." blurb="Everything you can master, with the parts you hold (gold: in hand). Click one for its stats, drops and prices.">
-    {#snippet band()}
-      <Stat label="Mastered" note={`Of all ${all.length.toLocaleString("en")}, every category`}><GameIcon name="mastery" size={30} /><Count value={mastered} /><span class="of">/{all.length}</span></Stat>
-      <Stat label="Owned, not mastered" tone="gold" note="Every category · level these"><Count value={ownedOnly} /></Stat>
-      <Stat label="Can build now" note={partsReady ? `Every category · ${partsReady} more with resources to farm` : "Every category · every part and resource in hand"}><Count value={buildable} /></Stat>
-      <Stat label="Ready to claim" spot={builds.length ? null : "queue"} tone={readyToClaim ? "gold" : "dim"} note={builds.length ? `Of ${builds.length} in your foundry` : "Nothing building"}><Count value={readyToClaim} /></Stat>
-    {/snippet}
-    {#snippet hero()}<CodexRings {rings} lit={group === "all" ? null : group} onpick={(g) => (group = group === g ? "all" : g)} all={{ onpick: () => (group = "all"), action: "Click to show every category" }} action={(r) => (group === r.group ? "Click to show every category" : `Click to show only ${r.label.toLowerCase()}`)} line={nextLine} />{/snippet}
-  </PageHead>
+  <PageHead title="Foundry" help={{ band: "foundry.band", hero: "foundry.codex" }} brief="Everything you can master, part by part." blurb="Everything you can master, with the parts you hold (gold: in hand). Click one for its stats, drops and prices." band={why ? undefined : band} hero={why ? undefined : hero} />
+  {#if why}<EmptyNote {why} />{/if}
 
   {#if builds.length}
     <!-- The foundry itself: what's building and what's ready to claim, soonest first. -->
@@ -224,7 +234,7 @@
     <HelpMark part="foundry.filters" />
   {/snippet}
 
-  <Browse {filters} id="foundry" rows={shown} {columns} key={(c) => c.unique} bind:sort {card} title={(c) => c.name} onopen={(c) => details.open(c.unique)} min="19rem" clear={filtered ? clear : null} empty="Nothing here." />
+  <Browse {filters} id="foundry" heading="Foundry" rows={shown} {columns} key={(c) => c.unique} bind:sort {card} title={(c) => c.name} onopen={(c) => details.open(c.unique)} min="19rem" clear={filtered ? clear : null} empty="Nothing here." />
 </div></div>
 
 <style>

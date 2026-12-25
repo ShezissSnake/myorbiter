@@ -14,12 +14,15 @@ mod fissures;
 mod noxsframe;
 mod recipes;
 mod relicdata;
+mod tablecache;
 mod updates;
 mod rendering;
 mod timing;
 mod datamove;
+mod settings;
 
-use myorbiter_data::ee_log::{find_ee_log, LogFollower, MissionState};
+use settings::saved_data_dir;
+use myorbiter_data::ee_log::{find_ee_log_passing_over, LogFollower, MissionState};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
@@ -27,7 +30,10 @@ use std::time::{Duration, Instant, UNIX_EPOCH};
 use tauri::{Emitter, Manager};
 
 const WORLDSTATE: &str = "https://api.warframestat.us/pc";
-/// MyOrbiter's home: named in every User-Agent, so the sites it reads know where to find out more.
+/// MyOrbiter's home: named in `user_agent()`, so the sites it reads know where to find out more
+/// (Nox's Frame is told MyOrbiter's name its own way, noxsframe.rs; a new install's first read of
+/// a channel's file, and a following install's read of the more stable channels' files, go under
+/// the updater's name, updates.rs `first_read`).
 pub(crate) const REPO_URL: &str = "https://github.com/ShezissSnake/myorbiter";
 
 /// The version this build carries, set once at start from Tauri's package info. A release build
@@ -43,8 +49,12 @@ pub(crate) fn version() -> &'static str {
     VERSION.get().map_or(env!("CARGO_PKG_VERSION"), String::as_str)
 }
 
-/// Who's asking, and where to find out more: `MyOrbiter/<version> (+<REPO_URL>)`, on every
-/// request MyOrbiter makes (warframe.market's rules ask for exactly this).
+/// Who's asking, and where to find out more: `MyOrbiter/<version> (+<REPO_URL>)`, on MyOrbiter's
+/// requests (warframe.market's rules ask for exactly this). Nox's Frame's carry MyOrbiter's name
+/// in a form of its own (noxsframe.rs); the one request under another program's name is a new
+/// install's first read of a channel's file, or a following install's read of a more stable
+/// channel's, under the updater's, so that an update check sends no MyOrbiter version
+/// (updates.rs, `first_read`).
 pub(crate) fn user_agent() -> String {
     user_agent_for(version())
 }
@@ -132,10 +142,57 @@ fn default_data_dir() -> Option<String> {
 #[tauri::command]
 async fn load_collection(dir: Option<String>) -> Result<myorbiter_data::Collection, String> {
     let dir = data_dir(dir)?;
-    tauri::async_runtime::spawn_blocking(move || myorbiter_data::load_collection(&dir))
-        .await
-        .map_err(|e| e.to_string())?
-        .map_err(|e| e.to_string())
+    tauri::async_runtime::spawn_blocking(move || {
+        let read = myorbiter_data::load_collection_with(&dir, relics_fallback().as_deref());
+        log_pickup(&read);
+        read
+    })
+    .await
+    .map_err(|e| e.to_string())?
+    .map_err(|e| e.to_string())
+}
+
+/// MyOrbiter's relic tables as it hands them to TennoScope (bridge.rs): what the relic pages read
+/// whenever they are there, before any relic table of TennoScope's own (an old fixed list).
+fn relics_fallback() -> Option<PathBuf> {
+    bridge::runtime_dir().map(|d| d.join(bridge::RELICS_FILE))
+}
+
+/// The last pick-up's line, so the log has one per change, not one per reload of the same read.
+static LAST_PICKUP: Mutex<String> = Mutex::new(String::new());
+
+/// What a pick-up of TennoScope's data took in, or why it took nothing, in MyOrbiter's log.
+fn log_pickup(read: &Result<myorbiter_data::Collection, myorbiter_data::DataError>) {
+    let (warn, line) = pickup_line(read);
+    let mut last = LAST_PICKUP.lock().unwrap_or_else(|e| e.into_inner());
+    if *last == line {
+        return;
+    }
+    if warn {
+        log::warn!(target: "myorbiter::inventory", "{line}");
+    } else {
+        log::info!(target: "myorbiter::inventory", "{line}");
+    }
+    *last = line;
+}
+
+/// The line `log_pickup` writes, and whether it's a warning: a file that isn't there yet is a
+/// start that hasn't got that far; a file that can't be read is something wrong.
+fn pickup_line(read: &Result<myorbiter_data::Collection, myorbiter_data::DataError>) -> (bool, String) {
+    use myorbiter_data::DataError as E;
+    match read {
+        Ok(c) if c.inventory.is_empty() && c.observed_at.is_none() => (false, "TennoScope's data is there, with no inventory read yet".into()),
+        Ok(c) => (
+            false,
+            format!(
+                "picked up TennoScope's inventory: {} entries, read {}",
+                c.inventory.len(),
+                c.observed_at.map_or_else(|| "at an unknown time".to_string(), |t| applog::stamp(t.max(0) as u64))
+            ),
+        ),
+        Err(e @ (E::MissingDir(_) | E::MissingFile(_))) => (false, format!("no inventory picked up: {e}")),
+        Err(e) => (true, format!("no inventory picked up: {e}")),
+    }
 }
 
 /// The slimmed item catalog and relic table (about 6 MB of JSON, from ~80 MB of files), which the
@@ -143,7 +200,7 @@ async fn load_collection(dir: Option<String>) -> Result<myorbiter_data::Collecti
 #[tauri::command]
 async fn load_catalogs(dir: Option<String>) -> Result<myorbiter_data::Catalogs, String> {
     let dir = data_dir(dir)?;
-    tauri::async_runtime::spawn_blocking(move || myorbiter_data::load_catalogs(&dir))
+    tauri::async_runtime::spawn_blocking(move || myorbiter_data::load_catalogs_with(&dir, relics_fallback().as_deref()))
         .await
         .map_err(|e| e.to_string())?
         .map_err(|e| e.to_string())
@@ -167,22 +224,179 @@ fn data_stamp(dir: Option<String>) -> Result<u64, String> {
         .max(stamp("tennoscope.sqlite3-wal"))
         .max(stamp("collection-prices.json"))
         .max(stamp("catalog/catalog-generation.json"))
-        .max(stamp("catalog/relic-generation.json")))
+        .max(stamp("catalog/relic-generation.json"))
+        // MyOrbiter's own relic tables, read before TennoScope's (`relics_fallback`): new ones are a change too.
+        .max(relics_fallback().and_then(|f| fs::metadata(f).and_then(|m| m.modified()).ok()).and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map_or(0, |d| d.as_millis() as u64)))
 }
 
 /// One HTTP client for the whole app: connections (and TLS sessions) are kept and reused, and
-/// the system's certificates are loaded once instead of on every request. Honours ALL_PROXY,
-/// HTTPS_PROXY and HTTP_PROXY as they were at startup (ureq doesn't read NO_PROXY); tests, which
-/// only talk to this machine, use none. Only `request` uses it, so no request leaves without the
-/// User-Agent.
+/// the system's certificates are loaded once instead of on every request. Goes the way the
+/// sockets go (`presence::route`: the proxy set in the environment at startup, NO_PROXY unread);
+/// tests, which only talk to this machine, go straight. Only `request` uses it, so no request
+/// leaves without the User-Agent: MyOrbiter's, or, for a new install's first read of a channel's
+/// file or a following install's read of a more stable channel's, the updater's in its place
+/// (updates.rs, `first_read`), so an update check sends no MyOrbiter version.
+///
+/// Redirects are followed only where `REDIRECTS_FOLLOWED` names them: following any other would
+/// send the request (and its User-Agent) to whatever host the answer names. A redirect not
+/// followed comes back as an error with its status (`redirect_policy`), as a 404 would, so no
+/// caller takes its empty body for the answer.
 fn http_agent() -> ureq::Agent {
     static AGENT: OnceLock<ureq::Agent> = OnceLock::new();
-    AGENT.get_or_init(|| ureq::AgentBuilder::new().try_proxy_from_env(!cfg!(test)).build()).clone()
+    AGENT.get_or_init(|| agent_for(&if cfg!(test) { presence::Route::Direct } else { presence::route() })).clone()
 }
 
-/// Every HTTP request MyOrbiter makes starts here, already carrying `user_agent()`.
+/// The agent for `route`: through the HTTP proxy it names, straight, or, for a proxy set that
+/// can't be used, refusing every request before anything is looked up or sent, with the reason.
+/// ureq's own reading of the environment stays off, so the agent and the sockets can't differ.
+fn agent_for(route: &presence::Route) -> ureq::Agent {
+    let mut agent = ureq::AgentBuilder::new().try_proxy_from_env(false).redirects(0);
+    match route {
+        presence::Route::Direct => {}
+        presence::Route::Http { host, port, login } => {
+            let login = login.as_ref().map(|l| format!("{l}@")).unwrap_or_default();
+            // ureq cuts a proxy's address at its first ':', so it can't be given an IPv6 number:
+            // it gets a name in its place, and that number for whatever it looks up, which
+            // through a proxy is only ever the proxy.
+            let number = host.parse::<std::net::Ipv6Addr>().ok().map(|ip| std::net::SocketAddr::from((ip, *port)));
+            if let Some(at) = number {
+                agent = agent.resolver(move |_: &str| Ok(vec![at]));
+            }
+            let host = if number.is_some() { "ipv6-proxy" } else { host.as_str() };
+            match ureq::Proxy::new(format!("http://{login}{host}:{port}")) {
+                Ok(proxy) => agent = agent.proxy(proxy),
+                // `route_from` only gives addresses ureq reads; never straight all the same.
+                Err(_) => agent = agent.middleware(refuse("the proxy set couldn't be read, so MyOrbiter sends nothing except its update check".into())),
+            }
+        }
+        presence::Route::Unusable(why) => agent = agent.middleware(refuse(why.clone())),
+    }
+    agent.middleware(redirect_policy(REDIRECTS_FOLLOWED)).build()
+}
+
+/// A middleware that sends none of the agent's requests: each fails at once with `why`.
+fn refuse(why: String) -> impl Fn(ureq::Request, ureq::MiddlewareNext) -> Result<ureq::Response, ureq::Error> + Send + Sync + 'static {
+    move |_: ureq::Request, _: ureq::MiddlewareNext| Err(std::io::Error::other(why.clone()).into())
+}
+
+/// Why MyOrbiter sends nothing except its update check, when a proxy set in the environment
+/// can't be used (`presence::route`); none when no proxy is set or it can be used. For the page,
+/// which says it where it says a service can't be reached.
+#[tauri::command]
+fn proxy_problem() -> Option<String> {
+    presence::route().stop_reason().map(str::to_string)
+}
+
+/// Behind a proxy set that MyOrbiter can't use (`proxy_problem`), the variable whose proxy the
+/// update check itself goes through (`presence::update_check_proxy`), so the page can say a channel
+/// picked by hand is still looked for; none when the check would go straight or fail, or when
+/// MyOrbiter can use the proxy set. A variable's name, never its address.
+#[tauri::command]
+fn proxy_update_check() -> Option<&'static str> {
+    presence::update_check_proxy()
+}
+
+/// The redirects MyOrbiter follows, each from one address to one other and nothing wider (https,
+/// that host, its default port). cdn.warframestat.us answers a picture with a 301 to WFCD's
+/// repository on raw.githubusercontent.com (seen in November 2026), which `images.rs` asks first
+/// anyway: refused, a picture neither has would count as a failure rather than as missing, and be
+/// asked for again every time it is shown instead of once a day.
+const REDIRECTS_FOLLOWED: &[(&str, &str)] = &[("https://cdn.warframestat.us/", "https://raw.githubusercontent.com/")];
+
+/// The time limit of a followed redirect's request. The first request's own limit can't be read
+/// back from it; the one caller a followed redirect serves (`images.rs`) allows this.
+const REDIRECT_TIMEOUT: Duration = Duration::from_secs(15);
+
+/// Whether a redirect from `url` to `location` is one of `followed`: both addresses start with the
+/// pair's (scheme, host and the slash after it, so no other port, user name or longer host name).
+fn redirect_listed(followed: &[(&str, &str)], url: &str, location: &str) -> bool {
+    let starts = |s: &str, p: &str| s.get(..p.len()).is_some_and(|h| h.eq_ignore_ascii_case(p));
+    followed.iter().any(|(from, to)| starts(url, from) && starts(location, to))
+}
+
+/// A redirect (3xx) the agent doesn't follow, as an error; one `followed` names, for a GET, asked
+/// once more at its new address through `request` (so a second redirect gets the same treatment),
+/// with the first request's headers but its Authorization and Cookie. The log names the hosts
+/// only: a Discord webhook's address is a secret.
+fn redirect_policy(followed: &'static [(&'static str, &'static str)]) -> impl Fn(ureq::Request, ureq::MiddlewareNext) -> Result<ureq::Response, ureq::Error> + Send + Sync + 'static {
+    move |req: ureq::Request, next: ureq::MiddlewareNext| {
+        let first = req.clone();
+        let resp = next.handle(req)?;
+        let code = resp.status();
+        if !(300..400).contains(&code) {
+            return Ok(resp);
+        }
+        let from = host_of(resp.get_url()).to_string();
+        let location = resp.header("location").unwrap_or("").to_string();
+        let to = Some(host_of(&location)).filter(|h| !h.is_empty()).unwrap_or(&from).to_string();
+        if first.method() == "GET" && redirect_listed(followed, resp.get_url(), &location) {
+            log::debug!(target: "myorbiter::http", "{from} answered {code}, a redirect to {to}: followed");
+            let mut hop = request("GET", &location).timeout(REDIRECT_TIMEOUT);
+            for name in first.header_names() {
+                if name.eq_ignore_ascii_case("authorization") || name.eq_ignore_ascii_case("cookie") {
+                    continue;
+                }
+                if let Some(value) = first.header(&name) {
+                    hop = hop.set(&header_case(&name), value);
+                }
+            }
+            return hop.call();
+        }
+        log::warn!(target: "myorbiter::http", "{from} answered {code}, a redirect to {to}: not followed");
+        Err(ureq::Error::Status(code, resp))
+    }
+}
+
+/// A header name as `request` writes it, each word capitalised (User-Agent): ureq gives names back
+/// lowercased, and `set` replaces a header only under the same case, so the User-Agent copied
+/// onto a followed redirect's request would otherwise go out twice.
+fn header_case(name: &str) -> String {
+    let word = |w: &str| {
+        let mut c = w.chars();
+        c.next().map_or(String::new(), |f| f.to_ascii_uppercase().to_string() + &c.as_str().to_ascii_lowercase())
+    };
+    name.split('-').map(word).collect::<Vec<_>>().join("-")
+}
+
+/// The host (and port) of an absolute address; "" for a relative one.
+fn host_of(url: &str) -> &str {
+    let Some((_, rest)) = url.split_once("://") else { return "" };
+    let end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+    let authority = &rest[..end];
+    // Never the user name or password an address might carry.
+    authority.rsplit_once('@').map_or(authority, |(_, h)| h)
+}
+
+/// Every HTTP request MyOrbiter makes starts here, already carrying `user_agent()`. One caller
+/// sets the updater's in its place: a first read of a channel's file, a new install's or a
+/// following install's (updates.rs, `first_read`), so that an update check sends no MyOrbiter
+/// version.
 pub(crate) fn request(method: &str, url: &str) -> ureq::Request {
     http_agent().request(method, url).set("User-Agent", &user_agent())
+}
+
+/// The most of one answer's body MyOrbiter reads as JSON (warframe.market's item and riven lists,
+/// the worldstate, the drop tables, WFCD's tables, the recipe export): the largest real one is a
+/// few megabytes. More is a service gone wrong, or something answering in its place.
+pub(crate) const MAX_BODY: u64 = 64 * 1024 * 1024;
+
+/// An answer's body, read whole up to `MAX_BODY` (ureq's `into_json` reads with no limit). More is
+/// an error of kind `FileTooLarge`, never a body cut short and read as if whole; any other error
+/// is the connection's.
+pub(crate) fn read_body(body: impl std::io::Read) -> std::io::Result<Vec<u8>> {
+    use std::io::Read;
+    let mut bytes = Vec::new();
+    body.take(MAX_BODY + 1).read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > MAX_BODY {
+        return Err(std::io::Error::new(std::io::ErrorKind::FileTooLarge, format!("the answer is larger than {} MiB", MAX_BODY >> 20)));
+    }
+    Ok(bytes)
+}
+
+/// An answer's body as JSON, read up to `MAX_BODY`.
+pub(crate) fn json_reply(resp: ureq::Response) -> Result<Value, String> {
+    let bytes = read_body(resp.into_reader()).map_err(|e| e.to_string())?;
+    serde_json::from_slice(&bytes).map_err(|e| e.to_string())
 }
 
 /// Writes `bytes` to a temp file beside `path`, flushes it to disk and renames it into place, so
@@ -242,6 +456,8 @@ pub(crate) fn rename_replacing(from: &Path, to: &Path) -> std::io::Result<()> {
 enum Unavailable {
     /// The API answered, just not with this part.
     Refused,
+    /// The API answered "too many requests" (429).
+    Limited,
     /// No answer at all (offline, DNS, timeout).
     Unreachable,
 }
@@ -249,12 +465,17 @@ enum Unavailable {
 /// One part of the worldstate ("fissures"), or all of it (an empty path).
 fn get_json(path: &str) -> Result<Value, Unavailable> {
     let url = if path.is_empty() { WORLDSTATE.to_string() } else { format!("{WORLDSTATE}/{path}") };
-    match request("GET", &url)
+    get_json_at(&url)
+}
+
+fn get_json_at(url: &str) -> Result<Value, Unavailable> {
+    match request("GET", url)
         .query("language", "en")
         .timeout(Duration::from_secs(10))
         .call()
     {
-        Ok(resp) => resp.into_json::<Value>().map_err(|_| Unavailable::Refused),
+        Ok(resp) => json_reply(resp).map_err(|_| Unavailable::Refused),
+        Err(ureq::Error::Status(429, _)) => Err(Unavailable::Limited),
         Err(ureq::Error::Status(..)) => Err(Unavailable::Refused),
         Err(ureq::Error::Transport(_)) => Err(Unavailable::Unreachable),
     }
@@ -267,17 +488,31 @@ const WORLDSTATE_PARTS: &[&str] = &[
     "calendar", "descendia",
 ];
 
+/// After this many parts refused in a row, the rest of a read's parts aren't asked for: a service
+/// answering every address with an error would only be asked 21 times more.
+const REFUSED_IN_A_ROW: usize = 3;
+
 /// Each worldstate part asked for on its own, `null` where it isn't given. Once the API can't be
 /// reached at all (or `reachable` is false: the whole worldstate couldn't be), the other parts
-/// won't fare better: they aren't asked, rather than waiting out a timeout for each of them.
+/// won't fare better: they aren't asked, rather than waiting out a timeout for each of them. The
+/// same once it answers "too many requests" (429), and once `REFUSED_IN_A_ROW` parts in a row are
+/// refused; one refused part (a 404) says nothing about the others.
 fn each_part(mut get: impl FnMut(&str) -> Result<Value, Unavailable>, mut reachable: bool) -> serde_json::Map<String, Value> {
     let mut out = serde_json::Map::new();
+    let mut refused = 0;
     for part in WORLDSTATE_PARTS {
         let value = if reachable {
             match get(part) {
-                Ok(v) => Some(v),
-                Err(Unavailable::Refused) => None,
-                Err(Unavailable::Unreachable) => {
+                Ok(v) => {
+                    refused = 0;
+                    Some(v)
+                }
+                Err(Unavailable::Refused) => {
+                    refused += 1;
+                    reachable = refused < REFUSED_IN_A_ROW;
+                    None
+                }
+                Err(Unavailable::Limited | Unavailable::Unreachable) => {
                     reachable = false;
                     None
                 }
@@ -290,45 +525,66 @@ fn each_part(mut get: impl FnMut(&str) -> Result<Value, Unavailable>, mut reacha
     out
 }
 
+/// The worldstate's parts as `get` gives them: the whole worldstate in one request (the same parts
+/// as asking for each), one part at a time only if that answer can't be used (`each_part`), and
+/// not at all after "too many requests" or no answer.
+fn read_world(mut get: impl FnMut(&str) -> Result<Value, Unavailable>) -> serde_json::Map<String, Value> {
+    let mut out = serde_json::Map::new();
+    let whole = get("");
+    if let Ok(Value::Object(all)) = &whole {
+        for part in WORLDSTATE_PARTS {
+            out.insert((*part).to_string(), all.get(*part).cloned().unwrap_or(Value::Null));
+        }
+    }
+    if out.is_empty() {
+        out = each_part(get, !matches!(whole, Err(Unavailable::Unreachable | Unavailable::Limited)));
+    }
+    out
+}
+
+/// api.warframestat.us down or behind the game: what it couldn't give, from the game's own file,
+/// which `read` asks for. Only a part of `FROM_GAME` missing is a reason to ask; `ALONG` is filled
+/// from the file once it's there, and only where the API gave nothing (an empty list from it is
+/// "none now": no events, no invasions).
+fn fill_from_game(out: &mut serde_json::Map<String, Value>, read: impl FnOnce() -> Option<serde_json::Map<String, Value>>) {
+    const FROM_GAME: [&str; 10] = ["fissures", "voidTrader", "vaultTrader", "earthCycle", "cetusCycle", "vallisCycle", "cambionCycle", "sortie", "archonHunt", "syndicateMissions"];
+    const ALONG: [&str; 5] = ["invasions", "dailyDeals", "nightwave", "duviriCycle", "events"];
+    let missing = |out: &serde_json::Map<String, Value>, k: &str| match out.get(k) {
+        None | Some(Value::Null) => true,
+        Some(Value::Array(a)) => a.is_empty(),
+        _ => false,
+    };
+    if !FROM_GAME.iter().any(|k| missing(out, k)) {
+        return;
+    }
+    let no_fissures = missing(out, "fissures");
+    let Some(game) = read() else { return };
+    for k in FROM_GAME {
+        if missing(out, k) {
+            if let Some(v) = game.get(k) {
+                out.insert(k.into(), v.clone());
+            }
+        }
+    }
+    for k in ALONG {
+        if out.get(k).is_none_or(Value::is_null) {
+            if let Some(v) = game.get(k) {
+                out.insert(k.into(), v.clone());
+            }
+        }
+    }
+    // Said on Home only when the API gave no fissures at all, not for one part it refused.
+    out.insert("fromGame".into(), Value::Bool(no_fissures));
+}
+
 /// Active void fissures and Varzia's Prime Resurgence stock. Failures come back as `null` per
 /// field so the rest of the app keeps working offline.
 #[tauri::command]
 async fn worldstate(app: tauri::AppHandle) -> Value {
     let dir = app.path().app_config_dir().ok();
     tauri::async_runtime::spawn_blocking(move || {
-        let mut out = serde_json::Map::new();
-        // The whole worldstate in one request (the same parts as asking for each); one at a time
-        // only if that's refused.
-        let whole = get_json("");
-        if let Ok(Value::Object(all)) = &whole {
-            for part in WORLDSTATE_PARTS {
-                out.insert((*part).to_string(), all.get(*part).cloned().unwrap_or(Value::Null));
-            }
-        }
-        if out.is_empty() {
-            out = each_part(get_json, !matches!(whole, Err(Unavailable::Unreachable)));
-        }
-        // api.warframestat.us down or behind the game: what it couldn't give, from the game's own file.
-        const FROM_GAME: [&str; 10] = ["fissures", "voidTrader", "vaultTrader", "earthCycle", "cetusCycle", "vallisCycle", "cambionCycle", "sortie", "archonHunt", "syndicateMissions"];
-        let missing = |out: &serde_json::Map<String, Value>, k: &str| match out.get(k) {
-            None | Some(Value::Null) => true,
-            Some(Value::Array(a)) => a.is_empty(),
-            _ => false,
-        };
-        if FROM_GAME.iter().any(|k| missing(&out, k)) {
-            let no_fissures = missing(&out, "fissures");
-            if let Some(game) = dir.as_deref().and_then(|d| fissures::from_game(d).ok()) {
-                for k in FROM_GAME {
-                    if missing(&out, k) {
-                        if let Some(v) = game.get(k) {
-                            out.insert(k.into(), v.clone());
-                        }
-                    }
-                }
-                // Said on Home only when the API gave no fissures at all, not for one part it refused.
-                out.insert("fromGame".into(), Value::Bool(no_fissures));
-            }
-        }
+        let mut out = read_world(get_json);
+        fill_from_game(&mut out, || dir.as_deref().and_then(|d| fissures::from_game(d).ok()));
         Value::Object(out)
     })
     .await
@@ -345,10 +601,12 @@ async fn relic_data(app: tauri::AppHandle, force: Option<bool>) -> Result<Value,
             log::warn!(target: "myorbiter::relics", "drop tables couldn't be read: {e}");
             e
         })?;
-        // TennoScope's reward reader goes by these too (see bridge.rs, RELICS_FILE).
+        // TennoScope's reward reader goes by these too (see bridge.rs, RELICS_FILE): written when
+        // they changed, since its time makes the page read the collection again.
         if let Some(rt) = bridge::runtime_dir() {
-            match bridge::write_relics_in(&rt, &data) {
-                Ok(()) => log::info!(target: "myorbiter::relics", "drop tables {} ({} relics) written for TennoScope", data["hash"].as_str().unwrap_or("?"), data["relics"].as_array().map_or(0, Vec::len)),
+            match bridge::write_relics_changed(&rt, &data) {
+                Ok(true) => log::info!(target: "myorbiter::relics", "drop tables {} ({} relics) written for TennoScope", data["hash"].as_str().unwrap_or("?"), data["relics"].as_array().map_or(0, Vec::len)),
+                Ok(false) => {}
                 Err(e) => log::warn!(target: "myorbiter::relics", "writing the drop tables for TennoScope failed: {e}"),
             }
         }
@@ -377,7 +635,7 @@ fn export_file(app: tauri::AppHandle, what: String, text: String, day: Option<St
     // name, or over a file, and a name taken means the next number.
     for n in 1..1000 {
         let path = if n == 1 { dir.join(format!("myorbiter-{what}-{day}.csv")) } else { dir.join(format!("myorbiter-{what}-{day}-{n}.csv")) };
-        match fs::OpenOptions::new().write(true).create_new(true).open(&path) {
+        match create_export(&path) {
             Ok(f) => {
                 write_whole(&path, f, text.as_bytes()).map_err(|e| e.to_string())?;
                 return Ok(path.display().to_string());
@@ -387,6 +645,19 @@ fn export_file(app: tauri::AppHandle, what: String, text: String, day: Option<St
         }
     }
     Err("too many exports of that name today".into())
+}
+
+/// A new export file at `path`, never one already there. Only the player can read it (0600 on
+/// Unix), as the log: it names the same trade partners.
+fn create_export(path: &Path) -> std::io::Result<fs::File> {
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    options.open(path)
 }
 
 /// Writes all of `bytes` to `out`, the file just made at `path`, or removes the file: a disk that
@@ -509,7 +780,8 @@ fn discord_address(kept: Option<&str>, declined_one: bool, url: &str) -> Discord
     }
 }
 
-/// The confirmed Discord address's file in the config folder (written by `write_atomic`).
+/// The confirmed Discord address's file in the config folder (written by `write_atomic`, removed
+/// by `discord_forget` when the address field is emptied).
 pub(crate) const DISCORD_FILE: &str = "discord-webhook";
 
 /// The address confirmed before, from MyOrbiter's config folder (`discord-webhook`).
@@ -520,8 +792,9 @@ fn discord_kept(app: &tauri::AppHandle) -> Result<(PathBuf, Option<String>), Str
 }
 
 /// Notifications → Choose → Discord: whether `url` is the address the player confirmed, asking
-/// when it's new. The page calls this while the player is there: when an address is pasted, and
-/// once as MyOrbiter starts for one saved before (`discord_post` never asks). A new address is
+/// when it's new. The page calls this while the player is there (`discordAsk`): when the address
+/// field is left, by Send a test to Discord, and once as MyOrbiter starts for one saved before
+/// (`discord_post` never asks). A new address is
 /// confirmed in a native dialog over MyOrbiter's window (not in the page), which names the webhook
 /// (never its token); a yes keeps it in MyOrbiter's config folder (`discord-webhook`), which the
 /// page can't write, in place of the one before. While a dialog is open, another new address is
@@ -548,7 +821,7 @@ async fn discord_confirm(app: tauri::AppHandle, url: String) -> Result<bool, Str
     let id = url.trim_end_matches('/').rsplit('/').nth(1).unwrap_or("").to_owned();
     let host = url.split('/').nth(2).unwrap_or("discord.com").to_owned();
     let text = format!(
-        "Send MyOrbiter's notifications to Discord webhook {id} on {host}?\n\nMyOrbiter posts the kinds of notification you picked there.{} Say yes only if you pasted this address yourself.",
+        "Send MyOrbiter's notifications to Discord webhook {id} on {host}?\n\nMyOrbiter posts there the kinds of notification ticked under Send these to Discord. Five are ticked to begin with (rivens you watch for, cheap parts and arcanes, fissures you watch for, a private chat opens, something sold), and all of them but the fissures carry other players' names.{} Say yes only if you pasted this address yourself.",
         if kept.as_deref().is_some_and(|k| !k.is_empty()) { " It replaces the webhook MyOrbiter posted to before." } else { "" }
     );
     let ask = app.clone();
@@ -562,14 +835,48 @@ async fn discord_confirm(app: tauri::AppHandle, url: String) -> Result<bool, Str
     .await
     // A dialog that couldn't be shown isn't a no: asked again next time.
     .map_err(|e| format!("couldn't ask about the Discord address: {e}"))?;
+    // The log says what was answered, never which webhook: its id stays in the dialog.
     if yes {
         write_atomic(&file, url.as_bytes(), true).map_err(|e| format!("couldn't keep the Discord address: {e}"))?;
-        log::info!(target: "myorbiter::notify", "Discord webhook {id} confirmed");
+        log::info!(target: "myorbiter::notify", "Discord webhook confirmed");
     } else {
         DISCORD_DECLINED.store(true, Ordering::SeqCst);
-        log::info!(target: "myorbiter::notify", "Discord webhook {id} turned down; no other new one is asked about until MyOrbiter restarts");
+        log::info!(target: "myorbiter::notify", "Discord webhook turned down; no other new one is asked about until MyOrbiter restarts");
     }
     Ok(yes)
+}
+
+/// Removes the confirmed address's file from `dir` when `field` (the address field's value) is
+/// empty; an address still in the field, even one that isn't a webhook, keeps it. A file already
+/// gone counts as removed. Whether a file was removed.
+fn forget_discord_address(dir: &Path, field: &str) -> std::io::Result<bool> {
+    if !field.trim().is_empty() {
+        return Ok(false);
+    }
+    match fs::remove_file(dir.join(DISCORD_FILE)) {
+        Ok(()) => Ok(true),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(e) => Err(e),
+    }
+}
+
+/// Notifications → Choose → Discord, the address field emptied: the confirmed address
+/// (`discord-webhook`, with its token) leaves the config folder. The page passes the field's value
+/// and nothing is removed unless it is empty. Pausing notifications or unticking kinds never calls
+/// this. A turned-down address stays turned down until a restart, as in `discord_confirm`. Off the
+/// main thread, like every command that touches the disk.
+#[tauri::command(async)]
+fn discord_forget(app: tauri::AppHandle, field: String) -> Result<(), String> {
+    let dir = app.path().app_config_dir().map_err(|e| e.to_string())?;
+    match forget_discord_address(&dir, &field) {
+        Ok(true) => log::info!(target: "myorbiter::notify", "Discord address cleared; its file removed"),
+        Ok(false) => {}
+        Err(e) => {
+            log::warn!(target: "myorbiter::notify", "Discord address cleared, but its file couldn't be removed: {e}");
+            return Err(format!("couldn't remove the Discord address: {e}"));
+        }
+    }
+    Ok(())
 }
 
 /// Every Foundry recipe, parts' own blueprints included (see recipes.rs): cached for a week.
@@ -583,37 +890,75 @@ async fn recipe_data(app: tauri::AppHandle) -> Result<Value, String> {
 
 /// Where `find_ee_log` last found the log, and when: it reads Steam's library list and checks
 /// every library, which needn't happen on every 2-second poll.
-static FOUND_LOG: Mutex<Option<(PathBuf, Instant)>> = Mutex::new(None);
+static FOUND_LOG: Mutex<Option<(Option<PathBuf>, Instant)>> = Mutex::new(None);
 const FIND_AGAIN: Duration = Duration::from_secs(60);
 
-fn ee_log_path() -> Option<PathBuf> {
-    let mut found = FOUND_LOG.lock().unwrap_or_else(|e| e.into_inner());
-    if let Some((path, at)) = found.as_ref() {
-        if at.elapsed() < FIND_AGAIN && path.is_file() {
+/// The log found by the last look while it is under `FIND_AGAIN` old and still there, and no log
+/// while a look that found none is under `FIND_AGAIN` old; else what `find` finds now (remembered
+/// from `now`, a miss too).
+fn kept_or_found(found: &mut Option<(Option<PathBuf>, Instant)>, now: Instant, find: impl FnOnce() -> Option<PathBuf>) -> Option<PathBuf> {
+    if let Some((Some(path), at)) = found.as_ref() {
+        if now.saturating_duration_since(*at) < FIND_AGAIN && path.is_file() {
             return Some(path.clone());
         }
     }
-    let path = find_ee_log();
-    let before = found.as_ref().map(|(p, _)| p.clone());
-    // Said once when MyOrbiter starts looking, then whenever it changes.
-    static SAID: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-    if path != before || !SAID.swap(true, std::sync::atomic::Ordering::Relaxed) {
-        match &path {
-            Some(p) => log::info!(target: "myorbiter::ee_log", "found at {}", p.display()),
-            None => log::warn!(target: "myorbiter::ee_log", "not found in any Steam library (set its path in Settings)"),
+    if let Some((None, at)) = found.as_ref() {
+        if now.saturating_duration_since(*at) < FIND_AGAIN {
+            return None;
         }
     }
-    *found = path.clone().map(|p| (p, Instant::now()));
+    let path = find();
+    *found = Some((path.clone(), now));
     path
+}
+
+/// The log to follow: the one set in Settings, else the one found (`search`).
+fn log_to_follow(set: Option<String>, search: impl FnOnce() -> Option<PathBuf>) -> Result<Option<PathBuf>, String> {
+    Ok(ee_log_from(set)?.or_else(search))
+}
+
+fn ee_log_path() -> Option<PathBuf> {
+    let mut found = FOUND_LOG.lock().unwrap_or_else(|e| e.into_inner());
+    let before = found.as_ref().and_then(|(p, _)| p.clone());
+    kept_or_found(&mut found, Instant::now(), || {
+        let (path, passed) = find_ee_log_passing_over();
+        static PASSED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        if let Some(line) = passed_over_line(PASSED.swap(passed, std::sync::atomic::Ordering::Relaxed), passed) {
+            log::warn!(target: "myorbiter::ee_log", "{line}");
+        }
+        // Said once when MyOrbiter starts looking, then whenever it changes.
+        static SAID: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+        if path != before || !SAID.swap(true, std::sync::atomic::Ordering::Relaxed) {
+            match &path {
+                Some(p) => log::info!(target: "myorbiter::ee_log", "found at {}", p.display()),
+                None => log::warn!(target: "myorbiter::ee_log", "not found in any Steam library (set its path in Settings)"),
+            }
+        }
+        path
+    })
+}
+
+/// The line for MyOrbiter's log when a look for the game's log passed over `now` logs another user
+/// on the computer owns (Linux), `before` on the look before: said when it happens, and again only
+/// when the number changes. No path: the found log's is written already.
+fn passed_over_line(before: usize, now: usize) -> Option<String> {
+    (now > 0 && now != before).then(|| format!("passed over {now} EE.log{} in a Steam library: the log file{} to another user than the one MyOrbiter runs as", if now == 1 { "" } else { "s" }, if now == 1 { " belongs" } else { "s belong" }))
 }
 
 /// Warframe's display mode from its EE.cfg, beside the log ("MODE_BORDERLESS", "MODE_FULLSCREEN",
 /// "MODE_WINDOWED"). On Windows an overlay can't draw over exclusive fullscreen, so MyOrbiter says so.
 #[tauri::command(async)]
 fn warframe_window_mode(path: Option<String>) -> Option<String> {
-    let log = ee_log_from(path).ok()?.or_else(ee_log_path)?;
-    let text = fs::read_to_string(log.parent()?.join("EE.cfg")).ok()?;
-    window_mode(&text)
+    window_mode_beside(&log_to_follow(path, ee_log_path).ok()??)
+}
+
+/// The most of an EE.cfg read: the game's settings, a few KB.
+const EE_CFG_MAX: u64 = 1 << 20;
+
+/// The display mode from the EE.cfg beside the log at `log`.
+fn window_mode_beside(log: &Path) -> Option<String> {
+    let bytes = myorbiter_data::read_capped(&log.parent()?.join("EE.cfg"), EE_CFG_MAX).ok()?;
+    window_mode(&String::from_utf8(bytes).ok()?)
 }
 
 fn window_mode(cfg: &str) -> Option<String> {
@@ -629,7 +974,7 @@ fn window_mode(cfg: &str) -> Option<String> {
 async fn mission_state(app: tauri::AppHandle, path: Option<String>) -> Result<Option<MissionState>, String> {
     // The first read of a long session's log can be large; keep it off the async workers.
     tauri::async_runtime::spawn_blocking(move || {
-        let Some(path) = ee_log_from(path)?.or_else(ee_log_path) else { return Ok(None) };
+        let Some(path) = log_to_follow(path, ee_log_path)? else { return Ok(None) };
         let follower = app.state::<Mutex<LogFollower>>();
         // A panic mid-read leaves the follower at a line boundary at worst; keep going.
         let mut follower = follower.lock().unwrap_or_else(|e| e.into_inner());
@@ -643,13 +988,73 @@ async fn mission_state(app: tauri::AppHandle, path: Option<String>) -> Result<Op
     .map_err(|e| e.to_string())?
 }
 
+/// The newest ten trades of the game session, as the log follower last read them (Settings,
+/// Developer options, Copy recent trades): their log lines with the other player's name as
+/// PLAYER, and the session's start for their keys. Reads nothing new: the mission poll does.
+#[derive(serde::Serialize)]
+struct RecentTrades {
+    session_start: Option<i64>,
+    trades: Vec<myorbiter_data::ee_log::TradeLines>,
+}
+
+// Async: the mission poll holds the follower through a long first read; this waits off the
+// main thread.
+#[tauri::command(async)]
+fn recent_trades(app: tauri::AppHandle) -> RecentTrades {
+    let follower = app.state::<Mutex<LogFollower>>();
+    let follower = follower.lock().unwrap_or_else(|e| e.into_inner());
+    let state = &follower.state;
+    RecentTrades { session_start: state.session_start, trades: state.recent_trades(myorbiter_data::ee_log::TRADE_LINES_KEPT) }
+}
+
+/// What Copy diagnostics says about where MyOrbiter runs (Settings, Developer options): the
+/// system's name, its kernel's version, the architecture, and the game log read with the home
+/// folder written `~`. Nothing else: no host name, no user name, no address.
+#[derive(serde::Serialize)]
+struct DiagnosticsEnv {
+    os: String,
+    kernel: Option<String>,
+    arch: &'static str,
+    log: Option<String>,
+}
+
+#[tauri::command(async)]
+fn diagnostics_env(log: Option<String>) -> DiagnosticsEnv {
+    DiagnosticsEnv {
+        os: timing::os_name(),
+        kernel: kernel_version(),
+        arch: std::env::consts::ARCH,
+        log: log.map(|p| applog::path_for_diagnostics(&p)),
+    }
+}
+
+/// The kernel's release (`6.17.4-arch1-1`), from `/proc/sys/kernel/osrelease`: only that file,
+/// which holds no host name, cut to letters, digits and a little punctuation. None elsewhere.
+fn kernel_version() -> Option<String> {
+    #[cfg(target_os = "linux")]
+    {
+        let raw = std::fs::read_to_string("/proc/sys/kernel/osrelease").ok()?;
+        return kernel_word(&raw);
+    }
+    #[allow(unreachable_code)]
+    None
+}
+
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+fn kernel_word(raw: &str) -> Option<String> {
+    let clean: String = raw.trim().chars().filter(|c| c.is_ascii_alphanumeric() || ".-_+".contains(*c)).take(64).collect();
+    (!clean.is_empty()).then_some(clean)
+}
+
 /// Every relic reward screen TennoScope has read, from its own log files (the current one and
-/// the ones it rotated out), oldest first: the history behind Stats' relic runs.
+/// the ones it rotated out), oldest first: the history behind Stats' relic runs. With `since`, the
+/// key of the page's last pass: nothing is read, and no screens come back, when no log file's
+/// size or time changed since.
 #[tauri::command]
-async fn reward_screens(dir: Option<String>) -> Result<Vec<myorbiter_data::reward_log::LoggedScreen>, String> {
+async fn reward_screens(dir: Option<String>, since: Option<String>) -> Result<myorbiter_data::reward_log::LoggedScreens, String> {
     let dir = data_dir(dir)?;
     tauri::async_runtime::spawn_blocking(move || {
-        myorbiter_data::reward_log::read_reward_logs(&myorbiter_data::reward_log::reward_log_dirs(&dir))
+        myorbiter_data::reward_log::reward_logs_since(&myorbiter_data::reward_log::reward_log_dirs(&dir), since.as_deref())
     })
     .await
     .map_err(|e| e.to_string())
@@ -714,12 +1119,21 @@ async fn market_use_token(app: tauri::AppHandle, token: String) -> Result<market
 
 #[tauri::command]
 async fn market_sign_out(app: tauri::AppHandle) -> Result<(), String> {
+    // Clearing the keyring entry waits on D-Bus. An error is the words the page shows: the sign-in
+    // is still where the next start finds it, so the app stays signed in (`TokenStore::clear`).
+    let client = app.clone();
+    let (out, linked) = tauri::async_runtime::spawn_blocking(move || {
+        let client = client.state::<market::Client>();
+        let out = client.sign_out();
+        (out, client.linked())
+    })
+    .await
+    .map_err(|e| e.to_string())?;
     // Signed out: the status connection signed in with that account goes too.
-    app.state::<presence::Presence>().close();
-    // Clearing the keyring entry waits on D-Bus.
-    tauri::async_runtime::spawn_blocking(move || app.state::<market::Client>().sign_out())
-        .await
-        .map_err(|e| e.to_string())
+    if !linked {
+        app.state::<presence::Presence>().close();
+    }
+    out
 }
 
 #[tauri::command]
@@ -878,71 +1292,23 @@ async fn market_give_rep(app: tauri::AppHandle, name: String, text: String) -> R
 }
 
 #[tauri::command]
-async fn market_create(app: tauri::AppHandle, order: market::NewOrder) -> Result<market::Order, String> {
-    blocking(move || app.state::<market::Client>().create(&order)).await
+async fn market_create(app: tauri::AppHandle, order: market::NewOrder, on: String) -> Result<market::Order, String> {
+    blocking(move || app.state::<market::Client>().create(&order, &on)).await
 }
 
 #[tauri::command]
-async fn market_update(app: tauri::AppHandle, id: String, change: market::OrderChange) -> Result<(), String> {
-    blocking(move || app.state::<market::Client>().update(&id, &change)).await
+async fn market_update(app: tauri::AppHandle, id: String, change: market::OrderChange, on: String) -> Result<(), String> {
+    blocking(move || app.state::<market::Client>().update(&id, &change, &on)).await
 }
 
 #[tauri::command]
-async fn market_close(app: tauri::AppHandle, id: String, quantity: u32) -> Result<(), String> {
-    blocking(move || app.state::<market::Client>().close(&id, quantity)).await
+async fn market_close(app: tauri::AppHandle, id: String, quantity: u32, on: String) -> Result<(), String> {
+    blocking(move || app.state::<market::Client>().close(&id, quantity, &on)).await
 }
 
 #[tauri::command]
-async fn market_delete(app: tauri::AppHandle, id: String) -> Result<(), String> {
-    blocking(move || app.state::<market::Client>().delete(&id)).await
-}
-
-fn settings_path(app: &tauri::AppHandle) -> Result<PathBuf, String> {
-    let dir = app.path().app_config_dir().map_err(|e| e.to_string())?;
-    fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    Ok(dir.join("settings.json"))
-}
-
-/// The settings as saved, and the page token the page sends back with each save (see `SaveGate`).
-#[derive(serde::Serialize)]
-struct LoadedSettings {
-    settings: Value,
-    page: u64,
-}
-
-/// One token per process: the window's page calls this once as it starts (`loadSettings` in
-/// backend.ts, from App.svelte), and each call makes saves with an older token fail. A second
-/// caller would stop the first page saving; tests/settingsToken.test.ts fails if one appears.
-#[tauri::command(async)]
-fn load_settings(app: tauri::AppHandle) -> Result<LoadedSettings, String> {
-    let path = settings_path(&app)?;
-    // Read under the save lock: a save from the page before is either on disk by now or dropped.
-    let mut gate = SETTINGS_GATE.lock().unwrap_or_else(|e| e.into_inner());
-    let page = gate.page_loaded();
-    let settings = read_settings(&path)?;
-    Ok(LoadedSettings { settings, page })
-}
-
-fn read_settings(path: &Path) -> Result<Value, String> {
-    // No file yet: a first run. Any other failure (a file held by an antivirus or a backup, no
-    // permission) is an error, so the page doesn't start from defaults and save them over it.
-    let bytes = match fs::read(path) {
-        Ok(b) => b,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Value::Null),
-        Err(e) => return Err(format!("couldn't read {}: {e}", path.display())),
-    };
-    Ok(match serde_json::from_slice(&bytes) {
-        Ok(v) => v,
-        Err(_) => {
-            // Keep a damaged file (floors, tiers...) instead of letting the defaults overwrite it.
-            // If it can't be moved aside (held by an antivirus or a backup), say so: starting from
-            // the defaults would save them over the only copy.
-            let stamp = std::time::SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
-            let aside = path.with_extension(format!("json.broken-{stamp}"));
-            rename_replacing(path, &aside).map_err(|e| format!("{} is damaged and couldn't be moved aside: {e}", path.display()))?;
-            Value::Null
-        }
-    })
+async fn market_delete(app: tauri::AppHandle, id: String, on: String) -> Result<(), String> {
+    blocking(move || app.state::<market::Client>().delete(&id, &on)).await
 }
 
 #[tauri::command(async)]
@@ -1066,6 +1432,17 @@ async fn notify(app: tauri::AppHandle, summary: String, body: String, id: Option
     tauri::async_runtime::spawn_blocking(move || desktop::sent(&answer, desktop::SEND_WAIT)).await.map_err(|e| e.to_string())?
 }
 
+/// What every way out does before the process ends: closes the status connection (warframe.market
+/// then shows you offline) and the TennoScope MyOrbiter started (never one you started yourself),
+/// and waits for a settings save still being written, which would otherwise be lost.
+pub(crate) fn close_down(app: &tauri::AppHandle) {
+    // Counted from here: the save goes on while TennoScope is being stopped, which can take as long.
+    let until = Instant::now() + settings::WRITE_GRACE;
+    app.state::<presence::Presence>().close();
+    app.state::<companion::Companion>().stop();
+    settings::finish_writing(until);
+}
+
 /// Ctrl+Q, and the window's X once the page has saved: quit, stopping the TennoScope MyOrbiter
 /// started (see `RunEvent::Exit` in `run`).
 #[tauri::command]
@@ -1092,6 +1469,24 @@ struct LogFolders {
 fn log_folders(dir: Option<String>) -> LogFolders {
     let tennoscope = data_dir(dir).ok().and_then(|d| tennoscope_log_dir(&d));
     LogFolders { myorbiter: applog::dir().map(|p| p.display().to_string()), tennoscope: tennoscope.map(|p| p.display().to_string()) }
+}
+
+/// Settings › Developer options: the reward card reads TennoScope kept (newest first, at most
+/// 20) and the folder they are in, under the TennoScope data folder `dir` names (empty: its
+/// default). Read only; TennoScope keeps and removes them.
+#[derive(serde::Serialize)]
+struct KeptCardReads {
+    folder: Option<String>,
+    reads: Vec<myorbiter_data::reward_cards::KeptRead>,
+}
+
+#[tauri::command(async)]
+fn kept_card_reads(dir: Option<String>) -> KeptCardReads {
+    let Ok(data) = data_dir(dir) else {
+        return KeptCardReads { folder: None, reads: Vec::new() };
+    };
+    let folder = myorbiter_data::reward_cards::folder(&data);
+    KeptCardReads { reads: myorbiter_data::reward_cards::newest(&folder, 20), folder: Some(folder.display().to_string()) }
 }
 
 /// The first of TennoScope's log folders under its data folder `data` that exists.
@@ -1129,26 +1524,6 @@ fn log_folder_path(which: LogFolder, myorbiter: Option<PathBuf>, data: impl FnOn
         LogFolder::Myorbiter => myorbiter.ok_or_else(|| "MyOrbiter's log isn't open, so it has no folder to show".to_string()),
         LogFolder::Tennoscope => tennoscope_log_dir(&data()?).ok_or_else(|| "TennoScope hasn't written a log here yet".to_string()),
     }
-}
-
-/// TennoScope's data folder as the saved settings name it (`dataDir`; its default when they name
-/// none), checked as a path the page sent is (`data_dir`). Read only: a damaged settings file is an
-/// error here, not moved aside (`read_settings` does that, once, as the page starts).
-fn saved_data_dir(app: &tauri::AppHandle) -> Result<PathBuf, String> {
-    let path = settings_path(app)?;
-    let bytes = match fs::read(&path) {
-        Ok(b) => Some(b),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
-        Err(e) => return Err(format!("couldn't read {}: {e}", path.display())),
-    };
-    data_dir(settings_data_dir(bytes.as_deref())?)
-}
-
-/// `dataDir` from the saved settings' bytes (none saved: None).
-fn settings_data_dir(bytes: Option<&[u8]>) -> Result<Option<String>, String> {
-    let Some(bytes) = bytes else { return Ok(None) };
-    let settings: Value = serde_json::from_slice(bytes).map_err(|_| "MyOrbiter's saved settings can't be read".to_string())?;
-    Ok(settings.get("dataDir").and_then(Value::as_str).map(str::to_owned))
 }
 
 /// Opens a link in the browser (`link::open`): https links to MyOrbiter's sites only, checked here
@@ -1212,10 +1587,16 @@ fn on_close_requested(window: &tauri::Window, api: &tauri::CloseRequestApi) {
     });
 }
 
-/// The reward cards a patched TennoScope read off the screen, if it wrote any.
+/// The reward cards a patched TennoScope read off the screen, if it wrote any, and why there are
+/// none when that's known (no private folder for the shared files, a card file that can't be read).
 #[tauri::command(async)]
-fn reward_cards() -> Option<bridge::ScreenCards> {
-    bridge::read_cards_in(&bridge::runtime_dir()?)
+fn reward_cards() -> bridge::CardsPoll {
+    static KEPT: Mutex<Option<bridge::CardsKept>> = Mutex::new(None);
+    let Some(dir) = bridge::runtime_dir() else {
+        return bridge::CardsPoll { cards: None, trouble: Some(bridge::NO_PRIVATE_FOLDER.into()) };
+    };
+    let mut kept = KEPT.lock().unwrap_or_else(|e| e.into_inner());
+    bridge::read_cards_kept(&dir, kept.get_or_insert_with(Default::default), bridge::read_cards_in)
 }
 
 /// MyOrbiter's pick for those cards, for TennoScope's overlay to show.
@@ -1276,74 +1657,6 @@ fn write_riven_cycle(cycle: Value) -> Result<(), String> {
 #[tauri::command(async)]
 fn write_overlay_prefs(prefs: Value) -> Result<(), String> {
     bridge::write_overlay_in(&bridge::runtime_dir().ok_or("No private folder for the overlay settings")?, &prefs)
-}
-
-/// Which saves may be written. Each page load (the first, or a reload) gets a new page token from
-/// `load_settings`, and the page numbers its saves from 1 within it. A save from an older page is
-/// dropped: the page loaded since has the settings as they were on disk, and its own saves follow.
-/// Within a page, a save that lost the race to a newer one is dropped instead of overwriting it.
-#[derive(Debug, Default)]
-struct SaveGate {
-    /// The page that loaded last.
-    page: u64,
-    /// The newest save written: (page, number).
-    written: (u64, u64),
-}
-
-impl SaveGate {
-    const fn new() -> Self {
-        SaveGate { page: 0, written: (0, 0) }
-    }
-
-    /// A page loaded the settings: its token.
-    fn page_loaded(&mut self) -> u64 {
-        self.page += 1;
-        self.page
-    }
-
-    /// Whether save `rev` from page `page` may be written: Ok(false) for one that lost the race to
-    /// a newer save of the same page, an error for a page that isn't the one loaded last (a token
-    /// no load handed out, or a page that has since reloaded), so a page still open says so.
-    fn may_write(&self, page: u64, rev: u64) -> Result<bool, String> {
-        if page == 0 {
-            return Err("the settings weren't loaded, so they aren't saved; restart MyOrbiter".into());
-        }
-        if page != self.page {
-            return Err("the settings were loaded again since this page loaded them; restart MyOrbiter to save".into());
-        }
-        Ok(page > self.written.0 || rev >= self.written.1)
-    }
-
-    fn wrote(&mut self, page: u64, rev: u64) {
-        self.written = (page, rev);
-    }
-}
-
-static SETTINGS_GATE: Mutex<SaveGate> = Mutex::new(SaveGate::new());
-
-/// Written whole to a temp file, flushed to disk and renamed (see `write_atomic`), so a crash
-/// never leaves half a settings file. The flush waits on the disk, so not on the main thread.
-/// `page` is the token `load_settings` gave the page; `rev` numbers the page's saves, since async
-/// commands can start out of order.
-#[tauri::command]
-async fn save_settings(app: tauri::AppHandle, settings: Value, page: u64, rev: u64) -> Result<(), String> {
-    tauri::async_runtime::spawn_blocking(move || {
-        let path = settings_path(&app)?;
-        let text = serde_json::to_vec_pretty(&settings).map_err(|e| e.to_string())?;
-        let mut gate = SETTINGS_GATE.lock().unwrap_or_else(|e| e.into_inner());
-        if !gate.may_write(page, rev)? {
-            return Ok(());
-        }
-        // Only you need to read it.
-        write_atomic(&path, &text, true).map_err(|e| {
-            log::error!(target: "myorbiter::settings", "saving settings to {} failed: {e}", path.display());
-            e.to_string()
-        })?;
-        gate.wrote(page, rev);
-        Ok(())
-    })
-    .await
-    .map_err(|e| e.to_string())?
 }
 
 /// The variables MyOrbiter set for its own window at start (see `rendering::apply`),
@@ -1427,11 +1740,7 @@ pub fn run() {
         .manage(presence::Presence::default())
         .manage(feed::Feed::default())
         .manage(updates::Pending::default())
-        .manage({
-            let c = companion::Companion::default();
-            c.adopt();
-            c
-        })
+        .manage(companion::Companion::default())
         .setup(|app| {
             // First, so nothing can go out naming another version.
             set_version(app.package_info().version.to_string());
@@ -1440,6 +1749,13 @@ pub fn run() {
             }
             datamove::log_outcome();
             log::info!(target: "myorbiter::app", "MyOrbiter {} started on {} {}", app.package_info().version, std::env::consts::OS, std::env::consts::ARCH);
+            // After the log is open, so taking over a TennoScope an earlier MyOrbiter left is in it;
+            // before the page's first check could start another.
+            app.state::<companion::Companion>().adopt();
+            // Once a start: every request and connection then fails with these words.
+            if let Some(why) = proxy_problem() {
+                log::warn!(target: "myorbiter::app", "{why}");
+            }
             rendering::started();
             // Ctrl+C in a terminal, logout, `kill`: close the TennoScope MyOrbiter started, then exit
             // (Ctrl+Q and the window's X go through `quit` and RunEvent::Exit below instead).
@@ -1451,8 +1767,7 @@ pub fn run() {
                     std::thread::spawn(move || {
                         if signals.forever().next().is_some() {
                             rendering::stood_up();
-                            handle.state::<presence::Presence>().close();
-                            handle.state::<companion::Companion>().stop();
+                            close_down(&handle);
                             std::process::exit(0);
                         }
                     });
@@ -1474,8 +1789,15 @@ pub fn run() {
                 let _ = handle.emit(MARKET_SEARCH_WAIT, until);
             });
             // The TennoScope this build carries, if it carries one (release builds do).
-            let bundled = app.path().resource_dir().ok().map(|d| d.join(companion::BUNDLED));
+            let bundled = match app.path().resource_dir() {
+                Ok(d) => Some(d.join(companion::BUNDLED)),
+                Err(e) => {
+                    log::warn!(target: "myorbiter::tennoscope", "couldn't get MyOrbiter's resource folder, so the TennoScope inside it isn't looked for: {e}");
+                    None
+                }
+            };
             app.state::<companion::Companion>().set_bundled(bundled);
+            app.state::<companion::Companion>().expect_bundled(companion::carries_copy(cfg!(debug_assertions), std::env::consts::OS, tauri::utils::platform::bundle_type().is_some()));
             // The program chosen in Settings' file dialog, kept beside the settings.
             app.state::<companion::Companion>().load_custom(config.join("tennoscope-program"));
             fit_first_window(app);
@@ -1509,10 +1831,15 @@ pub fn run() {
             tennoscope_ask,
             log_line,
             log_folders,
+            kept_card_reads,
+            recent_trades,
+            diagnostics_env,
             open_log_folder,
             open_link,
             log_tail,
             report_env,
+            proxy_problem,
+            proxy_update_check,
             tennoscope_failure,
             reward_cards,
             notify,
@@ -1535,8 +1862,9 @@ pub fn run() {
             export_file,
             discord_post,
             discord_confirm,
-            load_settings,
-            save_settings,
+            discord_forget,
+            settings::load_settings,
+            settings::save_settings,
             mission_state,
             warframe_window_mode,
             tennoscope_opaque_overlay,
@@ -1583,14 +1911,12 @@ pub fn run() {
         .build(updates::context(tauri::generate_context!()))
         .expect("error while starting MyOrbiter")
         .run(|app, event| {
-            // Closing MyOrbiter closes the TennoScope it started (never one you started yourself).
+            // Quit, the window's X and an update's restart all end here.
             // On Windows this also runs inside WM_ENDSESSION while the session ends (tao exits the
             // loop there): nothing here may start a program, which would fail with 0xc0000142.
             if let tauri::RunEvent::Exit = event {
                 rendering::stood_up();
-                // Quitting closes the status connection: warframe.market then shows you offline.
-                app.state::<presence::Presence>().close();
-                app.state::<companion::Companion>().stop();
+                close_down(app);
             }
         });
 }
@@ -1605,6 +1931,11 @@ pub(crate) mod test_http {
     /// (`http://127.0.0.1:<port>`) and a handle that yields the request's head (request line and
     /// headers) once it has been answered.
     pub fn serve_once(answer: &'static str) -> (String, std::thread::JoinHandle<String>) {
+        serve_status("200 OK", answer)
+    }
+
+    /// `serve_once`, with `status` ("429 Too Many Requests") as the reply's status.
+    pub fn serve_status(status: &'static str, answer: &'static str) -> (String, std::thread::JoinHandle<String>) {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("a local port");
         let addr = format!("http://{}", listener.local_addr().expect("its address"));
         let handle = std::thread::spawn(move || {
@@ -1629,11 +1960,47 @@ pub(crate) mod test_http {
                     Ok(n) => body += n,
                 }
             }
-            let reply = format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{answer}", answer.len());
+            let reply = format!("HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{answer}", answer.len());
             let _ = stream.write_all(reply.as_bytes());
             head
         });
         (addr, handle)
+    }
+
+    /// Listens on a free port and answers one request with a body of `size` bytes that is JSON
+    /// (`{}`) after as many spaces as it takes, sent as it goes: an answer as large as wanted that
+    /// costs the server no memory. Gives the address (`http://127.0.0.1:<port>`).
+    pub fn serve_padded(size: usize) -> String {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("a local port");
+        let addr = format!("http://{}", listener.local_addr().expect("its address"));
+        std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().expect("a request");
+            stream.set_read_timeout(Some(std::time::Duration::from_secs(10))).ok();
+            let mut seen = Vec::new();
+            let mut buf = [0u8; 4096];
+            while !seen.windows(4).any(|w| w == b"\r\n\r\n") {
+                match stream.read(&mut buf) {
+                    Ok(0) | Err(_) => break,
+                    Ok(n) => seen.extend_from_slice(&buf[..n]),
+                }
+            }
+            let head = format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {size}\r\nConnection: close\r\n\r\n");
+            if stream.write_all(head.as_bytes()).is_err() {
+                return;
+            }
+            let spaces = vec![b' '; 1 << 16];
+            let mut left = size - 2;
+            while left > 0 {
+                let n = left.min(spaces.len());
+                // The reader may stop listening once it has had enough: then so does this.
+                if stream.write_all(&spaces[..n]).is_err() {
+                    return;
+                }
+                left -= n;
+            }
+            let _ = stream.write_all(b"{}");
+        });
+        addr
     }
 
     /// A header's value in a request head, its name in any case. Sent twice is a failure.
@@ -1654,6 +2021,75 @@ pub(crate) mod test_http {
 #[cfg(test)]
 mod tests {
 
+    /// Copy diagnostics: the kernel's release only, cut to its own characters; the game log with
+    /// the home folder written `~`, as a Linux path and as Proton writes the same folder.
+    #[test]
+    fn diagnostics_give_the_kernel_and_the_log_without_the_home_folder() {
+        assert_eq!(super::kernel_word("6.17.4-arch1-1\n").as_deref(), Some("6.17.4-arch1-1"));
+        assert_eq!(super::kernel_word("6.1 <x>\n").as_deref(), Some("6.1x"));
+        assert_eq!(super::kernel_word(" \n"), None);
+        let home = "/home/examplehome";
+        let log = "/home/examplehome/.local/share/Steam/steamapps/compatdata/230410/pfx/drive_c/users/steamuser/AppData/Local/Warframe/EE.log";
+        assert_eq!(super::applog::tilde(log, home), "~/.local/share/Steam/steamapps/compatdata/230410/pfx/drive_c/users/steamuser/AppData/Local/Warframe/EE.log");
+        assert_eq!(super::applog::tilde(r"Z:\home\examplehome\Games\EE.log", home), r"~\Games\EE.log");
+        // The command writes this machine's own home folder the same way (none is read here: the
+        // path is made from the environment's home, never looked up on disk).
+        if let Ok(h) = std::env::var(if cfg!(windows) { "USERPROFILE" } else { "HOME" }) {
+            if h.trim_end_matches(['/', '\\']).len() > 3 {
+                let env = super::diagnostics_env(Some(format!("{h}/Games/EE.log")));
+                assert_eq!(env.log.as_deref(), Some("~/Games/EE.log"));
+                // And its account name on another mount, read from the same home.
+                let user = h.trim_end_matches(['/', '\\']).rsplit(['/', '\\']).next().unwrap_or_default().to_string();
+                if user.len() > 1 && user != "home" {
+                    let env = super::diagnostics_env(Some(format!("/run/media/{user}/Games/EE.log")));
+                    assert_eq!(env.log.as_deref(), Some("/run/media/<user>/Games/EE.log"));
+                }
+            }
+        }
+    }
+
+    /// Copy diagnostics: the account name is written `<user>` wherever it is a whole folder name,
+    /// outside the home folder too; a folder that only holds it in its name stays as it is.
+    #[test]
+    fn diagnostics_write_the_account_name_as_user_on_any_mount() {
+        let names = ["examplehome".to_string()];
+        let mask = |s: &str| super::applog::mask_user(s, &names);
+        assert_eq!(mask("/run/media/examplehome/Games/SteamLibrary/EE.log"), "/run/media/<user>/Games/SteamLibrary/EE.log");
+        assert_eq!(mask("/mnt/data/ExampleHome/EE.log"), "/mnt/data/<user>/EE.log");
+        assert_eq!(mask(r"D:\Users\examplehome\Warframe\EE.log"), r"D:\Users\<user>\Warframe\EE.log");
+        assert_eq!(mask("/mnt/examplehome-games/EE.log"), "/mnt/examplehome-games/EE.log");
+        assert_eq!(mask("~/Games/EE.log"), "~/Games/EE.log");
+        // Names that would hide too much are passed over.
+        let odd = ["x".to_string(), "home".to_string(), " ".to_string()];
+        assert_eq!(super::applog::mask_user("/home/x/EE.log", &odd), "/home/x/EE.log");
+        // Home first (`~`), then the name elsewhere: both rules in one path list.
+        let tilded = super::applog::tilde("/home/examplehome/a /run/media/examplehome/b", "/home/examplehome");
+        assert_eq!(mask(&tilded), "~/a /run/media/<user>/b");
+    }
+
+    /// A worldstate answer larger than `MAX_BODY` ends in an error (then the game's own worldstate
+    /// is read), not in a read of all of it. Against a server on this machine.
+    #[test]
+    fn a_worldstate_answer_over_the_limit_is_refused() {
+        let addr = test_http::serve_padded(MAX_BODY as usize + 2);
+        assert!(matches!(get_json_at(&addr), Err(Unavailable::Refused)));
+        let (addr, served) = test_http::serve_once(r#"{"fissures": []}"#);
+        assert!(matches!(get_json_at(&addr), Ok(v) if v["fissures"].is_array()));
+        served.join().unwrap();
+    }
+
+    #[test]
+    fn a_game_log_passed_over_for_its_owner_is_said_once() {
+        let line = passed_over_line(0, 1).expect("said when it happens");
+        assert!(line.contains("another user") && !line.contains('/'), "{line}");
+        // Whose: the log file's owner, not the library's.
+        assert_eq!(line, "passed over 1 EE.log in a Steam library: the log file belongs to another user than the one MyOrbiter runs as");
+        assert_eq!(passed_over_line(1, 1), None, "not again on the next look");
+        assert!(passed_over_line(1, 2).is_some(), "again when the number changes");
+        assert_eq!(passed_over_line(1, 0), None);
+        assert_eq!(passed_over_line(0, 0), None);
+    }
+
     #[test]
     fn the_riven_key_is_a_function_key_or_has_a_modifier() {
         for ok in ["F9", "f12", "Ctrl+Shift+R", "Alt+K", "Super+F1", "CmdOrCtrl+R"] {
@@ -1665,6 +2101,19 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn every_pick_up_of_tennoscope_s_data_says_what_it_took_in_or_why_not() {
+        use myorbiter_data::{Collection, DataError};
+        let none = Collection { observed_at: None, inventory: vec![], prices: serde_json::Value::Null, catalog_rev: None };
+        assert_eq!(pickup_line(&Ok(none)), (false, "TennoScope's data is there, with no inventory read yet".to_string()));
+        let missing = pickup_line(&Err(DataError::MissingFile(PathBuf::from("/data/catalog/catalog-generation.json"))));
+        assert!(!missing.0 && missing.1.starts_with("no inventory picked up: not found at"), "{missing:?}");
+        let broken = pickup_line(&Err(DataError::Io { path: PathBuf::from("/data/tennoscope.sqlite3"), source: std::io::Error::other("locked") }));
+        assert!(broken.0, "a file that can't be read is a warning: {broken:?}");
+        let read = Collection { observed_at: Some(1_793_654_900), inventory: vec![], prices: serde_json::Value::Null, catalog_rev: None };
+        assert_eq!(pickup_line(&Ok(read)).1, "picked up TennoScope's inventory: 0 entries, read [2026-11-02][21:28:20]");
+    }
 
     /// The page names a log folder; it can't name a path. Only the two names pass, and TennoScope's
     /// folder comes from the saved settings, never from the page.
@@ -1691,6 +2140,7 @@ mod tests {
         fs::remove_dir_all(&base).unwrap();
 
         // The saved settings' data folder, checked as any path is: a relative one is refused.
+        use settings::settings_data_dir;
         assert_eq!(settings_data_dir(None), Ok(None));
         assert_eq!(settings_data_dir(Some(br#"{"dataDir":"/home/user/TennoScope"}"#)), Ok(Some("/home/user/TennoScope".into())));
         assert_eq!(settings_data_dir(Some(br#"{"tab":"home"}"#)), Ok(None));
@@ -1712,6 +2162,238 @@ mod tests {
         request("GET", &format!("{addr}/x")).call().expect("answered");
         let head = served.join().unwrap();
         assert_eq!(test_http::header(&head, "user-agent"), Some(user_agent()), "{head}");
+    }
+
+    /// A listener on 127.0.0.1 that answers `reply` to every connection for 3 s, and gives the
+    /// heads of the requests it got.
+    fn answering(reply: String) -> (u16, std::thread::JoinHandle<Vec<String>>) {
+        use std::io::{Read, Write};
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = l.local_addr().unwrap().port();
+        l.set_nonblocking(true).unwrap();
+        let h = std::thread::spawn(move || {
+            let mut seen = Vec::new();
+            let end = Instant::now() + Duration::from_secs(3);
+            while Instant::now() < end {
+                match l.accept() {
+                    Ok((mut s, _)) => {
+                        s.set_nonblocking(false).unwrap();
+                        s.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+                        let mut buf = [0u8; 4096];
+                        let n = s.read(&mut buf).unwrap_or(0);
+                        seen.push(String::from_utf8_lossy(&buf[..n]).into_owned());
+                        let _ = s.write_all(reply.as_bytes());
+                    }
+                    Err(_) => std::thread::sleep(Duration::from_millis(10)),
+                }
+            }
+            seen
+        });
+        (port, h)
+    }
+
+    /// A redirect to another host (here another port) is not followed, so a request carrying
+    /// warframe.market's sign-in never reaches that host at all; it ends as an error with the
+    /// redirect's status. The same goes for one back to the same host.
+    #[test]
+    fn redirects_are_not_followed() {
+        let (b, at_b) = answering("HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok".into());
+        let (a, at_a) = answering(format!("HTTP/1.1 302 Found\r\nLocation: http://127.0.0.1:{b}/elsewhere\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"));
+        let r = request("GET", &format!("http://127.0.0.1:{a}/start")).set("Authorization", "Bearer example-token").call();
+        let ended = match r {
+            Err(ureq::Error::Status(code, _)) => Some(code),
+            _ => None,
+        };
+        let (sa, sb) = (at_a.join().unwrap(), at_b.join().unwrap());
+        assert!(sb.is_empty() && sa.len() == 1 && ended == Some(302), "A saw {sa:?}; B saw {sb:?}; the call ended {ended:?}");
+
+        let (c, at_c) = answering("HTTP/1.1 301 Moved Permanently\r\nLocation: /again\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".into());
+        let r = request("GET", &format!("http://127.0.0.1:{c}/start")).call();
+        assert!(matches!(r, Err(ureq::Error::Status(301, _))));
+        assert_eq!(at_c.join().unwrap().len(), 1, "asked once, not again at /again");
+    }
+
+    #[test]
+    fn a_redirect_is_logged_by_its_hosts_only() {
+        assert_eq!(host_of("https://discord.com/api/webhooks/1/secret"), "discord.com");
+        assert_eq!(host_of("http://127.0.0.1:8080?x=1"), "127.0.0.1:8080");
+        assert_eq!(host_of("https://user:pass@example.com/x"), "example.com");
+        assert_eq!(host_of("/relative/path"), "");
+    }
+
+    /// The one redirect followed is cdn.warframestat.us's on to raw.githubusercontent.com, over
+    /// https: not another host, scheme, port or user name, not the other way round.
+    #[test]
+    fn only_the_listed_redirect_is_followed() {
+        let ok = |url: &str, location: &str| redirect_listed(REDIRECTS_FOLLOWED, url, location);
+        let cdn = "https://cdn.warframestat.us/img/ash.png";
+        assert!(ok(cdn, "https://raw.githubusercontent.com/wfcd/warframe-items/master/data/img/ash.png"));
+        assert!(ok("https://CDN.warframestat.us/img/ash.png", "https://raw.githubusercontent.com/x"));
+        for elsewhere in [
+            "http://raw.githubusercontent.com/x",
+            "https://raw.githubusercontent.com:8443/x",
+            "https://raw.githubusercontent.com@example.invalid/x",
+            "https://raw.githubusercontent.com.example.invalid/x",
+            "https://example.invalid/x",
+            "/img/ash.png",
+            "",
+        ] {
+            assert!(!ok(cdn, elsewhere), "{elsewhere}");
+        }
+        assert!(!ok("https://raw.githubusercontent.com/x", "https://cdn.warframestat.us/img/ash.png"));
+        assert!(!ok("https://api.warframestat.us/pc", "https://raw.githubusercontent.com/x"));
+        assert!(!ok("http://cdn.warframestat.us/img/ash.png", "https://raw.githubusercontent.com/x"));
+        assert_eq!(header_case("user-agent"), "User-Agent");
+        assert_eq!(header_case("accept-language"), "Accept-Language");
+    }
+
+    /// The agent takes the route the sockets take (`presence::route_from`): a proxy set that can't
+    /// be used stops every request, with the reason, before anything is sent; a usable one is
+    /// asked; an empty value is no proxy.
+    #[test]
+    fn the_agent_stops_on_a_proxy_set_that_cant_be_used() {
+        let only = |name: &'static str, value: &'static str| move |n: &str| (n == name).then(|| value.to_string());
+        // Each request's time limit: a refusal that broke reaches the listener below, which never
+        // answers, and fails the test here instead of hanging the run.
+        const LIMIT: Duration = Duration::from_secs(5);
+        // A listener on 127.0.0.1 the request would reach if it went straight.
+        let target = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        target.set_nonblocking(true).unwrap();
+        let url = format!("http://{}/x", target.local_addr().unwrap());
+        for (name, value, words) in [
+            ("HTTPS_PROXY", "https://user:secret@127.0.0.1:1", "HTTPS_PROXY is set to an https:// proxy"),
+            ("ALL_PROXY", "socks5h://127.0.0.1:1", "ALL_PROXY is set to a SOCKS proxy"),
+            ("HTTP_PROXY", "127.0.0.1:notaport", "HTTP_PROXY is set to an address MyOrbiter can't read"),
+        ] {
+            let agent = agent_for(&presence::route_from(only(name, value)));
+            let e = agent.get(&url).timeout(LIMIT).call().err().map(|e| e.to_string()).unwrap_or_default();
+            assert!(e.contains(words) && e.contains("only an http:// proxy works") && !e.contains("secret"), "{value}: {e}");
+            assert!(target.accept().is_err(), "{value}: nothing went straight");
+        }
+        // Empty: no proxy, straight to the address.
+        let (straight, seen) = test_http::serve_once("{}");
+        assert!(agent_for(&presence::route_from(only("HTTPS_PROXY", ""))).get(&format!("{straight}/x")).timeout(LIMIT).call().is_ok());
+        assert!(seen.join().unwrap().starts_with("GET /x HTTP/1.1"));
+        // A usable one is asked for the address, by name: nothing looks the name up here.
+        let (proxy, seen) = test_http::serve_once("{}");
+        let proxy: &'static str = proxy.leak();
+        assert!(agent_for(&presence::route_from(only("http_proxy", proxy))).get("http://myorbiter-proxy-test.invalid/x").timeout(LIMIT).call().is_ok());
+        assert!(seen.join().unwrap().starts_with("GET http://myorbiter-proxy-test.invalid/x HTTP/1.1"));
+    }
+
+    /// A proxy given as an IPv6 number is reached there by the agent and by the sockets: a plain
+    /// request is asked of it and an https one asks it for a tunnel, with its login, all by name.
+    #[test]
+    fn a_proxy_at_an_ipv6_number_is_the_one_asked() {
+        use std::io::{Read, Write};
+        const LIMIT: Duration = Duration::from_secs(5);
+        let Ok(proxy) = std::net::TcpListener::bind("[::1]:0") else {
+            eprintln!("no IPv6 on this computer: not tried");
+            return;
+        };
+        let value = format!("http://user:pass@{}", proxy.local_addr().unwrap());
+        assert!(value.contains("@[::1]:"), "{value}");
+        let route = presence::route_from(|n| (n == "ALL_PROXY").then(|| value.clone()));
+        // Each asker's connection, or, when it asked elsewhere, nothing rather than a wait for good.
+        proxy.set_nonblocking(true).unwrap();
+        let until = std::time::Instant::now() + LIMIT * 4;
+        let asked = std::thread::spawn(move || {
+            (0..3)
+                .map_while(|_| {
+                    let mut s = loop {
+                        match proxy.accept() {
+                            Ok((s, _)) => break s,
+                            Err(_) if std::time::Instant::now() < until => std::thread::sleep(Duration::from_millis(10)),
+                            Err(_) => return None,
+                        }
+                    };
+                    s.set_nonblocking(false).unwrap();
+                    s.set_read_timeout(Some(LIMIT)).unwrap();
+                    let mut head = Vec::new();
+                    let mut byte = [0u8; 1];
+                    while !head.ends_with(b"\r\n\r\n") && s.read(&mut byte).is_ok_and(|n| n > 0) {
+                        head.push(byte[0]);
+                    }
+                    let _ = s.write_all(b"HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+                    Some(String::from_utf8_lossy(&head).to_ascii_lowercase())
+                })
+                .collect::<Vec<_>>()
+        });
+        let agent = agent_for(&route);
+        assert!(agent.get("http://plain.invalid/x").timeout(LIMIT).call().is_err());
+        assert!(agent.get("https://tunnel.invalid/x").timeout(LIMIT).call().is_err());
+        let mut socket = market::socket_request().unwrap();
+        *socket.uri_mut() = "wss://socket.invalid/x".parse().unwrap();
+        assert!(presence::connect_by(socket, &route).is_err());
+        let asked = asked.join().unwrap();
+        assert_eq!(asked.len(), 3, "{asked:?}");
+        assert!(asked[0].starts_with("get http://plain.invalid/x "), "{}", asked[0]);
+        for (head, start) in asked[1..].iter().zip(["connect tunnel.invalid:443 ", "connect socket.invalid:443 "]) {
+            assert!(head.starts_with(start) && head.contains("\r\nproxy-authorization: basic "), "{start}: {head}");
+        }
+    }
+
+    /// An agent like `http_agent`'s, following the redirects `followed` names (127.0.0.1 ones here).
+    fn agent_following(followed: Vec<(String, String)>) -> ureq::Agent {
+        let pairs: Vec<(&'static str, &'static str)> = followed.into_iter().map(|(a, b)| (&*a.leak(), &*b.leak())).collect();
+        ureq::AgentBuilder::new().try_proxy_from_env(false).redirects(0).middleware(redirect_policy(pairs.leak())).build()
+    }
+
+    /// A listed redirect is asked once at its new address, with the same User-Agent and without
+    /// the sign-in; what that address answers is the answer, a 404 included. A further redirect
+    /// from there, or one the list doesn't name, is not followed.
+    #[test]
+    fn a_listed_redirect_is_followed_once_without_the_sign_in() {
+        let moved = |to: String| format!("HTTP/1.1 301 Moved Permanently\r\nLocation: {to}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+        let ask = |agent: &ureq::Agent, url: String| agent.get(&url).set("User-Agent", "Example/1").set("Authorization", "Bearer example-token").call();
+        let status = |r: Result<ureq::Response, ureq::Error>| match r {
+            Ok(resp) => (resp.status(), resp.into_string().unwrap_or_default()),
+            Err(ureq::Error::Status(code, _)) => (code, String::new()),
+            Err(e) => panic!("{e}"),
+        };
+
+        // Followed: B's answer is the answer, asked once, without the Authorization header.
+        let (b, at_b) = answering("HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok".into());
+        let (a, at_a) = answering(moved(format!("http://127.0.0.1:{b}/img/x.png")));
+        let agent = agent_following(vec![(format!("http://127.0.0.1:{a}/"), format!("http://127.0.0.1:{b}/"))]);
+        assert_eq!(status(ask(&agent, format!("http://127.0.0.1:{a}/img/x.png"))), (200, "ok".to_string()));
+        let (sa, sb) = (at_a.join().unwrap(), at_b.join().unwrap());
+        assert!(sa.len() == 1 && sb.len() == 1 && sb[0].starts_with("GET /img/x.png "), "A saw {sa:?}; B saw {sb:?}");
+        assert_eq!(test_http::header(&sb[0], "user-agent").as_deref(), Some("Example/1"));
+        assert_eq!(test_http::header(&sb[0], "authorization"), None, "{}", sb[0]);
+
+        // A 404 at the new address stays a 404.
+        let (b, at_b) = answering("HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".into());
+        let (a, _) = answering(moved(format!("http://127.0.0.1:{b}/gone.png")));
+        let agent = agent_following(vec![(format!("http://127.0.0.1:{a}/"), format!("http://127.0.0.1:{b}/"))]);
+        assert_eq!(status(ask(&agent, format!("http://127.0.0.1:{a}/gone.png"))).0, 404);
+        assert_eq!(at_b.join().unwrap().len(), 1);
+
+        // B redirecting again (to C), or A to an address the list doesn't name: not followed.
+        let (c, at_c) = answering("HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok".into());
+        let (b, at_b) = answering(moved(format!("http://127.0.0.1:{c}/x")));
+        let (a, _) = answering(moved(format!("http://127.0.0.1:{b}/x")));
+        let (d, _) = answering(moved(format!("http://127.0.0.1:{c}/x")));
+        let agent = agent_following(vec![(format!("http://127.0.0.1:{a}/"), format!("http://127.0.0.1:{b}/"))]);
+        assert_eq!(status(ask(&agent, format!("http://127.0.0.1:{a}/x"))).0, 301);
+        assert_eq!(status(ask(&agent, format!("http://127.0.0.1:{d}/x"))).0, 301);
+        assert_eq!(at_b.join().unwrap().len(), 1, "B asked once, by A's redirect");
+        assert!(at_c.join().unwrap().is_empty(), "C never asked");
+    }
+
+    /// The log never holds a Discord webhook's id: no line `discord_confirm` writes names it (or the
+    /// address). The dialog does, for the player to check.
+    #[test]
+    fn the_log_never_names_a_discord_webhook() {
+        let all = fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("src/lib.rs")).unwrap().replace("\r\n", "\n");
+        let from = all.find("async fn discord_confirm(").expect("discord_confirm");
+        let body = &all[from..];
+        let body = &body[..body.find("\n}\n").expect("its end")];
+        let lines: Vec<&str> = body.lines().map(str::trim).filter(|l| l.starts_with("log::")).collect();
+        assert_eq!(lines.len(), 2, "a yes and a no are logged");
+        for line in lines {
+            assert!(!line.contains("{id") && !line.contains("{url") && !line.contains(", id") && !line.contains(", url"), "{line}");
+        }
     }
 
     /// Every request goes through `request` (and every warframe.market socket through
@@ -1762,6 +2444,14 @@ mod tests {
                     at("into_client_request", 0);
                     at("\"user-agent\"", 1);
                     at("warframe.market", 0);
+                }
+                // A new install's or a following install's read of the first update address goes
+                // through `request` and names itself as the updater plugin does (`first_read`),
+                // once.
+                "updates.rs" => {
+                    at("http_agent()", 0);
+                    at("into_client_request", 0);
+                    at("\"user-agent\"", 1);
                 }
                 _ => {
                     at("http_agent()", 0);
@@ -1836,6 +2526,27 @@ mod tests {
         }
         out.push_str(rest);
         out
+    }
+
+    #[test]
+    fn only_an_emptied_discord_field_removes_the_kept_address() {
+        let dir = std::env::temp_dir().join(format!("myorbiter-discord-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let file = dir.join(DISCORD_FILE);
+        let url = "https://discord.com/api/webhooks/1/token";
+        fs::write(&file, url).unwrap();
+        // An address in the field, the same, another or not a webhook at all: the file stays.
+        for field in [url, "https://discord.com/api/webhooks/2/other", "not an address"] {
+            assert!(!forget_discord_address(&dir, field).unwrap());
+            assert_eq!(fs::read_to_string(&file).unwrap(), url);
+        }
+        // Emptied (blank counts as empty): the file goes.
+        assert!(forget_discord_address(&dir, "  ").unwrap());
+        assert!(!file.exists());
+        // Emptied again with nothing kept: no error.
+        assert!(!forget_discord_address(&dir, "").unwrap());
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -1914,6 +2625,23 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
     }
 
+    /// An export names trade partners, as the log does: only the player can read it, as the log.
+    #[cfg(unix)]
+    #[test]
+    fn an_export_is_readable_by_the_player_only() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("myorbiter-export-mode-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("myorbiter-trades-2026-11-02.csv");
+        let file = create_export(&path).unwrap();
+        write_whole(&path, file, b"date,partner\n").unwrap();
+        assert_eq!(fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
+        // Never over a file already there.
+        assert_eq!(create_export(&path).unwrap_err().kind(), std::io::ErrorKind::AlreadyExists);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn page_paths_are_checked() {
         let abs = if cfg!(windows) { "C:\\Users\\me\\data" } else { "/home/me/data" };
@@ -1951,6 +2679,123 @@ mod tests {
         assert_eq!(out["descendia"], Value::Bool(true));
     }
 
+    /// A read the service refuses: counted, whole and part by part. "Too many requests" (429)
+    /// ends the read at once; any other refusal (a 5xx) asks for the parts as before, but stops
+    /// after three refused in a row. Every part is still there, `null` where it wasn't given, so
+    /// the game's own file fills what it can as before.
+    #[test]
+    fn a_refused_worldstate_read_asks_little_more() {
+        let refusing = |err: fn() -> Unavailable| {
+            let mut asked = Vec::new();
+            let out = read_world(|p| { asked.push(p.to_string()); Err(err()) });
+            assert_eq!(out.len(), WORLDSTATE_PARTS.len(), "every part, null where it wasn't given");
+            assert!(out.values().all(Value::is_null));
+            asked
+        };
+        assert_eq!(refusing(|| Unavailable::Limited), [""], "429: the whole worldstate asked once, and nothing more");
+        assert_eq!(refusing(|| Unavailable::Refused), ["", "fissures", "vaultTrader", "voidTrader"], "an error: three parts, then no more");
+        assert_eq!(refusing(|| Unavailable::Unreachable), [""], "unreachable: as before");
+
+        // A part answering 429 part way ends the read there.
+        let mut asked = 0;
+        let out = read_world(|p| { asked += 1; match p { "" => Err(Unavailable::Refused), "fissures" | "vaultTrader" => Ok(Value::Bool(true)), _ => Err(Unavailable::Limited) } });
+        assert_eq!(asked, 4, "the whole, two parts given, then the 429");
+        assert_eq!((out["fissures"].clone(), out["voidTrader"].clone(), out.len()), (Value::Bool(true), Value::Null, WORLDSTATE_PARTS.len()));
+
+        // Refusals that are not in a row don't stop the read: a part given starts the count again.
+        let mut asked = 0;
+        let out = read_world(|p| { asked += 1; if p.is_empty() || ["vaultTrader", "voidTrader", "nightwave", "sortie"].contains(&p) { Err(Unavailable::Refused) } else { Ok(Value::Bool(true)) } });
+        assert_eq!(asked, 1 + WORLDSTATE_PARTS.len(), "two refused, one given, two refused: every part asked");
+        assert_eq!(out["descendia"], Value::Bool(true));
+
+        // A whole answer is one request, as before.
+        let mut asked = 0;
+        let out = read_world(|_| { asked += 1; Ok(serde_json::json!({ "fissures": [] })) });
+        assert_eq!((asked, out["fissures"].is_array(), out["sortie"].is_null()), (1, true, true));
+    }
+
+    /// The game's file is read only when api.warframestat.us leaves out one of the parts it always
+    /// was read for. Invasions, Darvo, Nightwave, the Circuit and events come along then, and never
+    /// cause a request of their own.
+    #[test]
+    fn the_games_file_fills_more_but_is_asked_for_no_more_often() {
+        let game = || serde_json::json!({ "fissures": [1], "invasions": [2], "dailyDeals": [3], "nightwave": { "a": 4 }, "duviriCycle": { "a": 5 }, "events": [6] }).as_object().cloned();
+        let mut api: serde_json::Map<String, Value> = WORLDSTATE_PARTS.iter().map(|p| (p.to_string(), serde_json::json!([0]))).collect();
+        for k in ["events", "invasions", "dailyDeals"] {
+            api.insert(k.into(), serde_json::json!([]));
+        }
+        api.insert("nightwave".into(), Value::Null);
+        let before = api.clone();
+        fill_from_game(&mut api, || panic!("asked for the game's file"));
+        assert_eq!(api, before);
+
+        // Down altogether: all of them from the file.
+        let mut down: serde_json::Map<String, Value> = WORLDSTATE_PARTS.iter().map(|p| (p.to_string(), Value::Null)).collect();
+        fill_from_game(&mut down, game);
+        for (k, v) in game().unwrap() {
+            assert_eq!(down[&k], v, "{k}");
+        }
+        assert!(down["alerts"].is_null() && down["steelPath"].is_null() && down["fromGame"] == true);
+
+        // Only its fissures missing: "none now" is an answer, and stays.
+        api.insert("fissures".into(), Value::Null);
+        fill_from_game(&mut api, game);
+        assert_eq!((api["events"].clone(), api["nightwave"].clone(), api["fissures"].clone()), (serde_json::json!([]), serde_json::json!({ "a": 4 }), serde_json::json!([1])));
+    }
+
+    /// What the HTTP library gives for a 429 and a 5xx, from a server on this machine.
+    #[test]
+    fn a_429_is_told_from_other_refusals() {
+        let (addr, served) = test_http::serve_status("429 Too Many Requests", "{}");
+        assert!(matches!(get_json_at(&addr), Err(Unavailable::Limited)));
+        served.join().unwrap();
+        let (addr, served) = test_http::serve_status("503 Service Unavailable", "{}");
+        assert!(matches!(get_json_at(&addr), Err(Unavailable::Refused)));
+        served.join().unwrap();
+    }
+
+    /// The game's log looked for in Steam's libraries: a find is kept for 60 s, and a miss too,
+    /// so with no log the 2-second poll doesn't search on every tick. Counted with the finder.
+    #[test]
+    fn a_log_not_found_is_remembered_as_a_find_is() {
+        let t0 = Instant::now();
+        let mut found = None;
+        let mut searches = 0;
+        let mut look = |found: &mut Option<(Option<PathBuf>, Instant)>, secs: u64| kept_or_found(found, t0 + Duration::from_secs(secs), || { searches += 1; None });
+        // A minute of polls every 2 s with no log anywhere: one search.
+        for s in (0..60).step_by(2) {
+            assert_eq!(look(&mut found, s), None);
+        }
+        // 60 s on, it is looked for again.
+        assert_eq!(look(&mut found, 60), None);
+        drop(look);
+        assert_eq!(searches, 2, "a search a minute, as for a log found");
+
+        // A log found is kept while it is there; gone, it is looked for at once.
+        let dir = std::env::temp_dir().join(format!("myorbiter-ee-kept-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let log = dir.join("EE.log");
+        fs::write(&log, "").unwrap();
+        let mut searches = 0;
+        let mut found = None;
+        for s in [0, 2, 4] {
+            assert_eq!(kept_or_found(&mut found, t0 + Duration::from_secs(s), || { searches += 1; Some(log.clone()) }), Some(log.clone()));
+        }
+        assert_eq!(searches, 1);
+        fs::remove_file(&log).unwrap();
+        assert_eq!(kept_or_found(&mut found, t0 + Duration::from_secs(6), || { searches += 1; None }), None);
+        assert_eq!(searches, 2, "the log gone: looked for again at once");
+        fs::remove_dir_all(&dir).unwrap();
+
+        // A path set in Settings is taken at once, whatever the last search found: no search.
+        let mut searches = 0;
+        let set = dir.join("Warframe").join("EE.log").to_string_lossy().into_owned();
+        assert_eq!(log_to_follow(Some(set.clone()), || { searches += 1; None }).map(|p| p.is_some()), Ok(true));
+        assert_eq!(searches, 0);
+        assert_eq!(log_to_follow(None, || { searches += 1; None }), Ok(None));
+        assert_eq!(searches, 1, "none set: searched");
+    }
+
     #[test]
     fn reads_the_window_mode_from_ee_cfg() {
         assert_eq!(window_mode("Graphics.DisplayAspectRatio=DAR_WIDESCREEN_16x9\r\nGraphics.WindowMode=MODE_BORDERLESS\r\n").as_deref(), Some("MODE_BORDERLESS"));
@@ -1959,47 +2804,32 @@ mod tests {
         assert_eq!(window_mode("nothing here"), None);
     }
 
+    /// An EE.cfg that is a named pipe beside a log in a Steam library someone else can write: no
+    /// mode, at once, rather than the command waiting on the pipe for good.
+    #[cfg(unix)]
     #[test]
-    fn a_reload_s_saves_are_written_and_the_old_page_s_late_save_is_dropped() {
-        let mut gate = SaveGate::new();
-        let old = gate.page_loaded();
-        for rev in 1..=5 {
-            assert_eq!(gate.may_write(old, rev), Ok(true));
-            gate.wrote(old, rev);
-        }
-        // The page reloads: its saves start again at 1, below the old page's 5, and still go in.
-        let new = gate.page_loaded();
-        assert!(new > old);
-        // A save the old page sent just before the reload, arriving after the new page loaded: the
-        // new page didn't read it, so it's refused rather than written under the new page's feet.
-        assert!(gate.may_write(old, 6).is_err());
-        assert_eq!(gate.may_write(new, 1), Ok(true));
-        gate.wrote(new, 1);
-        assert!(gate.may_write(old, 7).is_err());
-        assert_eq!(gate.may_write(new, 2), Ok(true));
-    }
-
-    #[test]
-    fn within_a_page_an_older_save_never_overwrites_a_newer_one() {
-        let mut gate = SaveGate::new();
-        let page = gate.page_loaded();
-        gate.wrote(page, 3);
-        assert_eq!(gate.may_write(page, 2), Ok(false));
-        // The same number again (a save tried twice) still goes in.
-        assert_eq!(gate.may_write(page, 3), Ok(true));
-        assert_eq!(gate.may_write(page, 4), Ok(true));
-    }
-
-    #[test]
-    fn a_save_without_a_page_that_loaded_is_refused() {
-        let mut gate = SaveGate::new();
-        // Nothing loaded yet: no token is good.
-        assert_eq!(gate.may_write(0, 1), Err("the settings weren't loaded, so they aren't saved; restart MyOrbiter".into()));
-        assert!(gate.may_write(1, 1).is_err());
-        let page = gate.page_loaded();
-        // A token no load handed out.
-        assert!(gate.may_write(page + 1, 1).is_err());
-        assert_eq!(gate.may_write(page, 1), Ok(true));
+    fn an_ee_cfg_that_is_not_a_plain_file_is_passed_over_at_once() {
+        let dir = std::env::temp_dir().join(format!("myorbiter-eecfg-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let log = dir.join("EE.log");
+        fs::write(dir.join("EE.cfg"), "Graphics.WindowMode=MODE_BORDERLESS\n").unwrap();
+        assert_eq!(window_mode_beside(&log).as_deref(), Some("MODE_BORDERLESS"));
+        fs::remove_file(dir.join("EE.cfg")).unwrap();
+        assert!(std::process::Command::new("mkfifo").arg(dir.join("EE.cfg")).status().unwrap().success());
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = tx.send(window_mode_beside(&log));
+        });
+        assert_eq!(rx.recv_timeout(Duration::from_secs(5)), Ok(None), "no mode, and at once");
+        // Larger than any real one (sparse): not read.
+        fs::remove_file(dir.join("EE.cfg")).unwrap();
+        let f = fs::File::create(dir.join("EE.cfg")).unwrap();
+        f.set_len(EE_CFG_MAX + 1).unwrap();
+        drop(f);
+        std::io::Write::write_all(&mut fs::OpenOptions::new().append(true).open(dir.join("EE.cfg")).unwrap(), b"\nGraphics.WindowMode=MODE_WINDOWED\n").unwrap();
+        assert_eq!(window_mode_beside(&dir.join("EE.log")), None);
+        fs::remove_dir_all(&dir).ok();
     }
 }
 

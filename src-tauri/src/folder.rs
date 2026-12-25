@@ -58,7 +58,8 @@ fn open_with(openers: &[(&str, &[&str])], path: &Path, within: Duration) -> Resu
 /// Tries `openers` in turn on `target` (a folder, or a link: `link.rs`), each started without the
 /// AppImage's environment (`companion::plain_command`) and in a process group of its own, so what
 /// it starts isn't tied to MyOrbiter's. The first that succeeds ends it; otherwise the first
-/// failure (`xdg-open exit 4`), or None when none of them is installed.
+/// failure (`xdg-open exit 4`), or None when none of them is installed. An opener that ran the
+/// handler and got its failure (`ACTION_FAILED`) is the last: the page may already be open.
 #[cfg(target_os = "linux")]
 pub(crate) fn first_opener(openers: &[(&str, &[&str])], target: &std::ffi::OsStr, within: Duration) -> Result<(), Option<String>> {
     use std::os::unix::process::CommandExt;
@@ -66,7 +67,8 @@ pub(crate) fn first_opener(openers: &[(&str, &[&str])], target: &std::ffi::OsStr
     for (bin, args) in openers {
         let mut cmd = crate::companion::plain_command(bin);
         cmd.args(*args).arg(target).process_group(0);
-        let why = match answer(cmd, within) {
+        let status = answer(cmd, within);
+        let why = match &status {
             Ok(()) => return Ok(()),
             Err(Failed::NotFound) => continue,
             Err(Failed::Exited(Some(code))) => format!("{bin} exit {code}"),
@@ -75,9 +77,21 @@ pub(crate) fn first_opener(openers: &[(&str, &[&str])], target: &std::ffi::OsStr
         };
         log::warn!(target: "myorbiter::app", "couldn't open {} with {bin}: {why}", target.to_string_lossy());
         failed.get_or_insert(why);
+        if let Err(Failed::Exited(Some(ACTION_FAILED))) = status {
+            // The opener found a handler and ran it; the handler's own failure (often after it
+            // started the browser) must not be followed by a second opener.
+            break;
+        }
     }
     Err(failed)
 }
+
+/// `xdg-open`'s documented "action failed" status (its man page: 4): the opener found a handler and
+/// ran it, and the handler returned a failure. The handler may already have opened the page, so no
+/// other opener follows (the others: 1 syntax error, 2 no such file, 3 a required tool or any
+/// handler missing, 5 no permission, all of which opened nothing).
+#[cfg(target_os = "linux")]
+const ACTION_FAILED: i32 = 4;
 
 /// How a program run for its answer failed.
 #[derive(Debug, PartialEq, Eq)]
@@ -129,6 +143,41 @@ mod tests {
         let none = open_with(&[("myorbiter-no-such-opener", &[])], &dir, w).unwrap_err();
         assert!(none.ends_with("no xdg-open, gio or kde-open on this system"), "{none}");
         assert_eq!(OPENERS[0].0, "xdg-open");
+    }
+
+    /// Fake openers for `first_opener`: each is `sh -c <script> sh`, so the target arrives as `$1`
+    /// and the script appends its own letter to a marker file. No real opener or browser runs.
+    #[cfg(target_os = "linux")]
+    fn fake_opens(first_exit: i32) -> String {
+        let dir = std::env::temp_dir().join(format!("myorbiter-fake-openers-{}-{first_exit}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let log = dir.join("opened");
+        let _ = std::fs::remove_file(&log);
+        let first = format!("echo xdg >> '{}'; exit {first_exit}", log.display());
+        let second = format!("echo gio >> '{}'; exit 0", log.display());
+        let openers: &[(&str, &[&str])] = &[("sh", &["-c", &first, "sh"]), ("sh", &["-c", &second, "sh"])];
+        let _ = first_opener(openers, std::ffi::OsStr::new("https://warframe.market/"), Duration::from_secs(4));
+        let opened = std::fs::read_to_string(&log).unwrap_or_default();
+        let _ = std::fs::remove_dir_all(&dir);
+        opened
+    }
+
+    /// An `xdg-open` that started the browser and then returned its "action failed" status (4) must
+    /// not be followed by a second opener: that would open the same page twice.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_page_the_first_opener_started_isn_t_opened_again() {
+        assert_eq!(fake_opens(4), "xdg\n", "the first opener ran and failed after its action: no second open");
+    }
+
+    /// The next opener still runs when the first one did nothing: no handler or a missing tool
+    /// (3), a refusal (5), or no such opener at all.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn the_next_opener_runs_when_the_first_opened_nothing() {
+        for code in [1, 3, 5] {
+            assert_eq!(fake_opens(code), "xdg\ngio\n", "exit {code}");
+        }
     }
 
     #[test]

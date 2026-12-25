@@ -9,7 +9,7 @@ export type { Tally };
 
 export interface CategoryPreview extends Tally {
   /**
-   * From the daily medians, before a plan has read the order books (shown with "~"); false once
+   * From the daily prices, before a plan has read the order books (shown with "~"); false once
    * the plan has priced it.
    */
   estimate: boolean;
@@ -35,6 +35,8 @@ export interface SparesFacts {
   minByCategory: MinByCategory;
   /** 1 solo, 4 radshares (Relics' choice): what a crack is worth depends on it. */
   squad: number;
+  /** The newest Prime release by name ("Citrine Prime and Steflos Prime"; core/spares.ts, newestPrimeRelease), "" when none is known. */
+  newest?: string;
 }
 
 /** One line of the plan's review list. */
@@ -60,6 +62,8 @@ export interface ReviewRow {
   why: string;
   /** Taken out by the player: for this plan only, or for good. */
   out?: "skipped" | "never";
+  /** Never sold: the never-sell entries Sell again takes off, by name (the item itself, or across a set its part or set). */
+  neverBy?: string;
   /** While the plan is applied: being sent, sent, or refused. */
   state?: "now" | "sent" | "refused";
 }

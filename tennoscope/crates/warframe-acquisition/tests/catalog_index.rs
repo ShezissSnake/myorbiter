@@ -388,12 +388,11 @@ fn a_stacked_reward_matches_the_item_it_stacks() {
     assert!(!reward_name_matches("Forma Blueprint", "X Forma Blueprint"));
 }
 
-/// The kiosk reads the game's own labels and joins prices against warframe.market's, and both
-/// spell a prime Frame's tradable part by its blueprint: "Styanax Prime Neuroptics Blueprint".
-/// The component loop named it after the part the blueprint builds, so the kiosk's closed-set
-/// match landed on the nearest shorter name ("Styanax Prime Neuroptics", a different item) and
-/// the price join, keyed by the market spelling, found nothing: the tile went unpriced while its
-/// basket row showed a dash (2026-08-24). Weapon parts are built items in both vocabularies and
+/// The game's own labels and warframe.market both spell a prime Frame's tradable part by its
+/// blueprint: "Styanax Prime Neuroptics Blueprint". The component loop named it after the part the
+/// blueprint builds, so a closed-set match of the label landed on the nearest shorter name
+/// ("Styanax Prime Neuroptics", a different item) and the price join, keyed by the market
+/// spelling, found nothing (2026-08-24). Weapon parts are built items in both vocabularies and
 /// keep their bare names.
 #[test]
 fn a_prime_frames_components_are_named_by_their_blueprint() {
@@ -421,8 +420,8 @@ fn a_prime_frames_components_are_named_by_their_blueprint() {
     assert!(!names.iter().any(|name| name == "Lavos Prime Chassis"));
 }
 
-/// The kiosk reads an Archwing's Wings tile by its blueprint name. Without that name in the closed
-/// set, a clean read lands on the Harness Blueprint and the tile shows the Harness price.
+/// The game labels an Archwing's Wings by its blueprint name. Without that name in the closed set,
+/// a clean read lands on the Harness Blueprint and takes the Harness price.
 #[test]
 fn an_archwings_wings_are_named_by_their_blueprint() {
     const WINGS_BP: &str =
@@ -740,4 +739,86 @@ fn amp_prisms_and_infested_chambers_are_masterable_though_wfcd_says_not() {
     ] {
         assert!(!catalog.resolve(path).unwrap().masterable(), "{path}");
     }
+}
+
+fn forty_rank_fixture() -> Vec<u8> {
+    br#"[
+      {"uniqueName":"/Lotus/Weapons/Example/Pistols/ExampleDualCodaPistol","name":"Dual Coda Torxica","type":"Pistol","category":"Secondary","masterable":true,"components":[]},
+      {"uniqueName":"/Lotus/Weapons/Example/Pistols/ExampleCodaPistol","name":"Coda Example","type":"Pistol","category":"Secondary","masterable":true,"components":[]},
+      {"uniqueName":"/Lotus/Weapons/Example/LongGuns/ExampleKuvaRifle","name":"Kuva Example","type":"Rifle","category":"Primary","masterable":true,"components":[]},
+      {"uniqueName":"/Lotus/Weapons/Example/LongGuns/ExampleTenetRifle","name":"Tenet Example","type":"Rifle","category":"Primary","masterable":true,"components":[]},
+      {"uniqueName":"/Lotus/Weapons/Example/Melee/ExampleParacesis","name":"Paracesis","type":"Melee","category":"Melee","masterable":true,"components":[]},
+      {"uniqueName":"/Lotus/Powersuits/Example/ExampleVoidrig","name":"Voidrig","type":"Necramech","category":"Warframes","masterable":true,"components":[]},
+      {"uniqueName":"/Lotus/Powersuits/Example/ExampleBonewidow","name":"Bonewidow","type":"Necramech","category":"Warframes","masterable":true,"components":[]},
+      {"uniqueName":"/Lotus/Weapons/Example/Melee/ExampleDualSwords","name":"Dual Example Swords","type":"Melee","category":"Melee","masterable":true,"components":[]},
+      {"uniqueName":"/Lotus/Weapons/Example/Pistols/ExampleCodalike","name":"Codaxample","type":"Pistol","category":"Secondary","masterable":true,"components":[]},
+      {"uniqueName":"/Lotus/Weapons/Example/Pistols/ExampleBareDualCoda","name":"Dual Coda","type":"Pistol","category":"Secondary","masterable":true,"components":[]},
+      {"uniqueName":"/Lotus/Weapons/Example/Pistols/ExampleDualKuvaLike","name":"Dual Kuvaxample","type":"Pistol","category":"Secondary","masterable":true,"components":[]}
+    ]"#
+    .to_vec()
+}
+
+#[test]
+fn a_dual_coda_weapon_has_forty_ranks_as_the_coda_weapons_do() {
+    let catalog = CatalogIndex::from_wfcd_json(&forty_rank_fixture()).unwrap();
+    let dual_coda = catalog
+        .resolve("/Lotus/Weapons/Example/Pistols/ExampleDualCodaPistol")
+        .unwrap();
+    assert_eq!(dual_coda.category(), Some(Category::Weapon));
+    assert!(dual_coda.masterable());
+    assert_eq!(dual_coda.max_rank(), 40);
+
+    // Every name that had 40 ranks keeps them.
+    for path in [
+        "/Lotus/Weapons/Example/Pistols/ExampleCodaPistol",
+        "/Lotus/Weapons/Example/LongGuns/ExampleKuvaRifle",
+        "/Lotus/Weapons/Example/LongGuns/ExampleTenetRifle",
+        "/Lotus/Weapons/Example/Melee/ExampleParacesis",
+        "/Lotus/Powersuits/Example/ExampleVoidrig",
+        "/Lotus/Powersuits/Example/ExampleBonewidow",
+    ] {
+        assert_eq!(catalog.resolve(path).unwrap().max_rank(), 40, "{path}");
+    }
+    // A name that only resembles one, without the word and its space, stays at 30.
+    for path in [
+        "/Lotus/Weapons/Example/Melee/ExampleDualSwords",
+        "/Lotus/Weapons/Example/Pistols/ExampleCodalike",
+        "/Lotus/Weapons/Example/Pistols/ExampleBareDualCoda",
+        "/Lotus/Weapons/Example/Pistols/ExampleDualKuvaLike",
+    ] {
+        assert_eq!(catalog.resolve(path).unwrap().max_rank(), 30, "{path}");
+    }
+}
+
+#[test]
+fn a_dual_coda_weapon_counts_as_mastered_at_rank_forty_and_not_below() {
+    let catalog = CatalogIndex::from_wfcd_json(&forty_rank_fixture()).unwrap();
+    let path = "/Lotus/Weapons/Example/Pistols/ExampleDualCodaPistol";
+    let mastered_at = |xp: u64| {
+        let payload = format!(
+            r#"{{
+      "LastInventorySync":{{"$date":{{"$numberLong":"1753392000000"}}}},
+      "Suits":[],"LongGuns":[],"Pistols":[],"Melee":[],"Sentinels":[],"MiscItems":[],
+      "Recipes":[],"PendingRecipes":[],"SpaceSuits":[],"SpaceMelee":[],"SpaceGuns":[],
+      "SentinelWeapons":[],"KubrowPets":[],"OperatorAmps":[],"MechSuits":[],
+      "XPInfo":[{{"ItemType":"{path}","XP":{xp}}}]
+    }}"#
+        );
+        let snapshot = InventoryJsonDecoder::with_catalog(&catalog)
+            .decode(payload.as_bytes())
+            .unwrap();
+        let entry = snapshot
+            .entries()
+            .iter()
+            .find(|entry| entry.item.id.as_str() == path)
+            .unwrap();
+        assert_eq!(entry.item.name, "Dual Coda Torxica");
+        assert_eq!(entry.item.category, Category::Weapon);
+        entry.mastered
+    };
+
+    // A weapon's affinity for rank 30 (500 × 30²) and for rank 40 (500 × 40²).
+    assert!(!mastered_at(450_000));
+    assert!(!mastered_at(799_999));
+    assert!(mastered_at(800_000));
 }

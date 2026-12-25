@@ -2,6 +2,7 @@
   import HelpMark from "../ui/HelpMark.svelte";
   import { shownPage, whileShown } from "../pane.svelte";
   import { links, openUrl } from "../links.svelte";
+  import { proxy } from "../proxy.svelte";
   import { untrack } from "svelte";
   // Your rivens, read from the game: each stat as the game shows it, how good each roll is, and
   // what comparable rivens sell for. Below, a finder for rivens on warframe.market, and alerts for
@@ -9,11 +10,14 @@
   import type { Model } from "../core/model";
   import type { RivenWatch, Settings } from "../backend";
   import { marketUrl, marketWaitLeft } from "../backend";
-  import { tradesFor, type RivenTrade } from "../core/rivens";
-  import { attributeSlug, auctionItemFor, auctionOf, checkedWhen, curseWord, cycleCost, gradeAuction, kuvaSpent, lastCycle, parseRiven, priceCheck, rivenTables, rollChoice, cycleKey, searchFor, searchKey, statMarket, unpackListed, unpackPrices, weaponChoices, type MyAuction, type Riven, type RivenAuction, type RivenChange, type RollChoice } from "../core/rivens";
+  import { WAIT_ASKED } from "../core/marketErrors";
+  import { noTradesWords, tradesFor, type RivenTrade } from "../core/rivens";
+  import { attributeSlug, auctionItemFor, auctionOf, checkedWhen, checkFor, curseWord, gradeAuction, KUVA_NOTE, kuvaLine, lastCycle, othersLike, parseRiven, priceCheck, rivenTables, rollChoice, rollKey, rollScore, cycleKey, searchFor, searchKey, statMarket, unpackListed, unpackPrices, weaponChoices, type MyAuction, type Riven, type RivenAuction, type RivenChange, type RollChoice } from "../core/rivens";
   import { mkt } from "../marketStore.svelte";
   import { rivens } from "../rivenStore.svelte";
-  import { dealOf, estimateListed, estimateRiven, type Estimate } from "../core/rivenModel";
+  import { byDeal, dealOf, estimateListed, estimateRiven, type Estimate } from "../core/rivenModel";
+  import { dealTitle, foundTitle, rankShown } from "../core/auctionWords";
+  import { checkOthers, listedFigures, rivenAsk, sellHint, sellNote, sharedStats, similarAsks, similarAsksAll, tradedFigure, type AskFigure } from "../core/rivenAsk";
   import PageHead from "../ui/PageHead.svelte";
   import Stat from "../ui/Stat.svelte";
   import Art from "../ui/Art.svelte";
@@ -35,6 +39,8 @@
   import { arrive, calm, confirm, flip, leave, reveal } from "../motion";
   import Kind from "../ui/Kind.svelte";
   import Segments from "../ui/Segments.svelte";
+  import RivenSoldBand from "../ui/RivenSoldBand.svelte";
+  import { errorText } from "../core/errorText";
 
   // console: you play on a console or phone, where MyOrbiter can't read your rivens: the finder and
   // alerts only.
@@ -101,19 +107,21 @@
     { key: "grade", label: "Best rolls", value: (r) => r.grade, sortValue: (r) => r.quality, align: "center", cell: gradeCell, title: "The overall grade: how good the roll is within its range (S the top of it, B the middle, F the bottom)" },
     { key: "rank", label: "Rank", value: (r) => r.rank, align: "right", muted: true, minor: true, title: "Its rank, out of 8" },
     { key: "cycles", label: "Cycles", value: (r) => r.rerolls, align: "right", muted: true, minor: true, title: "How many times it's been cycled (0: unrolled)" },
-    { key: "traded", label: "Trade value", value: (r) => tradeValue(r), align: "right", cell: tradedCell, title: "What rivens for the weapon (cycled or not, like yours) traded for in game last week: the ones worth selling, whatever their stats" },
-    { key: "any", label: "Any price", value: (r) => anyPrice(r), align: "right", cell: anyCell, minor: true, title: "The cheapest riven listed for the weapon on warframe.market, whatever its stats. Not price checked yet: blank" },
-    { key: "similar", label: "Similar price", value: (r) => similarPrice(r), align: "right", cell: similarCell, title: "What rivens with the same two best stats are mostly listed for. Not price checked yet: blank" },
-    { key: "estimate", label: "Estimate", value: (r) => estimateOf(r), align: "right", cell: estimateCell, title: "MyOrbiter's estimate of what a riven like it is listed for, from all its stats. Not price checked yet: blank" },
+    { key: "traded", label: "Weapon's rate", value: (r) => tradeValue(r), align: "right", cell: tradedCell, title: "What rivens for the weapon (cycled or not, like yours) traded for in game last week, whatever their stats: not this roll's price" },
+    { key: "any", label: "Any price", value: (r) => anyPrice(r), align: "right", cell: anyCell, minor: true, title: "The cheapest riven listed for the weapon on warframe.market, whatever its stats. Your own auctions are left out where MyOrbiter can tell them apart. Not price checked yet: blank" },
+    { key: "similar", label: "Similar price", value: (r) => similarPrice(r), align: "right", cell: similarCell, title: "Rivens with the same two best stats: the middle of the five cheapest asking prices, or of those there are. Your own auctions are left out where MyOrbiter can tell them apart. Not price checked yet: blank" },
+    { key: "estimate", label: "Estimate", value: (r) => estimateOf(r), align: "right", cell: estimateCell, title: "MyOrbiter's estimate of what a riven like it is listed for at max rank, from all its stats, whatever rank yours is: one below max rank may sell for less. Blank until it's price checked (for the roll it has), and while Digital Extremes' weekly riven figures can't be read" },
   ];
   const sorted = $derived(sortRows(shown, columns, sort));
 
   $effect(() => {
     void rivens.loadMeta();
   });
-  // The page stays open once opened: a list that failed to load is asked for again each minute.
+  // The page stays open once opened: a list that failed to load is asked for each minute, and sent
+  // once the wait after the last failure is over (a minute, growing to ten: rivens.loadMeta), except
+  // while a proxy set can't be used (each ask would be refused, until MyOrbiter restarts).
   $effect(() => {
-    if (!rivens.metaError) return;
+    if (!rivens.metaError || proxy.problem) return;
     const t = setInterval(() => void rivens.loadMeta(), 60_000);
     return () => clearInterval(t);
   });
@@ -121,7 +129,7 @@
   $effect(() => {
     void rivens.loadTrades(settings.market.platform);
   });
-  const traded = (r: Riven) => (rivens.trades ? tradesFor(rivens.trades, r.kind, r.weapon, r.rerolls > 0) : null);
+  const traded = (r: Riven) => (rivens.trades ? tradesFor(rivens.trades, r.kind, r.weapon, r.rerolls > 0, rivens.meta, r.weaponUnique) : null);
   const tradeValue = (r: Riven) => traded(r)?.same?.median ?? null;
   const fmtP = (v: number) => `${Math.round(v).toLocaleString("en")}p`;
   const tradeTitle = (r: Riven, t: RivenTrade) =>
@@ -132,10 +140,18 @@
   // its weapon at all, whose cheapest is the floor anyone can buy one at. Both are asking prices:
   // warframe.market keeps no record of what rivens sold for.
   // A check kept from an earlier run shows until it's checked again: `saved` marks it, `at` is when
-  // it was made. While a riven is checked again, or if that fails, what it had stays shown.
-  let checks = $state<Record<string, { loading: boolean; error?: string; auctions?: RivenAuction[]; any?: RivenAuction[]; at?: number; saved?: boolean }>>({});
+  // the listings it shows were read. While a riven is checked again, or if that fails, what it had
+  // stays shown, with its age. Each check is for the roll it priced (`roll`, core/rivens.ts
+  // rollKey): once the riven is cycled it is not its own (`checkOf`), and nothing shows its prices.
+  let checks = $state<Record<string, { loading: boolean; error?: string; auctions?: RivenAuction[]; any?: RivenAuction[]; at?: number; saved?: boolean; roll?: string; run?: number }>>({});
+  /** Each check() call's number (`run`), so one that ends unanswered clears only its own "Checking…". */
+  let checkRuns = 0;
+  /** The riven's price check, if it was made for the roll it has now. */
+  const checkOf = (r: Riven) => checkFor(checks[r.id], r);
+  /** A check was made, but for a roll the riven no longer has (cycled since). */
+  const rollChanged = (r: Riven) => !!checks[r.id]?.roll && !checkOf(r);
   // Turned away for going too fast: warframe.market asked to wait (until a time, market.rs).
-  const SLOW = /slow down|asked us to wait/;
+  const SLOW = WAIT_ASKED;
   // The price model's guess for each riven, once it's been price checked (the weapon's cheapest
   // 60 listed are one of the things it reads). See core/rivenModel.ts.
   $effect(() => {
@@ -145,7 +161,7 @@
   const estimates = $derived.by(whileShown("rivens", () => {
     const out: Record<string, Estimate> = {};
     for (const r of mine) {
-      const e = estimateFor(r, checks[r.id]?.any);
+      const e = estimateFor(r, checkOf(r)?.any);
       if (e) out[r.id] = e;
     }
     return out;
@@ -156,30 +172,61 @@
     return `${f.positive ? "" : "−"}${s?.label ?? f.slug.replace(/_/g, " ")}`;
   };
   const fmtRatio = (x: number) => (x >= 0.95 ? `×${x.toFixed(x >= 10 ? 0 : 1)}` : `÷${(1 / x).toFixed(1 / x >= 10 ? 0 : 1)}`);
-  /** The cheapest riven listed for its weapon, and what similar ones mostly ask, from its price check. */
-  const anyPrice = (r: Riven) => (checks[r.id]?.any ? priceCheck(checks[r.id]!.any!).lowest : null);
-  const similarPrice = (r: Riven) => (checks[r.id]?.auctions ? priceCheck(checks[r.id]!.auctions!).typical : null);
+  /** What a search found, without your own auctions: every price shown from a check goes by it. */
+  const own = $derived(new Set(rivens.mine.map((a) => a.id)));
+  const pricesOf = (listed: RivenAuction[]) => checkOthers(listed, own);
+  /** The cheapest riven listed for its weapon, and the middle of the five cheapest similar ones, from its price check. */
+  const anyPrice = (r: Riven) => {
+    const any = checkOf(r)?.any;
+    return any ? pricesOf(any).lowest : null;
+  };
+  const similarPrice = (r: Riven) => {
+    const auctions = checkOf(r)?.auctions;
+    return auctions ? pricesOf(auctions).typical : null;
+  };
   const DAY = 86_400_000;
   /** When a queued riven search goes, as the clock shows it ("14:05:30"). */
   const waitTime = (at: number | null) => (at == null ? "" : new Date(at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" }));
+  /** The setting and the market both on `platform` (a switch moves the setting first). */
+  const samePlatform = (platform: string) => settings.market.platform === platform && mkt.platform === platform;
   async function check(r: Riven, fresh = false) {
     if (!meta) return;
     const q = searchFor(meta, r);
+    // The roll and the platform it's checked for: an answer for another (cycled meanwhile, or the
+    // platform switched) isn't this riven's.
+    const roll = rollKey(r);
+    const platform = settings.market.platform;
     if (!q.weapon) {
-      checks[r.id] = { loading: false, error: "warframe.market doesn't list rivens for this weapon" };
+      checks[r.id] = { loading: false, error: "warframe.market doesn't list rivens for this weapon", roll };
       return;
     }
-    const before = checks[r.id];
-    checks[r.id] = { ...before, loading: true, error: undefined };
+    // What it had for this roll stays shown meanwhile; another roll's prices don't.
+    const before = checkOf(r);
+    const run = ++checkRuns;
+    checks[r.id] = { ...before, roll, loading: true, error: undefined, run };
+    // An answer that may be the old platform's is dropped. If the card still shows this check as
+    // "Checking…", it goes back to what it showed before (that is this platform's: the switch's reset
+    // clears every check, and this one's entry with it), or to none.
+    const dropped = () => {
+      if (checks[r.id]?.run !== run) return;
+      if (before) checks[r.id] = { ...before, loading: false, error: undefined };
+      else delete checks[r.id];
+    };
+    const positive = q.positive.slice(0, 2);
     try {
-      const positive = q.positive.slice(0, 2);
       const auctions = await rivens.search(q.weapon, positive, null, fresh ? 0 : undefined);
       // The weapon's own search is shared by every riven for it, and kept a while.
       const any = await rivens.search(q.weapon, [], null).catch(() => undefined);
-      checks[r.id] = { loading: false, auctions, any: any ?? before?.any, at: Date.now() };
-      rivens.remember(settings.market.platform, r.id, searchKey(q.weapon, positive), auctions, q.weapon, any);
+      // The switch moves the setting first and the market after (mkt.usePlatform): until both
+      // name the platform the check began on, its answer may be the old one's.
+      if (!samePlatform(platform)) return dropped();
+      // When those listings were read: a search answered from the cache (10 minutes) is older than now.
+      const at = rivens.searchedAt(q.weapon, positive, null) ?? Date.now();
+      checks[r.id] = { loading: false, auctions, any: any ?? before?.any, at, roll };
+      rivens.remember(platform, r.id, searchKey(q.weapon, positive), auctions, q.weapon, any, at);
     } catch (e) {
-      checks[r.id] = { ...before, loading: false, error: String(e).replace(/^Error: /, "") };
+      if (!samePlatform(platform)) return dropped();
+      checks[r.id] = { ...before, roll, loading: false, error: errorText(e) };
     }
   }
   // Checks kept from the last run, for rivens that still have the roll they were checked with.
@@ -191,8 +238,13 @@
     const list = mine;
     const platform = settings.market.platform;
     if (!m || restoredFor === platform) return;
-    // Another platform's kept checks don't count here.
-    if (restoredFor != null) untrack(() => { for (const [id, c] of Object.entries(checks)) if (c.saved) delete checks[id]; });
+    // Another platform's checks, kept or made this run, don't count here; nor its prices for a
+    // cycle, nor the finder's results.
+    if (restoredFor != null) untrack(() => {
+      for (const id of Object.keys(checks)) delete checks[id];
+      rollPrices = {};
+      found = null;
+    });
     restoredFor = platform;
     void rivens.loadSaved(platform).then((s) => {
       if (restoredFor !== platform) return;
@@ -202,14 +254,14 @@
         const k = q.weapon ? s.rivens[r.id] : undefined;
         if (!q.weapon || !k || k.key !== searchKey(q.weapon, q.positive.slice(0, 2)) || checks[r.id]) continue;
         const w = s.weapons[q.weapon];
-        checks[r.id] = { loading: false, auctions: unpackPrices(k.prices), any: w ? unpackListed(w.listed) : undefined, at: k.at, saved: true };
+        checks[r.id] = { loading: false, auctions: unpackPrices(k.prices), any: w ? unpackListed(w.listed) : undefined, at: k.at, saved: true, roll: rollKey(r) };
         if (Date.now() - k.at >= DAY) stale.push(r);
       }
       // Only those: one never checked, or checked minutes ago, waits for you to ask.
       if (stale.length && !checkingAll) void checkAll(stale);
     });
   });
-  const keptAt = $derived(Math.min(...sorted.map((r) => (checks[r.id]?.saved ? checks[r.id]!.at! : Infinity))));
+  const keptAt = $derived(Math.min(...sorted.map((r) => (checkOf(r)?.saved ? checkOf(r)!.at! : Infinity))));
   // Price check every riven, one after another (warframe.market is asked at its own pace), skipping
   // ones already checked. Stop halts after the one in progress. Ones that fail on the way (turned
   // away, timed out) are tried once more at the end, after a pause; what still fails is said.
@@ -240,9 +292,9 @@
   const allWord = $derived(
     !checkingAll ? "" : stopAll ? "Stopping…" : checkingAll.paused ? `Waiting ${Math.max(0, Math.ceil((pauseMs - (pauseNow - (pausedAt ?? pauseNow))) / 1000))}s` : `${checkingAll.retry ? "Retrying" : "Checking"} ${checkingAll.done}/${checkingAll.total}`,
   );
-  const failedCheck = (r: Riven) => !!checks[r.id]?.error;
-  /** Not checked this run: never, or only kept from an earlier one. */
-  const toCheck = (r: Riven) => !checks[r.id]?.auctions || !!checks[r.id]?.saved;
+  const failedCheck = (r: Riven) => !!checkOf(r)?.error;
+  /** Not checked this run for the roll it has: never, only kept from an earlier one, or before it was cycled. */
+  const toCheck = (r: Riven) => !checkOf(r)?.auctions || !!checkOf(r)?.saved;
   /** Of the last run's failures, the ones still failing (one checked by hand since drops out). */
   const stillFailed = $derived(checkedAll?.failed.filter(failedCheck) ?? []);
   async function checkAll(only?: Riven[]) {
@@ -269,7 +321,7 @@
       if (stopAll) break;
       await check(r, again);
       // Still turned away after MyOrbiter's own retries: a longer pause, then once more.
-      if (SLOW.test(checks[r.id]?.error ?? "") && !stopAll) {
+      if (SLOW.test(checkOf(r)?.error ?? "") && !stopAll) {
         await wait();
         if (!stopAll) await check(r, again);
       }
@@ -287,7 +339,7 @@
       }
     }
     const still = todo.filter(failedCheck);
-    checkedAll = { ok: todo.filter((r) => !checks[r.id]?.error && checks[r.id]?.auctions).length, failed: still, reason: still.length ? checks[still[0].id]!.error! : "" };
+    checkedAll = { ok: todo.filter((r) => !checkOf(r)?.error && checkOf(r)?.auctions).length, failed: still, reason: still.length ? (checkOf(still[0])?.error ?? "") : "" };
     checkingAll = null;
   }
   // Selling: your riven auctions on warframe.market, and the form to put one up.
@@ -297,27 +349,42 @@
     void mkt.ordersAt;
     if (mkt.linked && meta && shownPage("rivens")) void rivens.refreshMine(`${mkt.me?.id ?? ""}|${mkt.platform}`);
   });
-  let sell = $state<Record<string, { buyout: number | null; bids: boolean; starting: number | null; busy: boolean; error: string | null }>>({});
+  // Each form is for the roll the riven had when it opened (`roll`): a riven cycled since sends nothing from it.
+  let sell = $state<Record<string, { buyout: number | null; bids: boolean; starting: number | null; busy: boolean; error: string | null; roll: string }>>({});
   function openSell(r: Riven, suggest: number | null) {
-    sell[r.id] = { buyout: suggest, bids: false, starting: null, busy: false, error: null };
+    sell[r.id] = { buyout: suggest, bids: false, starting: null, busy: false, error: null, roll: rollKey(r) };
   }
   async function list(r: Riven) {
     const f = sell[r.id];
     if (!meta || !f || !f.buyout) return;
+    // Mid-switch, the market and the auctions read are still the old platform's: nothing is sent.
+    if (!samePlatform(settings.market.platform)) {
+      f.error = "The platform is being switched: try again in a moment.";
+      return;
+    }
+    if (f.roll !== rollKey(r)) {
+      f.error = "Its roll changed since this form opened (its price was for the old one): cancel, and press Sell again.";
+      return;
+    }
     const made = auctionItemFor(meta, r);
     if ("error" in made) {
       f.error = made.error;
       return;
     }
     const buyout = Math.round(f.buyout);
-    const starting = f.bids && f.starting ? Math.min(Math.round(f.starting), buyout) : buyout;
+    // Bids asked for but no starting bid under the buyout: it would go up with no bidding, so nothing is sent.
+    if (f.bids && !(f.starting && Math.round(f.starting) >= 1 && Math.round(f.starting) < buyout)) {
+      f.error = "Give a starting bid under the buyout, or turn off Take bids from.";
+      return;
+    }
+    const starting = f.bids ? Math.round(f.starting!) : buyout;
     f.busy = true;
     f.error = null;
     try {
-      await rivens.sell(made.item, buyout, starting);
+      await rivens.sell(made.item, buyout, starting, "", 0, othersLike(meta, r, mine), { masteryRank: settings.game.masteryRank, patron: mkt.me?.subscription === true });
       delete sell[r.id];
     } catch (e) {
-      f.error = String(e).replace(/^Error:\s*/, "");
+      f.error = errorText(e);
     } finally {
       if (sell[r.id]) sell[r.id].busy = false;
     }
@@ -334,20 +401,23 @@
       await rivens.reprice(a, buyout);
       delete reprice[a.id];
     } catch (e) {
-      f.error = String(e).replace(/^Error:\s*/, "");
+      f.error = errorText(e);
       f.busy = false;
     }
   }
-  let closing = $state<string | null>(null);
+  // The auctions being taken down, each its own: one ending doesn't turn another's button back on.
+  let closing = $state<Record<string, boolean>>({});
   let closeError = $state<Record<string, string>>({});
   async function takeDown(a: MyAuction) {
-    closing = a.id;
+    if (closing[a.id]) return;
+    closing[a.id] = true;
+    delete closeError[a.id];
     try {
       await rivens.close(a);
     } catch (e) {
-      closeError[a.id] = String(e).replace(/^Error:\s*/, "");
+      closeError[a.id] = errorText(e);
     } finally {
-      closing = null;
+      delete closing[a.id];
     }
   }
 
@@ -367,13 +437,17 @@
   // (last week's trades, else what similar ones are listed for, else MyOrbiter's estimate).
   let opened = $state<Riven | null>(null);
   const shelf = $derived(pickShowcase(mine, { spare: () => null, held: (r) => r.quality, name: (r) => `${r.weapon} ${r.name}`, key: (r) => r.id }));
-  const goingRate = (r: Riven): { v: number | null; how: string } => {
+  // `of`: whose price it is, said beside the figure: the weapon's, whatever the roll, or this one's.
+  const goingRate = (r: Riven): { v: number | null; how: string; of?: string } => {
     const t = tradeValue(r);
-    if (t != null) return { v: t, how: "last week's in-game median for the weapon's rivens" };
+    if (t != null) return { v: t, how: "last week's in-game median for the weapon's rivens, whatever their roll", of: "any roll" };
     const sp = similarPrice(r);
-    if (sp != null) return { v: sp, how: "what similar ones are listed for (asking)" };
+    if (sp != null) return { v: sp, how: similarAsks(pricesOf(checkOf(r)?.auctions ?? [])), of: "similar" };
     const e = estimateOf(r);
-    return e != null ? { v: e, how: "MyOrbiter's estimate" } : { v: null, how: "not priced yet: press Check prices" };
+    if (e != null) return { v: e, how: "MyOrbiter's estimate at max rank", of: "estimate at max rank" };
+    // No estimate without DE's weekly figures, however the riven was checked.
+    if (!rivens.trades && rivens.tradesError) return { v: null, how: "no estimate: Digital Extremes' weekly riven figures couldn't be read" };
+    return { v: null, how: rollChanged(r) ? "cycled since its price check: press Check prices" : "not priced yet: press Check prices" };
   };
   const exhibits = $derived(
     shelf.items.map(({ row: r }): Exhibit => {
@@ -383,6 +457,7 @@
         name: r.weapon,
         sub: r.name,
         value: g.v == null ? null : Math.round(g.v),
+        of: g.v == null ? undefined : g.of,
         grade: r.grade,
         title: `${r.weapon} ${r.name} (${r.rerolls ? `${r.rerolls} cycle${r.rerolls === 1 ? "" : "s"}` : "unrolled"}): grade ${r.grade}, its stats rolled ${r.quality == null ? "?" : Math.round(r.quality * 100)}% of the way up their ranges on average. ${g.v == null ? "No price yet" : `About ${Math.round(g.v).toLocaleString("en")}p`}: ${g.how}. Click for its card`,
         open: () => (opened = r),
@@ -392,14 +467,14 @@
       };
     }),
   );
-  const priced = $derived(mine.map((r) => checks[r.id]?.auctions).filter((a): a is RivenAuction[] => !!a).map((a) => priceCheck(a)));
+  const priced = $derived(mine.map((r) => checkOf(r)?.auctions).filter((a): a is RivenAuction[] => !!a).map((a) => pricesOf(a)));
   const worth = $derived(priced.reduce((n, p) => n + (p.typical ?? 0), 0));
   const estimated = $derived(Object.values(estimates));
   const estimatedSum = $derived(estimated.reduce((n, e) => n + e.mid, 0));
   // Rivens for weapons warframe.market doesn't list can't be checked: they don't count as left to do.
   // Price check all goes through the rivens the filters show.
   const unchecked = $derived(meta ? shown.filter((r) => toCheck(r) && searchFor(meta, r).weapon).length : shown.length);
-  const keptCount = $derived(shown.filter((r) => checks[r.id]?.saved).length);
+  const keptCount = $derived(shown.filter((r) => checkOf(r)?.saved).length);
 
   const searchUrl = (r: Riven) => {
     const q = meta ? searchFor(meta, r) : null;
@@ -450,7 +525,7 @@
       const any = await rivens.search(w.slug, [], null).catch(() => undefined);
       if (found?.key === key && any) found = { ...found, any };
     } catch (e) {
-      if (found?.key === key) found = { key, weapon: w, loading: false, error: String(e).replace(/^Error: /, "") };
+      if (found?.key === key) found = { key, weapon: w, loading: false, error: errorText(e) };
     }
   }
   let watchNote = $state<string | null>(null);
@@ -502,16 +577,17 @@
     if (!f?.auctions || !f.any) return out;
     for (const a of f.auctions) {
       const e = estimateListed(rivens.model, meta, rivens.trades, { weapon: f.weapon.slug, attributes: a.attributes, rerolls: a.rerolls, mr: a.mr, rank: a.rank, polarity: a.polarity }, f.any);
-      if (e) out.set(a.id, { e, deal: dealOf(a.price, e) });
+      if (e) out.set(a.id, { e, deal: dealOf(a.price, e, a.rank) });
     }
     return out;
   });
   const shownAuctions = $derived.by(() => {
     const list = (found?.auctions ?? []).filter((a) => !maxPrice || (a.price ?? Infinity) <= maxPrice);
     if (foundSort !== "deal") return list;
-    const r = (a: RivenAuction) => foundEst.get(a.id)?.deal?.ratio ?? Infinity;
-    return [...list].sort((a, b) => r(a) - r(b));
+    return byDeal(list, (a) => foundEst.get(a.id)?.deal);
   });
+  /** The part unfolded on each card, by riven: one at a time. */
+  let unfolded = $state<Record<string, string | null>>({});
   const statusLabel: Record<string, string> = { ingame: "In game", online: "Online", offline: "Offline" };
 </script>
 
@@ -529,8 +605,12 @@
 <!-- In the table, a row opens to the whole card. -->
 {#snippet rivenDetail(r: Riven)}<div class="indetail">{@render rivenCard(r)}</div>{/snippet}
 {#snippet rivenCard(r: Riven)}
-  {@const c = checks[r.id]}
-  {@const pc = c?.auctions ? priceCheck(c.auctions) : null}
+  {@const c = checkOf(r)}
+  {@const pc = c?.auctions ? pricesOf(c.auctions) : null}
+  {@const shared = meta ? searchFor(meta, r).positive.slice(0, 2).length : 0}
+  {@const ask = pc ? rivenAsk(estimates[r.id] ?? null, pc, shared, r.rank) : null}
+  {@const tr = rivens.trades ? traded(r) : null}
+  {@const up = meta && mkt.linked ? auctionOf(meta, r, rivens.mine, mine) : undefined}
   <article class="riven">
     <header>
       <Art file={r.image} size={74} fallback="riven" />
@@ -541,12 +621,11 @@
           {#if r.polarity}<img src="/game/pol/{r.polarity}.png" alt={r.polarity} title={r.polarity} class="pol" />{/if}
           Rank {r.rank}/8 · MR {r.mastery} · {r.rerolls ? `${r.rerolls} cycle${r.rerolls === 1 ? "" : "s"}` : "unrolled"}
         </span>
-        {#if r.rerolls}<span class="meta dim small" title="Kuva its cycles have cost (counting any before it was yours), and what the next cycle costs"><GameIcon name="kuva" size={13} />{kuvaSpent(r.rerolls).toLocaleString("en")} Kuva spent · next roll {cycleCost(r.rerolls).toLocaleString("en")}</span>{/if}
       </div>
       <span class="gcol">
         {@render grade(r.grade, true)}
         <!-- The grade measures how high each stat rolled; this says how many of its stats buyers pay more for. -->
-        {#if meta && c?.any}{@const sm = statMarket(meta, r, c.any)}{#if sm?.some((x) => x.sought)}{@const n = sm.filter((x) => x.sought).length}<span class="demand" title="{n} of its stats are ones buyers pay clearly more for on this weapon (★ under Its stats on the market): the grade only says how high each one rolled">★ {n} in demand</span>{/if}{/if}
+        {#if meta && c?.any}{@const sm = statMarket(meta, r, c.any)}{#if sm?.some((x) => x.sought)}{@const n = sm.filter((x) => x.sought).length}<span class="demand" title="{n} of its stats are ones buyers pay clearly more for on this weapon (★ under How each stat sells): the grade only says how high each one rolled">★ {n} in demand</span>{/if}{/if}
       </span>
     </header>
     <ul class="stats">
@@ -558,51 +637,56 @@
         </li>
       {/each}
     </ul>
-    {#if meta && c?.any}
-      {@const sm = statMarket(meta, r, c.any)}
-      {#if sm?.length}
-        <div class="sm" title="From the cheapest {r.weapon} rivens listed on warframe.market right now (up to 60, asking prices): how many carry each of this riven's stats, and the middle price of those with it against those without. A hint, not a valuation">
-          <span class="register">Its stats on the market</span>
-          <ul>
-            {#each sm as x (x.slug)}
-              {@const s = r.stats.find((y) => y.tag === x.tag)}
-              <li class:sought={x.sought}><span class="nm">{x.sought ? "★ " : ""}{s?.label ?? x.slug}</span><span class="dim small">on {Math.round(x.share * 100)}% of listings</span><span class="small">{x.withIt != null ? `~${x.withIt.toLocaleString("en")}p` : "–"} <span class="dim">vs {x.without != null ? `${x.without.toLocaleString("en")}p` : "–"} without</span></span></li>
-            {/each}
-          </ul>
-          {#if sm.some((x) => x.sought)}<span class="dim small">★ among the cheapest listed, those with it ask clearly more (half again, and 20p or more).</span>{/if}
-        </div>
-      {/if}
-    {/if}
     {#if cycles[r.id]}
       {@const ch = cycles[r.id]}
       {#if ch.kept}
         <p class="cycle dim small">You cycled it and kept this roll.</p>
       {:else}
+        {@const now = rollScore(r)}
+        {@const was = rollScore(ch.prev)}
         <div class="cycle">
           <span class="register">Your previous roll</span>
-          <span class="was"><span class="dim">{ch.prev.name}</span>{@render grade(ch.prev.grade)}<span class="arrow" class:up={(r.quality ?? 0) > (ch.prev.quality ?? 0)} class:down={(r.quality ?? 0) < (ch.prev.quality ?? 0)}>{(r.quality ?? 0) > (ch.prev.quality ?? 0) ? "▲ better roll" : (r.quality ?? 0) < (ch.prev.quality ?? 0) ? "▼ worse roll" : "same quality"}</span></span>
+          <span class="was"><span class="dim">{ch.prev.name}</span>{@render grade(ch.prev.grade)}<span class="arrow" class:up={now > was} class:down={now < was} title="By the same measure as the keep-or-take verdict: each stat by how much players want it and how well it rolled, and what its curse costs">{now > was ? "▲ better roll" : now < was ? "▼ worse roll" : "about as good"}</span></span>
           <ul class="prev">{#each ch.prev.stats as s, i (i)}<li class:curse={!s.buff}><b>{s.display}</b> {s.label}</li>{/each}</ul>
         </div>
       {/if}
     {/if}
-    {#if meta}
-      {@const listed = auctionOf(meta, r, rivens.mine)}
+    <!-- One line first: what to ask, with Sell beside it (core/rivenAsk.ts). Until it's checked, no price is
+         given for this roll: last week's figure under it is the weapon's. -->
+    <div class="ask">
+      <div class="say">
+        {#if ask}
+          {#if ask.line}<b class="line">{ask.line}</b>{/if}
+          <span class="dim small">{ask.basis}</span>
+        {:else}
+          {#if c?.error}<span class="dim small">{c.error}</span>
+          {:else if c?.loading && rivens.searchWait}<span class="dim small" role="status" title="warframe.market takes 10 riven searches a minute: this one goes at {waitTime(rivens.searchWait)}">Waiting for warframe.market's search limit…</span>
+          {:else if c?.loading}<span class="dim small">Checking prices…</span>
+          {:else if rollChanged(r)}<span class="dim small" title="Its price check was for the roll it had before it was cycled: check it again for this one">Cycled since its price check: check it again to see what to ask</span>
+          {:else}<span class="dim small">Check prices to see what to ask</span>{/if}
+        {/if}
+      </div>
+      {#if !up}<button type="button" class="ib rsell" class:on={!!sell[r.id]} aria-label="Sell: {r.weapon} {r.name}" title={!mkt.linked ? "Sign in to warframe.market on Orders first" : "Sell: put it up as an auction on warframe.market"} disabled={!meta || !mkt.linked || !!sell[r.id]} onclick={() => openSell(r, ask?.open ?? null)}><Icon name="list" /><span>Sell</span></button>{/if}
+    </div>
+    <!-- The Sell form, while it's open, says it itself. -->
+    {#if ask?.apart && !(mkt.linked && !up && sell[r.id])}<p class="apart small">{ask.apart}</p>{/if}
+    {#if meta && mkt.linked}
       {@const f = sell[r.id]}
-      {#if listed}
-        {@const rp = reprice[listed.id]}
+      {#if up}
+        {@const rp = reprice[up.id]}
         <div class="selling on">
           <span class="register">On warframe.market</span>
           {#if rp}
             <span class="plat"><input type="number" min="1" bind:value={rp.buyout} aria-label="New buyout price" /><GameIcon name="platinum" size={14} /></span>
-            <IconButton icon="check" tone="gold" label={rp.busy ? "Saving…" : "Save the new price"} disabled={rp.busy || !rp.buyout} onclick={() => savePrice(listed)} />
-            <IconButton icon="close" tone="quiet" label="Cancel" onclick={() => delete reprice[listed.id]} />
+            <IconButton icon="check" tone="gold" label={rp.busy ? "Saving…" : "Save the new price"} disabled={rp.busy || !rp.buyout} onclick={() => savePrice(up)} />
+            <IconButton icon="close" tone="quiet" label="Cancel" onclick={() => delete reprice[up.id]} />
             {#if rp.error}<span class="err small">{rp.error}</span>{/if}
           {:else}
-            <span>{#if listed.buyout != null}buyout <P v={listed.buyout} />{/if}{#if listed.starting < (listed.buyout ?? Infinity)}<span class="dim small">{" · "}bids from {listed.starting}p</span>{/if}{#if listed.topBid != null}<span class="small">{" · "}top bid <b>{listed.topBid}p</b></span>{/if}</span>
+            <span>{#if up.buyout != null}buyout <P v={up.buyout} />{/if}{#if up.starting < (up.buyout ?? Infinity)}<span class="dim small">{" · "}bids from {up.starting}p</span>{/if}{#if up.topBid != null}<span class="small">{" · "}top bid <b>{up.topBid}p</b></span>{/if}</span>
             <span class="grow"></span>
-            <IconButton icon="pencil" tone="quiet" label="Change price" onclick={() => (reprice[listed.id] = { buyout: listed.buyout, busy: false, error: null })} />
-            <IconButton icon="stop" tone="danger quiet" label={closing === listed.id ? "Taking down…" : "Take down"} title="Take down: close the auction (it stays in your profile's closed auctions)" disabled={closing === listed.id} onclick={() => takeDown(listed)} />
-            {#if closeError[listed.id]}<span class="err small">{closeError[listed.id]}</span>{/if}
+            <IconButton icon="pencil" tone="quiet" label="Change price" onclick={() => (reprice[up.id] = { buyout: up.buyout, busy: false, error: null })} />
+            <IconButton icon="stop" tone="danger quiet" label={closing[up.id] ? "Taking down…" : "Take down"} title="Take down: close the auction (it stays in your profile's closed auctions)" disabled={!!closing[up.id]} onclick={() => takeDown(up)} />
+            {#if closeError[up.id]}<span class="err small">{closeError[up.id]}</span>{/if}
           {/if}
         </div>
       {:else if f}
@@ -612,53 +696,89 @@
           <Chip bind:on={f.bids} label="Take bids from" title="Let buyers bid below the buyout, from a starting price" />
           {#if f.bids}<span class="plat"><input type="number" min="1" bind:value={f.starting} aria-label="Starting bid" /><GameIcon name="platinum" size={14} /></span>{/if}
           <button class="stamp" title="Put it up as an auction on warframe.market at this buyout" disabled={f.busy || !f.buyout}>{f.busy ? "Listing…" : "Sell it"}</button>
-          <IconButton icon="close" tone="quiet" label="Cancel" onclick={() => delete sell[r.id]} />
-          {#if estimates[r.id] || pc?.lowest != null}<span class="dim small hint">{#if estimates[r.id]}Estimate {estimates[r.id].mid}p (the middle half of listings like it ask {estimates[r.id].lo}–{estimates[r.id].hi}p){pc?.lowest != null ? "; " : ""}{/if}{#if pc?.lowest != null}cheapest similar {pc.lowest}p{pc.typical != null ? `, most around ${pc.typical}p` : ""}{/if}. To sell sooner, ask toward the lower end.</span>{/if}
+          <!-- Off while it's being sent: closing the form can't take the create back. -->
+          <IconButton icon="close" tone="quiet" label="Cancel" title={f.busy ? "It's being sent: wait for warframe.market's answer" : undefined} disabled={f.busy} onclick={() => delete sell[r.id]} />
+          {#if sellHint(estimates[r.id] ?? null, pc, r.rank)}<span class="dim small hint">{sellHint(estimates[r.id] ?? null, pc, r.rank)}</span>{/if}
+          {#if ask && pc}{@const note = sellNote(f.buyout, ask, pc, shared)}{#if note}<span class="apart small hint" role="status">{note}</span>{/if}{/if}
+          <!-- searchWait is any queued riven request (it doesn't say which): the note says "may". -->
+          {#if f.busy && rivens.searchWait}<span class="dim small" role="status" title="warframe.market takes 10 riven requests a minute, searches and auctions alike: one is queued until {waitTime(rivens.searchWait)}, and this one may be waiting behind it">May wait for warframe.market's request limit…</span>{/if}
           {#if f.error}<span class="err small">{f.error}</span>{/if}
         </form>
         </div></div>
       {/if}
     {/if}
-    {#if rivens.trades}
-      {@const tr = traded(r)}
-      <p class="traded small">
-        {#if tr?.same}<span title={tradeTitle(r, tr.same)}><span class="dim">Traded in game {rivens.tradesWeek ?? "last week"}</span> <b>~{tr.same.median == null ? "?" : fmtP(tr.same.median)}</b> <span class="dim">· {fmtP(tr.same.min)}–{fmtP(tr.same.max)}</span></span>{#if tr.other?.median != null}<span class="dim" title={tradeTitle(r, tr.other)}>{" · "}{tr.other.rerolled ? "cycled" : "unrolled"} ones ~{fmtP(tr.other.median)}</span>{/if}
-        {:else if tr?.other}<span class="dim" title={tradeTitle(r, tr.other)}>No {r.rerolls ? "cycled" : "unrolled"} {r.weapon} rivens traded in game last week; {tr.other.rerolled ? "cycled" : "unrolled"} ones went for ~{tr.other.median == null ? "?" : fmtP(tr.other.median)}</span>
-        {:else}<span class="dim" title="Digital Extremes' weekly figures list no in-game trade of a riven for this weapon last week: little demand">No {r.weapon} rivens traded in game last week</span>{/if}
-      </p>
+    {#if pc || rivens.trades}
+      <ul class="figs">
+        {#if pc}
+          {#each listedFigures(r.weapon, pc, c?.any ? pricesOf(c.any) : null, shared) as f (f.label)}{@render figure(f, f.how ?? "")}{/each}
+        {/if}
+        {#if tr}
+          {@const f = tradedFigure(r.weapon, tr, rivens.tradesWeek)}
+          {#if f}{@render figure(f, tradeTitle(r, (tr.same ?? tr.other)!))}
+          {:else}{@const none = noTradesWords(r.weapon, rivens.tradesWeek ?? "last week", !!rivens.meta)}<li class="dim" title={none.title}>{none.text}</li>{/if}
+        {/if}
+      </ul>
     {/if}
-    {#if estimates[r.id]}
-      {@const e = estimates[r.id]}
-      <div class="est" title="MyOrbiter's estimate of what a riven like this one is listed for on warframe.market (asking prices: what rivens sell for isn't published), from all its stats and how good each roll is, its cycles, mastery and rank, what its weapon's rivens traded for in game last week and what the cheapest listed for it ask now. Trained on {rivens.model?.listings.toLocaleString('en')} listings for {rivens.model?.weapons} weapons ({rivens.model?.trained}){rivens.model?.accuracy ? `; on listings from sellers it hadn't learned from, half its guesses were within ×${rivens.model.accuracy.typical.toFixed(1)} and ${Math.round(rivens.model.accuracy.within2 * 100)}% within ×2 (listings at both ends of the price range)` : ""}. A guide, not a promise">
-        <span class="register">Estimate</span>
-        <span class="v"><P v={e.mid} /> <span class="dim small">the middle half of listings like it ask {e.lo.toLocaleString("en")}–{e.hi.toLocaleString("en")}p</span></span>
-        {#if e.factors.length}<span class="small fx"><span class="dim">What moves it:</span>{" "}{#each [...e.factors].sort((x, y) => Math.abs(Math.log(y.ratio)) - Math.abs(Math.log(x.ratio))) as f, i (f.slug)}{i ? " · " : ""}<span class:up={f.ratio >= 1.15} class:down={f.ratio <= 1 / 1.15} title={f.positive ? `The estimate with this stat as rolled, against the same riven without it` : `The estimate with this curse, against the same riven without it`}>{factorLabel(r, f)} {fmtRatio(f.ratio)}</span>{/each}</span>{/if}
-      </div>
-    {/if}
+    {@render more(r)}
     <footer>
       {#if pc}
-        {@const fl = c?.any ? priceCheck(c.any) : null}
         <span class="pcs">
-          {#if fl}<span class="pc" title={fl.count ? `The cheapest ${r.weapon} riven listed right now, whatever its stats: what anyone can buy one for` : undefined}>{#if fl.count}<span class="dim small">Any {r.weapon} riven from</span><P v={fl.lowest} />{:else}<span class="dim small">No {r.weapon} rivens listed</span>{/if}</span>{/if}
-          <span class="pc" title={pc.count ? `${pc.count} rivens with the same two best stats listed${c?.saved ? ` when MyOrbiter last checked (${checkedWhen(c.at!, Date.now())})` : ""}: the cheapest at ${pc.lowest}p, most around ${pc.typical}p. Asking prices: what they sell for isn't published` : undefined}>{#if pc.count}<span class="dim small">{pc.count} similar listed from</span><P v={pc.lowest} /><span class="dim small">· most around</span><P v={pc.typical} />{:else}<span class="dim small">None like it listed {c?.saved ? "then" : "right now"}</span>{/if}</span>
-          {#if c?.saved && (c.loading || Date.now() - c.at! >= DAY)}<span class="dim small when" title={c.loading ? "Checking it again now" : c.error ? `Kept from MyOrbiter's last check; checking again failed: ${c.error}` : "Kept from MyOrbiter's last check; checked again when you update prices"}>{c.loading ? "updating…" : `checked ${checkedWhen(c.at!, Date.now())}`}</span>{/if}
+          <!-- Old prices say how old they are: after a check again that failed, kept ones a day old, any over 10 minutes. -->
+          {#if c?.error && !c.loading}<span class="err small when" role="status" title="Checking again failed: {c.error}. The prices shown are from the check before">check again failed · prices from {checkedWhen(c.at!, Date.now())}</span>
+          {:else if c?.saved && (c.loading || Date.now() - c.at! >= DAY)}<span class="dim small when" title={c.loading ? "Checking it again now" : "Kept from MyOrbiter's last check; checked again when you update prices"}>{c.loading ? "updating…" : `checked ${checkedWhen(c.at!, Date.now())}`}</span>
+          {:else if c?.at != null && !c.loading && Date.now() - c.at >= 10 * 60_000}<span class="dim small when" title="When these listings were read from warframe.market">checked {checkedWhen(c.at, Date.now())}</span>{/if}
         </span>
-      {:else if c?.error}<span class="dim small">{c.error}</span>
-      {:else if c?.loading && rivens.searchWait}<span class="dim small" role="status" title="warframe.market takes 10 riven searches a minute: this one goes at {waitTime(rivens.searchWait)}">Waiting for warframe.market's search limit…</span>
-      {:else if c?.loading}<span class="dim small">Checking prices…</span>
-      {:else}<span class="dim small">Not checked yet</span>{/if}
+      {/if}
       <span class="grow"></span>
-      <!-- The same three places on every card: check prices, sell, open on warframe.market. -->
-      <ProgressButton variant="icon" icon={pc || c?.error || c?.loading ? "refresh" : "search"} spin tone="quiet" state={c?.loading ? "working" : "idle"} label={pc ? "Check again" : c?.error ? "Try again" : "Check prices"} working="Checking…" title={pc ? "Check again: find similar rivens for sale now" : "Check prices: find similar rivens for sale"} disabled={!meta} onclick={() => check(r)} />
-      {#if meta && auctionOf(meta, r, rivens.mine)}<span class="slot"></span>
-      {:else}<button type="button" class="ib rsell" class:on={!!sell[r.id]} aria-label="Sell: {r.weapon} {r.name}" title={!mkt.linked ? "Sign in to warframe.market on Orders first" : "Sell: put it up as an auction on warframe.market"} disabled={!meta || !mkt.linked || !!sell[r.id]} onclick={() => openSell(r, estimates[r.id]?.mid ?? pc?.typical ?? pc?.lowest ?? null)}><Icon name="list" /><span>Sell</span></button>{/if}
+      <ProgressButton variant="icon" icon={pc || c?.error || c?.loading ? "refresh" : "search"} spin tone="quiet" state={c?.loading ? "working" : "idle"} label={pc ? "Check again" : c?.error ? "Try again" : "Check prices"} working="Checking…" title={pc ? "Check again: find similar rivens for sale (a search made in the last 10 minutes is shown again rather than sent again)" : "Check prices: find similar rivens for sale"} disabled={!meta} onclick={() => check(r)} />
       <ProgressButton variant="icon" icon="external" tone="quiet" label="Similar rivens on warframe.market" working="Opening…" busy={links.isOpening(searchUrl(r))} onclick={() => openUrl(searchUrl(r))} />
     </footer>
   </article>
 {/snippet}
 
+{#snippet figure(f: AskFigure, title: string)}
+  <li {title}><span class="fl">{f.label}</span><span class="fv">{#if f.from != null}<span class="dim small">from {fmtP(f.from)}, around</span>{" "}{/if}{#if f.none}<span class="dim">{f.none}</span>{:else}<P v={f.value} />{/if}</span></li>
+{/snippet}
+
+<!-- The rest of what is known about its price, one part open at a time. -->
+{#snippet more(r: Riven)}
+  {@const c = checkOf(r)}
+  {@const sm = meta && c?.any ? statMarket(meta, r, c.any) : null}
+  {@const e = estimates[r.id]}
+  {@const tr = rivens.trades ? traded(r) : null}
+  {@const parts = [sm?.length ? "How each stat sells" : null, e ? "What moves the estimate" : null, tr?.same || tr?.other ? "Last week's trades" : null, r.rerolls ? "Kuva spent" : null].filter((x) => x != null)}
+  {@const open = parts.find((x) => x === unfolded[r.id])}
+  {#if parts.length}
+    <div class="more">
+      {#each parts as x (x)}<button type="button" class="link quiet" aria-expanded={open === x} onclick={() => (unfolded[r.id] = open === x ? null : x)}><span class="chev" aria-hidden="true">▾</span> {x}</button>{/each}
+    </div>
+    {#if open === "How each stat sells" && sm}
+      <div class="sm" title="From the cheapest {r.weapon} rivens listed on warframe.market right now (up to 60, asking prices): how many carry each of this riven's stats, and the middle price of those with it against those without. A hint, not a valuation">
+        <ul>
+          {#each sm as x (x.slug)}
+            {@const s = r.stats.find((y) => y.tag === x.tag)}
+            <li class:sought={x.sought}><span class="nm">{x.sought ? "★ " : ""}{s?.label ?? x.slug}</span><span class="dim small">on {Math.round(x.share * 100)}% of listings</span><span class="small">{x.withIt != null ? `~${x.withIt.toLocaleString("en")}p` : "–"} <span class="dim">vs {x.without != null ? `${x.without.toLocaleString("en")}p` : "–"} without</span></span></li>
+          {/each}
+        </ul>
+        {#if sm.some((x) => x.sought)}<span class="dim small">★ among the cheapest listed, those with it ask clearly more (half again, and 20p or more).</span>{/if}
+      </div>
+    {:else if open === "What moves the estimate" && e}
+      <div class="est" title="MyOrbiter's estimate of what a riven like this one is listed for on warframe.market at max rank (asking prices: what rivens sell for isn't published), from all its stats and how good each roll is, its cycles and mastery, what its weapon's rivens traded for in game last week and what the cheapest listed for it ask now. Trained on {rivens.model?.listings.toLocaleString('en')} listings for {rivens.model?.weapons} weapons ({rivens.model?.trained}){rivens.model?.accuracy ? `; on listings from sellers it hadn't learned from, half its guesses were within ×${rivens.model.accuracy.typical.toFixed(1)} and ${Math.round(rivens.model.accuracy.within2 * 100)}% within ×2 (listings at both ends of the price range)` : ""}. A guide, not a promise">
+        <span class="v"><P v={e.mid} /> <span class="dim small">at max rank · the middle half of listings like it ask {e.lo.toLocaleString("en")}–{e.hi.toLocaleString("en")}p</span></span>
+        {#if e.factors.length}<span class="small fx"><span class="dim">What moves it:</span>{" "}{#each [...e.factors].sort((x, y) => Math.abs(Math.log(y.ratio)) - Math.abs(Math.log(x.ratio))) as f, i (f.slug)}{i ? " · " : ""}<span class:up={f.ratio >= 1.15} class:down={f.ratio <= 1 / 1.15} title={f.positive ? `The estimate with this stat as rolled, against the same riven without it` : `The estimate with this curse, against the same riven without it`}>{factorLabel(r, f)} {fmtRatio(f.ratio)}</span>{/each}</span>{/if}
+      </div>
+    {:else if open === "Last week's trades" && tr}
+      <ul class="figs">
+        {#each [tr.same, tr.other].filter((x): x is RivenTrade => !!x) as t (t.rerolled)}<li title={tradeTitle(r, t)}><span class="fl">{t.rerolled ? "Cycled" : "Unrolled"} {t.weapon} rivens, any stats</span><span class="fv"><b>~{t.median == null ? "?" : fmtP(t.median)}</b> <span class="dim small">{fmtP(t.min)}–{fmtP(t.max)}</span></span></li>{/each}
+      </ul>
+    {:else if open === "Kuva spent"}
+      <p class="dim small kuva" title={KUVA_NOTE}><GameIcon name="kuva" size={13} />{kuvaLine(r.rerolls)}</p>
+    {/if}
+  {/if}
+{/snippet}
+
 {#snippet showcase()}
-  <Showcase items={exhibits} caption="Your best-graded rivens" note="By grade, with what the weapon's rivens go for · click one for its card" />
+  <Showcase items={exhibits} caption="Your best-graded rivens" note="By grade, with what the weapon's rivens go for, any roll · click one for its card" />
 {/snippet}
 
 <div class="page"><div class="page-inner">
@@ -668,12 +788,16 @@
       <Stat label="Unveiled" note="Read from your inventory">{mine.length}</Stat>
       <Stat label="Veiled" tone="dim" note="Challenges still to do">{veiled}</Stat>
       <Stat keep label="Best roll" note={best ? `${best.weapon} ${best.name}` : "–"}>{#if best?.grade}<span class="g-{best.grade.replace('+', 'p').replace('−', 'm')}">{best.grade}</span>{:else}–{/if}</Stat>
-      {#if tradedSum.n}<Stat label="Your rivens' going rate" tone="gold" note={`Last week's in-game median for each weapon, ${tradedSum.n} of ${mine.length} rivens`}><P v={Math.round(tradedSum.total)} big /></Stat>{:else if priced.length}<Stat label="Listed around" tone="gold" note={`What similar ones are listed for (asking, not sold), ${priced.length} of ${mine.length} checked`}><P v={worth} big /></Stat>{/if}
-      {#if estimated.length}<Stat label="Estimated" note={`MyOrbiter's estimate of what each would be listed for, ${estimated.length} of ${mine.length} price checked`}><P v={estimatedSum} big /></Stat>{/if}
+      {#if tradedSum.n}<Stat label="Weapons' rates" tone="gold" note={`Any roll: the in-game median for each riven's weapon ${rivens.tradesWeek ? `(${rivens.tradesWeek})` : "last week"}, ${tradedSum.n} of ${mine.length} rivens`}><P v={Math.round(tradedSum.total)} big /></Stat>{:else if priced.length}<Stat label="Listed around" tone="gold" note={`${similarAsksAll(priced)}, ${priced.length} of ${mine.length} checked`}><P v={worth} big /></Stat>{/if}
+      {#if estimated.length}<Stat label="Estimated" note={`MyOrbiter's estimate of what each would be listed for at max rank, ${estimated.length} of ${mine.length} estimated`}><P v={estimatedSum} big /></Stat>{/if}
       {/if}
       <Stat extra label="Alerts" note="Rivens you're watching for">{settings.rivenWatch.length}</Stat>
     {/snippet}
   </PageHead>
+
+  {#if !console && mkt.linked}<RivenSoldBand bind:list={settings.market.rivenSold} where="on Orders" />{/if}
+  {#if !console && mkt.linked && rivens.mineError}<p class="dim small" role="status">Couldn't read your riven auctions on warframe.market ({rivens.mineError}): which of your rivens show as up for sale may be wrong. Sell reads them first and sends nothing until it can.</p>{/if}
+  {#if !console && rivens.tradesError}<p class="dim small" role="status">Couldn't read Digital Extremes' weekly riven figures ({rivens.tradesError}){rivens.trades ? `: the trade values shown are the copy kept from ${rivens.tradesWeek ?? "an earlier read"}` : ": no trade values and no Estimates until they can be read. MyOrbiter tries again when you come back to this page"}.</p>{/if}
 
   {#if choices.length}
     <section class="cycling" aria-label="Cycling now">
@@ -688,7 +812,7 @@
                 <span class="register">{x.label}</span>
                 <span class="rn"><b>{x.r.name}</b>{@render grade(x.r.grade)}</span>
                 <ul>{#each x.r.stats as s, i (i)}<li class:curse={!s.buff}><b>{s.display}</b> {s.label} {#if s.buff}{@render grade(s.grade)}{:else}{@render curse(s)}{/if}</li>{/each}</ul>
-                {#if estimateFor(x.r, pc?.any)}{@const e = estimateFor(x.r, pc?.any)!}<span class="small" title="MyOrbiter's estimate of what a riven like this roll is listed for (see Estimate on the cards below)"><span class="dim">Estimate</span> <b>{e.mid.toLocaleString("en")}p</b> <span class="dim">({e.lo.toLocaleString("en")}–{e.hi.toLocaleString("en")}p)</span></span>{/if}
+                {#if estimateFor(x.r, pc?.any)}{@const e = estimateFor(x.r, pc?.any)!}<span class="small" title="MyOrbiter's estimate of what a riven like this roll is listed for at max rank (see Estimate on the cards below)"><span class="dim">Estimate</span> <b>{e.mid.toLocaleString("en")}p</b> <span class="dim">at max rank ({e.lo.toLocaleString("en")}–{e.hi.toLocaleString("en")}p)</span></span>{/if}
               </div>
             {/each}
           </div>
@@ -704,9 +828,8 @@
   {:else if settings.game.rivens == null}
     <section class="panel note">
       <h2 class="mark">Your rivens show up after TennoScope's next read</h2>
-      <p class="prose">MyOrbiter gets your rivens' stats through TennoScope, which needs three things:</p>
+      <p class="prose">MyOrbiter gets your rivens' stats through TennoScope, which comes inside MyOrbiter. It needs two things:</p>
       <ol class="prose steps">
-        <li>TennoScope rebuilt from MyOrbiter's current <code>tennoscope/</code> folder (<code>tennoscope/ORBITER.md</code> has the commands).</li>
         <li>Full mode on (Settings → TennoScope → <i>Read my inventory</i>).</li>
         <li>A read of your inventory: press <b>Sync</b> while Warframe is running.</li>
       </ol>
@@ -727,7 +850,7 @@
       <span class="dim small explain">Grades compare each roll with its range: S is the top of it, B the middle, F the bottom. A curse says whether it hurts (on a stat players want) or is harmless (ammo, zoom, recoil and the like). Dispositions are 1.2 for every weapon since the 22 October 2026 hotfix.</span>
       <HelpMark part="rivens.filters" />
     {/snippet}
-    <Browse {filters} id="rivens" bind:opened rows={shown} {columns} key={(r) => r.id} bind:sort {card} detail={rivenDetail} title={(r) => `${r.weapon} ${r.name}`} min="23rem" cardLimit={36} clear={filtered ? clear : null} empty="No unveiled rivens in your inventory.">
+    <Browse {filters} id="rivens" heading="Rivens" bind:opened rows={shown} {columns} key={(r) => r.id} bind:sort {card} detail={rivenDetail} title={(r) => `${r.weapon} ${r.name}`} min="23rem" cardLimit={36} clear={filtered ? clear : null} empty="No unveiled rivens in your inventory.">
       {#snippet tools()}
         {#if checkingAll?.paused}
           <span class="dim small">{checkingAll.retry ? "Some checks failed" : "warframe.market asked us to wait"}: waiting {pauseMs > PAUSE_MS ? `until ${new Date(pausedAt! + pauseMs).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}` : "half a minute"}, then {checkingAll.retry ? "trying those again" : `${checkingAll.done + 1} of ${checkingAll.total}`}</span>
@@ -748,7 +871,7 @@
   <section class="finder">
     <div class="hmark"><h2 class="register lead">Find a riven</h2><HelpMark part="rivens.finder" /></div>
     {#if !meta}
-      <p class="dim small">{#if rivens.metaError}Couldn't load warframe.market's riven list ({rivens.metaError}); MyOrbiter tries again each minute. <button class="link" onclick={() => void rivens.loadMeta()}>Try now</button>{:else}Loading warframe.market's riven list…{/if}</p>
+      <p class="dim small">{#if rivens.metaError && proxy.problem}{proxy.problem}{:else if rivens.metaError}Couldn't load warframe.market's riven list ({rivens.metaError}); MyOrbiter waits at least a minute before trying again, then longer after each failure in a row, up to about 10 minutes. <button class="link" onclick={() => void rivens.loadMeta(true)}>Try now</button>{:else}Loading warframe.market's riven list…{/if}</p>
     {:else}
       <div class="form">
         <input list="riven-weapons" placeholder="Weapon" bind:value={weaponName} onfocus={() => (weaponsWanted = true)} aria-label="Weapon" />
@@ -767,11 +890,11 @@
       {#if weaponName && !weapon}<p class="dim small">Pick a weapon from the list.</p>{/if}
       {#if weapon && rivens.trades}
         {@const k = weapon.group === "archgun" ? "Archgun" : weapon.group === "kitgun" ? "Kitgun" : weapon.group === "zaw" ? "Zaw" : weapon.rivenType.charAt(0).toUpperCase() + weapon.rivenType.slice(1)}
-        {@const t = tradesFor(rivens.trades, k, weapon.name, false)}
+        {@const t = tradesFor(rivens.trades, k, weapon.name, false, meta, weapon.gameRef)}
         <p class="small traded">
-          {#if t.same || t.other}<span class="dim">{weapon.name} rivens traded in game last week:</span>
+          {#if t.same || t.other}<span class="dim">{weapon.name} rivens traded in game {rivens.tradesWeek ?? "last week"}:</span>
             {#each [t.same, t.other].filter((x): x is RivenTrade => !!x) as x, i (i)}{i ? " · " : " "}<span title="Digital Extremes' weekly figures for trades completed in game (1p trades left out); they don't say which stats sold"><span class="dim">{x.rerolled ? "cycled" : "unrolled"}</span> <b>~{x.median == null ? "?" : fmtP(x.median)}</b> <span class="dim">({fmtP(x.min)}–{fmtP(x.max)})</span></span>{/each}
-          {:else}<span class="dim">No {weapon.name} rivens traded in game last week.</span>{/if}
+          {:else}<span class="dim">No {weapon.name} rivens traded in game {rivens.tradesWeek ?? "last week"}.</span>{/if}
         </p>
       {/if}
       {#if watchNote}<p class="dim small">{watchNote}</p>{/if}
@@ -796,10 +919,10 @@
         {:else}
           <div class="rsort">
             <span class="dim small">{shownAuctions.length > 30 ? `The first 30 of ${shownAuctions.length}` : `${shownAuctions.length} listed`}</span>
-            <label class="sortsel" title="By price as listed, or the best deal against the estimate first"><span class="register">Sort</span><select bind:value={foundSort} aria-label="Sort results"><option value="price">Price</option><option value="deal">Best deal</option></select></label>
+            <label class="sortsel" title="By price as listed, or the best deal against the estimate first: listings at max rank, then the ones below it"><span class="register">Sort</span><select bind:value={foundSort} aria-label="Sort results"><option value="price">Price</option><option value="deal">Best deal</option></select></label>
           </div>
           <table class="results">
-            <thead><tr><th>Riven</th><th>Stats</th><th class="right">Roll</th><th class="right">Rank · rerolls</th><th>Seller</th><th class="right" title="MyOrbiter's estimate of what a riven like this one is listed for (see Estimate on your rivens' cards)">Estimate</th><th class="right">Price</th></tr></thead>
+            <thead><tr><th>Riven</th><th>Stats</th><th class="right">Roll</th><th class="right">Rank · rerolls</th><th>Seller</th><th class="right" title="MyOrbiter's estimate of what a riven like this one is listed for at max rank, whatever rank the listed one is: one below max rank may sell for less (see Estimate on your rivens' cards)">Estimate</th><th class="right">Price</th></tr></thead>
             <tbody>
               {#each shownAuctions.slice(0, 30) as a (a.id)}
                 {@const g = gradeAuction(meta, tables, found.weapon.slug, a)}
@@ -808,15 +931,15 @@
                   <td class="nowrap"><b class="name-mark">{found.weapon.name} {a.name}</b></td>
                   <td>{#each a.attributes as x, i (i)}<span class="att" class:curse={!x.positive}>{x.value > 0 && x.positive ? "+" : ""}{x.value}{meta.attributes.find((m) => m.slug === x.url_name)?.unit === "percent" ? "%" : ""} {attrName(x.url_name)}{#if g}<em>{g.grades[i]}</em>{/if}</span>{/each}</td>
                   <td class="right">{#if g}{@render grade(g.grade)}{/if}</td>
-                  <td class="right dim small nowrap">R{a.rank} · {a.rerolls}</td>
+                  <td class="right dim small nowrap">{rankShown(a.rank)} · {a.rerolls}</td>
                   <td class="nowrap"><span class="st st-{a.status}">{statusLabel[a.status] ?? a.status}</span> {a.seller}</td>
-                  <td class="right dim small nowrap" title={fe ? `The middle half of listings like it ask ${fe.e.lo}–${fe.e.hi}p` : "No estimate: the weapon's listings or last week's trades aren't read yet"}>{fe ? `~${fe.e.mid.toLocaleString("en")}p` : "–"}</td>
-                  <td class="right nowrap"><P v={a.price} />{#if fe?.deal?.under}<span class="tag ok deal" title="Listed under the lower end of the estimate's range ({fe.e.lo}p): cheap for a riven like it, unless something about it the stats don't show (a seller who won't answer, a typo)">{Math.round((1 - fe.deal.ratio) * 100)}% under</span>{/if}</td>
+                  <td class="right dim small nowrap" title={fe ? foundTitle(fe.e, a.rank) : "No estimate: the weapon's listings or last week's trades aren't read yet"}>{fe ? `~${fe.e.mid.toLocaleString("en")}p` : "–"}</td>
+                  <td class="right nowrap"><P v={a.price} />{#if fe?.deal?.under}<span class="tag ok deal" title={dealTitle(fe.e)}>{Math.round((1 - fe.deal.ratio) * 100)}% under</span>{/if}</td>
                 </tr>
               {/each}
             </tbody>
           </table>
-          <p class="dim small">Rolls are worked out from the numbers sellers typed in; "?" means a number the riven couldn't have rolled (often a listing from before the disposition change). Estimates come from the same numbers, so a typo moves them too.</p>
+          <p class="dim small">Rolls are worked out from the numbers sellers typed in; "?" means a number the riven couldn't have rolled (often a listing from before the disposition change), or a listing without its rank. Estimates are for the riven at max rank (one below it may sell for less), so only listings at max rank are marked under, and Best deal puts them first. Estimates come from the same numbers, so a typo moves them too.</p>
         {/if}
       {/if}
     {/if}
@@ -829,8 +952,20 @@
   .sortsel { display: inline-flex; align-items: center; gap: .55rem; }
   .rsort { display: flex; align-items: center; justify-content: space-between; gap: 1rem; margin: .4rem 0; }
   .deal { margin-left: .4rem; }
+  /* What to ask, first and largest, with Sell beside it. */
+  .ask { display: flex; align-items: center; justify-content: space-between; gap: .5rem .8rem; padding-top: .55rem; border-top: 1px solid var(--rule); }
+  .ask .say { display: grid; gap: .15rem; min-width: 0; }
+  .ask .line { font-family: var(--face-mark); font-size: 1.35rem; line-height: 1.1; color: var(--platinum); font-variant-numeric: tabular-nums; }
+  .ask .rsell { flex: none; }
+  .apart { margin: 0; color: var(--gold); }
+  .figs { list-style: none; margin: 0; padding: .45rem .6rem; display: grid; gap: .25rem; border: 1px solid var(--rule); background: var(--well); font-size: .84rem; }
+  .figs li { display: flex; justify-content: space-between; align-items: baseline; gap: .8rem; }
+  .figs .fl { color: var(--platinum-dim); min-width: 0; }
+  .figs .fv { flex: none; font-variant-numeric: tabular-nums; }
+  .more { display: flex; flex-wrap: wrap; gap: 0 1rem; }
+  .more .chev { font-size: .7rem; }
+  .kuva { margin: 0; display: flex; align-items: center; gap: .35rem; }
   .est { display: grid; gap: .2rem; padding: .55rem .7rem; border: 1px solid var(--rule); background: rgb(214 174 74 / 4%); }
-  .est .register { font-size: 11px; }
   .est .v { display: flex; flex-wrap: wrap; align-items: baseline; gap: .1rem .5rem; }
   .est .fx .up { color: var(--jade, #7fc79a); }
   .est .fx .down { color: #e07a6a; }
@@ -875,16 +1010,14 @@
   .prev .curse b { color: var(--oxblood); }
   /* Cards in a row share a height; the footer sits at the bottom of each. */
   .riven footer { margin-top: auto; display: flex; align-items: center; gap: .35rem; padding-top: .5rem; border-top: 1px solid var(--rule); min-height: 1.6rem; }
-  .riven footer .slot { width: 30px; }
   /* Sell with its word, as on every other card (ListButton's look). */
   .rsell { width: auto; display: inline-flex; gap: .35rem; padding: 0 .55rem 0 .45rem; font-size: 11px; color: var(--platinum-dim); border-color: var(--rule-bright); background: transparent; }
   .riven:hover .rsell:not(:disabled) { color: var(--gold); border-color: var(--gold-dim); }
   .rsell:hover:not(:disabled), .rsell.on { background: var(--gold); border-color: var(--gold); color: var(--slab); }
   .rsell:disabled { color: var(--platinum-deep); border-color: var(--rule); opacity: .6; }
   .traded { margin: 0; line-height: 1.4; }
-  .traded b { color: var(--platinum); font-family: var(--face-mark); font-size: .95rem; }
+  .traded b, .figs .fv b { color: var(--platinum); font-family: var(--face-mark); font-size: .95rem; }
   .pcs { display: grid; gap: .15rem; min-width: 0; }
-  .pc { display: inline-flex; align-items: center; gap: .35rem; flex-wrap: wrap; }
   .grow { flex: 1; }
   .grade { font-family: var(--face-mark); font-weight: 700; font-size: .9rem; text-align: center; min-width: 1.8rem; color: var(--platinum-dim); }
   .grade.big { font-size: 1.9rem; min-width: 2.6rem; }
@@ -905,7 +1038,8 @@
   /* The platinum mark sits inside the field, so this column is as wide as the one above it. */
   .form .plat { position: relative; }
   .form .plat input { flex: 1; min-width: 0; width: auto; min-height: 36px; padding-right: 2rem; }
-  .form .plat > :global(:last-child) { position: absolute; right: .7rem; pointer-events: none; }
+  /* The platinum mark (GameIcon's .gi), by its class rather than :last-child (see InMission's .relic header). */
+  .form .plat > :global(.gi) { position: absolute; right: .7rem; pointer-events: none; }
   .form .go { grid-column: span 2; display: flex; gap: .5rem; justify-content: flex-end; }
   .form .go :global(.stamp) { display: inline-flex; align-items: center; gap: .5rem; height: 36px; }
   /* Page area under 760 px (App sets the flag, by the room pages actually have). */

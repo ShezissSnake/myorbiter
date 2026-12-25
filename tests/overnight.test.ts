@@ -27,6 +27,12 @@ test("only a relic's name loses its refinement: Radiant Zodian is a gem", () => 
   assert.deepEqual(splitRefinement("Radiant Zodian"), { name: "Radiant Zodian", subtype: null });
   assert.deepEqual(splitRefinement("Axi A1 Relic [Radiant]"), { name: "Axi A1 Relic", subtype: "radiant" });
   assert.deepEqual(splitRefinement("Lith G1 Radiant"), { name: "Lith G1", subtype: "radiant" });
+  // Every era in ERAS: Vanguard's relics are relics too, in any case.
+  assert.deepEqual(splitRefinement("Vanguard C1 Radiant"), { name: "Vanguard C1", subtype: "radiant" });
+  assert.deepEqual(splitRefinement("vanguard c1 flawless"), { name: "vanguard c1", subtype: "flawless" });
+  assert.deepEqual(splitRefinement("Requiem IV Exceptional"), { name: "Requiem IV", subtype: "exceptional" });
+  // A word that only looks like an era isn't one.
+  assert.deepEqual(splitRefinement("Lithos Radiant"), { name: "Lithos Radiant", subtype: null });
 });
 
 test("a Necramech set is its Capsule, Casing and so on: not the blueprint, which the market's set leaves out", () => {
@@ -77,7 +83,12 @@ test("a fissure the log hasn't mentioned in 45 minutes is over", async () => {
   assert.equal(inFissure(ms(["/a"], 3500), now), true, "100 s ago");
   assert.equal(inFissure(ms(["/a"], 600), now), false, "50 min ago");
   assert.equal(inFissure(ms([], 3500), now), false, "no relics loaded");
-  assert.equal(inFissure({ relics: ["/a"], last_event: 10, session_start: null } as never, now), true, "no clock: can't tell, so live");
+  // No clock: the log can't tell how long ago, so the fissure's own expiry does.
+  const at = (mins: number) => [{ id: "f", node: "Ukko (Void)", missionType: "Capture", enemy: "Corrupted", tier: "Lith", tierNum: 1, isStorm: false, isHard: false, expiry: new Date(now + mins * 60_000).toISOString() }];
+  const noClock = { mission: "Ukko (Void)", relics: ["/a"], last_event: 10, session_start: null } as never;
+  assert.equal(inFissure(noClock, now, at(20)), true, "no clock, its fissure still open: live");
+  assert.equal(inFissure(noClock, now, at(-1)), false, "no clock, its fissure ended: over");
+  assert.equal(inFissure(noClock, now), false, "no clock and no fissure list: nothing says it's live");
 });
 
 test("trades left today: your rank's worth, counted since 00:00 UTC", async () => {

@@ -10,12 +10,14 @@
   import type { Model } from "../../core/model";
   import type { CatalogItem } from "../../core/types";
   import { heldCount } from "../../core/model";
-  import { looksLikeNoxCode, newBuildId, parseNoxCode, parsePaste, tierOf, type Build, type GearKind, type NoxCodeResult, type PasteResult } from "../../core/builds";
+  import { looksLikeNoxCode, newBuildId, parseNoxCode, parsePaste, tierOf, type Build, type GearKind, type NoxCodeResult, type PasteResult, type Unmatched } from "../../core/builds";
   import { noxDecode } from "../../nox";
   import { linkOnly, onOverframe, parseTags, placeIn } from "../../core/buildsPage";
   import { opens, shade } from "../../motion";
   import { trap } from "../trap";
   import ModGrid from "./ModGrid.svelte";
+  import { leaving } from "./leaving";
+  import { errorText } from "../../core/errorText";
 
   let { model, item, kind, onsave, onclose }: { model: Model; item: CatalogItem; kind: GearKind; onsave: (b: Build) => void; onclose: () => void } = $props();
 
@@ -24,8 +26,8 @@
   let title = $state("");
   let author = $state("");
   let tagText = $state("");
-  /** Names picked for the ones MyOrbiter couldn't match: the unmatched text → the path picked. */
-  let picks = $state<{ text: string; path: string; arcane: boolean }[]>([]);
+  /** Names picked for the ones MyOrbiter couldn't match: the unmatched text → the path picked (and the slot its label gave). */
+  let picks = $state<{ text: string; path: string; as: Unmatched["as"] | null }[]>([]);
   let read = $state.raw<PasteResult | null>(null);
   /** A Nox's Frame build code, unpacked. */
   let code = $state.raw<NoxCodeResult | null>(null);
@@ -58,7 +60,7 @@
       read = parsePaste(text, item, model.catalogByUnique, { kind, held: (p) => heldCount(model, p) });
       picks = picks.filter((p) => read!.unmatched.some((u) => u.text === p.text));
     } catch (e) {
-      error = String(e).replace(/^Error:\s*/, "");
+      error = errorText(e);
       read = null;
     }
   }
@@ -72,7 +74,7 @@
     } catch (e) {
       if (n !== codeTry) return;
       code = null;
-      error = String(e).replace(/^Error:\s*/, "");
+      error = errorText(e);
     } finally {
       if (n === codeTry) codeBusy = false;
     }
@@ -93,6 +95,18 @@
     }
   };
   const linkOk = $derived(!link.trim() || !!siteOf(link));
+  /** The read build with the picks put in their slots, and why each pick that found no room didn't go in. */
+  const placing = $derived.by((): { build: Build; why: Record<string, string> } | null => {
+    if (!read) return null;
+    let b = read.build;
+    const why: Record<string, string> = {};
+    for (const p of picks) {
+      const r = placeIn(b, p.path, model.catalogByUnique.get(p.path), p.as ?? null, item);
+      if (r.why) why[p.text] = r.why;
+      else b = r.build;
+    }
+    return { build: b, why };
+  });
   const draft = $derived.by((): Build | null => {
     const src = link.trim() ? siteOf(link) : null;
     const tags = parseTags(tagText);
@@ -100,32 +114,46 @@
     // Overframe allows linking to its builds, not showing them: only the link is kept, whatever was pasted.
     if (src && onOverframe(src.url)) return linkOnly({ id: newBuildId(), item: item.uniqueName, kind, mods: [], arcanes: [], shards: [], importedAt: Date.now(), ...meta, title: meta.title ?? `${item.name} on Overframe`, source: src });
     if (code) return { ...code.build, ...meta, source: src ?? "pasted" };
-    if (!read) return null;
-    let b = read.build;
-    for (const p of picks) b = placeIn(b, p.path, p.arcane);
-    return { ...b, ...meta, source: src ?? "pasted" };
+    if (!placing) return null;
+    return { ...placing.build, ...meta, source: src ?? "pasted" };
   });
   const linkOnlyNow = $derived(!!link.trim() && onOverframe(link.trim()));
   const tier = $derived(draft && !linkOnlyNow ? tierOf(draft, item, model.catalogByUnique, kind) : null);
-  const left = $derived(read ? read.unmatched.filter((u) => !picks.some((p) => p.text === u.text)) : []);
-  const found = $derived(draft ? [draft.aura, draft.exilus, draft.stance, ...draft.mods, ...draft.arcanes].filter(Boolean).length : 0);
+  /** The unmatched names without a pick put in: none picked, or the pick found no room (said with it). */
+  const left = $derived(read ? read.unmatched.filter((u) => !picks.some((p) => p.text === u.text) || !!placing?.why[u.text]) : []);
+  const placedPicks = $derived(picks.filter((p) => !placing?.why[p.text]));
+  const found = $derived(draft ? [draft.aura, draft.aura2, draft.exilus, draft.stance, ...draft.mods, ...draft.arcanes].filter(Boolean).length : 0);
 
-  function pick(textOf: string, path: string) {
-    const c = model.catalogByUnique.get(path);
-    picks = [...picks.filter((p) => p.text !== textOf), { text: textOf, path, arcane: c?.category === "Arcanes" }];
+  function pick(u: Unmatched, path: string) {
+    picks = [...picks.filter((p) => p.text !== u.text), { text: u.text, path, as: u.as ?? null }];
   }
   function save() {
     if (linkOnlyNow && linkOk && draft) return onsave({ ...draft, importedAt: Date.now() });
     if (!draft || !found || !linkOk) return;
     onsave({ ...draft, importedAt: Date.now() });
   }
-  const ROLE: Record<string, string> = { aura: "Aura", exilus: "Exilus", stance: "Stance", mod: "Mod", arcane: "Arcane" };
+  /** Leaving with something typed or picked asks first (leaving.ts); the question takes the focus on Keep editing. */
+  const changed = () => !![text, link, title, author, tagText].some((t) => t.trim()) || picks.length > 0;
+  let asking = $state(false);
+  let cancelButton = $state<HTMLButtonElement | null>(null);
+  function leave() {
+    const step = leaving(changed(), asking);
+    if (step === "close") onclose();
+    else if (step === "ask") asking = true;
+    else keepEditing();
+  }
+  function keepEditing() {
+    asking = false;
+    void tick().then(() => cancelButton?.focus());
+  }
+  const focusIt = (node: HTMLButtonElement) => node.focus();
+  const ROLE: Record<string, string> ={ aura: "Aura", aura2: "Second aura", exilus: "Exilus", stance: "Stance", mod: "Mod", arcane: "Arcane" };
 </script>
 
 <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
-<div class="scrim" use:scrim in:shade|global out:shade|global onclick={onclose}>
+<div class="scrim" use:scrim={leave} in:shade|global out:shade|global>
   <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
-  <div class="dialog" role="dialog" aria-modal="true" aria-label="Paste a build for {item.name}" tabindex="-1" in:opens|global={{ fade: false }} out:opens|global={{ fade: false }} use:trap={{ onescape: onclose }} onclick={(e) => e.stopPropagation()}>
+  <div class="dialog" role="dialog" aria-modal="true" aria-label="Paste a build for {item.name}" tabindex="-1" in:opens|global={{ fade: false }} out:opens|global={{ fade: false }} use:trap={{ onescape: leave }} onclick={(e) => e.stopPropagation()}>
     <div class="register head"><span>Paste a build · {item.name}</span><HelpMark part="builds.paste" /></div>
     <label class="field">
       <span class="register">The build</span>
@@ -146,7 +174,7 @@
         <div class="found">
           <span class="register">Nox's Frame build code · read {found} name{found === 1 ? "" : "s"}</span>
           <ul class="chips">
-            {#each [["aura", draft.aura], ["exilus", draft.exilus], ["stance", draft.stance]] as const as [role, m] (role)}
+            {#each [["aura", draft.aura], ["aura2", draft.aura2], ["exilus", draft.exilus], ["stance", draft.stance]] as const as [role, m] (role)}
               {#if m}<li class="chip" title="{ROLE[role]}: {model.nameOf(m.path)}"><span class="role">{ROLE[role]}</span>{model.nameOf(m.path)}{#if m.rank != null}<span class="rk">R{m.rank}</span>{/if}</li>{/if}
             {/each}
             {#each draft.mods as m, i (i)}
@@ -175,7 +203,7 @@
             {#each read.matched as m, i (i)}
               <li class="chip" title="{m.text} → {m.name}{m.via === 'alias' ? ' (read as the catalog spells it)' : ''}{m.note ? `: ${m.note}` : ''}"><span class="role">{ROLE[m.as]}</span>{m.name}{#if m.rank != null}<span class="rk">R{m.rank}</span>{/if}{#if m.via !== "exact" || m.note}<span class="alias">*</span>{/if}</li>
             {/each}
-            {#each picks as p (p.text)}
+            {#each placedPicks as p (p.text)}
               <li class="chip picked" title="You picked {model.nameOf(p.path)} for “{p.text}”"><span class="role">Picked</span>{model.nameOf(p.path)}<button type="button" class="x" title="Undo this pick" onclick={() => (picks = picks.filter((x) => x.text !== p.text))}>×</button></li>
             {/each}
           </ul>
@@ -185,10 +213,12 @@
             <span class="register warn">Couldn't match {left.length}</span>
             <ul>
               {#each left as u (u.text)}
+                {@const missed = placing?.why[u.text] ? picks.find((p) => p.text === u.text) : null}
                 <li>
                   <span class="txt">“{u.text}”</span>
-                  <span class="dim small">{u.reason === "wrong-gear" ? `${u.why ?? "for other gear"}, not ${item.name}` : u.reason === "no-flawed" ? "has no Flawed version" : "no mod or arcane by that name"}</span>
-                  {#if u.suggestions.length}<span class="sugs">{#each u.suggestions as s (s.path)}<button type="button" class="sug" title="Put {s.name} in the build for “{u.text}”" onclick={() => pick(u.text, s.path)}>{s.name}</button>{/each}</span>{/if}
+                  {#if missed}<span class="warn small" role="status">{model.nameOf(missed.path)} didn't go in: {placing?.why[u.text]}.</span>
+                  {:else}<span class="dim small">{u.reason === "wrong-gear" ? `${u.why ?? "for other gear"}, not ${item.name}` : u.reason === "no-flawed" ? "has no Flawed version" : "no mod or arcane by that name"}</span>{/if}
+                  {#if u.suggestions.length}<span class="sugs">{#each u.suggestions as s (s.path)}<button type="button" class="sug" title="Put {s.name} in the build for “{u.text}”" onclick={() => pick(u, s.path)}>{s.name}</button>{/each}</span>{/if}
                 </li>
               {/each}
             </ul>
@@ -208,8 +238,14 @@
     {/if}
 
     <div class="row end">
-      <button type="button" onclick={onclose} title="Close without saving">Cancel</button>
-      <button type="button" class="stamp gold" disabled={linkOnlyNow ? false : !draft || !found || !linkOk} title={linkOnlyNow ? "Keep the link to it on Overframe" : !draft || !found ? "Paste a build first: MyOrbiter needs at least one mod or arcane it knows" : !linkOk ? "The link isn't a web address" : `Save it to ${item.name}'s builds`} onclick={save}>{linkOnlyNow ? "Save link" : "Save build"}</button>
+      {#if asking}
+        <span class="warn small">Discard what you pasted?</span>
+        <button type="button" class="danger" title="Close it and lose what you pasted and typed" onclick={onclose}>Discard</button>
+        <button type="button" title="Go back to the build: nothing is lost" onclick={keepEditing} use:focusIt>Keep editing</button>
+      {:else}
+      <button type="button" onclick={leave} bind:this={cancelButton} title="Close without saving">Cancel</button>
+      <button type="button" class="stamp gold" aria-disabled={(linkOnlyNow ? false : !draft || !found || !linkOk) || undefined} title={linkOnlyNow ? "Keep the link to it on Overframe" : !draft || !found ? "Paste a build first: MyOrbiter needs at least one mod or arcane it knows" : !linkOk ? "The link isn't a web address" : `Save it to ${item.name}'s builds`} onclick={save}>{linkOnlyNow ? "Save link" : "Save build"}</button>
+      {/if}
     </div>
   </div>
 </div>

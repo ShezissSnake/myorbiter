@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
+import { lacking, readCatalogFile } from "./support/catalogFiles";
 import {
   bonusIn,
   canSuggest,
@@ -22,6 +23,7 @@ import {
   type Polarity,
   type Suggestion,
 } from "../src/lib/core/builds/suggest";
+import { combineElements, elementOfMod, ELEMENT_LABEL, type BaseElement, type CombinedElement } from "../src/lib/core/builds/element";
 import { suggestAll, suggestVariants } from "./support/builds";
 import type { CatalogItem, InventoryRow } from "../src/lib/core/types";
 
@@ -48,8 +50,11 @@ const without = (...names: string[]): Owned => {
 };
 const modNames = (s: Suggestion) => s.names.mods.filter((n): n is string => !!n);
 
-/** Capacity used, recomputed from the build alone. */
-function usedOf(s: Suggestion, idx: ModIndex): number {
+/**
+ * Capacity used and the capacity, recomputed from the build alone, as its card counts them: the
+ * mods' drain, and the rank-based capacity plus what a counted aura or stance adds.
+ */
+function usedOf(s: Suggestion, idx: ModIndex): { used: number; bonus: number } {
   let used = 0;
   s.mods.forEach((m, i) => {
     if (!m) return;
@@ -61,22 +66,31 @@ function usedOf(s: Suggestion, idx: ModIndex): number {
     const c = idx.byPath.get(m.path)!;
     return bonusIn(c, m.rank ?? c.maxRank ?? 0, pol ?? null);
   };
-  used -= fixed(s.aura, s.polarities?.aura);
-  used -= fixed(s.stance, s.polarities?.stance);
+  // An aura or stance shown but not owned adds nothing until it is owned.
+  let bonus = 0;
+  if (!s.uncounted.includes("aura")) bonus += fixed(s.aura, s.polarities?.aura);
+  if (!s.uncounted.includes("stance")) bonus += fixed(s.stance, s.polarities?.stance);
   if (s.exilus) {
     const c = idx.byPath.get(s.exilus.path)!;
     used += drainIn(c, s.exilus.rank ?? c.maxRank ?? 0, s.polarities?.exilus ?? null);
   }
-  return used;
+  return { used, bonus };
 }
 
 function checkWhole(s: Suggestion, owned: Owned, idx: ModIndex) {
   assert.equal(s.source, "orbiter");
   assert.ok(s.note.startsWith("MyOrbiter's suggestion"), "the note says whose it is");
-  assert.equal(usedOf(s, idx), s.capacity.used, `${s.item} ${s.tier}: capacity adds up`);
+  const { used, bonus } = usedOf(s, idx);
+  assert.equal(used, s.capacity.used, `${s.item} ${s.tier}: capacity adds up`);
+  // The capacity is the rank's (30 or 40, two more a Forma for Kuva, Tenet and Coda, doubled from Intermediate) plus the aura or stance.
+  const base = s.capacity.max - bonus;
+  assert.ok(base >= 30 && base <= 80 && base % 2 === 0, `${s.item} ${s.tier}: capacity ${s.capacity.max} is a rank's ${base} plus ${bonus}`);
   assert.ok(s.capacity.used <= s.capacity.max, `${s.item} ${s.tier}: ${s.capacity.used} fits in ${s.capacity.max}`);
+  // The aura or stance a suggestion shows though it isn't owned: marked, and never owned.
+  const shown = (["aura", "stance"] as const).filter((k) => s.uncounted.includes(k)).map((k) => s[k]!.path);
+  for (const p of shown) assert.ok(!owned.has(p), `${idx.byPath.get(p)?.name} is shown as not owned`);
   const paths = [...s.mods.filter((m) => m).map((m) => m!.path), s.aura?.path, s.exilus?.path, s.stance?.path, ...s.arcanes.map((a) => a.path)].filter((p): p is string => !!p);
-  for (const p of paths) assert.ok(owned.has(p), `${idx.byPath.get(p)?.name} is owned`);
+  for (const p of paths) assert.ok(owned.has(p) || shown.includes(p), `${idx.byPath.get(p)?.name} is owned`);
   assert.equal(new Set(paths).size, paths.length, "no mod twice");
   s.mods.forEach((m, i) => assert.equal(!!m, !!s.reasons.mods[i], "a reason for every filled slot"));
   if (s.tier === "low") assert.equal(s.forma, 0, "no Forma for a new player");
@@ -104,15 +118,19 @@ test("aura and stance: base + rank added, doubled when matched, a fifth less whe
   assert.equal(bonusIn(cp, 5, "madurai"), 5);
 });
 
-test("capacity at each tier: 30, 60 with a catalyst, 60 with Forma; Kuva weapons reach 80 with five Forma from Intermediate", () => {
+test("capacity at each tier: 30, 60 with a catalyst, 60 with Forma; Kuva weapons gain two ranks a Forma, only the Forma they need", () => {
   const soma = suggestAll(item("Soma Prime"), all, index);
   assert.deepEqual(TIERS.map((t) => soma[t].capacity.max), [30, 60, 60]);
   assert.deepEqual(TIERS.map((t) => soma[t].catalyst), [false, true, true]);
   const hek = suggestAll(item("Kuva Hek"), all, index);
-  assert.deepEqual(TIERS.map((t) => hek[t].capacity.max), [30, 80, 80]);
-  assert.ok(hek.medium.forma! >= 5 && hek.high.forma! >= 5, "rank 40 takes five Forma");
+  assert.equal(hek.low.capacity.max, 30);
+  // Each Forma adds two ranks (doubled by the Catalyst), up to rank 40 at five: none taken that the mods don't need.
+  for (const t of ["medium", "high"] as const) assert.equal(hek[t].capacity.max, 2 * (30 + 2 * Math.min(5, hek[t].forma!)), `${t}: ${hek[t].forma} Forma`);
+  assert.ok(hek.medium.forma! < 5, `Intermediate takes ${hek.medium.forma} Forma, not five it doesn't need`);
   const mech = suggestAll(item("Voidrig"), all, index);
-  assert.deepEqual(TIERS.map((t) => mech[t].capacity.max), [40, 80, 80]);
+  // A Necramech starts at rank 30 and gains two ranks a Forma, as Kuva weapons do.
+  assert.equal(mech.low.capacity.max, 30);
+  for (const t of ["medium", "high"] as const) assert.equal(mech[t].capacity.max, 2 * (30 + 2 * Math.min(5, mech[t].forma!)), `${t}: ${mech[t].forma} Forma`);
   for (const s of [...Object.values(soma), ...Object.values(hek), ...Object.values(mech)]) checkWhole(s, all, index);
 });
 
@@ -189,10 +207,14 @@ test("a melee (Gram Prime): Condition Overload, Blood Rush and Weeping Wounds by
   assert.ok(s.stance, "a stance");
   assert.equal(index.byPath.get(s.stance!.path)?.compatName, "Heavy Blade");
   assert.equal(s.names.arcanes[0], "Melee Duplicate");
-  // Without a stance the slot is empty and the note says why.
-  const noStance = suggest(gram, "medium", new Map([...all].filter(([p]) => index.byPath.get(p)?.type !== "Stance Mod")), index);
-  assert.equal(noStance.stance, undefined);
-  assert.ok(noStance.upgrades.some((u) => index.byPath.get(u.path)?.type === "Stance Mod"), "a stance as an upgrade");
+  // Without a stance owned, one is shown in its slot, marked as not owned and not counted, and not also as an upgrade.
+  const noStanceOwned = new Map([...all].filter(([p]) => index.byPath.get(p)?.type !== "Stance Mod"));
+  const noStance = suggest(gram, "medium", noStanceOwned, index);
+  assert.equal(index.byPath.get(noStance.stance!.path)?.compatName, "Heavy Blade");
+  assert.deepEqual(noStance.uncounted, ["stance"]);
+  assert.match(noStance.reasons.stance ?? "", /isn't in your inventory yet, so the capacity it adds isn't counted: \d+ more once you have it\.$/);
+  assert.ok(!noStance.upgrades.some((u) => index.byPath.get(u.path)?.type === "Stance Mod"), "not also an upgrade");
+  checkWhole(noStance, noStanceOwned, index);
   checkWhole(s, all, index);
 });
 
@@ -424,32 +446,171 @@ test("every name the engine can pick is in the fixture catalog", () => {
   assert.deepEqual(missing, []);
 });
 
-// ---------------------------------------------------------------- against the real catalog and inventory (when present)
+// ---------------------------------------------------------------- against the catalog and inventory: the player's own (public/dev-bundle.json) when it is there, else the demo's
 
-const bundlePath = new URL("../public/dev-bundle.json", import.meta.url);
-const hasBundle = existsSync(bundlePath);
-const bundle = hasBundle ? (JSON.parse(readFileSync(bundlePath, "utf8")) as { catalog: CatalogItem[]; inventory: InventoryRow[] }) : null;
+const bundleRead = readCatalogFile<{ catalog: CatalogItem[]; inventory: InventoryRow[] }>("dev-bundle.json");
+const bundle = bundleRead.data;
+const from = `${bundleRead.source}dev-bundle.json`;
 
-test("real catalog: every name the engine can pick exists, as a full copy", { skip: !hasBundle && "public/dev-bundle.json not present" }, () => {
-  const idx = modIndex(bundle!.catalog);
-  const missing = suggestionNames().filter((n) => !idx.byName.has(n));
-  assert.deepEqual(missing, []);
-  for (const n of suggestionNames()) assert.ok(!/\/(Beginner|Intermediate)\//.test(idx.byName.get(n)!.uniqueName), `${n} is not a starter copy`);
+test(`catalog (${from}): every name the engine can pick exists, as a full copy`, () => {
+  const idx = modIndex(bundle.catalog);
+  assert.deepEqual(lacking(bundleRead.source, suggestionNames(), idx.byName, fixture.catalog), []);
+  for (const n of suggestionNames()) assert.ok(!/\/(Beginner|Intermediate)\//.test(idx.byName.get(n)?.uniqueName ?? ""), `${n} is not a starter copy`);
 });
 
-test("real catalog: the curated table covers every warframe", { skip: !hasBundle && "public/dev-bundle.json not present" }, () => {
-  const frames = bundle!.catalog.filter((x) => x.category === "Warframes" && x.type === "Warframe" && x.name !== "Helminth");
+test(`catalog (${from}): the curated table covers every warframe`, () => {
+  const frames = bundle.catalog.filter((x) => x.category === "Warframes" && x.type === "Warframe" && x.name !== "Helminth");
   assert.deepEqual(frames.filter((f) => !frameInfo(f.name)).map((f) => f.name), []);
 });
 
-test("real inventory: every suggestable item at every tier fits, from owned mods only", { skip: !hasBundle && "public/dev-bundle.json not present" }, () => {
-  const idx = modIndex(bundle!.catalog);
-  const owned = ownedFrom(bundle!.inventory);
+test(`inventory (${from}): every suggestable item at every tier fits, from owned mods only`, () => {
+  const idx = modIndex(bundle.catalog);
+  const owned = ownedFrom(bundle.inventory);
   let n = 0;
-  for (const x of bundle!.catalog) {
+  for (const x of bundle.catalog) {
     if (x.category === "Mods" || x.category === "Arcanes" || !canSuggest(x)) continue;
     for (const tier of TIERS) checkWhole(suggest(x, tier, owned, idx), owned, idx);
     n++;
   }
   assert.ok(n > 500, `${n} items`);
+});
+
+// ---------------------------------------------------------------- the elements a weapon's mods make
+
+const demoIndex = modIndex(bundle.catalog);
+const demoAll: Owned = new Map([...demoIndex.byName.values()].map((m) => [m.uniqueName, m.maxRank ?? 0]));
+const WEAPON_KINDS = ["primary", "secondary", "melee", "companionWeapon", "archgun", "archmelee"];
+
+/** What a suggestion's mods make, read from the mods' own stats in slot order, then the weapon's own elements. */
+function elementsOf(x: CatalogItem, s: Suggestion) {
+  const slots = s.mods.map((m) => (m ? elementOfMod(demoIndex.byPath.get(m.path)) : null));
+  const own = (es: string[]) => es.filter((e) => (x.damage?.[e] ?? 0) > 0);
+  const base = [...slots.filter((e): e is BaseElement => !!e), ...(own(["heat", "cold", "electricity", "toxin"]) as BaseElement[])];
+  const fromBase = combineElements(base);
+  const made = combineElements(base, own(["blast", "corrosive", "gas", "magnetic", "radiation", "viral"]) as CombinedElement[]);
+  // The element each base one ends up in: itself, or the pair it is half of.
+  const endsAs = (e: BaseElement) => (fromBase.includes(e) ? e : fromBase.find((r) => base.some((o) => o !== e && combineElements([e, o])[0] === r))!);
+  return { slots, made, endsAs };
+}
+
+for (const [whose, owned] of [["every mod owned", demoAll], ["the inventory's mods", ownedFrom(bundle.inventory)]] as [string, Owned][]) {
+  test(`catalog (${from}), ${whose}: each suggested weapon build's words name the elements its mods make in their slots`, () => {
+    const wrong: string[] = [];
+    let builds = 0;
+    for (const x of bundle.catalog) {
+      if (x.category === "Mods" || x.category === "Arcanes" || !canSuggest(x)) continue;
+      for (const tier of TIERS) {
+        const s = suggest(x, tier, owned, demoIndex);
+        if (!WEAPON_KINDS.includes(s.kind)) continue;
+        builds++;
+        const { slots, made, endsAs } = elementsOf(x, s);
+        slots.forEach((e, i) => {
+          if (!e) return;
+          const into = endsAs(e);
+          const why = s.reasons.mods[i]!;
+          if (!(into === e ? why.startsWith(`${ELEMENT_LABEL[e]} on its own`) : why.includes(`makes ${ELEMENT_LABEL[into]}`))) wrong.push(`${x.name} ${tier}, ${s.names.mods[i]} (${into}): ${why}`);
+        });
+        const said = made.map((e) => ELEMENT_LABEL[e]);
+        const words = said.length > 1 ? `${said.slice(0, -1).join(", ")} and ${said[said.length - 1]}` : said[0];
+        if (!s.note.includes(words ? `Its elements, in slot order: ${words}.` : "No elemental mods in it yet.")) wrong.push(`${x.name} ${tier}, the note, for ${words}`);
+      }
+    }
+    assert.ok(builds > 500, `${builds} builds`);
+    assert.equal(wrong.length, 0, `${wrong.length} wrong in ${builds} builds, such as ${wrong.slice(0, 5).join(" | ")}`);
+  });
+}
+
+test(`catalog (${from}): a build with a Toxin and a Cold mod makes Viral, whatever other elements it has`, () => {
+  const apart: string[] = [];
+  for (const x of bundle.catalog) {
+    if (x.category === "Mods" || x.category === "Arcanes" || !canSuggest(x)) continue;
+    for (const tier of TIERS) {
+      const s = suggest(x, tier, demoAll, demoIndex);
+      const { slots, made } = elementsOf(x, s);
+      if (slots.includes("toxin") && slots.includes("cold") && !made.includes("viral")) apart.push(`${x.name} ${tier}: ${made.join(", ")}`);
+    }
+  }
+  assert.deepEqual(apart, []);
+});
+
+test("a pair whose other mod isn't held isn't named: Toxin and Heat without a Cold mod make Gas", () => {
+  const x = bundle.catalog.find((c) => c.name === "Soma Prime" && c.category !== "Mods")!;
+  const owned = new Map([...demoAll].filter(([p]) => elementOfMod(demoIndex.byPath.get(p)) !== "cold"));
+  const s = suggest(x, "high", owned, demoIndex);
+  const { slots, made } = elementsOf(x, s);
+  assert.deepEqual(made, ["gas"]);
+  slots.forEach((e, i) => {
+    if (e) assert.doesNotMatch(s.reasons.mods[i]!, /Viral/);
+  });
+  assert.match(s.note, /Its elements, in slot order: Gas\./);
+});
+
+test("the weapon's own element counts, after the mods'", () => {
+  const x = { ...bundle.catalog.find((c) => c.name === "Soma Prime" && c.category !== "Mods")!, damage: { slash: 10, cold: 5 } };
+  const owned = new Map([...demoAll].filter(([p]) => !["cold", "heat", "electricity"].includes(elementOfMod(demoIndex.byPath.get(p)) ?? "")));
+  const s = suggest(x, "high", owned, demoIndex);
+  const { slots, made } = elementsOf(x, s);
+  assert.deepEqual(made, ["viral"]);
+  assert.match(s.reasons.mods[slots.indexOf("toxin")]!, /^Toxin: with the weapon's own Cold it makes Viral/);
+});
+
+// ---------------------------------------------------------------- the aura, stance and exilus slots
+
+test("any aura held fills the aura slot when the frame's own picks aren't held, with the capacity it adds", () => {
+  const rhino = item("Rhino Prime");
+  // Mecha Empowered is in none of the aura lists: still an aura, still capacity.
+  const s = suggest(rhino, "medium", without("Corrosive Projection", "Growing Power", "Energy Siphon", "Steel Charge", "Brief Respite", "Dreamer's Bond"), index);
+  assert.equal(s.names.aura, "Mecha Empowered");
+  assert.match(s.reasons.aura ?? "", /^Mecha Empowered: an aura you hold, for the capacity it adds \(\d+ in this slot\); Corrosive Projection would suit the frame better\.$/);
+  assert.ok(s.upgrades.some((u) => u.name === "Corrosive Projection" && u.replaces === "Mecha Empowered"));
+  assert.deepEqual(s.uncounted, []);
+  // Dreamer's Bond held counts like any aura: here it adds the most in Rhino's Madurai slot (7, on no polarity of its own).
+  const db = suggest(rhino, "medium", without("Corrosive Projection", "Growing Power", "Energy Siphon", "Steel Charge", "Brief Respite"), index);
+  assert.equal(db.names.aura, "Dreamer's Bond");
+  assert.deepEqual(db.uncounted, []);
+  // None held: the frame's aura is shown in its slot, marked as not owned and not counted, and not also an upgrade.
+  const noAura = without(...index.auras.map((a) => a.name));
+  const none = suggest(rhino, "medium", noAura, index);
+  assert.equal(none.names.aura, "Corrosive Projection");
+  assert.deepEqual(none.uncounted, ["aura"]);
+  assert.ok(!none.upgrades.some((u) => u.name === "Corrosive Projection"));
+  checkWhole(none, noAura, index);
+});
+
+test("a stance on the weapon's own stance polarity comes first: it adds twice the capacity", () => {
+  // Gram Prime's Heavy Blade stances: Cleaving Whirlwind and Tempo Royale are Vazarin, the other two Madurai.
+  const gram = { ...item("Gram Prime"), stancePolarity: "vazarin" };
+  const s = suggest(gram, "medium", all, index);
+  assert.equal(index.byPath.get(s.stance!.path)?.polarity, "vazarin");
+  assert.match(s.reasons.stance ?? "", /It matches the stance slot's Vazarin polarity, so it adds twice the capacity\.$/);
+  assert.equal(s.polarities?.stance, "vazarin", "no Forma needed on the stance slot");
+  const madurai = suggest({ ...gram, stancePolarity: "madurai" }, "medium", all, index);
+  assert.equal(index.byPath.get(madurai.stance!.path)?.polarity, "madurai");
+});
+
+test("melee classes from the weapon's folder or name: the ones the old list missed", () => {
+  const melee = (name: string, path: string) => ({ ...item("Gram Prime"), name, uniqueName: path });
+  assert.equal(meleeClassOf(melee("Ohma", "/Lotus/Weapons/Corpus/Melee/CrpTonfa/CrpTonfa")), "Tonfas");
+  assert.equal(meleeClassOf(melee("Pathocyst", "/Lotus/Weapons/Infested/Melee/InfBoomerang/InfBoomerangWeapon")), "Glaives");
+  assert.equal(meleeClassOf(melee("War Prime", "/Lotus/Weapons/Tenno/Melee/Swords/PrimeWar/PrimeWarWeapon")), "Heavy Blade");
+  assert.equal(meleeClassOf(melee("Dual Keres Prime", "/Lotus/Weapons/Tenno/Melee/Swords/PrimeDualKeres/PrimeDualKeresWeapon")), "Dual Swords");
+  assert.equal(meleeClassOf(melee("Coda Mire", "/Lotus/Weapons/Infested/InfestedLich/Melee/CodaMire")), "Swords");
+});
+
+test("exilus: a mod the build wants that fits the exilus slot goes there, freeing a mod slot (when the catalog says what fits)", () => {
+  // The catalog's isUtility, as myorbiter-data now keeps it: Sure Footed and the Drift mods fit the exilus slot.
+  const utility = new Set(["Primed Sure Footed", "Sure Footed", "Power Drift", "Cunning Drift", "Coaction Drift"]);
+  const idx = modIndex(catalog.map((c) => (c.category === "Mods" && utility.has(c.name) ? { ...c, isUtility: true } : c)));
+  assert.equal(idx.utilityKnown, true);
+  const ex = item("Excalibur");
+  const s = suggest(ex, "high", all, idx);
+  assert.equal(s.names.exilus, "Primed Sure Footed");
+  assert.ok(!modNames(s).includes("Primed Sure Footed"), "not in a mod slot as well");
+  // Without the frame's own picks held, another utility mod held fills it.
+  const other = suggest(item("Saryn Prime"), "medium", without("Cunning Drift", "Power Drift", "Coaction Drift", "Primed Sure Footed"), idx);
+  assert.equal(other.names.exilus, "Sure Footed");
+  assert.equal(other.reasons.exilus, "Sure Footed: a utility mod you hold, for the exilus slot.");
+  // A mod the catalog doesn't mark as fitting never goes there.
+  const strict = modIndex(catalog.map((c) => (c.category === "Mods" && c.name === "Sure Footed" ? { ...c, isUtility: true } : c)));
+  assert.equal(suggest(item("Rhino Prime"), "high", all, strict).names.exilus, "Sure Footed");
 });

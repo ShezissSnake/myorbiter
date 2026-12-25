@@ -25,6 +25,10 @@
 //     matter, Adaptation and Rolling Guard for tanks.
 //  3. Takes the first owned mod of each pick, fits them into the tier's capacity (fit()), and
 //     lists the better mods the player doesn't own as upgrades.
+//  4. Has the card's count (capacity.ts's tierOf) judge the result: while that doesn't fit it at
+//     the tier it was made for, the least valued mods are lowered a rank at a time (down to a
+//     third), and if that isn't enough, the least valued mod goes. The capacity, Forma and polarities the
+//     suggestion states are that count's, so its note, its card and its tab say the same.
 //
 // Every suggestion says it is MyOrbiter's (`source: "orbiter"`), gives a one-line reason per slot,
 // and ends with an honest note.
@@ -54,12 +58,19 @@
 // `import type { Build, BuildMod, GearKind, Polarity } from "./types"` and deleting it.
 
 import type { CatalogItem, InventoryRow } from "../types";
-import type { ShardColour } from "./types";
+import { newBuildId, type ShardColour } from "./types";
 import type { Riven } from "../rivens";
 import frameRoles from "../../data/frame-roles.json";
 import synergies from "../../data/loadout-synergies.json";
 import { idealRiven, rivenFit, rivensFor, type IdealRiven, type RivenFit, type RivenMarketData } from "./riven";
 import { availabilityOf, availabilityRank, hardDonorOf, type Availability } from "./availability";
+import { meleeClassOf, modFits, slotLayout, takesNoBuild } from "./gear";
+import { entryFor } from "./match";
+import { tierOf } from "./capacity";
+import { combineElements, elementOfMod, ELEMENT_LABEL, type BaseElement, type CombinedElement, type Element as DamageElement } from "./element";
+import type { Build as SavedBuild } from "./types";
+
+export { meleeClassOf };
 
 // ---------------------------------------------------------------- local stand-ins for ./types
 
@@ -90,6 +101,7 @@ export interface Build {
   importedAt: number;
   note?: string;
   tags?: string[];
+  madeFor?: Tier;
 }
 
 // ---------------------------------------------------------------- public shapes
@@ -136,6 +148,7 @@ export interface Suggestion extends Build {
   tier: Tier;
   /** Weapons: crit, status, hybrid or base. Warframes: the curated roles ("strength + range"). */
   focus: string;
+  /** The capacity as its card counts it (the aura or stance not owned yet left out) and the drain. */
   capacity: { max: number; used: number };
   /** Forma spent on polarities (included in `forma`), and how many of them are Umbra Forma. */
   formaSlots: number;
@@ -144,6 +157,11 @@ export interface Suggestion extends Build {
   /** Display names, parallel to the paths above, so a page can show them without a lookup. */
   names: { aura?: string; exilus?: string; stance?: string; mods: (string | null)[]; arcanes: string[] };
   upgrades: Upgrade[];
+  /**
+   * The aura or stance shown in its slot though the player doesn't own it: marked as not owned, and
+   * the capacity it would add is left out of `capacity` (tierOf's `uncounted` does the same).
+   */
+  uncounted: ("aura" | "stance")[];
   note: string;
   /** Warframes only: what goes around the build (shards, Helminth, support weapons, arcanes, companion, Focus). */
   loadout?: Loadout;
@@ -225,7 +243,8 @@ export interface SetPick {
 
 /** The element a frame's kit deals, and the Archon Shard stat that feeds on it (if any). */
 export interface KitElement {
-  element: Element;
+  /** One of `Element`, or the name of an element MyOrbiter doesn't know ("tau"): no shard feeds those. */
+  element: string;
   ability: string;
   colour: ShardColour | null;
   stat: string | null;
@@ -268,6 +287,10 @@ export interface ModIndex {
   byPath: Map<string, CatalogItem>;
   /** Stances by weapon class ("Heavy Blade"). */
   stances: Map<string, CatalogItem[]>;
+  /** Warframe auras, by name. */
+  auras: CatalogItem[];
+  /** Whether the catalog marks the mods that fit the exilus slot (`isUtility`); an older one doesn't. */
+  utilityKnown: boolean;
 }
 
 /** Owned mods and arcanes: path (no "#rank") → the highest rank held. */
@@ -277,32 +300,43 @@ export type Owned = Map<string, number>;
 
 // The catalog repeats some names: the starter copies (/Beginner/, /Intermediate/), unreleased
 // /Expert/ copies of ordinary mods (Primed mods also live under /Expert/, under their own names),
-// Focus and Railjack nodes. The canonical copy is the plain one; these are the two exceptions.
-const CANONICAL: Record<string, string> = {
-  Adaptation: "/Lotus/Upgrades/Mods/Warframe/AvatarResistanceOnDamageMod",
-  "Pressure Point": "/Lotus/Upgrades/Mods/Melee/WeaponMeleeDamageMod",
-};
-const SECONDARY_COPY = /\/(Beginner|Intermediate|Expert)\//;
+// copies kept for a system of their own (the Nemesis Adaptation), entries the game doesn't show
+// (a second Pressure Point), Focus and Railjack nodes. Which one a name means is match.ts's rule
+// (entryFor), the same as for pasted builds and the editor.
+
+/**
+ * The aura a New player suggestion shows when the player owns none and the one the frame wants is
+ * not a New player's: new players have access to it (its availability is an override in
+ * mod-availability.json, since no drop table lists it).
+ */
+export const STARTER_AURA = "Dreamer's Bond";
 
 export function modIndex(catalog: CatalogItem[]): ModIndex {
   const byName = new Map<string, CatalogItem>();
   const byPath = new Map<string, CatalogItem>();
   const stances = new Map<string, CatalogItem[]>();
-  const rank = (x: CatalogItem) => (CANONICAL[x.name] === x.uniqueName ? -1 : SECONDARY_COPY.test(x.uniqueName) ? 1 : 0);
+  const auras: CatalogItem[] = [];
+  let utilityKnown = false;
+  const same = new Map<string, CatalogItem[]>();
   for (const x of catalog) {
     if (x.category !== "Mods" && x.category !== "Arcanes") continue;
     if (x.type === "Focus Way" || x.type === "Plexus Mod" || x.type === "Railjack Mod") continue;
     byPath.set(x.uniqueName, x);
-    const had = byName.get(x.name);
-    if (!had || rank(x) < rank(had)) byName.set(x.name, x);
+    if (x.isUtility === true) utilityKnown = true;
+    const list = same.get(x.name);
+    if (list) list.push(x);
+    else same.set(x.name, [x]);
   }
+  for (const [name, list] of same) byName.set(name, entryFor(list)!);
   for (const x of byName.values()) {
     if (x.type !== "Stance Mod" || !x.compatName) continue;
     const list = stances.get(x.compatName) ?? [];
     list.push(x);
     stances.set(x.compatName, list);
   }
-  return { byName, byPath, stances };
+  for (const x of byName.values()) if (x.category === "Mods" && (x.compatName ?? "").toUpperCase() === "AURA") auras.push(x);
+  auras.sort((a, b) => a.name.localeCompare(b.name));
+  return { byName, byPath, stances, auras, utilityKnown };
 }
 
 /** The mods and arcanes held, from TennoScope's inventory rows ("path" or "path#rank"). */
@@ -332,7 +366,8 @@ export function heldFrom(inventory: InventoryRow[]): Held {
 // ---------------------------------------------------------------- what the item is
 
 /** The kind of gear (the same rules as gear.ts's gearKindOf, plus exalted weapons), or null. */
-export function gearKindOf(item: Pick<CatalogItem, "category" | "type" | "productCategory">): GearKind | null {
+export function gearKindOf(item: Pick<CatalogItem, "uniqueName" | "category" | "type" | "productCategory">): GearKind | null {
+  if (takesNoBuild(item)) return null;
   const { category: cat, type: t, productCategory: pc } = item;
   if (t === "Exalted Weapon") return "exalted";
   if (t === "Necramech" || pc === "MechSuits") return "necramech";
@@ -435,8 +470,8 @@ interface ModPick {
   key: string;
   chain: string[];
   why: string;
-  /** An element, so the order rule can put Toxin and Cold together before Heat. */
-  element?: "toxin" | "cold" | "heat" | "electricity";
+  /** An element, so the order rule can put Toxin and Cold together before the others. */
+  element?: BaseElement;
 }
 
 interface WeaponFamily {
@@ -554,11 +589,12 @@ const ARCH_MELEE = {
 
 function weaponPicks(item: CatalogItem, cls: WeaponClass, focus: Focus, meleeClass: string | null): ModPick[] {
   const s = statusLine(item);
+  // An element's line here is what it is for; what it makes in the finished build is elementWhy's to say.
   const P = (key: string, chain: string[], why: string, element?: ModPick["element"]): ModPick => ({ key, chain, why, element });
-  const tox = (chain: string[]) => P("toxin", chain, "Toxin, paired with Cold to make Viral, the community's all-round element.", "toxin");
-  const cold = (chain: string[]) => P("cold", chain, "Cold, paired with Toxin to make Viral: more damage on every status hit.", "cold");
-  const heat = (chain: string[]) => P("heat", chain, "Heat on its own, after the Viral pair: armour strip and a second damage-over-time.", "heat");
-  const elec = (chain: string[]) => P("electricity", chain, "Electricity, a fourth status type and more chances to proc.", "electricity");
+  const tox = (chain: string[]) => P("toxin", chain, "Toxin: with Cold it makes Viral, the community's all-round element.", "toxin");
+  const cold = (chain: string[]) => P("cold", chain, "Cold: with Toxin it makes Viral, more damage on every status hit.", "cold");
+  const heat = (chain: string[]) => P("heat", chain, "Heat: on its own it strips armour and burns over time.", "heat");
+  const elec = (chain: string[]) => P("electricity", chain, "Electricity: with Heat it makes Radiation, with Toxin Corrosive.", "electricity");
 
   if (cls === "melee") {
     const m = MELEE;
@@ -610,102 +646,7 @@ function weaponPicks(item: CatalogItem, cls: WeaponClass, focus: Focus, meleeCla
   }
 }
 
-// ---------------------------------------------------------------- melee class (for the stance)
-
-// The catalog doesn't say a melee weapon's class, so the stance comes from this: folders in the
-// weapon's path that name one clearly, then a short list of popular weapons whose folders don't.
-const MELEE_FOLDER: Record<string, string> = {
-  Polearms: "Polearms",
-  Polearm: "Polearms",
-  Staff: "Staves",
-  Hammer: "Hammers",
-  Whip: "Whips",
-  Whips: "Whips",
-  Glaive: "Glaives",
-  Glaives: "Glaives",
-  Nunchaku: "Nunchaku",
-  Tonfa: "Tonfas",
-  Warfan: "Warfans",
-  Gunblade: "Gunblade",
-  Scythe: "Scythes",
-  HeavyScythe: "Heavy Scythe",
-  DualDagger: "Dual Daggers",
-  DualDaggers: "Dual Daggers",
-  Dagger: "Daggers",
-  Claws: "Claws",
-  GrineerClaws: "Claws",
-  Gauntlet: "Fists",
-  Fist: "Fists",
-  SwordsAndBoards: "Sword And Shield",
-  LongSword: "Swords",
-  DualShortSword: "Dual Swords",
-  GreatSword: "Heavy Blade",
-  Nikana: "Nikanas",
-};
-const MELEE_NAME: Record<string, string> = {
-  Gram: "Heavy Blade",
-  Galatine: "Heavy Blade",
-  Scindo: "Heavy Blade",
-  Paracesis: "Heavy Blade",
-  Zenistar: "Heavy Blade",
-  Nikana: "Nikanas",
-  "Dragon Nikana": "Nikanas",
-  Skiajati: "Nikanas",
-  Tatsu: "Two-Handed Nikana",
-  "Broken War": "Swords",
-  "Dakra Prime": "Swords",
-  Cronus: "Swords",
-  "Jaw Sword": "Swords",
-  Krohkur: "Swords",
-  Destreza: "Rapiers",
-  Lacera: "Blade And Whip",
-  "Ceti Lacera": "Blade And Whip",
-  Atterax: "Whips",
-  Lesion: "Polearms",
-  Ripkas: "Claws",
-  Venka: "Claws",
-  Kogake: "Sparring",
-  Hirudo: "Sparring",
-  "Coda Hirudo": "Sparring",
-  Ankyros: "Fists",
-  Tekko: "Fists",
-  Fragor: "Hammers",
-  Volnus: "Hammers",
-  "Kuva Shildeg": "Hammers",
-  "Arca Titron": "Hammers",
-  "Ack & Brunt": "Sword And Shield",
-  "Silva & Aegis": "Sword And Shield",
-  "Cobra & Crane": "Sword And Shield",
-  "Tenet Agendus": "Sword And Shield",
-  "Tenet Grigori": "Scythes",
-  "Kuva Ghoulsaw": "Assault Saw",
-  Ghoulsaw: "Assault Saw",
-  "Dual Zoren": "Dual Swords",
-  "Twin Basolk": "Dual Swords",
-  "Dual Ichor": "Dual Swords",
-  Orthos: "Polearms",
-  Guandao: "Polearms",
-  Reaper: "Scythes",
-  Bo: "Staves",
-  Tipedo: "Staves",
-  Kronen: "Tonfas",
-  Ninkondi: "Nunchaku",
-  Fang: "Dual Daggers",
-  Redeemer: "Gunblade",
-  Stropha: "Gunblade",
-  Sarpa: "Gunblade",
-};
-const stem = (name: string) => name.replace(/\s+(Prime|Wraith|Vandal)$/, "").replace(/^Prisma\s+/, "");
-
-/** The melee class for stances ("Heavy Blade"), or null when MyOrbiter can't tell. */
-export function meleeClassOf(item: CatalogItem): string | null {
-  const byName = MELEE_NAME[item.name] ?? MELEE_NAME[stem(item.name)];
-  if (byName) return byName;
-  const parts = item.uniqueName.split("/");
-  const at = parts.indexOf("Melee");
-  const folder = at >= 0 ? parts[at + 1] : undefined;
-  return folder ? MELEE_FOLDER[folder] ?? null : null;
-}
+// The melee class (for the stance) is gear.ts's meleeClassOf, which also says what a class's mods fit.
 
 // ---------------------------------------------------------------- warframes
 
@@ -873,6 +814,9 @@ function frameAura(info: FrameInfo, variant: Variant | null = null): { chain: st
   return { chain: ["Energy Siphon", "Corrosive Projection", "Growing Power"], why: "Energy Siphon: steady energy for a frame that casts a lot." };
 }
 
+/** Utility mods many warframe builds put in the exilus slot, when the frame's own pick isn't held. */
+const FRAME_EXILUS = ["Primed Sure Footed", "Sure Footed", "Power Drift", "Cunning Drift", "Coaction Drift", "Handspring", "Vigilante Pursuit", "Enemy Sense"];
+
 function frameExilus(info: FrameInfo, variant: Variant | null = null): { chain: string[]; why: string } {
   if (info.knockdown) return { chain: ["Primed Sure Footed", "Sure Footed"], why: "Knockdown immunity: this frame fights up close and loses its channel or combo when knocked down." };
   const r = (variant?.roles ?? info.roles)[0];
@@ -977,6 +921,8 @@ const polarityOf = (v: unknown): Polarity | null => {
   return (["madurai", "vazarin", "naramon", "zenurik", "unairu", "penjaga", "umbra", "universal"] as string[]).includes(s) ? (s as Polarity) : null;
 };
 
+const POL_NAME: Record<Polarity, string> = { madurai: "Madurai", vazarin: "Vazarin", naramon: "Naramon", zenurik: "Zenurik", unairu: "Unairu", penjaga: "Penjaga", umbra: "Umbra", universal: "Omni" };
+
 /** A mod's own polarity, or null when it has none that matters (universal mods drain as listed). */
 const modPolarity = (m: CatalogItem): Polarity | null => {
   const p = polarityOf(m.polarity);
@@ -1035,6 +981,37 @@ function assign(mods: Placed[], slots: (Polarity | null)[]): { at: number[]; dra
   return { at, drain };
 }
 
+// ---------------------------------------------------------------- the elements a build makes
+
+const BASE_ELEMENTS: BaseElement[] = ["heat", "cold", "electricity", "toxin"];
+const COMBINED_ELEMENTS: CombinedElement[] = ["blast", "corrosive", "gas", "magnetic", "radiation", "viral"];
+const listed = (xs: string[]) => (xs.length > 1 ? `${xs.slice(0, -1).join(", ")} and ${xs[xs.length - 1]}` : (xs[0] ?? ""));
+
+/** A weapon's own elements, which come after its mods' (see element.ts for the game's order). */
+function ownElements(item: CatalogItem): { base: BaseElement[]; combined: CombinedElement[] } {
+  const has = (e: BaseElement | CombinedElement) => (item.damage?.[e] ?? 0) > 0;
+  return { base: BASE_ELEMENTS.filter(has), combined: COMBINED_ELEMENTS.filter(has) };
+}
+
+const ALONE: Record<BaseElement, string> = {
+  heat: "it strips armour and burns over time",
+  cold: "it slows enemies",
+  electricity: "it stuns and arcs to enemies nearby",
+  toxin: "it goes through shields",
+};
+
+/** Why an elemental mod is in its slot: what it makes with the build's other mods and the weapon's `own` elements, and with which. */
+function elementWhy(e: BaseElement, fromMods: BaseElement[], own: BaseElement[]): string {
+  const made = combineElements([...fromMods, ...own]);
+  const name = ELEMENT_LABEL[e];
+  if (made.includes(e)) return `${name} on its own: ${ALONE[e]}.`;
+  const partner = BASE_ELEMENTS.find((p) => p !== e && (fromMods.includes(p) || own.includes(p)) && made.includes(combineElements([e, p])[0]));
+  if (!partner) return `${name}.`;
+  const into = combineElements([e, partner])[0];
+  const by = fromMods.includes(partner) ? `the ${ELEMENT_LABEL[partner]} mod` : `the weapon's own ${ELEMENT_LABEL[partner]}`;
+  return `${name}: with ${by} it makes ${ELEMENT_LABEL[into]}${into === "viral" ? ", the community's all-round element" : ""}.`;
+}
+
 // ---------------------------------------------------------------- resolving picks
 
 interface Resolved {
@@ -1071,7 +1048,7 @@ interface Layout {
 function layoutOf(kind: GearKind): Layout {
   switch (kind) {
     case "warframe":
-      // Jade has two aura slots, but a Build holds one aura: the second is left to the player (see the note).
+      // The first aura slot only: a second one (Jade's) is left to the player (see the note).
       return { mods: 8, aura: 1, exilus: true, stance: false, arcanes: 2, arcaneAdapter: false };
     case "necramech":
       return { mods: 12, aura: 0, exilus: false, stance: false, arcanes: 0, arcaneAdapter: false };
@@ -1089,13 +1066,19 @@ function layoutOf(kind: GearKind): Layout {
 
 const usesReactor = (kind: GearKind) => kind === "warframe" || kind === "companion" || kind === "archwing" || kind === "necramech" || kind === "exalted";
 
-function weaponExilus(item: CatalogItem, cls: WeaponClass, kind: GearKind): { chain: string[]; why: string } | null {
+function weaponExilus(item: CatalogItem, cls: WeaponClass, kind: GearKind, index: ModIndex): { chain: string[]; why: string } | null {
   if (kind !== "primary" && kind !== "secondary") return null;
   const why = "Ammo: the exilus slot takes utility mods, and this keeps the gun fed.";
-  if (cls === "shotgun") return { chain: ["Primed Shotgun Ammo Mutation", "Shotgun Ammo Mutation"], why };
-  if (cls === "pistol") return { chain: ["Primed Pistol Ammo Mutation", "Pistol Ammo Mutation"], why };
-  if (item.type === "Rifle") return { chain: ["Primed Rifle Ammo Mutation", "Rifle Ammo Mutation"], why };
-  return null;
+  const all =
+    cls === "shotgun" ? ["Primed Shotgun Ammo Mutation", "Shotgun Ammo Mutation"]
+    : cls === "pistol" ? ["Primed Pistol Ammo Mutation", "Pistol Ammo Mutation"]
+    : ["Primed Rifle Ammo Mutation", "Rifle Ammo Mutation", "Primed Sniper Ammo Mutation", "Sniper Ammo Mutation", "Arrow Mutation"];
+  // Only the ones this weapon takes: Rifle Ammo Mutation is for assault rifles, the Sniper one for snipers, Arrow Mutation for bows.
+  const chain = all.filter((n) => {
+    const m = index.byName.get(n);
+    return !!m && modFits(m, item, kind).fits !== false;
+  });
+  return chain.length ? { chain, why } : null;
 }
 
 function weaponArcane(item: CatalogItem, cls: WeaponClass, focus: Focus): { chain: string[]; why: string } | null {
@@ -1128,7 +1111,7 @@ export function suggest(item: CatalogItem, tier: Tier, owned: Owned, index: ModI
   const doubled = tier !== "low";
   const variants = variantsFor(item);
   const variant = variants.find((v) => v.id === variantId) ?? variants[0];
-  const forty = kind === "necramech" || (doubled && FORTY_BY_FORMA(item.name));
+  const forty = doubled && (kind === "necramech" || FORTY_BY_FORMA(item.name));
   const capacity = (forty ? 40 : 30) * (doubled ? 2 : 1);
 
   // What to put in, best first.
@@ -1172,48 +1155,85 @@ export function suggest(item: CatalogItem, tier: Tier, owned: Owned, index: ModI
     if (!upgrades.some((u) => u.path === m.uniqueName)) upgrades.push({ name: m.name, path: m.uniqueName, replaces, reason });
   };
 
-  // Aura(s), stance, exilus: owned only; the better ones become upgrades.
+  // Aura(s), stance, exilus: an owned one is used and counted; the better ones become upgrades. An
+  // aura or stance slot nothing owned fills shows the one to get, marked as not owned, and the
+  // capacity it would add is left out until it is owned (`uncounted`): the mods fit without it.
   const slotPols = Array.from({ length: layout.mods }, (_, k) => polarityOf(item.polarities?.[k]));
   const rawAura = item.aura as unknown;
   const auraPols: (Polarity | null)[] = Array.isArray(rawAura) ? rawAura.map(polarityOf) : [polarityOf(rawAura)];
   const auras: { mod: CatalogItem; why: string; pol: Polarity | null }[] = [];
+  let unownedAura: { mod: CatalogItem; why: string } | null = null;
+  let unownedStance: { mod: CatalogItem; why: string } | null = null;
+  const notCounted = (m: CatalogItem, slot: Polarity | null) => ` It isn't in your inventory yet, so the capacity it adds isn't counted: ${bonusIn(m, m.maxRank ?? 0, slot)} more once you have it.`;
+  const usable = (m: CatalogItem) => owned.has(m.uniqueName) && allowedAt(m, tier);
   if (layout.aura && info) {
     const a = frameAura(info, variant);
     const chain = [...a.chain, "Corrosive Projection", "Energy Siphon", "Growing Power", "Steel Charge"].filter((n, k, all) => all.indexOf(n) === k);
-    const ownedAuras = chain.map((n) => index.byName.get(n)).filter((m): m is CatalogItem => !!m && owned.has(m.uniqueName) && allowedAt(m, tier));
+    const inChain = chain.map((n) => index.byName.get(n)).filter((m): m is CatalogItem => !!m && usable(m));
+    // Any other aura held adds capacity too: the one that adds the most in this frame's aura slot first.
+    const slotPol = auraPols[0] ?? null;
+    const others = index.auras.filter((m) => usable(m) && !inChain.includes(m)).sort((x, y) => bonusIn(y, y.maxRank ?? 0, slotPol) - bonusIn(x, x.maxRank ?? 0, slotPol));
+    const ownedAuras = [...inChain, ...others];
     const want = index.byName.get(a.chain[0]);
     const best = want && allowedAt(want, tier) ? want : undefined;
     for (let k = 0; k < layout.aura && k < ownedAuras.length; k++) {
       const m = ownedAuras[k];
-      auras.push({ mod: m, why: k === 0 && m === best ? a.why : k === 0 ? `${m.name}: the aura you have closest to ${a.chain[0]}; any aura adds capacity.` : `${m.name}: a second aura, for its capacity and effect.`, pol: auraPols[k] ?? null });
+      const why =
+        k > 0 ? `${m.name}: a second aura, for its capacity and effect.`
+        : m === best ? a.why
+        : inChain.includes(m) ? `${m.name}: the aura you have closest to ${a.chain[0]}; any aura adds capacity.`
+        : `${m.name}: an aura you hold, for the capacity it adds (${bonusIn(m, m.maxRank ?? 0, auraPols[k] ?? null)} in this slot); ${a.chain[0]} would suit the frame better.`;
+      auras.push({ mod: m, why, pol: auraPols[k] ?? null });
     }
-    if (best && !owned.has(best.uniqueName)) addUpgrade(best, auras[0]?.mod.name ?? null, a.why);
+    if (auras.length) {
+      if (best && !owned.has(best.uniqueName)) addUpgrade(best, auras[0].mod.name, a.why);
+    } else if (best) {
+      // None owned: the one the frame wants, shown in its slot (so not also an upgrade).
+      unownedAura = { mod: best, why: `${a.why}${notCounted(best, slotPol)}` };
+    } else if (tier === "low") {
+      // A new player's slot would stay empty: Dreamer's Bond, the aura new players have access to.
+      const starter = index.byName.get(STARTER_AURA);
+      if (starter && allowedAt(starter, tier)) unownedAura = { mod: starter, why: `${STARTER_AURA}: an aura new players have access to, and any aura adds capacity.${notCounted(starter, slotPol)}` };
+    }
   }
   let stance: { mod: CatalogItem; why: string } | null = null;
+  const stanceSlot = polarityOf(item.stancePolarity);
   if (layout.stance && meleeClass) {
-    const all = index.stances.get(meleeClass) ?? [];
-    const mine = all.filter((m) => owned.has(m.uniqueName) && allowedAt(m, tier));
-    if (mine.length) stance = { mod: mine[0], why: `A ${meleeClass} stance: pick whichever you like to play; it mostly adds capacity.` };
-    else if (all[0]) addUpgrade(all[0], null, `Any ${meleeClass} stance: it adds capacity and combos.`);
+    // One on the weapon's own stance polarity adds twice the capacity: those first.
+    const all = (index.stances.get(meleeClass) ?? []).filter((m) => allowedAt(m, tier)).sort((x, y) => bonusIn(y, y.maxRank ?? 0, stanceSlot) - bonusIn(x, x.maxRank ?? 0, stanceSlot));
+    const mine = all.filter((m) => owned.has(m.uniqueName));
+    const on = (m: CatalogItem) => (stanceSlot && matches(stanceSlot, modPolarity(m)) ? ` It matches the stance slot's ${POL_NAME[stanceSlot]} polarity, so it adds twice the capacity.` : "");
+    if (mine.length) stance = { mod: mine[0], why: `A ${meleeClass} stance: pick whichever you like to play; it mostly adds capacity.${on(mine[0])}` };
+    else if (all[0]) unownedStance = { mod: all[0], why: `Any ${meleeClass} stance: it adds capacity and combos.${on(all[0])}${notCounted(all[0], stanceSlot)}` };
   }
   let exilus: { mod: CatalogItem; why: string } | null = null;
   if (doubled && layout.exilus) {
-    const e = info ? frameExilus(info, variant) : cls ? weaponExilus(item, cls, kind) : null;
+    const fitsExilus = (m: CatalogItem) => m.isUtility === true || !index.utilityKnown;
+    // A mod the build wants anyway that fits the exilus slot goes there, which frees one of its mod slots.
+    const wanted = index.utilityKnown ? resolved.find((r) => r.mod && r.mod.isUtility === true) : undefined;
+    const e = info ? frameExilus(info, variant) : cls ? weaponExilus(item, cls, kind, index) : null;
+    if (wanted?.mod) exilus = { mod: wanted.mod, why: `${wanted.pick.why} In the exilus slot, so it doesn't take one of the mod slots.` };
     if (e) {
-      const r = resolve({ key: "exilus", chain: e.chain, why: e.why }, owned, index, tier);
-      if (r.mod) exilus = { mod: r.mod, why: r.mod.name === e.chain[0] ? e.why : `${e.why} (${r.mod.name} until you have ${e.chain[0]})` };
-      if (r.better) addUpgrade(r.better, r.mod?.name ?? null, e.why);
+      const r = resolve({ key: "exilus", chain: e.chain.filter((n) => { const m = index.byName.get(n); return !m || fitsExilus(m); }), why: e.why }, owned, index, tier);
+      if (!exilus && r.mod) exilus = { mod: r.mod, why: r.mod.name === e.chain[0] ? e.why : `${e.why} (${r.mod.name} until you have ${e.chain[0]})` };
+      if (r.better && !wanted) addUpgrade(r.better, r.mod?.name ?? null, e.why);
+    }
+    // Nothing of those held: a utility mod held that most builds of this kind run.
+    if (!exilus && info) {
+      const r = resolve({ key: "exilus", chain: FRAME_EXILUS.filter((n) => { const m = index.byName.get(n); return !!m && fitsExilus(m); }), why: "" }, owned, index, tier);
+      if (r.mod) exilus = { mod: r.mod, why: `${r.mod.name}: a utility mod you hold, for the exilus slot.` };
     }
   }
   const exilusPol = polarityOf(item.exilusPolarity);
 
   // ---- fit the mods
-  const owners = resolved.filter((r) => r.mod);
+  // The exilus mod is in its own slot, not one of these.
+  const owners = resolved.filter((r) => r.mod && r.mod !== exilus?.mod);
   let placed: Placed[] = owners.slice(0, layout.mods).map((r) => ({ pick: r.pick, mod: r.mod!, rank: r.mod!.maxRank ?? 0 }));
   let rest = owners.slice(layout.mods);
   const pols = [...slotPols];
   const auraSlots = [...auraPols];
-  let stancePol = polarityOf((item as { stancePolarity?: string }).stancePolarity);
+  let stancePol = stanceSlot;
   let exPol = exilusPol;
   let forma = 0;
   let umbra = 0;
@@ -1255,9 +1275,9 @@ export function suggest(item: CatalogItem, tier: Tier, owned: Owned, index: ModI
       }
     }
     // Then a Forma at a time where it saves the most, until it fits, up to MAX_FORMA. Kuva,
-    // Tenet and Coda weapons take five Forma to reach rank 40 anyway, so those five polarize
+    // Tenet and Coda weapons and Necramechs take five Forma to reach rank 40 anyway, so those five polarize
     // slots for free.
-    const free = FORTY_BY_FORMA(item.name) ? 5 : 0;
+    const free = kind === "necramech" || FORTY_BY_FORMA(item.name) ? 5 : 0;
     for (let guard = 0; guard < layout.mods && forma < MAX_FORMA; guard++) {
       if (used() <= capacity && forma >= free) break;
       const { at } = assign(placed, pols);
@@ -1280,8 +1300,6 @@ export function suggest(item: CatalogItem, tier: Tier, owned: Owned, index: ModI
       polarize(bestPol);
     }
   }
-  const formaSlots = forma;
-  if (doubled && FORTY_BY_FORMA(item.name)) forma = Math.max(forma, 5);
 
   // Still over: keep the first k mods for the k that's worth most, lowering the least valuable
   // ones a rank at a time (down to a third of their ranks) until they fit. A mod's worth is its
@@ -1314,23 +1332,24 @@ export function suggest(item: CatalogItem, tier: Tier, owned: Owned, index: ModI
       if (used() > capacity) placed.pop();
     }
   }
-  const capacityBound = placed.length < Math.min(layout.mods, owners.length);
+  let capacityBound = placed.length < Math.min(layout.mods, owners.length);
 
-  // Slot order, with Toxin and Cold ahead of Heat so they combine into Viral.
-  let { at } = assign(placed, pols);
-  const elemAt = (e: ModPick["element"]) => placed.findIndex((p) => p.pick.element === e);
-  const hi = elemAt("heat");
-  const pair = [elemAt("toxin"), elemAt("cold")].filter((i) => i >= 0);
-  let orderNote = "";
-  if (hi >= 0 && pair.length === 2) {
-    const lastPair = pair.reduce((x, y) => (at[x] > at[y] ? x : y));
-    if (at[hi] < at[lastPair]) {
-      const swapped = [...at];
-      [swapped[hi], swapped[lastPair]] = [swapped[lastPair], swapped[hi]];
-      const d = placed.reduce((s, p, i) => s + drainIn(p.mod, p.rank, pols[swapped[i]] ?? null), 0) - fixedBonus();
-      if (d <= capacity) at = swapped;
-      else orderNote = ` In game, keep ${placed[hi].mod.name} after ${placed[pair[0]].mod.name} and ${placed[pair[1]].mod.name}, so Toxin and Cold combine into Viral.`;
-    }
+  // Slot order: Toxin and Cold ahead of the other elements, so they combine into Viral. The elements
+  // trade slots among themselves, each keeping its slot's polarity: the card's count (tierOf) puts
+  // the polarities where the mods want them, so the order costs no capacity.
+  const { at } = assign(placed, pols);
+  const elems = placed.map((_, i) => i).filter((i) => placed[i].pick.element);
+  const inPair = (i: number) => placed[i].pick.element === "toxin" || placed[i].pick.element === "cold";
+  if (elems.filter(inPair).length === 2) {
+    const bySlot = [...elems].sort((x, y) => at[x] - at[y]);
+    const from = bySlot.map((i) => ({ slot: at[i], pol: pols[at[i]] }));
+    const pair = bySlot.filter(inPair);
+    const others = bySlot.filter((i) => !inPair(i));
+    const polOf = new Map(bySlot.map((i, k) => [i, from[k].pol]));
+    [...pair, ...others].forEach((i, k) => {
+      at[i] = from[k].slot;
+      pols[at[i]] = polOf.get(i) ?? null;
+    });
   }
 
   const finalUsed = placed.reduce((sum, p, i) => sum + drainIn(p.mod, p.rank, pols[at[i]] ?? null), 0) - fixedBonus();
@@ -1400,34 +1419,113 @@ export function suggest(item: CatalogItem, tier: Tier, owned: Owned, index: ModI
     forma,
     source: "orbiter",
     importedAt: now,
+    madeFor: tier,
     tier,
     focus,
     capacity: { max: capacity, used: finalUsed },
-    formaSlots,
+    formaSlots: forma,
     umbraForma: umbra,
     reasons: { mods: modReasons, arcanes: arcaneReasons },
     names: { mods: modNames, arcanes: arcaneNames },
     upgrades,
+    uncounted: [],
     note: "",
     tags: [...variant.tags],
     variant: { id: variant.id, label: variant.label },
   };
-  if (auras[0]) {
-    s.aura = { path: auras[0].mod.uniqueName };
-    s.reasons.aura = auras[0].why;
-    s.names.aura = auras[0].mod.name;
+  const shownAura = auras[0] ?? unownedAura;
+  if (shownAura) {
+    s.aura = { path: shownAura.mod.uniqueName };
+    s.reasons.aura = shownAura.why;
+    s.names.aura = shownAura.mod.name;
   }
-  if (stance) {
-    s.stance = { path: stance.mod.uniqueName };
-    s.reasons.stance = stance.why;
-    s.names.stance = stance.mod.name;
+  const shownStance = stance ?? unownedStance;
+  if (shownStance) {
+    s.stance = { path: shownStance.mod.uniqueName };
+    s.reasons.stance = shownStance.why;
+    s.names.stance = shownStance.mod.name;
   }
+  if (!auras[0] && unownedAura) s.uncounted.push("aura");
+  if (!stance && unownedStance) s.uncounted.push("stance");
   if (exilus) {
     s.exilus = { path: exilus.mod.uniqueName };
     s.reasons.exilus = exilus.why;
     s.names.exilus = exilus.mod.name;
   }
-  s.note = noteFor(item, kind, tier, info, cls, wFocus, meleeClass, layout, s, capacityBound) + orderNote + variantNote(variant, variants);
+  // The card's count judges it: while that doesn't fit it at this tier (its own Forma plan can
+  // differ from the one above), the least valued mods are lowered a rank at a time, down to a
+  // third of their ranks, as above; if that isn't enough, they keep their ranks and the least
+  // valued mod goes instead, its slot left empty.
+  const judge = () => tierOf(toBuild(s, now) as unknown as SavedBuild, item, index.byPath, kind, { uncounted: s.uncounted });
+  const judged = (x: ReturnType<typeof judge>) => x.fits && x.tier === tier && x.forma <= MAX_FORMA;
+  let t = judge();
+  const byWorth = placed.map((_, i) => at[i]).reverse();
+  if (!judged(t)) {
+    const was = { mods: [...s.mods], reasons: [...s.reasons.mods] };
+    for (const slot of byWorth) {
+      const m = s.mods[slot];
+      const c = m && index.byPath.get(m.path);
+      if (!m || !c) continue;
+      const max = c.maxRank ?? 0;
+      const why = (s.reasons.mods[slot] ?? "").replace(/ Rank \d+ of \d+, to fit \d+ capacity\.$/, "");
+      for (let rank = (m.rank ?? max) - 1; rank >= Math.ceil(max / 3) && !judged(t); rank--) {
+        s.mods[slot] = { path: m.path, rank };
+        s.reasons.mods[slot] = `${why} Rank ${rank} of ${max}, to fit ${t.capacity} capacity.`;
+        t = judge();
+      }
+      if (judged(t)) break;
+    }
+    if (!judged(t)) {
+      s.mods = was.mods;
+      s.reasons.mods = was.reasons;
+      t = judge();
+    }
+  }
+  for (const slot of byWorth) {
+    if (judged(t)) break;
+    if (!s.mods[slot]) continue;
+    s.mods[slot] = null;
+    s.names.mods[slot] = null;
+    s.reasons.mods[slot] = null;
+    capacityBound = true;
+    t = judge();
+  }
+  // What it states is that count's: the capacity, the Forma, each slot's polarity under its plan,
+  // and the figures in the slots' reasons (what an aura or stance adds, the capacity a mod was
+  // lowered to fit).
+  s.capacity = { max: t.capacity, used: t.drain };
+  for (const k of ["aura", "stance"] as const) {
+    const x = t.slots.find((y) => y.slot === k);
+    const why = s.reasons[k];
+    if (x && why) s.reasons[k] = why.replace(/: \d+ more once you have it\.$/, `: ${-x.drain} more once you have it.`).replace(/\(\d+ in this slot\)/, `(${-x.drain} in this slot)`);
+  }
+  s.reasons.mods = s.reasons.mods.map((r) => r?.replace(/to fit \d+ capacity\.$/, `to fit ${t.capacity} capacity.`) ?? r);
+  s.forma = t.forma;
+  s.umbraForma = t.umbraForma;
+  s.formaSlots = t.formaPlan.filter((f) => f.polarity).length;
+  const polAt = (k: "aura" | "exilus" | "stance" | number) => t.slots.find((x) => x.slot === k)?.polarity ?? null;
+  s.polarities = {
+    // An empty slot keeps the item's own polarity: no Forma goes there.
+    mods: s.mods.map((m, i) => (m ? polAt(i + 1) : (slotPols[i] ?? null))),
+    ...(layout.aura ? { aura: s.aura ? polAt("aura") : (auraPols[0] ?? null) } : {}),
+    ...(layout.exilus ? { exilus: s.exilus ? polAt("exilus") : exilusPol } : {}),
+    ...(layout.stance ? { stance: s.stance ? polAt("stance") : stanceSlot } : {}),
+  };
+  // The elements, from the mods still in their slots once the count is done.
+  let elements: DamageElement[] = [];
+  if (cls) {
+    const pickAt = new Map(placed.map((p, i) => [at[i], p.pick]));
+    const inSlots = s.mods.map((m, i) => (m ? elementOfMod(index.byPath.get(m.path)) ?? pickAt.get(i)?.element ?? null : null));
+    const own = ownElements(item);
+    const fromMods = inSlots.filter((e): e is BaseElement => !!e);
+    elements = combineElements([...fromMods, ...own.base], own.combined);
+    s.reasons.mods = s.reasons.mods.map((r, i) => {
+      const pick = pickAt.get(i);
+      const e = inSlots[i];
+      return r && pick?.element && e ? r.replace(pick.why, () => elementWhy(e, fromMods, own.base)) : r;
+    });
+  }
+  s.note = noteFor(item, kind, tier, info, cls, wFocus, meleeClass, layout, s, capacityBound, elements) + variantNote(variant, variants);
   const loadout = loadoutFor(item, tier, owned, index, held);
   if (loadout) s.loadout = loadout;
   const riven = rivenFor(item, kind, rivens);
@@ -1457,7 +1555,7 @@ function variantNote(v: Variant, all: Variant[]): string {
   return ` This is the ${v.label} variant: ${what}${v.nuke && v.survival ? ", with efficiency and range for clearing rooms" : ""}. Other variants: ${all.filter((x) => x !== v).map((x) => x.label).join(", ")}.`;
 }
 
-function noteFor(item: CatalogItem, kind: GearKind, tier: Tier, info: FrameInfo | null, cls: WeaponClass | null, focus: Focus, meleeClass: string | null, layout: Layout, s: Suggestion, capacityBound: boolean): string {
+function noteFor(item: CatalogItem, kind: GearKind, tier: Tier, info: FrameInfo | null, cls: WeaponClass | null, focus: Focus, meleeClass: string | null, layout: Layout, s: Suggestion, capacityBound: boolean, elements: DamageElement[]): string {
   const parts: string[] = [];
   const doubler = usesReactor(kind) ? "Orokin Reactor" : "Orokin Catalyst";
   const invest =
@@ -1466,13 +1564,15 @@ function noteFor(item: CatalogItem, kind: GearKind, tier: Tier, info: FrameInfo 
   if (kind === "warframe" && info) {
     parts.push(`MyOrbiter's suggestion: a starting point from ${item.name}'s usual role (${info.roles.join(" and ")}) in MyOrbiter's curated table, not from a player's build.${info.guess ? " MyOrbiter knows this frame only from its ability text, so treat the role as a guess." : ""}`);
     parts.push("Not everything is numbers: how often you cast decides the energy mods, and where you fight decides knockdown protection.");
-    if (Array.isArray(item.aura as unknown)) parts.push(`${item.name} has a second aura slot; MyOrbiter's builds hold one aura for now, so put any other aura you hold there for more capacity.`);
+    if (slotLayout(kind, item).aura2) parts.push(`${item.name} has a second aura slot: MyOrbiter's suggestion leaves it empty, so put any other aura you hold there for more capacity.`);
     if (info.roles.includes("strength")) parts.push("Players often swap a strength mod for range or duration once they know which ability they lean on.");
     else parts.push("Players often trade a utility mod for more survivability on harder missions.");
   } else if (cls) {
     const what = { crit: "crit-focused", status: "status-focused", hybrid: "a crit and status hybrid", base: "neither crit nor status heavy, so it leans on raw damage and elements" }[focus];
     parts.push(`MyOrbiter's suggestion: a starting point from ${item.name}'s stats (${statusLine(item)}: ${what}), with the core most players run.`);
-    parts.push("Elements default to Viral and Heat for general use; against armoured Grineer, players often swap Heat for Electricity to make Corrosive with the Toxin, or run Corrosive outright.");
+    parts.push(elements.length ? `Its elements, in slot order: ${listed(elements.map((e) => ELEMENT_LABEL[e]))}.` : "No elemental mods in it yet.");
+    if (!elements.includes("viral")) parts.push("For general use, players often go for Viral (Toxin with Cold) and Heat.");
+    if (!elements.includes("corrosive")) parts.push("Against armoured Grineer, players often run Corrosive (Toxin with Electricity).");
     if (cls === "melee" && kind === "melee" && !meleeClass) parts.push("MyOrbiter can't tell this weapon's class, so pick any stance you hold for it: it adds capacity.");
     if (cls === "melee") parts.push("Heavy-attack players swap Blood Rush and Weeping Wounds for heavy-attack mods.");
     if (kind === "companionWeapon") parts.push("Companion weapons take the mods of what they are; MyOrbiter reads that from the weapon's game path.");
@@ -1485,7 +1585,7 @@ function noteFor(item: CatalogItem, kind: GearKind, tier: Tier, info: FrameInfo 
   }
   parts.push(invest);
   const empty = s.mods.filter((m) => !m).length;
-  if (empty) parts.push(capacityBound ? `${empty} of ${layout.mods} slots left empty: ${s.capacity.max} capacity runs out first.` : `${empty} of ${layout.mods} slots left empty: you don't hold a mod MyOrbiter would put there; see the upgrades.`);
+  if (empty) parts.push(capacityBound ? `${empty} of ${layout.mods} mod slots left empty: the capacity runs out first.` : `${empty} of ${layout.mods} mod slots left empty: you don't hold a mod MyOrbiter would put there; see the upgrades.`);
   return parts.join(" ");
 }
 
@@ -1570,6 +1670,19 @@ const TAG_ELEMENT: Record<string, Element> = {
   DT_EXPLOSION_COLOR: "blast",
   DT_VIRAL_COLOR: "viral",
 };
+/** Colour tags that are not an element: physical damage, and the Void's own (the game's "radiant" colour). */
+const NOT_KIT_ELEMENT = new Set(["DT_IMPACT_COLOR", "DT_PUNCTURE_COLOR", "DT_SLASH_COLOR", "DT_RADIANT_COLOR", "DT_TRUE_COLOR"]);
+/** The game's colour tags for elements MyOrbiter has no row for: the tag's own word, with the one the game names differently. */
+const TAG_WORD: Record<string, string> = { SENTIENT: "tau" };
+/** An unknown element's colour tag as its name: `DT_SENTIENT_COLOR` is "tau", `DT_MAGNETIC_COLOR` is "magnetic". */
+const tagElement = (tag: string): string | null => {
+  const word = /^DT_([A-Z_]+)_COLOR$/.exec(tag)?.[1];
+  return word && !NOT_KIT_ELEMENT.has(tag) ? (TAG_WORD[word] ?? word.toLowerCase().replace(/_/g, " ")) : null;
+};
+/** An element's name for a line of text: "tau" is "Tau". */
+export const kitElementName = (element: string): string => element.replace(/\b[a-z]/g, (c) => c.toUpperCase());
+/** Whether MyOrbiter has a row for the element (what the kit's primers and sets are worked out from). */
+export const isKnownElement = (element: string): boolean => Object.hasOwn(SYN.shards.elements, element);
 const baseName = (name: string) => name.replace(/\s+(Prime|Umbra)$/, "");
 
 /**
@@ -1579,21 +1692,28 @@ const baseName = (name: string) => name.replace(/\s+(Prime|Umbra)$/, "");
 export function kitElements(item: CatalogItem): KitElement[] {
   const abilities = ((item as { abilities?: { name?: string; description?: string }[] }).abilities ?? []).filter((a) => a.description);
   const out: KitElement[] = [];
-  const add = (element: Element, ability: string, source: string) => {
+  const unknown: [string, string][] = [];
+  const add = (element: string, ability: string, source: string) => {
     if (out.some((e) => e.element === element)) return;
-    const e = SYN.shards.elements[element];
+    const e = isKnownElement(element) ? SYN.shards.elements[element as Element] : undefined;
     out.push({ element, ability, colour: e?.colour ?? null, stat: e?.stat ?? null, source, ...(e?.note ? { note: e.note } : {}) });
   };
   for (const a of abilities) {
     for (const m of a.description!.matchAll(/<(DT_[A-Z_]+)>/g)) {
-      const el = TAG_ELEMENT[m[1]];
+      const el = Object.hasOwn(TAG_ELEMENT, m[1]) ? TAG_ELEMENT[m[1]] : undefined;
       if (el) add(el, a.name ?? "", "the catalog's ability text");
+      else {
+        const named = tagElement(m[1]);
+        if (named) unknown.push([named, a.name ?? ""]);
+      }
     }
   }
   if (!out.length) {
     const c = SYN.kitElements[baseName(item.name)];
     if (c) add(c.element, c.ability, c.source);
   }
+  // An element MyOrbiter has no row for (Tau) is named after the ones it knows, so nothing it works out from them changes.
+  for (const [element, ability] of unknown) add(element, ability, "the catalog's ability text");
   return out;
 }
 
@@ -1886,7 +2006,7 @@ function setFits(fit: SetFit, item: CatalogItem, info: FrameInfo): boolean {
       // Augur turns energy spent into shields: nothing for a frame that spends none (Hildryn).
       return SYN.shieldGating.frames.includes(baseName(item.name)) && !info.noEnergy;
     case "statusKit":
-      return info.roles[0] !== "tank" && (roles.has("strength") || roles.has("range")) && kitElements(item).length > 0;
+      return info.roles[0] !== "tank" && (roles.has("strength") || roles.has("range")) && kitElements(item).some((e) => isKnownElement(e.element));
     case "healthTank":
       return info.roles[0] === "tank" && !info.shields;
     case "spamTank":
@@ -1996,10 +2116,26 @@ export function toBuild(s: Suggestion, now = Date.now()): Build {
     importedAt: now,
     note: s.note,
   };
+  if (s.madeFor) b.madeFor = s.madeFor;
   if (s.tags.length) b.tags = [...s.tags];
   if (s.aura) b.aura = s.aura;
   if (s.exilus) b.exilus = s.exilus;
   if (s.stance) b.stance = s.stance;
+  return b;
+}
+
+/**
+ * The suggestion as the player keeps it (Save, the star, Edit a copy): the build with its loadout's
+ * Archon Shards (Tauforged, as the loadout has them) and Helminth, the variant in its title, under an
+ * id of its own, so the live suggestion still shows beside it and goes on changing with the
+ * collection.
+ */
+export function suggestionCopy(s: Suggestion, now = Date.now()): SavedBuild {
+  const b = { ...toBuild(s, now), id: newBuildId(now) } as unknown as SavedBuild;
+  const shards = (s.loadout?.shards ?? []).filter((p) => p.colour).slice(0, 5).map((p) => ({ colour: p.colour!, tauforged: p.tauforged ?? true, ...(p.stat ? { stat: p.stat } : {}) }));
+  if (shards.length) b.shards = shards;
+  const h = s.loadout?.helminth;
+  if (h?.ability && h.replaces) b.helminth = { ability: h.ability, replaces: h.replaces };
   return b;
 }
 
@@ -2018,7 +2154,7 @@ export function suggestionNames(): string[] {
     add(frameExilus(frame).chain);
     add(frameArcanes(frame).chain);
   }
-  add(["Corrosive Projection", "Energy Siphon", "Growing Power", "Steel Charge"]);
+  add(["Corrosive Projection", "Energy Siphon", "Growing Power", "Steel Charge", STARTER_AURA]);
   const fakeSentinel = { category: "Sentinels", uniqueName: "", name: "" } as CatalogItem;
   const fakeBeast = { category: "Pets", uniqueName: "", name: "" } as CatalogItem;
   for (const p of [...companionPicks(fakeSentinel), ...companionPicks(fakeBeast), ...archwingPicks(), ...necramechPicks({ name: "Bonewidow", uniqueName: "" } as CatalogItem), ...necramechPicks({ name: "Voidrig", uniqueName: "" } as CatalogItem)]) add(p.chain);

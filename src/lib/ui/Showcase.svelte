@@ -8,6 +8,8 @@
     sub?: string;
     /** What its spares are worth (what it's worth, with none spare); null: no price yet. */
     value: number | null;
+    /** Whose price that is, said before it when it isn't this very piece's ("any roll"). */
+    of?: string;
     /** On hover: what the piece and its figure are. */
     title: string;
     open: () => void;
@@ -31,8 +33,11 @@
   import ModCard from "./ModCard.svelte";
   import P from "./P.svelte";
   import Thumb from "./Thumb.svelte";
+  import EmptyNote from "./EmptyNote.svelte";
+  import type { EmptyWhy } from "../core/emptyWhy";
 
-  let { items, caption, note = "", empty = "" }: { items: Exhibit[]; caption: string; note?: string; empty?: string } = $props();
+  // `why`: why there's nothing true to show, and its one step (core/emptyWhy.ts), in place of `empty`.
+  let { items, caption, note = "", empty = "", why = null }: { items: Exhibit[]; caption: string; note?: string; empty?: string; why?: EmptyWhy | null } = $props();
   const gradeTone = (g: string) => (g === "S" ? "s" : /^A/.test(g) ? "a" : /^[CF]/.test(g) ? "c" : "b");
 </script>
 
@@ -61,7 +66,7 @@
               {#if x.sub}<span class="sub">{x.sub}</span>{/if}
               <span class="val">
                 {#if x.grade}<b class="grade g-{gradeTone(x.grade)}">{x.grade}</b>{/if}
-                <P v={x.value} />
+                {#if x.of}<span class="of">{x.of}</span>{/if}<P v={x.value} />
               </span>
             </span>
           </button>
@@ -69,7 +74,7 @@
       {/each}
     </ol>
   {:else}
-    <p class="empty">{empty}</p>
+    {#if why}<EmptyNote {why} bare />{:else}<p class="empty">{empty}</p>{/if}
   {/if}
 </section>
 
@@ -88,11 +93,14 @@
      alone. --cap: how many places the room has (five, then four, then three). */
   .stage {
     --cap: 5;
+    /* Every plaque's height, and so the floor's place: room for the lead's name, its sub line and
+       its value (a plaque short of that squeezes the name's line, which hides it, cut in height). */
+    --plaque: 4.75rem;
     list-style: none; margin: 0 auto; padding: .4rem 0 0;
     width: calc((min(var(--n), var(--cap)) + .45) / (var(--cap) + .45) * 100%);
     display: grid; grid-template-columns: minmax(0, 1.45fr); grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); align-items: end; gap: 0 clamp(.4rem, 1.5vw, 1.4rem);
     /* The floor: one faint line the lights sit on. */
-    background: linear-gradient(var(--sec-dim), var(--sec-dim)) 0 calc(100% - 4.35rem) / 100% 1px no-repeat;
+    background: linear-gradient(var(--sec-dim), var(--sec-dim)) 0 calc(100% - var(--plaque)) / 100% 1px no-repeat;
   }
   .piece { min-width: 0; }
   .hit {
@@ -118,7 +126,7 @@
   }
   .lead .light { width: 82%; }
   .hit:hover .light, .hit:focus-visible .light { background: var(--sec); box-shadow: 0 0 14px 2px color-mix(in srgb, var(--sec) 55%, transparent); }
-  .plaque { display: grid; justify-items: center; gap: .12rem; width: 100%; height: 4.35rem; align-content: start; padding-top: .45rem; text-align: center; }
+  .plaque { display: grid; justify-items: center; gap: .12rem; width: 100%; height: var(--plaque); align-content: start; padding-top: .45rem; text-align: center; }
   .nm {
     max-width: 100%; font-size: .95rem; line-height: 1.1; color: var(--platinum-dim);
     overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-transform: uppercase;
@@ -127,6 +135,7 @@
   .hit:hover .nm { color: var(--platinum); }
   .sub { max-width: 100%; font-family: var(--face-register); font-size: .72rem; letter-spacing: .1em; text-transform: uppercase; color: var(--platinum-deep); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .val { display: inline-flex; align-items: center; gap: .45rem; }
+  .of { font-size: .72rem; color: var(--platinum-deep); }
   .lead .val :global(b) { font-size: 1.15rem; }
   .grade { font-family: var(--face-mark); font-weight: 700; font-size: 1rem; color: var(--platinum-dim); }
   .lead .grade { font-size: 1.3rem; }

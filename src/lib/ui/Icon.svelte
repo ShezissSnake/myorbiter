@@ -17,6 +17,8 @@
     settings: "M6.9 1.5h2.2l.4 1.9 1.4.8 1.8-.6 1.1 1.9-1.4 1.3v1.6l1.4 1.3-1.1 1.9-1.8-.6-1.4.8-.4 1.9H6.9l-.4-1.9-1.4-.8-1.8.6-1.1-1.9 1.4-1.3V7.2L2.2 5.9l1.1-1.9 1.8.6 1.4-.8zM8 6a2 2 0 1 0 0 4 2 2 0 0 0 0-4z",
     refresh: "M13 8a5 5 0 1 1-1.5-3.6M13 2v3h-3",
     close: "M3 3l10 10M13 3 3 13",
+    // A choice that narrows a list: a funnel, square-cut, its spout a short stem.
+    filter: "M2 2.5h12L9.4 8.2v4.6l-2.8 1.4V8.2z",
     // An event: a pennant carrying the Orokin diamond.
     event: "M3 14.5V1.5M3 2h10v7.5H3M8 3.6l2 2.1-2 2.1-2-2.1z",
     // A five-point star, for the wishlist.
@@ -99,17 +101,9 @@
   };
   export type IconName = keyof typeof PATHS;
 
-  // The four sections' glyphs and the fold chevrons, drawn on a 24 px grid (same pen, square ends):
-  // the sidebar's section bars, a page head's crest and kicker.
+  // The Arsenal's slots and the fold chevrons, drawn on a 24 px grid (same pen, square ends). The
+  // sections' glyphs are the game's own, in ui/Crest.svelte.
   const PATHS24: Record<string, string> = {
-    // Fissures: the rift, torn down the middle, with its sparks.
-    "sec-fissures": "M12.5 2.5l-2 4.5 3.5 3-4 4.5 2.5 3-2.5 4M14 10l4-1.5M10 14.5l-3.5 1",
-    // Progress: the mastery star.
-    "sec-progress": "M12 3.5l2.3 6.2 6.6.3-5.2 4.1 1.8 6.4-5.5-3.7-5.5 3.7 1.8-6.4-5.2-4.1 6.6-.3z",
-    // Collection: a cut-cornered case with its label.
-    "sec-collection": "M6 5h14.5v11.5L18 19H3.5V7.5zM8.5 10h7",
-    // Trade: the platinum hexagon with its P.
-    "sec-trade": "M12 2.4l8.3 4.8v9.6L12 21.6l-8.3-4.8V7.2zM10 16.5v-9h3.6l1.9 1.9v1.9l-1.9 1.9H10",
     // The Arsenal's slots (core/kinds.ts), at the left of every kind label.
     // Warframe: a helm over its shoulders.
     "kind-warframe": "M12 3l4 3v4l-4 3-4-3V6zM5.5 21v-3.5L12 14l6.5 3.5V21",

@@ -68,8 +68,11 @@ export interface CatalogItem {
   power?: number;
   sprintSpeed?: number;
   polarities?: string[];
-  aura?: string;
+  /** A frame's aura slot polarity; a list, one for each, on a frame with two aura slots (Jade). */
+  aura?: string | string[];
   exilusPolarity?: string;
+  /** A melee weapon's stance slot polarity, when it has one. */
+  stancePolarity?: string;
   passiveDescription?: string;
   abilities?: { name: string; description?: string; imageName?: string }[];
   criticalChance?: number;
@@ -96,6 +99,8 @@ export interface CatalogItem {
   polarity?: string;
   baseDrain?: number;
   compatName?: string;
+  /** Mods: it fits the exilus slot. */
+  isUtility?: boolean;
 }
 
 export interface RelicReward {
@@ -119,6 +124,7 @@ export interface PriceFile {
   prices?: Record<string, number | null>;
   max_rank_prices?: Record<string, number | null>;
   carried_relic_prices?: Record<string, [number, string]>;
+  /** By item: sales a day, how many files that average covers (not days sold), the last file that saw a sale. */
   trade_rate?: Record<string, [number, number, string]>;
   dump_date?: string;
 }
@@ -196,8 +202,19 @@ export interface Live {
   invasions?: Invasion[] | null;
   /** Running alerts, from the worldstate. */
   alerts?: WorldAlert[] | null;
-  /** Some parts came from the game's own worldstate: api.warframestat.us couldn't give them. */
+  /**
+   * The fissures came from the game's own worldstate: api.warframestat.us gave none (it may have
+   * given the rest: `apiAnswered`).
+   */
   fromGame?: boolean;
+  /** api.warframestat.us gave this read parts read only from it (alerts, Teshin's offer, the Zariman's clock…). */
+  apiAnswered?: boolean;
+  /**
+   * This read had no fissure list (an empty or missing one: api.warframestat.us gave none, and
+   * neither did the game's own file). `fissures` is then the list kept from before, if any: not a
+   * current one, so not "none open" (worldAge.ts › fissuresOutOfDate).
+   */
+  fissuresUnread?: boolean;
   /** Each syndicate's bounties (Cetus, Fortuna, the Necralisk), see board.ts. */
   syndicates?: SyndicateMission[] | null;
   /** The rest of today's worldstate, for the "worth doing today" card (see today.ts). */
@@ -296,7 +313,8 @@ export interface DuviriCycle {
   /** The current mood's start and end (two hours); the Circuit's picks last the week. */
   activation?: string;
   expiry: string;
-  state: string;
+  /** Missing when the picks come from the game's own file, which says nothing of the mood: the start and end are then the week's. */
+  state?: string;
   choices: { category: string; choices: string[] }[];
 }
 
@@ -310,11 +328,13 @@ export interface MissionState {
   reward_screen_open: boolean;
   rewards_given: string[];
   last_event: number | null;
+  /** Engine uptime at the first sign this session that the player signed in (ee_log.rs); null at the login screen. */
+  signed_in?: number | null;
   session_start: number | null;
   history: MissionEntry[];
   /** This session's trades that went through, read from the trade dialog in EE.log. */
   trades?: Trade[];
-  /** Private chats that opened this session (someone whispered you). */
+  /** Private chats that opened this session (the log doesn't say who wrote first). */
   whispers?: { name: string; uptime: number; at: number | null }[];
 }
 
@@ -322,6 +342,8 @@ export interface TradeItem {
   name: string;
   rank: number | null;
   count: number;
+  /** A riven (the game's `(RIVEN RANK n)` tag): `name` is the weapon's name and the riven's ("Braton Crita-hexacan"). */
+  riven?: boolean;
 }
 
 export interface Trade {

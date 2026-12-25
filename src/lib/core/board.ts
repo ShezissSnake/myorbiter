@@ -1,12 +1,12 @@
 // The world board on Home: every open void fissure, by kind and era, and the bounties on offer in
-// each open world and hub, with what each pays.
+// each open world and hub, with what each pays; and the fissures the Watching column lists.
 //
 // Bounties come from two places. Cetus, Fortuna and the Necralisk list their bounties in the
 // worldstate, each with its own reward table. The Zariman, Albrecht's Laboratories (Cavia) and
 // Höllvania (1999) don't: their missions rotate in game, but each level tier always pays from the
 // same table, which the official drop tables carry (relicdata.rs keeps them).
 import type { Fissure } from "./types";
-import { TIERS } from "./timers";
+import { TIERS, matchedFissures, missionName, type FissureRule } from "./timers";
 
 // ---------------------------------------------------------------- fissures
 
@@ -40,6 +40,87 @@ export function fissuresByEra(fs: Fissure[] | null, mode: FissureMode | "all", n
   return eras
     .map((era) => ({ era, list: mine.filter((f) => f.tier === era).sort((a, b) => Number(isQuickMission(b.missionType)) - Number(isQuickMission(a.missionType)) || Date.parse(a.expiry) - Date.parse(b.expiry)) }))
     .filter((e) => e.list.length > 0);
+}
+
+/** The kinds in the order Home names them: Normal, Steel Path, Void Storms. */
+export const FISSURE_MODES: readonly FissureMode[] = ["normal", "steel", "storm"];
+/** Each kind's name, as Home's board names it. */
+export const MODE_LABEL: Record<FissureMode, string> = { normal: "Normal", steel: "Steel Path", storm: "Void Storms" };
+
+/** The mission types a fissure runs on, for the lists to choose from (the fissure alert form on Home, the Watching column), by the world state's names. */
+export const MISSIONS = ["Capture", "Defense", "Disruption", "Excavation", "Exterminate", "Hijack", "Interception", "Mobile Defense", "Rescue", "Sabotage", "Spy", "Survival", "Void Cascade", "Void Flood", "Void Armageddon", "Alchemy", "Skirmish", "Volatile", "Orphix"];
+
+/**
+ * The mission types to offer, sorted: MISSIONS, every type open now (the worldstate may name one
+ * the list lacks), and `chosen` (one picked before that isn't open now stays there to untick).
+ */
+export const missionTypes = (fs: Fissure[] | null, chosen: string[] = []) => [...new Set([...MISSIONS, ...(fs ?? []).map((f) => f.missionType), ...chosen].map(missionName))].sort();
+
+/**
+ * What the Watching column's Fissures card lists (settings.side.fissures), kept apart from Home's
+ * board: the kinds (one at least), the eras and mission types (none chosen is every one), or only
+ * the fissures the fissure alerts match.
+ */
+export interface FissureChoice {
+  kinds: FissureMode[];
+  /** Eras, from TIERS. */
+  eras: string[];
+  missions: string[];
+  /** Only the fissures the alerts match, of every kind: the three choices above don't apply. */
+  only: boolean;
+}
+
+/** What an older settings file starts from: what the column showed then, Home's board's kind and its Only my alerts. */
+export const choiceFromHome = (mode: FissureMode, only: boolean): FissureChoice => ({ kinds: [mode], eras: [], missions: [], only });
+
+/** Mission types kept for the column: at most this many, each at most MISSION_CHARS long. */
+export const MISSIONS_KEPT = 40;
+export const MISSION_CHARS = 60;
+
+/**
+ * A saved choice taken on no trust. Each part that isn't what this version writes (kinds: only the
+ * three, never none; missions: only strings, at most MISSIONS_KEPT of at most MISSION_CHARS each;
+ * only: true or false) is `start`'s instead, as a whole: one stray value drops that list, not just
+ * the value. Eras are a list (at most MISSIONS_KEPT long) whose values outside TIERS are dropped one by
+ * one (an era a later version offered, or one written by hand), so the eras still known stay chosen.
+ */
+export function fissureChoiceOf(raw: unknown, start: FissureChoice): FissureChoice {
+  const r = raw && typeof raw === "object" && !Array.isArray(raw) ? (raw as Record<string, unknown>) : {};
+  const every = <T,>(v: unknown, ok: (x: unknown) => x is T): v is T[] => Array.isArray(v) && v.every(ok);
+  const isMode = (x: unknown): x is FissureMode => x === "normal" || x === "steel" || x === "storm";
+  const isMission = (x: unknown): x is string => typeof x === "string" && x.length <= MISSION_CHARS;
+  const kinds = every(r.kinds, isMode) && r.kinds.length ? FISSURE_MODES.filter((k) => (r.kinds as FissureMode[]).includes(k)) : [...start.kinds];
+  const eras = Array.isArray(r.eras) && r.eras.length <= MISSIONS_KEPT ? TIERS.filter((t) => (r.eras as unknown[]).includes(t)) : [...start.eras];
+  const missions = every(r.missions, isMission) && r.missions.length <= MISSIONS_KEPT ? [...new Set(r.missions as string[])] : [...start.missions];
+  return { kinds, eras, missions, only: typeof r.only === "boolean" ? r.only : start.only };
+}
+
+export interface ChosenFissures {
+  /** Only my alerts applies (it's on, and there is an alert to go by): `soonest` is the list. */
+  mine: boolean;
+  /** Without `mine`: the chosen fissures by era, as fissuresByEra orders them. */
+  eras: { era: string; list: Fissure[] }[];
+  /** With `mine`: the alerts' matches, of every kind, soonest to close first. */
+  soonest: Fissure[];
+  /** How many are listed. */
+  count: number;
+  /** An era or a mission type is chosen and applies: fewer are listed than the kinds alone would. */
+  narrowed: boolean;
+}
+
+/**
+ * The open fissures the Watching column lists for a choice: with Only my alerts (and an alert to go
+ * by), the ones the alerts match, soonest to close first; else those of the chosen kinds, eras and
+ * mission types, by era (fissuresByEra).
+ */
+export function chosenFissures(fs: Fissure[] | null, choice: FissureChoice, rules: FissureRule[], now: number): ChosenFissures {
+  if (choice.only && rules.length > 0) {
+    const soonest = matchedFissures(rules, fs, now).map((w) => w.fissure).sort((a, b) => Date.parse(a.expiry) - Date.parse(b.expiry));
+    return { mine: true, eras: [], soonest, count: soonest.length, narrowed: false };
+  }
+  const picked = (fs ?? []).filter((f) => choice.kinds.includes(modeOf(f)) && (!choice.eras.length || choice.eras.includes(f.tier)) && (!choice.missions.length || choice.missions.some((m) => missionName(m) === missionName(f.missionType))));
+  const eras = fissuresByEra(picked, "all", now);
+  return { mine: false, eras, soonest: [], count: eras.reduce((n, e) => n + e.list.length, 0), narrowed: choice.eras.length > 0 || choice.missions.length > 0 };
 }
 
 // ---------------------------------------------------------------- bounties
@@ -101,7 +182,7 @@ export interface BountyJob {
 export interface BountyBoard {
   key: string;
   label: string;
-  /** Where: "Cetus, Plains of Eidolon". */
+  /** Where: "Plains of Eidolon". Empty for a syndicate MyOrbiter doesn't know yet. */
   where: string;
   expiry: string | null;
   jobs: BountyJob[];
@@ -119,6 +200,14 @@ const ROTATING: { place: BountyTable["place"]; syndicate: string; key: string; l
   { place: "cavia", syndicate: "Cavia", key: "cavia", label: "Cavia", where: "Albrecht's Laboratories" },
   { place: "hex", syndicate: "The Hex", key: "hex", label: "Höllvania", where: "1999" },
 ];
+
+/** A syndicate's own name: the world state gives a new one by its tag ("ExampleSyndicate" → "Example"). */
+const ownName = (s: string) => (/^\w+Syndicate$/.test(s) ? s.replace(/Syndicate$/, "").replace(/([a-z\d])([A-Z])/g, "$1 $2") : s);
+
+/** A listed board whose bounties have expired: the worldstate hasn't answered since, so what it lists is the old rotation. */
+export function boardRotated(b: Pick<BountyBoard, "expiry" | "rotating">, now: number): boolean {
+  return !!b.expiry && !b.rotating && Date.parse(b.expiry) <= now;
+}
 
 /** Credits, endo, standing items and stacks of resources: what every bounty pays, never worth naming. */
 const FILLER = /(^|\s)(Endo|Credits?|Credits Cache)$|^[\d,]+\s*X\s|^[\d,]+ (Endo|Credits)|Cache$/i;
@@ -143,18 +232,17 @@ const sum = (xs: number[] | undefined) => (xs?.length ? xs.reduce((n, x) => n + 
 
 /**
  * The boards Home shows, in a fixed order: the three with listed bounties, then the three with
- * rotating ones. `need`: whether you'd want a reward (a part for something you haven't mastered).
+ * rotating ones, then any syndicate with bounties MyOrbiter doesn't know yet, under its own name. `need`: whether you'd want a reward (a part for something you haven't mastered).
  */
 export function bountyBoards(missions: SyndicateMission[] | null, tables: BountyTable[] | null, need: (name: string) => boolean = () => false): BountyBoard[] {
   const out: BountyBoard[] = [];
   const bySyndicate = new Map((missions ?? []).map((m) => [m.syndicate, m]));
-  for (const l of LISTED) {
-    const m = bySyndicate.get(l.syndicate);
-    if (!m?.jobs?.length) continue;
-    const jobs = m.jobs.map((j): BountyJob => {
+  /** `at`: whose drop tables pay when the world state names no rewards; null where that isn't known. */
+  const jobsOf = (m: SyndicateMission, at: BountyTable["place"] | null) =>
+    (m.jobs ?? []).map((j): BountyJob => {
       const lv = j.enemyLevels ?? [];
       // No pool (read from the game's worldstate): the drop table for the bounty's level.
-      const place = j.isVault ? "vault" : l.key;
+      const place = at && j.isVault ? "vault" : at;
       // The table this rotation pays from (its letter is in the job's reward path); all three
       // together only when the path doesn't say.
       const letter = /Table([ABC])Rewards/.exec(j.uniqueName ?? "")?.[1];
@@ -179,7 +267,10 @@ export function bountyBoards(missions: SyndicateMission[] | null, tables: Bounty
         vault: !!j.isVault,
       };
     });
-    out.push({ key: l.key, label: l.label, where: l.where, expiry: m.expiry ?? null, jobs, rotating: false });
+  for (const l of LISTED) {
+    const m = bySyndicate.get(l.syndicate);
+    if (!m?.jobs?.length) continue;
+    out.push({ key: l.key, label: l.label, where: l.where, expiry: m.expiry ?? null, jobs: jobsOf(m, l.key), rotating: false });
   }
   for (const r of ROTATING) {
     // One row a level: its tables put together (the best chance each reward has in any of them).
@@ -192,5 +283,14 @@ export function bountyBoards(missions: SyndicateMission[] | null, tables: Bounty
     });
     out.push({ key: r.key, label: r.label, where: r.where, expiry: bySyndicate.get(r.syndicate)?.expiry ?? null, jobs, rotating: true });
   }
+  const placed = new Set([...LISTED, ...ROTATING].map((p) => p.syndicate));
+  // The next rotation can be listed beside this one: the one that ends first is running.
+  const fresh = new Map<string, SyndicateMission>();
+  for (const m of missions ?? []) {
+    if (!m.jobs?.length || placed.has(m.syndicate)) continue;
+    const had = fresh.get(m.syndicate);
+    if (!had || Date.parse(m.expiry) < Date.parse(had.expiry)) fresh.set(m.syndicate, m);
+  }
+  for (const m of fresh.values()) out.push({ key: `new-${m.syndicate}`, label: ownName(m.syndicate), where: "", expiry: m.expiry ?? null, jobs: jobsOf(m, null), rotating: false });
   return out;
 }

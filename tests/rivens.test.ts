@@ -1,7 +1,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { buildModel } from "../src/lib/core/model";
-import { cycleCost, displayValue, gradeOf, kuvaSpent, lastCycle, recordRivens, weaponSlug, parseRiven, priceCheck, rivenName, rivenTables, rollOf, searchFor, statValue, type RivenMeta, type RivenStatDef } from "../src/lib/core/rivens";
+import { checkFor, cycleCost, displayValue, gradeOf, KUVA_NOTE, kuvaLine, kuvaSpent, lastCycle, recordRivens, rivenAuctionsIn, rollChoice, rollKey, weaponSlug, parseRiven, priceCheck, rivenName, rivenTables, rollOf, searchFor, statValue, type Riven, type RivenMeta, type RivenStatDef } from "../src/lib/core/rivens";
+import { auctionsIn } from "../src/lib/backend";
 import type { Bundle, CatalogItem } from "../src/lib/core/types";
 
 const def = (tag: string, value: number, prefix = "", suffix = "", locTag = "|val|% x"): RivenStatDef => ({ tag, value, prefix, suffix, locTag });
@@ -75,6 +77,50 @@ test("a fingerprint becomes a named, graded riven for its weapon", () => {
   assert.deepEqual(priceCheck([a(300), a(90), a(null), a(120), a(150), a(100)]), { lowest: 90, typical: 120, count: 5 });
 });
 
+test("Ammo Efficiency and Chance to Gain Combo Count show the other way round from their raw value, as the game shows them", () => {
+  // Bases as the catalog has them: negative for these two and for Weapon Recoil.
+  const ammo = def("WeaponAmmoEfficiency", -0.0049999999);
+  const combo = def("WeaponMeleeComboPointsOnHitMod", -0.01165);
+  const recoil = def("WeaponRecoilReductionMod", -0.0099999998);
+  const ends = (d: RivenStatDef, buff: boolean, nb: number, nc: number) => [0, 1].map((u) => displayValue(d.tag, statValue(d, u, buff, nb, nc, 8)));
+  // The game's wiki (Riven Mods), at rank 8: an Ammo Efficiency buff on a +2 −0 riven is 48.1% to
+  // 58.8%; a Chance to Gain Combo Count curse on a +3 −1 riven −84.9% to −103.8%, on +2 −1 −56.1% to −68.5%.
+  assert.deepEqual(ends(ammo, true, 2, 0), ["+48.1%", "+58.8%"]);
+  assert.deepEqual(ends(combo, false, 3, 1), ["-84.9%", "-103.8%"]);
+  assert.deepEqual(ends(combo, false, 2, 1), ["-56.1%", "-68.5%"]);
+  assert.ok(displayValue(ammo.tag, statValue(ammo, 0.5, false, 2, 1, 8)).startsWith("-"), "an Ammo Efficiency curse is a minus");
+  assert.ok(displayValue(recoil.tag, statValue(recoil, 0.5, true, 2, 1, 8)).startsWith("-"), "a Weapon Recoil buff stays a minus, as the game shows it");
+  assert.equal(displayValue("WeaponAmmoMaxMod", -0.48), "-48%", "other stats keep their sign");
+
+  // How good a roll is doesn't depend on the sign: a card's grade and keep score are the roll's.
+  const catalog = [
+    { uniqueName: "/Lotus/Upgrades/Mods/Randomized/LotusRifleRandomModRare", name: "Rifle Riven Mod", category: "Mods", rivenStats: [...RIFLE, ammo] } as unknown as CatalogItem,
+    { uniqueName: "/Lotus/Weapons/Tenno/Rifle/BratonPrime", name: "Braton Prime", category: "Primary", masterable: true } as CatalogItem,
+  ];
+  const m = buildModel({ observed_at: 1, inventory: [], catalog, relics: [], prices: { prices: {}, max_rank_prices: {} } } as Bundle);
+  const MAX = 0x3fffffff;
+  const r = parseRiven(m, rivenTables(m.catalogByUnique.values()), {
+    type: "/Lotus/Upgrades/Mods/Randomized/LotusRifleRandomModRare",
+    id: "e",
+    fp: { compat: "/Lotus/Weapons/Tenno/Rifle/BratonPrime", lvl: 8, buffs: [{ Tag: "WeaponCritChanceMod", Value: MAX }, { Tag: "WeaponAmmoEfficiency", Value: MAX }] },
+  })!;
+  const eff = r.stats.find((s) => s.tag === "WeaponAmmoEfficiency")!;
+  assert.equal(eff.display, "+58.8%");
+  assert.ok(eff.value < 0, "the raw value stays the game's");
+  assert.deepEqual([eff.quality, eff.grade], [1, "S"]);
+});
+
+test("Kuva spent is the least the cycles can have cost", () => {
+  // The wiki's own totals: 16,450 for the first nine cycles, 31,500 for the next nine.
+  assert.equal(kuvaSpent(9), 16450);
+  assert.equal(kuvaSpent(18) - kuvaSpent(9), 31500);
+  // A cycle with a trait locked costs double and the riven doesn't record which were: the card says "at least".
+  assert.equal(kuvaLine(3), "at least 3,100 Kuva spent · next roll 1,400");
+  assert.equal(kuvaLine(12), `at least ${(16450 + 3 * 3500).toLocaleString("en")} Kuva spent · next roll 3,500`);
+  assert.match(KUVA_NOTE, /^The least/);
+  assert.match(KUVA_NOTE, /locked costs double/);
+});
+
 test("cycling: Kuva costs, and the roll before the last cycle", () => {
   assert.equal(kuvaSpent(0), 0);
   assert.equal(kuvaSpent(3), 900 + 1000 + 1200);
@@ -119,14 +165,56 @@ test("DE's weekly riven trades: the file reads, and a riven finds its weapon's l
   assert.deepEqual([t[1].kind, t[1].weapon, t[1].median], ["Rifle", "Rubico", 25]);
   assert.equal(t[3].weapon, "Vinquibus", "the melee Vinquibus is listed as 'Vinquibus (Melee)'");
   assert.equal(t[3].median, null, "no median given");
-  const r = tradesFor(t, "Rifle", "Rubico Prime", true);
-  assert.equal(r.same?.median, 100, "a cycled Rubico Prime riven compares with cycled Rubico ones");
+  const r = tradesFor(t, "Rifle", "Rubico", true, null, null);
+  assert.equal(r.same?.median, 100, "a cycled Rubico riven compares with cycled Rubico ones");
   assert.equal(r.other?.median, 25);
-  assert.equal(tradesFor(t, "Melee", "Ack & Brunt", false).same?.median, 30);
-  assert.equal(tradesFor(t, "Pistol", "Rubico", false).same, null, "another kind's line doesn't count");
+  assert.equal(tradesFor(t, "Melee", "Ack & Brunt", false, null, null).same?.median, 30);
+  assert.equal(tradesFor(t, "Pistol", "Rubico", false, null, null).same, null, "another kind's line doesn't count");
   assert.equal(tradeUrl("xbox"), "https://www-static.warframe.com/repos/weeklyRivensXB1.json");
   // The real file's shape, if it ever becomes plain JSON.
   assert.equal(parseWeeklyRivens(JSON.stringify([{ itemType: "Zaw Riven Mod", compatibility: "Balla", rerolled: false, avg: 1, stddev: 0, min: 1, max: 1, pop: 1, median: 1 }]))[0].weapon, "Balla");
+});
+
+/** Lines of DE's weekly file, and warframe.market's riven weapons (the ones with rivens of their own). */
+const weekly = (rows: [string, string, boolean, number][]) =>
+  rows.map(([kind, weapon, rerolled, median]) => ({ kind, weapon, rerolled, median, avg: median, min: median, max: median, pop: 1 }));
+const listedWeapons = (...names: string[]): RivenMeta => ({
+  weapons: names.map((name) => ({ slug: name.toLowerCase().replace(/ /g, "_"), gameRef: `/Example/${name.replace(/ /g, "")}`, name, group: "primary", rivenType: "rifle" })),
+  attributes: [],
+});
+
+test("a weapon with rivens of its own never shows another weapon's trades", async () => {
+  const { tradesFor } = await import("../src/lib/core/rivens");
+  // Each of these has its own rivens and no line this week; the weapon its name starts or ends with has.
+  const meta = listedWeapons("Quanta", "Mutalist Quanta", "Kamas", "Dual Kamas");
+  const t = weekly([["Rifle", "Quanta", false, 40], ["Rifle", "Quanta", true, 90], ["Melee", "Kamas", false, 30]]);
+  for (const [kind, weapon] of [["Rifle", "Mutalist Quanta"], ["Melee", "Dual Kamas"]]) {
+    const own = listedWeapons(weapon).weapons[0].gameRef;
+    for (const rerolled of [false, true]) {
+      assert.deepEqual(tradesFor(t, kind, weapon, rerolled, meta, own), { same: null, other: null }, `${weapon}: no trades of its own`);
+      assert.deepEqual(tradesFor(t, kind, weapon, rerolled, meta, null), { same: null, other: null }, `${weapon}, known by name`);
+    }
+  }
+  // The list knows it by its game path, whatever the catalog calls it.
+  const renamed: RivenMeta = { weapons: [...meta.weapons, { slug: "example", gameRef: "/Example/Own", name: "Quanta Example", group: "primary", rivenType: "rifle" }], attributes: [] };
+  assert.equal(tradesFor(t, "Rifle", "Mutalist Quanta", false, renamed, "/Example/Own").same, null);
+  // Without the list, only the weapon's own lines count.
+  assert.deepEqual(tradesFor(t, "Rifle", "Mutalist Quanta", false, null, null), { same: null, other: null });
+  // Its own line, when it has one, is the one shown.
+  const own = tradesFor(weekly([["Rifle", "Quanta", false, 40], ["Rifle", "Mutalist Quanta", false, 12]]), "Rifle", "Mutalist Quanta", false, meta, null);
+  assert.deepEqual([own.same?.weapon, own.same?.median, own.other], ["Mutalist Quanta", 12, null]);
+});
+
+test("a variant with no rivens of its own shows its family's trades", async () => {
+  const { tradesFor } = await import("../src/lib/core/rivens");
+  // Neither variant is in the list of weapons with rivens of their own.
+  const meta = listedWeapons("Rubico", "Quanta", "Mutalist Quanta");
+  const t = weekly([["Rifle", "Rubico", false, 25], ["Rifle", "Rubico", true, 100], ["Rifle", "Quanta", false, 40], ["Rifle", "Mutalist Quanta", false, 12]]);
+  const prime = tradesFor(t, "Rifle", "Rubico Prime", true, meta, "/Example/RubicoPrime");
+  assert.deepEqual([prime.same?.weapon, prime.same?.median, prime.other?.median], ["Rubico", 100, 25]);
+  assert.equal(tradesFor(t, "Rifle", "Quanta Vandal", false, meta, "/Example/QuantaVandal").same?.median, 40);
+  // Its family had no trade either: none.
+  assert.deepEqual(tradesFor(weekly([["Rifle", "Rubico", false, 25]]), "Rifle", "Quanta Vandal", false, meta, null), { same: null, other: null });
 });
 
 test("keep or take a cycled riven: crit and multishot beat reload and zoom, a zoom curse costs nothing", async () => {
@@ -260,4 +348,99 @@ test("two Grimoire rivens: warframe.market names the slug twice, the weapon list
   // Both Grimoires' rivens still find the one slug.
   assert.equal(weaponSlug(meta, "/Lotus/Weapons/Tenno/Grimoire/TnGrimoire", "Grimoire"), "grimoire");
   assert.equal(weaponSlug(meta, "/Lotus/Weapons/Tenno/Grimoire/TnDoppelgangerGrimoire", "Grimoire"), "grimoire");
+});
+
+// ---------------------------------------------------------------- the similar search, and whose check it is
+
+const SEARCH_META: RivenMeta = {
+  weapons: [{ slug: "braton_prime", gameRef: "/Lotus/Weapons/Tenno/Rifle/BratonPrime", name: "Braton Prime", group: "primary", rivenType: "rifle" }],
+  attributes: [
+    { slug: "zoom", gameRef: "WeaponZoomFovMod", name: "Zoom" },
+    { slug: "reload_speed", gameRef: "WeaponReloadSpeedMod", name: "Reload Speed" },
+    { slug: "critical_chance", gameRef: "WeaponCritChanceMod", name: "Critical Chance" },
+    { slug: "critical_damage", gameRef: "WeaponCritDamageMod", name: "Critical Damage" },
+    { slug: "multishot", gameRef: "WeaponFireIterationsMod", name: "Multishot" },
+    { slug: "ammo_maximum", gameRef: "WeaponAmmoMaxMod", name: "Ammo Maximum" },
+  ],
+};
+const st = (tag: string, quality: number | null, buff = true) => ({ tag, label: tag, display: "", value: 0.1, buff, quality, grade: "B", spliced: false });
+const braton = (stats: ReturnType<typeof st>[]): Riven => ({
+  id: "s", type: "LotusRifleRandomModRare", kind: "Rifle", weapon: "Braton Prime", weaponUnique: "/Lotus/Weapons/Tenno/Rifle/BratonPrime", image: null, name: "X", rank: 8, rerolls: 1, mastery: 8, polarity: "madurai", stats, quality: 0.5, grade: "B", spliced: false, companion: false,
+});
+
+test("similar rivens are searched by the two best stats, not the first two as stored", () => {
+  // Zoom and Reload first, as the game stored them; Critical Chance, the one players want, last.
+  const r = braton([st("WeaponZoomFovMod", 0.9), st("WeaponReloadSpeedMod", 0.8), st("WeaponCritChanceMod", 0.1), st("WeaponAmmoMaxMod", 0.5, false)]);
+  const q = searchFor(SEARCH_META, r);
+  assert.deepEqual(q.positive.slice(0, 2), ["critical_chance", "zoom"], "crit first; of the two wanted alike, the better roll");
+  assert.equal(q.negative, "ammo_maximum");
+  // Wanted alike: the better roll first; tied, the riven's own order.
+  assert.deepEqual(searchFor(SEARCH_META, braton([st("WeaponCritDamageMod", 0.2), st("WeaponFireIterationsMod", 0.9), st("WeaponCritChanceMod", 0.2)])).positive, ["multishot", "critical_damage", "critical_chance"]);
+  // A stat the market has no slug for drops out before the two are taken.
+  assert.deepEqual(searchFor(SEARCH_META, braton([st("WeaponSomethingNew", 1), st("WeaponZoomFovMod", 0.5), st("WeaponReloadSpeedMod", 0.5)])).positive, ["zoom", "reload_speed"]);
+});
+
+test("a price check is its roll's: a riven cycled since doesn't take it, one ranked up does", () => {
+  const before = braton([st("WeaponCritChanceMod", 0.4), st("WeaponZoomFovMod", 0.7)]);
+  const check = { auctions: [], roll: rollKey(before) };
+  assert.equal(checkFor(check, before), check);
+  const ranked: Riven = { ...before, rank: 3, stats: before.stats.map((s) => ({ ...s, value: s.value / 2 })) };
+  assert.equal(checkFor(check, ranked), check, "the same roll at another rank");
+  assert.equal(checkFor(check, braton([st("WeaponCritChanceMod", 0.9), st("WeaponZoomFovMod", 0.7)])), undefined, "cycled: the same stats, rolled otherwise");
+  assert.equal(checkFor(check, braton([st("WeaponCritChanceMod", 0.4), st("WeaponReloadSpeedMod", 0.7)])), undefined, "cycled: another stat");
+  assert.equal(checkFor(check, braton([st("WeaponCritChanceMod", 0.4), st("WeaponZoomFovMod", 0.7), st("WeaponAmmoMaxMod", 0.2, false)])), undefined, "a curse now");
+  const noRoll: { auctions: never[]; roll?: string } = { auctions: [] };
+  assert.equal(checkFor(noRoll, before), undefined, "a check that says no roll is no one's");
+  assert.equal(checkFor(undefined, before), undefined);
+});
+
+test("riven search results are shape-checked: one odd listing is dropped, the rest stay", () => {
+  const good = { id: "a", price: 90, starting: 90, name: "visi-critatis", rank: 8, rerolls: 2, mr: 10, polarity: "madurai", attributes: [{ url_name: "critical_chance", value: 120.5, positive: true }], seller: "ExamplePlayer", status: "ingame", updated: "x" };
+  const list = rivenAuctionsIn([
+    good,
+    { ...good, id: "b", attributes: null },
+    { ...good, id: "c", attributes: [{ url_name: "critical_chance", value: "lots", positive: true }] },
+    { ...good, id: "d", attributes: [null] },
+    { ...good, id: "e", price: "90" },
+    { ...good, id: "f", price: null },
+    null,
+    42,
+    { ...good, id: undefined },
+  ]);
+  assert.deepEqual(list.map((a) => a.id), ["a", "f"]);
+  // A rank that didn't come isn't rank 0.
+  assert.deepEqual(rivenAuctionsIn([good, { ...good, rank: 0 }, { ...good, rank: null }, { ...good, rank: undefined }, { ...good, rank: "8" }]).map((a) => a.rank), [8, 0, null, null, null]);
+  assert.deepEqual(rivenAuctionsIn(null), []);
+  assert.deepEqual(rivenAuctionsIn({ auctions: [good] }), []);
+  // The page's own reader (backend.ts) goes through it.
+  assert.deepEqual(auctionsIn([good, { ...good, id: "b", attributes: null }]).map((a) => a.id), ["a"]);
+});
+
+test("the close-call verdict says what the page shows: asking prices, not sales", () => {
+  const catalog = [
+    { uniqueName: "/Lotus/Upgrades/Mods/Randomized/LotusRifleRandomModRare", name: "Rifle Riven Mod", category: "Mods", rivenStats: RIFLE } as unknown as CatalogItem,
+    { uniqueName: "/Lotus/Weapons/Tenno/Rifle/BratonPrime", name: "Braton Prime", category: "Primary", masterable: true } as CatalogItem,
+  ];
+  const m = buildModel({ observed_at: 1, inventory: [], catalog, relics: [], prices: { prices: {}, max_rank_prices: {} } } as Bundle);
+  const MAX = 0x3fffffff;
+  const buffs = [{ Tag: "WeaponCritChanceMod", Value: Math.round(MAX / 2) }];
+  const c = rollChoice(m, rivenTables(m.catalogByUnique.values()), { type: "/Lotus/Upgrades/Mods/Randomized/LotusRifleRandomModRare", id: "v", fp: { compat: "/Lotus/Weapons/Tenno/Rifle/BratonPrime", lvl: 8, buffs }, pending: { buffs, rerolls: 1 } } as never)!;
+  assert.equal(c.verdict, "close");
+  assert.match(c.why, /listed for decides/);
+  assert.doesNotMatch(c.why, /sell for/);
+});
+
+test("until warframe.market's riven list is read, a variant's riven says its trades aren't read yet, not that none traded", async () => {
+  const { noTradesWords, parseWeeklyRivens, tradesFor } = await import("../src/lib/core/rivens");
+  const t = parseWeeklyRivens(JSON.stringify([{ itemType: "Rifle Riven Mod", compatibility: "Rubico", rerolled: false, median: 25, avg: 25, min: 25, max: 25, pop: 1 }]));
+  // Without the list the variant has no line, whatever its plain weapon's rivens went for.
+  assert.deepEqual(tradesFor(t, "Rifle", "Rubico Prime", false, null, "/Example/RubicoPrime"), { same: null, other: null });
+  const unread = noTradesWords("Rubico Prime", "last week", false);
+  assert.equal(unread.text, "warframe.market's riven list isn't read yet, so no trade figures for Rubico Prime rivens");
+  assert.doesNotMatch(`${unread.text} ${unread.title}`, /traded|demand/);
+  const read = noTradesWords("Rubico Prime", "last week", true);
+  assert.equal(read.text, "No Rubico Prime rivens traded in game last week");
+  assert.equal(read.title, "Digital Extremes' weekly figures list no in-game trade of a riven for this weapon last week: little demand");
+  const tab = readFileSync(new URL("../src/lib/tabs/Rivens.svelte", import.meta.url), "utf8");
+  assert.match(tab, /noTradesWords\(r\.weapon, rivens\.tradesWeek \?\? "last week", !!rivens\.meta\)/);
 });

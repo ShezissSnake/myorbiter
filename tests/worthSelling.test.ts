@@ -1,7 +1,7 @@
 // Worth selling, kind by kind: what each selling page and Home's Ready to list count.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { arcanesWorthSelling, modsWorthSelling, partsWorthSelling, worthTotal } from "../src/lib/core/worthSelling";
+import { arcanesWorthSelling, modsWorthSelling, partsForDucats, partsWorthSelling, worthTotal } from "../src/lib/core/worthSelling";
 import { defaultAdvice } from "../src/lib/backend";
 import type { ModRow, PartRow } from "../src/lib/core/views";
 import type { SpareArcane } from "../src/lib/core/vosfor";
@@ -25,6 +25,21 @@ test("prime parts: loose spares only, never the ones better as ducats or with no
     ["Sold loose", 2, 2, 40],
     // Sells about 3 a month: its one copy counts.
     ["Slow seller", 1, 1, 30],
+  ]);
+});
+
+test("prime parts: the loose copies of a row kept for a set go to Worth selling or to ducats by their own verdict", () => {
+  const rows = [
+    part("Set row, loose sell", { spare: 3, inSets: 1 }),
+    part("Set row, loose ducats", { spare: 3, inSets: 1, price: 9, ducats: 100 }),
+    part("No set, ducats", { spare: 2, price: 9, ducats: 100 }),
+    part("All in sets", { spare: 2, inSets: 2, price: 9, ducats: 100 }),
+    part("Sells", {}),
+  ];
+  assert.deepEqual(partsWorthSelling(rows, advice).map((x) => [x.name, x.copies]), [["Set row, loose sell", 2], ["Sells", 2]]);
+  assert.deepEqual(partsForDucats(rows, advice), [
+    { name: "Set row, loose ducats", copies: 2, ducats: 200 },
+    { name: "No set, ducats", copies: 2, ducats: 200 },
   ]);
 });
 

@@ -5,6 +5,7 @@
   import type { Fissure } from "../core/types";
   import { fissureCounts, fissuresByEra, isQuickMission, type FissureMode } from "../core/board";
   import { until } from "../core/traders";
+  import { proxy } from "../proxy.svelte";
   import Seg from "./Seg.svelte";
   import Chip from "./Chip.svelte";
   import GameIcon, { eraIcon } from "./GameIcon.svelte";
@@ -17,6 +18,10 @@
   import { recruitLine } from "../core/recruit";
   import CopyButton from "./CopyButton.svelte";
   import { reveal } from "../motion";
+  import { fissuresOutOfDate, keptFissuresNote, type WorldRead } from "../core/worldAge";
+  import { checkedWhen } from "../core/timers";
+  // Only an era with relics of its own goes to Relics: not Omnia, nor a tier the game adds.
+  import { ERAS } from "../core/model";
 
   type Pick = { name: string; refinement: string; held: string; plat: number; radiant: number };
   /** Your best relic for the era, and the next ones (`more`) behind a click. */
@@ -31,6 +36,7 @@
     watched = new Set<string>(),
     onera = null,
     saving = () => null,
+    read = { at: null, error: null, read: true },
   }: {
     fissures: Fissure[] | null;
     mode: FissureMode;
@@ -42,6 +48,8 @@
     onera?: ((era: string) => void) | null;
     /** Sets you're saving parts for that a relic of yours of this era drops a missing part of, and those relics. */
     saving?: (era: string) => { sets: string[]; relics: string[] } | null;
+    /** The last world-state read: an old list is said as old, never as none open. Null: not known here, so an empty list is only none known. */
+    read?: WorldRead | null;
   } = $props();
   /** The era whose next-best relics are open. */
   let opened = $state<string | null>(null);
@@ -50,8 +58,10 @@
   // Only with alerts to go by: none set, it's the whole board again.
   const mine = $derived(only && alerts > 0);
   const eras = $derived(mine ? fissuresByEra((fissures ?? []).filter((f) => watched.has(f.id)), "all", now) : fissuresByEra(fissures, mode, now));
-  /** Every fissure read has closed: the read is stale (the worldstate couldn't be read since), not a quiet hour. */
-  const outOfDate = $derived(!!fissures?.length && counts.normal + counts.steel + counts.storm === 0);
+  /** None open, and the list is old (every fissure read has closed, or the read is stale: a sleep, failed reads), not a quiet hour. */
+  const outOfDate = $derived(read ? fissuresOutOfDate(fissures, read, now) : false);
+  /** Some open, but from an earlier read: shown, with that said over them. */
+  const kept = $derived(read ? keptFissuresNote(fissures, read, now) : null);
   /** "A, B and 3 more" */
   const some = (xs: string[], n = 4) => (xs.length <= n ? xs.join(", ") : `${xs.slice(0, n).join(", ")} and ${xs.length - n} more`);
   const left = (f: Fissure) => until(f.expiry, now).replace("under a minute", "<1 min");
@@ -70,10 +80,11 @@
   {#if alerts > 0}<Chip bind:on={only} label="Only my alerts" title="Show only the fissures your fissure alerts (below) match, normal, Steel Path and Void Storms together. Off: every fissure of the kind you pick" />{/if}
 </div>
 
-{#if outOfDate}
-  <p class="dim small">The fissure list is out of date: every fissure MyOrbiter last read has closed, and the worldstate can't be read right now (api.warframestat.us and the game's own list). MyOrbiter tries again every few minutes.</p>
+{#if kept}<p class="dim small">{kept}</p>{/if}
+{#if read && outOfDate}
+  <p class="dim small">The fissure list is out of date: every fissure MyOrbiter last read{read.at != null ? ` (${checkedWhen(read.at, now)})` : ""} has closed{read.error ? ", and the worldstate can't be read right now (api.warframestat.us and the game's own list)" : read.fissuresUnread ? ", and the last read had no fissures (none from api.warframestat.us, nor from the game's own list)" : ""}. {proxy.problem ?? (read.error || read.fissuresUnread ? "MyOrbiter tries again every few minutes." : "The next read brings the fissures open now.")}</p>
 {:else if !eras.length}
-  <p class="dim small">{mine ? "None of the fissures open right now match your alerts." : `No ${mode === "steel" ? "Steel Path fissures" : mode === "storm" ? "Void Storms" : "fissures"} open right now.`}</p>
+  <p class="dim small">{mine ? "None of the fissures open right now match your alerts." : `No ${mode === "steel" ? "Steel Path fissures" : mode === "storm" ? "Void Storms" : "fissures"} ${read ? "" : "known to be "}open right now.`}</p>
 {:else}
   <div class="eras">
     {#each eras as e (e.era)}
@@ -81,7 +92,7 @@
       {@const sv = saving(e.era)}
       <section class="era era-wash" style:--tint={eraTint(e.era)}>
         <header>
-          {#if onera && e.era !== "Omnia"}<button class="name go" title="Your {e.era} relics, on Relics" onclick={() => onera(e.era)}><GameIcon name={eraIcon(e.era)} size={22} /><b class="mark">{e.era}</b></button>
+          {#if onera && (ERAS as readonly string[]).includes(e.era)}<button class="name go" title="Your {e.era} relics, on Relics" onclick={() => onera(e.era)}><GameIcon name={eraIcon(e.era)} size={22} /><b class="mark">{e.era}</b></button>
           {:else}<span class="name"><GameIcon name={eraIcon(e.era)} size={22} /><b class="mark">{e.era}</b></span>{/if}
           <span class="dim small">{e.list.length}</span>
           {#if sv}<span class="saving" title="Your {some(sv.relics)} drop{sv.relics.length === 1 ? 's' : ''} a part still missing from {some(sv.sets.map((x) => `the ${x} Set`), 6)}, which your loose parts are waiting for (Sets → Saving up)">{sv.sets.length === 1 ? `for ${sv.sets[0]}` : `${sv.sets.length} sets`}</span>{/if}

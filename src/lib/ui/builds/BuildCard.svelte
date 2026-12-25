@@ -1,16 +1,21 @@
 <script lang="ts">
-  // One build: where it's from, the Arsenal's slot grid, the tier it needs and why (capacity, the
-  // Forma plan), and what you're missing of it, each line with what's left to do, the Endo to rank
-  // it, where to get it, and for a mod or arcane you lack its price and the cheapest seller's whisper.
+  // One build: where it's from, the Arsenal's slot grid (with a Kuva, Tenet or Coda weapon's bonus
+  // element under it), the tier it needs and why (capacity, the
+  // Forma plan), and what it still needs: the count as Your builds has it, one line adding up the
+  // mods, platinum, Endo and credits (these against what the last inventory read holds), a short row
+  // for each thing to get (where from, its price, the cheapest seller's whisper), and what couldn't
+  // be checked in a group of its own.
   // MyOrbiter's suggestion also shows its variants, the shards and Helminth in the grid, and "With it":
   // the element, companion or primer, support weapons, arcane swaps, Focus and mod sets around a
   // warframe, or a weapon's ideal riven.
   import { links, openUrl } from "../../links.svelte";
   import Opening from "../Opening.svelte";
   import type { Model } from "../../core/model";
-  import { missing, type Build, type MissingLine, type MissingReport } from "../../core/builds";
+  import { bonusElement, ELEMENT_LABEL, missing, type Build, type MissingLine, type MissingReport } from "../../core/builds";
   import type { Loadout, LoadoutPick, WeaponRiven } from "../../core/builds/suggest";
-  import { ageLine, BASIS_WORD, helminthShow, rivenShort, shardSlots, sourceName, withItLines, TIER_NAME, TIER_TIP, type Shown, type WithItLine } from "../../core/buildsPage";
+  import { basedOnLine, buildCount, buildStatus, heldWord, readyBuild } from "../../core/buildsPage";
+  import { buildNeeds, buyable, costTip, lineName, needText, toGet } from "../../core/buildNeeds";
+  import { ageLine, BASIS_WORD, emptySlots, rankCost, type Wallet, haveAllWord, helminthShow, noteShown, rivenShort, shardSlots, sourceName, tierWord, withItLines, TIER_TIP, UNSURE_TIP, type Shown, type WithItLine } from "../../core/buildsPage";
   import { familyOfTag } from "./tags";
   import { openable } from "../../core/links";
   import { info } from "../../hover.svelte";
@@ -39,6 +44,7 @@
     model,
     shown,
     report: given = null,
+    wallet = { endo: null, credits: null },
     extras = null,
     now,
     onfav,
@@ -50,6 +56,8 @@
     shown: Shown;
     /** What you're missing, when the page has it already (else worked out here). */
     report?: MissingReport | null;
+    /** The Endo and credits the last inventory read gave, to set the cost of ranking against. */
+    wallet?: Wallet;
     extras?: Extras | null;
     now: number;
     onfav: () => void;
@@ -63,21 +71,34 @@
   const b = $derived(shown.build);
   const t = $derived(shown.tier);
   const report: MissingReport = $derived(given ?? missing(b, model, { tier: t }));
-  const todo = $derived(report.lines.filter((l) => l.have !== "ok"));
-  const inHand = $derived(report.lines.filter((l) => l.have === "ok"));
+  const needs = $derived(buildNeeds(report));
+  const cost = $derived(rankCost(report, wallet));
+  const fig = (n: number) => n.toLocaleString("en");
+  const heldTip = (need: number, held: number | null, unit: string) => (held == null ? `No inventory read has given your ${unit} yet.` : need > held ? `More than the ${fig(held)} ${unit} you hold: ${fig(need - held)} short.` : `You hold ${fig(held)} ${unit}.`);
   let handOpen = $state(false);
   // The tier's reasons: what puts it in the tier (a line per mod or item, the first few shown), then capacity and Forma.
   const LEAD_SHOWN = 3;
   let whyOpen = $state(false);
   const leadN = $derived(Math.max(1, t.limits.length));
-  const lead = $derived(t.reasons.slice(0, leadN));
+  // A mod MyOrbiter doesn't know comes first of all (it is why the tier can't be told).
+  const unknownN = $derived(t.limits[0]?.kind === "unknown" ? 1 : 0);
+  const first = $derived(t.reasons.slice(0, unknownN));
+  const lead = $derived(t.reasons.slice(unknownN, leadN));
   const after = $derived(t.reasons.slice(leadN));
+  // MyOrbiter's suggestion says what it invests in this card's figures.
+  const note = $derived(noteShown(b, t));
   const lo = $derived(extras?.loadout ?? null);
   const withIt = $derived(withItLines(lo, b.arcanes.map((a) => a.path)));
   const shards = $derived(shardSlots(b, lo));
   const helminth = $derived(helminthShow(b, lo));
   const riven = $derived(extras?.riven ?? null);
   const melee = $derived(b.kind === "melee" || b.kind === "archmelee");
+  // Kuva, Tenet and Coda weapons: the bonus element that suits this build, worked out from its mods.
+  const element = $derived.by(() => {
+    const it = model.catalogByUnique.get(b.item);
+    return it ? bonusElement(b, it, model.catalogByUnique) : null;
+  });
+  const ELEMENT_TIP = "Kuva and Tenet weapons get a bonus element when they are made: the element of the Lich's or Sister's progenitor Warframe. Coda weapons come with one too. MyOrbiter works it out from this build's mods: the element the bonus can take over from one of them while they still combine the same way (combining as the wiki describes it).";
   const variants = $derived(extras?.variants ?? []);
   // "Default" (gear without variants: companions, archwings, Necramechs) says nothing as a title.
   const variantLabel = $derived.by(() => {
@@ -87,7 +108,8 @@
   const site = $derived(typeof b.source === "object" ? b.source : null);
   // MyOrbiter's suggestion: the source line says whose it is; the title says which variant.
   const title = $derived(b.source === "orbiter" && !shown.saved ? (variantLabel ?? "Suggested build") : b.source === "orbiter" ? (b.title?.replace(/^(?:MyO|o)rbiter's suggestion \((.*)\)$/, "$1") ?? "MyOrbiter's suggestion") : (b.title ?? (b.source === "mine" ? "Your build" : site ? `${site.site} build` : "Pasted build")));
-  const fav = $derived(!!b.favourite);
+  // MyOrbiter's live suggestion with a copy saved: the star is the copy's.
+  const fav = $derived(!!(b.favourite || shown.copy?.favourite));
   // Capacity: how full, and how far over when it doesn't fit.
   const over = $derived(Math.max(0, t.drain - t.capacity));
   const doubled = $derived(t.catalyst ? t.rank / Math.max(1, t.capacity) : null);
@@ -100,22 +122,20 @@
   const HELD_WORD = (o: boolean | null) => (o === true ? "You hold it." : o === false ? "You don't hold it." : "MyOrbiter can't see this yet.");
   const pickTip = (p: LoadoutPick) => `${p.name}${p.on ? ` (on ${p.on})` : ""}\n${p.reason}\n${HELD_WORD(p.owned)}${p.source ? `\nRead on ${hosts(p.source)}` : ""}`;
   const marketBacked = $derived(!!riven && riven.ideal.positives.some((x) => x.basis !== "rule"));
-  const buyable = (l: MissingLine) => (l.kind === "mod" && l.have === "missing") || (l.kind === "arcane" && (l.have === "missing" || l.have === "short"));
 </script>
 
 {#snippet line(l: MissingLine)}
-  <li class="ln {l.have}">
+  <li class="ln {l.have}" class:long={l.kind !== "mod" && l.kind !== "arcane"}>
     <span class="mk" title={HAVE_MARK[l.have].word}>{HAVE_MARK[l.have].mark}</span>
     <span class="what">
-      <span class="nmline">
-        {#if l.kind === "mod" || l.kind === "arcane"}<b class="nm" use:info={{ name: l.name, unique: l.path ?? null }}>{l.name}</b>
-        {:else}<b class="nm plain">{#if ICON[l.kind]}<GameIcon name={ICON[l.kind] as "foundry"} size={13} />{/if}{l.name}</b>{/if}
-        {#if l.kind === "mod" && l.endo}<span class="endo" title="Endo to rank it from what you hold to the build's rank"><GameIcon name="endo" size={12} />{l.endo.toLocaleString("en")}</span>{/if}
-      </span>
-      <span class="tx">{l.text}{#if l.how && l.have !== "ok"} <span class="how">{l.how}</span>{/if}</span>
+      {#if l.kind === "mod" || l.kind === "arcane"}<b class="nm" use:info={{ name: l.name, unique: l.path ?? null }}>{lineName(l)}</b>
+      {:else}<b class="nm plain">{#if ICON[l.kind]}<GameIcon name={ICON[l.kind] as "foundry"} size={13} />{/if}{l.name}</b>{/if}
+      <span class="tx" title={l.kind === "mod" ? l.text : null}>{needText(l)}</span>
     </span>
-    {#if buyable(l)}
-      <span class="buy">{#if l.price != null}<span title="Daily median on warframe.market, unranked"><P v={Math.round(l.price)} /></span>{/if}<SellerWhisper name={l.name} unique={l.path ?? null} /></span>
+    {#if toGet(l)}
+      <span class="buy"><span class="pr" title={costTip(l)}>{#if l.cost != null}<P v={l.cost} />{:else}<span class="dim">–</span>{/if}</span>{#if buyable(l)}<SellerWhisper name={l.name} unique={l.path ?? null} maxed={!!l.costMaxed} />{/if}</span>
+    {:else if l.kind === "mod" && l.have === "short" && l.endo}
+      <span class="buy endo" title="Endo to rank it from what you hold to the build's rank"><GameIcon name="endo" size={12} />{fig(l.endo)}</span>
     {/if}
   </li>
 {/snippet}
@@ -123,10 +143,14 @@
 <article class="build" class:fav data-place={shown.place} aria-label="{title}{b.author ? ` by ${b.author}` : ''}">
   <header class="hd">
     <div class="who">
-      <span class="src" class:myorbiter={b.source === "orbiter"} title={b.source === "orbiter" ? "MyOrbiter's own starting point, from the mods you hold: not a player's build" : site ? `From ${site.site}` : b.source === "mine" ? "A build you made" : "A build you pasted"}>{sourceName(b.source)}</span>
+      <span class="src" class:myorbiter={b.source === "orbiter"} title={b.source === "orbiter" ? "MyOrbiter's own starting point, from the mods you hold (an aura or stance to get is marked not owned): not a player's build" : site ? `From ${site.site}` : b.source === "mine" ? "A build you made" : "A build you pasted"}>{sourceName(b.source)}</span>
       <h3 class="name-mark">{title}</h3>
       <span class="meta">
+        <!-- One the player made says Yours above already. -->
+        {#if shown.saved && b.source !== "mine"}<span class="tag good" title="Saved in your builds">Yours</span>{/if}
+        {#if shown.copy}<span class="tag ok" title="A copy of it as it is now is in your builds ({shown.copy.favourite ? 'starred' : 'saved'}): this one goes on changing with your mods">Saved</span>{/if}
         {#if b.author}<span>by {b.author}</span>{/if}
+        {#if b.basedOn}{@const on = b.basedOn}<span title="You changed it from this build; the site's votes and date stay with the site's">{basedOnLine(b)}</span>{#if openable(on.url)}<button type="button" class="link out" title="Open the build it was based on, on {on.site}, in your browser" aria-busy={links.isOpening(on.url)} onclick={() => openUrl(on.url)}><Opening url={on.url}>{on.site}<Icon name="external" size={11} /></Opening></button>{/if}{/if}
         {#if b.votes != null}<span title="Votes on {site?.site ?? 'its site'}">▲ {b.votes.toLocaleString("en")}</span>{/if}
         {#if b.source !== "orbiter" || shown.saved}<span title={b.updatedAt != null ? `Its source last changed it on ${new Date(b.updatedAt).toLocaleDateString()}` : `Added to MyOrbiter on ${new Date(b.importedAt).toLocaleDateString()}`}>{ageLine(b, now)}</span>{/if}
         {#if b.gameUpdate}<span title="The game update it was made for">Update {b.gameUpdate}</span>{/if}
@@ -155,13 +179,20 @@
     <div class="gridcol">
       <ModGrid {model} build={b} tier={t} {report} why={extras?.why ?? null} {shards} {helminth} />
       {#if b.parts?.length}<p class="parts dim small">With {b.parts.map((p) => model.nameOf(p)).join(", ")}</p>{/if}
+      {#if element}
+        <p class="elem" data-card="element" title={ELEMENT_TIP}>
+          <span class="register">Bonus element</span>
+          {#if element.element}<b class="name-mark">{ELEMENT_LABEL[element.element]}</b>{:else}<span class="dim">None to suggest</span>{/if}
+          <span class="dim small">{element.why}</span>
+        </p>
+      {/if}
     </div>
 
     <div class="side">
       <section class="tier" aria-label="What it takes">
-        <div class="tline" title={TIER_TIP[t.tier]}>
-          <span class="tmark t-{t.tier}" aria-hidden="true"><i></i><i></i><i></i></span>
-          <b class="name-mark">{TIER_NAME[t.tier]}</b>
+        <div class="tline" title={t.unsure ? UNSURE_TIP : TIER_TIP[t.tier]}>
+          <span class="tmark t-{t.unsure ? 'unsure' : t.tier}" aria-hidden="true"><i></i><i></i><i></i></span>
+          <b class="name-mark">{tierWord(t)}</b>
           {#if !t.fits}<span class="tag alert" title="Even with the Catalyst and Forma, the mods drain more than the capacity">Doesn't fit</span>{/if}
         </div>
         <span class="register capword">Capacity</span>
@@ -170,6 +201,7 @@
           <span class="nums"><b>{t.drain}</b><span class="dim">/{t.capacity}</span>{#if over}<span class="bad small"> {over} over</span>{/if}</span>
         </div>
         <ul class="reasons">
+          {#each first as r, i (i)}<li class="sum">{r}</li>{/each}
           {#each after as r, i (i)}<li class="sum">{r}</li>{/each}
           {#each lead.slice(0, LEAD_SHOWN) as r, i (i)}<li>{r}</li>{/each}
           {#if lead.length > LEAD_SHOWN}
@@ -179,15 +211,30 @@
         </ul>
       </section>
 
-      <section class="miss" aria-label="What you're missing">
+      <section class="miss" aria-label="What it still needs">
         <h4 class="register">
-          {#if todo.length}What you're missing · <span class="cnt">{todo.length} to get</span>{:else}<span class="good">You have everything it takes</span>{/if}
-          {#if report.endo}<span class="endoall" title="Endo to rank every mod as the build wants"><GameIcon name="endo" size={12} />{report.endo.toLocaleString("en")} Endo</span>{/if}
+          {#if readyBuild(report)}<span class="all">{haveAllWord(emptySlots(b, model.catalogByUnique.get(b.item)))}</span>{:else}What it still needs · <span class="cnt" class:none={!needs.get.length}>{buildStatus(buildCount(report))}</span>{/if}
         </h4>
-        {#if todo.length}<ul class="lines">{#each todo as l, i (`${l.kind}${l.path ?? l.name}${i}`)}{@render line(l)}{/each}</ul>{/if}
-        {#if inHand.length}
-          <button type="button" class="link hand" aria-expanded={handOpen} title={handOpen ? "Hide what you have" : "Show what you already have for it"} onclick={() => (handOpen = !handOpen)}><span class="chev" class:open={handOpen} aria-hidden="true">›</span> In hand: {inHand.length}</button>
-          {#if handOpen}<div transition:reveal><ul class="lines">{#each inHand as l, i (`${l.kind}${l.path ?? l.name}${i}`)}{@render line(l)}{/each}</ul></div>{/if}
+        {#if needs.total || report.endo || report.credits}
+          <p class="total" data-card="needs-total">
+            {#if needs.total}<b>{needs.total}</b>{/if}
+            {#if cost && (report.endo || report.credits)}
+              <span class="rank"><span class="dim">Ranking:</span>
+                <span class="fig" class:over={!!cost.endo.short} title="Endo to rank every mod as the build wants{cost.partial ? ' (partial)' : ''}. {heldTip(report.endo, wallet.endo, 'Endo')}"><GameIcon name="endo" size={12} />{fig(report.endo)} Endo <span class="held">({heldWord(cost.endo)})</span></span>
+                <span class="fig" class:over={!!cost.credits.short} title="Credits to rank every mod as the build wants{cost.partial ? ' (partial)' : ''}. {heldTip(report.credits, wallet.credits, 'credits')}"><GameIcon name="credits" size={12} />{fig(report.credits)} credits <span class="held">({heldWord(cost.credits)})</span></span>
+              </span>
+            {/if}
+          </p>
+        {/if}
+        {#if needs.left || cost?.note}<p class="left">{[needs.left, cost?.note].filter(Boolean).join(" ")}</p>{/if}
+        {#if needs.get.length}<ul class="lines">{#each needs.get as l, i (`${l.kind}${l.path ?? l.name}${l.costMaxed ? "max" : ""}${i}`)}{@render line(l)}{/each}</ul>{/if}
+        {#if needs.unchecked.length}
+          <h5 class="register">Couldn't be checked</h5>
+          <ul class="lines" aria-label="Couldn't be checked">{#each needs.unchecked as l, i (`${l.kind}${l.path ?? l.name}${i}`)}{@render line(l)}{/each}</ul>
+        {/if}
+        {#if needs.have.length}
+          <button type="button" class="link hand" aria-expanded={handOpen} title={handOpen ? "Hide what you have" : "Show what you already have for it"} onclick={() => (handOpen = !handOpen)}><span class="chev" class:open={handOpen} aria-hidden="true">›</span> In hand: {needs.have.length}</button>
+          {#if handOpen}<div transition:reveal><ul class="lines">{#each needs.have as l, i (`${l.kind}${l.path ?? l.name}${i}`)}{@render line(l)}{/each}</ul></div>{/if}
         {/if}
       </section>
 
@@ -243,10 +290,10 @@
       {#if extras?.upgrades?.length}
         <section class="ups" aria-label="Better if you get">
           <h4 class="register">Better if you get</h4>
-          <ul>{#each extras.upgrades.slice(0, 5) as u (u.name)}<li title={u.reason}><b>{u.name}</b>{#if u.replaces} <span class="dim">for {u.replaces}</span>{/if}</li>{/each}</ul>
+          <ul>{#each extras.upgrades.slice(0, 5) as u (u.name)}<li title={u.reason}><b>{u.name}</b>{#if u.replaces}{" "}<span class="dim">for {u.replaces}</span>{/if}</li>{/each}</ul>
         </section>
       {/if}
-      {#if b.note}<p class="note dim small" title={b.note}>{b.note}</p>{/if}
+      {#if note}<p class="note dim small" title={note}>{note}</p>{/if}
     </div>
   </div>
 </article>
@@ -274,6 +321,10 @@
   :global(html[data-room~="lt1100"]) .body { grid-template-columns: 1fr; }
   .gridcol { min-width: 0; }
   .parts { margin: .4rem 0 0; }
+  /* The bonus element: a register label, the element, then why on the same line when it fits. */
+  .elem { display: flex; flex-wrap: wrap; align-items: baseline; gap: .15rem .55rem; margin: .5rem 0 0; }
+  .elem .register { font-size: 11px; }
+  .elem b { font-size: .9rem; color: var(--platinum); }
   .side { display: grid; align-content: start; gap: .9rem; min-width: 0; }
 
   .tline { display: flex; align-items: baseline; gap: .55rem; flex-wrap: wrap; }
@@ -301,24 +352,38 @@
   .reasons .fold { list-style: none; margin-left: -1rem; }
   .reasons .fold .link { display: inline-flex; align-items: center; gap: .35rem; font-size: .78rem; }
 
+  .miss h5 { margin: .7rem 0 .3rem; font-size: 11px; }
   .miss h4, .withit h4, .ups h4 { margin: 0 0 .4rem; display: flex; align-items: center; flex-wrap: wrap; gap: .3rem .8rem; }
   .cnt { color: var(--alert); }
-  .good { color: var(--verdigris); }
-  .endoall { display: inline-flex; align-items: center; gap: .25rem; color: var(--platinum-dim); letter-spacing: .06em; }
+  .cnt.none { color: var(--platinum-dim); }
+  .all { color: var(--verdigris); }
   .lines { list-style: none; margin: 0; padding: 0; display: grid; }
-  .ln { display: grid; grid-template-columns: 1.1rem minmax(0, 1fr) auto; gap: .5rem; align-items: start; padding: .4rem 0; border-top: 1px solid var(--rule); }
-  .mk { width: 1rem; height: 1rem; display: grid; place-items: center; font-size: .62rem; font-weight: 700; margin-top: .1rem; color: var(--slab); background: var(--platinum-deep); }
+  .ln { display: grid; grid-template-columns: 1.1rem minmax(0, 1fr) auto; gap: .5rem; align-items: center; padding: .3rem 0; border-top: 1px solid var(--rule); }
+  .mk { width: 1rem; height: 1rem; display: grid; place-items: center; font-size: .62rem; font-weight: 700; color: var(--slab); background: var(--platinum-deep); }
   .ok .mk { background: none; color: var(--verdigris); border: 1px solid color-mix(in srgb, var(--verdigris) 50%, transparent); }
   .missing .mk { background: var(--oxblood); }
   .short .mk { background: var(--alert); }
-  .what { display: grid; gap: .1rem; min-width: 0; }
-  .nmline { display: flex; align-items: center; gap: .6rem; flex-wrap: wrap; }
+  /* The name, then where it's from beside it; under it where the row is too narrow for both, the same in every row. */
+  .what { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 .8rem; min-width: 0; }
+  .what .nm { flex: 1 1 11rem; min-width: 0; }
+  .what .tx { flex: 2 1 14rem; min-width: 0; }
+  /* What isn't a mod or an arcane says more: its words take the whole width under the name. */
+  .long { align-items: start; }
+  .long .mk { margin-top: .15rem; }
+  .long .tx { flex-basis: 100%; }
   .nm { font-size: .86rem; font-weight: 500; color: var(--platinum); text-align: left; }
   .nm.plain { display: inline-flex; align-items: center; gap: .3rem; font-weight: 500; }
-  .endo { display: inline-flex; align-items: center; gap: .2rem; font-family: var(--face-register); font-size: .82rem; color: var(--platinum-dim); }
+  .endo { font-family: var(--face-register); font-size: .82rem; color: var(--platinum-dim); }
+  /* What it adds up to: the platinum first, then the ranking against what the last inventory read holds. */
+  .total { display: flex; flex-wrap: wrap; align-items: baseline; gap: .15rem .9rem; margin: 0 0 .35rem; font-size: .84rem; color: var(--platinum-dim); }
+  .total b { font-weight: 600; font-size: .95rem; color: var(--platinum); }
+  .rank { display: inline-flex; flex-wrap: wrap; align-items: baseline; gap: .1rem .7rem; }
+  .fig { display: inline-flex; align-items: center; gap: .25rem; white-space: nowrap; }
+  .fig.over { color: var(--alert); }
+  .left { margin: 0 0 .4rem; font-size: .78rem; line-height: 1.45; color: var(--platinum-dim); }
   .tx { font-size: .78rem; color: var(--platinum-dim); line-height: 1.4; }
-  .how { display: block; color: var(--platinum-deep); }
-  .buy { display: inline-flex; align-items: center; gap: .6rem; padding-top: .1rem; white-space: nowrap; }
+  .buy { display: inline-flex; align-items: center; gap: .6rem; white-space: nowrap; }
+  .pr { min-width: 2.6rem; text-align: right; }
   .hand { display: inline-flex; align-items: center; gap: .35rem; margin-top: .45rem; font-size: .8rem; }
   .chev { display: inline-block; transition: transform var(--quick) var(--out); }
   .chev.open { transform: rotate(90deg); }

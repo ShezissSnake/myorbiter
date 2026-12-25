@@ -1,7 +1,8 @@
 // Builds: mod and arcane availability (availability.ts) and the progression tier (tierOf).
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
+import { readCatalogFile } from "./support/catalogFiles";
 import {
   availability,
   availabilityOf,
@@ -44,6 +45,14 @@ test("availability: well-known mods", () => {
 });
 
 test("availability: families by path and name, each with its reason", () => {
+  // The Daily Tribute's four Primed mods stay Veteran, with their own reason; the others are Baro's.
+  for (const n of ["Primed Fury", "Primed Shred", "Primed Sure Footed"]) {
+    const a = availability(named(n));
+    assert.deepEqual([a.level, a.rule], ["veteran", "dailyTribute"], n);
+  }
+  // Primed Vigor isn't in the fixture catalog: a copy of another Primed mod under its name.
+  const vigor = availability({ ...named("Primed Flow"), uniqueName: "/Lotus/Upgrades/Mods/Warframe/PrimedVigorTest", name: "Primed Vigor" });
+  assert.deepEqual([vigor.level, vigor.rule], ["veteran", "dailyTribute"], "Primed Vigor");
   assert.deepEqual([availability(named("Primed Flow")).rule, availability(named("Primed Flow")).why], ["primed", "Primed, from Baro Ki'Teer"]);
   assert.equal(availability(named("Umbral Vitality")).rule, "umbral");
   assert.equal(availability(named("Archon Intensify")).rule, "archon");
@@ -124,9 +133,16 @@ test("the data file: corrupted mods and overrides name real mods, every override
   for (const [k, s] of Object.entries(d.sources)) assert.ok(/^https:\/\//.test(s) || /^MyOrbiter's rule/.test(s), `${k}: ${s}`);
 });
 
-const hasBundle = existsSync(new URL("../public/dev-bundle.json", import.meta.url));
-test("real catalog: the corrupted list and overrides are catalog names", { skip: !hasBundle && "public/dev-bundle.json not present" }, () => {
-  const b = JSON.parse(readFileSync(new URL("../public/dev-bundle.json", import.meta.url), "utf8")) as { catalog: CatalogItem[] };
+const catalogRead = readCatalogFile<{ catalog: CatalogItem[] }>("dev-bundle.json");
+test("the Daily Tribute list names four Primed mods the fixture catalog knows", () => {
+  const d = (data as unknown as { dailyTribute: string[]; sources: Record<string, string> });
+  assert.deepEqual(d.dailyTribute, ["Primed Fury", "Primed Vigor", "Primed Shred", "Primed Sure Footed"]);
+  assert.match(d.sources.dailyTribute, /^https:\/\//);
+  for (const n of d.dailyTribute) assert.ok(/^Primed /.test(n), n);
+});
+
+test(`catalog (${catalogRead.source}dev-bundle.json): the corrupted list and overrides are catalog names`, () => {
+  const b = catalogRead.data;
   const names = new Set(b.catalog.map((c) => c.name));
   const d = data as unknown as { corrupted: string[]; overrides: Record<string, unknown> };
   for (const n of [...d.corrupted, ...Object.keys(d.overrides)]) assert.ok(names.has(n), n);

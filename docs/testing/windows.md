@@ -34,7 +34,25 @@ line below is a check to do on Windows 10 or 11 with the setup.exe of a release 
 ## To check on Windows
 
 - [ ] **It starts with the narrowed permissions** (`src-tauri/capabilities/default.json`: of
-      Tauri's core, only listening for events): first start, every page opens, Settings saves.
+      Tauri's core, only listening for events and setting the page's zoom): first start, every page
+      opens, Settings saves.
+- [ ] **The zoom keys and the smallest window.** On Windows, where the keys are WebView2's own
+      zoom: Ctrl with plus, minus and the mouse wheel make the whole page larger and smaller,
+      Ctrl+0 puts it back at 100 %, and a pinch on a touchpad zooms too, if there is one. Close
+      MyOrbiter at another zoom and start it again: is it at 100 %, or does WebView2 keep the
+      zoom? (MyOrbiter itself saves none.) On Linux, where it is Tauri's script in the page,
+      20 % a step, through `core:webview:allow-set-webview-zoom` (nothing happens if the
+      permission is missing): the same keys and the wheel, and the next start is at 100 %
+      again. On both, the window drawn down to 900 by 500 keeps the foot of the sidebar (Sync
+      and the buttons under it) on screen.
+- [ ] **The sidebar's pages at a high zoom in the smallest window.** In the 900 by 500 window,
+      folded and unfolded, every page and every button of the foot is reached with the mouse at
+      each zoom. Up to about 125 % the page list scrolls between the top and the foot as at
+      100 %; higher, the whole sidebar scrolls as one, a fade at its foot (and at its top once
+      scrolled) saying there is more, and the mouse wheel over any part of it scrolls it. Tab
+      through the sidebar brings each button into view. On Windows, at WebView2's steps (125,
+      150, 175, 200, 250, 300 %). On Linux, in WebKitGTK, at the script's steps (120, 140,
+      160 … 300 %).
 - [ ] **The three native dialogs** open from Rust and work: Settings → TennoScope → *Choose…*
       (TennoScope's program), a step back to an older build (it names both builds; needs a real
       older build), and a new Discord webhook address.
@@ -42,7 +60,8 @@ line below is a check to do on Windows 10 or 11 with the setup.exe of a release 
       `\\localhost\c$\Users\<you>\AppData\Roaming\io.github.deftera186.tennoscope` says "give a
       folder on this computer"; the same folder as `C:\Users\…` works. The same for Warframe's
       EE.log, and for a TennoScope program picked on a network location in *Choose…*.
-      `cargo test` on Windows also runs `local_path_tests`.
+      The Release workflow's Windows job runs `cargo test --workspace --locked`, `local_path_tests`
+      included, after building the installer.
 - [ ] **An update with TennoScope running** (`companion.rs` `stop` waits up to 3 s for TennoScope
       to exit): *Update and restart* to a newer build; the passive installer runs to the end
       without a "can't write tennoscope.exe" box, and MyOrbiter comes back on the new version with

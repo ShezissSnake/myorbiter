@@ -6,7 +6,7 @@
     "tauforgedNote": "Tauforged shards give 1.5× the base bonus (from Archon Hunts, Netracells, Deep and Temporal Archimedea, or fusing three of a colour).",
     "_tauforgedOnly": "MyOrbiter suggests only Tauforged shards, at every tier (MyOrbiter's rule: a plain shard is the same stat at two thirds of the value).",
     "fusion": { "name": "Ascent Fusion", "ratio": 3, "cost": "100 Stela", "needs": "the Helminth's Coalescent Segment", "since": "Update 35.5 (2024-03-27)", "effect": "fuses three shards of the same colour into one Tauforged shard of that colour, in the Helminth", "source": "https://wiki.warframe.com/w/Archon_Shard" },
-    "_elements": "Which element each colour feeds, from the same page. Only Violet (Electricity), Emerald (Corrosion, Toxin) and Topaz (Radiation) raise ability damage or status damage; Topaz's Heat and Blast stats are kill rewards for weapons (secondary crit per Heat-affected kill, health or shields per Blast kill), and no shard has a Cold or Viral stat.",
+    "_elements": "Which element each colour feeds, from the same page. Only Violet (Electricity), Emerald (Corrosion, Toxin) and Topaz (Radiation) raise ability damage or status damage (Violet also has a Primary Electricity damage stat for weapons, which MyOrbiter doesn't suggest); Topaz's Heat and Blast stats are kill rewards for weapons (secondary crit per Heat-affected kill, health or shields per Blast kill), and no shard has a Cold or Viral stat.",
     "elements": {
       "electricity": { "colour": "violet", "stat": "Ability Damage on Electricity-affected enemies" },
       "corrosive": { "colour": "emerald", "stat": "Ability Damage on Corrosion-affected enemies" },
@@ -72,7 +72,7 @@
     }
   },
   "companions": {
-    "Nautilus": { "items": [{ "name": "Nautilus Prime", "path": "/Lotus/Types/Sentinels/SentinelPowersuits/NautilusPrimeSentinelPowerSuit" }, { "name": "Nautilus", "path": "/Lotus/Types/Sentinels/SentinelPowersuits/EmpyreanSentinelPowerSuit" }], "mod": "Cordon", "effect": "Cordon pulls enemies within 30 m 15 m toward one point, every 15 s: they bunch up inside your abilities.", "source": "https://wiki.warframe.com/w/Cordon" },
+    "Nautilus": { "items": [{ "name": "Nautilus Prime", "path": "/Lotus/Types/Sentinels/SentinelPowersuits/NautilusPrimeSentinelPowerSuit" }, { "name": "Nautilus", "path": "/Lotus/Types/Sentinels/SentinelPowersuits/EmpyreanSentinelPowerSuit" }], "mod": "Cordon", "effect": "Cordon, every 15 s, sets a pull point 5 m from the closest enemy within 30 m and pulls enemies within 30 m 15 m toward it: they bunch up inside your abilities.", "source": "https://wiki.warframe.com/w/Cordon" },
     "Smeeta Kavat": { "items": [{ "name": "Smeeta Kavat", "path": "/Lotus/Types/Game/CatbrowPet/CheshireCatbrowPetPowerSuit" }], "mod": "Charm", "effect": "Charm has a 40% chance every 27 s to give a buff; one in five of those is free ability casts (since Update 37.0 it no longer doubles resources).", "source": "https://wiki.warframe.com/w/Charm" },
     "Panzer Vulpaphyla": { "items": [{ "name": "Panzer Vulpaphyla", "path": "/Lotus/Types/Friendly/Pets/CreaturePets/ArmoredInfestedCatbrowPetPowerSuit" }], "mod": "Panzer Devolution", "effect": "When it goes down it turns into a larva that keeps shooting Viral quills, and comes back after 30 s: it stays with you in the thick of it.", "source": "https://wiki.warframe.com/w/Panzer_Devolution ; https://wiki.warframe.com/w/Vulpaphyla" }
   },
@@ -229,7 +229,7 @@
         { "name": "Umbral Fiber", "slot": "warframe" },
         { "name": "Umbral Intensify", "slot": "warframe" }
       ],
-      "bonus": "Each piece raises the others' main stat: by 25% of its value with two pieces, 75% with three.",
+      "bonus": "Each piece raises the others' main stat. Umbral Intensify gets 25% of its value with two pieces and 75% with three; Umbral Vitality and Umbral Fiber get 30% with two pieces and 80% with three.",
       "fit": null,
       "why": "All three are Warframe mods: MyOrbiter's high-tier builds already put them in when you hold them.",
       "source": "https://wiki.warframe.com/w/Umbral_Intensify"
@@ -237,7 +237,7 @@
   },
   "primers": {
     "_about": "Companions that put status effects on enemies on their own, and how (precept or set piece), read by hand on the pages named. Which frame gets which is MyOrbiter's rule (suggest.ts, primerPicks): the element of the frame's own kit first, else Viral.",
-    "Panzer Vulpaphyla": { "items": [{ "name": "Panzer Vulpaphyla", "path": "/Lotus/Types/Friendly/Pets/CreaturePets/ArmoredInfestedCatbrowPetPowerSuit" }], "mod": "Viral Quills", "element": "viral", "effect": "Viral Quills fires 6 quills at enemies within 20 m every 4 s, 60 Viral damage each at 40% status chance; it comes with the companion.", "source": "https://wiki.warframe.com/w/Viral_Quills" },
+    "Panzer Vulpaphyla": { "items": [{ "name": "Panzer Vulpaphyla", "path": "/Lotus/Types/Friendly/Pets/CreaturePets/ArmoredInfestedCatbrowPetPowerSuit" }], "mod": "Viral Quills", "element": "viral", "effect": "Viral Quills fires 6 quills at enemies within 20 m every 4 s, 60 Viral damage each at 2.2% status chance (the card says 40%, the wiki's bug note says 2.2%); it comes with the companion.", "source": "https://wiki.warframe.com/w/Viral_Quills" },
     "Diriga": { "items": [{ "name": "Diriga", "path": "/Lotus/Types/Sentinels/SentinelPowersuits/ArcDronePowerSuit" }], "mod": "Arc Coil", "element": "electricity", "effect": "Arc Coil zaps up to 7 enemies within 10 m with Electricity, about once a second.", "source": "https://wiki.warframe.com/w/Arc_Coil", "bond": { "name": "Manifold Bond", "effect": "the companion's abilities also inflict the status effects of your equipped weapon (robotic companions only)", "source": "https://wiki.warframe.com/w/Bond_Mods" }, "weapon": { "items": [{ "name": "Verglas Prime", "path": "/Lotus/Types/Sentinels/SentinelWeapons/SentinelFreezeRayPrimeRifle" }, { "name": "Verglas", "path": "/Lotus/Types/Sentinels/SentinelWeapons/SentinelFreezeRayRifle" }], "mod": "Contagious Bond", "effect": "Cold damage at 36% status chance (the catalog's numbers; Verglas: 34%); with Contagious Bond, enemies the companion kills spread part of their status effects to enemies nearby", "source": "https://cw-warframe-guides.github.io/guides/companion-mod/ ; https://wiki.warframe.com/w/Bond_Mods" } },
     "Helminth Charger": { "items": [{ "name": "Helminth Charger", "path": "/Lotus/Types/Game/KubrowPet/ChargerKubrowPetPowerSuit" }], "mod": "Strain Eruption", "element": "corrosive", "effect": "Its Maggots explode on death for 4% of an enemy's current health as Corrosive within 8 m, always applying Corrosive status (since Update 37.0); its claws add 50 Toxin at 25% status chance.", "source": "https://wiki.warframe.com/w/Helminth_Charger" }
   },

@@ -39,6 +39,20 @@ const MAX_PAGE: u64 = 4 * 1024 * 1024;
 const MAX_CODE_JSON: u64 = 512 * 1024;
 /// Builds read from one item's list (its first page, top-voted first).
 const MAX_LISTED: usize = 10;
+/// A crafted page mustn't keep a processor core busy: each of these is far past what the site's
+/// own pages hold, and what a page has beyond it isn't looked at. Streamed parts looked up for one
+/// card (a real one names three, its points and date in the last), and how much of each is read.
+const MAX_PARTS: usize = 12;
+const MAX_PART: usize = 20_000;
+/// Build codes given as a text row that are looked up on a page (a real one gives one).
+const MAX_CODE_ROWS: usize = 12;
+/// Objects read in search of the vote counter (a real page's is among the first).
+const MAX_COUNTERS: usize = 200;
+/// How much of each such object is read, in bytes (the counter is a few numbers).
+const MAX_COUNTER: usize = 20_000;
+/// Game modes of one build (the site has fewer), and how long a mode's name may be, in bytes.
+const MAX_MODES: usize = 40;
+const MAX_MODE_NAME: usize = 200;
 
 // ------------------------------------------------------------------ spacing
 
@@ -101,10 +115,15 @@ pub fn is_turned_away(status: u16, body: &str) -> bool {
 
 /// One public page, as text. GET only, spaced, with a timeout and a size cap.
 fn get_page(url: &str) -> Result<String, String> {
+    let waiting = |left: Duration| format!("Nox's Frame asked MyOrbiter to wait; trying again in {} min", left.as_secs() / 60 + 1);
     if let Some(left) = cooling() {
-        return Err(format!("Nox's Frame asked MyOrbiter to wait; trying again in {} min", left.as_secs() / 60 + 1));
+        return Err(waiting(left));
     }
     SPACER.turn();
+    // Again after the turn: the request before this one may have been turned away meanwhile.
+    if let Some(left) = cooling() {
+        return Err(waiting(left));
+    }
     let resp = crate::request("GET", url)
         .set("User-Agent", &user_agent())
         .set("Accept", "text/html")
@@ -182,7 +201,7 @@ fn unescape_html(s: &str) -> String {
     while let Some(i) = rest.find('&') {
         out.push_str(&rest[..i]);
         rest = &rest[i..];
-        let end = rest.find(';').filter(|&e| e <= 10);
+        let end = rest.bytes().take(11).position(|b| b == b';');
         let decoded = end.and_then(|e| match &rest[1..e] {
             "amp" => Some('&'),
             "lt" => Some('<'),
@@ -207,6 +226,16 @@ fn unescape_html(s: &str) -> String {
     }
     out.push_str(rest);
     out
+}
+
+/// The start of `s`, `max` bytes at most: stepped back to a character boundary, since slicing
+/// inside one panics (and panics abort).
+fn head(s: &str, max: usize) -> &str {
+    let mut end = s.len().min(max);
+    while !s.is_char_boundary(end) {
+        end -= 1;
+    }
+    &s[..end]
 }
 
 /// The text of some HTML: tags and comments dropped, entities decoded, spaces collapsed.
@@ -285,21 +314,16 @@ pub fn read_list(html: &str) -> Vec<Value> {
         // Points and date are in the card, or streamed in after it (a <template id="P:n"> whose
         // content arrives as <div hidden id="S:n">).
         let (mut points, mut date) = points_and_date(card);
-        let mut t = card;
-        while let Some(j) = t.find("<template id=\"P:") {
-            t = &t[j + "<template id=\"P:".len()..];
+        for t in card.split("<template id=\"P:").skip(1).take(MAX_PARTS) {
+            if points.is_some() && date.is_some() {
+                break;
+            }
             let id: String = t.chars().take_while(|c| c.is_ascii_hexdigit()).collect();
             let open = format!("<div hidden id=\"S:{id}\">");
             if let Some(k) = html.find(&open) {
-                let body = &html[k..];
-                // Up to the part's end, or 20,000 bytes when it has none: stepped back to a
-                // character boundary, since slicing inside one panics (and panics abort).
-                let mut end = body.find("</div><script").unwrap_or(body.len().min(20_000));
-                while !body.is_char_boundary(end) {
-                    end -= 1;
-                }
-                let body = &body[..end];
-                let (p, d) = points_and_date(body);
+                // Up to the part's end, MAX_PART bytes at most.
+                let body = head(&html[k..], MAX_PART);
+                let (p, d) = points_and_date(body.split("</div><script").next().unwrap_or(body));
                 points = points.or(p);
                 date = date.or(d);
             }
@@ -315,11 +339,41 @@ pub fn read_list(html: &str) -> Vec<Value> {
     out
 }
 
+/// What an item's list page has to show for MyOrbiter to read it: at least one build card (what
+/// `read_list` looks for: a `href="/builds/<id>-<slug>"` link holding an `<h3>` title), or, with
+/// none, the page's own data (the Next.js flight `flight` reads) naming the item asked for, as
+/// the site's list pages carry the address they answer. A page with neither (a consent or error
+/// page served as 200, another page of the site) can't be told from "nobody has posted one", so
+/// it is an error, and not kept. Not caught: the item's own list page with card markup changed
+/// past what `read_list` knows still names the item, so it reads as none (it never replaces a
+/// kept list with builds, though: see `cached_or_fetch`).
+pub const UNREADABLE_LIST: &str = "the page didn't look like a list of builds; Nox's Frame may have changed it";
+
+/// Why a kept list with builds is shown when the page now reads as none (see `cached_or_fetch`).
+pub const EMPTIED_LIST: &str = "the page listed no builds when last read";
+
+/// An item's builds from its list page (`read_list`), or an error when the page isn't one
+/// MyOrbiter can read (see `UNREADABLE_LIST`).
+pub fn read_item_list(html: &str, item: &str) -> Result<Vec<Value>, String> {
+    let list = read_list(html);
+    if !list.is_empty() {
+        return Ok(list);
+    }
+    let data = flight(html);
+    let named = !data.is_empty() && [item.to_string(), item.replace('/', "%2F"), item.replace('/', "%2f")].iter().any(|n| data.contains(n.as_str()));
+    if named {
+        Ok(list)
+    } else {
+        Err(UNREADABLE_LIST.into())
+    }
+}
+
 /// The build code on a build page: a `code` prop, given inline or as a text row (`$a5` pointing
 /// at `a5:T<hex length>,NFB1:…`).
 pub fn code_in(flight: &str) -> Option<String> {
     let ok = |c: &str| c.starts_with("NFB") && c.len() > 8 && c.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b':'));
     let mut rest = flight;
+    let mut rows = 0;
     while let Some(i) = rest.find("\"code\":\"") {
         rest = &rest[i + "\"code\":\"".len()..];
         let Some(q) = rest.find('"') else { break };
@@ -330,6 +384,10 @@ pub fn code_in(flight: &str) -> Option<String> {
         if let Some(row) = v.strip_prefix('$').filter(|r| !r.is_empty() && r.bytes().all(|b| b.is_ascii_hexdigit())) {
             if let Some(code) = text_row(flight, row, ok) {
                 return Some(code.to_string());
+            }
+            rows += 1;
+            if rows >= MAX_CODE_ROWS {
+                break;
             }
         }
     }
@@ -344,7 +402,7 @@ fn text_row<'a>(flight: &'a str, row: &str, ok: impl Fn(&str) -> bool) -> Option
     while let Some(i) = flight[from..].find(&marker).map(|i| i + from) {
         from = i + 1;
         let after = &flight[i + marker.len()..];
-        let Some(comma) = after.find(',').filter(|&c| c > 0 && c <= 8) else { continue };
+        let Some(comma) = after.bytes().take(9).position(|b| b == b',').filter(|&c| c > 0) else { continue };
         let Ok(len) = usize::from_str_radix(&after[..comma], 16) else { continue };
         if let Some(text) = after.get(comma + 1..comma + 1 + len).filter(|t| ok(t)) {
             return Some(text);
@@ -381,11 +439,18 @@ pub fn game_modes(html: &str) -> (Vec<String>, Vec<String>) {
         let key: String = after.chars().take_while(|c| c.is_ascii_lowercase()).collect();
         let tag_end = after.find('>').map_or(after.len(), |e| e + 1);
         let tag = &rest[tag_start..i + "href=\"/builds?mode=".len() + tag_end];
-        let label = after[tag_end..].split('<').next().map(unescape_html).unwrap_or_default().trim().to_string();
         rest = &after[tag_end..];
-        if tag.contains("title=\"Game mode\"") && !key.is_empty() && !label.is_empty() && !keys.contains(&key) {
+        if !tag.contains("title=\"Game mode\"") || key.is_empty() || keys.contains(&key) {
+            continue;
+        }
+        // A name that doesn't end within its limit isn't one.
+        let label = head(rest, MAX_MODE_NAME).split_once('<').map(|(name, _)| unescape_html(name).trim().to_string()).unwrap_or_default();
+        if !label.is_empty() {
             keys.push(key);
             labels.push(label);
+            if keys.len() >= MAX_MODES {
+                break;
+            }
         }
     }
     (keys, labels)
@@ -416,10 +481,12 @@ pub fn read_build(html: &str, segment: &str) -> Result<Value, String> {
     // The vote counter: {"id":"…","score":n,"up":n,"down":n,…}.
     let mut votes = Value::Null;
     let mut r = f.as_str();
-    while let Some(i) = r.find(",\"score\":") {
+    let mut tried = 0;
+    while let Some(i) = r.find(",\"score\":").filter(|_| tried < MAX_COUNTERS) {
         let open = r[..i].rfind('{');
         if let Some(o) = open.filter(|o| i - o < 80) {
-            if let Some(Ok(v)) = serde_json::Deserializer::from_str(&r[o..]).into_iter::<Value>().next() {
+            tried += 1;
+            if let Some(Ok(v)) = serde_json::Deserializer::from_str(head(&r[o..], MAX_COUNTER)).into_iter::<Value>().next() {
                 if v["id"].is_string() && v["score"].is_i64() {
                     votes = v;
                     break;
@@ -469,13 +536,32 @@ fn cache_file(dir: &Path, kind: &str, key: &str) -> PathBuf {
     dir.join(format!("{kind}-{key}.json"))
 }
 
+#[cfg(test)]
 fn read_cache(path: &Path) -> Option<(u64, Value)> {
+    read_entry(path).map(|(at, _, data)| (at, data))
+}
+
+/// A kept answer: `fetchedAt`, the time the week's wait runs from; `readAt`, only on a kept list
+/// the page last read as none over (see `cached_or_fetch`), when its builds were really read (a
+/// value that isn't a time, or is later than `fetchedAt`, counts as none); and the data. A file
+/// without `readAt` (every file written before it, and every other answer) reads as before, and
+/// a build that doesn't know `readAt` reads a kept copy as checked at `fetchedAt`, as it wrote it.
+fn read_entry(path: &Path) -> Option<(u64, Option<u64>, Value)> {
     let v: Value = serde_json::from_slice(&std::fs::read(path).ok()?).ok()?;
-    Some((v["fetchedAt"].as_u64()?, v.get("data")?.clone()))
+    let at = v["fetchedAt"].as_u64()?;
+    Some((at, v["readAt"].as_u64().filter(|r| *r <= at), v.get("data")?.clone()))
 }
 
 fn write_cache(path: &Path, at: u64, data: &Value) {
-    let bytes = serde_json::to_vec(&json!({ "fetchedAt": at, "data": data })).unwrap_or_default();
+    write_entry(path, at, None, data);
+}
+
+fn write_entry(path: &Path, at: u64, read_at: Option<u64>, data: &Value) {
+    let entry = match read_at {
+        Some(r) => json!({ "fetchedAt": at, "readAt": r, "data": data }),
+        None => json!({ "fetchedAt": at, "data": data }),
+    };
+    let bytes = serde_json::to_vec(&entry).unwrap_or_default();
     if let Err(e) = crate::write_atomic(path, &bytes, false) {
         log::warn!(target: "myorbiter::noxsframe", "keeping {}: {e}", path.display());
     }
@@ -485,24 +571,44 @@ fn write_cache(path: &Path, at: u64, data: &Value) {
 /// from the network. `{fetchedAt, fromCache, stale, error?, data}`; `cached_only`: null when
 /// nothing is kept, and never the network.
 pub fn cached_or_fetch(path: &Path, refresh: bool, cached_only: bool, fetch: impl FnOnce() -> Result<Value, String>) -> Result<Value, String> {
-    let kept = read_cache(path);
+    let kept = read_entry(path);
     let now = now_ms();
-    if let Some((at, data)) = &kept {
+    if let Some((at, read_at, data)) = &kept {
         if cached_only || (!refresh && fresh(*at, now)) {
+            // A kept copy within its week: said to be one on every open, with the day its builds
+            // were read and the reason, as on the open that checked.
+            if let Some(read_at) = read_at {
+                return Ok(json!({ "fetchedAt": read_at, "fromCache": true, "stale": true, "error": EMPTIED_LIST, "data": data }));
+            }
             return Ok(json!({ "fetchedAt": at, "fromCache": true, "stale": !fresh(*at, now), "data": data }));
         }
     }
     if cached_only {
         return Ok(Value::Null);
     }
-    match fetch() {
+    let fetched = fetch();
+    // A list page that reads as no builds where a list with builds is kept is more likely a page
+    // MyOrbiter no longer reads right than every build gone: the kept list stays, shown as old with
+    // the reason, and is kept as checked now (`fetchedAt`), so the page is asked for again in a
+    // week (or on a refresh), as an empty list would have been; `readAt` keeps the time its builds
+    // were read, through every check after. An empty list over an empty one, or over nothing, is
+    // kept as before.
+    if let (Ok(data), Some((at, read_at, kept_data))) = (&fetched, &kept) {
+        if data.as_array().is_some_and(Vec::is_empty) && kept_data.as_array().is_some_and(|a| !a.is_empty()) {
+            let read_at = read_at.unwrap_or(*at);
+            write_entry(path, now, Some(read_at), kept_data);
+            return Ok(json!({ "fetchedAt": read_at, "fromCache": true, "stale": true, "error": EMPTIED_LIST, "data": kept_data }));
+        }
+    }
+    match fetched {
         Ok(data) => {
             write_cache(path, now, &data);
             Ok(json!({ "fetchedAt": now, "fromCache": false, "stale": false, "data": data }))
         }
-        // Offline or turned away: what was kept is better than nothing, said to be old.
+        // Offline or turned away: what was kept is better than nothing, said to be old (a kept
+        // copy by the day its builds were read). The file stays as it was.
         Err(e) => match kept {
-            Some((at, data)) => Ok(json!({ "fetchedAt": at, "fromCache": true, "stale": true, "error": e, "data": data })),
+            Some((at, read_at, data)) => Ok(json!({ "fetchedAt": read_at.unwrap_or(at), "fromCache": true, "stale": true, "error": e, "data": data })),
             None => Err(e),
         },
     }
@@ -514,7 +620,10 @@ pub fn item_builds(cache_dir: &Path, item: &str, refresh: bool) -> Result<Value,
         return Err("not an item MyOrbiter looks up".into());
     }
     let path = cache_file(&cache_dir.join("noxsframe"), "list", item);
-    cached_or_fetch(&path, refresh, false, || get_page(&list_url(item)).map(|html| Value::Array(read_list(&html))))
+    cached_or_fetch(&path, refresh, false, || {
+        let html = get_page(&list_url(item))?;
+        read_item_list(&html, item).map(Value::Array).inspect_err(|e| log::warn!(target: "myorbiter::noxsframe", "the list for {item}: {e}"))
+    })
 }
 
 /// One build (see `read_build`).
@@ -561,6 +670,47 @@ mod tests {
         }
     }
 
+    /// A request already waiting its turn when Nox's Frame answers 429 doesn't go out after it.
+    /// Against a listener on 127.0.0.1 that answers every request with a 429, half a second late.
+    /// The only test that calls `get_page` (the cool-off it sets is process-wide, and cleared here).
+    #[test]
+    fn a_request_waiting_its_turn_does_not_go_after_a_429() {
+        use std::io::Write;
+        use std::sync::Arc;
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        l.set_nonblocking(true).unwrap();
+        let port = l.local_addr().unwrap().port();
+        let seen = Arc::new(Mutex::new(Vec::<String>::new()));
+        let got = seen.clone();
+        std::thread::spawn(move || {
+            let end = Instant::now() + Duration::from_secs(8);
+            while Instant::now() < end {
+                match l.accept() {
+                    Ok((mut s, _)) => {
+                        s.set_nonblocking(false).unwrap();
+                        let mut buf = [0u8; 2048];
+                        let n = s.read(&mut buf).unwrap_or(0);
+                        got.lock().unwrap().push(String::from_utf8_lossy(&buf[..n]).lines().next().unwrap_or("").to_string());
+                        std::thread::sleep(Duration::from_millis(500));
+                        let _ = s.write_all(b"HTTP/1.1 429 Too Many Requests\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+                    }
+                    Err(_) => std::thread::sleep(Duration::from_millis(20)),
+                }
+            }
+        });
+        let a_url = format!("http://127.0.0.1:{port}/a");
+        let b_url = format!("http://127.0.0.1:{port}/b");
+        let a = std::thread::spawn(move || get_page(&a_url));
+        // B asks while A is out, before its answer: it passes the first check and waits its turn.
+        std::thread::sleep(Duration::from_millis(200));
+        let b = std::thread::spawn(move || get_page(&b_url));
+        let (ra, rb) = (a.join().unwrap(), b.join().unwrap());
+        *COOL_UNTIL.lock().unwrap() = None;
+        let s = seen.lock().unwrap().clone();
+        assert_eq!(s.len(), 1, "requests: {s:?}; A: {ra:?}; B: {rb:?}");
+        assert!(rb.is_err_and(|e| e.contains("asked MyOrbiter to wait")));
+    }
+
     #[test]
     fn a_refusal_or_a_browser_check_stops_reads() {
         assert!(is_turned_away(429, ""));
@@ -597,6 +747,231 @@ mod tests {
         assert_eq!(list[1]["title"], "Kuva Nukor - Starkes Allrounder Build");
         assert_eq!(list[1]["tags"], json!(["All-round", "Endurance", "Farming"]));
         assert_eq!(list[3]["url"], "https://noxsframe.com/builds/02OZ99LT_8kP-mirage-prime-glaive-prime-build");
+    }
+
+    /// Points and date are taken from the first `MAX_PARTS` streamed parts a card names, wherever
+    /// among them they come; a card naming more has the rest left alone.
+    #[test]
+    fn a_card_naming_many_streamed_parts_has_only_the_first_looked_up() {
+        let card = |parts: usize| {
+            let names: String = (0..parts).map(|i| format!("<template id=\"P:{i:x}\"></template>")).collect();
+            let bodies: String = (0..parts)
+                .map(|i| match i + 1 == parts {
+                    true => format!("<div hidden id=\"S:{i:x}\"><span title=\"7 points\">7</span> · 11/2/2026</div><script></script>"),
+                    false => format!("<div hidden id=\"S:{i:x}\">words</div><script></script>"),
+                })
+                .collect();
+            let list = read_list(&format!("<a href=\"/builds/abc-x\"><h3>X</h3>{names}</a>{bodies}"));
+            (list[0]["votes"].clone(), list[0]["date"].clone())
+        };
+        for parts in [1, 3, MAX_PARTS] {
+            assert_eq!(card(parts), (json!(7), json!("2026-11-02")), "{parts} parts");
+        }
+        assert_eq!(card(MAX_PARTS + 1), (Value::Null, Value::Null));
+    }
+
+    /// Pages made to be slow to read, half as large as MyOrbiter takes or more: each is read or
+    /// refused in a moment, where most would take from half a minute to hours without the limits.
+    /// The time allowed is long for a busy computer and an unoptimised build.
+    #[test]
+    fn a_crafted_page_keeps_no_core_busy() {
+        let fill = |what: &str| what.repeat(MAX_PAGE as usize / 2 / what.len());
+        let flight_of = |data: &str| format!("self.__next_f.push({})", json!([1, data]));
+        let card = |inside: &str| format!("<a href=\"/builds/abc-x\"><h3>X</h3>{inside}</a>");
+        let modes: String = (0..60_000u32)
+            .map(|i| {
+                let key: String = (0..4).map(|p| char::from(b'a' + (i / 26u32.pow(p) % 26) as u8)).collect();
+                format!("<a title=\"Game mode\" href=\"/builds?mode={key}\">M</a>")
+            })
+            .collect();
+        // A build page is read past its code only when that reads.
+        let coded = |more: &str| flight_of(&format!("\"code\":\"{}\",{more}", code_in(&flight(NUKOR)).unwrap()));
+        let nested = format!("{}[{}0]{}", "{\"a\":0,\"score\":".repeat(120), fill("0,"), "}".repeat(120));
+        let pages: [(&str, String); 10] = [
+            ("parts", card(&fill("<template id=\"P:1\"></template>"))),
+            ("one part, over and over", format!("{}<div hidden id=\"S:1\">{}", card(&fill("<template id=\"P:1\"></template>")), fill("<i>"))),
+            ("entities", format!("<a href=\"/builds/abc-x\"><h3>{}</h3></a>", fill("&"))),
+            ("code rows", flight_of(&fill("\"code\":\"$1\","))),
+            ("text rows", flight_of(&format!("\"code\":\"$1\",{}", fill("1:T")))),
+            ("counters", coded(&fill("{\"a\":0,\"score\":"))),
+            ("counters around one long list", coded(&nested)),
+            ("modes", format!("{}{modes}", coded(""))),
+            ("links whose text never ends", format!("{}{}", coded(""), fill("href=\"/builds?mode=a\">&&&&"))),
+            ("modes whose text never ends", format!("{}<{}", coded(""), fill("title=\"Game mode\" href=\"/builds?mode=a\">&&&&"))),
+        ];
+        for (what, html) in pages {
+            let (done, read) = std::sync::mpsc::channel();
+            std::thread::spawn(move || {
+                let _ = read_item_list(&html, "/Lotus/Powersuits/Example/ExampleFrame");
+                let _ = read_build(&html, "abc-x");
+                let _ = game_modes(&html);
+                let _ = done.send(());
+            });
+            assert!(read.recv_timeout(Duration::from_secs(20)).is_ok(), "{what}: still being read after 20 s");
+        }
+    }
+
+    /// A list page MyOrbiter can't read is an error, never "nobody has posted a build", and isn't
+    /// kept; a list page that really lists none still reads as none. The stand-ins are written by
+    /// hand, not saved from the site (no page with no builds was saved): `list-none.html` carries
+    /// the site's page data naming the item, as its list pages do, and no card.
+    #[test]
+    fn a_list_page_that_cant_be_read_is_an_error_and_not_kept() {
+        const NONE: &str = include_str!("../../tests/fixtures/noxsframe/list-none.html");
+        const NOT_A_LIST: &str = include_str!("../../tests/fixtures/noxsframe/list-not-a-list.html");
+        const OTHER: &str = include_str!("../../tests/fixtures/noxsframe/list-other-page.html");
+        let item = "/Lotus/Powersuits/Example/ExampleFrame";
+        assert_eq!(read_item_list(LIST, "/Lotus/Powersuits/Ember/EmberPrime").map(|l| l.len()), Ok(4), "cards: read whatever item");
+        assert_eq!(read_item_list(NONE, item), Ok(vec![]), "the list page for this item, with none posted");
+        assert_eq!(read_item_list(NONE, "/Lotus/Powersuits/Example/OtherFrame"), Err(UNREADABLE_LIST.into()), "another item's page");
+        for (page, what) in [(NOT_A_LIST, "a consent page"), (OTHER, "another page of the site"), ("", "nothing"), ("<html><body><main></main></body></html>", "an empty main")] {
+            assert_eq!(read_item_list(page, item), Err(UNREADABLE_LIST.into()), "{what}");
+        }
+        // Not kept: the next open asks again; a copy kept from before is shown, said to be old.
+        let dir = std::env::temp_dir().join(format!("myorbiter-nox-unreadable-{}", std::process::id()));
+        let path = cache_file(&dir, "list", item);
+        let fetches = std::cell::Cell::new(0);
+        let fetch = |page: &'static str| {
+            let fetches = &fetches;
+            move || {
+                fetches.set(fetches.get() + 1);
+                read_item_list(page, item).map(Value::Array)
+            }
+        };
+        assert_eq!(cached_or_fetch(&path, false, false, fetch(NOT_A_LIST)), Err(UNREADABLE_LIST.into()));
+        assert!(read_cache(&path).is_none(), "nothing kept");
+        assert!(cached_or_fetch(&path, false, false, fetch(NOT_A_LIST)).is_err());
+        assert_eq!(fetches.get(), 2, "asked again");
+        let none = cached_or_fetch(&path, false, false, fetch(NONE)).unwrap();
+        assert_eq!(none["data"], json!([]), "really none: kept as none");
+        write_cache(&path, now_ms() - 8 * 86_400_000, &json!([{ "path": "kept" }]));
+        let old = cached_or_fetch(&path, false, false, fetch(NOT_A_LIST)).unwrap();
+        assert_eq!((old["stale"].as_bool(), old["error"].as_str(), old["data"][0]["path"].as_str()), (Some(true), Some(UNREADABLE_LIST), Some("kept")));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A list page that reads as "no builds" where a list with builds is kept (card markup the
+    /// reader no longer knows reads that way): the kept list stays on disk and is what's shown, said
+    /// to be old, with the reason, whether the kept list was fresh (refresh pressed) or a week old.
+    /// It's kept as checked now, so the page isn't asked for again within the week.
+    /// An empty list over an empty one, or over nothing, is kept as before.
+    #[test]
+    fn a_list_page_with_no_builds_never_replaces_a_kept_list() {
+        let dir = std::env::temp_dir().join(format!("myorbiter-nox-emptied-{}", std::process::id()));
+        let path = cache_file(&dir, "list", "/Lotus/Powersuits/Example/ExampleFrame");
+        let kept = json!([{ "path": "kept" }]);
+        for (at, refresh, what) in [(now_ms(), true, "fresh, refresh pressed"), (now_ms() - 8 * 86_400_000, false, "a week and a day old")] {
+            write_cache(&path, at, &kept);
+            let got = cached_or_fetch(&path, refresh, false, || Ok(json!([]))).unwrap();
+            assert_eq!((got["data"].clone(), got["fromCache"].as_bool(), got["stale"].as_bool()), (kept.clone(), Some(true), Some(true)), "{what}");
+            assert_eq!((got["error"].as_str(), got["fetchedAt"].as_u64()), (Some(EMPTIED_LIST), Some(at)), "{what}");
+            let (stamp, data) = read_cache(&path).unwrap();
+            assert_eq!(data, kept, "{what}: the kept list stays");
+            assert!(fresh(stamp, now_ms()), "{what}: checked now");
+            // It holds its week: the next open asks nothing.
+            let again = cached_or_fetch(&path, false, false, || -> Result<Value, String> { panic!("{what}: asked again") }).unwrap();
+            assert_eq!((again["data"].clone(), again["fromCache"].as_bool()), (kept.clone(), Some(true)), "{what}");
+        }
+        // A list with builds still replaces it.
+        let fresh_list = json!([{ "path": "new" }]);
+        let got = cached_or_fetch(&path, true, false, || Ok(fresh_list.clone())).unwrap();
+        assert_eq!((got["data"].clone(), read_cache(&path).map(|(_, d)| d)), (fresh_list.clone(), Some(fresh_list)));
+        // Empty over empty: kept as before.
+        write_cache(&path, now_ms() - 8 * 86_400_000, &json!([]));
+        let got = cached_or_fetch(&path, false, false, || Ok(json!([]))).unwrap();
+        assert_eq!((got["fromCache"].as_bool(), got["data"].clone()), (Some(false), json!([])));
+        assert!(read_cache(&path).is_some_and(|(at, _)| fresh(at, now_ms())));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// After a check that found the page empty over a kept list, every later open within the week
+    /// still says the list is a kept copy, dated when its builds were really read, with the
+    /// reason; the page isn't asked for again within the week.
+    #[test]
+    fn a_kept_list_stays_a_copy_on_later_opens() {
+        let dir = std::env::temp_dir().join(format!("myorbiter-nox-kept-copy-{}", std::process::id()));
+        let path = cache_file(&dir, "list", "/Lotus/Powersuits/Example/ExampleFrame");
+        let kept = json!([{ "path": "kept" }]);
+        let read_at = now_ms() - 8 * 86_400_000;
+        write_cache(&path, read_at, &kept);
+        let check = cached_or_fetch(&path, false, false, || Ok(json!([]))).unwrap();
+        assert_eq!((check["error"].as_str(), check["fetchedAt"].as_u64()), (Some(EMPTIED_LIST), Some(read_at)));
+        for open in 0..2 {
+            let later = cached_or_fetch(&path, false, false, || -> Result<Value, String> { panic!("asked again within the week") }).unwrap();
+            assert_eq!(
+                (later["data"].clone(), later["fromCache"].as_bool(), later["stale"].as_bool(), later["error"].as_str(), later["fetchedAt"].as_u64()),
+                (kept.clone(), Some(true), Some(true), Some(EMPTIED_LIST), Some(read_at)),
+                "open {open} after the check"
+            );
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A kept copy through later checks, a failed download, a good page; old files and odd
+    /// values; and the week's wait, which runs from the last check exactly as before.
+    #[test]
+    fn a_kept_copy_keeps_its_read_day_until_a_list_with_builds_comes() {
+        let dir = std::env::temp_dir().join(format!("myorbiter-nox-kept-copy-2-{}", std::process::id()));
+        let path = cache_file(&dir, "list", "/Lotus/Powersuits/Example/ExampleFrame");
+        let kept = json!([{ "path": "kept" }]);
+        let day = 86_400_000;
+        let now = now_ms();
+        let raw = |v: Value| std::fs::write(&path, serde_json::to_vec(&v).unwrap()).unwrap();
+        std::fs::create_dir_all(&dir).unwrap();
+        let fetches = std::cell::Cell::new(0);
+        let empty = || {
+            fetches.set(fetches.get() + 1);
+            Ok(json!([]))
+        };
+        let copy = |got: &Value| (got["data"].clone(), got["stale"].as_bool(), got["error"].as_str().map(str::to_string), got["fetchedAt"].as_u64());
+
+        // Checked 6 days ago, read 20 days ago: within the week, nothing asked; a copy from day -20.
+        let read_at = now - 20 * day;
+        raw(json!({ "fetchedAt": now - 6 * day, "readAt": read_at, "data": kept }));
+        let got = cached_or_fetch(&path, false, false, empty).unwrap();
+        assert_eq!((fetches.get(), copy(&got)), (0, (kept.clone(), Some(true), Some(EMPTIED_LIST.into()), Some(read_at))));
+        // Checked 8 days ago: asked once; empty again, still the copy from day -20, checked now.
+        raw(json!({ "fetchedAt": now - 8 * day, "readAt": read_at, "data": kept }));
+        let got = cached_or_fetch(&path, false, false, empty).unwrap();
+        assert_eq!((fetches.get(), copy(&got)), (1, (kept.clone(), Some(true), Some(EMPTIED_LIST.into()), Some(read_at))));
+        let (stamp, again, data) = read_entry(&path).unwrap();
+        assert!(fresh(stamp, now_ms()) && stamp >= now, "checked now");
+        assert_eq!((again, data), (Some(read_at), kept.clone()), "the read day carried, not the last check's");
+        // Refresh: asks at once (as before), empty again, the same read day.
+        let got = cached_or_fetch(&path, true, false, empty).unwrap();
+        assert_eq!((fetches.get(), got["fetchedAt"].as_u64()), (2, Some(read_at)));
+        // Then within the week: nothing asked.
+        cached_or_fetch(&path, false, false, empty).unwrap();
+        assert_eq!(fetches.get(), 2);
+
+        // A failed download over a kept copy past its week: the copy by its read day, with the
+        // download's reason; the file stays as it was, so the next open asks again (as before).
+        let before = json!({ "fetchedAt": now - 8 * day, "readAt": read_at, "data": kept });
+        raw(before.clone());
+        let got = cached_or_fetch(&path, false, false, || Err("Couldn't reach Nox's Frame".to_string())).unwrap();
+        assert_eq!(copy(&got), (kept.clone(), Some(true), Some("Couldn't reach Nox's Frame".into()), Some(read_at)));
+        assert_eq!(serde_json::from_slice::<Value>(&std::fs::read(&path).unwrap()).unwrap(), before, "unchanged");
+
+        // A list with builds replaces it, and it's no copy any more.
+        let new_list = json!([{ "path": "new" }]);
+        let got = cached_or_fetch(&path, false, false, || Ok(new_list.clone())).unwrap();
+        assert_eq!((got["fromCache"].as_bool(), got["stale"].as_bool(), got.get("error"), got["data"].clone()), (Some(false), Some(false), None, new_list.clone()));
+        assert!(read_entry(&path).is_some_and(|(_, r, d)| r.is_none() && d == new_list));
+        let got = cached_or_fetch(&path, false, false, || -> Result<Value, String> { panic!("asked again") }).unwrap();
+        assert_eq!((got["stale"].as_bool(), got.get("error")), (Some(false), None));
+
+        // A file written before `readAt` reads as before: fresh, no reason.
+        let at = now - 2 * day;
+        raw(json!({ "fetchedAt": at, "data": kept }));
+        let got = cached_or_fetch(&path, false, false, || -> Result<Value, String> { panic!("asked again") }).unwrap();
+        assert_eq!(copy(&got), (kept.clone(), Some(false), None, Some(at)));
+        // A `readAt` that isn't a time, or is later than the check, counts as none.
+        for odd in [json!("yesterday"), json!(now)] {
+            raw(json!({ "fetchedAt": at, "readAt": odd, "data": kept }));
+            let got = cached_or_fetch(&path, false, false, || -> Result<Value, String> { panic!("asked again") }).unwrap();
+            assert_eq!(copy(&got), (kept.clone(), Some(false), None, Some(at)), "{odd}");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -765,6 +1140,7 @@ mod fuzz {
             let url = b["url"].as_str().unwrap_or("");
             assert!(url.starts_with("https://www.noxsframe.com/builds/") || url.starts_with(&build_url("")), "{label}: {url}");
         }
+        let _ = read_item_list(html, "/Lotus/Powersuits/Harlequin/MiragePrime");
         let f = flight(html);
         if let Some(code) = code_in(&f) {
             let _ = decode_code(&code);

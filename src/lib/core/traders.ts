@@ -10,11 +10,14 @@ export interface StockItem {
   image: string | null;
   ducats: number | null;
   credits: number | null;
-  /** "mastery": something you haven't mastered; "new": a mod or arcane you don't have; "have": you have it. */
-  mark: "mastery" | "new" | "have" | null;
+  /** "mastery": something you haven't mastered; "new": a mod or arcane you don't have; "unlisted": a mod or arcane the catalog doesn't list yet (and you don't have); "have": you have it. */
+  mark: "mastery" | "new" | "unlisted" | "have" | null;
   points: number | null;
   owned: number;
 }
+
+/** A mod's or arcane's path: what a stock item with no catalog entry is told from a cosmetic by. */
+const MOD_OR_ARCANE = /^\/Lotus\/Upgrades\/(Mods|CosmeticEnhancers)\//;
 
 /** Store names come through as "Evil Baro Armour A": the catalog name where there is one. */
 export function baroStock(m: Model): StockItem[] {
@@ -29,6 +32,7 @@ export function baroStock(m: Model): StockItem[] {
     let mark: StockItem["mark"] = null;
     if (c?.masterable) mark = m.isMastered(unique) || owned > 0 ? "have" : "mastery";
     else if (c && /Mods|Arcanes/.test(c.category)) mark = owned > 0 ? "have" : "new";
+    else if (!c && owned <= 0 && MOD_OR_ARCANE.test(unique)) mark = "unlisted";
     else if (owned > 0) mark = "have";
     out.push({
       name,
@@ -41,7 +45,7 @@ export function baroStock(m: Model): StockItem[] {
       owned,
     });
   }
-  const order = { mastery: 0, new: 1, null: 2, have: 3 } as const;
+  const order = { mastery: 0, new: 1, unlisted: 1, null: 2, have: 3 } as const;
   return out.sort((a, b) => order[`${a.mark}`] - order[`${b.mark}`] || (b.ducats ?? 0) - (a.ducats ?? 0));
 }
 
@@ -81,7 +85,7 @@ export interface BaroFlip {
   unique: string;
   ducats: number;
   credits: number | null;
-  /** What it sells for (warframe.market's daily median). */
+  /** What it sells for (warframe.market's daily price). */
   price: number;
   /** Platinum per ducat, two decimals. */
   perDucat: number;

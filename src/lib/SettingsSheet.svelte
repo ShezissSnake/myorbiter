@@ -12,10 +12,12 @@
   import Icon from "./ui/Icon.svelte";
   import { flip, pulse, reveal } from "./motion";
   import WeightSliders from "./ui/WeightSliders.svelte";
+  import { missingPath } from "./core/tsMissing";
   import { NOX_SETTING } from "./core/builds/noxsframe";
   import { BAND_WORDS, DRIFT, GREY_AREA, every } from "./core/drift";
-  import { AUTO_REP_LINE, AUTO_TRADES_LINE } from "./core/automation";
-  import { AUTO_FLOOR_SHARE } from "./core/approved";
+  import { AUTO_REP_LINE, AUTO_TRADES_LINE, LAST_COPY_LINE } from "./core/automation";
+  import { everyWords } from "./core/schedule";
+  import { AUTO_LIMITS, AUTO_LIMITS_CONSOLE, CRACK_FLOOR_UNLESS } from "./core/approved";
   import FullMode from "./FullMode.svelte";
   import Seg from "./ui/Seg.svelte";
   import ProgressButton from "./ui/ProgressButton.svelte";
@@ -23,9 +25,17 @@
   import { links, openUrl } from "./links.svelte";
   import Opening from "./ui/Opening.svelte";
   import { updates } from "./updates.svelte";
-  import { CHANNELS, CHANNEL_LABEL, REPO_URL, installChecks, installInstalls, installNote, noteLines, releasePage, versionLine } from "./core/updates";
+  import { ABOUT_FILES, ABOUT_LICENCE, ABOUT_UNOFFICIAL, ABOUT_WARRANTY } from "./core/about";
+  import { CHANNELS, CHANNEL_LABEL, REPO_URL, followSwitchWords, installChecks, installInstalls, installNote, noteLines, releasePage, versionLine } from "./core/updates";
   import RenderingSetting from "./ui/RenderingSetting.svelte";
   import TimingSetting from "./ui/TimingSetting.svelte";
+  import DeveloperOptions from "./ui/DeveloperOptions.svelte";
+  import { MAX_HIDE_MINUTES } from "./core/lastCopy";
+  import { keepWhile } from "./pane.svelte";
+  import NoticeChoices from "./NoticeChoices.svelte";
+  import type { NoticeOutcome } from "./notices";
+  import { errorText } from "./core/errorText";
+  import { LAUNCH_LINE } from "./core/setupWizard";
 
   let {
     open = $bindable(),
@@ -33,11 +43,26 @@
     defaultDir,
     eeFound,
     onpaths,
-    onnotices,
+    test,
     rivenKeyError = null,
     focus = $bindable(null),
     ongo = () => {},
-  }: { open: boolean; settings: Settings; defaultDir: string; eeFound: string | null; onpaths: () => void; onnotices: () => void; rivenKeyError?: string | null; focus?: string | null; ongo?: (to: string) => void } = $props();
+    onsetup = () => {},
+  }: { open: boolean; settings: Settings; defaultDir: string; eeFound: string | null; onpaths: () => void; test: () => Promise<NoticeOutcome>; rivenKeyError?: string | null; focus?: string | null; ongo?: (to: string) => void; onsetup?: () => void } = $props();
+
+  /**
+   * Settings comes in two tabs: everything else, and Notifications (a switch for every kind and how
+   * they reach you), which has room of its own for its twenty switches. Kept while the panel is
+   * closed; a link to a section opens the tab it is on (`focus`).
+   */
+  let tab = $state<"general" | "notifications">("general");
+  let tabsEl = $state<HTMLElement>();
+
+  // The panel is built before it's first opened and kept when closed: TennoScope's status, read
+  // again every 15 s, reaches it only while it's open (opening shows the current one).
+  const tsStatus = $derived.by(keepWhile(() => open, () => ts.status));
+  /** Where the TennoScope inside MyOrbiter should be, when it is gone (core/tsMissing.ts). */
+  const tsMissing = $derived(missingPath(tsStatus));
 
   // Show me (What's New), an update's Settings and a link notice's Logs open the panel at a
   // section: scrolled to and ringed briefly. Clearing `focus` runs this effect again, so the timer
@@ -47,8 +72,11 @@
     if (!open || !focus) return;
     const id = focus;
     focus = null;
+    tab = id === "notifications" ? "notifications" : "general";
     clearTimeout(focusTimer);
     focusTimer = setTimeout(() => {
+      // The Notifications tab is a whole tab: shown from its top, the tabs in view, nothing ringed.
+      if (id === "notifications") return tabsEl?.scrollIntoView({ block: "start", behavior: "smooth" });
       const el = document.getElementById(`settings-${id}`);
       if (!el) return;
       el.scrollIntoView({ block: "start", behavior: "smooth" });
@@ -65,6 +93,8 @@
   const checks = $derived(!!info && installChecks(info.install));
   const installs = $derived(!!info && installInstalls(info.install));
   const offer = $derived(updates.offer);
+  /** The chosen channel has no build: said, with the nearest one that has, to switch to by a click. */
+  const empty = $derived(updates.empty);
   /** Ages "Last checked" while the panel is open. */
   let now = $state(Date.now());
   $effect(() => {
@@ -106,7 +136,7 @@
       tsError = null;
       void ts.check();
     } catch (e) {
-      tsError = String(e).replace(/^Error: /, "");
+      tsError = errorText(e);
     } finally {
       choosing = false;
     }
@@ -117,7 +147,7 @@
       tsError = null;
       void ts.check();
     } catch (e) {
-      tsError = String(e).replace(/^Error: /, "");
+      tsError = errorText(e);
     }
   }
   $effect(() => {
@@ -137,6 +167,13 @@
   const optional = $derived(all.filter((p) => p.id !== "home" && p.id !== "guide"));
   const shown = $derived(all.filter((p) => !settings.pagesHidden.includes(p.id)));
   const groups = $derived(grouped(optional));
+  /** A "Hidden for" time typed past the limit is cut to it as it is entered, in the field and in the saved value. */
+  function cutHideMinutes(e: Event & { currentTarget: HTMLInputElement }) {
+    if (e.currentTarget.valueAsNumber > MAX_HIDE_MINUTES) {
+      e.currentTarget.value = String(MAX_HIDE_MINUTES);
+      settings.market.lastCopy.minutes = MAX_HIDE_MINUTES;
+    }
+  }
   function move(id: string, step: -1 | 1) {
     settings.pageOrder = movePage(groups, id, step);
   }
@@ -154,7 +191,13 @@
   }
 </script>
 
-<Sheet bind:open keep title="Settings" kicker="MyOrbiter" help="settings">
+<Sheet bind:open keep built title="Settings" kicker="MyOrbiter" help="settings">
+  <nav class="tabs" aria-label="Parts of Settings" bind:this={tabsEl}>
+    <Seg bind:value={tab} options={[{ v: "general", label: "General", title: "Platform, pages, TennoScope, trades, updates and the rest" }, { v: "notifications", label: "Notifications", title: "A switch for every kind of notification, and how they reach you" }]} />
+  </nav>
+  {#if tab === "notifications"}
+    <div id="settings-notifications"><NoticeChoices bind:settings console={onConsole} {open} {test} /></div>
+  {:else}
   <section>
     <div class="hmark"><h3 class="register">Platform</h3><HelpMark part="settings.platform" /></div>
     <label class="field" data-field="settings.platform">
@@ -163,7 +206,7 @@
         {#each Object.entries(PLATFORM_LABEL) as [v, label] (v)}<option value={v}>{label}</option>{/each}
       </select>
     </label>
-    <p class="dim small">The warframe.market MyOrbiter reads and lists on. Signing in sets it from your account. Prices count sellers on other platforms too when you and they have cross-play on, since Warframe trades across platforms. On a console MyOrbiter can't read your game, so it keeps to what works without it: your listings and their prices, sales, the riven finder, fissures and Baro. Everything built on your inventory is PC only.</p>
+    <p class="dim small">The warframe.market MyOrbiter reads and lists on. Signing in sets it from your account. Prices count sellers on your platform, and on the others when you and they both have cross-play on (the flag on warframe.market profiles; signed out, yours is assumed on), since Warframe trades across platforms; Switch and the other platforms can't trade platinum with each other. On a console MyOrbiter can't read your game, so it keeps to what works without it: your listings and their prices, sales, the riven finder, fissures and Baro. Everything built on your inventory is PC only.</p>
   </section>
 
   <section>
@@ -207,17 +250,18 @@
   <section>
     <div class="hmark"><h3 class="register">TennoScope</h3><HelpMark part="settings.tennoscope" /></div>
     <Switch name="settings.tennoscope-launch" bind:on={settings.tennoscope.launch} label="Start TennoScope with MyOrbiter">
-      In the background, with no window of its own, and closed again when you close MyOrbiter. A TennoScope you start yourself is left alone.
+      {LAUNCH_LINE}
     </Switch>
     <FullMode kind="switch" />
     <div class="field" role="group" aria-labelledby="ts-program">
       <span class="register" id="ts-program">Program</span>
       <div class="row">
-        <span class="path program" title={ts.status?.custom ?? ts.status?.binary ?? undefined}>{#if ts.status?.custom}{ts.status.custom}{:else if ts.status?.binary}<span class="dim">Found:</span> {ts.status.binary}{:else}<span class="dim">Not found</span>{/if}</span>
+        <span class="path program" title={tsStatus?.custom ?? tsStatus?.binary ?? tsMissing ?? undefined}>{#if tsStatus?.custom}{#if !tsStatus.binary}<span class="dim">Missing:</span> {/if}{tsStatus.custom}{:else if tsStatus?.binary}<span class="dim">Found:</span> {tsStatus.binary}{:else if tsMissing}<span class="dim">Missing:</span> {tsMissing}{:else}<span class="dim">Not found</span>{/if}</span>
         <button type="button" class="stamp" disabled={choosing} title="Pick the TennoScope program in your system's file picker" onclick={chooseProgram}>{choosing ? "Choosing…" : "Choose…"}</button>
-        {#if ts.status?.custom}<button type="button" class="stamp" title="Forget the chosen program: MyOrbiter finds TennoScope itself again" onclick={forgetProgram}>Find it</button>{/if}
+        {#if tsStatus?.custom || tsStatus?.custom_dropped}<button type="button" class="stamp" title="Forget the chosen program: MyOrbiter finds TennoScope itself again" onclick={forgetProgram}>Find it</button>{/if}
       </div>
-      <span class="hint">Unless you choose one, MyOrbiter finds it: the copy inside MyOrbiter, then (in a development build) one built in MyOrbiter's tennoscope/ folder or an older checkout in your home folder, then an installed one. Choose opens your system's file picker and takes only a program named tennoscope or tennoscope.exe, or a TennoScope AppImage. MyOrbiter runs the program you choose as TennoScope each time it starts: use only a TennoScope you built or downloaded yourself.</span>
+      <span class="hint">Unless you choose one, MyOrbiter finds it: the copy inside MyOrbiter, then (in a development build) one built in MyOrbiter's tennoscope/ folder, then an installed one. Choose opens your system's file picker and takes only a program named tennoscope or tennoscope.exe, or a TennoScope AppImage. MyOrbiter runs the program you choose as TennoScope each time it starts: use only a TennoScope you built or downloaded yourself.</span>
+      {#if tsStatus?.custom_dropped && !tsStatus.custom}<span class="hint err">The program you chose couldn't be started when MyOrbiter opened ({tsStatus.custom_dropped}), so MyOrbiter uses the one it finds. Choose it again to use it, or press Find it to keep the one MyOrbiter finds.</span>{/if}
       {#if tsError}<span class="hint err">Not changed: {tsError}</span>{/if}
     </div>
   </section>
@@ -255,10 +299,10 @@
     {#if settings.overlay.reward}
       <div class="shows" role="group" aria-label="What the reward cards show">
         <Chip bind:on={settings.overlay.show.mastered} label="Mastered" title="A green seal by the name when the item it builds is mastered, an empty ring when not" />
-        <Chip bind:on={settings.overlay.show.vault} label="Vaulted / Resurgence / Farmable" title="Where it can still be had: only vaulted relics, Prime Resurgence (Varzia) right now, or relics still in the drop tables" />
+        <Chip bind:on={settings.overlay.show.vault} label="Vaulted / Resurgence / Farmable" title="Where it can still be had: only vaulted relics, Prime Resurgence (Varzia) right now, or relics still in the drop tables (Farmable; also for relics only a trader sells)" />
         <Chip bind:on={settings.overlay.show.set} label="Set parts" title="The parts of its set: the ones you hold solid, the rest faint, this card's underlined. A card that finishes a set (a first one, or an extra to sell) is double-framed" />
-        <Chip bind:on={settings.overlay.show.plat} label="Plat" title="What it sells for on warframe.market" />
-        <Chip bind:on={settings.overlay.show.ducats} label="Ducats" title="What Baro gives for it" />
+        <Chip bind:on={settings.overlay.show.plat} label="Plat" title="Its price on warframe.market" />
+        <Chip bind:on={settings.overlay.show.ducats} label="Ducats" title="Its ducat value at a Ducat Kiosk" />
         <Chip bind:on={settings.overlay.show.pick} label="MyOrbiter's pick" title="Each card's score, and the card to take outlined in gold" />
       </div>
     {/if}
@@ -272,21 +316,24 @@
       </label>
       <p class="dim small">Pressed in game at the cycle screen, TennoScope reads your inventory (it needs Full mode) and the two rolls show over the game a few seconds later, no switching windows. On Linux it works while the game has focus; a key another app holds can't be had.{#if rivenKeyError}{" "}<span class="err">Couldn't set it: {rivenKeyError}</span>{/if}</p>
     {/if}
-    <Switch name="settings.overlay-kiosk" bind:on={settings.overlay.kiosk} label="Baro's Ducat Kiosk">
-      On each Prime part in the kiosk: its plat, or how many more you need while its item isn't mastered.
-    </Switch>
   </section>
 
   {/if}
 
   <section id="settings-trades">
     <div class="hmark"><h3 class="register">Trades</h3><HelpMark part="settings.trades" /></div>
-    <!-- Automatic repricing, named as what it is; the same switch as Apply automatically on Orders. -->
-    <Switch name="settings.auto-reprice" bind:on={() => settings.market.auto, (on) => { settings.market.auto = on; if (on) settings.market.autoCheck = true; }} label="Change my prices on warframe.market by itself (automatic repricing)">
-      Off unless you turn it on. While MyOrbiter is open, it checks your listings every {settings.market.every} min (Orders) and sends a new price without asking, only when a listing's price has drifted:
-      more than {BAND_WORDS} from the second-cheapest seller online or in game, so one bait listing is never followed;
+    <!-- Every switch that makes MyOrbiter act on warframe.market by itself, the same list as Orders'
+         automatic panel. Checking first: the same switch as Check automatically on Orders. -->
+    <Switch name="settings.auto-check" bind:on={() => settings.market.autoCheck, (on) => { settings.market.autoCheck = on; if (!on) settings.market.auto = false; }} label="Check my prices on a timer (Check automatically)">
+      Off unless you turn it on. While MyOrbiter is open, it reads the order books for your listings {everyWords(settings.market.every)} (how often is set on Orders) and shows what each would change to; it sends nothing by itself. Turning it off turns Apply automatically off too.
+    </Switch>
+    <!-- Automatic repricing, named as what it is and by its one name, Apply automatically: the same switch as on Orders. -->
+    <Switch name="settings.auto-reprice" bind:on={() => settings.market.auto, (on) => { settings.market.auto = on; if (on) settings.market.autoCheck = true; }} label="Change my prices on warframe.market by itself (Apply automatically)">
+      Off unless you turn it on. While MyOrbiter is open, it checks your listings {everyWords(settings.market.every)} (Orders) and sends a new price without asking when a listing's price has drifted:
+      more than {BAND_WORDS} from where Reprice would set it: down to the second-cheapest seller online or in game, so one bait listing is never followed, and up no higher than the cheapest;
       at most once {every(DRIFT.cooldownMs)} per listing; and at most {DRIFT.perDay} times a day per listing.
-      It never goes under {Math.round(AUTO_FLOOR_SHARE * 100)}% of the price you last set, nor under your floors. {GREY_AREA}.
+      The one exception is a listing under its own floor, a relic's crack value{onConsole ? "" : ` (${CRACK_FLOOR_UNLESS})`}, a Prime part's or set's ducats, or your minimum: it is lifted to at least that at once.
+      {onConsole ? AUTO_LIMITS_CONSOLE : AUTO_LIMITS}. {GREY_AREA}.
     </Switch>
     <label class="field" data-field="settings.rep-text">
       <span class="register">+rep message</span>
@@ -295,12 +342,12 @@
     </label>
     {#if !onConsole}<Switch name="settings.auto-rep" bind:on={settings.market.autoRep} label="Give +rep by itself after a trade">{AUTO_REP_LINE}</Switch>{/if}
     {#if !onConsole}<Switch name="settings.auto-trades" bind:on={settings.market.autoTrades} label="Mark sales sold from the game">{AUTO_TRADES_LINE}</Switch>{/if}
-    {#if !onConsole}<Switch name="settings.hide-last-copies" bind:on={settings.market.lastCopy.optIn} label="Hide last copies while someone whispers you">
-      When anyone whispers you in game (a buyer, a friend, or you whispering a seller), MyOrbiter hides every listing you have one copy of, so a second buyer doesn't message you for one that's already promised. The game's log says who whispered, not what about, so that's usually most of your listings. Each comes back after the time below unless it sold; a later whisper doesn't make the wait longer.
+    {#if !onConsole}<Switch name="settings.hide-last-copies" bind:on={settings.market.lastCopy.optIn} label="Hide last copies when a private chat opens">
+      Off unless you turn it on. {LAST_COPY_LINE}
     </Switch>
     {#if settings.market.lastCopy.optIn}<label class="field minutes" data-field="settings.last-copy-minutes">
       <span class="register">Hidden for</span>
-      <span class="row"><input type="number" min="1" max="120" step="1" bind:value={settings.market.lastCopy.minutes} aria-label="Minutes hidden" /> <span class="hint">minutes</span></span>
+      <span class="row"><input type="number" min="1" max={MAX_HIDE_MINUTES} step="1" bind:value={settings.market.lastCopy.minutes} oninput={cutHideMinutes} aria-label="Minutes hidden" /> <span class="hint">minutes, at most {MAX_HIDE_MINUTES}</span></span>
     </label>{/if}{/if}
   </section>
 
@@ -318,25 +365,47 @@
     </Switch>
   </section>
 
-  <section>
-    <div class="hmark"><h3 class="register">Notifications</h3><HelpMark part="settings.notifications" /></div>
-    <p class="hint">They have their own panel: the bell at the bottom of the sidebar. What MyOrbiter told you lately, and a switch for each kind ({onConsole ? "your listings, rivens, rare alerts, Baro, fissures" : "sales, listings, alerts and invasions with mastery you're missing, Baro, fissures"}…), with a pause for all of them.</p>
-    <div class="row"><button class="stamp" onclick={() => { open = false; onnotices(); }}>Open notifications</button></div>
-  </section>
-
   <section id="settings-updates" data-card="updates">
     <div class="hmark"><h3 class="register">Updates</h3><HelpMark part="settings.updates" /></div>
     <p class="ver"><img class="wordmark" src={wordmark} alt="This is MyOrbiter" height="28" /> <b class="mono" title="The version, and the channel it came from">{info ? versionLine(info.version, settings.updates) : "…"}</b></p>
     <p class="hint">MyOrbiter is written largely by AI (Claude, by Anthropic), directed by its maintainer, who decides what is built and what is released. <button type="button" class="link" title="Open MyOrbiter's source on GitHub (its README) in your browser" aria-busy={links.isOpening(SOURCE_PAGE)} onclick={() => openUrl(SOURCE_PAGE)}><Opening url={SOURCE_PAGE}>The code is open for anyone to read</Opening></button>.</p>
+    <!-- About: the repository's own words (core/about.ts says from where), and its notice files. -->
+    <div class="about" data-field="settings.about">
+      <h4 class="sub">About</h4>
+      <p class="hint"><b>{ABOUT_UNOFFICIAL.lead}</b> {ABOUT_UNOFFICIAL.text}</p>
+      <p class="hint"><b>{ABOUT_LICENCE.name}</b> {ABOUT_LICENCE.text} {ABOUT_WARRANTY}</p>
+      <div class="row files">{#each ABOUT_FILES as f (f.url)}<button type="button" class="link" title={`Open ${f.label} ${f.what} on GitHub, in your browser`} aria-busy={links.isOpening(f.url)} onclick={() => openUrl(f.url)}><Opening url={f.url}>{f.label}</Opening></button>{/each}</div>
+      <p class="hint">Every download carries the same three files.</p>
+    </div>
     {#if info && installNote(info.install)}<p class="hint">{installNote(info.install)}</p>{/if}
     <Seg label="Channel" value={settings.updates.channel} options={CHANNELS.map((c) => ({ ...c }))} onchange={(c) => updates.setChannel(c)} />
     <p class="hint">{CHANNELS.find((c) => c.v === settings.updates.channel)?.title}. Switching to a more stable channel never steps back by itself: if its build is older than this one, MyOrbiter offers it here and installs it only when you click.</p>
+    {#if updates.unsettled}<p class="hint" data-field="settings.updates-unsettled">{updates.unsettled}</p>{/if}
+    {#if !updates.unsettled && updates.followLine}<p class="hint" data-field="settings.updates-follows">{updates.followLine}</p>{/if}
+    {#if updates.followable && settings.updates.picked}
+      <Switch name="settings.updates-follow" label="Follow the most stable build" bind:on={() => settings.updates.follows, (v) => (v ? updates.follow() : updates.unfollow())}>
+        {followSwitchWords("settings", updates.firstReadsStopped, settings.updates.channel)}
+      </Switch>
+    {/if}
     <div class="row">
-      <ProgressButton job={updates.checkJob} busy={updates.checking} label="Check now" disabled={!checks} sizer={["Up to date · 0.1.9999", "Experimental has 0.1.9999", "Couldn't check"]} title={checks ? `Look for a newer build on ${CHANNEL_LABEL[settings.updates.channel]} now. MyOrbiter also looks when it starts and every 6 hours; nothing installs without your click.` : (info ? (installNote(info.install) ?? "") : "")} onclick={() => updates.checkNow()} />
-      <button type="button" class="link out" title="Open this build's release page in your browser: what changed, and its downloads" aria-busy={links.isOpening(releasePage(info?.version ?? "0.1.0"))} onclick={() => openUrl(releasePage(info?.version ?? "0.1.0"))}><Opening url={releasePage(info?.version ?? "0.1.0")}>Release notes<Icon name="external" size={11} /></Opening></button>
+      <ProgressButton job={updates.checkJob} busy={updates.checking} label="Check now" disabled={!checks} sizer={["Up to date · 0.1.9999", "Experimental has 0.1.9999", "Couldn't check"]} title={updates.stoppedCheck ?? (checks ? `${updates.unsettled ? "Ask the channels now which one to start on, and look for a newer build there" : `Look for a newer build on ${CHANNEL_LABEL[settings.updates.channel]} now${updates.checkFollows && updates.followable && !updates.firstReadsStopped && settings.updates.picked && settings.updates.follows && settings.updates.channel !== "stable" ?", also reading the more stable channels' file, to follow the most stable build" : ""}`}. MyOrbiter also looks when it starts and every 6 hours; nothing installs without your click.` : (info ? (installNote(info.install) ?? "") : ""))} onclick={() => updates.checkNow()} />
+      <!-- Once the build's version is known: before that the page would be another build's, or the list. -->
+      {#if info}<button type="button" class="link out" title="Open this build's release page in your browser: what changed, and its downloads" aria-busy={links.isOpening(releasePage(info.version))} onclick={() => openUrl(releasePage(info.version))}><Opening url={releasePage(info.version)}>Release notes<Icon name="external" size={11} /></Opening></button>{/if}
     </div>
     {#if checks}<p class="hint" class:err={updates.outcome?.kind === "failed" && !updates.checking}>{updates.status(now)}<span class="sr" role="status">{updates.headline}</span></p>{/if}
-    {#if offer}
+    {#if empty && !updates.checking}
+      <div class="offer empty" data-field="settings.updates-empty" transition:reveal>
+        <div class="offer-in">
+          {#if empty.to}
+            <p class="small">{empty.words}. The nearest channel with one is {CHANNEL_LABEL[empty.to.channel]}, at <b class="mono">{empty.to.version}</b>. Switch to it to get updates. {updates.switchWords(settings.updates.channel, empty.to.channel)}.</p>
+            <div class="row"><button type="button" class="stamp" data-field="settings.updates-switch" title={`Get updates from ${CHANNEL_LABEL[empty.to.channel]} from now on: MyOrbiter checks it at once, and installs nothing without your click`} onclick={() => empty.to && updates.switchTo(empty.to.channel)}>Switch to {CHANNEL_LABEL[empty.to.channel]}</button></div>
+          {:else}
+            <p class="small">{empty.words}, and no other channel answered with one just now. MyOrbiter keeps looking every 6 hours.</p>
+          {/if}
+        </div>
+      </div>
+    {/if}
+    {#if offer && updates.outcome?.kind !== "failed"}
       <div class="offer" transition:reveal>
         <div class="offer-in">
           {#if offer.older}
@@ -368,16 +437,29 @@
     <TimingSetting bind:on={settings.recordTimings} />
   </section>
 
+  <section id="settings-setup">
+    <div class="hmark"><h3 class="register">Setup</h3><HelpMark part="settings.setup" /></div>
+    <p class="hint">The first start's four steps again: game access, warframe.market, automatic actions and the basics, each showing what is set now. Nothing changes unless you change it there, or press Use defaults on the automatic actions, which switches those off and says which; close it at any step.</p>
+    <div class="row"><button class="stamp" data-field="settings.setup-again" title="Open the setup's four steps over MyOrbiter" onclick={() => { open = false; onsetup(); }}>Run setup again</button></div>
+  </section>
+
   <section id="settings-report">
     <div class="hmark"><h3 class="register">Report a bug</h3><HelpMark part="settings.report-bug" /></div>
-    <p class="hint">Something not working? Say what happened, and MyOrbiter fills in an issue on GitHub for you to check and submit, or copies the report if you'd rather send it another way. The technical details it can add (version, system, the log's last lines, with sign-ins and players' names hidden) are yours to read first. MyOrbiter never sends anything itself.</p>
+    <p class="hint">Something not working? Say what happened, and Open on GitHub copies the report and opens MyOrbiter's issue form there (only the version and your system are filled in) for you to paste it in, give it a title and submit; Copy report copies it to send another way. The technical details it can add (version, system, the log's last lines, with sign-ins and players' names hidden) are yours to read first. MyOrbiter never sends anything itself.</p>
     <div class="row"><button class="stamp" title="Open Report a bug (Shift+F1): nothing is posted until you press Submit new issue on GitHub" onclick={() => { open = false; bugReport.show(); }}>Report a bug</button></div>
   </section>
 
+  <section id="settings-developer">
+    <div class="hmark"><h3 class="register">Developer options</h3><HelpMark part="settings.developer" /></div>
+    <DeveloperOptions bind:settings {open} console={onConsole} {eeFound} />
+  </section>
+
+
+  {/if}
 
   {#if dirty}
     <div class="unsaved">
-      <span class="small">The program or folder paths changed. They apply together, then everything reloads.</span>
+      <span class="small">TennoScope's data folder or the EE.log path changed. They apply together, then everything reloads.</span>
       <div class="row">
         <button class="stamp gold" onclick={apply}>Apply and reload</button>
         <button onclick={(e) => { const sheet = e.currentTarget.closest("section, aside, [role=dialog]")?.parentElement ?? null; refocus(e.currentTarget, () => sheet?.querySelector<HTMLElement>("input.path")); revert(); }}>Undo</button>
@@ -387,6 +469,7 @@
 </Sheet>
 
 <style>
+  .tabs { margin-bottom: -.2rem; }
   section { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1rem; padding-bottom: 1.4rem; border-bottom: 1px solid var(--rule); }
   section:last-child { border-bottom: 0; }
   .sec { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1rem; }
@@ -422,6 +505,12 @@
   .ver b { color: var(--platinum); font-weight: 600; }
   .mono { font-family: var(--face-figures); font-variant-numeric: tabular-nums; }
   .link.out { display: inline-flex; align-items: center; gap: .35rem; }
+  /* About: under the line on how MyOrbiter is written, its own heading, the notice files in a row. */
+  .about { display: grid; gap: .5rem; }
+  .about p, .about .sub { margin: 0; }
+  .about .files { flex-wrap: wrap; gap: .4rem 1.2rem; }
+  /* The files by their own names, in their own case (NOTICE.md, not NOTICE.MD). */
+  .about .files .link { text-transform: none; letter-spacing: .04em; font-family: var(--face-figures); }
   .offer-in { display: grid; gap: .7rem; padding: .9rem 1rem; background: var(--raised); border: 1px solid var(--gold-dim); box-shadow: inset 3px 0 0 var(--gold); }
   .offer-in p { margin: 0; }
   .notes { margin: 0; padding-left: 1.1rem; display: grid; gap: .2rem; font-size: .8rem; color: var(--platinum-dim); }

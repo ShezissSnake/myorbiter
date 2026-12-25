@@ -2,7 +2,7 @@ use std::{
     cmp::Reverse,
     collections::HashMap,
     fs::{self, File},
-    io::{self, IoSliceMut, Write},
+    io::{self, IoSliceMut},
     os::unix::fs::FileExt,
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
@@ -27,6 +27,9 @@ const LAUNCHER_PROCESS_NAME: &str = "Launcher.exe";
 const PAGE_SIZE: u64 = 4096;
 const PAGEMAP_PRESENT: u64 = 1 << 63;
 const PAGEMAP_SOFT_DIRTY: u64 = 1 << 55;
+/// Set for a page of a guard region (`madvise(MADV_GUARD_INSTALL)`); kernels without guard
+/// regions leave the bit zero.
+const PAGEMAP_GUARD_REGION: u64 = 1 << 58;
 
 /// Linux and Proton process access backed by procfs.
 ///
@@ -250,25 +253,41 @@ impl MemoryReader for LinuxProc {
             Ok(read) => Ok(read),
             Err(error) if error.raw_os_error() == Some(libc::EIO) => {
                 self.validate_identity(process)?;
-                // Linux reports EIO for readable-looking mappings that cannot
-                // actually be read through procfs. Treat only that mapping as
-                // unavailable so the scanner can continue with the next one.
+                // Linux reports EIO for a page of a readable-looking mapping that cannot
+                // actually be read through procfs (a guard page, a device's memory, a file
+                // mapping past the file's end). Nothing read: the caller steps past the page.
                 Ok(0)
             }
             Err(error) => Err(classify_io(process.pid(), error)),
         }
     }
 
-    fn reset_recent_writes(&self, process: &GameProcess) -> Result<(), AcquisitionError> {
-        self.validate_identity(process)?;
-        let mut clear_refs = fs::OpenOptions::new()
-            .write(true)
-            .open(self.process_file(process.pid(), "clear_refs"))
-            .map_err(|error| classify_io(process.pid(), error))?;
-        clear_refs
-            .write_all(b"4")
-            .map_err(|error| classify_io(process.pid(), error))?;
-        self.validate_identity(process)
+    /// The page's entry in `pagemap` carries the guard-region bit and no present page. Any
+    /// failure (the process gone or replaced, `pagemap` refused, a short read) answers `false`,
+    /// so an unreadable page is then treated as any other. Pages are taken to be 4 KiB, which
+    /// only x86-64 guarantees: on any other target the answer is always `false`.
+    fn guard_page(&self, process: &GameProcess, address: u64) -> bool {
+        if !cfg!(target_arch = "x86_64") {
+            return false;
+        }
+        if self.validate_identity(process).is_err() {
+            return false;
+        }
+        let Ok(pagemap) = File::open(self.process_file(process.pid(), "pagemap")) else {
+            return false;
+        };
+        // The open file reads the process it was opened for; check that it is still the one asked.
+        if self.validate_identity(process).is_err() {
+            return false;
+        }
+        let Some(offset) = (address / PAGE_SIZE).checked_mul(8) else {
+            return false;
+        };
+        let mut entry = [0_u8; 8];
+        if pagemap.read_exact_at(&mut entry, offset).is_err() {
+            return false;
+        }
+        pagemap_entry_is_guard(u64::from_le_bytes(entry))
     }
 
     fn recently_written_regions(
@@ -372,6 +391,12 @@ fn push_dirty_run(
     }
 }
 
+/// A guard page faults on every access, so it is never present: an entry that says both is not
+/// taken as a guard.
+fn pagemap_entry_is_guard(entry: u64) -> bool {
+    entry & (PAGEMAP_GUARD_REGION | PAGEMAP_PRESENT) == PAGEMAP_GUARD_REGION
+}
+
 fn parse_start_time(stat: &str) -> Option<u64> {
     stat.rsplit_once(") ")?
         .1
@@ -403,7 +428,12 @@ fn parse_readable_region(line: &str) -> Option<ReadableRegion> {
         return None;
     }
     let path = line.split_ascii_whitespace().nth(5);
-    if path.is_some_and(|path| matches!(path, "[vdso]" | "[vvar]" | "[vsyscall]")) {
+    // The kernel's own pages for the vDSO, which the process can neither write nor fill.
+    // `[vvar_vclock]` (the clock pages, split from `[vvar]` by newer kernels) is a device-style
+    // mapping procfs never reads: listed, its pages would only count as unread.
+    if path.is_some_and(|path| {
+        matches!(path, "[vdso]" | "[vvar]" | "[vvar_vclock]" | "[vsyscall]")
+    }) {
         return None;
     }
     let (start, end) = range.split_once('-')?;
@@ -422,7 +452,34 @@ fn parse_readable_region(line: &str) -> Option<ReadableRegion> {
     } else {
         RegionScanPriority::Anonymous
     };
-    (len != 0).then_some(ReadableRegion::classified(start, len, scan_priority))
+    let region = ReadableRegion::classified(start, len, scan_priority);
+    // Never a writable private mapping: a page the process wrote there is its own copy.
+    let inert = !writable_private
+        && path.is_some_and(|path| {
+            maps_driver_memory(path)
+                || (permissions.as_bytes().get(1) != Some(&b'w') && maps_named_file(line, path))
+        });
+    (len != 0).then_some(if inert { region.marked_inert() } else { region })
+}
+
+/// A graphics or compute driver's memory (`/dev/dri/…`, `/dev/nvidia…`, `/dev/kfd`): procfs
+/// refuses these pages, and what a process writes to a shared or read-only mapping of them goes
+/// to the device, not to its own data.
+fn maps_driver_memory(path: &str) -> bool {
+    ["/dev/dri/", "/dev/nvidia", "/dev/kfd"]
+        .iter()
+        .any(|prefix| path.starts_with(prefix))
+}
+
+/// A file with a name on disk. Procfs refuses a page of such a mapping only past the file's end,
+/// where nothing can be written either, or once the mapping is gone. Memory that merely has a
+/// path (`/memfd:…`, `/dev/zero`, `/dev/shm/…`, System V segments, deleted files) is not one.
+fn maps_named_file(line: &str, path: &str) -> bool {
+    path.starts_with('/')
+        && !path.starts_with("/memfd:")
+        && !path.starts_with("/dev/")
+        && !path.starts_with("/SYSV")
+        && !line.trim_end().ends_with("(deleted)")
 }
 
 fn classify_io(pid: u32, error: io::Error) -> AcquisitionError {

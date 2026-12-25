@@ -3,7 +3,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { buildModel } from "../src/lib/core/model";
 import { bulkPlan, minimumForItem, sellTargets, defaultBulkRules, LIMIT_WHY, LIMIT_WHY_TRADES, type BulkContext, type BulkRules } from "../src/lib/core/bulk";
-import { indexItems, type BookOrder, type MarketItem, type MyOrder } from "../src/lib/core/market";
+import { indexItems, plan as repricePlan, type BookOrder, type MarketItem, type MyOrder } from "../src/lib/core/market";
 import { defaultAdvice } from "../src/lib/backend";
 import type { Bundle, InventoryRow } from "../src/lib/core/types";
 
@@ -114,6 +114,21 @@ test("plan: new listings at the cheapest in-game price, existing ones resized an
   assert.equal(update.type === "update" && [update.quantity, update.platinum].join(), "2,14", "lowered to what's spare (one unranked kept to give away), matched to 14p");
 });
 
+test("plan: Sell spares moves a listing that Orders' Reprice leaves alone inside the dead band (recorded, not changed)", () => {
+  // The audit's Boltor Prime Set, on the Rhino set here: listed at 100p, sellers in game at 96p,
+  // 97p and 120p. Reprice (drift) leaves it: its target, 97p, is within 2p or 5% of 100p. Sell
+  // spares prices at the cheapest seller in game, with no dead band, so its plan lowers it to 96p.
+  const m = buildModel(bundle(rhino(3)));
+  const rules = only({ sets: true });
+  const listed = order("o1", "set", 2, 100);
+  const book = [seller(96), seller(97), seller(120)];
+  const r = repricePlan(listed, book, me, { floor: null, minShare: 0, reference: null, min: 1, drift: true });
+  assert.deepEqual([r.change, r.reason], [false, "steady"], "Orders: left as it is");
+  const actions = bulkPlan(ctx(m, [listed], { rhino_prime_set: book }), rules, sellTargets(m, rules, defaultAdvice()));
+  const update = actions.find((a) => a.type === "update");
+  assert.equal(update?.type === "update" && [update.order.id, update.quantity, update.platinum].join(), "o1,2,96", "Sell spares: lowered to the cheapest seller in game");
+});
+
 test("plan: under the minimum price or nothing left, a listing goes; left-alone and hidden ones stay", () => {
   const m = buildModel(bundle([inv("/M/Serration", "Serration", "mod", 1, { rank: 10 })]));
   const rules = only({ mods: true, arcanes: true });
@@ -135,7 +150,7 @@ test("plan: a listing of yours under your minimum stays up while you hold it, lo
   // Priced under the minimum by its order book.
   const cheap = bulkPlan(ctx(m, [order("r0", "ser", 3, 6, 0)], { serration: [seller(6, 0)] }), rules, targets);
   assert.deepEqual(cheap.map((a) => a.type), ["skip"]);
-  assert.equal(cheap[0].type === "skip" && cheap[0].why, "Sells for 6p, under your 10p minimum: left as you listed it");
+  assert.equal(cheap[0].type === "skip" && cheap[0].why, "Its price would be 6p, under your 10p minimum: left as you listed it");
   // More listed than you hold: lowered to what you hold, never removed.
   const over = bulkPlan(ctx(m, [order("r0", "ser", 9, 6, 0)], { serration: [seller(6, 0)] }), rules, targets);
   assert.deepEqual(over.map((a) => a.type), ["update"]);
@@ -266,7 +281,7 @@ test("ducats: a set or part worth more to you as ducats isn't sold, and your lis
   const targets = sellTargets(m, rules, advice);
   const set = targets.find((t) => t.name === "Rhino Prime Set");
   assert.ok(set?.hold?.takeDown);
-  assert.match(set!.hold!.why, /145 ducats are ~72.5p to you, it sells for 60p/);
+  assert.match(set!.hold!.why, /145 ducats are ~72.5p to you, its price is 60p/);
   const plan = bulkPlan(ctx(m, [order("s1", "set", 2, 60)], {}, { advice }), rules, targets);
   const gone = plan.find((a) => a.type === "remove");
   assert.ok(gone && gone.type === "remove" && gone.order.id === "s1" && /Worth more as ducats/.test(gone.why));
@@ -338,7 +353,7 @@ test("minimums by category: a category's own replaces the global one, an empty o
   // Mods' own 20p: never listed under it, and the plan says whose minimum it was.
   const mods20 = bulkPlan(ctx(m, [], books, { minByCategory: { mods: 20 } }), rules, targets);
   assert.deepEqual(created(mods20), []);
-  assert.match(mods20[0].type === "skip" ? mods20[0].why : "", /Sells for 14p, under your 20p mod minimum/);
+  assert.match(mods20[0].type === "skip" ? mods20[0].why : "", /Its price would be 14p, under your 20p mod minimum/);
   // Another category's minimum leaves mods on the global one.
   assert.deepEqual(created(bulkPlan(ctx(m, [], books, { minByCategory: { relics: 50, prime: 50 } }), rules, targets)), ["Serration@14"]);
   // Mods' own minimum under the global one replaces it: 14p goes up under a 20p global minimum.

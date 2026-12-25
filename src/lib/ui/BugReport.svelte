@@ -14,7 +14,7 @@
   import { logTail, reportEnv } from "../backend";
   import { BUILD } from "../build";
   import { bugReport, reportChannel } from "../bugReport.svelte";
-  import { buildReport, detailsText, issueText, newIssuePage, reportMarkdown, LOG_LINES, MAX, type ReportDetails } from "../core/bugReport";
+  import { boxLength, buildReport, detailsText, issueText, newIssuePage, reportMarkdown, LOG_LINES, MAX, type ReportDetails } from "../core/bugReport";
   import type { RedactOptions } from "../core/redact";
 
   let {
@@ -97,7 +97,9 @@
   let busy = false;
   let openedTimer: ReturnType<typeof setTimeout> | null = null;
   // The report goes on the clipboard first, and the page opens with only the version and platform: github.com
-  // gets none of the report until the player pastes it in and presses Submit new issue.
+  // gets none of the report until the player pastes it in and presses Submit new issue. Kept
+  // reachable while there's nothing to send yet (aria-disabled), so the keyboard gets its reason
+  // too; pressed then, it does nothing.
   async function openOnGitHub() {
     if (empty || reading || busy) return;
     busy = true;
@@ -123,8 +125,12 @@
   const close = () => (bugReport.open = false);
 </script>
 
+{#snippet tooLong(text: string, max: number)}
+  {#if text.length > max}<span class="hint" role="status">The report keeps at most the first {max.toLocaleString("en")} characters of this.</span>{/if}
+{/snippet}
+
 <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
-<div class="scrim" use:scrim in:shade|global out:shade|global onclick={close}>
+<div class="scrim" use:scrim={close} in:shade|global out:shade|global>
   <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
   <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="bug-title" tabindex="-1" in:opens|global={{ fade: false }} out:opens|global={{ fade: false }} use:trap={{ onescape: close }} onclick={(e) => e.stopPropagation()}>
     <header class="top">
@@ -140,22 +146,25 @@
 
     <label class="field">
       <span class="register">What happened</span>
-      <textarea bind:this={area} bind:value={d.what} rows="4" maxlength={MAX.what} placeholder="What went wrong, and on which page" title="What went wrong, in your own words. Its first line becomes the issue's title."></textarea>
+      <textarea bind:this={area} bind:value={d.what} rows="4" maxlength={boxLength(MAX.what)} placeholder="What went wrong, and on which page" title="What went wrong, in your own words. Its first line becomes the issue's title."></textarea>
+      {@render tooLong(d.what, MAX.what)}
     </label>
     <div class="two">
       <label class="field">
         <span class="register">Steps to reproduce <i>optional</i></span>
-        <textarea bind:value={d.steps} rows="3" maxlength={MAX.steps} placeholder={"1. Open Orders\n2. Press Reprice"} title="What to do to make it happen again, if you know"></textarea>
+        <textarea bind:value={d.steps} rows="3" maxlength={boxLength(MAX.steps)} placeholder={"1. Open Orders\n2. Press Reprice"} title="What to do to make it happen again, if you know"></textarea>
+        {@render tooLong(d.steps, MAX.steps)}
       </label>
       <label class="field">
         <span class="register">What you expected <i>optional</i></span>
-        <textarea bind:value={d.expected} rows="3" maxlength={MAX.expected} placeholder="What should have happened" title="What you thought would happen instead"></textarea>
+        <textarea bind:value={d.expected} rows="3" maxlength={boxLength(MAX.expected)} placeholder="What should have happened" title="What you thought would happen instead"></textarea>
+        {@render tooLong(d.expected, MAX.expected)}
       </label>
     </div>
 
     <section class="tech" class:off={!d.include}>
       <div class="techrow">
-        <label class="check" title="Adds MyOrbiter's version, your system, this page, TennoScope's state, Full mode and the log's last {LOG_LINES} lines, with sign-ins, addresses, ids and players' names hidden. Untick to leave them out of the report (the form still opens with the version and your system).">
+        <label class="check" title="Adds MyOrbiter's version, your system, this page, TennoScope's state, Full mode and the log's last {LOG_LINES} lines, with sign-ins, addresses, ids and players' names hidden, your home folder's name (your user name) wherever it stands as a word once MyOrbiter has seen that folder, and folder names hidden by a path's shape in the paths it recognises (read it first: a word of a name can pass). Untick to leave them out of the report (the form still opens with the version and your system).">
           <input type="checkbox" bind:checked={d.include} />
           <span class="box" aria-hidden="true"><Icon name="check" size={10} /></span>
           Include technical details
@@ -174,7 +183,7 @@
           </div>
         </div>
       {/if}
-      <p class="hint">{#if !d.include}Only what you wrote goes in the report.{:else if failed}MyOrbiter's log couldn't be read; the rest is included.{:else}Sign-ins, e-mail and IP addresses, account ids, your user name in folder paths and every player's name are hidden, here and in what you wrote.{/if}</p>
+      <p class="hint">{#if !d.include}Only what you wrote goes in the report.{:else if failed}MyOrbiter's log couldn't be read; the rest is included.{:else}Sign-ins, e-mail and IP addresses, account ids and every player's name are hidden, here and in what you wrote, and folder names by a path's shape, in the paths MyOrbiter recognises. So is your user name on this computer, as your home folder's name, wherever it stands as a word, once MyOrbiter has seen that folder (in the game log's or TennoScope's location, or in the report itself); if it hasn't, or the name is an everyday word like deck or user, only in paths. Listing and sale prices stay, unless they follow a hidden folder name or are read as part of a path. Read it before sending: a word of a name can pass, and so can a path of an unusual shape, or one with %2F or %5C for its slashes.{/if}</p>
     </section>
 
     {#if handed === "pasted" && copiedText === paste}
@@ -192,7 +201,7 @@
       <p class="privacy small"><Icon name="lock" size={11} /> Opening the form tells github.com only the version and platform: the report goes there when you paste it in and press Submit new issue.</p>
       <div class="acts">
         <CopyButton text={() => reportMarkdown(report)} label="Copy report" copied="Copied" sizer={["Couldn't copy"]} title="Put the report on the clipboard as Markdown, to paste into an issue yourself, or send it another way if you don't have a GitHub account" />
-        <button bind:this={openButton} type="button" class="stamp gold go" class:done={opened} disabled={empty || reading} title={empty ? "Say what happened first" : reading ? "Reading MyOrbiter's log…" : "Put the report on the clipboard and open the new-issue form on GitHub in your browser, to paste it into. The form's address holds only the version and platform."} onclick={openOnGitHub}>
+        <button bind:this={openButton} type="button" class="stamp gold go" class:done={opened} aria-disabled={empty || reading || undefined} title={empty ? "Say what happened first" : reading ? "Reading MyOrbiter's log…" : "Put the report on the clipboard and open the new-issue form on GitHub in your browser, to paste it into. The form's address holds only the version and platform."} onclick={openOnGitHub}>
           <span class="lbls">
             <span class:on={!opened}>Open on GitHub<Icon name="external" size={11} /></span>
             <span class:on={opened}>Opened in your browser<Icon name="check" size={11} /></span>

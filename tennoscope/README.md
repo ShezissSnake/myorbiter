@@ -29,19 +29,6 @@ right now, without taking focus from the game.
 
 <div align="center">
 
-## Ducat Kiosk overlay
-
-</div>
-
-Before you trade a Prime part for ducats, check what it is worth in platinum. TennoScope
-puts a platinum figure on every tile of the grid, carries each pick into the sell list, and
-totals the sell list as it fills. With Full access, tiles for parts of items you have not
-mastered, built or started building read Unmastered beside the price.
-
-![The Ducat Kiosk overlay, with a platinum figure or an Unmastered strip on every Prime part tile, the picked items and their values in a sell list on the right, and a running total at the bottom](docs/screenshots/ducat-kiosk.png)
-
-<div align="center">
-
 ## Collection
 
 </div>
@@ -90,7 +77,7 @@ no longer permits before the switch completes.
 
 > [!IMPORTANT]
 > **Choose the access you want before TennoScope observes Warframe.** First run
-> preselects Full and starts no running-game access until you confirm one. Full reads an
+> preselects Overlay and starts no running-game access until you confirm one. Full reads an
 > account ID and a nonce from the Warframe process and sends them to
 > `mobile.warframe.com`'s inventory endpoint and nowhere else. Overlay does not read process
 > memory. TennoScope never writes to the game or automates an action. It is an unofficial

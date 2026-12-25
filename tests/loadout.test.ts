@@ -1,9 +1,12 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
+import { DEMO_NAMED, lacking, readCatalogFile } from "./support/catalogFiles";
 import {
   frameInfo,
   heldFrom,
+  isKnownElement,
+  kitElementName,
   kitElements,
   loadoutFor,
   loadoutItems,
@@ -12,6 +15,9 @@ import {
   SHARD_PATHS,
   shardElement,
   suggest,
+  suggestionCopy,
+  toBuild,
+  variantsFor,
   TIERS,
   type Held,
   type Loadout,
@@ -25,6 +31,8 @@ import { SHARD_PATH } from "../src/lib/core/builds/missing";
 import { SHARD_COLOURS } from "../src/lib/core/builds/types";
 import synergies from "../src/lib/data/loadout-synergies.json";
 import type { CatalogItem, InventoryRow } from "../src/lib/core/types";
+import { copyOfSuggestion } from "../src/lib/core/buildsPage";
+import { sanitizeBuilds, tierOf, type Build } from "../src/lib/core/builds";
 
 const fixture = JSON.parse(readFileSync(new URL("./fixtures/builds-catalog.json", import.meta.url), "utf8")) as { catalog: CatalogItem[] };
 const catalog = fixture.catalog;
@@ -304,7 +312,7 @@ test("sets only for frames whose role fits, for every curated frame; never a set
       const fit = SYN.sets[st.name].fit;
       assert.ok(fit, `${f.name}: ${st.name} has a rule`);
       if (fit === "shieldGate") assert.ok(SYN.shieldGating.frames.includes(f.name) && !info.noEnergy, `${f.name}: Augur`);
-      if (fit === "statusKit") assert.ok(info.roles[0] !== "tank" && (roles.has("strength") || roles.has("range")) && kitElements(f).length > 0, `${f.name}: Mecha`);
+      if (fit === "statusKit") assert.ok(info.roles[0] !== "tank" && (roles.has("strength") || roles.has("range")) && kitElements(f).some((e) => isKnownElement(e.element)), `${f.name}: Mecha`);
       if (fit === "healthTank") assert.ok(info.roles[0] === "tank" && !info.shields, `${f.name}: ${st.name}`);
       if (fit === "spamTank") assert.ok(roles.has("tank") && !info.shields && info.spam && !info.noEnergy, `${f.name}: Hunter`);
       assert.ok(st.reason.length > 20 && st.bonus.length > 20, `${f.name}: ${st.name} says why`);
@@ -346,23 +354,27 @@ test("every set piece goes where the catalog says it goes, and every piece and p
   for (const f of SYN.shieldGating.frames) assert.ok(FRAME_NAMES.includes(f), `${f} is a curated frame`);
 });
 
-// ---------------------------------------------------------------- against the real catalog and inventory (when present)
+// ---------------------------------------------------------------- against the catalog and inventory: the player's own (public/dev-bundle.json) when it is there, else the demo's
 
-const bundlePath = new URL("../public/dev-bundle.json", import.meta.url);
-const hasBundle = existsSync(bundlePath);
-const bundle = hasBundle ? (JSON.parse(readFileSync(bundlePath, "utf8")) as { catalog: CatalogItem[]; inventory: InventoryRow[] }) : null;
+const bundleRead = readCatalogFile<{ catalog: CatalogItem[]; inventory: InventoryRow[] }>("dev-bundle.json");
+const bundle = bundleRead.data;
+const from = `${bundleRead.source}dev-bundle.json`;
 
-test("real catalog: every loadout name and path exists exactly", { skip: !hasBundle && "public/dev-bundle.json not present" }, () => {
-  const idx = modIndex(bundle!.catalog);
-  assert.deepEqual(loadoutModNames().filter((n) => !idx.byName.has(n)), []);
-  for (const x of loadoutItems()) assert.equal(bundle!.catalog.find((c) => c.uniqueName === x.path)?.name, x.name, x.path);
+test(`catalog (${from}): every loadout name and path exists exactly`, () => {
+  const idx = modIndex(bundle.catalog);
+  assert.deepEqual(lacking(bundleRead.source, loadoutModNames(), idx.byName, fixture.catalog), []);
+  for (const x of loadoutItems()) {
+    const got = bundle.catalog.find((c) => c.uniqueName === x.path)?.name;
+    if (got === undefined && bundleRead.source === "demo/" && x.name in DEMO_NAMED) continue; // see DEMO_NAMED
+    assert.equal(got, x.name, x.path);
+  }
 });
 
-test("real inventory: shards held are marked, and every warframe's loadout keeps to its tier", { skip: !hasBundle && "public/dev-bundle.json not present" }, () => {
-  const idx = modIndex(bundle!.catalog);
-  const owned = ownedFrom(bundle!.inventory);
-  const held = heldFrom(bundle!.inventory);
-  const frames = bundle!.catalog.filter((c) => c.category === "Warframes" && c.type === "Warframe" && c.name !== "Helminth");
+test(`inventory (${from}): shards held are marked, and every warframe's loadout keeps to its tier`, () => {
+  const idx = modIndex(bundle.catalog);
+  const owned = ownedFrom(bundle.inventory);
+  const held = heldFrom(bundle.inventory);
+  const frames = bundle.catalog.filter((c) => c.category === "Warframes" && c.type === "Warframe" && c.name !== "Helminth");
   for (const f of frames) for (const tier of TIERS) checkBudget(loadoutFor(f, tier, owned, idx, held)!, tier, `${f.name} ${tier}`);
   // Marked shards never outnumber the ones held, per path.
   for (const f of frames) {
@@ -372,4 +384,63 @@ test("real inventory: shards held are marked, and every warframe's loadout keeps
       for (const [p, n] of count) assert.ok(n <= (held.get(p) ?? 0), `${f.name} ${tier}: ${n} of ${p} marked`);
     }
   }
+});
+
+test("kit elements MyOrbiter has no row for are named after the known ones: Tau from its colour tag, never physical damage or a plain tag", () => {
+  const ability = (name: string, description: string) => ({ name, description });
+  const frame = (abilities: { name: string; description: string }[]) => ({ ...item("Saryn Prime"), name: "Made-up Frame", uniqueName: "/fake/MadeUp", abilities }) as CatalogItem;
+  const f = frame([
+    ability("Corecracker", "Deals <DT_SENTIENT_COLOR>Tau Damage and Status Effect."),
+    ability("Gyre", "Hits for <DT_SLASH_COLOR>Slash and <DT_RADIANT_COLOR>Void damage, see <DT_MAGNETIC>Magnetic Status Effect."),
+    ability("Fire", "Burns with <DT_FIRE_COLOR>Heat."),
+    ability("Pull", "<DT_MAGNETIC_COLOR>Magnetic pull."),
+  ]);
+  const els = kitElements(f);
+  assert.deepEqual(els.map((e) => [e.element, e.ability, e.colour, e.stat]), [["heat", "Fire", null, null], ["tau", "Corecracker", null, null], ["magnetic", "Pull", null, null]]);
+  assert.deepEqual(els.map((e) => isKnownElement(e.element)), [true, false, false]);
+  assert.equal(kitElementName("tau"), "Tau");
+  assert.equal(kitElementName("some new"), "Some New");
+  // Only Tau: shown as the kit's element, but no shard, primer or set is worked out from it.
+  const tau = frame([ability("Corecracker", "Deals <DT_SENTIENT_COLOR>Tau Damage.")]);
+  const l = loadoutFor(tau, "high", everyMod, index, everyItem)!;
+  assert.equal(l.element?.element, "tau");
+  assert.equal(shardElement(tau), null);
+  assert.ok(!(l.sets ?? []).some((x) => SYN.sets[x.name].fit === "statusKit"), "a kit with only Tau is not a status kit");
+  // A frame the curated list covers keeps it when its text carries only a tag MyOrbiter has no row for; the unknown one comes after.
+  const ember = { ...item("Ember"), abilities: [ability("Fire Blast", "Deals <DT_SENTIENT_COLOR>Tau Damage.")] } as CatalogItem;
+  assert.deepEqual(kitElements(ember).map((e) => e.element), ["heat", "tau"]);
+});
+
+test("a kept copy of the suggestion keeps its shards, Helminth and variant, under an id of its own", () => {
+  const frame = item("Saryn Prime");
+  const s = suggest(frame, "high", everyMod, index, 0, everyItem);
+  const copy = suggestionCopy(s, 1);
+  assert.notEqual(copy.id, s.id, "the live suggestion still shows beside it");
+  assert.equal(copy.source, "orbiter");
+  assert.equal(copy.madeFor, "high");
+  assert.equal(copy.title, s.title, "the variant, in the title");
+  assert.deepEqual(copy.shards, s.loadout!.shards.map((p) => ({ colour: p.colour, tauforged: true, ...(p.stat ? { stat: p.stat } : {}) })));
+  assert.ok(copy.shards.length > 0);
+  assert.deepEqual(copy.helminth, { ability: s.loadout!.helminth!.ability, replaces: s.loadout!.helminth!.replaces });
+  // It saves and comes back the same, and its tier is still the one it was made for.
+  assert.deepEqual(sanitizeBuilds([copy])[0], copy);
+  const byPath = new Map(catalog.map((c) => [c.uniqueName, c]));
+  assert.equal(tierOf(copy, frame, byPath, "warframe").tier, "high");
+  // The live suggestion knows the copy as its own; another tier's doesn't.
+  const live = toBuild(s, 2) as unknown as Build;
+  assert.ok(copyOfSuggestion(copy, live));
+  assert.ok(!copyOfSuggestion(copy, toBuild(suggest(frame, "medium", everyMod, index, 0, everyItem), 2) as unknown as Build));
+  // A variant other than the first: its label is in the copy's title, and its id stays apart.
+  const other = variantsFor(frame).find((v, i) => i > 0)!;
+  assert.ok(other, "Saryn Prime has a second variant");
+  const sv = suggest(frame, "high", everyMod, index, 0, everyItem, null, other.id);
+  assert.equal(sv.variant.id, other.id);
+  const kept = suggestionCopy(sv, 1);
+  assert.ok(kept.title?.includes(other.label), `"${kept.title}" names ${other.label}`);
+  assert.notEqual(kept.title, copy.title);
+  assert.ok(!copyOfSuggestion(kept, live), "not a copy of the first variant's suggestion");
+  // A New player suggestion has no shards or Helminth to keep.
+  const low = suggestionCopy(suggest(frame, "low", everyMod, index, 0, everyItem), 1);
+  assert.deepEqual(low.shards, []);
+  assert.equal(low.helminth, undefined);
 });

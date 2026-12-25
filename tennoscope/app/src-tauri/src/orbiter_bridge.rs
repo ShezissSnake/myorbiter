@@ -18,6 +18,10 @@ pub const CARDS_FILE: &str = "tennoscope-reward-screen.json";
 pub const PICK_FILE: &str = "orbiter-reward-pick.json";
 /// TennoScope's health, account and market status, for orbiter to show.
 pub const STATUS_FILE: &str = "tennoscope-status.json";
+/// The status file's shape, as `bridge` in it: raised when orbiter must read it another way.
+/// 1: the failed acquisition stage carries its diagnostic as `code`. orbiter tells a TennoScope
+/// that writes another number (or none, an older one) apart from one that doesn't answer.
+pub const BRIDGE: u32 = 1;
 /// A riven cycle orbiter wants shown over the game: both rolls and which to keep.
 pub const RIVEN_FILE: &str = "orbiter-riven-cycle.json";
 
@@ -129,7 +133,7 @@ pub fn overlay_prefs() -> Option<serde_json::Value> {
     serde_json::from_str(&fs::read_to_string(runtime_dir()?.join(OVERLAY_FILE)).ok()?).ok()
 }
 
-/// Whether the player lets this overlay ("reward" or "kiosk") show: yes unless orbiter's settings
+/// Whether the player lets this overlay ("reward" or "riven") show: yes unless orbiter's settings
 /// turned it off.
 pub fn overlay_enabled(kind: &str) -> bool {
     enabled_in(overlay_prefs().as_ref(), kind)
@@ -144,12 +148,56 @@ fn enabled_in(prefs: Option<&serde_json::Value>, kind: &str) -> bool {
 
 /// The relics as the official drop tables have them now, from orbiter, in the shape of WFCD's
 /// Relics.json. The relic list TennoScope fetches is a fixed snapshot, so it knows no relic added
-/// since (a new Prime Access's): read from it alone, those cards fall to the nearest name it does know.
+/// since (a new Prime Access's): read from it alone, those cards can't be named. Read through
+/// [`RelicsWatch`], again whenever orbiter writes new tables.
 pub const RELICS_FILE: &str = "orbiter-relics.json";
 
-/// orbiter's relic tables, when it has written them.
-pub fn read_relics() -> Option<Vec<u8>> {
-    fs::read(runtime_dir()?.join(RELICS_FILE)).ok()
+/// Notices when orbiter writes new relic tables. orbiter writes them when it starts and again
+/// whenever the drop tables it reads change, so a reader that took them once (or found none yet)
+/// would go on matching cards against an older list, or the fixed snapshot, until it restarted.
+pub struct RelicsWatch {
+    dir: Option<PathBuf>,
+    /// The file's length and time when last read, so an unchanged file is not read again.
+    stamp: Option<(u64, Option<SystemTime>)>,
+    /// A hash of the tables last handed out: orbiter writes the same tables again at each start.
+    taken: Option<u64>,
+}
+
+impl RelicsWatch {
+    /// orbiter's tables, where orbiter writes them.
+    pub fn orbiters() -> Self {
+        Self::in_dir(runtime_dir())
+    }
+
+    pub fn in_dir(dir: Option<PathBuf>) -> Self {
+        Self {
+            dir,
+            stamp: None,
+            taken: None,
+        }
+    }
+
+    /// The tables, when they differ from the last ones this handed out. None while the file is
+    /// missing, unchanged or unreadable: whoever holds the last tables keeps them.
+    pub fn changed(&mut self) -> Option<Vec<u8>> {
+        use std::hash::{Hash, Hasher};
+        let path = self.dir.as_ref()?.join(RELICS_FILE);
+        let meta = fs::metadata(&path).ok()?;
+        let stamp = (meta.len(), meta.modified().ok());
+        if self.stamp == Some(stamp) {
+            return None;
+        }
+        let bytes = fs::read(&path).ok()?;
+        self.stamp = Some(stamp);
+        let mut hasher = std::hash::DefaultHasher::new();
+        bytes.hash(&mut hasher);
+        let hash = hasher.finish();
+        if self.taken == Some(hash) {
+            return None;
+        }
+        self.taken = Some(hash);
+        Some(bytes)
+    }
 }
 
 fn runtime_dir() -> Option<PathBuf> {
@@ -348,11 +396,11 @@ mod tests {
 
     #[test]
     fn an_overlay_shows_unless_orbiter_turned_it_off() {
-        let prefs = serde_json::json!({ "reward": false, "kiosk": true });
+        let prefs = serde_json::json!({ "reward": false, "riven": true });
         assert!(!enabled_in(Some(&prefs), "reward"));
-        assert!(enabled_in(Some(&prefs), "kiosk"));
+        assert!(enabled_in(Some(&prefs), "riven"));
         assert!(enabled_in(None, "reward"), "no settings: everything shows");
-        assert!(enabled_in(Some(&serde_json::json!({})), "kiosk"));
+        assert!(enabled_in(Some(&serde_json::json!({})), "riven"));
     }
 
     #[test]

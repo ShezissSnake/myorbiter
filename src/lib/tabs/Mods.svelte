@@ -8,20 +8,25 @@
   import { sellableCopies } from "../core/spares";
   import { modsWorthSelling, worthTotal } from "../core/worthSelling";
   import { worthATrade } from "../core/advice";
+  import { modsSpareCopies, spareBeyond } from "../core/modText";
   import type { Model } from "../core/model";
-  import { modRows, modSpares, type ModRow } from "../core/views";
+  import { modRows, modSpares, usedUpWord, type ModRow } from "../core/views";
   import UpgradeDetail from "../ui/UpgradeDetail.svelte";
   import Browse from "../ui/Browse.svelte";
   import ItemCard from "../ui/ItemCard.svelte";
   import ModCard from "../ui/ModCard.svelte";
   import { mkt } from "../marketStore.svelte";
+  import { noInventoryRead } from "../core/listGuard";
+  import { nextStep } from "../nextStep.svelte";
+  import { SEE_ABOVE } from "../core/emptyWhy";
+  import { emptyText, fullModeOff } from "../core/fullModeOff";
   import P from "../ui/P.svelte";
   import Named from "../ui/Named.svelte";
   import Chip from "../ui/Chip.svelte";
   import Seg from "../ui/Seg.svelte";
   import Stat from "../ui/Stat.svelte";
   import PageHead from "../ui/PageHead.svelte";
-  import { matches, type Column } from "../ui/table";
+  import { matches, soldPerDay, type Column } from "../ui/table";
   import ListButton from "../ui/ListButton.svelte";
   import Showcase, { type Exhibit } from "../ui/Showcase.svelte";
   import { pickShowcase } from "../core/showcase";
@@ -29,6 +34,10 @@
   import { typed } from "../typed.svelte";
 
   let { model, masteryRank = null, minPlat = 5 }: { model: Model; masteryRank?: number | null; minPlat?: number } = $props();
+  /** Full mode is off and nothing was read: the empty text says so instead of "press Sync". */
+  const offFull = $derived(fullModeOff(mkt.fullMode, noInventoryRead(model)));
+  /** Why there are no mods to show, and the one step (core/emptyWhy.ts); null once an inventory was read. */
+  const why = $derived(nextStep.why("mods", model));
 
   let query = $state("");
 
@@ -77,7 +86,15 @@
     rarity = "all";
     dupesOnly = tradableOnly = sellingOnly = true;
   }
-  const extras = $derived(rows.reduce((n, r) => n + r.extras, 0));
+  /** Every tradable mod's spares, as Worth selling counts them: the filters don't change it. */
+  const extras = $derived(modsSpareCopies(all));
+  /** A Requiem mod's copies with every charge spent (views.ts, requiemUsedUp): shown apart, never in the count. */
+  const USED_UP = "Every charge spent: it kills no lich. Never counted as one of the copies kept, and never offered for sale";
+  /** The same copies where the mod's max rank isn't known: worded as Inventory words them (Inventory.svelte, MAYBE_USED_UP). */
+  const MAYBE_USED_UP = "A charge is spent, and the mod's max rank isn't known, so every one may be: if so it kills no lich. Sell spares never counts it as one of the copies kept, and never offers it";
+  /** "used up" where the mod's max rank is known, else "charge spent" (views.ts, usedUpWord): the words and the tooltip go together. */
+  const usedWords = (r: ModRow) => usedUpWord(r.maxRank);
+  const usedNote = (r: ModRow) => (usedWords(r) === "used up" ? USED_UP : MAYBE_USED_UP);
   /** Extras are your lowest-ranked copies: list those, never the one you keep. */
   const listReq = (r: ModRow) => {
     const lowest = modSpares(r).at(-1);
@@ -124,11 +141,11 @@
     { key: "name", label: "Mod", value: (r) => r.name, cell: nameCell, defaultDesc: false, width: "26rem" },
     { key: "rarity", minor: true, label: "Rarity", value: (r) => r.rarity || null, muted: true, defaultDesc: false },
     { key: "total", label: "Have", value: (r) => r.total, align: "right" },
-    { key: "ranks", minor: true, label: "Ranked copies", value: (r) => r.ranks.filter((x) => x.rank > 0).map((x) => `R${x.rank}${x.count > 1 ? `×${x.count}` : ""}`).join(" ") || null, muted: true, sortable: false },
+    { key: "ranks", minor: true, label: "Ranked copies", value: (r) => [...r.ranks.filter((x) => x.rank > 0).map((x) => `R${x.rank}${x.count > 1 ? `×${x.count}` : ""}`), r.usedUp ? `+${r.usedUp} ${usedWords(r)}` : ""].filter(Boolean).join(" ") || null, muted: true, sortable: false },
     { key: "price", label: "Price", value: (r) => r.price, align: "right", cell: priceCell },
-    { key: "value", label: "Spares sell for", value: (r) => (tradeWorthy(r) ? worth(r) : null), align: "right", cell: valueCell, title: "Your spare copies at the daily median, counting no more copies than warframe.market sells in a month. Worth selling adds these up for the mods that sell daily" },
+    { key: "value", label: "Spares sell for", value: (r) => (tradeWorthy(r) ? worth(r) : null), align: "right", cell: valueCell, title: "Your spare copies at the daily price, counting no more copies than warframe.market sells in a month. Worth selling adds these up for the mods that sell daily" },
     { key: "priceMax", minor: true, label: "Maxed", value: (r) => r.priceMax, align: "right", cell: maxCell, title: "Price of a max-rank copy" },
-    { key: "trades", label: "Sold/day", value: (r) => (r.tradesPerDay == null ? null : Math.round(r.tradesPerDay * 10) / 10), align: "right", muted: true, title: "How quickly it sells. Common mods at 2–5p rarely move." },
+    { key: "trades", label: "Sold/day", value: (r) => soldPerDay(r.tradesPerDay), sortValue: (r) => (r.tradesPerDay == null ? null : Math.round(r.tradesPerDay * 10) / 10), align: "right", muted: true, title: "How quickly it sells: how many sold a day on warframe.market lately, <0.1 less than once in ten days, blank hasn't sold lately. Common mods at 2–5p rarely move." },
     { key: "list", label: "", value: () => null, cell: listCell, sortable: false, align: "right" },
   ];
 </script>
@@ -150,14 +167,14 @@
     {#snippet art()}{@render modCard(r, 104)}{/snippet}
     <div class="have" data-card={r.keptFor ? "liches" : undefined}><b class="mark qty">×{r.total}</b>{#if r.extras}<span class="dim small" title={r.keptFor ?? "Beyond your best copy and one to give away"}>{r.extras} spare</span>{:else if r.keptFor}<span class="dim small" title={r.keptFor}>kept, for liches</span>{/if}</div>
     <!-- Always there, empty when every copy is unranked, so cards side by side line up. -->
-    <div class="ranks">{#each r.ranks.filter((x) => x.rank > 0) as x (x.rank)}<span class="rk">R{x.rank}{x.count > 1 ? ` ×${x.count}` : ""}</span>{/each}</div>
+    <div class="ranks">{#each r.ranks.filter((x) => x.rank > 0) as x (x.rank)}<span class="rk">R{x.rank}{x.count > 1 ? ` ×${x.count}` : ""}</span>{/each}{#if r.usedUp}<span class="rk" title={usedNote(r)}>+{r.usedUp} {usedWords(r)}</span>{/if}</div>
     <div class="prices">
       <span><span class="register">Each</span><P v={r.price} dim /></span>
       {#if r.extras}{#if worth(r) != null && !tradeWorthy(r)}<span class="dim small" title="Not worth a trade under {minPlat}p (set on Prime parts): {Math.round(each(r)! * 10) / 10}p a copy, {Math.min(r.extras, 6)} in one trade at most"><span class="register">Spares</span> under {minPlat}p a trade</span>{:else}<span title="No more copies than the market takes in a month"><span class="register">Spares</span><P v={worth(r)} /></span>{/if}{/if}
     </div>
     {#snippet foot()}
       <span class="rar rar-{r.rarity}">{r.rarity}</span>
-      {#if !r.tradable}<span class="tag flush">untradable</span>{:else if r.tradesPerDay != null}<span class="dim small" title="How many times a day it trades on warframe.market">{Math.round(r.tradesPerDay * 10) / 10} sold/day</span>{/if}
+      {#if !r.tradable}<span class="tag flush">untradable</span>{:else if r.tradesPerDay != null}<span class="dim small" title="How many times a day it trades on warframe.market">{soldPerDay(r.tradesPerDay)} sold/day</span>{/if}
       <span class="grow"></span>
       {@render listCell(r, true)}
     {/snippet}
@@ -167,28 +184,31 @@
 {#snippet detail(r: ModRow)}
   <UpgradeDetail {model} name={r.name} unique={r.unique} ranks={r.ranks} tradable={r.tradable}>
     {#if r.keptFor}<p class="small dim">{r.keptFor}.</p>{/if}
-    {#if r.extras > 0}<p class="small dim">{r.extras} spare, beyond your best copy and one to give away{#if r.tradable}&nbsp;· <ListButton {model} name={r.name} req={listReq(r)} label="Sell spares" />{/if}</p>{/if}
+    {#if r.usedUp}<p class="small dim">{r.usedUp} more {usedWords(r)}, not counted in the {r.total}. {usedNote(r)}.</p>{/if}
+    {#if r.extras > 0}<p class="small dim">{spareBeyond(r)}{#if r.tradable}&nbsp;· <ListButton {model} name={r.name} req={listReq(r)} label="Sell spares" />{/if}</p>{/if}
   </UpgradeDetail>
 {/snippet}
 
 <div class="page"><div class="page-inner">
   <PageHead help={{ band: "mods.band", hero: "mods.showcase" }} title="Mods" brief="Spare mod copies to sell." blurb="Mods you have spare copies of. Your best copy and one to give away are always kept.">
     {#snippet hero()}
-      <Showcase items={exhibits} caption={shelf.mode === "held" ? "Nothing worth selling: your dearest mods" : "Your most valuable spare mods"} note={shelf.mode === "held" ? "Each, at the daily median · click one for its details" : "By Worth selling · click one for its details"} empty="No mods read yet: press Sync while Warframe is running, and your spares go on display here." />
+      <Showcase items={exhibits} caption={shelf.mode === "held" ? "Nothing worth selling: your dearest mods" : "Your most valuable spare mods"} note={shelf.mode === "held" ? "Each, at the daily price · click one for its details" : "By Worth selling · click one for its details"} empty={emptyText("No mods read yet: press Sync while Warframe is running, and your spares go on display here.", offFull)} {why} />
     {/snippet}
     {#snippet band()}
-      <Stat label="Spare copies" note={tradeDays != null && tradeDays > 1 ? `Beyond your best copy and one to give away · ${tradeDays} days of trades to sell them all` : "Beyond your best copy and one to give away"} title={tradeDays != null ? `Beyond your best copy and one to give away. Trades a day are your Mastery Rank (${masteryRank}), up to 6 items each: selling every spare copy would take ${tradeDays} days of trading, at best` : null}><Count value={extras} /></Stat>
-      <Stat label="Worth selling" tone="dim" note={`Mods that sell daily, no more of each than the market sells in a month; only what's worth ${minPlat}p a trade`} title={`Worth selling: the spare copies of tradable mods that sell at least daily (as Sell spares lists them), at the daily median, no more of each than the market sells in a month, and only what's worth ${minPlat}p a trade. The filters don't change it. Counted the same way on Prime parts, Arcanes and Home; Inventory's Spare value adds slow sellers and small change`}><PTick v={value} /></Stat>
+      <Stat label="Spare copies" note={tradeDays != null && tradeDays > 1 ? `Beyond your best copy and one to give away · ${tradeDays} days of trades to sell them all` : "Beyond your best copy and one to give away"} title={tradeDays != null ? `Beyond your best copy and one to give away, of the mods you can trade. The filters don't change it. Trades a day are your Mastery Rank (${masteryRank}), up to 6 items each: selling every spare copy would take ${tradeDays} days of trading, at best` : null}><Count value={extras} /></Stat>
+      <Stat label="Worth selling" tone="dim" note={`Mods that sell daily, no more of each than the market sells in a month; only what's worth ${minPlat}p a trade`} title={`Worth selling: the spare copies of tradable mods that sell at least daily (as Sell spares lists them), at the daily price (what things sold for, or what sellers ask when few sold), no more of each than the market sells in a month, and only what's worth ${minPlat}p a trade. The filters don't change it. Counted the same way on Prime parts, Arcanes and Home; Inventory's Spare value adds slow sellers and small change`}><PTick v={value} /></Stat>
     {/snippet}
   </PageHead>
 
+
+  <p class="dim small floor">Worth selling counts a trade of {minPlat}p or more (set under Your rates on Prime parts). Sell spares lists only what is at or over its own minimum, Never under: if that is higher, a mod in between is counted here and not listed there; if it is lower, nothing is left out that way.</p>
   {#snippet filters()}
   <input type="search" aria-label="Filter mods by name" title="Shows only what matches what you type" placeholder="Filter mods…" bind:value={query} />
   <select bind:value={rarity} aria-label="Rarity" title="Only one rarity">
     <option value="all">All rarities</option>
     {#each ["Common", "Uncommon", "Rare", "Legendary"] as x (x)}<option value={x}>{x}</option>{/each}
   </select>
-  <Chip bind:on={dupesOnly} label="Spare only" title="Three or more copies: more than your own and one to give away" />
+  <Chip bind:on={dupesOnly} label="Spare only" title="Only mods with copies beyond what is kept: your best and one to give away, five of each Requiem or Antivirus mod while a lich weapon is left to master, and copies installed in a build count as kept" />
   <Fold on={keepsTo.join(", ")} active={(tradableOnly ? 0 : 1) + (sellingOnly ? 0 : 1)} reset={() => { tradableOnly = true; sellingOnly = true; }}>
     <Chip bind:on={tradableOnly} label="Tradable" title="Only mods you can sell or trade (not Flawed ones, and the like)" />
     <Chip bind:on={sellingOnly} label="Sold daily" title="Only mods that sell at least once a day on warframe.market" />
@@ -196,11 +216,12 @@
   <HelpMark part="mods.filters" />
   {/snippet}
 
-  <Browse {filters} id="mods" bind:opened {rows} {columns} key={(r) => r.unique} bind:sort {detail} {card} title={(r) => r.name} min="18rem" clear={filtered ? clear : null} empty={foldHidden ? "No spare copies of tradable mods that sell daily." : "No spare mod copies: your best copy and one to give away are kept."} />
+  <Browse {filters} id="mods" heading="Mods" bind:opened {rows} {columns} key={(r) => r.unique} bind:sort {detail} {card} title={(r) => r.name} min="18rem" clear={filtered ? clear : null} empty={why ? SEE_ABOVE : foldHidden ? "No spare copies of tradable mods that sell daily." : "No spare mod copies: your best copy and one to give away are kept."} />
   {#if foldHidden}<p class="dim small more">{foldHidden.toLocaleString("en")} more {foldHidden === 1 ? "mod isn't" : "mods aren't"} {keepsTo.join(" or ")} (More filters). <button class="link" onclick={() => { tradableOnly = false; sellingOnly = false; }}>Show them</button></p>{/if}
 </div></div>
 
 <style>
+  .floor { margin: .4rem 0 .6rem; }
   .flush { margin-left: 0; }
   .have { display: flex; align-items: baseline; gap: .5rem; }
   .qty { font-size: 1.45rem; }

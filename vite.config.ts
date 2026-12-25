@@ -32,6 +32,7 @@ function dropDevData(): Plugin {
 /**
  * Times in a demo file, moved by `shift` ms: Unix seconds and milliseconds of these years, ISO
  * times, and the price date ("2026-11-04"). The files are written as of demo/meta.json's `now`.
+ * ISO times before 2000 are the 1999 Calendar's own dates in the world state: kept as they are.
  */
 function shiftTimes(v: unknown, shift: number, key = ""): unknown {
   if (typeof v === "number") {
@@ -40,13 +41,28 @@ function shiftTimes(v: unknown, shift: number, key = ""): unknown {
     return v;
   }
   if (typeof v === "string") {
-    if (/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?Z$/.test(v)) return new Date(Date.parse(v) + shift).toISOString();
+    if (/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?Z$/.test(v) && v >= "2000") return new Date(Date.parse(v) + shift).toISOString();
     if (key === "dump_date" && /^\d{4}-\d\d-\d\d$/.test(v)) return new Date(Date.parse(v) + Math.round(shift / 86_400_000) * 86_400_000).toISOString().slice(0, 10);
     return v;
   }
   if (Array.isArray(v)) return v.map((x) => shiftTimes(x, shift));
   if (v && typeof v === "object") return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, shiftTimes(x, shift, k)]));
   return v;
+}
+
+/** The request header a help shot (scripts/help-shots.mjs) sends: the one moment, in Unix ms, its window's files are written as of. */
+const DEMO_NOW = "x-myorbiter-demo-now";
+
+/**
+ * How far a demo file's times move, in ms. Whole minutes: a file reads the same for a minute, so
+ * the reward screen is new once a minute rather than on every poll. A request that names its
+ * moment (DEMO_NOW) gets exactly that moment, on every request that names it, wherever the clock
+ * has got to: a help shot that runs across a minute sees one reward screen, not the same reward
+ * told again, and the screen is as old in its picture whatever second the shot started at.
+ */
+function demoShift(named: string | string[] | undefined, written: number): number {
+  if (typeof named === "string" && /^\d{13}$/.test(named)) return Number(named) - written;
+  return Math.floor((Date.now() - written) / 60_000) * 60_000;
 }
 
 /**
@@ -76,9 +92,7 @@ function demoData(): Plugin {
           res.end();
           return;
         }
-        // Whole minutes: a file reads the same for a minute, so the reward screen is new once a
-        // minute rather than on every poll.
-        const shift = Math.floor((Date.now() - meta.now) / 60_000) * 60_000;
+        const shift = demoShift(req.headers[DEMO_NOW], meta.now);
         const st = statSync(file);
         res.setHeader("Content-Type", "application/json");
         res.setHeader("Cache-Control", "no-store");
@@ -93,7 +107,12 @@ function demoData(): Plugin {
 // Tauri expects a fixed port; 1421 so it never clashes with another Tauri app on the default 1420.
 export default defineConfig({
   plugins: [svelte(), dropDevData(), demoData()],
-  define: { __MYORBITER_BUILD__: JSON.stringify(buildStamp()) },
+  define: {
+    __MYORBITER_BUILD__: JSON.stringify(buildStamp()),
+    // The demo dev server (npm run dev:demo): the page reads the world state from demo/ and asks no
+    // service for it. False in `npm run dev` and in the app's builds (Tauri never reads it: backend.ts).
+    __MYORBITER_DEMO__: JSON.stringify(process.env.MYORBITER_DEMO === "1"),
+  },
   clearScreen: false,
   server: { port: 1421, strictPort: true, watch: { ignored: ["**/src-tauri/**", "**/target/**", "**/tennoscope/**"] } },
 });
