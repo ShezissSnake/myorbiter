@@ -20,7 +20,7 @@
   import { openable } from "../../core/links";
   import { info } from "../../hover.svelte";
   import { pop, reveal } from "../../motion";
-  import ModGrid, { HAVE_MARK } from "./ModGrid.svelte";
+  import ModGrid, { HAVE_MARK, haveWord } from "./ModGrid.svelte";
   import SellerWhisper from "./SellerWhisper.svelte";
   import P from "../P.svelte";
   import Icon from "../Icon.svelte";
@@ -126,7 +126,7 @@
 
 {#snippet line(l: MissingLine)}
   <li class="ln {l.have}" class:long={l.kind !== "mod" && l.kind !== "arcane"}>
-    <span class="mk" title={HAVE_MARK[l.have].word}>{HAVE_MARK[l.have].mark}</span>
+    <span class="mk" title={haveWord(l)}>{HAVE_MARK[l.have].mark}</span>
     <span class="what">
       {#if l.kind === "mod" || l.kind === "arcane"}<b class="nm" use:info={{ name: l.name, unique: l.path ?? null }}>{lineName(l)}</b>
       {:else}<b class="nm plain">{#if ICON[l.kind]}<GameIcon name={ICON[l.kind] as "foundry"} size={13} />{/if}{l.name}</b>{/if}
