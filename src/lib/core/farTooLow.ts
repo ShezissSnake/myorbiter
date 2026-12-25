@@ -78,7 +78,7 @@ export function usualWords(u: Usual, m: Model, it: Pick<MarketItem, "name" | "ta
     case "old":
       return { word: relic ? "sold price out of date" : "daily price out of date", title: `The last price MyOrbiter has is more than two days old, ${unmarked}` };
     case "none":
-      return { word: relic ? "no sold price" : "no daily price", title: `No ${relic ? "sold" : "daily"} price for it${relic ? "" : " at this rank or of this kind"}: what it usually goes for isn't known, ${unmarked}` };
+      return { word: relic ? "no sold price" : "no daily price", title: `No ${relic ? "sold" : "daily"} price for it${relic ? "" : " at this rank or of this kind"}, ${unmarked}` };
   }
 }
 

@@ -29,7 +29,7 @@ const ORDERS: Walkthrough = {
       title: "The day at a glance",
       lines: [
         "Listings: yours, hidden too, of warframe.market's 100, less your buy orders.",
-        "Undercut: a cheaper seller at last check. Too low: far under usual and cheapest prices.",
+        "Undercut: a cheaper seller at last check. Too low: far under daily and cheapest prices.",
         "Trades left (PC, rank read): Mastery Rank, none at 0 or 1; resets 00:00 UTC.",
         "Your status: what buyers see. Invisible hides your listings; Offline shows you as offline.",
       ],

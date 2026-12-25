@@ -1041,7 +1041,7 @@
           <p class="note">of the {against.length} checked · {fmt(checkedAt)}</p>
           {#if tooLow.size}
             <!-- The other way round: priced so low that a sale loses platinum. Something to look at, so it shows whatever Details is set to. -->
-            <p class="note low" title="Far too low: {tooLow.size} of your shown listings {tooLow.size === 1 ? 'asks' : 'ask'} under {Math.round(FAR_TOO_LOW_SHARE * 100)}% of both the item's usual price and the cheapest other seller online or in game, and at least {FAR_TOO_LOW_PLAT}p less than each. Marked in the list; the mark changes no price">! {tooLow.size} priced far too low: marked below</p>
+            <p class="note low" title="Far too low: {tooLow.size} of your shown listings {tooLow.size === 1 ? 'asks' : 'ask'} under {Math.round(FAR_TOO_LOW_SHARE * 100)}% of both the item's daily price (a relic's: what it sold for lately) and the cheapest other seller online or in game, and at least {FAR_TOO_LOW_PLAT}p less than each. Marked in the list; the mark changes no price">! {tooLow.size} priced far too low: marked below</p>
           {/if}
         {:else}
           <div class="fv"><span class="mark fig none">–</span></div>
