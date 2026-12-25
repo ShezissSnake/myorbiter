@@ -124,6 +124,7 @@ export interface PriceFile {
   prices?: Record<string, number | null>;
   max_rank_prices?: Record<string, number | null>;
   carried_relic_prices?: Record<string, [number, string]>;
+  /** By item: sales a day, how many files that average covers (not days sold), the last file that saw a sale. */
   trade_rate?: Record<string, [number, number, string]>;
   dump_date?: string;
 }

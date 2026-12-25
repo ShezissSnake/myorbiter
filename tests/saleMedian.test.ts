@@ -150,9 +150,9 @@ test("the 30-day figure leaves out sales with no median, and counts them", () =>
 
 test("why a sale has no median is said truly", () => {
   assert.match(noMedianWhy(m, index, sale("Axi A1 Relic", null, 20)), /refinement wasn't logged/);
-  assert.match(noMedianWhy(m, index, sale("Axi A1 Relic", null, 20, { subtype: "flawless" })), /No daily median for a flawless one/);
+  assert.match(noMedianWhy(m, index, sale("Axi A1 Relic", null, 20, { subtype: "flawless" })), /No daily price for a flawless one/);
   assert.match(noMedianWhy(m, index, sale("Condition Overload", 3, 12)), /Rank 3 of 5.*unranked and maxed/);
-  assert.match(noMedianWhy(m, index, sale("Nothing Known", null, 12)), /No daily median known/);
+  assert.match(noMedianWhy(m, index, sale("Nothing Known", null, 12)), /No daily price known/);
   assert.match(noMedianWhy(m, index, sale("Condition Overload", 5, 58, { median: 60 })), /older version.*unranked/);
 });
 

@@ -197,15 +197,15 @@ test("Sales' Delete question says warframe.market keeps its change", () => {
 // "Market" is Orders' word for the second-cheapest seller now; Sales compares with the daily
 // median when the thing sold, and names it.
 
-test("Sales names the median, never \"Vs market\"", () => {
+test("Sales names the daily price, never \"Vs market\"", () => {
   const sales = src("src/lib/tabs/Sales.svelte");
   assert.doesNotMatch(sales, /Vs market/);
-  assert.match(sales, /<Stat label="Vs median, 30 days"/);
-  assert.match(sales, />Vs median<\/th>/);
-  assert.match(sales, /title="[^"]*daily median[^"]*not Orders' Market price[^"]*">Vs median<\/th>/);
+  assert.match(sales, /<Stat label="Vs daily price, 30 days"/);
+  assert.match(sales, />Vs daily price<\/th>/);
+  assert.match(sales, /title="[^"]*daily price[^"]*not Orders' Market price[^"]*">Vs daily price<\/th>/);
   const help = src("src/lib/help/trade.ts");
   assert.doesNotMatch(help, /against the market price that day/);
-  assert.match(help, /Lists each sale against the daily median when it sold/);
+  assert.match(help, /Lists each sale against the daily price when it sold/);
   const guide = src("src/lib/tabs/Guide.svelte");
   assert.doesNotMatch(guide, /each sale against the market/);
 });

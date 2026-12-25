@@ -148,7 +148,7 @@
     { key: "effort", label: "Effort", value: (r) => r.acq.difficulty, sortValue: effortOrder, cell: effortCell, defaultDesc: false, title: "How hard it is to get: 0 you have it, 1 buy and build … 5 Liches and the like" },
     { key: "points", label: "Mastery", value: (r) => r.points, align: "right", cell: pointsCell, title: "Mastery points at max rank" },
     { key: "how", label: "How to get it", value: (r) => r.acq.how, cell: howCell, sortable: false },
-    { key: "buy", spare: true, label: "Buy parts", value: (r) => r.buyFor, align: "right", cell: buyCell, title: "Primes: what the parts you're missing cost on warframe.market (daily median)" },
+    { key: "buy", spare: true, label: "Buy parts", value: (r) => r.buyFor, align: "right", cell: buyCell, title: "Primes: what the parts you're missing cost on warframe.market, at the daily price (what things sold for, or what sellers ask when few sold)" },
     { key: "parts", minor: true, label: "Parts", value: (r) => (r.status === "level" || !r.partsTotal ? null : `${r.partsOwned}/${r.partsTotal}`), sortValue: (r) => (r.partsTotal ? r.partsOwned / r.partsTotal : null), align: "right" },
     { key: "category", minor: true, label: "Type", value: (r) => r.category, muted: true, defaultDesc: false, cell: kindCell },
     { key: "star", label: "", value: () => null, cell: starCell, sortable: false, align: "right" },

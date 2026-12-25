@@ -35,7 +35,7 @@ const INVENTORY: Walkthrough = {
     {
       title: "What your inventory is worth",
       lines: [
-        "Spare value: copies beyond what you keep, at the daily median, capped at a month's sales.",
+        "Spare value: copies beyond what you keep, at the daily price, capped at a month's sales.",
         "Spare copies: every copy beyond what you keep, of how many items.",
         "Sell daily: items you have spares of that trade at least once a day.",
         "The filters below narrow all three: they add up the rows shown.",
@@ -54,7 +54,7 @@ const INVENTORY: Walkthrough = {
       title: "Your most valuable spares",
       lines: [
         "Up to five items, by their share of Spare value; pick a kind to change them.",
-        "Nothing spare: the dearest things you hold, at the daily median.",
+        "Nothing spare: the dearest things you hold, at the daily price.",
         "Click one for its details.",
       ],
       shot: {
@@ -87,7 +87,7 @@ const INVENTORY: Walkthrough = {
       lines: [
         "Sort: it starts on Spare sells for, highest first.",
         "×: how many you hold, and how many of them are spare.",
-        "Each: one copy at the daily median. Spares: the spare copies' share of Spare value.",
+        "Each: one copy at the daily price. Spares: the spare copies' share of Spare value.",
         "Sell opens the sell form for the spare copies; a padlock: every copy is kept.",
       ],
       shot: {
@@ -127,7 +127,7 @@ const PARTS: Walkthrough = {
   guide: guideOf("parts"),
   does: [
     { text: "Shows each prime part's best use, from keeping to ducats", icon: "ducats" },
-    { text: "Shows what a part sells for and its ducat value", icon: "platinum" },
+    { text: "Shows a part's daily price and its ducat value", icon: "platinum" },
     { text: "Shows your ducats, and when Baro comes or leaves", icon: "baro" },
     { text: "Lists the parts with the most ducats per platinum", icon: "ducats" },
   ],
@@ -136,7 +136,7 @@ const PARTS: Walkthrough = {
       title: "What your spare parts are worth",
       lines: [
         "Up to five parts worth most in Worth selling, each on the item it builds.",
-        "Worth selling: loose spares best sold for plat, daily median, capped at a month's sales.",
+        "Worth selling: loose spares best sold for plat, daily price, capped at a month's sales.",
         "Spares for ducats: the ducats your spares would bring.",
         "Ducats held, and when Baro Ki'Teer comes or leaves.",
       ],
@@ -171,7 +171,7 @@ const PARTS: Walkthrough = {
       title: "Each part's best use",
       lines: [
         "Best as: Keep, Save for set, Sell as set, Sell, or Ducats.",
-        "Its price, the daily median, and its ducat value.",
+        "Its daily price, and its ducat value.",
         "Sell opens the sell form for your spare copies; Sell set, for its complete sets.",
         "Your rates: what a ducat is worth to you, the smallest sale worth a trade.",
       ],
@@ -189,7 +189,7 @@ const PARTS: Walkthrough = {
     {
       title: "One part's details",
       lines: [
-        "Price is the daily median; Got (30d): copies you got in 30 days, trades left out.",
+        "Price is the daily price; Got (30d): copies you got in 30 days, trades left out.",
         "Sell (or Sell set); Or list … loose: the sell form for copies outside whole sets.",
         "Under the figures: why copies are kept, its price history and the relics that drop it.",
       ],
@@ -206,7 +206,7 @@ const PARTS: Walkthrough = {
     {
       title: "Ducats for less",
       lines: [
-        "Per plat: ducats each platinum buys at the daily median; gold at your rate or better.",
+        "Per plat: ducats each platinum buys at the daily price; gold at your rate or better.",
         "Buy order opens the buy form for five; sellers whisper you once it's posted.",
         "Parts that sell at least daily, most ducats per platinum first, twelve at most.",
       ],
@@ -243,7 +243,7 @@ const SETS: Walkthrough = {
       lines: [
         "Up to five sets worth most: how many you can sell × the set price.",
         "Sets to sell: complete sets you can sell, and how many are kept back to build.",
-        "At set price: those sets at warframe.market's daily median.",
+        "At set price: those sets at warframe.market's daily price.",
         "The figures follow the view below: Almost complete and Saving up have their own.",
       ],
       shot: {
@@ -259,7 +259,7 @@ const SETS: Walkthrough = {
     {
       title: "Three views of your sets",
       lines: [
-        "Sets you can sell: complete sets, and what each sells for.",
+        "Sets you can sell: complete sets, and each one's daily price.",
         "Almost complete: one or two parts short, what they cost, and what finishing earns.",
         "Saving up: sets your loose parts wait for, worth more whole.",
         "Keep one to build: holds back sets of what you haven't built or mastered yet.",
@@ -278,7 +278,7 @@ const SETS: Walkthrough = {
     {
       title: "Each set, card by card",
       lines: [
-        "A set's price: warframe.market's daily median.",
+        "A set's price: warframe.market's daily price.",
         "How many to sell, and how many are kept to build.",
         "Sell opens the sell form for the sets you can sell.",
         "Click a card for the set's own details: what it's built from, and its prices.",
@@ -369,7 +369,7 @@ const MODS: Walkthrough = {
       title: "Each mod, card by card",
       lines: [
         "×: copies you hold, and how many are spare.",
-        "Each: an unranked copy's daily median. Spares: the spare copies, capped at a month's sales.",
+        "Each: an unranked copy's daily price. Spares: the spare copies, capped at a month's sales.",
         "Sell opens the sell form for your spare copies of the lowest rank.",
         "“under 5p a trade”: under your smallest sale worth a trade; left out of Worth selling.",
       ],
@@ -386,7 +386,7 @@ const MODS: Walkthrough = {
     {
       title: "One mod's details",
       lines: [
-        "Unranked and Maxed: what a copy sells for, at the daily median.",
+        "Unranked and Maxed: a copy's daily price.",
         "Your copies by rank, the Endo to max your best, and where it drops.",
         "How many are spare; Sell spares opens the sell form for the lowest-ranked ones.",
       ],

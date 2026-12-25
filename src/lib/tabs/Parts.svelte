@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { dailyPriceTitle } from "../core/dailyPrice";
   import HelpMark from "../ui/HelpMark.svelte";
   import { links, openUrl } from "../links.svelte";
   import Opening from "../ui/Opening.svelte";
@@ -141,10 +142,10 @@
   const verdict = (r: PartRow): BestAs => bestAs(r, advice, model.hasPrices);
   const VERDICT_TITLE: Record<BestAs, string> = {
     Keep: "You need these to build and master the item",
-    Save: "Waiting for its set: the set sells for more than its parts one by one, and you can still get the parts it's missing",
+    Save: "Waiting for its set: the set's daily price is more than its parts come to one by one, and you can still get the parts it's missing",
     Set: "Part of a complete set you can sell: sell the set",
     Sell: "Sells for more than its ducats are worth to you, and the sale is worth a trade",
-    Ducats: "Better sold for ducats at a Ducat Kiosk: they are worth as much to you as it sells for, a sale is under what a trade is worth, or it sells slowly and the ducats come close",
+    Ducats: "Better sold for ducats at a Ducat Kiosk: they are worth as much to you as its daily price, a sale is under what a trade is worth, or it sells slowly and the ducats come close",
     Unknown: "Its price isn't known, so there's no saying yet whether to sell it or trade it in for ducats",
   };
   const LABEL: Record<BestAs, string> = { Keep: "Keep", Save: "Save for set", Set: "Sell as set", Sell: "Sell", Ducats: "Ducats", Unknown: "Price not known" };
@@ -214,7 +215,7 @@
   {@const src = partRelics(model, r.name)}
   <div class="figs">
     <span title="Copies you hold"><span class="register">Held</span><b class="mark">{r.quantity}</b></span>
-    <span title="Daily median on warframe.market"><span class="register">Price</span><P v={r.price} /></span>
+    <span title={dailyPriceTitle(model, r.name)}><span class="register">Price</span><P v={r.price} /></span>
     <span title="What a Ducat Kiosk gives for one"><span class="register">Ducats</span><P v={r.ducats} d /></span>
     <span title="Copies that turned up in your inventory in the last 30 days, from relics or anything else; trades left out"><span class="register">Got (30d)</span><b>{drops.recent.get(r.name) ?? 0}</b></span>
     {#if r.tradesPerDay != null}<span title="How many sell on warframe.market in a day, on average"><span class="register">Sold/day</span><b>{soldPerDay(r.tradesPerDay)}</b></span>{/if}
@@ -243,10 +244,10 @@
 <div class="page"><div class="page-inner">
   <PageHead help={{ band: "parts.band", hero: "parts.showcase" }} title="Prime parts" brief="Each prime part's best use." blurb="Every prime part you hold and its best use: keep, save for its set, sell, sell as a set, or sell for ducats.">
     {#snippet hero()}
-      <Showcase items={exhibits} caption={shelf.mode === "held" ? "Nothing to sell: your dearest parts" : "Your most valuable parts to sell"} note={shelf.mode === "held" ? "Each, at the daily median · click one for its details" : "By Worth selling · click one for its details"} empty={emptyText("No prime parts yet: they turn up here from your relics once MyOrbiter has read your inventory (press Sync).", offFull)} {why} />
+      <Showcase items={exhibits} caption={shelf.mode === "held" ? "Nothing to sell: your dearest parts" : "Your most valuable parts to sell"} note={shelf.mode === "held" ? "Each, at the daily price · click one for its details" : "By Worth selling · click one for its details"} empty={emptyText("No prime parts yet: they turn up here from your relics once MyOrbiter has read your inventory (press Sync).", offFull)} {why} />
     {/snippet}
     {#snippet band()}
-      <Stat label="Worth selling" note={`${plural(selling.reduce((n, x) => n + x.copies, 0), "part")} · daily median, no more of each than sells in a month`} title="Worth selling: your spare parts best sold for platinum (Best as Sell, and the loose copies of a part marked Set), at the daily median, no more of each than the market sells in a month. Copies that go out inside a whole set are left out (sell the set, on Sets), as are the ones better sold for ducats or not worth a trade. Counted the same way on Mods, Arcanes and Home"><PTick v={model.hasPrices ? asPlat : null} /></Stat>
+      <Stat label="Worth selling" note={`${plural(selling.reduce((n, x) => n + x.copies, 0), "part")} · daily price, no more of each than sells in a month`} title="Worth selling: your spare parts best sold for platinum (Best as Sell, and the loose copies of a part marked Set), at the daily price (what things sold for, or what sellers ask when few sold), no more of each than the market sells in a month. Copies that go out inside a whole set are left out (sell the set, on Sets), as are the ones better sold for ducats or not worth a trade. Counted the same way on Mods, Arcanes and Home"><PTick v={model.hasPrices ? asPlat : null} /></Stat>
       <Stat label="Spares for ducats" tone="gold" note={!model.hasPrices ? "No prices yet to tell which" : `${plural(toBaro.reduce((n, x) => n + x.copies, 0), "part")}, better traded in${unpriced ? ` · ${unpriced} more with no known price` : ""}`}><PTick v={model.hasPrices ? asDucats : null} d /></Stat>
       <Stat keep label="Ducats held" tone="gold" note={baro ? (baroHere ? `Baro is here · leaves in ${until(baro.expiry)}` : `Baro arrives in ${until(baro.activation)}`) : "Baro's schedule unavailable"}><PTick v={heldDucats} d /></Stat>
     {/snippet}
@@ -257,7 +258,7 @@
   <!-- The filter box, what each part is best as, spares: what most visits need. The rest folds. -->
   {#snippet filters()}
     <input type="search" aria-label="Filter prime parts by name" title="Shows only what matches what you type" placeholder="Filter parts…" bind:value={query} />
-    <Seg label="Best as" bind:value={best} options={[{ v: "all", label: "All", title: "Whatever is best for each part" }, { v: "Sell", label: "Sell", title: "Worth more sold on its own" }, { v: "Set", label: "Set", title: "Worth more sold in a complete set" }, { v: "Ducats", label: "Ducats", title: "Better sold for ducats, at your ducat rate" }, { v: "Save", label: "Save", title: "Waiting for its set, which sells for more than its parts and whose missing parts you can still get (Sell spares)" }, { v: "Keep", label: "Keep", title: "You need it to build something you haven't mastered" }]} />
+    <Seg label="Best as" bind:value={best} options={[{ v: "all", label: "All", title: "Whatever is best for each part" }, { v: "Sell", label: "Sell", title: "Worth more sold on its own" }, { v: "Set", label: "Set", title: "Worth more sold in a complete set" }, { v: "Ducats", label: "Ducats", title: "Better sold for ducats, at your ducat rate" }, { v: "Save", label: "Save", title: "Waiting for its set, whose daily price is more than its parts come to and whose missing parts you can still get (Sell spares)" }, { v: "Keep", label: "Keep", title: "You need it to build something you haven't mastered" }]} />
     {#if spareMatters}<Chip bind:on={spareOnly} label="Spare only" title="Leave out the copies you need to build something you haven't mastered and the ones saved for a set" />{/if}
     <Fold on={[parent === "mastered" ? "mastered items" : parent === "unmastered" ? "not mastered" : "", avail === "resurgence" ? "Varzia's" : avail !== "all" ? avail : ""].filter(Boolean).join(", ")} active={(parent !== "mastered" ? 1 : 0) + (avail !== "all" ? 1 : 0)} reset={() => { parent = "mastered"; avail = "all"; }}>
       <Seg
@@ -283,7 +284,7 @@
         </select>
         {#if advice.baroRate && advice.baroRate.rate !== advice.platPerDucat}
           {@const b = advice.baroRate}
-          <button class="baro" title="On Baro's visit of {new Date(b.visit).toLocaleDateString(undefined, { day: 'numeric', month: 'short' })}, the best he had that sells daily was {b.item}: {b.ducats} ducats for something that sells for {b.price}p. Click to use {b.rate}p a ducat." onclick={() => (advice.platPerDucat = b.rate)}><GameIcon name="ducats" size={13} />Baro: {b.rate}p</button>
+          <button class="baro" title="On Baro's visit of {new Date(b.visit).toLocaleDateString(undefined, { day: 'numeric', month: 'short' })}, the best he had that sells daily was {b.item}: {b.ducats} ducats for something with a daily price of {b.price}p. Click to use {b.rate}p a ducat." onclick={() => (advice.platPerDucat = b.rate)}><GameIcon name="ducats" size={13} />Baro: {b.rate}p</button>
         {/if}
         <select bind:value={advice.minPlat} aria-label="Smallest sale worth a trade" title="Judged on the whole trade: up to 6 copies go in one, so five barrels at 3p are a 15p trade">
           {#each [0, 3, 5, 8, 10, 15] as n (n)}<option value={n}>{n ? `Not worth a trade under ${n}p a trade` : "Any price is worth a trade"}</option>{/each}
@@ -296,10 +297,10 @@
   <section class="dbuy" id="ducat-buys">
     <header>
       <div class="hmark"><h2 class="register lead">Ducats for less</h2><HelpMark part="parts.ducats-for-less" /></div>
-      <span class="dim small" title="Gold is judged against your exact rate, not the rounded figures shown">{baro ? (baroHere ? `Baro is here: leaves in ${until(baro.expiry)}` : `Baro arrives in ${until(baro.activation)}`) : ""}{baro ? " · " : ""}parts that sell daily, most ducats per platinum at the daily median. Gold: at or above your rate, about {Math.round(10 / advice.platPerDucat) / 10} ducats a platinum.</span>
+      <span class="dim small" title="Gold is judged against your exact rate, not the rounded figures shown">{baro ? (baroHere ? `Baro is here: leaves in ${until(baro.expiry)}` : `Baro arrives in ${until(baro.activation)}`) : ""}{baro ? " · " : ""}parts that sell daily, most ducats per platinum at the daily price. Gold: at or above your rate, about {Math.round(10 / advice.platPerDucat) / 10} ducats a platinum.</span>
     </header>
     <table class="dt">
-      <thead><tr><th>Part</th><th class="r">Ducats</th><th class="r">Price</th><th class="r" title="Ducats per platinum at the daily median">Per plat</th><th class="r" title="How many sell a day on warframe.market">Sold/day</th><th></th></tr></thead>
+      <thead><tr><th>Part</th><th class="r">Ducats</th><th class="r">Price</th><th class="r" title="Ducats per platinum at the daily price">Per plat</th><th class="r" title="How many sell a day on warframe.market">Sold/day</th><th></th></tr></thead>
       <tbody>
         {#each buys as b (b.name)}
           <tr>

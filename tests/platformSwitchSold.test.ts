@@ -5,14 +5,17 @@
 // from the page's own source and mounted in a small component; the store and the row's work are the
 // real ones. The stand-in warframe.market keeps each platform's listings apart, and refuses a Sold
 // of a listing the platform named doesn't have. Nothing reaches the network.
+// The same part, while an update downloads: a Sold that fails then is kept for the next start until
+// its row moves on from it.
 import "./support/dom";
 import { flush } from "./support/runes";
 import { registerHooks } from "node:module";
 import { test, beforeEach, afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { market, defaultMarketSettings, type MarketSettings, type Platform, type Sale } from "../src/lib/backend";
+import { beforeUpdating, leaving, market, defaultMarketSettings, stayed, type MarketSettings, type Platform, type Sale } from "../src/lib/backend";
 import type { MyOrder } from "../src/lib/core/market";
+import { soldToTell } from "../src/lib/core/soldOut";
 import type { RowWork } from "../src/lib/rowWork.svelte";
 import type { SoldWaits } from "../src/lib/soldWait.svelte";
 import { clientComponentHooks } from "./support/client-component-hooks";
@@ -33,11 +36,11 @@ const harness = `<script module lang="ts">
 <script lang="ts">
   import { onDestroy, untrack } from "svelte";
   import { SvelteSet } from "svelte/reactivity";
-  import { leaving, whenStaying, type Sale, type MarketSettings } from "${src("backend")}";
+  import { whenStaying, windowGoing, type Sale, type MarketSettings } from "${src("backend")}";
   import type { MyOrder } from "${src("core/market")}";
   import { mkt } from "${src("marketStore.svelte")}";
   import { copiesLeftToSend, markTradeSale, readAnswers, soldAfterUnmarked, soldChecked, soldQuestion, tradesMarked, type SoldListing } from "${src("core/soldMarks")}";
-  import { soldAnswered, soldFailure, soldStayed, soldWaitOver, withSoldOut, withSoldWaiting } from "${src("core/soldOut")}";
+  import { soldAnswered, soldFailure, soldSettled, soldStayed, soldWaitOver, withSoldOut, withSoldWaiting } from "${src("core/soldOut")}";
   import { SoldWaits, sendRecorded } from "${src("soldWait.svelte")}";
   import { RowWork, soldOnRow, type RowWords } from "${src("rowWork.svelte")}";
   import { errorText } from "${src("core/errorText")}";
@@ -150,6 +153,7 @@ beforeEach(async () => {
   flush();
 });
 afterEach(() => {
+  stayed();
   if (shown) unmount(shown);
   shown = null;
   Object.assign(market, real);
@@ -350,4 +354,84 @@ test("a sculpture's Sold is logged with whether it had stars in", async () => {
   // Nothing else has them.
   mkt.items = [{ ...mkt.items[0], name: "Example Item", tags: [] }];
   assert.equal(await sold({}), undefined);
+});
+
+/** What the next start would tell, by its answer and copies. */
+const kept = () => (orders.settings.soldOut ?? []).map((r) => [r.answer, r.quantity]);
+/** Update and restart clicked, its first step over: the update downloads (updates.svelte.ts › install). */
+async function downloading() {
+  await beforeUpdating();
+  assert.equal(leaving(), false, "the window stays open during the download");
+}
+async function failed(why: string, n: number) {
+  site.fail = [why];
+  orders.recordSale(mkt.orders[0], n);
+  assert.ok(orders.soldWaits.pending.p1, "it waits for its Undo");
+  waitUp();
+  await eventually(() => state("p1") === "failed", "the Sold failed");
+}
+
+test("a Sold that fails while an update downloads is kept until the update stops, and so is its Try again, told once", async () => {
+  await downloading();
+  await failed(REFUSED, 2);
+  assert.deepEqual(kept(), [["refused", 2]]);
+  // Try again, which fails too: one sale, told once, as it last ended.
+  site.fail = [REFUSED];
+  orders.rowWork.retryOf.p1();
+  await eventually(() => site.sent.length === 2 && state("p1") === "failed", "Try again failed");
+  assert.deepEqual(kept(), [["refused", 2]]);
+  assert.equal(soldToTell(orders.settings.soldOut ?? [], orders.settings.soldWaiting ?? []).length, 1);
+  // The update stops: the row shows it.
+  stayed();
+  assert.deepEqual(kept(), []);
+});
+
+test("a Try again sent just before an update, failing while it downloads, is kept for the next start", async () => {
+  await failed(REFUSED, 1);
+  assert.deepEqual(kept(), [], "the window stays: on its row alone");
+  const out = held();
+  const close = market.close;
+  market.close = (async (id: string, n: number, on: Platform) => {
+    await out.p;
+    return close(id, n, on);
+  }) as never;
+  site.fail = [REFUSED];
+  orders.rowWork.retryOf.p1();
+  await downloading();
+  out.go();
+  await eventually(() => state("p1") === "failed" && site.sent.length === 2, "Try again failed");
+  assert.deepEqual(kept(), [["refused", 1]]);
+});
+
+test("a Sold unclear while an update downloads: kept as a maybe, and not told once the player logs it or dismisses it on its row", async () => {
+  await downloading();
+  for (const act of ["log", "dismiss"] as const) {
+    site.listings.pc = [listing("p1", "a", 14, 2)];
+    await mkt.refresh();
+    await eventually(() => !orders.rowWork.busy("p1"), "the row free");
+    orders.settings.sales = [];
+    await failed(SERVER_ERROR, 1);
+    assert.deepEqual(kept(), [["unclear", 1]]);
+    await mkt.refresh();
+    await eventually(() => orders.rowWork.doubt.p1?.stage === "gone", "its copy shown gone");
+    assert.deepEqual(kept(), [["unclear", 1]], "still told if the update restarts now");
+    if (act === "log") orders.rowWork.doubt.p1.log();
+    else orders.rowWork.dismiss("p1");
+    await eventually(() => kept().length === 0, `${act}: settled on its row`);
+    assert.equal(orders.settings.sales.length, act === "log" ? 1 : 0);
+  }
+});
+
+test('"That sale" failing twice while an update downloads is kept once, and let go once it is marked', async () => {
+  orders.settings.sales = [unmarked()];
+  await downloading();
+  site.fail = [REFUSED, REFUSED];
+  orders.sendTradeSale(mkt.orders[0], 1);
+  await eventually(() => state("p1") === "failed", "that sale refused");
+  orders.rowWork.retryOf.p1();
+  await eventually(() => site.sent.length === 2 && state("p1") === "failed", "refused again");
+  assert.deepEqual(kept(), [["refused", 1]]);
+  orders.rowWork.retryOf.p1();
+  await eventually(() => state("p1") === "done", "marked");
+  assert.deepEqual(kept(), []);
 });

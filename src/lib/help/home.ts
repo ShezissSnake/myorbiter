@@ -234,7 +234,7 @@ const COLLECTION: Walkthrough = {
       title: "Cheap buys",
       lines: [
         "Parts missing from sets one or two short, and arcanes you've started collecting.",
-        "A seller who's on lists it at 60% of its daily median or less (medians 6p+).",
+        "A seller who's on lists it at 60% of its daily price or less (prices 6p+).",
         "Copy whisper puts a message to the seller on your clipboard, for the game.",
         "Your price alerts (Alert me at this price): any listing at your price or under.",
       ],
@@ -267,7 +267,7 @@ const COLLECTION: Walkthrough = {
         "When he comes and where; while he's here, when he leaves.",
         "Ducats you hold, and more from spare parts better traded in than sold.",
         "While he's here: what he brings that's new to you, with its ducats and credits.",
-        "Best ducats to plat: his stock that sells on warframe.market, by daily median per ducat.",
+        "Best ducats to plat: his stock that sells on warframe.market, by daily price per ducat.",
       ],
       shot: {
         open: "home",
