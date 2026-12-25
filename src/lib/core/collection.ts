@@ -304,6 +304,22 @@ export function collectionItem(m: Model, item: CatalogItem): CollectionItem {
   };
 }
 
+/**
+ * What the item's details say beside a part or resource. While the item itself is in the Foundry,
+ * what it took is spent: any copies still held are left over, and are named as in hand.
+ */
+export function partWords(c: Pick<CollectionItem, "owned" | "mastered" | "partBuilt" | "building">, p: PartState, now = Date.now()): string {
+  const n = p.have.toLocaleString("en");
+  const done = c.owned || c.mastered || c.partBuilt;
+  if (c.building && !done) return p.have > 0 ? `${n} in hand` : p.resource ? "Used" : "In the build";
+  if (!done && waitsForFoundry(p)) return `${p.readyAt == null ? "In your Foundry" : p.readyAt <= now ? "Built: claim it" : "Building now"}${p.have ? `, ${n} in hand` : ""}`;
+  if (p.resource) return `${n} held · ${p.required} needed`;
+  if (p.have >= p.required) return `${!p.blueprint && !done && p.built < p.required ? "Blueprint in hand" : "In hand"}${p.have > p.required ? ` (${p.have})` : ""}`;
+  if (c.partBuilt) return "Used";
+  if (done) return p.have ? `${n} held` : "None held";
+  return `Missing${p.required > 1 ? ` ${p.required - p.have - p.building} of ${p.required}` : ""}${p.building ? `, ${p.building} in your Foundry` : ""}`;
+}
+
 /** Every masterable item MyOrbiter knows, by name. */
 export function collection(m: Model): CollectionItem[] {
   const out: CollectionItem[] = [];

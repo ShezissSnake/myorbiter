@@ -11,7 +11,7 @@
   import type { Model } from "./core/model";
   import type { Settings } from "./backend";
   import { imageUrl, marketUrl, wikiUrl } from "./backend";
-  import { collectionItem, covered, waitsForFoundry, type PartState } from "./core/collection";
+  import { collectionItem, covered, partWords, type PartState } from "./core/collection";
   import { masteryRow, partAvailability, partRelics, partSellers } from "./core/views";
   import { vendorBlueprint } from "./core/acquire";
   import { familyOf } from "./core/modular";
@@ -237,7 +237,7 @@
               <div class="pname">
                 <b class="name-mark">{p.resource ? p.label : p.label === "Blueprint" ? "Blueprint" : p.label}</b>
                 <span class="small" class:missing={!covered(p) && !done && !c.building} class:inhand={!p.resource && p.have >= p.required && !done && !c.building} class:dim={done || (p.resource && p.have >= p.required)}>
-                  {#if c.building && !done}{p.resource ? "Used" : "In the build"}{:else if !done && waitsForFoundry(p)}{p.readyAt == null ? "In your Foundry" : p.readyAt <= Date.now() ? "Built: claim it" : "Building now"}{p.have ? `, ${p.have} in hand` : ""}{:else if p.resource}{p.have.toLocaleString("en")} held · {p.required} needed{:else if p.have >= p.required}{!p.blueprint && !done && p.built < p.required ? "Blueprint in hand" : "In hand"}{p.have > p.required ? ` (${p.have})` : ""}{:else if c.partBuilt}Used{:else if done}{p.have ? `${p.have} held` : "None held"}{:else}Missing{p.required > 1 ? ` ${p.required - p.have - p.building} of ${p.required}` : ""}{p.building ? `, ${p.building} in your Foundry` : ""}{/if}
+                  {partWords(c, p)}
                 </span>
               </div>
               <div class="src">

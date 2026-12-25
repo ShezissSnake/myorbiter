@@ -49,7 +49,7 @@
   import { copyTier as copyTierOf, hiddenByAge, replaceBuild } from "../core/buildsPage";
   import { suggestionCopy } from "../core/builds/suggest";
   import { recipeItem } from "../core/recipes";
-  import { inHand } from "../core/collection";
+  import { inHand, reviveNext } from "../core/collection";
   import { foundryTag } from "../core/foundry";
   import { familyOf } from "../core/modular";
   import { loosePart } from "../core/builds/missing";
@@ -192,6 +192,8 @@
     if (!pick || owned) return null;
     const f = foundryTag(model, { unique: pick });
     if (f) return f;
+    const caught = item && reviveNext(model, item);
+    if (caught) return { label: caught.tag, tone: "ok", title: caught.how };
     const loose = loosePart(model, pick);
     return loose ? { label: `${familyOf(pick)!.part.replace(/^./, (x) => x.toUpperCase())} in hand`, tone: "", title: loose } : null;
   });

@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import "./wikiFiles";
 import { buildModel } from "../src/lib/core/model";
-import { collectionItem } from "../src/lib/core/collection";
+import { collectionItem, partWords } from "../src/lib/core/collection";
 import { buildPlan, readyTag, type RecipeData } from "../src/lib/core/buildPlan";
 import { foundryBuilds, foundryTag } from "../src/lib/core/foundry";
 import { familyOf, partOfBlueprint } from "../src/lib/core/modular";
@@ -254,4 +254,25 @@ test("every page takes an item's Foundry state from foundryTag, and no list call
   }
   assert.match(read("src/App.svelte"), /buildModel\([^\n]*settings\.game\.foundryReady\)/, "the model has the finish times");
   assert.match(read("src/lib/tabs/Foundry.svelte"), /toGild < ownedOnly \? ", level the rest" : ""/, "no rest to level, none named");
+});
+
+test("while an item is in the Foundry, its details say what is left in hand, and 'used' only where nothing is", () => {
+  const RHINO = "Rhino Prime";
+  const parts = item(RHINO).components!.filter((c) => c.ducats != null);
+  const cell = item(RHINO).components!.find((c) => c.name === "Orokin Cell")!.uniqueName;
+  const words = (held: InventoryRow[]) => {
+    const m = model({ held, foundry: { [main(RHINO)]: 1 }, ready: [[main(RHINO), NOW + HOUR]] });
+    return Object.fromEntries(card(m, RHINO).parts.map((p) => [p.label, partWords(card(m, RHINO), p, NOW)]));
+  };
+  const spare = words([...parts.map((c) => inv(c.uniqueName.replace(/Component$/, "Blueprint"), c.name === "Blueprint" ? `${RHINO} Blueprint` : `${RHINO} ${c.name} Blueprint`, "prime_part", 2)), inv(cell, "Orokin Cell", "resource", 1_000_000)]);
+  for (const c of parts) assert.equal(spare[c.name], "2 in hand", c.name);
+  assert.equal(spare["Orokin Cell"], "1,000,000 in hand");
+  const none = words([]);
+  for (const c of parts) assert.equal(none[c.name], "In the build", c.name);
+  assert.equal(none["Orokin Cell"], "Used");
+  assert.match(read("src/lib/ItemDetails.svelte"), /\{partWords\(c, p\)\}/);
+});
+
+test("a caught Predasite says its next step on Builds too", () => {
+  assert.match(read("src/lib/tabs/Builds.svelte"), /const caught = item && reviveNext\(model, item\);\n\s*if \(caught\) return \{ label: caught\.tag/);
 });
