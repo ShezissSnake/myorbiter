@@ -1263,8 +1263,7 @@
       </div>
       {#if askReprice && held && pending}
         <div class="askreprice" role="group" aria-label="Reprice without your saved lowest prices?">
-          <p class="small warn" role="note">{unreadRepriceWords(held)}</p>
-          <span class="small">Reprice {pending === 1 ? "this listing" : `these ${pending} listings`} anyway?</span>
+          <p class="small warn" role="note">{unreadRepriceWords(held)} Reprice {pending === 1 ? "this listing" : `these ${pending} listings`} anyway?</p>
           <button type="button" class="danger" disabled={!!mkt.busy} title="Send the new prices to warframe.market, though your saved lowest prices and the listings left alone couldn't be read" onclick={() => repriceNow(true)}>Reprice anyway</button>
           <button type="button" title="Nothing is sent: your listings keep their prices" onclick={dontReprice} onkeydown={(e) => { if (e.key === "Escape") { e.stopPropagation(); dontReprice(e); } }} use:focusIt>Don't send</button>
         </div>
