@@ -28,7 +28,7 @@ export const PAGE_VIEWS = {
   Sets: ["Sets: Almost complete", "Sets: Almost complete: Table", "Sets: Saving up", "Sets: Saving up: Table", "Sets: Table"],
   Mods: ["Mods: Table"],
   Arcanes: ["Arcanes: Sell or dissolve", "Arcanes: Sell or dissolve: Table", "Arcanes: All arcanes", "Arcanes: All arcanes: Table", "Arcanes: Table"],
-  Rivens: ["Rivens: Table"],
+  Rivens: ["Rivens: Find a riven", "Rivens: Table"],
   Orders: [],
   "Sell spares": [],
   "Browse market": ["Browse market: Table"],
