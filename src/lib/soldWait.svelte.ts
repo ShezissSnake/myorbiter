@@ -10,7 +10,7 @@
 //
 // A stop with no leaving (a crash, a kill, the machine going down) runs no hook: so while a Sold
 // waits it is also kept in the settings (`keep`, core/soldOut.ts › soldWaiting), saved just after
-// the click, and the next start tells the player it wasn't sent. It goes when undone or handed to
+// the click, and the next start tells the player. It goes when undone or handed to
 // the send, whose own record is saved, or tried for at most SAVE_SOON_CAP, before the request goes.
 import { madeWhileLeaving, saveSoon, whenQuitting } from "./backend";
 
@@ -40,8 +40,8 @@ export interface SoldKeep {
  * to the send loses its own record in the same turn (SoldWaits › commit), so when the save went
  * through, a stop at the request leaves the disk saying the Sold is out, told as a maybe. The
  * request goes all the same when the save failed or was still unfinished at SAVE_SOON_CAP: then a
- * stop before the next good save can leave the click's record saying the Sold waits, and the
- * next start tells as not sent a Sold that may have gone. Try again and "That sale" have no
+ * stop before the next good save can leave the click's record saying the Sold waits, which the
+ * next start tells as maybe sent (core/soldOut.ts › soldWaitingNotice). Try again and "That sale" have no
  * waiting record and don't come here. Never throws on its own; the request's rejection comes through.
  */
 export function sendRecorded<T>(record: () => void, count: () => number, request: (n: number) => Promise<T>, unrecord: () => void = () => {}): Promise<T | undefined> {
@@ -73,7 +73,7 @@ export class SoldWaits {
    * that listing's row works on another action (a Save, Shown), a promise that resolves when that
    * action is over; null when the row is free (Orders: rowWork.svelte.ts). A Sold whose wait ends
    * while its row works is sent once the row is free, never dropped, and its waiting record stays
-   * until then: a stop meanwhile is told at the next start as not sent. `selling` holds each
+   * until then: a stop meanwhile is told at the next start. `selling` holds each
    * listing from the click until its Sold is undone or answered (marketStore › selling: the
    * repricer leaves it alone, so the sale keeps the price it was clicked at).
    */
