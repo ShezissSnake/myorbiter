@@ -6,7 +6,7 @@
 // Höllvania (1999) don't: their missions rotate in game, but each level tier always pays from the
 // same table, which the official drop tables carry (relicdata.rs keeps them).
 import type { Fissure } from "./types";
-import { TIERS, matchedFissures, missionName, type FissureRule } from "./timers";
+import { TIERS, isMission, matchedFissures, missionName, type FissureRule } from "./timers";
 
 // ---------------------------------------------------------------- fissures
 
@@ -118,7 +118,7 @@ export function chosenFissures(fs: Fissure[] | null, choice: FissureChoice, rule
     const soonest = matchedFissures(rules, fs, now).map((w) => w.fissure).sort((a, b) => Date.parse(a.expiry) - Date.parse(b.expiry));
     return { mine: true, eras: [], soonest, count: soonest.length, narrowed: false };
   }
-  const picked = (fs ?? []).filter((f) => choice.kinds.includes(modeOf(f)) && (!choice.eras.length || choice.eras.includes(f.tier)) && (!choice.missions.length || choice.missions.some((m) => missionName(m) === missionName(f.missionType))));
+  const picked = (fs ?? []).filter((f) => choice.kinds.includes(modeOf(f)) && (!choice.eras.length || choice.eras.includes(f.tier)) && (!choice.missions.length || choice.missions.some((m) => isMission(f, m))));
   const eras = fissuresByEra(picked, "all", now);
   return { mine: false, eras, soonest: [], count: eras.reduce((n, e) => n + e.list.length, 0), narrowed: choice.eras.length > 0 || choice.missions.length > 0 };
 }

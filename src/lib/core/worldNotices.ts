@@ -21,16 +21,18 @@ const list = (xs: string[], max = 4) => (xs.length > max ? `${xs.slice(0, max).j
 export function baroNotice(m: Model, b: Baro, onConsole: boolean, firstTime: (key: string) => boolean, now = Date.now()): Notice | null {
   if (now < Date.parse(b.activation) || now > Date.parse(b.expiry)) return null;
   const key = `baro|${b.activation}`;
+  // A place with no name yet (fissures.rs, `name_places`), inside a sentence.
+  const at = b.location === "New place" ? "a new place" : b.location;
   // A console: nothing to hold his stock against, so just that he's here.
   if (onConsole) {
     if (!firstTime(key)) return null;
-    return { title: `Baro is at ${b.location}`, body: `${b.inventory?.length ? `${b.inventory.length} thing${b.inventory.length === 1 ? "" : "s"} in stock. ` : ""}He leaves in ${until(b.expiry, now)}.` };
+    return { title: `Baro is at ${at}`, body: `${b.inventory?.length ? `${b.inventory.length} thing${b.inventory.length === 1 ? "" : "s"} in stock. ` : ""}He leaves in ${until(b.expiry, now)}.` };
   }
   if (!b.inventory?.length || noInventoryRead(m)) return null;
   const need = baroStock(m).filter((x) => x.mark === "mastery" || x.mark === "new");
   if (!need.length || !firstTime(key)) return null;
   const ducats = (m.inventoryByBase.get("/Lotus/Types/Items/MiscItems/PrimeBucks") ?? []).reduce((n, r) => n + r.quantity, 0);
-  return { title: `Baro is at ${b.location}: ${need.length} new to you`, body: `${list(need.map((x) => x.name), 6)}. You hold ${ducats.toLocaleString("en")} ducats; he leaves in ${until(b.expiry, now)}.` };
+  return { title: `Baro is at ${at}: ${need.length} new to you`, body: `${list(need.map((x) => x.name), 6)}. You hold ${ducats.toLocaleString("en")} ducats; he leaves in ${until(b.expiry, now)}.` };
 }
 
 /** Varzia's new rotation with primes you need from it, once per rotation; nothing before the first inventory read (as baroNotice). */
