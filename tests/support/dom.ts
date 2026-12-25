@@ -285,6 +285,7 @@ export class Element extends Node {
   }
   focus() {}
   blur() {}
+  scrollIntoView() {}
   /** A click, as `click()` does in a browser: a disabled form control does nothing, reaches no listener. */
   click() {
     if (this.disabledControl()) return;

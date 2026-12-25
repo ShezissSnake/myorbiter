@@ -219,7 +219,10 @@ seconds, and is told at the next start the same way. When the update stops and t
 (no longer on offer, the save before the install, the install or the restart failed: `stayed`), a
 failure kept is let go, its row showing it; so is one for a listing a later Sold of at least as
 many copies marked sold, and one its row moves on from (Try again, Log n sold, Dismiss:
-`soldSettled`). A quit that joins a leaving still held by a save counts as leaving again.
+`soldSettled`). Any other sale since lets go of nothing, as which copies it was can't be known, so the
+notice says only what is known of the Sold itself (that it failed or may have gone through, and
+logged no sale itself) and starts by sending the player to Sales and the listing, as the pop-up
+and the bell's list show only its first four lines. A listing's Solds are told in one notice that names each (`soldToTell`). A quit that joins a leaving still held by a save counts as leaving again.
 A row's own actions (Save, Shown, Remove, Sold) run one at a time per row (`rowWork.svelte.ts`):
 one pressed while the row works, or while a Sold waits out its Undo on it, is refused and changes
 nothing (a Sold answer is the exception on a row whose Sold waits: it replaces the waiting count and
@@ -329,7 +332,7 @@ erDiagram
 | Thing | Defined in | What it is |
 | --- | --- | --- |
 | `InventoryRow`, `CatalogItem`, `Component`, `RelicEntry`, `RelicReward`, `Bundle`, `PriceFile` | `src/lib/core/types.ts`; Rust twin `InventoryRow`, `Bundle`, `Collection`, `Catalogs` in `crates/myorbiter-data/src/lib.rs` | What TennoScope keeps: what is held, the item list, the relic list, daily prices |
-| `Model`, `PrimePart`, `RelicGroup` | `src/lib/core/model.ts` (`buildModel`) | The collection: the bundle, the world state, recipes and gear joined and indexed, with warframe.market's names for mods and arcanes the catalog doesn't list yet; pages read it |
+| `Model`, `PrimePart`, `RelicGroup` | `src/lib/core/model.ts` (`buildModel`) | The collection: the bundle, the world state, recipes and gear joined and indexed, with warframe.market's names for mods and arcanes the catalog doesn't list yet, and the mods the saved builds use (`core/builds/uses.ts`: the copies kept from sale for them); pages read it |
 | `Live`, `Fissure` and the other world-state shapes | `src/lib/core/types.ts` (`Live`) | Fissures, Baro, Varzia, cycles, sorties, invasions |
 | `GearCopy` | `src/lib/core/notNeeded.ts` | One copy of a warframe, weapon or companion with its Forma and shards, from a patched TennoScope |
 | `Settings`, `MarketSettings`, `GameState` (and `RelicRun`, `core/relicRuns.ts`) | `src/lib/backend.ts` | What the player chose, plus what MyOrbiter keeps of the account: the sales log, trade log, value history, relic runs, notified keys |
@@ -484,7 +487,8 @@ decides whether copies go up on warframe.market, at what price, and whether a sa
 - `core/listGuard.ts`, the last check before a listing, from the inventory as it is now; `core/bulk.ts`
   and `core/sparesRules.ts` (what is spare), with the counts `bulk.ts` decides from, and through it
   the listing guard: `partRows`, `modRows`, `modSpares`, `arcaneRows` and `saveForSets` in
-  `core/views.ts`, `spareRows` in `core/spares.ts`; `core/approved.ts`, `core/drift.ts` (repricing limits);
+  `core/views.ts`, `spareRows` in `core/spares.ts`, and `core/builds/uses.ts` (the mod copies saved builds use);
+  `core/approved.ts`, `core/drift.ts` (repricing limits);
   `core/lastCopy.ts` (hiding listings) and `lastCopyHiding.ts` (its steps: what is hidden and
   shown, in which order, and what is saved); `core/hideUnder.ts` (Orders' Hide under a price: which
   listings one press hides, and which of them the press that shows them again may show);

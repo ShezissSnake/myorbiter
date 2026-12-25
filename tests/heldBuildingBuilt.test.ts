@@ -13,6 +13,7 @@ import { familyOf, partOfBlueprint } from "../src/lib/core/modular";
 import { masteryRows, partRows, setRows } from "../src/lib/core/views";
 import { wishItem } from "../src/lib/core/wishlist";
 import { missing } from "../src/lib/core/builds/missing";
+import type { SavedBuild } from "../src/lib/core/builds/uses";
 import { sellTargets } from "../src/lib/core/bulk";
 import { spareRows } from "../src/lib/core/spares";
 import { defaultSparesRules } from "../src/lib/core/sparesRules";
@@ -28,9 +29,9 @@ const recipes = JSON.parse(read("demo/dev-recipe-data.json")) as RecipeData;
 const NOW = 1_800_000_000_000;
 const HOUR = 3_600_000;
 const inv = (item_id: string, name: string, category: string, quantity = 1, extra: Partial<InventoryRow> = {}): InventoryRow => ({ item_id, name, category, quantity, mastered: false, image_name: null, rank: null, max_rank: null, ...extra });
-/** The demo's catalog with an inventory of the test's own. `ready`: when each build in the Foundry is done. */
-const model = (o: { held?: InventoryRow[]; foundry?: Record<string, number>; ready?: [string, number][]; recipes?: RecipeData | null; bundle?: Partial<Bundle> } = {}) =>
-  buildModel({ ...demo, ...o.bundle, observed_at: 1, inventory: o.held ?? [] }, undefined, o.foundry ?? null, null, null, o.recipes === undefined ? recipes : o.recipes, null, null, null, o.ready ?? null);
+/** The demo's catalog with an inventory of the test's own. `ready`: when each build in the Foundry is done; `saved`: the player's saved builds. */
+const model = (o: { held?: InventoryRow[]; foundry?: Record<string, number>; ready?: [string, number][]; recipes?: RecipeData | null; bundle?: Partial<Bundle>; saved?: SavedBuild[] } = {}) =>
+  buildModel({ ...demo, ...o.bundle, observed_at: 1, inventory: o.held ?? [] }, undefined, o.foundry ?? null, null, null, o.recipes === undefined ? recipes : o.recipes, null, null, null, o.saved ?? [], o.ready ?? null);
 const byName = new Map<string, CatalogItem>([...buildModel({ ...demo, inventory: [] }).catalogByUnique.values()].map((i) => [i.name, i]));
 const item = (name: string) => byName.get(name)!;
 const card = (m: ReturnType<typeof model>, name: string) => collectionItem(m, m.catalogByUnique.get(item(name).uniqueName)!);
@@ -254,6 +255,31 @@ test("every page takes an item's Foundry state from foundryTag, and no list call
   }
   assert.match(read("src/App.svelte"), /buildModel\([^\n]*settings\.game\.foundryReady\)/, "the model has the finish times");
   assert.match(read("src/lib/tabs/Foundry.svelte"), /toGild < ownedOnly \? ", level the rest" : ""/, "no rest to level, none named");
+});
+
+test("a saved build for an item in the Foundry keeps its mod, and the item still says when it's done", () => {
+  const RHINO = item("Rhino Prime").uniqueName;
+  const MOD = item("Vitality").uniqueName;
+  const mods = [10, 7, 0].map((rank) => inv(rank ? `${MOD}#${rank}` : MOD, "Vitality", "mod", 1, { rank, max_rank: 10 }));
+  const parts = item("Rhino Prime").components!.filter((c) => c.ducats != null).map((c) => inv(c.uniqueName.replace(/Component$/, "Blueprint"), c.name === "Blueprint" ? "Rhino Prime Blueprint" : `Rhino Prime ${c.name} Blueprint`, "prime_part", 2));
+  const saved: SavedBuild[] = [{ item: RHINO, kind: "warframe", mods: [{ path: MOD, rank: 7 }] }];
+  const building = (o: { saved?: SavedBuild[] }) => model({ held: [...mods, ...parts], foundry: { [main("Rhino Prime")]: 1 }, ready: [[main("Rhino Prime"), NOW + 2 * HOUR]], ...o });
+  const m = building({ saved });
+  const spare = (x: ReturnType<typeof model>) => spareRows(x).filter((r) => r.name !== "Rhino Prime").map((r) => [r.name, r.rank, r.spare]);
+  const seven = (x: ReturnType<typeof model>) => spareRows(x).find((r) => r.name === "Vitality" && r.rank === 7)!;
+  // The build keeps the copy it uses, and only that changes.
+  assert.equal(seven(building({})).spare, 1, "without the build, it's spare");
+  assert.equal(seven(m).spare, 0);
+  assert.match(seven(m).why, /your saved build for Rhino Prime/);
+  const others = (x: ReturnType<typeof model>) => spareRows(x).filter((r) => r.name !== "Vitality").map((r) => [r.name, r.spare, r.why]);
+  assert.deepEqual(others(m), others(building({})));
+  // The item's finish time is read from its own place, and the words on its parts are the Foundry's.
+  assert.deepEqual(m.finishTimes(main("Rhino Prime")), [NOW + 2 * HOUR]);
+  assert.match(foundryTag(m, { unique: RHINO }, NOW)!.label, /ready in 2 h/);
+  assert.match(spareRows(m).find((r) => r.name === "Rhino Prime Chassis Blueprint")!.why, /Rhino Prime is in your Foundry/);
+  // Claimed, the same copies are spare: neither side changes what the other keeps.
+  const built = model({ held: [...mods, ...parts, inv(RHINO, "Rhino Prime", "frame")], saved });
+  assert.deepEqual(spare(m), spare(built));
 });
 
 test("while an item is in the Foundry, its details say what is left in hand, and 'used' only where nothing is", () => {

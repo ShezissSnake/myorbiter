@@ -192,7 +192,7 @@ const wanted = () => {
 };
 
 /** What the windows of this run were answered and refused, together. */
-const run = { served: 0, missed: new Set(), missedAsked: 0, refused: new Map(), errors: new Set() };
+const run = { served: 0, missed: new Map(), missedAsked: 0, refused: new Map(), errors: new Set() };
 /** Counts one refused request or connection, by its host (or by what it was, for one with no address yet). */
 const refuse = (what) => run.refused.set(what, (run.refused.get(what) ?? 0) + 1);
 const hostOf = (address) => {
@@ -213,6 +213,47 @@ const hostOf = (address) => {
  * only when its socket to the dev server has dropped.)
  */
 const TAKEN = ["Worker", "SharedWorker", "WebTransport", "RTCPeerConnection", "webkitRTCPeerConnection"];
+
+/**
+ * Runs in the page: which part of the app is asking for the picture at `address`, by the panel or
+ * dialog that draws it, else the page. A picture nothing drawn uses (fetched ahead, or already
+ * swapped out) is put down to what is on top.
+ */
+export function whoAsks(address) {
+  const words = (el) => (el?.textContent ?? "").replace(/\s+/g, " ").trim().slice(0, 60);
+  const panel = (el) => {
+    const d = el.closest("[role=dialog]");
+    if (!d) return null;
+    const by = d.getAttribute("aria-labelledby");
+    return `the "${d.getAttribute("aria-label") || words(by && document.getElementById(by)) || words(d.querySelector("h1, h2, h3")) || "unnamed"}" panel`;
+  };
+  const page = (el) => {
+    const pane = el ? el.closest(".pane") : document.querySelector(".pane.shown");
+    const title = words(pane?.querySelector("h1"));
+    return title ? `the ${title} page` : null;
+  };
+  const uses = (el) => el.currentSrc === address || el.src === address;
+  const draws = [...document.images].find(uses) ?? [...document.querySelectorAll("body *")].find((el) => [null, "::before", "::after"].some((part) => {
+    const s = getComputedStyle(el, part);
+    return `${s.backgroundImage} ${s.maskImage}`.includes(address);
+  }));
+  if (draws) return panel(draws) ?? page(draws) ?? "outside the pages";
+  const open = [...document.querySelectorAll("[role=dialog][aria-modal='true']")].at(-1);
+  return `nothing drawn uses it; on top: ${(open && panel(open)) || page(null) || "no page"}`;
+}
+
+/** Notes who asked for a picture the cache lacks, for the run's last lines. */
+async function noteAsker(address, request) {
+  const askers = run.missed.get(address);
+  try {
+    const page = request.frame().page();
+    const size = page.viewportSize();
+    const who = await page.evaluate(whoAsks, address);
+    askers.add(size ? `${who} at ${size.width}×${size.height}` : who);
+  } catch {
+    // The page closed as it asked: the address is listed without it.
+  }
+}
 
 /**
  * Before anything else on the page `p`, on its browser context (each `browser.newPage` has its
@@ -275,10 +316,12 @@ export async function guard(p) {
         if (get && fillable(address)) {
           run.missedAsked++;
           if (!run.missed.has(address)) {
-            run.missed.add(address);
+            run.missed.set(address, new Set());
             mkdirSync(dir, { recursive: true });
             appendFileSync(wantedFile, `${address}\n`);
           }
+          // Asked while the request waits, so what draws the picture still does.
+          await noteAsker(address, r.request());
         } else refuse(hostOf(address));
       } catch (e) {
         // The cache can't be read or written: the request is refused, and the run fails.
@@ -301,7 +344,7 @@ export function cacheStartLine() {
 
 /** The lines a run ends with, and whether they fail it: pictures the cache lacked, and any request outside this machine that was counted. */
 export function cacheEnd() {
-  const lines = [...run.missed].sort().map((a) => `NOT IN THE CACHE ${a}`);
+  const lines = [...run.missed].sort(([a], [b]) => (a < b ? -1 : 1)).map(([a, askers]) => `NOT IN THE CACHE ${a}${askers.size ? ` (asked for by ${[...askers].join("; ")})` : ""}`);
   if (run.missed.size) lines.push(`${run.missed.size} pictures not in the cache: run ${FILL}`);
   for (const e of run.errors) lines.push(`PICTURE CACHE ${e}: the request was refused`);
   // The requests for another host that the guard was shown and the cache didn't answer: each

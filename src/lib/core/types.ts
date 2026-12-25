@@ -334,7 +334,7 @@ export interface MissionState {
   history: MissionEntry[];
   /** This session's trades that went through, read from the trade dialog in EE.log. */
   trades?: Trade[];
-  /** Private chats that opened this session (someone whispered you). */
+  /** Private chats that opened this session (the log doesn't say who wrote first). */
   whispers?: { name: string; uptime: number; at: number | null }[];
 }
 

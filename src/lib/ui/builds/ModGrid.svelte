@@ -1,5 +1,5 @@
 <script lang="ts" module>
-  import type { Have } from "../../core/builds";
+  import type { Have, MissingLine } from "../../core/builds";
   /** The mark for what you hold of a slot's mod or arcane, and what it says. */
   export const HAVE_MARK: Record<Have, { mark: string; word: string }> = {
     ok: { mark: "✓", word: "You have it" },
@@ -7,6 +7,8 @@
     missing: { mark: "✕", word: "You don't have it" },
     unknown: { mark: "?", word: "MyOrbiter can't tell" },
   };
+  /** The mark's words for a line: a mod held only above the rank wanted can't be ranked down to it. */
+  export const haveWord = (l: Pick<MissingLine, "have" | "another">): string => (l.another ? "Ranked too high for this build, so it takes another copy" : HAVE_MARK[l.have].word);
 </script>
 
 <script lang="ts">
@@ -17,7 +19,7 @@
   import type { Model } from "../../core/model";
   import { polarityOf, POLARITY_LABEL, slotLayout, type Build, type BuildMod, type MissingReport, type Polarity, type SlotRef, type TierResult } from "../../core/builds";
   import { imageUrl } from "../../backend";
-  import { helminthShow, shardSlots, type ShardShow } from "../../core/buildsPage";
+  import { helminthShow, shardSlots, type LeftOut, type ShardShow } from "../../core/buildsPage";
 
   let {
     model,
@@ -27,6 +29,7 @@
     why = null,
     shards: givenShards = null,
     helminth: givenHelminth = null,
+    left = null,
   }: {
     model: Model;
     build: Build;
@@ -38,6 +41,8 @@
     shards?: (ShardShow | null)[] | null;
     /** The Helminth ability, likewise. */
     helminth?: { ability: string; replaces: string; reason: string | null; owned: boolean | null } | null;
+    /** The editor's: names typed that aren't in the build, marked in their empty slots. */
+    left?: LeftOut | null;
   } = $props();
 
   const layout = $derived(slotLayout(build.kind, model.catalogByUnique.get(build.item)));
@@ -60,14 +65,17 @@
     uncounted: boolean;
     forma: boolean;
     have: Have | null;
+    another?: true;
     held: number | null;
     why: string | null;
+    /** The name typed for this empty slot that the build leaves out. */
+    left: string | null;
   }
 
   function tile(ref: SlotRef, label: string, mod: BuildMod | null | undefined, why: string | null | undefined): Tile {
     const at = tier.slots.find((s) => s.slot === ref);
     const forma = tier.formaPlan.some((f) => f.slot === ref);
-    if (!mod) return { ref, label, mod: null, name: "", rarity: "", image: null, max: 0, rank: 0, modPol: null, slotPol: at?.polarity ?? null, drain: null, uncounted: false, forma, have: null, held: null, why: null };
+    if (!mod) return { ref, label, mod: null, name: "", rarity: "", image: null, max: 0, rank: 0, modPol: null, slotPol: at?.polarity ?? null, drain: null, uncounted: false, forma, have: null, held: null, why: null, left: left?.slots[String(ref)] ?? null };
     const c = model.catalogByUnique.get(mod.path);
     const name = c?.name ?? model.nameOf(mod.path);
     const max = c?.maxRank ?? 0;
@@ -84,8 +92,10 @@
       uncounted: !!at?.uncounted,
       forma,
       have: line?.have ?? null,
+      another: line?.another,
       held: line?.heldRank ?? null,
       why: why ?? null,
+      left: null,
     };
   }
 
@@ -115,14 +125,16 @@
   const polImg = (p: Polarity) => `/game/pol/${p === "universal" ? "any" : p}.png`;
   /** The drain's colour, as the game shows it: green on its own polarity, red on another. */
   const fit = (t: Tile) => (!t.slotPol || !t.modPol || t.modPol === "universal" ? "" : t.slotPol === t.modPol || (t.slotPol === "universal" && t.modPol !== "umbra") ? "match" : "clash");
+  const leftTip = (at: string, name: string) => `${at}: “${name}” isn't matched to a name that fits, so it is left out of the build and its capacity`;
   function tipOf(t: Tile): string {
+    if (t.left) return leftTip(t.label, t.left);
     if (!t.mod) return `${t.label}: empty${t.slotPol ? ` (${POLARITY_LABEL[t.slotPol]} slot)` : ""}`;
     const bits = [
       `${t.name}${t.rarity ? ` · ${t.rarity}` : ""}`,
       t.max ? `Rank ${t.rank} of ${t.max}` : "",
       t.drain != null ? (t.uncounted ? `Would add ${-t.drain} capacity once you have it; not counted yet` : t.drain < 0 ? `Adds ${-t.drain} capacity` : `Drains ${t.drain}`) + (t.slotPol ? ` in a ${POLARITY_LABEL[t.slotPol]} slot` : " in a slot without polarity") : "",
       t.forma ? `A Forma goes here (${t.slotPol ? POLARITY_LABEL[t.slotPol] : "for rank"})` : "",
-      t.have ? `${HAVE_MARK[t.have].word}${t.have === "short" && t.held != null ? `: yours is rank ${t.held}` : ""}` : "",
+      t.have ? `${haveWord({ have: t.have, another: t.another })}${t.have === "short" && t.held != null ? `: yours is rank ${t.held}` : ""}` : "",
       t.why ?? "",
     ];
     return bits.filter(Boolean).join("\n");
@@ -137,7 +149,7 @@
 </script>
 
 {#snippet slot(t: Tile, wide = false)}
-  <div class="slot t-{tone(t.rarity)} {t.have ?? ''}" class:empty={!t.mod} class:wide title={tipOf(t)}>
+  <div class="slot t-{tone(t.rarity)} {t.have ?? ''}" class:empty={!t.mod} class:out={!!t.left} class:wide title={tipOf(t)}>
     {#if t.mod}
       <span class="art">{#if t.image}<img src={imageUrl(t.image)} alt="" loading="lazy" decoding="async" />{/if}</span>
       <!-- The drain on its own line in the corner, above the name, as the game's mod card has it. -->
@@ -146,7 +158,9 @@
         <b class="nm">{t.name}</b>
         {#if t.max}<span class="pips" aria-label="Rank {t.rank} of {t.max}">{#each Array.from({ length: Math.min(10, t.max) }, (_, i) => i) as i (i)}<i class:on={i < t.rank}></i>{/each}</span>{/if}
       </span>
-      {#if t.have && t.have !== "ok"}<span class="have" aria-label={HAVE_MARK[t.have].word}>{HAVE_MARK[t.have].mark}</span>{/if}
+      {#if t.have && t.have !== "ok"}<span class="have" aria-label={haveWord({ have: t.have, another: t.another })}>{HAVE_MARK[t.have].mark}</span>{/if}
+    {:else if t.left}
+      <span class="lo"><b>{t.left}</b><small>Left out</small></span>
     {:else}
       <span class="hole">{t.label}</span>
     {/if}
@@ -164,7 +178,7 @@
   {#if mods.length}
     <div class="mods">{#each mods as t (t.ref)}{@render slot(t)}{/each}</div>
   {/if}
-  {#if arcanes.length || shards.length || helminth}
+  {#if arcanes.length || shards.length || helminth || left?.helminth}
     <div class="extras">
       {#if arcanes.length}
         <div class="group">
@@ -177,6 +191,8 @@
                   <span class="an"><b>{a.name.replace(/^Arcane /, "")}</b><small>R{a.rank}</small></span>
                   {#if a.have && a.have !== "ok"}<span class="have">{HAVE_MARK[a.have].mark}</span>{/if}
                 </span>
+              {:else if left?.arcanes[i - build.arcanes.length]}{@const name = left.arcanes[i - build.arcanes.length]}
+                <span class="arc none out" title={leftTip("Arcane", name)}><span class="hex"></span><span class="lo"><b>{name}</b><small>Left out</small></span></span>
               {:else}<span class="arc none" title="Arcane slot: empty"><span class="hex"></span><span class="an dim"><small>Empty</small></span></span>{/if}
             {/each}
           </div>
@@ -197,6 +213,11 @@
         <div class="group helm" title="Helminth: {helminth.ability} replaces {helminth.replaces}{helminth.reason ? `\n${helminth.reason}` : ''}{helminth.owned === null && helminth.reason ? `\nMyOrbiter can't see your Helminth yet` : ''}">
           <span class="register cap">Helminth</span>
           <span class="hx"><b>{helminth.ability}</b> <span class="dim">for {helminth.replaces}</span></span>
+        </div>
+      {:else if left?.helminth}
+        <div class="group helm" title="Helminth: left out until it says which ability it replaces">
+          <span class="register cap">Helminth</span>
+          <span class="lo"><b>{left.helminth}</b> <small>Left out</small></span>
         </div>
       {/if}
     </div>
@@ -227,6 +248,14 @@
   .t-legendary { --edge: var(--rarity-legendary); }
   .slot.empty { display: grid; grid-template-columns: 1fr; place-items: center; background: transparent; border: 1px dashed var(--rule-bright); border-top-width: 1px; }
   .hole { font-family: var(--face-register); font-size: 11px; letter-spacing: .14em; text-transform: uppercase; color: var(--platinum-deep); }
+  /* A name typed in the editor that isn't in the build. */
+  .slot.out { border-color: var(--oxblood); }
+  .slot.out .spol { display: none; }
+  .lo { display: grid; justify-items: start; gap: .1rem; min-width: 0; max-width: 100%; line-height: 1.1; }
+  .slot .lo { justify-items: center; }
+  .lo b { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: .76rem; font-weight: 500; color: var(--platinum-dim); text-decoration: line-through; }
+  .lo small { font-family: var(--face-register); font-size: 11px; color: var(--oxblood); }
+  .arc .lo { max-width: 9rem; }
   .art { width: 2.3rem; height: 2.3rem; overflow: hidden; background: radial-gradient(circle at 50% 35%, var(--rule), var(--well) 80%); border: 1px solid color-mix(in srgb, var(--edge) 35%, transparent); }
   .art img { width: 100%; height: 100%; object-fit: cover; display: block; }
   .body { display: grid; grid-template-rows: auto auto 1fr; gap: .12rem; min-width: 0; align-self: stretch; }

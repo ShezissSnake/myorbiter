@@ -268,7 +268,7 @@ const BUILDS: Walkthrough = {
     {
       title: "Three tiers, and what to show",
       lines: [
-        "New player, Intermediate, Veteran: builds by what they take, and how many are ready.",
+        "New player, Intermediate, Veteran: builds by what they take, how many yours and ready.",
         "Paste a build from anywhere, or a Nox's Frame build code.",
         "Hide older than: other people's builds older than this many days. 0 hides none.",
         "Tags: pick some to keep only the builds that carry them all, in every tier.",
@@ -372,10 +372,10 @@ const BUILD_EDIT: Walkthrough = {
     {
       title: "Make one, or edit a copy",
       lines: [
-        "Each slot: a mod or arcane name, and the rank you want; empty means max.",
-        "Tags: pick what it's for, or type your own.",
-        "The build as it would be, and the tier it lands in.",
-        "Save as mine keeps it as your own; names it can't match must be fixed first.",
+        "Type a name and pick from the ones that fit; an empty rank means max.",
+        "The build as you type it, its tier, and any name it left out.",
+        "Its capacity and Forma, counted as you type.",
+        "Save as mine keeps it; with a name left to fix, it goes to that slot.",
       ],
       shot: {
         open: "builds",
@@ -383,11 +383,12 @@ const BUILD_EDIT: Walkthrough = {
         part: EDITOR,
         marks: [
           { at: `${EDITOR} .slotrow`, is: "n", n: 1, from: "corner" },
-          { at: `${EDITOR} .tagpick`, is: "n", n: 2, from: "corner" },
-          { at: `${EDITOR} .pv`, is: "n", n: 3, from: "corner" },
+          { at: `${EDITOR} .pv`, is: "n", n: 2, from: "corner" },
+          { at: `${EDITOR} .fit`, is: "n", n: 3, from: "corner" },
           { at: `${EDITOR} .row.end button.gold`, is: "n", n: 4, from: "corner" },
         ],
-        size: [1280, 1000],
+        // Wide enough for the preview to stand beside the slots.
+        size: [1400, 1000],
       },
     },
   ],

@@ -9,6 +9,7 @@ export { relicRewardRarity };
 import type { CatalogItem, InventoryRow } from "./types";
 import { acquisition, comesWith, masteryPoints, vendorBlueprint, type Acquisition } from "./acquire";
 import { perModel } from "./memo";
+import { buildUses, type BuildUse } from "./builds/uses";
 import { findItem, type MarketIndex } from "./market";
 import { dropsVersion } from "./drops";
 
@@ -1012,6 +1013,8 @@ export interface ModRow {
   keptFor: string | null;
   /** Copies the keep rule holds back in all: MOD_KEEP, LICH_MOD_KEEP, or every copy (LICH_KEEP_ALL). */
   keep?: number;
+  /** The copies your saved builds use, by rank, and which builds: never spare. Left out when no build uses one. */
+  builds?: BuildUse[];
   maxRank: number | null;
   rarity: string;
   type: string;
@@ -1038,12 +1041,35 @@ export const LICH_KEEP_ALL = Number.MAX_SAFE_INTEGER;
  * (an installed copy is the one you use). A mod outside the lich rule still keeps one loose copy to
  * give away besides. `keep` (MOD_KEEP when absent) is the copies kept in all, installed ones
  * counted: the best loose one first when none is installed, then the lowest-ranked one (to give
- * away), then the best of the rest.
+ * away), then the best of the rest. A copy a saved build uses (`builds`) is kept too: one of those
+ * already kept when there is one at its rank, else one more. Never more spare than without builds.
  */
-export function modSpares(mod: { ranks: { rank: number; count: number; installed?: number }[]; keptFor?: string | null; keep?: number; charges?: boolean }): { rank: number; count: number }[] {
+export function modSpares(mod: Kept & { builds?: BuildUse[] }): { rank: number; count: number }[] {
+  const spare = ruleSpares(mod);
+  if (!mod.builds?.length) return spare;
+  const held = new Map(mod.ranks.map((r) => [r.rank, r.count]));
+  const used = new Map(mod.builds.map((b) => [b.rank, b.count]));
+  return spare.map((r) => ({ rank: r.rank, count: Math.min(r.count, held.get(r.rank)! - (used.get(r.rank) ?? 0)) })).filter((r) => r.count > 0);
+}
+
+/** The copies only your saved builds keep, by rank: spare but for them. */
+export function keptByBuilds(mod: Kept & { builds?: BuildUse[] }): BuildUse[] {
+  if (!mod.builds?.length) return [];
+  const spare = new Map(modSpares(mod).map((r) => [r.rank, r.count]));
+  const without = new Map(ruleSpares(mod).map((r) => [r.rank, r.count]));
+  return mod.builds.flatMap((b) => {
+    const count = (without.get(b.rank) ?? 0) - (spare.get(b.rank) ?? 0);
+    return count > 0 ? [{ ...b, count }] : [];
+  });
+}
+
+/** What the keep rules read of a mod. */
+type Kept = { ranks: { rank: number; count: number; installed?: number }[]; keptFor?: string | null; keep?: number; charges?: boolean };
+/** modSpares before your saved builds are asked. */
+function ruleSpares(mod: Kept): { rank: number; count: number }[] {
   // A Requiem mod: the copies kept are counted as for any mod (partly used ones first, as the best
   // ranks), but only whole copies, unranked, can go: a partly used one is never offered as whole.
-  if (mod.charges) return modSpares({ ...mod, charges: false }).filter((r) => r.rank === 0);
+  if (mod.charges) return ruleSpares({ ...mod, charges: false }).filter((r) => r.rank === 0);
   const installed = mod.ranks.reduce((n, r) => n + Math.min(r.count, Math.max(0, r.installed ?? 0)), 0);
   // What can leave the inventory at all, by rank, best first.
   const loose = mod.ranks.map((r) => ({ rank: r.rank, count: Math.max(0, r.count - Math.max(0, r.installed ?? 0)) }));
@@ -1166,7 +1192,8 @@ function modRowsFresh(m: Model): ModRow[] {
       .filter(([, c]) => c.count > 0)
       .sort((a, b) => b[0] - a[0])
       .map(([rank, c]) => (c.installed ? { rank, count: c.count, installed: c.installed } : { rank, count: c.count }));
-    const spares = modSpares({ ranks, keptFor, keep, charges: requiem });
+    const builds = buildUses(m, unique, ranks, maxRank);
+    const spares = modSpares({ ranks, keptFor, keep, charges: requiem, builds });
     const extras = sum(spares.map((r) => r.count));
     const priceMax = m.priceMax(name);
     // Each spare copy at the price of its own rank, as a listing of it is priced (market.ts,
@@ -1182,6 +1209,7 @@ function modRowsFresh(m: Model): ModRow[] {
       extras,
       keptFor,
       keep,
+      ...(builds.length ? { builds } : {}),
       ranks,
       ...(requiem ? { charges: true, usedUp } : {}),
       // The game's own number (TennoScope reads it) beats the catalog's.
@@ -1412,6 +1440,12 @@ export interface InventoryItem {
 }
 
 const TYPE_NAME: Record<string, string> = { frame: "Warframe", weapon: "Weapon", companion: "Companion", prime_part: "Prime part", relic: "Relic", mod: "Mod", arcane: "Arcane", resource: "Resource", blueprint: "Blueprint" };
+
+/**
+ * Whether MyOrbiter reads how often a row's item sells, so that no figure means no recent sales. Not
+ * for gear, nor for relics and veiled rivens: the market counts their sales, but they aren't read here.
+ */
+export const salesCounted = (r: Pick<InventoryItem, "kind" | "unique">): boolean => r.kind !== "gear" && r.kind !== "relic" && !/\/Randomized\/Raw/.test(r.unique);
 
 const STICKER = /\/Upgrades\/Stickers\//;
 

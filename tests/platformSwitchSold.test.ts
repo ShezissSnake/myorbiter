@@ -115,7 +115,7 @@ async function toAndRead(p: Platform, want: string) {
   await eventually(() => mkt.ordersAt != null && ids() === want, `${p}'s listings read`);
 }
 
-beforeEach(async () => {
+async function setUp() {
   Object.assign(market, real);
   Object.assign(site, { on: "pc", sent: [], fail: [], read: null, listings: { pc: [listing("p1", "a", 14, 2)], xbox: [listing("x1", "a", 40)] } });
   market.setPlatform = (async (p: Platform) => void (site.on = p)) as never;
@@ -151,13 +151,15 @@ beforeEach(async () => {
   assert.equal(ids(), "p1");
   shown = mount(OrdersSold, { target: document.body.appendChild(document.createElement("div")), props: { given } });
   flush();
-});
-afterEach(() => {
+}
+function tearDown() {
   stayed();
   if (shown) unmount(shown);
   shown = null;
   Object.assign(market, real);
-});
+}
+beforeEach(setUp);
+afterEach(tearDown);
 
 test("a switch during the Undo wait, the new platform's listings read before it ends: the Sold still goes, on the platform it was clicked on", async () => {
   orders.recordSale(mkt.orders[0], 1);
@@ -356,6 +358,11 @@ test("a sculpture's Sold is logged with whether it had stars in", async () => {
   assert.equal(await sold({}), undefined);
 });
 
+/** What the next start would say, in full. */
+const told = () => {
+  flush();
+  return soldToTell(orders.settings.soldOut ?? [], orders.settings.soldWaiting ?? []).map((w) => w.body);
+};
 /** What the next start would tell, by its answer and copies. */
 const kept = () => (orders.settings.soldOut ?? []).map((r) => [r.answer, r.quantity]);
 /** Update and restart clicked, its first step over: the update downloads (updates.svelte.ts › install). */
@@ -380,7 +387,7 @@ test("a Sold that fails while an update downloads is kept until the update stops
   orders.rowWork.retryOf.p1();
   await eventually(() => site.sent.length === 2 && state("p1") === "failed", "Try again failed");
   assert.deepEqual(kept(), [["refused", 2]]);
-  assert.equal(soldToTell(orders.settings.soldOut ?? [], orders.settings.soldWaiting ?? []).length, 1);
+  assert.equal(told().length, 1);
   // The update stops: the row shows it.
   stayed();
   assert.deepEqual(kept(), []);
@@ -434,4 +441,230 @@ test('"That sale" failing twice while an update downloads is kept once, and let 
   orders.rowWork.retryOf.p1();
   await eventually(() => state("p1") === "done", "marked");
   assert.deepEqual(kept(), []);
+});
+
+// ---- Orders of Solds, refusals, unclear ends and trades while an update downloads. What must be
+// told is worked out here from the requests made and the rules by which a failure is let go: a
+// later Sold (or "That sale") of at least as many copies marked, or its own Try again or
+// "Log n sold". Everything else that failed is told, in the listing's one notice.
+
+interface Failed {
+  n: number;
+  /** "That sale". */
+  trade: boolean;
+  unclear: boolean;
+}
+class Story {
+  kept: Failed[] = [];
+  /** Copies trades logged that "that sale" would mark. */
+  waiting = 0;
+  /** The failure the row still offers Try again for. */
+  last: Failed | null = null;
+  /** `n` copies marked by a Sold or "That sale": lets go of the failures of as many or fewer. */
+  marked(n: number) {
+    this.kept = this.kept.filter((f) => f.n > n);
+  }
+}
+const copiesSent = () => Number(site.sent.at(-1)!.split(" ").at(-1));
+/** The row free, another moment on: a sale before a click is never of the same millisecond. */
+async function ready() {
+  await eventually(() => !orders.rowWork.busy("p1"), "the row free");
+  await later(2);
+}
+/** Clicks Sold and ends its wait; resolves once it is answered. */
+async function clicked(n: number, why: string) {
+  await ready();
+  const before = site.sent.length;
+  site.fail = why ? [why] : [];
+  orders.recordSale(mkt.orders[0], n, true);
+  waitUp();
+  await eventually(() => site.sent.length > before && state("p1") === (why ? "failed" : "done"), `Sold ${n} answered`);
+}
+let tradeNo = 0;
+/** A trade logs a copy of p1, its marking on its way (markTrades); the answer is given to what it returns. */
+function tradeLogged() {
+  const at = Date.now();
+  const sale: Sale = { at, item: "Example Item", rank: null, quantity: 1, platinum: 14, trade: `t${++tradeNo}` };
+  orders.settings.sales = [{ ...sale, unmarked: { listing: "p1", count: 1, at, pending: true } }, ...orders.settings.sales];
+  flush();
+  return (marks: boolean) => {
+    const now = Date.now();
+    orders.settings.sales = orders.settings.sales.map((s) => (s.trade === sale.trade ? { ...sale, ...(marks ? { lowered: { listing: "p1", count: 1, at: now } } : { unmarked: { listing: "p1", count: 1, at: now } }) } : s));
+    flush();
+  };
+}
+async function trade(s: Story, marks: boolean) {
+  await ready();
+  const answer = tradeLogged();
+  site.fail = marks ? [] : [REFUSED];
+  assert.equal(!!(await mkt.sold(mkt.orders[0], 1, { quiet: true })), marks);
+  answer(marks);
+  if (!marks) s.waiting++;
+}
+/** A Sold of 2 clicked while a trade's marking of 1 copy is on its way, answered `when`; the Sold is refused. */
+async function during(s: Story, when: "wait" | "out" | "after") {
+  await ready();
+  const close = market.close;
+  const [tradeOut, soldOut] = [held(), held()];
+  const holds = [tradeOut.p, soldOut.p];
+  market.close = (async (id: string, n: number, on: Platform) => {
+    await holds.shift();
+    return close(id, n, on);
+  }) as never;
+  const before = site.sent.length;
+  site.fail = [];
+  const answer = tradeLogged();
+  const marking = mkt.sold(mkt.orders[0], 1, { quiet: true });
+  await later(2);
+  const answered = async () => {
+    tradeOut.go();
+    assert.ok(await marking);
+    answer(true);
+  };
+  orders.recordSale(mkt.orders[0], 2, true);
+  if (when === "wait") await answered();
+  waitUp();
+  await eventually(() => holds.length === 0, "the Sold on its way");
+  if (when === "out") await answered();
+  site.fail = [REFUSED];
+  soldOut.go();
+  await eventually(() => state("p1") === "failed", "the Sold refused");
+  const n = copiesSent();
+  site.fail = [];
+  if (when === "after") await answered();
+  assert.equal(site.sent.length, before + 2);
+  market.close = close;
+  s.kept.push((s.last = { n, trade: false, unclear: false }));
+}
+async function refused(s: Story, n: number) {
+  await clicked(n, REFUSED);
+  s.kept.push((s.last = { n: copiesSent(), trade: false, unclear: false }));
+}
+async function sold(s: Story, n: number) {
+  await clicked(n, "");
+  s.last = null;
+  s.marked(copiesSent());
+}
+/** Marked by warframe.market, but its answer was a 502; the next read of the listings shows the copies gone. */
+async function badGateway(s: Story, n: number) {
+  await clicked(n, SERVER_ERROR);
+  await mkt.refresh();
+  await eventually(() => orders.rowWork.doubt.p1?.stage === "gone", "its copies shown gone");
+  s.kept.push({ n: copiesSent(), trade: false, unclear: true });
+  s.last = null;
+}
+async function thatSale(s: Story, why: string) {
+  await ready();
+  const n = s.waiting;
+  const before = site.sent.length;
+  site.fail = why ? [why] : [];
+  orders.sendTradeSale(mkt.orders[0], n);
+  await eventually(() => site.sent.length > before && state("p1") === (why ? "failed" : "done"), "that sale answered");
+  s.last = null;
+  if (why) s.kept.push({ n, trade: true, unclear: false });
+  else {
+    s.waiting = 0;
+    s.marked(n);
+  }
+}
+async function tryAgain(s: Story, why: string) {
+  await ready();
+  const own = s.last!;
+  const before = site.sent.length;
+  site.fail = why ? [why] : [];
+  orders.rowWork.retryOf.p1();
+  await eventually(() => !orders.rowWork.busy("p1"), "Try again over");
+  s.kept = s.kept.filter((f) => f !== own);
+  s.last = null;
+  // Trades took every copy since: nothing to send.
+  if (site.sent.length === before) return;
+  if (why) s.kept.push((s.last = { ...own, n: copiesSent() }));
+  else s.marked(copiesSent());
+}
+type Step = [name: string, run: (s: Story) => Promise<void>, can?: (s: Story) => boolean];
+const REFUSED_2: Step = ["Sold 2 refused", (s) => refused(s, 2)];
+const LOST_2: Step = ["Sold 2 gets a 502", (s) => badGateway(s, 2)];
+const TRADE_IN_WAIT: Step = ["Sold 2 refused, a trade's marking answered in its wait", (s) => during(s, "wait")];
+const TRADE_OUT: Step = ["Sold 2 refused, a trade's marking answered while it is out", (s) => during(s, "out")];
+const TRADE_AFTER: Step = ["Sold 2 refused, a trade's marking answered after it", (s) => during(s, "after")];
+const THAT_REFUSED: Step = ["that sale refused", (s) => thatSale(s, REFUSED), (s) => s.waiting > 0];
+const NOT_MARKED: Step = ["a trade logged, not marked", (s) => trade(s, false)];
+const STEPS: Step[] = [
+  REFUSED_2,
+  LOST_2,
+  TRADE_OUT,
+  THAT_REFUSED,
+  NOT_MARKED,
+  ["Sold 1 refused", (s) => refused(s, 1)],
+  ["Sold 1", (s) => sold(s, 1)],
+  ["Sold 2", (s) => sold(s, 2)],
+  ["Sold 1 gets a 502, logged", async (s) => {
+    await badGateway(s, 1);
+    orders.rowWork.doubt.p1.log();
+    await eventually(() => !orders.rowWork.doubt.p1 && !orders.rowWork.busy("p1"), "logged");
+    s.kept.pop();
+  }],
+  ["a trade marked", (s) => trade(s, true)],
+  ["that sale", (s) => thatSale(s, ""), (s) => s.waiting > 0],
+  ["Try again", (s) => tryAgain(s, ""), (s) => !!s.last],
+  ["Try again refused", (s) => tryAgain(s, REFUSED), (s) => !!s.last],
+];
+
+/** Every failure kept is told, once, in words no other sale changes. */
+function rightlyTold(s: Story, order: string) {
+  const all = told();
+  const what = `${order}: ${all.join(" | ") || "nothing told"}`;
+  assert.equal(all.length, s.kept.length ? 1 : 0, `one notice for the listing, none when nothing is left to tell. ${what}`);
+  if (!all.length) return;
+  const [said] = all;
+  const times = (re: RegExp) => [...said.matchAll(re)].length;
+  // Each failed Sold by its copies, oldest first.
+  assert.deepEqual([...said.matchAll(/(\d+) sold on warframe\.market/g)].map((m) => Number(m[1])), s.kept.map((f) => f.n), what);
+  assert.equal(times(/warframe\.market refused to mark/g), s.kept.filter((f) => !f.unclear).length, what);
+  assert.equal(times(/It may or may not have gone through/g), s.kept.filter((f) => f.unclear).length, what);
+  assert.equal(times(/This Sold logged no sale itself\./g), s.kept.filter((f) => !f.trade).length, what);
+  assert.equal(times(/This Sold logged no sale itself: the trade from the game logged it already\./g), s.kept.filter((f) => f.trade).length, what);
+  assert.equal(times(/These may be one sale clicked again\./g), s.kept.length > 1 ? 1 : 0, what);
+  assert.doesNotMatch(said, /No sale was logged|if it sold|other sale|after it|\d cop(y|ies)/i, what);
+  // The advice first, then each Sold in brief: the pop-up and the bell's list show four lines only.
+  const brief = s.kept.map((f) => `Sold of ${f.n}: ${f.unclear ? "may or may not have gone through" : "refused"}.`).join(" ");
+  assert.ok(said.startsWith(`Look at Sales and at the listing before you mark it again. ${brief} `), what);
+  assert.match(said, /MyOrbiter won't send it again by itself\.$/, what);
+}
+
+for (const first of [REFUSED_2, LOST_2, TRADE_IN_WAIT, TRADE_OUT, TRADE_AFTER, THAT_REFUSED])
+  test(`every order of three from "${first[0]}" while an update downloads: every failure not let go is told, once, in the same words`, async () => {
+    let ran = 0;
+    for (const second of STEPS)
+      for (const third of STEPS) {
+        tearDown();
+        await setUp();
+        site.listings.pc = [listing("p1", "a", 14, 30)];
+        await mkt.refresh();
+        await downloading();
+        const s = new Story();
+        const order = first === THAT_REFUSED ? [NOT_MARKED, first, second, third] : [first, second, third];
+        const names: string[] = [];
+        for (const [name, run, can] of order) {
+          if (can && !can(s)) break;
+          names.push(name);
+          await run(s);
+          rightlyTold(s, names.join(", then "));
+        }
+        if (names.length === order.length) ran++;
+      }
+    // Not all 169: some steps need one before them (Try again, "that sale").
+    assert.ok(ran >= 80, `${ran} orders ran to their end`);
+  });
+
+test("a refused Sold is told in the same words whatever is logged or deleted on Sales since", async () => {
+  await downloading();
+  await clicked(1, REFUSED);
+  const before = told();
+  assert.equal(before.length, 1);
+  const sale: Sale = { at: Date.now(), item: "Example Item", rank: null, quantity: 1, platinum: 14 };
+  for (const sales of [[sale], [{ ...sale, at: sale.at - 60_000 }], [{ ...sale, trade: "t", unmarked: { listing: null, count: 1, at: sale.at } }], [{ ...sale, item: "Example Other" }], []]) {
+    orders.settings.sales = sales;
+    assert.deepEqual(told(), before);
+  }
 });

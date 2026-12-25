@@ -12,7 +12,7 @@
 // A page, tab or view added to the app or renamed is changed here too: the sweep fails on one it
 // opens that isn't listed.
 
-/** Every page in the sidebar, with its views behind a tab or a switch. */
+/** Every page, those in the sidebar in its order and then the Guide, with its views behind a tab or a switch. */
 export const PAGE_VIEWS = {
   Home: [],
   "Current fissure": [],
@@ -34,11 +34,12 @@ export const PAGE_VIEWS = {
   "Browse market": ["Browse market: Table"],
   Sales: [],
   Stats: [],
+  // Not a row of the sidebar: opened from Help at its foot.
+  Guide: [],
 };
 
 /** The pages and views the sweep doesn't open, and why: its summary names them (notSweptLine), so its counts don't read as the whole app. */
 export const NOT_SWEPT = [
-  { name: "Guide", why: "it has no row in the sidebar" },
   ...["New player", "Intermediate", "Veteran"].map((tab) => ({ name: `Builds: ${tab}`, why: "shown once an item is picked" })),
 ];
 /** The summary's line for them, each reason said once. */
@@ -50,7 +51,7 @@ export function notSweptLine() {
 /** The panels opened over a page, with their views. */
 export const PANEL_VIEWS = { Settings: ["Settings: Notifications"] };
 
-/** The pages' names, in the sidebar's order. */
+/** The pages' names, in the order the sweep opens them. */
 export const PAGES = Object.keys(PAGE_VIEWS);
 /** Every view behind a tab or a switch, by its name. */
 export const VIEWS = [...Object.values(PAGE_VIEWS), ...Object.values(PANEL_VIEWS)].flat();

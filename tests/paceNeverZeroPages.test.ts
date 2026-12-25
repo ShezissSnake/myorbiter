@@ -27,7 +27,7 @@ test("Inventory's Sold/day column shows soldPerDay, sorts as before and says wha
 });
 
 test("Inventory's cards say the same pace as the column; none lately is still 'no recent sales'", () => {
-  assert.match(inventory, /\{#if perDay\(r\) != null\}[^\n]*\{soldPerDay\(perDay\(r\)\)\} sold\/day<\/span>\{:else if r\.kind !== "gear"\}[^\n]*no recent sales/);
+  assert.match(inventory, /\{#if perDay\(r\) != null\}[^\n]*\{soldPerDay\(perDay\(r\)\)\} sold\/day<\/span>\{:else if salesCounted\(r\)\}[^\n]*no recent sales/);
   assert.deepEqual(ownRounding(inventory), [], "no Sold/day figure in Inventory rounds a pace to 0 itself");
 });
 

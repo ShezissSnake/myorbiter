@@ -46,7 +46,7 @@
   import { ageLine, ageFromInput, arrange, buildCount, readyBuild, buildableItems, buildKindFor, isOverframe, buildKindOf, kindChoices, kindLabelOf, KIND_LABEL, noxUrl, onLanding, overframeUrl, PerBuild, recentItems, savedFrom, startingItems, tagsIn, TIER_MEANS, TIER_NAME, TIER_TIP, TIERS, unknownItemBuilds, withTags, yourBuilds, type Shown, type Wallet } from "../core/buildsPage";
   import { byFamily } from "../ui/builds/tags";
   import { formaOn } from "../core/builds/forma";
-  import { copyTier as copyTierOf, hiddenByAge, replaceBuild } from "../core/buildsPage";
+  import { copyTier as copyTierOf, hiddenByAge, opensOn, replaceBuild } from "../core/buildsPage";
   import { suggestionCopy } from "../core/builds/suggest";
   import { recipeItem } from "../core/recipes";
   import { inHand, reviveNext } from "../core/collection";
@@ -206,8 +206,12 @@
     showOld = false;
     picked = [];
     variantOf = { low: null, medium: null, high: null };
-    chamberKind = "secondary";
-    tier = copyTierOf(bestCopy(model.gear, u)) ?? "low";
+    // On the builds saved for it, when there are some (a chamber on the kind they are built as);
+    // else on the tier your copy stands at.
+    const it = model.catalogByUnique.get(u)!;
+    const own = opensOn(settings.builds.filter((b) => !undo.has(b.id)), it, settings.buildsMaxAgeDays, now);
+    chamberKind = own?.kind === "primary" ? "primary" : "secondary";
+    tier = own ? tierOf(own.build, it, model.catalogByUnique, own.kind).tier : (copyTierOf(bestCopy(model.gear, u)) ?? "low");
     browse = null;
     // New build was pressed before anything was picked: its editor opens for what was just picked.
     if (wantNew) {
@@ -360,6 +364,8 @@
   const filtered = $derived(Object.fromEntries(TIERS.map((t) => [t, withTags(arranged[t], picked)])) as Record<Tier, Shown[]>);
   const shown = $derived(filtered[tier]);
   const toggleTag = (t: string) => (picked = picked.includes(t) ? picked.filter((x) => x !== t) : [...picked, t]);
+  /** How many of a tier's builds shown are among the player's saved ones. */
+  const yoursIn = (t: Tier) => filtered[t].filter((s) => s.saved).length;
   const ready = (t: Tier) => filtered[t].filter((s) => readyBuild(reportFor(s.build))).length;
   const extrasOf = (s: Shown): Extras | null => {
     if (s.build.source !== "orbiter" || s.saved) return null;
@@ -490,7 +496,7 @@
               <span class="tmark t-{t}" aria-hidden="true"><i></i><i></i><i></i></span>
               <b class="mark tn">{TIER_NAME[t]}</b>
               <span class="tm">{TIER_MEANS[t]}</span>
-              <span class="tc"><Count value={counts[t]} /> build{counts[t] === 1 ? "" : "s"}{#if ready(t)}<span class="rd" title="Builds you have everything for">&nbsp;· {ready(t)} ready</span>{/if}</span>
+              <span class="tc"><Count value={counts[t]} /> build{counts[t] === 1 ? "" : "s"}{#if yoursIn(t)}<span class="yr" title="Saved in your builds">&nbsp;· {yoursIn(t)} yours</span>{/if}{#if ready(t)}<span class="rd" title="Builds you have everything for">&nbsp;· {ready(t)} ready</span>{/if}</span>
               {#if copyTier === t}<span class="mine" title="Your copy has what this tier takes">Your copy</span>{/if}
             </button>
           {/each}
@@ -725,6 +731,7 @@
   .plate.lit .tm { color: var(--sec); }
   .tc { font-size: .78rem; color: var(--platinum-dim); margin-top: .3rem; font-variant-numeric: tabular-nums; }
   .rd { color: var(--verdigris); }
+  .yr { color: var(--gold); }
   .mine { position: absolute; top: .45rem; right: .6rem; font-family: var(--face-register); font-size: 11px; letter-spacing: .12em; text-transform: uppercase; color: var(--gold); }
   /* The tier as rising bars: one, two, three lit. */
   .tmark { display: inline-flex; align-items: flex-end; gap: 2px; height: .85rem; margin-bottom: .25rem; }

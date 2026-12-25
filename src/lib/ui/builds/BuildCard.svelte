@@ -20,7 +20,7 @@
   import { openable } from "../../core/links";
   import { info } from "../../hover.svelte";
   import { pop, reveal } from "../../motion";
-  import ModGrid, { HAVE_MARK } from "./ModGrid.svelte";
+  import ModGrid, { HAVE_MARK, haveWord } from "./ModGrid.svelte";
   import SellerWhisper from "./SellerWhisper.svelte";
   import P from "../P.svelte";
   import Icon from "../Icon.svelte";
@@ -126,7 +126,7 @@
 
 {#snippet line(l: MissingLine)}
   <li class="ln {l.have}" class:long={l.kind !== "mod" && l.kind !== "arcane"}>
-    <span class="mk" title={HAVE_MARK[l.have].word}>{HAVE_MARK[l.have].mark}</span>
+    <span class="mk" title={haveWord(l)}>{HAVE_MARK[l.have].mark}</span>
     <span class="what">
       {#if l.kind === "mod" || l.kind === "arcane"}<b class="nm" use:info={{ name: l.name, unique: l.path ?? null }}>{lineName(l)}</b>
       {:else}<b class="nm plain">{#if ICON[l.kind]}<GameIcon name={ICON[l.kind] as "foundry"} size={13} />{/if}{l.name}</b>{/if}
@@ -146,6 +146,8 @@
       <span class="src" class:myorbiter={b.source === "orbiter"} title={b.source === "orbiter" ? "MyOrbiter's own starting point, from the mods you hold (an aura or stance to get is marked not owned): not a player's build" : site ? `From ${site.site}` : b.source === "mine" ? "A build you made" : "A build you pasted"}>{sourceName(b.source)}</span>
       <h3 class="name-mark">{title}</h3>
       <span class="meta">
+        <!-- One the player made says Yours above already. -->
+        {#if shown.saved && b.source !== "mine"}<span class="tag good" title="Saved in your builds">Yours</span>{/if}
         {#if shown.copy}<span class="tag ok" title="A copy of it as it is now is in your builds ({shown.copy.favourite ? 'starred' : 'saved'}): this one goes on changing with your mods">Saved</span>{/if}
         {#if b.author}<span>by {b.author}</span>{/if}
         {#if b.basedOn}{@const on = b.basedOn}<span title="You changed it from this build; the site's votes and date stay with the site's">{basedOnLine(b)}</span>{#if openable(on.url)}<button type="button" class="link out" title="Open the build it was based on, on {on.site}, in your browser" aria-busy={links.isOpening(on.url)} onclick={() => openUrl(on.url)}><Opening url={on.url}>{on.site}<Icon name="external" size={11} /></Opening></button>{/if}{/if}
@@ -211,7 +213,7 @@
 
       <section class="miss" aria-label="What it still needs">
         <h4 class="register">
-          {#if readyBuild(report)}<span class="good">{haveAllWord(emptySlots(b, model.catalogByUnique.get(b.item)))}</span>{:else}What it still needs · <span class="cnt" class:none={!needs.get.length}>{buildStatus(buildCount(report))}</span>{/if}
+          {#if readyBuild(report)}<span class="all">{haveAllWord(emptySlots(b, model.catalogByUnique.get(b.item)))}</span>{:else}What it still needs · <span class="cnt" class:none={!needs.get.length}>{buildStatus(buildCount(report))}</span>{/if}
         </h4>
         {#if needs.total || report.endo || report.credits}
           <p class="total" data-card="needs-total">
@@ -354,7 +356,7 @@
   .miss h4, .withit h4, .ups h4 { margin: 0 0 .4rem; display: flex; align-items: center; flex-wrap: wrap; gap: .3rem .8rem; }
   .cnt { color: var(--alert); }
   .cnt.none { color: var(--platinum-dim); }
-  .good { color: var(--verdigris); }
+  .all { color: var(--verdigris); }
   .lines { list-style: none; margin: 0; padding: 0; display: grid; }
   .ln { display: grid; grid-template-columns: 1.1rem minmax(0, 1fr) auto; gap: .5rem; align-items: center; padding: .3rem 0; border-top: 1px solid var(--rule); }
   .mk { width: 1rem; height: 1rem; display: grid; place-items: center; font-size: .62rem; font-weight: 700; color: var(--slab); background: var(--platinum-deep); }
