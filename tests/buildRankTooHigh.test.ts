@@ -72,3 +72,27 @@ test("one held below the rank wanted still isn't ranked enough, and one at it is
   assert.equal(at.slot.split("\n").at(-1), "You have it");
   assert.equal(at.mark, "", "no mark on one you have");
 });
+
+test("a Flawed mod's slot has its own name, and the capacity's reasons stay folded until asked for", async () => {
+  // The catalog files the Flawed version under …/Beginner/, with the full mod's name.
+  const flawed = { ...vitality, uniqueName: "/Lotus/Upgrades/Mods/Warframe/Beginner/AvatarHealthMaxModBeginner", maxRank: 3 };
+  const model = buildModel({ ...demo, catalog: [...demo.catalog, flawed] });
+  const [build] = sanitizeBuilds([{ id: "b2", item: rhino.uniqueName, kind: "warframe", title: "Mine", mods: [{ path: flawed.uniqueName }, { path: vitality.uniqueName }, ...Array(6).fill(null)], arcanes: [], shards: [], source: "mine", importedAt: 1 }]);
+  const target = document.body.appendChild(document.createElement("div")) as unknown as Element;
+  const handle = mount(Wrapper, { target, props: { model, shown: { build, tier: tierOf(build, rhino, model.catalogByUnique), saved: true }, now: 2, onfav: () => {}, onedit: () => {}, onsave: null, ondelete: null } });
+  await settle();
+  flush();
+  try {
+    const has = (e: Element, c: string) => e.className.split(" ").includes(c);
+    const slots = target.findAll((e) => has(e, "slot") && /Vitality/.test(e.getAttribute("title") ?? ""));
+    assert.deepEqual(slots.map((e) => e.findAll((x) => has(x, "nm"))[0].textContent), ["Flawed Vitality", "Vitality"]);
+    assert.match(slots[0].getAttribute("title")!, /^Flawed Vitality/);
+    const fold = target.findAll((e) => e.getAttribute("data-fold") === "why")[0];
+    assert.equal(fold.getAttribute("aria-expanded"), "false");
+    assert.match(fold.textContent, /Capacity \d+\/\d+, no Forma, and why/);
+    assert.equal(target.findAll((e) => has(e, "tier")).length, 0, "the reasons aren't drawn while folded");
+  } finally {
+    unmount(handle);
+    target.remove();
+  }
+});

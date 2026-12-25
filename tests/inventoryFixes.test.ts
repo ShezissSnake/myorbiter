@@ -58,7 +58,7 @@ test("a build's count: lines that couldn't be checked aren't done, and are said 
   const none = { endo: 0, credits: 0, costUnknown: [] };
   const a = buildCount({ lines: lines("ok", "ok", "unknown", "missing"), todo: 1, unchecked: 1, ...none });
   assert.deepEqual([a.have, a.of, a.todo, a.unchecked], [2, 3, 1, 1]);
-  assert.equal(buildStatus(a), "1 missing, 1 couldn't be checked");
+  assert.equal(buildStatus(a), "1 to get, 1 couldn't be checked");
   const b = buildCount({ lines: lines("ok", "unknown"), todo: 0, unchecked: 1, ...none });
   assert.deepEqual([b.have, b.of], [1, 1]);
   assert.equal(readyBuild(b), false, "not ready while a line couldn't be checked");

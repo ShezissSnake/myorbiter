@@ -1,6 +1,7 @@
 // What a hover card shows for anything with a name: a relic's rewards, where a part drops and what
 // it's worth, a warframe's or weapon's key stats and parts, what a mod or arcane does, a set's
 // parts. Lookups are built once per model.
+import { isFlawed, modName } from "./builds/availability";
 import { collectionItem, type CollectionItem } from "./collection";
 import { RELIC_BASE, splitRelicName, type Model, type RelicSource } from "./model";
 import type { CatalogItem } from "./types";
@@ -12,7 +13,7 @@ export type HoverInfo =
   | { kind: "part"; name: string; parent: string; parentUnique: string; image: string | null; held: number; price: number | null; ducats: number; tradesPerDay: number | null; availability: string; sellers: string[]; relics: (RelicSource & { owned: number })[]; parentMastered: boolean }
   | { kind: "set"; name: string; parentUnique: string; image: string | null; price: number | null; parts: CollectionItem["parts"] }
   | { kind: "gear"; item: CatalogItem; c: CollectionItem }
-  | { kind: "mod"; item: CatalogItem | null; row: ModRow | null; name: string; image: string | null; price: number | null; priceMax: number | null }
+  | { kind: "mod"; item: CatalogItem | null; row: ModRow | null; name: string; image: string | null; price: number | null; priceMax: number | null; untradable?: true }
   | { kind: "arcane"; item: CatalogItem | null; row: ArcaneRow | null; name: string; image: string | null }
   | { kind: "other"; name: string; image: string | null; held: number; price: number | null; tradesPerDay: number | null };
 
@@ -112,6 +113,8 @@ export function describe(m: Model, name: string, unique?: string | null, platPer
   }
   const item = pick(m, ix.byName.get(name), unique);
   if (item?.category === "Arcanes" || ix.arcanes().has(name)) return { kind: "arcane", item, row: (unique ? arcaneRowFor(m, { name, gameRef: unique }) : ix.arcanes().get(name)) ?? null, name, image: item?.imageName ?? m.imageOf(name) };
+  // A Flawed mod asked for by its own path has the full one's name in the catalog, not its price or copies: players can't trade it.
+  if (item && item.uniqueName === unique && isFlawed(item)) return { kind: "mod", item, row: modRows(m).find((r) => r.unique === unique) ?? null, name: modName(item), image: item.imageName ?? m.imageOf(name), price: null, priceMax: null, untradable: true };
   if (item?.category === "Mods" || ix.mods().has(name)) return { kind: "mod", item, row: (unique ? modRowFor(m, { name, gameRef: unique }) : ix.mods().get(name)) ?? null, name, image: item?.imageName ?? m.imageOf(name), price: m.price(name), priceMax: m.priceMax(name) };
   if (item?.masterable && item.category !== "Mods") return { kind: "gear", item, c: collectionItem(m, item) };
   if (!item && !m.inventoryByName.has(name) && m.price(name) == null) return null;

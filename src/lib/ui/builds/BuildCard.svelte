@@ -1,10 +1,10 @@
 <script lang="ts">
-  // One build: where it's from, the Arsenal's slot grid (with a Kuva, Tenet or Coda weapon's bonus
-  // element under it), the tier it needs and why (capacity, the
-  // Forma plan), and what it still needs: the count as Your builds has it, one line adding up the
-  // mods, platinum, Endo and credits (these against what the last inventory read holds), a short row
-  // for each thing to get (where from, its price, the cheapest seller's whisper), and what couldn't
-  // be checked in a group of its own.
+  // One build: where it's from, the Arsenal's slot grid across the card (with a Kuva, Tenet or Coda
+  // weapon's bonus element under it), then what it still needs: the count as Your builds has it, one
+  // line adding up the mods, platinum, Endo and credits (these against what the last inventory read
+  // holds), a short row for each thing to get (where from, its price, the cheapest seller's whisper),
+  // and what couldn't be checked in a group of its own. Folded under them: the capacity, the Forma
+  // plan and why it is in its tier; what is in hand; and what goes with it.
   // MyOrbiter's suggestion also shows its variants, the shards and Helminth in the grid, and "With it":
   // the element, companion or primer, support weapons, arcane swaps, Focus and mod sets around a
   // warframe, or a weapon's ideal riven.
@@ -13,7 +13,7 @@
   import type { Model } from "../../core/model";
   import { bonusElement, ELEMENT_LABEL, missing, type Build, type MissingLine, type MissingReport } from "../../core/builds";
   import type { Loadout, LoadoutPick, WeaponRiven } from "../../core/builds/suggest";
-  import { basedOnLine, buildCount, buildStatus, heldWord, readyBuild } from "../../core/buildsPage";
+  import { basedOnLine, buildCount, buildStatus, capacityWords, extrasWords, heldWord, readyBuild } from "../../core/buildsPage";
   import { buildNeeds, buyable, costTip, lineName, needText, toGet } from "../../core/buildNeeds";
   import { ageLine, BASIS_WORD, emptySlots, rankCost, type Wallet, haveAllWord, helminthShow, noteShown, rivenShort, shardSlots, sourceName, tierWord, withItLines, TIER_TIP, UNSURE_TIP, type Shown, type WithItLine } from "../../core/buildsPage";
   import { familyOfTag } from "./tags";
@@ -75,7 +75,8 @@
   const cost = $derived(rankCost(report, wallet));
   const fig = (n: number) => n.toLocaleString("en");
   const heldTip = (need: number, held: number | null, unit: string) => (held == null ? `No inventory read has given your ${unit} yet.` : need > held ? `More than the ${fig(held)} ${unit} you hold: ${fig(need - held)} short.` : `You hold ${fig(held)} ${unit}.`);
-  let handOpen = $state(false);
+  /** What is unfolded under the list: the tier's reasons, what is in hand, what goes with the build. */
+  const open = $state({ why: false, hand: false, extras: false });
   // The tier's reasons: what puts it in the tier (a line per mod or item, the first few shown), then capacity and Forma.
   const LEAD_SHOWN = 3;
   let whyOpen = $state(false);
@@ -92,6 +93,7 @@
   const shards = $derived(shardSlots(b, lo));
   const helminth = $derived(helminthShow(b, lo));
   const riven = $derived(extras?.riven ?? null);
+  const extrasLabel = $derived(extrasWords({ riven: !!riven, withIt: withIt.length > 0, upgrades: !!extras?.upgrades?.length }));
   const melee = $derived(b.kind === "melee" || b.kind === "archmelee");
   // Kuva, Tenet and Coda weapons: the bonus element that suits this build, worked out from its mods.
   const element = $derived.by(() => {
@@ -123,6 +125,10 @@
   const pickTip = (p: LoadoutPick) => `${p.name}${p.on ? ` (on ${p.on})` : ""}\n${p.reason}\n${HELD_WORD(p.owned)}${p.source ? `\nRead on ${hosts(p.source)}` : ""}`;
   const marketBacked = $derived(!!riven && riven.ideal.positives.some((x) => x.basis !== "rule"));
 </script>
+
+{#snippet foldButton(k: keyof typeof open, label: string, what: string)}
+  <button type="button" class="link fold" data-fold={k} aria-expanded={open[k]} title={open[k] ? "Fold it away" : what} onclick={() => (open[k] = !open[k])}><span class="chev" class:open={open[k]} aria-hidden="true">›</span><span>{label}</span></button>
+{/snippet}
 
 {#snippet line(l: MissingLine)}
   <li class="ln {l.have}" class:long={l.kind !== "mod" && l.kind !== "arcane"}>
@@ -188,30 +194,8 @@
       {/if}
     </div>
 
-    <div class="side">
-      <section class="tier" aria-label="What it takes">
-        <div class="tline" title={t.unsure ? UNSURE_TIP : TIER_TIP[t.tier]}>
-          <span class="tmark t-{t.unsure ? 'unsure' : t.tier}" aria-hidden="true"><i></i><i></i><i></i></span>
-          <b class="name-mark">{tierWord(t)}</b>
-          {#if !t.fits}<span class="tag alert" title="Even with the Catalyst and Forma, the mods drain more than the capacity">Doesn't fit</span>{/if}
-        </div>
-        <span class="register capword">Capacity</span>
-        <div class="cap" title="Capacity: the mods drain {t.drain} of {t.capacity}{t.catalyst ? ` (rank ${t.rank}, doubled by the ${b.kind === 'warframe' || b.kind === 'companion' || b.kind === 'archwing' || b.kind === 'necramech' ? 'Reactor' : 'Catalyst'}, plus the aura or stance)` : ` (rank ${t.rank}, plus the aura or stance)`}">
-          <span class="meter"><Segments key="build:{b.id}" value={Math.max(0, t.drain)} max={Math.max(1, t.capacity)} tone={over > 0 ? "var(--oxblood)" : undefined} fill label="Capacity: {t.drain} of {t.capacity}" />{#if doubled}<span class="half" style:left="{doubled * 100}%"></span>{/if}</span>
-          <span class="nums"><b>{t.drain}</b><span class="dim">/{t.capacity}</span>{#if over}<span class="bad small"> {over} over</span>{/if}</span>
-        </div>
-        <ul class="reasons">
-          {#each first as r, i (i)}<li class="sum">{r}</li>{/each}
-          {#each after as r, i (i)}<li class="sum">{r}</li>{/each}
-          {#each lead.slice(0, LEAD_SHOWN) as r, i (i)}<li>{r}</li>{/each}
-          {#if lead.length > LEAD_SHOWN}
-            {#if whyOpen}<div class="more" transition:reveal>{#each lead.slice(LEAD_SHOWN) as r, i (i)}<li>{r}</li>{/each}</div>{/if}
-            <li class="fold"><button type="button" class="link" aria-expanded={whyOpen} title={whyOpen ? "Show fewer" : "Every mod and item that puts it in this tier"} onclick={() => (whyOpen = !whyOpen)}><span class="chev" class:open={whyOpen} aria-hidden="true">›</span> {whyOpen ? "Fewer" : `${lead.length - LEAD_SHOWN} more`}</button></li>
-          {/if}
-        </ul>
-      </section>
-
-      <section class="miss" aria-label="What it still needs">
+    <section class="miss" aria-label="What it still needs">
+      <div class="sum-line">
         <h4 class="register">
           {#if readyBuild(report)}<span class="all">{haveAllWord(emptySlots(b, model.catalogByUnique.get(b.item)))}</span>{:else}What it still needs · <span class="cnt" class:none={!needs.get.length}>{buildStatus(buildCount(report))}</span>{/if}
         </h4>
@@ -226,75 +210,106 @@
             {/if}
           </p>
         {/if}
-        {#if needs.left || cost?.note}<p class="left">{[needs.left, cost?.note].filter(Boolean).join(" ")}</p>{/if}
-        {#if needs.get.length}<ul class="lines">{#each needs.get as l, i (`${l.kind}${l.path ?? l.name}${l.costMaxed ? "max" : ""}${i}`)}{@render line(l)}{/each}</ul>{/if}
-        {#if needs.unchecked.length}
-          <h5 class="register">Couldn't be checked</h5>
-          <ul class="lines" aria-label="Couldn't be checked">{#each needs.unchecked as l, i (`${l.kind}${l.path ?? l.name}${i}`)}{@render line(l)}{/each}</ul>
-        {/if}
-        {#if needs.have.length}
-          <button type="button" class="link hand" aria-expanded={handOpen} title={handOpen ? "Hide what you have" : "Show what you already have for it"} onclick={() => (handOpen = !handOpen)}><span class="chev" class:open={handOpen} aria-hidden="true">›</span> In hand: {needs.have.length}</button>
-          {#if handOpen}<div transition:reveal><ul class="lines">{#each needs.have as l, i (`${l.kind}${l.path ?? l.name}${i}`)}{@render line(l)}{/each}</ul></div>{/if}
-        {/if}
-      </section>
+      </div>
+      {#if needs.left || cost?.note}<p class="left">{[needs.left, cost?.note].filter(Boolean).join(" ")}</p>{/if}
+      {#if needs.get.length}<ul class="lines">{#each needs.get as l, i (`${l.kind}${l.path ?? l.name}${l.costMaxed ? "max" : ""}${i}`)}{@render line(l)}{/each}</ul>{/if}
+      {#if needs.unchecked.length}
+        <h5 class="register">Couldn't be checked</h5>
+        <ul class="lines" aria-label="Couldn't be checked">{#each needs.unchecked as l, i (`${l.kind}${l.path ?? l.name}${i}`)}{@render line(l)}{/each}</ul>
+      {/if}
+    </section>
 
-      {#if withIt.length || riven}
-        <section class="withit" data-card="withit" aria-label="With it">
-          <h4 class="register">With it</h4>
-          <ul class="wl">
-            {#if riven}
-              {@const ideal = riven.ideal}
-              <li class="wrow riv">
-                <span class="wlab"><GameIcon name="riven" size={14} />Ideal riven</span>
-                <span class="wbody">
-                  <span class="rvline">
-                    {#each ideal.positives as x, i (x.slug)}{#if i}<span class="sep" aria-hidden="true">·</span>{/if}<b class="rs" class:mkt={x.basis !== "rule"} title="{x.stat}: {x.why}\n{BASIS_WORD[x.basis][0].toUpperCase() + BASIS_WORD[x.basis].slice(1)}">{rivenShort(x, melee)}</b>{/each}
-                    {#if ideal.negatives.length}<span class="harm" title="Negatives that cost this weapon little:\n{ideal.negatives.map((n) => `−${n.stat}: ${n.why}`).join('\n')}">harmless: {ideal.negatives.slice(0, 3).map((n) => `−${rivenShort(n, melee)}`).join(" · ")}</span>{/if}
-                  </span>
-                  <span class="rvsrc">
-                    <span title={ideal.label}>MyOrbiter's rule{#if marketBacked} <span class="mkey">· <i></i>what players pay most for on warframe.market ({ideal.basedOn.auctions} listed)</span>{:else if ideal.basedOn.auctions}, too few listings read to say what players pay most for on warframe.market{:else}; nothing read from warframe.market for it yet (the Rivens page reads it){/if}</span>
-                    <span title="{ideal.disposition.note}\n{ideal.disposition.source}">Dispositions are flat since Hotfix 44.1.3</span>
-                  </span>
-                  {#if riven.yours?.length}
-                    <span class="yours"><span class="register">Yours</span>
-                      {#each riven.yours.slice(0, 3) as y (y.riven.id)}
-                        <span class="yr" class:good={y.fit.wanted === y.fit.of && y.fit.negative !== "hurts"} title="Your {y.riven.weapon} {y.riven.name} ({y.riven.grade}): {y.fit.text}"><span class="yn">{y.riven.name}</span> <span class="yf">{y.fit.wanted}/{y.fit.of}{y.fit.curse ? ` · −${y.fit.curse} ${y.fit.negative === "harmless" ? "harmless" : y.fit.negative === "hurts" ? "hurts" : "mild"}` : ""}</span></span>
-                      {/each}
-                    </span>
-                  {/if}
-                </span>
-              </li>
+    <!-- What the build costs in capacity, what is in hand and what goes with it: a fold each. -->
+    <div class="folds">
+      <div class="fbar">
+        <span class="fgroup">{@render foldButton("why", capacityWords(t), "Its tier, its capacity, where the Forma go, and what puts it in its tier")}
+        {#if t.unsure}<span class="tag alert" title={UNSURE_TIP}>{tierWord(t)}</span>{/if}
+        {#if !t.fits}<span class="tag alert" title="Even with the Catalyst and Forma, the mods drain more than the capacity">Doesn't fit{over ? `: ${over} over` : ""}</span>{/if}</span>
+        {#if needs.have.length}{@render foldButton("hand", `In hand: ${needs.have.length}`, "What you already have for it")}{/if}
+        {#if extrasLabel}{@render foldButton("extras", extrasLabel, "What suits this build beside its own slots")}{/if}
+      </div>
+      {#if open.why}<div transition:reveal><div class="fbody">
+        <section class="tier" aria-label="What it takes">
+          <div class="tline" title={t.unsure ? UNSURE_TIP : TIER_TIP[t.tier]}>
+            <span class="tmark t-{t.unsure ? 'unsure' : t.tier}" aria-hidden="true"><i></i><i></i><i></i></span>
+            <b class="name-mark">{tierWord(t)}</b>
+          </div>
+          <span class="register capword">Capacity</span>
+          <div class="cap" title="Capacity: the mods drain {t.drain} of {t.capacity}{t.catalyst ? ` (rank ${t.rank}, doubled by the ${b.kind === 'warframe' || b.kind === 'companion' || b.kind === 'archwing' || b.kind === 'necramech' ? 'Reactor' : 'Catalyst'}, plus the aura or stance)` : ` (rank ${t.rank}, plus the aura or stance)`}">
+            <span class="meter"><Segments key="build:{b.id}" value={Math.max(0, t.drain)} max={Math.max(1, t.capacity)} tone={over > 0 ? "var(--oxblood)" : undefined} fill label="Capacity: {t.drain} of {t.capacity}" />{#if doubled}<span class="half" style:left="{doubled * 100}%"></span>{/if}</span>
+            <span class="nums"><b>{t.drain}</b><span class="dim">/{t.capacity}</span>{#if over}<span class="bad small"> {over} over</span>{/if}</span>
+          </div>
+          <ul class="reasons">
+            {#each first as r, i (i)}<li class="sum">{r}</li>{/each}
+            {#each after as r, i (i)}<li class="sum">{r}</li>{/each}
+            {#each lead.slice(0, LEAD_SHOWN) as r, i (i)}<li>{r}</li>{/each}
+            {#if lead.length > LEAD_SHOWN}
+              {#if whyOpen}<div class="more" transition:reveal>{#each lead.slice(LEAD_SHOWN) as r, i (i)}<li>{r}</li>{/each}</div>{/if}
+              <li class="fold"><button type="button" class="link" aria-expanded={whyOpen} title={whyOpen ? "Show fewer" : "Every mod and item that puts it in this tier"} onclick={() => (whyOpen = !whyOpen)}><span class="chev" class:open={whyOpen} aria-hidden="true">›</span> {whyOpen ? "Fewer" : `${lead.length - LEAD_SHOWN} more`}</button></li>
             {/if}
-            {#each withIt as l (l.key + l.label)}
-              <li class="wrow" title={l.title ?? null}>
-                <span class="wlab">
-                  {#if l.key === "element"}<span class="gem" style:--tint={l.colour ? SHARD_TINT[l.colour] : "var(--platinum-deep)"} aria-hidden="true"></span>
-                  {:else if LINE_ICON[l.key]}<GameIcon name={LINE_ICON[l.key]!} size={14} />
-                  {:else if LINE_GLYPH[l.key]}<Icon name={LINE_GLYPH[l.key]!} size={13} />{/if}{l.label}
-                </span>
-                <span class="wbody">
-                  {#each l.picks as p, i (p.name + i)}
-                    <span class="pk" class:no={p.owned === false} title={pickTip(p)}>
-                      <Thumb file={model.imageOf(p.name)} size={18} of={p.name} />
-                      <span class="pn">{p.name}</span>
-                      {#if p.owned === true}<span class="om ok" aria-label="You hold it">✓</span>{:else if p.owned === false}<span class="om no" aria-label="You don't hold it">✕</span>{/if}
-                    </span>
-                  {/each}
-                  {#if l.text}<span class="wt">{l.text}</span>{/if}
-                </span>
-              </li>
-            {/each}
           </ul>
         </section>
-      {/if}
-      {#if extras?.upgrades?.length}
-        <section class="ups" aria-label="Better if you get">
-          <h4 class="register">Better if you get</h4>
-          <ul>{#each extras.upgrades.slice(0, 5) as u (u.name)}<li title={u.reason}><b>{u.name}</b>{#if u.replaces}{" "}<span class="dim">for {u.replaces}</span>{/if}</li>{/each}</ul>
-        </section>
-      {/if}
-      {#if note}<p class="note dim small" title={note}>{note}</p>{/if}
+      </div></div>{/if}
+      {#if open.hand}<div transition:reveal><div class="fbody"><ul class="lines" aria-label="In hand">{#each needs.have as l, i (`${l.kind}${l.path ?? l.name}${i}`)}{@render line(l)}{/each}</ul></div></div>{/if}
+      {#if open.extras}<div transition:reveal><div class="fbody">
+        {#if withIt.length || riven}
+          <section class="withit" data-card="withit" aria-label="With it">
+            <h4 class="register">With it</h4>
+            <ul class="wl">
+              {#if riven}
+                {@const ideal = riven.ideal}
+                <li class="wrow riv">
+                  <span class="wlab"><GameIcon name="riven" size={14} />Ideal riven</span>
+                  <span class="wbody">
+                    <span class="rvline">
+                      {#each ideal.positives as x, i (x.slug)}{#if i}<span class="sep" aria-hidden="true">·</span>{/if}<b class="rs" class:mkt={x.basis !== "rule"} title="{x.stat}: {x.why}\n{BASIS_WORD[x.basis][0].toUpperCase() + BASIS_WORD[x.basis].slice(1)}">{rivenShort(x, melee)}</b>{/each}
+                      {#if ideal.negatives.length}<span class="harm" title="Negatives that cost this weapon little:\n{ideal.negatives.map((n) => `−${n.stat}: ${n.why}`).join('\n')}">harmless: {ideal.negatives.slice(0, 3).map((n) => `−${rivenShort(n, melee)}`).join(" · ")}</span>{/if}
+                    </span>
+                    <span class="rvsrc">
+                      <span title={ideal.label}>MyOrbiter's rule{#if marketBacked} <span class="mkey">· <i></i>what players pay most for on warframe.market ({ideal.basedOn.auctions} listed)</span>{:else if ideal.basedOn.auctions}, too few listings read to say what players pay most for on warframe.market{:else}; nothing read from warframe.market for it yet (the Rivens page reads it){/if}</span>
+                      <span title="{ideal.disposition.note}\n{ideal.disposition.source}">Dispositions are flat since Hotfix 44.1.3</span>
+                    </span>
+                    {#if riven.yours?.length}
+                      <span class="yours"><span class="register">Yours</span>
+                        {#each riven.yours.slice(0, 3) as y (y.riven.id)}
+                          <span class="yr" class:good={y.fit.wanted === y.fit.of && y.fit.negative !== "hurts"} title="Your {y.riven.weapon} {y.riven.name} ({y.riven.grade}): {y.fit.text}"><span class="yn">{y.riven.name}</span> <span class="yf">{y.fit.wanted}/{y.fit.of}{y.fit.curse ? ` · −${y.fit.curse} ${y.fit.negative === "harmless" ? "harmless" : y.fit.negative === "hurts" ? "hurts" : "mild"}` : ""}</span></span>
+                        {/each}
+                      </span>
+                    {/if}
+                  </span>
+                </li>
+              {/if}
+              {#each withIt as l (l.key + l.label)}
+                <li class="wrow" title={l.title ?? null}>
+                  <span class="wlab">
+                    {#if l.key === "element"}<span class="gem" style:--tint={l.colour ? SHARD_TINT[l.colour] : "var(--platinum-deep)"} aria-hidden="true"></span>
+                    {:else if LINE_ICON[l.key]}<GameIcon name={LINE_ICON[l.key]!} size={14} />
+                    {:else if LINE_GLYPH[l.key]}<Icon name={LINE_GLYPH[l.key]!} size={13} />{/if}{l.label}
+                  </span>
+                  <span class="wbody">
+                    {#each l.picks as p, i (p.name + i)}
+                      <span class="pk" class:no={p.owned === false} title={pickTip(p)}>
+                        <Thumb file={model.imageOf(p.name)} size={18} of={p.name} />
+                        <span class="pn">{p.name}</span>
+                        {#if p.owned === true}<span class="om ok" aria-label="You hold it">✓</span>{:else if p.owned === false}<span class="om no" aria-label="You don't hold it">✕</span>{/if}
+                      </span>
+                    {/each}
+                    {#if l.text}<span class="wt">{l.text}</span>{/if}
+                  </span>
+                </li>
+              {/each}
+            </ul>
+          </section>
+        {/if}
+        {#if extras?.upgrades?.length}
+          <section class="ups" aria-label="Better if you get">
+            <h4 class="register">Better if you get</h4>
+            <ul>{#each extras.upgrades.slice(0, 5) as u (u.name)}<li title={u.reason}><b>{u.name}</b>{#if u.replaces}{" "}<span class="dim">for {u.replaces}</span>{/if}</li>{/each}</ul>
+          </section>
+        {/if}
+      </div></div>{/if}
     </div>
+    {#if note}<p class="note dim small" title={note}>{note}</p>{/if}
   </div>
 </article>
 
@@ -317,15 +332,23 @@
   .glyph:global([data-pop]) { animation: pop var(--snap) var(--out); }
   .del:hover:not(:disabled) { color: var(--oxblood); border-color: color-mix(in srgb, var(--oxblood) 55%, transparent); }
 
-  .body { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); gap: 1rem; padding: .9rem; }
-  :global(html[data-room~="lt1100"]) .body { grid-template-columns: 1fr; }
+  /* The card's own width decides its rows' columns (the container of the rules at the end). */
+  .body { display: grid; grid-template-columns: minmax(0, 1fr); gap: .9rem; padding: .9rem; container-type: inline-size; }
   .gridcol { min-width: 0; }
   .parts { margin: .4rem 0 0; }
   /* The bonus element: a register label, the element, then why on the same line when it fits. */
   .elem { display: flex; flex-wrap: wrap; align-items: baseline; gap: .15rem .55rem; margin: .5rem 0 0; }
   .elem .register { font-size: 11px; }
   .elem b { font-size: .9rem; color: var(--platinum); }
-  .side { display: grid; align-content: start; gap: .9rem; min-width: 0; }
+  .sum-line { display: flex; flex-wrap: wrap; align-items: baseline; gap: .15rem 1.4rem; margin-bottom: .4rem; }
+  .sum-line h4, .sum-line .total { margin: 0; }
+  .sum-line .total { flex-grow: 1; max-width: none; }
+  .folds { display: grid; gap: .7rem; min-width: 0; padding-top: .6rem; border-top: 1px solid var(--rule); }
+  .fbar { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem 1.4rem; }
+  .fbar .fold { display: inline-flex; align-items: center; gap: .35rem; font-size: .8rem; text-align: left; text-decoration: none; }
+  .fbar .fold > :last-child { text-decoration: underline; text-decoration-color: var(--rule-bright); text-underline-offset: 3px; }
+  .fgroup { display: inline-flex; flex-wrap: wrap; align-items: center; gap: .3rem .6rem; }
+  .fbody { display: grid; gap: .9rem; min-width: 0; padding-bottom: .2rem; }
 
   .tline { display: flex; align-items: baseline; gap: .55rem; flex-wrap: wrap; }
   .tline .name-mark { font-size: 1.05rem; color: var(--sec); }
@@ -337,7 +360,7 @@
   .tmark i:nth-child(3) { height: 100%; }
   .t-low i:nth-child(1), .t-medium i:nth-child(-n + 2), .t-high i { background: var(--sec); }
   .capword { display: block; margin-top: .55rem; font-size: 11px; }
-  .cap { display: flex; align-items: center; gap: .7rem; margin: .3rem 0 .35rem; }
+  .cap { display: flex; align-items: center; gap: .7rem; max-width: 34rem; margin: .3rem 0 .35rem; }
   .tags { display: inline-flex; flex-wrap: wrap; gap: .25rem; }
   .tagc { padding: .02rem .4rem; border: 1px solid color-mix(in srgb, var(--sec) 40%, var(--rule)); color: var(--platinum-dim); font-size: .72rem; }
   .meter { position: relative; flex: 1; display: flex; min-width: 0; }
@@ -346,7 +369,7 @@
   .nums { font-family: var(--face-figures); font-size: .78rem; font-variant-numeric: tabular-nums; white-space: nowrap; }
   .nums b { color: var(--platinum); }
   .bad { color: var(--oxblood); }
-  .reasons { margin: 0; padding-left: 1rem; display: grid; gap: .2rem; font-size: .8rem; color: var(--platinum-dim); line-height: 1.45; }
+  .reasons { max-width: 80ch; margin: 0; padding-left: 1rem; display: grid; gap: .2rem; font-size: .8rem; color: var(--platinum-dim); line-height: 1.45; }
   .reasons .sum { color: var(--platinum); }
   .reasons .more { display: grid; gap: .2rem; }
   .reasons .fold { list-style: none; margin-left: -1rem; }
@@ -383,8 +406,7 @@
   .left { margin: 0 0 .4rem; font-size: .78rem; line-height: 1.45; color: var(--platinum-dim); }
   .tx { font-size: .78rem; color: var(--platinum-dim); line-height: 1.4; }
   .buy { display: inline-flex; align-items: center; gap: .6rem; white-space: nowrap; }
-  .pr { min-width: 2.6rem; text-align: right; }
-  .hand { display: inline-flex; align-items: center; gap: .35rem; margin-top: .45rem; font-size: .8rem; }
+  .pr { min-width: 3.4rem; text-align: right; }
   .chev { display: inline-block; transition: transform var(--quick) var(--out); }
   .chev.open { transform: rotate(90deg); }
   /* Variants: small plates under the title, the one shown lit in the section's colour. */
@@ -426,5 +448,11 @@
   :global(html[data-room~="lt760"]) .wrow { grid-template-columns: 1fr; gap: .2rem; }
   .ups ul { margin: 0; padding-left: 1rem; font-size: .8rem; display: grid; gap: .15rem; }
   .ups b { font-weight: 500; color: var(--platinum); }
-  .note { margin: 0; white-space: pre-line; display: -webkit-box; -webkit-line-clamp: 4; line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; line-height: 1.5; }
+  .note { max-width: 80ch; margin: 0; white-space: pre-line; display: -webkit-box; -webkit-line-clamp: 4; line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; line-height: 1.5; }
+  /* Room for columns: the name, where it is from, the price and the seller, one line a row. */
+  @container (min-width: 44rem) {
+    .ln { grid-template-columns: 1.1rem minmax(0, 1fr) minmax(0, 1.4fr) minmax(14.5rem, auto); gap: .5rem .9rem; }
+    .what { display: contents; }
+    .long .tx { grid-column: 3 / -1; }
+  }
 </style>
