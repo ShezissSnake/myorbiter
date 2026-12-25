@@ -892,7 +892,7 @@ export interface ValueTotals {
 /**
  * What your inventory comes to on warframe.market, worked out one way for every page that shows it
  * (Inventory's figures and rows, the value chart on Stats):
- * - market: every tradable copy at the daily median, slow sellers included;
+ * - market: every tradable copy at the daily price, slow sellers included;
  * - easy (Quick-sale value): copies of what trades at least daily, kept ones too, no more of each
  *   item than the market sells in a month;
  * - spare (Spare value): the copies beyond what you keep, slow sellers too, no more of each item

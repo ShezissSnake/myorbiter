@@ -44,9 +44,9 @@ function isDeal(price: number, usual: number | null, w: Watch): boolean {
   return usual != null && price <= usual * DEAL_SHARE;
 }
 
-/** A listing at most this share of the daily median counts as a deal. */
+/** A listing at most this share of the daily price counts as a deal. */
 export const DEAL_SHARE = 0.6;
-/** Below this daily median, a bargain isn't worth a whisper. */
+/** Below this daily price, a bargain isn't worth a whisper. */
 export const DEAL_MIN_REF = 6;
 
 /**
@@ -138,7 +138,7 @@ export interface FeedOrder {
 
 /**
  * A new listing that's a deal on something you're after: the moment it goes up, from the live
- * feed, by the same rule as the order-book scan (at most DEAL_SHARE of the daily median, none
+ * feed, by the same rule as the order-book scan (at most DEAL_SHARE of the daily price, none
  * while that is too old: usualPrice). `watch` by market slug.
  */
 export function dealFromOrder(m: Model, index: MarketIndex, o: FeedOrder, watch: Map<string, Watch>, me: Me | null, now = Date.now()): Deal | null {

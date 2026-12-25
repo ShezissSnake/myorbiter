@@ -185,7 +185,7 @@
     // All arcanes needs the room for Spare and List; the slot filter and the hover card still say it.
     ...(show === "all" ? [] : [{ key: "type", minor: true, label: "Slot", value: (r: ArcaneRow) => r.type, muted: true, defaultDesc: false }] as Column<ArcaneRow>[]),
     { key: "progress", label: "Collection", value: (r) => r.copies / r.needed, cell: progressCell, title: "Rank-0 copies you hold (fused ones counted at what they cost) out of what a maxed one needs" },
-    { key: "price", minor: true, label: "R0 price", title: "Price of an unranked copy", value: (r) => r.price, align: "right", cell: priceCell },
+    { key: "price", minor: true, label: "R0 price", title: "The daily price of an unranked copy: what it sold for, or what sellers ask when few sold", value: (r) => r.price, align: "right", cell: priceCell },
     { key: "priceMax", label: "Max price", value: (r) => r.priceMax, align: "right", cell: maxCell },
     { key: "cost", label: "To finish", value: (r) => (r.complete ? null : r.costToFinish), align: "right", cell: costCell, defaultDesc: false, title: "Cheapest of buying the missing copies or one maxed copy" },
     ...(show !== "all" ? [] : [{ key: "spare", label: "Spare", value: (r: ArcaneRow) => r.extraSets * 1000 + leftover(r) || null, cell: rowSpare, align: "right", title: "Maxed copies beyond the one you keep, and loose unranked copies beyond what it needs" }] as Column<ArcaneRow>[]),
@@ -291,11 +291,11 @@
 <div class="page"><div class="page-inner">
   <PageHead help={{ band: "arcanes.band", hero: "arcanes.showcase" }} title="Arcanes" brief="Arcanes by worth, and how close to maxed." blurb="What each arcane is worth, and how close you are to maxing it.">
     {#snippet hero()}
-      <Showcase items={exhibits} caption={shelf.mode === "held" ? "Nothing marked Sell: your dearest arcanes" : "Your most valuable arcanes to sell"} note={shelf.mode === "held" ? "Each, at the daily median · click one for its details" : "By Worth selling · click one for its details"} empty={emptyText("No arcanes read yet: press Sync while Warframe is running, and they go on display here.", offFull)} {why} />
+      <Showcase items={exhibits} caption={shelf.mode === "held" ? "Nothing marked Sell: your dearest arcanes" : "Your most valuable arcanes to sell"} note={shelf.mode === "held" ? "Each, at the daily price · click one for its details" : "By Worth selling · click one for its details"} empty={emptyText("No arcanes read yet: press Sync while Warframe is running, and they go on display here.", offFull)} {why} />
     {/snippet}
     {#snippet band()}
       <Stat label="Maxed" note="Arcanes at max rank, or with enough copies to max one"><Count value={completeCount} /><span class="of">/{all.length}</span></Stat>
-      <Stat label="Worth selling" note={`${things(toSell.length, "arcane")} marked Sell · no more of each than sells in a month`} title="Worth selling: the spare arcanes marked Sell (not the ones worth more dissolved, or under a trade's worth), maxed copies at the max-rank price and loose ones at their share of one, no more of each than the market sells in a month. Counted the same way on Prime parts, Mods and Home"><PTick v={sellWorth} /></Stat>
+      <Stat label="Worth selling" note={`${things(toSell.length, "arcane")} marked Sell · no more of each than sells in a month`} title="Worth selling: the spare arcanes marked Sell (not the ones worth more dissolved, or under a trade's worth), maxed copies at the max-rank price and loose ones at their share of one, at the daily price (what things sold for, or what sellers ask when few sold), no more of each than the market sells in a month. Counted the same way on Prime parts, Mods and Home"><PTick v={sellWorth} /></Stat>
       <Stat label="Vosfor held" note={gain ? `+${gain.toLocaleString("en")} from the ${toDissolve.length} marked Dissolve` : "Nothing marked Dissolve"}><GameIcon name="vosfor" size={30} /><Count value={held} /></Stat>
     {/snippet}
   </PageHead>

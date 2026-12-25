@@ -52,7 +52,7 @@ test("the total is the rows' prices added up: mods once, an arcane by the copies
   assert.equal(buyable(of("Serration")), false);
   assert.equal(needText(of("Serration")), "Held at rank 5, wanted at 10");
   assert.match(needText(of("Primary Merciless")), /^11 of 21 copies to go\. /);
-  assert.equal(costTip(of("Primary Merciless")), "11 copies at the daily median on warframe.market, unranked");
+  assert.equal(costTip(of("Primary Merciless")), "11 copies, unranked. The daily price on warframe.market: what it sold for, or what sellers ask when few sold");
 });
 
 test("an arcane is priced as on Arcanes: one at max rank when that costs less, and only for a build that wants max rank", () => {

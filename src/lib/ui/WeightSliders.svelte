@@ -7,7 +7,7 @@
   let { weights = $bindable() }: { weights: PickWeights } = $props();
 
   const ROWS: { k: WeightKey; label: string; title: string }[] = [
-    { k: "plat", label: "Plat", title: "What it sells for, as a share of the best card on the screen" },
+    { k: "plat", label: "Plat", title: "Its price, as a share of the best card on the screen" },
     { k: "needed", label: "Unmastered", title: "A part for something you haven't mastered or built, that you don't have yet" },
     { k: "ducats", label: "Ducats", title: "Its ducat value, out of 100" },
     { k: "set", label: "Completes a set", title: "Finishes a set (half for leaving it one part short)" },
