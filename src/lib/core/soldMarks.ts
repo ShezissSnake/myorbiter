@@ -176,15 +176,17 @@ const unmarkedFor = (l: SoldListing, sales: readonly Sale[], now: number) =>
  * when there are none: the click goes ahead. Otherwise it asks first: the sale's notification
  * sends the player to Orders for that very sale, and logging it again would count it twice.
  * `unclear`: one of them may have been marked sold after all (no clear answer): "that sale" reads
- * the listing again before it sends anything (markTradeSale). `elsewhere`: one of them may have been
- * marked on another listing, so "that sale" sends nothing from this one.
+ * the listing again before it sends anything (markTradeSale). `elsewhere`: the other listings one of
+ * them may have been marked on, so "that sale" sends nothing from this one. `unmeasured`: one of them
+ * may have been marked on this listing with no measure of it then, so nothing is sent either.
  */
-export function soldAfterUnmarked(listing: SoldListing, sales: readonly Sale[], trades: readonly TradeLogEntry[], now: number, out: ReadonlySet<string> = new Set()): { count: number; partner: string | null; trades: number; guess: boolean; busy: boolean; unclear?: true; elsewhere?: true } | null {
+export function soldAfterUnmarked(listing: SoldListing, sales: readonly Sale[], trades: readonly TradeLogEntry[], now: number, out: ReadonlySet<string> = new Set()): { count: number; partner: string | null; trades: number; guess: boolean; busy: boolean; unclear?: true; elsewhere?: string[]; unmeasured?: true } | null {
   const mine = unmarkedFor(listing, sales, now);
   if (!mine.length) return null;
   const keys = new Set(mine.map((s) => s.trade!));
   // Not while a "that sale" for it is still out: its answer may yet come.
   const doubt = mine.filter((s) => s.unmarked!.unclear && !out.has(s.trade!));
+  const elsewhere = [...new Set(doubt.map((s) => maybeOn(s) ?? "").filter((id) => id !== listing.id))];
   return {
     count: mine.reduce((n, s) => n + s.unmarked!.count, 0),
     partner: trades.find((t) => t.key === mine[0].trade)?.partner ?? null,
@@ -192,8 +194,41 @@ export function soldAfterUnmarked(listing: SoldListing, sales: readonly Sale[], 
     guess: mine.some((s) => s.unmarked!.listing == null && !s.unmarked!.subtype),
     busy: [...keys].some((k) => out.has(k)),
     ...(doubt.length ? { unclear: true as const } : {}),
-    ...(doubt.some((s) => maybeOn(s) !== listing.id) ? { elsewhere: true as const } : {}),
+    ...(elsewhere.length ? { elsewhere } : {}),
+    ...(doubt.some((s) => maybeOn(s) === listing.id && s.unmarked!.unclear!.from < 1) ? { unmeasured: true as const } : {}),
   };
+}
+
+/**
+ * What the question about a trade's sale says and whether its Yes is on, from the copies that wait
+ * for `listing` as they are now (soldAfterUnmarked), so the words, the button and its tooltip change
+ * together while the question is open. `sends`: Yes may send something (at once, or after reading
+ * the listing); off whenever markTradeSale would send nothing for certain. `waits`: the copies are
+ * known not to be marked, or only unclear on this listing, so "not marked sold" is said of them.
+ * `listed`: the listings as they are now, `platinum` this one's price. When the sale may have been
+ * marked on one that Sold there can still settle, the words name it.
+ */
+export function tradeSaleAsk(
+  listing: SoldListing,
+  platinum: number,
+  listed: readonly (SoldListing & { platinum: number; quantity: number })[],
+  sales: readonly Sale[],
+  now: number,
+  out: ReadonlySet<string> = new Set(),
+): { sends: boolean; waits: boolean; words: string } {
+  const u = soldAfterUnmarked(listing, sales, [], now, out);
+  const off = (words: string) => ({ sends: false, waits: false, words });
+  if (!u) return off("Its copies don't wait for this listing any more: they were marked sold since, or the ten minutes to ask are over. Nothing is left to mark for it here.");
+  if (u.busy) return off("If it's this sale, MyOrbiter is marking it sold right now.");
+  if (u.elsewhere) {
+    const other = u.elsewhere.length === 1 ? listed.find((l) => l.id === u.elsewhere![0]) : undefined;
+    const there = other && soldAfterUnmarked(other, sales, [], now, out);
+    if (there && !there.busy && !there.elsewhere && !there.unmeasured) return off(`It may be marked sold already on another of your listings of this item, so nothing is sent from here. Sold on that listing (${other!.quantity} at ${other!.platinum}p) can settle it: Yes there reads it first, and sends only what it still shows.`);
+    return off("It may be marked sold already on another of your listings of this item, so nothing is sent from here. Check your listings on warframe.market.");
+  }
+  if (u.unmeasured) return off("It may be marked sold already, and MyOrbiter can't tell from this listing, so nothing is sent. Check its count on warframe.market.");
+  const lowers = u.guess ? ` Yes lowers this listing (${platinum}p).` : "";
+  return { sends: true, waits: true, words: `This sale?${u.unclear ? " warframe.market gave no clear answer to MyOrbiter's marking: Yes reads this listing again first, and sends only what it still shows." : ""}${lowers}` };
 }
 
 /**
@@ -351,8 +386,9 @@ export function claimTradeSale(listing: SoldListing, sales: readonly Sale[], now
  * sends the player to the listing's count, never to Sold.
  */
 export function tradeSaleLine(send: number, asked: number, went = 0): string {
-  // The trade's own marking had gone through (unclearWent): those copies weren't sent again.
-  if (went > 0) return `warframe.market shows ${went} gone already: the trade's own marking went through${send ? `. Sold ${send} more` : ", so nothing was sent"}.`;
+  // An earlier marking, the trade's own or a "that sale", went through as far as the listing shows
+  // (unclearWent): those copies weren't sent again.
+  if (went > 0) return `warframe.market shows ${went} gone already: an earlier marking most likely went through${send ? `. Sold ${send} more` : ", so nothing was sent"}.`;
   if (send >= asked) return `Sold ${send}`;
   return `${send ? `${send} marked: the rest of that trade` : "None marked: that trade"} was marked already or is past the ten minutes; check this listing's count.`;
 }

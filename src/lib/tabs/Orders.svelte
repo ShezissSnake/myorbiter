@@ -53,7 +53,7 @@
   import type { MyAuction, RivenAuction } from "../core/rivens";
   import { estimateWords, priceTag } from "../core/auctionWords";
   import { estimateListed } from "../core/rivenModel";
-  import { copiesLeftToSend, markTradeSale, readAnswers, SOLD_MAYBE, soldAfterUnmarked, soldAnswers, soldChecked, soldDoubtWords, soldQuestion, tradesMarked, type SoldListing } from "../core/soldMarks";
+  import { copiesLeftToSend, markTradeSale, readAnswers, SOLD_MAYBE, soldAfterUnmarked, soldAnswers, soldChecked, soldDoubtWords, soldQuestion, tradeSaleAsk, tradesMarked, type SoldListing } from "../core/soldMarks";
   import { soldAnswered, soldFailure, soldSettled, soldStayed, soldWaitOver, withSoldOut, withSoldWaiting } from "../core/soldOut";
   import { SOLD_WAIT, SoldWaits, sendRecorded } from "../soldWait.svelte";
   import { RowWork, soldOnRow, type RowWords } from "../rowWork.svelte";
@@ -737,7 +737,9 @@
    * that a trade's copies not marked sold wait for (`unmarked`), or both: it may be that sale, so
    * it asks before lowering the listing again (soldQuestion).
    */
-  let askSold = $state<{ id: string; n: number; marked: { count: number; partner: string | null } | null; unmarked: { count: number; partner: string | null; trades: number; guess: boolean; unclear: boolean; elsewhere: boolean } | null } | null>(null);
+  let askSold = $state<{ id: string; n: number; marked: { count: number; partner: string | null } | null; unmarked: { count: number; partner: string | null; trades: number } | null } | null>(null);
+  /** The time the open question goes by: its ten minutes can end while it is open. */
+  let askNow = $state(0);
   /** Trades with a "that sale" out (claimTradeSale): none is sent twice for their copies. */
   const thatOut = new SvelteSet<string>();
   /** A listing as the trade's-sale question compares it (soldAfterUnmarked). */
@@ -758,7 +760,8 @@
     const q = sure ? null : soldQuestion(soldListing(o), settings.sales, settings.trades, Date.now(), thatOut);
     if (q) {
       const u = q.unmarked;
-      askSold = { id: o.id, n, marked: q.marked, unmarked: u && { count: u.count, partner: u.partner, trades: u.trades, guess: u.guess, unclear: !!u.unclear, elsewhere: !!u.elsewhere } };
+      askSold = { id: o.id, n, marked: q.marked, unmarked: u && { count: u.count, partner: u.partner, trades: u.trades } };
+      askNow = Date.now();
       return;
     }
     clickedAt.set(o.id, Date.now());
@@ -933,9 +936,11 @@
    */
   function sendTradeSale(o: MyOrder, count: number) {
     if (!rowWork.free(o.id)) return;
-    askSold = null;
     const l = soldListing(o);
-    if (soldAfterUnmarked(l, settings.sales, settings.trades, Date.now(), thatOut)?.busy !== false) return;
+    // Nothing to send any more since the question was last drawn: it stays open and says why.
+    askNow = Date.now();
+    if (!tradeSaleAsk(l, o.platinum, [], settings.sales, askNow, thatOut).sends) return;
+    askSold = null;
     const whose = mkt.ordersWhose;
     // A failure of it kept while an update downloads goes once it is tried again or settled.
     const since = Date.now();
@@ -994,6 +999,8 @@
   // waiting. Quitting, the window's X and Reload the window don't take pages away: they send it
   // through the hook soldWaits sets while one waits or is out (backend.ts › beforeLeaving).
   $effect(() => () => soldWaits.flush());
+  // While a trade's sale is asked about, the question follows the clock too (tradeSaleAsk).
+  $effect(() => (askSold?.unmarked ? whileShownEvery("market", 1000, () => (askNow = Date.now()), () => askNow) : undefined));
   const fmt = (t: number) => new Date(t).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
   /** The listing whose price history is open under its row. */
   let charted = $state<string | null>(null);
@@ -1426,20 +1433,21 @@
             <!-- A trade from the game lowered this listing minutes ago, or logged a sale of it it couldn't mark: the click may be that same sale. -->
             <tr class="fixrow asksold"><td colspan="10">
                 {#if ask.unmarked}
-                {@const u = ask.unmarked}
+                <!-- The copies as they wait now; as they were at the click once none do. -->
+                {@const u = soldAfterUnmarked(soldListing(o), settings.sales, settings.trades, askNow, thatOut) ?? ask.unmarked}
+                <!-- Yes is off, and the words say why, whenever it would send nothing. -->
+                {@const yes = tradeSaleAsk(soldListing(o), o.platinum, mkt.orders.map((x) => ({ ...soldListing(x), platinum: x.platinum, quantity: x.quantity })), settings.sales, askNow, thatOut)}
                 {@const a = soldAnswers(ask.n, Math.min(u.count, o.quantity), !!ask.marked)}
                 {@const theirs = u.trades > 1 ? `${u.trades} trades (the last with ${u.partner ?? "a buyer"}) logged ${u.count} between them` : `trade${u.partner ? ` with ${u.partner}` : ""} logged ${u.count}`}
-                <!-- Off while a "that sale" for these trades is out from another listing (claimTradeSale). -->
-                {@const busy = soldAfterUnmarked(soldListing(o), settings.sales, settings.trades, Date.now(), thatOut)?.busy !== false}
                 <!-- A trade logged this sale but couldn't mark it sold: "That sale" marks those copies and logs nothing more. With a trade's copies also marked on this listing, a third answer: that one, and nothing is sent. -->
                 <div class="fix" role="group" aria-label={ask.marked ? "Which sale?" : "The trade's sale?"}>
-                  <span class="small q"><b class="held">{ask.marked ? `MyOrbiter already marked ${ask.marked.count} sold from your trade${ask.marked.partner ? ` with ${ask.marked.partner}` : ""}; your ${theirs}` : `Your ${theirs}`}, not marked sold.</b> <span class="dim">· This sale?{u.elsewhere ? " It may be marked sold already on another of your listings of this item: Yes sends nothing here. Check your listings on warframe.market." : u.unclear ? " warframe.market gave no clear answer to MyOrbiter's marking: Yes reads this listing again first, and sends only what it still shows." : ""}{u.guess && !u.elsewhere ? ` Yes lowers this listing (${o.platinum}p).` : ""}</span></span>
+                  <span class="small q"><b class="held">{ask.marked ? `MyOrbiter already marked ${ask.marked.count} sold from your trade${ask.marked.partner ? ` with ${ask.marked.partner}` : ""}; your ${theirs}` : `Your ${theirs}`}{yes.waits ? ", not marked sold" : ""}.</b> <span class="dim">· {yes.words}</span></span>
                   <!-- The focus starts on the answer that sends least; Esc closes it wherever the focus is, and sends nothing. -->
-                  <button class="stamp" use:focusIf={a.focus === "that"} disabled={!rowFree(o.id) || busy} onclick={() => void sendTradeSale(o, a.that)} onkeydown={onEsc(() => (askSold = null))} title="The trade's sale: mark {a.that} sold on warframe.market; no second sale is logged">Yes, that sale: mark {a.that}</button>
+                  <button class="stamp" use:focusIf={a.focus === "that" && yes.sends} disabled={!rowFree(o.id) || !yes.sends} onclick={() => void sendTradeSale(o, a.that)} onkeydown={onEsc(() => (askSold = null))} title={yes.sends ? `The trade's sale: mark ${a.that} sold on warframe.market; no second sale is logged` : `Off: ${yes.words}`}>Yes, that sale{yes.sends ? `: mark ${a.that}` : ""}</button>
                   {#if a.same}
                     <button class="stamp" use:focusIf={a.focus === "same"} onclick={() => (askSold = null)} onkeydown={onEsc(() => (askSold = null))} title="The sale MyOrbiter already marked: nothing is sent">No, the one marked already</button>
                   {/if}
-                  <button class="stamp" use:focusIf={a.focus === "another"} disabled={soldOff(o.id)} onclick={() => recordSale(o, a.another, true)} onkeydown={onEsc(() => (askSold = null))} title="Another sale: mark {a.another} sold on warframe.market and log it">No, another: mark {a.another}</button>
+                  <button class="stamp" use:focusIf={a.focus === "another" && yes.sends} disabled={soldOff(o.id)} onclick={() => recordSale(o, a.another, true)} onkeydown={onEsc(() => (askSold = null))} title="Another sale: mark {a.another} sold on warframe.market and log it">No, another: mark {a.another}</button>
                 </div>
                 {:else if ask.marked}
                 <div class="fix" role="group" aria-label="Sold again?">

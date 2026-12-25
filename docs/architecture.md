@@ -196,7 +196,8 @@ told at the next start and becomes unclear (`pendingAtStart`). "Yes, that sale" 
 waits for the next read of the listings and sends only the copies its fall doesn't account for
 (`unclearWent`, `markTradeSale` in `core/soldMarks.ts`); its own send is recorded as unclear before
 it goes, until a clear answer (`sendingFor`, `answeredFor`), so a quit before the answer never has
-it sent again unread, and sends nothing on a listing other than the one it may have gone to. A trade's platinum is shared out in whole
+it sent again unread, and sends nothing on a listing other than the one it may have gone to; the
+question on Orders turns Yes off, and says why, whenever it would send nothing (`tradeSaleAsk`). A trade's platinum is shared out in whole
 platinum that adds up to what was received (`shareOut`, `linePriced`). A Sold clicked on Orders waits
 4 s with Undo (`soldWait.svelte.ts`); quitting, the window's X, Reload the window and Update and
 restart send a waiting one first and wait a moment for warframe.market's answer (`beforeLeaving`

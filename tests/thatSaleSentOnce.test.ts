@@ -3,7 +3,7 @@
 // Nothing reaches warframe.market: `close` and `read` are stand-ins, the trades made up.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { markTradeSale, pendingAtStart, soldQuestion, type SoldListing } from "../src/lib/core/soldMarks";
+import { markTradeSale, pendingAtStart, soldQuestion, tradeSaleAsk, tradeSaleLine, type SoldListing } from "../src/lib/core/soldMarks";
 import { salesOf } from "../src/lib/core/saleLog";
 import { soldFailure } from "../src/lib/core/soldOut";
 import type { Sale } from "../src/lib/backend";
@@ -110,8 +110,24 @@ test("maybe sent from one listing: \"that sale\" on another sends nothing and sa
   void one.that(A, 1, null, true);
   const two = restart(site, one.sales, T + 2 * MIN);
   const asked = soldQuestion(B, two.sales, [], T + 2 * MIN)?.unmarked;
-  assert.deepEqual([asked?.count, asked?.elsewhere], [1, true], "Sold on the other listing still asks, and says Yes sends nothing");
+  assert.deepEqual([asked?.count, asked?.elsewhere], [1, ["la"]], "Sold on the other listing still asks, and names the one it may be marked on");
   assert.equal(soldQuestion(A, two.sales, [], T + 2 * MIN)?.unmarked?.elsewhere, undefined);
+  const listed = [{ ...A, platinum: 20, quantity: 2 }, { ...B, platinum: 25, quantity: 5 }];
+  const ask = (l: SoldListing, at = T + 2 * MIN, ls = listed, out = new Set<string>()) => tradeSaleAsk(l, 25, ls, two.sales, at, out);
+  // Yes is off, and the words say where it can be settled: only while that listing is there to settle it.
+  assert.deepEqual([ask(B).sends, ask(B).waits], [false, false]);
+  assert.match(ask(B).words, /nothing is sent from here\. Sold on that listing \(2 at 20p\) can settle it/);
+  const alone = ask(B, T + 2 * MIN, listed.slice(1));
+  assert.equal(alone.sends, false);
+  assert.match(alone.words, /Check your listings on warframe\.market\.$/);
+  assert.doesNotMatch(alone.words, /settle/);
+  assert.equal(ask(A).sends, true, "on the listing it went to, Yes reads it");
+  assert.match(ask(A).words, /Yes reads this listing again first/);
+  assert.match(ask(B, T + 2 * MIN, listed, new Set(["s|1"])).words, /marking it sold right now/);
+  assert.equal(ask(B, T + 2 * MIN, listed, new Set(["s|1"])).sends, false);
+  // Its ten minutes over while the question is open: off, and not said to wait.
+  assert.deepEqual([ask(A, T + 10 * MIN).sends, ask(A, T + 10 * MIN).waits], [false, false]);
+  assert.match(ask(A, T + 10 * MIN).words, /the ten minutes to ask are over/);
   await assert.rejects(two.that(B, 1, "ok"), /another listing/);
   assert.ok(!two.steps.some((s) => s.startsWith("close")));
   assert.equal(site.lb, 5);
@@ -119,6 +135,20 @@ test("maybe sent from one listing: \"that sale\" on another sends nothing and sa
   await two.that(A, 1, "ok");
   assert.equal(soldQuestion(B, two.sales, [], T + 2 * MIN), null, "nothing waits any more");
   assert.deepEqual(site, { la: 2, lb: 5 });
+});
+
+test("a mark with no measure of its own listing: Yes is off, as it would send nothing", async () => {
+  const one = run({ la: 3 }, [{ ...refused("la"), unmarked: { listing: "la", count: 1, at: T, unclear: { from: 0, at: T } } }], T + MIN);
+  const ask = tradeSaleAsk(A, 20, [{ ...A, platinum: 20, quantity: 3 }], one.sales, T + MIN);
+  assert.equal(ask.sends, false);
+  assert.match(ask.words, /Check its count on warframe\.market/);
+  await assert.rejects(one.that(A, 1, "ok"));
+  assert.deepEqual(one.steps, ["read"]);
+});
+
+test("copies found gone are laid to an earlier marking, whichever it was: the trade's own or a \"that sale\"", () => {
+  assert.equal(tradeSaleLine(0, 1, 1), "warframe.market shows 1 gone already: an earlier marking most likely went through, so nothing was sent.");
+  assert.equal(tradeSaleLine(2, 3, 1), "warframe.market shows 1 gone already: an earlier marking most likely went through. Sold 2 more.");
 });
 
 test("a damaged mark on a sale that knows no listing is never read as plainly not marked: nothing is sent", async () => {
