@@ -28,7 +28,7 @@ import { dealFromOrder, findDeals, watchItem, type Deal, type FeedOrder, type Wa
 import { recentPrice, type PricePoint } from "./core/priceTrend";
 import type { RelicMarket } from "./core/model";
 import { aboveCrack, relicChoicesIn, relicCrackFor, type RelicChoices } from "./core/spares";
-import { KIND_LABEL, LISTING_LIMIT, aboveDucats, bulkPlan, orderLimit, type BulkContext, cheapByMedian, ducatWorth, heldPricesWords, minimumForItem, noDailyPriceYet, noRoomWords, planSignature, resolve, sellTargets, neverTest, toApply, type BulkAction, type Listed, unplacedListing, UNPLACED_PRIME } from "./core/bulk";
+import { KIND_LABEL, LISTING_LIMIT, aboveDucats, bulkPlan, orderLimit, type BulkContext, cheapByMedian, ducatWorth, heldPricesWords, unreadListingWords, minimumForItem, noDailyPriceYet, noRoomWords, planSignature, resolve, sellTargets, neverTest, toApply, type BulkAction, type Listed, unplacedListing, UNPLACED_PRIME } from "./core/bulk";
 import type { DucatOptions } from "./core/advice";
 import { backoff } from "./core/upkeep";
 import { NOT_SIGNED_IN_WORDS, SIGNED_OUT, repFailureWords } from "./core/marketErrors";
@@ -1088,9 +1088,11 @@ class MarketStore {
    * its full interval instead of retrying every few seconds. A change of platform ends it: nothing
    * more is sent for the old platform's listings, and it counts as no pass on the new one, which is
    * checked at once. On the timer at a start whose saved settings couldn't be read, it only checks:
-   * the floors and the listings left alone aren't known, so nothing is sent unattended.
+   * the floors and the listings left alone aren't known, so nothing is sent unattended. Pressed by
+   * hand at such a start, it does nothing unless `goAhead`: the player was told so and went ahead
+   * (unreadRepriceWords).
    */
-  async reprice(m: Model, s: MarketSettings, apply: boolean, timed = false): Promise<PassSummary | null> {
+  async reprice(m: Model, s: MarketSettings, apply: boolean, timed = false, goAhead = false): Promise<PassSummary | null> {
     if (!this.linked || this.pass) return null;
     const notRead = settingsNotRead();
     if (timed && apply && notRead) {
@@ -1098,6 +1100,7 @@ class MarketStore {
       if (!this.unreadTold) this.note(heldPricesWords(notRead), "warn");
       this.unreadTold = true;
     }
+    if (!timed && apply && notRead && !goAhead) return { changed: 0, failed: 0, off: 0, stopped: false, error: null, unread: true };
     // What Reprice was showing when you pressed it: a book read since can only move a price up
     // past what you approved, never further down (that waits for you to look again).
     const shown = new Map<string, number>();
@@ -1565,7 +1568,12 @@ class MarketStore {
     }
   }
 
-  async submitDraft() {
+  /**
+   * Sends the listing form: a listing of its own, or a change to the one it adds to. At a start whose
+   * saved settings couldn't be read, it sends nothing unless `goAhead`: the player was told so and
+   * went ahead (unreadListingWords).
+   */
+  async submitDraft(goAhead = false) {
     const d = this.draft;
     const existing = d?.addToExisting ? this.existingFor(d) : null;
     // Whole numbers in range only (the form checks too): warframe.market refuses anything else.
@@ -1573,6 +1581,11 @@ class MarketStore {
     const blocked = this.platformBlock();
     if (blocked) {
       this.draftError = blocked;
+      return;
+    }
+    const notRead = settingsNotRead();
+    if (notRead && !goAhead) {
+      this.draftError = unreadListingWords(notRead);
       return;
     }
     if (existing) return this.addToListing(d, existing);
@@ -3129,6 +3142,8 @@ export interface PassSummary {
   stopped: boolean;
   /** Why the whole pass failed, when it did. */
   error: string | null;
+  /** Nothing was read or sent: the saved settings weren't read, and the player hasn't gone ahead. */
+  unread?: true;
 }
 
 /** How a press of the buy form's Post went (placeBuy). */

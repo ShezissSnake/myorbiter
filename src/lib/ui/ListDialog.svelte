@@ -11,9 +11,9 @@
   import { settingsNotRead, type MarketSettings } from "../backend";
   import type { DucatOptions } from "../core/advice";
   import { relicCrackFor } from "../core/spares";
-  import { catOfItem, minimumForItem, neverHeld, neverNames, neverWhy, sellAgainTakes } from "../core/bulk";
+  import { catOfItem, minimumForItem, neverHeld, neverNames, neverWhy, sellAgainTakes, unreadListingWords } from "../core/bulk";
   import { KEEP_UNCHECKED_WARNING, cantTellLine, formRoom, keepUnchecked, spareLine, tooManyLine } from "../core/listGuard";
-  import { mkt } from "../marketStore.svelte";
+  import { mkt, type Draft } from "../marketStore.svelte";
   import { proxy } from "../proxy.svelte";
   import { MAX_PLAT, MAX_QTY, amountProblem, overQtyCap, shown, wholeIn } from "../core/amounts";
   import { addLabel, addNote, type Adding } from "../core/listingAdd";
@@ -21,6 +21,7 @@
   import P from "./P.svelte";
   import GameIcon from "./GameIcon.svelte";
   import ProgressButton from "./ProgressButton.svelte";
+  import { refocus } from "./refocus";
   import { trap } from "./trap";
   import { opens, pulse, shade } from "../motion";
   import { CATEGORY_WORD } from "../core/sparesRules";
@@ -112,6 +113,8 @@
   });
   /** The copies and price typed, against the listing they go to: what the button and the line above it say. */
   const add = $derived<Adding | null>(d && merging && existing ? { adding: d.quantity, platinum: d.platinum, listed: existing.quantity, own: existing.platinum } : null);
+  /** What the send button says it sends. */
+  const sendLabel = $derived(!d ? "" : add ? addLabel(add) : `Sell ${shown(d.quantity)}${d.platinum ? ` at ${d.platinum}p` : ""}`);
   /** Nothing left to add: the form only changes the listing's price. */
   const repriceOnly = $derived(merging && !!d && d.quantity === 0);
   /**
@@ -151,11 +154,30 @@
   const ready = $derived(
     !!d && wholeIn(d.platinum, 1, MAX_PLAT) && wholeIn(d.quantity, merging ? 0 : 1, MAX_QTY) && !oversell && !overCap && !underMinimum && !(repriceOnly && existing?.platinum === d.platinum) && !mkt.busy,
   );
+  // At a start whose saved settings couldn't be read, the form asks before it sends: the never-sell
+  // list, the copies to keep and the lowest prices aren't known. Asked of the form that was pressed,
+  // so another one opened starts over.
+  let askedFor = $state.raw<Draft | null>(null);
+  const asking = $derived(!!d && askedFor === d);
+  const focusIt = (node: HTMLButtonElement) => node.focus();
+  function press() {
+    if (settingsNotRead()) askedFor = d;
+    else void mkt.submitDraft();
+  }
+  function goAhead() {
+    askedFor = null;
+    void mkt.submitDraft(true);
+  }
+  function dontSend(e: Event) {
+    const bar = (e.currentTarget as HTMLElement).closest(".row");
+    refocus(e.currentTarget as HTMLElement, () => bar?.querySelector<HTMLElement>("button.send"));
+    askedFor = null;
+  }
   /** Enter in the quantity or price box lists it, as Save does on Orders. */
   function enter(e: KeyboardEvent) {
     if (e.key !== "Enter") return;
     e.preventDefault();
-    if (ready) mkt.submitDraft();
+    if (ready) press();
   }
   // Listed: say so for a moment, then close.
   $effect(() => {
@@ -268,10 +290,16 @@
           {#if mkt.draftError && !bookFailed}<p class="err small">{mkt.draftError}</p>{/if}
 
           {#if !merging}<p class="dim small foot">It joins your Orders, where Reprice{held ? "" : " (or Apply automatically)"} follows the market price: down to the second-cheapest seller online or in game, and a raise goes no higher than the cheapest.</p>{/if}
+          {#if asking && held}<p class="warn small" role="note">{unreadListingWords(held)} Send it anyway?</p>{/if}
           <div class="row end">
-            <button onclick={() => mkt.closeDraft()}>Cancel</button>
-            <ProgressButton tone="gold" busy={mkt.op === "Listing"} label={add ? addLabel(add) : `Sell ${shown(d.quantity)}${d.platinum ? ` at ${d.platinum}p` : ""}`} working={repriceOnly ? "Setting…" : merging ? "Adding…" : "Listing…"}
-              title={repriceOnly ? `Change your listing's price on warframe.market${hiddenListing ? " (it stays hidden)" : ""}` : merging ? `Add these to your listing on warframe.market${hiddenListing ? " (it stays hidden)" : ""}` : "Put it up for sale on warframe.market"} disabled={!ready} onclick={() => mkt.submitDraft()} />
+            {#if asking}
+              <button type="button" class="danger" disabled={!ready} title="Send it to warframe.market, though your saved never-sell list and lowest prices couldn't be read" onclick={goAhead}>{sendLabel} anyway</button>
+              <button type="button" title="Nothing is sent: the form stays open" onclick={dontSend} onkeydown={(e) => { if (e.key === "Escape") { e.stopPropagation(); dontSend(e); } }} use:focusIt>Don't send</button>
+            {:else}
+              <button onclick={() => mkt.closeDraft()}>Cancel</button>
+              <ProgressButton tone="gold" class="send" busy={mkt.op === "Listing"} label={sendLabel} working={repriceOnly ? "Setting…" : merging ? "Adding…" : "Listing…"}
+                title={repriceOnly ? `Change your listing's price on warframe.market${hiddenListing ? " (it stays hidden)" : ""}` : merging ? `Add these to your listing on warframe.market${hiddenListing ? " (it stays hidden)" : ""}` : "Put it up for sale on warframe.market"} disabled={!ready} onclick={press} />
+            {/if}
           </div>
         {/if}
       {/if}

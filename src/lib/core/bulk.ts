@@ -24,13 +24,24 @@ export function unreadRulesWords(how: "unreadable" | "damaged"): string {
   return `MyOrbiter couldn't read your saved settings at this start, so the never-sell list, copies to keep, lowest prices, listings left alone and saved builds in them aren't known: it started from the usual choices, and a plan can offer things you meant to keep. ${how === "unreadable" ? "A restart tries to read them again, but may not bring them back." : "Nothing is read back from the damaged file: set them again before you sell."}`;
 }
 
+/** The same start, said by Orders before a Reprice pressed by hand is sent. */
+export function unreadRepriceWords(how: "unreadable" | "damaged"): string {
+  return `MyOrbiter couldn't read your saved settings at this start, so the lowest prices and the listings left alone saved in them aren't known: Reprice goes by what is set now, and can lower listings you meant to hold. ${how === "unreadable" ? "A restart tries to read them again, but may not bring them back." : "Nothing is read back from the damaged file: set them again before you reprice."}`;
+}
+
+/** The same start, said by the listing form before it sends. */
+export function unreadListingWords(how: "unreadable" | "damaged"): string {
+  return `MyOrbiter couldn't read your saved settings at this start, so the never-sell list, copies to keep, lowest prices and saved builds in them aren't known: this may be something you meant to keep, or a price under your lowest. ${how === "unreadable" ? "A restart tries to read them again, but may not bring them back." : "Nothing is read back from the damaged file: set them again before you sell."}`;
+}
+
 /**
  * Apply automatically while it is held at such a start (marketStore.svelte.ts › reprice), without the
  * last full stop: it only checks, and what a restart does. After a damaged file the next start sends
- * again, by the settings as they are then.
+ * again, by the settings as they are then. `on`: whether the switch is on; off, the words say what it
+ * would do.
  */
-export function heldPricesWords(how: "unreadable" | "damaged"): string {
-  return `Apply automatically only checks prices at this start and sends nothing: ${how === "unreadable" ? "your saved floors and the listings you left alone couldn't be read. A restart tries to read them again, but may not bring them back" : "your floors and the listings you left alone are gone with the damaged settings file. Set them again before you restart MyOrbiter: from the next start on, it sends prices by what is set then"}`;
+export function heldPricesWords(how: "unreadable" | "damaged", on = true): string {
+  return `${on ? "Apply automatically" : "If you turn on Apply automatically, it"} only checks prices at this start and sends nothing: ${how === "unreadable" ? "your saved floors and the listings you left alone couldn't be read. A restart tries to read them again, but may not bring them back" : `your floors and the listings you left alone are gone with the damaged settings file. Set them again before you restart MyOrbiter: from the next start on, ${on ? "" : "while it's on, "}it sends prices by what is set then`}`;
 }
 
 export type BulkKind = "set" | "arcane" | "mod" | "part" | "imprint" | "other";

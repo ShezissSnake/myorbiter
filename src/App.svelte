@@ -3388,7 +3388,7 @@
     // Repricing rides on the Market line (it was the strip's own item on Trade's pages).
     items.push({
       label: "Market",
-      value: !mkt.linked ? "Not signed in" : `${mkt.ordersAt == null ? "Signed in" : `${n} order${n === 1 ? "" : "s"}`}${auto ? (pricesHeld ? " · checks only" : ` · repricing${mkt.pass ? " now" : ""}`) : ""}`,
+      value: !mkt.linked ? "Not signed in" : `${mkt.ordersAt == null ? "Signed in" : `${n} order${n === 1 ? "" : "s"}`}${auto ? (pricesHeld && mkt.pass !== "Repricing" ? " · checks only" : ` · repricing${mkt.pass ? " now" : ""}`) : ""}`,
       title: !mkt.linked ? "Not signed in to warframe.market (Settings)" : `Your warframe.market orders, ${mkt.ordersAt == null ? "not loaded yet" : `loaded ${ago(new Date(mkt.ordersAt), tick)}`}. ${repricing.title}`,
       ok: mkt.linked,
     });

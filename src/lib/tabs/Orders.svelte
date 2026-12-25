@@ -15,7 +15,7 @@
   import type { Model } from "../core/model";
   import { MAX_SAVED_PRICE, settingsNotRead, whenStaying, windowGoing, type AdviceSettings, type Sale, type MarketSettings, type OrderSortKey } from "../backend";
   import { heldFor, holdings, isPaused, listingKey, overListed, floorTyped, typedFloor, withOwnFloor, wtsLines, type MarketItem, type MyOrder, type Plan } from "../core/market";
-  import { heldPricesWords, LISTING_LIMIT, minimumForItem, orderLimit } from "../core/bulk";
+  import { heldPricesWords, LISTING_LIMIT, minimumForItem, orderLimit, unreadRepriceWords } from "../core/bulk";
   import { KEEP_UNCHECKED_WARNING, keepUnchecked, offersMore, raiseLine } from "../core/listGuard";
   import { holdWords, usedOf, usedTag, usedWhy } from "../core/usedCopy";
   import { minimumOf, minimumsText } from "../core/sparesRules";
@@ -475,13 +475,34 @@
       return r.off ? `${r.off} to reprice` : "All match";
     });
   }
-  function repriceNow() {
+  // At a start whose saved settings couldn't be read, Reprice asks first: the lowest prices and the
+  // listings left alone aren't known. Read again at each press, Try again's included. With no new
+  // price to send (Try again, when only a listing whose order book couldn't be read is left), there is
+  // nothing to ask about: the books are read again, and nothing is sent.
+  let askReprice = $state(false);
+  function pressReprice() {
+    if (!settingsNotRead()) repriceNow();
+    else if (pending) askReprice = true;
+    else checkPrices();
+  }
+  // Nothing left to reprice: the question goes, and doesn't come back by itself.
+  $effect(() => {
+    if (!pending) askReprice = false;
+  });
+  function dontReprice(e: Event) {
+    const bar = (e.currentTarget as HTMLElement).closest(".tools");
+    refocus(e.currentTarget as HTMLElement, () => bar?.querySelector<HTMLElement>("button.reprice"));
+    askReprice = false;
+  }
+  function repriceNow(goAhead = false) {
     lastFail = null;
+    askReprice = false;
     void repriceJob.run(async () => {
-      const r = await mkt.reprice(model, settings, true);
+      const r = await mkt.reprice(model, settings, true, false, goAhead);
       if (!r) return null;
-      if (r.error) throw failed("Failed", r.error, repriceNow);
-      if (r.failed) throw failed(`${r.failed} failed`, `${plural(r.failed, "listing")} couldn't be repriced${r.changed ? `; ${r.changed} ${r.changed === 1 ? "was" : "were"}` : ""}. The Activity log below says why.`, repriceNow);
+      if (r.unread) throw failed("Nothing sent", unreadRepriceWords(settingsNotRead() ?? "unreadable"), pressReprice);
+      if (r.error) throw failed("Failed", r.error, pressReprice);
+      if (r.failed) throw failed(`${r.failed} failed`, `${plural(r.failed, "listing")} couldn't be repriced${r.changed ? `; ${r.changed} ${r.changed === 1 ? "was" : "were"}` : ""}. The Activity log below says why.`, pressReprice);
       return r.changed ? `${r.changed} repriced` : "All match";
     });
   }
@@ -1240,9 +1261,16 @@
       <div class="grp">
         <ProgressButton job={checkJob} busy={mkt.pass === "Checking prices"} progress={mkt.pass === "Checking prices" ? passFill : undefined} label="Check prices" working={passCount ? `Checking ${passCount}` : "Checking…"} sizer={["Checking 00/00", "00 to reprice"]}
           title={mkt.pass === "Checking prices" && !mkt.passManual ? "The timer's own check is running" : "Read the order books and show, per listing below, what it would be repriced to"} disabled={!!mkt.busy} onclick={checkPrices} />
-        <ProgressButton tone="primary" job={repriceJob} busy={mkt.pass === "Repricing"} progress={mkt.pass === "Repricing" ? passFill : undefined} label={pending ? `Reprice ${pending}` : "Reprice"} working={passCount ? `Repricing ${passCount}` : "Repricing…"} sizer={["Repricing 00/00", "00 repriced"]}
-          title={mkt.pass === "Repricing" && !mkt.passManual ? "Apply automatically is sending new prices now" : pending ? `Send the new prices to warframe.market: the ${pending} listing${pending === 1 ? "" : "s"} with a Will set` : "Nothing to change: Check prices first, or every listing matches already"} disabled={!!mkt.busy || !pending} onclick={repriceNow} />
+        <ProgressButton tone="primary" class="reprice" job={repriceJob} busy={mkt.pass === "Repricing"} progress={mkt.pass === "Repricing" ? passFill : undefined} label={pending ? `Reprice ${pending}` : "Reprice"} working={passCount ? `Repricing ${passCount}` : "Repricing…"} sizer={["Repricing 00/00", "00 repriced"]}
+          title={mkt.pass === "Repricing" && !mkt.passManual ? "Apply automatically is sending new prices now" : pending ? `Send the new prices to warframe.market: the ${pending} listing${pending === 1 ? "" : "s"} with a Will set` : "Nothing to change: Check prices first, or every listing matches already"} disabled={!!mkt.busy || !pending} onclick={pressReprice} />
       </div>
+      {#if askReprice && held && pending}
+        <div class="askreprice" role="group" aria-label="Reprice without your saved lowest prices?">
+          <p class="small warn" role="note">{unreadRepriceWords(held)} Reprice {pending === 1 ? "this listing" : `these ${pending} listings`} anyway?</p>
+          <button type="button" class="danger" disabled={!!mkt.busy} title="Send the new prices to warframe.market, though your saved lowest prices and the listings left alone couldn't be read" onclick={() => repriceNow(true)}>Reprice anyway</button>
+          <button type="button" title="Nothing is sent: your listings keep their prices" onclick={dontReprice} onkeydown={(e) => { if (e.key === "Escape") { e.stopPropagation(); dontReprice(e); } }} use:focusIt>Don't send</button>
+        </div>
+      {/if}
       {#if lastFail && !mkt.pass}<p class="err small lastfail" role="status">{lastFail.why} <button type="button" class="link" onclick={lastFail.again}>Try again</button> <button type="button" class="link quiet" onclick={() => (lastFail = null)}>Dismiss</button></p>{/if}
       <!-- The repricer's settings fold into one line that says how it's set: they're set once, not each
            visit. Open, plain groups, each with its heading, its controls and a short line under the
@@ -1265,8 +1293,8 @@
           </section>
           <section class="pg" aria-labelledby="auto-apply-h">
             <h3 class="register" id="auto-apply-h">Changing prices</h3>
-            <div class="grp"><Chip bind:on={settings.auto} label="Apply automatically" title={held ? heldPricesWords(held) : autoApplyLine(console)} onchange={(on) => { if (on) settings.autoCheck = true; }} /></div>
-            {#if held}<p class="small why">{heldPricesWords(held)}.</p>{:else}<p class="dim small why">{autoApplyShort(console)}</p>{/if}
+            <div class="grp"><Chip bind:on={settings.auto} label="Apply automatically" title={held ? heldPricesWords(held, settings.auto) : autoApplyLine(console)} onchange={(on) => { if (on) settings.autoCheck = true; }} /></div>
+            {#if held}<p class="small why">{heldPricesWords(held, settings.auto)}.</p>{:else}<p class="dim small why">{autoApplyShort(console)}</p>{/if}
             <p class="dim small why">It never lowers a price under {Math.round(AUTO_FLOOR_SHARE * 100)}% of the one you last set or approved for that listing, nor under the floors below; that mark never holds back a raise, and more than halving waits for Reprice. {GREY_AREA}.</p>
             <div class="grp">
               <span class="register">Floor</span>
@@ -1714,6 +1742,8 @@
   :global(html[data-room~="lt760"]) .orders tr.fixrow { display: block; padding: 0 0 .7rem; border-bottom: 1px solid var(--rule); }
   :global(html[data-room~="lt760"]) .orders tr.fixrow > td { display: block; border: 0; padding: 0; }
   .lastfail { flex-basis: 100%; margin: 0; }
+  .askreprice { flex-basis: 100%; display: flex; flex-wrap: wrap; align-items: center; gap: .5rem .7rem; }
+  .askreprice .warn { flex-basis: 100%; margin: 0; color: var(--alert); }
   .fix .held { color: var(--alert); font-weight: 600; }
   .fix .stamp { padding: .35rem .7rem; }
   /* Each button on one line; in a narrow window they sit under the name rather than squeezed beside it. */
