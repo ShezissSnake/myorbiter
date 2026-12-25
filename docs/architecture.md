@@ -229,7 +229,12 @@ and the bell's list show only its first four lines. A listing's Solds are told i
 A row's own actions (Save, Shown, Remove, Sold) run one at a time per row (`rowWork.svelte.ts`):
 one pressed while the row works, or while a Sold waits out its Undo on it, is refused and changes
 nothing (a Sold answer is the exception on a row whose Sold waits: it replaces the waiting count and
-restarts the wait, never adds to it), so the row's words and its Try again are those of the action that ran. A Sold whose wait
+restarts the wait, never adds to it), so the row's words and its Try again are those of the action that ran. Save, Shown and "List n
+instead" judge the listing as it is when they send, Try again included (`rowNow` in
+`Orders.svelte`): a quantity typed for another count is dropped, and a raise goes through the rules
+and questions of a first press. After one that may have gone through (its answer lost, or the read
+after it failed), the listings are read before anything more is sent from that row, and nothing is
+sent when that read fails (`listingNow` in `marketStore.svelte.ts`). A Sold whose wait
 ends while its row still works on an action started before the click would be sent once that action
 is over (the row hook of `SoldWaits`), its waiting record kept until then; this is a safeguard the
 page cannot reach today: a Sold isn't taken on a row that is working, and a row waiting out its Undo
