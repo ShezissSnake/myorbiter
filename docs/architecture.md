@@ -217,9 +217,11 @@ install begins, on every system, and what was clicked since before the restart; 
 during the download is not made when the Windows installer closes MyOrbiter first, in the last
 seconds, and is told at the next start the same way. When the update stops and the window stays
 (no longer on offer, the save before the install, the install or the restart failed: `stayed`), a
-failure kept is let go, its row showing it; so is one for a listing a later Sold of at least as
-many copies marked sold, and one its row moves on from (Try again, Log n sold, Dismiss:
-`soldSettled`). A quit that joins a leaving still held by a save counts as leaving again.
+failure kept is let go, its row showing it; so is one whose copies were all marked sold since, by
+one Sold or several (`soldMarked`) or by trades from the game (`soldTraded`, read from their sales),
+one of as many copies as a new Sold of that listing, unless it may have gone through (`withSoldOut`),
+and one its row moves on from (Try again, Log n sold, Dismiss: `soldSettled`). With only some of its
+copies sold since, it is told with their count. A quit that joins a leaving still held by a save counts as leaving again.
 A row's own actions (Save, Shown, Remove, Sold) run one at a time per row (`rowWork.svelte.ts`):
 one pressed while the row works, or while a Sold waits out its Undo on it, is refused and changes
 nothing (a Sold answer is the exception on a row whose Sold waits: it replaces the waiting count and

@@ -19,10 +19,14 @@
 // again by itself. If the window stays after all (an update that stopped: no longer on offer, the
 // save before the install, the install or the restart failed), a failure kept is let go
 // (`soldStayed`): its row shows it. So is one the player settles on its row meanwhile
-// (`soldSettled`).
+// (`soldSettled`), one whose copies are all marked sold since, however many Solds or trades from
+// the game that took (`soldMarked`, `soldTraded`), and one of as many copies as a new Sold of the
+// listing, which takes its place (`withSoldOut`). With some of its copies sold since, it says so.
 import { deferredUntil } from "./marketWait";
 import { DEFERRED_MS, SOLD_NOT_KEPT, SOLD_NOT_SIGNED_IN, SOLD_REFUSED, SOLD_REJECTED, SOLD_SERVER_ERROR, SOLD_SIGN_IN_REFUSED, SOLD_UNREACHABLE, SOLD_UNREAD, SOLD_WAIT_ASKED } from "./marketErrors";
 import { errorText } from "./errorText";
+import { tradesMarked } from "./soldMarks";
+import type { Sale } from "../backend";
 
 export interface SoldOut {
   /** Tells this send from another of the same listing (a Try again). */
@@ -43,6 +47,12 @@ export interface SoldOut {
   answer?: SoldFailure;
   /** The reason that came with it, as said. */
   why?: string;
+  /** Copies of the listing marked sold, and logged, on Orders since it failed (soldMarked). */
+  marked?: number;
+  /** Copies of the listing the trades from the game marked sold since it was sent (soldTraded). */
+  traded?: number;
+  /** Copies the trades from the game logged since for the listing, without marking them sold (soldTraded). */
+  logged?: number;
 }
 
 /**
@@ -80,6 +90,8 @@ export function soldFailure(why: string): SoldFailure {
 /** Records kept at the most: one per send out at a time, so a handful at most in practice. */
 export const SOLD_OUT_MAX = 50;
 
+/** Copies a later Sold or trade is known to have marked: a whole number from 1, else none. */
+const some = (v: unknown): v is number => fine(v) && Number.isInteger(v) && v >= 1;
 const fine = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v);
 
 /** Settings' list as saved: records of the right shape only. */
@@ -93,14 +105,59 @@ export function soldOutOf(raw: unknown): SoldOut[] {
     const why = typeof x.why === "string" && x.why.trim() ? x.why.slice(0, 300) : undefined;
     // A reason without a known kind says no more than "unclear".
     const answer = FAILURES.includes(x.answer as SoldFailure) ? x.answer : why ? "unclear" : undefined;
-    out.push({ key: x.key.slice(0, 100), id: x.id.slice(0, 100), item: x.item.slice(0, 200), rank, quantity: x.quantity, platinum: x.platinum, at: x.at, ...(x.trade === true ? { trade: true as const } : {}), ...(answer ? { answer } : {}), ...(why ? { why } : {}) });
+    out.push({ key: x.key.slice(0, 100), id: x.id.slice(0, 100), item: x.item.slice(0, 200), rank, quantity: x.quantity, platinum: x.platinum, at: x.at, ...(x.trade === true ? { trade: true as const } : {}), ...(answer ? { answer } : {}), ...(why ? { why } : {}), ...(some(x.marked) ? { marked: x.marked } : {}), ...(some(x.traded) ? { traded: x.traded } : {}), ...(some(x.logged) ? { logged: x.logged } : {}) });
     if (out.length >= SOLD_OUT_MAX) break;
   }
   return out;
 }
 
-/** The list with a record for a send going out. */
-export const withSoldOut = (list: SoldOut[], r: SoldOut): SoldOut[] => [r, ...list.filter((x) => x.key !== r.key)].slice(0, SOLD_OUT_MAX);
+/** The copies of a failed Sold not marked sold since. */
+const owed = (x: SoldOut) => x.quantity - (x.marked ?? 0) - (x.traded ?? 0);
+
+/**
+ * Whether a new Sold `r` takes the place of the failure `x`: the same listing, for as many copies
+ * as are still not marked, so the same sale clicked again. Not one that may have gone through:
+ * what it says (look at the listing first) is still needed.
+ */
+const replaces = (r: SoldOut, x: SoldOut) => x.id === r.id && !!x.answer && x.answer !== "unclear" && !!x.trade === !!r.trade && owed(x) === r.quantity;
+
+/** The list with a record for a send going out, in the place of a failure of the same sale. */
+export const withSoldOut = (list: SoldOut[], r: SoldOut): SoldOut[] => [r, ...list.filter((x) => x.key !== r.key && !replaces(r, x))].slice(0, SOLD_OUT_MAX);
+
+/**
+ * The list once `n` more copies of listing `id` are marked sold and logged on Orders: the failures
+ * kept earlier for it count them, and one whose copies are all sold by then is let go.
+ */
+export const soldMarked = (list: SoldOut[], id: string, n: number): SoldOut[] =>
+  list.map((x) => (x.id === id && x.answer ? { ...x, marked: (x.marked ?? 0) + n } : x)).filter((x) => !x.answer || owed(x) > 0);
+
+/**
+ * The list with what the trades from the game did since each failure was sent, read from their
+ * sales (`lowered`, "That sale" too: tradesMarked): one whose copies are all marked sold by then
+ * is let go. Copies a trade logged but couldn't mark are counted apart (`logged`): the listing
+ * still holds them, so the failure is told, with that. The same list when nothing changes.
+ */
+export function soldTraded(list: SoldOut[], sales: readonly Sale[]): SoldOut[] {
+  let changed = false;
+  const out: SoldOut[] = [];
+  for (const x of list) {
+    if (!x.answer) {
+      out.push(x);
+      continue;
+    }
+    const traded = tradesMarked(sales, x.id, x.at);
+    // "That sale" itself failing: its trade logged the sale, and its words say so already.
+    const logged = x.trade ? 0 : sales.reduce((n, s) => n + (s.trade != null && s.unmarked?.listing === x.id && s.unmarked.at >= x.at ? s.unmarked.count : 0), 0);
+    if (traded === (x.traded ?? 0) && logged === (x.logged ?? 0)) {
+      out.push(x);
+      continue;
+    }
+    changed = true;
+    const next = { ...x, traded, logged };
+    if (owed(next) > 0) out.push(next);
+  }
+  return changed ? out : list;
+}
 
 /**
  * The list once that send is answered: its record taken away, or, when it failed while MyOrbiter
@@ -110,11 +167,12 @@ export const withSoldOut = (list: SoldOut[], r: SoldOut): SoldOut[] => [r, ...li
  */
 export function soldAnswered(list: SoldOut[], key: string, answer: { ok: boolean; why: string; leaving: boolean }): SoldOut[] {
   if (answer.ok) {
-    // Marked sold: a failure kept earlier for the same listing (a Try again since, the window
-    // still open) is no longer worth telling, when this Sold was of at least as many copies. A
-    // smaller one leaves the copies the failure was about unmarked: it is still told.
+    // Marked sold: a failure kept earlier for the same listing is no longer worth telling once
+    // its copies are all marked, by this Sold or with those before it. "That sale" is counted
+    // from its trade's sale instead (soldTraded), once.
     const r = list.find((x) => x.key === key);
-    return list.filter((x) => x.key !== key && !(r && x.answer && x.id === r.id && x.quantity <= r.quantity));
+    const rest = list.filter((x) => x.key !== key);
+    return r && !r.trade ? soldMarked(rest, r.id, r.quantity) : rest;
   }
   if (!answer.leaving) return list.filter((x) => x.key !== key);
   const why = answer.why.trim().slice(0, 300);
@@ -172,6 +230,8 @@ export function soldWaitingNotice(r: SoldOut, now = Date.now()): { title: string
  * (`waiting`). The caller clears both lists once told, so each is told once.
  */
 export function soldToTell(out: SoldOut[], waiting: SoldOut[], now = Date.now()): { title: string; body: string; line: string }[] {
+  // A Sold waiting takes the place of a failure of the same sale, as it does once sent (withSoldOut).
+  out = out.filter((x) => !waiting.some((w) => w.at >= x.at && replaces(w, x)));
   // Each list is newest first: told oldest first, a waiting one after a send of the same moment.
   const all = [...[...out].reverse().map((r) => ({ r, waiting: false })), ...[...waiting].reverse().map((r) => ({ r, waiting: true }))];
   all.sort((a, b) => a.r.at - b.r.at);
@@ -187,17 +247,25 @@ export function soldOutNotice(r: SoldOut, now = Date.now()): { title: string; bo
   const name = `${r.item}${r.rank != null ? ` R${r.rank}` : ""}`;
   const what = `${r.quantity} sold on warframe.market (${r.platinum}p each)`;
   const when = sentWhen(r.at, now);
-  const log = r.trade ? "The trade from the game logged its sale already." : "No sale was logged.";
+  // Copies of the listing sold since: said, as the player may take them for the ones not marked.
+  const since = (r.marked ?? 0) + (r.traded ?? 0) + (r.logged ?? 0);
+  const copies = `${since} ${since === 1 ? "copy" : "copies"} of this listing ${since === 1 ? "was" : "were"}`;
+  const log = r.trade
+    ? `The trade from the game logged its sale already.${since ? ` ${copies} marked sold after it.` : ""}`
+    : since
+      ? `No sale was logged for it, but ${copies} sold and logged after it.`
+      : "No sale was logged.";
+  const next = since ? "Nothing was sent again: look at the listing on Orders and at Sales before marking more sold." : "Nothing was sent again: if it sold, mark it sold on Orders.";
   // A wait asked for is said as the clock shows it ("until 14:05"), not as the Rust side's milliseconds.
   const until = r.why ? deferredUntil(r.why) : null;
   const why = (r.why ?? "").replace(DEFERRED_MS, (m) => (until != null && Number(m) === until ? new Date(until).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" }) : m)).replace(/[.\s]+$/, "");
   let title: string, body: string;
   if (r.answer === "refused") {
     title = `${name}: not marked sold`;
-    body = `warframe.market refused to mark ${what}, sent ${when} while MyOrbiter was closing or updating: ${why}. ${log} Nothing was sent again: if it sold, mark it sold on Orders.`;
+    body = `warframe.market refused to mark ${what}, sent ${when} while MyOrbiter was closing or updating: ${why}. ${log} ${next}`;
   } else if (r.answer === "unsent") {
     title = `${name}: not marked sold`;
-    body = `The Sold of ${r.quantity} on warframe.market (${r.platinum}p each) ${when}, while MyOrbiter was closing or updating, didn't go through: ${why}. ${log} Nothing was sent again: if it sold, mark it sold on Orders.`;
+    body = `The Sold of ${r.quantity} on warframe.market (${r.platinum}p each) ${when}, while MyOrbiter was closing or updating, didn't go through: ${why}. ${log} ${next}`;
   } else if (r.answer === "gone") {
     title = `${name}: nothing sent`;
     body = `The Sold of ${r.quantity} (${r.platinum}p each) ${when}, while MyOrbiter was closing or updating, wasn't sent: the listing was already gone from your listings (sold or removed). ${log} Nothing was sent again: look at the listing on Orders and at Sales.`;
@@ -221,7 +289,7 @@ export function soldOutNotice(r: SoldOut, now = Date.now()): { title: string; bo
             : SOLD_UNREACHABLE.test(w)
               ? `${marking}, and warframe.market's answer didn't come through, or not in full (${why}).`
               : `${marking}, and what warframe.market made of it isn't known${why ? ` (${why})` : ""}.`;
-    body = `${how} It may or may not have gone through. ${log} Nothing was sent again: look at the listing on Orders before marking it sold again.`;
+    body = `${how} It may or may not have gone through. ${log} ${since ? next : "Nothing was sent again: look at the listing on Orders before marking it sold again."}`;
   }
   return { title, body, line: `${title}: ${body}` };
 }

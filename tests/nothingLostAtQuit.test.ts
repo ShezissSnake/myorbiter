@@ -976,14 +976,41 @@ test("a Try again that marks the listing sold during the download lets go of the
   assert.deepEqual(soldAnswered([again, mine, other], "a|2", { ok: true, why: "", leaving: false }), [other]);
 });
 
-test("a failure kept is let go only by a later Sold of at least as many copies of that listing; a smaller one leaves it to be told", () => {
+test("a failure kept is let go once later Solds marked as many copies of that listing; until then it is told with their count", () => {
   const kept: SoldOut = { key: "a|1", id: "a", item: "Example Prime Set", rank: null, quantity: 3, platinum: 20, at: 1, answer: "refused", why: REFUSED };
   const sold = (quantity: number): SoldOut => ({ key: "a|2", id: "a", item: "Example Prime Set", rank: null, quantity, platinum: 20, at: 2 });
-  // A Sold of 1 marks one copy: the 3 the failure was about are not all marked, so it is still told.
-  assert.deepEqual(soldAnswered([sold(1), kept], "a|2", { ok: true, why: "", leaving: false }), [kept]);
+  // A Sold of 1 marks one copy: the 3 the failure was about are not all marked, so it is still told, and counts it.
+  const one = soldAnswered([sold(1), kept], "a|2", { ok: true, why: "", leaving: false });
+  assert.deepEqual(one, [{ ...kept, marked: 1 }]);
+  assert.deepEqual(soldOutOf(JSON.parse(JSON.stringify(one))), one, "the count is kept in the file");
+  assert.deepEqual(soldOutOf([{ ...kept, marked: -1, traded: 0.5, logged: "2" }]), [kept]);
+  assert.deepEqual(soldAnswered([sold(2), ...one], "a|2", { ok: true, why: "", leaving: false }), []);
+  // "That sale" is counted from its trade's sale, once.
+  assert.deepEqual(soldAnswered([{ ...sold(1), trade: true }, kept], "a|2", { ok: true, why: "", leaving: false }), [kept]);
   // As many, or more: the listing is marked sold, nothing left to tell.
   assert.deepEqual(soldAnswered([sold(3), kept], "a|2", { ok: true, why: "", leaving: false }), []);
   assert.deepEqual(soldAnswered([sold(5), kept], "a|2", { ok: true, why: "", leaving: false }), []);
+});
+
+test("a new Sold of as many copies takes the place of a refusal, never of one that may have gone through, of another listing or of a trade's", () => {
+  const kept: SoldOut = { key: "a|1", id: "a", item: "Example Prime Set", rank: null, quantity: 2, platinum: 20, at: 1, answer: "refused", why: REFUSED };
+  const again: SoldOut = { key: "a|2", id: "a", item: "Example Prime Set", rank: null, quantity: 2, platinum: 20, at: 2 };
+  assert.deepEqual(withSoldOut([kept], again), [again]);
+  for (const other of [{ ...kept, answer: "unclear" as const }, { ...kept, id: "b" }, { ...kept, trade: true as const }, { ...kept, quantity: 3 }]) assert.deepEqual(withSoldOut([other], again), [again, other]);
+  // A Sold last saved as waiting out its Undo is that sale too.
+  assert.equal(soldToTell([kept], [again]).length, 1);
+  assert.equal(soldToTell([{ ...kept, quantity: 3 }], [again]).length, 2);
+});
+
+test("every kind of failure says how many copies were sold since, and never then to mark it sold", () => {
+  for (const [answer, why] of [["refused", REFUSED], ["unsent", "Not signed in"], ["gone", NO_LONGER_LISTED], ["unclear", UNREACHABLE]] as const) {
+    const r: SoldOut = { key: "a|1", id: "a", item: "Example Prime Set", rank: null, quantity: 4, platinum: 20, at: 1, answer, why, marked: 1, traded: 1, logged: 1 };
+    const { body } = soldOutNotice(r);
+    assert.match(body, /No sale was logged for it, but 3 copies of this listing were sold and logged after it\./);
+    assert.match(body, /look at the listing on Orders and at Sales/);
+    assert.doesNotMatch(body, /mark it sold on Orders|marking it sold again/);
+    assert.match(soldOutNotice({ ...r, trade: true, traded: undefined, logged: undefined }).body, /logged its sale already\. 1 copy of this listing was marked sold after it\./);
+  }
 });
 
 test("a restart that fails: a Sold failing in the restart's step, shown on its row, isn't told again at the next start", async () => {

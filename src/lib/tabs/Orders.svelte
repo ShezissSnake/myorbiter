@@ -54,7 +54,7 @@
   import { estimateWords, priceTag } from "../core/auctionWords";
   import { estimateListed } from "../core/rivenModel";
   import { copiesLeftToSend, markTradeSale, readAnswers, SOLD_MAYBE, soldAfterUnmarked, soldAnswers, soldChecked, soldDoubtWords, soldQuestion, tradesMarked, type SoldListing } from "../core/soldMarks";
-  import { soldAnswered, soldFailure, soldSettled, soldStayed, soldWaitOver, withSoldOut, withSoldWaiting } from "../core/soldOut";
+  import { soldAnswered, soldFailure, soldMarked, soldSettled, soldStayed, soldTraded, soldWaitOver, withSoldOut, withSoldWaiting } from "../core/soldOut";
   import { SOLD_WAIT, SoldWaits, sendRecorded } from "../soldWait.svelte";
   import { RowWork, soldOnRow, type RowWords } from "../rowWork.svelte";
   import { SvelteSet } from "svelte/reactivity";
@@ -830,6 +830,14 @@
   // The window stays after all (an update that stopped: no longer on offer, its install or its restart failed): a
   // failure kept for the next start is on its row, with Try again, and isn't told again.
   onDestroy(whenStaying(() => (settings.soldOut = soldStayed(settings.soldOut ?? []))));
+  // A failure kept while an update downloads counts the copies a trade from the game sold since, and goes once
+  // they are all marked (core/soldOut.ts › soldTraded).
+  $effect(() => {
+    const kept = settings.soldOut ?? [];
+    if (!kept.some((x) => x.answer)) return;
+    const now = soldTraded(kept, settings.sales);
+    if (now !== kept) settings.soldOut = now;
+  });
   function soldOut(o: MyOrder, n: number, whose: string | null, failed: (reason: string) => void, trade = false, recount?: () => number, went?: (m: number, listing: MyOrder | undefined) => void): Promise<Sale | null | undefined> {
     const cur = mkt.listingsOf(whose).find((x) => x.id === o.id) ?? o;
     const at = Date.now();
@@ -837,8 +845,9 @@
     let why = "";
     const record = () => (settings.soldOut = withSoldOut(settings.soldOut ?? [], { key, id: o.id, item: mkt.item(o.itemId)?.name ?? "A listing", rank: cur.rank, quantity: Math.max(1, Math.min(n, cur.quantity)), platinum: cur.platinum, at, ...(trade ? { trade: true as const } : {}) }));
     const request = (m: number) => {
-      // Fewer left after the save (a trade marked some): the record says what goes.
-      if (m !== n) settings.soldOut = (settings.soldOut ?? []).map((x) => (x.key === key ? { ...x, quantity: m } : x));
+      // Fewer left after the save (a trade marked some): the record says what goes, and when, so
+      // that those copies aren't taken off it a second time (soldTraded).
+      if (m !== n) settings.soldOut = (settings.soldOut ?? []).map((x) => (x.key === key ? { ...x, quantity: m, at: Date.now() } : x));
       // The listing as the request goes, before the store lowers it on screen (`went`: sendSale's measure for an unclear end).
       went?.(m, mkt.listingsOf(whose).find((x) => x.id === o.id));
       return mkt.sold(o, m, {
@@ -904,6 +913,7 @@
       log: (k: number) => {
         const l = last?.listing ?? o;
         settled();
+        settings.soldOut = soldMarked(settings.soldOut ?? [], o.id, k);
         settings.sales = [mkt.saleOf(l, k, last?.at), ...settings.sales].slice(0, 2000);
       },
     };
