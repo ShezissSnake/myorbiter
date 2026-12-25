@@ -119,7 +119,7 @@
   {#snippet fissureCard(f: Fissure)}
     {@const at = place(f.node)}
     <!-- Told apart by shape, not just colour: the mission's glyph on the left, the era's relic on the right. -->
-    <li class="card fz era-wash" class:soon={Date.parse(f.expiry) - now < 10 * 60_000} style:--tint={eraTint(f.tier)} title="{f.tier}{f.isHard ? ' Steel Path' : f.isStorm ? ' Void Storm' : ''} {f.missionType} on {f.node}, against the {f.enemy}">
+    <li class="card fz era-wash" class:soon={Date.parse(f.expiry) - now < 10 * 60_000} style:--tint={eraTint(f.tier)} title="{f.tier}{f.isHard ? ' Steel Path' : f.isStorm ? ' Void Storm' : ''} {f.missionType} on {f.node}{f.enemy ? `, against the ${f.enemy}` : ''}">
       <span class="glyph"><Mission type={f.missionType} storm={f.isStorm} size={17} /></span>
       <span class="tx">
         <span class="top"><b>{f.missionType}</b>{#if f.isHard}<span class="kind"><GameIcon name="steel-essence" size={10} />SP</span>{:else if f.isStorm}<span class="kind"><GameIcon name="railjack" size={10} />Storm</span>{/if}{#if watchedIds.has(f.id) && !mine}<span class="bell" title="One of your fissure alerts matches it"><Icon name="bell" size={10} /></span>{/if}</span>

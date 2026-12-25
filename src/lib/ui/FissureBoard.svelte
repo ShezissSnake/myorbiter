@@ -112,7 +112,7 @@
           {#each e.list as f (f.id)}
             <li class:hit={watched.has(f.id) && !mine}>
               <span class="mt">{#if watched.has(f.id) && !mine}<Icon name="bell" size={11} />{/if}{#if mine && (f.isHard || f.isStorm)}<span class="kind" title={f.isStorm ? "Void Storm" : "Steel Path"}><GameIcon name={f.isStorm ? "railjack" : "steel-essence"} size={10} />{f.isStorm ? "Storm" : "SP"}</span>{/if}<span class="mg"><Mission type={f.missionType} storm={f.isStorm} size={13} /></span><span class="mtn" title={f.missionType}>{f.missionType}</span>{#if isQuickMission(f.missionType)}<span class="quick" title="A quick mission: kill or grab the target and leave, so your relic opens in a few minutes (Capture, Exterminate, Rescue, Sabotage). Listed first in its era">quick</span>{/if}</span>
-              <span class="node dim small" title="{f.node} · {f.enemy}">{f.node}</span>
+              <span class="node dim small" title="{f.node}{f.enemy ? ` · ${f.enemy}` : ''}">{f.node}</span>
               <span class="foe dim small"><Foe enemy={f.enemy} size={13} /></span>
               <span class="left small" class:soon={Date.parse(f.expiry) - now < 10 * 60_000}>{left(f)}</span>
             </li>
