@@ -100,7 +100,7 @@ const rivenHistoryOf = (raw: unknown): Record<string, RivenSnap[]> =>
 export function gameStateOf(raw: unknown) {
   const g = obj(raw) ? raw : {};
   return {
-    foundryReady: Array.isArray(g.foundryReady) ? g.foundryReady.filter((x): x is [string, number] => Array.isArray(x) && typeof x[0] === "string" && fine(x[1])) : [],
+    foundryReady: Array.isArray(g.foundryReady) ? g.foundryReady.filter((x): x is [string, number] => Array.isArray(x) && typeof x[0] === "string" && fine(x[1]) && Math.abs(x[1]) <= 8.64e15) : [], // a time a date can hold, as core/tsReport.ts keeps
     masteryRank: numOrNull(g.masteryRank),
     platinum: numOrNull(g.platinum),
     credits: numOrNull(g.credits),

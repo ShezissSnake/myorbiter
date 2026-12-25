@@ -227,6 +227,7 @@ test("an odd entry in the saved game state, the notices or the drops log is left
   const cases: [string, unknown, (s: Settings) => void][] = [
     ["whispersSeen", { game: { whispersSeen: [5, "s1|ExamplePlayer", null] } }, (s) => assert.deepEqual(s.game.whispersSeen, ["s1|ExamplePlayer"])],
     ["foundryReady", { game: { foundryReady: [null, ["/Lotus/Example/Blueprint", 5], ["/Lotus/Example/Other", "x"], 3] } }, (s) => assert.deepEqual(s.game.foundryReady, [["/Lotus/Example/Blueprint", 5]])],
+    ["foundryReady times a date can't hold", { game: { foundryReady: [["/Lotus/Example/A", 1e300], ["/Lotus/Example/B", -1e300], ["/Lotus/Example/C", 8.64e15 + 1], ["/Lotus/Example/D", 8.64e15], ["/Lotus/Example/E", -8.64e15], ["/Lotus/Example/F", 5]] } }, (s) => assert.deepEqual(s.game.foundryReady, [["/Lotus/Example/D", 8.64e15], ["/Lotus/Example/E", -8.64e15], ["/Lotus/Example/F", 5]])],
     ["dealsNotified", { game: { dealsNotified: [5, "example_prime_set@20@1"] } }, (s) => assert.deepEqual(s.game.dealsNotified, ["example_prime_set@20@1"])],
     ["fissuresNotified", { game: { fissuresNotified: 7 } }, (s) => assert.deepEqual(s.game.fissuresNotified, [])],
     ["chatsSeen", { game: { chatsSeen: { c1: "2026-01-01", c2: 5 } } }, (s) => assert.deepEqual(s.game.chatsSeen, { c1: "2026-01-01" })],

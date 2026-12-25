@@ -281,7 +281,7 @@ test("the half hour a close needs is counted from the trade, whenever the lists 
   // A trade made while MyOrbiter ran, seen at once, is as recent a few minutes later as at once
   // (rivenRecent is taken when it is decided)...
   const sessionRead = AT * 1000 - 600_000;
-  const seen = { at: AT * 1000, firstRead: false };
+  const seen = { at: AT * 1000, firstRead: false, signedOut: false };
   assert.equal(rivenRecent(trade(), AT * 1000 + 1000, seen, sessionRead), true);
   assert.equal(rivenRecent(trade(), AT * 1000 + 1000 + 10 * 60_000, seen, sessionRead), true);
   // ...and, by the rules as they are, decided past the half hour it is only told, however late

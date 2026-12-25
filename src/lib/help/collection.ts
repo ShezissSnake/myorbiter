@@ -156,7 +156,7 @@ const PARTS: Walkthrough = {
       lines: [
         "Best as: Sell, Set, Ducats, Save or Keep, each part's best use.",
         "More filters starts on parts of mastered items; switch Item, or Relics: vaulted, farmable, Varzia's.",
-        "Spare only (with Not mastered or All) leaves out copies kept to build or saved.",
+        "Spare only leaves out copies kept to build, or saved for a set.",
       ],
       shot: {
         open: "parts",
@@ -262,7 +262,7 @@ const SETS: Walkthrough = {
         "Sets you can sell: complete sets, and each one's daily price.",
         "Almost complete: one or two parts short, what they cost, and what finishing earns.",
         "Saving up: sets your loose parts wait for, worth more whole.",
-        "Keep one to build: holds back sets of what you haven't built or mastered yet.",
+        "Keep one to build: holds back the sets you still need to build.",
       ],
       shot: {
         open: "sets",

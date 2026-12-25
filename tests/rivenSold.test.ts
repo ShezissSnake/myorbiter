@@ -120,8 +120,8 @@ test("case 8: a sale made while MyOrbiter was shut, with a log time or without, 
   const known = (t: Trade): HeldRivens => ({ rivens: [], at: (t.at ?? AT) * 1000 - 60_000 });
   // This run first read the trade's session 40 minutes ago; the trade was first seen just now.
   const sessionRead = now - 40 * 60_000;
-  const later = { at: now, firstRead: false };
-  const inFirst = { at: sessionRead, firstRead: true };
+  const later = { at: now, firstRead: false, signedOut: false };
+  const inFirst = { at: sessionRead, firstRead: true, signedOut: false };
   // Over half an hour old: not recent, so told with an auction fitting, never closed.
   const old = trade({ at: AT - 31 * 60 });
   assert.equal(rivenRecent(old, now, later, sessionRead), false);
@@ -147,8 +147,8 @@ test("case 8: a sale made while MyOrbiter was shut, with a log time or without, 
   assert.match(why(facts({ trade: untimed, recent: rivenRecent(untimed, now, inFirst, sessionRead), held: known(untimed) })), /or was made while MyOrbiter was closed/);
   assert.equal(rivenRecent(untimed, now, later, sessionRead), true);
   assert.equal(rivenVerdict(facts({ trade: untimed, recent: rivenRecent(untimed, now, later, sessionRead), held: known(untimed) })).do, "close");
-  assert.equal(rivenRecent(untimed, now, { at: now - 31 * 60_000, firstRead: false }, sessionRead), false);
-  assert.match(why(facts({ trade: untimed, recent: rivenRecent(untimed, now, { at: now - 31 * 60_000, firstRead: false }, sessionRead), held: known(untimed) })), /older than half an hour/);
+  assert.equal(rivenRecent(untimed, now, { at: now - 31 * 60_000, firstRead: false, signedOut: false }, sessionRead), false);
+  assert.match(why(facts({ trade: untimed, recent: rivenRecent(untimed, now, { at: now - 31 * 60_000, firstRead: false, signedOut: false }, sessionRead), held: known(untimed) })), /older than half an hour/);
   // With no auction fitting, an old sale is nothing at all.
   assert.equal(rivenVerdict(facts({ trade: old, recent: false, auctions: [] })).do, "nothing");
 });

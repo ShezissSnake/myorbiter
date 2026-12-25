@@ -6,6 +6,7 @@ import { decide, type DucatOptions } from "./advice";
 import { competitor, countHeld, findItem, heldFor, marketValue, overAsked, overAskedReference, type BookOrder, type FloorRule, type Me, type MarketIndex, type MarketItem, type MyOrder, hasStars, isPaused, ownFloor, referencePrice, dailyReferenceOld } from "./market";
 import { aboveCrack, allSetRows, gearSetRows, partPlaced, placedByPath, RELIC_CHOICE_LABEL, RELIC_GROUPS, relicChoicesIn, relicChoicesOf, saysPart, saysPrime, spareRows, type RelicGroupTick, type RelicHold, type SellChoices, type SpareRow } from "./spares";
 import type { Model } from "./model";
+import { buildCopies, buildsWhat, itemState } from "./keptWords";
 import { buildsNamed } from "./builds/uses";
 import { ANTIVIRUS_MOD, arcaneRowFor, arcaneRows, copiesForRank, countsForListing, inventoryRows, keptByBuilds, LICH_KEEP_ALL, MOD_KEEP, modRowFor, modRows, modSpares, partRows, REQUIEM_MOD, saveForSets, savedLine, setRows, type ArcaneRow, type ModRow } from "./views";
 import { allOn, CATEGORY_WORD, LICH_FAMILIES, minimumFor, rulesV2, SPARE_CATEGORIES, type MinByCategory, type ModFamily, type PlanRules, type ResourceFamily, type SpareCategory, type SparesRules } from "./sparesRules";
@@ -302,8 +303,9 @@ export function sellTargets(m: Model, rules: PlanRules, advice: DucatOptions, in
           if (p.saving && p.spare <= 0) out.push({ kind: "part", cat: "prime", name: p.name, unique: null, rank: null, quantity: p.forSet, why: `${p.quantity} held`, hold: { why: savedLine(p.forSet, p.saving), takeDown: p.keep === p.forSet }, rule: "prime.saving", ruleText: "Saving for a set" });
           continue;
         }
-        const build = p.keep - p.forSet;
-        let why = build ? `${p.quantity} held, ${build} kept to build ${p.parentName}` : `${p.quantity} held, ${p.parentName} ${p.parentMastered ? "mastered" : p.parentInFoundry ? "in your Foundry" : "built"}`;
+        const build = buildCopies(p);
+        const state = itemState(p);
+        let why = `${p.quantity} held, ${build ? `${build} kept to build ${buildsWhat(p)}` : state ? `${p.parentName} ${state}` : `what ${p.parentName} needs of it is in your Foundry`}`;
         if (p.saving) why = `${why}, ${savedLine(p.forSet, p.saving)}`;
         const part: SellTarget = { kind: "part", cat: "prime", name: p.name, unique: null, rank: null, quantity: n, why: keepN > p.keep ? `${why}, ${keepN} kept in all` : why, rule: keepN ? "prime.keep" : "prime.part", ruleText: keepN ? `Keep ${keepN}` : "Spare part" };
         // Better sold for ducats: kept for ducats, and a listing of yours for it comes down. Not worth a
@@ -1327,10 +1329,10 @@ export function provenSpare(c: SpareContext, kind: BulkKind, it: MarketItem, ran
   if (kind === "part") {
     const part = partRows(m, saveForSets(c.sell, c.advice?.platPerDucat ?? 0, c.drops)).find((r) => r.name === it.name);
     if (!part) return null;
-    const build = part.keep - part.forSet;
+    const build = buildCopies(part);
     const keepN = c.rules?.prime.keep ?? 0;
     const spare = Math.max(0, Math.min(part.spare, part.quantity - keepN));
-    const kept = [build ? `the ${build > 1 ? "copies" : "copy"} to build ${part.parentName}` : "", part.forSet ? `${part.forSet} saved for the ${part.parentName} Set` : "", keepN > part.keep ? `${keepN} in all (Sell spares)` : ""].filter(Boolean).join(" and ");
+    const kept = [build ? `the ${build > 1 ? "copies" : "copy"} to build ${buildsWhat(part)}` : "", part.forSet ? `${part.forSet} saved for the ${part.parentName} Set` : "", keepN > part.keep ? `${keepN} in all (Sell spares)` : ""].filter(Boolean).join(" and ");
     return { spare, kept: kept || "nothing", short: kept ? `${kept} ${part.keep === 1 && keepN <= 1 ? "is" : "are"} kept` : "nothing is kept", cap: null };
   }
   if (kind === "imprint") {
