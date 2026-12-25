@@ -525,7 +525,7 @@
   const built = $derived.by((): { model: Model | null; error: string | null } => {
     if (!withTables) return { model: null, error: null };
     try {
-      return { model: buildModel(withTables, modelLive, foundry, settings.market.relicPrices, settings.game.imprints, recipes, settings.game.gear, settings.game.consumedSuits, marketNames), error: null };
+      return { model: buildModel(withTables, modelLive, foundry, settings.market.relicPrices, settings.game.imprints, recipes, settings.game.gear, settings.game.consumedSuits, marketNames, settings.game.foundryReady), error: null };
     } catch (e) {
       console.error("Building the collection failed:", e);
       return { model: null, error: `Building your collection failed: ${e instanceof Error ? e.message : String(e)}` };

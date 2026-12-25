@@ -2,6 +2,7 @@
 // Circuit's warframes and Incarnon adapters, Teshin's Steel Path offer, Nightwave, the Sortie and
 // the Archon Hunt; and the week's Archimedeas, 1999 Calendar season and Descendia.
 import type { Model } from "./model";
+import { onlyInFoundry } from "./views";
 import { INCARNON, type GearCopy } from "./notNeeded";
 import type { Live } from "./types";
 
@@ -101,7 +102,7 @@ export function today(m: Model, live: Live, now = Date.now(), gear: GearCopy[] |
           const it = byName.get(name);
           const mastered = !!it && m.isMastered(it.unique);
           const has = !!it && m.owned(it.unique) > 0;
-          return { name, wanted: !mastered && !has, note: mastered ? "mastered" : has ? "you have it" : "not mastered", image: m.imageOf(name) };
+          return { name, wanted: !mastered && !has, note: mastered ? "mastered" : has ? (onlyInFoundry(m, it.unique) ? "in your Foundry" : "you have it") : "not mastered", image: m.imageOf(name) };
         }),
         incarnons: hard.map((name) => {
           const installed = genesisVariants(name).find((v) => installedOn.has(byName.get(v)?.unique ?? ""));
@@ -149,7 +150,7 @@ export function today(m: Model, live: Live, now = Date.now(), gear: GearCopy[] |
 
   const d = live.darvo;
   const darvoItem = d ? (d.uniqueName ? m.catalogByUnique.get(d.uniqueName.replace("/StoreItems/", "/")) : undefined) ?? (byName.has(d.item) ? m.catalogByUnique.get(byName.get(d.item)!.unique) : undefined) : undefined;
-  const darvoNote = darvoItem?.masterable ? (m.isMastered(darvoItem.uniqueName) ? "mastered" : m.owned(darvoItem.uniqueName) > 0 ? "you have it" : "not mastered") : null;
+  const darvoNote = darvoItem?.masterable ? (m.isMastered(darvoItem.uniqueName) ? "mastered" : onlyInFoundry(m, darvoItem.uniqueName) ? "in your Foundry" : m.owned(darvoItem.uniqueName) > 0 ? "you have it" : "not mastered") : null;
   const darvo = d
     ? {
         item: d.item,

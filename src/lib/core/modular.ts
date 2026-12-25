@@ -75,7 +75,11 @@ export function familyOf(unique: string): Family | null {
  */
 export function partOfBlueprint(recipe: string): string | null {
   if (!/Blueprint$/.test(recipe)) return null;
-  const stem = recipe.replace(/Blueprint$/, "");
+  // A MOA's or hound's parts live in another folder than their blueprints.
+  const stem = recipe
+    .replace(/Blueprint$/, "")
+    .replace("/Lotus/Types/Recipes/MoaPetParts/", "/Lotus/Types/Friendly/Pets/MoaPets/MoaPetParts/")
+    .replace("/Lotus/Types/Recipes/ZanukaPetParts/", "/Lotus/Types/Friendly/Pets/ZanukaPets/ZanukaPetParts/");
   return [stem, `${stem}Part`].find((u) => familyOf(u)) ?? null;
 }
 

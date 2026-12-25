@@ -193,7 +193,7 @@
       <section>
         <div class="hmark"><h3 class="register"><GameIcon name="foundry" size={13} /> Foundry</h3><HelpMark part="watching.foundry" /></div>
         {#if !builds.length}<p class="dim small">Nothing building.</p>{/if}
-        <ul class="cards">{#each builds as b (b.key)}<li class="card" class:era-wash={b.ready} style:--tint={b.ready ? "var(--verdigris)" : null}><Thumb file={b.image} name={b.name} size={26} /><span class="tx"><b>{b.name}</b>{#if b.points}<span class="dim small">{b.points.toLocaleString()} mastery</span>{/if}</span><span class="t" class:ready={b.ready}>{b.ready ? "Ready" : left(new Date(b.readyAt).toISOString())}</span></li>{/each}</ul>
+        <ul class="cards">{#each builds as b (b.key)}<li class="card" class:era-wash={b.ready} style:--tint={b.ready ? "var(--verdigris)" : null}><Thumb file={b.image} name={b.name} size={26} /><span class="tx"><b>{b.name}</b>{#if b.points}<span class="dim small">{b.points.toLocaleString()} mastery</span>{/if}</span><span class="t" class:ready={b.ready}>{b.ready ? "Claim it" : left(new Date(b.readyAt).toISOString())}</span></li>{/each}</ul>
       </section>
     {:else if on(k) && k === "bounties" && boards.length}
       <section>

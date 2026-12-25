@@ -49,6 +49,10 @@
   import { copyTier as copyTierOf, hiddenByAge, replaceBuild } from "../core/buildsPage";
   import { suggestionCopy } from "../core/builds/suggest";
   import { recipeItem } from "../core/recipes";
+  import { inHand } from "../core/collection";
+  import { foundryTag } from "../core/foundry";
+  import { familyOf } from "../core/modular";
+  import { loosePart } from "../core/builds/missing";
   import { takeIntent } from "../intent.svelte";
   import { shownPage, whenIdle, whileShown } from "../pane.svelte";
   import { UndoSlots } from "../undo.svelte";
@@ -81,7 +85,7 @@
 
   // ---------------------------------------------------------------- the item
 
-  const items = $derived(buildableItems(model.catalogByUnique.values(), (u) => model.owned(u)));
+  const items = $derived(buildableItems(model.catalogByUnique.values(), (u) => inHand(model, u)));
   const byUnique = $derived(new Map(items.map((x) => [x.unique, x])));
   let pick = $state<string | null>(null);
   /** Items opened this session, newest first. */
@@ -182,7 +186,15 @@
   /** Your copy that's furthest along, and the tier it stands at now. */
   const copy = $derived(pick ? bestCopy(model.gear, pick) : null);
   const copyTier = $derived<Tier | null>(copyTierOf(copy));
-  const owned = $derived(pick ? model.owned(pick) > 0 : false);
+  const owned = $derived(pick ? inHand(model, pick) > 0 : false);
+  /** Not in hand, but on its way: in the Foundry, or only the part a modular one goes by. */
+  const coming = $derived.by(() => {
+    if (!pick || owned) return null;
+    const f = foundryTag(model, { unique: pick });
+    if (f) return f;
+    const loose = loosePart(model, pick);
+    return loose ? { label: `${familyOf(pick)!.part.replace(/^./, (x) => x.toUpperCase())} in hand`, tone: "", title: loose } : null;
+  });
 
   let tier = $state<Tier>("low");
   function choose(u: string) {
@@ -454,6 +466,7 @@
                 <span title="Forma on your copy">{copy.p ?? 0} Forma</span>
                 {#if kind === "warframe" || kind === "primary" || kind === "secondary" || kind === "melee"}<span title="Your copy's Exilus slot" class:on={!!(copy.f & 2)}>{copy.f & 2 ? "✓" : "✕"} Exilus</span>{/if}
               {:else}<span class="dim small">{model.gear ? "" : "Your copy's Catalyst and Forma show once TennoScope reads your gear."}</span>{/if}
+            {:else if coming}<span class="tag {coming.tone}" title={coming.title}>{coming.label}</span>
             {:else}<span class="dim">You don't have it yet.</span>{/if}
           </p>
           {#if kinds.length > 1}

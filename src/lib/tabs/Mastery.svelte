@@ -34,8 +34,7 @@
   import HelpMark from "../ui/HelpMark.svelte";
   import { matches, type Column } from "../ui/table";
   import { marketUrl, wikiUrl } from "../backend";
-  import { itemReadyTimes, levelStage, rankingUp } from "../core/foundry";
-  import { until } from "../core/traders";
+  import { foundryTag, itemReadyTimes, levelStage, rankingUp } from "../core/foundry";
   import PlatMastery from "../ui/PlatMastery.svelte";
   import AdversaryView from "../ui/AdversaryView.svelte";
   import CodexRings from "../ui/CodexRings.svelte";
@@ -57,9 +56,8 @@
   const stageOf = (r: MasteryRow) => levelStage(model, r.unique, readyAt, now);
   const stageTag = (r: MasteryRow) => {
     const s = stageOf(r);
-    // A modular part still building says when it's ready; ready, its step: claim it, then assemble it.
-    if (r.stepTag && !(r.step === "claim" && s.stage === "building")) return r.stepTag;
-    return s.stage === "claim" ? "Built · claim it in the Foundry" : s.stage === "building" ? `Building${s.readyAt ? ` · ready in ${until(new Date(s.readyAt).toISOString(), now)}` : ""}` : "Owned · level it";
+    // In the Foundry, the words every page has for it (a modular part's own step once it can be claimed).
+    return (s.stage !== "level" && foundryTag(model, r, now)?.label) || r.stepTag || "Owned · level it";
   };
   const rankTo = (r: MasteryRow) => (r.points === 4000 || r.points === 8000 ? 40 : 30);
   const stageText = (r: MasteryRow) => {
@@ -67,7 +65,7 @@
     // the card's tooltip has where and what it takes.
     if (r.step) return r.stepBrief ?? r.acq.how;
     const s = stageOf(r);
-    return s.stage === "claim" ? `Built and waiting in your Foundry: claim it, then rank it to ${rankTo(r)} for the mastery.` : s.stage === "building" ? `Building in your Foundry${s.readyAt ? `, ready in ${until(new Date(s.readyAt).toISOString(), now)}` : ""}: then rank it to ${rankTo(r)}.` : `In your arsenal: rank it to ${rankTo(r)} for the mastery.`;
+    return (s.stage !== "level" && foundryTag(model, r, now, `then rank it to ${rankTo(r)} for the mastery`)?.sentence) || `In your arsenal: rank it to ${rankTo(r)} for the mastery.`;
   };
   const wished = $derived.by(whileShown("mastery", () => new Set(wishlist)));
   const toggleWish = (u: string) => (wishlist = wished.has(u) ? wishlist.filter((x) => x !== u) : [u, ...wishlist]);
@@ -210,7 +208,7 @@
     {#if r.acq.difficulty > 0}<p class="chow" data-card={familyOf(r.unique) ? "next-step" : undefined} title={r.acq.players ? `${r.acq.how}\n\n${r.acq.players}` : r.acq.how}>{r.stepBrief ?? r.acq.how}</p>{/if}
     {#snippet foot()}
       <!-- One tone per state, as on Foundry and Wishlist: teal filled for one you have (level it), gold outline for a step to take, plain for waiting. -->
-      {#if r.status === "level"}<span class="tag" class:mastery={stageOf(r).stage === "level" || !!r.step} class:ok={stageOf(r).stage === "claim" && !r.step} title={r.step ? r.acq.how : undefined}>{stageTag(r)}</span>{:else if r.step}<span class="tag" class:ok={r.step !== "claim" || stageOf(r).stage !== "building"} title={r.acq.how}>{stageTag(r)}</span>{:else if r.revive}<span class="tag ok" title={r.acq.how}>Captured · revive it</span>{:else if r.status === "build"}{@const t = readyTag({ tier: r.buildTier === "parts" ? null : r.buildTier, short: r.buildNames }, "card", r.buildShort)}<span class="tag {t.tone}" title={t.title}>{t.label}</span>{/if}
+      {#if r.status === "level"}<span class="tag" class:mastery={stageOf(r).stage === "level" || !!r.step} class:ok={stageOf(r).stage === "claim" && !r.step} title={r.step ? r.acq.how : undefined}>{stageTag(r)}</span>{:else if r.step}<span class="tag" class:ok={r.step !== "claim" || stageOf(r).stage !== "building"} title={r.acq.how}>{stageTag(r)}</span>{:else if r.revive}<span class="tag ok" title={r.acq.how}>Captured · revive it</span>{:else if r.status === "build"}{@const t = readyTag({ tier: r.buildTier === "parts" ? null : r.buildTier, short: r.buildNames, waiting: r.waiting }, "card", r.buildShort, now)}<span class="tag {t.tone}" title={t.title}>{t.label}</span>{/if}
       {#if r.isPrime && r.missingParts.length}
         {@const worst = missingChip(r.missingParts)}
         <Avail v={worst} tip={missingChipTip(r.missingParts)} />
