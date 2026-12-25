@@ -1439,9 +1439,10 @@ export const settingsUnreadableWhy = () => loadFailed;
 export const settingsReadWhole = () => loadedWhole;
 /**
  * Why the usual settings stand in for the player's own at this start: the file couldn't be read
- * (a restart tries to read it again, but may not bring it back), or it was damaged (nothing is read back from it). Null when they were
- * read, when there were none (a new install), and before they are loaded. The never-sell list, the
- * floors and the rest of what holds a sale back aren't known then (marketStore.svelte.ts).
+ * (a restart tries to read it again, but may not bring it back), or it was damaged (nothing is read
+ * back from it). Null when they were read, when there were none (a new install), and before they are
+ * loaded. The never-sell list, the floors and the rest of what holds a sale back aren't known then
+ * (marketStore.svelte.ts).
  */
 export const settingsNotRead = (): "unreadable" | "damaged" | null => (!loadTried || loadedWhole ? null : loadFailed != null ? "unreadable" : "damaged");
 /** The name the settings file was moved aside under at this start, being damaged; null otherwise. */
