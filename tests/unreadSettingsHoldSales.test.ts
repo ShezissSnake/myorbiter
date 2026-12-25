@@ -1,7 +1,7 @@
 // What is sent to warframe.market at a start whose saved settings couldn't be read (a damaged file
 // moved aside, or a file that can't be read at all): the never-sell list, the copies to keep, the
 // lowest prices and the saved builds then count as none. Apply automatically sends nothing, and
-// Sell spares sends nothing until the player, told so, goes ahead. A start with readable settings,
+// Sell spares, Reprice and the listing form send nothing until the player, told so, goes ahead. A start with readable settings,
 // or with none yet, sends as ever. The app's side is a stand-in `invoke` and every warframe.market
 // call is replaced: the settings are made up, and nothing reaches the disk or the network.
 //
@@ -111,15 +111,25 @@ const plan = async (s: Awaited<ReturnType<typeof loadSettings>>) => {
   mkt.rules = s.market;
   assert.equal(await mkt.planBulk(spares(), s.market, s.advice), true, mkt.error ?? "");
 };
-/** The listing form, opened on the item, 1 copy at 20p, and pressed. */
-async function form(s: MarketSettings) {
-  mine = [];
-  mkt.orders = [];
+/** Reprice by hand, over a listing priced above the market that a check showed first. */
+async function byHand(s: MarketSettings, goAhead?: boolean) {
+  mine = [listed(25)];
+  mkt.rules = s;
+  mkt.books = {};
+  await mkt.reprice(spares(), s, false);
+  assert.deepEqual(writes, [], "a check sends nothing");
+  const r = await mkt.reprice(spares(), s, true, false, goAhead);
+  return { r, sent: writes.splice(0) };
+}
+/** The listing form, opened on the item, 1 copy at 20p, and pressed; `up` is listed already. */
+async function form(s: MarketSettings, goAhead?: boolean, up: MyOrder[] = []) {
+  mine = up;
+  mkt.orders = up.map((o) => ({ ...o }));
   mkt.rules = s;
   mkt.model = spares();
   await mkt.startListing(spares(), item.name, { quantity: 1 });
   mkt.draft!.platinum = 20;
-  await mkt.submitDraft();
+  await mkt.submitDraft(goAhead);
   return writes.splice(0);
 }
 const said = () => mkt.log.map((l) => l.text);
@@ -131,6 +141,10 @@ async function sendsLikeEver(t: TestContext, answer: unknown) {
   assert.equal(r?.outcome, "done");
   assert.deepEqual(writes.splice(0), ["create alpha 3x20"]);
   assert.deepEqual(await timed(s.market), ["update a 20"]);
+  const { r: pass, sent } = await byHand(s.market);
+  assert.deepEqual(sent, ["update a 20"]);
+  assert.equal(pass?.unread, undefined);
+  assert.deepEqual(await form(s.market), ["create alpha 1x20"]);
 }
 
 async function held(t: TestContext, answer: unknown) {
@@ -157,8 +171,27 @@ async function held(t: TestContext, answer: unknown) {
     assert.deepEqual(writes, ["create alpha 3x20"]);
   });
 
-  await t.test("the listing form still lists what the player presses", async () => {
-    assert.deepEqual(await form(s.market), ["create alpha 1x20"]);
+  await t.test("Reprice by hand sends nothing before the player goes ahead, then sends the prices shown", async () => {
+    const first = await byHand(s.market);
+    assert.deepEqual(first.sent, []);
+    assert.equal(first.r?.unread, true, "told apart from a pass that found nothing to change");
+    assert.equal(mkt.pass, null);
+    const second = await byHand(s.market, true);
+    assert.deepEqual(second.sent, ["update a 20"]);
+    assert.equal(second.r?.changed, 1);
+    assert.deepEqual((await byHand(s.market)).sent, [], "each press asks again");
+  });
+
+  await t.test("the listing form sends nothing before the player goes ahead, and says why", async () => {
+    assert.deepEqual(await form(s.market), []);
+    const words = bulk.unreadListingWords(backend.settingsNotRead()!);
+    assert.equal(mkt.draftError, words);
+    assert.ok(mkt.draft, "the form stays open");
+    assert.deepEqual(await form(s.market, true), ["create alpha 1x20"]);
+    // Copies added to a listing already up, and its price set, the same.
+    assert.deepEqual(await form(s.market, false, [listed(25)]), []);
+    assert.equal(mkt.draftError, words);
+    assert.deepEqual(await form(s.market, true, [listed(25)]), ["update a 20"]);
   });
 }
 
@@ -203,18 +236,66 @@ test("Apply automatically's words while it is held: only checks, and what a rest
   assert.match(bulk.heldPricesWords("damaged"), /floors and the listings you left alone are gone.* Set them again before you restart MyOrbiter: from the next start on, it sends prices by what is set then$/);
 });
 
+test("Reprice's and the listing form's words: what isn't known, and what brings it back in each case", () => {
+  for (const how of ["unreadable", "damaged"] as const) {
+    const reprice = bulk.unreadRepriceWords(how);
+    for (const x of ["lowest prices", "listings left alone"]) assert.ok(reprice.includes(x), `${how}: ${x}`);
+    const form = bulk.unreadListingWords(how);
+    for (const x of ["never-sell list", "copies to keep", "lowest prices", "saved builds"]) assert.ok(form.includes(x), `${how}: ${x}`);
+    for (const w of [reprice, form]) {
+      assert.match(w, /^MyOrbiter couldn't read your saved settings at this start/);
+      if (how === "unreadable") assert.match(w, /A restart tries to read them again, but may not bring them back\.$/);
+      else {
+        assert.doesNotMatch(w, /restart/i);
+        assert.match(w, /set them again before you/);
+      }
+    }
+  }
+});
+
+test("Apply automatically's words while it is held and switched off don't read as if it were on", () => {
+  for (const how of ["unreadable", "damaged"] as const) {
+    const off = bulk.heldPricesWords(how, false);
+    assert.match(off, /^If you turn on Apply automatically, it only checks prices at this start and sends nothing: /);
+    assert.equal(bulk.heldPricesWords(how, true), bulk.heldPricesWords(how));
+  }
+  assert.match(bulk.heldPricesWords("damaged", false), /from the next start on, while it's on, it sends prices by what is set then$/);
+});
+
+test("Orders asks before Reprice sends, Try again included", () => {
+  const orders = readFileSync("src/lib/tabs/Orders.svelte", "utf8");
+  assert.match(orders, /function pressReprice\(\) \{\s*if \(settingsNotRead\(\)\) askReprice = true;\s*else repriceNow\(\);\s*\}/);
+  assert.match(orders, /disabled=\{!!mkt\.busy \|\| !pending\} onclick=\{pressReprice\}/);
+  const now = /function repriceNow\(goAhead = false\) \{[\s\S]*?\n  \}/.exec(orders)?.[0] ?? "";
+  assert.match(now, /mkt\.reprice\(model, settings, true, false, goAhead\)/);
+  assert.match(now, /if \(r\.unread\) throw failed\("Nothing sent", unreadRepriceWords\(/);
+  assert.equal(now.match(/throw failed\(/g)?.length, 3);
+  assert.equal(now.match(/, pressReprice\);/g)?.length, 3, "Try again asks too");
+  assert.equal(orders.match(/repriceNow\(true\)/g)?.length, 1, "only the answer goes ahead");
+  assert.match(orders, /\{unreadRepriceWords\(held\)\}/);
+});
+
+test("the listing form asks before it sends, by the button and by Enter", () => {
+  const form = readFileSync("src/lib/ui/ListDialog.svelte", "utf8");
+  assert.match(form, /function press\(\) \{\s*if \(settingsNotRead\(\)\) askedFor = d;\s*else void mkt\.submitDraft\(\);\s*\}/);
+  assert.match(form, /if \(ready\) press\(\);/);
+  assert.match(form, /disabled=\{!ready\} onclick=\{press\}/);
+  assert.equal(form.match(/submitDraft\(true\)/g)?.length, 1, "only the answer goes ahead");
+  assert.match(form, /\{unreadListingWords\(held\)\}/);
+});
+
 test("while prices are held, the sidebar, Orders and the listing form don't say they are being changed", () => {
   const read = (f: string) => readFileSync(f, "utf8");
   const app = read("src/App.svelte");
   assert.match(app, /const pricesHeld = \$derived\.by\(\(\) => \(void settings, settingsNotRead\(\)\)\);/);
   assert.match(app, /title: !auto \? "Apply automatically is off \(Orders\)" : pricesHeld \? heldPricesWords\(pricesHeld\) : "Apply automatically is on: your listings follow the market price"/);
-  assert.match(app, /auto \? \(pricesHeld \? " · checks only" : ` · repricing/);
+  assert.match(app, /auto \? \(pricesHeld && mkt\.pass !== "Repricing" \? " · checks only" : ` · repricing/, "a Reprice by hand isn't a check");
   assert.match(app, /\{#if pricesHeld\}<span class="live dim" title=\{heldPricesWords\(pricesHeld\)\}><\/span>\{:else\}<span class="live dim" title="Apply automatically is on: /);
   const orders = read("src/lib/tabs/Orders.svelte");
   assert.match(orders, /const held = \$derived\.by\(\(\) => \(void settings, settingsNotRead\(\)\)\);/);
   assert.match(orders, /settings\.auto && !held \? `apply \$\{everyWords\(settings\.every\)\}` : settings\.auto \|\| settings\.autoCheck \? `check /);
-  assert.match(orders, /label="Apply automatically" title=\{held \? heldPricesWords\(held\) : autoApplyLine\(console\)\}/);
-  assert.match(orders, /\{#if held\}<p class="small why">\{heldPricesWords\(held\)\}\.<\/p>\{:else\}<p class="dim small why">\{autoApplyShort\(console\)\}/);
+  assert.match(orders, /label="Apply automatically" title=\{held \? heldPricesWords\(held, settings\.auto\) : autoApplyLine\(console\)\}/);
+  assert.match(orders, /\{#if held\}<p class="small why">\{heldPricesWords\(held, settings\.auto\)\}\.<\/p>\{:else\}<p class="dim small why">\{autoApplyShort\(console\)\}/);
   assert.match(orders, /\$\{held \? "; MyOrbiter changes no price by itself at this start: your saved settings couldn't be read" : settings\.auto \? ", and MyOrbiter changes it by itself too/);
   const form = read("src/lib/ui/ListDialog.svelte");
   assert.match(form, /const held = \$derived\.by\(\(\) => \(void market, settingsNotRead\(\)\)\);/);
@@ -229,7 +310,7 @@ test("while prices are held, Settings and the setup don't say they are sent", ()
   assert.match(sheet, /\(Apply automatically\)">\s*Off unless you turn it on\. \{#if held\}\{heldPricesWords\(held\)\}\.\{:else\}While [\s\S]*?\{GREY_AREA\}\.\{\/if\}\s*<\/Switch>/);
   const setup = readFileSync("src/lib/SetupWizard.svelte", "utf8");
   assert.match(setup, held);
-  assert.match(setup, /name="setup\.auto-reprice" title=\{held \? heldPricesWords\(held\) : autoApplyLine\(console\)\}[^\n]*>\{#if held\}Off unless you turn it on\. \{heldPricesWords\(held\)\}\.\{:else\}\{autoApplyShort\(console\)\}\{\/if\}<\/Switch>/);
+  assert.match(setup, /name="setup\.auto-reprice" title=\{held \? heldPricesWords\(held, settings\.market\.auto\) : autoApplyLine\(console\)\}[^\n]*>\{#if held\}Off unless you turn it on\. \{heldPricesWords\(held, settings\.market\.auto\)\}\.\{:else\}\{autoApplyShort\(console\)\}\{\/if\}<\/Switch>/);
   assert.match(setup, /\{autoIntro\(console, held != null\)\}/);
   for (const console of [true, false]) {
     assert.match(autoIntro(console, true), /Apply automatically,? (which )?only checks prices at this start/);

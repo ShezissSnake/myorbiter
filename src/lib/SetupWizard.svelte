@@ -145,7 +145,7 @@
         {#if !noTennoScope}{#if !rerun}<p class="dim small">{FINISH_LATER_LINE}</p>{/if}{/if}
         <div class="switches">
           <Switch name="setup.auto-check" title={autoTitle.autoCheck} bind:on={() => autoOn(settings.market, "autoCheck"), (v) => setAuto(settings.market, "autoCheck", v)} label="Check my prices on a timer (Check automatically)">{autoCheckShort(settings.market.every)}</Switch>
-          <Switch name="setup.auto-reprice" title={held ? heldPricesWords(held) : autoApplyLine(console)} bind:on={() => autoOn(settings.market, "auto"), (v) => setAuto(settings.market, "auto", v)} label="Change my prices on warframe.market by itself (Apply automatically)">{#if held}Off unless you turn it on. {heldPricesWords(held)}.{:else}{autoApplyShort(console)}{/if}</Switch>
+          <Switch name="setup.auto-reprice" title={held ? heldPricesWords(held, settings.market.auto) : autoApplyLine(console)} bind:on={() => autoOn(settings.market, "auto"), (v) => setAuto(settings.market, "auto", v)} label="Change my prices on warframe.market by itself (Apply automatically)">{#if held}Off unless you turn it on. {heldPricesWords(held, settings.market.auto)}.{:else}{autoApplyShort(console)}{/if}</Switch>
           {#if !console}
             <Switch name="setup.auto-trades" title={autoTitle.autoTrades} bind:on={() => autoOn(settings.market, "autoTrades"), (v) => setAuto(settings.market, "autoTrades", v)} label="Mark sales sold from the game">{AUTO_TRADES_SHORT}</Switch>
             <Switch name="setup.auto-rep" title={autoTitle.autoRep} bind:on={() => autoOn(settings.market, "autoRep"), (v) => setAuto(settings.market, "autoRep", v)} label="Give +rep by itself after a trade">{AUTO_REP_SHORT}</Switch>
