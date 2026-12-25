@@ -158,6 +158,8 @@ test("the pages say it: the search, Orders' row under a listing, Home and the no
   const row = orders.slice(orders.indexOf("{#if used?.used}"), orders.indexOf("{:else}", orders.indexOf("{#if used?.used}")));
   assert.match(row, /Remove listing/);
   assert.doesNotMatch(row, /recordSale|Sold\?/);
+  // The form on a used one already listed: not "all you can spare is listed".
+  assert.match(read("src/lib/ui/ListDialog.svelte"), /now\?\.used && !now\.spare \? "None you hold can be traded: /);
   assert.match(read("src/lib/tabs/Home.svelte"), /holdWords\(/);
   assert.match(read("src/App.svelte"), /holdWords\(/);
 });
