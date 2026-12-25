@@ -5,6 +5,7 @@ import { MAX_INVENTORY_AGE_MS } from "./listGuard";
 import { baseId, eraOfName, gearSetParts, type Model } from "./model";
 import { imprintSale, type ImprintNaming, type ImprintRaw } from "./imprints";
 import type { RivenRaw } from "./rivens";
+import type { RecipeData } from "./buildPlan";
 import type { Trade, TradeItem } from "./types";
 import type { Sale, TradeLogEntry } from "../backend";
 import { RETRY_PAST } from "./repRetry";
@@ -59,8 +60,12 @@ export interface TradeSale {
   held?: "price" | "price unasked" | "which" | "which unasked" | "other copy" | "set" | "beside" | "beside unasked";
   /** Every listing in the trade was left up because of a set in it: the names of those this line may have sold from. */
   up?: string[];
-  /** A set you list that this part would have made with the others, had sales of its parts by hand not told otherwise (foldSets): still up. */
-  splitOf?: string;
+  /**
+   * The sets you list, still up, that this part may have sold as with the others: one they would have
+   * made, had sales of its parts by hand not told otherwise (foldSets), or one whose parts the
+   * inventory read doesn't tell (unknownSets), unless the recipes tell the trade doesn't hold it whole.
+   */
+  sets?: string[];
   /** It may be part of a set logged by hand just before, whose parts aren't known (unknownSets): logged beside it, so maybe twice. */
   twice?: true;
 }
@@ -80,6 +85,33 @@ function unknownSets(offered: TradeItem[], m: Model | null, index: MarketIndex):
   return near.filter((it) => !setParts(it.name)?.length);
 }
 
+/**
+ * A set's parts by the names a trade shows, and how many of each it takes, with no inventory read:
+ * what the Foundry recipe of the item it builds takes, by warframe.market's list. The recipe names a
+ * warframe's part by its built path and the list by its blueprint's, and leaves the item's own
+ * blueprint out, which comes from the list (none there: not traded, as a Necramech's, but every
+ * prime set has one). Null when either lacks the set, or when they don't agree on its parts.
+ */
+export function recipeSetParts(set: MarketItem, recipes: RecipeData | null, index: MarketIndex): { name: string; required: number }[] | null {
+  const recipe = set.gameRef ? recipes?.recipes[set.gameRef] : undefined;
+  if (!recipe) return null;
+  const stem = setStem(set.name);
+  const parts = new Map<string, number>();
+  const own = index.byName.get(set.name.replace(/ Set$/, " Blueprint").toLowerCase());
+  if (own) parts.set(own.name, 1);
+  else if (set.tags?.includes("prime")) return null;
+  for (const [path, n] of recipe.i) {
+    const it = index.byGameRef.get(path) ?? index.byGameRef.get(path.replace(/Component$/, "Blueprint"));
+    // A resource, or another whole weapon (Akvasto Prime takes two Vasto Prime): not in the set.
+    if (!it && !path.includes("/Recipes/")) continue;
+    if (it?.tags?.includes("set") || (it && it === own)) continue;
+    if (!it?.name.startsWith(stem)) return null;
+    parts.set(it.name, (parts.get(it.name) ?? 0) + n);
+  }
+  for (const it of index.byId.values()) if (it.name.startsWith(stem) && !it.tags?.includes("set") && !parts.has(it.name)) return null;
+  return parts.size ? [...parts].map(([name, required]) => ({ name, required })) : null;
+}
+
 /** The market's imprints and the inventory's imprint rows, for `imprintSaleName`. */
 export function imprintNaming(index: MarketIndex, rows: ImprintRaw[] | null): ImprintNaming {
   const imprints = [...index.byId.values()].filter((it) => it.tags?.includes("imprint"));
@@ -92,32 +124,41 @@ export function imprintNaming(index: MarketIndex, rows: ImprintRaw[] | null): Im
  * nothing). Platinum is shared out by your listing prices when every item was listed, else evenly.
  * `m` and `rivens` (the unveiled ones): the last inventory read, which a veiled riven's listing is
  * closed by (surelyUnrevealed); without it none is. `soldByHand`: how many copies of that name sold
- * in the log may be this trade's (soldByHandCopies).
+ * in the log may be this trade's (soldByHandCopies). `recipes`: the Foundry recipes, which tell the
+ * parts of a set sold by hand when the inventory read doesn't (recipeSetParts). They only keep that
+ * sale from being logged twice: no listing is closed on their word.
  */
-export function salesFromTrade(t: Trade, orders: MyOrder[], index: MarketIndex, m: Model | null = null, imprints: ImprintRaw[] | null = null, rivens: RivenRaw[] | null = null, soldByHand: (name: string) => number = () => 0): TradeSale[] | null {
+export function salesFromTrade(t: Trade, orders: MyOrder[], index: MarketIndex, m: Model | null = null, imprints: ImprintRaw[] | null = null, rivens: RivenRaw[] | null = null, soldByHand: (name: string) => number = () => 0, recipes: RecipeData | null = null): TradeSale[] | null {
   if (t.platinum_received <= 0 || t.received.length > 0 || !t.offered.length || t.platinum_offered > 0) return null;
   const listed = (name: string) => {
     const it = findItem(index, name, null);
     return !!it && orders.some((o) => o.itemId === it.id && o.type === "sell");
   };
   const plain = foldSets(t.offered, m, listed, index);
-  const folded = foldSets(t.offered, m, listed, index, soldByHand);
+  const unknown = unknownSets(t.offered, m, index);
+  const byRecipe = new Map(unknown.flatMap((it) => {
+    const parts = recipeSetParts(it, recipes, index);
+    return parts ? [[it.name, parts] as const] : [];
+  }));
+  const handSets = unknown.filter((it) => soldByHand(it.name) > 0);
+  const folded = foldSets(t.offered, m, listed, index, soldByHand, handSets.flatMap((it) => (byRecipe.has(it.name) ? [{ name: it.name, parts: byRecipe.get(it.name)! }] : [])));
   // One rule for the whole trade: when anything in it may be part of a set whose parts aren't known,
   // sold by hand just before or listed, no listing is closed, whatever else was traded; every item
   // is logged and the player told which listings are still up. The same when only a sale by hand
   // makes its parts a set, or keeps them from being one (foldSets). Any other trade is read as if no set had been sold by hand,
   // so a sale by hand or an unknown set never closes a listing that would have stayed up without it.
-  const unknown = unknownSets(t.offered, m, index);
-  const handSets = unknown.filter((it) => soldByHand(it.name) > 0);
   const listedSets = unknown.filter((it) => listed(it.name));
-  const setsOf = (x: { name: string; rank: number | null }, sets: MarketItem[]) => (x.rank == null ? sets.filter((set) => x.name.startsWith(setStem(set.name))) : []);
-  const partOf = (x: { name: string; rank: number | null }): "hand" | "listed" | null => (setsOf(x, handSets).length ? "hand" : setsOf(x, listedSets).length ? "listed" : null);
+  const setsOf = (x: { name: string; rank: number | null }, sets: MarketItem[]) => (x.rank == null ? sets.filter((set) => x.name !== set.name && x.name.startsWith(setStem(set.name))) : []);
+  // Not of a set sold by hand whose parts the recipes tell: the trade was read by them.
+  const told = (it: MarketItem) => handSets.includes(it) && byRecipe.has(it.name);
+  const partOf = (x: { name: string; rank: number | null }): "hand" | "listed" | null => (setsOf(x, handSets.filter((it) => !told(it))).length ? "hand" : setsOf(x, listedSets.filter((it) => !told(it))).length ? "listed" : null);
   const foldedByHand = folded.some((x) => !plain.some((y) => y.name === x.name && y.count === x.count));
   // The listed sets the trade would hold (more of) without the sales of their parts by hand.
   const splitSets = m
     ? plain.filter((x) => !t.offered.some((o) => o.name === x.name) && listed(x.name) && x.count > (folded.find((y) => y.name === x.name)?.count ?? 0)).map((x) => ({ name: x.name, parts: tradeReading(m, index).setParts(x.name) ?? [] }))
     : [];
-  const leaveAll = foldedByHand || folded.some(partOf);
+  const leaveAll = foldedByHand || folded.some(partOf) || handSets.length > 0;
+  const holds = (parts: { name: string; required: number }[]) => parts.every((p) => t.offered.reduce((n, x) => n + (x.rank == null && x.name === p.name ? x.count : 0), 0) >= p.required);
   const sales: TradeSale[] = folded.map((x) => {
     const split = splitRefinement(x.name);
     // An imprint is logged by its pet's name ("Imprint of Biscuit"): by its breed, it's a market item.
@@ -131,13 +172,16 @@ export function salesFromTrade(t: Trade, orders: MyOrder[], index: MarketIndex, 
     // several listings of it at different prices (listingFor).
     const paidEach = folded.length === 1 ? t.platinum_received / x.count : null;
     // Every copy of that kind in the trade counts, on whichever line.
-    const told = !it || !isVeiledRiven(it.name) || surelyUnrevealed(it.name, folded.reduce((n, y) => n + (!y.riven && tradedName(y.name, y.rank) === tradedName(x.name, x.rank) ? y.count : 0), 0), t.at, m, rivens);
+    const sure = !it || !isVeiledRiven(it.name) || surelyUnrevealed(it.name, folded.reduce((n, y) => n + (!y.riven && tradedName(y.name, y.rank) === tradedName(x.name, x.rank) ? y.count : 0), 0), t.at, m, rivens);
     const ofSet = partOf(x);
-    const splitOf = x.rank == null ? splitSets.find((set) => set.parts.some((p) => p.name === x.name))?.name : undefined;
-    const order = it && told && (!imprint || imprint.by === "inventory") ? listingFor(it, x.rank, subtype, orders, paidEach) : null;
+    const sets = [
+      ...setsOf(x, listedSets).filter((set) => !byRecipe.has(set.name) || holds(byRecipe.get(set.name)!)).map((set) => set.name),
+      ...(x.rank == null ? splitSets.filter((set) => set.parts.some((p) => p.name === x.name)).slice(0, 1).map((set) => set.name) : []),
+    ];
+    const order = it && sure && (!imprint || imprint.by === "inventory") ? listingFor(it, x.rank, subtype, orders, paidEach) : null;
     // The log can write "RANK 0" on a veiled riven; warframe.market gives it no ranks: logged with none.
     const rank = it && isVeiledRiven(it.name) ? null : x.rank;
-    return { name: it?.name ?? x.name, rank, count: x.count, subtype, platinumEach: 0, order, ...(x.riven ? { riven: true } : {}), ...(splitOf ? { splitOf } : {}), ...(ofSet === "hand" ? { twice: true as const } : ofSet ? { held: "set" as const } : {}) };
+    return { name: it?.name ?? x.name, rank, count: x.count, subtype, platinumEach: 0, order, ...(x.riven ? { riven: true } : {}), ...(sets.length ? { sets } : {}), ...(ofSet === "hand" ? { twice: true as const } : ofSet ? { held: "set" as const } : {}) };
   });
   const weights = sales.every((s) => s.order) ? sales.map((s) => s.order!.platinum * s.count) : sales.map((s) => s.count);
   shareOut(t.platinum_received, weights).forEach((share, i) => {
@@ -182,7 +226,7 @@ export function salesFromTrade(t: Trade, orders: MyOrder[], index: MarketIndex, 
   for (const s of sales) {
     if (leaveAll && !s.riven) {
       const parts = m && s.name.endsWith(" Set") ? (tradeReading(m, index).setParts(s.name) ?? []).map((p) => p.name) : [];
-      const up = [...[tradedName(s.name, s.rank), ...parts].filter(listed), ...setsOf(s, listedSets).map((set) => set.name), ...(s.splitOf ? [s.splitOf] : [])];
+      const up = [...[tradedName(s.name, s.rank), ...parts].filter(listed), ...setsOf(s, listedSets).map((set) => set.name), ...(s.sets ?? [])];
       if (up.length) s.up = up;
     }
     if (s.riven || s.order || s.held) continue;
@@ -192,7 +236,7 @@ export function salesFromTrade(t: Trade, orders: MyOrder[], index: MarketIndex, 
       s.unsure = "sculpture";
     } else if (isRivenKind(s.name) && s.rank && listed(tradedName(s.name))) s.unsure = "ranked";
     if (s.unsure) continue;
-    const held = heldBack(s, orders, index, m, unknown, leaveAll ? "beside" : priceHeld ? "price" : "which") ?? (s.splitOf ? "which unasked" : null);
+    const held = heldBack(s, orders, index, m, unknown, leaveAll ? "beside" : priceHeld ? "price" : "which") ?? (s.sets ? "which unasked" : null);
     if (held) s.held = held;
   }
   return sales;
@@ -562,7 +606,7 @@ export async function markTrades(trades: Trade[], session: number | null, io: Tr
             const placed = placeTradeLine(io.sales(), logged, s, at, key);
             if (placed.sales !== io.sales()) io.setSales(placed.sales);
             if (!placed.left) {
-              told[i] = { name: s.name, rank: s.rank, count: s.count, outcome: !placed.guess ? "hand" : mayBeUp(s) ? "hand guess listed" : "hand guess", ...(s.splitOf ? { up: [s.splitOf] } : {}) };
+              told[i] = { name: s.name, rank: s.rank, count: s.count, outcome: !placed.guess ? "hand" : mayBeUp(s) ? "hand guess listed" : "hand guess", ...(s.sets ? { up: s.sets } : {}) };
               continue;
             }
             // A line with a listing to mark is logged with that marking pending: a Sold click
@@ -657,22 +701,24 @@ export function withMarking(sales: Sale[], logged: Sale, marking: Sale): Sale[] 
  *
  * Parts sold by hand on their own are left as parts, for those sales to count (placeTradeLine): only
  * as many sets are made as the parts beyond them fill, and at least those sold by hand as sets.
+ *
+ * `byRecipe`: sets sold by hand whose parts only the Foundry recipes tell (recipeSetParts).
  */
-export function foldSets(offered: TradeItem[], m: Model | null, listed: (name: string) => boolean, index: MarketIndex | null = null, soldByHand: (name: string) => number = () => 0): TradeItem[] {
-  if (!m) return offered;
+export function foldSets(offered: TradeItem[], m: Model | null, listed: (name: string) => boolean, index: MarketIndex | null = null, soldByHand: (name: string) => number = () => 0, byRecipe: { name: string; parts: { name: string; required: number }[] }[] = []): TradeItem[] {
+  if (!m && !byRecipe.length) return offered;
   const left = new Map<string, number>();
   for (const x of offered) if (x.rank == null) left.set(x.name, (left.get(x.name) ?? 0) + x.count);
   const sets: TradeItem[] = [];
   // Every set a part here could finish: its name and its parts, by the names the trade shows.
-  const candidates: { name: string; parts: { name: string; required: number }[] }[] = [];
-  const parents = new Set(offered.flatMap((x) => (x.rank == null ? (m.partByName.get(x.name) ?? []).map((p) => p.parentUnique) : [])));
+  const candidates: { name: string; parts: { name: string; required: number }[] }[] = [...byRecipe];
+  const parents = new Set(offered.flatMap((x) => (x.rank == null ? (m?.partByName.get(x.name) ?? []).map((p) => p.parentUnique) : [])));
   for (const parent of parents) {
-    const parts = m.partsByParent.get(parent);
+    const parts = m?.partsByParent.get(parent);
     if (parts?.length) candidates.push({ name: `${parts[0].parentName} Set`, parts: parts.map((p) => ({ name: p.fullName, required: p.required })) });
   }
   // Sets that aren't prime (Mandonel, Lato Vandal…): the trade names their parts as
   // warframe.market does, so each recipe part is found by its path there.
-  if (index) for (const g of gearSetsOf(m, index)) if (g.parts.some((p) => left.has(p.name))) candidates.push(g);
+  if (m && index) for (const g of gearSetsOf(m, index)) if (g.parts.some((p) => left.has(p.name))) candidates.push(g);
   for (const c of candidates) {
     const filled = (but: (part: string) => number) => Math.min(...c.parts.map((p) => Math.floor(Math.max(0, (left.get(p.name) ?? 0) - but(p.name)) / p.required)));
     const all = filled(() => 0);

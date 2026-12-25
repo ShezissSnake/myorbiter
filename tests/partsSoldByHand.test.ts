@@ -10,6 +10,7 @@ import * as R from "../src/lib/core/rivenSold";
 import type { MyAuction, RivenMeta } from "../src/lib/core/rivens";
 import { indexItems, type MarketItem, type MyOrder } from "../src/lib/core/market";
 import { buildModel, type Model } from "../src/lib/core/model";
+import type { RecipeData } from "../src/lib/core/buildPlan";
 import type { Trade, TradeItem } from "../src/lib/core/types";
 import { emptyBundle, type Sale } from "../src/lib/backend";
 
@@ -43,7 +44,7 @@ const hand = (name: string, more: Partial<Sale> = {}): Sale => ({ at: AT * 1000 
 const whole = (n = 1) => PARTS.map((p) => line(p, n));
 const set = order("s", "set", 80);
 
-async function mark(t: Trade, orders: MyOrder[], log: Sale[], m: Model | null = model) {
+async function mark(t: Trade, orders: MyOrder[], log: Sale[], m: Model | null = model, o: { index?: typeof index; recipes?: RecipeData | null } = {}) {
   let sales = log;
   let listed = orders;
   const sent: [string, number][] = [];
@@ -52,7 +53,7 @@ async function mark(t: Trade, orders: MyOrder[], log: Sale[], m: Model | null = 
     sales: () => sales,
     setSales: (s) => (sales = s),
     seen: () => {},
-    salesOf: (x, byHand) => T.salesFromTrade(x, listed, index, m, null, null, byHand),
+    salesOf: (x, byHand) => (T.salesFromTrade as (...a: unknown[]) => T.TradeSale[] | null)(x, listed, o.index ?? index, m, null, null, byHand, o.recipes ?? null),
     orders: () => listed,
     sold: async (x, want) => {
       const n = Math.min(want, listed.find((y) => y.id === x.id)!.quantity);
@@ -78,27 +79,27 @@ const up = (notice: string) => STILL.exec(notice)?.[1].split(", ") ?? null;
 // ---------------------------------------------------------------- parts sold by hand
 
 for (const [what, m] of [["parts known", model], ["empty item list", emptyModel], ["no inventory read", null]] as [string, Model | null][])
-  test(`every part marked Sold with the set still listed: the set's listing stays, the sale is logged once (${what})`, async () => {
+  test(`every part marked Sold with the set still listed: the set's listing stays, the sale is logged once, and the player is told (${what})`, async () => {
     const r = await mark(trade(whole(), 75), [set], PARTS.map((p) => hand(p)), m);
     assert.deepEqual(r.sent, []);
     assert.deepEqual(logged(r.sales), PARTS.map((p) => [p, 1]).sort());
     assert.ok(r.sales.every((s) => s.trade === T.tradeKey(SESSION, trade([], 0))), "each is the trade's");
-    // Handled again: still those sales.
+    // The player is told the set is still up, and the notification opens Orders.
+    assert.match(r.notice, /Already in your sales log\./);
+    assert.deepEqual(up(r.notice), [SET]);
+    assert.equal(N.saleNoticePage(r.lines), "market");
+    // Handled again: still those sales, and the same words.
     const again = await mark(trade(whole(), 75), [set], r.sales, m);
-    assert.deepEqual([again.sent, again.sales], [[], r.sales]);
+    assert.deepEqual([again.sent, again.sales, again.notice], [[], r.sales, r.notice]);
+    // A part's own listing, which its Sold has lowered, isn't named: only the set's.
+    const own = await mark(trade(whole(), 75), [set, order("c", "p1", 15, 2)], PARTS.map((p) => hand(p)), m);
+    assert.deepEqual([own.sent, up(own.notice)], [[], [SET]]);
+    // The set not listed: nothing to look at.
+    const none = await mark(trade(whole(), 75), [], PARTS.map((p) => hand(p)), m);
+    assert.deepEqual(logged(none.sales), PARTS.map((p) => [p, 1]).sort());
+    assert.equal(up(none.notice), null);
+    assert.equal(N.saleNoticePage(none.lines), "sales");
   });
-
-test("every part marked Sold: the player is told the set is still listed, and the notification opens Orders", async () => {
-  const r = await mark(trade(whole(), 75), [set], PARTS.map((p) => hand(p)));
-  assert.match(r.notice, /Already in your sales log\./);
-  assert.deepEqual(up(r.notice), [SET]);
-  assert.equal(N.saleNoticePage(r.lines), "market");
-  // The set not listed: nothing to look at.
-  const none = await mark(trade(whole(), 75), [], PARTS.map((p) => hand(p)));
-  assert.deepEqual(logged(none.sales), PARTS.map((p) => [p, 1]).sort(), "and logged once");
-  assert.equal(up(none.notice), null);
-  assert.equal(N.saleNoticePage(none.lines), "sales");
-});
 
 test("only some of the parts marked Sold when the trade is read: the others are logged, nothing is closed, and the player is told", async () => {
   for (const clicked of [[BP], [CHASSIS], [BP, SYSTEMS]]) {
@@ -157,6 +158,122 @@ test("sales of parts by hand that aren't this trade's change nothing: the set's 
   }
 });
 
+test("the player is told that Sold on the set still listed logs the sale again, unless Sold there asks", async () => {
+  const AGAIN = /Lower or remove what sold in Orders\. Sold on Nekros Prime Set there would log this sale a second time\./;
+  for (const m of [model, emptyModel, null]) assert.match((await mark(trade(whole(), 75), [set], PARTS.map((p) => hand(p)), m)).notice, AGAIN);
+  // Some of the parts marked.
+  assert.match((await mark(trade(whole(), 75), [set], [hand(BP)])).notice, AGAIN);
+  // Two sets, the parts of one marked: the other is logged as the set, and Sold on it asks.
+  const two = await mark(trade(whole(2), 155), [order("s", "set", 80, 2)], PARTS.map((p) => hand(p)));
+  assert.doesNotMatch(two.notice, /would log this sale/);
+  // Only something else still listed: nothing about a set.
+  assert.doesNotMatch((await mark(trade([...whole(), line("Example Gem")], 90), [order("g", "gem", 10)], PARTS.map((p) => hand(p)))).notice, /would log this sale/);
+});
+
+// ---------------------------------------------------------------- a set's parts, from the Foundry recipes
+
+const R_ = "/Lotus/Types/Recipes";
+const at = (id: string, name: string, gameRef: string, tags = ["prime"]): MarketItem => ({ ...item(id, name, tags), gameRef });
+/** As warframe.market gives them: a frame's parts by their blueprints' paths, a weapon's by their own. */
+const real = [
+  at("set", SET, "/Lotus/Powersuits/Necro/NekrosPrime", ["set", "prime"]),
+  at("p0", BP, `${R_}/WarframeRecipes/NekrosPrimeBlueprint`),
+  at("p1", CHASSIS, `${R_}/WarframeRecipes/NekrosPrimeChassisBlueprint`),
+  at("p2", SYSTEMS, `${R_}/WarframeRecipes/NekrosPrimeSystemsBlueprint`),
+  at("vset", "Vasto Prime Set", "/Lotus/Weapons/Tenno/Pistols/PrimeVasto/PrimeVastoPistol", ["set", "prime"]),
+  at("aset", "Akvasto Prime Set", "/Lotus/Weapons/Tenno/Pistols/PrimeVasto/AkPrimeVasto/AkPrimeVastoPistol", ["set", "prime"]),
+  at("a0", "Akvasto Prime Blueprint", `${R_}/Weapons/AkvastoPrimeBlueprint`),
+  at("a1", "Akvasto Prime Link", `${R_}/Weapons/WeaponParts/AkvastoPrimeLink`),
+  at("oset", "Onorix Set", "/Lotus/Weapons/Tenno/Melee/Onorix", ["set"]),
+  at("o1", "Onorix Blade", `${R_}/Weapons/WeaponParts/OnorixBlade`, ["component"]),
+  at("o2", "Onorix Handle", `${R_}/Weapons/WeaponParts/OnorixHandle`, ["component"]),
+];
+const realIndex = indexItems(real);
+/** As the game's recipes give them: a frame's parts by their built paths, the item's own blueprint left out. */
+const recipes: RecipeData = {
+  checkedAt: 1, names: {},
+  recipes: {
+    "/Lotus/Powersuits/Necro/NekrosPrime": { c: 25000, i: [[`${R_}/WarframeRecipes/NekrosPrimeChassisComponent`, 1], [`${R_}/WarframeRecipes/NekrosPrimeSystemsComponent`, 1], ["/Lotus/Types/Items/MiscItems/OrokinCell", 3]] },
+    "/Lotus/Weapons/Tenno/Pistols/PrimeVasto/AkPrimeVasto/AkPrimeVastoPistol": { c: 15000, i: [["/Lotus/Weapons/Tenno/Pistols/PrimeVasto/PrimeVastoPistol", 1], ["/Lotus/Weapons/Tenno/Pistols/PrimeVasto/PrimeVastoPistol", 1], [`${R_}/Weapons/WeaponParts/AkvastoPrimeLink`, 1]] },
+    "/Lotus/Weapons/Tenno/Melee/Onorix": { c: 15000, i: [[`${R_}/Weapons/WeaponParts/OnorixBlade`, 1], [`${R_}/Weapons/WeaponParts/OnorixBlade`, 1], [`${R_}/Weapons/WeaponParts/OnorixHandle`, 1]] },
+  },
+};
+const byRecipe = { index: realIndex, recipes };
+const TWICE = /in your sales log twice/;
+
+test("a set sold by hand with no inventory read: the Foundry recipes tell its parts, so the sale is logged once", async () => {
+  for (const [what, m] of [["no inventory read", null], ["empty item list", emptyModel]] as [string, Model | null][]) {
+    const log = [hand(SET, { platinum: 80 })];
+    const r = await mark(trade(whole(), 80), [order("c", "p1", 15)], log, m, byRecipe);
+    assert.deepEqual([r.sent, logged(r.sales)], [[], [[SET, 1]]], what);
+    assert.match(r.notice, /Already in your sales log\./, what);
+    assert.doesNotMatch(r.notice, TWICE, what);
+    const again = await mark(trade(whole(), 80), [], r.sales, m, byRecipe);
+    assert.deepEqual([again.sent, again.sales], [[], r.sales], what);
+    // Another copy of the set still listed: it stays, and isn't said to be what sold.
+    const left = await mark(trade(whole(), 80), [set], log, m, byRecipe);
+    assert.deepEqual([left.sent, logged(left.sales), up(left.notice)], [[], [[SET, 1]], null], what);
+  }
+  // Counts, and a weapon that takes another whole one; a set that isn't prime.
+  for (const [name, parts] of [["Akvasto Prime Set", [line("Akvasto Prime Blueprint"), line("Akvasto Prime Link")]], ["Onorix Set", [line("Onorix Blade", 2), line("Onorix Handle")]]] as [string, TradeItem[]][]) {
+    const r = await mark(trade(parts, 30), [], [hand(name)], null, byRecipe);
+    assert.deepEqual(logged(r.sales), [[name, 1]]);
+    assert.doesNotMatch(r.notice, TWICE);
+  }
+});
+
+test("a set sold by hand, its parts told by the recipes: what the trade holds beside it is logged, and nothing is closed", async () => {
+  // A loose chassis beside the set.
+  const beside = await mark(trade([line(BP), line(CHASSIS, 2), line(SYSTEMS)], 95), [order("c", "p1", 15), set], [hand(SET)], null, byRecipe);
+  assert.deepEqual([beside.sent, logged(beside.sales)], [[], [[CHASSIS, 1], [SET, 1]]]);
+  assert.ok(up(beside.notice)?.includes(CHASSIS), beside.notice);
+  // Two sets, one sold by hand.
+  const two = await mark(trade(whole(2), 160), [set], [hand(SET)], null, byRecipe);
+  assert.deepEqual([two.sent, logged(two.sales), up(two.notice)], [[], [[SET, 2]], [SET]]);
+  // Not the whole set: the part is a sale of its own, and its listing is left as before.
+  const part = await mark(trade([line(CHASSIS)], 15), [order("c", "p1", 15)], [hand(SET)], null, byRecipe);
+  assert.deepEqual([part.sent, logged(part.sales)], [[], [[CHASSIS, 1], [SET, 1]]]);
+  for (const r of [beside, two, part]) {
+    assert.doesNotMatch(r.notice, TWICE);
+    assert.doesNotMatch(r.notice, /doesn't know that set's parts/);
+  }
+});
+
+test("the recipes close nothing: with no set sold by hand, a trade is read as without them", async () => {
+  for (const orders of [[set], [order("c", "p1", 15)], [set, order("c", "p1", 15)]])
+    for (const log of [[], [hand(CHASSIS)], PARTS.map((p) => hand(p))]) {
+      const [a, b] = [await mark(trade(whole(), 75), orders, log, null, byRecipe), await mark(trade(whole(), 75), orders, log, null, { index: realIndex })];
+      assert.deepEqual([a.sent, a.sales, a.notice], [b.sent, b.sales, b.notice]);
+    }
+});
+
+test("one loose part sold by hand while its set is listed: the set isn't said to be what sold when the recipes tell it takes more", async () => {
+  const r = await mark(trade([line(CHASSIS)], 25), [set], [hand(CHASSIS)], null, byRecipe);
+  assert.deepEqual([r.sent, up(r.notice), N.saleNoticePage(r.lines)], [[], null, "sales"]);
+  // Not known: said, to be safe.
+  assert.deepEqual(up((await mark(trade([line(CHASSIS)], 25), [set], [hand(CHASSIS)], null, { index: realIndex })).notice), [SET]);
+});
+
+test("parts the recipes and warframe.market's list don't agree on aren't known: the set and its parts are both logged, and the player is told", async () => {
+  const without = (path: string): RecipeData => ({ ...recipes, recipes: Object.fromEntries(Object.entries(recipes.recipes).map(([k, v]) => [k, { ...v, i: v.i.filter(([p]) => !p.includes(path)) }])) });
+  for (const [what, o] of [
+    ["recipes not read", { index: realIndex, recipes: null }],
+    ["no recipe for the set", { index: realIndex, recipes: { ...recipes, recipes: {} } }],
+    ["a part the recipe lacks", { index: realIndex, recipes: without("Systems") }],
+    ["a part the market's list lacks", { index: indexItems(real.filter((x) => x.id !== "p2")), recipes }],
+    ["the set's own blueprint not in the market's list", { index: indexItems(real.filter((x) => x.id !== "p0")), recipes }],
+  ] as [string, { index: typeof index; recipes: RecipeData | null }][]) {
+    const r = await mark(trade(whole(), 80), [], [hand(SET)], null, o);
+    assert.deepEqual([r.sent, logged(r.sales)], [[], [...PARTS.map((p): [string, number] => [p, 1]), [SET, 1]].sort()], what);
+    assert.match(r.notice, TWICE, what);
+  }
+});
+
+test("App.svelte hands the recipes over", () => {
+  const app = readFileSync(new URL("../src/App.svelte", import.meta.url), "utf8");
+  assert.match(app, /salesOf: \(t, soldByHand\) => salesFromTrade\(.+, soldByHand, recipes\)/);
+});
+
 // ---------------------------------------------------------------- a riven, not signed in
 
 const meta: RivenMeta = { weapons: [{ slug: "braton", gameRef: "/W/Braton", name: "Braton", group: "primary", rivenType: "rifle" }], attributes: [] };
@@ -203,7 +320,9 @@ test("a riven given while signed in still has its auction closed, after an earli
 test("App.svelte decides a riven by the same note of the sign-in as the listings, taken before it", () => {
   const app = readFileSync(new URL("../src/App.svelte", import.meta.url), "utf8");
   assert.match(app, /rivenRecent\(t, now, \{.*signedOut: madeSignedOut\(t, session, tradeSignedOut\) \}/);
-  assert.ok(app.indexOf("tradeSignedOut.read(linked, trades, session, Date.now())") < app.indexOf("rivenTradeStep({"));
+  const [noted, step] = ["tradeSignedOut.read(linked, trades, session, Date.now())", "rivenTradeStep({"].map((x) => app.indexOf(x));
+  assert.ok(noted >= 0 && step >= 0, "both are there");
+  assert.ok(noted < step);
 });
 
 test("the Guide says what happens to a trade made while signed out, and the feature list that a set of unknown parts is logged twice", () => {

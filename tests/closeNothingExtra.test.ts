@@ -357,7 +357,7 @@ test("App.svelte notes the sign-in at every run, before it waits for anything, a
   const noted = app.indexOf("tradeSignedOut.read(linked, trades, session, Date.now())");
   assert.ok(noted > 0 && noted < app.indexOf("if (!trades.length || !mkt.linked || mkt.ordersAt == null"));
   assert.match(app, /tradesToMark\(.+, tradeSignedOut\);/);
-  assert.match(app, /salesOf: \(t, soldByHand\) => salesFromTrade\(.+, soldByHand\)/);
+  assert.match(app, /salesOf: \(t, soldByHand\) => salesFromTrade\(.+, soldByHand, recipes\)/);
 });
 
 // ---------------------------------------------------------------- words

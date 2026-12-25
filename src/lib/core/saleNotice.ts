@@ -27,7 +27,7 @@ export interface SoldLine extends TradeItem {
   short?: { marked: number; of: number };
   /** Logged, but a set logged by hand just before may be this same sale (TradeSale's `twice`). */
   twice?: true;
-  /** The listings left up that this line may have sold from, when a set in the trade kept every one up (TradeSale's `up`); for one logged by hand already, the set listed that it is a part of (`splitOf`). */
+  /** The listings left up that this line may have sold from, when a set in the trade kept every one up (TradeSale's `up`); for one logged by hand already, the sets listed that it may be a part of (its `sets`). */
   up?: string[];
 }
 
@@ -148,7 +148,10 @@ export function saleNotice(t: Trade, lines: SoldLine[] | null = null, partnerUnr
   if (ofSet) body.push(`${ofSet > 1 ? "These may be parts" : "This may be part"} of a set you list, and MyOrbiter doesn't know that set's parts. If the set was what sold, lower or remove its listing in Orders: Sold on it logs the sale a second time. If a part was sold on its own, lower or remove that part's listing instead, if it has one.`);
   if (items.some((x) => x.twice)) body.push("The set you logged by hand around the same time may be this same sale. If it is, it's in your sales log twice: delete either the set or its parts on Sales.");
   const up = [...new Set(items.flatMap((x) => x.up ?? []))];
-  if (up.length) body.push(`No listing in this trade was marked sold on warframe.market. Still listed: ${up.join(", ")}. Lower or remove what sold in Orders.`);
+  // Sold on a set whose parts were logged asks nothing (soldQuestion goes by the name logged), unless the
+  // trade logged one of that set too. Said already of a set whose parts aren't known.
+  const again = ofSet ? [] : up.filter((n) => / Set$/.test(n) && !items.some((x) => x.name === n && !x.outcome?.startsWith("hand")));
+  if (up.length) body.push(`No listing in this trade was marked sold on warframe.market. Still listed: ${up.join(", ")}. Lower or remove what sold in Orders.${again.length ? ` Sold on ${again.join(" or ")} there would log this sale a second time.` : ""}`);
   if (partnerUnread) body.push(`Couldn't check whether ${t.partner} is on warframe.market, so no +rep here (see Stats).`);
   return { title, body: body.join("\n") };
 }
