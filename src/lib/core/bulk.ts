@@ -292,7 +292,7 @@ export function sellTargets(m: Model, rules: PlanRules, advice: DucatOptions, in
         }
         const build = buildCopies(p);
         const state = itemState(p);
-        let why = `${p.quantity} held, ${build ? `${build} kept to build ${buildsWhat(p)}` : state ? `${p.parentName} ${state}` : `what ${p.parentName} needs of it is being crafted`}`;
+        let why = `${p.quantity} held, ${build ? `${build} kept to build ${buildsWhat(p)}` : state ? `${p.parentName} ${state}` : `what ${p.parentName} needs of it is in the Foundry`}`;
         if (p.saving) why = `${why}, ${savedLine(p.forSet, p.saving)}`;
         const part: SellTarget = { kind: "part", cat: "prime", name: p.name, unique: null, rank: null, quantity: n, why: keepN > p.keep ? `${why}, ${keepN} kept in all` : why, rule: keepN ? "prime.keep" : "prime.part", ruleText: keepN ? `Keep ${keepN}` : "Spare part" };
         // Better sold for ducats: kept for ducats, and a listing of yours for it comes down. Not worth a

@@ -297,7 +297,7 @@
         <li><span class="k"><span class="lastmark">last</span></span><span>on Planner: the last part a set is missing; Finishes counts the sets a crack could complete</span></li>
         <li><span class="k"><span class="tug-demo" aria-hidden="true"><i></i><i></i></span></span><span>an invasion: each side's colour, its sigil at the end; whoever fills the bar wins</span></li>
         <li><span class="k"><Icon name="m-survival" /> <Icon name="m-defense" /> <Icon name="m-exterminate" /></span><span>a fissure's mission type (Survival, Defense, Exterminate…); the faction sigil beside it is whom you fight</span></li>
-        <li><span class="k"><span class="tag">keep 1</span></span><span>copies held back so you can still build and master it</span></li>
+        <li><span class="k"><span class="tag">keep 1</span></span><span>copies held back to build its item, or a weapon made from it (Akbronco Prime takes two Bronco Primes)</span></li>
         <li><span class="k"><Effort acq={{ method: "market-credits", difficulty: 1, how: "", icon: null, available: true, tradable: false, researched: false, wiki: null }} compact /> … <Effort acq={{ method: "lich-sister", difficulty: 5, how: "", icon: null, available: true, tradable: false, researched: false, wiki: null }} compact /></span><span>how hard something is to get, from buy-and-build to Liches</span></li>
         <li><span class="k"><Metal kind="plat" /></span><span>platinum (warframe.market daily price)</span></li>
         <li><span class="k"><Metal kind="ducat" /></span><span>ducats</span></li>

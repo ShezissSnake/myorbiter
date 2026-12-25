@@ -262,7 +262,7 @@ const SETS: Walkthrough = {
         "Sets you can sell: complete sets, and each one's daily price.",
         "Almost complete: one or two parts short, what they cost, and what finishing earns.",
         "Saving up: sets your loose parts wait for, worth more whole.",
-        "Keep one to build: holds back sets of what you haven't built or mastered yet.",
+        "Keep one to build: holds back the sets you still need to build.",
       ],
       shot: {
         open: "sets",

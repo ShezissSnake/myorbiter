@@ -14,7 +14,7 @@
   /** Of a relic itself, where a part's words would speak of the relics that drop it. */
   const relicTip: Record<string, string> = {
     farmable: "It drops in missions now",
-    vaulted: "It drops nowhere now, and no trader sells it",
+    vaulted: "It drops nowhere now",
   };
   const tip = $derived(relic ? { ...partTip, ...relicTip } : partTip);
 </script>

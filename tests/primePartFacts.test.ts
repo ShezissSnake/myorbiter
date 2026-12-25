@@ -72,11 +72,17 @@ test("every copy is spare once the item is mastered, built or in the Foundry, an
   assert.equal(line([], { "/W/AshPrimeBlueprint": 1 }), "Ash Prime is in the Foundry: every copy is spare", "not built yet, or waiting to be claimed");
 });
 
-test("an item neither built nor mastered whose part is being crafted isn't called built", async () => {
+test("an item neither built nor mastered whose part is in the Foundry isn't called built, nor the part still being crafted", async () => {
   const { copiesLine } = await words();
   const r = rowOf(modelOf([part("AshPrimeSystems", "Ash Prime Systems", 1)], [ASH], { foundry: { "/W/AshPrimeSystems": 1 } }), "Ash Prime Systems");
   assert.deepEqual([r.keep, r.spare, r.parentOwned, r.parentMastered], [0, 1, false, false]);
-  assert.equal(copiesLine(r), "What Ash Prime needs of it is being crafted: every copy is spare");
+  // The Foundry's count holds a finished build waiting to be claimed too.
+  assert.equal(copiesLine(r), "What Ash Prime needs of it is in the Foundry: every copy is spare");
+  const rules = defaultSparesRules();
+  rules.prime.sellAs = "parts";
+  const m = modelOf([part("AshPrimeSystems", "Ash Prime Systems", 1)], [ASH], { foundry: { "/W/AshPrimeSystems": 1 } });
+  const plan = sellTargets(m, rules, { platPerDucat: 0, minPlat: 0 } as never).find((t) => t.name === "Ash Prime Systems");
+  assert.equal(plan!.why, "1 held, what Ash Prime needs of it is in the Foundry");
 });
 
 test("a copy kept to build says so, and names the Ak weapon it is for", async () => {
@@ -95,6 +101,16 @@ test("a copy kept to build says so, and names the Ak weapon it is for", async ()
   assert.match(plan!.why, /1 kept to build Vasto Prime for Akvasto Prime/);
 });
 
+test("while the pistol is still to build too, a kept part names it and the Ak weapon", async () => {
+  const { copiesLine, keptTitle } = await words();
+  const row = (n: number, more: InventoryRow[] = []) => rowOf(modelOf([part("VastoPrimeBarrel", "Vasto Prime Barrel", n), ...more], [VASTO, AKVASTO]), "Vasto Prime Barrel");
+  assert.equal(copiesLine(row(1)), "1 kept to build Vasto Prime and then Akvasto Prime");
+  assert.equal(copiesLine(row(3)), "2 kept to build Vasto Prime and then Akvasto Prime");
+  assert.equal(keptTitle(row(1)), "Held back to build Vasto Prime and then Akvasto Prime, which you haven't built or mastered");
+  // Built, not mastered yet: the kept copy is for the second Vasto Prime only.
+  assert.equal(copiesLine(row(1, [inv("/W/VastoPrime", "Vasto Prime", "weapon", 1)])), "1 kept to build Vasto Prime for Akvasto Prime");
+});
+
 test("a mastered prime's set kept for an Ak weapon names it; with none kept, nothing is said to be", async () => {
   const { masteredSetTitle } = await words();
   const sets = ["Blueprint", "Barrel", "Receiver"].map((p) => part(`VastoPrime${p}`, `Vasto Prime ${p}`, 2));
@@ -102,8 +118,8 @@ test("a mastered prime's set kept for an Ak weapon names it; with none kept, not
   const kept = row([]);
   assert.deepEqual([kept.completeSets, kept.sellable, kept.keptFor], [2, 1, "Akvasto Prime"]);
   assert.equal(masteredSetTitle(kept, true), "You've mastered it: 1 set is kept to build it again for Akvasto Prime");
-  assert.equal(masteredSetTitle(kept, false), "You've mastered it, but Akvasto Prime still takes another", "Keep one to build is off");
-  assert.equal(masteredSetTitle({ ...kept, completeSets: 0, sellable: 0, keptForBuild: false }, true), "You've mastered it, but Akvasto Prime still takes another", "no whole set yet");
+  assert.equal(masteredSetTitle(kept, false), "You've mastered it, but Akvasto Prime still needs it", "Keep one to build is off");
+  assert.equal(masteredSetTitle({ ...kept, completeSets: 0, sellable: 0, keptForBuild: false }, true), "You've mastered it, but Akvasto Prime still needs it", "no whole set yet");
   assert.equal(masteredSetTitle(row([inv("/W/AkvastoPrime", "Akvasto Prime", "weapon", 1)]), true), "You've mastered it: nothing to keep a set back for");
 });
 
@@ -179,12 +195,20 @@ test("Prime parts shows Spare on mastered items too, and doesn't call them all s
   assert.doesNotMatch(src, /spareMatters|safe to sell/);
 });
 
+test("what is kept back to build isn't said to be for mastering it: it can be for an Ak weapon", () => {
+  assert.doesNotMatch(source("tabs/Sets.svelte"), /kept back to build and master/);
+  assert.match(source("tabs/Sets.svelte"), /kept to build\{#if r\.keptFor && r\.keptFor !== r\.name\} \{buildsWhat\(/, "a set's card names what Prime parts names");
+  assert.doesNotMatch(source("tabs/Guide.svelte"), /still build and master it/);
+  assert.doesNotMatch(source("help/collection.ts"), /holds back sets of what you haven't built or mastered yet/);
+});
+
 test("Varzia's relics cost Aya, not Regal Aya", () => {
   assert.match(source("tabs/Relics.svelte"), /"Relics Varzia sells this rotation \(Prime Resurgence\), for 1 Aya each"/);
 });
 
 test("the Vaulted and Farmable marks on a relic speak of the relic", () => {
   assert.match(source("ui/Avail.svelte"), /It drops in missions now/);
+  assert.doesNotMatch(source("ui/Avail.svelte"), /no trader sells it/, "not known before the traders' stock is read");
   for (const [f, mark] of [["tabs/Relics.svelte", "r.kind"], ["tabs/Planner.svelte", "r.kind"], ["tabs/InMission.svelte", "r.status"], ["HoverCard.svelte", "d.relicKind"]] as const) {
     assert.ok(source(f).includes(`<Avail relic v={${mark}}`), f);
     assert.ok(!source(f).includes(`<Avail v={${mark}}`), `${f}: a relic's mark with a part's words`);
