@@ -312,8 +312,8 @@
         {/if}
         <span class="grow"></span>
         {#if changes.length && asking && !stale}
-          <span class="small warn" in:opens>Your never-sell list and limits couldn't be read. Send {changes.length === 1 ? "this change" : `these ${changes.length} changes`} without them?</span>
-          <button type="button" class="danger" in:opens disabled={!!mkt.busy} title="Send these changes to warframe.market, one at a time, without your saved never-sell list and limits" onclick={() => apply(true)}>Send anyway</button>
+          <span class="small warn" in:opens>Your saved never-sell list and limits couldn't be read. Send {changes.length === 1 ? "this change" : `these ${changes.length} changes`} anyway?</span>
+          <button type="button" class="danger" in:opens disabled={!!mkt.busy} title="Send these changes to warframe.market, one at a time, though your saved never-sell list and limits couldn't be read" onclick={() => apply(true)}>Send anyway</button>
           <button type="button" in:opens title="Nothing is sent: the plan stays here to look over" onclick={dontSend} onkeydown={(e) => { if (e.key === "Escape") { e.stopPropagation(); dontSend(e); } }} use:focusIt>Don't send</button>
         {:else if changes.length}
           <ProgressButton tone="primary" class="apply" job={applyJob} label="Apply the plan ({changes.length})" working={count("Updating your listings", "Applying")} progress={fill("Updating your listings")} sizer={["Applying 000/000"]}

@@ -20,7 +20,7 @@ import { legendaryArcaneShort, LEGENDARY_ARCANE_MR, RIVEN_MR, rivenShort, SAME_I
  * settingsNotRead), before anything is sent: what the plan can't go by, and what brings it back.
  */
 export function unreadRulesWords(how: "unreadable" | "damaged"): string {
-  return `MyOrbiter couldn't read your saved settings at this start, so your never-sell list, copies to keep, lowest prices, listings left alone and saved builds aren't known: the usual choices stand in for them, and a plan can offer things you meant to keep. ${how === "unreadable" ? "Restart MyOrbiter to read them again." : "Nothing is read back from the damaged file: set them again before you sell."}`;
+  return `MyOrbiter couldn't read your saved settings at this start, so the never-sell list, copies to keep, lowest prices, listings left alone and saved builds in them aren't known: it started from the usual choices, and a plan can offer things you meant to keep. ${how === "unreadable" ? "Restart MyOrbiter to read them again." : "Nothing is read back from the damaged file: set them again before you sell."}`;
 }
 
 export type BulkKind = "set" | "arcane" | "mod" | "part" | "imprint" | "other";
