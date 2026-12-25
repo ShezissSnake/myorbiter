@@ -92,6 +92,7 @@
     tennoscope,
     onSaveTrouble,
     settingsUnreadable,
+    settingsNotRead,
     settingsReadWhole,
     settingsUnreadableWhy,
     type TennoscopeAccess,
@@ -200,6 +201,7 @@
   import { gameStepTitle } from "./lib/core/firstStart";
   import { countsDown, firstStart, gameLine, gameRunning, inventoryLine, LIMITS, logLine as firstStartLine, tryAgain, type Action, type Signs } from "./lib/core/firstStart";
   import { readerFault, REPORT_GRACE_MS, signedInAt, syncFault, type FaultSigns } from "./lib/core/readerFault";
+  import { heldPricesWords } from "./lib/core/bulk";
   import { carryOnEmpty, dataMissing, leaveSetup, leftSetupNotice, missingWords, movedAsideWords, notReadYet, saveTroubleWords, stillWithout, systemOf, type SaveTrouble } from "./lib/core/gettingIn";
   import { takeAccountFacts } from "./lib/core/tsReport";
   import { bugReport, setReportChannel } from "./lib/bugReport.svelte";
@@ -3366,6 +3368,8 @@
   /** How the app is doing (the sidebar's foot, and platinum at its top), from what's held here: no
    *  request of its own. Ages with `tick`. The same object while what it says is the same. */
   let statusKept: Status | null = null;
+  /** Apply automatically only checks at this start: the saved settings weren't read (marketStore › reprice). */
+  const pricesHeld = $derived.by(() => (void settings, settingsNotRead()));
   const statusNow = $derived.by((): Status => {
     const items: StatusItem[] = [];
     const r = ts.report;
@@ -3380,11 +3384,11 @@
     }
     const n = mkt.orders.length;
     const auto = settings.market.auto && mkt.linked;
-    const repricing = { label: "Repricing", value: !auto ? "Off" : mkt.pass ? "Running" : "On", title: auto ? "Apply automatically is on: your listings follow the market price" : "Apply automatically is off (Orders)", ok: auto };
+    const repricing = { label: "Repricing", value: !auto ? "Off" : pricesHeld ? "Checks only" : mkt.pass ? "Running" : "On", title: !auto ? "Apply automatically is off (Orders)" : pricesHeld ? heldPricesWords(pricesHeld) : "Apply automatically is on: your listings follow the market price", ok: auto && !pricesHeld };
     // Repricing rides on the Market line (it was the strip's own item on Trade's pages).
     items.push({
       label: "Market",
-      value: !mkt.linked ? "Not signed in" : `${mkt.ordersAt == null ? "Signed in" : `${n} order${n === 1 ? "" : "s"}`}${auto ? ` · repricing${mkt.pass ? " now" : ""}` : ""}`,
+      value: !mkt.linked ? "Not signed in" : `${mkt.ordersAt == null ? "Signed in" : `${n} order${n === 1 ? "" : "s"}`}${auto ? (pricesHeld ? " · checks only" : ` · repricing${mkt.pass ? " now" : ""}`) : ""}`,
       title: !mkt.linked ? "Not signed in to warframe.market (Settings)" : `Your warframe.market orders, ${mkt.ordersAt == null ? "not loaded yet" : `loaded ${ago(new Date(mkt.ordersAt), tick)}`}. ${repricing.title}`,
       ok: mkt.linked,
     });
@@ -3564,7 +3568,7 @@
         <!-- State is a diamond: filled, a fissure under way; hollow, automatic repricing on. A count is a neutral tag. -->
         {#if p.id === "mission" && inFissure(mission, tick, live.fissures)}<span class="live" title="Fissure in progress"></span>{/if}
         {#if p.id === "market" && shortListings.length}<span class="badge count-tag" title="Listings for more than you can deliver: sold, or used in game">{shortListings.length}</span>{/if}
-        {#if p.id === "market" && settings.market.auto && mkt.linked && !shortListings.length}<span class="live dim" title="Apply automatically is on: your listings follow the market price (down to the second-cheapest seller online or in game; a raise goes no higher than the cheapest)"></span>{/if}
+        {#if p.id === "market" && settings.market.auto && mkt.linked && !shortListings.length}{#if pricesHeld}<span class="live dim" title={heldPricesWords(pricesHeld)}></span>{:else}<span class="live dim" title="Apply automatically is on: your listings follow the market price (down to the second-cheapest seller online or in game; a raise goes no higher than the cheapest)"></span>{/if}{/if}
       </button>
     {/snippet}
 

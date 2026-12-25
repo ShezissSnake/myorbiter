@@ -18,9 +18,10 @@
   import { absentWords, copyAbsent } from "./core/tsMissing";
   import { mkt } from "./marketStore.svelte";
   import { updates } from "./updates.svelte";
-  import { PLATFORM_LABEL, type Settings } from "./backend";
+  import { PLATFORM_LABEL, settingsNotRead, type Settings } from "./backend";
   import { CHANNELS } from "./core/updates";
   import { AUTO_CHECK_LINE, AUTO_REP_LINE, AUTO_REP_SHORT, AUTO_TRADES_LINE, AUTO_TRADES_SHORT, LAST_COPY_LINE, autoApplyLine, autoApplyShort, autoCheckShort, lastCopyShort } from "./core/automation";
+  import { heldPricesWords } from "./core/bulk";
   import { desktopLine, toastsLine } from "./notices";
   import { hideMinutesOf } from "./core/lastCopy";
   import { ACCOUNT_LINE, FINISH_LATER_LINE, LAUNCH_LINE, MARKET_LINE, MARKET_SITE, defaultsTitle, offSaid, STEP_TITLE, autoIntro, AUTO_LATER_LINE, autoOffered, autoOn, marketTitles, signInState, nextOf, prevOf, setAuto, stepWords, switchedOffBy, useDefaults, type AutoKey, type WizardStep } from "./core/setupWizard";
@@ -34,6 +35,8 @@
     onclose,
     onswitchedoff = () => {},
   }: { settings: Settings; from?: WizardStep; rerun?: boolean; console?: boolean; mac?: boolean; onclose: () => void; onswitchedoff?: (off: AutoKey[]) => void } = $props();
+  /** Apply automatically only checks at this start: the saved settings weren't read (marketStore › reprice). */
+  const held = $derived.by(() => (void settings, settingsNotRead()));
 
   // svelte-ignore state_referenced_locally
   let step = $state<WizardStep>(from);
@@ -138,11 +141,11 @@
       {/if}
     {:else if step === "auto"}
       {#if offered || keptOffered}
-        <p class="prose">{autoIntro(console)}</p>
+        <p class="prose">{autoIntro(console, held != null)}</p>
         {#if !noTennoScope}{#if !rerun}<p class="dim small">{FINISH_LATER_LINE}</p>{/if}{/if}
         <div class="switches">
           <Switch name="setup.auto-check" title={autoTitle.autoCheck} bind:on={() => autoOn(settings.market, "autoCheck"), (v) => setAuto(settings.market, "autoCheck", v)} label="Check my prices on a timer (Check automatically)">{autoCheckShort(settings.market.every)}</Switch>
-          <Switch name="setup.auto-reprice" title={autoApplyLine(console)} bind:on={() => autoOn(settings.market, "auto"), (v) => setAuto(settings.market, "auto", v)} label="Change my prices on warframe.market by itself (Apply automatically)">{autoApplyShort(console)}</Switch>
+          <Switch name="setup.auto-reprice" title={held ? heldPricesWords(held) : autoApplyLine(console)} bind:on={() => autoOn(settings.market, "auto"), (v) => setAuto(settings.market, "auto", v)} label="Change my prices on warframe.market by itself (Apply automatically)">{#if held}Off unless you turn it on. {heldPricesWords(held)}.{:else}{autoApplyShort(console)}{/if}</Switch>
           {#if !console}
             <Switch name="setup.auto-trades" title={autoTitle.autoTrades} bind:on={() => autoOn(settings.market, "autoTrades"), (v) => setAuto(settings.market, "autoTrades", v)} label="Mark sales sold from the game">{AUTO_TRADES_SHORT}</Switch>
             <Switch name="setup.auto-rep" title={autoTitle.autoRep} bind:on={() => autoOn(settings.market, "autoRep"), (v) => setAuto(settings.market, "autoRep", v)} label="Give +rep by itself after a trade">{AUTO_REP_SHORT}</Switch>

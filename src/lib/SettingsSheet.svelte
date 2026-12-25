@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { PLATFORM_LABEL, logFolders, onWindows, openLogFolder, type Platform, type Settings } from "./backend";
+  import { PLATFORM_LABEL, logFolders, onWindows, openLogFolder, settingsNotRead, type Platform, type Settings } from "./backend";
   import wordmark from "../../src-tauri/icons/wordmark.svg?url";
   import { ts } from "./tennoscopeStore.svelte";
   import { refocus } from "./ui/refocus";
@@ -15,6 +15,7 @@
   import { missingPath } from "./core/tsMissing";
   import { NOX_SETTING } from "./core/builds/noxsframe";
   import { BAND_WORDS, DRIFT, GREY_AREA, every } from "./core/drift";
+  import { heldPricesWords } from "./core/bulk";
   import { AUTO_REP_LINE, AUTO_TRADES_LINE, LAST_COPY_LINE } from "./core/automation";
   import { everyWords } from "./core/schedule";
   import { AUTO_LIMITS, AUTO_LIMITS_CONSOLE, CRACK_FLOOR_UNLESS } from "./core/approved";
@@ -49,6 +50,8 @@
     ongo = () => {},
     onsetup = () => {},
   }: { open: boolean; settings: Settings; defaultDir: string; eeFound: string | null; onpaths: () => void; test: () => Promise<NoticeOutcome>; rivenKeyError?: string | null; focus?: string | null; ongo?: (to: string) => void; onsetup?: () => void } = $props();
+  /** Apply automatically only checks at this start: the saved settings weren't read (marketStore › reprice). */
+  const held = $derived.by(() => (void settings, settingsNotRead()));
 
   /**
    * Settings comes in two tabs: everything else, and Notifications (a switch for every kind and how
@@ -329,11 +332,11 @@
     </Switch>
     <!-- Automatic repricing, named as what it is and by its one name, Apply automatically: the same switch as on Orders. -->
     <Switch name="settings.auto-reprice" bind:on={() => settings.market.auto, (on) => { settings.market.auto = on; if (on) settings.market.autoCheck = true; }} label="Change my prices on warframe.market by itself (Apply automatically)">
-      Off unless you turn it on. While MyOrbiter is open, it checks your listings {everyWords(settings.market.every)} (Orders) and sends a new price without asking when a listing's price has drifted:
+      Off unless you turn it on. {#if held}{heldPricesWords(held)}.{:else}While MyOrbiter is open, it checks your listings {everyWords(settings.market.every)} (Orders) and sends a new price without asking when a listing's price has drifted:
       more than {BAND_WORDS} from where Reprice would set it: down to the second-cheapest seller online or in game, so one bait listing is never followed, and up no higher than the cheapest;
       at most once {every(DRIFT.cooldownMs)} per listing; and at most {DRIFT.perDay} times a day per listing.
       The one exception is a listing under its own floor, a relic's crack value{onConsole ? "" : ` (${CRACK_FLOOR_UNLESS})`}, a Prime part's or set's ducats, or your minimum: it is lifted to at least that at once.
-      {onConsole ? AUTO_LIMITS_CONSOLE : AUTO_LIMITS}. {GREY_AREA}.
+      {onConsole ? AUTO_LIMITS_CONSOLE : AUTO_LIMITS}. {GREY_AREA}.{/if}
     </Switch>
     <label class="field" data-field="settings.rep-text">
       <span class="register">+rep message</span>
