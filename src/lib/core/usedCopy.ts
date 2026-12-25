@@ -24,8 +24,8 @@ export function neverUsed(c: GearCopy): boolean | null {
 /**
  * Whether a never-used copy is traded whole: gear the item data calls tradable with no parts to
  * build it from, or gear whose researched how-to-get has Baro selling it ready-made and players
- * trading it (the item data denies the Mara Detron and the Zylok, which the wiki lists). Gear built
- * from parts trades by its parts, never built.
+ * trading it (the item data denies the Mara Detron, which the wiki's list has as traded unranked).
+ * Gear built from parts trades by its parts, never built.
  */
 export function tradedBuilt(item: CatalogItem | undefined): boolean {
   if (!item || item.components?.length) return false;
