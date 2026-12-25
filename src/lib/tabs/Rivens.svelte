@@ -1063,6 +1063,8 @@
   .g-Cp, .g-C, .g-Cm, .g-F { color: var(--oxblood); }
   .views { margin: .2rem 0 var(--step); }
   .finder { position: relative; }
+  /* A console has no tabs above: the finder keeps its own space below the band and the band's "?". */
+  .finder:not(.tabbed) { margin-top: var(--course); }
   .finder.tabbed { padding-top: 30px; }
   .finder .hmark { margin: 0 0 .8rem; }
   .finder .hmark > h2 { margin: 0; }
