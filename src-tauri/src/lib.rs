@@ -585,6 +585,7 @@ async fn worldstate(app: tauri::AppHandle) -> Value {
     tauri::async_runtime::spawn_blocking(move || {
         let mut out = read_world(get_json);
         fill_from_game(&mut out, || dir.as_deref().and_then(|d| fissures::from_game(d).ok()));
+        fissures::name_places(dir.as_deref(), &mut out);
         Value::Object(out)
     })
     .await
