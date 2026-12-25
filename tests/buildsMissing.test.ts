@@ -8,6 +8,8 @@ import {
   endoCost,
   missing,
 } from "../src/lib/core/builds";
+import { buildNeeds, needText, toGet } from "../src/lib/core/buildNeeds";
+import { readyBuild } from "../src/lib/core/buildsPage";
 import { CATALOG, P, build } from "./support/buildsCatalog";
 
 // ---------------------------------------------------------------- what you're missing
@@ -107,4 +109,39 @@ test("shards by colour (a Tauforged one does a plain one's job), Helminth unknow
   const it = r.lines.find((l) => l.kind === "item")!;
   assert.equal(it.have, "missing");
   assert.equal(typeof it.how, "string");
+});
+
+test("a mod held only above the rank a build wants isn't in hand: it can't be ranked down", () => {
+  const want = (rank: number | null, rows: InventoryRow[]) => {
+    const b = build(P.braton, [P.serration]);
+    b.mods[0] = rank == null ? { path: P.serration } : { path: P.serration, rank };
+    const r = missing(b, model(rows, null));
+    return { r, line: r.lines.find((l) => l.kind === "mod")! };
+  };
+  const at = (rank: number, n = 1) => row(rank ? `${P.serration}#${rank}` : P.serration, "Serration", "mod", n, rank);
+  const { r, line } = want(7, [at(10)]);
+  assert.equal(line.have, "short");
+  assert.equal(line.another, true);
+  assert.equal(line.text, "Held only at rank 10, above the rank 7 wanted, and a mod can't be ranked down. Another copy is needed: 2,540 Endo to rank it.");
+  assert.equal(line.endo, 2_540);
+  assert.equal(r.endo, 2_540);
+  assert.ok(line.how, "says how to get another");
+  assert.equal(readyBuild(r), false);
+  assert.ok(toGet(line));
+  assert.match(needText(line), /^Held only at rank 10, above the rank 7 wanted: another copy is needed\. /);
+  assert.match(buildNeeds(r).total, /^1 mod to get/);
+  // Nothing to rank at rank 0, and no Endo said.
+  assert.equal(want(0, [at(10)]).line.text, "Held only at rank 10, above the rank 0 wanted, and a mod can't be ranked down. Another, unranked copy is needed.");
+  // A copy at or below the rank is the one to use, whatever else is held.
+  const low = want(7, [at(10), at(5)]).line;
+  assert.deepEqual([low.have, low.heldRank, low.endo], ["short", 5, 1_920]);
+  assert.equal(want(7, [at(10), at(7)]).line.have, "ok");
+  assert.equal(want(10, [at(10)]).line.have, "ok");
+  assert.equal(want(null, [at(10)]).line.have, "ok");
+});
+
+test("a ranked arcane counts as its copies at a lower rank: it breaks down into them", () => {
+  const b = build(P.braton, [], { arcanes: [{ path: P.merciless, rank: 3 }] });
+  const r = missing(b, model([row(`${P.merciless}#5`, "Primary Merciless", "arcane", 1, 5)], null));
+  assert.equal(r.lines.find((l) => l.kind === "arcane")!.have, "ok");
 });
