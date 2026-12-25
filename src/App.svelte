@@ -5,7 +5,7 @@
   import { onMount, tick as settled, untrack } from "svelte";
   import { invasionNeeds, invasionRares } from "./lib/core/invasions";
   import { lostCopy, missingPath, NO_INVENTORY_TS_MISSING } from "./lib/core/tsMissing";
-  import { autoRepRun, foldSetSales, markTrades, repCandidates, salesFromTrade, seenAtOnce, SignedOutReads, tradeKey, tradesToMark, type FirstRead } from "./lib/core/trades";
+  import { autoRepRun, foldSetSales, madeSignedOut, markTrades, repCandidates, salesFromTrade, seenAtOnce, SignedOutReads, tradeKey, tradesToMark, type FirstRead } from "./lib/core/trades";
   import { oneAtATime } from "./lib/core/oneAtATime";
   import { SaleTelling } from "./lib/core/saleTelling";
   import { REP_STRIP_WINDOW, lateSaleNotice, offerTime, repDeadlines, repOffered, repStripOpen, saleNotice, saleNoticePage, salesToTell, type SoldLine } from "./lib/core/saleNotice";
@@ -1817,7 +1817,7 @@
   const runSession = runSessions();
   /** This run's first read of each game session's log (tradesToMark's `first`). */
   const tradeSessionsFirst = new Map<number | string, FirstRead>();
-  /** The trades read while not signed in to warframe.market (tradesToMark's `signedOut`). */
+  /** The trades read while not signed in to warframe.market (tradesToMark's `signedOut`, and rivenRecent's). */
   const tradeSignedOut = new SignedOutReads();
   /** Game sessions whose log this run has read with no trade in it. */
   const tradeSessionsEmpty = new Set<number | string>();
@@ -1920,7 +1920,8 @@
       // time from before that read, was made while MyOrbiter was shut, and is never closed by
       // itself (rivenRecent). Every read marks its session, a read with no trades too (signed in
       // or not), so a trade that turns up later was made while MyOrbiter ran. Fixed when a trade
-      // is first seen, so a later run doesn't change it.
+      // is first seen, so a later run doesn't change it. One made while MyOrbiter ran but wasn't
+      // signed in is only told too, by the note the listings go by (tradeSignedOut, taken above).
       const read = runSession.of(mission!);
       const firstRead = !rivenSessionsRead.has(read);
       if (firstRead) rivenSessionsRead.set(read, Date.now());
@@ -2017,7 +2018,7 @@
       const keyOf = (t: (typeof trades)[number]) => tradeKey(session, t);
       // A trade not seen before (it can't be: the effect marks each one) counts as already in the log.
       // A session not read yet (it can't be either) counts as read now.
-      const recentOf = (t: (typeof trades)[number]) => rivenRecent(t, now, { at: rivenSeenAt.get(keyOf(t)) ?? now, firstRead: rivenFirstSeen.get(keyOf(t)) ?? true }, rivenSessionsRead.get(read) ?? now);
+      const recentOf = (t: (typeof trades)[number]) => rivenRecent(t, now, { at: rivenSeenAt.get(keyOf(t)) ?? now, firstRead: rivenFirstSeen.get(keyOf(t)) ?? true, signedOut: madeSignedOut(t, session, tradeSignedOut) }, rivenSessionsRead.get(read) ?? now);
       // The trades with reads left: the auctions are read for them now.
       const readFor = trades.filter((t) => (rivenReads.get(keyOf(t)) ?? 0) < RIVEN_READS);
       let fresh: MyAuction[] | null = null;
