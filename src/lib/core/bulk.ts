@@ -3,12 +3,13 @@
 // decided it. Pure: the store fetches order books and sends the changes (marketStore.planBulk /
 // applyBulk); the page shows each row's numbers (sparesPreview) and the plan.
 import { decide, type DucatOptions } from "./advice";
-import { competitor, findItem, heldFor, marketValue, overAsked, overAskedReference, type BookOrder, type FloorRule, type Me, type MarketIndex, type MarketItem, type MyOrder, hasStars, isPaused, ownFloor, referencePrice, dailyReferenceOld } from "./market";
+import { competitor, countHeld, findItem, heldFor, marketValue, overAsked, overAskedReference, type BookOrder, type FloorRule, type Me, type MarketIndex, type MarketItem, type MyOrder, hasStars, isPaused, ownFloor, referencePrice, dailyReferenceOld } from "./market";
 import { aboveCrack, allSetRows, gearSetRows, partPlaced, placedByPath, RELIC_CHOICE_LABEL, RELIC_GROUPS, relicChoicesIn, relicChoicesOf, saysPart, saysPrime, spareRows, type RelicGroupTick, type RelicHold, type SellChoices, type SpareRow } from "./spares";
 import type { Model } from "./model";
 import { ANTIVIRUS_MOD, arcaneRowFor, arcaneRows, copiesForRank, countsForListing, inventoryRows, LICH_KEEP_ALL, MOD_KEEP, modRowFor, modRows, modSpares, partRows, REQUIEM_MOD, saveForSets, savedLine, setRows, type ArcaneRow, type ModRow } from "./views";
 import { allOn, CATEGORY_WORD, LICH_FAMILIES, minimumFor, rulesV2, SPARE_CATEGORIES, type MinByCategory, type ModFamily, type PlanRules, type ResourceFamily, type SpareCategory, type SparesRules } from "./sparesRules";
 import { baseId, gearSetParts } from "./model";
+import { readDoubt } from "./readKinds";
 import { packValues, spareArcanes, vosforWorth } from "./vosfor";
 import { legendaryArcaneShort, LEGENDARY_ARCANE_MR, RIVEN_MR, rivenShort, SAME_ITEM_LIMIT } from "./tradeRules";
 
@@ -872,6 +873,7 @@ const PLAN_RULE = {
   crack: { rule: "relics.crack", ruleText: "Worth cracking" },
   hard: { rule: "plan.hard", ruleText: "Always kept" },
   listed: { rule: "plan.listed", ruleText: "As you listed" },
+  incomplete: { rule: "plan.incomplete", ruleText: "Read incomplete" },
   never: { rule: "never", ruleText: "Never sold" },
 } as const;
 const minRule = (min: number) => ({ rule: "plan.min", ruleText: `Under ${min}p` });
@@ -880,14 +882,19 @@ const minRule = (min: number) => ({ rule: "plan.min", ruleText: `Under ${min}p` 
  * The changes, for the ticked categories only, each with its row and the rule that decided it.
  * Listings you set to be left alone, or hid, are never touched. One for something you never sell
  * (or a set or part it holds back) gets a line lowering it to what you hold, but `toApply` keeps
- * that line out of what is sent; only its removal, when you hold none, goes.
+ * that line out of what is sent; only its removal, when you hold none, goes. Nothing counted from a
+ * kind the last read looks to have missed (readKinds.ts) is listed, changed or taken down.
  */
 export function bulkPlan(c: BulkContext, rules: PlanRules, targets: SellTarget[]): BulkAction[] {
   const r = rulesV2(rules);
   // Never sold (by itself, by a part of a set or by its set): a listing of yours for it is left as
   // you listed it, even past the listing limit.
   const never = neverTest(r, c.model, c.index);
-  const managed = (it: MarketItem) => managedBy(r, c.model, it) && !never(it);
+  const doubt = (it: MarketItem) => readDoubt(c.model, it);
+  const looksAfter = (it: MarketItem) => managedBy(r, c.model, it) && !never(it);
+  const managed = (it: MarketItem) => looksAfter(it) && !doubt(it);
+  const leaveUnread = (kind: BulkKind, it: MarketItem, o: MyOrder, why: string, tag: Ruled) =>
+    actions.push({ type: "skip", kind, name: it.name, itemId: it.id, rank: it.maxRank != null ? (o.rank ?? 0) : null, subtype: o.subtype, quantity: o.quantity, each: o.platinum, why: `${upper(why)}: ${AS_LISTED} until a later read agrees`, ...tag, ...PLAN_RULE.incomplete });
   const actions: BulkAction[] = [];
   const claimed = new Set<string>();
   const planned = new Map<string, BulkKind>();
@@ -948,6 +955,13 @@ export function bulkPlan(c: BulkContext, rules: PlanRules, targets: SellTarget[]
     if (existing) claimed.add(existing.id);
     if (existing && (isPaused(c.paused, existing) || !existing.visible)) {
       actions.push(existing.visible ? skip("Your listing is set to be left alone", PLAN_RULE.alone) : skip("Your listing is hidden: left as it is", PLAN_RULE.hidden));
+      continue;
+    }
+    // What's held of it can't be told from this read: nothing new, and a listing stays as it is.
+    const unread = doubt(it);
+    if (unread) {
+      if (existing) leaveUnread(t.kind, it, existing, unread, where);
+      else actions.push(skip(`${upper(unread)}: not listed until a later read agrees`, PLAN_RULE.incomplete));
       continue;
     }
     // Never sold, whatever the category's rules say: a listing of yours for it stays as listed.
@@ -1069,9 +1083,14 @@ export function bulkPlan(c: BulkContext, rules: PlanRules, targets: SellTarget[]
   for (const o of c.orders) {
     if (claimed.has(o.id) || !o.visible || isPaused(c.paused, o)) continue;
     const it = c.index.byId.get(o.itemId);
-    if (!it || !managed(it)) continue;
+    if (!it || !looksAfter(it)) continue;
     const kind = kindOfItem(c.model, it)!;
     const where: Ruled = { cat: catOfItem(c.model, it, kind) };
+    const unread = doubt(it);
+    if (unread) {
+      leaveUnread(kind, it, o, unread, where);
+      continue;
+    }
     const held = heldFor(c.model, it, o);
     // null: MyOrbiter can't count it (a set it doesn't know the parts of, a renamed mod): leave it.
     if (held == null) continue;
@@ -1220,7 +1239,8 @@ export const unknownPart = (c: SpareContext, it: MarketItem): boolean => kindOfI
  * Whether a listing of yours is of a Prime blueprint or part you hold under a path the item catalog
  * can't place, however TennoScope files it (as a blueprint, a Prime part, a resource) and whatever
  * else its item is tagged (a warframe's blueprint, which kindOfItem doesn't count). Not one the
- * part rule counts: it knows the copy to keep. Repricing by itself never lowers one.
+ * part rule counts: it knows the copy to keep. Repricing by itself never lowers one. While the last
+ * read looks to have missed its kind, one the catalog can't place counts as held.
  */
 export function unplacedListing(c: SpareContext, it: MarketItem): boolean {
   if (!saysPrime(it)) return false;
@@ -1228,6 +1248,7 @@ export function unplacedListing(c: SpareContext, it: MarketItem): boolean {
   if (!saysPart(it)) return false;
   const m = c.model;
   if ((m.ownedPartQty.get(it.name) ?? 0) > 0) return false;
+  if (readDoubt(m, it) && !m.partByName.has(it.name) && !(it.gameRef && partPlaced(m, baseId(it.gameRef)))) return true;
   const held = [...(it.gameRef ? (m.inventoryByBase.get(it.gameRef) ?? []) : []), ...(m.inventoryByName.get(it.name) ?? [])];
   return held.some((r) => r.quantity > 0 && !partPlaced(m, baseId(r.item_id)));
 }
@@ -1309,7 +1330,7 @@ export function provenSpare(c: SpareContext, kind: BulkKind, it: MarketItem, ran
   // A rank in between, listed by hand only: the copies held at it, as far as the copies beyond the
   // kept maxed ones go. Nothing automatic lists one (no keep rule, as before).
   if (byHand && r > 0 && r < a.maxRank) {
-    const at = heldFor(m, it, { rank: r, subtype }) ?? 0;
+    const at = countHeld(m, it, { rank: r, subtype }) ?? 0;
     const kept = !a.complete ? `the copies toward a maxed one (${a.copies}/${a.needed})` : k === 1 ? "the copies your maxed one needs" : `the copies your ${k} maxed ones need`;
     return { spare: a.complete ? Math.min(at, Math.max(0, Math.floor((a.copies - k * a.needed) / copiesForRank(r)))) : 0, kept, short: `${kept} are kept`, cap: null };
   }

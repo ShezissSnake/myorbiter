@@ -4,8 +4,9 @@
 import "./support/runes";
 import { test, beforeEach } from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { market } from "../src/lib/backend";
-import { checkOthers, listedFigures, rivenAsk, sellHint, sellNote } from "../src/lib/core/rivenAsk";
+import { checkOthers, listedFigures, rivenAsk, sellHint, sellNote, similarAsks, similarAsksAll } from "../src/lib/core/rivenAsk";
 import { packPrices, unpackPrices, type RivenAuction } from "../src/lib/core/rivens";
 
 globalThis.fetch = (() => {
@@ -31,6 +32,7 @@ function said(listed: RivenAuction[]): string {
     const a = rivenAsk(e, c, 2);
     out.push(a.basis, a.apart, sellNote(5000, { ...a, apart: null }, c, 2), sellHint(e, c, 0));
   }
+  out.push(similarAsks(c), similarAsksAll([c]), similarAsksAll([c, c]));
   for (const f of listedFigures("Hek", c, c, 2)) out.push(f.label, f.none, f.how);
   return out.filter(Boolean).join(" | ");
 }
@@ -46,6 +48,8 @@ test("read and among the listings: left out, and the rest are others'", async ()
   assert.match(said(lists[1].slice(0, 2)), /the only other one with/i);
   assert.match(said(lists[1]), /Any other Hek riven, cheapest listed/);
   assert.match(said(lists[1]), /the dearer of the two others/);
+  assert.match(said(lists[1]), /what other similar ones are listed for \(asking\)/);
+  assert.match(said(lists[1]), /What other similar ones are listed for \(asking, not sold\)/);
 });
 
 test("prices kept from before a restart have no ids: the player's own may be among them, so none are called others'", async () => {
@@ -58,6 +62,18 @@ test("prices kept from before a restart have no ids: the player's own may be amo
   }
   assert.match(said(unpackPrices(packPrices(lists[1]))), /Any Hek riven, cheapest listed/);
   assert.match(said(unpackPrices(packPrices(lists[0]))), /Far apart: the estimate is 200p, but the only one with the same two best stats asks 480p/);
+});
+
+test("several prices added up, the player's own left out of some: not all are called others'", async () => {
+  market.myAuctions = (async () => answer("mine")) as never;
+  await rivens.loadMine();
+  const out = checkOthers(lists[1], own());
+  const kept = checkOthers(unpackPrices(packPrices(lists[1])), own());
+  assert.equal(similarAsksAll([out, kept]), "What similar ones are listed for (asking, not sold), your own left out where MyOrbiter can tell");
+  assert.equal(similarAsksAll([kept, kept]), "What similar ones are listed for (asking, not sold)");
+  const page = readFileSync(new URL("../src/lib/tabs/Rivens.svelte", import.meta.url), "utf8");
+  assert.match(page, /how: similarAsks\(pricesOf\(/);
+  assert.match(page, /note=\{`\$\{similarAsksAll\(priced\)\}, /);
 });
 
 test("signed out: the list of the player's auctions is forgotten, and none are called others'", async () => {

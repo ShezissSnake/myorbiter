@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { cheap60, estimate, estimateListed, estimateRiven, featurize, walk, type ListedRiven, type ModelInput, type RivenModel } from "../src/lib/core/rivenModel";
+import { byDeal, cheap60, dealOf, estimate, estimateListed, estimateRiven, featurize, walk, type ListedRiven, type ModelInput, type RivenModel } from "../src/lib/core/rivenModel";
 import { auctionItemFor, displayValue, statValue, type Riven, type RivenAuction, type RivenMeta, type RivenStatDef } from "../src/lib/core/rivens";
 
 const model = JSON.parse(readFileSync(new URL("../src/lib/data/riven-model.json", import.meta.url), "utf8")) as RivenModel & { checks: { input: ModelInput; x: number[]; mid: number }[] };
@@ -33,13 +33,12 @@ test("the cheapest 60's middle price", () => {
   assert.equal(cheap60([...Array(100).keys()].map((i) => i + 1)), 30.5, "only the 60 cheapest count");
 });
 
-test("a listing against its estimate, and a listed riven estimated like your own", async () => {
-  const { dealOf, estimateListed } = await import("../src/lib/core/rivenModel");
+test("a listing against its estimate, and a listed riven estimated like your own", () => {
   const e = { mid: 400, lo: 250, hi: 700, factors: [] };
-  assert.deepEqual(dealOf(200, e), { ratio: 0.5, under: true });
-  assert.deepEqual(dealOf(300, e), { ratio: 0.75, under: false });
-  assert.equal(dealOf(null, e), null);
-  assert.equal(dealOf(300, null), null);
+  assert.deepEqual(dealOf(200, e, 8), { ratio: 0.5, atMax: true, under: true });
+  assert.deepEqual(dealOf(300, e, 8), { ratio: 0.75, atMax: true, under: false });
+  assert.equal(dealOf(null, e, 8), null);
+  assert.equal(dealOf(300, null, 8), null);
   const meta = { weapons: [{ slug: "vinquibus_(melee)", gameRef: "x", name: "Vinquibus (Melee)", group: "melee", rivenType: "melee" }], attributes: [] };
   const any = Array.from({ length: 20 }, (_, i) => ({ price: 20 + i })) as never;
   const listed = { weapon: "vinquibus_(melee)", attributes: [{ url_name: "critical_chance", value: 150, positive: true }], rerolls: 3, mr: 12, rank: 8, polarity: "madurai" };
@@ -138,4 +137,36 @@ test("a listing marked unranked whose seller typed max-rank numbers isn't priced
 test("a listing with a rank that isn't one is read as typed, and never as nothing", () => {
   const max = asListed(braton(ROLLS["crit, multishot, faction, a curse"], 8));
   for (const rank of [9, 80, -1, NaN]) assert.deepEqual(listing({ ...max, rank }), listing(max), `rank ${rank}`);
+});
+
+test("a listing below max rank, or without its rank, is never marked under, however low its price", () => {
+  const e = { mid: 400, lo: 250, hi: 700, factors: [] };
+  for (const rank of [0, 3, 7, null]) assert.deepEqual(dealOf(20, e, rank), { ratio: 0.05, atMax: false, under: false });
+  assert.equal(dealOf(249, e, 8)!.under, true);
+  assert.equal(dealOf(250, e, 8)!.under, false);
+});
+
+test("Best deal: listings at max rank first, then the ones below it, then those with no estimate", () => {
+  const e = { mid: 400, lo: 250, hi: 700, factors: [] };
+  const deals = new Map([
+    ["unranked, 20p", dealOf(20, e, 0)],
+    ["no estimate, first", null],
+    ["max, 600p", dealOf(600, e, 8)],
+    ["no rank, 10p", dealOf(10, e, null)],
+    ["max, 200p", dealOf(200, e, 8)],
+    ["no estimate, second", null],
+  ]);
+  const names = [...deals.keys()];
+  assert.deepEqual(byDeal(names, (n) => deals.get(n)), ["max, 200p", "max, 600p", "no rank, 10p", "unranked, 20p", "no estimate, first", "no estimate, second"]);
+  assert.equal(names[0], "unranked, 20p", "the list given is left as it was");
+});
+
+test("the model itself puts a riven below max rank under the same one at max rank: why neither is called a bargain", () => {
+  const input: ModelInput = { rivenType: "rifle", attributes: [{ url_name: "critical_chance", value: 150, positive: true }, { url_name: "multishot", value: 100, positive: true }], rerolls: 0, mr: 12, rank: 8, polarity: "madurai", weeklyMedian: 60, weeklyPop: 20, cheap60: 40 };
+  assert.ok(estimate(model, { ...input, rank: 0 }).mid < estimate(model, input).mid);
+});
+
+test("a listing without its rank is estimated as before", () => {
+  const l = asListed(braton(ROLLS["crit, multishot, faction, a curse"], 0));
+  assert.deepEqual(listing({ ...l, rank: null }), listing({ ...l, rank: 0 }));
 });
