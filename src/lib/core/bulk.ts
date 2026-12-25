@@ -374,10 +374,11 @@ export function sellTargets(m: Model, rules: PlanRules, advice: DucatOptions, in
       const line = { kind: "mod", cat: "mods", family: fam ?? "ordinary", name: mod.name, unique: mod.unique } as const;
       // Every copy at a rank that the rule would let go is one a saved build uses: shown, never put
       // up. A listing of yours for it is left as you listed it, or lowered to what the rule leaves.
+      // `why` goes to the log once its line is sent, so it names a build by its item: the title is
+      // the player's own text, and stays on the page (`hold`, a line that is never sent).
       for (const b of forBuilds) {
         if (spares.some((x) => x.rank === b.rank)) continue;
-        const named = buildsNamed(b.builds);
-        out.push({ ...line, rank: mod.maxRank != null ? b.rank : null, quantity: b.count, why: `${why}; ${b.count} more for ${named}`, hold: { why: `Kept for ${named}`, takeDown: false, lower: true }, rule: "mods.build", ruleText: "Saved build" });
+        out.push({ ...line, rank: mod.maxRank != null ? b.rank : null, quantity: b.count, why: `${why}; ${b.count} more for ${buildsNamed(b.builds, false)}`, hold: { why: `Kept for ${buildsNamed(b.builds)}`, takeDown: false, lower: true }, rule: "mods.build", ruleText: "Saved build" });
       }
       for (const x of spares) {
         const b = forBuilds.find((y) => y.rank === x.rank);
@@ -385,7 +386,7 @@ export function sellTargets(m: Model, rules: PlanRules, advice: DucatOptions, in
           ...line,
           rank: mod.maxRank != null ? x.rank : null,
           quantity: x.count,
-          why: b ? `${why}; ${b.count} more for ${buildsNamed(b.builds)}` : why,
+          why: b ? `${why}; ${b.count} more for ${buildsNamed(b.builds, false)}` : why,
           rule: fam ? `mods.${fam}` : "mods.keep",
           ruleText: label ? `${label} ${k}` : `Keep ${k}`,
         });

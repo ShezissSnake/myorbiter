@@ -114,6 +114,29 @@ test("two at the build's rank: one goes, and the plan's line names the build tha
   assert.match(why(guard(m, 7, 2)), /Only 1 can go/);
 });
 
+test("a line that is sent never carries a build's title: its words go to the log", () => {
+  const two = model([[10, 1], [7, 2], [0, 1]], [saved(7, { title: "Steel Path" })]);
+  const lowered = plan(model([[10, 1], [7, 1], [0, 3]], [saved(0, { title: "Steel Path" })]), [order(3, 0)]);
+  const sent = [...plan(two).filter((a) => a.type === "create"), ...lowered.filter((a) => a.type === "update")];
+  assert.deepEqual(sent.map((a) => a.type), ["create", "update"]);
+  for (const a of sent) {
+    assert.match(a.why, /your saved build for Rhino Prime/);
+    assert.doesNotMatch(a.why, /Steel Path/);
+  }
+});
+
+test("a listing already up when the build is saved: nothing automatic adds a copy or shows it again, the player can", () => {
+  const m = model([[10, 1], [7, 2], [0, 1]], [saved(7)]);
+  const mine = { itemId: "rage", rank: 7, subtype: null, quantity: 1 };
+  // One more beside the one listed, then a hidden listing of both copies shown again.
+  const more = (manual: boolean) => guards.guardListing(ctx(m), { item: items[0], rank: 7, subtype: null, quantity: 1, platinum: 30, manual, listed: [mine] } as guards.GuardRequest);
+  const again = (manual: boolean) => guards.guardListing(ctx(m), { item: items[0], rank: 7, subtype: null, quantity: 2, platinum: 30, manual, listedElsewhere: 0, listed: [] } as guards.GuardRequest);
+  for (const ask of [more, again]) {
+    assert.match(why(ask(false)), /your saved build for Rhino Prime uses/i);
+    assert.equal(ask(true).ok, true);
+  }
+});
+
 test("one copy serves several builds; different ranks take a copy each; the nearest copy below is the one ranked up", () => {
   assert.deepEqual(spares(model([[10, 1], [7, 2], [0, 1]], [saved(7), saved(7, { item: GUN, kind: "primary" })])), { 7: 1 });
   assert.deepEqual(spares(model([[10, 1], [7, 1], [5, 1], [3, 1], [0, 1]], [saved(7), saved(5)])), { 3: 1 });
