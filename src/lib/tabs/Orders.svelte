@@ -54,7 +54,7 @@
   import { estimateWords, priceTag } from "../core/auctionWords";
   import { estimateListed } from "../core/rivenModel";
   import { copiesLeftToSend, markTradeSale, readAnswers, SOLD_MAYBE, soldAfterUnmarked, soldAnswers, soldChecked, soldDoubtWords, soldQuestion, tradesMarked, type SoldListing } from "../core/soldMarks";
-  import { soldAnswered, soldFailure, soldMarked, soldSettled, soldStayed, soldTraded, soldWaitOver, withSoldOut, withSoldWaiting } from "../core/soldOut";
+  import { othersLogged, soldAnswered, soldFailure, soldSettled, soldStayed, soldWaitOver, withOthers, withSoldOut, withSoldWaiting } from "../core/soldOut";
   import { SOLD_WAIT, SoldWaits, sendRecorded } from "../soldWait.svelte";
   import { RowWork, soldOnRow, type RowWords } from "../rowWork.svelte";
   import { SvelteSet } from "svelte/reactivity";
@@ -825,29 +825,29 @@
    * listing staying; or the listing is gone): nothing sent, and the record is taken away and saved
    * at once (sendRecorded). Try again (counted again as it is pressed, sendSale) and "That sale"
    * send at once. `whose`: the account and platform the listing was read on as it was clicked
-   * (the store's `ordersWhose`), where the Sold goes even after a switch.
+   * (the store's `ordersWhose`), where the Sold goes even after a switch. `since`: when it was
+   * clicked, before its wait and any earlier try: sales logged from then on may be this one.
    */
   // The window stays after all (an update that stopped: no longer on offer, its install or its restart failed): a
   // failure kept for the next start is on its row, with Try again, and isn't told again.
   onDestroy(whenStaying(() => (settings.soldOut = soldStayed(settings.soldOut ?? []))));
-  // A failure kept while an update downloads counts the copies a trade from the game sold since, and goes once
-  // they are all marked (core/soldOut.ts › soldTraded).
+  // Another sale that may be a recorded Sold's, logged since: the next start says so (core/soldOut.ts › othersLogged).
   $effect(() => {
     const kept = settings.soldOut ?? [];
-    if (!kept.some((x) => x.answer)) return;
-    const now = soldTraded(kept, settings.sales);
+    if (!kept.length) return;
+    const now = withOthers(kept, settings.sales);
     if (now !== kept) settings.soldOut = now;
   });
-  function soldOut(o: MyOrder, n: number, whose: string | null, failed: (reason: string) => void, trade = false, recount?: () => number, went?: (m: number, listing: MyOrder | undefined) => void): Promise<Sale | null | undefined> {
+  function soldOut(o: MyOrder, n: number, whose: string | null, since: number, failed: (reason: string) => void, trade = false, recount?: () => number, went?: (m: number, listing: MyOrder | undefined) => void): Promise<Sale | null | undefined> {
     const cur = mkt.listingsOf(whose).find((x) => x.id === o.id) ?? o;
     const at = Date.now();
     const key = `${o.id}|${at}|${++soldOuts}`;
     let why = "";
-    const record = () => (settings.soldOut = withSoldOut(settings.soldOut ?? [], { key, id: o.id, item: mkt.item(o.itemId)?.name ?? "A listing", rank: cur.rank, quantity: Math.max(1, Math.min(n, cur.quantity)), platinum: cur.platinum, at, ...(trade ? { trade: true as const } : {}) }));
+    const listed = { id: o.id, item: mkt.item(o.itemId)?.name ?? "A listing", rank: cur.rank };
+    const record = () => (settings.soldOut = withSoldOut(settings.soldOut ?? [], { key, ...listed, quantity: Math.max(1, Math.min(n, cur.quantity)), platinum: cur.platinum, at, ...(trade ? { trade: true as const } : {}), ...(othersLogged(settings.sales, listed, since) ? { others: true as const } : {}) }));
     const request = (m: number) => {
-      // Fewer left after the save (a trade marked some): the record says what goes, and when, so
-      // that those copies aren't taken off it a second time (soldTraded).
-      if (m !== n) settings.soldOut = (settings.soldOut ?? []).map((x) => (x.key === key ? { ...x, quantity: m, at: Date.now() } : x));
+      // Fewer left after the save (a trade marked some): the record says what goes.
+      if (m !== n) settings.soldOut = (settings.soldOut ?? []).map((x) => (x.key === key ? { ...x, quantity: m } : x));
       // The listing as the request goes, before the store lowers it on screen (`went`: sendSale's measure for an unclear end).
       went?.(m, mkt.listingsOf(whose).find((x) => x.id === o.id));
       return mkt.sold(o, m, {
@@ -913,7 +913,6 @@
       log: (k: number) => {
         const l = last?.listing ?? o;
         settled();
-        settings.soldOut = soldMarked(settings.soldOut ?? [], o.id, k);
         settings.sales = [mkt.saleOf(l, k, last?.at), ...settings.sales].slice(0, 2000);
       },
     };
@@ -923,7 +922,7 @@
       keptPlans.set(o.id, plans.get(o.id));
       let why = "";
       settled();
-      const sale = await soldOut(o, count, click.whose, (r) => (why = r), false, recount, (m, l) => (last = l ? { count: Math.max(1, Math.min(m, l.quantity)), quantity: l.quantity, listing: l, at: Date.now(), whose: click.whose } : null));
+      const sale = await soldOut(o, count, click.whose, click.since, (r) => (why = r), false, recount, (m, l) => (last = l ? { count: Math.max(1, Math.min(m, l.quantity)), quantity: l.quantity, listing: l, at: Date.now(), whose: click.whose } : null));
       // Nothing left to send once the record was saved (a trade from the game marked every copy, or
       // as many as were clicked, and logged its sale; or the listing is gone): the row goes back,
       // and nothing is told.
@@ -961,7 +960,7 @@
         now: Date.now,
         close: (n, failed) => {
           settled();
-          return soldOut(o, n, whose, failed, true).then((sale) => sale ?? null);
+          return soldOut(o, n, whose, since, failed, true).then((sale) => sale ?? null);
         },
         phase: (w) => (rowBusy.get(o.id).phase = w),
         // A trade's marking that may have gone through: the routine read of the listings after
