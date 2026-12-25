@@ -482,7 +482,12 @@
   }
   function lowerTo(o: MyOrder, n: number) {
     // Refused, changing nothing, while the row works or a Sold waits on it (rowWork.svelte.ts).
-    void rowAct(o.id, { working: "Saving…", done: `Listed ${n}`, fail: "Couldn't change it" }, () => mkt.update(o, { quantity: n }));
+    void rowAct(o.id, { working: "Saving…", done: `Listed ${n}`, fail: "Couldn't change it" }, async () => {
+      // The listing as it is now, Try again's included: at `n` or under it since (a trade lowered
+      // it), or gone, there is nothing left to lower, and sending `n` would put copies back up.
+      const now = mkt.orders.find((x) => x.id === o.id);
+      return now && now.quantity > n ? mkt.update(now, { quantity: n }) : null;
+    });
   }
 
   // The buttons above the table.
@@ -1434,7 +1439,7 @@
           {@const p = plans.get(o.id)}
           {@const shown = isShown(o)}
           {@const paused = isPaused(settings.paused, o)}
-          {@const held = stock(o)}
+          {@const have = stock(o)}
           {@const change = changeOf(o)}
           {@const nm = it?.name ?? o.itemId}
           {@const usual = usuals.get(o.id)}
@@ -1587,25 +1592,25 @@
                 </div>
             </td></tr>
           {/if}
-          {#if held != null && held < o.quantity}
+          {#if have != null && have < o.quantity}
             <!-- Its own row under the listing, so the listing keeps to one line. -->
             {@const used = it ? usedOf(model, it) : null}
             <tr class="fixrow"><td colspan="10">
                 {#if used?.used}
                 <!-- A used Prisma: still held, but the game won't trade it. No sale to log here (the row's Sold does that). -->
                 <div class="fix">
-                  <span class="small q"><b class="held" title="As of TennoScope's last read of your inventory">! You{holdWords(used, held).slice(3)}</b> <span class="dim">· {used.alone ? "only a never-used copy can be traded" : "only a never-used copy may be tradable"}. If you sold a never-used one, press Sold on its row.</span></span>
-                  {#if held === 0}<button class="stamp" onclick={() => (removing = o.id)} title="Take the listing down on warframe.market">Remove listing</button>
-                  {:else}<button class="stamp" disabled={!rowFree(o.id)} onclick={() => lowerTo(o, held)} title="Lower the listing to {held} on warframe.market">List {held} instead</button>{/if}
+                  <span class="small q"><b class="held" title="As of TennoScope's last read of your inventory">! You{holdWords(used, have).slice(3)}</b> <span class="dim">· {used.alone ? "only a never-used copy can be traded" : "only a never-used copy may be tradable"}. If you sold a never-used one, press Sold on its row.</span></span>
+                  {#if have === 0}<button class="stamp" onclick={() => (removing = o.id)} title="Take the listing down on warframe.market">Remove listing</button>
+                  {:else}<button class="stamp" disabled={!rowFree(o.id)} onclick={() => lowerTo(o, have)} title="Lower the listing to {have} on warframe.market">List {have} instead</button>{/if}
                 </div>
                 {:else}
                 <!-- Holding fewer than you list usually means some sold: say so, and MyOrbiter closes them. -->
                 <!-- A question with two answers: both buttons change the listing on warframe.market. -->
                 <div class="fix">
-                  <span class="small q"><b class="held" title="As of TennoScope's last read of your inventory">! You {held === 0 ? "have none" : `hold ${held}`}</b> <span class="dim">· {o.quantity - held} gone since you listed. Sold?</span></span>
-                  <button class="stamp" disabled={soldOff(o.id)} onclick={() => recordSale(o, o.quantity - held)} title="Log the sale on Sales and {held === 0 ? 'close the listing' : `lower the listing to ${held}`} on warframe.market">Yes: log {o.quantity - held} sold</button>
-                  {#if held === 0}<button class="stamp" onclick={() => (removing = o.id)} title="You didn't sell it (used it in game, say): just take the listing down on warframe.market">No: remove listing</button>
-                  {:else}<button class="stamp" disabled={!rowFree(o.id)} onclick={() => lowerTo(o, held)} title="You didn't sell them (used in game, say): just lower the listing to {held} on warframe.market">No: list {held} instead</button>{/if}
+                  <span class="small q"><b class="held" title="As of TennoScope's last read of your inventory">! You {have === 0 ? "have none" : `hold ${have}`}</b> <span class="dim">· {o.quantity - have} gone since you listed. Sold?</span></span>
+                  <button class="stamp" disabled={soldOff(o.id)} onclick={() => recordSale(o, o.quantity - have)} title="Log the sale on Sales and {have === 0 ? 'close the listing' : `lower the listing to ${have}`} on warframe.market">Yes: log {o.quantity - have} sold</button>
+                  {#if have === 0}<button class="stamp" onclick={() => (removing = o.id)} title="You didn't sell it (used it in game, say): just take the listing down on warframe.market">No: remove listing</button>
+                  {:else}<button class="stamp" disabled={!rowFree(o.id)} onclick={() => lowerTo(o, have)} title="You didn't sell them (used in game, say): just lower the listing to {have} on warframe.market">No: list {have} instead</button>{/if}
                 </div>
                 {/if}
             </td></tr>

@@ -1,0 +1,184 @@
+// A sell listing's row on Orders. Its Reprice switch's tooltip says that prices don't change by
+// themselves when the saved settings couldn't be read at this start, and only then: how many copies
+// are held, none and not known included, has no say in it. And Try again after "List 3 instead"
+// was refused never puts back up a listing a trade has lowered to that count or under it since.
+//
+// The parts of Orders.svelte behind them are taken from the page's own source, the row's own values
+// (`{@const …}`) included, and mounted in a small component on the stand-in DOM of support/dom.ts.
+// The store is the real one; every warframe.market call is replaced, and the settings are made up.
+import "./support/dom";
+import { flush } from "./support/runes";
+import { registerHooks } from "node:module";
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import type { MarketItem, MyOrder } from "../src/lib/core/market";
+import type { Element } from "./support/dom";
+import { clientComponentHooks } from "./support/client-component-hooks";
+
+globalThis.fetch = (() => {
+  throw new Error("test: no network");
+}) as never;
+/** What the app answers when asked for the saved settings: a file read whole, or a damaged one moved aside. */
+let readWhole = true;
+(globalThis as unknown as { window: Record<string, unknown> }).window.__TAURI_INTERNALS__ = {
+  invoke: async (cmd: string) => (cmd !== "load_settings" ? null : readWhole ? { settings: { schema: 2 }, page: 1, fresh: false } : { settings: null, page: 1, fresh: false, movedAside: "settings.json.broken-1793814960" }),
+};
+
+const page = readFileSync(new URL("../src/lib/tabs/Orders.svelte", import.meta.url), "utf8");
+/** Orders.svelte's text from `start` up to the first `end` after it. */
+function piece(start: string, end: string, from = page.indexOf(start)): string {
+  const to = page.indexOf(end, from);
+  assert.ok(from > 0 && to > from, `Orders.svelte has ${start.trim()}`);
+  return page.slice(from, to);
+}
+/** The line under a listing for more than is held: from the `{#if}` around it. */
+const shortLine = "<!-- Its own row under the listing";
+const src = (p: string) => new URL(`../src/lib/${p}`, import.meta.url).href;
+const HARNESS = new URL("./ordersRowSettingsHeld.virtual.svelte", import.meta.url).href;
+const harness = `<script module lang="ts">
+  export { mount, unmount } from "svelte";
+</script>
+<script lang="ts">
+  import { settingsNotRead } from "${src("backend")}";
+  import { heldFor, isPaused } from "${src("core/market")}";
+  import { holdWords, usedOf } from "${src("core/usedCopy")}";
+  import { mkt } from "${src("marketStore.svelte")}";
+  import { RowWork } from "${src("rowWork.svelte")}";
+  import Toggle from "${src("ui/Toggle.svelte")}";
+  let { model, settings }: { model: any; settings: any } = $props();
+  const soldWaits = { pending: {} as Record<string, number> };
+  const isShown = (o: any) => o.visible;
+  const changeOf = (_: unknown) => null;
+  const togglePause = (_: unknown) => {};
+  const recordSale = (..._: unknown[]) => {};
+  const soldOff = (_: string) => false;
+  let removing = $state<string | null>(null);
+${piece("  const held = $derived.by(", "\n")}
+${piece("  function stock(o: MyOrder)", "  // Counted like Home")}
+${piece("  function rowError(): string {", "  const REMOVE_ALL_WAITS")}
+${piece("  const rowBusy = rowWork.jobs;", "  /** A Sold button can't be pressed")}
+${piece("  function lowerTo(o: MyOrder", "  // The buttons above the table.")}
+</script>
+{#each mkt.orders as o (o.id)}
+  {@const it = mkt.item(o.itemId)}
+${piece("          {@const shown = isShown(o)}", "          {@const usual = ")}
+${piece('            <td class="center c-auto"', '            <td class="center c-shown"')}
+  {#if rowBusy.get(o.id).state === "working"}(working){/if}
+  {#if rowBusy.get(o.id).state === "failed"}<button type="button" onclick={rowWork.retryOf[o.id]}>Try again</button>{/if}
+${piece("{#if", "          {#if charted === o.id && it}", page.lastIndexOf("{#if", page.indexOf(shortLine)))}
+{/each}
+{#if held}(settings not read){/if}
+`;
+registerHooks(clientComponentHooks({ [HARNESS]: harness }));
+
+const { market, loadSettings, settingsNotRead } = await import("../src/lib/backend");
+const { mkt } = await import("../src/lib/marketStore.svelte");
+const { buildModel } = await import("../src/lib/core/model");
+const { default: Rows, mount, unmount } = (await import(HARNESS)) as { default: unknown; mount: (c: unknown, o: unknown) => object; unmount: (c: object) => void };
+const { document } = await import("./support/dom");
+
+const item = (id: string, name: string, more: Partial<MarketItem> = {}): MarketItem => ({ id, slug: `example_${id}`, gameRef: `/Example/Mods/${name}`, name: `Example ${name}`, maxRank: 5, subtypes: null, tags: ["mod"], ...more });
+const held = item("held", "Held");
+const none = item("none", "None");
+const unknown = item("unknown", "Unknown", { maxRank: null, subtypes: ["small", "large"], tags: [] });
+const items = [held, none, unknown];
+const listed = (it: MarketItem, quantity = 1, more: Partial<MyOrder> = {}): MyOrder => ({ id: it.id, itemId: it.id, type: "sell", platinum: 25, quantity, rank: it.maxRank == null ? null : 0, subtype: null, visible: true, updatedAt: null, ...more });
+const model = buildModel({
+  observed_at: Math.floor(Date.now() / 1000) - 60,
+  inventory: [{ item_id: held.gameRef, name: held.name, category: "mod", quantity: 3, mastered: false, image_name: null, rank: null, max_rank: null }],
+  catalog: items.map((x) => ({ uniqueName: x.gameRef, name: x.name, category: "Mods", maxRank: 5 })),
+  relics: [],
+  prices: { prices: {} },
+} as never);
+
+const textOf = (n: Element): string => (n as unknown as { textContent: string }).textContent;
+function buttons(n: Element, out: Element[] = []): Element[] {
+  if (n.localName === "button") out.push(n);
+  for (const c of n.children) buttons(c as Element, out);
+  return out;
+}
+/** The rows drawn over `orders`, at a start whose saved settings were read whole or not. */
+async function draw(orders: MyOrder[], whole: boolean, auto: boolean) {
+  readWhole = whole;
+  const settings = (await loadSettings()).market;
+  assert.equal(settingsNotRead(), whole ? null : "damaged");
+  settings.auto = auto;
+  mkt.account = { linked: true, backing: "keyring", profile: { id: "me", ingameName: "ExamplePlayer", platform: "pc", crossplay: true }, error: null } as never;
+  Object.assign(mkt, { items, orders, rules: settings, model });
+  const target = document.createElement("div") as unknown as Element;
+  document.body.appendChild(target as never);
+  const app = mount(Rows, { target, props: { model, settings } });
+  flush();
+  return { target, close: () => (unmount(app), target.remove()) };
+}
+
+const NOT_READ = "; MyOrbiter changes no price by itself at this start: your saved settings couldn't be read";
+const AUTO_ON = ", and MyOrbiter changes it by itself too, since Apply automatically is on";
+const AUTO_OFF = "; MyOrbiter changes it by itself only while Apply automatically is on (it's off)";
+
+for (const [whole, auto, says] of [[true, true, AUTO_ON], [true, false, AUTO_OFF], [false, true, NOT_READ], [false, false, NOT_READ]] as const)
+  for (const [it, copies, more] of [[held, "held", {}], [none, "not held", {}], [unknown, "held or not isn't known", { subtype: "large" }]] as const)
+    test(`the Reprice switch's tooltip: settings ${whole ? "read" : "not read"}, Apply automatically ${auto ? "on" : "off"}, ${copies}`, async () => {
+      const { target, close } = await draw([listed(it, 1, more)], whole, auto);
+      try {
+        const b = buttons(target).find((x) => x.getAttribute("role") === "switch");
+        assert.ok(b, "the switch is drawn");
+        assert.equal(b.getAttribute("title"), `On: you change its price with Reprice${says}. Reprice follows the second-cheapest seller online or in game down; a raise goes no higher than the cheapest seller`);
+      } finally {
+        close();
+      }
+    });
+
+for (const [now, sends, why] of [
+  [5, ["held 3"], "still over it: sent again"],
+  [4, ["held 3"], "lowered, still over it: sent"],
+  [3, [], "at it already: nothing to send"],
+  [2, [], "under it: never raised"],
+  [0, [], "sold out: nothing is there to lower"],
+] as const)
+  test(`"List 3 instead" refused, then a trade leaves ${now} listed, then Try again: ${why}`, async () => {
+    let mine = [listed(held, 5)];
+    const writes: string[] = [];
+    let down = true;
+    market.items = async () => items;
+    market.myOrders = async () => mine.map((o) => ({ ...o }));
+    market.update = (async (id: string, c: { quantity?: number }) => {
+      writes.push(`${id} ${c.quantity}`);
+      if (down) throw new Error("warframe.market rejected the request: 400 Bad Request");
+      mine = mine.map((o) => (o.id === id ? { ...o, ...c } : o));
+    }) as never;
+    const { target, close } = await draw(mine.map((o) => ({ ...o })), true, false);
+    const press = async (label: string) => {
+      const b = buttons(target).find((x) => textOf(x).trim() === label);
+      assert.ok(b, `${label} is on the page: ${textOf(target)}`);
+      b.dispatchEvent({ type: "click" } as never);
+      // Until what it started, if anything, is over.
+      for (let i = 0; i < 400; i++) {
+        await new Promise((r) => setTimeout(r, 5));
+        flush();
+        if (i > 2 && !textOf(target).includes("(working)")) return;
+      }
+      assert.fail("the change never ended");
+    };
+    try {
+      await press("No: list 3 instead");
+      assert.deepEqual(writes.splice(0), ["held 3"], "the press itself is sent");
+      const again = buttons(target).find((x) => textOf(x).trim() === "Try again");
+      assert.ok(again, "refused: Try again is offered");
+      // The trade lowers the listing (or closes it), and Orders reads it.
+      mine = now ? mine.map((o) => ({ ...o, quantity: now })) : [];
+      mkt.orders = mine.map((o) => ({ ...o }));
+      down = false;
+      // Pressed just as a listing sold out leaves the page, too: the button as it was.
+      if (now) flush();
+      again.dispatchEvent({ type: "click" } as never);
+      for (let i = 0; i < 20; i++) await new Promise((r) => setTimeout(r, 5));
+      flush();
+      assert.deepEqual(writes, [...sends]);
+      assert.equal(mkt.orders.find((o) => o.id === "held")?.quantity ?? 0, Math.min(now, 3));
+      assert.doesNotMatch(textOf(target), /Try again/, "the row is done with it");
+    } finally {
+      close();
+    }
+  });
