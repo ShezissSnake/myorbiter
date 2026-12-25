@@ -396,14 +396,14 @@
             {@const spots = dropSpots(model.relicGroups.get(x.base)?.byRefinement.Intact?.drops ?? [])}
             <div class="uh-row">
               {@render unheldRelic(x)}
-              <Avail v={x.kind} seller={x.seller} />
+              <Avail relic v={x.kind} seller={x.seller} />
               <span class="uh-odds dim">{pctFmt(x.chanceIntact)} intact · {pctFmt(x.chanceRadiant)} radiant</span>
               <span class="farm">{#if spots.length || x.kind !== "farmable"}{@render getIt(x, spots)}{:else}<span class="dim">Still drops; where isn't in the relic list</span>{/if}</span>
             </div>
           {/each}
           {#if gone.length}
             <p class="uh-gone">
-              <Avail v="vaulted" />
+              <Avail relic v="vaulted" />
               {#each gone as x (x.base)}{@render unheldRelic(x)}{/each}
               <span class="dim">{gone.length === 1 ? "It drops nowhere now: trade for it" : "They drop nowhere now: trade for one"}{!got.length && prime ?", or for the part" : ""}{visits.length ? `. ${BARO} sells ${visits.map((x) => x.base).join(" and ")} on some visits` : ""}</span>
             </p>

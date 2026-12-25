@@ -189,6 +189,8 @@ test("the Vaulted and Farmable marks on a relic speak of the relic", () => {
     assert.ok(source(f).includes(`<Avail relic v={${mark}}`), f);
     assert.ok(!source(f).includes(`<Avail v={${mark}}`), `${f}: a relic's mark with a part's words`);
   }
+  // The relics listed for a searched part none of yours drop: the only mark there on the item itself is Varzia's.
+  assert.deepEqual([...source("tabs/Relics.svelte").matchAll(/<Avail (?!relic )[^>]*>/g)].map((x) => x[0]), ['<Avail v="resurgence" />']);
 });
 
 test("the demo's Varzia sells the primes by their own paths, so every part of theirs counts as hers", () => {
