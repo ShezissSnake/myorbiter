@@ -17,6 +17,7 @@
   import { heldFor, holdings, isPaused, listingKey, overAsked, overListed, floorTyped, typedFloor, withOwnFloor, wtsLines, type MarketItem, type MyOrder, type Plan } from "../core/market";
   import { LISTING_LIMIT, minimumForItem, orderLimit } from "../core/bulk";
   import { KEEP_UNCHECKED_WARNING, keepUnchecked, offersMore, raiseLine } from "../core/listGuard";
+  import { holdWords, usedOf, usedTag, usedWhy } from "../core/usedCopy";
   import { minimumOf, minimumsText } from "../core/sparesRules";
   import { BAND_WORDS, GREY_AREA } from "../core/drift";
   import { unchangedWhy } from "../core/willSet";
@@ -61,7 +62,7 @@
   import { errorText } from "../core/errorText";
 
   // console: you play on a console or phone, so MyOrbiter can't see what you hold. New listing then
-  // finds anything warframe.market trades, and what needs your inventory (spares, "Listed more than you hold") is left out.
+  // finds anything warframe.market trades, and what needs your inventory (spares, "Listed more than you can deliver") is left out.
   let { model, settings = $bindable(), advice, console = false, masteryRank = null, whispers = [], go = () => {} }: { model: Model; settings: MarketSettings; advice: AdviceSettings; console?: boolean; masteryRank?: number | null; whispers?: { name: string; uptime: number; at: number | null }[]; go?: (to: string) => void } = $props();
 
   // Remove all my listings, kept away from the buttons pressed every day: it asks first, with the
@@ -587,6 +588,9 @@
     const q = changeOf(o)?.quantity;
     const held = stock(o);
     if (q == null || held == null || q <= held) return null;
+    const it = mkt.item(o.itemId);
+    const used = it ? usedOf(model, it) : null;
+    if (used?.used) return `You can list ${held} at most: ${usedWhy(used)}.`;
     return `You hold ${held}${o.rank != null ? " at this rank" : o.subtype ? " of this variant" : ""}: you can't list more than that.`;
   }
   function editKey(o: MyOrder, e: KeyboardEvent) {
@@ -1029,7 +1033,7 @@
         <p class="note">{!limited ? "No limit (patron)" : mkt.room <= 0 ? "At warframe.market's limit" : `${mkt.room} more allowed`} · {hiddenN} hidden</p>
         {#if !console && (shortShown || shortHidden)}
           <!-- Something to fix, so it shows whatever Details is set to. -->
-          <p class="note" class:over={shortShown} title={`Listed more than you hold: ${shortShown} visible listing${shortShown === 1 ? "" : "s"} for more copies than you hold now, as Home counts them${shortHidden ? `, and ${shortHidden} hidden, which nobody can buy` : ""}. Each is flagged in the list: Sold?`}>{shortShown ? `! ${shortShown} listed more than you hold: fix ${shortShown === 1 ? "it" : "them"} below` : `${shortHidden} hidden listed more than you hold`}</p>
+          <p class="note" class:over={shortShown} title={`Listed more than you can deliver: ${shortShown} visible listing${shortShown === 1 ? "" : "s"} for more copies than you can deliver now, as Home counts them${shortHidden ? `, and ${shortHidden} hidden, which nobody can buy` : ""}. Each is flagged in the list, with what to do`}>{shortShown ? `! ${shortShown} listed more than you can deliver: fix ${shortShown === 1 ? "it" : "them"} below` : `${shortHidden} hidden listed more than you can deliver`}</p>
         {/if}
       </div>
       <div class="tile" title="Listed value: your visible listings, price × quantity">
@@ -1214,7 +1218,7 @@
             {#each matches as x, i (x.it.id)}
               <button class="pick" class:active={i === active} tabindex="-1" onpointerenter={() => (active = i)} onclick={() => pick(x)}>
                 <Named file={model.imageOf(x.it.name.replace(/ Set$/, ""))} name={x.it.name} size={26} />
-                {#if !console}<span class="dim small">{x.spareShown ? `${x.spareShown.quantity} spare of ${x.held}` : `you hold ${x.held}`}</span>{/if}
+                {#if !console}<span class="dim small">{x.spareShown ? `${x.spareShown.quantity} spare of ${x.held}` : `you hold ${x.held}`}{usedTag(usedOf(model, x.it))}</span>{/if}
               </button>
             {/each}
           </div>{/if}</span>
@@ -1470,7 +1474,16 @@
           {/if}
           {#if held != null && held < o.quantity}
             <!-- Its own row under the listing, so the listing keeps to one line. -->
+            {@const used = it ? usedOf(model, it) : null}
             <tr class="fixrow"><td colspan="10">
+                {#if used?.used}
+                <!-- A used Prisma: still held, but the game won't trade it. No sale to log here (the row's Sold does that). -->
+                <div class="fix">
+                  <span class="small q"><b class="held" title="As of TennoScope's last read of your inventory">! You{holdWords(used, held).slice(3)}</b> <span class="dim">· {used.alone ? "only a never-used copy can be traded" : "only a never-used copy may be tradable"}. If you sold a never-used one, press Sold on its row.</span></span>
+                  {#if held === 0}<button class="stamp" onclick={() => (removing = o.id)} title="Take the listing down on warframe.market">Remove listing</button>
+                  {:else}<button class="stamp" disabled={!rowFree(o.id)} onclick={() => lowerTo(o, held)} title="Lower the listing to {held} on warframe.market">List {held} instead</button>{/if}
+                </div>
+                {:else}
                 <!-- Holding fewer than you list usually means some sold: say so, and MyOrbiter closes them. -->
                 <!-- A question with two answers: both buttons change the listing on warframe.market. -->
                 <div class="fix">
@@ -1479,6 +1492,7 @@
                   {#if held === 0}<button class="stamp" onclick={() => (removing = o.id)} title="You didn't sell it (used it in game, say): just take the listing down on warframe.market">No: remove listing</button>
                   {:else}<button class="stamp" disabled={!rowFree(o.id)} onclick={() => lowerTo(o, held)} title="You didn't sell them (used in game, say): just lower the listing to {held} on warframe.market">No: list {held} instead</button>{/if}
                 </div>
+                {/if}
             </td></tr>
           {/if}
           {#if charted === o.id && it}

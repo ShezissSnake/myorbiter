@@ -43,6 +43,7 @@
   import { drops } from "./lib/drops.svelte";
   import { doubtedKinds, takeRead, type ReadKind } from "./lib/core/readKinds";
   import { heldFor, keepMedian, overListed } from "./lib/core/market";
+  import { holdWords, usedOf } from "./lib/core/usedCopy";
   import type { Bundle, Live, MissionState } from "./lib/core/types";
   import { keepModelLive } from "./lib/core/modelLive";
   import {
@@ -1474,7 +1475,7 @@
       tell("market", head.length <= 70 ? head : "Something went wrong on warframe.market", l.text);
     }
   });
-  /** Visible listings for more than you hold now (as of TennoScope's last read): sold, or used. */
+  /** Visible listings for more than you can deliver now (as of TennoScope's last read): sold, or used. */
   const shortListings = $derived(
     model
       ? overListed(mkt.orders, (o) => {
@@ -1498,9 +1499,9 @@
       if (!settings.notify.market) return;
       const lines = fresh.map((o) => {
         const it = mkt.item(o.itemId)!;
-        return `${it.name}: listed ${o.quantity}, you hold ${heldFor(m, it, o)}`;
+        return `${it.name}: listed ${o.quantity}, ${holdWords(usedOf(m, it), heldFor(m, it, o))}`;
       });
-      tell("market", "Listed more than you hold", lines.join("\n"));
+      tell("market", "Listed more than you can deliver", lines.join("\n"));
     });
   });
   // The status connection failing (refused sign-in, or warframe.market unreachable): once per problem.
@@ -3557,7 +3558,7 @@
         <span class="lbl">{p.label}</span>
         <!-- State is a diamond: filled, a fissure under way; hollow, automatic repricing on. A count is a neutral tag. -->
         {#if p.id === "mission" && inFissure(mission, tick, live.fissures)}<span class="live" title="Fissure in progress"></span>{/if}
-        {#if p.id === "market" && shortListings.length}<span class="badge count-tag" title="Listings for more than you hold: sold, or used in game">{shortListings.length}</span>{/if}
+        {#if p.id === "market" && shortListings.length}<span class="badge count-tag" title="Listings for more than you can deliver: sold, or used in game">{shortListings.length}</span>{/if}
         {#if p.id === "market" && settings.market.auto && mkt.linked && !shortListings.length}<span class="live dim" title="Apply automatically is on: your listings follow the market price (down to the second-cheapest seller online or in game; a raise goes no higher than the cheapest)"></span>{/if}
       </button>
     {/snippet}
