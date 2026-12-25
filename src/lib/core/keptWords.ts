@@ -35,8 +35,10 @@ export function copiesLine(r: Kept): string {
 }
 
 /** The hover text of ✓ Mastered on a set. `keeping`: Sets' "Keep one to build" is on. */
-export function masteredSetTitle(r: Pick<SetRow, "keptForBuild" | "completeSets" | "sellable" | "keptFor">, keeping: boolean): string {
+export function masteredSetTitle(r: Pick<SetRow, "keptForBuild" | "completeSets" | "sellable" | "name" | "keptFor">, keeping: boolean): string {
   const n = keeping && r.keptForBuild ? r.completeSets - r.sellable : 0;
-  if (n <= 0) return "You've mastered it: nothing to keep a set back for";
-  return `You've mastered it: ${n} set${n === 1 ? " is" : "s are"} kept${r.keptFor ? ` to build it again for ${r.keptFor}` : " to build with"}`;
+  // Past mastering it, only a weapon made from it still wants one (primeToBuild's `for`).
+  const other = r.keptFor && r.keptFor !== r.name ? r.keptFor : null;
+  if (n > 0) return `You've mastered it: ${n} set${n === 1 ? " is" : "s are"} kept${other ? ` to build it again for ${other}` : " to build with"}`;
+  return other ? `You've mastered it, but ${other} still takes another` : "You've mastered it: nothing to keep a set back for";
 }

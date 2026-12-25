@@ -102,7 +102,8 @@ test("a mastered prime's set kept for an Ak weapon names it; with none kept, not
   const kept = row([]);
   assert.deepEqual([kept.completeSets, kept.sellable, kept.keptFor], [2, 1, "Akvasto Prime"]);
   assert.equal(masteredSetTitle(kept, true), "You've mastered it: 1 set is kept to build it again for Akvasto Prime");
-  assert.equal(masteredSetTitle(kept, false), "You've mastered it: nothing to keep a set back for", "Keep one to build is off");
+  assert.equal(masteredSetTitle(kept, false), "You've mastered it, but Akvasto Prime still takes another", "Keep one to build is off");
+  assert.equal(masteredSetTitle({ ...kept, completeSets: 0, sellable: 0, keptForBuild: false }, true), "You've mastered it, but Akvasto Prime still takes another", "no whole set yet");
   assert.equal(masteredSetTitle(row([inv("/W/AkvastoPrime", "Akvasto Prime", "weapon", 1)]), true), "You've mastered it: nothing to keep a set back for");
 });
 
