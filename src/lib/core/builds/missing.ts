@@ -21,7 +21,8 @@ import type { GearCopy } from "../notNeeded";
 import type { CatalogItem } from "../types";
 import { availability, cantTrade, isFlawed, type AvailabilityRule } from "./availability";
 import { tierOf, type TierResult } from "./capacity";
-import { slotLayout, usesReactor } from "./gear";
+import { usesReactor } from "./gear";
+import { modsInBuild, rankFor } from "./uses";
 import type { Build, BuildShard, GearKind, ShardColour } from "./types";
 
 const MISC = "/Lotus/Types/Items/MiscItems/";
@@ -140,7 +141,9 @@ export interface MissingLine {
   untradable?: boolean;
   /** The Flawed version of a mod, which has the full one's `name` in the catalog. */
   flawed?: boolean;
-  /** Mods: the rank wanted and the best held (null: none), and the Endo and credits between (null: its rarity isn't one the rule covers). */
+  /** Mods: held only above the rank wanted, so it takes another copy: a mod can't be ranked down. */
+  another?: true;
+  /** Mods: the rank wanted and the best held at or below it, else the best held (null: none), and the Endo and credits between (null: its rarity isn't one the rule covers). */
   wantRank?: number;
   heldRank?: number | null;
   endo?: number | null;
@@ -254,14 +257,11 @@ export function missing(build: Build, m: Model, opts: { tier?: TierResult } = {}
     lines.push({ kind: "part", name, path: p, held, have: held > 0 || inBuild ? "ok" : "missing", text: inBuild ? "In a build of yours." : held > 0 ? `${plural(held, "held")}.` : "Not held." });
   }
 
-  // Mods, at their rank. Mods past the item's mod slots, or a second aura on an item with one aura
-  // slot, aren't in the build (its reasons say so).
+  // Mods, at their rank.
   let endo = 0;
   let credits = 0;
   const costUnknown: string[] = [];
-  const layout = slotLayout(build.kind, item);
-  const mods = [build.aura, !item || layout.aura2 ? build.aura2 : null, build.stance, ...build.mods.slice(0, layout.mods), build.exilus].filter((x): x is NonNullable<typeof x> => !!x);
-  for (const x of mods) {
+  for (const x of modsInBuild(build, item)) {
     const c = m.catalogByUnique.get(x.path);
     if (!c) {
       lines.push({ kind: "mod", name: m.nameOf(x.path), path: x.path, have: "unknown", text: "MyOrbiter doesn't know this mod." });
@@ -269,22 +269,28 @@ export function missing(build: Build, m: Model, opts: { tier?: TierResult } = {}
     }
     const max = c.maxRank ?? 0;
     const want = Math.max(0, Math.min(max, x.rank ?? max));
-    const rows = (m.inventoryByBase.get(x.path) ?? []).filter((r) => r.quantity > 0);
-    const heldRank = rows.length ? Math.max(...rows.map((r) => r.rank ?? 0)) : null;
-    const cost = endoCost(c.rarity, heldRank ?? 0, want);
-    const creditsCost = creditCost(c.rarity, heldRank ?? 0, want);
+    const ranks = (m.inventoryByBase.get(x.path) ?? []).filter((r) => r.quantity > 0).map((r) => r.rank ?? 0);
+    // The copy the build uses: one above the rank wanted can't be ranked down to it. With only such
+    // copies held, it takes another. A max rank the catalog doesn't know rules no copy out.
+    const usable = rankFor(ranks, c.maxRank == null ? null : x.rank, max);
+    const heldRank = usable ?? (ranks.length ? Math.max(...ranks) : null);
+    const cost = endoCost(c.rarity, usable ?? 0, want);
+    const creditsCost = creditCost(c.rarity, usable ?? 0, want);
     if (cost) endo += cost;
     if (creditsCost) credits += creditsCost;
     // A rarity the rule doesn't cover, with a rank still to go: the totals leave it out.
-    if ((cost == null || creditsCost == null) && want > (heldRank ?? 0)) costUnknown.push(c.name);
+    if ((cost == null || creditsCost == null) && want > (usable ?? 0)) costUnknown.push(c.name);
     const endoText = cost == null ? "Endo unknown for its rarity" : `${plural(cost, "Endo", "Endo")} to rank it`;
     const base = { kind: "mod" as const, name: c.name, path: x.path, wantRank: want, heldRank, endo: cost, credits: creditsCost, where: whereFrom(c), price: cantTrade(c) ? null : m.price(c.name), untradable: cantTrade(c), flawed: isFlawed(c) };
     if (heldRank == null) lines.push({ ...base, have: "missing", cost: whole(base.price), text: `Not held. Wanted at rank ${want}${want ? `: ${endoText} once you have it` : ""}.`, how: howToGet(m, c) });
+    else if (usable == null) lines.push({ ...base, have: "short", another: true, cost: whole(base.price), text: `Held only at rank ${heldRank}, above the rank ${want} wanted, and a mod can't be ranked down. Another${want ? "" : ", unranked"} copy is needed${want ? `: ${endoText}` : ""}.`, how: howToGet(m, c) });
     else if (heldRank < want) lines.push({ ...base, have: "short", text: `Held at rank ${heldRank}, wanted at ${want}: ${endoText}.` });
     else lines.push({ ...base, have: "ok", text: heldRank === max ? `Held at max rank (${max}).` : `Held at rank ${heldRank} (wanted ${want}).` });
   }
 
-  // Arcanes: copies toward the rank (rank r takes (r+1)(r+2)/2).
+  // Arcanes: copies toward the rank (rank r takes (r+1)(r+2)/2). A ranked one breaks down into its
+  // unranked copies in the game, so one above the rank wanted counts by them (the official wiki's
+  // Arcane Enhancement patch history, updates 27.2 and 27.3, read 2026-12-25).
   for (const x of build.arcanes) {
     const c = m.catalogByUnique.get(x.path);
     const max = c?.maxRank && c.maxRank > 0 ? c.maxRank : 5;
