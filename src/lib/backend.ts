@@ -358,6 +358,8 @@ export interface Sale {
   median?: number;
   /** The rank `median` is for, on a sale of a ranked copy. Absent on older sales: it may be another rank's. */
   medianRank?: number;
+  /** The refinement or variant `median` is for, on a sale logged with one. Absent on older sales: it may be the intact relic's or the first variant's. */
+  medianSubtype?: string;
   /**
    * The game-log trade this sale is (see tradeKey): set when a trade logged it, or when a trade
    * matched it to a sale you had logged by hand. Absent: logged by hand, not matched yet.
