@@ -28,6 +28,10 @@ const page = readFileSync(new URL("../src/lib/tabs/Orders.svelte", import.meta.u
 const from = page.indexOf("  const soldWaits: SoldWaits = ");
 const end = page.indexOf("  /**\n   * Rows gone from your listings");
 assert.ok(from > 0 && end > from, "Orders.svelte has the part that sends a Sold");
+// The question about a trade's sale, as its row draws it.
+const asked = page.indexOf("                {#if ask.unmarked}");
+const askedEnd = page.indexOf("                {:else if ask.marked}", asked);
+assert.ok(asked > 0 && askedEnd > asked, "Orders.svelte has the question about a trade's sale");
 const src = (p: string) => new URL(`../src/lib/${p}`, import.meta.url).href;
 const HARNESS = new URL("./ordersSold.virtual.svelte", import.meta.url).href;
 const harness = `<script module lang="ts">
@@ -39,7 +43,7 @@ const harness = `<script module lang="ts">
   import { whenStaying, windowGoing, type Sale, type MarketSettings } from "${src("backend")}";
   import type { MyOrder } from "${src("core/market")}";
   import { mkt } from "${src("marketStore.svelte")}";
-  import { copiesLeftToSend, markTradeSale, readAnswers, soldAfterUnmarked, soldChecked, soldQuestion, tradesMarked, type SoldListing } from "${src("core/soldMarks")}";
+  import { copiesLeftToSend, markTradeSale, readAnswers, soldAfterUnmarked, soldAnswers, soldChecked, soldQuestion, tradeSaleAsk, tradesMarked, type SoldListing } from "${src("core/soldMarks")}";
   import { soldAnswered, soldFailure, soldSettled, soldStayed, soldWaitOver, withSoldOut, withSoldWaiting } from "${src("core/soldOut")}";
   import { SoldWaits, sendRecorded } from "${src("soldWait.svelte")}";
   import { RowWork, soldOnRow, type RowWords } from "${src("rowWork.svelte")}";
@@ -55,9 +59,15 @@ const harness = `<script module lang="ts">
   const rowWork: RowWork = new RowWork(() => mkt.error ?? "", undefined, (id): boolean => !!soldWaits.pending[id]);
   const rowBusy = rowWork.jobs;
   const rowAct = (id: string, words: RowWords, f: () => Promise<boolean | null | void>) => rowWork.act(id, words, f);
+  const onEsc = (undo: () => void) => () => undo();
+  const rowFree = (id: string) => !mkt.op && rowWork.free(id);
+  const soldOff = (id: string) => rowBusy.busy(id) || rowWork.checking(id);
 ${page.slice(from, end)}
   Object.assign(given, { recordSale, sendTradeSale, soldWaits, rowWork });
 </script>
+{#each mkt.orders as o (o.id)}{#if askSold?.id === o.id}{@const ask = askSold}<div data-ask={o.id}>
+${page.slice(asked, askedEnd)}{/if}
+</div>{/if}{/each}
 `;
 registerHooks(clientComponentHooks({ [HARNESS]: harness }));
 const { mkt } = await import("../src/lib/marketStore.svelte");
@@ -281,6 +291,80 @@ test('"That sale" right after a switch goes to the platform the listing was read
   assert.deepEqual(site.sent, ["pc close p1 1"]);
   assert.deepEqual(orders.settings.sales.map((s) => [s.lowered?.listing, s.unmarked]), [["p1", undefined]]);
   read.go();
+});
+
+test('"That sale" is recorded as maybe sent while it is out; refused, the trade\'s sale is as it was; through in part, the rest waits', async () => {
+  const sold = { ...unmarked(), quantity: 3, unmarked: { listing: null, count: 3, at: Date.now() - 60_000 } };
+  const kept = () => JSON.parse(JSON.stringify(orders.settings.sales)) as Sale[];
+  const out = held();
+  const close = market.close;
+  market.close = (async (id: string, n: number, on: Platform) => {
+    await out.p;
+    return close(id, n, on);
+  }) as never;
+  orders.settings.sales = [sold];
+  site.fail = [REFUSED];
+  orders.sendTradeSale(mkt.orders[0], 2);
+  // As a quit now would save it: with the listing's copies before the send.
+  const mark = kept()[0].unmarked?.unclear;
+  assert.deepEqual([mark?.from, mark?.listing], [2, "p1"]);
+  out.go();
+  await eventually(() => state("p1") === "failed", "that sale refused");
+  assert.deepEqual(kept(), [sold]);
+  orders.rowWork.retryOf.p1();
+  await eventually(() => site.sent.length === 2 && kept()[0].lowered != null, "Try again through");
+  assert.deepEqual([kept()[0].lowered?.count, kept()[0].unmarked], [2, { ...sold.unmarked, count: 1 }]);
+});
+
+test("the open question about a trade's sale follows the sale: Yes is off, and says why, whenever it would send nothing", async () => {
+  site.listings.pc = [listing("p1", "a", 14, 2), listing("p2", "a", 16, 5)];
+  await mkt.refresh();
+  flush();
+  const byId = (id: string) => mkt.orders.find((o) => o.id === id)!;
+  const text = () => {
+    flush();
+    const row = document.body.findAll((e) => e.hasAttribute("data-ask"))[0];
+    const yes = row.findAll((e) => e.tagName.toLowerCase() === "button" && /^Yes/.test(e.textContent.trim()))[0];
+    return { words: row.textContent.replace(/\s+/g, " "), yes: yes.textContent.trim(), off: yes.hasAttribute("disabled") || (yes as unknown as { disabled?: boolean }).disabled === true, title: yes.getAttribute("title")! };
+  };
+  const out = held();
+  const close = market.close;
+  market.close = (async (id: string, n: number, on: Platform) => {
+    await out.p;
+    return close(id, n, on);
+  }) as never;
+  orders.settings.sales = [{ ...unmarked(), unmarked: { listing: null, count: 1, at: Date.now() - 60_000 } }];
+  orders.recordSale(byId("p2"), 1);
+  let q = text();
+  assert.deepEqual([q.yes, q.off], ["Yes, that sale: mark 1", false]);
+  assert.match(q.words, /not marked sold\. · This sale\? Yes lowers this listing \(16p\)\./);
+  // "That sale" goes from p1, and the question on p2 is opened while it is out.
+  site.fail = [SERVER_ERROR];
+  orders.sendTradeSale(byId("p1"), 1);
+  orders.recordSale(byId("p2"), 1);
+  q = text();
+  assert.deepEqual([q.yes, q.off], ["Yes, that sale", true]);
+  assert.match(q.words, /marking it sold right now/);
+  // It ends with no clear answer: the same question now says where it can be settled.
+  out.go();
+  await eventually(() => state("p1") === "failed", "that sale unclear");
+  q = text();
+  assert.deepEqual([q.yes, q.off], ["Yes, that sale", true]);
+  assert.match(q.words, /nothing is sent from here\. Sold on that listing \(\d at 14p\) can settle it/);
+  assert.doesNotMatch(q.words, /not marked sold|Yes lowers/);
+  assert.match(q.title, /^Off: It may be marked sold already/);
+  orders.sendTradeSale(byId("p2"), 1);
+  await later(20);
+  assert.deepEqual(site.sent, ["pc close p1 1"], "nothing sent from p2");
+  // Settled on p1 (its Try again reads the listing: gone already): nothing waits on p2.
+  orders.rowWork.retryOf.p1();
+  await later(5);
+  await mkt.refresh();
+  await eventually(() => state("p1") === "done", "settled on p1");
+  q = text();
+  assert.deepEqual([q.yes, q.off], ["Yes, that sale", true]);
+  assert.match(q.words, /don't wait for this listing any more/);
+  assert.deepEqual(site.sent, ["pc close p1 1"]);
 });
 
 test("a trade's marking (the store's sold, as the game's trades call it) names the platform the listing was read on", async () => {

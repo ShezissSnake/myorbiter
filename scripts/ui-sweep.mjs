@@ -37,8 +37,9 @@
 // as it happens, by page and view, and fails the sweep. Each walk is held against the list of every
 // page and view there is (scripts/sweep-views.mjs): one it didn't open is named and fails the
 // sweep, and so is one it opened that the list lacks, so each size opens the same ones, run alone
-// or with the others. What it doesn't open (the Guide, and Builds' tabs, which come with a picked
-// item) is listed there too and named in the summary. A page is looked at once its code has come
+// or with the others. The Guide has no row in the sidebar and is opened from Help at its foot
+// (openGuide). What it doesn't open (Builds' tabs, which come with a picked item) is listed there
+// too and named in the summary. A page is looked at once its code has come
 // (goTo), however long that takes on a busy computer, up to READY_MS; one that hasn't by then is
 // named and fails the sweep too. A page or view showing its own error ("This page hit an error",
 // App.svelte's `.pagefail`) is a finding too (pageFails); it is read after each look of the walks,
@@ -46,7 +47,7 @@
 // tab, the Cards and Table switch drawn there is opened too ("Sets: Almost complete: Table",
 // Arcanes' Sell or dissolve); any other row of views drawn by a view it opened is not opened, and
 // the summary names each. Faults on `main` that only these views showed, each waiting for its fix,
-// are listed as known and counted, not failing the run (KNOWN_FAULTS, none today); a known off-line
+// are listed as known and counted, not failing the run (KNOWN_FAULTS: a button on the Guide, today); a known off-line
 // label matches in its page's views too. Exits 1 when it finds any of these.
 //
 //   npm run sweep [-- --port 1432] [-- --out <folder>] [-- --only 1280x800] [-- --coverage]
@@ -67,7 +68,7 @@
 // picture cache, so their shapes are measured on the real pictures; a request or `WebSocket` off
 // this machine that the cache's guard is shown (warframe.market's included, from the page or a
 // frame or window it opens) is refused and counted, and fails the sweep; a picture the cache lacks
-// is listed by address and fails the sweep. scripts/picture-cache.mjs (whose --fill step fills the
+// is listed by address, with the page or panel that asked for it, and fails the sweep. scripts/picture-cache.mjs (whose --fill step fills the
 // cache) says what its guard is shown, what it leaves to the browser's launch rule (a redirect the
 // browser follows from localhost among them, this sweep's reward-screen route's included), and
 // what was probed.
@@ -224,10 +225,12 @@ const knownOffLine = (l) => KNOWN_OFF_LINE.some((k) => k.size === l.size && (l.v
  * listed on every run as "known fault", counted in the summary, and not failing it. The fix that
  * settles one removes its entry. Each entry: `{ kind, view, sizes, is }`, matched by kind (clipped,
  * keyboard), view, window size and the finding's own shape (`is`); any other finding in the same
- * view still fails the sweep. None today: Relics' table at the smallest window and the tables'
- * unnamed rows, the first entries, are fixed.
+ * view still fails the sweep.
  */
-const KNOWN_FAULTS = [];
+const KNOWN_FAULTS = [
+  // The Guide's steps are a two-column grid: the step's "more" wraps into the number's column.
+  { kind: "clipped", view: "Guide", sizes: ["900×500", "1280×800", "1366×768", "1920×1080", "2560×1440"], is: (f) => f.kind === "text runs out" && f.element === 'button.more "Everything about it"' },
+];
 /** Known faults passed over this run, for the summary. */
 const knownPassed = [];
 /** Whether a finding of a kind is a known fault (KNOWN_FAULTS); noted if it is. */
@@ -622,6 +625,11 @@ const drawn = (p) => p.evaluate(() => new Promise((done) => requestAnimationFram
  */
 async function goTo(p, size, label) {
   await p.locator("button.nav", { hasText: label }).first().click();
+  return pageCame(p, size, label);
+}
+
+/** Waits for the page just opened, its code fetched on the first visit; false, and listed as not opened, if it doesn't come. */
+async function pageCame(p, size, label) {
   await drawn(p);
   const came = await p
     .waitForFunction(() => {
@@ -810,7 +818,8 @@ const keyStops = [];
 const shots = [];
 async function helpCheck(p, size, view) {
   const c = await p.evaluate(coverage, { heads: PART_HEADS, bodies: PART_BODIES, inside: PART_OF.map((x) => x.selector).join(", ") });
-  for (const element of c.missing) helpMissing.push({ size: `${size.w}×${size.h}`, view, element });
+  // The Guide is the help itself: its own parts carry no "?".
+  for (const element of view === "Guide" ? [] : c.missing) helpMissing.push({ size: `${size.w}×${size.h}`, view, element });
   for (const part of c.unknown) helpUnknown.push({ size: `${size.w}×${size.h}`, view, part });
   for (const part of c.pending) helpPending.set(part, helpPending.get(part) ?? view);
   helpMarks += c.count;
@@ -1596,8 +1605,10 @@ async function setupStops(size, lookAt, keys) {
   trace("click Not now");
   await p.getByRole("button", { name: /not now/i }).first().click();
   trace("clicked");
-  await pause(p, 1500);
-  trace("paused");
+  // The form is drawn once the account has answered, which takes a while on a busy computer.
+  await opens(p, `${SETUP} input[type=email]`);
+  await pause(p, 700);
+  trace("the form");
   const market = await step(p, "warframe.market", "First start · Step 2 of 4");
   if (market && !/Email/.test(await p.locator(SETUP).innerHTML())) setupFindings.push(`${at} Setup 2 of 4: no sign-in form while signed out`);
   await look(p, size, "Setup 2 of 4: warframe.market, signed out");
@@ -1695,6 +1706,40 @@ async function setupStops(size, lookAt, keys) {
   await r.close();
 }
 
+/**
+ * Opens the Guide the way a player does (it has no row in the sidebar): Help at the sidebar's foot,
+ * in More's menu where the sidebar is folded. False, and listed as not opened, if it doesn't come.
+ */
+async function openGuide(p, size) {
+  const missed = (why) => (viewMissed(size, "Guide", "Guide", why), false);
+  const pressed = await footItem(p, "Help").then(() => true, () => false);
+  if (!pressed) return missed("the sidebar's foot offers no Help");
+  if (!(await pageCame(p, size, "Guide"))) return false;
+  const title = (await p.locator(".pane.shown h1").first().textContent({ timeout: 1000 }).catch(() => null))?.trim();
+  return title === "Guide" ? true : missed(`Help shows "${title ?? "no heading"}" instead`);
+}
+
+/**
+ * The demo's items the listing form and the item sheet are opened for, by name. Named, not taken
+ * from the top of the list: the list's order and how soon a dialog comes depend on the computer,
+ * and another item asks for other pictures.
+ */
+const LISTED_ITEM = "Lavos Prime Chassis Blueprint";
+const SHEET_ITEM = "Computer Cop";
+
+/**
+ * Narrows Inventory to `name` with its filter box (`find`), so the item is drawn wherever the list's
+ * order would have it, and presses what `selector` finds for it, if it comes.
+ */
+async function openOnly(p, find, name, selector, press) {
+  await find.fill(name);
+  const it = p.locator(`.pane.shown ${selector}`).first();
+  if (await it.waitFor({ state: "attached", timeout: READY_MS }).then(() => true, () => false)) {
+    await pause(p, 800);
+    await press(it);
+  }
+}
+
 /** Every view of the demo at one size, `look` called on each. Settings is one view per section
  *  (scrolled into view), or one view when `settingsOnce` (the keyboard walk: its Tab order is the
  *  same whichever section is in view). */
@@ -1717,6 +1762,13 @@ async function walk(size, lookAt, { settingsOnce = false, widePictures = true } 
     await look(p, size, label);
     await pageViews(p, size, label, look);
   }
+  if (await openGuide(p, size)) {
+    walking.pages.add("Guide");
+    await look(p, size, "Guide");
+    await pageViews(p, size, "Guide", look);
+  }
+  // Back to the last page of the sidebar, so what opens next is drawn over a page as before.
+  await goTo(p, size, labels.filter(Boolean).at(-1));
   // The folded sidebar's More menu, open (drawn over the page: nothing in it may be cut off). The
   // full sidebar shows every button in its foot and has no More.
   const more = p.locator(".rail .foot button.more");
@@ -1755,40 +1807,25 @@ async function walk(size, lookAt, { settingsOnce = false, widePictures = true } 
   await look(p, size, "Notifications");
   await p.keyboard.press("Escape");
   await pause(p, 600);
-  // The listing form, from Inventory's first list button.
+  // The listing form and an item's sheet, each of an item named above (LISTED_ITEM, SHEET_ITEM).
   await goTo(p, size, "Inventory");
-  // The first list button whose form has fields: an item warframe.market doesn't trade opens a
-  // dialog with only Close in it, which says nothing about the form's controls.
-  const lists = p.locator("main button.list");
-  let formShown = false;
-  for (let i = 0, n = Math.min(await lists.count(), 12); i < n && !formShown; i++) {
-    // Shown on hover: pressed as a keyboard user would.
-    await lists.nth(i).evaluate((b) => b.click());
-    await opens(p, OPEN_DIALOG, 10000);
+  const find = p.locator(".pane.shown input[type=search]").first();
+  // Shown on hover: pressed as a keyboard user would.
+  await openOnly(p, find, LISTED_ITEM, `button.list[aria-label$=": ${LISTED_ITEM}"]`, (b) => b.evaluate((e) => e.click()));
+  if (await opens(p, `${OPEN_DIALOG} input`)) {
     await pause(p, 1500);
-    if (await p.locator(`${OPEN_DIALOG} input`).count()) {
-      formShown = true;
-      await look(p, size, "Listing form");
-    }
-    await p.keyboard.press("Escape");
-    await pause(p, 400);
-  }
-  if (!formShown) viewMissed(size, "Inventory", "Listing form", "no list button on Inventory opened one");
-  // An item's sheet, from Inventory's first card that has one.
-  const cards = p.locator(".pane.shown article.card[role='button']");
-  let sheetShown = false;
-  for (let i = 0, n = Math.min(await cards.count(), 12); i < n && !sheetShown; i++) {
-    await cards.nth(i).click();
-    await opens(p, OPEN_SHEET, 10000);
+    await look(p, size, "Listing form");
+  } else viewMissed(size, "Inventory", "Listing form", `no list button for ${LISTED_ITEM} opened one`);
+  await p.keyboard.press("Escape");
+  await pause(p, 400);
+  await openOnly(p, find, SHEET_ITEM, `article.card[aria-label="${SHEET_ITEM}: details"]`, (c) => c.click());
+  if (await opens(p, OPEN_SHEET)) {
     await pause(p, 1500);
-    if (await p.locator(OPEN_SHEET).count()) {
-      sheetShown = true;
-      await look(p, size, "Item sheet");
-    }
-    await p.keyboard.press("Escape");
-    await pause(p, 400);
-  }
-  if (!sheetShown) viewMissed(size, "Inventory", "Item sheet", "no card on Inventory opened one");
+    await look(p, size, "Item sheet");
+  } else viewMissed(size, "Inventory", "Item sheet", `no card for ${SHEET_ITEM} opened one`);
+  await p.keyboard.press("Escape");
+  await pause(p, 400);
+  await find.fill("");
   // The buy order form, from Browse market's first Buy order (the order book isn't read: every
   // request to warframe.market is stopped, so the form says so and leaves the price to you).
   await goTo(p, size, "Browse market");

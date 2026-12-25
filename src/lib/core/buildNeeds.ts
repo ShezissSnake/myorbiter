@@ -16,8 +16,8 @@ export interface BuildNeeds {
   left: string;
 }
 
-/** A line that is got by buying or farming a mod, or copies of an arcane (a mod held at a lower rank only needs ranking). */
-export const toGet = (l: MissingLine): boolean => (l.kind === "mod" && l.have === "missing") || (l.kind === "arcane" && (l.have === "missing" || l.have === "short"));
+/** A line that is got by buying or farming a mod, or copies of an arcane (a mod held at a lower rank only needs ranking; one held only above the rank wanted takes another copy). */
+export const toGet = (l: MissingLine): boolean => (l.kind === "mod" && (l.have === "missing" || !!l.another)) || (l.kind === "arcane" && (l.have === "missing" || l.have === "short"));
 
 /** Whether Find seller makes sense for a line: something to get that players can trade. */
 export const buyable = (l: MissingLine): boolean => toGet(l) && !l.untradable;
@@ -38,7 +38,7 @@ export function buildNeeds(r: Pick<MissingReport, "lines">): BuildNeeds {
   const platinum = priced.reduce((n, l) => n + l.cost!, 0);
   const things = [some(wanted.filter((l) => l.kind === "mod").length, "mod"), some(wanted.filter((l) => l.kind === "arcane").length, "arcane")].filter(Boolean).join(" and ");
   // A mod to rank costs Endo and credits, said beside the total; the rest has no platinum in it.
-  const without = get.filter((l) => l.cost == null && !(l.kind === "mod" && l.have === "short"));
+  const without = get.filter((l) => l.cost == null && !(l.kind === "mod" && l.have === "short" && !l.another));
   return {
     get,
     unchecked: r.lines.filter((l) => l.have === "unknown"),
@@ -52,6 +52,7 @@ export function buildNeeds(r: Pick<MissingReport, "lines">): BuildNeeds {
 export function needText(l: MissingLine): string {
   const where = l.where ?? "No source known to MyOrbiter";
   if (l.kind === "mod" && l.have === "missing") return where;
+  if (l.another) return `Held only at rank ${l.heldRank}, above the rank ${l.wantRank} wanted: another copy is needed. ${where}`;
   if (l.kind === "mod" && l.have === "short") return `Held at rank ${l.heldRank}, wanted at ${l.wantRank}`;
   if (l.kind === "arcane" && toGet(l)) return `${(l.need ?? 0) - (l.held ?? 0)} of ${l.need} copies to go${l.costMaxed ? "; the price is for one at max rank" : ""}. ${where}`;
   return [l.text, l.have === "ok" ? "" : l.how].filter(Boolean).join(" ");

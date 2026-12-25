@@ -2,8 +2,9 @@
 // control's title when the keyboard reaches it, but only on what can take the focus: Orders' "over
 // market", "floor", "minimum" and "crack" tags carried their advice in a title on a plain span, and
 // a disabled button can't be focused at all, so the reason it gives in its title was the mouse's
-// alone. The tags take the focus now; the two build dialogs' Save stays reachable and says why it
-// can't be pressed (aria-disabled, not disabled), and pressed then it still does nothing.
+// alone. The tags take the focus now; Paste a build's Save stays reachable and says why it can't be
+// pressed (aria-disabled, not disabled). The build editor's Save can always be pressed: with a name
+// left to fix it saves nothing and goes to it.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -22,24 +23,22 @@ test("Orders' advice tags take the focus, so their title shows as a focus tip", 
   assert.match(held, /tabindex="0"/);
 });
 
-for (const [file, cond] of [
-  ["src/lib/ui/builds/BuildEditor.svelte", "problems > 0"],
-  ["src/lib/ui/builds/PasteDialog.svelte", "!draft || !found || !linkOk"],
-] as const) {
-  test(`${file.split("/").pop()}: Save stays reachable while it can't be pressed, and says why`, () => {
-    const src = readFileSync(file, "utf8");
-    const save = src.match(/<button type="button" class="stamp gold".*?onclick=\{save\}>/)?.[0];
-    assert.ok(save, "its Save");
-    assert.doesNotMatch(save, /\sdisabled=/, "not disabled: a disabled button can't take the focus");
-    assert.match(save, /aria-disabled=/, "aria-disabled says it can't be pressed");
-    assert.ok(src.includes(cond), "the same condition as before");
-    assert.match(save, /title=\{/, "its reason in the title, shown as a focus tip");
-  });
-}
+test("PasteDialog.svelte: Save stays reachable while it can't be pressed, and says why", () => {
+  const src = readFileSync("src/lib/ui/builds/PasteDialog.svelte", "utf8");
+  const save = src.match(/<button type="button" class="stamp gold".*?onclick=\{save\}>/)?.[0];
+  assert.ok(save, "its Save");
+  assert.doesNotMatch(save, /\sdisabled=/, "not disabled: a disabled button can't take the focus");
+  assert.match(save, /aria-disabled=/, "aria-disabled says it can't be pressed");
+  assert.ok(src.includes("!draft || !found || !linkOk"), "the same condition as before");
+  assert.match(save, /title=\{/, "its reason in the title, shown as a focus tip");
+});
 
-test("the build editor's Save, pressed while names are left to fix, does nothing", () => {
+test("the build editor's Save can always be pressed, and says where it goes while a name is left to fix", () => {
   const src = readFileSync("src/lib/ui/builds/BuildEditor.svelte", "utf8");
-  assert.match(src, /function save\(\) \{\n\s+if \(problems > 0\) return;/);
+  const save = src.match(/<button type="button" class="stamp gold".*?onclick=\{save\}>/)?.[0];
+  assert.ok(save, "its Save");
+  assert.doesNotMatch(save, /disabled=/, "it does something: it goes to the name (tests/buildEditorTyping.test.ts)");
+  assert.match(save, /title=\{wrong\.length \? /);
 });
 
 test("a button that keeps the focus while it can't be pressed is drawn as a disabled one", () => {

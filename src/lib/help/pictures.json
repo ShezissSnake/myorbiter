@@ -60,10 +60,10 @@
     "bytes": 51644
   },
   "build-edit-2.webp": {
-    "hash": "cef671c86bd45db4",
+    "hash": "fb43144832a645ec",
     "w": 1056,
     "h": 1000,
-    "bytes": 35536
+    "bytes": 47378
   },
   "builds-1.webp": {
     "hash": "b731d91040dd123c",
@@ -416,8 +416,8 @@
   "notices-4.webp": {
     "hash": "1a2d919b70a64b7f",
     "w": 575,
-    "h": 333,
-    "bytes": 37918
+    "h": 334,
+    "bytes": 33998
   },
   "orders-1.webp": {
     "hash": "dd43a0ab4d444007",
@@ -447,7 +447,7 @@
     "hash": "362afdf8740bb92c",
     "w": 989,
     "h": 76,
-    "bytes": 3430
+    "bytes": 3830
   },
   "orders-automatic-1.webp": {
     "hash": "63120ee854ba2e1c",
@@ -459,7 +459,7 @@
     "hash": "7ce2d28dff7c5fe1",
     "w": 769,
     "h": 263,
-    "bytes": 28412
+    "bytes": 28816
   },
   "orders-hide-under-1.webp": {
     "hash": "74db7acf9d61f38b",
@@ -698,8 +698,8 @@
   "settings-trades-2.webp": {
     "hash": "693ec2edc21438a9",
     "w": 575,
-    "h": 408,
-    "bytes": 58216
+    "h": 409,
+    "bytes": 59692
   },
   "settings-trades-3.webp": {
     "hash": "6d6f3a9c1dfc0448",
@@ -729,7 +729,7 @@
     "hash": "b279405e9f5bcdea",
     "w": 704,
     "h": 702,
-    "bytes": 58884
+    "bytes": 59216
   },
   "setup-wizard-4.webp": {
     "hash": "cd0c8f92e76de2de",

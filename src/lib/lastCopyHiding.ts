@@ -1,11 +1,11 @@
-// Last copies hidden while someone whispers the player (core/lastCopy.ts holds the rule): hidden
-// on the whisper, shown again once the wait is over and an inventory read taken since still holds
+// Last copies hidden when a private chat opens in game (core/lastCopy.ts holds the rule): hidden
+// as it opens, shown again once the wait is over and an inventory read taken since still holds
 // the copy, unless they sold or the player showed or hid them by hand meanwhile.
 //
 // The steps around the rule: what is asked of warframe.market, in which order, what is written
 // into the saved hidden list and when, and what the log says. They go through the market store
 // (`mkt`), given here as `market`, so a test runs them with the stand-in market; App.svelte calls
-// `hide` on a whisper and `showDue` on its timer.
+// `hide` as a chat opens and `showDue` on its timer.
 //
 // Hide under a price (Orders) can want the same listing hidden. Both ask as their rule
 // (`"last-copy"` here), and the store's setShown keeps the two apart: a listing that press hid
@@ -14,6 +14,7 @@
 import { SYNC_READS_NOW } from "./core/fullModeOff";
 import { dueToShow, hideMinutesOf, hideNow, lastCopies, type HiddenForWhisper } from "./core/lastCopy";
 import type { MyOrder } from "./core/market";
+import { chatWith } from "./core/privateChats";
 
 /** What of the market store (`mkt`) the hiding uses. */
 export interface LastCopyMarket {
@@ -39,7 +40,7 @@ export class LastCopyHiding {
     private readonly now: () => number = () => Date.now(),
   ) {}
 
-  /** A whisper from `who`: hides every last copy shown, if the rule is on. */
+  /** A private chat with each of `who` opened: hides every last copy shown, if the rule is on. */
   async hide(who: string[]) {
     const mkt = this.market;
     const lc = this.lastCopy();
@@ -50,7 +51,7 @@ export class LastCopyHiding {
     const hiddenNow = toHide.length ? await mkt.setShown(toHide, false, true, (o) => (this.lastCopy().hidden = hideNow(this.lastCopy().hidden, [o], this.now())), undefined, "last-copy") : [];
     if (hiddenNow.length) {
       const names = hiddenNow.map((o) => mkt.item(o.itemId)?.name ?? "a listing");
-      mkt.note(`${who.join(", ")} whispered you: hid ${names.length === 1 ? names[0] : `${names.length} last-copy listings (${names.slice(0, 4).join(", ")}${names.length > 4 ? "…" : ""})`} for ${hideMinutesOf(lc.minutes)} min, back after that if a newer inventory read still has it`, "info");
+      mkt.note(`${chatWith(who)}: hid ${names.length === 1 ? names[0] : `${names.length} last-copy listings (${names.slice(0, 4).join(", ")}${names.length > 4 ? "…" : ""})`} for ${hideMinutesOf(lc.minutes)} min, back after that if a newer inventory read still has it`, "info");
     }
   }
 

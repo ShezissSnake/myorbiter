@@ -53,7 +53,7 @@
   import type { MyAuction, RivenAuction } from "../core/rivens";
   import { estimateWords, priceTag } from "../core/auctionWords";
   import { estimateListed } from "../core/rivenModel";
-  import { copiesLeftToSend, markTradeSale, readAnswers, SOLD_MAYBE, soldAfterUnmarked, soldAnswers, soldChecked, soldDoubtWords, soldQuestion, tradesMarked, type SoldListing } from "../core/soldMarks";
+  import { copiesLeftToSend, markTradeSale, readAnswers, SOLD_MAYBE, soldAfterUnmarked, soldAnswers, soldChecked, soldDoubtWords, soldQuestion, tradeSaleAsk, tradesMarked, type SoldListing } from "../core/soldMarks";
   import { soldAnswered, soldFailure, soldSettled, soldStayed, soldWaitOver, withSoldOut, withSoldWaiting } from "../core/soldOut";
   import { SOLD_WAIT, SoldWaits, sendRecorded } from "../soldWait.svelte";
   import { RowWork, soldOnRow, type RowWords } from "../rowWork.svelte";
@@ -87,7 +87,7 @@
     e.stopPropagation();
     confirmRemoveAll = false;
   };
-  // Who whispered you this game session (from EE.log; the message itself isn't logged), newest first.
+  // Who a private chat opened with this game session (from EE.log, which logs neither the message nor who wrote first), newest first.
   const whisperers = $derived(
     [...new Map([...whispers].sort((a, b) => (a.at ?? a.uptime) - (b.at ?? b.uptime)).map((w) => [w.name, w])).values()].reverse().slice(0, 8),
   );
@@ -737,7 +737,9 @@
    * that a trade's copies not marked sold wait for (`unmarked`), or both: it may be that sale, so
    * it asks before lowering the listing again (soldQuestion).
    */
-  let askSold = $state<{ id: string; n: number; marked: { count: number; partner: string | null } | null; unmarked: { count: number; partner: string | null; trades: number; guess: boolean; unclear: boolean } | null } | null>(null);
+  let askSold = $state<{ id: string; n: number; marked: { count: number; partner: string | null } | null; unmarked: { count: number; partner: string | null; trades: number } | null } | null>(null);
+  /** The time the open question goes by: its ten minutes can end while it is open. */
+  let askNow = $state(0);
   /** Trades with a "that sale" out (claimTradeSale): none is sent twice for their copies. */
   const thatOut = new SvelteSet<string>();
   /** A listing as the trade's-sale question compares it (soldAfterUnmarked). */
@@ -758,7 +760,8 @@
     const q = sure ? null : soldQuestion(soldListing(o), settings.sales, settings.trades, Date.now(), thatOut);
     if (q) {
       const u = q.unmarked;
-      askSold = { id: o.id, n, marked: q.marked, unmarked: u && { count: u.count, partner: u.partner, trades: u.trades, guess: u.guess, unclear: !!u.unclear } };
+      askSold = { id: o.id, n, marked: q.marked, unmarked: u && { count: u.count, partner: u.partner, trades: u.trades } };
+      askNow = Date.now();
       return;
     }
     clickedAt.set(o.id, Date.now());
@@ -933,9 +936,11 @@
    */
   function sendTradeSale(o: MyOrder, count: number) {
     if (!rowWork.free(o.id)) return;
-    askSold = null;
     const l = soldListing(o);
-    if (soldAfterUnmarked(l, settings.sales, settings.trades, Date.now(), thatOut)?.busy !== false) return;
+    // Nothing to send any more since the question was last drawn: it stays open and says why.
+    askNow = Date.now();
+    if (!tradeSaleAsk(l, o.platinum, [], settings.sales, askNow, thatOut).sends) return;
+    askSold = null;
     const whose = mkt.ordersWhose;
     // A failure of it kept while an update downloads goes once it is tried again or settled.
     const since = Date.now();
@@ -994,6 +999,8 @@
   // waiting. Quitting, the window's X and Reload the window don't take pages away: they send it
   // through the hook soldWaits sets while one waits or is out (backend.ts › beforeLeaving).
   $effect(() => () => soldWaits.flush());
+  // While a trade's sale is asked about, the question follows the clock too (tradeSaleAsk).
+  $effect(() => (askSold?.unmarked ? whileShownEvery("market", 1000, () => (askNow = Date.now()), () => askNow) : undefined));
   const fmt = (t: number) => new Date(t).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
   /** The listing whose price history is open under its row. */
   let charted = $state<string | null>(null);
@@ -1169,9 +1176,9 @@
     {@render statusPlate()}
 
     {#if whisperers.length}
-      <!-- Who whispered you this session: one place to find a buyer again once the toast is gone. -->
-      <section class="whispers" aria-label="Whispered you this session">
-        <span class="register">Whispered you</span>
+      <!-- The private chats of this session: one place to find a buyer again once the toast is gone. -->
+      <section class="whispers" aria-label="Private chats this session">
+        <span class="register" title="Who a private chat opened with in game this session: they whispered you, or you whispered them (the game's log doesn't say which)">Private chats this session</span>
         {#each whisperers as w (w.name)}
           <span class="wh">
             <b>{w.name}</b>{#if w.at != null}<span class="dim small">{agoWord(w.at)}</span>{/if}
@@ -1180,7 +1187,7 @@
           </span>
         {/each}
         <HelpMark part="orders.whispers" />
-        {#if settings.lastCopy.hidden.length}<span class="dim small" title={`The last-copy rule (Settings, Trades): your last copies are hidden while a buyer whispers, so a second buyer doesn't come for the same one. Each comes back after the wait only if an inventory read newer than the whisper still has the copy. ${SYNC_READS_NOW}. To show one sooner, use its Shown switch: the rule then leaves it as you set it until the next whisper`}>{settings.lastCopy.hidden.length} last cop{settings.lastCopy.hidden.length === 1 ? "y" : "ies"} hidden for now</span>{/if}
+        {#if settings.lastCopy.hidden.length}<span class="dim small" title={`The last-copy rule (Settings, Trades): your last copies are hidden when a private chat opens, so a second buyer doesn't come for the same one. Each comes back after the wait only if an inventory read newer than the chat's opening still has the copy. ${SYNC_READS_NOW}. To show one sooner, use its Shown switch: the rule then leaves it as you set it until the next chat opens`}>{settings.lastCopy.hidden.length} last cop{settings.lastCopy.hidden.length === 1 ? "y" : "ies"} hidden for now</span>{/if}
       </section>
     {/if}
 
@@ -1276,9 +1283,9 @@
               </div>
             </section>
             <section class="pg" aria-labelledby="auto-whisper-h">
-              <h3 class="register" id="auto-whisper-h">While someone whispers you</h3>
-              <div class="grp"><Chip bind:on={settings.lastCopy.optIn} label="Hide last copies while someone whispers you" title={`Off unless you turn it on. ${LAST_COPY_LINE.replace("after the time below", `after ${hideMinutesOf(settings.lastCopy.minutes)} min (Settings, Trades)`)}`} /></div>
-              <p class="dim small why">Off unless you turn it on. Any whisper in game hides each listing you have one copy of; it comes back after {hideMinutesOf(settings.lastCopy.minutes)} min if a newer inventory read still has it.</p>
+              <h3 class="register" id="auto-whisper-h">When a private chat opens</h3>
+              <div class="grp"><Chip bind:on={settings.lastCopy.optIn} label="Hide last copies when a private chat opens" title={`Off unless you turn it on. ${LAST_COPY_LINE.replace("after the time below", `after ${hideMinutesOf(settings.lastCopy.minutes)} min (Settings, Trades)`)}`} /></div>
+              <p class="dim small why">Off unless you turn it on. Any private chat that opens in game hides each listing you have one copy of; it comes back after {hideMinutesOf(settings.lastCopy.minutes)} min if a newer inventory read still has it.</p>
             </section>
           {/if}
         </div>
@@ -1426,20 +1433,21 @@
             <!-- A trade from the game lowered this listing minutes ago, or logged a sale of it it couldn't mark: the click may be that same sale. -->
             <tr class="fixrow asksold"><td colspan="10">
                 {#if ask.unmarked}
-                {@const u = ask.unmarked}
+                <!-- The copies as they wait now; as they were at the click once none do. -->
+                {@const u = soldAfterUnmarked(soldListing(o), settings.sales, settings.trades, askNow, thatOut) ?? ask.unmarked}
+                <!-- Yes is off, and the words say why, whenever it would send nothing. -->
+                {@const yes = tradeSaleAsk(soldListing(o), o.platinum, mkt.orders.map((x) => ({ ...soldListing(x), platinum: x.platinum, quantity: x.quantity })), settings.sales, askNow, thatOut)}
                 {@const a = soldAnswers(ask.n, Math.min(u.count, o.quantity), !!ask.marked)}
                 {@const theirs = u.trades > 1 ? `${u.trades} trades (the last with ${u.partner ?? "a buyer"}) logged ${u.count} between them` : `trade${u.partner ? ` with ${u.partner}` : ""} logged ${u.count}`}
-                <!-- Off while a "that sale" for these trades is out from another listing (claimTradeSale). -->
-                {@const busy = soldAfterUnmarked(soldListing(o), settings.sales, settings.trades, Date.now(), thatOut)?.busy !== false}
                 <!-- A trade logged this sale but couldn't mark it sold: "That sale" marks those copies and logs nothing more. With a trade's copies also marked on this listing, a third answer: that one, and nothing is sent. -->
                 <div class="fix" role="group" aria-label={ask.marked ? "Which sale?" : "The trade's sale?"}>
-                  <span class="small q"><b class="held">{ask.marked ? `MyOrbiter already marked ${ask.marked.count} sold from your trade${ask.marked.partner ? ` with ${ask.marked.partner}` : ""}; your ${theirs}` : `Your ${theirs}`}, not marked sold.</b> <span class="dim">· This sale?{u.unclear ? " warframe.market gave no clear answer to MyOrbiter's marking: Yes reads this listing again first, and sends only what it still shows." : ""}{u.guess ? ` Yes lowers this listing (${o.platinum}p).` : ""}</span></span>
+                  <span class="small q"><b class="held">{ask.marked ? `MyOrbiter already marked ${ask.marked.count} sold from your trade${ask.marked.partner ? ` with ${ask.marked.partner}` : ""}; your ${theirs}` : `Your ${theirs}`}{yes.waits ? ", not marked sold" : ""}.</b> <span class="dim">· {yes.words}</span></span>
                   <!-- The focus starts on the answer that sends least; Esc closes it wherever the focus is, and sends nothing. -->
-                  <button class="stamp" use:focusIf={a.focus === "that"} disabled={!rowFree(o.id) || busy} onclick={() => void sendTradeSale(o, a.that)} onkeydown={onEsc(() => (askSold = null))} title="The trade's sale: mark {a.that} sold on warframe.market; no second sale is logged">Yes, that sale: mark {a.that}</button>
+                  <button class="stamp" use:focusIf={a.focus === "that" && yes.sends} disabled={!rowFree(o.id) || !yes.sends} onclick={() => void sendTradeSale(o, a.that)} onkeydown={onEsc(() => (askSold = null))} title={yes.sends ? `The trade's sale: mark ${a.that} sold on warframe.market; no second sale is logged` : `Off: ${yes.words}`}>Yes, that sale{yes.sends ? `: mark ${a.that}` : ""}</button>
                   {#if a.same}
                     <button class="stamp" use:focusIf={a.focus === "same"} onclick={() => (askSold = null)} onkeydown={onEsc(() => (askSold = null))} title="The sale MyOrbiter already marked: nothing is sent">No, the one marked already</button>
                   {/if}
-                  <button class="stamp" use:focusIf={a.focus === "another"} disabled={soldOff(o.id)} onclick={() => recordSale(o, a.another, true)} onkeydown={onEsc(() => (askSold = null))} title="Another sale: mark {a.another} sold on warframe.market and log it">No, another: mark {a.another}</button>
+                  <button class="stamp" use:focusIf={a.focus === "another" && yes.sends} disabled={soldOff(o.id)} onclick={() => recordSale(o, a.another, true)} onkeydown={onEsc(() => (askSold = null))} title="Another sale: mark {a.another} sold on warframe.market and log it">No, another: mark {a.another}</button>
                 </div>
                 {:else if ask.marked}
                 <div class="fix" role="group" aria-label="Sold again?">
@@ -1604,7 +1612,7 @@
   .fig.none { color: var(--platinum-deep); }
   .tile .note { margin: 8px 0 0; font-size: .74rem; color: var(--platinum-deep); }
   .tile .note.over { color: var(--oxblood); }
-  /* A wide pane: your status, who whispered and Sell spares beside the listings rather than above them. */
+  /* A wide pane: your status, the private chats and Sell spares beside the listings rather than above them. */
   :global(html[data-room~="ge1700"]) .desk { display: grid; grid-template-columns: minmax(0, 1fr) 22rem; column-gap: 24px; align-items: start; }
   :global(html[data-room~="ge1700"]) .side { grid-column: 2; grid-row: 1; display: grid; gap: var(--step); margin-top: var(--step); }
   :global(html[data-room~="ge1700"]) .side > :global(*) { margin: 0; }

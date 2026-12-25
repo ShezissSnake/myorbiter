@@ -150,7 +150,7 @@ export interface MarketSettings {
   /** Give each trade partner +rep on warframe.market by itself, with repText, once per player (off unless turned on). */
   autoRep: boolean;
   /**
-   * While someone whispers you, hide listings down to their last copy so a second buyer doesn't
+   * When a private chat opens in game, hide listings down to their last copy so a second buyer doesn't
    * find one already promised; each comes back after `minutes`, and only if an inventory read
    * newer than its hide still has the copy (core/lastCopy.ts). `hidden`: the ones MyOrbiter hid,
    * and when; one shown or hidden by hand leaves it.
@@ -358,6 +358,8 @@ export interface Sale {
   median?: number;
   /** The rank `median` is for, on a sale of a ranked copy. Absent on older sales: it may be another rank's. */
   medianRank?: number;
+  /** The refinement or variant `median` is for, on a sale logged with one. Absent on older sales: it may be the intact relic's or the first variant's. */
+  medianSubtype?: string;
   /**
    * The game-log trade this sale is (see tradeKey): set when a trade logged it, or when a trade
    * matched it to a sale you had logged by hand. Absent: logged by hand, not matched yet.
@@ -382,13 +384,15 @@ export interface Sale {
    * listing soon after (or, with none, on a listing of that item, rank and refinement) asks
    * whether it is this sale (soldAfterUnmarked).
    * `unclear`: the marking may have gone through all the same (no clear answer from warframe.market,
-   * or MyOrbiter stopped before one came): the listing's copies as it was sent (`from`) and when.
+   * or MyOrbiter stopped before one came): the listing's copies as it was sent (`from`) and when,
+   * with the listing it went to (`listing`) when the sale knows none. "That sale" is recorded so
+   * too, from its send until a clear answer (core/soldMarks.ts › sendingFor).
    * "That sale" reads the listing again before it sends anything (core/soldMarks.ts ›
    * unclearWent). `pending`: the marking is still on its way in this run; a Sold click asks nothing
    * about it yet, and a record still pending when MyOrbiter starts is told and becomes unclear
    * (core/soldMarks.ts › pendingAtStart).
    */
-  unmarked?: { listing: string | null; count: number; at: number; subtype?: string; unclear?: { from: number; at: number }; pending?: true };
+  unmarked?: { listing: string | null; count: number; at: number; subtype?: string; unclear?: { from: number; at: number; listing?: string }; pending?: true };
 }
 
 export interface GameState {
@@ -486,7 +490,7 @@ export interface NotifySettings {
   invasions: boolean;
   /** A foundry build is ready to claim. */
   foundry: boolean;
-  /** Someone whispered you in game (usually a buyer). */
+  /** A private chat opened in game (the log doesn't say who wrote first). */
   whispers: boolean;
   /** A part or arcane you're after is listed well under its usual price. */
   deals: boolean;

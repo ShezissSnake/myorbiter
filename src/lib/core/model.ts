@@ -6,6 +6,7 @@ import type { RecipeData } from "./buildPlan";
 import { familyOf, GILDED, MOTE, MOTE_HELD_AS, partOfBlueprint, type ModularHave } from "./modular";
 import type { PriceIs } from "./dailyPrice";
 import type { GearCopy } from "./notNeeded";
+import type { SavedBuild } from "./builds/uses";
 import { BARO, FIXED_SELLERS, relicKind, type RelicKind } from "./relicKinds";
 import type {
   Bundle,
@@ -236,6 +237,8 @@ export interface Model {
    * doesn't list yet (its name is in the inventory already). Empty before the market list is read.
    */
   marketNames: ReadonlyMap<string, MarketName>;
+  /** The builds saved on Builds, as far as they say which mods they use (builds/uses.ts): the copies they use are kept from sale. */
+  savedBuilds: readonly SavedBuild[];
 }
 
 export function baseId(itemId: string): string {
@@ -437,7 +440,7 @@ export const EXTRA_MASTERABLE: CatalogItem[] = [
  * The Railjack's Plexus. The game lists it (with its XP) once you have one, but with no count: being
  * listed at all means you have one, on every page that asks what you own.
  */
-const PLEXUS = "/Lotus/Types/Game/CrewShip/RailJack/DefaultHarness";
+export const PLEXUS = "/Lotus/Types/Game/CrewShip/RailJack/DefaultHarness";
 /** Held as something else: the game gives the Mote Amp as a built training amp. */
 const HELD_AS: Record<string, string> = { [MOTE]: MOTE_HELD_AS };
 /** The Plexus is mastered at rank 30: 200 a rank, so 1,000 × 30² affinity. */
@@ -691,7 +694,7 @@ function relicGroupsOf(rel: RelicPart, resurgence: object | null, inResurgence: 
   return out;
 }
 
-export function buildModel(bundle: Bundle, live: Live = { fissures: null, resurgence: null, resurgenceExpiry: null }, foundry: Record<string, number> | null = null, relicMarket: RelicMarket | null = null, imprints: ImprintRaw[] | null = null, recipes: RecipeData | null = null, gear: GearCopy[] | null = null, consumedSuits: string[] | null = null, marketNames: ReadonlyMap<string, MarketName> | null = null): Model {
+export function buildModel(bundle: Bundle, live: Live = { fissures: null, resurgence: null, resurgenceExpiry: null }, foundry: Record<string, number> | null = null, relicMarket: RelicMarket | null = null, imprints: ImprintRaw[] | null = null, recipes: RecipeData | null = null, gear: GearCopy[] | null = null, consumedSuits: string[] | null = null, marketNames: ReadonlyMap<string, MarketName> | null = null, savedBuilds: readonly SavedBuild[] = []): Model {
   // A row without a path, or still without a name once the known ones are filled in (a damaged
   // read), is left out rather than breaking every page.
   const whole = (ok: (r: InventoryRow) => boolean) => (b: Bundle): Bundle => (b.inventory.every(ok) ? b : { ...b, inventory: b.inventory.filter(ok) });
@@ -978,5 +981,6 @@ export function buildModel(bundle: Bundle, live: Live = { fissures: null, resurg
     consumedSuits: Array.isArray(consumedSuits) ? new Set(consumedSuits.filter((s) => typeof s === "string")) : null,
     modular,
     marketNames: marketNames ?? new Map(),
+    savedBuilds,
   };
 }
