@@ -95,6 +95,9 @@ export const PROGENITOR: readonly { element: string; frames: readonly string[] }
 /** How big the bonus is, as the wiki says it. */
 export const BONUS_RANGE = "between 25 % and 60 % of the weapon's base damage";
 
+/** The same range as shares of the base damage. */
+export const BONUS_SHARE = { least: 0.25, most: 0.6 } as const;
+
 /** The element a frame gives as a progenitor (a Prime or Umbra gives its base frame's); null when the table hasn't got it. */
 export function progenitorElement(frame: string): string | null {
   const base = frame.replace(/ (Prime|Umbra)$/, "");
