@@ -283,6 +283,29 @@ test('"That sale" right after a switch goes to the platform the listing was read
   read.go();
 });
 
+test('"That sale" is recorded as maybe sent while it is out; refused, the trade\'s sale is as it was; through in part, the rest waits', async () => {
+  const sold = { ...unmarked(), quantity: 3, unmarked: { listing: null, count: 3, at: Date.now() - 60_000 } };
+  const kept = () => JSON.parse(JSON.stringify(orders.settings.sales)) as Sale[];
+  const out = held();
+  const close = market.close;
+  market.close = (async (id: string, n: number, on: Platform) => {
+    await out.p;
+    return close(id, n, on);
+  }) as never;
+  orders.settings.sales = [sold];
+  site.fail = [REFUSED];
+  orders.sendTradeSale(mkt.orders[0], 2);
+  // As a quit now would save it: with the listing's copies before the send.
+  const mark = kept()[0].unmarked?.unclear;
+  assert.deepEqual([mark?.from, mark?.listing], [2, "p1"]);
+  out.go();
+  await eventually(() => state("p1") === "failed", "that sale refused");
+  assert.deepEqual(kept(), [sold]);
+  orders.rowWork.retryOf.p1();
+  await eventually(() => site.sent.length === 2 && kept()[0].lowered != null, "Try again through");
+  assert.deepEqual([kept()[0].lowered?.count, kept()[0].unmarked], [2, { ...sold.unmarked, count: 1 }]);
+});
+
 test("a trade's marking (the store's sold, as the game's trades call it) names the platform the listing was read on", async () => {
   const read = held();
   site.read = read.p;
