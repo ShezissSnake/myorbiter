@@ -24,6 +24,11 @@ test("the landing draws Your builds before the most built, and no figure it does
 
 test("with nothing to rank by, the heading claims no most", () => {
   assert.match(src, /const unranked = \$derived\(mostBuilt\.every\(\(r\) => r\.fig == null\)\)/);
-  assert.match(src, /unranked \? "Yours to start with" : "Your most built"/);
+  assert.match(src, /unranked \? "Start with something you own" : "Your most built"/);
   assert.match(src, /unranked \? "More of yours" : "Also often built"/);
+});
+
+test("New build asks for anything: a kind picked earlier under Browse by kind is cleared", () => {
+  const body = src.slice(src.indexOf("function newBuild()"), src.indexOf("function openBuild("));
+  assert.match(body, /wantNew = true;[\s\S]*browse = null;[\s\S]*picker\?\.focus\(\)/);
 });

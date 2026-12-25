@@ -1,16 +1,17 @@
 // What a build still needs, as its card says it: the report's lines (builds/missing.ts) in groups,
 // one total for the mods and arcanes to get, and a short text for each line. The count over it is
-// the landing's own (buildStatus of buildCount), so the page and Your builds count alike.
+// the landing's own (buildStatus of buildCount, which sorts the lines by needOf here), so the page
+// and Your builds count alike.
 import { DAILY_PRICE } from "./dailyPrice";
 import type { MissingLine, MissingReport } from "./builds";
 
 export interface BuildNeeds {
-  /** Short or missing: the landing's "missing". */
+  /** Short or missing: what the count says, in its order (to get, to build or claim, to rank up). */
   get: MissingLine[];
   /** MyOrbiter couldn't check these: neither missing nor in hand. */
   unchecked: MissingLine[];
   have: MissingLine[];
-  /** Mods and arcanes to get, and about how much platinum, or that no price is known; "" when there are none. */
+  /** Mods and arcanes to get, and about how much platinum ("5 mods, about 231 platinum"), or that no price is known; "" when there are none. */
   total: string;
   /** What the platinum leaves out, by name; "" when it leaves out nothing, or there is no figure. */
   left: string;
@@ -18,6 +19,24 @@ export interface BuildNeeds {
 
 /** A line that is got by buying or farming a mod, or copies of an arcane (a mod held at a lower rank only needs ranking; one held only above the rank wanted takes another copy). */
 export const toGet = (l: MissingLine): boolean => (l.kind === "mod" && (l.have === "missing" || !!l.another)) || (l.kind === "arcane" && (l.have === "missing" || l.have === "short"));
+
+/** What a line still takes: to get (none, or too few), to build or claim (it is in the Foundry, or its blueprint or part is held), or only to rank up. */
+export type Need = "get" | "build" | "rank";
+const NEEDS: Need[] = ["get", "build", "rank"];
+
+/** A line's need, for the count and the order of the rows; null for one in hand, or one that couldn't be checked. */
+export function needOf(l: Pick<MissingLine, "kind" | "have"> & Partial<MissingLine>): Need | null {
+  if (l.have === "missing") return "get";
+  if (l.have !== "short") return null;
+  if (l.kind === "mod") return l.another ? "get" : "rank";
+  if (l.kind === "arcane" || l.kind === "shard") return "get";
+  // Forma, counted: what is held, building or a blueprint may be fewer than what is still to put in.
+  if (l.kind === "forma" || l.kind === "umbraForma") {
+    const still = (l.need ?? 0) - (typeof l.onCopy === "number" ? l.onCopy : 0);
+    return (l.held ?? 0) + (l.building ?? 0) + (l.blueprints ?? 0) >= still ? "build" : "get";
+  }
+  return "build";
+}
 
 /** Whether Find seller makes sense for a line: something to get that players can trade. */
 export const buyable = (l: MissingLine): boolean => toGet(l) && !l.untradable;
@@ -31,7 +50,7 @@ export const sellerRank = (maxRank: number | null | undefined, maxed: boolean | 
 const some = (n: number, word: string) => (n ? `${n} ${word}${n === 1 ? "" : "s"}` : "");
 
 export function buildNeeds(r: Pick<MissingReport, "lines">): BuildNeeds {
-  const get = r.lines.filter((l) => l.have === "short" || l.have === "missing");
+  const get = NEEDS.flatMap((n) => r.lines.filter((l) => needOf(l) === n));
   const wanted = get.filter(toGet);
   const priced = wanted.filter((l) => l.cost != null);
   // The rows' own figures added up, each rounded as its row shows it.
@@ -43,7 +62,7 @@ export function buildNeeds(r: Pick<MissingReport, "lines">): BuildNeeds {
     get,
     unchecked: r.lines.filter((l) => l.have === "unknown"),
     have: r.lines.filter((l) => l.have === "ok"),
-    total: !wanted.length ? "" : `${things} to get, ${priced.length ? `about ${platinum.toLocaleString("en")} platinum` : wanted.every((l) => l.untradable) ? "not tradable" : "no price known"}`,
+    total: !wanted.length ? "" : `${things}, ${priced.length ? `about ${platinum.toLocaleString("en")} platinum` : wanted.every((l) => l.untradable) ? "not tradable" : "no price known"}`,
     left: priced.length && without.length ? `Not in the total: ${without.map((l) => (toGet(l) ? `${lineName(l)} (${l.untradable ? "not tradable" : "no price known"})` : lineName(l))).join(", ")}.` : "",
   };
 }

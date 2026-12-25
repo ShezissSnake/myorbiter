@@ -123,7 +123,7 @@
   }));
   /** No saved build and no gear read for any of them: they are things you own by name, not a "most". */
   const unranked = $derived(mostBuilt.every((r) => r.fig == null));
-  const startTitle = $derived(unranked ? "Yours to start with" : "Your most built");
+  const startTitle = $derived(unranked ? "Start with something you own" : "Your most built");
   const alsoTitle = $derived(unranked ? "More of yours" : "Also often built");
   /** The Endo and credits the last inventory read gave, for the cost of ranking a build's mods. */
   const wallet = $derived<Wallet>({ endo: settings.game.endo, credits: settings.game.credits });
@@ -162,6 +162,8 @@
       return;
     }
     wantNew = true;
+    // Asked for anything: a kind picked earlier under Browse by kind doesn't narrow it.
+    browse = null;
     picker?.focus();
   }
   function openBuild(b: Build) {

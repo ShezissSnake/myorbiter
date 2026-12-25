@@ -155,6 +155,8 @@ const isUmbral = (item: Classifiable) => /\/Sets\/Umbra\//.test(item.uniqueName)
 const isSacrificial = (item: Classifiable) => /\/Sets\/Sacrifice\//.test(item.uniqueName) || /^Sacrificial /.test(item.name);
 /** A Flawed mod: the catalog files it under …/Beginner/, with the full mod's name. */
 export const isFlawed = (item: Classifiable): boolean => item.category === "Mods" && (/\/Beginner\//.test(item.uniqueName) || /^Flawed /.test(item.name));
+/** A mod's or arcane's name as the player knows it: a Flawed one's says so. */
+export const modName = (item: Classifiable): string => (isFlawed(item) && !/^Flawed /.test(item.name) ? `Flawed ${item.name}` : item.name);
 
 /**
  * Whether it is of a mod family players can't trade: Flawed, Umbral, Sacrificial, or one the Daily

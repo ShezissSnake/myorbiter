@@ -17,6 +17,7 @@
   // shows its art, name, rank pips and drain, the drain green on its own polarity and red on another
   // (as in game), the slot's polarity under the tier's Forma plan, and what you hold of it.
   import type { Model } from "../../core/model";
+  import { modName } from "../../core/builds/availability";
   import { polarityOf, POLARITY_LABEL, slotLayout, type Build, type BuildMod, type MissingReport, type Polarity, type SlotRef, type TierResult } from "../../core/builds";
   import { imageUrl } from "../../backend";
   import { helminthShow, shardSlots, type LeftOut, type ShardShow } from "../../core/buildsPage";
@@ -77,13 +78,13 @@
     const forma = tier.formaPlan.some((f) => f.slot === ref);
     if (!mod) return { ref, label, mod: null, name: "", rarity: "", image: null, max: 0, rank: 0, modPol: null, slotPol: at?.polarity ?? null, drain: null, uncounted: false, forma, have: null, held: null, why: null, left: left?.slots[String(ref)] ?? null };
     const c = model.catalogByUnique.get(mod.path);
-    const name = c?.name ?? model.nameOf(mod.path);
+    const name = c ? modName(c) : model.nameOf(mod.path);
     const max = c?.maxRank ?? 0;
     const line = lineOf(mod.path, "mod");
     return {
       ref, label, mod, name,
       rarity: c?.rarity ?? "",
-      image: model.imageOf(name),
+      image: model.imageOf(c?.name ?? name),
       max,
       rank: Math.max(0, Math.min(max, mod.rank ?? max)),
       modPol: polarityOf(c?.polarity),
@@ -169,7 +170,8 @@
   </div>
 {/snippet}
 
-<div class="grid" style:--cols={cols}>
+<div class="fitted">
+<div class="grid" class:beside={top.length > 0 && top.length < 3} class:five={cols === 5} style:--cols={cols}>
   {#if top.length}
     <div class="top">
       {#each top as t (t.ref)}<div class="cell"><span class="register cap">{t.label}{#if t.mod && t.uncounted}<span class="notheld">{" · not owned"}</span>{/if}</span>{@render slot(t, true)}</div>{/each}
@@ -223,8 +225,11 @@
     </div>
   {/if}
 </div>
+</div>
 
 <style>
+  /* The grid's own width decides its columns: beside the editor's slots it has half the window. */
+  .fitted { min-width: 0; container-type: inline-size; }
   /* The Arsenal's mod screen: a sunk plate, slots as small cut plates in rows. */
   .grid { display: grid; gap: .7rem; padding: .8rem; background: var(--well); border: 1px solid var(--rule); box-shadow: var(--struck); }
   .top { display: flex; justify-content: space-between; gap: .6rem; }
@@ -235,7 +240,7 @@
 
   .slot {
     --edge: var(--rarity-common);
-    position: relative; min-width: 0; height: 3.6rem;
+    position: relative; min-width: 0; min-height: 3.6rem;
     display: grid; grid-template-columns: 2.3rem minmax(0, 1fr); align-items: center; gap: .45rem;
     padding: .25rem .35rem .25rem .3rem;
     background: linear-gradient(180deg, var(--raised), var(--plate));
@@ -259,7 +264,7 @@
   .art { width: 2.3rem; height: 2.3rem; overflow: hidden; background: radial-gradient(circle at 50% 35%, var(--rule), var(--well) 80%); border: 1px solid color-mix(in srgb, var(--edge) 35%, transparent); }
   .art img { width: 100%; height: 100%; object-fit: cover; display: block; }
   .body { display: grid; grid-template-rows: auto auto 1fr; gap: .12rem; min-width: 0; align-self: stretch; }
-  .nm { font-family: var(--face-mark); font-weight: 700; font-size: .76rem; line-height: 1; letter-spacing: .01em; text-transform: uppercase; color: var(--edge); display: -webkit-box; -webkit-line-clamp: 2; line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+  .nm { font-family: var(--face-mark); font-weight: 700; font-size: .76rem; line-height: 1; letter-spacing: .01em; text-transform: uppercase; color: var(--edge); overflow-wrap: anywhere; }
   .pips { display: flex; align-self: end; gap: 2px; flex-wrap: nowrap; padding: 0 1.1rem .1rem 0; }
   /* Diamonds without an outline (ten fit beside the slot's polarity): unlit ones a faint fill. */
   .pips i { width: 4px; height: 4px; flex: none; transform: rotate(45deg); background: color-mix(in srgb, var(--edge) 22%, transparent); }
@@ -308,5 +313,29 @@
   .fuse { position: absolute; left: -.2rem; top: -.15rem; width: .38rem; height: .38rem; border-radius: 50%; background: var(--gold); }
   .hx b { font-family: var(--face-mark); text-transform: uppercase; font-size: .86rem; }
   .hx .dim { font-size: .78rem; }
-  :global(html[data-room~="lt640"]) .mods { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  /* Names whole at every width: room for the longest word (Electromagnetic) beside the picture,
+     which gets smaller, then goes, before the slots go two to a row. */
+  @container (min-width: 46rem) {
+    /* The arcanes, shards and Helminth beside the aura and exilus, so the mods come sooner. */
+    .grid.beside { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: .7rem .45rem; }
+    .grid.beside .top { grid-column: 1 / 3; grid-row: 1; justify-content: start; align-items: start; gap: .45rem; }
+    .grid.beside .top .cell { width: calc((100% - .45rem) / 2); }
+    .grid.beside .mods { grid-column: 1 / -1; }
+    .grid.beside .extras { grid-column: 3 / -1; grid-row: 1; align-content: start; padding: 0 0 0 1.2rem; border-top: none; }
+  }
+  @container (max-width: 55rem) {
+    .five .mods { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  }
+  @container (max-width: 46rem) {
+    .slot:not(.empty) { grid-template-columns: 1.6rem minmax(0, 1fr); gap: .35rem; }
+    .art { width: 1.6rem; height: 1.6rem; }
+  }
+  @container (max-width: 36rem) {
+    .mods .slot:not(.empty) { grid-template-columns: minmax(0, 1fr); }
+    .mods .art { display: none; }
+    .mods .missing .pips, .mods .short .pips, .mods .unknown .pips { padding-left: 1.1rem; }
+  }
+  @container (max-width: 29rem) {
+    .mods, .five .mods { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  }
 </style>

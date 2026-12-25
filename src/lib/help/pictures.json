@@ -56,20 +56,20 @@
   "build-edit-1.webp": {
     "hash": "d427b6304a24101c",
     "w": 864,
-    "h": 914,
-    "bytes": 51644
+    "h": 838,
+    "bytes": 50766
   },
   "build-edit-2.webp": {
     "hash": "fb43144832a645ec",
     "w": 1056,
     "h": 1000,
-    "bytes": 47378
+    "bytes": 44056
   },
   "builds-1.webp": {
     "hash": "b731d91040dd123c",
     "w": 1007,
     "h": 1086,
-    "bytes": 59288
+    "bytes": 60010
   },
   "builds-2.webp": {
     "hash": "ca006257fa385e83",
@@ -81,19 +81,19 @@
     "hash": "eedefb901284e8b4",
     "w": 1007,
     "h": 270,
-    "bytes": 16074
+    "bytes": 16078
   },
   "builds-4.webp": {
-    "hash": "112c4ed5b7858779",
+    "hash": "3201e04750939d9b",
     "w": 991,
-    "h": 888,
-    "bytes": 60364
+    "h": 681,
+    "bytes": 54944
   },
   "builds-5.webp": {
     "hash": "380462f6c36c42d2",
     "w": 989,
     "h": 133,
-    "bytes": 13068
+    "bytes": 12836
   },
   "buy-1.webp": {
     "hash": "33bfb056e8fd551a",
