@@ -43,6 +43,15 @@ export const isRelicTradeName = (name: string): boolean => / Relic$/.test(name) 
 const RELIC_NAME = new RegExp(`^(${ERA_ALT}) [A-Z]\\d+\\b`);
 /** A relic's era from its name, as written ("Axi A1 Relic" → "Axi"), for its icon; null for any other name. */
 export const relicEraOf = (name: string | null | undefined): string | null => RELIC_NAME.exec(name ?? "")?.[1] ?? null;
+/**
+ * The era of the fissures a relic opens in, from its name or era ("Axi A1", "Vanguard C1"): its own,
+ * but Axi for a Vanguard one. Those are Axi relics by the game's path (T4) and the wiki, and no
+ * fissure is Vanguard's. For fissures only: the relic keeps its own name and era everywhere else.
+ */
+export const fissureEra = (relic: string): string => {
+  const era = relic.split(" ")[0];
+  return era === "Vanguard" ? "Axi" : era;
+};
 /** A relic's path says its era by its tier: `/Projections/T4VoidProjection…` is Axi. */
 export const TIER_ERA: Record<string, string> = { T1: "Lith", T2: "Meso", T3: "Neo", T4: "Axi", T5: "Requiem" };
 /**
@@ -446,11 +455,11 @@ const PLEXUS_MASTERED_XP = 900_000;
 const CATEGORY_NOW: Record<string, string> = { "/Lotus/Weapons/Tenno/Archwing/Melee/PrimeCorufell/PrimeCorufellScytheWeapon": "Melee" };
 
 /**
- * Ducat values the game changed since the catalog TennoScope carries was made (wiki, WFCD). Not the
- * Bronco Prime Barrel: it is an uncommon reward and 45 ducats (the wiki's Ducats/Prices table), as
- * the catalog says; an override of 25 here once had the Bronco Prime Set's 75 ducats count as 55.
+ * Ducat values the game changed since the catalog TennoScope carries was made (the game's own
+ * export, primeSellingPrice): the Boar and Fang Prime Blueprints went from 15 to 25 in Hotfix 45.0.5
+ * (17 December 2026).
  */
-const DUCATS_NOW: Record<string, number> = { "Nami Skyla Prime Blade": 65 };
+const DUCATS_NOW: Record<string, number> = { "Nami Skyla Prime Blade": 65, "Boar Prime Blueprint": 25, "Fang Prime Blueprint": 25 };
 
 /**
  * Items WFCD files under a stand-in picture, by name, with their own picture in WFCD's image set.

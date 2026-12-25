@@ -10,6 +10,7 @@
   import Icon from "../ui/Icon.svelte";
   import type { Model } from "../core/model";
   import { partRelics, partRows, saveForSets, savedLine, setRows, type PartRow } from "../core/views";
+  import { buildCopies, copiesLine, keptTitle } from "../core/keptWords";
   import type { SellChoices } from "../core/spares";
   import { drops } from "../drops.svelte";
   import ListButton from "../ui/ListButton.svelte";
@@ -78,21 +79,17 @@
   });
 
   const all = $derived.by(whileShown("parts", () => partRows(model, saveForSets(sell, advice.platPerDucat, drops.recent))));
-  /** Copies kept to build and master the item (the rest of `keep` waits for a set). */
-  const built = (r: PartRow) => r.keep - r.forSet;
   const rows = $derived.by(whileShown("parts", () =>
     all.filter(
       (r) =>
         (parent === "all" || (parent === "mastered" ? r.parentMastered : !r.parentMastered)) &&
-        (!spareOnly || !spareMatters || r.spare > 0) &&
+        (!spareOnly || r.spare > 0) &&
         (best === "all" || verdict(r) === best) &&
         (avail === "all" || (avail === "farmable" ? r.availability === "farmable" || r.availability === "vendor" : r.availability === avail)) &&
         matches(q, r.name, r.parentName),
     ),
   ));
-  // Parts of mastered items are all spare: "Spare" and "Spare only" only mean something otherwise.
-  const spareMatters = $derived(parent !== "mastered");
-  const qty = (r: PartRow) => (spareOnly && spareMatters ? r.spare : r.quantity);
+  const qty = (r: PartRow) => (spareOnly ? r.spare : r.quantity);
 
   // What every spare is worth the way it's best sold: plat on warframe.market, or ducats at a Ducat Kiosk.
   // Worth selling, counted as Mods, Arcanes and Home's Ready to list count it (core/worthSelling.ts):
@@ -141,7 +138,7 @@
   // What each is best used as, decided in core/worthSelling.ts (bestAs).
   const verdict = (r: PartRow): BestAs => bestAs(r, advice, model.hasPrices);
   const VERDICT_TITLE: Record<BestAs, string> = {
-    Keep: "You need these to build and master the item",
+    Keep: "You need these to build something you haven't yet",
     Save: "Waiting for its set: the set's daily price is more than its parts come to one by one, and you can still get the parts it's missing",
     Set: "Part of a complete set you can sell: sell the set",
     Sell: "Sells for more than its ducats are worth to you, and the sale is worth a trade",
@@ -150,10 +147,10 @@
   };
   const LABEL: Record<BestAs, string> = { Keep: "Keep", Save: "Save for set", Set: "Sell as set", Sell: "Sell", Ducats: "Ducats", Unknown: "Price not known" };
 
-  const allColumns: Column<PartRow>[] = [
+  const columns: Column<PartRow>[] = [
     { key: "name", label: "Part", value: (r) => r.name, defaultDesc: false, cell: nameCell, width: "min(26rem, 32%)" },
     { key: "qty", label: "Have", value: (r) => r.quantity, align: "right" },
-    { key: "spare", minor: true, label: "Spare", value: (r) => r.spare, align: "right", title: "Copies beyond what you'd need to build an item you haven't mastered or built, and beyond the ones saved for a set" },
+    { key: "spare", minor: true, label: "Spare", value: (r) => r.spare, align: "right", title: "Copies beyond what building takes of an item you haven't built or mastered, or of a weapon made from it, and beyond the ones saved for a set" },
     { key: "price", spare: true, label: "Price", value: (r) => r.price, align: "right", cell: priceCell },
     { key: "value", label: "Total", value: (r) => (r.price ?? 0) * qty(r), align: "right", cell: totalCell },
     { key: "ducats", spare: true, label: "Ducats", value: (r) => r.ducats, align: "right", cell: ducatCell },
@@ -164,14 +161,13 @@
     { key: "avail", spare: true, label: "Vault", value: (r) => r.availability, cell: availCell, align: "center", defaultDesc: false },
     { key: "list", label: "", value: () => null, cell: listCell, sortable: false, align: "right" },
   ];
-  const columns = $derived(spareMatters ? allColumns : allColumns.filter((c) => c.key !== "spare"));
   const pctOf = (x: number | null | undefined) => (x == null ? "–" : `${Math.round(x * 10) / 10}%`);
   const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? "" : "s"}`;
 </script>
 
 {#snippet nameCell(r: PartRow)}
   <Named file={model.imageOf(r.name)} name={r.name}>
-    {#if built(r) > 0}<span class="tag" title="Held back so you can build {r.keptFor === r.parentName ? `and master ${r.parentName}` : `${r.parentName} for ${r.keptFor}`}">keep {built(r)}</span>{/if}
+    {#if buildCopies(r) > 0}<span class="tag" title={keptTitle(r)}>keep {buildCopies(r)}</span>{/if}
     {#if r.saving}<span class="tag good" title={savedLine(r.forSet, r.saving)}>for set {r.forSet}</span>{/if}
     {#if parent === "all" && !r.parentMastered}<span class="tag warn" title="{r.parentName} isn't mastered">{r.parentInFoundry ? "in Foundry" : r.parentOwned ? "built" : "need"}</span>{/if}
   </Named>
@@ -195,8 +191,8 @@
     <span class="verdict v-{v}" title={VERDICT_TITLE[v]}>{#if v === "Sell"}<GameIcon name="platinum" size={14} />{:else if v === "Ducats"}<GameIcon name="ducats" size={14} />{:else if v === "Keep"}<Icon name="lock" size={13} />{:else if v !== "Unknown"}<Icon name="sets" size={13} />{/if}{LABEL[v]}</span>
     <div class="have">
       <Thumb file={model.imageOf(r.name)} name={r.name} size={26} />
-      <b class="mark qty" title={spareOnly && spareMatters ? `${r.spare} spare (of ${r.quantity} held)` : `${r.quantity} held${r.keep ? `, ${r.spare} of them spare` : ""}`}>×{qty(r)}</b>
-      {#if built(r)}<span class="dim small" title={r.keptFor === r.parentName ? `Held back to build ${r.parentName}, which you haven't mastered or built` : `Held back to build ${r.parentName} for ${r.keptFor}, which you haven't built`}>{built(r)} kept</span>{/if}
+      <b class="mark qty" title={spareOnly ? `${r.spare} spare (of ${r.quantity} held)` : `${r.quantity} held${r.keep ? `, ${r.spare} of them spare` : ""}`}>×{qty(r)}</b>
+      {#if buildCopies(r)}<span class="dim small" title={keptTitle(r)}>{buildCopies(r)} kept</span>{/if}
       {#if r.saving}<span class="dim small" title={savedLine(r.forSet, r.saving)}>{r.forSet} for the set</span>{/if}
     </div>
     <div class="vline"><P v={r.price} /><P v={r.ducats} d dim /></div>
@@ -222,7 +218,7 @@
     <span title={VERDICT_TITLE[v]}><span class="register">Best as</span><b class="v-{v}">{LABEL[v]}</b></span>
   </div>
   <p class="small dim">
-    {built(r) ? `${built(r)} kept to build ${r.parentName}${r.keptFor === r.parentName ? "" : ` for ${r.keptFor}`}` : r.parentMastered ? `${r.parentName} is mastered: every copy is spare` : `${r.parentName} is ${r.parentInFoundry ? "in your Foundry" : "built"}: every copy is spare`}{r.inSets ? ` · ${r.inSets} go into ${setsFor.get(r.parentName) ?? 0} complete set${setsFor.get(r.parentName) === 1 ? "" : "s"}` : ""}{r.spare - r.inSets > 0 ? ` · ${r.spare - r.inSets} loose${r.price == null ? ", price not known" : looseDucats.has(r.name) ? " for ducats" : " to sell"}` : ""}
+    {copiesLine(r)}{r.inSets ? ` · ${r.inSets} go into ${setsFor.get(r.parentName) ?? 0} complete set${setsFor.get(r.parentName) === 1 ? "" : "s"}` : ""}{r.spare - r.inSets > 0 ? ` · ${r.spare - r.inSets} loose${r.price == null ? ", price not known" : looseDucats.has(r.name) ? " for ducats" : " to sell"}` : ""}
   </p>
   {#if r.saving}<p class="small saving">{savedLine(r.forSet, r.saving)}. Still to get: {r.saving.missing.map((x) => `${x.count > 1 ? `${x.count}× ` : ""}${x.name.replace(`${r.parentName} `, "")}`).join(", ")}.</p>{/if}
   {#if (r.tradesPerDay ?? 1) > 0}<div class="hist"><PriceHistory name={r.name} height={130} known={r.price != null || r.tradesPerDay != null} /></div>{/if}
@@ -259,14 +255,14 @@
   {#snippet filters()}
     <input type="search" aria-label="Filter prime parts by name" title="Shows only what matches what you type" placeholder="Filter parts…" bind:value={query} />
     <Seg label="Best as" bind:value={best} options={[{ v: "all", label: "All", title: "Whatever is best for each part" }, { v: "Sell", label: "Sell", title: "Worth more sold on its own" }, { v: "Set", label: "Set", title: "Worth more sold in a complete set" }, { v: "Ducats", label: "Ducats", title: "Better sold for ducats, at your ducat rate" }, { v: "Save", label: "Save", title: "Waiting for its set, whose daily price is more than its parts come to and whose missing parts you can still get (Sell spares)" }, { v: "Keep", label: "Keep", title: "You need it to build something you haven't mastered" }]} />
-    {#if spareMatters}<Chip bind:on={spareOnly} label="Spare only" title="Leave out the copies you need to build something you haven't mastered and the ones saved for a set" />{/if}
+    <Chip bind:on={spareOnly} label="Spare only" title="Leave out the copies you need to build something you haven't yet and the ones saved for a set" />
     <Fold on={[parent === "mastered" ? "mastered items" : parent === "unmastered" ? "not mastered" : "", avail === "resurgence" ? "Varzia's" : avail !== "all" ? avail : ""].filter(Boolean).join(", ")} active={(parent !== "mastered" ? 1 : 0) + (avail !== "all" ? 1 : 0)} reset={() => { parent = "mastered"; avail = "all"; }}>
       <Seg
         label="Item"
         bind:value={parent}
         options={[
           { v: "all", label: "All", title: "Every prime part you hold" },
-          { v: "mastered", label: "Mastered", title: "Parts of things you've already mastered: safe to sell or trade for ducats" },
+          { v: "mastered", label: "Mastered", title: "Parts of things you've already mastered: MyOrbiter still keeps copies for a set worth more whole, or for a weapon made from two of them (Akvasto Prime)" },
           { v: "unmastered", label: "Not mastered", title: "Parts of things you haven't mastered: MyOrbiter keeps what building them takes" },
         ]}
       />

@@ -5,7 +5,7 @@
   import { onMount, tick as settled, untrack } from "svelte";
   import { invasionNeeds, invasionRares } from "./lib/core/invasions";
   import { lostCopy, missingPath, NO_INVENTORY_TS_MISSING } from "./lib/core/tsMissing";
-  import { autoRepRun, foldSetSales, markTrades, repCandidates, salesFromTrade, seenAtOnce, SignedOutReads, tradeKey, tradesToMark, type FirstRead } from "./lib/core/trades";
+  import { autoRepRun, foldSetSales, madeSignedOut, markTrades, repCandidates, salesFromTrade, seenAtOnce, SignedOutReads, tradeKey, tradesToMark, type FirstRead } from "./lib/core/trades";
   import { oneAtATime } from "./lib/core/oneAtATime";
   import { SaleTelling } from "./lib/core/saleTelling";
   import { REP_STRIP_WINDOW, lateSaleNotice, offerTime, repDeadlines, repOffered, repStripOpen, saleNotice, saleNoticePage, salesToTell, type SoldLine } from "./lib/core/saleNotice";
@@ -1818,7 +1818,7 @@
   const runSession = runSessions();
   /** This run's first read of each game session's log (tradesToMark's `first`). */
   const tradeSessionsFirst = new Map<number | string, FirstRead>();
-  /** The trades read while not signed in to warframe.market (tradesToMark's `signedOut`). */
+  /** The trades read while not signed in to warframe.market (tradesToMark's `signedOut`, and rivenRecent's). */
   const tradeSignedOut = new SignedOutReads();
   /** Game sessions whose log this run has read with no trade in it. */
   const tradeSessionsEmpty = new Set<number | string>();
@@ -1840,7 +1840,7 @@
           tradesHandling.delete(key);
           settings.market.tradesSeen = keepSeen([key], settings.market.tradesSeen, 300, session == null ? "?" : String(session));
         },
-        salesOf: (t, soldByHand) => salesFromTrade(t, mkt.orders, mkt.index, model, settings.game.imprints, settings.game.rivens, soldByHand),
+        salesOf: (t, soldByHand) => salesFromTrade(t, mkt.orders, mkt.index, model, settings.game.imprints, settings.game.rivens, soldByHand, recipes),
         orders: () => mkt.orders,
         sold: (o, n, failed) => mkt.sold(o, n, { quiet: true, failed }),
         outcome: (key, lines) => {
@@ -1921,7 +1921,8 @@
       // time from before that read, was made while MyOrbiter was shut, and is never closed by
       // itself (rivenRecent). Every read marks its session, a read with no trades too (signed in
       // or not), so a trade that turns up later was made while MyOrbiter ran. Fixed when a trade
-      // is first seen, so a later run doesn't change it.
+      // is first seen, so a later run doesn't change it. One made while MyOrbiter ran but wasn't
+      // signed in is only told too, by the note the listings go by (tradeSignedOut, taken above).
       const read = runSession.of(mission!);
       const firstRead = !rivenSessionsRead.has(read);
       if (firstRead) rivenSessionsRead.set(read, Date.now());
@@ -2018,7 +2019,7 @@
       const keyOf = (t: (typeof trades)[number]) => tradeKey(session, t);
       // A trade not seen before (it can't be: the effect marks each one) counts as already in the log.
       // A session not read yet (it can't be either) counts as read now.
-      const recentOf = (t: (typeof trades)[number]) => rivenRecent(t, now, { at: rivenSeenAt.get(keyOf(t)) ?? now, firstRead: rivenFirstSeen.get(keyOf(t)) ?? true }, rivenSessionsRead.get(read) ?? now);
+      const recentOf = (t: (typeof trades)[number]) => rivenRecent(t, now, { at: rivenSeenAt.get(keyOf(t)) ?? now, firstRead: rivenFirstSeen.get(keyOf(t)) ?? true, signedOut: madeSignedOut(t, session, tradeSignedOut) }, rivenSessionsRead.get(read) ?? now);
       // The trades with reads left: the auctions are read for them now.
       const readFor = trades.filter((t) => (rivenReads.get(keyOf(t)) ?? 0) < RIVEN_READS);
       let fresh: MyAuction[] | null = null;
@@ -3779,7 +3780,7 @@
       {#snippet pane(id: string, body: import("svelte").Snippet)}
         {#if visited[id] && available.some((p) => p.id === id)}<div class="pane" class:shown={settings.tab === id} data-section={pageById[id as PageId]?.group || undefined}><svelte:boundary failed={pageFailed} onerror={(e) => pageError(id, e)}><PaneId {id}>{@render body()}</PaneId></svelte:boundary></div>{/if}
       {/snippet}
-      {#snippet pMission()}{#await loadMission(lazyTry)}<p class="lazyload register" role="status">Loading…</p>{:then { default: Page }}<svelte:boundary failed={pageFailed} onerror={(e) => pageError("mission", e)}><Page model={modelFor("mission")} masteryRank={settings.game.masteryRank} state={mission} error={missionError} cards={freshCards} {cardsTrouble} bind:weights={settings.pick} {windowMode} tennoscopeRunning={!!ts.status?.running} fissures={live.fissures} worldRead={{ at: liveAt, error: liveError, read: liveRead, fissuresUnread: live.fissuresUnread }} onsettings={() => (showSettings = true)} /></svelte:boundary>{:catch}<p class="lazyfail dim">This page didn\'t load. <button class="link" onclick={() => lazyTry++}>Try again</button></p>{/await}{/snippet}
+      {#snippet pMission()}{#await loadMission(lazyTry)}<p class="lazyload register" role="status">Loading…</p>{:then { default: Page }}<svelte:boundary failed={pageFailed} onerror={(e) => pageError("mission", e)}><Page model={modelFor("mission")} platPerDucat={settings.advice.platPerDucat} masteryRank={settings.game.masteryRank} state={mission} error={missionError} cards={freshCards} {cardsTrouble} bind:weights={settings.pick} {windowMode} tennoscopeRunning={!!ts.status?.running} fissures={live.fissures} worldRead={{ at: liveAt, error: liveError, read: liveRead, fissuresUnread: live.fissuresUnread }} onsettings={() => (showSettings = true)} /></svelte:boundary>{:catch}<p class="lazyfail dim">This page didn\'t load. <button class="link" onclick={() => lazyTry++}>Try again</button></p>{/await}{/snippet}
       {#snippet pSets()}{#await loadSets(lazyTry)}<p class="lazyload register" role="status">Loading…</p>{:then { default: Page }}<svelte:boundary failed={pageFailed} onerror={(e) => pageError("sets", e)}><Page model={modelFor("sets")} advice={settings.advice} sell={settings.market.sellable} /></svelte:boundary>{:catch}<p class="lazyfail dim">This page didn\'t load. <button class="link" onclick={() => lazyTry++}>Try again</button></p>{/await}{/snippet}
       {#snippet pParts()}{#await loadParts(lazyTry)}<p class="lazyload register" role="status">Loading…</p>{:then { default: Page }}<svelte:boundary failed={pageFailed} onerror={(e) => pageError("parts", e)}><Page model={modelFor("parts")} bind:advice={settings.advice} sell={settings.market.sellable} /></svelte:boundary>{:catch}<p class="lazyfail dim">This page didn\'t load. <button class="link" onclick={() => lazyTry++}>Try again</button></p>{/await}{/snippet}
       {#snippet pMastery()}{#await loadMastery(lazyTry)}<p class="lazyload register" role="status">Loading…</p>{:then { default: Page }}<svelte:boundary failed={pageFailed} onerror={(e) => pageError("mastery", e)}><Page model={modelFor("mastery")} masteryRank={settings.game.masteryRank} bind:wishlist={settings.favourites} foundryReady={settings.game.foundryReady} /></svelte:boundary>{:catch}<p class="lazyfail dim">This page didn\'t load. <button class="link" onclick={() => lazyTry++}>Try again</button></p>{/await}{/snippet}

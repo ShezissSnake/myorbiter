@@ -5,7 +5,7 @@
   // Today at a glance: anything that needs you, your market, live fissures and your best relic for
   // each, what's ready to sell, what's worth doing today, your Foundry, cheap buys, the easiest
   // mastery, and Baro and Varzia against your collection.
-  import type { Model } from "../core/model";
+  import { fissureEra, type Model } from "../core/model";
   import type { Live, MissionState } from "../core/types";
   import type { Settings } from "../backend";
   import { defaultAdvice } from "../backend";
@@ -151,7 +151,7 @@
     const out: { r: RelicRow; v: number; refinement: string }[] = [];
     for (const r of relics) {
       // Omnia fissures take Lith to Axi relics, not Requiem ones.
-      if (era === "Omnia" ? r.era === "Requiem" : r.era !== era) continue;
+      if (era === "Omnia" ? r.era === "Requiem" : fissureEra(r.era) !== era) continue;
       const c = crack(r);
       if (c.v != null) out.push({ r, v: c.v, refinement: c.refinement });
     }
@@ -168,7 +168,7 @@
         for (const src of model.sourcesByReward.get(x.name) ?? []) {
           if (!(model.ownedRelicCount.get(src.base) ?? 0)) continue;
           // Omnia fissures take a relic of any era but Requiem.
-          const era = src.base.split(" ")[0];
+          const era = fissureEra(src.base);
           for (const key of era === "Requiem" ? [era] : [era, "Omnia"]) {
             const e = out.get(key) ?? { sets: [], relics: [] };
             if (!e.sets.includes(s.set)) e.sets.push(s.set);

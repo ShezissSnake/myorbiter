@@ -41,16 +41,18 @@ export interface HeldRivens {
 
 /**
  * Whether a riven given in a trade is recent enough to be closed by MyOrbiter itself (case 8): made
- * while MyOrbiter ran, and in the last half hour. `seen`: when this run first saw the trade, and
- * whether that was on its session's first read; `sessionRead`: when this run first read the
+ * while MyOrbiter ran signed in, and in the last half hour. `seen`: when this run first saw the trade,
+ * and whether that was on its session's first read; `sessionRead`: when this run first read the
  * trade's session (unix ms).
  * - A trade already in the log at that first read was made while MyOrbiter was shut: only told.
  * - A trade with a log time from before that first read, too: the game writes its log in bursts,
  *   so it can turn up a little after.
+ * - One made while MyOrbiter wasn't signed in to warframe.market, or that may have been
+ *   (`signedOut`: madeSignedOut in core/trades.ts), too: the player may have changed the auction since.
  * - With a log time, under half an hour old; without one, first seen under half an hour ago.
  */
-export function rivenRecent(t: Trade, now: number, seen: { at: number; firstRead: boolean }, sessionRead: number): boolean {
-  if (seen.firstRead) return false;
+export function rivenRecent(t: Trade, now: number, seen: { at: number; firstRead: boolean; signedOut: boolean }, sessionRead: number): boolean {
+  if (seen.firstRead || seen.signedOut) return false;
   if (t.at) return t.at * 1000 >= sessionRead && now - t.at * 1000 < TELL_WINDOW;
   return now - seen.at < TELL_WINDOW;
 }
@@ -69,7 +71,7 @@ export interface RivenSaleFacts {
   autoTrades: boolean;
   /** Signed in to warframe.market: without it the player's auctions aren't known. */
   linked: boolean;
-  /** The trade is recent enough to close by itself: inside the half hour and made while MyOrbiter ran (`rivenRecent`). */
+  /** The trade is recent enough to close by itself: inside the half hour and made while MyOrbiter ran signed in (`rivenRecent`). */
   recent: boolean;
   /** The player's auctions, from a read made for this decision. */
   auctions: MyAuction[];
@@ -106,7 +108,7 @@ export function rivenVerdict(f: RivenSaleFacts): RivenVerdict {
   const tell = (why: string): RivenVerdict => ({ do: "tell", auctions: fits, why });
   if (!f.autoTrades) return tell("Mark sales sold from the game is off");
   if (!isSale(f.trade)) return tell("the trade wasn't a sale for platinum alone");
-  if (!f.recent) return tell("the trade is older than half an hour, or was made while MyOrbiter was closed");
+  if (!f.recent) return tell("the trade is older than half an hour, or was made while MyOrbiter was closed, or may be from before it last signed in to warframe.market");
   const given = f.trade.offered.filter((x) => x.riven).reduce((n, x) => n + x.count, 0);
   if (given > 1) return tell("the trade held more than one riven");
   if (fits.length > 1) return tell("more than one of your auctions fits it");

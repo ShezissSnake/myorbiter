@@ -10,6 +10,7 @@
   import type { Model } from "../core/model";
   import { almostComplete, SAVE_SOURCE_LABEL, setPartsAway, saveForSets, type SetRow, type SetSave } from "../core/views";
   import { allSetSaves, type SellChoices } from "../core/spares";
+  import { buildsWhat, masteredSetTitle } from "../core/keptWords";
   import { finishEase } from "../core/wishlist";
   import { drops } from "../drops.svelte";
   import { allSetRows } from "../core/spares";
@@ -233,7 +234,7 @@
       </dl>
     {:else if mode === "sell"}
       <div class="line sp" title={dailyPriceTitle(model, `${r.name} Set`)}><span class="pbig"><P v={r.setPrice} big /></span><span class="dim small">a set</span></div>
-      <div class="line"><b class="mark n">×{sellableOf(r)}</b><span class="dim small">to sell{#if r.keptForBuild && keepOne} · {r.completeSets - r.sellable} kept to build{/if}</span></div>
+      <div class="line"><b class="mark n">×{sellableOf(r)}</b><span class="dim small">to sell{#if r.keptForBuild && keepOne} · {r.completeSets - r.sellable} kept to build{#if r.keptFor && r.keptFor !== r.name} {buildsWhat({ parentName: r.name, keptFor: r.keptFor, parentMastered: r.mastered, parentOwned: r.ownedBuilt })}{/if}{/if}</span></div>
     {:else}
       {@const g = completeGain(r)}
       <dl class="kv">
@@ -243,7 +244,7 @@
       </dl>
     {/if}
     {#snippet foot()}
-      {#if r.mastered}<span class="tag good" title="You've mastered it: nothing to keep a set back for">✓ Mastered</span>{:else if r.ownedBuilt}<span class="tag mastery" title={r.inFoundry ? "It's still in your Foundry: not claimed yet" : "You have it built: not mastered yet"}>{r.inFoundry ? "In your Foundry" : "Owned"}</span>{/if}
+      {#if r.mastered}<span class="tag good" title={masteredSetTitle(r, keepOne)}>✓ Mastered</span>{:else if r.ownedBuilt}<span class="tag mastery" title={r.inFoundry ? "It's still in your Foundry: not claimed yet" : "You have it built: not mastered yet"}>{r.inFoundry ? "In your Foundry" : "Owned"}</span>{/if}
       {#if r.availability === "vaulted" || r.availability === "resurgence"}<Avail v={r.availability} />{/if}
       {#if forDucats(r)}<span class="tag ok" title="{forDucats(r)}: MyOrbiter won't put it on sale">for ducats</span>{/if}
       <span class="grow"></span>
@@ -277,7 +278,7 @@
       <Stat label="Sets saved for" note={saveOn ? "Their loose parts wait instead of being sold" : "Off on Sell spares"}><Count value={rows.length} /></Stat>
       <Stat label="More as sets" tone={savedPremium ? "gold" : "dim"} note="Over selling those parts one by one"><PTick v={savedPremium} /></Stat>
     {:else if mode === "sell"}
-      <Stat label="Sets to sell" note={!keepOne ? "Every complete set, none kept back" : keptBack ? `${keptBack} more kept back to build and master` : "Nothing kept back to build"}><Count value={totalSets} /></Stat>
+      <Stat label="Sets to sell" note={!keepOne ? "Every complete set, none kept back" : keptBack ? `${keptBack} more kept back to build` : "Nothing kept back to build"}><Count value={totalSets} /></Stat>
       <Stat label="At set price" note="warframe.market daily price" title={`Each set at its daily price. ${DAILY_PRICE}`}><PTick v={totalPlat} /></Stat>
     {:else}
       <Stat label="Sets 1–2 parts away" note="Missing one or two parts"><Count value={rows.length} /></Stat>
