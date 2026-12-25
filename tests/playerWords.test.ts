@@ -355,7 +355,7 @@ test("a build with empty slots says how many beside You have everything it takes
   assert.equal(haveAllWord({ mods: 0, others: ["the aura"] }), "You have everything it takes · empty: the aura");
   const card = src("src/lib/ui/builds/BuildCard.svelte");
   assert.match(card, /haveAllWord\(emptySlots\(b, model\.catalogByUnique\.get\(b\.item\)\)\)/);
-  assert.doesNotMatch(card, /<span class="good">You have everything it takes<\/span>/);
+  assert.doesNotMatch(card, /<span class="[a-z]+">You have everything it takes<\/span>/);
   // The suggestion's sentence names its slots too.
   const suggest = src("src/lib/core/builds/suggest.ts");
   assert.doesNotMatch(suggest, /\$\{empty\} of \$\{layout\.mods\} slots left empty/);

@@ -6,7 +6,7 @@
 // The builds core (./builds) does the real work: tiers, what you're missing, parsing, matching.
 
 import type { CatalogItem } from "./types";
-import { against, buildDate, gearKindOf, sanitizeMaxAgeDays, slotLayout, usesReactor, type Against, type Build, type BuildMod, type BuildSourceRef, type GearKind, type MissingReport, type ShardColour, type SlotLayout, type Tier, type TierResult } from "./builds";
+import { against, buildDate, doublerShort, gearKindOf, sanitizeMaxAgeDays, slotLayout, usesReactor, type Against, type Build, type BuildMod, type BuildSourceRef, type GearKind, type MissingReport, type ShardColour, type SlotLayout, type Tier, type TierResult, type Unmatched } from "./builds";
 import { kitElementName, type Loadout, type LoadoutPick, type SlotKind } from "./builds/suggest";
 import type { IdealStat } from "./builds/riven";
 import { recipeItem, type RecipeFamily } from "./recipes";
@@ -14,7 +14,7 @@ import { familyOf } from "./modular";
 import { tradeWhisper } from "./whisper";
 import { competitor, type BookOrder, type Me } from "./market";
 import { errorText } from "./errorText";
-import { saveBuild, withinAge } from "./builds/store";
+import { buildsFor, saveBuild, withinAge } from "./builds/store";
 import { basisOf, newBuildId } from "./builds/types";
 
 export const TIERS: Tier[] = ["low", "medium", "high"];
@@ -436,6 +436,17 @@ export function copyTier(c: { f: number; p?: number | null; shards?: readonly un
 }
 
 /**
+ * The saved build an item's page opens on, and the kind it is built as (a kitgun chamber has two): a
+ * favourite first, else the newest, of those the page shows (no Overframe link, none hidden for its
+ * age). Null: none saved.
+ */
+export function opensOn(builds: readonly Build[], item: Pick<CatalogItem, "uniqueName" | "category" | "type" | "productCategory">, maxAgeDays: number, now: number): { build: Build; kind: GearKind } | null {
+  const build = buildsFor(builds, item.uniqueName).find((b) => !isOverframe(b) && withinAge(b, maxAgeDays, now));
+  const kind = build ? buildKindFor(build, item) : null;
+  return build && kind ? { build, kind } : null;
+}
+
+/**
  * How many of an item's builds the age filter hides (Nox's Frame's list counts its own): saved
  * ones, and a site's that aren't saved too (a saved site build is also among the site's).
  */
@@ -532,6 +543,49 @@ export function helminthFrom(ability: string, replaces: string): { helminth: { a
   if (a && r) return { helminth: { ability: a, replaces: r }, problem: null };
   if (a) return { helminth: null, problem: "Say which ability it replaces, or clear the Helminth ability" };
   return { helminth: null, problem: null };
+}
+
+/** What is wrong with a name in one of the editor's slots, as a sentence's end ("“Blorp” wasn't found"). */
+export function wrongName(p: Pick<Unmatched, "text" | "reason" | "why">, item: string): string {
+  const what = `“${p.text}”`;
+  if (p.reason === "unknown") return `${what} wasn't found`;
+  if (p.reason === "no-flawed") return `${what} has no Flawed version`;
+  if (p.reason === "wrong-gear") return `${what} isn't for ${item}${p.why ? ` (${p.why})` : ""}`;
+  return `${what} is ${p.why ?? "not for this slot"}`;
+}
+
+/** The slots still to fix, by name: "Slot 3", "Slot 3 and Exilus", "Slot 3, Exilus and 2 more". */
+export function toFix(labels: readonly string[]): string {
+  if (labels.length < 3) return labels.join(" and ");
+  return `${labels[0]}, ${labels[1]} and ${labels.length - 2} more`;
+}
+
+/** What the editor's row beside Save says a build takes: "with a Reactor", "2 Forma (1 Umbra)" or "No Forma". */
+export function takesWords(kind: GearKind, t: Pick<TierResult, "catalyst" | "forma" | "umbraForma">): string[] {
+  return [
+    ...(t.catalyst ? [`with a ${doublerShort(kind)}`] : []),
+    t.forma ? `${t.forma} Forma${t.umbraForma ? ` (${t.umbraForma} Umbra)` : ""}` : "No Forma",
+  ];
+}
+
+/** Names typed in the editor that the build leaves out, by slot, for the preview to mark (ModGrid.svelte). */
+export interface LeftOut {
+  /** By the grid's slot: a mod slot's number, "aura", "aura2", "stance" or "exilus". */
+  slots: Record<string, string>;
+  arcanes: string[];
+  helminth: string | null;
+}
+
+/** Each slot whose text isn't placed in the build. `m0` is the grid's slot 1. */
+export function leftOut(slots: readonly { key: string; role: EditorSlot["role"]; text: string; path: string | null }[], helminth: string | null): LeftOut {
+  const out: LeftOut = { slots: {}, arcanes: [], helminth };
+  for (const s of slots) {
+    const text = s.text.trim();
+    if (!text || s.path) continue;
+    if (s.role === "arcane") out.arcanes.push(text);
+    else out.slots[s.role === "mod" ? String(Number(s.key.slice(1)) + 1) : s.key] = text;
+  }
+  return out;
 }
 
 // ---------------------------------------------------------------- words
