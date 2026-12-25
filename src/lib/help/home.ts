@@ -215,8 +215,8 @@ const COLLECTION: Walkthrough = {
     {
       title: "Foundry and wishlist",
       lines: [
-        "What's building in your Foundry: the time left, or Ready.",
-        "Every part in hand: what you can build now, or what's still short to build it.",
+        "What's building in your Foundry: the time left, or Claim it.",
+        "Every part in hand or building: what to build now, claim first or still farm.",
         "Your wishlist: what you starred and still need; a relic you hold to crack now.",
         "Star a warframe or weapon in Foundry or Mastery to add it here.",
       ],

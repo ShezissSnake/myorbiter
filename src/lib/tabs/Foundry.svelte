@@ -8,9 +8,9 @@
   import Avail from "../ui/Avail.svelte";
   import type { Model } from "../core/model";
   import type { Settings } from "../backend";
-  import { collection, GROUPS, type CollectionItem, type Group } from "../core/collection";
+  import { collection, covered, GROUPS, type CollectionItem, type Group } from "../core/collection";
   import { details } from "../details.svelte";
-  import { foundryBuilds } from "../core/foundry";
+  import { foundryBuilds, foundryTag } from "../core/foundry";
   import { readyTag, type TagForm } from "../core/buildPlan";
   import { describe } from "../core/describe";
   import { until } from "../core/traders";
@@ -74,17 +74,17 @@
     q = "";
     show = "all";
   }
-  /** The share of its parts you hold or are building. */
+  /** The share of its parts you hold or have in the Foundry. */
   const have = (c: CollectionItem) => {
     const pieces = c.parts.filter((p) => !p.resource);
-    return pieces.length ? pieces.filter((p) => p.have >= p.required || p.building).length / pieces.length : 0;
+    return pieces.length ? pieces.filter(covered).length / pieces.length : 0;
   };
   const pieces = (c: CollectionItem) => c.parts.filter((p) => !p.resource).length;
   const columns: Column<CollectionItem>[] = [
     { key: "name", label: "Name", value: (c) => c.name, cell: nameCell, defaultDesc: false, width: "22rem" },
     { key: "type", label: "Type", value: (c) => c.type, muted: true, defaultDesc: false, minor: true, cell: kindCell },
     // Not mastered first, then what you own, then the most parts in hand.
-    { key: "close", label: "Closest to done", value: (c) => (pieces(c) ? `${pieces(c) - missing(c)}/${pieces(c)} parts` : null), sortValue: (c) => (c.mastered ? -1 : (c.owned ? 2 : 0) + have(c)), align: "right", muted: true, title: "Parts in hand or building. Sorted: not mastered first, then what you own, then the most parts in hand" },
+    { key: "close", label: "Closest to done", value: (c) => (pieces(c) ? `${pieces(c) - missing(c)}/${pieces(c)} parts` : null), sortValue: (c) => (c.mastered ? -1 : (c.owned ? 2 : 0) + have(c)), align: "right", muted: true, title: "Parts in hand or in the Foundry. Sorted: not mastered first, then what you own, then the most parts in hand" },
     { key: "points", label: "Mastery", value: (c) => c.points, sortValue: (c) => (c.mastered ? -1 : c.points), align: "right", cell: pointsCell, title: "The mastery points it gives. Sorted: not mastered first" },
     { key: "price", label: "Set price", value: (c) => (c.setPrice == null ? null : Math.round(c.setPrice)), align: "right", cell: priceCell, title: `Its set's price. ${DAILY_PRICE}` },
     { key: "mr", label: "MR", value: (c) => c.masteryReq || null, align: "right", muted: true, minor: true, title: "The Mastery Rank it needs" },
@@ -101,7 +101,8 @@
   // with the recipes not read yet (so no resource counted), are named apart.
   const canBuild = (c: CollectionItem) => c.buildable && !c.mastered;
   const buildable = $derived(all.filter((c) => canBuild(c) && readyTag(c).tier === "now").length);
-  const partsReady = $derived(all.filter((c) => canBuild(c) && readyTag(c).tier !== "now").length);
+  // One with a part still in the Foundry is neither: that part is claimed first.
+  const partsReady = $derived(all.filter((c) => canBuild(c) && !["now", "wait"].includes(readyTag(c).tier)).length);
   const groupLabel = $derived(GROUPS.find((g) => g.v === group)?.label ?? "");
 
   function toggleFav(u: string) {
@@ -132,17 +133,18 @@
   // What to do next in the category picked, by name: build, then level (the most mastery first).
   const nextLine = $derived.by(() => {
     const byPoints = (xs: CollectionItem[]) => [...xs].sort((a, b) => b.points - a.points || a.name.localeCompare(b.name)).map((c) => c.name);
-    const build = byPoints(inGroup.filter(canBuild));
+    const build = byPoints(inGroup.filter((c) => canBuild(c) && !c.waiting.length));
     const level = byPoints(inGroup.filter((c) => c.owned && !c.mastered && c.step !== "gild"));
     // Modular gear: a part in hand to put together, a build to gild.
     const assemble = byPoints(inGroup.filter((c) => c.step === "assemble"));
     const gild = byPoints(inGroup.filter((c) => c.step === "gild"));
+    const revive = byPoints(inGroup.filter((c) => c.step === "revive"));
     const said =
-      [build.length ? `build ${someNames(build)}` : "", assemble.length ? `assemble ${someNames(assemble)}` : "", gild.length ? `gild ${someNames(gild)}` : "", level.length ? `level ${someNames(level)}` : ""].filter(Boolean).join(" · ") ||
+      [build.length ? `build ${someNames(build)}` : "", assemble.length ? `assemble ${someNames(assemble)}` : "", revive.length ? `revive ${someNames(revive)}` : "", gild.length ? `gild ${someNames(gild)}` : "", level.length ? `level ${someNames(level)}` : ""].filter(Boolean).join(" · ") ||
       (inGroup.length && inGroup.every((c) => c.mastered) ? "every one mastered" : "nothing to build or level now. The cards show what each still needs");
     return group === "all" ? said[0].toUpperCase() + said.slice(1) : `${groupLabel}: ${said}`;
   });
-  const missing = (c: CollectionItem) => c.parts.filter((p) => !p.resource && p.have < p.required && !p.building).length;
+  const missing = (c: CollectionItem) => c.parts.filter((p) => !p.resource && !covered(p)).length;
 </script>
 
 {#snippet kindCell(c: CollectionItem)}<Kind kind={c.type} />{/snippet}
@@ -152,11 +154,11 @@
 {#snippet stateCell(c: CollectionItem, form: TagForm = "row")}
   {#if c.mastered}<span class="tag good">✓ Mastered</span>
   {:else if c.step === "level"}<span class="tag mastery" title={c.stepHow}>{c.stepTag}</span>
-  {:else if c.step}<span class="tag" class:ok={c.step !== "claim"} title={c.stepHow}>{c.stepTag}</span>
+  {:else if c.step && c.step !== "claim"}<span class="tag ok" title={c.stepHow}>{c.stepTag}</span>
   {:else if c.owned}<span class="tag mastery">Owned · level it</span>
-  {:else if c.building}<span class="tag">Building</span>
+  {:else if foundryTag(model, c, now)}{@const f = foundryTag(model, c, now)!}<span class="tag {f.tone}" title={f.title}>{f.label}</span>
   {:else if c.buildable}
-    {@const t = readyTag(c, form)}
+    {@const t = readyTag(c, form, undefined, now)}
     <span class="tag {t.tone}" title={t.title}>{t.label}</span>
   {:else if !why && c.parts.some((p) => !p.resource)}<span class="tag" title="Parts or blueprints you don't hold yet: open it for where each comes from">{missing(c)} part{missing(c) === 1 ? "" : "s"} missing</span>{/if}
   {#if c.resurgence}<Avail v="resurgence" />{:else if c.vaulted}<Avail v="vaulted" />{/if}
@@ -176,7 +178,7 @@
     spot={c.groups.length > 1 ? "chamber" : undefined}
   >
     <!-- Parts then resources in one row, wrapping together, so a resource sits beside the last part rather than under all of them. -->
-    {#if c.partBuilt}
+    {#if c.partBuilt || c.step === "revive"}
       <!-- A chamber or model already built: its blueprint is spent. What's next instead, and who does it. -->
       {#if c.stepBrief && !c.mastered}<p class="next" title={c.stepHow}>{c.stepBrief}</p>{/if}
     {:else}
@@ -197,7 +199,7 @@
 <!-- With no inventory read, no figures and no rings: they would count an empty collection as yours. -->
 {#snippet band()}
   <Stat label="Mastered" note={`Of all ${all.length.toLocaleString("en")}, every category`}><GameIcon name="mastery" size={30} /><Count value={mastered} /><span class="of">/{all.length}</span></Stat>
-  <Stat label="Owned, not mastered" tone="gold" note={toGild ? `Every category · ${toGild} to gild first, level the rest` : "Every category · level these"}><Count value={ownedOnly} /></Stat>
+  <Stat label="Owned, not mastered" tone="gold" note={toGild ? `Every category · ${toGild} to gild first${toGild < ownedOnly ? ", level the rest" : ""}` : "Every category · level these"}><Count value={ownedOnly} /></Stat>
   <Stat label="Can build now" note={partsReady ? `Every category · ${partsReady} more with every part, resources short or not checked` : "Every category · every part and resource in hand"}><Count value={buildable} /></Stat>
   <Stat label="Ready to claim" spot={builds.length ? null : "queue"} tone={readyToClaim ? "gold" : "dim"} note={builds.length ? `Of ${builds.length} in your foundry` : "Nothing building"}><Count value={readyToClaim} /></Stat>
 {/snippet}
@@ -216,7 +218,7 @@
           {#snippet inner()}
             <Thumb file={b.image} size={24} name={b.name} />
             <span class="qn">{b.name}</span>
-            <span class="qw">{b.ready ? "Ready" : until(new Date(b.readyAt).toISOString(), now)}</span>
+            <span class="qw">{b.ready ? "Claim it" : until(new Date(b.readyAt).toISOString(), now)}</span>
           {/snippet}
           <!-- A part opens the gear it's for; what has no details is a plain tag, not a dead button. -->
           {#if o}<button type="button" class="qb" title={o.parent ? `${b.name}: part of ${o.parent}. Click for ${o.parent}'s details` : `${b.name}: details`} onclick={() => details.open(o.u)}>{@render inner()}</button>
@@ -230,7 +232,7 @@
 
   {#snippet filters()}
     <input type="search" placeholder="Filter items…" bind:value={q} aria-label="Filter items by name or kind" title="Looks through every category, by name or kind (Kitgun, MOA, Zaw)" />
-    <Seg label="Show" bind:value={show} options={[{ v: "all", label: "All", title: "Everything in this group" }, { v: "todo", label: "Not mastered", title: "What you still have to master" }, { v: "owned", label: "Owned", title: "What you have built (mastered or not)" }, { v: "build", label: "Can build", title: "Every part in hand, or building now" }, ...(favs.size || show === "fav" ? [{ v: "fav" as const, label: `★ Wishlist ${favs.size}`, title: "What you starred, from every category (star a card to add it)" }] : [])]} />
+    <Seg label="Show" bind:value={show} options={[{ v: "all", label: "All", title: "Everything in this group" }, { v: "todo", label: "Not mastered", title: "What you still have to master" }, { v: "owned", label: "Owned", title: "What you have built (mastered or not)" }, { v: "build", label: "Can build", title: "Every part in hand or in the Foundry, or in the Foundry itself" }, ...(favs.size || show === "fav" ? [{ v: "fav" as const, label: `★ Wishlist ${favs.size}`, title: "What you starred, from every category (star a card to add it)" }] : [])]} />
     <HelpMark part="foundry.filters" />
   {/snippet}
 

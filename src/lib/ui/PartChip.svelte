@@ -3,13 +3,13 @@
   import type { PartState } from "../core/collection";
   import { info } from "../hover.svelte";
   // One thing an item is built from, as a round chip: gold ring when you have enough, a dashed ring
-  // while it's building, dark when you have none. The number is how many you hold; "1/2" when an
+  // while it's in the Foundry, dark when you have none. The number is how many you hold; "1/2" when an
   // item takes more than one and you're short.
   let { part, size = 34 }: { part: PartState; size?: number } = $props();
   const enough = $derived(part.have >= part.required);
   const some = $derived(part.have > 0 && !enough);
   const title = $derived(
-    `${part.name}: ${part.resource ? `${part.have.toLocaleString("en")} held, ${part.required} needed` : `${part.have} of ${part.required}`}${part.building ? " · building now" : ""}${part.price != null ? ` · ${Math.round(part.price)}p` : ""}`,
+    `${part.name}: ${part.resource ? `${part.have.toLocaleString("en")} held, ${part.required} needed` : `${part.have} of ${part.required}`}${part.building ? ` · ${part.building} in your Foundry` : ""}${part.price != null ? ` · ${Math.round(part.price)}p` : ""}`,
   );
   let failed = $state(false);
   $effect(() => {

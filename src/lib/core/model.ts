@@ -200,6 +200,11 @@ export interface Model {
   building(unique: string): number;
   /** How many of this recipe are building in the foundry right now. */
   inFoundry(recipe: string): number;
+  /**
+   * When the builds of an item (by its path) or of a recipe are done, soonest first, as TennoScope
+   * read them; empty when it gave no times. Fewer than building()/inFoundry() say: some weren't read.
+   */
+  finishTimes(path: string): number[];
   isMastered(unique: string): boolean;
   inResurgence(unique: string): boolean;
   live: Live;
@@ -685,7 +690,7 @@ function relicGroupsOf(rel: RelicPart, resurgence: object | null, inResurgence: 
   return out;
 }
 
-export function buildModel(bundle: Bundle, live: Live = { fissures: null, resurgence: null, resurgenceExpiry: null }, foundry: Record<string, number> | null = null, relicMarket: RelicMarket | null = null, imprints: ImprintRaw[] | null = null, recipes: RecipeData | null = null, gear: GearCopy[] | null = null, consumedSuits: string[] | null = null, marketNames: ReadonlyMap<string, MarketName> | null = null, savedBuilds: readonly SavedBuild[] = []): Model {
+export function buildModel(bundle: Bundle, live: Live = { fissures: null, resurgence: null, resurgenceExpiry: null }, foundry: Record<string, number> | null = null, relicMarket: RelicMarket | null = null, imprints: ImprintRaw[] | null = null, recipes: RecipeData | null = null, gear: GearCopy[] | null = null, consumedSuits: string[] | null = null, marketNames: ReadonlyMap<string, MarketName> | null = null, savedBuilds: readonly SavedBuild[] = [], foundryReady: readonly [string, number][] | null = null): Model {
   // A row without a path, or still without a name once the known ones are filled in (a damaged
   // read), is left out rather than breaking every page.
   const whole = (ok: (r: InventoryRow) => boolean) => (b: Bundle): Bundle => (b.inventory.every(ok) ? b : { ...b, inventory: b.inventory.filter(ok) });
@@ -808,6 +813,15 @@ export function buildModel(bundle: Bundle, live: Live = { fissures: null, resurg
     }
     const part = partByComponentUnique.get(recipe) ?? partByComponentUnique.get(recipe.replace(/Blueprint$/, "Component"));
     if (part) craftingPartQty.set(part, (craftingPartQty.get(part) ?? 0) + count);
+  }
+
+  // When each is done, under its recipe and under the item it builds.
+  const finish = new Map<string, number[]>();
+  for (const [path, at] of foundryReady ?? []) {
+    if (typeof path !== "string" || !Number.isFinite(at)) continue;
+    const recipe = baseId(path);
+    const parent = mainBlueprint.get(recipe) ?? partOfBlueprint(recipe);
+    for (const k of parent ? [recipe, parent] : [recipe]) finish.set(k, [...(finish.get(k) ?? []), at].sort((a, b) => a - b));
   }
 
   // Relics, grouped by "Era Code", and each reward's relics: kept with the relic list while Varzia's
@@ -962,6 +976,7 @@ export function buildModel(bundle: Bundle, live: Live = { fissures: null, resurg
     building: (unique) => building.get(unique) ?? 0,
     partHave: (name) => (ownedPartQty.get(name) ?? 0) + (builtPartQty.get(name) ?? 0) + (craftingPartQty.get(name) ?? 0),
     inFoundry: (recipe) => foundryRecipes.get(baseId(recipe)) ?? 0,
+    finishTimes: (path) => finish.get(baseId(path)) ?? [],
     isMastered: (u) => mastered.has(u),
     inResurgence,
     live,

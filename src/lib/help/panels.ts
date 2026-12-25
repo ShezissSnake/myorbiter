@@ -84,7 +84,7 @@ const WATCHING: Walkthrough = {
       title: "The open worlds, your Foundry",
       lines: [
         "Clocks: each open world's state now, day or night, warm or cold, and time left.",
-        "Foundry: what's building and when it's ready, up to six, with the mastery each gives.",
+        "Foundry: what's building, then Claim it, up to six, with the mastery each gives.",
       ],
       shot: {
         open: "relics",
@@ -154,7 +154,7 @@ const ITEM_SHEET: Walkthrough = {
     {
       title: "One item, everything about it",
       lines: [
-        "Where it stands: Mastered, Owned, not mastered, Building, Can build now, Vaulted.",
+        "Where it stands: Mastered, Owned, not mastered, Building, Built, Can build now.",
         "Sell, when you hold a whole set, opens the sell form for it.",
         "Add to wishlist puts it on Wishlist, with ★ on Foundry.",
         "Builds opens it on Builds; Wiki and warframe.market open its pages in your browser.",
@@ -212,10 +212,10 @@ const ITEM_SHEET: Walkthrough = {
     {
       title: "What it's built from",
       lines: [
-        "Each part: In hand, Missing, Building now; a resource, how many held and needed.",
+        "Each part: In hand, Blueprint in hand, Building now, Built: claim it, or Missing.",
         "Where it drops: up to four relics, any Varzia sells first, then yours.",
         "Its daily price in platinum, and its ducats.",
-        "What building it takes now: parts still to get, and each resource held against needed.",
+        "What building it takes now: parts to get or claim, and each resource held against needed.",
       ],
       shot: {
         open: "home",
