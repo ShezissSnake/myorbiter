@@ -476,11 +476,14 @@
     });
   }
   // At a start whose saved settings couldn't be read, Reprice asks first: the lowest prices and the
-  // listings left alone aren't known. Read again at each press, Try again's included.
+  // listings left alone aren't known. Read again at each press, Try again's included. With no new
+  // price to send (Try again, when only a listing whose order book couldn't be read is left), there is
+  // nothing to ask about: the books are read again, and nothing is sent.
   let askReprice = $state(false);
   function pressReprice() {
-    if (settingsNotRead()) askReprice = true;
-    else repriceNow();
+    if (!settingsNotRead()) repriceNow();
+    else if (pending) askReprice = true;
+    else checkPrices();
   }
   // Nothing left to reprice: the question goes, and doesn't come back by itself.
   $effect(() => {

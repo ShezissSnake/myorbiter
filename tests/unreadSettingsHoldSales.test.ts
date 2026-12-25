@@ -264,7 +264,7 @@ test("Apply automatically's words while it is held and switched off don't read a
 
 test("Orders asks before Reprice sends, Try again included", () => {
   const orders = readFileSync("src/lib/tabs/Orders.svelte", "utf8");
-  assert.match(orders, /function pressReprice\(\) \{\s*if \(settingsNotRead\(\)\) askReprice = true;\s*else repriceNow\(\);\s*\}/);
+  assert.match(orders, /function pressReprice\(\) \{\s*if \(!settingsNotRead\(\)\) repriceNow\(\);\s*else if \(pending\) askReprice = true;\s*else checkPrices\(\);\s*\}/);
   assert.match(orders, /disabled=\{!!mkt\.busy \|\| !pending\} onclick=\{pressReprice\}/);
   const now = /function repriceNow\(goAhead = false\) \{[\s\S]*?\n  \}/.exec(orders)?.[0] ?? "";
   assert.match(now, /mkt\.reprice\(model, settings, true, false, goAhead\)/);
@@ -307,7 +307,7 @@ test("while prices are held, Settings and the setup don't say they are sent", ()
   const held = /const held = \$derived\.by\(\(\) => \(void settings, settingsNotRead\(\)\)\);/;
   const sheet = readFileSync("src/lib/SettingsSheet.svelte", "utf8");
   assert.match(sheet, held);
-  assert.match(sheet, /\(Apply automatically\)">\s*Off unless you turn it on\. \{#if held\}\{heldPricesWords\(held\)\}\.\{:else\}While [\s\S]*?\{GREY_AREA\}\.\{\/if\}\s*<\/Switch>/);
+  assert.match(sheet, /\(Apply automatically\)">\s*Off unless you turn it on\. \{#if held\}\{heldPricesWords\(held, settings\.market\.auto\)\}\.\{:else\}While [\s\S]*?\{GREY_AREA\}\.\{\/if\}\s*<\/Switch>/);
   const setup = readFileSync("src/lib/SetupWizard.svelte", "utf8");
   assert.match(setup, held);
   assert.match(setup, /name="setup\.auto-reprice" title=\{held \? heldPricesWords\(held, settings\.market\.auto\) : autoApplyLine\(console\)\}[^\n]*>\{#if held\}Off unless you turn it on\. \{heldPricesWords\(held, settings\.market\.auto\)\}\.\{:else\}\{autoApplyShort\(console\)\}\{\/if\}<\/Switch>/);
