@@ -2100,7 +2100,8 @@
               continue;
             }
             const why = r === "changed" ? changedWhy(meta, last, item.name) : "your auctions couldn't be read again just before closing";
-            settings.market.rivenSold = setRivenSold(settings.market.rivenSold, base, "failed", why);
+            // No close was sent, so none failed.
+            settings.market.rivenSold = setRivenSold(settings.market.rivenSold, base, "told", why);
             logLine("warn", "rivens", rivenLog(key, `its auction ${id} not closed, nothing sent (${why}).`));
             tell("sold", `${item.name}: sold in game, still up on warframe.market`, rivenLeftUp(t.partner, why, [last], item.rank), "market");
           } catch (e) {

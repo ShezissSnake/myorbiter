@@ -2,7 +2,8 @@
   // Rivens sold in a trade in game whose auction is still up on warframe.market and that MyOrbiter
   // didn't close (core/rivenSold.ts): named with their auction, one click to close it, or put
   // away. Shown on Orders and Rivens while the auction is open in the last read of your auctions;
-  // once it is closed, wherever, or put away, it isn't shown again.
+  // once it is closed, wherever, or put away, it isn't shown again. When several fitted and one is
+  // gone, the sale counts as settled: the others aren't offered for closing, and it says why.
   import { logLine } from "../backend";
   import { rivens } from "../rivenStore.svelte";
   import { rankInDoubt, rivenSoldShown, setRivenSold, stillToClose, type RivenSold } from "../core/rivenSold";
@@ -50,18 +51,23 @@
 
 {#if shown.length}
   <ul class="sold" aria-label="Rivens sold in game, still up on warframe.market">
-    {#each shown as { sold: r, auctions } (idOf(r))}
+    {#each shown as { sold: r, auctions, gone } (idOf(r))}
       {@const doubt = inDoubt(r, auctions)}
       <li>
         <p>
-          <b>{r.riven}</b>{r.rank != null && (r.rank > 0 || doubt) ? ` (rank ${r.rank})` : doubt ? " (rank not logged)" : ""}: sold in game{r.partner ? ` to ${r.partner}` : ""}, {auctions.length > 1 ? `${auctions.length} of your auctions fit it` : doubt ? `an auction of that name is still up (${price(auctions[0])}, ${auctions[0].rank == null ? "rank not given" : `rank ${auctions[0].rank}`})` : `its auction is still up (${price(auctions[0])})`}.
-          <span class="dim small">{r.state === "failed" ? `Closing it failed: ${r.why ?? "no answer"}.` : `Not closed by MyOrbiter: ${r.why ?? "it wasn't sure"}.`}</span>
-          {#if doubt}Check first which riven it is for.{/if}
+          {#if gone}
+            <b>{r.riven}</b>{r.rank ? ` (rank ${r.rank})` : ""}: sold in game{r.partner ? ` to ${r.partner}` : ""}. {gone} of the {r.auctions.length} auctions that fit it {gone > 1 ? "are" : "is"} gone, so MyOrbiter counts this sale as settled.
+            <span class="dim small">{auctions.length > 1 ? "Those still up may be for rivens you still have, so closing them isn't offered here. If one is" : "The one still up may be for a riven you still have, so closing it isn't offered here. If it is"} for the riven you sold, take it down {where}.</span>
+          {:else}
+            <b>{r.riven}</b>{r.rank != null && (r.rank > 0 || doubt) ? ` (rank ${r.rank})` : doubt ? " (rank not logged)" : ""}: sold in game{r.partner ? ` to ${r.partner}` : ""}, {auctions.length > 1 ? `${auctions.length} of your auctions fit it` : doubt ? `an auction of that name is still up (${price(auctions[0])}, ${auctions[0].rank == null ? "rank not given" : `rank ${auctions[0].rank}`})` : `its auction is still up (${price(auctions[0])})`}.
+            <span class="dim small">{r.state === "failed" ? `Closing it failed: ${r.why ?? "no answer"}.` : `Not closed by MyOrbiter: ${r.why ?? "it wasn't sure"}.`}</span>
+            {#if doubt}Check first which riven it is for.{/if}
+          {/if}
         </p>
         <span class="acts">
-          {#if auctions.length === 1}
+          {#if !gone && auctions.length === 1}
             <ProgressButton tone="danger" label="Close auction" working="Closing…" state={busy === idOf(r) ? "working" : "idle"} disabled={!rivens.meta || (busy != null && busy !== idOf(r))} title={`Close this auction on warframe.market (it stays among your profile's closed auctions). Your auctions are read first; nothing is sent if it's gone or no longer ${doubt ? "a riven of this name. Its rank isn't checked" : "this riven"}.`} onclick={() => closeIt(r, auctions[0])} />
-          {:else}
+          {:else if !gone}
             <span class="dim small">Take down the right one {where}.</span>
           {/if}
           <button type="button" disabled={busy === idOf(r)} title="Leave the auction up and stop showing this" onclick={() => (list = setRivenSold(list, r, "kept"))}>Keep it up</button>
