@@ -1371,11 +1371,13 @@ class MarketStore {
       // Left as they are, but not at the market price: said, or "matches" would be untrue of them.
       const leftAlone = this.orders.flatMap((o) => (o.visible && !isPaused(s.paused, o) ? (this.planFor(m, s, o) ?? []) : [])).filter((p) => (p.crack || p.heldByGuess) && !p.change);
       const unpriced = leftAlone.filter((p) => p.crack && p.crack.sells == null).length;
-      const guessed = leftAlone.filter((p) => p.heldByGuess || (p.crack?.sells != null && crackDepends(p.crack.guess, p.crack.sells))).length;
-      const opened = leftAlone.length - unpriced - guessed;
+      const guessed = leftAlone.filter((p) => p.crack?.sells != null && crackDepends(p.crack.guess, p.crack.sells)).length;
+      // Sells for more than either crack value: nothing to open, only a raise left out.
+      const unraised = leftAlone.filter((p) => p.heldByGuess).length;
+      const opened = leftAlone.length - unpriced - guessed - unraised;
       const relics = (n: number, what: string) => `${n} relic listing${n === 1 ? " is" : "s are"} ${what} at ${n === 1 ? "its price" : "their prices"}`;
-      const leftWords = [opened ? relics(opened, "worth no less opened, and kept") : null, guessed ? `${relics(guessed, "kept")}: whether ${guessed === 1 ? "it is" : "they are"} better opened rests on a guess` : null, unpriced ? `${relics(unpriced, "kept")}: what ${unpriced === 1 ? "it sells" : "they sell"} for isn't known` : null].filter((x) => x != null).join("; ");
-      if (opened + guessed) summary.opened = opened + guessed;
+      const leftWords = [opened ? relics(opened, "worth no less opened, and kept") : null, guessed ? `${relics(guessed, "kept")}: whether ${guessed === 1 ? "it is" : "they are"} better opened rests on a guess` : null, unraised ? `${relics(unraised, "kept")}: only a reward's guessed price would raise ${unraised === 1 ? "it" : "them"}` : null, unpriced ? `${relics(unpriced, "kept")}: what ${unpriced === 1 ? "it sells" : "they sell"} for isn't known` : null].filter((x) => x != null).join("; ");
+      if (opened + guessed + unraised) summary.opened = opened + guessed + unraised;
       if (unpriced) summary.unpriced = unpriced;
       if (apply && !changed && !failed && !skipped && !deferred && !held && !moved && !unseen && !cooling) this.note(leftWords ? `Prices checked: nothing to change; ${leftWords}` : "Prices checked: everything already matches", "info");
       summary.changed = changed;
@@ -3253,7 +3255,7 @@ export interface PassSummary {
   failed: number;
   /** After a check: listings off the market price (Reprice would change them). */
   off: number;
-  /** Relics left at their price: worth more opened than they sell for (Plan.crack), or maybe, by a reward's guessed price. */
+  /** Relics left at their price: worth more opened than they sell for (Plan.crack), or maybe, by a reward's guessed price, or only that price would raise them (GuessedPlan.heldByGuess). */
   opened?: number;
   /** Relics left at their price because nothing is known of what they sell for (Plan.crack with no `sells`). */
   unpriced?: number;

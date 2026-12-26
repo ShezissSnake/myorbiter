@@ -121,7 +121,7 @@ test("the same relic already listed: Reprice leaves its price, and Orders and th
     assert.deepEqual(h.sent, [], `listed at ${price}p`);
     const p = mkt.planFor(m, s, h.mine[0])!;
     assert.deepEqual([p.target, p.change, p.reason], [price, false, "crack"]);
-    assert.equal(words.crackFigures(p.crack!, 1), `Worth about 8p opened, sells for about 20p. Which is better depends on what ${RARE} really sells for. If at what sellers ask, it's worth about 45p opened`);
+    assert.equal(words.crackFigures(p.crack!, 1), `Worth about 8p opened, sells for about 20p. Which is better depends on what ${RARE} really sells for. If for little, the relic is better listed than opened. If at what sellers ask, it's worth about 45p opened`);
     const u = unchangedWhy(p, price);
     assert.deepEqual([u.word, u.known], ["depends on a guess", false]);
     assert.match(u.title, new RegExp(`depends on what ${RARE} really sells for`));
@@ -172,6 +172,9 @@ test("a guess never lifts a price; what else moves one still does", async () => 
   assert.deepEqual(h.sent, [["a", 46]], "the part sold: over its 45p crack value");
   await pass(split(o), s, 30, book);
   assert.deepEqual(h.sent, [], logText());
+  // It sells for more than either crack value, so the log says nothing of opening it.
+  const kept = "Prices checked: nothing to change; 1 relic listing is kept at its price: only a reward's guessed price would raise it";
+  assert.deepEqual(mkt.log.slice(0, 2).map((l) => l.text), [kept, kept], "Check prices and Reprice");
   const p = mkt.planFor(split(o), s, h.mine[0])!;
   assert.deepEqual([p.target, p.change, p.heldByGuess, unchangedWhy(p, 30).word], [30, false, true, "depends on a guess"]);
   assert.ok(p.floor <= 30, `the form names no floor over it: ${p.floor}`);

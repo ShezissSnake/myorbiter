@@ -20,12 +20,12 @@ export const bothWorths = (guess: CrackGuess, asked: number) => `about ${plat(gu
 
 /**
  * "Worth about 150p opened in a radshare, sells for about 20p". `squad`: how many share the crack
- * (1 solo). Followed by crackAdvice, so a value resting on a guess ends with what the advice goes by.
+ * (1 solo). Followed by crackAdvice, so a value resting on a guess ends with what the advice goes by, after when it doesn't hold.
  */
 export function crackFigures(c: GuessedCrack, squad: number): string {
   const sells = c.sells == null ? "what it sells for isn't known" : `${c.asked ? "sellers ask" : "sells for"} about ${plat(c.sells)}`;
   const figures = `Worth about ${plat(c.guess?.worth ?? c.worth)} opened${squad > 1 ? " in a radshare" : ""}, ${sells}`;
-  return crackDepends(c.guess, c.sells) ? `${figures}. Which is better ${dependsWords(c.guess)}. If at what sellers ask, it's worth about ${plat(c.worth)} opened` : figures;
+  return crackDepends(c.guess, c.sells) ? `${figures}. Which is better ${dependsWords(c.guess)}. If for little, the relic is better listed than opened. If at what sellers ask, it's worth about ${plat(c.worth)} opened` : figures;
 }
 
 /** What to do about it: `listed` for a listing already up, which can come down. */

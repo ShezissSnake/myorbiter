@@ -117,7 +117,7 @@ test("a relic better opened only at a price nobody paid says what that depends o
   const guess = (counts: string) => `One reward's price is a guess: sellers ask 436.2p for Example Prime Systems Blueprint, but none or too few sold that day, so it counts ${counts}. Take it down`;
   assert.equal(
     drawn(20, "radiant", 4, 20, { asked: true }),
-    `depends on a guess Worth about 0p opened in a radshare, sells for about 20p. Which is better depends on what Example Prime Systems Blueprint really sells for. If at what sellers ask, it's worth about 150p opened: open it, or take it down. ${guess("for nothing")}`,
+    `depends on a guess Worth about 0p opened in a radshare, sells for about 20p. Which is better depends on what Example Prime Systems Blueprint really sells for. If for little, the relic is better listed than opened. If at what sellers ask, it's worth about 150p opened: open it, or take it down. ${guess("for nothing")}`,
   );
   // Its 45 ducats at 2p each: 90p, 31p opened in a radshare, over the 20p it sells for either way.
   assert.equal(drawn(20, "radiant", 4, 20, { asked: true, rate: 2 }), `better opened Worth about 31p opened in a radshare, sells for about 20p: open it, or take it down. ${guess("at its ducats, 90p at your rate")}`);
