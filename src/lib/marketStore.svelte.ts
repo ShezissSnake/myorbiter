@@ -166,6 +166,15 @@ class MarketStore {
   private salesMarked = new Map<string, number>();
   /** The listing form's change to a listing that got no answer, by listing, until a read settles it (addToListing). */
   private lostAdds = new Map<string, { before: ListingSeen; sent: ListingChange; adding: number; typed: number | null; sales: number }>();
+  /**
+   * A change sent from a listing's row on Orders (update) that may be up though the listings held
+   * don't show it: its answer was lost, or the read after it failed or was dropped. `after`: the
+   * reads started by then; `answered`: warframe.market took it. Until a read started later is kept,
+   * nothing more is sent from the row (listingNow).
+   */
+  private unsettled = new Map<string, { before: ListingSeen; sent: ListingChange; sales: number; after: number; answered: boolean }>();
+  /** Which read (readsStarted) the listings held are from. */
+  private heldRead = 0;
   /** Listings (by order id) with a change of their shown state on its way to warframe.market: a second change waits for its answer. */
   private shownBusy = new Map<string, Promise<void>>();
   /** Listings that left Hide under a price's memory on a read (changed, sold out, removed, shown), told at its next show-again press. */
@@ -657,6 +666,7 @@ class MarketStore {
     if (!sameJson(this.buys, buy)) this.buys = buy;
     this.otherOrders = all.length - this.orders.length;
     this.ordersAt = Date.now();
+    this.heldRead = n;
     this.ordersTurn = platformTurn;
     if (this.ordersOld) {
       this.ordersOld = false;
@@ -2104,6 +2114,42 @@ class MarketStore {
   }
 
   /**
+   * The listing of a row on Orders as it is now, for a change about to be sent from it, Try again
+   * included; `now` is undefined once it is gone. After a change that may have gone through
+   * (`unsettled`) the listings are read first, unless a later read is in; false (and the error
+   * says so) when they couldn't be. `lost`: what became of that change (core/listingAdd.ts ›
+   * changeWent), null when there was none.
+   */
+  async listingNow(o: MyOrder): Promise<{ now: MyOrder | undefined; lost: "went" | "not" | "unclear" | null } | false> {
+    const held = () => this.orders.find((x) => x.id === o.id);
+    const last = this.unsettled.get(o.id);
+    // (Not on another platform, or while it changes: `update` says why nothing is sent.)
+    if (!last || this.orderBlock(o)) return { now: held(), lost: null };
+    if (this.heldRead <= last.after) {
+      const read = await this.guard("Saving", async () => {
+        const kept = await this.readKept().catch((e) => {
+          if (isAuthError(e)) throw e;
+          throw new Error(`Nothing sent: the last change may have gone through, and your listings couldn't be read (${clean(e)}). Try again in a minute`);
+        });
+        if (!kept) throw new Error("Nothing sent: your listings kept changing while they were read (sales being marked). Try again in a minute");
+      });
+      if (!read) return false;
+    }
+    this.unsettled.delete(o.id);
+    const now = held();
+    const went = changeWent(last.before, last.sent, now, (this.salesMarked.get(o.id) ?? 0) !== last.sales);
+    // As it was before the change: changed again since when warframe.market took it, and not told
+    // apart from that when the listing came with no date of its last change.
+    return { now, lost: went === "not" && (last.answered || !last.before.updatedAt || !now?.updatedAt) ? "unclear" : went };
+  }
+
+  /** A quantity typed on a row whose listing was read since a change that may have gone through: it answers what that read shows. */
+  quantityTyped(id: string) {
+    const last = this.unsettled.get(id);
+    if (last && this.heldRead > last.after) this.unsettled.delete(id);
+  }
+
+  /**
    * True when warframe.market took the change. At a start whose saved settings couldn't be read, a new
    * price, more copies or a listing shown again isn't sent unless `goAhead`: the player was told so and
    * went ahead (unreadListingWords). Hiding one, or listing fewer, goes as ever.
@@ -2148,9 +2194,16 @@ class MarketStore {
       if (change.platinum != null && this.passOut.has(o.id)) await this.passAnswered(o.id);
       const moved = this.orderBlock(o, turn);
       if (moved) throw new Error(moved);
+      const sales = this.salesMarked.get(o.id) ?? 0;
+      const unsettled = (answered: boolean) => {
+        const { quantity, platinum } = change;
+        this.unsettled.set(o.id, { before: { quantity: o.quantity, platinum: o.platinum, updatedAt: o.updatedAt }, sent: { quantity, platinum }, sales, after: this.readsStarted, answered });
+      };
       try {
         await market.update(o.id, change, this.ordersOn);
+        unsettled(true);
       } catch (e) {
+        if (soldFailure(clean(e)) === "unclear") unsettled(false);
         // No answer in time: the price may be up. Approved if the next read shows it.
         if (change.platinum != null && change.platinum !== o.platinum && soldFailure(clean(e)) === "unclear") this.noAnswer(o.id, change.platinum, whose);
         throw e;
@@ -2164,7 +2217,7 @@ class MarketStore {
       if (change.platinum != null) this.approve(o, change.platinum, this.rules, whose);
       if (change.platinum != null && change.platinum !== o.platinum) this.noteChange(o);
       if (why) this.audit(`Orders, ${o.id} changed`, why);
-      await this.refresh();
+      if (await this.refresh()) this.unsettled.delete(o.id);
     });
   }
 
