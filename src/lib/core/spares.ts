@@ -908,9 +908,10 @@ export interface ValueTotals {
  * one month of sales, and each row gets its share of the item's figure by platinum, so the rows add
  * up to the totals. Built gear has no price here: it can't be traded. Items warframe.market reports
  * no sales for count toward market but not toward easy or spare; relics, whose sales it never
- * reports, count about one a day.
+ * reports, count about one a day. A row `held` says yes to (your Mastery Rank can't trade it yet)
+ * counts nothing toward spare; market and easy count it as any other.
  */
-export function inventoryValue(rows: InventoryItem[], ledger: Map<string, SpareRow>): ValueTotals & { rows: Map<string, RowValue> } {
+export function inventoryValue(rows: InventoryItem[], ledger: Map<string, SpareRow>, held: (r: InventoryItem) => boolean = () => false): ValueTotals & { rows: Map<string, RowValue> } {
   type Member = { key: string; market: number; spare: number };
   const items = new Map<string, { pace: number | null; copies: number; plat: number; spareCopies: number; sparePlat: number; members: Member[] }>();
   for (const r of rows) {
@@ -923,7 +924,7 @@ export function inventoryValue(rows: InventoryItem[], ledger: Map<string, SpareR
     g.pace ??= pace;
     g.copies += r.quantity;
     g.plat += price * r.quantity;
-    const each = s ? (s.spareEach ?? s.price) : null;
+    const each = s && !held(r) ? (s.spareEach ?? s.price) : null;
     const spare = s && s.spare > 0 && each != null ? each * s.spare : 0;
     if (s && s.spare > 0 && each != null) {
       g.spareCopies += s.spare;

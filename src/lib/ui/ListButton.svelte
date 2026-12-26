@@ -38,7 +38,9 @@
   const key = (e: KeyboardEvent) => (e.key === "Enter" || e.key === " ") && e.stopPropagation();
   // "Sell R5", "Sell set": what the plain icon can't say goes beside it.
   const extra = $derived(label.replace(/^(List|Sell)\s*/i, "") || (labelled ? (listed ? "Listed" : "Sell") : ""));
-  const tip = $derived(why ?? (listed ? `Listed: ${listed.quantity} at ${listed.platinum}p${listed.visible ? "" : ", hidden from buyers"}. Click to add more or change the price.` : `${label} on warframe.market: ${req.quantity ?? ""} ${name}`.replace(/\s+/g, " ")) + (hint && !why ? `. ${hint}` : ""));
+  const up = $derived(listed ? `Listed: ${listed.quantity} at ${listed.platinum}p${listed.visible ? "" : ", hidden from buyers"}. ` : "");
+  // Off, it still says what is up: the reason is why no more can go up, the listing stays.
+  const tip = $derived(why ? up + why : (listed ? `${up}Click to add more or change the price.` : `${label} on warframe.market: ${req.quantity ?? ""} ${name}`.replace(/\s+/g, " ")) + (hint ? `. ${hint}` : ""));
 </script>
 
 <button
