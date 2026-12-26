@@ -278,6 +278,31 @@ test("the page says nothing or everything of Sell spares only when its own targe
   assert.match(home, /\{card\.keptListed \? "of Worth selling not counted here" : "kept back by Sell spares"\}/);
 });
 
+test("what is under the minimum may still be listed from half of it up, and the note under the card says so", () => {
+  // Plain Mod's daily price is 20p: under a minimum of 25p or 41p, and under half of the second only.
+  const m = holding(PLAIN);
+  const at = (minPrice: number) => card(undefined, { model: m, minPrice });
+  for (const minPrice of [25, 40, 41]) assert.deepEqual(at(minPrice).under.map((x) => x.name), ["Plain Mod"], `${minPrice}p`);
+  assert.deepEqual(planned(at(25), m, 25, 26), [["Plain Mod", 0, 4, 26]]);
+  assert.deepEqual(planned(at(40), m, 40, 40), [["Plain Mod", 0, 4, 40]]);
+  // Sellers who don't ask enough: not listed, so the note promises nothing.
+  assert.deepEqual(planned(at(25), m, 25, 24), []);
+  assert.deepEqual(planned(at(41), m, 41, 60), []);
+  // A mod's copies are one line here, at their average; the plan weighs each rank by itself. 17p on
+  // average is under half of 50p, and the maxed copies' own 40p isn't.
+  const dear = holding(inv("/M/Dear", "Dear Mod", "mod", 3, { rank: 10 }), inv("/M/Dear", "Dear Mod", "mod", 10));
+  const mixed = card(undefined, { model: dear, minPrice: 50 });
+  assert.deepEqual(mixed.under.map((x) => [x.name, x.each! < 25]), [["Dear Mod", true]]);
+  assert.deepEqual(planned(mixed, dear, 50, 55), [["Dear Mod", 10, 2, 55]]);
+
+  const home = readFileSync(new URL("../src/lib/tabs/Home.svelte", import.meta.url), "utf8");
+  const note = home.match(/\{#if underMin >= 1\}<p class="dim small note" title="([^"]*)">/)?.[1] ?? "";
+  assert.match(note, /priced under your minimum \(Sell spares\)/);
+  assert.doesNotMatch(note, /not listed/);
+  assert.match(note, /not in the figure above\./);
+  assert.match(note, /Sell spares puts up nothing new whose own daily price, at its rank, is under half your minimum\. The rest it may still list: sellers in game may ask enough\./);
+});
+
 test("whatever is chosen, never more than Worth selling: copies, platinum each, platinum in all", () => {
   const some: ((r: SparesRules) => void)[] = [
     () => {},
