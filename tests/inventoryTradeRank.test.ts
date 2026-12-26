@@ -108,10 +108,12 @@ test("Spare value, Spare copies and Sell daily leave out what the rank can't tra
   assert.equal(await inventory(null), at11, "no rank read holds nothing back");
 });
 
-test("a held row's own share is gone too, and its spare count says why", async () => {
+test("a held row says why its spares aren't counted, and nothing says they are", async () => {
   const at7 = await inventory(7);
   assert.match(at7, /Not counted in Spare value yet: trading rivens needs Mastery Rank 8, and yours is 7/);
   assert.match(at7, /Not counted in Spare value yet: trading Legendary arcanes needs Mastery Rank 11, and yours is 7/);
+  assert.doesNotMatch(at7, /of a maxed one \(160p\) in Spare value/, "not said of the unranked ones held");
+  assert.match(await inventory(11), /count as 1\/21 of a maxed one \(160p\) in Spare value/, "said once they count");
   // With nothing else spare, the showcase doesn't say nothing is.
   const only = await inventory(7, modelOf([rivens]));
   assert.match(only, /No spares to trade yet: your dearest/);

@@ -159,7 +159,8 @@
     const s = spareOf(r);
     if (!s) return "Nothing to spare";
     const short = s.spare > 0 ? rankShort(r) : null;
-    return short ? `${s.why ? `${s.why}. ` : ""}Not counted in Spare value yet: ${short}` : s.why;
+    const kept = s.keptWhy ?? s.why;
+    return short ? `${kept ? `${kept}. ` : ""}Not counted in Spare value yet: ${short}` : s.why;
   };
 
   const KINDS: { v: "all" | InventoryKind; label: string }[] = [
