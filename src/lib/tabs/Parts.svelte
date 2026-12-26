@@ -257,7 +257,7 @@
   </PageHead>
 
 
-  <p class="dim small floor">Worth selling counts a trade of {advice.minPlat}p or more (set under Your rates on Prime parts). Sell spares lists only what is at or over its own minimum, Never under: if that is higher, a part in between is counted here and not listed there; if it is lower, nothing is left out that way.</p>
+  <p class="dim small floor">Worth selling counts a trade of {advice.minPlat}p or more (set under Your rates on Prime parts). Sell spares goes by its minimum price per copy (Never under, or the kind's own): a part whose daily price is under it can be counted here and still be listed there, as sellers in game may ask enough. It puts up nothing new whose own daily price is under half that minimum.</p>
   <!-- The filter box, what each part is best as, spares: what most visits need. The rest folds. -->
   {#snippet filters()}
     <input type="search" aria-label="Filter prime parts by name" title="Shows only what matches what you type" placeholder="Filter parts…" bind:value={query} />

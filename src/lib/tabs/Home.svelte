@@ -687,7 +687,7 @@
             </li>
           {/each}
         </ul>
-        {#if underMin >= 1}<p class="dim small note" title="Spares in the kinds you ticked that are worth a trade but priced under your minimum (Sell spares): counted in Worth selling on their pages, but not in the figure above. Sell spares puts up nothing new whose own daily price, at its rank, is under half your minimum. The rest it may still list: sellers in game may ask enough. {underSplit}">+<P v={underMin} /> under your {under.some((t) => t.own) ? "minimums" : `${settings.market.minPrice}p minimum`}</p>{/if}
+        {#if underMin >= 1}<p class="dim small note" title="Spares in the kinds you ticked that are worth a trade but priced under your minimum (Sell spares): not in the figure above. Worth selling, on their pages, counts only the prime parts, mods and arcanes among them. Sell spares puts up nothing new whose own daily price, at its rank, is under half your minimum. The rest it may still list: sellers in game may ask enough. {underSplit}">+<P v={underMin} /> under your {under.some((t) => t.own) ? "minimums" : `${settings.market.minPrice}p minimum`}</p>{/if}
         {@render keptNote()}
         {#if !console && !listsKind("part")}<p class="dim small note">Loose prime parts aren't sold on Sell spares: <button class="link" onclick={() => go("parts?best=Sell")}>Prime parts</button> has them.</p>{/if}
       {/if}
