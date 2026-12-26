@@ -1267,7 +1267,7 @@ export interface RelicRow {
   relicPrice: number | null;
   rewards: RelicRewardRow[];
   neededCount: number;
-  /** Expected platinum per crack, intact and radiant, solo: each reward at its price, or its ducats at your rate when that's more. */
+  /** Expected platinum per crack, intact and radiant, solo: each reward at crackPlat. */
   evIntact: number | null;
   evRadiant: number | null;
   /** Radiant minus intact, per crack. */
@@ -1280,6 +1280,8 @@ export interface RelicRow {
    * own. `ev` is null when a prime part among the rewards has no price (see evIntact).
    */
   byRefinement: Partial<Record<Refinement, { ev: number | null; out: { chance: number; value: number }[] }>>;
+  /** The rewards those values count at their ducats, as their price is only what sellers ask. None when there is no value. */
+  guesses: RewardGuess[];
   evDucatsIntact: number;
 }
 
@@ -1311,15 +1313,43 @@ export function rewardPlat(m: Model, name: string, platPerDucat = 0): number {
   return Math.max(m.price(name) ?? 0, ducats * platPerDucat);
 }
 
+/** A relic reward whose daily price is only what sellers ask (Model.priceIs), and what a crack counts it at instead. */
+export interface RewardGuess {
+  name: string;
+  /** What sellers ask. */
+  price: number;
+  /** Its ducats at the player's rate; 0 for a reward without any. */
+  counts: number;
+}
+
+/** A reward's guess, when nobody is known to have paid its price and its ducats don't beat it anyway. */
+function rewardGuess(m: Model, name: string, platPerDucat = 0): RewardGuess | null {
+  const price = m.price(name);
+  if (price == null || m.priceIs(name) !== "asked") return null;
+  const counts = (m.partByName.get(name)?.[0]?.ducats ?? 0) * platPerDucat;
+  return price > counts ? { name, price, counts } : null;
+}
+
+/** The rewards a crack counts at their ducats because their price is a guess, the dearest ask first. */
+export const rewardGuesses = (m: Model, rewards: readonly { name: string }[], platPerDucat = 0): RewardGuess[] =>
+  rewards.flatMap((rw) => rewardGuess(m, rw.name, platPerDucat) ?? []).sort((a, b) => b.price - a.price);
+
 /**
- * What one crack of a relic averages in platinum, solo, each reward at rewardPlat, to a tenth: the
+ * What a reward counts for in what opening a relic is worth, everywhere that is shown or used: as
+ * rewardPlat, but its ducats alone when the price is only what sellers ask. One silly ask would
+ * otherwise lift the whole relic. The price file keeps no earlier price to go by instead.
+ */
+export const crackPlat = (m: Model, name: string, platPerDucat = 0): number => rewardGuess(m, name, platPerDucat)?.counts ?? rewardPlat(m, name, platPerDucat);
+
+/**
+ * What one crack of a relic averages in platinum, solo, each reward at crackPlat, to a tenth: the
  * one figure for Relics, Home, the hover card and Current fissure. Null when a prime part among the
  * rewards has no price yet (a new one, say): its ducats alone could make a valuable relic look
  * cheap. Anything else unpriced is worth 0.
  */
 export function crackAverage(m: Model, rewards: readonly { name: string; chance?: number | null }[], platPerDucat = 0): number | null {
   if (rewards.some((rw) => m.price(rw.name) == null && m.partByName.has(rw.name))) return null;
-  return Math.round(sum(rewards.map((rw) => ((rw.chance ?? 0) / 100) * rewardPlat(m, rw.name, platPerDucat))) * 10) / 10;
+  return Math.round(sum(rewards.map((rw) => ((rw.chance ?? 0) / 100) * crackPlat(m, rw.name, platPerDucat))) * 10) / 10;
 }
 
 export const relicRows = perModel(relicRowsFresh, (opts = {}) => `${opts.includeUnowned ? 1 : 0}|${opts.platPerDucat ?? 0}`, (r: RelicRow) => r.base);
@@ -1360,7 +1390,7 @@ function relicRowsFresh(m: Model, opts: { includeUnowned?: boolean; platPerDucat
       };
     });
     const out = (entry: typeof intact | undefined) =>
-      (entry?.rewards ?? []).map((rw) => ({ chance: (rw.chance ?? 0) / 100, value: rewardPlat(m, rw.name, rate) }));
+      (entry?.rewards ?? []).map((rw) => ({ chance: (rw.chance ?? 0) / 100, value: crackPlat(m, rw.name, rate) }));
     const ev = (entry: typeof intact | undefined) => (entry ? crackAverage(m, entry.rewards, rate) : null);
     const evIntact = ev(intact);
     const evRadiant = ev(radiant);
@@ -1383,6 +1413,7 @@ function relicRowsFresh(m: Model, opts: { includeUnowned?: boolean; platPerDucat
       outIntact: out(intact),
       outRadiant: out(radiant),
       byRefinement: Object.fromEntries(REFINEMENTS.filter((f) => group.byRefinement[f]).map((f) => [f, { ev: ev(group.byRefinement[f]), out: out(group.byRefinement[f]) }])),
+      guesses: evIntact == null ? [] : rewardGuesses(m, intact.rewards, rate),
       evDucatsIntact: Math.round(sum(rewards.map((r) => ((r.chance ?? 0) / 100) * (r.ducats ?? 0)))),
     });
   }
@@ -1645,6 +1676,8 @@ export interface SquadRelic {
   rewards: (RelicRewardRow & { chance: number })[];
   neededCount: number;
   ev: number | null;
+  /** The rewards `ev` counts at their ducats, as their price is only what sellers ask. */
+  guesses?: RewardGuess[];
 }
 
 /**
@@ -1698,6 +1731,7 @@ export function squadRelics(m: Model, paths: string[], platPerDucat = 0): SquadR
         parentMastered: part ? m.isMastered(part.parentUnique) : null,
       };
     });
+    const ev = crackAverage(m, entry.rewards, platPerDucat);
     return {
       path,
       name: base,
@@ -1711,7 +1745,8 @@ export function squadRelics(m: Model, paths: string[], platPerDucat = 0): SquadR
       ownOther: Math.max(0, (m.ownedRelicCount.get(base) ?? 0) - youOwn),
       rewards,
       neededCount: rewards.filter((r) => r.needed).length,
-      ev: crackAverage(m, entry.rewards, platPerDucat),
+      ev,
+      guesses: ev == null ? [] : rewardGuesses(m, entry.rewards, platPerDucat),
     };
   });
 }

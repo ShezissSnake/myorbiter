@@ -9,7 +9,8 @@ import { buildsNamed } from "./builds/uses";
 import { idOf, perModel } from "./memo";
 import { dropsVersion } from "./drops";
 import { buildCopies, buildsWhat, noneKeptWhy } from "./keptWords";
-import { arcaneRowByPath, countsForListing, inventoryRows, keptByBuilds, MASTERY_CATEGORIES, modRows, modSpares, onlyInFoundry, partNeeded, partRows, relicRows, saveForSets, savedLine, saveSource, setRows, setSaves, worthSaving, type SaveForSets, type SetSave, type InventoryItem, type InventoryKind, type RelicRow, type SetRow } from "./views";
+import { arcaneRowByPath, countsForListing, inventoryRows, keptByBuilds, MASTERY_CATEGORIES, modRows, modSpares, onlyInFoundry, partNeeded, partRows, relicRows, saveForSets, savedLine, saveSource, setRows, setSaves, worthSaving, type SaveForSets, type SetSave, type InventoryItem, type InventoryKind, type RelicRow, type RewardGuess, type SetRow } from "./views";
+import { guessShort } from "./crackWords";
 import { expectedBest } from "./advice";
 import { isResource } from "./collection";
 import { BARO } from "./relicKinds";
@@ -53,6 +54,8 @@ export interface SpareRow {
   needs: Need[];
   /** Relics: what one crack is worth on average, solo, at this refinement (intact odds for exceptional and flawless). */
   crack: number | null;
+  /** Relics: the rewards `crack` counts at their ducats, their price being only what sellers ask. */
+  guesses?: RewardGuess[];
   /** Spare copies that make up whole sets you can sell (a Mandonel Barrel in a spare Mandonel Set): better sold as the set. */
   inSets: number;
   /** Copies waiting for a set worth more whole (Sell spares), counted in `keep`. */
@@ -442,7 +445,7 @@ function listNeeds(needs: Need[]): string {
  */
 /**
  * What one crack of a relic is worth at a refinement: each reward at its price (or its ducats at
- * your rate, when that's more), at that refinement's own odds. Solo, or the best of four cards
+ * your rate, when that's more or the price is only what sellers ask), at that refinement's own odds. Solo, or the best of four cards
  * when you crack in radshares (`squad`, your Solo/Radshare choice on Relics). Null when a prime
  * part among its rewards has no price yet.
  */
@@ -473,25 +476,13 @@ function relicRowFor(m: Model, name: string, platPerDucat: number): RelicRow | u
   return rows.get(name.replace(/ Relic$/, ""));
 }
 /**
- * The reward a relic's crack value rests on, when that value is over `sells` only through rewards
- * whose daily price is what sellers ask, none or too few having sold that day (Model.priceIs): one
- * such ask can lift it many times over. The one that adds most is named, with its price. Null when
- * the value is over `sells` without them, or the price file can't tell.
+ * The rewards a relic's crack value counts at their ducats, as their price is only what sellers ask
+ * (views.ts › crackPlat): what the value rests on a guess for. Null when there are none.
  */
-export function crackLeansOn(m: Model, name: string, subtype: string | null, sells: number, platPerDucat = 0, squad = 1): { name: string; price: number } | null {
-  const refinement = refinementOf(subtype);
-  const base = name.replace(/ Relic$/, "");
-  const rewards = m.relicGroups.get(base)?.byRefinement[refinement]?.rewards;
-  const at = relicRowFor(m, name, platPerDucat)?.byRefinement[refinement];
-  if (!rewards || !at) return null;
-  // One outcome per reward, in the same order (views.ts, relicRows).
-  const asked = rewards.map((r) => m.priceIs(r.name) === "asked" && (m.price(r.name) ?? 0) > (m.partByName.get(r.name)?.[0]?.ducats ?? 0) * platPerDucat);
-  if (!asked.includes(true)) return null;
-  const without = at.out.map((o, i) => (asked[i] ? { ...o, value: (m.partByName.get(rewards[i].name)?.[0]?.ducats ?? 0) * platPerDucat } : o));
-  if (expectedBest(without, squad) >= sells) return null;
-  const adds = at.out.map((o, i) => (asked[i] ? o.chance * (o.value - without[i].value) : 0));
-  const most = rewards[adds.indexOf(Math.max(...adds))].name;
-  return { name: most, price: m.price(most)! };
+export function crackLeansOn(m: Model, name: string, platPerDucat = 0): RewardGuess[] | null {
+  if (!/ Relic$/.test(name)) return null;
+  const guesses = relicRowFor(m, name, platPerDucat)?.guesses;
+  return guesses?.length ? guesses : null;
 }
 
 export const spareRows = perModel(spareRowsFresh, (index = null, sell = undefined, platPerDucat = 0, squad = 1, drops = undefined, relics = undefined) => `${idOf(index)}|${sell ? JSON.stringify(sell) : "-"}|${platPerDucat}|${squad}|${dropsVersion(drops)}|${relicChoicesKey(relics)}`, (r: SpareRow) => r.key);
@@ -515,7 +506,7 @@ function spareRowsFresh(m: Model, index: MarketIndex | null = null, sell: SellCh
   const relics = relicChoicesOf(relicsIn);
   const relicKeep = relicsYouNeed(m);
   const newest = newestPrimeRelease(m);
-  // A crack counts each reward at its price, or its ducats at your rate when that's more.
+  // A crack counts each reward as views.ts › crackPlat does.
   const relicEv = new Map(relicRows(m, { platPerDucat }).map((r) => [r.base, r]));
   // Parts that go out inside whole sets you can sell.
   const inSets = new Map<string, number>();
@@ -579,6 +570,7 @@ function spareRowsFresh(m: Model, index: MarketIndex | null = null, sell: SellCh
     let why = "";
     let need: Need[] = [];
     let crack: number | null = null;
+    let guesses: RewardGuess[] | null = null;
     let relicHold: RelicHold[] | undefined;
     // What a spare copy counts for, when it isn't the price (unranked arcanes).
     let spareEach: number | null | undefined;
@@ -629,10 +621,12 @@ function spareRowsFresh(m: Model, index: MarketIndex | null = null, sell: SellCh
       // what that refinement sells for. Never the intact price standing in for a radiant one.
       const refinement = (r.subtype ? r.subtype.charAt(0).toUpperCase() + r.subtype.slice(1) : "Intact") as Refinement;
       crack = crackValue(relicEv.get(base), refinement, squad);
+      if (crack != null && relicEv.get(base)?.guesses.length) guesses = relicEv.get(base)!.guesses;
       price = m.relicPrice(base, refinement);
       const words = refinement.toLowerCase();
       const aWords = `${/^[aeiou]/.test(words) ? "an" : "a"} ${words}`;
       const radshare = squad > 1 ? " in a radshare" : "";
+      const guessed = guesses ? `; ${guessShort(guesses)}` : "";
       // The groups it is in whose "sell these too" is off: each keeps every copy back.
       const group = relicGroupOf(m, base);
       const held = RELIC_GROUPS.filter((g) => !relics[g] && (g === "needed" ? !!wanted : g === "vaulted" ? group.vaulted : newest.relics.has(base)));
@@ -661,13 +655,13 @@ function spareRowsFresh(m: Model, index: MarketIndex | null = null, sell: SellCh
       } else if (crack != null && crack >= price && !relics.crackToo) {
         keep = r.quantity;
         relicHold = ["crack"];
-        why = `Worth more cracked: about ${round1(crack)}p ${aWords} crack${radshare}, ${price}p sold`;
+        why = `Worth more cracked: about ${round1(crack)}p ${aWords} crack${radshare}, ${price}p sold${guessed}`;
       } else if (crack == null) {
         why = `What a crack is worth isn't known: sold anyway (${RELIC_CHOICE_LABEL.crackToo})`;
       } else if (crack >= price) {
-        why = `Worth more cracked (about ${round1(crack)}p ${aWords} crack${radshare}, ${price}p sold): sold anyway (${RELIC_CHOICE_LABEL.crackToo})`;
+        why = `Worth more cracked (about ${round1(crack)}p ${aWords} crack${radshare}, ${price}p sold${guessed}): sold anyway (${RELIC_CHOICE_LABEL.crackToo})`;
       } else {
-        why = `Sells for more than ${aWords} crack is worth (about ${round1(crack)}p${radshare}, ${price}p sold)`;
+        why = `Sells for more than ${aWords} crack is worth (about ${round1(crack)}p${radshare}, ${price}p sold${guessed})`;
       }
     } else if (FAMILIES.some((f) => f.part.test(r.unique)) && (r.kind === "resource" || r.kind === "blueprint")) {
       const f = FAMILIES.find((x) => x.part.test(r.unique))!;
@@ -759,6 +753,7 @@ function spareRowsFresh(m: Model, index: MarketIndex | null = null, sell: SellCh
       ...(keptWhy == null ? {} : { keptWhy }),
       needs: need,
       crack,
+      ...(guesses ? { guesses } : {}),
       inSets: setsOf,
       forSet,
       ...(r.kind === "relic" ? { relicHold: relicHold ?? [] } : {}),

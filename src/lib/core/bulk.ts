@@ -9,6 +9,7 @@ import type { Model } from "./model";
 import { buildCopies, buildsWhat, itemState } from "./keptWords";
 import { buildsNamed } from "./builds/uses";
 import { ANTIVIRUS_MOD, arcaneRowFor, arcaneRows, copiesForRank, countsForListing, inventoryRows, keptByBuilds, LICH_KEEP_ALL, MOD_KEEP, modRowFor, modRows, modSpares, partRows, REQUIEM_MOD, saveForSets, savedLine, setRows, type ArcaneRow, type ModRow } from "./views";
+import { guessShort } from "./crackWords";
 import { allOn, CATEGORY_WORD, LICH_FAMILIES, minimumFor, rulesV2, SPARE_CATEGORIES, type MinByCategory, type ModFamily, type PlanRules, type ResourceFamily, type SpareCategory, type SparesRules } from "./sparesRules";
 import { baseId, gearSetParts } from "./model";
 import { readDoubt } from "./readKinds";
@@ -128,6 +129,8 @@ export interface SellTarget {
   noNew?: string;
   /** Relics: what one crack at this refinement is worth. A price at or under it isn't worth selling for. */
   crack?: number | null;
+  /** Relics: that `crack` rests on a guess, in words (crackWords.ts › guessShort). */
+  crackGuess?: string;
   /** Its row on Sell spares (worked out from `kind` when absent) and, for mods and resources, its family. */
   cat?: SpareCategory;
   family?: SpareFamily;
@@ -507,6 +510,7 @@ export function sellTargets(m: Model, rules: PlanRules, advice: DucatOptions, in
         quantity: loose,
         // No crack value with "worth more cracked too": nothing then holds the price above it.
         crack: row.kind === "relic" && !relicsAre.crackToo ? row.crack : undefined,
+        ...(row.guesses ? { crackGuess: guessShort(row.guesses) } : {}),
         why,
         each: row.price,
         rule: cat === "relics" ? (extra ? "relics.keep" : anyway ? "relics.crackToo" : "relics.crack") : `${cat}.${family ?? "spare"}`,
@@ -1108,7 +1112,7 @@ export function bulkPlan(c: BulkContext, rules: PlanRules, targets: SellTarget[]
     const worth = value == null ? goes : goes == null ? value : Math.min(goes, value);
     if (worth != null && t.crack != null && worth <= t.crack) {
       const ref = subtype ?? "intact";
-      const why = `Goes for about ${Math.round(worth * 10) / 10}p, no more than ${/^[aeiou]/.test(ref) ? "an" : "a"} ${ref} crack is worth (about ${t.crack}p): kept to crack${relicHoldChoice(["crack"])}`;
+      const why = `Goes for about ${Math.round(worth * 10) / 10}p, no more than ${/^[aeiou]/.test(ref) ? "an" : "a"} ${ref} crack is worth (about ${t.crack}p${t.crackGuess ? `; ${t.crackGuess}` : ""}): kept to crack${relicHoldChoice(["crack"])}`;
       if (existing) leaveListed(t.kind, it, existing, why, { ...where, ...PLAN_RULE.crack });
       else actions.push(skip(why, PLAN_RULE.crack, worth));
       continue;

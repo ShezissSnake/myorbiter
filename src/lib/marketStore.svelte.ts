@@ -28,6 +28,7 @@ import type { Model } from "./core/model";
 import { dealFromOrder, findDeals, watchItem, type Deal, type FeedOrder, type Watch } from "./core/deals";
 import { recentPrice, type PricePoint } from "./core/priceTrend";
 import type { RelicMarket } from "./core/model";
+import type { RewardGuess } from "./core/views";
 import { crackLeansOn, relicChoicesIn, relicCrackFor, type RelicChoices } from "./core/spares";
 import { KIND_LABEL, LISTING_LIMIT, aboveDucats, bulkPlan, orderLimit, type BulkContext, cheapByMedian, ducatWorth, heldPricesWords, unreadListingWords, minimumForItem, noDailyPriceYet, noRoomWords, planSignature, resolve, sellTargets, neverTest, toApply, type BulkAction, type Listed, unplacedListing, UNPLACED_PRIME } from "./core/bulk";
 import type { DucatOptions } from "./core/advice";
@@ -904,11 +905,10 @@ class MarketStore {
     if (this.relicChoices().crackToo) return null;
     return relicCrackFor(m, name, subtype, this.advice?.platPerDucat ?? 0, this.advice?.squad ?? 1);
   }
-  /** The reward a listing's crack value rests on when nobody is known to have paid its price (crackLeansOn), for a plan with `crack`. */
-  crackLeans(m: Model, o: Pick<MyOrder, "itemId" | "subtype">, p: Pick<Plan, "crack">): { name: string; price: number } | null {
+  /** The rewards a listing's crack value counts at their ducats, their price being a guess (crackLeansOn), for a plan with `crack`. */
+  crackLeans(m: Model, o: Pick<MyOrder, "itemId" | "subtype">, p: Pick<Plan, "crack">): RewardGuess[] | null {
     const it = this.item(o.itemId);
-    if (!it || p.crack?.sells == null) return null;
-    return crackLeansOn(m, it.name, o.subtype ?? it.subtypes?.[0] ?? null, p.crack.sells, this.advice?.platPerDucat ?? 0, this.advice?.squad ?? 1);
+    return it && p.crack ? crackLeansOn(m, it.name, this.advice?.platPerDucat ?? 0) : null;
   }
   /**
    * The platform the relic choices go by: "pc" only while Settings (what decides whether Sell spares

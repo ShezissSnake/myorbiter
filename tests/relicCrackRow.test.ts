@@ -76,9 +76,9 @@ const model = (asked = false, intact = 5, unknown = false) => {
 const textOf = (n: Element): string => (n as unknown as { textContent: string }).textContent.replace(/\s+/g, " ").trim();
 const buttons = (n: Element): Element[] => [...(n.localName === "button" ? [n] : []), ...n.children.flatMap((c) => buttons(c as Element))];
 /** The row and its line, listed at `price`, with sellers at `asks`; `press` clicks the line's button. */
-function drawn(price: number, subtype: "intact" | "radiant", squad: number, asks: number, o: { held?: number | null; asked?: boolean; paused?: boolean; press?: boolean; intact?: number; unknown?: boolean } = {}): string {
+function drawn(price: number, subtype: "intact" | "radiant", squad: number, asks: number, o: { held?: number | null; asked?: boolean; paused?: boolean; press?: boolean; intact?: number; unknown?: boolean; rate?: number } = {}): string {
   const mine = order(price, "a", { itemId: "z9", subtype });
-  Object.assign(mkt, { items: [relic], orders: [mine], advice: { platPerDucat: 0, minPlat: 0, slowBelow: 1, squad }, books: { neo_z9_relic: { at: h.now, orders: o.unknown ? [] : [seller(asks, subtype), seller(asks, subtype), seller(asks + 1, subtype)] } } });
+  Object.assign(mkt, { items: [relic], orders: [mine], advice: { platPerDucat: o.rate ?? 0, minPlat: 0, slowBelow: 1, squad }, books: { neo_z9_relic: { at: h.now, orders: o.unknown ? [] : [seller(asks, subtype), seller(asks, subtype), seller(asks + 1, subtype)] } } });
   const s = settings({}, o.paused ? { paused: { [`z9||${subtype}`]: true } } : {});
   mkt.rules = s;
   const target = document.createElement("div") as unknown as Element;
@@ -113,8 +113,10 @@ test("Take it down asks as the row's Remove does", () => {
   assert.match(drawn(151, "radiant", 4, 20, { press: true }), /\(asks to remove a\)$/);
 });
 
-test("a crack value resting on a price nobody paid says so", () => {
-  assert.match(drawn(20, "radiant", 4, 20, { asked: true }), /take it down\. That counts Example Prime Systems Blueprint at 436\.2p, which is only what sellers ask: none or too few sold that day\. Take it down$/);
+test("a relic worth more opened only at a price nobody paid isn't better opened; one still worth more says which price is a guess", () => {
+  assert.doesNotMatch(drawn(20, "radiant", 4, 20, { asked: true }), /opened/);
+  // Its 45 ducats at 2p each: 90p, 31p opened in a radshare, still over the 20p it sells for.
+  assert.match(drawn(20, "radiant", 4, 20, { asked: true, rate: 2 }), /Worth about 31p opened in a radshare, sells for about 20p: open it, or take it down\. One reward's price is a guess: sellers ask 436\.2p for Example Prime Systems Blueprint, but none or too few sold that day, so it counts at its ducats, 90p at your rate\. Take it down$/);
 });
 
 test("nothing is said under a relic none is held of, one whose Reprice is off, or one that sells for more than a crack", () => {

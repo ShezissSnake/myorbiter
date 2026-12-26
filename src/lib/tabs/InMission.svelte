@@ -6,6 +6,7 @@
   import { eraTint } from "../ui/table";
   import type { Model } from "../core/model";
   import type { Fissure, MissionState } from "../core/types";
+  import { guessShort, leansWords } from "../core/crackWords";
   import { squadPool, squadRelics, yourRelicIndex, type SquadRelic } from "../core/views";
   import P from "../ui/P.svelte";
   import Thumb from "../ui/Thumb.svelte";
@@ -183,7 +184,7 @@
           <h3>{r.name} <span class="ref ref-{r.refinement}">{r.refinement}</span></h3>
           <div class="dim small sub">
             <span>{r.youOwn ? `You hold ${r.youOwn}` : r.ownOther ? `None ${r.refinement.toLowerCase()}; you hold ${r.ownOther} at other refinements` : "Not in your inventory"}</span>
-            {#if r.ev != null}<span title="What one crack gives on average, alone: each reward at its price, or its ducats at your rate when that's more">avg <P v={r.ev} /> a crack</span>{/if}
+            {#if r.ev != null}<span title="What one crack gives on average, alone: each reward at its price, or its ducats at your rate when that's more or its price is only what sellers ask">avg <P v={r.ev} /> a crack</span>{#if r.guesses?.length}<span title={leansWords(r.guesses)}>{guessShort(r.guesses)}</span>{/if}{/if}
           </div>
         </div>
       </div>
