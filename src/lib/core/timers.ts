@@ -95,13 +95,20 @@ export interface FissureRule {
 
 /**
  * A mission type by the world state's name. The mission list once offered "Extermination" where
- * the world state says "Exterminate": an alert or a choice saved with the old name is read as the
- * new one wherever it's matched, shown or compared (the saved settings themselves are left as they are).
+ * the world state says "Exterminate", and a mission without a name by the game's own key
+ * ("Convoy_defense", "MT_CONVOY_DEFENSE", now "Convoy defense"): an alert or a choice saved with
+ * the old name is read as the new one wherever it's matched, shown or compared (the saved settings
+ * themselves are left as they are).
  */
-export const missionName = (m: string) => (m === "Extermination" ? "Exterminate" : m);
+export function missionName(m: string): string {
+  if (m === "Extermination") return "Exterminate";
+  if (!m.includes("_")) return m;
+  const words = m.replace(/^MT_/, "").replaceAll("_", " ").toLowerCase();
+  return words.charAt(0).toUpperCase() + words.slice(1);
+}
 
 /** Whether a fissure's mission is `m`, an alert's or a choice's, by its name or by what it was called before it had one. */
-export const isMission = (f: Fissure, m: string) => missionName(m) === missionName(f.missionType) || !!f.missionWords?.includes(m);
+export const isMission = (f: Fissure, m: string) => missionName(m) === missionName(f.missionType) || !!f.missionWords?.includes(missionName(m));
 
 export const planetOf = (node: string) => node.match(/\(([^)]+)\)\s*$/)?.[1] ?? "";
 

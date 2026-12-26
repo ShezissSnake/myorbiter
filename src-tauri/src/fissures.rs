@@ -80,13 +80,14 @@ fn tables_with(dir: &Path, get: impl Fn(&str) -> Result<Value, String>) -> Resul
     }
 }
 
-/// Puts names in place of the game's ids for places, missions, factions and bosses in the fissures,
-/// alerts, invasions, events, Sortie, Archon Hunt and Archimedeas, and for where Baro is, whichever
-/// source they came from: the API too answers with the id ("TauNode156", "Convoy_defense") for what
-/// its own tables lack, and with a plain word for a mission of one word ("Evacuation", the game's
-/// Defection). From the kept tables; for a place or mission they lack, WFCD's two are read again, at
-/// most once in `MISSING_AGAIN`. What still has no name is said in plain words. Each fissure also
-/// gets the words its mission had without a name (`missionWords`), for alerts saved under them.
+/// Puts names in place of the game's ids for places, missions, factions, bosses and the Sortie's
+/// conditions in the fissures, alerts, invasions, events, Sortie, Archon Hunt and Archimedeas, and
+/// for where Baro is, whichever source they came from: the API too answers with the id
+/// ("TauNode156", "Convoy_defense") for what its own tables lack, and with a plain word for a
+/// mission of one word ("Evacuation", the game's Defection). From the kept tables; for a place or
+/// mission they lack, WFCD's two are read again, at most once in `MISSING_AGAIN`. What still has no
+/// name is said in plain words. Each fissure also gets the words its mission had without a name
+/// (`missionWords`), for alerts saved under them.
 pub fn name_places(dir: Option<&Path>, out: &mut Map<String, Value>) {
     name_places_with(dir, out, now(), get)
 }
@@ -186,6 +187,19 @@ fn put_names(out: &mut Map<String, Value>, t: &Value, last: bool) -> bool {
             if let Some(n) = known.or(last.then_some("Unknown boss")) {
                 *boss = json!(n);
             }
+        }
+    }
+    // The Sortie's conditions are in the bosses' file, so likewise not `lacking`. The key in words
+    // would leave open what it does ("SORTIE_MODIFIER_IMPACT": Enemy Physical Enhancement: Impact).
+    for v in out.get_mut("sortie").and_then(|s| s.get_mut("variants")).and_then(Value::as_array_mut).into_iter().flatten().filter_map(Value::as_object_mut) {
+        if let Some(id) = v.get("modifier").and_then(Value::as_str).filter(|m| is_id(m)) {
+            let known = t["sorties"]["modifierTypes"][id].as_str().filter(|n| !is_id(n));
+            if let Some(n) = known.or(last.then_some("Unknown condition")) {
+                v.insert("modifier".into(), json!(n));
+            }
+        }
+        if v.get("modifierDescription").and_then(Value::as_str).is_some_and(is_id) {
+            v.insert("modifierDescription".into(), json!(""));
         }
     }
     lacking
@@ -1378,6 +1392,23 @@ mod tests {
             let mut out = with_mission(sent);
             name_places_with(Some(&dir), &mut out, now(), |u| panic!("{sent}: asked {u}"));
             assert_eq!(out["fissures"][0]["missionWords"], words, "{sent}");
+        }
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    /// A Sortie condition the kept tables lack is said to be unknown; its key is never shown.
+    #[test]
+    fn a_sortie_condition_is_never_said_by_its_key() {
+        let dir = scratch("condition");
+        let mut kept = old_copy();
+        kept["sorties"]["modifierTypes"] = json!({ "SORTIE_MODIFIER_OLD_EXAMPLE": "Old Example: More" });
+        fs::write(dir.join(TABLES), serde_json::to_vec(&kept).unwrap()).unwrap();
+        for (sent, name) in [("SORTIE_MODIFIER_OLD_EXAMPLE", "Old Example: More"), ("SORTIE_MODIFIER_NEW_EXAMPLE", "Unknown condition"), ("Augmented Enemy Armor", "Augmented Enemy Armor"), ("", "")] {
+            let mut out = json!({ "sortie": { "variants": [{ "modifier": sent, "modifierDescription": sent }, { "node": "Example Reach (Newworld)" }] } }).as_object().cloned().unwrap();
+            // The tables that name places and missions have no conditions: not a reason to read them.
+            name_places_with(Some(&dir), &mut out, now(), |u| panic!("{sent}: asked {u}"));
+            let said = if is_id(sent) { "" } else { sent };
+            assert_eq!(out["sortie"]["variants"], json!([{ "modifier": name, "modifierDescription": said }, { "node": "Example Reach (Newworld)" }]), "{sent}");
         }
         let _ = fs::remove_dir_all(dir);
     }

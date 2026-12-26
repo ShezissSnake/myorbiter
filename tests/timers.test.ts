@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { chosenFissures } from "../src/lib/core/board";
-import { cycleTimers, matchedFissures, nextDailyUtc, normalizeRule, planetChoices, planetName, planetOf, resetTimers, ruleLabel, ruleMatches, sameRule, tidyRule, type FissureRule } from "../src/lib/core/timers";
+import { chosenFissures, missionTypes } from "../src/lib/core/board";
+import { cycleTimers, matchedFissures, missionName, nextDailyUtc, normalizeRule, planetChoices, planetName, planetOf, resetTimers, ruleLabel, ruleMatches, sameRule, tidyRule, type FissureRule } from "../src/lib/core/timers";
 import type { Fissure, Live } from "../src/lib/core/types";
 
 const NOW = Date.parse("2026-10-21T12:00:00Z"); // a Wednesday
@@ -163,4 +163,19 @@ test("an alert or a choice saved under a mission's words from before it had its 
   assert.ok(ruleMatches(rule({ missions: ["Convoy defense"] }), fissure({ missionType: "Convoy defense" })), "and while it has no name");
   assert.ok(!ruleMatches(rule({ missions: ["Defense"] }), f));
   assert.ok(!ruleMatches(rule({ missions: ["Convoy defense"] }), fissure({ missionType: "Defense" })));
+});
+
+test("an alert or a choice saved under the game's own key for a mission matches it, named or not", () => {
+  const named = fissure({ missionType: "Convoy", missionWords: ["Convoy defense"] });
+  const unnamed = fissure({ missionType: "Convoy defense" });
+  for (const m of ["Convoy_defense", "MT_CONVOY_DEFENSE"]) {
+    for (const f of [named, unnamed]) {
+      assert.ok(ruleMatches(rule({ missions: [m] }), f), `${m}, ${f.missionType}`);
+      assert.equal(chosenFissures([f], { kinds: ["normal"], eras: [], missions: [m], only: false }, [], NOW).count, 1, `the Watching column's choice, ${m}`);
+    }
+    assert.ok(!ruleMatches(rule({ missions: [m] }), fissure({ missionType: "Defense" })));
+    assert.equal(missionName(m), "Convoy defense", "said in words");
+    assert.deepEqual(missionTypes([unnamed], [m]).filter((x) => /convoy/i.test(x)), ["Convoy defense"], "offered once");
+  }
+  assert.equal(missionName("Mobile Defense"), "Mobile Defense");
 });
