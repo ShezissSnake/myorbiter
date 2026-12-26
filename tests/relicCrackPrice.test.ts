@@ -22,7 +22,7 @@ function world({ part = 436.2, asked = false, sold = { intact: 5, radiant: 20 } 
   const rewards = (rare: number) => [{ name: PART, rarity: "Rare", chance: rare }, { name: "1200X Kuva", rarity: "Common", chance: 100 - rare }];
   return buildModel({
     observed_at: h.now / 1000 - 60,
-    inventory: ["Intact", "Radiant"].map((r) => ({ item_id: `/Relic/Z9${r}`, name: `Neo Z9 ${r}`, category: "relic", quantity: 5, mastered: false, image_name: null, rank: null, max_rank: null })),
+    inventory: [{ item_id: "/Example/ExamplePrime", name: "Example Prime", category: "warframe", quantity: 1, mastered: true, image_name: null, rank: null, max_rank: null }, ...["Intact", "Radiant"].map((r) => ({ item_id: `/Relic/Z9${r}`, name: `Neo Z9 ${r}`, category: "relic", quantity: 5, mastered: false, image_name: null, rank: null, max_rank: null }))],
     catalog: [{ uniqueName: "/Example/ExamplePrime", name: "Example Prime", category: "Warframes", masterable: true, isPrime: true, components: [{ uniqueName: "/Example/Systems", name: "Systems", ducats: 45, itemCount: 1 }] }],
     relics: [
       { uniqueName: "/Relic/Z9Intact", name: "Neo Z9 Intact", vaulted: false, rewards: rewards(2) },
@@ -120,22 +120,29 @@ test("'Relics worth more cracked too' follows the market on a PC; a console, wit
   }
 });
 
+/** The listing form opened for `k` and its button pressed: the price it starts at, what it sends, and what it says. */
+async function formAt(m: Model, k: Kind) {
+  h.it = relic;
+  h.book = sellersAt(k.asks, k);
+  Object.assign(mkt, { model: m, rules: settings({}), advice: adviceFor(k.squad), books: {} });
+  const made: number[] = [];
+  market.create = (async (o: { platinum: number }) => (made.push(o.platinum), { id: "new" })) as never;
+  await mkt.startListing(m, relic.name, { subtype: k.subtype, quantity: 1 });
+  const starts = mkt.draft?.platinum;
+  mkt.draft!.quantity = 1;
+  await mkt.submitDraft();
+  return { starts, made, says: mkt.draftError };
+}
 for (const k of KINDS)
-  test(`the listing form, ${named(k)}: starts at what sellers ask, and lists at that`, async () => {
-    const m = world();
-    const s = settings({});
-    h.it = relic;
-    h.book = sellersAt(k.asks, k);
-    Object.assign(mkt, { model: m, rules: s, advice: adviceFor(k.squad), books: {} });
-    const made: number[] = [];
-    market.create = (async (o: { platinum: number }) => (made.push(o.platinum), { id: "new" })) as never;
-    await mkt.startListing(m, relic.name, { subtype: k.subtype, quantity: 1 });
-    assert.equal(mkt.draft?.platinum, k.asks);
-    mkt.draft!.quantity = 1;
-    await mkt.submitDraft();
-    // Never at the crack value: listed at what sellers ask, or kept by the last check.
-    assert.ok(made.every((p) => p === k.asks), `${made}`);
+  test(`the listing form, ${named(k)}: starts at what sellers ask, and the last check keeps the relic, as before`, async () => {
+    const { starts, made, says } = await formAt(world(), k);
+    assert.deepEqual([starts, made], [k.asks, []]);
+    assert.match(says ?? "", /5 kept: worth more cracked: about/);
   });
+test("the listing form, for one the last check lets go (it sold for more lately): listed at what sellers ask, not at its crack value", async () => {
+  const { starts, made, says } = await formAt(world({ sold: { intact: 5, radiant: 200 } }), KINDS[0]);
+  assert.deepEqual([starts, made], [20, [20]], says ?? "");
+});
 
 test("Sell spares keeps it, also when what it sold for lately is high and a seller in game asks little", () => {
   // Dozens offline ask 160p and it sold for 200p; in game it goes for 20p. A crack is worth 150p.
