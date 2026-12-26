@@ -855,6 +855,8 @@ test("the trade read in the wait closed the Prisma Shade's own listing: the set'
   assert.deepEqual(site.sent, ["pc close p2 1"], "the trade's own marking only");
   assert.deepEqual(logged(), [[SHADE, 1, 45]]);
   assert.match(question(), /Your sales log has 1 Prisma Shade from your trade.*Is this another sale\?/);
+  assert.equal(orders.soldWaits.pending.p1, undefined, "its wait is over");
+  assert.deepEqual(JSON.parse(JSON.stringify([orders.settings.soldOut, orders.settings.soldWaiting])), [[], []], "nothing left to tell at the next start");
 });
 
 test("a Sold on the set that ended unclear, its trade read since: logging what went adds no second sale", async () => {
