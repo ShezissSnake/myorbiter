@@ -222,6 +222,16 @@ test("at the default floor share: what sellers ask is held against the crack val
   assert.equal(mkt.draft?.platinum, 23);
 });
 
+test("nobody in game: Sell spares judges the whole price it would list at, never at or under a crack's worth", () => {
+  // Sold for 20.4p lately, a crack is worth 20.2p: it would go up at 20p.
+  const m = world({ sold: { intact: 5, radiant: 20.4 } });
+  const t = { name: relic.name, item: relic, kind: "relic", rank: null, subtype: "radiant", quantity: 2, why: "Beats a crack", crack: 20.2 } as unknown as SellTarget;
+  const c = { model: m, index: indexItems([relic]), orders: [], me: { id: "me", ingameName: "ExamplePlayer", platform: "pc", crossplay: true }, books: { neo_z9_relic: [] }, minPrice: 1, minShare: 0.5, floors: {}, paused: {}, sell: defaultSellChoices(), advice: adviceFor(1), platform: "pc" } as unknown as BulkContext;
+  const lines = (crack: number) => bulkPlan(c, defaultSparesRules(), [{ ...t, crack }]).map((a) => [a.type, "platinum" in a ? a.platinum : null]);
+  assert.deepEqual(lines(20.2), [["skip", null]]);
+  assert.deepEqual(lines(19.8), [["create", 20]]);
+});
+
 test("the figures in words: solo or in a radshare, sold for or only asked, or not known", () => {
   const c = { worth: 150, sells: 20, asked: false };
   assert.equal(`${crackFigures(c, 4)}: ${crackAdvice(true)}`, "Worth about 150p opened in a radshare, sells for about 20p: open it, or take it down");

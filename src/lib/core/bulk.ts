@@ -857,7 +857,7 @@ export const noDailyPriceYet = (m: Model, kind: BulkKind, it: MarketItem) => (ki
 /** priceFor's reason when nobody is in game and the daily price is too old to propose one. */
 export const OLD_PRICE_WHY = "nobody in game, and the daily price is too old to propose one";
 
-/** The price to ask: the cheapest seller in game, held at your floors; with nobody in game, the daily price (none while it's too old). `goes`: what sellers in game make of it, before any floor; null with nobody in game. */
+/** The price to ask: the cheapest seller in game, held at your floors; with nobody in game, the daily price (none while it's too old). `goes`: that price before any floor. */
 export function priceFor(c: BulkContext, it: MarketItem, rank: number | null, subtype: string | null, book: BookOrder[], existing: MyOrder | null = null): { price: number | null; why: string; value: number | null; goes: number | null } {
   const probe: MyOrder = { id: "", itemId: it.id, type: "sell", platinum: 0, quantity: 1, rank, subtype, visible: true, updatedAt: null };
   // Your own floor for this listing, read as repricing and Orders read it (ownFloor): Orders keeps
@@ -885,7 +885,7 @@ export function priceFor(c: BulkContext, it: MarketItem, rank: number | null, su
   // offline ask is no price to propose: with one or two of them it is the dearer ask), and the
   // player lists it at a price of their own.
   if (old) return { price: null, why: OLD_PRICE_WHY, value, goes: null };
-  if (value != null) return { price: Math.max(floor, Math.round(value)), why: !relic ? "nobody in game: the daily price" : rule.reference != null && value < rule.reference ? "nobody in game: what sellers on the site ask" : "nobody in game: what it sold for lately", value, goes: null };
+  if (value != null) return { price: Math.max(floor, Math.round(value)), why: !relic ? "nobody in game: the daily price" : rule.reference != null && value < rule.reference ? "nobody in game: what sellers on the site ask" : "nobody in game: what it sold for lately", value, goes: Math.round(value) };
   return { price: null, why: "no price to go by", value, goes: null };
 }
 
