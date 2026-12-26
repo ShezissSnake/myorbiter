@@ -577,7 +577,7 @@
       if (r.error) throw failed("Failed", r.error, checkPrices);
       if (r.stopped) throw failed("Stopped", "warframe.market stopped answering part way through: try again in a minute", checkPrices);
       if (r.failed) throw failed(`${r.failed} unread`, `${plural(r.failed, "order book")} couldn't be read${r.off ? `; ${r.off} to reprice among the rest` : ""}. Check again in a minute.`, checkPrices);
-      return r.off ? `${r.off} to reprice` : r.opened ? "None to change" : "All match";
+      return r.off ? `${r.off} to reprice` : r.opened || r.unpriced ? "None to change" : "All match";
     });
   }
   // At a start whose saved settings couldn't be read, Reprice asks first: the lowest prices and the
@@ -608,7 +608,7 @@
       if (r.unread) throw failed("Nothing sent", unreadRepriceWords(settingsNotRead() ?? "unreadable"), pressReprice);
       if (r.error) throw failed("Failed", r.error, pressReprice);
       if (r.failed) throw failed(`${r.failed} failed`, `${plural(r.failed, "listing")} couldn't be repriced${r.changed ? `; ${r.changed} ${r.changed === 1 ? "was" : "were"}` : ""}. The Activity log below says why.`, pressReprice);
-      return r.changed ? `${r.changed} repriced` : r.opened ? "None to change" : "All match";
+      return r.changed ? `${r.changed} repriced` : r.opened || r.unpriced ? "None to change" : "All match";
     });
   }
   const passCount = $derived(mkt.passProgress ? `${mkt.passProgress.done}/${mkt.passProgress.total}` : "");

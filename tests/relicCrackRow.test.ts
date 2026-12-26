@@ -60,7 +60,7 @@ const { document } = await import("./support/dom");
 
 const relic: MarketItem = { id: "z9", slug: "neo_z9_relic", gameRef: null, name: "Neo Z9 Relic", maxRank: null, subtypes: ["intact", "exceptional", "flawless", "radiant"], tags: ["relic"] };
 const PART = "Example Prime Systems Blueprint";
-const model = (asked = false, intact = 5) => {
+const model = (asked = false, intact = 5, unknown = false) => {
   const rewards = (rare: number) => [{ name: PART, rarity: "Rare", chance: rare }, { name: "1200X Kuva", rarity: "Common", chance: 100 - rare }];
   return buildModel({
     observed_at: h.now / 1000 - 60,
@@ -70,20 +70,20 @@ const model = (asked = false, intact = 5) => {
       { uniqueName: "/Relic/Z9Intact", name: "Neo Z9 Intact", vaulted: false, rewards: rewards(2) },
       { uniqueName: "/Relic/Z9Radiant", name: "Neo Z9 Radiant", vaulted: false, rewards: rewards(10) },
     ],
-    prices: { prices: { [PART]: 436.2, "Neo Z9 Relic": intact, "Neo Z9 Relic (Radiant)": 20 }, max_rank_prices: {}, dump_date: "2026-11-08", trade_rate: { "Example Other Part": [4, 9, "2026-11-08"], [PART]: [asked ? 0.1 : 4, 9, asked ? "2026-11-02" : "2026-11-08"] } },
+    prices: { prices: { [PART]: 436.2, ...(unknown ? {} : { "Neo Z9 Relic": intact, "Neo Z9 Relic (Radiant)": 20 }) }, max_rank_prices: {}, dump_date: "2026-11-08", trade_rate: { "Example Other Part": [4, 9, "2026-11-08"], [PART]: [asked ? 0.1 : 4, 9, asked ? "2026-11-02" : "2026-11-08"] } },
   } as never);
 };
 const textOf = (n: Element): string => (n as unknown as { textContent: string }).textContent.replace(/\s+/g, " ").trim();
 const buttons = (n: Element): Element[] => [...(n.localName === "button" ? [n] : []), ...n.children.flatMap((c) => buttons(c as Element))];
 /** The row and its line, listed at `price`, with sellers at `asks`; `press` clicks the line's button. */
-function drawn(price: number, subtype: "intact" | "radiant", squad: number, asks: number, o: { held?: number | null; asked?: boolean; paused?: boolean; press?: boolean; intact?: number } = {}): string {
+function drawn(price: number, subtype: "intact" | "radiant", squad: number, asks: number, o: { held?: number | null; asked?: boolean; paused?: boolean; press?: boolean; intact?: number; unknown?: boolean } = {}): string {
   const mine = order(price, "a", { itemId: "z9", subtype });
-  Object.assign(mkt, { items: [relic], orders: [mine], advice: { platPerDucat: 0, minPlat: 0, slowBelow: 1, squad }, books: { neo_z9_relic: { at: h.now, orders: [seller(asks, subtype), seller(asks, subtype), seller(asks + 1, subtype)] } } });
+  Object.assign(mkt, { items: [relic], orders: [mine], advice: { platPerDucat: 0, minPlat: 0, slowBelow: 1, squad }, books: { neo_z9_relic: { at: h.now, orders: o.unknown ? [] : [seller(asks, subtype), seller(asks, subtype), seller(asks + 1, subtype)] } } });
   const s = settings({}, o.paused ? { paused: { [`z9||${subtype}`]: true } } : {});
   mkt.rules = s;
   const target = document.createElement("div") as unknown as Element;
   document.body.appendChild(target as never);
-  const app = mount(Row, { target, props: { model: model(o.asked, o.intact), settings: s, held: o.held === undefined ? 5 : o.held } });
+  const app = mount(Row, { target, props: { model: model(o.asked, o.intact, o.unknown), settings: s, held: o.held === undefined ? 5 : o.held } });
   try {
     flush();
     if (o.press) {
@@ -122,4 +122,9 @@ test("nothing is said under a relic none is held of, one whose Reprice is off, o
   assert.match(drawn(20, "radiant", 4, 20, { held: null }), /open it/, "how many are held isn't known");
   assert.equal(drawn(20, "radiant", 4, 20, { paused: true }), "left alone");
   assert.doesNotMatch(drawn(20, "intact", 1, 20, { intact: 20 }), /opened/);
+});
+
+test("nothing known of what it sells for: Will set says there is no market price, never that it is better opened", () => {
+  assert.equal(drawn(200, "radiant", 4, 20, { unknown: true }), "no market price");
+  assert.equal(drawn(20, "radiant", 4, 20, { unknown: true }), "no market price Worth about 150p opened in a radshare, what it sells for isn't known: open it, or take it down. Take it down", "listed for less than a crack is worth");
 });

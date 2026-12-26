@@ -1362,10 +1362,14 @@ class MarketStore {
         if (rejected) this.note(`${rejected} change${rejected === 1 ? "" : "s"} refused by warframe.market (above); not tried again by itself within the hour`, "warn");
       }
       // Left as they are, but not at the market price: said, or "matches" would be untrue of them.
-      const opened = this.orders.filter((o) => o.visible && !isPaused(s.paused, o) && this.planFor(m, s, o)?.reason === "crack").length;
-      const openedWords = `${opened} relic listing${opened === 1 ? " is" : "s are"} worth no less opened, and kept at ${opened === 1 ? "its price" : "their prices"} (Orders says so under each)`;
+      const leftAlone = this.orders.flatMap((o) => (o.visible && !isPaused(s.paused, o) ? (this.planFor(m, s, o) ?? []) : [])).filter((p) => p.crack && !p.change);
+      const unpriced = leftAlone.filter((p) => p.crack?.sells == null).length;
+      const opened = leftAlone.length - unpriced;
+      const relics = (n: number, what: string) => `${n} relic listing${n === 1 ? " is" : "s are"} ${what} at ${n === 1 ? "its price" : "their prices"}`;
+      const leftWords = [opened ? relics(opened, "worth no less opened, and kept") : null, unpriced ? `${relics(unpriced, "kept")}: what ${unpriced === 1 ? "it sells" : "they sell"} for isn't known` : null].filter((x) => x != null).join("; ");
       if (opened) summary.opened = opened;
-      if (apply && !changed && !failed && !skipped && !deferred && !held && !moved && !unseen && !cooling) this.note(opened ? `Prices checked: nothing to change; ${openedWords}` : "Prices checked: everything already matches", "info");
+      if (unpriced) summary.unpriced = unpriced;
+      if (apply && !changed && !failed && !skipped && !deferred && !held && !moved && !unseen && !cooling) this.note(leftWords ? `Prices checked: nothing to change; ${leftWords}` : "Prices checked: everything already matches", "info");
       summary.changed = changed;
       summary.failed = failed;
       summary.stopped = stopped;
@@ -1375,9 +1379,9 @@ class MarketStore {
         const checked = this.orders.filter((o) => o.visible && this.planFor(m, s, o)).length;
         this.note(
           off
-            ? `Prices checked: ${off} listing${off === 1 ? "" : "s"} off the market price (press Reprice)${opened ? `; ${openedWords}` : ""}`
-            : opened && !failed
-              ? `Prices checked: nothing to change; ${openedWords}`
+            ? `Prices checked: ${off} listing${off === 1 ? "" : "s"} off the market price (press Reprice)${leftWords ? `; ${leftWords}` : ""}`
+            : leftWords && !failed
+              ? `Prices checked: nothing to change; ${leftWords}`
             : failed
               ? `Prices checked for ${checked} listing${checked === 1 ? "" : "s"}: none off the market price`
               : "Prices checked: every listing matches",
@@ -1579,7 +1583,8 @@ class MarketStore {
           const floors = [own, crack, ducats].filter((x): x is number => x != null);
           return {
             floor: floors.length ? Math.max(...floors) : null,
-            minShare: s?.minShare ?? 0,
+            // Repricing holds a relic that is better opened at no share of its value either.
+            minShare: pass?.crack ? 0 : (s?.minShare ?? 0),
             reference: s && it && this.draftModel ? referencePrice(this.draftModel, it, d.rank, d.subtype ?? d.subtypes?.[0] ?? null) : null,
             referenceOld: !!it && !!this.draftModel && dailyReferenceOld(this.draftModel, it, Date.now(), d.subtype ?? d.subtypes?.[0] ?? null),
             defaultSubtype: d.subtypes?.[0] ?? null,
@@ -3239,6 +3244,8 @@ export interface PassSummary {
   off: number;
   /** Relics left at their price: worth more opened than they sell for (Plan.crack). */
   opened?: number;
+  /** Relics left at their price because nothing is known of what they sell for (Plan.crack with no `sells`). */
+  unpriced?: number;
   /** warframe.market stopped answering part way. */
   stopped: boolean;
   /** Why the whole pass failed, when it did. */

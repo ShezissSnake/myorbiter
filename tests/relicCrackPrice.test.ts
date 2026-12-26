@@ -6,10 +6,11 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { h, mkt, order, seller, settings, timedPass, logText } from "./support/pass";
-import { market, type MarketSettings } from "../src/lib/backend";
+import { defaultMarketSettings, market, type MarketSettings } from "../src/lib/backend";
 import { bulkPlan, type BulkContext, type SellTarget } from "../src/lib/core/bulk";
 import { indexItems, type BookOrder, type MarketItem } from "../src/lib/core/market";
 import { buildModel, type Model } from "../src/lib/core/model";
+import { unchangedWhy } from "../src/lib/core/willSet";
 import { crackAdvice, crackFigures, leansWords } from "../src/lib/core/crackWords";
 import { crackLeansOn, defaultSellChoices, relicCrackFor } from "../src/lib/core/spares";
 import { defaultSparesRules } from "../src/lib/core/sparesRules";
@@ -120,6 +121,30 @@ test("'Relics worth more cracked too' follows the market on a PC; a console, wit
   }
 });
 
+test("nothing known of what it sells for: its price stays, and neither Will set nor the log calls it better opened", async () => {
+  const k = KINDS[0];
+  const m = world({ sold: null });
+  const s = settings({});
+  // Listed above its crack value and under it.
+  for (const price of [200, 20]) {
+    h.mine = [at(price, k)];
+    const r = await reprice(m, s, k, false).then(() => mkt.reprice(m, s, false));
+    assert.deepEqual(h.sent, [], logText());
+    const p = mkt.planFor(m, s, h.mine[0])!;
+    assert.deepEqual([p.target, p.change, p.crack?.sells], [price, false, null]);
+    const u = unchangedWhy(p, price);
+    assert.deepEqual([u.word, u.known], ["no market price", false]);
+    assert.doesNotMatch(u.title, /opened|crack/);
+    assert.deepEqual([r?.off, r?.opened, r?.unpriced], [0, undefined, 1]);
+    assert.equal(mkt.log[0].text, "Prices checked: nothing to change; 1 relic listing is kept at its price: what it sells for isn't known");
+    assert.doesNotMatch(logText(), /no less opened|matches/);
+  }
+  // Its own floor still lifts it.
+  h.mine = [at(20, k)];
+  await reprice(m, settings({}, { floors: { "z9||radiant": 30 } }), k, false);
+  assert.deepEqual(h.sent, [["a", 30]], logText());
+});
+
 /** The listing form opened for `k` and its button pressed: the price it starts at, what it sends, and what it says. */
 async function formAt(m: Model, k: Kind) {
   h.it = relic;
@@ -167,6 +192,36 @@ test("Sell spares keeps it, also when what it sold for lately is high and a sell
   assert.deepEqual(out.map((a) => a.type), ["skip"], JSON.stringify(out.map((a) => [a.type, "platinum" in a ? a.platinum : null, a.why])));
 });
 
+test("at the default floor share: what sellers ask is held against the crack value, not the share floor above it", async () => {
+  // Sold for 50p lately and worth about 20p opened. In game it goes for 15p, offline sellers ask 45p: half of that is 23p.
+  const m = world({ part: 200, sold: { intact: 5, radiant: 50 } });
+  const crack = relicCrackFor(m, relic.name, "radiant", 0, 1)!;
+  assert.ok(crack > 15 && crack < 23, `${crack}`);
+  const minShare = defaultMarketSettings().minShare;
+  assert.equal(minShare, 0.5);
+  h.it = relic;
+  h.book = [seller(15, "radiant"), seller(15, "radiant"), seller(16, "radiant"), ...Array.from({ length: 9 }, () => seller(45, "radiant")).map((o) => ({ ...o, user: { ...o.user, status: "offline" } }))];
+  const t = { name: relic.name, item: relic, kind: "relic", rank: null, subtype: "radiant", quantity: 2, why: "Beats a crack", crack } as unknown as SellTarget;
+  // With a floor typed for it too: that is no price anyone pays either.
+  for (const floors of [{}, { "z9||radiant": 30 }] as Record<string, number>[]) {
+    const c = { model: m, index: indexItems([relic]), orders: [], me: { id: "me", ingameName: "ExamplePlayer", platform: "pc", crossplay: true }, books: { neo_z9_relic: h.book }, minPrice: 1, minShare, floors, paused: {}, sell: defaultSellChoices(), advice: adviceFor(1), platform: "pc" } as unknown as BulkContext;
+    const [line, ...rest] = bulkPlan(c, defaultSparesRules(), [t]);
+    assert.deepEqual([line.type, rest.length], ["skip", 0], JSON.stringify([line.type, "platinum" in line ? line.platinum : null]));
+    assert.match(line.why, /^Goes for about 15p, no more than a radiant crack is worth/);
+  }
+  // The form starts there too, and Orders gives the same figure.
+  const s = settings({}, { minShare });
+  Object.assign(mkt, { model: m, rules: s, advice: adviceFor(1), books: {} });
+  await mkt.startListing(m, relic.name, { subtype: "radiant", quantity: 1 });
+  assert.equal(mkt.draft?.platinum, 15);
+  assert.equal(mkt.planFor(m, s, at(15, KINDS[1]))?.crack?.sells, 15);
+  // One that sells for more than a crack still starts at the share floor.
+  const more = world({ part: 100, sold: { intact: 5, radiant: 50 } });
+  Object.assign(mkt, { model: more, books: {} });
+  await mkt.startListing(more, relic.name, { subtype: "radiant", quantity: 1 });
+  assert.equal(mkt.draft?.platinum, 23);
+});
+
 test("the figures in words: solo or in a radshare, sold for or only asked, or not known", () => {
   const c = { worth: 150, sells: 20, asked: false };
   assert.equal(`${crackFigures(c, 4)}: ${crackAdvice(true)}`, "Worth about 150p opened in a radshare, sells for about 20p: open it, or take it down");
@@ -205,7 +260,7 @@ test("a check that leaves such a listing alone doesn't say that everything match
   const s = settings({});
   const r = await mkt.reprice(world(), s, false);
   assert.deepEqual([r?.off, r?.opened], [0, 1]);
-  assert.match(mkt.log[0].text, /^Prices checked: nothing to change; 1 relic listing is worth no less opened, and kept at its price/);
+  assert.equal(mkt.log[0].text, "Prices checked: nothing to change; 1 relic listing is worth no less opened, and kept at its price");
   await timedPass(s, world());
   assert.doesNotMatch(logText(), /matches/);
 });

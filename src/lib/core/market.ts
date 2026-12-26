@@ -199,6 +199,8 @@ export interface Plan {
    * "median": everyone in game asks far more than it sells for, so it's priced at what it sells for.
    * "steady": repricing (`drift`) found a target too close to the price to be worth a change.
    * "crack": a relic worth more opened than it sells for (`crack`): its price stays as it is.
+   * "no-sellers": no market price to follow, so the price stays; with `crack`, nothing at all is
+   * known of what the relic sells for (`crack.sells` null).
    */
   reason: "match" | "floor" | "no-sellers" | "already" | "median" | "steady" | "crack";
   competitor: Competitor;
@@ -293,7 +295,7 @@ export function plan(order: MyOrder, book: BookOrder[], me: Me, rule: FloorRule)
     if (sells == null || sells <= worth) {
       const lift = order.platinum < yours;
       return marked({
-        target: lift ? yours : order.platinum, change: lift, reason: lift ? "floor" : "crack", competitor: comp, floor: yours, hard: yours, value,
+        target: lift ? yours : order.platinum, change: lift, reason: lift ? "floor" : sells == null ? "no-sellers" : "crack", competitor: comp, floor: yours, hard: yours, value,
         crack: { worth, sells, asked: !!rule.referenceOld || known(rule.reference) == null },
       });
     }
