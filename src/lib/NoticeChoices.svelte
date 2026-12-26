@@ -4,7 +4,8 @@
   // setting itself: the same state wherever else it shows (the pause under the bell).
   import { discordAsk, discordFieldAction, discordForget, discordPost, isDiscordWebhook, type Settings } from "./backend";
   import { discordStatus, discordSent } from "./discordStatus.svelte";
-  import { desktopLine, GROUP_NOTE, kindsFor, NOTICE_KINDS, outcomeText, TEST_WAIT_MS, toastsLine, type NoticeKind, type NoticeKindInfo, type NoticeOutcome } from "./notices";
+  import { DESKTOP_LABEL, TOASTS_LABEL, desktopLine, GROUP_NOTE, kindsFor, NOTICE_KINDS, outcomeText, TEST_WAIT_MS, toastsLine, type NoticeKind, type NoticeKindInfo, type NoticeOutcome } from "./notices";
+  import { systemOf } from "./core/gettingIn";
   import Chip from "./ui/Chip.svelte";
   import HelpMark from "./ui/HelpMark.svelte";
   import Switch from "./ui/Switch.svelte";
@@ -107,11 +108,11 @@
   <section class="how">
     <div class="hmark"><h3 class="register">How they reach you</h3><HelpMark part="notices.how" /></div>
     <NoticePause bind:settings {now} />
-    <Switch name="notices.toasts" bind:on={settings.notifyOptions.toasts} label="Pop-ups inside MyOrbiter">
+    <Switch name="notices.toasts" bind:on={settings.notifyOptions.toasts} label={TOASTS_LABEL}>
       {toastsLine(console)}
     </Switch>
-    <Switch name="notices.desktop" bind:on={settings.notifyOptions.desktop} label="Desktop notifications">
-      {desktopLine(console)}
+    <Switch name="notices.desktop" bind:on={settings.notifyOptions.desktop} label={DESKTOP_LABEL}>
+      {desktopLine(console, systemOf(navigator.userAgent))}
     </Switch>
     {#if !console}
       <Switch name="notices.quiet-in-fissure" bind:on={settings.notifyOptions.quietInFissure} label="Quiet while I'm in a fissure">
@@ -121,7 +122,7 @@
     <div class="testrow">
       <button class="stamp" disabled={testing} onclick={sendTest} title={`Sends a notification in ${TEST_WAIT_MS / 1000} seconds by the route the real ones take, and says what became of it. Nothing is saved.`}>{testing ? (counting ? `Sending in ${TEST_WAIT_MS / 1000} seconds…` : "Sending…") : "Send a test notification"}</button>
       <span class="small" class:warn-text={tested?.how === "failed"} role="status">
-        {#if testing && counting}Click away to another window to try your desktop's notification; stay here and it shows in MyOrbiter.{:else if tested && !testing}{outcomeText(tested)}{tested.how === "app" ? ". MyOrbiter was in front: to try the desktop, click away from it during the countdown." : tested.how === "desktop" ? ". If nothing appeared, your desktop held it back: see Do Not Disturb under Desktop notifications." : ""}{/if}
+        {#if testing && counting}Click away to another window to try your desktop's notification; stay here and it shows in MyOrbiter.{:else if tested && !testing}{outcomeText(tested)}{tested.how === "app" ? ". MyOrbiter was in front: to try the desktop, click away from it during the countdown." : tested.how === "desktop" ? `. If nothing appeared, your desktop held it back: see "${DESKTOP_LABEL}" for what does.` : ""}{/if}
       </span>
     </div>
     <div class="discord">

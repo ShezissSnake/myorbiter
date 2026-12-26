@@ -3,10 +3,11 @@
   // starts with what matters. `active`: how many of them are set away from their defaults, shown
   // on the button so a folded filter never hides why the list looks short. `reset` puts them back.
   // `on`: a few words for what the folded filters keep to now, defaults included ("Tradable, sells daily").
+  // `open`: bound by a page that opens it for a link; `spot`: the name a link scrolls to and lights
+  // ("parts?rates=open#rates"), on what it unfolds.
   import type { Snippet } from "svelte";
   import { reveal } from "../motion";
-  let { label = "More filters", active = 0, reset = null, title, on = "", children }: { label?: string; active?: number; reset?: (() => void) | null; title?: string; on?: string; children: Snippet } = $props();
-  let open = $state(false);
+  let { label = "More filters", active = 0, reset = null, title, on = "", open = $bindable(false), spot, children }: { label?: string; active?: number; reset?: (() => void) | null; title?: string; on?: string; open?: boolean; spot?: string; children: Snippet } = $props();
 
   // The body is a line of its own in the bar, so the bar's row gap above it would stay while the
   // fold closes and then snap shut (a flex line never goes below 0). The body carries that gap
@@ -35,7 +36,7 @@
   </button>
   {#if active && reset && !open}<button type="button" class="link quiet clear" title="Put the folded filters back to their defaults" onclick={reset}>Clear</button>{/if}
 </span>
-{#if open}<div class="reveal fold-body" use:gap transition:reveal><div><div class="folded">{@render children()}</div></div></div>{/if}
+{#if open}<div class="reveal fold-body" use:gap transition:reveal><div><div class="folded" data-card={spot}>{@render children()}</div></div></div>{/if}
 
 <style>
   .fold-wrap { display: inline-flex; align-items: center; gap: .4rem; }

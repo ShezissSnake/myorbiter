@@ -141,9 +141,9 @@ export interface PopupFacts {
   quietFissure: boolean;
   /** MyOrbiter's window has focus: the player is looking at it. */
   focused: boolean;
-  /** "Pop-ups inside MyOrbiter" is on. */
+  /** "Pop-ups while you use MyOrbiter" (TOASTS_LABEL) is on. */
   toasts: boolean;
-  /** "Desktop notifications" is on. */
+  /** "Messages from your desktop while you play" (DESKTOP_LABEL) is on. */
   desktop: boolean;
   /** Held by `onItsPage`: the reward to take, while Current fissure is drawn with nothing over it. */
   onItsPage: boolean;
@@ -173,7 +173,7 @@ export function outcomeText(o: NoticeOutcome): string {
     case "held":
       return o.why === "paused" ? "Held: paused" : o.why === "quiet" ? "Held: on the quiet list" : o.why === "fissure" ? "Held: quiet in a fissure" : "Held: its page was on screen";
     case "off":
-      return o.where === "app" ? "Not shown: pop-ups inside MyOrbiter are off" : "Not sent: desktop notifications are off";
+      return o.where === "app" ? `Not shown: "${TOASTS_LABEL}" is off` : `Not sent: "${DESKTOP_LABEL}" is off`;
     case "failed":
       return `Could not be sent: ${o.why}`;
   }
@@ -211,10 +211,23 @@ export function logNotice(log: Notice[], n: Omit<Notice, "id" | "read">): Notice
   return [notice, ...log].slice(0, NOTICE_LOG);
 }
 
-/** Pop-ups inside MyOrbiter: the switch's line, in Settings, Notifications and in the setup. */
+/** The two switches' names, in Settings, Notifications and in the setup. */
+export const TOASTS_LABEL = "Pop-ups while you use MyOrbiter";
+export const DESKTOP_LABEL = "Messages from your desktop while you play";
+
+/** Pop-ups while you use MyOrbiter: the switch's line, in Settings, Notifications and in the setup. */
 export const toastsLine = (console: boolean) =>
   `While you're looking at MyOrbiter: a notification shows by the sidebar for a few seconds. Click it to open what it's about.${console ? "" : " Which reward to take doesn't while Current fissure is on screen with nothing over it: that page marks the card itself."}`;
 
-/** Desktop notifications: the switch's line, in Settings, Notifications and in the setup. */
-export const desktopLine = (console: boolean) =>
-  `While MyOrbiter is behind other windows (or you're in the game): your desktop's notifications${console ? "" : ", where a click brings MyOrbiter up on what it's about (Linux and Windows)"}. Off: only Recent. Your desktop can still hold them back: Do Not Disturb does, and recent KDE Plasma turns it on by itself while a fullscreen window such as the game is in front (System Settings → Notifications).`;
+/**
+ * Messages from your desktop while you play: the switch's line, in Settings, Notifications and in
+ * the setup. What can hold them back goes by the system MyOrbiter runs on (gettingIn.ts `systemOf`,
+ * handed in: this file is read by backend.ts, which that one imports). A click brings MyOrbiter up
+ * on Windows and Linux only.
+ */
+export const desktopLine = (console: boolean, system: "windows" | "macos" | "linux") =>
+  `While you're in the game, or MyOrbiter is behind another window.${console || system === "macos" ? "" : " Click one to open what it's about."} Off: they are only listed in Notifications, under Recent. ${
+    system === "windows"
+      ? "Windows can hold them back while the game fills the screen: see Do not disturb (Focus assist on Windows 10) in Windows Settings, under System."
+      : `Your desktop can hold them back: Do Not Disturb does${system === "linux" ? ", and KDE Plasma can turn that on by itself while the game fills the screen (System Settings, Notifications)" : ""}.`
+  }`;

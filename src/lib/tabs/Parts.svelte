@@ -71,13 +71,18 @@
     parent = "mastered";
     avail = "all";
   }
-  // A link that asked for one kind of advice (Baro's card: Spares for ducats).
+  /** Your rates unfolded: by its button, or by a link that came for them (Home's Set your rates). */
+  let ratesOpen = $state(false);
+  // A link that asked for one kind of advice (Baro's card: Spares for ducats), or for the rates
+  // (the filters stay as they are then).
   $effect(() => {
     const want = takeIntent("parts");
     if (!want) return;
+    if (want.rates) ratesOpen = true;
+    if (!want.best) return;
     query = "";
     if (want.best === "Keep" || want.best === "Save" || want.best === "Set" || want.best === "Sell" || want.best === "Ducats") best = want.best;
-    if (want.best) parent = "all";
+    parent = "all";
   });
 
   const all = $derived.by(whileShown("parts", () => partRows(model, saveForSets(sell, advice.platPerDucat, drops.recent))));
@@ -276,7 +281,7 @@
   <Browse {filters} id="parts" heading="Prime parts" bind:opened {rows} {columns} key={(r) => r.name} bind:sort {detail} {card} title={(r) => r.name} min="18rem" clear={filtered ? clear : null} empty={why ? SEE_ABOVE : "No prime parts of mastered items."}>
     {#snippet tools()}
       <!-- Not filters: how Best as weighs platinum against ducats (Sell spares uses them too), so they sit at the end of the sort row rather than wrapping alone under the filters. -->
-      <Fold label="Your rates" title="What a ducat is worth to you and the smallest sale worth a trade: how Best as weighs platinum against ducats (Sell spares uses the same)">
+      <Fold bind:open={ratesOpen} spot="rates" label="Your rates" title="What a ducat is worth to you and the smallest sale worth a trade: how Best as weighs platinum against ducats (Sell spares uses the same)">
         <select bind:value={advice.platPerDucat} aria-label="What a ducat is worth to you" title="What a ducat is worth to you, from what you'd buy with them at Baro">
           {#each [...new Set([...RATES, advice.platPerDucat])].sort((a, b) => a - b) as r (r)}<option value={r}>1 ducat ≈ {r}p ({Math.round(1 / r)}:1)</option>{/each}
         </select>
