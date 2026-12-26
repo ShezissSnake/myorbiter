@@ -184,6 +184,79 @@ test("were warframe.market to tag it as a part, none goes at all, as before, and
   }
 });
 
+// warframe.market's Prisma Shade Set, as its list has it: the sentinel's own path, and the weapon that comes with it.
+const SET_SHADE = "/Lotus/Types/Sentinels/SentinelPowersuits/PrismaShadePowerSuit";
+const SET_LASER = "/Lotus/Types/Sentinels/SentinelWeapons/PrismaBurstLaserPistol";
+const SHADE_SET = { id: "set", slug: "prisma_shade_set", gameRef: SET_SHADE, name: "Prisma Shade Set", maxRank: null, subtypes: null, tags: ["sentinel", "set"] } as unknown as MarketItem;
+const setCatalog = [cat(SET_SHADE, "Prisma Shade", "Sentinels", { tradable: true }), cat(SET_LASER, "Prisma Burst Laser", "SentinelWeapons", { tradable: false })];
+const pair = (shades: number, lasers: number, gear: GearCopy[] | null, catalog = setCatalog) =>
+  buildModel(
+    { observed_at: Date.now() / 1000, inventory: [[SET_SHADE, "Prisma Shade", shades], [SET_LASER, "Prisma Burst Laser", lasers]].filter((r) => r[2]).map(([item_id, name, quantity]) => ({ item_id, name, category: "weapon", quantity, mastered: true, image_name: null, rank: null, max_rank: null })), catalog, relics: [], prices: null } as unknown as Bundle,
+    undefined, null, null, null, null, gear,
+  );
+const shade = (extra: object = {}) => copy(extra, SET_SHADE);
+const laser = (extra: object = {}) => copy(extra, SET_LASER);
+const REACTOR = "only a never-used copy (no affinity, Forma or Orokin Reactor) can be traded";
+
+// [the copies read, Shades, Burst Lasers, sets that may go, why no more].
+const SETS: [string, GearCopy[], number, number, number, string][] = [
+  ["the sentinel used", [shade({ x: 9 }), laser()], 1, 1, 0, `the Prisma Shade you hold was used, and ${REACTOR}`],
+  ["its weapon used", [shade(), laser({ p: 1 })], 1, 1, 0, "the Prisma Burst Laser you hold was used, and only a never-used copy (no affinity, Forma or Orokin Catalyst) may be tradable"],
+  ["both used", [shade({ f: 1 }), laser({ x: 9 })], 1, 1, 0, `the Prisma Shade you hold was used, and ${REACTOR}`],
+  ["the sentinel used, no weapon of it read", [shade({ x: 9 })], 1, 0, 0, `the Prisma Shade you hold was used, and ${REACTOR}`],
+  ["one of two used", [shade({ x: 9 }), shade(), laser(), laser()], 2, 2, 1, `1 of the 2 copies of Prisma Shade you hold was used, and ${REACTOR}`],
+  ["two used", [shade({ x: 9 }), shade({ p: 2 }), laser(), laser()], 2, 2, 0, `the 2 copies of Prisma Shade you hold were used, and ${REACTOR}`],
+];
+for (const [state, gear, shades, lasers, free, why] of SETS)
+  test(`a set of gear traded whole, ${state}: refused past what may be never used, and every page's count agrees`, () => {
+    const m = pair(shades, lasers, gear);
+    for (let n = 1; n <= 3; n++) {
+      const r = list(m, SHADE_SET, n);
+      assert.equal(r.ok, n <= free, `${n} by hand`);
+      if (!r.ok) assert.equal(r.why, `Didn't list Prisma Shade Set: ${why.charAt(0).toUpperCase()}${why.slice(1)}`);
+    }
+    assert.equal(list(m, SHADE_SET, 1, { listedElsewhere: free }).ok, false, "less what is listed already");
+    // What Orders, Home and the notice count a listing of it against, and the form's figure.
+    assert.equal(heldFor(m, SHADE_SET, one), free);
+    const now = spareNow(ctx(m, SHADE_SET), SHADE_SET, null, null, [])!;
+    assert.deepEqual([now.free, now.used, now.kept], [free, why, free ? null : why]);
+    assert.equal(overListed([{ visible: true, quantity: free + 1 }], () => heldFor(m, SHADE_SET, one)).shown.length, 1);
+    // Nothing is taken down or put up by itself for it.
+    const order = { id: "o", itemId: "set", rank: null, subtype: null, quantity: 1, platinum: 45, visible: true, type: "sell" } as unknown as MyOrder;
+    assert.deepEqual(bulkPlan({ model: m, index: indexItems([SHADE_SET]), orders: [order], competitors: new Map(), paused: [] } as never, defaultSparesRules(), []), []);
+    // New listing's search still doesn't offer it.
+    assert.equal(holdings(m, SHADE_SET), null);
+  });
+
+test("with fewer sentinels than never-used weapons, the sentinels are what limits it, and the reason", () => {
+  const m = pair(1, 3, [shade(), laser({ x: 9 }), laser(), laser()]);
+  assert.equal(list(m, SHADE_SET, 1).ok, true);
+  assert.deepEqual(list(m, SHADE_SET, 2), { ok: false, why: "Didn't list Prisma Shade Set: You hold 1" });
+});
+
+test("the set's weapon is told used where the item data leaves companion weapons out", () => {
+  const r = list(pair(1, 1, [shade(), laser({ x: 9 })], [setCatalog[0]]), SHADE_SET);
+  assert.match(r.ok ? "" : r.why, /The Prisma Burst Laser you hold was used/);
+});
+
+test("the row under a listing of the set names what was used", () => {
+  const says = (m: ReturnType<typeof pair>) => holdWords(usedOf(m, SHADE_SET), heldFor(m, SHADE_SET, one));
+  assert.equal(says(pair(1, 1, [shade({ x: 9 }), laser()])), "you hold 1 Prisma Shade but it was used");
+  assert.equal(says(pair(2, 2, [shade(), shade(), laser({ x: 9 }), laser()])), "you hold 2 copies of Prisma Burst Laser but 1 was used");
+});
+
+test("a set with nothing surely used goes as before, and so does one built from parts", () => {
+  for (const m of [pair(1, 1, [shade(), laser()]), pair(1, 1, null), pair(1, 1, [shade({ f: 2 }), laser()]), pair(0, 0, [])]) {
+    assert.equal(usedOf(m, SHADE_SET), null);
+    assert.equal(heldFor(m, SHADE_SET, one), null);
+    assert.equal(list(m, SHADE_SET, 1).ok, true);
+  }
+  const used = [copy({ x: 9 }, WRAITH)];
+  assert.equal(usedOf(model(WRAITH, 1, used), market(WRAITH, ["weapon", "set"])), null, "a used Karak Wraith isn't in a set of its parts");
+  // A new Prime the item data has no parts of yet: its set is its parts all the same.
+  assert.equal(usedOf(model(GORGON, 1, [copy({ x: 9 })]), market(GORGON, ["weapon", "prime", "set"])), null);
+});
+
 test("the pages say it: the search, Orders' row under a listing, Home and the notice", () => {
   const read = (f: string) => readFileSync(new URL(`../${f}`, import.meta.url), "utf8");
   const orders = read("src/lib/tabs/Orders.svelte");

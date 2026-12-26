@@ -6,7 +6,7 @@
 import research from "../data/acquisition.json";
 import { gearKindOf, usesReactor } from "./builds/gear";
 import type { MarketItem } from "./market";
-import { baseId, type Model } from "./model";
+import { baseId, heldCount, type Model } from "./model";
 import type { GearCopy } from "./notNeeded";
 import type { CatalogItem } from "./types";
 
@@ -76,24 +76,40 @@ export interface UsedHeld {
   doubler: string;
   /** Whether it is settled that players trade it by itself (soldAlone). */
   alone: boolean;
+  /** The part of a set these are copies of, by its name: "Prisma Shade". */
+  of?: string;
 }
+
+/**
+ * The weapon that comes with a sentinel traded whole and goes in its set: warframe.market's
+ * "Prisma Shade Set". That was its only set of gear traded built (its item list, read 2026-12-26),
+ * and the list doesn't say what is in a set. The key is the sentinel's path, which is the set's too.
+ */
+const SET_WEAPON: Record<string, { path: string; name: string }> = {
+  "/Lotus/Types/Sentinels/SentinelPowersuits/PrismaShadePowerSuit": { path: "/Lotus/Types/Sentinels/SentinelWeapons/PrismaBurstLaserPistol", name: "Prisma Burst Laser" },
+};
 
 /** A market item that is never gear traded built, whatever it is of. */
 const notGear = (item: Pick<MarketItem, "tags">) => !!item.tags?.some((t) => t === "set" || t === "blueprint" || t === "imprint" || t === "mod");
 
 /**
- * The copies held of a market item that is gear traded built, or null for anything else (a set, a
- * blueprint, gear built from parts) and with none held. Copies the gear read doesn't list can't be
- * told; when it lists more than are held, any of them may be the one that went.
+ * The copies held of a market item that is gear traded built, or null for anything else (a
+ * blueprint, gear built from parts) and with none held; of a set of such gear, usedInSet. Copies the
+ * gear read doesn't list can't be told; when it lists more than are held, any of them may be the one
+ * that went.
  */
 export function usedOf(m: Model, item: Pick<MarketItem, "gameRef" | "name" | "tags">): UsedHeld | null {
+  if (item.tags?.includes("set")) return usedInSet(m, item);
   if (notGear(item)) return null;
   const at = item.gameRef ? (m.inventoryByBase.get(item.gameRef) ?? []) : [];
   const rows = at.length ? at : (m.inventoryByName.get(item.name) ?? []);
   const held = rows.reduce((n, r) => n + r.quantity, 0);
   const path = held > 0 ? baseId(rows[0].item_id) : "";
   const cat = m.catalogByUnique.get(path);
-  if (!cat?.masterable || !tradedBuilt(cat)) return null;
+  return cat?.masterable && tradedBuilt(cat) ? usedAt(m, path, held, cat) : null;
+}
+
+function usedAt(m: Model, path: string, held: number, cat: CatalogItem): UsedHeld {
   const copies = m.gearOf(path);
   const gone = Math.max(0, copies.length - held);
   const count = (is: boolean) => Math.max(0, copies.filter((c) => neverUsed(c) === is).length - gone);
@@ -101,11 +117,35 @@ export function usedOf(m: Model, item: Pick<MarketItem, "gameRef" | "name" | "ta
   return { held, used, untold: held - used - count(true), doubler: doublerOf(cat), alone: soldAlone(cat) };
 }
 
+/**
+ * The same for a set of gear traded built (a sentinel and its weapon): the copies held of the part
+ * that lets the fewest sets go. Null while no copy of either is surely used, and for any other set,
+ * which is the parts its gear is built from (a Prime's too while the item data has no parts of it).
+ */
+function usedInSet(m: Model, item: Pick<MarketItem, "gameRef" | "tags">): UsedHeld | null {
+  const path = item.gameRef ?? "";
+  const cat = m.catalogByUnique.get(path);
+  if (item.tags?.includes("prime") || !cat?.masterable || !tradedBuilt(cat)) return null;
+  const weapon = Object.hasOwn(SET_WEAPON, path) ? SET_WEAPON[path] : null;
+  const parts = [cat];
+  const other = weapon && (m.catalogByUnique.get(weapon.path) ?? byPath({ gameRef: weapon.path, name: weapon.name, tags: [] }));
+  if (other) parts.push(other);
+  const held = parts.flatMap((c) => {
+    const n = heldCount(m, c.uniqueName);
+    return n > 0 ? [{ ...usedAt(m, c.uniqueName, n, c), of: c.name }] : [];
+  });
+  if (!held.some((u) => u.used)) return null;
+  const free = (u: UsedHeld) => u.held - u.used;
+  return held.sort((a, b) => free(a) - free(b) || Number(b.used > 0) - Number(a.used > 0))[0];
+}
+
 const onlyUnused = (u: Pick<UsedHeld, "doubler" | "alone">) => `only a never-used copy (no affinity, Forma or ${u.doubler}) ${u.alone ? "can be traded" : "may be tradable"}`;
 
-/** Why used copies can't go: "the one you hold was used, and only a never-used copy (…) can be traded". */
+const ofSet = (u: UsedHeld) => (u.of ? `${u.held === 1 ? "" : " copies of"} ${u.of}` : "");
+
+/** Why used copies can't go: "the one you hold was used, and only a never-used copy (…) can be traded"; in a set, "the Prisma Shade you hold was …". */
 export const usedWhy = (u: UsedHeld) =>
-  `${u.used < u.held ? `${u.used} of the ${u.held} you hold ${u.used === 1 ? "was" : "were"}` : u.held === 1 ? "the one you hold was" : `the ${u.held} you hold were`} used, and ${onlyUnused(u)}`;
+  `${u.used < u.held ? `${u.used} of the ${u.held}${ofSet(u)} you hold ${u.used === 1 ? "was" : "were"}` : u.held === 1 ? `the ${u.of ?? "one"} you hold was` : `the ${u.held}${ofSet(u)} you hold were`} used, and ${onlyUnused(u)}`;
 
 /** What to check before `free` copies, those not surely used, go up: `quantity` of them asked for. Null when nothing needs it. */
 export function untoldLine(u: UsedHeld, quantity: number, free: number): string | null {
@@ -135,7 +175,7 @@ export function unreadLine(m: Model, item: Pick<MarketItem, "gameRef" | "name" |
 }
 
 /** "you hold 2", for a listing that can offer `free` of them; of used copies, that they were. */
-export const holdWords = (u: UsedHeld | null, free: number | null) => (u?.used ? `you hold ${u.held} but ${u.held === 1 ? "it was" : `${u.used} ${u.used === 1 ? "was" : "were"}`} used` : `you hold ${free ?? "?"}`);
+export const holdWords = (u: UsedHeld | null, free: number | null) => (u?.used ? `you hold ${u.held}${ofSet(u)} but ${u.held === 1 ? "it was" : `${u.used} ${u.used === 1 ? "was" : "were"}`} used` : `you hold ${free ?? "?"}`);
 
 /** After a count in New listing's search: copies used, or not known to be never used. */
 export const usedTag = (u: UsedHeld | null): string => (!u ? "" : u.untold ? " · can't tell if used" : u.used ? ` · ${u.used === u.held ? "" : `${u.used} `}used` : "");
