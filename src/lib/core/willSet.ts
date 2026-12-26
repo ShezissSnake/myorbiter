@@ -30,6 +30,8 @@ export function unchangedWhy(p: Pick<Plan, "reason" | "competitor" | "floor">, p
         ? { word: "held at cheapest", title: `The market price is ${market}p, but a raise goes no higher than the cheapest seller online or in game (${lowest}p), so Reprice leaves it at ${price}p` }
         : { word: "matched", title: `Already at the market price (${market ?? price}p)` },
     steady: () => ({ word: `within ${DRIFT.bandPlat}p/${Math.round(DRIFT.bandShare * 100)}%`, title: `Where Reprice would set it is within ${BAND_WORDS} of ${price}p: too small a change to send` }),
+    // The row's line under it gives both figures (core/crackWords.ts).
+    crack: () => ({ word: "better opened", title: `A relic worth no less opened than it sells for: Reprice neither raises it to what a crack is worth, which nobody pays, nor lowers it from ${price}p` }),
     floor: () => ({ word: "on its floor", title: `At its floor (${p.floor}p): Reprice never sets it lower` }),
     "no-sellers": () => ({ word: "no market price", title: "Fewer than two sellers online or in game: no market price to follow, so the price stays" }),
     // A change of these is never "no change" (`plan` turns a target equal to the price into
@@ -37,7 +39,7 @@ export function unchangedWhy(p: Pick<Plan, "reason" | "competitor" | "floor">, p
     match: () => ({ word: "matched", title: `Already at the market price (${market ?? price}p)` }),
     median: () => ({ word: "matched", title: `Already at its usual price (${price}p)` }),
   };
-  return { ...why[p.reason](), known: p.reason !== "no-sellers" && asks == null };
+  return { ...why[p.reason](), known: p.reason !== "no-sellers" && p.reason !== "crack" && asks == null };
 }
 
 /** Why a price goes by what sellers on the site ask (`asks`), and not by those who can trade now. */

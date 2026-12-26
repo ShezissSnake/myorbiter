@@ -76,7 +76,8 @@ take from the Foundry recipes.
   catalog doesn't have.
 - **Relics are their own row**, and that row is the old relic switch of Settings → Selling.
 - **Which relics may go is the player's choice.** *Relics worth more cracked too* (off to start)
-  stops a relic being kept for its crack value and stops its price being held above that value;
+  stops a relic being kept for its crack value and lets its price follow the market (off, a relic that sells for no more than its
+  crack value keeps its listing's price, and Orders and the listing form say it is better opened);
   Never under, the minimums by kind and the copies kept still hold, and a relic with no known
   price is never offered. *Sell these too* has three ticks: the newest Prime release, vaulted
   relics and relics for parts still needed, the first two on to start, which is the plan as it
@@ -94,8 +95,8 @@ take from the Foundry recipes.
   always sells (Palladino's Requiem I–IV; `relicKinds.ts`) is gettable:
   not in the vaulted group, and never newest.
 - **Who reads these choices.** Sell spares' plan; the last check (`provenSpare`), on Sell spares'
-  listings and on ones made by hand (the listing form, Orders); and the crack floor of automatic
-  repricing, of the listing form and of Orders' crack tag. Outside the plan they decide only on a
+  listings and on ones made by hand (the listing form, Orders); and what automatic repricing,
+  the listing form and Orders' rows hold against a relic's crack value. Outside the plan they decide only on a
   PC with the Relics row ticked (`relicChoicesIn` in `spares.ts`): on a console there is no Sell
   spares, and an unticked row's choices are greyed out, so the usual ones hold there, whatever was
   saved, and so does a platform not known to be a PC (Settings and the market read must both say

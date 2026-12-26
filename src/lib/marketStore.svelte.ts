@@ -2,6 +2,7 @@
 
 import { PLATFORM_LABEL, logLine, market, presence, settingsNotRead, type ChatSummary, type FeedState, type MarketAccount, type MarketSettings, type MarketUser, type Platform, type Sale, type Presence, type PresenceState } from "./backend";
 import {
+  aboveCrack,
   canTrade,
   findItem,
   holdings,
@@ -27,7 +28,7 @@ import type { Model } from "./core/model";
 import { dealFromOrder, findDeals, watchItem, type Deal, type FeedOrder, type Watch } from "./core/deals";
 import { recentPrice, type PricePoint } from "./core/priceTrend";
 import type { RelicMarket } from "./core/model";
-import { aboveCrack, relicChoicesIn, relicCrackFor, type RelicChoices } from "./core/spares";
+import { crackLeansOn, relicChoicesIn, relicCrackFor, type RelicChoices } from "./core/spares";
 import { KIND_LABEL, LISTING_LIMIT, aboveDucats, bulkPlan, orderLimit, type BulkContext, cheapByMedian, ducatWorth, heldPricesWords, unreadListingWords, minimumForItem, noDailyPriceYet, noRoomWords, planSignature, resolve, sellTargets, neverTest, toApply, type BulkAction, type Listed, unplacedListing, UNPLACED_PRIME } from "./core/bulk";
 import type { DucatOptions } from "./core/advice";
 import { backoff } from "./core/upkeep";
@@ -888,19 +889,26 @@ class MarketStore {
   /** The model the open listing form was started from, for its market reference price. */
   private draftModel: Model | null = null;
 
-  /** Your ducat rate and how you crack relics, set by the app: a relic listing never goes under what a crack is worth. */
+  /** Your ducat rate and how you crack relics, set by the app: what a relic listing's price is held against. */
   advice: DucatOptions | null = null;
   /** Your Mastery Rank as last read, set by the app: Legendary arcanes and rivens need a rank to trade (core/tradeRules.ts). */
   masteryRank: number | null = null;
   /**
-   * The floor a relic listing keeps: just above what a crack of it is worth. Null for anything else,
-   * and for relics while Sell spares sells relics (its Relics row ticked, on a PC) and lets relics
-   * worth more cracked go too (or they'd never sell). On a console, whatever was saved on a PC, the
-   * crack value stays a floor: there is no Sell spares there, and its words say so.
+   * What a crack of a relic listing is worth, which its price is held against (core/market.ts ›
+   * FloorRule.crack). Null for anything else, and for relics while Sell spares sells relics (its
+   * Relics row ticked, on a PC) and lets relics worth more cracked go too: those follow the market.
+   * On a console, whatever was saved on a PC, the crack value counts: there is no Sell spares there,
+   * and its words say so.
    */
-  crackFloor(m: Model, name: string, subtype: string | null): number | null {
+  crackWorth(m: Model, name: string, subtype: string | null): number | null {
     if (this.relicChoices().crackToo) return null;
-    return aboveCrack(relicCrackFor(m, name, subtype, this.advice?.platPerDucat ?? 0, this.advice?.squad ?? 1));
+    return relicCrackFor(m, name, subtype, this.advice?.platPerDucat ?? 0, this.advice?.squad ?? 1);
+  }
+  /** The reward a listing's crack value rests on when nobody is known to have paid its price (crackLeansOn), for a plan with `crack`. */
+  crackLeans(m: Model, o: Pick<MyOrder, "itemId" | "subtype">, p: Pick<Plan, "crack">): { name: string; price: number } | null {
+    const it = this.item(o.itemId);
+    if (!it || p.crack?.sells == null) return null;
+    return crackLeansOn(m, it.name, o.subtype ?? it.subtypes?.[0] ?? null, p.crack.sells, this.advice?.platPerDucat ?? 0, this.advice?.squad ?? 1);
   }
   /**
    * The platform the relic choices go by: "pc" only while Settings (what decides whether Sell spares
@@ -1050,19 +1058,19 @@ class MarketStore {
 
   /**
    * The floors repricing holds a listing at: its own (Orders' Floor column, read as `ownFloor`
-   * reads it), a relic's crack value and a prime's ducats, the minimum, and the share of the
-   * market value (for relics held to what sellers ask). One rule for the pass, Check prices, Orders'
+   * reads it) and a prime's ducats, the minimum, a relic's crack value while it sells for more, and
+   * the share of the market value (for relics held to what sellers ask). One rule for the pass, Check prices, Orders'
    * rows and the listing form's "your floor".
    */
   private floorRule(m: Model, s: MarketSettings, o: Pick<MyOrder, "itemId" | "rank" | "subtype" | "amberStars" | "cyanStars">, it: MarketItem): FloorRule {
     const def = it.subtypes?.[0] ?? null;
     const own = ownFloor(s.floors, o, def);
-    const crack = this.crackFloor(m, it.name, o.subtype ?? def);
     // A prime part or set is never repriced down to (or under) what its ducats are worth to you.
     const ducats = this.advice ? aboveDucats(ducatWorth(m, it, this.advice.platPerDucat)) : null;
-    const floors = [own, crack, ducats].filter((x): x is number => x != null);
+    const floors = [own, ducats].filter((x): x is number => x != null);
     return {
       floor: floors.length ? Math.max(...floors) : null,
+      crack: this.crackWorth(m, it.name, o.subtype ?? def),
       minShare: s.minShare,
       // The daily price is for an empty sculpture: one with stars in has none.
       reference: hasStars(o) ? null : referencePrice(m, it, o.rank, o.subtype ?? def),
@@ -1088,8 +1096,12 @@ class MarketStore {
    * Null until the item's order book is read.
    */
   formFloor(m: Model, s: MarketSettings, d: Draft): number | null {
+    return this.formPlan(m, s, d)?.floor ?? null;
+  }
+  /** What repricing would do with the form's listing: formFloor's, and whether the relic is worth more opened (Plan.crack). */
+  formPlan(m: Model, s: MarketSettings, d: Draft): Plan | null {
     const o: MyOrder = this.existingFor(d) ?? { id: "", itemId: d.itemId, type: "sell", platinum: d.platinum ?? 0, quantity: d.quantity, rank: d.rank, subtype: d.subtype, visible: true, updatedAt: null };
-    return this.planFor(m, s, o)?.floor ?? null;
+    return this.planFor(m, s, o);
   }
 
   /**
@@ -1349,7 +1361,15 @@ class MarketStore {
         // hour too: neither is tried again by itself within the hour.
         if (rejected) this.note(`${rejected} change${rejected === 1 ? "" : "s"} refused by warframe.market (above); not tried again by itself within the hour`, "warn");
       }
-      if (apply && !changed && !failed && !skipped && !deferred && !held && !moved && !unseen && !cooling) this.note("Prices checked: everything already matches", "info");
+      // Left as they are, but not at the market price: said, or "matches" would be untrue of them.
+      const leftAlone = this.orders.flatMap((o) => (o.visible && !isPaused(s.paused, o) ? (this.planFor(m, s, o) ?? []) : [])).filter((p) => p.crack && !p.change);
+      const unpriced = leftAlone.filter((p) => p.crack?.sells == null).length;
+      const opened = leftAlone.length - unpriced;
+      const relics = (n: number, what: string) => `${n} relic listing${n === 1 ? " is" : "s are"} ${what} at ${n === 1 ? "its price" : "their prices"}`;
+      const leftWords = [opened ? relics(opened, "worth no less opened, and kept") : null, unpriced ? `${relics(unpriced, "kept")}: what ${unpriced === 1 ? "it sells" : "they sell"} for isn't known` : null].filter((x) => x != null).join("; ");
+      if (opened) summary.opened = opened;
+      if (unpriced) summary.unpriced = unpriced;
+      if (apply && !changed && !failed && !skipped && !deferred && !held && !moved && !unseen && !cooling) this.note(leftWords ? `Prices checked: nothing to change; ${leftWords}` : "Prices checked: everything already matches", "info");
       summary.changed = changed;
       summary.failed = failed;
       summary.stopped = stopped;
@@ -1359,7 +1379,9 @@ class MarketStore {
         const checked = this.orders.filter((o) => o.visible && this.planFor(m, s, o)).length;
         this.note(
           off
-            ? `Prices checked: ${off} listing${off === 1 ? "" : "s"} off the market price (press Reprice)`
+            ? `Prices checked: ${off} listing${off === 1 ? "" : "s"} off the market price (press Reprice)${leftWords ? `; ${leftWords}` : ""}`
+            : leftWords && !failed
+              ? `Prices checked: nothing to change; ${leftWords}`
             : failed
               ? `Prices checked for ${checked} listing${checked === 1 ? "" : "s"}: none off the market price`
               : "Prices checked: every listing matches",
@@ -1551,13 +1573,21 @@ class MarketStore {
           const existing = this.existingFor(d);
           // Your own floor, read as the pass reads it (core/market.ts › ownFloor), of the listing this adds to.
           const own = s && existing ? ownFloor(s.floors, existing, d.subtypes?.[0] ?? null) : null;
-          const crack = it && this.draftModel ? this.crackFloor(this.draftModel, it.name, d.subtype ?? d.subtypes?.[0] ?? null) : null;
           // A prime part or set: never proposed at (or under) what its ducats are worth to you.
           const ducats = it && this.draftModel && this.advice ? aboveDucats(ducatWorth(this.draftModel, it, this.advice.platPerDucat)) : null;
-          const floors = [own, crack, ducats].filter((x): x is number => x != null);
+          // A relic's crack value holds the price up only where repricing's own plan does: while the
+          // relic sells for more. When it doesn't, the form says it is better opened (ListDialog).
+          const worth = it && this.draftModel ? this.crackWorth(this.draftModel, it.name, d.subtype ?? d.subtypes?.[0] ?? null) : null;
+          const pass = worth != null && s && this.draftModel ? this.formPlan(this.draftModel, s, d) : null;
+          const crack = worth != null && pass && !pass.crack ? aboveCrack(worth) : null;
+          // One that is better opened never starts under what the form's own line says it sells for:
+          // the cheapest seller in game may ask far less. That stands in for the share of its value,
+          // which nobody may pay; the share still holds when what it sells for isn't known.
+          const sells = pass?.crack?.sells ?? null;
+          const floors = [own, crack, sells, ducats].filter((x): x is number => x != null);
           return {
             floor: floors.length ? Math.max(...floors) : null,
-            minShare: s?.minShare ?? 0,
+            minShare: sells != null ? 0 : (s?.minShare ?? 0),
             reference: s && it && this.draftModel ? referencePrice(this.draftModel, it, d.rank, d.subtype ?? d.subtypes?.[0] ?? null) : null,
             referenceOld: !!it && !!this.draftModel && dailyReferenceOld(this.draftModel, it, Date.now(), d.subtype ?? d.subtypes?.[0] ?? null),
             defaultSubtype: d.subtypes?.[0] ?? null,
@@ -3215,6 +3245,10 @@ export interface PassSummary {
   failed: number;
   /** After a check: listings off the market price (Reprice would change them). */
   off: number;
+  /** Relics left at their price: worth more opened than they sell for (Plan.crack). */
+  opened?: number;
+  /** Relics left at their price because nothing is known of what they sell for (Plan.crack with no `sells`). */
+  unpriced?: number;
   /** warframe.market stopped answering part way. */
   stopped: boolean;
   /** Why the whole pass failed, when it did. */
