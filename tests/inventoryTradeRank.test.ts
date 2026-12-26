@@ -133,6 +133,7 @@ test("the showcase says no spares can be traded yet only when none can", async (
 test("a held veiled riven's tooltip doesn't say it counts as spare and that it isn't counted", async () => {
   const said = async (masteryRank: number) => [...new Set([...(await inventory(masteryRank, modelOf([rivens]))).matchAll(/title="([^"]*(?:Not counted in Spare value|all count as spare)[^"]*)"/g)].map((x) => x[1]))];
   assert.deepEqual(await said(7), ["Not counted in Spare value yet: trading rivens needs Mastery Rank 8, and yours is 7"]);
+  assert.doesNotMatch(await inventory(7, modelOf([rivens])), /all count as spare/, "nor anywhere else on the page");
   assert.deepEqual(await said(8), ["Veiled rivens all count as spare: unveil any you'd rather roll yourself first"], "said once they can be traded");
 });
 
