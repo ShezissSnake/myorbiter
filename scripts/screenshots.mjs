@@ -172,6 +172,8 @@ try {
         s.fullModeAsked = true;
         // The setup's steps too (settings saved already count as done; said here all the same).
         s.setupDone = true;
+        // Reading Nox's Frame needs the app: off, as in the help's pictures, so Builds shows no failed read.
+        s.buildsFromNox = false;
         localStorage.setItem("orbiter-settings", JSON.stringify(s));
       } catch {}
     });

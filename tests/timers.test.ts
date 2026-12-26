@@ -1,5 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { chosenFissures } from "../src/lib/core/board";
 import { cycleTimers, matchedFissures, nextDailyUtc, normalizeRule, planetChoices, planetName, planetOf, resetTimers, ruleLabel, ruleMatches, sameRule, tidyRule, type FissureRule } from "../src/lib/core/timers";
 import type { Fissure, Live } from "../src/lib/core/types";
 
@@ -150,4 +151,16 @@ test("world clocks: cycles still running, and the resets", () => {
   assert.match(weekly, /Teshin/);
   assert.match(weekly, /Archimedea/);
   assert.doesNotMatch(weekly, /traders/);
+});
+
+test("an alert or a choice saved under a mission's words from before it had its name still matches", () => {
+  const f = fissure({ missionType: "Convoy", missionWords: ["Convoy defense"] });
+  for (const m of ["Convoy", "Convoy defense"]) {
+    assert.ok(ruleMatches(rule({ missions: [m] }), f), m);
+    const listed = chosenFissures([f], { kinds: ["normal"], eras: [], missions: [m], only: false }, [], NOW);
+    assert.equal(listed.count, 1, `the Watching column's choice, ${m}`);
+  }
+  assert.ok(ruleMatches(rule({ missions: ["Convoy defense"] }), fissure({ missionType: "Convoy defense" })), "and while it has no name");
+  assert.ok(!ruleMatches(rule({ missions: ["Defense"] }), f));
+  assert.ok(!ruleMatches(rule({ missions: ["Convoy defense"] }), fissure({ missionType: "Defense" })));
 });

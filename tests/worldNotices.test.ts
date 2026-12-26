@@ -28,6 +28,8 @@ test("Baro's notice waits for the first inventory read and keeps the visit's key
 test("on a console Baro's arrival is told without an inventory", () => {
   const k = spend();
   assert.match(baroNotice(model(null), baro as never, true, k.firstTime, now)!.title, /Baro is at Strata Relay/);
+  const there = { ...baro, location: "New place" };
+  assert.match(baroNotice(model(null), there as never, true, spend().firstTime, now)!.title, /^Baro is at a new place$/, "a place without a name yet");
 });
 
 test("Varzia's notice spends no key before the first inventory read", () => {

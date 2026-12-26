@@ -9,12 +9,14 @@
   import Icon from "../Icon.svelte";
   import Kind from "../Kind.svelte";
 
-  let { model, items, recent = [], onpick, autofocus = false, placeholder = "Find a warframe, weapon, companion…", only = null, onclear }: {
+  let { model, items, recent = [], onpick, autofocus = false, placeholder = "Find a warframe, weapon, companion…", only = null, onclear, beside = false }: {
     model: Model; items: BuildableItem[]; recent?: BuildableItem[]; onpick: (unique: string) => void; autofocus?: boolean; placeholder?: string;
     /** One kind only (Browse by kind): its name, and which items are of it. */
     only?: { label: string; test: (x: BuildableItem) => boolean } | null;
     /** Drops `only`. */
     onclear?: () => void;
+    /** A narrow box at the end of a line: its list is wider than it, from its right edge. */
+    beside?: boolean;
   } = $props();
   /** Opens the list with the focus in the box (Browse by kind, New build). */
   export function focus() {
@@ -84,7 +86,7 @@
   }
 </script>
 
-<div class="picker" class:open>
+<div class="picker" class:open class:beside>
   <span class="glass" aria-hidden="true"><Icon name="search" size={14} /></span>
   <input
     bind:this={input}
@@ -131,6 +133,8 @@
   .glass { position: absolute; left: .6rem; top: 50%; transform: translateY(-50%); color: var(--platinum-deep); pointer-events: none; display: inline-flex; }
   input { width: 100%; padding-left: 2rem; }
   .list { position: absolute; z-index: 20; top: calc(100% + 3px); left: 0; right: 0; max-height: 22rem; overflow: auto; margin: 0; padding: .25rem 0; list-style: none; background: var(--plate); border: 1px solid var(--rule-bright); box-shadow: 0 1rem 2.4rem rgb(0 0 0 / 55%); }
+  .beside input { min-width: 0; }
+  .beside .list { left: auto; width: min(26rem, 80vw); }
   .list.none { padding: .6rem .8rem; }
   .head { padding: .4rem .7rem .2rem; font-size: 11px; }
   li[role="option"] { display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto; align-items: center; gap: .6rem; padding: .3rem .7rem; cursor: pointer; }

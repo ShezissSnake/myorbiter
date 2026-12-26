@@ -21,7 +21,9 @@ const SHOWN_VIEW = ".pane.shown .view.swap:not(.off)";
 const ADV = `${SHOWN_VIEW} section.adv[data-kind=kuva]`;
 /** Builds: pick a warframe (its MyOrbiter suggestion carries tags), through the picker in the head. */
 const PICK: Step[] = [{ fill: ".pane.shown .picker input", text: "Excalibur" }, { press: "Enter" }, { wait: 3000 }];
-const BUILD = ".pane.shown ul.builds > li:first-child article.build";
+const BUILD = ".pane.shown .shownbuild article.build";
+/** Builds: the last tab, the builds other sites list. */
+const SITES: Step[] = [{ click: ".pane.shown .tabrow button[role=tab]:last-child" }, { wait: 800 }];
 const PASTE = "[role=dialog]:has([data-help='builds.paste'])";
 const EDITOR = "[role=dialog]:has([data-help='builds.editor'])";
 
@@ -266,22 +268,22 @@ const BUILDS: Walkthrough = {
       },
     },
     {
-      title: "Three tiers, and what to show",
+      title: "An item, its builds as tabs",
       lines: [
-        "New player, Intermediate, Veteran: builds by what they take, how many yours and ready.",
         "Paste a build from anywhere, or a Nox's Frame build code.",
-        "Hide older than: other people's builds older than this many days. 0 hides none.",
-        "Tags: pick some to keep only the builds that carry them all, in every tier.",
+        "The item: what your copy has on it, once your gear is read.",
+        "Your builds come first, then suggestions for New player, Intermediate and Veteran.",
+        "Tags: pick some to keep only the builds that carry them all.",
       ],
       shot: {
         open: "builds",
         steps: PICK,
-        part: `.pane.shown .hero.helped .tiers, ${holder("builds.tier-bar")}, .pane.shown .tagbar`,
+        part: ".pane.shown .head .act, .pane.shown .hero.helped, .pane.shown .btabs",
         marks: [
-          { at: ".pane.shown .hero.helped .tiers > button:first-child", is: "n", n: 1, from: "corner" },
-          { at: `${holder("builds.tier-bar")} button.stamp`, is: "n", n: 2, from: "corner" },
-          { at: `${holder("builds.tier-bar")} label.age`, is: "n", n: 3, from: "corner" },
-          { at: ".pane.shown .tagbar", is: "n", n: 4, from: "corner" },
+          { at: ".pane.shown .head .act button.paste", is: "n", n: 1, from: "corner" },
+          { at: ".pane.shown .hero.helped .item", is: "n", n: 2, from: "corner" },
+          { at: ".pane.shown .tabrow > button:first-child", is: "n", n: 3, from: "corner" },
+          { at: ".pane.shown .tabend button[data-card=tags]", is: "n", n: 4, from: "corner" },
         ],
       },
     },
@@ -291,7 +293,7 @@ const BUILDS: Walkthrough = {
         "As in the Arsenal: each mod's drain, the Forma, arcanes and shards.",
         "What's left to get or rank up, and its cost. Find seller: cheapest in game.",
         "Folded: capacity and Forma, what's in hand, what goes with it.",
-        "★ puts it first in its tier; Edit a copy changes it, saved as yours.",
+        "★ puts it first; Edit a copy changes it, saved as yours.",
       ],
       shot: {
         open: "builds",
@@ -309,16 +311,19 @@ const BUILDS: Walkthrough = {
     {
       title: "Builds on other sites",
       lines: [
-        "Popular on Overframe: up to 5 most voted builds; MyOrbiter shows the list, never the build.",
-        "Each opens on overframe.gg, as does the item's page there, with all its builds.",
+        "Hide older than: other people's builds older than this many days. 0 hides none.",
+        "Popular on Overframe: its most voted builds. Each opens on overframe.gg, in your browser.",
         "Saved from Overframe: the Overframe links you kept, as links only.",
-        "On Nox's Frame: its most voted builds; Open shows one here, with what you're missing.",
+        "On Nox's Frame: its most voted builds; Open gives one a tab, with what you're missing.",
       ],
       shot: {
         open: "builds",
-        steps: PICK,
-        part: ".pane.shown section.ofl",
-        marks: [],
+        steps: [...PICK, ...SITES],
+        part: `${holder("builds.sites")}, .pane.shown section.ofl`,
+        marks: [
+          { at: `${holder("builds.sites")} label.age`, is: "n", n: 1, from: "corner" },
+          { at: ".pane.shown section.ofl header.hd", is: "n", n: 2, from: "corner" },
+        ],
       },
     },
   ],
@@ -329,8 +334,8 @@ const BUILDS: Walkthrough = {
     "builds.also-built": 2,
     "builds.browse-kinds": 1,
     "builds.yours": 1,
-    "builds.tier-bar": 3,
-    "builds.tags": 3,
+    "builds.tabs": 3,
+    "builds.sites": 5,
     "builds.saved-links": 5,
   },
 };
@@ -347,13 +352,13 @@ const BUILD_EDIT: Walkthrough = {
         "Paste mod and arcane names from anywhere, or a Nox's Frame build code.",
         "Title, author and link are optional; MyOrbiter never reads the link.",
         "What it read; a name it couldn't match comes with suggestions to pick.",
-        "Save build keeps it with the item's builds, in the tier it fits.",
+        "Save build keeps it as a tab with the item's builds.",
       ],
       shot: {
         open: "builds",
         steps: [
           ...PICK,
-          { click: ".pane.shown .bar button.stamp:has-text('Paste a build')" },
+          { click: ".pane.shown .head .act button.paste" },
           { wait: 800 },
           { fill: `${PASTE} textarea`, text: "Aura: Corrosive Projection\nVitality, Steel Fiber, Primed Continuity\nArcanes: Energize, Grace" },
           { wait: 1500 },

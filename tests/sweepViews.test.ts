@@ -7,7 +7,7 @@ import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { PAGES as APP_PAGES } from "../src/lib/pages";
-import { TIERS, TIER_NAME } from "../src/lib/core/buildsPage";
+import { SITES_TAB, TIERS, TIER_NAME } from "../src/lib/core/buildsPage";
 import { NOT_SWEPT, PAGES, PAGE_VIEWS, SIZES, VIEWS, notSweptLine, sizesFor, walkCheck } from "../scripts/sweep-views.mjs";
 
 const root = join(import.meta.dirname, "..");
@@ -67,11 +67,11 @@ test("the sweep itself stops on such a size, before it starts anything", () => {
 });
 
 test("what the sweep leaves out is named in its summary: Builds' tabs, by the app's own names", () => {
-  assert.deepEqual(NOT_SWEPT.map((n) => n.name), TIERS.map((t) => `Builds: ${TIER_NAME[t]}`));
+  assert.deepEqual(NOT_SWEPT.map((n) => n.name), [...TIERS.map((t) => TIER_NAME[t]), SITES_TAB].map((t) => `Builds: ${t}`));
   // Not listed as opened too.
   for (const n of NOT_SWEPT) assert.ok(!PAGES.includes(n.name) && !VIEWS.includes(n.name), n.name);
   for (const n of NOT_SWEPT) assert.ok(notSweptLine().includes(n.name), n.name);
-  assert.match(notSweptLine(), /^3 pages or views not swept: Builds: New player, /);
+  assert.match(notSweptLine(), /^4 pages or views not swept: Builds: New player, /);
   assert.match(sweep, /function tellViews\(\) \{[^]*?console\.log\(notSweptLine\(\)\);[^]*?\n\}/);
 });
 

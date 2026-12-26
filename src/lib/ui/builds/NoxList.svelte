@@ -3,7 +3,7 @@
   // limit, settings.buildsMaxAgeDays, two years unless changed; as many older ones behind "show"),
   // picked from every card the list holds as the age changes (noxTopListed), read on demand through the source in
   // nox.ts: the list when the item is opened (one request a week at most), a build's page only when
-  // you open it. An opened build joins the page's tiers as a full card (the page's onopen); one
+  // you open it. An opened build joins the page's tabs as a full card (the page's onopen); one
   // already opened shows from the copy kept on this computer, with no request. Credit to the
   // authors and the site stays in view.
   import { links, openUrl } from "../../links.svelte";
@@ -43,7 +43,7 @@
     readError?: string | null;
     /** settings.builds: a listed build saved already says so. */
     saved: readonly Build[];
-    /** A build opened: the page shows it in its tier. */
+    /** A build opened: the page gives it a tab. */
     onopen: (b: Build, got: NoxOpened) => void;
     /** Shows a build already on the page (by its page's address); false when it isn't there. */
     onshow: (url: string) => boolean;
@@ -140,7 +140,7 @@
     {/if}
   </header>
   <p class="credit">
-    Builds by their authors on <button type="button" class="link out" title="Open noxsframe.com in your browser" aria-busy={links.isOpening("https://noxsframe.com")} onclick={() => openUrl("https://noxsframe.com")}><Opening url={"https://noxsframe.com"}>{NOX_SITE}<Icon name="external" size={10} /></Opening></button>, a fan-made build planner. Open one to see it here, in its tier, with what you're missing.
+    Builds by their authors on <button type="button" class="link out" title="Open noxsframe.com in your browser" aria-busy={links.isOpening("https://noxsframe.com")} onclick={() => openUrl("https://noxsframe.com")}><Opening url={"https://noxsframe.com"}>{NOX_SITE}<Icon name="external" size={10} /></Opening></button>, a fan-made build planner. Open one to see it here, in a tab of its own, with what you're missing.
   </p>
 
   {#if !list || list.st === "reading"}
@@ -173,9 +173,9 @@
             </span>
             <span class="acts">
               {#if l.opened && r?.st !== "working"}
-                <button type="button" class="opened" title="Kept on this computer: shows it in its tier at once, with no request" onclick={() => open(l)}><Icon name="check" size={11} /> Opened</button>
+                <button type="button" class="opened" title="Kept on this computer: shows it in its tab at once, with no request" onclick={() => open(l)}><Icon name="check" size={11} /> Opened</button>
               {:else}
-                <ProgressButton stamp={false} label="Open" working="Opening…" sizer={["Opened"]} state={r?.st === "working" ? "working" : "idle"} title="Read this build from {NOX_SITE} and show it here, in its tier, with what you're missing" onclick={() => open(l)} />
+                <ProgressButton stamp={false} label="Open" working="Opening…" sizer={["Opened"]} state={r?.st === "working" ? "working" : "idle"} title="Read this build from {NOX_SITE} and show it here, in a tab of its own, with what you're missing" onclick={() => open(l)} />
               {/if}
               <ProgressButton variant="icon" icon="external" size={12} tone="quiet" label="Open {l.title} on {NOX_SITE}" title="Open it on {NOX_SITE}, in your browser" working="Opening…" busy={links.isOpening(l.url)} onclick={() => openUrl(l.url)} />
             </span>
