@@ -15,7 +15,7 @@
   import { rankRepairable, ranksFilled } from "./lib/core/rankRepair";
   import { runSessions } from "./lib/core/runSession";
   import { WAIT_ASKED } from "./lib/core/marketErrors";
-  import { keepRivenSold, RIVEN_READS, rivenDecided, rivenRecent, rivenVerdict, setRivenSold, unreadVerdict, verdictKept, stillToClose, type HeldRivens, type RivenSold } from "./lib/core/rivenSold";
+  import { changedWhy, keepRivenSold, RIVEN_READS, rivenDecided, rivenLeftUp, rivenRecent, rivenVerdict, setRivenSold, unreadVerdict, verdictKept, stillToClose, type HeldRivens, type RivenSold } from "./lib/core/rivenSold";
   import { RIVEN_LISTS_GAP_MS, RIVEN_LISTS_TRIES, rivenTradeStep } from "./lib/core/rivenLists";
   import { cutChars, discordMessage } from "./lib/core/untrusted";
   import { foundryBuilds } from "./lib/core/foundry";
@@ -2073,8 +2073,7 @@
           if (v.do === "tell") {
             recordRiven({ ...base, auctions: v.auctions.map((a) => a.id), state: "told", why: v.why }, session);
             logLine("info", "rivens", rivenLog(key, `its auction left up, told (${v.why}).`));
-            const where = v.auctions.length > 1 ? "Close the right one on Orders." : "Close it in one click on Orders or Rivens.";
-            tell("sold", `${item.name}: sold in game, still up on warframe.market`, `You gave it to ${t.partner}. MyOrbiter didn't close ${v.auctions.length > 1 ? "an auction for it" : "its auction"}: ${v.why}. ${where}`, "market");
+            tell("sold", `${item.name}: sold in game, still up on warframe.market`, rivenLeftUp(t.partner, v.why, v.auctions, item.rank), "market");
             continue;
           }
           // Recorded before the close is sent, and a save of the settings asked for and waited on
@@ -2083,22 +2082,27 @@
           // stop the close; then what stops a second one is closeIfStill's read just before any
           // close, which finds the auction no longer open and sends nothing.
           const id = v.auction.id;
+          // The auction as the read just before the close gives it.
+          let last = v.auction;
           recordRiven({ ...base, auctions: [id], state: "closing" }, session);
           try {
             // Saved now, not 300 ms on.
             await settled();
             await flushSettings();
-            const r = await rivens.closeIfStill(id, (list) => stillToClose(meta, list, id, item.name, item.rank));
+            const r = await rivens.closeIfStill(id, (list) => {
+              last = list.find((a) => a.id === id) ?? last;
+              return stillToClose(meta, list, id, item.name, item.rank);
+            });
             if (r === "closed" || r === "gone") {
               settings.market.rivenSold = setRivenSold(settings.market.rivenSold, base, "closed");
               logLine("info", "rivens", rivenLog(key, r === "closed" ? `its auction ${id} closed.` : `its auction ${id} was closed already; nothing sent.`));
               if (r === "closed") tell("sold", `Auction closed: ${item.name}`, `You sold it in game to ${t.partner}, so MyOrbiter closed its auction on warframe.market (Mark sales sold from the game).`, "market");
               continue;
             }
-            const why = r === "changed" ? "the auction changed before it could be closed" : "your auctions couldn't be read again just before closing";
+            const why = r === "changed" ? changedWhy(meta, last, item.name) : "your auctions couldn't be read again just before closing";
             settings.market.rivenSold = setRivenSold(settings.market.rivenSold, base, "failed", why);
             logLine("warn", "rivens", rivenLog(key, `its auction ${id} not closed, nothing sent (${why}).`));
-            tell("sold", `${item.name}: sold in game, still up on warframe.market`, `You gave it to ${t.partner}. MyOrbiter didn't close its auction: ${why}. Close it in one click on Orders or Rivens.`, "market");
+            tell("sold", `${item.name}: sold in game, still up on warframe.market`, rivenLeftUp(t.partner, why, [last], item.rank), "market");
           } catch (e) {
             const why = errorWords(e);
             settings.market.rivenSold = setRivenSold(settings.market.rivenSold, base, "failed", why);
