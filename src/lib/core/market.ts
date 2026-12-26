@@ -15,7 +15,7 @@ import { baitProof, drifted } from "./drift";
 import { copiesInCommon, mayBeSale, sameVariant, type TradedLine } from "./sameSale";
 import { isVeiledRiven, tradedName } from "./tradedName";
 import { dailyPricesTooOld } from "./timers";
-import { usedOf } from "./usedCopy";
+import { usedOf, wholeSetsFree } from "./usedCopy";
 
 export interface MarketItem {
   id: string;
@@ -459,13 +459,17 @@ export function indexItems(items: MarketItem[]): MarketIndex {
   return { byId, byGameRef, byName };
 }
 
-/** The market listing for something in your collection: by game path first, then by name. */
+/**
+ * The market listing for something in your collection: by game path first, then by name. Two that
+ * share a path (the Prisma Shade and its set) are told apart by the name.
+ */
 export function findItem(idx: MarketIndex, name: string, unique?: string | null): MarketItem | null {
+  const named = idx.byName.get(name.toLowerCase()) ?? null;
   if (unique) {
     const hit = idx.byGameRef.get(baseId(unique));
-    if (hit) return hit;
+    if (hit) return named?.gameRef === hit.gameRef ? named : hit;
   }
-  return idx.byName.get(name.toLowerCase()) ?? null;
+  return named;
 }
 
 /**
@@ -546,7 +550,9 @@ export function countHeld(m: Model, item: MarketItem, o: { rank: number | null; 
   if (hasStars(o)) return null;
   const held = holdings(m, item);
   if (!held) {
-    // A set of gear traded whole (Prisma Shade's), once a copy that would go in it was used: no more than the others make.
+    // A set of gear traded whole (Prisma Shade's): no more than the copies of each part that may be never used make.
+    const whole = wholeSetsFree(m, item);
+    if (whole) return whole.free;
     const set = item.tags?.includes("set") ? usedOf(m, item) : null;
     return set ? set.held - set.used : null;
   }
