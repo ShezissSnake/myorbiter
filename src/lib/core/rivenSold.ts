@@ -93,10 +93,11 @@ export type RivenVerdict =
  * on and the player is signed in; the trade went through and is inside the window; the riven is on
  * the side the player gave and the other side is platinum only (a sale, `isSale`), and it is the
  * trade's only riven; exactly one open auction fits it (`auctionFits`); its rank in the log is the
- * auction's; and the last inventory read holds at most one riven that may be the auction's, and
- * that one only if the read is from before the trade (a read after it that still holds one is a
- * riven the player kept), by the time of that same read; a read whose time isn't known closes
- * nothing. Any doubt is a tell. A riven received is never looked at.
+ * auction's (one that came without its rank is never closed); and the last inventory read holds at
+ * most one riven that may be the auction's, and that one only if the read is from before the trade
+ * (a read after it that still holds one is a riven the player kept), by the time of that same read;
+ * a read whose time isn't known closes nothing. Any doubt is a tell. A riven received is never
+ * looked at.
  *
  * The inventory never closes anything on its own: it can only turn a close into a tell, so a read
  * that is partial, old or empty takes nothing down.
@@ -113,8 +114,9 @@ export function rivenVerdict(f: RivenSaleFacts): RivenVerdict {
   if (given > 1) return tell("the trade held more than one riven");
   if (fits.length > 1) return tell("more than one of your auctions fits it");
   const a = fits[0];
-  // An auction sent without a rank counts as rank 0 here.
-  if (f.item.rank == null || f.item.rank !== (a.rank ?? 0)) return tell(`its rank in the game (${f.item.rank ?? "not logged"}) isn't the auction's (${a.rank ?? "not given"})`);
+  // An auction that came without its rank is never taken for one at rank 0: it may be a ranked riven's.
+  if (a.rank == null) return tell("warframe.market gave the auction without its rank, so it may be for another riven of that name");
+  if (f.item.rank == null || f.item.rank !== a.rank) return tell(`its rank in the game (${f.item.rank ?? "not logged"}) isn't the auction's (${a.rank})`);
   if (!f.held) return tell("your inventory hasn't been read, so another riven of that name can't be ruled out");
   // The held rivens go only with the time of the read that gave them: without it, nothing is closed.
   if (f.held.at == null) return tell("when your inventory was last read isn't known, so another riven of that name can't be ruled out");
@@ -228,11 +230,12 @@ export function rivenSoldShown(list: RivenSold[], open: MyAuction[]): { sold: Ri
 
 /**
  * Whether a fresh read still has the auction to close as it was decided: open, the same id, and
- * still fitting the riven (`auctionFits`) at the logged rank. A close is sent only then.
+ * still fitting the riven (`auctionFits`) at the logged rank; an auction without its rank is at
+ * none. `rank` null (the player's own click) leaves the rank aside. A close is sent only then.
  */
 export function stillToClose(meta: RivenMeta, auctions: MyAuction[], id: string, riven: string, rank: number | null): MyAuction | null {
   const a = auctions.find((x) => x.id === id);
-  return a && !a.closed && auctionFits(meta, a, riven) && (rank == null || (a.rank ?? 0) === rank) ? a : null;
+  return a && !a.closed && auctionFits(meta, a, riven) && (rank == null || a.rank === rank) ? a : null;
 }
 
 /** Settings' list as saved: entries of the right shape only; a close found unfinished is told (it may or may not have gone). */
