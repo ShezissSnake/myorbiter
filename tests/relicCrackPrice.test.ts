@@ -139,6 +139,18 @@ for (const k of KINDS)
     assert.deepEqual([starts, made], [k.asks, []]);
     assert.match(says ?? "", /5 kept: worth more cracked: about/);
   });
+test("the listing form, for one that sells for more than a crack: never under its crack value, where the next pass would lift it", async () => {
+  // Sold for 50p, a crack is worth 43.6p; one seller at 30p, the next two at 48p.
+  const k = KINDS[1];
+  const m = world({ sold: { intact: 5, radiant: 50 } });
+  h.it = relic;
+  h.book = [seller(30, "radiant"), seller(48, "radiant"), seller(48, "radiant")];
+  const s = settings({});
+  Object.assign(mkt, { model: m, rules: s, advice: adviceFor(1), books: {} });
+  await mkt.startListing(m, relic.name, { subtype: "radiant", quantity: 1 });
+  assert.equal(mkt.draft?.platinum, 44);
+  assert.equal(mkt.planFor(m, s, at(44, k))?.change, false, "and the next pass leaves it there");
+});
 test("the listing form, for one the last check lets go (it sold for more lately): listed at what sellers ask, not at its crack value", async () => {
   const { starts, made, says } = await formAt(world({ sold: { intact: 5, radiant: 200 } }), KINDS[0]);
   assert.deepEqual([starts, made], [20, [20]], says ?? "");

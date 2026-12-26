@@ -2,6 +2,7 @@
 
 import { PLATFORM_LABEL, logLine, market, presence, settingsNotRead, type ChatSummary, type FeedState, type MarketAccount, type MarketSettings, type MarketUser, type Platform, type Sale, type Presence, type PresenceState } from "./backend";
 import {
+  aboveCrack,
   canTrade,
   findItem,
   holdings,
@@ -1570,8 +1571,12 @@ class MarketStore {
           const own = s && existing ? ownFloor(s.floors, existing, d.subtypes?.[0] ?? null) : null;
           // A prime part or set: never proposed at (or under) what its ducats are worth to you.
           const ducats = it && this.draftModel && this.advice ? aboveDucats(ducatWorth(this.draftModel, it, this.advice.platPerDucat)) : null;
-          // A relic's crack value is no price to propose: the form says when opening it is worth more (ListDialog).
-          const floors = [own, ducats].filter((x): x is number => x != null);
+          // A relic's crack value holds the price up only where repricing's own plan does: while the
+          // relic sells for more. When it doesn't, the form says it is better opened (ListDialog).
+          const worth = it && this.draftModel ? this.crackWorth(this.draftModel, it.name, d.subtype ?? d.subtypes?.[0] ?? null) : null;
+          const pass = worth != null && s && this.draftModel ? this.formPlan(this.draftModel, s, d) : null;
+          const crack = worth != null && pass && !pass.crack ? aboveCrack(worth) : null;
+          const floors = [own, crack, ducats].filter((x): x is number => x != null);
           return {
             floor: floors.length ? Math.max(...floors) : null,
             minShare: s?.minShare ?? 0,
