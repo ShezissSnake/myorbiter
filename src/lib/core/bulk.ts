@@ -12,7 +12,7 @@ import { ANTIVIRUS_MOD, arcaneRowFor, arcaneRows, copiesForRank, countsForListin
 import { allOn, CATEGORY_WORD, LICH_FAMILIES, minimumFor, rulesV2, SPARE_CATEGORIES, type MinByCategory, type ModFamily, type PlanRules, type ResourceFamily, type SpareCategory, type SparesRules } from "./sparesRules";
 import { baseId, gearSetParts } from "./model";
 import { readDoubt } from "./readKinds";
-import { usedOf } from "./usedCopy";
+import { usedOf, wholeSetPart } from "./usedCopy";
 import { packValues, spareArcanes, vosforWorth } from "./vosfor";
 import { arcaneShort, keptUntilRank, LEGENDARY_ARCANE_MR, RIVEN_MR, rivenShort, SAME_ITEM_LIMIT } from "./tradeRules";
 
@@ -1599,7 +1599,8 @@ export interface NeverHeld {
  * Whether the never-sell list holds an item back, and by which entries. A part on the list holds
  * back every set with it inside, and a set on the list holds back its parts. The catalog names a
  * set's parts; without it (no inventory read yet, a console) the names do: a part's name starts
- * with its set's ("Bronco Prime Barrel", "Bronco Prime Set").
+ * with its set's ("Bronco Prime Barrel", "Bronco Prime Set"). A set of gear traded whole (the
+ * Prisma Shade's) has its own list of what it hands over (wholeSetPart).
  */
 export function neverHeld(rules: Pick<SparesRules, "neverSell"> | null | undefined, m: Model | null, index: MarketIndex | null, it: MarketItem): NeverHeld | null {
   const list = rules?.neverSell ?? [];
@@ -1615,7 +1616,11 @@ export function neverHeld(rules: Pick<SparesRules, "neverSell"> | null | undefin
     const name = n.toLowerCase();
     return isSet ? !name.endsWith(" set") && name.startsWith(`${base} `) : name.endsWith(" set") && it.name.toLowerCase().startsWith(`${name.slice(0, -" set".length)} `);
   };
-  const by = list.filter((n) => ids.has(n.id) || names.has(n.name.toLowerCase()) || byName(n.name));
+  const whole = (n: { id: string; name: string }) => {
+    const other = index?.byId.get(n.id) ?? { gameRef: null, name: n.name, tags: / Set$/.test(n.name) ? ["set"] : [] };
+    return !!(isSet ? wholeSetPart(it, other) : wholeSetPart(other, it));
+  };
+  const by = list.filter((n) => ids.has(n.id) || names.has(n.name.toLowerCase()) || byName(n.name) || whole(n));
   return by.length ? { self: false, by, isSet } : null;
 }
 

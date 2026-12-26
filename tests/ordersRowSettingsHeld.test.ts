@@ -206,3 +206,33 @@ test("a listing of a set with a used weapon in it: the row says which, and asks 
     close();
   }
 });
+
+test("2 sets listed with 1 Shade and a used Burst Laser: the used copy is named, and no sale is asked about", async () => {
+  const SHADE = "/Lotus/Types/Sentinels/SentinelPowersuits/PrismaShadePowerSuit";
+  const LASER = "/Lotus/Types/Sentinels/SentinelWeapons/PrismaBurstLaserPistol";
+  const set = item("set", "Set", { gameRef: SHADE, name: "Prisma Shade Set", maxRank: null, tags: ["sentinel", "set"] });
+  const row = (item_id: string, name: string, quantity: number) => ({ item_id, name, category: "weapon", quantity, mastered: true, image_name: null, rank: null, max_rank: null });
+  const m = buildModel(
+    {
+      observed_at: Math.floor(Date.now() / 1000) - 60,
+      inventory: [row(SHADE, "Prisma Shade", 1), row(LASER, "Prisma Burst Laser", 3)],
+      catalog: [
+        { uniqueName: SHADE, name: "Prisma Shade", category: "Sentinels", productCategory: "Sentinels", masterable: true, tradable: true },
+        { uniqueName: LASER, name: "Prisma Burst Laser", category: "Sentinels", productCategory: "SentinelWeapons", masterable: true, tradable: false },
+      ],
+      relics: [],
+      prices: { prices: {} },
+    } as never,
+    undefined, null, null, null, null,
+    [{ type: SHADE, f: 0, p: 0, s: "Sentinels" }, { type: LASER, f: 0, p: 0, s: "SentinelWeapons", x: 9 }, { type: LASER, f: 0, p: 0, s: "SentinelWeapons" }, { type: LASER, f: 0, p: 0, s: "SentinelWeapons" }],
+  );
+  const { target, close } = await draw([listed(set, 2)], true, false, [set], m);
+  try {
+    const text = textOf(target).replace(/\s+/g, " ");
+    assert.match(text, /! You hold 1 Prisma Shade, and 3 copies of Prisma Burst Laser but 1 was used/);
+    assert.match(text, /List 1 instead/);
+    assert.doesNotMatch(text, /Sold\?/);
+  } finally {
+    close();
+  }
+});

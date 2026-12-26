@@ -9,7 +9,7 @@ import { countHeld, type MarketItem } from "./market";
 import { readDoubt } from "./readKinds";
 import { PLEXUS, baseId, heldCount, type Model } from "./model";
 import type { CatalogItem } from "./types";
-import { unreadLine, untoldLine, usedOf, usedWhy } from "./usedCopy";
+import { unreadLine, untoldLine, usedOf, usedWhy, wholeSetPart, wholeSetsFree } from "./usedCopy";
 import { legendaryArcaneShort, rivenShort } from "./tradeRules";
 
 /** The refusal for something on the never-sell list, after "Didn't list Khra R0: ". */
@@ -134,7 +134,7 @@ export interface SpareNow {
   spare: number;
   /** What your other listings took of the same copies, in words ("2 inside your Bronco Prime Set listing"); null when nothing. */
   across: string | null;
-  /** Copies of a weapon traded whole that were used, which the game doesn't trade: said so (usedWhy). */
+  /** Why no more go of a weapon traded whole, or of a set of such gear: copies that were used, which the game doesn't trade (usedWhy), or the part of the set that runs out. */
   used?: string;
   /** When the keep rules leave none at all: what's kept, in a short sentence. Null otherwise. */
   kept: string | null;
@@ -205,6 +205,29 @@ function recipesWith(m: Model, path: string): string[] {
 }
 
 /**
+ * What can go of the `held` copies of an item no keep rule counts, once your other listings are
+ * counted: a set of gear traded whole (the Prisma Shade's) and what goes in it are the same copies.
+ * `across`: what those listings took, in words; `why`: why no more go, null when only the count says.
+ */
+function heldFree(c: SpareContext, item: MarketItem, held: number, listed: readonly Listed[]): { free: number; across: string | null; why: string | null } {
+  const m = c.model;
+  // Listed copies by the part they are (of this set), or by the set they are in (of this part).
+  const isSet = !!item.tags?.includes("set");
+  const took = new Map<string, number>();
+  for (const o of listed) {
+    const it = o.quantity > 0 ? c.index?.byId.get(o.itemId) : undefined;
+    const name = !it ? null : isSet ? wholeSetPart(item, it) : wholeSetPart(it, item) && it.name;
+    if (name) took.set(name, (took.get(name) ?? 0) + o.quantity);
+  }
+  const words = (say: (q: number, name: string) => string) => [...took].map(([name, q]) => say(q, name)).join(" and ");
+  const sets = wholeSetsFree(m, item, (part) => took.get(part) ?? 0);
+  if (sets) return { free: sets.free, across: sets.free < held ? words((q, name) => `${q} ${name} listed on ${q === 1 ? "its" : "their"} own`) : null, why: sets.why };
+  const u = usedOf(m, item);
+  const inSets = [...took.values()].reduce((a, b) => a + b, 0);
+  return { free: held - inSets, across: words((q, name) => `${q} inside your ${name} listing`) || null, why: u?.used ? usedWhy(u) : null };
+}
+
+/**
  * The count the last check (guardListing) makes for a listing by hand of `item` at a rank and
  * variant, against `listed` (your other listings, every item, hidden ones included): the keep
  * rules' spare less what your listings already offer of the same copies (freeToList), or with no
@@ -226,9 +249,12 @@ export function spareNow(c: SpareContext, item: MarketItem, rank: number | null,
     const unplaced = held != null && held !== 0 ? unplacedWhy(m, item) : null;
     if (unplaced) return { free: 0, same, spare: 0, across: null, kept: unplaced };
     if (held == null) return null;
-    const spare = Math.max(0, held - (keepsLast(m, item) ? 1 : 0));
-    const u = usedOf(m, item);
-    if (u?.used) return { free: Math.max(0, spare - same), same, spare, across: null, used: usedWhy(u), kept: spare ? null : usedWhy(u) };
+    const own = heldFree(c, item, held, listed);
+    // Taken by other listings: they are the reason, not the copies themselves.
+    const across = held > 0 ? own.across : null;
+    const spare = Math.max(0, own.free - (keepsLast(m, item) ? 1 : 0));
+    if (across) return { free: Math.max(0, spare - same), same, spare, across, kept: null };
+    if (own.why) return { free: Math.max(0, spare - same), same, spare, across: null, used: own.why, kept: spare ? null : own.why };
     return { free: Math.max(0, spare - same), same, spare, across: null, kept: held > 0 && !spare ? UNKNOWN_KEPT : null };
   }
   const { free, across } = freeToList(c, kind, item, rank, proven, same, listed.filter((o) => !sameKey(o)));
@@ -407,8 +433,8 @@ export function guardListing(c: GuardContext, r: GuardRequest): GuardResult {
   const stale = trust.ok ? "" : ` (${trust.why})`;
   if (!kind || !proven) {
     if (!r.manual) return refuse("MyOrbiter has no keep rule to count it by");
-    const u = usedOf(m, r.item);
-    if (held != null && r.quantity + elsewhere > held) return short(`${u?.used ? usedWhy(u) : `you hold ${held}`}${elsewhere ? `, ${elsewhere} already listed` : ""}`);
+    const own = held != null ? heldFree(c, r.item, held, listed) : null;
+    if (own && r.quantity + elsewhere > own.free) return short(`${own.why ?? `you hold ${held}`}${elsewhere ? `, ${elsewhere} already listed` : ""}${own.across ? `, ${own.across}` : ""}`);
     const unplaced = held != null ? unplacedWhy(m, r.item) : null;
     if (unplaced) return refuse(unplaced);
     if (held != null && r.quantity + elsewhere >= held && keepsLast(m, r.item)) return refuse(`${UNKNOWN_KEPT} (${held} held${elsewhere ? `, ${elsewhere} already listed` : ""})`);

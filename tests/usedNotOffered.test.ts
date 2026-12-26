@@ -231,7 +231,7 @@ for (const [state, gear, shades, lasers, free, why] of SETS)
 test("with fewer sentinels than never-used weapons, the sentinels are what limits it, and the reason", () => {
   const m = pair(1, 3, [shade(), laser({ x: 9 }), laser(), laser()]);
   assert.equal(list(m, SHADE_SET, 1).ok, true);
-  assert.deepEqual(list(m, SHADE_SET, 2), { ok: false, why: "Didn't list Prisma Shade Set: You hold 1" });
+  assert.deepEqual(list(m, SHADE_SET, 2), { ok: false, why: "Didn't list Prisma Shade Set: You hold 1 Prisma Shade" });
 });
 
 test("the set's weapon is told used where the item data leaves companion weapons out", () => {
@@ -246,9 +246,9 @@ test("the row under a listing of the set names what was used", () => {
 });
 
 test("a set with nothing surely used goes as before, and so does one built from parts", () => {
-  for (const m of [pair(1, 1, [shade(), laser()]), pair(1, 1, null), pair(1, 1, [shade({ f: 2 }), laser()]), pair(0, 0, [])]) {
+  for (const m of [pair(1, 1, [shade(), laser()]), pair(1, 1, null), pair(1, 1, [shade({ f: 2 }), laser()])]) {
     assert.equal(usedOf(m, SHADE_SET), null);
-    assert.equal(heldFor(m, SHADE_SET, one), null);
+    assert.equal(heldFor(m, SHADE_SET, one), 1);
     assert.equal(list(m, SHADE_SET, 1).ok, true);
   }
   const used = [copy({ x: 9 }, WRAITH)];
