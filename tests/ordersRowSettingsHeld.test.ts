@@ -42,7 +42,7 @@ const harness = `<script module lang="ts">
 <script lang="ts">
   import { settingsNotRead } from "${src("backend")}";
   import { heldFor, isPaused } from "${src("core/market")}";
-  import { holdWords, usedOf } from "${src("core/usedCopy")}";
+  import { holdWords, missingPart, twiceListed, usedOf } from "${src("core/usedCopy")}";
   import { mkt } from "${src("marketStore.svelte")}";
   import { RowWork } from "${src("rowWork.svelte")}";
   import Toggle from "${src("ui/Toggle.svelte")}";
@@ -54,6 +54,7 @@ const harness = `<script module lang="ts">
   const recordSale = (..._: unknown[]) => {};
   const soldOff = (_: string) => false;
   let removing = $state<string | null>(null);
+  const orders = $derived(mkt.orders);
 ${piece("  const held = $derived.by(", "\n")}
 ${piece("  function stock(o: MyOrder)", "  // Counted like Home")}
 ${piece("  function rowError(): string {", "  const REMOVE_ALL_WAITS")}
@@ -235,4 +236,65 @@ test("2 sets listed with 1 Shade and a used Burst Laser: the used copy is named,
   } finally {
     close();
   }
+});
+
+const SHADE = "/Lotus/Types/Sentinels/SentinelPowersuits/PrismaShadePowerSuit";
+const LASER = "/Lotus/Types/Sentinels/SentinelWeapons/PrismaBurstLaserPistol";
+const shadeSet = item("set", "Set", { gameRef: SHADE, name: "Prisma Shade Set", maxRank: null, tags: ["sentinel", "set"] });
+const shade = item("shade", "Shade", { gameRef: SHADE, name: "Prisma Shade", maxRank: null, tags: ["sentinel"] });
+const laser = item("laser", "Laser", { gameRef: LASER, name: "Prisma Burst Laser", maxRank: null, tags: ["weapon"] });
+/** `shades` and `lasers` held, the first `used` Shades used. */
+const holds = (shades: number, lasers: number, used = 0) =>
+  buildModel(
+    {
+      observed_at: Math.floor(Date.now() / 1000) - 60,
+      inventory: ([[SHADE, "Prisma Shade", shades], [LASER, "Prisma Burst Laser", lasers], ["/Lotus/Weapons/Example", "Example Weapon", 1]] as const).filter((r) => r[2]).map(([item_id, name, quantity]) => ({ item_id, name, category: "weapon", quantity, mastered: true, image_name: null, rank: null, max_rank: null })),
+      catalog: [
+        { uniqueName: SHADE, name: "Prisma Shade", category: "Sentinels", productCategory: "Sentinels", masterable: true, tradable: true },
+        { uniqueName: LASER, name: "Prisma Burst Laser", category: "Sentinels", productCategory: "SentinelWeapons", masterable: true, tradable: false },
+      ],
+      relics: [],
+      prices: { prices: {} },
+    } as never,
+    undefined, null, null, null, null,
+    [...Array.from({ length: shades }, (_, i) => ({ type: SHADE, f: 0, p: 0, s: "Sentinels", ...(i < used ? { x: 9 } : {}) })), ...Array.from({ length: lasers }, () => ({ type: LASER, f: 0, p: 0, s: "SentinelWeapons" }))],
+  );
+async function rowsText(orders: MyOrder[], m: ReturnType<typeof holds>): Promise<string> {
+  const { target, close } = await draw(orders, true, false, [shadeSet, shade, laser], m);
+  try {
+    return textOf(target).replace(/\s+/g, " ");
+  } finally {
+    close();
+  }
+}
+
+test("a set listed with one of its two parts not held: the row names it and asks about no sale; with neither held it asks", async () => {
+  for (const [s, l, none] of [[1, 0, "Prisma Burst Laser"], [0, 1, "Prisma Shade"], [0, 3, "Prisma Shade"]] as const) {
+    const text = await rowsText([listed(shadeSet)], holds(s, l));
+    assert.ok(text.includes(`! You hold no ${none}`), text);
+    assert.match(text, /Remove listing/);
+    assert.doesNotMatch(text, /Sold\?|Yes: log/);
+  }
+  assert.match(await rowsText([listed(shadeSet)], holds(0, 0)), /! You have none · 1 gone since you listed\. Sold\?/);
+  // Both still held, for fewer sets than listed: one may have been sold.
+  assert.match(await rowsText([listed(shadeSet, 2)], holds(1, 1)), /! You hold 1 · 1 gone since you listed\. Sold\?/);
+});
+
+test("one Shade listed by itself and in its set: both rows say so, and offer no button", async () => {
+  const LINE = "! You can hand over 1 Prisma Shade, but 2 are listed: 1 on its own and 1 in your Prisma Shade Set";
+  for (const [m, more] of [[holds(1, 1), {}], [holds(1, 1), { visible: false }], [holds(2, 1, 1), {}]] as const) {
+    const text = await rowsText([listed(shade), listed(shadeSet, 1, more)], m);
+    assert.equal(text.split(LINE).length - 1, 2, text);
+    assert.doesNotMatch(text, /Sold\?|Yes: log|Remove listing|instead/);
+  }
+  // The Burst Laser twice, the Shade once: the set's row and the Burst Laser's.
+  assert.equal((await rowsText([listed(laser), listed(shadeSet)], holds(1, 1))).split("but 2 are listed: 1 on its own").length - 1, 2);
+  // Enough of each, or only one of the two up: nothing to say.
+  for (const [orders, m] of [[[listed(shade), listed(shadeSet)], holds(2, 1)], [[listed(shade), listed(laser)], holds(1, 1)], [[listed(shadeSet)], holds(1, 1)]] as const)
+    assert.doesNotMatch(await rowsText([...orders], m), /listed:|!/);
+});
+
+test("Sales counts a possible sale only where Orders asks", () => {
+  const sales = readFileSync(new URL("../src/lib/tabs/Sales.svelte", import.meta.url), "utf8");
+  assert.match(sales, /!usedOf\(model, it\)\?\.used && !missingPart\(model, it\) \? heldFor/);
 });

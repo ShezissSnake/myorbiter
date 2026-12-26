@@ -17,7 +17,7 @@
   import { heldFor, holdings, isPaused, listingKey, overListed, floorTyped, typedFloor, withOwnFloor, wtsLines, type MarketItem, type MyOrder, type Plan } from "../core/market";
   import { heldPricesWords, LISTING_LIMIT, minimumForItem, orderLimit, unreadAuctionWords, unreadListingWords, unreadRepriceWords } from "../core/bulk";
   import { KEEP_UNCHECKED_WARNING, keepUnchecked, offersMore, raiseLine } from "../core/listGuard";
-  import { holdWords, usedOf, usedTag, usedWhy } from "../core/usedCopy";
+  import { holdWords, missingPart, twiceListed, usedOf, usedTag, usedWhy } from "../core/usedCopy";
   import { minimumOf, minimumsText } from "../core/sparesRules";
   import { BAND_WORDS, GREY_AREA } from "../core/drift";
   import { asksWhy, unchangedWhy } from "../core/willSet";
@@ -257,6 +257,8 @@
     const it = mkt.item(o.itemId);
     return it ? heldFor(model, it, o) : null;
   }
+  /** The sell listings with their items, hidden ones too, for the copies up twice (twiceListed). */
+  const sells = $derived(orders.flatMap((o) => { const it = o.type === "buy" ? null : mkt.item(o.itemId); return it ? [{ item: it, quantity: o.quantity }] : []; }));
   // Counted like Home and the notices: the visible ones first (a buyer can be let down), the hidden
   // ones beside them (nobody can buy those, but their rows still ask "Sold?").
   const over = $derived.by(whileShown("market", () => overListed(orders, stock)));
@@ -887,7 +889,7 @@
    * that a trade's copies not marked sold wait for (`unmarked`), or both: it may be that sale, so
    * it asks before lowering the listing again (soldQuestion).
    */
-  let askSold = $state<{ id: string; n: number; marked: { count: number; partner: string | null } | null; unmarked: { count: number; partner: string | null; trades: number } | null } | null>(null);
+  let askSold = $state<{ id: string; n: number; marked: { count: number; partner: string | null; as?: string } | null; unmarked: { count: number; partner: string | null; trades: number; as?: string } | null } | null>(null);
   /** The time the open question goes by: its ten minutes can end while it is open. */
   let askNow = $state(0);
   /** Trades with a "that sale" out (claimTradeSale): none is sent twice for their copies. */
@@ -910,7 +912,7 @@
     const q = sure ? null : soldQuestion(soldListing(o), settings.sales, settings.trades, Date.now(), thatOut);
     if (q) {
       const u = q.unmarked;
-      askSold = { id: o.id, n, marked: q.marked, unmarked: u && { count: u.count, partner: u.partner, trades: u.trades } };
+      askSold = { id: o.id, n, marked: q.marked, unmarked: u && { count: u.count, partner: u.partner, trades: u.trades, as: u.as } };
       askNow = Date.now();
       return;
     }
@@ -1617,7 +1619,7 @@
                 <!-- Yes is off, and the words say why, whenever it would send nothing. -->
                 {@const yes = tradeSaleAsk(soldListing(o), o.platinum, mkt.orders.map((x) => ({ ...soldListing(x), platinum: x.platinum, quantity: x.quantity })), settings.sales, askNow, thatOut)}
                 {@const a = soldAnswers(ask.n, Math.min(u.count, o.quantity), !!ask.marked)}
-                {@const theirs = u.trades > 1 ? `${u.trades} trades (the last with ${u.partner ?? "a buyer"}) logged ${u.count} between them` : `trade${u.partner ? ` with ${u.partner}` : ""} logged ${u.count}`}
+                {@const theirs = u.trades > 1 ? `${u.trades} trades (the last with ${u.partner ?? "a buyer"}) logged ${u.count} between them` : `trade${u.partner ? ` with ${u.partner}` : ""} logged ${u.count}${u.as ? ` ${u.as}` : ""}`}
                 <!-- A trade logged this sale but couldn't mark it sold: "That sale" marks those copies and logs nothing more. With a trade's copies also marked on this listing, a third answer: that one, and nothing is sent. -->
                 <div class="fix" role="group" aria-label={ask.marked ? "Which sale?" : "The trade's sale?"}>
                   <span class="small q"><b class="held">{ask.marked ? `MyOrbiter already marked ${ask.marked.count} sold from your trade${ask.marked.partner ? ` with ${ask.marked.partner}` : ""}; your ${theirs}` : `Your ${theirs}`}{yes.waits ? ", not marked sold" : ""}.</b> <span class="dim">· {yes.words}</span></span>
@@ -1630,7 +1632,8 @@
                 </div>
                 {:else if ask.marked}
                 <div class="fix" role="group" aria-label="Sold again?">
-                  <span class="small q"><b class="held">MyOrbiter already marked {ask.marked.count} sold from your trade{ask.marked.partner ? ` with ${ask.marked.partner}` : ""}.</b> <span class="dim">· Sold {ask.n} more since?</span></span>
+                  <!-- `as`: the trade's sale is of this listing's set, or of a part of it, and may be this very sale. -->
+                  <span class="small q"><b class="held">{ask.marked.as ? `Your sales log has ${ask.marked.count} ${ask.marked.as} from your trade` : `MyOrbiter already marked ${ask.marked.count} sold from your trade`}{ask.marked.partner ? ` with ${ask.marked.partner}` : ""}.</b> <span class="dim">· {ask.marked.as ? `Is this another sale? If it's the same one, answer No and remove or lower this listing.` : `Sold ${ask.n} more since?`}</span></span>
                   <button class="stamp" disabled={soldOff(o.id)} onclick={() => recordSale(o, ask.n, true)} title="Another sale: mark {ask.n} sold on warframe.market and log it">Yes: mark {ask.n} more sold</button>
                   <button class="stamp" use:focusIt onclick={() => (askSold = null)} onkeydown={onEsc(() => (askSold = null))} title="The same sale: nothing is sent">No, that was the same sale</button>
                 </div>
@@ -1662,6 +1665,7 @@
           {#if have != null && have < o.quantity}
             <!-- Its own row under the listing, so the listing keeps to one line. -->
             {@const used = it ? usedOf(model, it) : null}
+            {@const missing = it ? missingPart(model, it) : null}
             <tr class="fixrow"><td colspan="10">
                 {#if used?.used}
                 <!-- A used Prisma: still held, but the game won't trade it. No sale to log here (the row's Sold does that). -->
@@ -1669,6 +1673,12 @@
                   <span class="small q"><b class="held" title="As of TennoScope's last read of your inventory">! You{holdWords(used, have).slice(3)}</b> <span class="dim">· {used.alone ? "only a never-used copy can be traded" : "only a never-used copy may be tradable"}. If you sold a never-used one, press Sold on its row.</span></span>
                   {#if have === 0}<button class="stamp" onclick={() => (removing = o.id)} title="Take the listing down on warframe.market">Remove listing</button>
                   {:else}<button class="stamp" disabled={!rowFree(o.id)} onclick={() => lowerTo(o, have)} title="Lower the listing to {have} on warframe.market">List {have} instead</button>{/if}
+                </div>
+                {:else if missing}
+                <!-- A set sold takes every part of it along: with one still held, no sale is asked about (the row's Sold logs one). -->
+                <div class="fix">
+                  <span class="small q"><b class="held" title="As of TennoScope's last read of your inventory">! You hold no {missing}</b> <span class="dim">· the set can't be handed over without it. If you sold the set, press Sold on its row.</span></span>
+                  <button class="stamp" onclick={() => (removing = o.id)} title="Take the listing down on warframe.market">Remove listing</button>
                 </div>
                 {:else}
                 <!-- Holding fewer than you list usually means some sold: say so, and MyOrbiter closes them. -->
@@ -1681,6 +1691,14 @@
                 </div>
                 {/if}
             </td></tr>
+          {:else if have != null && it}
+            {@const twice = twiceListed(model, it, sells)}
+            {#if twice}
+              <!-- The same copies up by themselves and in a set: said only, nothing is taken down by itself. -->
+              <tr class="fixrow"><td colspan="10">
+                <div class="fix"><span class="small q"><b class="held" title="As of TennoScope's last read of your inventory">! {twice}</b> <span class="dim">· they can't all sell. MyOrbiter takes none down by itself: lower or remove one.</span></span></div>
+              </td></tr>
+            {/if}
           {/if}
           {#if charted === o.id && it}
             <tr class="chartrow">

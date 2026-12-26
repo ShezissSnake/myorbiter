@@ -2,9 +2,18 @@
 // what a click sends, and when it asks first because a trade lowered that listing just before.
 import type { Sale, TradeLogEntry } from "../backend";
 import { sameSaleItem } from "./sameSale";
+import { setAndPart } from "./usedCopy";
 
 /** How long after a trade lowered a listing a Sold click on it asks first. */
 export const SOLD_ASK_MS = 10 * 60_000;
+
+/**
+ * How long after a trade a Sold click asks when the trade's sale has the other name of a set of gear
+ * traded whole: the set for its part, or the part for its set (setAndPart). Longer than for the same
+ * name: which of them was sold is only guessed from the log, and Orders asks "Sold?" of the listing
+ * left once a later inventory read has them gone, which can be days later.
+ */
+export const SET_ASK_MS = 7 * 24 * 60 * 60_000;
 
 /**
  * What a Sold click of `n` sends once its undo wait is over, or on its Try again: the copies a
@@ -162,11 +171,12 @@ const maybeOn = (s: Sale): string | null => (s.unmarked?.unclear ? (s.unmarked.l
 
 /**
  * The sales a trade logged in the last ten minutes without marking them sold that may be this
- * listing's (same item and rank, mayBe), newest first. Not one whose marking is still on its way
+ * listing's (same item and rank, mayBe), and those of the last week of its set or its part
+ * (SET_ASK_MS), newest first. Not one whose marking is still on its way
  * (`pending`): a "that sale" then could close the copies a second time.
  */
 const unmarkedFor = (l: SoldListing, sales: readonly Sale[], now: number) =>
-  sales.filter((s) => s.trade != null && s.unmarked && !s.unmarked.pending && now - s.unmarked.at < SOLD_ASK_MS && sameSaleItem(s, l) && mayBe(s.unmarked, l)).sort((a, b) => b.unmarked!.at - a.unmarked!.at);
+  sales.filter((s) => s.trade != null && s.unmarked && !s.unmarked.pending && (sameSaleItem(s, l) ? now - s.unmarked.at < SOLD_ASK_MS : setAndPart(s.item, l.name) && now - s.unmarked.at < SET_ASK_MS) && mayBe(s.unmarked, l)).sort((a, b) => b.unmarked!.at - a.unmarked!.at);
 
 /**
  * A Sold click on `listing` soon after a trade logged a sale of it but could not mark it sold:
@@ -179,8 +189,9 @@ const unmarkedFor = (l: SoldListing, sales: readonly Sale[], now: number) =>
  * the listing again before it sends anything (markTradeSale). `elsewhere`: the other listings one of
  * them may have been marked on, so "that sale" sends nothing from this one. `unmeasured`: one of them
  * may have been marked on this listing with no measure of it then, so nothing is sent either.
+ * `as`: the latest was logged as the listing's set or its part (setAndPart), by this name.
  */
-export function soldAfterUnmarked(listing: SoldListing, sales: readonly Sale[], trades: readonly TradeLogEntry[], now: number, out: ReadonlySet<string> = new Set()): { count: number; partner: string | null; trades: number; guess: boolean; busy: boolean; unclear?: true; elsewhere?: string[]; unmeasured?: true } | null {
+export function soldAfterUnmarked(listing: SoldListing, sales: readonly Sale[], trades: readonly TradeLogEntry[], now: number, out: ReadonlySet<string> = new Set()): { count: number; partner: string | null; trades: number; guess: boolean; busy: boolean; unclear?: true; elsewhere?: string[]; unmeasured?: true; as?: string } | null {
   const mine = unmarkedFor(listing, sales, now);
   if (!mine.length) return null;
   const keys = new Set(mine.map((s) => s.trade!));
@@ -196,6 +207,7 @@ export function soldAfterUnmarked(listing: SoldListing, sales: readonly Sale[], 
     ...(doubt.length ? { unclear: true as const } : {}),
     ...(elsewhere.length ? { elsewhere } : {}),
     ...(doubt.some((s) => maybeOn(s) === listing.id && s.unmarked!.unclear!.from < 1) ? { unmeasured: true as const } : {}),
+    ...(setAndPart(mine[0].item, listing.name) ? { as: mine[0].item } : {}),
   };
 }
 
@@ -346,17 +358,31 @@ export function pendingAtStart(sales: readonly Sale[], now: number): { sales: Sa
 }
 
 /**
+ * The sales trades logged in the last week of the set `listing` is a part of, or of a part of the set
+ * it is (setAndPart), that don't wait for it (unmarkedFor): marked on the other's listing, or taken
+ * for a sale logged by hand. The copies, the partner of the latest and what it was logged as. Null
+ * when there are none.
+ */
+export function loggedOfSet(listing: SoldListing, sales: readonly Sale[], trades: readonly TradeLogEntry[], now: number): { count: number; partner: string | null; as: string } | null {
+  const wait = new Set(unmarkedFor(listing, sales, now));
+  const mine = sales.filter((s) => s.trade != null && !wait.has(s) && now - s.at < SET_ASK_MS && setAndPart(s.item, listing.name)).sort((a, b) => b.at - a.at);
+  if (!mine.length) return null;
+  return { count: mine.reduce((n, s) => n + s.quantity, 0), partner: trades.find((t) => t.key === mine[0].trade)?.partner ?? null, as: mine[0].item };
+}
+
+/**
  * What a Sold click on `listing` asks first, if anything: `marked`, copies a trade's sale marked
- * sold on this listing in the last ten minutes (soldAfterTrade); `unmarked`, copies of a trade's
+ * sold on this listing in the last ten minutes (soldAfterTrade), or, with none and nothing that
+ * waits, those a trade logged of its set or its part (loggedOfSet, with `as`); `unmarked`, copies of a trade's
  * sale that wait, not marked, for this listing (soldAfterUnmarked). Null: neither, and the click
  * goes ahead. With `marked` alone it asks whether one more sold since; with `unmarked` whether the
  * click is that sale. With both, one question with three answers (soldAnswers): that sale (marks
  * the copies that wait, logs nothing), the one already marked (sends nothing), or another (marks
  * and logs). Whichever was sold, an answer is true and logs no sale a trade already logged.
  */
-export function soldQuestion(listing: SoldListing, sales: readonly Sale[], trades: readonly TradeLogEntry[], now: number, out: ReadonlySet<string> = new Set()): { marked: { count: number; partner: string | null } | null; unmarked: ReturnType<typeof soldAfterUnmarked> } | null {
-  const marked = soldAfterTrade(listing.id, sales, trades, now);
+export function soldQuestion(listing: SoldListing, sales: readonly Sale[], trades: readonly TradeLogEntry[], now: number, out: ReadonlySet<string> = new Set()): { marked: { count: number; partner: string | null; as?: string } | null; unmarked: ReturnType<typeof soldAfterUnmarked> } | null {
   const unmarked = listing.name ? soldAfterUnmarked(listing, sales, trades, now, out) : null;
+  const marked = soldAfterTrade(listing.id, sales, trades, now) ?? (unmarked ? null : loggedOfSet(listing, sales, trades, now));
   return marked || unmarked ? { marked, unmarked } : null;
 }
 
@@ -493,7 +519,9 @@ export const soldAnswers = (n: number, count: number, marked = false) => ({
  * soldAfterUnmarked counted, newest first. Each records its copies in `lowered` (so a further
  * click asks soldAfterTrade's question) and keeps in `unmarked` only what is still not marked. No
  * sale is added. A sale whose `lowered` names another listing had that listing closed by the
- * marking (it held fewer copies than were sold), so it is replaced.
+ * marking (it held fewer copies than were sold), so it is replaced. A sale logged as the listing's
+ * set or its part (setAndPart) takes the listing's name once all its copies are the listing's: the
+ * player has said what was sold.
  */
 export function markedForTrade(sales: readonly Sale[], listing: SoldListing, sent: number, now: number): Sale[] {
   const out = [...sales];
@@ -506,20 +534,29 @@ export function markedForTrade(sales: readonly Sale[], listing: SoldListing, sen
     const had = s.lowered?.listing === listing.id ? s.lowered.count : 0;
     const next: Sale = { ...s, lowered: { listing: listing.id, count: had + take, at: now } };
     if (take < u.count) next.unmarked = { ...u, count: u.count - take };
-    else delete next.unmarked;
+    else {
+      delete next.unmarked;
+      if (take === s.quantity && setAndPart(s.item, listing.name)) {
+        next.item = listing.name;
+        // The daily price kept with it was the other's.
+        delete next.median;
+        delete next.medianRank;
+        delete next.medianSubtype;
+      }
+    }
     out[out.indexOf(s)] = next;
   }
   return out;
 }
 
 /**
- * A sale typed on the Sales page at `at`, of `item`: the trades' sales of the same item and rank
- * from the ten minutes before (their copies, summed over `trades` trades, and the partner of the
+ * A sale typed on the Sales page at `at`, of `item`: the trades' sales of the same item and rank,
+ * or of its set or its part (setAndPart), from the ten minutes before (their copies, summed over `trades` trades, and the partner of the
  * latest). Stats counts such a trade by its own sale, so the typed one would be a second; the page
  * says so before it adds it. Null when there are none.
  */
 export function tradeSaleNear(sales: readonly Sale[], trades: readonly TradeLogEntry[], item: { name: string; rank: number | null }, at: number): { count: number; partner: string | null; trades: number } | null {
-  const mine = sales.filter((s) => s.trade != null && at - s.at >= 0 && at - s.at < SOLD_ASK_MS && sameSaleItem(s, item)).sort((a, b) => b.at - a.at);
+  const mine = sales.filter((s) => s.trade != null && at - s.at >= 0 && at - s.at < SOLD_ASK_MS && (sameSaleItem(s, item) || setAndPart(s.item, item.name))).sort((a, b) => b.at - a.at);
   if (!mine.length) return null;
   const partner = trades.find((t) => t.key === mine[0].trade)?.partner ?? null;
   return { count: mine.reduce((n, s) => n + s.quantity, 0), partner, trades: new Set(mine.map((s) => s.trade)).size };

@@ -102,6 +102,22 @@ const WHOLE_SETS: { path: string; name: string; parts: { path: string; name: str
 const isOne = (item: AnItem, of: { path: string; name: string }) => item.gameRef === of.path || item.name === of.name;
 const wholeSet = (item: AnItem) => (item.tags?.includes("set") ? WHOLE_SETS.find((s) => isOne(item, s)) : undefined);
 
+/**
+ * The same sets by name alone, with their parts as a trade names them: what the reading of trades goes
+ * by (trades.ts, sameSale.ts). It needs no inventory read.
+ */
+export const WHOLE_SET_PARTS: readonly { name: string; parts: { name: string; required: number }[] }[] = WHOLE_SETS.map((s) => ({ name: s.name, parts: s.parts.map((p) => ({ name: p.name, required: 1 })) }));
+
+/**
+ * Whether one of two names is such a set and the other a part of it: a sale of the one may be the
+ * other's. Which parts the game's log names when a set is traded isn't known yet: one, or both.
+ */
+export function setAndPart(a: string, b: string): boolean {
+  const [x, y] = [a.trim().toLowerCase(), b.trim().toLowerCase()];
+  const holds = (set: string, part: string) => WHOLE_SET_PARTS.some((s) => s.name.toLowerCase() === set && s.parts.some((p) => p.name.toLowerCase() === part));
+  return holds(x, y) || holds(y, x);
+}
+
 /** The part of a set of gear traded whole that an item sold by itself is, by its name: the Prisma Shade in its set. Null when that set doesn't hand it over. */
 export const wholeSetPart = (set: AnItem, item: AnItem): string | null => (notGear(item) ? null : (wholeSet(set)?.parts.find((p) => isOne(item, p))?.name ?? null));
 
@@ -147,6 +163,41 @@ function wholeSetHeld(m: Model, item: AnItem): (UsedHeld & { of: string })[] | n
     const cat = m.catalogByUnique.get(path) ?? byPath({ gameRef: p.path, name: p.name, tags: [] })!;
     return { ...usedAt(m, path, held, cat), of: p.name };
   });
+}
+
+/**
+ * The part of a set of gear traded whole that isn't held while another part of it is, by its name:
+ * the set can't be handed over, and it doesn't look sold. Null for any other item, with every part
+ * held or none (the set may have been sold), and with no inventory read.
+ */
+export function missingPart(m: Model, item: AnItem): string | null {
+  if (!m.observedAt && m.inventoryByBase.size === 0) return null;
+  const parts = wholeSetHeld(m, item);
+  return parts?.some((u) => u.held > 0) ? (parts.find((u) => u.held === 0)?.of ?? null) : null;
+}
+
+/**
+ * What a listing's row says when the copies it sells are up twice, by themselves and in a set of gear
+ * traded whole, and there are too few for both: "You can hand over 1 Prisma Shade, but 2 are listed:
+ * 1 on its own and 1 in your Prisma Shade Set". `listed`: your sell listings, hidden ones too, as the
+ * last check counts them. Null when there are enough, for any other item, and with no inventory read.
+ */
+export function twiceListed(m: Model, item: AnItem, listed: readonly { item: AnItem; quantity: number }[]): string | null {
+  if (!m.observedAt && m.inventoryByBase.size === 0) return null;
+  const copies = (is: (x: AnItem) => boolean) => listed.reduce((n, l) => n + (is(l.item) ? l.quantity : 0), 0);
+  for (const s of WHOLE_SETS) {
+    const set: AnItem = { gameRef: s.path, name: s.name, tags: ["set"] };
+    const own = wholeSet(item) === s ? null : wholeSetPart(set, item);
+    if (wholeSet(item) !== s && !own) continue;
+    const inSets = copies((x) => wholeSet(x) === s);
+    for (const u of wholeSetHeld(m, set)!) {
+      if (own && u.of !== own) continue;
+      const alone = copies((x) => wholeSetPart(set, x) === u.of);
+      const free = Math.max(0, unused(u));
+      if (alone && inSets && alone + inSets > free) return `You can hand over ${free || "no"} ${u.of}, but ${alone + inSets} are listed: ${alone} on ${alone === 1 ? "its" : "their"} own and ${inSets} in your ${s.name}`;
+    }
+  }
+  return null;
 }
 
 /** The part that lets the fewest sets go, one with used copies first where two let as many. */

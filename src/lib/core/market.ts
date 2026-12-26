@@ -859,8 +859,14 @@ export function salesCoveredByTrades(sales: readonly Sale[], saleTrades: readonl
     for (const { t, lines } of open) {
       const gap = Math.abs(t.at - s.at);
       if (gap >= HAND_SALE_MS) continue;
-      for (const line of lines) if (mayBeSale(s, line satisfies TradedLine)) pairs.push({ s, gap, sure: Number(sameVariant(s, line)), left: () => line.left, take: (n) => (line.left -= n) });
-      if (!parts?.length) continue;
+      // Pushed after the whole set below: a set takes all its parts first, one part alone only when the trade names no more.
+      const byLine = () => {
+        for (const line of lines) if (mayBeSale(s, line satisfies TradedLine)) pairs.push({ s, gap, sure: Number(sameVariant(s, line)), left: () => line.left, take: (n) => (line.left -= n) });
+      };
+      if (!parts?.length) {
+        byLine();
+        continue;
+      }
       const of = (part: string) => lines.filter((x) => x.rank == null && x.name === part);
       const sets = () => Math.min(...parts.map((p) => Math.floor(of(p.name).reduce((n, x) => n + x.left, 0) / p.required)));
       const takeSets = (n: number) => {
@@ -874,6 +880,7 @@ export function salesCoveredByTrades(sales: readonly Sale[], saleTrades: readonl
         }
       };
       if (sets() > 0) pairs.push({ s, gap, sure: 0, left: sets, take: takeSets });
+      byLine();
     }
   }
   // Nearest first (of one trade's lines, the one that names the sale's refinement first), each pair
