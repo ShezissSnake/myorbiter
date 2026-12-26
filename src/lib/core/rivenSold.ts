@@ -217,13 +217,16 @@ export function setRivenSold(list: RivenSold[], r: Pick<RivenSold, "trade" | "ri
  * The riven sales to show the player now: told or failed (a close found unfinished at load is
  * loaded as failed, rivenSoldOf), whose auction is still open in `open` (the last read of the player's auctions). Once the auction
  * is closed, wherever that was done, or the player has put it away, it isn't shown again.
+ * `gone`: how many of the auctions that fitted it aren't open any more. With several, one gone is
+ * taken for the riven sold's: which riven it was for isn't known, so the ones still up may be for
+ * rivens the player kept, and none of them is offered for closing.
  */
-export function rivenSoldShown(list: RivenSold[], open: MyAuction[]): { sold: RivenSold; auctions: MyAuction[] }[] {
-  const out: { sold: RivenSold; auctions: MyAuction[] }[] = [];
+export function rivenSoldShown(list: RivenSold[], open: MyAuction[]): { sold: RivenSold; auctions: MyAuction[]; gone: number }[] {
+  const out: { sold: RivenSold; auctions: MyAuction[]; gone: number }[] = [];
   for (const sold of list) {
     if (sold.state !== "told" && sold.state !== "failed") continue;
     const auctions = open.filter((a) => !a.closed && sold.auctions.includes(a.id));
-    if (auctions.length) out.push({ sold, auctions });
+    if (auctions.length) out.push({ sold, auctions, gone: sold.auctions.length - auctions.length });
   }
   return out;
 }
