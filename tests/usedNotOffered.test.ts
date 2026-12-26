@@ -204,8 +204,8 @@ const SETS: [string, GearCopy[], number, number, number, string][] = [
   ["its weapon used", [shade(), laser({ p: 1 })], 1, 1, 0, "the Prisma Burst Laser you hold was used, and only a never-used copy (no affinity, Forma or Orokin Catalyst) may be tradable"],
   ["both used", [shade({ f: 1 }), laser({ x: 9 })], 1, 1, 0, `the Prisma Shade you hold was used, and ${REACTOR}`],
   ["the sentinel used, no weapon of it read", [shade({ x: 9 })], 1, 0, 0, `the Prisma Shade you hold was used, and ${REACTOR}`],
-  ["one of two used", [shade({ x: 9 }), shade(), laser(), laser()], 2, 2, 1, `1 of the 2 Prisma Shade you hold was used, and ${REACTOR}`],
-  ["two used", [shade({ x: 9 }), shade({ p: 2 }), laser(), laser()], 2, 2, 0, `the 2 Prisma Shade you hold were used, and ${REACTOR}`],
+  ["one of two used", [shade({ x: 9 }), shade(), laser(), laser()], 2, 2, 1, `1 of the 2 copies of Prisma Shade you hold was used, and ${REACTOR}`],
+  ["two used", [shade({ x: 9 }), shade({ p: 2 }), laser(), laser()], 2, 2, 0, `the 2 copies of Prisma Shade you hold were used, and ${REACTOR}`],
 ];
 for (const [state, gear, shades, lasers, free, why] of SETS)
   test(`a set of gear traded whole, ${state}: refused past what may be never used, and every page's count agrees`, () => {
@@ -242,7 +242,7 @@ test("the set's weapon is told used where the item data leaves companion weapons
 test("the row under a listing of the set names what was used", () => {
   const says = (m: ReturnType<typeof pair>) => holdWords(usedOf(m, SHADE_SET), heldFor(m, SHADE_SET, one));
   assert.equal(says(pair(1, 1, [shade({ x: 9 }), laser()])), "you hold 1 Prisma Shade but it was used");
-  assert.equal(says(pair(2, 2, [shade(), shade(), laser({ x: 9 }), laser()])), "you hold 2 Prisma Burst Laser but 1 was used");
+  assert.equal(says(pair(2, 2, [shade(), shade(), laser({ x: 9 }), laser()])), "you hold 2 copies of Prisma Burst Laser but 1 was used");
 });
 
 test("a set with nothing surely used goes as before, and so does one built from parts", () => {

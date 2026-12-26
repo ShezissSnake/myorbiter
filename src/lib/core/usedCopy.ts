@@ -141,7 +141,7 @@ function usedInSet(m: Model, item: Pick<MarketItem, "gameRef" | "tags">): UsedHe
 
 const onlyUnused = (u: Pick<UsedHeld, "doubler" | "alone">) => `only a never-used copy (no affinity, Forma or ${u.doubler}) ${u.alone ? "can be traded" : "may be tradable"}`;
 
-const ofSet = (u: UsedHeld) => (u.of ? ` ${u.of}` : "");
+const ofSet = (u: UsedHeld) => (u.of ? `${u.held === 1 ? "" : " copies of"} ${u.of}` : "");
 
 /** Why used copies can't go: "the one you hold was used, and only a never-used copy (…) can be traded"; in a set, "the Prisma Shade you hold was …". */
 export const usedWhy = (u: UsedHeld) =>
