@@ -545,7 +545,11 @@ export function countHeld(m: Model, item: MarketItem, o: { rank: number | null; 
   // Nor which of your sculptures have stars in.
   if (hasStars(o)) return null;
   const held = holdings(m, item);
-  if (!held) return null;
+  if (!held) {
+    // A set of gear traded whole (Prisma Shade's), once a copy that would go in it was used: no more than the others make.
+    const set = item.tags?.includes("set") ? usedOf(m, item) : null;
+    return set ? set.held - set.used : null;
+  }
   const count = held
     .filter((h) => (item.maxRank == null || (h.rank ?? 0) === (o.rank ?? 0)) && (h.subtype ?? def) === (o.subtype ?? def))
     .reduce((n, h) => n + h.count, 0);
