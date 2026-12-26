@@ -8,7 +8,7 @@ type Range = Pick<Estimate, "mid" | "lo" | "hi">;
 /** Below max rank, or listed without a rank, so it may be. */
 const below = (rank: number | null) => rank == null || rank < MAX_RANK;
 /** A listed riven below max rank, against the estimate. */
-const mayBeLess = (rank: number | null) => (rank == null ? "This one is listed without its rank: below max rank it may sell for less" : `This one is listed at rank ${rank} of ${MAX_RANK} and may sell for less`);
+const mayBeLess = (rank: number | null) => (rank == null ? "This one is listed without its rank, so its stats were read as an unranked riven's and the estimate may be off: below max rank it may sell for less" : `This one is listed at rank ${rank} of ${MAX_RANK} and may sell for less`);
 
 /** The estimate beside an auction, and what hovering it says. */
 export function estimateWords(e: Range, rank: number | null): { label: string; title: string } {

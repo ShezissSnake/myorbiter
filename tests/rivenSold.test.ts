@@ -92,11 +92,20 @@ test("case 2: more than one open auction or more than one held riven fits, or th
   assert.match(why(facts({ held: { rivens: [{ weapon: "braton", name: "Crita-hexacan" }, { weapon: null, name: null }], at: AT * 1000 - 60_000 } })), /more than one riven/);
   assert.match(why(facts({ auctions: [auction("a1", { rank: 8 })] })), /rank in the game \(0\) isn't the auction's \(8\)/);
   assert.match(why(facts({ trade: trade({ offered: [riven({ rank: null })] }) })), /not logged/);
-  // An auction sent without its rank closes for the same trades as before, and isn't said to be at rank 0.
-  assert.equal(rivenVerdict(facts({ auctions: [auction("a1", { rank: null })] })).do, "close");
-  assert.match(why(facts({ trade: trade({ offered: [riven({ rank: 3 })] }), auctions: [auction("a1", { rank: null })] })), /rank in the game \(3\) isn't the auction's \(not given\)/);
-  assert.equal(stillToClose(meta, [auction("a1", { rank: null })], "a1", "Braton Crita-hexacan", 0)?.id, "a1");
-  assert.equal(stillToClose(meta, [auction("a1", { rank: null })], "a1", "Braton Crita-hexacan", 3), null);
+});
+
+test("an auction sent without its rank is told and stays open, whatever rank the riven sold had: it may be another riven of that name", () => {
+  // Two rivens of one weapon and name: the rank 8 one has the only open auction, which came without
+  // its rank; the unranked one, bought since the last inventory read, is the one sold.
+  const f = facts({ auctions: [auction("a1", { rank: null })] });
+  assert.match(why(f), /^warframe\.market gave the auction without its rank, so it may be for another riven of that name$/);
+  const v = rivenVerdict(f);
+  assert.deepEqual(v.do === "tell" && v.auctions.map((a) => a.id), ["a1"], "the player is told of that auction");
+  for (const rank of [3, 8]) assert.match(why(facts({ trade: trade({ offered: [riven({ rank })] }), auctions: [auction("a1", { rank: null })] })), /without its rank/);
+  // On the read just before closing, too.
+  for (const rank of [0, 3, 8]) assert.equal(stillToClose(meta, [auction("a1", { rank: null })], "a1", "Braton Crita-hexacan", rank), null, `sold at rank ${rank}`);
+  // The one-click close passes no rank: the player chose the auction, and it closes as before.
+  for (const rank of [null, 0, 8]) assert.equal(stillToClose(meta, [auction("a1", { rank })], "a1", "Braton Crita-hexacan", null)?.id, "a1");
 });
 
 test("case 2: anything else short of case 1 while an auction fits is told: old, two rivens, an unread or newer inventory", () => {
@@ -219,7 +228,7 @@ test("case 9: a trade with a riven and listed items: the listing is marked as be
 test("case 5: the close reads the auctions fresh and closes only one still open that still fits", async () => {
   const raw = (id: string, over: Record<string, unknown> = {}) => ({ id, starting_price: 100, buyout_price: 100, closed: false, visible: true, item: { type: "riven", weapon_url_name: "braton", name: "crita-hexacan", mod_rank: 0, ...over } });
   const still = (list: MyAuction[]) => stillToClose(meta, list, "a1", "Braton Crita-hexacan", 0);
-  const run = async (answers: unknown[][], closeFails = false) => {
+  const run = async (answers: unknown[][], closeFails = false, by = still) => {
     const sent: string[] = [];
     let reads = 0;
     market.myAuctions = async () => {
@@ -233,7 +242,7 @@ test("case 5: the close reads the auctions fresh and closes only one still open 
     };
     let result: string;
     try {
-      result = await rivens.closeIfStill("a1", still);
+      result = await rivens.closeIfStill("a1", by);
     } catch (e) {
       result = `threw: ${(e as Error).message}`;
     }
@@ -249,6 +258,11 @@ test("case 5: the close reads the auctions fresh and closes only one still open 
   // Open under that id but no longer the riven (ranked since, renamed): nothing sent.
   assert.deepEqual(await run([[raw("a1", { mod_rank: 3 })]]).then((r) => [r.result, r.sent]), ["changed", []]);
   assert.deepEqual(await run([[raw("a1", { name: "visi-critatis" })]]).then((r) => [r.result, r.sent]), ["changed", []]);
+  // Open under that id, but this read came without its rank: nothing sent. The one-click close
+  // passes no rank, and closes it as before.
+  assert.deepEqual(await run([[raw("a1", { mod_rank: undefined })]]).then((r) => [r.result, r.sent]), ["changed", []]);
+  const click = (list: MyAuction[]) => stillToClose(meta, list, "a1", "Braton Crita-hexacan", null);
+  assert.deepEqual(await run([[raw("a1", { mod_rank: undefined })], []], false, click).then((r) => [r.result, r.sent]), ["closed", ["a1"]]);
   // The read fails: nothing sent.
   assert.deepEqual(await run([null as never]).then((r) => [r.result, r.sent]), ["unread", []]);
   // The close fails: a read after it that has it closed counts as closed; still open, the reason is thrown.
