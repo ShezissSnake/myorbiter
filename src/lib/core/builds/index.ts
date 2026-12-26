@@ -13,7 +13,8 @@
  *   // read.leftOut: matched but not placed; read.notes: what was assumed.
  *   settings.builds = saveBuild(settings.builds, read.build);
  *
- *   const shown = filterByAge(buildsFor(settings.builds, item.uniqueName), settings.buildsMaxAgeDays);
+ *   const saved = buildsFor(settings.builds, item.uniqueName);   // always shown, whatever their age
+ *   const site = filterByAge(siteBuilds, settings.buildsMaxAgeDays);
  *   const t = tierOf(build, item, m.catalogByUnique);   // low | medium | high (New player, Intermediate,
  *                                                       // Veteran), limits, reasons, formaPlan, slots;
  *                                                       // capacityTier: what capacity alone needs

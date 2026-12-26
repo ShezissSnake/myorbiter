@@ -311,7 +311,7 @@ const BUILDS: Walkthrough = {
     {
       title: "Builds on other sites",
       lines: [
-        "Hide older than: other people's builds older than this many days. 0 hides none.",
+        "Hide older than: hides other sites' older builds, never one you saved. 0 hides none.",
         "Popular on Overframe: its most voted builds. Each opens on overframe.gg, in your browser.",
         "Saved from Overframe: the Overframe links you kept, as links only.",
         "On Nox's Frame: its most voted builds; Open gives one a tab, with what you're missing.",
