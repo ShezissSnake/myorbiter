@@ -14,6 +14,7 @@ export const buildAgeDays = (b: Build, now = Date.now()): number => Math.max(0, 
 /**
  * Whether a build passes the age filter (`settings.buildsMaxAgeDays`; 0: no limit). Your own builds
  * and MyOrbiter's suggestions are never too old: the filter is for what other people posted.
+ * The Builds page asks it only of a site's builds that aren't saved: a saved one always shows.
  */
 export function withinAge(b: Build, maxAgeDays: number, now = Date.now()): boolean {
   if (b.source === "mine" || b.source === "orbiter" || !(maxAgeDays > 0)) return true;

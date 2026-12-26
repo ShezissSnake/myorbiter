@@ -5,7 +5,7 @@ import { test } from "node:test";
 import "./wikiFiles";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { ago, ageLine, arrange, basedOnLine, basisFrom, replaceBuild, copyOfSuggestion, copyTier, editedInPlace, heldElsewhere, helminthFrom, hiddenByAge, buildableItems, buildKindOf, cheapestSeller, helminthShow, kindLabelOf, noxUrl, overframeUrl, placeIn, recentItems, rivenShort, searchItems, shardSlots, startingItems, slugOf, sourceName, withItLines, type BuildableItem } from "../src/lib/core/buildsPage";
+import { ago, ageLine, arrange, basedOnLine, basisFrom, replaceBuild, copyOfSuggestion, copyTier, editedInPlace, heldElsewhere, helminthFrom, hiddenByAge, noxRows, buildableItems, buildKindOf, cheapestSeller, helminthShow, kindLabelOf, noxUrl, overframeUrl, placeIn, recentItems, rivenShort, searchItems, shardSlots, startingItems, slugOf, sourceName, withItLines, type BuildableItem } from "../src/lib/core/buildsPage";
 import { sanitizeBuilds, tierOf, type Build, type Tier, type TierResult } from "../src/lib/core/builds";
 import { recipeItems } from "../src/lib/core/recipes";
 import type { BookOrder } from "../src/lib/core/market";
@@ -357,12 +357,30 @@ test("the tier a copy stands at: shards or Umbra Forma, then a Catalyst, Reactor
   assert.equal(copyTier({ f: 0, pol: [[0, "AP_UMBRA"]] }), "high");
 });
 
-test("the count the age filter hides leaves out a site's builds already saved", () => {
+test("the count the age filter hides is of a site's builds only: a saved one is never hidden, pasted or from a site", () => {
   const old = NOW - 3 * 365 * DAY;
   const site = build({ id: "nox-1", source: { url: "https://x/1", site: "Nox's Frame" }, updatedAt: old });
   const saved = [build({ id: "nox-1", source: site.source, updatedAt: old }), build({ id: "p", importedAt: old })];
-  assert.equal(hiddenByAge(saved, [site, build({ id: "nox-2", source: site.source, updatedAt: old })], 730, NOW), 3);
-  assert.equal(hiddenByAge(saved, [site], 0, NOW), 0, "no age limit");
+  assert.equal(hiddenByAge(saved, [site, build({ id: "nox-2", source: site.source, updatedAt: old })], 730, NOW), 1);
+  assert.equal(hiddenByAge(saved, [], 730, NOW), 0, "only saved ones: nothing is hidden");
+  assert.equal(hiddenByAge([], [site], 0, NOW), 0, "no age limit");
+});
+
+test("Nox's Frame's list never hides or counts a build saved for the item, and agrees with the tab's count", () => {
+  const card = (n: number, date: string, opened: boolean) => ({ url: `https://x/${n}`, date, votes: 10 - n, opened });
+  const aged = card(1, "2020-01-05", true), other = card(2, "2020-01-05", false), recent = card(3, new Date(NOW - 9 * DAY).toISOString().slice(0, 10), false);
+  const saved = build({ id: "nox-1", source: { url: aged.url, site: "Nox's Frame" }, updatedAt: NOW - 3 * 365 * DAY });
+  const rows = (cards: (typeof aged)[], mine: Build[], showOld = false, age = 730) => noxRows(cards, mine, saved.item, age, NOW, showOld);
+  assert.deepEqual(rows([aged], [saved]), { shown: [aged], old: 0, hidden: 0 });
+  assert.equal(hiddenByAge([saved], [saved], 730, NOW), 0, "the page's own count: nothing hidden either");
+  assert.deepEqual(rows([{ ...aged, opened: false }], [saved]).hidden, 0, "saved, its kept page gone");
+  assert.deepEqual(rows([aged, other, recent], [saved]), { shown: [recent, aged], old: 1, hidden: 1 });
+  assert.deepEqual(rows([aged, other, recent], [saved], true).shown, [recent, aged, other]);
+  // Not saved: hidden; opened, it is the page that counts it. Saved for another item is not this one's.
+  assert.deepEqual(rows([aged], []), { shown: [], old: 1, hidden: 0 });
+  assert.deepEqual(rows([aged], [{ ...saved, item: "/Lotus/Other" }]), { shown: [], old: 1, hidden: 0 });
+  assert.deepEqual(rows([other], [], false, 0), { shown: [other], old: 0, hidden: 0 }, "no age limit");
+  assert.match(readFileSync(new URL("../src/lib/ui/builds/NoxList.svelte", import.meta.url), "utf8"), /noxRows\(/);
 });
 
 test("a site's build changed in place becomes the player's own, based on the site's, in its place", () => {
