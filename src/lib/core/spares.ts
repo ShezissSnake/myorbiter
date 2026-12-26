@@ -47,6 +47,8 @@ export interface SpareRow {
   tradesPerDay: number | null;
   /** Why the kept copies are kept, or why everything can go. */
   why: string;
+  /** `why` without what a spare copy counts for in Spare value, where it says that: for copies left out of the figure. */
+  keptWhy?: string;
   /** What you'd build with the kept copies, biggest first. */
   needs: Need[];
   /** Relics: what one crack is worth on average, solo, at this refinement (intact odds for exceptional and flawless). */
@@ -558,6 +560,7 @@ function spareRowsFresh(m: Model, index: MarketIndex | null = null, sell: SellCh
     let relicHold: RelicHold[] | undefined;
     // What a spare copy counts for, when it isn't the price (unranked arcanes).
     let spareEach: number | null | undefined;
+    let keptWhy: string | undefined;
     if (r.kind === "part" && parts.has(r.name)) {
       // A part the market prices but the catalog has no ducats for isn't here: it falls through to
       // what still needs it, at the end.
@@ -593,6 +596,7 @@ function spareRowsFresh(m: Model, index: MarketIndex | null = null, sell: SellCh
         const each = copyValue(m, a.name, a);
         if (price == null || each < price) {
           spareEach = Math.round(each * 10) / 10;
+          if (spare) keptWhy = why;
           if (spare) why = `${why ? `${why}; ` : ""}spare copies count as 1/${a.needed} of a maxed one (${a.priceMax}p) in Spare value`;
         }
       }
@@ -730,6 +734,7 @@ function spareRowsFresh(m: Model, index: MarketIndex | null = null, sell: SellCh
       worth: counted == null ? null : counted * spare,
       tradesPerDay: r.kind === "relic" ? null : m.tradesPerDay(name),
       why,
+      ...(keptWhy == null ? {} : { keptWhy }),
       needs: need,
       crack,
       inSets: setsOf,
@@ -908,9 +913,10 @@ export interface ValueTotals {
  * one month of sales, and each row gets its share of the item's figure by platinum, so the rows add
  * up to the totals. Built gear has no price here: it can't be traded. Items warframe.market reports
  * no sales for count toward market but not toward easy or spare; relics, whose sales it never
- * reports, count about one a day.
+ * reports, count about one a day. A row `held` says yes to (your Mastery Rank can't trade it yet)
+ * counts nothing toward spare; market and easy count it as any other.
  */
-export function inventoryValue(rows: InventoryItem[], ledger: Map<string, SpareRow>): ValueTotals & { rows: Map<string, RowValue> } {
+export function inventoryValue(rows: InventoryItem[], ledger: Map<string, SpareRow>, held: (r: InventoryItem) => boolean = () => false): ValueTotals & { rows: Map<string, RowValue> } {
   type Member = { key: string; market: number; spare: number };
   const items = new Map<string, { pace: number | null; copies: number; plat: number; spareCopies: number; sparePlat: number; members: Member[] }>();
   for (const r of rows) {
@@ -923,7 +929,7 @@ export function inventoryValue(rows: InventoryItem[], ledger: Map<string, SpareR
     g.pace ??= pace;
     g.copies += r.quantity;
     g.plat += price * r.quantity;
-    const each = s ? (s.spareEach ?? s.price) : null;
+    const each = s && !held(r) ? (s.spareEach ?? s.price) : null;
     const spare = s && s.spare > 0 && each != null ? each * s.spare : 0;
     if (s && s.spare > 0 && each != null) {
       g.spareCopies += s.spare;
