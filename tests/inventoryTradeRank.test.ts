@@ -97,6 +97,7 @@ test("Spare value, Spare copies and Sell daily leave out what the rank can't tra
   assert.deepEqual(figures(at7), figures(rareOnly));
   assert.deepEqual(figures(at7), ["180", "2", "1"], "two Example Rare at 90p");
   assert.match(top(at7), /Of 1 items, beyond what you keep · 8 more kept until your Mastery Rank can trade them/);
+  assert.match(at7, /<div class="note[^"]* keep[^"]*"><span[^>]*>Of 1 items/, "said with details off too");
   // From 8 the two rivens count, from 11 everything does, and nothing more is said.
   const at8 = await inventory(8);
   assert.deepEqual(figures(at8), ["220", "4", "2"]);
