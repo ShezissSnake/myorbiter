@@ -238,6 +238,27 @@ export function stillToClose(meta: RivenMeta, auctions: MyAuction[], id: string,
   return a && !a.closed && auctionFits(meta, a, riven) && (rank == null || a.rank === rank) ? a : null;
 }
 
+/**
+ * Whether an auction that fits a riven sold by its name may be another riven's: it has no rank, or
+ * another one than the riven sold (`sold`; null when the log gave none). The one-click close leaves
+ * the rank aside, so the player is then told to check first.
+ */
+export const rankInDoubt = (a: Pick<MyAuction, "rank">, sold: number | null): boolean => a.rank == null || a.rank !== sold;
+
+/** The notice's words on a riven sold whose auction, or auctions, MyOrbiter left up: `why`, then what to do. `rank`: the riven sold's. */
+export function rivenLeftUp(partner: string, why: string, auctions: MyAuction[], rank: number | null): string {
+  const [which, next] =
+    auctions.length > 1 ? ["an auction for it", "Close the right one on Orders."]
+    : rankInDoubt(auctions[0], rank) ? ["an auction of that name", "Check on Orders which riven the auction is for before closing it."]
+    : ["its auction", "Close it in one click on Orders or Rivens."];
+  return `You gave it to ${partner}. MyOrbiter didn't close ${which}: ${why}. ${next}`;
+}
+
+/** Why `stillToClose` turned down `a`, the auction as the read just before closing gave it: only its rank missing, or changed. */
+export function changedWhy(meta: RivenMeta, a: MyAuction | undefined, riven: string): string {
+  return a && a.rank == null && auctionFits(meta, a, riven) ? "warframe.market gave it without its rank just before closing" : "the auction changed before it could be closed";
+}
+
 /** Settings' list as saved: entries of the right shape only; a close found unfinished is told (it may or may not have gone). */
 export function rivenSoldOf(raw: unknown): RivenSold[] {
   if (!Array.isArray(raw)) return [];
