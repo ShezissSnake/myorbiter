@@ -26,7 +26,7 @@
   import { arcaneRows, inventoryRows, masteryRows, modRows, partRows, relicRows, saveForSets, type SetSave } from "./lib/core/views";
   import { allSetRows, allSetSaves, damagedPartNeeds, gearSetRows, inventoryValue, needsByUnique, relicsYouNeed, spareRows } from "./lib/core/spares";
   import { baroRate, until } from "./lib/core/traders";
-  import { buildModel, marketNamesOf, type Model } from "./lib/core/model";
+  import { buildModel, gearIsOld, marketNamesOf, type Model } from "./lib/core/model";
   import { savedBuilds, type SavedBuild } from "./lib/core/builds/uses";
   import { readKey, sameRead } from "./lib/core/sameRead";
   import { keepSame, mergeRelics, type RelicData } from "./lib/core/relicData";
@@ -530,12 +530,14 @@
   // The mods your saved builds use, kept as one list until those change: a star or a note on a build rebuilds nothing.
   let savedKept: readonly SavedBuild[] = [];
   const savedNow = $derived.by(() => (savedKept = savedBuilds(savedKept, settings.builds)));
+  /** The gear list saved is from before the inventory shown: TennoScope's report hasn't brought the newer one, or MyOrbiter couldn't read it. */
+  const gearOld = $derived(gearIsOld(settings.game.gear, settings.game.gearAt, withTables?.observed_at ?? null));
   // A read the model can't be built from says so (with Try again) rather than leaving the app on
   // "Reading your collection…" for good.
   const built = $derived.by((): { model: Model | null; error: string | null } => {
     if (!withTables) return { model: null, error: null };
     try {
-      return { model: buildModel(withTables, modelLive, foundry, settings.market.relicPrices, settings.game.imprints, recipes, settings.game.gear, settings.game.consumedSuits, marketNames, savedNow, settings.game.foundryReady), error: null };
+      return { model: buildModel(withTables, modelLive, foundry, settings.market.relicPrices, settings.game.imprints, recipes, settings.game.gear, settings.game.consumedSuits, marketNames, savedNow, settings.game.foundryReady, gearOld), error: null };
     } catch (e) {
       console.error("Building the collection failed:", e);
       return { model: null, error: `Building your collection failed: ${e instanceof Error ? e.message : String(e)}` };

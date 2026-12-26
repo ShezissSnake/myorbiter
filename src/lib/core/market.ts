@@ -618,6 +618,16 @@ export function overListed<T extends { visible: boolean; quantity: number; type?
   return { shown, hidden };
 }
 
+/**
+ * The copies of a listing still held, to tell a possible sale by: with used ones among them (which
+ * no listing can offer, heldFor), every copy counts, since only one that is gone may have been sold.
+ */
+export function stillHeld(m: Model, item: MarketItem, o: { rank: number | null; subtype: string | null }): number | null {
+  const free = heldFor(m, item, o);
+  const u = free == null ? null : usedOf(m, item);
+  return free != null && u?.used ? Math.max(free, Math.min(u.held, u.least?.held ?? Infinity)) : free;
+}
+
 type Holding = { rank: number | null; subtype: string | null; count: number };
 
 /** What you hold of a market item, by rank and variant; [] when you hold none; null when unknown. */

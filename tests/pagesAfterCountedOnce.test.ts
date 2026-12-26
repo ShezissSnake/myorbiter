@@ -150,11 +150,12 @@ test("Orders: in Full mode before the first read, the show switch and a raise as
   const page = read("src/lib/tabs/Orders.svelte");
   assert.match(page, /import \{ KEEP_UNCHECKED_WARNING, keepUnchecked, offersMore, raiseLine \} from "\.\.\/core\/listGuard";/);
   assert.match(page, /const unchecked = \$derived\(keepUnchecked\(model, mkt\.fullMode\)\);/);
-  // What it says: the unread inventory first, else what the form says it can't tell of these copies,
+  // What it says: the unread inventory first, then what the form says it can't tell of these copies,
   // counted without the listing itself, as the last check counts.
   const line = /function keepLine\(o: MyOrder, change: [^)]*\): string \| null \{([\s\S]*?)\n {2}\}/.exec(page)?.[1] ?? "";
-  assert.match(line, /if \(!offersMore\(o, change\)\) return null;\s*if \(unchecked\) return KEEP_UNCHECKED_WARNING;/);
+  assert.match(line, /if \(!offersMore\(o, change\)\) return null;/);
   assert.match(line, /raiseLine\(\{ model, index: mkt\.index \}, it, change\.quantity \?\? o\.quantity, mkt\.spareNow\(model, it, o\.rank, o\.subtype, o\.id\)\)/);
+  assert.match(line, /return unchecked \? \[KEEP_UNCHECKED_WARNING, line\]\.filter\(Boolean\)\.join\(" "\) : line;/);
   // Each path checks before its first send, and goes on only with `sure` (the row's answer).
   const save = /async function save\(o: MyOrder, sure = false\) \{([\s\S]*?)\n {2}\}/.exec(page)?.[1] ?? "";
   assert.ok(save.indexOf("askLine(o, change)") > 0 && save.indexOf("askLine(o, change)") < save.indexOf("mkt.update"), "Save asks before it sends");

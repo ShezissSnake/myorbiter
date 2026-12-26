@@ -681,7 +681,7 @@ there, and what it gets from TennoScope through these files is missing; TennoSco
 that folder, and still writes its files into it. From the shared folder MyOrbiter reads TennoScope's
 status report (`tennoscope-status.json`, written every 3 seconds: Foundry and its finish times,
 mastery rank, platinum, credits, Endo, rivens, imprints, each copy of your gear, the warframes fed
-to the Helminth, whether the game runs, and whether TennoScope is signed in to warframe.market and
+to the Helminth, when the inventory they come from was read, whether the game runs, and whether TennoScope is signed in to warframe.market and
 where it keeps that sign-in, not the sign-in itself, and its sign-in scan's last counts line: how
 many memory regions and bytes it looked at and how many candidates it found, numbers only, and
 the level its own lines reach its log at) and the
@@ -711,7 +711,7 @@ by you, and offers it to the desktop again the next time *Allow screen capture* 
     seen; how many of each kind of item the last inventory read held (counts alone, to tell a read
     that lost most of a kind); and what MyOrbiter last learned of your account from TennoScope, kept so alerts and
     figures outlive a TennoScope restart: the Foundry's builds and their finish times, mastery rank,
-    platinum, credits, Endo, rivens, imprints, each copy of your gear, the warframes fed to the
+    platinum, credits, Endo, rivens, imprints, each copy of your gear and when it was read, the warframes fed to the
     Helminth, the sets your loose parts were saved for, the gear you chose to keep, and what it has
     already told you about;
   - `settings.json.broken-<seconds>`: a `settings.json` that couldn't be read as it started

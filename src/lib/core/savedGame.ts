@@ -105,6 +105,7 @@ export function gameStateOf(raw: unknown) {
     platinum: numOrNull(g.platinum),
     credits: numOrNull(g.credits),
     endo: numOrNull(g.endo),
+    gearAt: numOrNull(g.gearAt),
     rivenHistory: rivenHistoryOf(g.rivenHistory),
     foundryNotified: texts(g.foundryNotified),
     whispersSeen: texts(g.whispersSeen),

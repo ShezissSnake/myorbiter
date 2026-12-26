@@ -34,13 +34,16 @@ const RESEARCH = research as Record<string, { method: string; tradable: boolean 
  * Whether this copy was never used, so the game still trades it: true or false when the read tells,
  * null when it can't. A TennoScope that passes no section (`s`) passed no affinity either, so a copy
  * without one may be ranked. Any other change (an Exilus Adapter, an Incarnon Genesis) isn't one the
- * trade rule names, so it isn't settled either way.
+ * trade rule names, so it isn't settled either way; nor is a copy with a part MyOrbiter couldn't read.
  */
 export function neverUsed(c: GearCopy): boolean | null {
   if ((c.x ?? 0) > 0 || c.p > 0 || (c.f & FEATURE.DOUBLED) !== 0) return false;
-  if (c.s == null || c.f !== 0) return null;
+  if (c.odd || c.s == null || c.f !== 0) return null;
   return true;
 }
+
+/** Whether a copy of the item at `path` had a part MyOrbiter couldn't read (GearCopy.odd). */
+export const oddCopy = (gear: readonly GearCopy[] | null, path: string): boolean => !!gear?.some((c) => c.odd && c.type === path);
 
 /**
  * Whether a never-used copy is traded whole: gear the item data calls tradable with no parts to
@@ -114,7 +117,8 @@ function notGear(item: Pick<MarketItem, "tags">): boolean {
  * The copies held of a market item that is gear traded built, or null for anything else (a
  * blueprint, gear built from parts) and with none held; of a set of such gear, usedInSet. Copies the
  * gear read doesn't list can't be told; when it lists more than are held, any of them may be the one
- * that went.
+ * that went. A list older than the inventory (Model.gearOld) proves no copy never used: it may have
+ * been ranked since. One it says was used still was.
  */
 export function usedOf(m: Model, item: AnItem): UsedHeld | null {
   if (item.tags?.includes("set")) return usedInSet(m, item);
@@ -132,7 +136,8 @@ function usedAt(m: Model, path: string, held: number, cat: CatalogItem): UsedHel
   const gone = Math.max(0, copies.length - held);
   const count = (is: boolean) => Math.max(0, copies.filter((c) => neverUsed(c) === is).length - gone);
   const used = count(false);
-  return { held, used, untold: held - used - count(true), doubler: doublerOf(cat), alone: soldAlone(cat) };
+  const never = m.gearOld ? 0 : count(true);
+  return { held, used, untold: held - used - never, doubler: doublerOf(cat), alone: soldAlone(cat) };
 }
 
 /** The copies held of each part of a set in WHOLE_SETS, none held too; null for any other item. */

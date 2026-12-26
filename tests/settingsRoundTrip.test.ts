@@ -118,6 +118,7 @@ function full(now = Date.now()): Settings {
       rivens: [{ type: "/Example/RivenMod", id: "rv1", fp: { compat: "/Example/Rifle", rerolls: 3 }, pending: { compat: "/Example/Rifle", rerolls: 4 } }],
       imprints: [{ type: "/Example/Imprint" } as never],
       gear: [{ type: "/Example/Rifle", f: 1, p: 2 }],
+      gearAt: 1_700_000_000,
       consumedSuits: ["/Example/Frame"],
       keepGear: ["/Example/Rifle"],
       rivenHistory: { rv1: [{ at: 1_700_000_000_000, rerolls: 2, buffs: [], curses: [] }] },

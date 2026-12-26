@@ -11,13 +11,20 @@
 // one in another shape is left out whole, as a TennoScope that hasn't read the inventory yet
 // leaves it out, so what was saved from the last good read stays. A list is never passed with
 // some of its rows dropped: a riven missing from the list loses its saved history, and a modular
-// build missing from the gear list would count as not built. Imprints are the one list taken as
-// it comes, whatever its rows: their readers skip a row that isn't one, and nothing saved hangs
-// on a row. Keys no page reads (`snapshot`) aren't passed. A field left out is named in the app's
-// log, by its key only, once a run (`noteLeftOut`).
+// build missing from the gear list would count as not built. A copy of gear with a part in another
+// shape is passed without that part and marked (`odd`), so it reads as not known and the other
+// copies stay up to date; a row without a path is no copy, and leaves the list out whole. The gear
+// is saved with the time of the inventory read it came from, so a list that stayed while the
+// inventory went on is told from one that goes with it (model.ts, gearIsOld).
+// Imprints are the one list taken as it comes, whatever its rows: their readers skip a row that
+// isn't one, and nothing saved hangs on a row. Of `snapshot`, only the read's time is passed
+// (`read_at`). A field left out is named in the app's log, by its key only, once a run
+// (`noteLeftOut`).
 
 import { logLine, type AcquisitionStage, type GameState, type Health, type HealthState, type NoReportKind, type TennoscopeReport, type TennoscopeStatus } from "../backend";
+import type { GearCopy } from "./notNeeded";
 import { recordRivens } from "./rivens";
+import { FEATURE, neverUsed } from "./usedCopy";
 
 type Obj = Record<string, unknown>;
 const isObj = (x: unknown): x is Obj => !!x && typeof x === "object" && !Array.isArray(x);
@@ -63,18 +70,57 @@ const fingerprint = (fp: unknown) =>
 const rivenId = (id: unknown) => str(id) && !(id in Object.prototype);
 const riven = (r: unknown) => isObj(r) && str(r.type) && rivenId(r.id) && fingerprint(r.fp) && opt(r, "pending", fingerprint, true);
 
+/** The optional parts of a copy of gear, each in the shape the page reads it in. */
+const COPY_PARTS: Record<string, (v: unknown) => boolean> = {
+  s: str,
+  m: (v) => every(v, str),
+  x: fine,
+  pol: (v) => every(v, (row) => tuple(row, fine, str)),
+  shards: (v) => every(v, (row) => tuple(row, fine, (c) => c === null || str(c), str)),
+  ab: (v) => every(v, (row) => tuple(row, fine, str, fine)),
+};
 /** A copy of gear as TennoScope writes it (`GearCopy`): its optional parts only when it has them. */
-const gearCopy = (g: unknown) =>
-  isObj(g) &&
-  str(g.type) &&
-  fine(g.f) &&
-  fine(g.p) &&
-  opt(g, "s", str) &&
-  opt(g, "m", (v) => every(v, str)) &&
-  opt(g, "x", fine) &&
-  opt(g, "pol", (v) => every(v, (row) => tuple(row, fine, str))) &&
-  opt(g, "shards", (v) => every(v, (row) => tuple(row, fine, (c) => c === null || str(c), str))) &&
-  opt(g, "ab", (v) => every(v, (row) => tuple(row, fine, str, fine)));
+const gearCopy = (g: unknown) => isObj(g) && str(g.type) && fine(g.f) && fine(g.p) && Object.entries(COPY_PARTS).every(([k, ok]) => opt(g, k, ok));
+
+/** A copy with a part in another shape: what of it reads, marked. A build whose parts don't read has none. */
+function oddOf(g: Obj): GearCopy {
+  const out: Obj = { ...g, f: fine(g.f) ? g.f : 0, p: fine(g.p) ? g.p : 0 };
+  for (const [k, ok] of Object.entries(COPY_PARTS)) if (!opt(g, k, ok)) delete out[k];
+  if (!opt(g, "m", COPY_PARTS.m)) out.m = [];
+  return { ...(out as unknown as GearCopy), odd: true };
+}
+
+/** The gear list: as it came when every copy reads, else with the others marked; undefined when it is no list of copies. */
+function gearList(v: unknown, note: (key: string) => void): GearCopy[] | undefined {
+  if (every(v, gearCopy)) return v as GearCopy[];
+  if (!every(v, (g) => isObj(g) && str(g.type))) return undefined;
+  note("gear, part of a copy");
+  return v.map((g) => (gearCopy(g) ? (g as GearCopy) : oddOf(g as Obj)));
+}
+
+/** A copy that shows it was used, or has an Incarnon Genesis in: neither goes away again. */
+const changed = (c: GearCopy) => neverUsed(c) === false || (c.f & FEATURE.INCARNON) !== 0;
+
+/**
+ * A gear list with what was last known of the copies that didn't read whole: a copy saved as used,
+ * and not among the ones read now, may be the one, so it isn't taken for less than it was.
+ */
+function withLastKnown(gear: GearCopy[], saved: readonly GearCopy[] | null): GearCopy[] {
+  if (!saved || !gear.some((c) => c.odd)) return gear;
+  const left = new Map<string, GearCopy[]>();
+  for (const type of new Set(gear.filter((c) => c.odd).map((c) => c.type))) {
+    const now = gear.filter((c) => c.type === type && !c.odd && changed(c)).length;
+    // The ones with an Incarnon last, so they are the ones kept.
+    const before = saved.filter((c) => c.type === type && changed(c)).sort((a, b) => (a.f & FEATURE.INCARNON) - (b.f & FEATURE.INCARNON));
+    left.set(type, before.slice(now));
+  }
+  return gear.map((c) => {
+    const was = c.odd ? left.get(c.type)?.pop() : undefined;
+    if (!was) return c;
+    const x = Math.max(c.x ?? 0, was.x ?? 0);
+    return { ...c, f: c.f | was.f, p: Math.max(c.p, was.p), ...(x > 0 ? { x } : {}) };
+  });
+}
 
 const presence = (p: unknown) => p === null || PRESENCE.includes(p as string);
 const market = (m: unknown) => isObj(m) && ["unlinked", "linked", "needs_relink"].includes(m.link as string) && (m.backing === null || m.backing === "keyring" || m.backing === "database") && isObj(m.presence) && presence(m.presence.status) && presence(m.presence.wanted) && typeof m.presence.auto === "boolean";
@@ -96,7 +142,6 @@ const FIELDS: Record<string, (v: unknown) => boolean> = {
   // The inventory's own rows, any list as it comes: the readers skip a row that isn't an object
   // (core/imprints.ts), and the saved game's loader keeps only those (backend.ts).
   imprints: (v) => v === null || Array.isArray(v),
-  gear: (v) => v === null || every(v, gearCopy),
   consumed_suits: (v) => v === null || every(v, str),
   // For Copy diagnostics: counts only (core/diagnostics.ts keeps only its counts again), and a level.
   sign_in_scan: (v) => v === null || (typeof v === "string" && v.length <= 1000),
@@ -138,6 +183,13 @@ export function reportOf(raw: unknown, note: (key: string) => void = () => {}): 
     if (ok(raw[k])) out[k] = raw[k];
     else note(k);
   }
+  if (raw.gear === null) out.gear = null;
+  else if (raw.gear !== undefined) {
+    const gear = gearList(raw.gear, note);
+    if (gear) out.gear = gear;
+    else note("gear");
+  }
+  if (isObj(raw.snapshot) && fine(raw.snapshot.observed_at)) out.read_at = raw.snapshot.observed_at;
   return {
     ...(out as unknown as TennoscopeReport),
     game_running: raw.game_running,
@@ -188,7 +240,12 @@ export function takeAccountFacts(g: GameState, r: TennoscopeReport) {
   if (r.endo != null && r.endo !== g.endo) g.endo = r.endo;
   if (r.rivens && JSON.stringify(r.rivens) !== JSON.stringify(g.rivens)) g.rivens = r.rivens;
   if (r.imprints && JSON.stringify(r.imprints) !== JSON.stringify(g.imprints)) g.imprints = r.imprints;
-  if (r.gear && JSON.stringify(r.gear) !== JSON.stringify(g.gear)) g.gear = r.gear;
+  if (r.gear) {
+    const gear = withLastKnown(r.gear, g.gear);
+    if (JSON.stringify(gear) !== JSON.stringify(g.gear)) g.gear = gear;
+    const at = r.read_at ?? null;
+    if (at !== (g.gearAt ?? null)) g.gearAt = at;
+  }
   if (r.consumed_suits && JSON.stringify(r.consumed_suits) !== JSON.stringify(g.consumedSuits)) g.consumedSuits = r.consumed_suits;
   if (r.rivens) {
     const hist = recordRivens(g.rivenHistory ?? {}, r.rivens);

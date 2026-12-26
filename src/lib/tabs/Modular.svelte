@@ -169,7 +169,7 @@
     {:else if have.gearKnown}
       <p class="none">None built.</p>
     {:else}
-      <p class="none">Not known: TennoScope hasn't read your gear.</p>
+      <p class="none">{have.oddBuild ? "Not known: the parts of one of your builds couldn't be read." : "Not known: TennoScope hasn't read your gear."}</p>
     {/if}
     {#if have.loose.length}<p class="small">Held, not yet put together: {have.loose.map((l) => (l.count > 1 ? `${l.name} ×${l.count}` : l.name)).join(", ")}.</p>{/if}
     {#if have.mastered.length}<p class="small dim">Mastered: {have.mastered.join(", ")}.</p>{/if}

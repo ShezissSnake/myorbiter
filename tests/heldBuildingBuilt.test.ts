@@ -253,7 +253,7 @@ test("every page takes an item's Foundry state from foundryTag, and no list call
     assert.match(read(`src/lib/${f}.svelte`), /b\.ready \? "Claim it" :/, f);
     assert.doesNotMatch(read(`src/lib/${f}.svelte`), /b\.ready \? "Ready"/, f);
   }
-  assert.match(read("src/App.svelte"), /buildModel\([^\n]*settings\.game\.foundryReady\)/, "the model has the finish times");
+  assert.match(read("src/App.svelte"), /buildModel\([^\n]*settings\.game\.foundryReady, gearOld\)/, "the model has the finish times");
   assert.match(read("src/lib/tabs/Foundry.svelte"), /toGild < ownedOnly \? ", level the rest" : ""/, "no rest to level, none named");
 });
 

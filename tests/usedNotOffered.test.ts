@@ -139,7 +139,8 @@ test("with no inventory read the form still says only a never-used copy can be t
   assert.equal(say(market(GORGON, ["weapon", "set"])), null);
   assert.equal(say({ ...market(GORGON), gameRef: "/Lotus/Unknown", name: "Unknown" }), null, "not in the item data");
   assert.equal(list(empty, market(GORGON), 2).ok, true, "said, never refused");
-  assert.equal(raiseLine(ctx(empty, market(GORGON)), market(GORGON), 2, null), null, "Orders asks as before");
+  assert.equal(raiseLine(ctx(empty, market(GORGON)), market(GORGON), 2, null), line, "Orders asks with the same words");
+  assert.equal(raiseLine(ctx(empty, market(WRAITH)), market(WRAITH), 2, null), null, "and of nothing else");
 });
 
 test("so does it with no item data either (a console where TennoScope never ran)", () => {
@@ -169,7 +170,8 @@ test("a listing of a used one is flagged with what is true, never taken down or 
   assert.equal(holdWords(usedOf(model(GORGON, 3, [copy({ x: 9 }), copy({ x: 9 }), copy()]), it), 1), "you hold 3 but 2 were used");
   assert.equal(holdWords(null, 2), "you hold 2");
   assert.equal(kindOfItem(m, it), null);
-  assert.deepEqual(bulkPlan({ model: m, index: indexItems([it]), orders: [order], competitors: new Map(), paused: [] } as never, defaultSparesRules(), []), []);
+  // Nor one for more copies than are held: the plan looks after no gear traded whole.
+  for (const quantity of [1, 2]) assert.deepEqual(bulkPlan({ model: m, index: indexItems([it]), orders: [{ ...order, quantity }], competitors: new Map(), paused: [] } as never, defaultSparesRules(), []), []);
 });
 
 test("were warframe.market to tag it as a part, none goes at all, as before, and the plan leaves its listing alone", () => {

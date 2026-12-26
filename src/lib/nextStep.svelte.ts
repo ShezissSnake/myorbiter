@@ -3,7 +3,7 @@
 // the TennoScope panel and nothing more (Full mode is turned on there, beside its warning, never
 // from a page), `sync` is the Sync button's own read.
 
-import type { Model } from "./core/model";
+import { noItemData, type Model } from "./core/model";
 import { emptyWhy, type EmptyPage, type EmptyStep, type EmptyWhy, type ReadState } from "./core/emptyWhy";
 import { noInventoryRead } from "./core/listGuard";
 
@@ -33,7 +33,7 @@ class NextStep {
   }
   /** Where reading stands for this model, for the rule. */
   state(model: Model): ReadState {
-    return { nothingRead: noInventoryRead(model), noItems: model.catalogByUnique.size === 0, fullMode: this.fullMode, without: this.without, failing: this.failing, starting: this.starting };
+    return { nothingRead: noInventoryRead(model), noItems: noItemData(model), fullMode: this.fullMode, without: this.without, failing: this.failing, starting: this.starting };
   }
   /** `page`'s reason and step for this model; null once there is something true to show. */
   why(page: EmptyPage, model: Model): EmptyWhy | null {

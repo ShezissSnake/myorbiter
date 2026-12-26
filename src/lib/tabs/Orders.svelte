@@ -361,7 +361,7 @@
    * Full mode before the first inventory read: a change that offers more copies (shown again, a
    * quantity raised) goes as asked, as the listing form's does, so the row asks first with the
    * form's warning (a line under it, like "Sold?"), and nothing is sent until the answer. So does
-   * one of copies the keep rules can't judge (raiseLine), where the form warns too. At a start whose
+   * one of copies the keep rules can't judge, or a weapon that may have been used (raiseLine), where the form warns too. At a start whose
    * saved settings couldn't be read, a new price asks as well: the lowest prices and the rest of what
    * holds a sale back aren't known (unreadListingWords).
    */
@@ -388,9 +388,9 @@
   const offerOf = (o: MyOrder, change: { quantity?: number; platinum?: number } = {}) => `${change.quantity ?? o.quantity} at ${change.platinum ?? o.platinum}p`;
   function keepLine(o: MyOrder, change: { quantity?: number; visible?: boolean }): string | null {
     if (!offersMore(o, change)) return null;
-    if (unchecked) return KEEP_UNCHECKED_WARNING;
     const it = mkt.item(o.itemId);
-    return it ? raiseLine({ model, index: mkt.index }, it, change.quantity ?? o.quantity, mkt.spareNow(model, it, o.rank, o.subtype, o.id)) : null;
+    const line = it ? raiseLine({ model, index: mkt.index }, it, change.quantity ?? o.quantity, mkt.spareNow(model, it, o.rank, o.subtype, o.id)) : null;
+    return unchecked ? [KEEP_UNCHECKED_WARNING, line].filter(Boolean).join(" ") : line;
   }
   async function save(o: MyOrder, sure = false) {
     // Not while the row works, nor while a Sold waits out its Undo on it (Enter in a box, too).

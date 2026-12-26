@@ -289,7 +289,7 @@ export function bandOf(plan: ModularPlan | null, have: FamilyHoldings): { parts:
     : !plan.read
       ? { value: null, note: `${unread}: the ${plan.resources.length} the parts take are listed below` }
       : { value: plan.short.length, note: `Of ${plan.resources.length} the parts still to build take` };
-  const built: BandFigure = have.gearKnown ? { value: have.copies.length, note: "From TennoScope's read of your gear" } : { value: null, note: "Not known without a gear read" };
+  const built: BandFigure = have.gearKnown ? { value: have.copies.length, note: "From TennoScope's read of your gear" } : { value: null, note: have.oddBuild ? "Not known: the parts of one of your builds couldn't be read" : "Not known without a gear read" };
   return { parts, short, built };
 }
 
@@ -315,6 +315,8 @@ export interface FamilyHoldings {
   mastered: string[];
   /** Whether the copies are known: a gear read came in. */
   gearKnown: boolean;
+  /** Why not, when the gear was read: a build in it whose parts MyOrbiter couldn't read. */
+  oddBuild: boolean;
   inventoryRead: boolean;
 }
 
@@ -347,7 +349,7 @@ export function familyHoldings(m: Model, family: PlanFamily): FamilyHoldings {
   }
   loose.sort((a, b) => a.name.localeCompare(b.name));
   mastered.sort();
-  return { copies, loose, mastered, gearKnown: m.gear != null, inventoryRead };
+  return { copies, loose, mastered, gearKnown: m.buildsKnown, oddBuild: m.gear != null && !m.buildsKnown, inventoryRead };
 }
 
 /** What the page can't know, each in a sentence: no inventory read, no gear read, recipes not read. */
@@ -355,7 +357,7 @@ export function unknowns(m: Model, family: PlanFamily): string[] {
   const f = PLAN_FAMILIES.find((x) => x.id === family)!;
   const out: string[] = [];
   if (noInventoryRead(m)) out.push("No inventory read yet: which parts you hold, built or as blueprints, isn't known, nor the resources you have. Every part shows as not known, and the totals are what the whole build takes.");
-  if (m.gear == null) out.push(`The ${f.build}s you've built aren't known: that takes TennoScope's read of your gear. A part counted as built is one held loose, not yet put together.`);
+  if (!m.buildsKnown) out.push(`The ${f.build}s you've built aren't ${m.gear ? "all known: the parts of one of your builds couldn't be read" : "known: that takes TennoScope's read of your gear"}. A part counted as built is one held loose, not yet put together.`);
   if (!m.recipes) out.push("The foundry recipes aren't read yet, so only the parts the item list carries a recipe for are counted.");
   return out;
 }

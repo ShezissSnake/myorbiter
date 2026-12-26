@@ -22,6 +22,7 @@ import type { GearCopy } from "../notNeeded";
 import type { CatalogItem } from "../types";
 import { availability, cantTrade, isFlawed, type AvailabilityRule } from "./availability";
 import { tierOf, type TierResult } from "./capacity";
+import { FEATURE, oddCopy } from "../usedCopy";
 import { usesReactor } from "./gear";
 import { modsInBuild, rankFor } from "./uses";
 import type { Build, BuildShard, GearKind, ShardColour } from "./types";
@@ -251,7 +252,9 @@ export function missing(build: Build, m: Model, opts: { tier?: TierResult } = {}
   const tier = opts.tier ?? (item ? tierOf(build, item, m.catalogByUnique) : null);
   const lines: MissingLine[] = [];
   const copy = bestCopy(m.gear, build.item);
-  const gearKnown = m.gear != null;
+  // What the copy has stays on it; what it doesn't show is only known from a gear list as new as the inventory, read whole.
+  const gearKnown = m.gear != null && !m.gearOld && !oddCopy(m.gear, build.item);
+  const installed = (bit: number): boolean | null => (copy && (copy.f & bit) !== 0 ? true : gearKnown ? false : null);
 
   // The item.
   if (!item) lines.push({ kind: "item", name: m.nameOf(build.item), path: build.item, have: "unknown", text: "MyOrbiter doesn't know this item." });
@@ -350,12 +353,12 @@ export function missing(build: Build, m: Model, opts: { tier?: TierResult } = {}
     if (tier.catalyst) {
       const reactor = usesReactor(kind);
       const name = kind === "exalted" ? "Orokin Reactor (on the frame)" : reactor ? "Orokin Reactor" : "Orokin Catalyst";
-      const onCopy = !gearKnown ? null : copy ? (copy.f & 1) !== 0 : false;
+      const onCopy = installed(FEATURE.DOUBLED);
       lines.push(consumable(m, "catalyst", name, reactor ? PATHS.reactor : PATHS.catalyst, reactor ? PATHS.reactorBlueprint : PATHS.catalystBlueprint, kind === "exalted" ? null : onCopy, "Nightwave, invasions and alerts, or 20 platinum in the in-game Market."));
     }
     if (tier.exilusAdapter) {
       const frame = kind === "warframe";
-      const onCopy = !gearKnown ? null : copy ? (copy.f & 2) !== 0 : false;
+      const onCopy = installed(FEATURE.EXILUS);
       lines.push(consumable(m, "exilus", frame ? "Exilus Warframe Adapter" : "Exilus Weapon Adapter", frame ? PATHS.exilusWarframe : PATHS.exilusWeapon, frame ? PATHS.exilusWarframeBlueprint : PATHS.exilusWeaponBlueprint, onCopy, "Nightwave and other rewards, or the in-game Market."));
     }
     if (tier.arcaneAdapter) {
@@ -366,7 +369,7 @@ export function missing(build: Build, m: Model, opts: { tier?: TierResult } = {}
     // Forma: what this tier takes, less what your copy has (assumed to be where this build wants it).
     const plain = tier.forma - tier.umbraForma;
     const formaLine = (kind2: "forma" | "umbraForma", need: number, path: string, blueprint: string) => {
-      const onCopy = kind2 === "forma" ? (gearKnown ? (copy?.p ?? 0) : null) : null;
+      const onCopy = kind2 === "forma" ? (copy?.p || (gearKnown ? 0 : null)) : null;
       const still = Math.max(0, need - (typeof onCopy === "number" ? onCopy : 0));
       const held = heldCount(m, path);
       const blueprints = heldCount(m, blueprint);

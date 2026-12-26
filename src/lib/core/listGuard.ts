@@ -304,10 +304,10 @@ export function cantTellLine(c: SpareContext, item: MarketItem, quantity: number
  * (offersMore), which asks first with it. `now`: spareNow's count without that listing. Null too for
  * more copies than can go: the last check refuses them and says why. It can still refuse a change
  * asked about here for another reason (never sold, or under its minimum). The row shows no count of
- * sets, so the words speak of none. Null as well with no inventory read: the change goes as asked.
+ * sets, so the words speak of none. With no inventory read, what the form says then (unreadLine).
  */
 export function raiseLine(c: SpareContext, item: MarketItem, quantity: number, now: Pick<SpareNow, "free" | "build"> | null): string | null {
-  if (noInventoryRead(c.model) || (now && quantity > now.free)) return null;
+  if (now && quantity > now.free) return null;
   const line = cantTellLine(c, item, quantity, now);
   if (line === SET_NO_BLUEPRINT_WARNING) return SET_NO_BLUEPRINT_RAISE_WARNING;
   return line === SET_NO_RULE_COUNTED_WARNING ? SET_NO_RULE_WARNING : line;

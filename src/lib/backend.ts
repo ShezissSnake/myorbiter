@@ -408,6 +408,8 @@ export interface GameState {
   imprints: ImprintRaw[] | null;
   /** Each copy of a warframe, weapon or companion from the patched TennoScope's last read (null before one has passed them). */
   gear: GearCopy[] | null;
+  /** When the inventory read that list came from was made (unix seconds); null when not known. */
+  gearAt: number | null;
   /** The warframes fed to the Helminth, by path, from the same read (null before a TennoScope that passes them has). */
   consumedSuits: string[] | null;
   /** Gear you chose to keep though MyOrbiter says you don't need it (item paths). */
@@ -471,7 +473,7 @@ export interface TradeLogEntry {
   platOut: number;
   platIn: number;
 }
-export const defaultGame = (): GameState => ({ foundryReady: [], masteryRank: null, platinum: null, credits: null, endo: null, rivens: null, imprints: null, gear: null, consumedSuits: null, keepGear: [], rivenHistory: {}, foundryNotified: [], whispersSeen: [], chatsSeen: {}, dealsNotified: [], fissuresNotified: [], rivensNotified: [], cyclesNotified: [], shortNotified: [], valueHistory: [], relicRuns: [], drops: emptyDropLog(), readCounts: emptyReadCounts(), savingFor: {}, notices: [], worldNotified: [] });
+export const defaultGame = (): GameState => ({ foundryReady: [], masteryRank: null, platinum: null, credits: null, endo: null, rivens: null, imprints: null, gear: null, gearAt: null, consumedSuits: null, keepGear: [], rivenHistory: {}, foundryNotified: [], whispersSeen: [], chatsSeen: {}, dealsNotified: [], fissuresNotified: [], rivensNotified: [], cyclesNotified: [], shortNotified: [], valueHistory: [], relicRuns: [], drops: emptyDropLog(), readCounts: emptyReadCounts(), savingFor: {}, notices: [], worldNotified: [] });
 
 export interface NotifySettings {
   /** The reward screen opened: which card to take. */
@@ -1545,6 +1547,8 @@ export interface TennoscopeReport {
   foundry?: Record<string, number> | null;
   /** When each of those builds finishes: [recipe path, unix ms]. */
   foundry_ready?: [string, number][] | null;
+  /** When TennoScope made the inventory read its facts come from (its `snapshot.observed_at`, unix seconds), as the inventory carries it too. */
+  read_at?: number;
   /** Your mastery rank and platinum, from the same read. */
   mastery_rank?: number | null;
   platinum?: number | null;

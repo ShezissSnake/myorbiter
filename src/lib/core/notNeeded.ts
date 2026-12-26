@@ -13,7 +13,7 @@
 import { familyOf as modularFamily } from "./modular";
 import type { EmptyWhy } from "./emptyWhy";
 import type { Model } from "./model";
-import { doublerOf, FEATURE, neverUsed, soldAlone, tradedBuilt } from "./usedCopy";
+import { doublerOf, FEATURE, neverUsed, oddCopy, soldAlone, tradedBuilt } from "./usedCopy";
 import { lowerIn } from "./versionStats";
 
 export { FEATURE };
@@ -44,6 +44,11 @@ export interface GearCopy {
   ab?: [number, string, number][];
   /** A Kuva, Tenet or Coda weapon's bonus element: [the game's tag ("InnateHeatDamage"…), its value as the game stores it]. `bonusElement` (adversary.ts) names it. */
   bonus?: [string, number][];
+  /**
+   * Set by MyOrbiter (tsReport.ts): a part of this copy came in a shape it doesn't know and was left
+   * out, so what the copy doesn't show isn't known. `m` is then empty for a build whose parts weren't read.
+   */
+  odd?: true;
 }
 
 /**
@@ -243,8 +248,10 @@ export function notNeeded(m: Model, gear: GearCopy[] | null, keep: ReadonlySet<s
     const cat = m.catalogByUnique.get(u)!;
     const doubler = doublerOf(cat);
     if (tradedBuilt(cat)) {
-      const unused = mine.filter((c) => neverUsed(c) === true).length;
-      const unknown = mine.filter((c) => neverUsed(c) === null).length + Math.max(0, h.qty - mine.length);
+      // A gear list older than the inventory: which copies are held now, and whether they were used since, isn't known.
+      const used = (c: GearCopy) => (m.gearOld ? null : neverUsed(c));
+      const unused = mine.filter((c) => used(c) === true).length;
+      const unknown = mine.filter((c) => used(c) === null).length + Math.max(0, h.qty - mine.length);
       credits = Math.max(0, extra - unused - unknown);
       const toTrade = Math.min(extra, unused);
       const settled = soldAlone(cat);
@@ -277,7 +284,8 @@ export function notNeeded(m: Model, gear: GearCopy[] | null, keep: ReadonlySet<s
     const helminth = h.frame && fam.rank === 1 && !m.consumedSuits?.has(u);
     if (helminth) notes.push(m.consumedSuits ? "Or feed it to the Helminth: you haven't subsumed its ability" : "Or feed it to the Helminth, if you haven't subsumed its ability");
     if (need) notes.push(`Keep ${plural(need.qty, "copy", "copies")} for ${list(need.for)}`);
-    const check = superseded && !gear && genesisFor(fam.base) ? `MyOrbiter can't see installed Incarnons yet: if you put its Incarnon Genesis in, keep it` : null;
+    const unseen = !gear ? "MyOrbiter can't see installed Incarnons yet" : m.gearOld || oddCopy(gear, u) ? "MyOrbiter can't tell whether its Incarnon is installed" : null;
+    const check = superseded && unseen && !incarnon(u) && genesisFor(fam.base) ? `${unseen}: if you put its Incarnon Genesis in, keep it` : null;
     const versus = better.map((o) => ({ name: held.get(o)!.name, lower: lowerIn(cat, m.catalogByUnique.get(o)) }));
     const clear = versus.filter((v) => v.lower?.length === 0).map((v) => v.name);
     const unknownStats = !clear.length && versus.some((v) => v.lower === null);

@@ -223,6 +223,10 @@ export interface Model {
   recipes: RecipeData | null;
   /** Each copy of your gear, as the patched TennoScope read it; null before it has. */
   gear: GearCopy[] | null;
+  /** The gear list is from an earlier read than the inventory (gearIsOld): a copy may have been ranked, changed, traded or bought since. */
+  gearOld: boolean;
+  /** Whether the modular builds you have are known: the gear was read, with every build's parts. */
+  buildsKnown: boolean;
   /**
    * Your copies of one item (by path), as the patched TennoScope read them: their Forma, feature
    * bits, slot polarities, archon shards and Helminth abilities (notNeeded.ts reads those). Empty
@@ -699,7 +703,21 @@ function relicGroupsOf(rel: RelicPart, resurgence: object | null, inResurgence: 
   return out;
 }
 
-export function buildModel(bundle: Bundle, live: Live = { fissures: null, resurgence: null, resurgenceExpiry: null }, foundry: Record<string, number> | null = null, relicMarket: RelicMarket | null = null, imprints: ImprintRaw[] | null = null, recipes: RecipeData | null = null, gear: GearCopy[] | null = null, consumedSuits: string[] | null = null, marketNames: ReadonlyMap<string, MarketName> | null = null, savedBuilds: readonly SavedBuild[] = [], foundryReady: readonly [string, number][] | null = null): Model {
+/**
+ * Whether the saved gear list is from before the inventory read shown, or from a read not known.
+ * The two come apart: the inventory from TennoScope's folder, the gear with its report, which leaves
+ * it out when MyOrbiter can't read it and may not have come yet. Times in unix seconds.
+ */
+export const gearIsOld = (gear: readonly GearCopy[] | null, gearAt: number | null, inventoryAt: number | null): boolean => gear != null && inventoryAt != null && (gearAt == null || gearAt < inventoryAt);
+
+/** No item data: a catalog with nothing but what MyOrbiter adds to every one (EXTRA_MASTERABLE). */
+export const noItemData = (m: Pick<Model, "catalogByUnique">): boolean => {
+  for (const u of m.catalogByUnique.keys()) if (!EXTRA_PATHS.has(u)) return false;
+  return true;
+};
+const EXTRA_PATHS: ReadonlySet<string> = new Set(EXTRA_MASTERABLE.map((x) => x.uniqueName));
+
+export function buildModel(bundle: Bundle, live: Live = { fissures: null, resurgence: null, resurgenceExpiry: null }, foundry: Record<string, number> | null = null, relicMarket: RelicMarket | null = null, imprints: ImprintRaw[] | null = null, recipes: RecipeData | null = null, gear: GearCopy[] | null = null, consumedSuits: string[] | null = null, marketNames: ReadonlyMap<string, MarketName> | null = null, savedBuilds: readonly SavedBuild[] = [], foundryReady: readonly [string, number][] | null = null, gearOld = false): Model {
   // A row without a path, or still without a name once the known ones are filled in (a damaged
   // read), is left out rather than breaking every page.
   const whole = (ok: (r: InventoryRow) => boolean) => (b: Bundle): Bundle => (b.inventory.every(ok) ? b : { ...b, inventory: b.inventory.filter(ok) });
@@ -729,6 +747,8 @@ export function buildModel(bundle: Bundle, live: Live = { fissures: null, resurg
   // Modular builds, by the part their mastery goes by: a primary or a secondary kitgun both by its
   // chamber, a Predasite by its subspecies (held under its own path), the Mote Amp as the training amp.
   const copies = Array.isArray(gear) ? gear.filter((g) => g && typeof g.type === "string") : null;
+  // A build whose parts MyOrbiter couldn't read may be of any chamber, strike or model.
+  const buildsKnown = copies != null && !copies.some((g) => g.odd && Array.isArray(g.m) && !g.m.length);
   const copiesByType = new Map<string, GearCopy[]>();
   for (const g of copies ?? []) {
     const list = copiesByType.get(g.type);
@@ -763,7 +783,7 @@ export function buildModel(bundle: Bundle, live: Live = { fissures: null, resurg
       building: whole ? 0 : (building.get(unique) ?? 0),
       built: Math.max(inArsenal, b?.built ?? 0),
       gilded: b?.gilded ?? 0,
-      known: copies != null,
+      known: buildsKnown,
       sections: b?.sections ?? [],
     };
   };
@@ -992,6 +1012,8 @@ export function buildModel(bundle: Bundle, live: Live = { fissures: null, resurg
     imprints: imprints ? imprintCounts(imprints, (path) => catalogByUnique.has(path)) : null,
     recipes,
     gear: copies,
+    gearOld: copies != null && gearOld,
+    buildsKnown,
     gearOf: (path) => copiesByType.get(path) ?? [],
     consumedSuits: Array.isArray(consumedSuits) ? new Set(consumedSuits.filter((s) => typeof s === "string")) : null,
     modular,

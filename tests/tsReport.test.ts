@@ -104,7 +104,7 @@ test("every way a status comes in goes through the check", () => {
 /**
  * A whole report as the bundled TennoScope writes it (`bridge_status` in
  * tennoscope/app/src-tauri/src/lib.rs, the rows as warframe-acquisition's inventory.rs makes them),
- * with made-up values. `snapshot` stands in for the collection's own summary, which no page reads.
+ * with made-up values. `snapshot` is the read's own summary: only its time is taken, as `read_at`.
  */
 const bundled = {
   at: 1_763_200_000_000,
@@ -116,7 +116,7 @@ const bundled = {
     market_account: { state: "idle", message: "Not signed in", last_success: null },
     acquisition_stages: [{ stage: "game_discovery", state: "ready", code: "ready", message: "Warframe found" }],
   },
-  snapshot: { observed_at: "2026-11-15T09:00:00Z", entries: 1234 },
+  snapshot: { observed_at: 1_763_197_200, game_build: "43.0.6", source: "warframe-memory" },
   market: { link: "linked", backing: "keyring", presence: { status: "ingame", wanted: "ingame", auto: true } },
   setup: { setup_complete: true, access_mode: "full", desktop_capture_action_available: false },
   game_running: true,
@@ -142,12 +142,12 @@ const bundled = {
 /** The same report from a TennoScope that hasn't read the inventory this run: every fact null. */
 const beforeRead = { ...bundled, foundry: null, foundry_ready: null, mastery_rank: null, platinum: null, credits: null, endo: null, rivens: null, imprints: null, gear: null, consumed_suits: null };
 
-/** What the page reads of a report: all but `snapshot` and the health's stage list. */
+/** What the page reads of a report: all but the health's stage list, and of `snapshot` its time. */
 const asRead = (r: Record<string, unknown>): Record<string, unknown> => {
-  const { snapshot: _, health, ...rest } = r;
+  const { snapshot, health, ...rest } = r;
   // The steps of the last read are taken out of health, to the report's top (core/readerFault.ts reads them).
   const { acquisition_stages: stages, ...components } = health as Record<string, unknown>;
-  return { ...rest, ...(stages === undefined ? {} : { acquisition_stages: stages }), health: components };
+  return { ...rest, read_at: (snapshot as { observed_at: number }).observed_at, ...(stages === undefined ? {} : { acquisition_stages: stages }), health: components };
 };
 
 test("a report from the bundled TennoScope reads as it was written: every fact, every row", () => {
@@ -189,17 +189,6 @@ const WRONG: Record<string, unknown[]> = {
   gear: [
     5, {}, [null],
     [{ type: 5, f: 0, p: 0 }],
-    [{ type: "x", p: 0 }],
-    [{ type: "x", f: "1", p: 0 }],
-    [{ type: "x", f: 0, p: 0, m: "abc" }],
-    [{ type: "x", f: 0, p: 0, m: [5] }],
-    [{ type: "x", f: 0, p: 0, m: null }],
-    [{ type: "x", f: 0, p: 0, s: 5 }],
-    [{ type: "x", f: 0, p: 0, x: "lots" }],
-    [{ type: "x", f: 0, p: 0, pol: [[0]] }],
-    [{ type: "x", f: 0, p: 0, pol: ["AP_ATTACK"] }],
-    [{ type: "x", f: 0, p: 0, shards: [[0, 5, "/x"]] }],
-    [{ type: "x", f: 0, p: 0, ab: [[0, "/x"]] }],
   ],
   consumed_suits: [5, {}, "x", [5], [null]],
   market: [5, null, { link: "maybe", backing: null, presence: { status: null, wanted: null, auto: false } }, { link: "linked", backing: null }, { link: "linked", backing: null, presence: { status: "away", wanted: null, auto: false } }],
@@ -357,11 +346,12 @@ test("a field left out is said in the log: its key only, once a run", () => {
   const once = onceEach((k) => heard.push(k));
   const secret = "ExamplePlayer-secret-row";
   for (let i = 0; i < 3; i++) reportOf({ ...bundled, gear: [{ type: secret }], platinum: "1500", rivens: null }, once);
-  assert.deepEqual(heard, ["platinum", "gear"]);
+  assert.deepEqual(heard, ["platinum", "gear, part of a copy"]);
   // What reportOf hands on is the key, never the value.
   const raw: string[] = [];
   reportOf({ ...bundled, gear: [{ type: secret }] }, (k) => raw.push(k));
-  assert.deepEqual(raw, ["gear"]);
+  reportOf({ ...bundled, gear: [{ secret }] }, (k) => raw.push(k));
+  assert.deepEqual(raw, ["gear, part of a copy", "gear"]);
   // A null (not read this run) and a field in its shape are not left out.
   const none: string[] = [];
   reportOf(beforeRead, (k) => none.push(k));
@@ -388,7 +378,7 @@ test("the report's type says which fields may be absent", () => {
   const type = src("lib/backend.ts").slice(src("lib/backend.ts").indexOf("export interface TennoscopeReport {"));
   const body = type.slice(0, type.indexOf("\n}\n"));
   const fields = [...body.matchAll(/^  (\w+)(\??):/gm)].map(([, k, q]) => `${k}${q}`);
-  assert.deepEqual(fields, ["at", "pid?", "bridge?", "acquisition_stages?", "game_running", "health", "market?", "setup", "last_error", "foundry?", "foundry_ready?", "mastery_rank?", "platinum?", "credits?", "endo?", "rivens?", "imprints?", "gear?", "consumed_suits?", "sign_in_scan?", "log_level?"]);
+  assert.deepEqual(fields, ["at", "pid?", "bridge?", "acquisition_stages?", "game_running", "health", "market?", "setup", "last_error", "foundry?", "foundry_ready?", "read_at?", "mastery_rank?", "platinum?", "credits?", "endo?", "rivens?", "imprints?", "gear?", "consumed_suits?", "sign_in_scan?", "log_level?"]);
   // What reportOf always gives: the rest may be left out.
   const r = reportOf({ at: 1, game_running: false, setup: {}, health: {} })!;
   assert.deepEqual(Object.keys(r).sort(), ["at", "game_running", "health", "last_error", "setup"]);
