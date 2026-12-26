@@ -21,6 +21,12 @@ export interface ClosedOrder {
 const SAME_SALE_MS = 6 * 3_600_000;
 
 /**
+ * How far a sale is from a closed order's time: from the sale's own, or from when its listing was
+ * lowered for it ("that sale" on Orders can come days after the trade).
+ */
+const gapOf = (s: Sale, at: number) => Math.min(Math.abs(s.at - at), s.lowered ? Math.abs(s.lowered.at - at) : Infinity);
+
+/**
  * Your closed sell orders that the sale log doesn't have yet. A sale already logged for the same
  * item (and rank) within six hours is the same sale (one of the same quantity first, then the
  * nearest): it gets the order's id, so it's never imported twice, and keeps the platinum you
@@ -84,8 +90,8 @@ export function importClosed(sales: Sale[], closed: ClosedOrder[], setParts: (se
     for (const f of exact ? fresh : left) {
       const { c, at } = f;
       const same = out
-        .filter((s) => !s.wfm && tradedName(s.item, s.rank).toLowerCase() === c.name.toLowerCase() && (c.rank == null || s.rank == null || s.rank === c.rank) && Math.abs(s.at - at) < SAME_SALE_MS && (!exact || s.quantity === Math.max(1, c.quantity)))
-        .sort((a, b) => Math.abs(a.at - at) - Math.abs(b.at - at))[0];
+        .filter((s) => !s.wfm && tradedName(s.item, s.rank).toLowerCase() === c.name.toLowerCase() && (c.rank == null || s.rank == null || s.rank === c.rank) && gapOf(s, at) < SAME_SALE_MS && (!exact || s.quantity === Math.max(1, c.quantity)))
+        .sort((a, b) => gapOf(a, at) - gapOf(b, at))[0];
       const name = saleName(c.name);
       const set = same || exact || c.rank != null ? null : out
         .filter((s) => !s.wfm && / set$/i.test(s.item) && Math.abs(s.at - at) < SAME_SALE_MS && (roomOf(s).get(name) ?? 0) >= Math.max(1, c.quantity))

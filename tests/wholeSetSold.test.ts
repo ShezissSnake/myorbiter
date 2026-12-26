@@ -7,6 +7,8 @@ import * as T from "../src/lib/core/trades";
 import * as N from "../src/lib/core/saleNotice";
 import * as S from "../src/lib/core/soldMarks";
 import { importClosed } from "../src/lib/core/closedOrders";
+import { matchOf } from "../src/lib/core/recentTrades";
+import { handLoggedSale } from "../src/lib/core/upkeep";
 import { indexItems, salesCoveredByTrades, type MarketItem, type MyOrder } from "../src/lib/core/market";
 import { buildModel, type Model } from "../src/lib/core/model";
 import type { Trade, TradeItem } from "../src/lib/core/types";
@@ -81,7 +83,7 @@ for (const [what, names] of NAMED)
       assert.deepEqual([r.sales[0].item, r.sent], [names[0], []]);
       assert.match(r.notice, /you list the set/);
       assert.equal(r.to, "market");
-      for (const after of [MIN, 60 * MIN, 3 * DAY]) assert.equal((asks(up("set"), r.sales, after)?.unmarked as { count: number; as?: string } | undefined)?.as, names[0], `asked ${after / MIN} minutes later, by the name logged`);
+      for (const after of [MIN, 60 * MIN, 3 * DAY]) assert.equal((asks(up("set"), r.sales, after)?.unmarked as { count: number; as?: string } | undefined)?.as, `1 ${names[0]}`, `asked ${after / MIN} minutes later, by the name logged`);
     });
 
     test(`the set marked Sold by hand, then its trade read: once: the log names ${what} (${read})`, async () => {
@@ -136,10 +138,93 @@ test("Yes, that sale: the set's listing is lowered, nothing is logged, and the s
   assert.equal(total((await mark(trade([SHADE_N]), [], sales)).sales), 45);
 });
 
-test("two Shades traded, one of them the set's: that sale keeps its name, and the other is still counted", () => {
+test("two Shades traded, one of them the set's: one is logged as the set, and the other still waits", () => {
   const sale: Sale = { at: AT, item: SHADE_N, rank: null, quantity: 2, platinum: 40, trade: KEY, unmarked: { listing: null, count: 2, at: AT } };
-  const [s] = S.markedForTrade([sale], ref(up("set")), 1, AT + MIN);
-  assert.deepEqual([s.item, s.quantity, s.unmarked?.count], [SHADE_N, 2, 1]);
+  const sales = S.markedForTrade([sale], ref(up("set")), 1, AT + MIN);
+  assert.deepEqual(sales.map((s) => [s.item, s.quantity, s.platinum, s.lowered?.count, s.unmarked?.count]), [[SET_N, 1, 40, 1, undefined], [SHADE_N, 1, 40, undefined, 1]]);
+});
+
+/** "That sale" on `o`, `after` the trade, for `n` copies. */
+async function yes(o: MyOrder, log: Sale[], n: number, after: number) {
+  let sales = log;
+  const closed: number[] = [];
+  await S.markTradeSale(ref(o), n, { working: "", done: "" }, { sales: () => sales, setSales: (s) => (sales = s), out: new Set(), now: () => AT + after, close: async (k) => (closed.push(k), { quantity: k }) });
+  return { sales, closed };
+}
+
+test("Yes, that sale answered three days after the trade: the closed order's import adds no second sale", async () => {
+  const o = up("set");
+  const { sales } = await yes(o, (await mark(trade([SHADE_N]), [o])).sales, 1, 3 * DAY);
+  const order = (id: string, at: number) => ({ id, kind: "sell", slug: "set", name: SET_N, rank: null, quantity: 1, platinum: 45, closedAt: new Date(at).toISOString() });
+  const r = importClosed(sales, [order("c1", AT + 3 * DAY)], T.setPartsOf(model));
+  assert.deepEqual([r.added, r.sales.length, r.sales[0].wfm], [0, 1, "c1"]);
+  // Another order of the set, a day before and a day after that answer: a sale of its own.
+  for (const at of [2 * DAY, 4 * DAY]) assert.equal(importClosed(sales, [order("c2", AT + at)], T.setPartsOf(model)).added, 1);
+});
+
+test("two sets sold for 91p, the log naming one part: that sale names both the set's, at the same platinum in all", async () => {
+  for (const name of [SHADE_N, LASER_N]) {
+    const o = up("set", 45, 2);
+    const r = await mark(trade([name], 91, 2), [o]);
+    assert.equal((asks(o, r.sales, MIN)?.unmarked as { count: number }).count, 2);
+    const two = await yes(o, r.sales, 2, MIN);
+    assert.deepEqual([two.closed, two.sales.map((s) => [s.item, s.quantity, s.platinum]).sort()], [[2], [[SET_N, 1, 45], [SET_N, 1, 46]]]);
+    assert.ok(two.sales.every((s) => !s.unmarked), "nothing waits");
+    // One of the two: the other still waits, by the name logged.
+    const one = await yes(o, r.sales, 1, MIN);
+    assert.deepEqual([one.closed, total(one.sales), one.sales.map((s) => [s.item, s.quantity]).sort()], [[1], 91, [[name, 1], [SET_N, 1]].sort()]);
+    assert.equal(one.sales.find((s) => s.item === name)!.unmarked?.count, 1);
+    // The trade handled again adds nothing.
+    for (const log of [one.sales, two.sales]) assert.equal(total((await mark(trade([name], 91, 2), [], log)).sales), 91);
+  }
+});
+
+test("a sale logged as both parts, one by one, is one set: said by name, and one copy lowered", async () => {
+  const part = (item: string, platinum: number): Sale => ({ at: AT, item, rank: null, quantity: 1, platinum, trade: KEY, unmarked: { listing: null, count: 1, at: AT } });
+  const log = [part(SHADE_N, 30), part(LASER_N, 15)];
+  const o = up("set", 45, 2);
+  const u = asks(o, log, MIN)!.unmarked!;
+  assert.deepEqual([u.count, u.as], [1, "1 Prisma Shade and 1 Prisma Burst Laser"]);
+  const r = await yes(o, log, 2, MIN);
+  assert.deepEqual([r.closed, r.sales.map((s) => [s.item, s.quantity, s.platinum, s.unmarked])], [[1], [[SET_N, 1, 45, undefined]]]);
+  // Not waiting any more, the question names both too, and two trades are said as two.
+  const done = log.map(({ unmarked: _, ...s }) => s);
+  assert.deepEqual([asks(o, done, MIN)!.marked!.count, asks(o, done, MIN)!.marked!.as], [1, "1 Prisma Shade and 1 Prisma Burst Laser"]);
+  const twice = asks(o, [done[0], { ...done[1], trade: "other" }], MIN)!.marked!;
+  assert.deepEqual([twice.count, twice.trades, twice.as], [2, 2, "1 Prisma Shade and 1 Prisma Burst Laser"]);
+});
+
+test("both parts marked Sold by hand, the set still listed: the notification doesn't say Sold on it logs the sale again, as it asks", async () => {
+  const r = await mark(trade([SHADE_N, LASER_N]), [up("set")], [hand(SHADE_N, { platinum: 30 }), hand(LASER_N, { platinum: 15 })]);
+  assert.match(r.notice, /Still listed: Prisma Shade Set\./);
+  assert.doesNotMatch(r.notice, /a second time/);
+  assert.ok(asks(up("set"), r.sales, 60 * MIN)?.marked);
+});
+
+test("the Shade marked Sold by hand, then a trade of the set and another Shade: one set, one Shade, and the set's listing closes", async () => {
+  const t = trade([SHADE_N, LASER_N], 75);
+  t.offered[0].count = 2;
+  for (const orders of [[up("set")], [up("set"), up("laser", 15)]]) {
+    const r = await mark(t, orders, [hand(SHADE_N, { platinum: 30 })]);
+    assert.deepEqual(r.sales.map((s) => [s.item, s.quantity]).sort(), [[SHADE_N, 1], [SET_N, 1]].sort());
+    assert.deepEqual(r.sent, ["o-set"]);
+  }
+});
+
+test("a hand sale of the very item goes before a nearer one of its set", () => {
+  const sales = [hand(SHADE_N, { at: AT - 5 * MIN }), hand(SET_N, { at: AT })];
+  assert.equal(handLoggedSale(sales, { name: SHADE_N, rank: null, subtype: null, count: 1 }, AT)?.index, 0);
+  assert.equal(handLoggedSale(sales, { name: SET_N, rank: null, subtype: null, count: 1 }, AT)?.index, 1);
+});
+
+test("the words on a set's question fit a trade older than ten minutes", () => {
+  assert.match(S.tradeSaleAsk(ref(up("set")), 45, [], [], AT).words, /the time to ask is over/);
+  assert.doesNotMatch(S.tradeSaleAsk(ref(up("set")), 45, [], [], AT).words + S.tradeSaleLine(0, 1), /ten minutes/);
+});
+
+test("the diagnostics find a part's sale logged as the set", () => {
+  const sale = hand(SET_N, { trade: KEY });
+  for (const name of [SHADE_N, LASER_N]) assert.match(matchOf({ name, rank: null, count: 1 }, KEY, [sale], []), /part of 1 × Prisma Shade Set at 45p/);
 });
 
 test("the Shade marked Sold by hand, then a trade of both with the set listed: nothing more is logged, and the set asks", async () => {

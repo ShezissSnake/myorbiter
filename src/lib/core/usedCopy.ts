@@ -118,6 +118,11 @@ export function setAndPart(a: string, b: string): boolean {
   return holds(x, y) || holds(y, x);
 }
 
+/** Whether a name is such a set's. */
+export const isWholeSet = (name: string) => WHOLE_SET_PARTS.some((s) => s.name.toLowerCase() === name.trim().toLowerCase());
+/** Whether a name is such a set's or a part's of one. */
+export const ofWholeSet = (name: string) => isWholeSet(name) || WHOLE_SET_PARTS.some((s) => setAndPart(s.name, name));
+
 /** The part of a set of gear traded whole that an item sold by itself is, by its name: the Prisma Shade in its set. Null when that set doesn't hand it over. */
 export const wholeSetPart = (set: AnItem, item: AnItem): string | null => (notGear(item) ? null : (wholeSet(set)?.parts.find((p) => isOne(item, p))?.name ?? null));
 

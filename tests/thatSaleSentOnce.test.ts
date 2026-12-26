@@ -127,7 +127,7 @@ test("maybe sent from one listing: \"that sale\" on another sends nothing and sa
   assert.equal(ask(B, T + 2 * MIN, listed, new Set(["s|1"])).sends, false);
   // Its ten minutes over while the question is open: off, and not said to wait.
   assert.deepEqual([ask(A, T + 10 * MIN).sends, ask(A, T + 10 * MIN).waits], [false, false]);
-  assert.match(ask(A, T + 10 * MIN).words, /the ten minutes to ask are over/);
+  assert.match(ask(A, T + 10 * MIN).words, /the time to ask is over/);
   await assert.rejects(two.that(B, 1, "ok"), /another listing/);
   assert.ok(!two.steps.some((s) => s.startsWith("close")));
   assert.equal(site.lb, 5);

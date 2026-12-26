@@ -188,7 +188,7 @@ test("two listings answered one after the other: one 'that sale' at a time for a
     // And a Try again once all is marked: nothing is sent.
     const last = claimTradeSale(B, again.sales, now, out, askedB)!;
     assert.deepEqual(last, { keys: [], send: 0 });
-    assert.equal(tradeSaleLine(last.send, askedB), "None marked: that trade was marked already or is past the ten minutes; check this listing's count.");
+    assert.equal(tradeSaleLine(last.send, askedB), "None marked: that trade was marked already or is too long ago to ask about; check this listing's count.");
     assert.equal((await answer(B, again.sales, out, askedB)).closed, 0);
     assert.deepEqual([listed.A, listed.B], [0, 4]);
   });
@@ -201,8 +201,8 @@ test("two listings answered one after the other: one 'that sale' at a time for a
   const min = 60_000;
   const logged = at + 5_000;
   const opened = logged + 9 * min;
-  const rest = "1 marked: the rest of that trade was marked already or is past the ten minutes; check this listing's count.";
-  const none = "None marked: that trade was marked already or is past the ten minutes; check this listing's count.";
+  const rest = "1 marked: the rest of that trade was marked already or is too long ago to ask about; check this listing's count.";
+  const none = "None marked: that trade was marked already or is too long ago to ask about; check this listing's count.";
   /** Trade X: 2 copies, no sure listing. Trade Y: 1 copy, logged five minutes later. */
   const x: Sale = noListing;
   const y = (listing: string | null): Sale => ({ ...noListing, at: at + 5 * min, quantity: 1, trade: "s|2", unmarked: { listing, count: 1, at: logged + 5 * min } });
@@ -382,7 +382,7 @@ test("two listings answered one after the other: one 'that sale' at a time for a
     const marked = markedForTrade([stillListed], o1, 2, now);
     const r = await run(2, all, marked);
     assert.deepEqual(r.calls, [], "a close call with 0 would close a copy");
-    assert.equal(r.words.done, "None marked: that trade was marked already or is past the ten minutes; check this listing's count.");
+    assert.equal(r.words.done, "None marked: that trade was marked already or is too long ago to ask about; check this listing's count.");
     assert.deepEqual(r.phases, ["Sending 0 sold…"]);
     assert.equal(r.error, null);
   });
@@ -390,7 +390,7 @@ test("two listings answered one after the other: one 'that sale' at a time for a
   test("'that sale' passes on the claim's count, not the count the question showed", async () => {
     const r = await run(5, all);
     assert.deepEqual(r.calls, [2]);
-    assert.deepEqual([r.words.working, r.words.done], ["Sending 2 sold…", "2 marked: the rest of that trade was marked already or is past the ten minutes; check this listing's count."]);
+    assert.deepEqual([r.words.working, r.words.done], ["Sending 2 sold…", "2 marked: the rest of that trade was marked already or is too long ago to ask about; check this listing's count."]);
     const shown = await run(1, all);
     assert.deepEqual([shown.calls, shown.words.done], [[1], "Sold 1"]);
   });

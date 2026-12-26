@@ -15,7 +15,7 @@ import { guessedSale, isPetImprint, mayBeNamed, saleName, sameSaleItem, type Tra
 import { isRivenKind, isVeiledRiven, tradedName } from "./tradedName";
 import { tradeLineSale } from "./soldMarks";
 import { soldFailure } from "./soldOut";
-import { setAndPart, WHOLE_SET_PARTS } from "./usedCopy";
+import { ofWholeSet, setAndPart, WHOLE_SET_PARTS } from "./usedCopy";
 
 /** What makes a trade unique: the game session's start and the trade's time in it. */
 export const tradeKey = (sessionStart: number | null | undefined, t: Trade) => `${sessionStart ?? "?"}|${t.uptime}`;
@@ -605,8 +605,11 @@ export async function markTrades(trades: Trade[], session: number | null, io: Tr
           const told: SoldLine[] = [];
           lines = told;
           // Lines that name their refinement take the sales logged by hand first: one that names
-          // none could take another line's.
-          const named = (i: number) => Number(!!sales[i].subtype);
+          // none could take another line's. So do, of a set of gear traded whole and its parts, those
+          // whose very item was logged by hand: the set could take its part's.
+          const byName = (s: TradeSale) => ofWholeSet(s.name) && io.sales().some((x) => x.trade == null && Math.abs(x.at - at) < SAME_SALE_MS && mayBeNamed(x, s));
+          const first = sales.map((s) => 2 * Number(!!s.subtype) + Number(byName(s)));
+          const named = (i: number) => first[i];
           for (const i of sales.map((_, i) => i).sort((a, b) => named(b) - named(a) || a - b)) {
             const s = sales[i];
             const placed = placeTradeLine(io.sales(), logged, s, at, key);

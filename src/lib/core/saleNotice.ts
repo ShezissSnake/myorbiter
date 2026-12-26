@@ -2,6 +2,7 @@
 // you gave items and got only platinum back is told once, whether or not you're signed in to
 // warframe.market; when MyOrbiter also marked the listing sold there, that goes on a second line.
 import type { Trade, TradeItem } from "./types";
+import { isWholeSet } from "./usedCopy";
 
 /** What became of one item of a sale on warframe.market, when MyOrbiter marked sales from the game. */
 /**
@@ -151,8 +152,8 @@ export function saleNotice(t: Trade, lines: SoldLine[] | null = null, partnerUnr
   if (items.some((x) => x.twice)) body.push("The set you logged by hand around the same time may be this same sale. If it is, it's in your sales log twice: delete either the set or its parts on Sales.");
   const up = [...new Set(items.flatMap((x) => x.up ?? []))];
   // Sold on a set whose parts were logged asks nothing (soldQuestion goes by the name logged), unless the
-  // trade logged one of that set too. Said already of a set whose parts aren't known.
-  const again = ofSet ? [] : up.filter((n) => / Set$/.test(n) && !items.some((x) => x.name === n && !x.outcome?.startsWith("hand")));
+  // trade logged one of that set too, or it is a set of gear traded whole (soldMarks.ts › loggedOfSet). Said already of a set whose parts aren't known.
+  const again = ofSet ? [] : up.filter((n) => / Set$/.test(n) && !isWholeSet(n) && !items.some((x) => x.name === n && !x.outcome?.startsWith("hand")));
   if (up.length) body.push(`No listing in this trade was marked sold on warframe.market. Still listed: ${up.join(", ")}. Lower or remove what sold in Orders.${again.length ? ` Sold on ${again.join(" or ")} there would log this sale a second time.` : ""}`);
   if (partnerUnread) body.push(`Couldn't check whether ${t.partner} is on warframe.market, so no +rep here (see Stats).`);
   return { title, body: body.join("\n") };
