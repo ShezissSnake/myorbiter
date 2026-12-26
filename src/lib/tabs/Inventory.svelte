@@ -14,7 +14,8 @@
   // arcanes, resources and blueprints, with what each is worth and a way to list it.
   import { splitRelicName, type Model } from "../core/model";
   import { info } from "../hover.svelte";
-  import { inventoryRows, partRelics, salesCounted, type InventoryItem, type InventoryKind } from "../core/views";
+  import { arcaneRowByPath, inventoryRows, partRelics, salesCounted, type InventoryItem, type InventoryKind } from "../core/views";
+  import { arcaneShort, keptUntilRank } from "../core/tradeRules";
   import { inventoryValue, spareRows, valueTotals, type SellChoices, type SpareRow } from "../core/spares";
   import { drops } from "../drops.svelte";
   import { mkt } from "../marketStore.svelte";
@@ -45,7 +46,7 @@
   import { takeIntent } from "../intent.svelte";
   import Kind from "../ui/Kind.svelte";
 
-  let { model, sell, platPerDucat = 0, squad = 1, gear = null, keepGear = $bindable([]) }: { model: Model; sell: SellChoices; platPerDucat?: number; squad?: number; gear?: GearCopy[] | null; keepGear?: string[] } = $props();
+  let { model, masteryRank = null, sell, platPerDucat = 0, squad = 1, gear = null, keepGear = $bindable([]) }: { model: Model; masteryRank?: number | null; sell: SellChoices; platPerDucat?: number; squad?: number; gear?: GearCopy[] | null; keepGear?: string[] } = $props();
   /** Full mode is off and nothing was read: the empty texts say so instead of "press Sync". */
   const offFull = $derived(fullModeOff(mkt.fullMode, noInventoryRead(model)));
   /** Nothing read: the figures aren't known, so each is a dash, not 0. */
@@ -109,6 +110,11 @@
   const full = $derived(inventoryValue(all, ledger));
   /** The row's spare copies' share of Spare value: no more of the item than the market sells in a month. */
   const sellable = (r: InventoryItem) => Math.round(full.rows.get(r.key)?.spare ?? 0) || null;
+  /** Why your Mastery Rank can't trade a Legendary arcane yet, or null: by the rarity Arcanes shows for it. */
+  const rankWhy = (r: InventoryItem) => {
+    const short = r.kind === "arcane" ? arcaneShort(arcaneRowByPath(model).get(r.unique)?.rarity, masteryRank) : null;
+    return short && keptUntilRank(short);
+  };
   /** Mods and arcanes by name, each rank a row of its own. */
   const byName = $derived.by(() => {
     const out = new Map<string, InventoryItem[]>();
@@ -245,7 +251,7 @@
   {@const s = spareOf(r)}
   {#if s}
     {#if s.spare > 0}
-      <ListButton {model} {labelled} name={s.name} req={{ unique: r.kind === "relic" || s.type === "Veiled riven" ? null : r.unique, rank: r.rank, subtype: r.subtype, quantity: s.spare }} />
+      <ListButton {model} {labelled} name={s.name} req={{ unique: r.kind === "relic" || s.type === "Veiled riven" ? null : r.unique, rank: r.rank, subtype: r.subtype, quantity: s.spare }} why={rankWhy(r)} />
     {:else}
       <span class="kept" role="img" aria-label="Kept" title={`Kept: ${why(r)}`}><Icon name="lock" /></span>
     {/if}
