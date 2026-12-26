@@ -1580,11 +1580,14 @@ class MarketStore {
           const worth = it && this.draftModel ? this.crackWorth(this.draftModel, it.name, d.subtype ?? d.subtypes?.[0] ?? null) : null;
           const pass = worth != null && s && this.draftModel ? this.formPlan(this.draftModel, s, d) : null;
           const crack = worth != null && pass && !pass.crack ? aboveCrack(worth) : null;
-          const floors = [own, crack, ducats].filter((x): x is number => x != null);
+          // One that is better opened never starts under what the form's own line says it sells for:
+          // the cheapest seller in game may ask far less. That stands in for the share of its value,
+          // which nobody may pay; the share still holds when what it sells for isn't known.
+          const sells = pass?.crack?.sells ?? null;
+          const floors = [own, crack, sells, ducats].filter((x): x is number => x != null);
           return {
             floor: floors.length ? Math.max(...floors) : null,
-            // Repricing holds a relic that is better opened at no share of its value either.
-            minShare: pass?.crack ? 0 : (s?.minShare ?? 0),
+            minShare: sells != null ? 0 : (s?.minShare ?? 0),
             reference: s && it && this.draftModel ? referencePrice(this.draftModel, it, d.rank, d.subtype ?? d.subtypes?.[0] ?? null) : null,
             referenceOld: !!it && !!this.draftModel && dailyReferenceOld(this.draftModel, it, Date.now(), d.subtype ?? d.subtypes?.[0] ?? null),
             defaultSubtype: d.subtypes?.[0] ?? null,

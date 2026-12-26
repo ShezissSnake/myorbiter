@@ -1,6 +1,6 @@
 // A relic worth more opened than it sells for. Its crack value is no price anyone pays, so nothing
 // lists it or raises it there: Reprice leaves its price alone (up and down), the listing form starts
-// at what sellers ask, and Sell spares keeps it. A floor typed on the listing and the minimum price
+// at what sellers ask (never under what it says the relic sells for), and Sell spares keeps it. A floor typed on the listing and the minimum price
 // still lift it. The crack values are the app's own, worked out from a made-up relic at Intact and
 // Radiant, solo and in a radshare. Every warframe.market call is replaced, and every price made up.
 import { test } from "node:test";
@@ -179,6 +179,34 @@ test("the listing form, for one that sells for more than a crack: never under it
 test("the listing form, for one the last check lets go (it sold for more lately): listed at what sellers ask, not at its crack value", async () => {
   const { starts, made, says } = await formAt(world({ sold: { intact: 5, radiant: 200 } }), KINDS[0]);
   assert.deepEqual([starts, made], [20, [20]], says ?? "");
+});
+
+test("the listing form, with one cheap seller in game and the rest far above: never under what its own line says the relic sells for", async () => {
+  // Sold for 200p lately and worth 150p opened. One seller in game asks 20p, two online 120p, nine offline 160p.
+  const k = KINDS[0];
+  const m = world({ sold: { intact: 5, radiant: 200 } });
+  const asks = (n: number, p: number, status: string) => Array.from({ length: n }, () => seller(p, "radiant")).map((o) => ({ ...o, user: { ...o.user, status } }));
+  const { minShare } = defaultMarketSettings();
+  const made: number[] = [];
+  market.create = (async (o: { platinum: number }) => (made.push(o.platinum), { id: "new" })) as never;
+  const open = async (s: MarketSettings) => {
+    h.it = relic;
+    h.book = [...asks(1, 20, "ingame"), ...asks(2, 120, "online"), ...asks(9, 160, "offline")];
+    Object.assign(mkt, { model: m, rules: s, advice: adviceFor(k.squad), books: {} });
+    await mkt.startListing(m, relic.name, { subtype: "radiant", quantity: 1 });
+    return { starts: mkt.draft?.platinum, sells: mkt.formPlan(m, s, mkt.draft!)?.crack?.sells };
+  };
+  // The share of the market value (160p) is under what it sells for, or over it: that share is no price anyone pays.
+  for (const share of [minShare, 0, 0.9]) assert.deepEqual(await open(settings({}, { minShare: share })), { starts: 120, sells: 120 }, `share ${share}`);
+  // The minimum price still counts above it.
+  assert.equal((await open(settings({}, { minShare, minByCategory: { relics: 130 } }))).starts, 130);
+  // Listed as the form proposes it: the last check lets it go, and the next pass leaves it there.
+  const s = settings({}, { minShare });
+  await open(s);
+  mkt.draft!.quantity = 1;
+  await mkt.submitDraft();
+  assert.deepEqual(made, [120], mkt.draftError ?? "");
+  assert.equal(mkt.planFor(m, s, at(120, k))?.change, false);
 });
 
 test("Sell spares keeps it, also when what it sold for lately is high and a seller in game asks little", () => {
