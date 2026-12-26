@@ -123,7 +123,7 @@ test("Orders, the Guide and the Sell dialog say a raise stops at the cheapest se
     assert.doesNotMatch(s, /kept at the market price[,:] (the )?second-cheapest/, f);
     assert.doesNotMatch(s, /keeps it at the market price/, f);
   }
-  const RAISE = /a raise (goes|stops) no higher than the cheapest/;
+  const RAISE = /\b[Aa] raise (goes|stops) no higher than the cheapest/;
   // Orders' Details sentence, the Market price column's help and the row switch's tooltip.
   assert.match(orders.slice(orders.indexOf("<PageHead"), orders.indexOf("/>", orders.indexOf("<PageHead"))), RAISE);
   assert.match(orders.slice(orders.indexOf('sh("cheapest"'), orders.indexOf("Sort by it\")", orders.indexOf('sh("cheapest"'))), RAISE);

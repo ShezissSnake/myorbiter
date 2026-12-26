@@ -69,7 +69,8 @@ test("the sell box says how a sale goes; how a price follows the market is behin
   assert.equal(forPart("sell")!.at, 0);
   const after = sell.pages[1].lines.join("\n");
   assert.match(after, /second-cheapest seller online or in game/);
-  assert.match(after, /a raise goes no higher than the cheapest/);
+  // Every floor can lift a price above the cheapest, not only the player's own.
+  assert.match(after, /A raise goes no higher than the cheapest, unless a floor or your minimum is higher\./);
   assert.match(after, /Apply automatically[^\n]*off until you turn it on/);
 });
 
@@ -81,6 +82,8 @@ test("Sell spares' help starts with the steps, where the page's own ? opens it",
   assert.match(tick, /^Tick /);
   assert.match(plan, /^Press Plan the changes[^\n]*nothing is sent yet/);
   assert.match(look, /^Look /);
+  // A line that takes a listing down has no ⋯.
+  assert.match(look, /the ⋯ on a new or changed line leaves that one out/);
   assert.match(apply, /^Press Apply the plan/);
   // The other parts' "?" still open the page about them.
   assert.equal(wt.pages[forPart("spares.minimums")!.at].title, "Minimum prices");

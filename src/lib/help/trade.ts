@@ -148,7 +148,7 @@ const SPARES: Walkthrough = {
       lines: [
         "Tick each kind of thing you want to sell.",
         "Press Plan the changes: it works out prices and changes, and nothing is sent yet.",
-        "Look the plan over: the ⋯ on a line leaves that one out.",
+        "Look the plan over: the ⋯ on a new or changed line leaves that one out.",
         "Press Apply the plan to send it to warframe.market.",
       ],
       shot: {
@@ -420,7 +420,7 @@ const SELL: Walkthrough = {
         "Check prices, on Orders, compares your listings with the other sellers.",
         "Reprice follows the second-cheapest seller online or in game down.",
         "Apply automatically does it on a timer: off until you turn it on.",
-        "Either way a raise goes no higher than the cheapest, unless your own floor is higher.",
+        "A raise goes no higher than the cheapest, unless a floor or your minimum is higher.",
       ],
       shot: {
         open: "market",
