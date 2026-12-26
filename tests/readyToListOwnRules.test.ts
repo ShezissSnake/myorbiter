@@ -303,6 +303,46 @@ test("what is under the minimum may still be listed from half of it up, and the 
   assert.match(note, /Sell spares puts up nothing new whose own daily price, at its rank, is under half your minimum\. The rest it may still list: sellers in game may ask enough\./);
 });
 
+test("Prime parts, Mods and Arcanes: a spare counted there under the minimum may still be listed, and each page says so", () => {
+  // Barrels 30p, Plain Mod 20p, Arcane Rare maxed 105p: counted in Worth selling whatever the minimum.
+  const put = (minPrice: number, asks: number, name: string) => {
+    const c = card(undefined, { minPrice });
+    assert.ok(c.worth.some((x) => x.name === name), `${name} is counted`);
+    assert.ok(c.under.some((x) => x.name === name), `${name} is under ${minPrice}p`);
+    return planned(c, model, minPrice, asks).filter((x) => x[0] === name);
+  };
+  // From half the minimum up, the sellers decide; under half, nothing new goes up whatever they ask.
+  assert.deepEqual([put(40, 45, "Example Prime Barrel"), put(40, 39, "Example Prime Barrel"), put(61, 65, "Example Prime Barrel")], [[["Example Prime Barrel", null, 4, 45]], [], []]);
+  assert.deepEqual([put(25, 26, "Plain Mod"), put(25, 24, "Plain Mod"), put(41, 45, "Plain Mod")], [[["Plain Mod", 0, 4, 26]], [], []]);
+  assert.deepEqual([put(150, 160, "Arcane Rare"), put(150, 149, "Arcane Rare"), put(211, 215, "Arcane Rare")], [[["Arcane Rare", 5, 2, 160]], [], []]);
+  // The minimum is for a copy and Worth selling weighs a trade of up to six: a minimum lower than the
+  // smallest trade leaves copies out too.
+  const cheap = card(undefined, { minPrice: 41, minPlat: 60 });
+  assert.ok(cheap.worth.some((x) => x.name === "Plain Mod"));
+  assert.deepEqual(planned(cheap, model, 41, 45).filter((x) => x[0] === "Plain Mod"), []);
+
+  for (const [page, what, rank] of [["Parts", "a part", ""], ["Mods", "a mod", ", at its rank,"], ["Arcanes", "an arcane", ", at its rank,"]]) {
+    const src = readFileSync(new URL(`../src/lib/tabs/${page}.svelte`, import.meta.url), "utf8");
+    const note = src.match(/<p class="dim small floor">([^<]*)<\/p>/)?.[1] ?? "";
+    assert.doesNotMatch(note, /not listed there|nothing is left out/, page);
+    assert.equal(note.replace(/^.*?\(set under Your rates on Prime parts\)\. /, ""), `Sell spares goes by its minimum price per copy (Never under, or the kind's own): ${what} whose daily price is under it can be counted here and still be listed there, as sellers in game may ask enough. It puts up nothing new whose own daily price${rank} is under half that minimum.`, page);
+  }
+});
+
+test("under the minimum on Home: Worth selling counts the prime parts, mods and arcanes of it, not the sets", () => {
+  // Sets are ticked from the start. At 61p the 60p set is under the minimum, and Arcane Rare is ready.
+  const c = card(undefined, { minPrice: 61 });
+  assert.ok(c.byKind.length);
+  assert.ok(c.under.some((x) => x.kind === "set" && x.name === "Example Prime Set"));
+  assert.ok(!c.worth.some((x) => x.name === "Example Prime Set"));
+  for (const x of c.under.filter((t) => t.kind === "part" || t.kind === "mod" || t.kind === "arcane")) assert.ok(c.worth.some((w) => w.name === x.name), x.name);
+
+  const home = readFileSync(new URL("../src/lib/tabs/Home.svelte", import.meta.url), "utf8");
+  const note = home.match(/\{#if underMin >= 1\}<p class="dim small note" title="([^"]*)">/)?.[1] ?? "";
+  assert.doesNotMatch(note, /\(Sell spares\): counted in Worth selling/);
+  assert.match(note, /\(Sell spares\): not in the figure above\. Worth selling, on their pages, counts only the prime parts, mods and arcanes among them\. Sell spares puts up nothing new/);
+});
+
 test("whatever is chosen, never more than Worth selling: copies, platinum each, platinum in all", () => {
   const some: ((r: SparesRules) => void)[] = [
     () => {},
