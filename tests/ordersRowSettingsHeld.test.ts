@@ -99,16 +99,16 @@ function buttons(n: Element, out: Element[] = []): Element[] {
   return out;
 }
 /** The rows drawn over `orders`, at a start whose saved settings were read whole or not. */
-async function draw(orders: MyOrder[], whole: boolean, auto: boolean) {
+async function draw(orders: MyOrder[], whole: boolean, auto: boolean, list = items, m = model) {
   readWhole = whole;
   const settings = (await loadSettings()).market;
   assert.equal(settingsNotRead(), whole ? null : "damaged");
   settings.auto = auto;
   mkt.account = { linked: true, backing: "keyring", profile: { id: "me", ingameName: "ExamplePlayer", platform: "pc", crossplay: true }, error: null } as never;
-  Object.assign(mkt, { items, orders, rules: settings, model });
+  Object.assign(mkt, { items: list, orders, rules: settings, model: m });
   const target = document.createElement("div") as unknown as Element;
   document.body.appendChild(target as never);
-  const app = mount(Rows, { target, props: { model, settings } });
+  const app = mount(Rows, { target, props: { model: m, settings } });
   flush();
   return { target, close: () => (unmount(app), target.remove()) };
 }
@@ -182,3 +182,27 @@ for (const [now, sends, why] of [
       close();
     }
   });
+
+test("a listing of a set with a used weapon in it: the row says which, and asks about no sale", async () => {
+  const SHADE = "/Lotus/Types/Sentinels/SentinelPowersuits/PrismaShadePowerSuit";
+  const set = item("set", "Set", { gameRef: SHADE, name: "Prisma Shade Set", maxRank: null, tags: ["sentinel", "set"] });
+  const used = buildModel(
+    {
+      observed_at: Math.floor(Date.now() / 1000) - 60,
+      inventory: [{ item_id: SHADE, name: "Prisma Shade", category: "sentinel", quantity: 1, mastered: true, image_name: null, rank: null, max_rank: null }],
+      catalog: [{ uniqueName: SHADE, name: "Prisma Shade", category: "Sentinels", productCategory: "Sentinels", masterable: true, tradable: true }],
+      relics: [],
+      prices: { prices: {} },
+    } as never,
+    undefined, null, null, null, null, [{ type: SHADE, f: 0, p: 0, s: "Sentinels", x: 9 }],
+  );
+  const { target, close } = await draw([listed(set)], true, false, [set], used);
+  try {
+    const text = textOf(target).replace(/\s+/g, " ");
+    assert.match(text, /! You hold 1 Prisma Shade but it was used · only a never-used copy can be traded/);
+    assert.match(text, /Remove listing/);
+    assert.doesNotMatch(text, /Sold\?/);
+  } finally {
+    close();
+  }
+});
