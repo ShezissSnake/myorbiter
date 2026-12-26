@@ -1,7 +1,8 @@
 <script lang="ts">
   // Nox's Frame's top-voted builds for the item (at most 5, NOX_LISTED: the most voted within the age
-  // limit, settings.buildsMaxAgeDays, two years unless changed; as many older ones behind "show"),
-  // picked from every card the list holds as the age changes (noxTopListed), read on demand through the source in
+  // limit, settings.buildsMaxAgeDays, two years unless changed; as many older ones behind "show", but
+  // one the player saved always shows),
+  // picked from every card the list holds as the age changes (noxRows), read on demand through the source in
   // nox.ts: the list when the item is opened (one request a week at most), a build's page only when
   // you open it. An opened build joins the page's tabs as a full card (the page's onopen); one
   // already opened shows from the copy kept on this computer, with no request. Credit to the
@@ -9,8 +10,8 @@
   import { links, openUrl } from "../../links.svelte";
   import Opening from "../Opening.svelte";
   import type { CatalogItem } from "../../core/types";
-  import { noxListedWithinAge, noxTopListed, NOX_SITE, type Build, type Nox, type NoxListed, type NoxOpened } from "../../core/builds";
-  import { ago, copyLine, dayOf, listedAt, savedFrom } from "../../core/buildsPage";
+  import { noxListedWithinAge, NOX_SITE, type Build, type Nox, type NoxListed, type NoxOpened } from "../../core/builds";
+  import { ago, copyLine, dayOf, listedAt, noxRows, savedFrom } from "../../core/buildsPage";
   import { arrive } from "../../motion";
   import ProgressButton from "../ProgressButton.svelte";
   import Icon from "../Icon.svelte";
@@ -101,14 +102,12 @@
 
   const now = Date.now();
   const fresh = (l: NoxListed) => noxListedWithinAge(l, maxAgeDays, now);
-  /** The ones listed: the most voted within the age limit, then the most voted older ones. */
-  const all = $derived(list?.item === item.uniqueName ? noxTopListed(list.all, maxAgeDays, now).shown : []);
-  const shown = $derived(showOld ? all : all.filter(fresh));
+  /** The ones listed: the most voted within the age limit, then the most voted older ones (hidden, but for a saved one). */
+  const listed = $derived(noxRows(list?.item === item.uniqueName ? list.all : [], saved, item.uniqueName, maxAgeDays, now, showOld));
   $effect(() => {
-    hidden = all.filter((l) => !fresh(l) && !l.opened).length;
-    count = shown.length;
+    hidden = listed.hidden;
+    count = listed.shown.length;
   });
-  const old = $derived(all.filter((l) => !fresh(l)).length);
 
   async function open(l: NoxListed, refresh = false) {
     if (rows[l.path]?.st === "working") return;
@@ -149,11 +148,11 @@
     <p class="state bad" role="alert">Couldn't read {NOX_SITE}'s builds: {list.error}. <button type="button" class="link" title="Ask again" onclick={() => read(false)}>Try again</button></p>
   {:else}
     {#if listCopy || list.error}<p class="state warn" role="status">{listCopy ?? `Couldn't read it again: ${list.error}`}</p>{/if}
-    {#if !all.length}
+    {#if !list.all.length}
       <p class="state">Nobody has posted a build for {item.name} on {NOX_SITE} yet.</p>
     {:else}
       <ol class="rows" in:arrive={{ y: 0 }}>
-        {#each shown as l (l.path)}
+        {#each listed.shown as l (l.path)}
           {@const r = rows[l.path]}
           {@const at = listedAt(l.date)}
           {@const kept = savedFrom(saved, l.url)}
@@ -182,7 +181,7 @@
           </li>
         {/each}
       </ol>
-      {#if old}<p class="older"><button type="button" class="link" aria-pressed={showOld} title={showOld ? "Hide them again" : `Show the builds older than ${maxAgeDays} days, this time only`} onclick={() => (showOld = !showOld)}>{showOld ? "Hide old ones" : `${old} older hidden: show`}</button></p>{/if}
+      {#if listed.old}<p class="older"><button type="button" class="link" aria-pressed={showOld} title={showOld ? "Hide them again" : `Show the builds older than ${maxAgeDays} days, this time only`} onclick={() => (showOld = !showOld)}>{showOld ? "Hide old ones" : `${listed.old} older hidden: show`}</button></p>{/if}
     {/if}
   {/if}
 </section>

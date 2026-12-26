@@ -6,7 +6,7 @@
 // The builds core (./builds) does the real work: tiers, what you're missing, parsing, matching.
 
 import type { CatalogItem } from "./types";
-import { against, buildDate, doublerShort, gearKindOf, sanitizeMaxAgeDays, slotLayout, usesReactor, type Against, type Build, type BuildMod, type BuildSourceRef, type GearKind, type MissingReport, type ShardColour, type SlotLayout, type Tier, type TierResult, type Unmatched } from "./builds";
+import { noxListedWithinAge, noxTopListed, against, buildDate, doublerShort, gearKindOf, sanitizeMaxAgeDays, slotLayout, usesReactor, type Against, type Build, type BuildMod, type BuildSourceRef, type GearKind, type MissingReport, type NoxListed, type ShardColour, type SlotLayout, type Tier, type TierResult, type Unmatched } from "./builds";
 import { kitElementName, type Loadout, type LoadoutPick, type SlotKind } from "./builds/suggest";
 import type { IdealStat } from "./builds/riven";
 import { recipeItem, type RecipeFamily } from "./recipes";
@@ -399,7 +399,7 @@ const isSite = (s: BuildSourceRef): s is { url: string; site: string } => typeof
 /**
  * One item's builds sorted into the three tiers by what each needs (tierOf), each tier in this
  * order: favourites first, then the ones you pasted or made, then a site's (most votes first), then
- * MyOrbiter's suggestion, labelled. `saved`: the item's saved builds, already filtered by age.
+ * MyOrbiter's suggestion, labelled. `saved`: the item's saved builds, whatever their age.
  * `site`: builds a network source gave (any already saved are skipped). `suggestions`: MyOrbiter's,
  * by the tier it was made for (it stays in that tab; a saved copy goes by its own tier). A saved or
  * starred copy never hides the live suggestion: the live one shows too, with the copy noted
@@ -1012,6 +1012,19 @@ export function copyLine(a: { stale: boolean; error?: string; fetchedAt: number 
 /** The saved build that came from this page (by its address), if any. */
 export function savedFrom<T extends Pick<Build, "source">>(builds: readonly T[], url: string): T | undefined {
   return builds.find((b) => isSite(b.source) && b.source.url === url);
+}
+
+/**
+ * An item's Nox's Frame list as it shows: its rows (`showOld`: the older ones too), how many are
+ * hidden for their age (`old`), and how many of those the page doesn't count itself (`hidden`: not
+ * opened yet; an opened one is among the page's builds, see hiddenByAge). One of the item's saved
+ * builds is the player's own: its row always shows, and is never counted.
+ */
+export function noxRows<T extends Pick<NoxListed, "url" | "date" | "votes" | "opened">>(all: readonly T[], saved: readonly Build[], item: string, maxAgeDays: number, now: number, showOld: boolean): { shown: T[]; old: number; hidden: number } {
+  const top = noxTopListed(all, maxAgeDays, now).shown;
+  const own = saved.filter((b) => b.item === item);
+  const old = top.filter((l) => !noxListedWithinAge(l, maxAgeDays, now) && !savedFrom(own, l.url));
+  return { shown: showOld ? top : top.filter((l) => !old.includes(l)), old: old.length, hidden: old.filter((l) => !l.opened).length };
 }
 
 /** Slots the Arsenal grid shows empty: its mod slots counted, the aura, stance, exilus and arcane slots named apart. */
