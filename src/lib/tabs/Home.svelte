@@ -427,7 +427,7 @@
     // First, since most pages stand on it. Not on macOS, where there's no TennoScope to read it.
     ...(nextStep.without === "mac" ? [] : [{ label: "Read your inventory", why: "in Full mode, while Warframe runs: most pages show your collection", hint: "Opens the TennoScope panel: Full mode is turned on there, beside what it means for your account", done: !nothingRead, go: () => nextStep.take("tennoscope") }]),
     { label: "Sign in to warframe.market", why: "to list, reprice and see your orders", hint: "On Orders: MyOrbiter keeps its own sign-in", done: mkt.linked, go: () => go("market") },
-    { label: "Set your rates", why: "what a ducat is worth to you, and the smallest sale worth a trade", hint: "Prime parts → Your rates", done: settings.advice.platPerDucat !== defaultAdvice().platPerDucat || settings.advice.minPlat !== defaultAdvice().minPlat, go: () => go("parts") },
+    { label: "Set your rates", why: "what a ducat is worth to you, and the smallest sale worth a trade", hint: "Prime parts → Your rates", done: settings.advice.platPerDucat !== defaultAdvice().platPerDucat || settings.advice.minPlat !== defaultAdvice().minPlat, go: () => go("parts?rates=open#rates") },
     { label: "Star what you're after", why: "Wishlist shows the relics for each missing part", hint: "The ☆ on any card in Foundry or Mastery", done: settings.favourites.length > 0, go: () => go("foundry") },
     { label: "Add a fissure alert", why: "a notification when a fissure you want opens", hint: "Fissures now → Add alert", done: settings.fissureRules.length > 0, go: () => go("home#addalert") },
     { label: "Choose Home's cards", why: "hide what you don't use", hint: "The ⚙ at the head's right", done: homeCardsChosen(settings), go: () => (customising = true) },
@@ -687,7 +687,7 @@
             </li>
           {/each}
         </ul>
-        {#if underMin >= 1}<p class="dim small note" title="Spares in the kinds you ticked that are worth a trade but priced under your minimum (Sell spares): counted in Worth selling on their pages, but not listed. {underSplit}">+<P v={underMin} /> under your {under.some((t) => t.own) ? "minimums" : `${settings.market.minPrice}p minimum`}</p>{/if}
+        {#if underMin >= 1}<p class="dim small note" title="Spares in the kinds you ticked that are worth a trade but priced under your minimum (Sell spares): not in the figure above. Worth selling, on their pages, counts only the prime parts, mods and arcanes among them. Sell spares puts up nothing new whose own daily price, at its rank, is under half your minimum. The rest it may still list: sellers in game may ask enough. {underSplit}">+<P v={underMin} /> under your {under.some((t) => t.own) ? "minimums" : `${settings.market.minPrice}p minimum`}</p>{/if}
         {@render keptNote()}
         {#if !console && !listsKind("part")}<p class="dim small note">Loose prime parts aren't sold on Sell spares: <button class="link" onclick={() => go("parts?best=Sell")}>Prime parts</button> has them.</p>{/if}
       {/if}

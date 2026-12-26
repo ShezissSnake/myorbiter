@@ -407,7 +407,10 @@ test("while prices are held, the sidebar, Orders and the listing form don't say 
   const form = read("src/lib/ui/ListDialog.svelte");
   assert.match(form, /const held = \$derived\.by\(\(\) => \(void market, settingsNotRead\(\)\)\);/);
   assert.match(form, /\{market\.auto && !held \? "Apply automatically" : "Reprice on Orders"\}/);
-  assert.match(form, /where Reprice\{held \? "" : " \(or Apply automatically\)"\} follows/);
+  // Its line on how a sale goes speaks of no price changing by itself.
+  const foot = form.match(/<p class="dim small foot">[^<]*<\/p>/)?.[0] ?? "";
+  assert.match(foot, /buyers message you in the game/);
+  assert.doesNotMatch(foot, /Reprice|Apply automatically/);
 });
 
 test("while prices are held, Settings and the setup don't say they are sent", () => {

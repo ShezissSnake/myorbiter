@@ -202,7 +202,7 @@
   </PageHead>
 
 
-  <p class="dim small floor">Worth selling counts a trade of {minPlat}p or more (set under Your rates on Prime parts). Sell spares lists only what is at or over its own minimum, Never under: if that is higher, a mod in between is counted here and not listed there; if it is lower, nothing is left out that way.</p>
+  <p class="dim small floor">Worth selling counts a trade of {minPlat}p or more (set under Your rates on Prime parts). Sell spares goes by its minimum price per copy (Never under, or the kind's own): a mod whose daily price is under it can be counted here and still be listed there, as sellers in game may ask enough. It puts up nothing new whose own daily price, at its rank, is under half that minimum.</p>
   {#snippet filters()}
   <input type="search" aria-label="Filter mods by name" title="Shows only what matches what you type" placeholder="Filter mods…" bind:value={query} />
   <select bind:value={rarity} aria-label="Rarity" title="Only one rarity">

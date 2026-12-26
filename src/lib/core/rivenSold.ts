@@ -93,10 +93,11 @@ export type RivenVerdict =
  * on and the player is signed in; the trade went through and is inside the window; the riven is on
  * the side the player gave and the other side is platinum only (a sale, `isSale`), and it is the
  * trade's only riven; exactly one open auction fits it (`auctionFits`); its rank in the log is the
- * auction's; and the last inventory read holds at most one riven that may be the auction's, and
- * that one only if the read is from before the trade (a read after it that still holds one is a
- * riven the player kept), by the time of that same read; a read whose time isn't known closes
- * nothing. Any doubt is a tell. A riven received is never looked at.
+ * auction's (one that came without its rank is never closed); and the last inventory read holds at
+ * most one riven that may be the auction's, and that one only if the read is from before the trade
+ * (a read after it that still holds one is a riven the player kept), by the time of that same read;
+ * a read whose time isn't known closes nothing. Any doubt is a tell. A riven received is never
+ * looked at.
  *
  * The inventory never closes anything on its own: it can only turn a close into a tell, so a read
  * that is partial, old or empty takes nothing down.
@@ -113,8 +114,9 @@ export function rivenVerdict(f: RivenSaleFacts): RivenVerdict {
   if (given > 1) return tell("the trade held more than one riven");
   if (fits.length > 1) return tell("more than one of your auctions fits it");
   const a = fits[0];
-  // An auction sent without a rank counts as rank 0 here.
-  if (f.item.rank == null || f.item.rank !== (a.rank ?? 0)) return tell(`its rank in the game (${f.item.rank ?? "not logged"}) isn't the auction's (${a.rank ?? "not given"})`);
+  // An auction that came without its rank is never taken for one at rank 0: it may be a ranked riven's.
+  if (a.rank == null) return tell("warframe.market gave the auction without its rank, so it may be for another riven of that name");
+  if (f.item.rank == null || f.item.rank !== a.rank) return tell(`its rank in the game (${f.item.rank ?? "not logged"}) isn't the auction's (${a.rank})`);
   if (!f.held) return tell("your inventory hasn't been read, so another riven of that name can't be ruled out");
   // The held rivens go only with the time of the read that gave them: without it, nothing is closed.
   if (f.held.at == null) return tell("when your inventory was last read isn't known, so another riven of that name can't be ruled out");
@@ -215,24 +217,49 @@ export function setRivenSold(list: RivenSold[], r: Pick<RivenSold, "trade" | "ri
  * The riven sales to show the player now: told or failed (a close found unfinished at load is
  * loaded as failed, rivenSoldOf), whose auction is still open in `open` (the last read of the player's auctions). Once the auction
  * is closed, wherever that was done, or the player has put it away, it isn't shown again.
+ * `gone`: how many of the auctions that fitted it aren't open any more. With several, one gone is
+ * taken for the riven sold's: which riven it was for isn't known, so the ones still up may be for
+ * rivens the player kept, and none of them is offered for closing.
  */
-export function rivenSoldShown(list: RivenSold[], open: MyAuction[]): { sold: RivenSold; auctions: MyAuction[] }[] {
-  const out: { sold: RivenSold; auctions: MyAuction[] }[] = [];
+export function rivenSoldShown(list: RivenSold[], open: MyAuction[]): { sold: RivenSold; auctions: MyAuction[]; gone: number }[] {
+  const out: { sold: RivenSold; auctions: MyAuction[]; gone: number }[] = [];
   for (const sold of list) {
     if (sold.state !== "told" && sold.state !== "failed") continue;
     const auctions = open.filter((a) => !a.closed && sold.auctions.includes(a.id));
-    if (auctions.length) out.push({ sold, auctions });
+    if (auctions.length) out.push({ sold, auctions, gone: sold.auctions.length - auctions.length });
   }
   return out;
 }
 
 /**
  * Whether a fresh read still has the auction to close as it was decided: open, the same id, and
- * still fitting the riven (`auctionFits`) at the logged rank. A close is sent only then.
+ * still fitting the riven (`auctionFits`) at the logged rank; an auction without its rank is at
+ * none. `rank` null (the player's own click) leaves the rank aside. A close is sent only then.
  */
 export function stillToClose(meta: RivenMeta, auctions: MyAuction[], id: string, riven: string, rank: number | null): MyAuction | null {
   const a = auctions.find((x) => x.id === id);
-  return a && !a.closed && auctionFits(meta, a, riven) && (rank == null || (a.rank ?? 0) === rank) ? a : null;
+  return a && !a.closed && auctionFits(meta, a, riven) && (rank == null || a.rank === rank) ? a : null;
+}
+
+/**
+ * Whether an auction that fits a riven sold by its name may be another riven's: it has no rank, or
+ * another one than the riven sold (`sold`; null when the log gave none). The one-click close leaves
+ * the rank aside, so the player is then told to check first.
+ */
+export const rankInDoubt = (a: Pick<MyAuction, "rank">, sold: number | null): boolean => a.rank == null || a.rank !== sold;
+
+/** The notice's words on a riven sold whose auction, or auctions, MyOrbiter left up: `why`, then what to do. `rank`: the riven sold's. */
+export function rivenLeftUp(partner: string, why: string, auctions: MyAuction[], rank: number | null): string {
+  const [which, next] =
+    auctions.length > 1 ? ["an auction for it", "Close the right one on Orders."]
+    : rankInDoubt(auctions[0], rank) ? ["an auction of that name", "Check on Orders which riven the auction is for before closing it."]
+    : ["its auction", "Close it in one click on Orders or Rivens."];
+  return `You gave it to ${partner}. MyOrbiter didn't close ${which}: ${why}. ${next}`;
+}
+
+/** Why `stillToClose` turned down `a`, the auction as the read just before closing gave it: only its rank missing, or changed. */
+export function changedWhy(meta: RivenMeta, a: MyAuction | undefined, riven: string): string {
+  return a && a.rank == null && auctionFits(meta, a, riven) ? "warframe.market gave it without its rank just before closing" : "the auction changed before it could be closed";
 }
 
 /** Settings' list as saved: entries of the right shape only; a close found unfinished is told (it may or may not have gone). */

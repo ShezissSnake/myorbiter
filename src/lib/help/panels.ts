@@ -466,7 +466,7 @@ const SETUP_WIZARD: Walkthrough = {
       title: "Basics",
       lines: [
         "Done finishes the setup; What's new, after an update, waits until then.",
-        "Update channel, pop-ups, desktop notifications and starting TennoScope with MyOrbiter.",
+        "Update channel, pop-ups, messages from your desktop, and starting TennoScope with MyOrbiter.",
         "The rest is in Settings: Updates, Notifications and TennoScope.",
       ],
       shot: wizardAt(3),

@@ -38,7 +38,7 @@ const INVENTORY: Walkthrough = {
         "Spare value: copies beyond what you keep, at the daily price, capped at a month's sales.",
         "Spare copies: every copy beyond what you keep, of how many items.",
         "Sell daily: items you have spares of that trade at least once a day.",
-        "The filters below narrow all three: they add up the rows shown.",
+        "The filters below narrow all three. Spares you can't trade yet aren't counted.",
       ],
       shot: {
         open: "inventory",

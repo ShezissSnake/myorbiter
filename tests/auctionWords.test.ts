@@ -58,10 +58,10 @@ test("Find a riven: a listing below max rank may sell for less", () => {
   assert.match(dealTitle(e), /under the lower end of the estimate's range at max rank \(304p\): cheap for a riven like it, unless/);
 });
 
-test("an auction sent without its rank isn't said to be at rank 0, nor at max rank", () => {
+test("an auction sent without its rank isn't said to be at rank 0, nor at max rank: its estimate says how its stats were read", () => {
   const words = [estimateWords(e, null).title, priceTag(e, 290, null)!.title, priceTag(e, 1600, null)!.title, foundTitle(e, null)];
   for (const t of words) {
-    assert.match(t, /listed without its rank: below max rank it may sell for less/);
+    assert.match(t, /listed without its rank, so its stats were read as an unranked riven's and the estimate may be off: below max rank it may sell for less/);
     assert.doesNotMatch(t, /rank 0|null|leaving platinum/);
   }
   assert.deepEqual([null, 0, 8].map(rankShown), ["R?", "R0", "R8"]);

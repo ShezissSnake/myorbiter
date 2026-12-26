@@ -6,7 +6,7 @@
 import research from "../data/acquisition.json";
 import { gearKindOf, usesReactor } from "./builds/gear";
 import type { MarketItem } from "./market";
-import { baseId, type Model } from "./model";
+import { baseId, heldCount, type Model } from "./model";
 import type { GearCopy } from "./notNeeded";
 import type { CatalogItem } from "./types";
 
@@ -76,24 +76,58 @@ export interface UsedHeld {
   doubler: string;
   /** Whether it is settled that players trade it by itself (soldAlone). */
   alone: boolean;
+  /** The part of a set these are copies of, by its name: "Prisma Shade". */
+  of?: string;
+  /** In a set, the part that runs out before these do, with none of it used: why no more sets go. */
+  least?: { held: number; of: string };
 }
 
-/** A market item that is never gear traded built, whatever it is of. */
-const notGear = (item: Pick<MarketItem, "tags">) => !!item.tags?.some((t) => t === "set" || t === "blueprint" || t === "imprint" || t === "mod");
+type AnItem = Pick<MarketItem, "gameRef" | "name" | "tags">;
 
 /**
- * The copies held of a market item that is gear traded built, or null for anything else (a set, a
- * blueprint, gear built from parts) and with none held. Copies the gear read doesn't list can't be
- * told; when it lists more than are held, any of them may be the one that went.
+ * The sets of gear traded whole that warframe.market lists beside what goes in them: its "Prisma
+ * Shade Set", the sentinel and the weapon that comes with it. That was its only one (its item list,
+ * read 2026-12-26), and the list doesn't say what is in a set. The set has the sentinel's path.
  */
-export function usedOf(m: Model, item: Pick<MarketItem, "gameRef" | "name" | "tags">): UsedHeld | null {
+const WHOLE_SETS: { path: string; name: string; parts: { path: string; name: string }[] }[] = [
+  {
+    path: "/Lotus/Types/Sentinels/SentinelPowersuits/PrismaShadePowerSuit",
+    name: "Prisma Shade Set",
+    parts: [
+      { path: "/Lotus/Types/Sentinels/SentinelPowersuits/PrismaShadePowerSuit", name: "Prisma Shade" },
+      { path: "/Lotus/Types/Sentinels/SentinelWeapons/PrismaBurstLaserPistol", name: "Prisma Burst Laser" },
+    ],
+  },
+];
+const isOne = (item: AnItem, of: { path: string; name: string }) => item.gameRef === of.path || item.name === of.name;
+const wholeSet = (item: AnItem) => (item.tags?.includes("set") ? WHOLE_SETS.find((s) => isOne(item, s)) : undefined);
+
+/** The part of a set of gear traded whole that an item sold by itself is, by its name: the Prisma Shade in its set. Null when that set doesn't hand it over. */
+export const wholeSetPart = (set: AnItem, item: AnItem): string | null => (notGear(item) ? null : (wholeSet(set)?.parts.find((p) => isOne(item, p))?.name ?? null));
+
+/** A market item that is never gear traded built, whatever it is of. */
+function notGear(item: Pick<MarketItem, "tags">): boolean {
+  return !!item.tags?.some((t) => t === "set" || t === "blueprint" || t === "imprint" || t === "mod");
+}
+
+/**
+ * The copies held of a market item that is gear traded built, or null for anything else (a
+ * blueprint, gear built from parts) and with none held; of a set of such gear, usedInSet. Copies the
+ * gear read doesn't list can't be told; when it lists more than are held, any of them may be the one
+ * that went.
+ */
+export function usedOf(m: Model, item: AnItem): UsedHeld | null {
+  if (item.tags?.includes("set")) return usedInSet(m, item);
   if (notGear(item)) return null;
   const at = item.gameRef ? (m.inventoryByBase.get(item.gameRef) ?? []) : [];
   const rows = at.length ? at : (m.inventoryByName.get(item.name) ?? []);
   const held = rows.reduce((n, r) => n + r.quantity, 0);
   const path = held > 0 ? baseId(rows[0].item_id) : "";
   const cat = m.catalogByUnique.get(path);
-  if (!cat?.masterable || !tradedBuilt(cat)) return null;
+  return cat?.masterable && tradedBuilt(cat) ? usedAt(m, path, held, cat) : null;
+}
+
+function usedAt(m: Model, path: string, held: number, cat: CatalogItem): UsedHeld {
   const copies = m.gearOf(path);
   const gone = Math.max(0, copies.length - held);
   const count = (is: boolean) => Math.max(0, copies.filter((c) => neverUsed(c) === is).length - gone);
@@ -101,11 +135,71 @@ export function usedOf(m: Model, item: Pick<MarketItem, "gameRef" | "name" | "ta
   return { held, used, untold: held - used - count(true), doubler: doublerOf(cat), alone: soldAlone(cat) };
 }
 
+/** The copies held of each part of a set in WHOLE_SETS, none held too; null for any other item. */
+function wholeSetHeld(m: Model, item: AnItem): (UsedHeld & { of: string })[] | null {
+  const set = wholeSet(item);
+  if (!set) return null;
+  return set.parts.map((p) => {
+    const at = m.inventoryByBase.get(p.path) ?? [];
+    const rows = at.length ? at : (m.inventoryByName.get(p.name) ?? []);
+    const held = rows.reduce((n, r) => n + r.quantity, 0);
+    const path = held > 0 ? baseId(rows[0].item_id) : p.path;
+    const cat = m.catalogByUnique.get(path) ?? byPath({ gameRef: p.path, name: p.name, tags: [] })!;
+    return { ...usedAt(m, path, held, cat), of: p.name };
+  });
+}
+
+/** The part that lets the fewest sets go, one with used copies first where two let as many. */
+const fewest = <T extends UsedHeld>(parts: readonly T[], free: (u: T) => number): T => [...parts].sort((a, b) => free(a) - free(b) || Number(b.used > 0) - Number(a.used > 0))[0];
+const unused = (u: UsedHeld) => u.held - u.used;
+
+/**
+ * How many sets of gear traded whole the copies held make, and why no more: the part that runs out
+ * first, once `taken` copies of a part (by its name) are up in listings of their own. Null for any
+ * other item, and with no inventory read.
+ */
+export function wholeSetsFree(m: Model, item: AnItem, taken: (part: string) => number = () => 0): { free: number; why: string } | null {
+  if (!m.observedAt && m.inventoryByBase.size === 0) return null;
+  const parts = wholeSetHeld(m, item);
+  if (!parts) return null;
+  const free = (u: UsedHeld & { of: string }) => unused(u) - taken(u.of);
+  const least = fewest(parts, free);
+  return { free: free(least), why: least.used ? usedWhy(least) : `you hold ${partHeld(least)}` };
+}
+
+/**
+ * The same as usedOf for a set of gear traded built (a sentinel and its weapon): the copies held of a
+ * part of it that was used, the one that lets the fewest sets go first. `least` is the part that lets
+ * fewer go still, none of it used: it is what the sets are counted by (wholeSetsFree). Null while no
+ * copy is surely used, and for any other set, which is the parts its gear is built from (a Prime's
+ * too while the item data has no parts of it).
+ */
+function usedInSet(m: Model, item: AnItem): UsedHeld | null {
+  const whole = wholeSetHeld(m, item);
+  if (whole) {
+    const used = whole.filter((u) => u.used);
+    if (!used.length) return null;
+    const named = fewest(used, unused);
+    const least = fewest(whole, unused);
+    return unused(least) < unused(named) ? { ...named, least: { held: least.held, of: least.of } } : named;
+  }
+  const path = item.gameRef ?? "";
+  const cat = m.catalogByUnique.get(path);
+  if (item.tags?.includes("prime") || !cat?.masterable || !tradedBuilt(cat)) return null;
+  const held = heldCount(m, path);
+  const u = held > 0 ? usedAt(m, path, held, cat) : null;
+  return u?.used ? { ...u, of: cat.name } : null;
+}
+
 const onlyUnused = (u: Pick<UsedHeld, "doubler" | "alone">) => `only a never-used copy (no affinity, Forma or ${u.doubler}) ${u.alone ? "can be traded" : "may be tradable"}`;
 
-/** Why used copies can't go: "the one you hold was used, and only a never-used copy (…) can be traded". */
+const ofSet = (u: UsedHeld) => (u.of ? `${u.held === 1 ? "" : " copies of"} ${u.of}` : "");
+/** "1 Prisma Shade", "2 copies of Prisma Shade", "no Prisma Shade". */
+const partHeld = (u: { held: number; of: string }) => (u.held === 0 ? `no ${u.of}` : u.held === 1 ? `1 ${u.of}` : `${u.held} copies of ${u.of}`);
+
+/** Why used copies can't go: "the one you hold was used, and only a never-used copy (…) can be traded"; in a set, "the Prisma Shade you hold was …", or the part of it that runs out first. */
 export const usedWhy = (u: UsedHeld) =>
-  `${u.used < u.held ? `${u.used} of the ${u.held} you hold ${u.used === 1 ? "was" : "were"}` : u.held === 1 ? "the one you hold was" : `the ${u.held} you hold were`} used, and ${onlyUnused(u)}`;
+  u.least ? `you hold ${partHeld(u.least)}` : `${u.used < u.held ? `${u.used} of the ${u.held}${ofSet(u)} you hold ${u.used === 1 ? "was" : "were"}` : u.held === 1 ? `the ${u.of ?? "one"} you hold was` : `the ${u.held}${ofSet(u)} you hold were`} used, and ${onlyUnused(u)}`;
 
 /** What to check before `free` copies, those not surely used, go up: `quantity` of them asked for. Null when nothing needs it. */
 export function untoldLine(u: UsedHeld, quantity: number, free: number): string | null {
@@ -135,7 +229,7 @@ export function unreadLine(m: Model, item: Pick<MarketItem, "gameRef" | "name" |
 }
 
 /** "you hold 2", for a listing that can offer `free` of them; of used copies, that they were. */
-export const holdWords = (u: UsedHeld | null, free: number | null) => (u?.used ? `you hold ${u.held} but ${u.held === 1 ? "it was" : `${u.used} ${u.used === 1 ? "was" : "were"}`} used` : `you hold ${free ?? "?"}`);
+export const holdWords = (u: UsedHeld | null, free: number | null) => (u?.used ? `you hold ${u.least ? `${partHeld(u.least)}, and ` : ""}${u.held}${ofSet(u)} but ${u.held === 1 ? "it was" : `${u.used} ${u.used === 1 ? "was" : "were"}`} used` : `you hold ${free ?? "?"}`);
 
 /** After a count in New listing's search: copies used, or not known to be never used. */
 export const usedTag = (u: UsedHeld | null): string => (!u ? "" : u.untold ? " · can't tell if used" : u.used ? ` · ${u.used === u.held ? "" : `${u.used} `}used` : "");

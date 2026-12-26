@@ -77,7 +77,7 @@ test("inside MyOrbiter, a notification held over its page (the reward over Curre
   assert.deepEqual(routeOf(facts({ focused: true, onItsPage: true })), { how: "held", why: "page" });
   // Away from MyOrbiter it goes to the desktop as before, whatever page was left open.
   assert.deepEqual(routeOf(facts({ onItsPage: true })), { how: "desktop" });
-  // Pop-ups inside MyOrbiter off: that's what it says, as before.
+  // Pop-ups while you use MyOrbiter off: that's what it says, as before.
   assert.deepEqual(routeOf(facts({ focused: true, toasts: false, onItsPage: true })), { how: "off", where: "app" });
   // Another page on screen: it pops up.
   assert.deepEqual(routeOf(facts({ focused: true, onItsPage: false })), { how: "app" });
@@ -156,8 +156,8 @@ test("every outcome has its words", () => {
     [{ how: "held", why: "quiet" }, "Held: on the quiet list"],
     [{ how: "held", why: "fissure" }, "Held: quiet in a fissure"],
     [{ how: "held", why: "page" }, "Held: its page was on screen"],
-    [{ how: "off", where: "app" }, "Not shown: pop-ups inside MyOrbiter are off"],
-    [{ how: "off", where: "desktop" }, "Not sent: desktop notifications are off"],
+    [{ how: "off", where: "app" }, 'Not shown: "Pop-ups while you use MyOrbiter" is off'],
+    [{ how: "off", where: "desktop" }, 'Not sent: "Messages from your desktop while you play" is off'],
     [{ how: "failed", why: "no notification service" }, "Could not be sent: no notification service"],
   ];
   for (const [o, text] of words) assert.equal(outcomeText(o), text);

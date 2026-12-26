@@ -297,8 +297,7 @@
           {/if}
           {#if mkt.draftError && !bookFailed}<p class="err small">{mkt.draftError}</p>{/if}
 
-          {#if !merging && !opened}<p class="dim small foot">It joins your Orders, where Reprice{held ? "" : " (or Apply automatically)"} follows the market price: down to the second-cheapest seller online or in game, and a raise goes no higher than the cheapest.</p>
-          {:else if !merging}<p class="dim small foot">It joins your Orders, where Reprice leaves its price as it is while it sells for no more than it is worth opened.</p>{/if}
+          {#if !merging}<p class="dim small foot">Once it's listed, buyers message you in the game. You trade there, and they pay you in platinum.</p>{/if}
           {#if asking && held}<p class="warn small" role="note">{unreadListingWords(held)} Send it anyway?</p>{/if}
           <div class="row end">
             {#if asking}

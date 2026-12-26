@@ -30,7 +30,7 @@ export const autoApplyLine = (console: boolean) =>
 
 /** `autoTrades`: a sale read from the game's log closes or lowers the listing it sold from, or closes a sold riven's auction when sure (core/rivenSold.ts). */
 export const AUTO_TRADES_LINE =
-  "Off unless you turn it on. On: when a trade in game shows you gave items for platinum, MyOrbiter marks the listing it sold from sold on warframe.market (recorded on your profile there) and logs the sale. A riven sold so has its auction closed, only when exactly one of your auctions and its rank fit and nothing else you hold could be it; otherwise nothing is closed and you are told, with one click to close it.";
+  "Off unless you turn it on. On: when a trade in game shows you gave items for platinum, MyOrbiter marks the listing it sold from sold on warframe.market (recorded on your profile there) and logs the sale. A riven sold so has its auction closed, only when exactly one of your auctions and its rank fit and nothing else you hold could be it; otherwise nothing is closed and you are told. When just one auction fits, one click closes it; if its rank and the riven's don't agree, or one isn't known, check first which riven it is for.";
 
 /** `autoRep`: +rep is a review on the partner's warframe.market profile, posted as you. */
 export const AUTO_REP_LINE =
