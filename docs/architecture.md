@@ -232,7 +232,8 @@ nothing (a Sold answer is the exception on a row whose Sold waits: it replaces t
 restarts the wait, never adds to it), so the row's words and its Try again are those of the action that ran. Save, Shown and "List n
 instead" judge the listing as it is when they send, Try again included (`rowNow` in
 `Orders.svelte`): a quantity typed for another count is dropped for good, and a raise goes through the rules
-and questions of a first press. After one that may have gone through (its answer lost, or the read
+and questions of a first press; an "anyway" counts for one send, and only for the quantity and price
+it was given for. After one that may have gone through (its answer lost, or the read
 after it failed), the listings are read before anything more is sent from that row, and nothing is
 sent when that read fails (`listingNow` in `marketStore.svelte.ts`). A Sold whose wait
 ends while its row still works on an action started before the click would be sent once that action

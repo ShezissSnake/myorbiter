@@ -384,6 +384,8 @@
     if (line) askUnchecked = { id: o.id, show, line };
     return !!line;
   }
+  /** What an "anyway" is given for: the copies and the price the listing would have. */
+  const offerOf = (o: MyOrder, change: { quantity?: number; platinum?: number } = {}) => `${change.quantity ?? o.quantity} at ${change.platinum ?? o.platinum}p`;
   function keepLine(o: MyOrder, change: { quantity?: number; visible?: boolean }): string | null {
     if (!offersMore(o, change)) return null;
     if (unchecked) return KEEP_UNCHECKED_WARNING;
@@ -402,11 +404,14 @@
     }
     if (askUnchecked?.id === o.id) askUnchecked = null;
     // Refused (or warframe.market turned MyOrbiter away): what you typed stays, to save again.
-    let yes = sure;
+    let answer = sure ? offerOf(o, change) : null;
     // A number let go before this press isn't part of it: the box shows the listing's own.
     if (edits[o.id] && typedQuantity(edits[o.id], o.quantity) == null) edits[o.id] = { platinum: edits[o.id].platinum };
     const words = { working: "Saving…", done: "Saved", fail: "Couldn't save" };
     await rowAct(o.id, words, async () => {
+      // The answer counts for this run alone, whatever becomes of it, and only for what it was given for.
+      const yes = answer;
+      answer = null;
       // The listing as it is now, Try again's included, read again first when the last change may
       // have gone through. A quantity typed for another count is dropped (typedQuantity): nothing
       // else typed, nothing is sent.
@@ -428,9 +433,8 @@
       words.done = missed ? "Price saved" : "Saved";
       const over = overHeld(now);
       if (over) throw new Error(over);
-      if (!yes && askAgain(now, change, false)) return null;
-      const goAhead = yes;
-      yes = false;
+      const goAhead = yes === offerOf(now, change);
+      if (!goAhead && askAgain(now, change, false)) return null;
       if (!(await mkt.update(now, change, goAhead))) return false;
       revert(o);
     });
@@ -502,18 +506,18 @@
       return;
     }
     if (askUnchecked?.id === o.id) askUnchecked = null;
-    let yes = sure;
+    let answer = sure ? offerOf(o) : null;
     void rowAct(o.id, { working: v ? "Showing…" : "Hiding…", done: v ? "Shown" : "Hidden", fail: v ? "Couldn't show it" : "Couldn't hide it" }, async () => {
+      // The answer counts once, and only for the copies and the price it was given for (as Save).
+      const yes = answer;
+      answer = null;
       // As it is now, read again first when the last change may have gone through (as Save).
       const read = await rowNow(o);
       if (!read) return false;
       const { now, lost } = read;
       if (!now || now.visible === v) return now && lost ? undefined : null;
-      // An answer given for fewer copies isn't one for these.
-      if (now.quantity > o.quantity) yes = false;
-      if (!yes && askAgain(now, { visible: v }, true)) return null;
-      const goAhead = yes;
-      yes = false;
+      const goAhead = yes === offerOf(now);
+      if (!goAhead && askAgain(now, { visible: v }, true)) return null;
       shownNow[o.id] = v;
       let ok = false;
       try {

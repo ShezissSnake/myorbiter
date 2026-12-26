@@ -19,8 +19,10 @@ import { clientComponentHooks } from "./support/client-component-hooks";
 globalThis.fetch = (() => {
   throw new Error("test: no network");
 }) as never;
+/** What the app answers when asked for the saved settings: a file read whole, or a damaged one moved aside. */
+let readWhole = true;
 (globalThis as unknown as { window: Record<string, unknown> }).window.__TAURI_INTERNALS__ = {
-  invoke: async (cmd: string) => (cmd === "load_settings" ? { settings: { schema: 2 }, page: 1, fresh: false } : null),
+  invoke: async (cmd: string) => (cmd !== "load_settings" ? null : readWhole ? { settings: { schema: 2 }, page: 1, fresh: false } : { settings: null, page: 1, fresh: false, movedAside: "settings.json.broken-1793814960" }),
 };
 
 const page = readFileSync(new URL("../src/lib/tabs/Orders.svelte", import.meta.url), "utf8");
@@ -64,7 +66,7 @@ ${piece("  // A row whose only change was a quantity dropped", "  // Edits that 
 {#each mkt.orders as o (o.id)}
   <p>[{o.quantity} at {o.platinum}p, typed {typedQuantity(edits[o.id], o.quantity) ?? "none"}]</p>
   {#each [2, 3, 4, 6, 7] as n (n)}<button type="button" onclick={() => edit(o, "quantity", String(n))}>Type {n}</button>{/each}
-  <button type="button" onclick={() => edit(o, "platinum", "30")}>Type 30p</button>
+  {#each [20, 30] as p (p)}<button type="button" onclick={() => edit(o, "platinum", String(p))}>Type {p}p</button>{/each}
   <button type="button" onclick={() => save(o)}>Save</button>
   <button type="button" onclick={() => setVisible(o, true)}>Show</button>
   <button type="button" onclick={() => lowerTo(o, 3)}>List 3 instead</button>
@@ -110,7 +112,7 @@ function buttons(n: Element, out: Element[] = []): Element[] {
 
 let ids = 0;
 /** One listing on warframe.market and its row drawn over it. */
-async function row(quantity: number, { held = 20 as number | null, visible = true, fullMode = false, dated = true } = {}) {
+async function row(quantity: number, { held = 20 as number | null, visible = true, fullMode = false, dated = true, whole = true } = {}) {
   // The store is one for the file: a listing of its own id in each test.
   const id = `row${++ids}`;
   let stamp = 0;
@@ -122,16 +124,20 @@ async function row(quantity: number, { held = 20 as number | null, visible = tru
     /** What becomes of a change: taken, refused, taken with the answer lost, or lost on its way. */
     update: "taken" as "taken" | "refused" | "answer lost" | "never came",
     readFails: false,
+    /** Called as each read of the listings starts. */
+    onRead: null as (() => void) | null,
     /** The listing changed on warframe.market. */
     change(c: Partial<MyOrder>) {
       site.mine = site.mine.map((o) => ({ ...o, ...c, updatedAt: dated ? `t${++stamp}` : null }));
     },
   };
+  readWhole = whole;
   const settings = (await loadSettings()).market;
   const model = modelOf(held);
   market.items = async () => [item];
   market.myOrders = async () => {
     site.reads++;
+    site.onRead?.();
     if (site.readFails) throw new Error("warframe.market is unreachable");
     return site.mine.map((o) => ({ ...o }));
   };
@@ -153,6 +159,8 @@ async function row(quantity: number, { held = 20 as number | null, visible = tru
     site,
     text: () => textOf(target),
     button,
+    /** A press on its own, not waiting for what it starts. */
+    click: (label: string) => button(label)!.dispatchEvent({ type: "click" } as never),
     /** The listing as the app has it. */
     here: () => mkt.orders.find((o) => o.id === id)!,
     /** A trade sold `n`, marked by MyOrbiter. */
@@ -534,4 +542,125 @@ rowTest("7 typed over 5, refused, a trade leaves 3 and the listing is back at 5:
   await r.press("Try again");
   await r.press("Save");
   assert.deepEqual(sentCounts(r), [7]);
+});
+
+// ------------------------------------------------------------------ "anyway" counts once, for what it was given for
+
+const UNCHECKED = [5, { held: null, fullMode: true }] as [number, Parameters<typeof row>[1]];
+const UNREAD = [5, { whole: false }] as [number, Parameters<typeof row>[1]];
+/** 4 typed over 5 and saved, the answer lost; warframe.market answers again after it. `up`: the 4 is up. */
+async function fourLost(r: Row, up = true) {
+  r.site.update = up ? "answer lost" : "never came";
+  await r.press("Type 4");
+  await r.press("Save");
+  r.site.update = "taken";
+  assert.deepEqual(sentCounts(r), [4]);
+}
+
+rowTest('"List 6 anyway" sent nothing, then 7 typed and Try again: it asks for the 7', UNCHECKED, async (r) => {
+  await fourLost(r);
+  await r.press("Type 6");
+  await r.press("Save");
+  await r.press("List 6 anyway");
+  assert.match(r.text(), /Nothing sent: /);
+  await r.press("Type 7");
+  await r.press("Try again");
+  assert.deepEqual(sentCounts(r), [4]);
+  await r.press("List 7 anyway");
+  assert.deepEqual(sentCounts(r), [4, 7]);
+});
+
+rowTest('"List 6 anyway" and the read failed, then 7 typed and Try again: it asks for the 7', UNCHECKED, async (r) => {
+  await fourLost(r, false);
+  await r.press("Type 6");
+  await r.press("Save");
+  r.site.readFails = true;
+  await r.press("List 6 anyway");
+  assert.match(r.text(), /your listings couldn't be read/);
+  r.site.readFails = false;
+  await r.press("Type 7");
+  await r.press("Try again");
+  assert.deepEqual(sentCounts(r), [4]);
+  assert.ok(r.button("List 7 anyway"), r.text());
+});
+
+rowTest('7 typed while the read after "List 6 anyway" is running: it asks for the 7', UNCHECKED, async (r) => {
+  await fourLost(r, false);
+  await r.press("Type 6");
+  await r.press("Save");
+  r.site.onRead = () => {
+    r.site.onRead = null;
+    r.click("Type 7");
+  };
+  await r.press("List 6 anyway");
+  assert.deepEqual(sentCounts(r), [4]);
+  assert.ok(r.button("List 7 anyway"), r.text());
+});
+
+rowTest('"List 6 anyway" and the read finds the listing as it was: the answer still counts, once', UNCHECKED, async (r) => {
+  await fourLost(r, false);
+  await r.press("Type 6");
+  await r.press("Save");
+  await r.press("List 6 anyway");
+  assert.deepEqual(sentCounts(r), [4, 6]);
+  assert.match(r.text(), /done: Saved/);
+});
+
+rowTest('settings not read: "Save 6 at 25p anyway" sent nothing, then 20p typed and Try again: it asks for the 20p', UNREAD, async (r) => {
+  await fourLost(r);
+  await r.press("Type 6");
+  await r.press("Save");
+  await r.press("Save 6 at 25p anyway");
+  assert.match(r.text(), /Nothing sent: /);
+  await r.press("Type 20p");
+  await r.press("Try again");
+  assert.deepEqual(r.site.sent, [{ quantity: 4 }]);
+  await r.press("Save 20p anyway");
+  assert.deepEqual(r.site.sent, [{ quantity: 4 }, { platinum: 20 }]);
+});
+
+rowTest('settings not read: "Save 30p anyway" and the read failed, then 20p typed and Try again: it asks for the 20p', UNREAD, async (r) => {
+  r.site.update = "never came";
+  await r.press("Type 30p");
+  await r.press("Save");
+  await r.press("Save 30p anyway");
+  r.site.update = "taken";
+  r.site.readFails = true;
+  await r.press("Save");
+  await r.press("Save 30p anyway");
+  assert.match(r.text(), /your listings couldn't be read/);
+  r.site.readFails = false;
+  await r.press("Type 20p");
+  await r.press("Try again");
+  assert.deepEqual(r.site.sent, [{ platinum: 30 }]);
+  assert.ok(r.button("Save 20p anyway"), r.text());
+});
+
+rowTest('settings not read: "Show it anyway" at 25p and the read failed, at 15p since: Try again asks', [2, { visible: false, whole: false }], async (r) => {
+  r.site.update = "never came";
+  await r.press("Show");
+  await r.press("Show it anyway");
+  r.site.update = "taken";
+  r.site.readFails = true;
+  await r.press("Show");
+  await r.press("Show it anyway");
+  assert.match(r.text(), /your listings couldn't be read/);
+  r.site.readFails = false;
+  r.site.change({ platinum: 15 });
+  await r.press("Try again");
+  assert.equal(r.site.sent.length, 1);
+  assert.equal(r.site.mine[0].visible, false);
+  assert.ok(r.button("Show it anyway"), r.text());
+});
+
+rowTest('settings not read: "Show it anyway" at 25p, and the read before it finds 15p: it asks again', [2, { visible: false, whole: false }], async (r) => {
+  r.site.update = "never came";
+  await r.press("Show");
+  await r.press("Show it anyway");
+  r.site.update = "taken";
+  r.site.change({ platinum: 15 });
+  await r.press("Show");
+  await r.press("Show it anyway");
+  assert.equal(r.site.sent.length, 1);
+  assert.ok(r.button("Show it anyway"), r.text());
 });
