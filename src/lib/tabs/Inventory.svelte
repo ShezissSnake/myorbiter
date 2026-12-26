@@ -159,7 +159,8 @@
     const s = spareOf(r);
     if (!s) return "Nothing to spare";
     const short = s.spare > 0 ? rankShort(r) : null;
-    const kept = s.keptWhy ?? s.why;
+    // A veiled riven's own reason says that all count as spare, which these don't yet.
+    const kept = s.type === "Veiled riven" ? "" : (s.keptWhy ?? s.why);
     return short ? `${kept ? `${kept}. ` : ""}Not counted in Spare value yet: ${short}` : s.why;
   };
 
@@ -348,7 +349,7 @@
     {#snippet hero()}
       <Showcase
         items={exhibits}
-        caption={shelf.mode === "held" && shelfRows.some((r) => spare(r) > tradeable(r)) ? "No spares to trade yet: your dearest" : shelf.mode === "empty" ? (kind === "all" ? "Your inventory" : `Your ${KIND_LABEL}`) : shelf.mode === "held" ? (kind === "all" ? "Nothing spare: your dearest" : `No spare ${KIND_LABEL}: your dearest`) : kind === "all" ? "Your most valuable spares" : `Your most valuable spare ${KIND_LABEL}`}
+        caption={shelf.mode === "held" && shelfRows.some((r) => tradeable(r) > 0) ? `${kind === "all" ? "Nothing" : `No ${KIND_LABEL}`} in Spare value: your dearest` : shelf.mode === "held" && shelfRows.some((r) => spare(r) > 0) ? "No spares to trade yet: your dearest" : shelf.mode === "empty" ? (kind === "all" ? "Your inventory" : `Your ${KIND_LABEL}`) : shelf.mode === "held" ? (kind === "all" ? "Nothing spare: your dearest" : `No spare ${KIND_LABEL}: your dearest`) : kind === "all" ? "Your most valuable spares" : `Your most valuable spare ${KIND_LABEL}`}
         note={shelf.mode === "empty" ? "" : shelf.mode === "held" ? (kind === "gear" ? "By its set's daily price · click one for its details" : "Each, at the daily price · click one for its details") : "By what they'd sell for (Spare value) · click one for its details"}
         empty={all.length ? `Nothing here with a market price: ${KIND_LABEL} that trade on warframe.market go on display.` : emptyText("Nothing read yet: press Sync while Warframe is running, and your gear goes on display here.", offFull)}
         why={all.length ? null : emptyWhy}

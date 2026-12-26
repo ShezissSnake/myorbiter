@@ -43,11 +43,11 @@ const rivens = inv(RIVEN, "Rifle Riven Mod", 2, null, "mod");
 const modelOf = (inventory: InventoryRow[]) =>
   buildModel({
     observed_at: Date.now() / 1000 - 60,
-    catalog: [arcane("/A/Legend", "Example Legend", "Legendary"), arcane("/A/Rare", "Example Rare", "Rare")],
+    catalog: [arcane("/A/Legend", "Example Legend", "Legendary"), arcane("/A/Rare", "Example Rare", "Rare"), { uniqueName: "/M/Unsold", name: "Example Unsold", category: "Mods", maxRank: 5, tradable: true }],
     inventory,
     relics: [],
     prices: {
-      prices: { "Example Legend": 8, "Example Rare": 5, "Rifle Riven Mod (Veiled)": 20 },
+      prices: { "Example Legend": 8, "Example Rare": 5, "Example Unsold": 30, "Rifle Riven Mod (Veiled)": 20 },
       max_rank_prices: { "Example Legend": 160, "Example Rare": 90 },
       trade_rate: { "Example Legend": [5, 5, ""], "Example Rare": [5, 5, ""], "Rifle Riven Mod (Veiled)": [5, 0, ""] },
     },
@@ -118,6 +118,22 @@ test("a held row says why its spares aren't counted, and nothing says they are",
   const only = await inventory(7, modelOf([rivens]));
   assert.match(only, /No spares to trade yet: your dearest/);
   assert.doesNotMatch(only, /Nothing spare: your dearest/);
+});
+
+test("the showcase says no spares can be traded yet only when none can", async () => {
+  const caption = async (masteryRank: number, ...held: InventoryRow[]) => /([\w ]+): your dearest/.exec(words(await inventory(masteryRank, modelOf(held))))?.[1].trim();
+  // A mod with a price and no recorded sales: 4 to trade now, and nothing in Spare value.
+  const unsold = inv("/M/Unsold", "Example Unsold", 6, 0, "mod");
+  assert.match(await caption(7, rivens, unsold) ?? "", /Nothing in Spare value$/);
+  assert.match(await caption(30, unsold) ?? "", /Nothing in Spare value$/, "nor that nothing is spare");
+  assert.match(await caption(7, rivens) ?? "", /No spares to trade yet$/);
+  assert.match(await caption(30, inv("/M/Unsold", "Example Unsold", 1, 0, "mod")) ?? "", /Nothing spare$/);
+});
+
+test("a held veiled riven's tooltip doesn't say it counts as spare and that it isn't counted", async () => {
+  const said = async (masteryRank: number) => [...new Set([...(await inventory(masteryRank, modelOf([rivens]))).matchAll(/title="([^"]*(?:Not counted in Spare value|all count as spare)[^"]*)"/g)].map((x) => x[1]))];
+  assert.deepEqual(await said(7), ["Not counted in Spare value yet: trading rivens needs Mastery Rank 8, and yours is 7"]);
+  assert.deepEqual(await said(8), ["Veiled rivens all count as spare: unveil any you'd rather roll yourself first"], "said once they can be traded");
 });
 
 test("a greyed Listed button gives the listing's quantity and price, then the reason, on Inventory and Arcanes", async () => {
