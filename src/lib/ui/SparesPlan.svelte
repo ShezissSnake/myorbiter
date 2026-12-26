@@ -190,7 +190,7 @@
           <p class="note">To crack yourself, of each relic and refinement. 0 sells every one worth selling.</p>
         </div>
         <div class="opt">
-          <Switch name="spares.relics-crack-too" bind:on={rules.relics.crackToo} disabled={off("relics")} label={RELIC_CHOICE_LABEL.crackToo} title="Sell a relic even when cracking it is worth more than its price">Off keeps any relic that sells for no more than a crack of it is worth ({facts.squad > 1 ? "in a radshare" : "cracked solo"}, as chosen on Relics), and no relic's price goes under that worth. On sells them at their price all the same.</Switch>
+          <Switch name="spares.relics-crack-too" bind:on={rules.relics.crackToo} disabled={off("relics")} label={RELIC_CHOICE_LABEL.crackToo} title="Sell a relic even when cracking it is worth more than its price">Off keeps any relic that sells for no more than a crack of it is worth ({facts.squad > 1 ? "in a radshare" : "cracked solo"}, as chosen on Relics), and Reprice leaves its price alone. On sells them at their price all the same.</Switch>
         </div>
       </fieldset>
       <fieldset class="opts" disabled={off("relics")}>
@@ -269,7 +269,7 @@
     </div>
     <Minimums bind:minPrice bind:minByCategory />
     <HelpMark part="spares.minimums" corner />
-    <p class="note">Nothing is listed or priced under its minimum (a spare priced lower is left out), and repricing raises a listing under it to it. Your own floors on Orders, a prime's ducats and a relic's crack value (unless Relics worth more cracked too is on) still hold above it.</p>
+    <p class="note">Nothing is listed or priced under its minimum (a spare priced lower is left out), and repricing raises a listing under it to it. Your own floors on Orders, a prime's ducats and a relic's crack value (if it sells for more, and unless Relics worth more cracked too is on) still hold above it.</p>
   </div>
 
   <footer class="foot">

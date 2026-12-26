@@ -11,6 +11,7 @@
   import { settingsNotRead, type MarketSettings } from "../backend";
   import type { DucatOptions } from "../core/advice";
   import { relicCrackFor } from "../core/spares";
+  import { crackAdvice, crackFigures, leansWords } from "../core/crackWords";
   import { catOfItem, minimumForItem, neverHeld, neverNames, neverWhy, sellAgainTakes, unreadListingWords } from "../core/bulk";
   import { KEEP_UNCHECKED_WARNING, cantTellLine, formRoom, keepUnchecked, spareLine, tooManyLine } from "../core/listGuard";
   import { mkt, type Draft } from "../marketStore.svelte";
@@ -46,13 +47,19 @@
   const underMinimum = $derived(d?.platinum != null && minimum != null && d.platinum < minimum);
   /**
    * The lowest price Orders' repricer keeps this listing at, asked of the store (marketStore ›
-   * formFloor, which is planFor's floor): your floors, a relic's crack value, a prime's ducats, the
-   * minimum and the share of the market value. Null until the order book is read.
+   * formFloor, which is planFor's floor): your floors, a relic's crack value while it sells for more,
+   * a prime's ducats, the minimum and the share of the market value. Null until the order book is read.
    */
   const floor = $derived(market && d ? mkt.formFloor(model, market, d) : null);
   /** Apply automatically sends nothing at this start: the saved settings weren't read (marketStore › reprice). */
   const held = $derived.by(() => (void market, settingsNotRead()));
   const underFloor = $derived(d?.platinum != null && floor != null && d.platinum < floor);
+  /** A relic worth no less opened than it sells for (Plan.crack), whatever price is typed: said as Orders' row says it. */
+  const opened = $derived.by(() => {
+    if (!market || !d) return null;
+    const p = mkt.formPlan(model, market, d);
+    return p?.crack?.sells != null ? { c: p.crack, leans: mkt.crackLeans(model, d, p) } : null;
+  });
   /** A relic: what one crack at this refinement is worth, when the price is no more than that. */
   const crackBeats = $derived.by(() => {
     if (!item || d?.platinum == null) return null;
@@ -271,7 +278,8 @@
           {#if underMinimum}<p class="err small">Under your {minimum}p {minimumWords} (Sell spares): MyOrbiter never lists under it. <button type="button" class="link" title="Ask {minimum}p, the minimum" onclick={() => { if (d && minimum != null) d.platinum = minimum; }}>Ask {minimum}p</button></p>
           {:else if underFloor && market}<p class="warn small">Under the {floor}p floor Orders keeps it at (Floor on Orders, minimums on Sell spares, its ducats or crack value, or a share of the market value): it goes up at {d.platinum}p, and {market.auto && !held ? "Apply automatically" : "Reprice on Orders"} raises it toward {floor}p when it next reprices, not now.</p>
           {:else if low}<p class="warn small">Under half the daily price. Check the price before listing.</p>{/if}
-          {#if crackBeats != null}<p class="warn small">{anRefinement} crack of it is worth about {crackBeats}p{(advice?.squad ?? 1) > 1 ? " in a radshare" : ""}: cracking beats selling at {d.platinum}p.</p>{/if}
+          {#if opened}<p class="warn small opened">{crackFigures(opened.c, advice?.squad ?? 1)}: {crackAdvice(merging)}.{#if opened.leans}{" "}{leansWords(opened.leans)}.{/if}</p>
+          {:else if crackBeats != null}<p class="warn small">{anRefinement} crack of it is worth about {crackBeats}p{(advice?.squad ?? 1) > 1 ? " in a radshare" : ""}: cracking beats selling at {d.platinum}p.</p>{/if}
           {#if ducats}<p class="warn small">Worth more as ducats: {ducats.n} ducats are about {ducats.worth}p to you (your rate, on Prime parts). Sell spares keeps it off the market.</p>{/if}
           {#if unchecked && !repriceOnly}<p class="warn small unchecked">{KEEP_UNCHECKED_WARNING}</p>{/if}
           {#if cantTell && !neverSold}<p class="warn small cant-tell">{cantTell}</p>{/if}
@@ -289,7 +297,8 @@
           {/if}
           {#if mkt.draftError && !bookFailed}<p class="err small">{mkt.draftError}</p>{/if}
 
-          {#if !merging}<p class="dim small foot">It joins your Orders, where Reprice{held ? "" : " (or Apply automatically)"} follows the market price: down to the second-cheapest seller online or in game, and a raise goes no higher than the cheapest.</p>{/if}
+          {#if !merging && !opened}<p class="dim small foot">It joins your Orders, where Reprice{held ? "" : " (or Apply automatically)"} follows the market price: down to the second-cheapest seller online or in game, and a raise goes no higher than the cheapest.</p>
+          {:else if !merging}<p class="dim small foot">It joins your Orders, where Reprice leaves its price as it is while it sells for no more than it is worth opened.</p>{/if}
           {#if asking && held}<p class="warn small" role="note">{unreadListingWords(held)} Send it anyway?</p>{/if}
           <div class="row end">
             {#if asking}

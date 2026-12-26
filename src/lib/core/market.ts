@@ -198,12 +198,15 @@ export interface Plan {
   /**
    * "median": everyone in game asks far more than it sells for, so it's priced at what it sells for.
    * "steady": repricing (`drift`) found a target too close to the price to be worth a change.
+   * "crack": a relic worth more opened than it sells for (`crack`): its price stays as it is.
    */
-  reason: "match" | "floor" | "no-sellers" | "already" | "median" | "steady";
+  reason: "match" | "floor" | "no-sellers" | "already" | "median" | "steady" | "crack";
   competitor: Competitor;
   floor: number;
-  /** The part of `floor` that doesn't follow the market: yours (crack, ducats included) and the minimum. */
+  /** The part of `floor` that doesn't follow the market: yours (ducats included), the minimum, and a relic's crack value while it sells for more. */
   hard: number;
+  /** A relic that sells for no more than it is worth opened, or whose price isn't known: its price follows neither. Absent otherwise. */
+  crack?: CrackBeats;
   /** What it's realistically worth, as the floor and the far-above check went by. */
   value: number | null;
   /**
@@ -219,9 +222,25 @@ export interface Plan {
   askedValue?: number;
 }
 
+/** A relic whose crack value (`worth`) is no less than what it sells for. */
+export interface CrackBeats {
+  /** What one crack of it is worth. */
+  worth: number;
+  /** What it sells for now, in whole platinum: the market price, or less when it sold for less lately. Null when neither is known. */
+  sells: number | null;
+  /** `sells` is only what sellers ask: what it sold for lately isn't known, or is too old to go by. */
+  asked: boolean;
+}
+
 export interface FloorRule {
   /** Your own minimum for this listing, if any. */
   floor: number | null;
+  /**
+   * What one crack of a relic is worth. While the relic sells for more, its price never goes to
+   * that or under (aboveCrack). When it doesn't, nobody pays the crack value: it is no floor, and
+   * the listing keeps its price but for a raise to the floor and minimum here (Plan.crack).
+   */
+  crack?: number | null;
   /** Never below this share of the item's daily market price (0–1). */
   minShare: number;
   /** The daily market price TennoScope downloaded, if known. */
@@ -249,6 +268,9 @@ export interface FloorRule {
   drift?: boolean;
 }
 
+/** The lowest whole price that beats a crack worth `crack`. */
+export const aboveCrack = (crack: number) => Math.floor(crack) + 1;
+
 export function plan(order: MyOrder, book: BookOrder[], me: Me, rule: FloorRule): Plan {
   const comp = competitor(order, book, me, rule.defaultSubtype ?? null, !!rule.drift);
   // A market value that isn't a number (NaN, infinite) is no value: with it, no floor below would hold.
@@ -256,9 +278,27 @@ export function plan(order: MyOrder, book: BookOrder[], me: Me, rule: FloorRule)
   const value = known(rule.capByAsks ? marketValue(known(rule.reference), comp) : rule.reference);
   const overRef = known(overAskedReference(value, comp, !!rule.referenceOld, !!rule.capByAsks));
   const marked = (p: Plan): Plan => (rule.referenceOld ? { ...p, referenceOld: true, ...(overRef != null ? { askedValue: overRef } : {}) } : p);
-  // The hard floors (yours, which includes a relic's crack value and a prime's ducats, and the
-  // minimum) stay put; the share of the market value moves with the asks, pass to pass.
-  const hard = Math.max(1, rule.floor ?? 0, rule.min ?? 0);
+  // "Everyone asks too much" goes by the cheapest seller who can trade now, never the bait-proof
+  // target: a cheap seller under twice what it sells for means it isn't over-asked.
+  // An old daily price never sets the price this way (referenceOld): a relic goes by what sellers
+  // on the site ask now, anything else matches the sellers (overAskedReference).
+  const overAsks = comp.price == null ? null : overAsked(rule.drift ? (comp.lowest?.platinum ?? comp.price) : comp.price, overRef);
+  // The hard floors (yours, which includes a prime's ducats, the minimum, and a relic's crack value
+  // while it sells for more) stay put; the share of the market value moves with the asks, pass to pass.
+  const yours = Math.max(1, rule.floor ?? 0, rule.min ?? 0);
+  const worth = known(rule.crack);
+  if (worth != null) {
+    const prices = [overAsks ?? comp.price, overRef].filter((x): x is number => x != null);
+    const sells = prices.length ? Math.max(1, Math.floor(Math.min(...prices))) : null;
+    if (sells == null || sells <= worth) {
+      const lift = order.platinum < yours;
+      return marked({
+        target: lift ? yours : order.platinum, change: lift, reason: lift ? "floor" : "crack", competitor: comp, floor: yours, hard: yours, value,
+        crack: { worth, sells, asked: !!rule.referenceOld || known(rule.reference) == null },
+      });
+    }
+  }
+  const hard = Math.max(yours, worth != null ? aboveCrack(worth) : 0);
   const floor = Math.max(hard, value != null ? Math.ceil(value * rule.minShare) : 0);
   // Nobody in game: the price stays, unless it's under the floor (you raised it since).
   if (comp.price == null) {
@@ -271,13 +311,8 @@ export function plan(order: MyOrder, book: BookOrder[], me: Me, rule: FloorRule)
     target = order.platinum;
   }
   let reason: Plan["reason"] = "match";
-  // "Everyone asks too much" goes by the cheapest seller who can trade now, never the bait-proof
-  // target: a cheap seller under twice what it sells for means it isn't over-asked.
-  // An old daily price never sets the price this way (referenceOld): a relic goes by what sellers
-  // on the site ask now, anything else matches the sellers (overAskedReference).
-  const sells = overAsked(rule.drift ? (comp.lowest?.platinum ?? comp.price) : comp.price, overRef);
-  if (sells != null) {
-    target = sells;
+  if (overAsks != null) {
+    target = overAsks;
     reason = "median";
   }
   if (rule.drift && comp.lowest && order.platinum > 0 && target > order.platinum && comp.lowest.platinum < target) {

@@ -459,16 +459,38 @@ const relicCache = new WeakMap<Model, Map<number, Map<string, RelicRow>>>();
  */
 export function relicCrackFor(m: Model, name: string, subtype: string | null, platPerDucat = 0, squad = 1): number | null {
   if (!/ Relic$/.test(name)) return null;
+  return crackValue(relicRowFor(m, name, platPerDucat), refinementOf(subtype), squad);
+}
+const refinementOf = (subtype: string | null) => (subtype ? subtype.charAt(0).toUpperCase() + subtype.slice(1) : "Intact") as Refinement;
+/** The relic's row (views.ts), by warframe.market's name for it. */
+function relicRowFor(m: Model, name: string, platPerDucat: number): RelicRow | undefined {
   let byRate = relicCache.get(m);
   if (!byRate) relicCache.set(m, (byRate = new Map()));
   let rows = byRate.get(platPerDucat);
   if (!rows) byRate.set(platPerDucat, (rows = new Map(relicRows(m, { includeUnowned: true, platPerDucat }).map((r) => [r.base, r]))));
-  const refinement = (subtype ? subtype.charAt(0).toUpperCase() + subtype.slice(1) : "Intact") as Refinement;
-  return crackValue(rows.get(name.replace(/ Relic$/, "")), refinement, squad);
+  return rows.get(name.replace(/ Relic$/, ""));
 }
-
-/** The lowest whole price that beats a crack worth `crack`. */
-export const aboveCrack = (crack: number | null) => (crack == null ? null : Math.floor(crack) + 1);
+/**
+ * The reward a relic's crack value rests on, when that value is over `sells` only through rewards
+ * whose daily price is what sellers ask, none or too few having sold that day (Model.priceIs): one
+ * such ask can lift it many times over. The one that adds most is named, with its price. Null when
+ * the value is over `sells` without them, or the price file can't tell.
+ */
+export function crackLeansOn(m: Model, name: string, subtype: string | null, sells: number, platPerDucat = 0, squad = 1): { name: string; price: number } | null {
+  const refinement = refinementOf(subtype);
+  const base = name.replace(/ Relic$/, "");
+  const rewards = m.relicGroups.get(base)?.byRefinement[refinement]?.rewards;
+  const at = relicRowFor(m, name, platPerDucat)?.byRefinement[refinement];
+  if (!rewards || !at) return null;
+  // One outcome per reward, in the same order (views.ts, relicRows).
+  const asked = rewards.map((r) => m.priceIs(r.name) === "asked" && (m.price(r.name) ?? 0) > (m.partByName.get(r.name)?.[0]?.ducats ?? 0) * platPerDucat);
+  if (!asked.includes(true)) return null;
+  const without = at.out.map((o, i) => (asked[i] ? { ...o, value: (m.partByName.get(rewards[i].name)?.[0]?.ducats ?? 0) * platPerDucat } : o));
+  if (expectedBest(without, squad) >= sells) return null;
+  const adds = at.out.map((o, i) => (asked[i] ? o.chance * (o.value - without[i].value) : 0));
+  const most = rewards[adds.indexOf(Math.max(...adds))].name;
+  return { name: most, price: m.price(most)! };
+}
 
 export const spareRows = perModel(spareRowsFresh, (index = null, sell = undefined, platPerDucat = 0, squad = 1, drops = undefined, relics = undefined) => `${idOf(index)}|${sell ? JSON.stringify(sell) : "-"}|${platPerDucat}|${squad}|${dropsVersion(drops)}|${relicChoicesKey(relics)}`, (r: SpareRow) => r.key);
 /**

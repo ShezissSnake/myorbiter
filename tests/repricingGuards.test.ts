@@ -174,7 +174,7 @@ const relicModel = () =>
 const RELIC = item("z9", "Lith Z9 Relic", { subtypes: ["intact", "exceptional", "flawless", "radiant"], tags: ["relic"] });
 const OTHER = item("ot", "Example Other Thing");
 
-test("a relic is never repriced under its crack value, alone or in a squad of four; something else isn't held by it", async () => {
+test("a relic that sells for no more than its crack value keeps its price, alone or in a squad of four; something else isn't held by it", async () => {
   const model = relicModel();
   const sent = async (squad: number, timed: boolean, price: number) => {
     mkt.items = [];
@@ -186,10 +186,11 @@ test("a relic is never repriced under its crack value, alone or in a squad of fo
     else await byHand(model, s);
     return Object.fromEntries(m.sent.map((x) => [x.id, x.platinum]));
   };
-  // By hand nothing else holds it: the relic stops just above its 10p crack, the other goes to 5p.
-  assert.deepEqual(await sent(1, false, 40), { r: 11, o: 5 });
-  // Cracked in a squad of four, a crack is worth 34.4p: the relic stays above that.
-  assert.deepEqual(await sent(4, false, 40), { r: 35, o: 5 });
-  // On the timer, from 14p (70% of it is 10p): the crack, not the 70% line, is where it stops.
-  assert.deepEqual(await sent(1, true, 14), { r: 11, o: 10 });
+  // By hand nothing else holds it: the relic, worth 10p opened and sold at 5p, stays; the other goes to 5p.
+  assert.deepEqual(await sent(1, false, 40), { o: 5 });
+  // Cracked in a squad of four, a crack is worth 34.4p: the same, under it too.
+  assert.deepEqual(await sent(4, false, 40), { o: 5 });
+  assert.deepEqual(await sent(4, false, 20), { o: 5 });
+  // On the timer, from 14p (70% of it is 10p): the relic stays, the other stops at the 70% line.
+  assert.deepEqual(await sent(1, true, 14), { o: 10 });
 });

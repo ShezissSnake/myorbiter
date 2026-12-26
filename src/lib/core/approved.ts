@@ -43,20 +43,24 @@ const cutWords = AUTO_LEAST_KEPT === 0.5 ? "never more than halves a price" : `n
  * the dead band may leave a listing a little under.
  */
 /**
- * When a relic's crack value isn't a floor: while Sell spares sells relics (its Relics row ticked)
- * and lets relics worth more cracked go too (marketStore's `crackFloor`). A console has no Sell
- * spares, so its words keep the crack value whole, and so does `crackFloor` there, whatever was
- * saved on a PC.
+ * When a relic's crack value holds nothing: while Sell spares sells relics (its Relics row ticked)
+ * and lets relics worth more cracked go too (marketStore's `crackWorth`). A console has no Sell
+ * spares, so its words leave this out, and `crackWorth` counts there, whatever was saved on a PC.
  */
 export const CRACK_FLOOR_UNLESS = "unless Sell spares sells relics worth more cracked too";
-const RELIC_CRACK_FLOOR = `a relic's crack value ${CRACK_FLOOR_UNLESS}`;
-const limits = (how: string, crack: string) =>
+/**
+ * A relic's crack value among the floors a listing is lifted to, for Settings and Orders: one only
+ * while the relic sells for more (core/market.ts › plan); otherwise its price is left alone.
+ */
+export const crackFloorWords = (console: boolean) => `a relic's crack value (if it sells for more${console ? "" : `, and ${CRACK_FLOOR_UNLESS}`})`;
+const limits = (how: string, console: boolean) =>
   `On its own it never lowers a price under ${percent(AUTO_FLOOR_SHARE)} of the one you last set or approved for that listing in MyOrbiter (${how}; a price changed on warframe.market's website doesn't move it): it stops there and says so, and that mark never holds back a raise. ` +
   "The approval belongs to the listing: once it is sold out, removed or made again, it ends, and a new listing starts from its own price, whoever made it, unless an earlier version saved one for that item, which holds every listing of it until you price one again (a price you type or reprice on one listing leaves the others already up at the earlier one, and if that listing ends first, the earlier one holds the next listing too). " +
-  `It ${cutWords} (that waits for you to press Reprice), never goes under a listing's own floor (the one in its row, ${crack}, a prime part's ducats) or your minimum price, and raises a listing that sits under one of them to at least that at once`;
-export const AUTO_LIMITS = limits("listing it, typing it, pressing Reprice, or a Sell spares line that changes it", RELIC_CRACK_FLOOR);
+  `It ${cutWords} (that waits for you to press Reprice), never goes under a listing's own floor (the one in its row, a relic's crack value if it sells for more, a prime part's ducats) or your minimum price, and raises a listing that sits under one of them to at least that at once. ` +
+  `A relic that sells for no more than it is worth opened keeps its price${console ? "" : ` (neither holds while Sell spares sells relics worth more cracked too)`}`;
+export const AUTO_LIMITS = limits("listing it, typing it, pressing Reprice, or a Sell spares line that changes it", false);
 /** The same for a console, where there is no Sell spares. */
-export const AUTO_LIMITS_CONSOLE = limits("listing it, typing it or pressing Reprice", "a relic's crack value");
+export const AUTO_LIMITS_CONSOLE = limits("listing it, typing it or pressing Reprice", true);
 
 /** The least an unattended pass may set: 70% of `approved`, rounded up to a whole platinum. */
 export const autoFloor = (approved: number) => Math.ceil(approved * AUTO_FLOOR_SHARE - 1e-9);

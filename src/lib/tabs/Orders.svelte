@@ -14,7 +14,7 @@
   import { onDestroy, untrack } from "svelte";
   import type { Model } from "../core/model";
   import { MAX_SAVED_PRICE, settingsNotRead, whenStaying, windowGoing, type AdviceSettings, type Sale, type MarketSettings, type OrderSortKey } from "../backend";
-  import { heldFor, holdings, isPaused, listingKey, overListed, floorTyped, typedFloor, withOwnFloor, wtsLines, type MarketItem, type MyOrder, type Plan } from "../core/market";
+  import { aboveCrack, heldFor, holdings, isPaused, listingKey, overListed, floorTyped, typedFloor, withOwnFloor, wtsLines, type MarketItem, type MyOrder, type Plan } from "../core/market";
   import { heldPricesWords, LISTING_LIMIT, minimumForItem, orderLimit, unreadAuctionWords, unreadListingWords, unreadRepriceWords } from "../core/bulk";
   import { KEEP_UNCHECKED_WARNING, keepUnchecked, offersMore, raiseLine } from "../core/listGuard";
   import { holdWords, usedOf, usedTag, usedWhy } from "../core/usedCopy";
@@ -28,7 +28,7 @@
   import { EVERY_CHOICES, everyWords, nextCheckShown, nextCheckWhy, whenWords } from "../core/schedule";
   import { arcaneRows, saveForSets, spareOf } from "../core/views";
   import { drops } from "../drops.svelte";
-  import { aboveCrack, relicCrackFor } from "../core/spares";
+  import { crackAdvice, crackFigures, leansWords } from "../core/crackWords";
   import { mkt } from "../marketStore.svelte";
   import { hiddenUnderNow, hideLabel, hidePriceTyped, leftWords, showBackLabel, underPrice } from "../core/hideUnder";
   import HelpMark from "../ui/HelpMark.svelte";
@@ -577,7 +577,7 @@
       if (r.error) throw failed("Failed", r.error, checkPrices);
       if (r.stopped) throw failed("Stopped", "warframe.market stopped answering part way through: try again in a minute", checkPrices);
       if (r.failed) throw failed(`${r.failed} unread`, `${plural(r.failed, "order book")} couldn't be read${r.off ? `; ${r.off} to reprice among the rest` : ""}. Check again in a minute.`, checkPrices);
-      return r.off ? `${r.off} to reprice` : "All match";
+      return r.off ? `${r.off} to reprice` : r.opened ? "None to change" : "All match";
     });
   }
   // At a start whose saved settings couldn't be read, Reprice asks first: the lowest prices and the
@@ -608,7 +608,7 @@
       if (r.unread) throw failed("Nothing sent", unreadRepriceWords(settingsNotRead() ?? "unreadable"), pressReprice);
       if (r.error) throw failed("Failed", r.error, pressReprice);
       if (r.failed) throw failed(`${r.failed} failed`, `${plural(r.failed, "listing")} couldn't be repriced${r.changed ? `; ${r.changed} ${r.changed === 1 ? "was" : "were"}` : ""}. The Activity log below says why.`, pressReprice);
-      return r.changed ? `${r.changed} repriced` : "All match";
+      return r.changed ? `${r.changed} repriced` : r.opened ? "None to change" : "All match";
     });
   }
   const passCount = $derived(mkt.passProgress ? `${mkt.passProgress.done}/${mkt.passProgress.total}` : "");
@@ -708,7 +708,6 @@
   /** A quantity over what you hold can't be delivered: refused, as the List form refuses it. */
   /** Whether what the listing really goes for comes from sales (a relic's), not the daily price (dailyPrice.ts). */
   const fromSales = (it: Pick<MarketItem, "tags"> | null | undefined) => !!it?.tags?.includes("relic");
-  /** A relic held up by what a crack of it is worth: what that crack is worth. */
   /** The listing's minimum price (Sell spares), when it's what holds the price up: no other floor is as high. */
   function minimumHeld(o: MyOrder, p: Plan): number | null {
     if (p.reason !== "floor") return null;
@@ -716,13 +715,23 @@
     const min = it ? minimumForItem(settings, model, it) : settings.minPrice;
     return p.floor === min && p.hard === min ? min : null;
   }
+  /** How many share a crack, as set on Relics: 1 solo, 4 in a radshare. */
+  const squad = () => mkt.advice?.squad ?? 1;
+  const inRadshare = () => (squad() > 1 ? " in a radshare" : "");
+  /** The relic's crack value, when it is the floor that holds the price up: it sells for more than that then (core/market.ts › plan). */
   function crackHeld(o: MyOrder, p: Plan): number | null {
-    if (p.reason !== "floor") return null;
+    if (p.reason !== "floor" || p.crack) return null;
     const it = mkt.item(o.itemId);
-    // No crack floor while Sell spares lets relics worth more cracked go too, on a PC (marketStore, crackFloor).
-    if (!it?.tags?.includes("relic") || mkt.relicChoices().crackToo) return null;
-    const crack = relicCrackFor(model, it.name, o.subtype ?? it.subtypes?.[0] ?? null, mkt.advice?.platPerDucat ?? 0, mkt.advice?.squad ?? 1);
+    const crack = it ? mkt.crackWorth(model, it.name, o.subtype ?? it.subtypes?.[0] ?? null) : null;
     return crack != null && aboveCrack(crack) === p.floor ? crack : null;
+  }
+  /**
+   * A relic worth no less opened than it sells for, to say so under its row: not for one none is
+   * held of (nothing to open), nor, while what it sells for isn't known, for one listed above its crack value.
+   */
+  function betterOpened(o: MyOrder, p: Plan | null | undefined, have: number | null) {
+    const c = p?.crack;
+    return c && have !== 0 && (c.sells != null || o.platinum <= c.worth) ? c : null;
   }
 
   function overHeld(o: MyOrder): string | null {
@@ -1544,7 +1553,7 @@
                 <span class="comp"><P v={p.competitor.price} /> <span class="dim small"><span class="who" title={p.competitor.cheapest?.name ?? undefined}>{p.competitor.cheapest?.name}</span>&nbsp;· <span class="nowrap" title="Sellers online or in game, one order each">{p.competitor.sellers} online</span>{#if p.competitor.lowest && p.competitor.lowest.platinum !== p.competitor.price}<span class="nowrap" title="{p.competitor.lowest.name ?? 'One seller'} asks {p.competitor.lowest.platinum}p, the cheapest. The cheapest alone isn't followed down, the second-cheapest is, so one listing (bait or a mistake) can't pull your price down; a raise stops at this price. Buy it if it's a deal."> · cheapest {p.competitor.lowest.platinum}p</span>{/if}</span></span>
                 {@const goes = goesFor(p, usual)}
                 {@const asks = followedAsks(p, usual)}
-                {#if goes != null}<div class="register goes" title={fromSales(it) ? `Every seller online or in game asks more than twice what it really goes for: what it sold for lately, or what sellers on the site ask if that's lower (${p.competitor.askLevel ?? "–"}p, in game or not). Priced at that, so it sells.` : `Every seller online or in game asks more than twice its daily price. ${DAILY_PRICE}. Priced at that, so it sells.`}>{fromSales(it) ? "goes for" : "daily price"} ~{goes}p</div>
+                {#if goes != null}<div class="register goes" title={fromSales(it) ? `Every seller online or in game asks more than twice what it really goes for: what it sold for lately, or what sellers on the site ask if that's lower (${p.competitor.askLevel ?? "–"}p, in game or not).${p.crack ? "" : " Priced at that, so it sells."}` : `Every seller online or in game asks more than twice its daily price. ${DAILY_PRICE}. Priced at that, so it sells.`}>{fromSales(it) ? "goes for" : "daily price"} ~{goes}p</div>
                 {:else if asks != null}<div class="register goes" title="{asksWhy(p, asks)}. That is only what is asked, not a price it sold at">sellers ask ~{asks}p</div>
                 {/if}
               {:else if p}<span class="dim small" title="The market price needs two sellers online or in game">{p.competitor.sellers ? "One seller online" : "Nobody online"}</span>
@@ -1565,10 +1574,10 @@
               {/if}
             </td>
             <td class="right fade willset">
-              {#if p?.change && !paused && shown}<span class="target" class:down={p.target < o.platinum} class:up={p.target > o.platinum}><span class="dim">{o.platinum} →</span> <P v={p.target} /> <span class="delta">{p.target > o.platinum ? "+" : "−"}{Math.abs(p.target - o.platinum)}</span>{#if p.reason === "floor" && crackHeld(o, p) != null}<!-- svelte-ignore a11y_no_noninteractive_tabindex --><span class="tag ok" tabindex="0" title="Worth more cracked: a crack of it is worth about {crackHeld(o, p)}p, so it isn't listed under {p.floor}p. Take it down to crack it instead.">crack</span>{:else if p.reason === "floor" && p.competitor.price != null && p.target > p.competitor.price}<!-- svelte-ignore a11y_no_noninteractive_tabindex --><span class="tag alert" tabindex="0" title={minimumHeld(o, p) != null ? `Your ${p.floor}p minimum (Sell spares) is over the market price (${p.competitor.price}p): at this price it's unlikely to sell. Lower the minimum on Sell spares, or take it down.` : `Your floor (${p.floor}p) is over the market price (${p.competitor.price}p): at this price it's unlikely to sell. Lower this listing's floor, or take it down.`}>over market</span>{:else if p.reason === "floor"}<!-- svelte-ignore a11y_no_noninteractive_tabindex --><span class="tag ok" tabindex="0" title={minimumHeld(o, p) != null ? `Held up by your ${p.floor}p minimum (Sell spares)` : "Held up by the floor"}>{minimumHeld(o, p) != null ? "minimum" : "floor"}</span>{:else if p.reason === "median" && followedAsks(p, usual) != null}<span class="tag" title="{asksWhy(p, followedAsks(p, usual)!)}">sellers ask</span>{:else if p.reason === "median"}<span class="tag" title="Every seller online or in game asks more than twice {fromSales(it) ? 'what it really goes for' : 'its daily price'} ({p.competitor.lowest?.platinum ?? p.competitor.price}p and up): priced at that instead">{fromSales(it) ? "sells for" : "daily price"}</span>{/if}</span>
+              {#if p?.change && !paused && shown}<span class="target" class:down={p.target < o.platinum} class:up={p.target > o.platinum}><span class="dim">{o.platinum} →</span> <P v={p.target} /> <span class="delta">{p.target > o.platinum ? "+" : "−"}{Math.abs(p.target - o.platinum)}</span>{#if p.reason === "floor" && crackHeld(o, p) != null}<!-- svelte-ignore a11y_no_noninteractive_tabindex --><span class="tag ok" tabindex="0" title="A crack of it is worth about {crackHeld(o, p)}p{inRadshare()}, and the relic sells for more: its price isn't set under {p.floor}p">crack</span>{:else if p.reason === "floor" && p.competitor.price != null && p.target > p.competitor.price}<!-- svelte-ignore a11y_no_noninteractive_tabindex --><span class="tag alert" tabindex="0" title={minimumHeld(o, p) != null ? `Your ${p.floor}p minimum (Sell spares) is over the market price (${p.competitor.price}p): at this price it's unlikely to sell. Lower the minimum on Sell spares, or take it down.` : `Your floor (${p.floor}p) is over the market price (${p.competitor.price}p): at this price it's unlikely to sell. Lower this listing's floor, or take it down.`}>over market</span>{:else if p.reason === "floor"}<!-- svelte-ignore a11y_no_noninteractive_tabindex --><span class="tag ok" tabindex="0" title={minimumHeld(o, p) != null ? `Held up by your ${p.floor}p minimum (Sell spares)` : "Held up by the floor"}>{minimumHeld(o, p) != null ? "minimum" : "floor"}</span>{:else if p.reason === "median" && followedAsks(p, usual) != null}<span class="tag" title="{asksWhy(p, followedAsks(p, usual)!)}">sellers ask</span>{:else if p.reason === "median"}<span class="tag" title="Every seller online or in game asks more than twice {fromSales(it) ? 'what it really goes for' : 'its daily price'} ({p.competitor.lowest?.platinum ?? p.competitor.price}p and up): priced at that instead">{fromSales(it) ? "sells for" : "daily price"}</span>{/if}</span>
               {:else if !shown}<span class="register" title="Hidden listings aren't repriced">hidden</span>
               {:else if paused}<span class="register" title="Its Reprice switch is off: neither Reprice nor Apply automatically changes this price">left alone</span>
-              {:else if p && goesFor(p, usual) != null}<span class="register ok" title="At {fromSales(it) ? 'what it really goes for' : 'its daily price'}: sellers online or in game ask {p.competitor.lowest?.platinum ?? p.competitor.price}p and up">at its value</span>
+              {:else if p && p.reason !== "crack" && goesFor(p, usual) != null}<span class="register ok" title="At {fromSales(it) ? 'what it really goes for' : 'its daily price'}: sellers online or in game ask {p.competitor.lowest?.platinum ?? p.competitor.price}p and up">at its value</span>
               {:else if p}{@const u = unchangedWhy(p, o.platinum, followedAsks(p, usual))}<span class="register" class:ok={u.known} title={u.title}>{u.word}</span>{/if}
             </td>
             <td class="right floorcol"><input type="number" min="1" max={MAX_SAVED_PRICE} style:width="4.8rem" placeholder={p ? `auto ${p.floor}` : "auto"} aria-label="Floor: {nm}" aria-invalid={floorRefused[o.id] ? "true" : undefined} title="Your own floor for this listing, up to {MAX_SAVED_PRICE.toLocaleString("en")}p; empty uses the automatic one" value={floorOf(o) ?? ""} onfocus={() => floorRefusalGone(o.id)} onchange={(e) => setFloor(o, e.currentTarget)} />{#if floorRefused[o.id]}<p class="floorerr small" role="status">Not saved: a floor goes up to {MAX_SAVED_PRICE.toLocaleString("en")}p</p>{/if}</td>
@@ -1607,6 +1616,17 @@
               </span>
             </td>
           </tr>
+          {#if shown && !paused && betterOpened(o, p, have)}
+            {@const c = betterOpened(o, p, have)!}
+            {@const leans = mkt.crackLeans(model, o, { crack: c })}
+            <!-- A relic that sells for no more than a crack of it is worth: Reprice leaves its price, and the choice is the player's. -->
+            <tr class="fixrow opened"><td colspan="10">
+                <div class="fix">
+                  <span class="small q"><b class="held">{crackFigures(c, squad())}</b>: {crackAdvice(true)}.{#if leans}{" "}<span class="dim">{leansWords(leans)}.</span>{/if}</span>
+                  <button class="stamp" disabled={!rowFree(o.id)} onclick={() => (removing = o.id)} title="Take the listing down on warframe.market, to open the relic instead: it asks once more">Take it down</button>
+                </div>
+            </td></tr>
+          {/if}
           {#if askSold?.id === o.id}
             {@const ask = askSold}
             <!-- A trade from the game lowered this listing minutes ago, or logged a sale of it it couldn't mark: the click may be that same sale. -->

@@ -2,7 +2,7 @@
 // Orders' floor field, Sell spares and the listing form. A floor saved on a relic listing that had
 // no variant (warframe.market can leave an intact relic's unnamed) is still seen once the listing
 // reads "intact". The listing form's "your floor" is the floor the pass uses, asked of the store,
-// with a relic's crack value and the market value held to the asks. Every market call is replaced.
+// with a relic's crack value while it sells for more, and the market value held to the asks. Every market call is replaced.
 import { test, afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -10,11 +10,12 @@ import { h, mkt, order, seller, settings, timedPass, logText, noPrices } from ".
 import { buildModel, type Model } from "../src/lib/core/model";
 import * as core from "../src/lib/core/market";
 import { listingKey, type MarketItem } from "../src/lib/core/market";
+import { crackFloorWords } from "../src/lib/core/approved";
 import type { Draft } from "../src/lib/marketStore.svelte";
 
 const relic: MarketItem = { id: "r", slug: "axi_a1_relic", gameRef: "/R/AxiA1", name: "Axi A1 Relic", maxRank: null, subtypes: ["intact", "exceptional", "flawless", "radiant"], tags: ["relic"] };
 afterEach(() => {
-  delete (mkt as { crackFloor?: unknown }).crackFloor;
+  delete (mkt as { crackWorth?: unknown }).crackWorth;
 });
 
 const empty = buildModel({ observed_at: 1, inventory: [], catalog: [], relics: [], prices: { prices: {}, max_rank_prices: {} } } as unknown as Parameters<typeof buildModel>[0]);
@@ -163,28 +164,30 @@ test("45p typed here on a relic row with no refinement, then 60p typed for it on
   assert.deepEqual(h.sent, [["u", 45]], logText());
 });
 
-/** A relic whose daily price is 20p and which sellers ask 25p for; a crack of it is worth 31p to the player. */
-function relicSetup(): { m: Model; d: Draft } {
+/** A relic whose daily price is 20p and which sellers ask 25p for; a crack of it is worth `crack` to the player. */
+function relicSetup(crack: number): { m: Model; d: Draft } {
   h.it = relic;
   mkt.items = [relic];
   mkt.books = { [relic.slug]: { at: Date.now(), orders: [seller(25, "intact"), seller(25, "intact"), seller(26, "intact")] } };
-  mkt.crackFloor = () => 31;
+  mkt.crackWorth = () => crack;
   const m = { ...noPrices, relicPrice: () => 20 } as unknown as Model;
   const d: Draft = { itemId: "r", name: relic.name, slug: relic.slug, platinum: 20, quantity: 1, rank: null, subtype: "intact", maxRank: null, subtypes: relic.subtypes, available: 1, priced: true, inGame: 3, ladder: [], addToExisting: true, held: [], asked: { rank: null, subtype: "intact", available: 1 } };
   return { m, d };
 }
 
 test("the listing form's floor is the plan's: a relic whose crack value is above the median's share", () => {
-  const { m, d } = relicSetup();
+  const { m, d } = relicSetup(15.4);
   const s = settings({}, { minShare: 0.5 });
   const plan = mkt.planFor(m, s, order(20, "", { itemId: "r", subtype: "intact" }));
-  assert.equal(plan?.floor, 31);
+  assert.equal(plan?.floor, 16);
   assert.equal(mkt.formFloor(m, s, d), plan?.floor);
+  // Worth more opened than the 20p it sells for: the crack value is no floor, here or there.
+  mkt.crackWorth = () => 30;
+  assert.deepEqual([mkt.planFor(m, s, order(20, "", { itemId: "r", subtype: "intact" }))?.floor, mkt.formFloor(m, s, d)], [3, 3], "the relic minimum");
 });
 
 test("the listing form's floor is the plan's for an existing listing with its own floor, and with a share of the market over the crack", () => {
-  const { m, d } = relicSetup();
-  mkt.crackFloor = () => 5;
+  const { m, d } = relicSetup(4);
   // Sellers ask 15p: the market value is held to that, under the 20p daily price.
   mkt.books = { [relic.slug]: { at: Date.now(), orders: [seller(15, "intact"), seller(15, "intact"), seller(16, "intact")] } };
   mkt.orders = [order(40, "x", { itemId: "r", subtype: null })];
@@ -208,10 +211,10 @@ test("the listing form, Orders and Settings say how a price under the floor is l
   // Orders' line, in core/automation.ts (the setup shows it too).
   const orders = readFileSync("src/lib/core/automation.ts", "utf8");
   assert.match(readFileSync("src/lib/tabs/Orders.svelte", "utf8"), /\{autoApplyShort\(console\)\}/);
-  // A relic's crack value is no floor while Sell spares sells relics worth more cracked too: said
-  // beside it, except on a console, which has no Sell spares.
-  const unless = "\\{console \\? \"\" : ` \\(\\$\\{CRACK_FLOOR_UNLESS\\}\\)`\\}";
-  assert.match(orders, new RegExp(`its own floor \\(in its row\\), a relic's crack value\\$${unless}, a Prime part's or set's ducats, or Never under is lifted to at least that at once, waiting for neither limit`));
+  // A relic's crack value is one only if the relic sells for more, and not while Sell spares sells
+  // relics worth more cracked too: said beside it, the latter except on a console, which has no Sell spares.
+  assert.deepEqual([crackFloorWords(true), crackFloorWords(false)], ["a relic's crack value (if it sells for more)", "a relic's crack value (if it sells for more, and unless Sell spares sells relics worth more cracked too)"]);
+  assert.match(orders, new RegExp(`its own floor \\(in its row\\), \\$\\{crackFloorWords\\(console\\)\\}, a Prime part's or set's ducats, or Never under is lifted to at least that at once, waiting for neither limit`));
   const sheet = readFileSync("src/lib/SettingsSheet.svelte", "utf8");
-  assert.match(sheet, new RegExp(`under its own floor, a relic's crack value${unless.replace("console", "onConsole")}, a Prime part's or set's ducats, or your minimum: it is lifted to at least that at once`));
+  assert.match(sheet, new RegExp(`under its own floor, \\{crackFloorWords\\(onConsole\\)\\}, a Prime part's or set's ducats, or your minimum: it is lifted to at least that at once`));
 });
