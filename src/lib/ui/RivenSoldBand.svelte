@@ -5,7 +5,7 @@
   // once it is closed, wherever, or put away, it isn't shown again.
   import { logLine } from "../backend";
   import { rivens } from "../rivenStore.svelte";
-  import { rivenSoldShown, setRivenSold, stillToClose, type RivenSold } from "../core/rivenSold";
+  import { rankInDoubt, rivenSoldShown, setRivenSold, stillToClose, type RivenSold } from "../core/rivenSold";
   import type { MyAuction } from "../core/rivens";
   import ProgressButton from "./ProgressButton.svelte";
   import { errorText } from "../core/errorText";
@@ -18,6 +18,8 @@
   let busy = $state<string | null>(null);
   let errors = $state<Record<string, string>>({});
   const idOf = (r: RivenSold) => `${r.trade}|${r.riven}`;
+  /** The one auction that fits may be another riven's: its rank is shown, and the player told to check first. */
+  const inDoubt = (r: RivenSold, auctions: MyAuction[]) => auctions.length === 1 && rankInDoubt(auctions[0], r.rank);
   const price = (a: MyAuction) => (a.buyout != null ? `${a.buyout}p` : a.topBid != null ? `top bid ${a.topBid}p` : "no buyout");
 
   /** The one click: closes the auction only if a read made now still has it open and fitting the riven sold (its rank aside: the player chose). */
@@ -49,14 +51,16 @@
 {#if shown.length}
   <ul class="sold" aria-label="Rivens sold in game, still up on warframe.market">
     {#each shown as { sold: r, auctions } (idOf(r))}
+      {@const doubt = inDoubt(r, auctions)}
       <li>
         <p>
-          <b>{r.riven}</b>{r.rank != null && r.rank > 0 ? ` (rank ${r.rank})` : ""}: sold in game{r.partner ? ` to ${r.partner}` : ""}, {auctions.length > 1 ? `${auctions.length} of your auctions fit it` : `its auction is still up (${price(auctions[0])})`}.
+          <b>{r.riven}</b>{r.rank != null && (r.rank > 0 || doubt) ? ` (rank ${r.rank})` : doubt ? " (rank not logged)" : ""}: sold in game{r.partner ? ` to ${r.partner}` : ""}, {auctions.length > 1 ? `${auctions.length} of your auctions fit it` : doubt ? `an auction of that name is still up (${price(auctions[0])}, ${auctions[0].rank == null ? "rank not given" : `rank ${auctions[0].rank}`})` : `its auction is still up (${price(auctions[0])})`}.
           <span class="dim small">{r.state === "failed" ? `Closing it failed: ${r.why ?? "no answer"}.` : `Not closed by MyOrbiter: ${r.why ?? "it wasn't sure"}.`}</span>
+          {#if doubt}Check first which riven it is for.{/if}
         </p>
         <span class="acts">
           {#if auctions.length === 1}
-            <ProgressButton tone="danger" label="Close auction" working="Closing…" state={busy === idOf(r) ? "working" : "idle"} disabled={!rivens.meta || (busy != null && busy !== idOf(r))} title="Close this auction on warframe.market (it stays among your profile's closed auctions). Your auctions are read first; nothing is sent if it's gone or no longer this riven." onclick={() => closeIt(r, auctions[0])} />
+            <ProgressButton tone="danger" label="Close auction" working="Closing…" state={busy === idOf(r) ? "working" : "idle"} disabled={!rivens.meta || (busy != null && busy !== idOf(r))} title={`Close this auction on warframe.market (it stays among your profile's closed auctions). Your auctions are read first; nothing is sent if it's gone or no longer ${doubt ? "a riven of this name. Its rank isn't checked" : "this riven"}.`} onclick={() => closeIt(r, auctions[0])} />
           {:else}
             <span class="dim small">Take down the right one {where}.</span>
           {/if}
