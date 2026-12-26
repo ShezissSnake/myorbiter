@@ -5,7 +5,7 @@
 
 import { SYNC_READS_NOW } from "./fullModeOff";
 import { BAND_WORDS, DRIFT, DRIFT_RULES, GREY_AREA, every } from "./drift";
-import { AUTO_LIMITS, AUTO_LIMITS_CONSOLE, CRACK_FLOOR_UNLESS } from "./approved";
+import { AUTO_LIMITS, AUTO_LIMITS_CONSOLE, crackFloorWords } from "./approved";
 import { everyWords } from "./schedule";
 
 /** `autoCheck` (Check automatically): reads on a timer, sends nothing. Orders' and the setup's line. */
@@ -18,7 +18,7 @@ export const autoCheckShort = (everyMin: number) =>
 
 /** Apply automatically's line under its switch, on Orders and in the setup. */
 export const autoApplyShort = (console: boolean) =>
-  `Off unless you turn it on. It sends new prices on that timer without asking, only past a drift of ${BAND_WORDS}, at most once ${every(DRIFT.cooldownMs)} and ${DRIFT.perDay} times a day per listing; a listing under its own floor (in its row), a relic's crack value${console ? "" : ` (${CRACK_FLOOR_UNLESS})`}, a Prime part's or set's ducats, or Never under is lifted to at least that at once, waiting for neither limit.`;
+  `Off unless you turn it on. It sends new prices on that timer without asking, only past a drift of ${BAND_WORDS}, at most once ${every(DRIFT.cooldownMs)} and ${DRIFT.perDay} times a day per listing; a listing under its own floor (in its row), ${crackFloorWords(console)}, a Prime part's or set's ducats, or Never under is lifted to at least that at once, waiting for neither limit.`;
 
 /** Hide last copies' line under its switch, on Orders and in the setup. */
 export const lastCopyShort = (minutes: number) =>

@@ -1,7 +1,7 @@
 // Sell spares, which relics may go: relics worth more cracked too, and three groups (the newest
 // Prime release, vaulted relics, relics that drop a part still needed), each "sell these too".
 // Each choice is followed by what the plan starts from (spareRows, sellTargets), what it then does
-// (bulkPlan), the last check before a listing (listGuard) and the repricer's crack floor, and the
+// (bulkPlan), the last check before a listing (listGuard) and the crack value the repricer goes by, and the
 // usual choices are held to the plan as it was before the choices existed.
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -347,16 +347,16 @@ test("the store's relic choices: the saved ones only while Settings and the mark
   const at = (set: "pc" | "xbox" | null, read: "pc" | "xbox") => {
     mkt.rules = set ? { ...settings({}), platform: set, spares: saved } : null;
     mkt.platform = read;
-    return [mkt.relicChoices().crackToo, mkt.crackFloor(m, "Lith K1 Relic", "intact")];
+    return [mkt.relicChoices().crackToo, mkt.crackWorth(m, "Lith K1 Relic", "intact")];
   };
   try {
     assert.deepEqual(at("pc", "pc"), [true, null]);
     // A switch from a console to a PC: Settings says PC at once, the market read is still the console's.
-    assert.deepEqual(at("pc", "xbox"), [false, 7]);
+    assert.deepEqual(at("pc", "xbox"), [false, 6]);
     // The other way: Settings says the console at once.
-    assert.deepEqual(at("xbox", "pc"), [false, 7]);
+    assert.deepEqual(at("xbox", "pc"), [false, 6]);
     // Settings not in yet.
-    assert.deepEqual(at(null, "pc"), [false, 7]);
+    assert.deepEqual(at(null, "pc"), [false, 6]);
     // The last check reads the same: in the switch's moment, Lith K1 at 3p (worth more cracked) is refused.
     mkt.rules = { ...settings({}), platform: "pc", spares: saved };
     mkt.platform = "xbox";
@@ -401,43 +401,42 @@ test("the Relics row's summary: unchanged for the usual choices, each other choi
   assert.equal(summaryOf("relics", rules((x) => ((x.crackToo = true), (x.vaulted = false), (x.newest = false), (x.needed = true), (x.keep = 1)))), "Even when a crack is worth more · the newest release and vaulted ones kept · ones for parts you need too · keep 1 of each");
 });
 
-test("the repricer's crack floor: none while relics worth more cracked may go, or they'd never sell", async () => {
+test("the crack value the repricer goes by: none while relics worth more cracked may go, or they'd never sell", async () => {
   const { mkt } = await import("./support/pass");
   const { defaultMarketSettings } = await import("../src/lib/backend");
   const m = world();
   const before = { rules: mkt.rules, advice: mkt.advice };
   mkt.advice = advice;
   mkt.rules = { ...defaultMarketSettings(), spares: rules() };
-  assert.equal(mkt.crackFloor(m, "Lith K1 Relic", "intact"), 7, "just above the 6p crack");
+  assert.equal(mkt.crackWorth(m, "Lith K1 Relic", "intact"), 6, "a crack of it");
   mkt.rules = { ...defaultMarketSettings(), spares: rules((x) => (x.crackToo = true)) };
-  assert.equal(mkt.crackFloor(m, "Lith K1 Relic", "intact"), null);
+  assert.equal(mkt.crackWorth(m, "Lith K1 Relic", "intact"), null);
   // The Relics row unticked: its greyed-out switch changes nothing.
   mkt.rules = { ...defaultMarketSettings(), spares: rules((x) => ((x.crackToo = true), (x.on = false))) };
-  assert.equal(mkt.crackFloor(m, "Lith K1 Relic", "intact"), 7);
+  assert.equal(mkt.crackWorth(m, "Lith K1 Relic", "intact"), 6);
   // Saved on a PC with the row ticked and the switch on, then the platform a console: there is no
-  // Sell spares there, so the crack value is a floor again, as the console's words say; Orders'
+  // Sell spares there, so the crack value counts again, as the console's words say; Orders'
   // crack tag reads the same choices. Back on a PC, the switch decides again.
   const saved = rules(allOther);
-  for (const [platform, floor] of [["xbox", 7], ["ps4", 7], ["switch", 7], ["mobile", 7], ["pc", null]] as const) {
+  for (const [platform, floor] of [["xbox", 6], ["ps4", 6], ["switch", 6], ["mobile", 6], ["pc", null]] as const) {
     mkt.rules = { ...defaultMarketSettings(), platform, spares: saved };
-    assert.equal(mkt.crackFloor(m, "Lith K1 Relic", "intact"), floor, platform);
+    assert.equal(mkt.crackWorth(m, "Lith K1 Relic", "intact"), floor, platform);
     assert.deepEqual(mkt.relicChoices(), platform === "pc" ? relicChoicesOf(saved.relics) : defaultRelicChoices(), platform);
   }
   Object.assign(mkt, before);
   const orders = readFileSync(new URL("../src/lib/tabs/Orders.svelte", import.meta.url), "utf8");
-  assert.match(orders, /function crackHeld[\s\S]{0,400}mkt\.relicChoices\(\)\.crackToo/);
+  assert.match(orders, /function crackHeld[\s\S]{0,400}mkt\.crackWorth\(/);
   assert.doesNotMatch(orders, /spares\??\.relics\??\.crackToo/);
 });
 
 test("an automatic repricing pass goes under a relic's crack value on a PC with the switch on, and not on a console", async () => {
   const { h, mkt, order, settings, timedPass, logText } = pass;
-  // Rhino Prime Systems at 1500p: a crack of Lith K1 is worth 30p, its floor 31p.
+  // Rhino Prime Systems at 1500p: a crack of Lith K1 is worth 30p.
   const m = world({ systemsPrice: 1500 });
   const k1 = item("Lith K1 Relic");
   mkt.advice = advice;
   mkt.rules = { ...settings({}), platform: "xbox", spares: rules(allOther) };
-  const floor = mkt.crackFloor(m, k1.name, "intact")!;
-  assert.equal(floor, 31);
+  assert.equal(mkt.crackWorth(m, k1.name, "intact"), 30);
   // Listed and approved at 40p (on its own the pass may go to 28p); sellers ask 10p.
   const run = async (platform: "pc" | "xbox") => {
     h.it = k1;
@@ -453,7 +452,7 @@ test("an automatic repricing pass goes under a relic's crack value on a PC with 
   const pc = await run("pc");
   assert.ok(pc.length === 1 && pc[0] < 30, `PC: ${pc} ${logText()}`);
   const onConsole = await run("xbox");
-  assert.ok(onConsole.length === 1 && onConsole[0] >= floor, `console: ${onConsole} ${logText()}`);
+  assert.deepEqual(onConsole, [], `console: worth more opened, so its price stays: ${logText()}`);
 });
 
 test("relics worth more cracked too: the relic minimum still holds", () => {

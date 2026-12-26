@@ -1,5 +1,5 @@
 // Automatic repricing changes a listing's price only when it has drifted. Three rules, checked
-// after the floors (yours, the minimum, a relic's crack value, a prime part's ducats, and the 70%
+// after the floors (yours, the minimum, a relic's crack value while it sells for more, a prime part's ducats, and the 70%
 // of the price you last set), so a listing that sits on a floor never changes by itself:
 //
 // - The target ignores bait: the second-lowest price among sellers who are online or in game
@@ -10,7 +10,7 @@
 //   the larger of 2 platinum and 5% of the listing's price.
 // - A cooldown: at most one change per listing an hour, and at most six a day. The changes are
 //   kept in your settings, so a restart doesn't start the count again. A listing under one of its
-//   hard floors (its own floor, a relic's crack value, a prime's ducats, the minimum) skips the
+//   hard floors (its own floor, a relic's crack value if it sells for more, a prime's ducats, the minimum) skips the
 //   dead band and both limits: it is raised to that floor at once, never left broken. Only a raise
 //   warframe.market refused waits an hour before it is tried again.
 //
