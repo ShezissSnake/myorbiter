@@ -1278,8 +1278,10 @@ export interface RelicRow {
   /**
    * Every refinement's rewards and solo crack value: exceptional and flawless have odds of their
    * own. `ev` is null when a prime part among the rewards has no price (see evIntact).
+   * `asked`: the same with each guess at what sellers ask, only when there is one: never shown as the
+   * relic's value, but what decides about selling it (spares.ts › crackToSell).
    */
-  byRefinement: Partial<Record<Refinement, { ev: number | null; out: { chance: number; value: number }[] }>>;
+  byRefinement: Partial<Record<Refinement, { ev: number | null; out: { chance: number; value: number }[]; asked?: { ev: number | null; out: { chance: number; value: number }[] } }>>;
   /** The rewards those values count at their ducats, as their price is only what sellers ask. None when there is no value. */
   guesses: RewardGuess[];
   evDucatsIntact: number;
@@ -1335,7 +1337,7 @@ export const rewardGuesses = (m: Model, rewards: readonly { name: string }[], pl
   rewards.flatMap((rw) => rewardGuess(m, rw.name, platPerDucat) ?? []).sort((a, b) => b.price - a.price);
 
 /**
- * What a reward counts for in what opening a relic is worth, everywhere that is shown or used: as
+ * What a reward counts for in what opening a relic is worth, everywhere that is shown: as
  * rewardPlat, but its ducats alone when the price is only what sellers ask. One silly ask would
  * otherwise lift the whole relic. The price file keeps no earlier price to go by instead.
  */
@@ -1347,9 +1349,9 @@ export const crackPlat = (m: Model, name: string, platPerDucat = 0): number => r
  * rewards has no price yet (a new one, say): its ducats alone could make a valuable relic look
  * cheap. Anything else unpriced is worth 0.
  */
-export function crackAverage(m: Model, rewards: readonly { name: string; chance?: number | null }[], platPerDucat = 0): number | null {
+export function crackAverage(m: Model, rewards: readonly { name: string; chance?: number | null }[], platPerDucat = 0, valueOf = crackPlat): number | null {
   if (rewards.some((rw) => m.price(rw.name) == null && m.partByName.has(rw.name))) return null;
-  return Math.round(sum(rewards.map((rw) => ((rw.chance ?? 0) / 100) * crackPlat(m, rw.name, platPerDucat))) * 10) / 10;
+  return Math.round(sum(rewards.map((rw) => ((rw.chance ?? 0) / 100) * valueOf(m, rw.name, platPerDucat))) * 10) / 10;
 }
 
 export const relicRows = perModel(relicRowsFresh, (opts = {}) => `${opts.includeUnowned ? 1 : 0}|${opts.platPerDucat ?? 0}`, (r: RelicRow) => r.base);
@@ -1389,11 +1391,13 @@ function relicRowsFresh(m: Model, opts: { includeUnowned?: boolean; platPerDucat
         parentMastered: part ? m.isMastered(part.parentUnique) : null,
       };
     });
-    const out = (entry: typeof intact | undefined) =>
-      (entry?.rewards ?? []).map((rw) => ({ chance: (rw.chance ?? 0) / 100, value: crackPlat(m, rw.name, rate) }));
-    const ev = (entry: typeof intact | undefined) => (entry ? crackAverage(m, entry.rewards, rate) : null);
+    const out = (entry: typeof intact | undefined, valueOf = crackPlat) =>
+      (entry?.rewards ?? []).map((rw) => ({ chance: (rw.chance ?? 0) / 100, value: valueOf(m, rw.name, rate) }));
+    const ev = (entry: typeof intact | undefined, valueOf = crackPlat) => (entry ? crackAverage(m, entry.rewards, rate, valueOf) : null);
     const evIntact = ev(intact);
     const evRadiant = ev(radiant);
+    const guesses = evIntact == null ? [] : rewardGuesses(m, intact.rewards, rate);
+    const asked = (entry: typeof intact | undefined) => (guesses.length ? { asked: { ev: ev(entry, rewardPlat), out: out(entry, rewardPlat) } } : {});
     rows.push({
       base: group.base,
       era: group.era,
@@ -1412,8 +1416,8 @@ function relicRowsFresh(m: Model, opts: { includeUnowned?: boolean; platPerDucat
       evGain: evIntact != null && evRadiant != null ? Math.round((evRadiant - evIntact) * 10) / 10 : null,
       outIntact: out(intact),
       outRadiant: out(radiant),
-      byRefinement: Object.fromEntries(REFINEMENTS.filter((f) => group.byRefinement[f]).map((f) => [f, { ev: ev(group.byRefinement[f]), out: out(group.byRefinement[f]) }])),
-      guesses: evIntact == null ? [] : rewardGuesses(m, intact.rewards, rate),
+      byRefinement: Object.fromEntries(REFINEMENTS.filter((f) => group.byRefinement[f]).map((f) => [f, { ev: ev(group.byRefinement[f]), out: out(group.byRefinement[f]), ...asked(group.byRefinement[f]) }])),
+      guesses,
       evDucatsIntact: Math.round(sum(rewards.map((r) => ((r.chance ?? 0) / 100) * (r.ducats ?? 0)))),
     });
   }

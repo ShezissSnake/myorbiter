@@ -28,8 +28,10 @@ import type { Model } from "./core/model";
 import { dealFromOrder, findDeals, watchItem, type Deal, type FeedOrder, type Watch } from "./core/deals";
 import { recentPrice, type PricePoint } from "./core/priceTrend";
 import type { RelicMarket } from "./core/model";
+import { planOnGuess, type CrackGuess, type GuessedPlan } from "./core/crackGuess";
+import { crackDepends } from "./core/crackWords";
 import type { RewardGuess } from "./core/views";
-import { crackLeansOn, relicChoicesIn, relicCrackFor, type RelicChoices } from "./core/spares";
+import { crackLeansOn, relicChoicesIn, relicCrackFor, relicCrackToSell, type RelicChoices } from "./core/spares";
 import { KIND_LABEL, LISTING_LIMIT, aboveDucats, bulkPlan, orderLimit, type BulkContext, cheapByMedian, ducatWorth, heldPricesWords, unreadListingWords, minimumForItem, noDailyPriceYet, noRoomWords, planSignature, resolve, sellTargets, neverTest, toApply, type BulkAction, type Listed, unplacedListing, UNPLACED_PRIME } from "./core/bulk";
 import type { DucatOptions } from "./core/advice";
 import { backoff } from "./core/upkeep";
@@ -905,6 +907,11 @@ class MarketStore {
     if (this.relicChoices().crackToo) return null;
     return relicCrackFor(m, name, subtype, this.advice?.platPerDucat ?? 0, this.advice?.squad ?? 1);
   }
+  /** The guess crackWorth rests on (spares.ts › crackToSell); null when it rests on none. */
+  crackGuess(m: Model, name: string, subtype: string | null): CrackGuess | null {
+    if (this.relicChoices().crackToo) return null;
+    return relicCrackToSell(m, name, subtype, this.advice?.platPerDucat ?? 0, this.advice?.squad ?? 1).guess;
+  }
   /** The rewards a listing's crack value counts at their ducats, their price being a guess (crackLeansOn), for a plan with `crack`. */
   crackLeans(m: Model, o: Pick<MyOrder, "itemId" | "subtype">, p: Pick<Plan, "crack">): RewardGuess[] | null {
     const it = this.item(o.itemId);
@@ -1083,11 +1090,11 @@ class MarketStore {
     };
   }
 
-  planFor(m: Model, s: MarketSettings, o: MyOrder): Plan | null {
+  planFor(m: Model, s: MarketSettings, o: MyOrder): GuessedPlan | null {
     const it = this.item(o.itemId);
     const book = it ? this.books[it.slug]?.orders : undefined;
     if (!it || !book || !this.me) return null;
-    return plan(o, book, this.me, this.floorRule(m, s, o, it));
+    return planOnGuess(o, book, this.me, this.floorRule(m, s, o, it), this.crackGuess(m, it.name, o.subtype ?? it.subtypes?.[0] ?? null));
   }
 
   /**
@@ -1099,7 +1106,7 @@ class MarketStore {
     return this.formPlan(m, s, d)?.floor ?? null;
   }
   /** What repricing would do with the form's listing: formFloor's, and whether the relic is worth more opened (Plan.crack). */
-  formPlan(m: Model, s: MarketSettings, d: Draft): Plan | null {
+  formPlan(m: Model, s: MarketSettings, d: Draft): GuessedPlan | null {
     const o: MyOrder = this.existingFor(d) ?? { id: "", itemId: d.itemId, type: "sell", platinum: d.platinum ?? 0, quantity: d.quantity, rank: d.rank, subtype: d.subtype, visible: true, updatedAt: null };
     return this.planFor(m, s, o);
   }
@@ -1362,12 +1369,13 @@ class MarketStore {
         if (rejected) this.note(`${rejected} change${rejected === 1 ? "" : "s"} refused by warframe.market (above); not tried again by itself within the hour`, "warn");
       }
       // Left as they are, but not at the market price: said, or "matches" would be untrue of them.
-      const leftAlone = this.orders.flatMap((o) => (o.visible && !isPaused(s.paused, o) ? (this.planFor(m, s, o) ?? []) : [])).filter((p) => p.crack && !p.change);
-      const unpriced = leftAlone.filter((p) => p.crack?.sells == null).length;
-      const opened = leftAlone.length - unpriced;
+      const leftAlone = this.orders.flatMap((o) => (o.visible && !isPaused(s.paused, o) ? (this.planFor(m, s, o) ?? []) : [])).filter((p) => (p.crack || p.heldByGuess) && !p.change);
+      const unpriced = leftAlone.filter((p) => p.crack && p.crack.sells == null).length;
+      const guessed = leftAlone.filter((p) => p.heldByGuess || (p.crack?.sells != null && crackDepends(p.crack.guess, p.crack.sells))).length;
+      const opened = leftAlone.length - unpriced - guessed;
       const relics = (n: number, what: string) => `${n} relic listing${n === 1 ? " is" : "s are"} ${what} at ${n === 1 ? "its price" : "their prices"}`;
-      const leftWords = [opened ? relics(opened, "worth no less opened, and kept") : null, unpriced ? `${relics(unpriced, "kept")}: what ${unpriced === 1 ? "it sells" : "they sell"} for isn't known` : null].filter((x) => x != null).join("; ");
-      if (opened) summary.opened = opened;
+      const leftWords = [opened ? relics(opened, "worth no less opened, and kept") : null, guessed ? `${relics(guessed, "kept")}: whether ${guessed === 1 ? "it is" : "they are"} better opened rests on a guess` : null, unpriced ? `${relics(unpriced, "kept")}: what ${unpriced === 1 ? "it sells" : "they sell"} for isn't known` : null].filter((x) => x != null).join("; ");
+      if (opened + guessed) summary.opened = opened + guessed;
       if (unpriced) summary.unpriced = unpriced;
       if (apply && !changed && !failed && !skipped && !deferred && !held && !moved && !unseen && !cooling) this.note(leftWords ? `Prices checked: nothing to change; ${leftWords}` : "Prices checked: everything already matches", "info");
       summary.changed = changed;
@@ -3245,7 +3253,7 @@ export interface PassSummary {
   failed: number;
   /** After a check: listings off the market price (Reprice would change them). */
   off: number;
-  /** Relics left at their price: worth more opened than they sell for (Plan.crack). */
+  /** Relics left at their price: worth more opened than they sell for (Plan.crack), or maybe, by a reward's guessed price. */
   opened?: number;
   /** Relics left at their price because nothing is known of what they sell for (Plan.crack with no `sells`). */
   unpriced?: number;

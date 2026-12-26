@@ -1,22 +1,38 @@
 // What Orders' row and the listing form say of a relic worth more opened than it sells for
 // (core/market.ts › Plan.crack): one text for both, so the two agree.
 
-import type { CrackBeats } from "./market";
+import type { CrackGuess, GuessedCrack } from "./crackGuess";
 import type { RewardGuess } from "./views";
 
 const plat = (v: number) => `${Math.round(v * 10) / 10}p`;
 
-/** "Worth about 150p opened in a radshare, sells for about 20p". `squad`: how many share the crack (1 solo). */
-export function crackFigures(c: CrackBeats, squad: number): string {
+/** Whether a relic is better opened, or only if a guessed reward really sells for what sellers ask. `sells`: what the relic sells for. */
+export const crackDepends = (guess: CrackGuess | null | undefined, sells: number | null): guess is CrackGuess => guess != null && (sells == null || sells > guess.worth);
+
+/** "depends on what Example Prime Barrel really sells for". */
+export function dependsWords({ names }: CrackGuess): string {
+  const which = names.length === 1 ? names[0] : names.length === 2 ? names.join(" and ") : `${names[0]}, ${names[1]} and ${names.length - 2} more`;
+  return `depends on what ${which} really sell${names.length === 1 ? "s" : ""} for`;
+}
+
+/** "about 8p, or 45p at what sellers ask": both values of a crack that rests on a guess. */
+export const bothWorths = (guess: CrackGuess, asked: number) => `about ${plat(guess.worth)}, or ${plat(asked)} at what sellers ask`;
+
+/**
+ * "Worth about 150p opened in a radshare, sells for about 20p". `squad`: how many share the crack
+ * (1 solo). Followed by crackAdvice, so a value resting on a guess ends with what the advice goes by.
+ */
+export function crackFigures(c: GuessedCrack, squad: number): string {
   const sells = c.sells == null ? "what it sells for isn't known" : `${c.asked ? "sellers ask" : "sells for"} about ${plat(c.sells)}`;
-  return `Worth about ${plat(c.worth)} opened${squad > 1 ? " in a radshare" : ""}, ${sells}`;
+  const figures = `Worth about ${plat(c.guess?.worth ?? c.worth)} opened${squad > 1 ? " in a radshare" : ""}, ${sells}`;
+  return crackDepends(c.guess, c.sells) ? `${figures}. Which is better ${dependsWords(c.guess)}. If at what sellers ask, it's worth about ${plat(c.worth)} opened` : figures;
 }
 
 /** What to do about it: `listed` for a listing already up, which can come down. */
 export const crackAdvice = (listed: boolean) => (listed ? "open it, or take it down" : "better opened than listed");
 
 /** "one reward's price is a guess": that a crack value counts rewards at their ducats, as nobody is known to have paid their price. */
-export const guessShort = (g: readonly RewardGuess[]) => (g.length === 1 ? "one reward's price is a guess" : `${g.length} rewards' prices are guesses`);
+export const guessShort = (g: readonly unknown[]) => (g.length === 1 ? "one reward's price is a guess" : `${g.length} rewards' prices are guesses`);
 
 /** The same in full, for a line of its own or a tooltip: which rewards, what sellers ask, and what each counts at instead. */
 export function leansWords(g: readonly RewardGuess[]): string {

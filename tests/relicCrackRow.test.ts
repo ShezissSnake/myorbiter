@@ -113,10 +113,14 @@ test("Take it down asks as the row's Remove does", () => {
   assert.match(drawn(151, "radiant", 4, 20, { press: true }), /\(asks to remove a\)$/);
 });
 
-test("a relic worth more opened only at a price nobody paid isn't better opened; one still worth more says which price is a guess", () => {
-  assert.doesNotMatch(drawn(20, "radiant", 4, 20, { asked: true }), /opened/);
-  // Its 45 ducats at 2p each: 90p, 31p opened in a radshare, still over the 20p it sells for.
-  assert.match(drawn(20, "radiant", 4, 20, { asked: true, rate: 2 }), /Worth about 31p opened in a radshare, sells for about 20p: open it, or take it down\. One reward's price is a guess: sellers ask 436\.2p for Example Prime Systems Blueprint, but none or too few sold that day, so it counts at its ducats, 90p at your rate\. Take it down$/);
+test("a relic better opened only at a price nobody paid says what that depends on, and which price is a guess", () => {
+  const guess = (counts: string) => `One reward's price is a guess: sellers ask 436.2p for Example Prime Systems Blueprint, but none or too few sold that day, so it counts ${counts}. Take it down`;
+  assert.equal(
+    drawn(20, "radiant", 4, 20, { asked: true }),
+    `depends on a guess Worth about 0p opened in a radshare, sells for about 20p. Which is better depends on what Example Prime Systems Blueprint really sells for. If at what sellers ask, it's worth about 150p opened: open it, or take it down. ${guess("for nothing")}`,
+  );
+  // Its 45 ducats at 2p each: 90p, 31p opened in a radshare, over the 20p it sells for either way.
+  assert.equal(drawn(20, "radiant", 4, 20, { asked: true, rate: 2 }), `better opened Worth about 31p opened in a radshare, sells for about 20p: open it, or take it down. ${guess("at its ducats, 90p at your rate")}`);
 });
 
 test("nothing is said under a relic none is held of, one whose Reprice is off, or one that sells for more than a crack", () => {
