@@ -9,10 +9,12 @@ const plat = (v: number) => `${Math.round(v * 10) / 10}p`;
 /** Whether a relic is better opened, or only if a guessed reward really sells for what sellers ask. `sells`: what the relic sells for. */
 export const crackDepends = (guess: CrackGuess | null | undefined, sells: number | null): guess is CrackGuess => guess != null && (sells == null || sells > guess.worth);
 
+/** The guessed rewards by name: two, and then how many more. */
+const which = ({ names }: CrackGuess) => (names.length <= 2 ? names.join(" and ") : `${names[0]}, ${names[1]} and ${names.length - 2} more`);
+
 /** "depends on what Example Prime Barrel really sells for". */
-export function dependsWords({ names }: CrackGuess): string {
-  const which = names.length === 1 ? names[0] : names.length === 2 ? names.join(" and ") : `${names[0]}, ${names[1]} and ${names.length - 2} more`;
-  return `depends on what ${which} really sell${names.length === 1 ? "s" : ""} for`;
+export function dependsWords(guess: CrackGuess): string {
+  return `depends on what ${which(guess)} really sell${guess.names.length === 1 ? "s" : ""} for`;
 }
 
 /** "about 8p, or 45p at what sellers ask": both values of a crack that rests on a guess. */
@@ -21,11 +23,15 @@ export const bothWorths = (guess: CrackGuess, asked: number) => `about ${plat(gu
 /**
  * "Worth about 150p opened in a radshare, sells for about 20p". `squad`: how many share the crack
  * (1 solo). Followed by crackAdvice, so a value resting on a guess ends with what the advice goes by, after when it doesn't hold.
+ * While what the relic sells for isn't known, nothing says which is better: only both values are given.
  */
 export function crackFigures(c: GuessedCrack, squad: number): string {
   const sells = c.sells == null ? "what it sells for isn't known" : `${c.asked ? "sellers ask" : "sells for"} about ${plat(c.sells)}`;
   const figures = `Worth about ${plat(c.guess?.worth ?? c.worth)} opened${squad > 1 ? " in a radshare" : ""}, ${sells}`;
-  return crackDepends(c.guess, c.sells) ? `${figures}. Which is better ${dependsWords(c.guess)}. If for little, the relic is better listed than opened. If at what sellers ask, it's worth about ${plat(c.worth)} opened` : figures;
+  if (!crackDepends(c.guess, c.sells)) return figures;
+  const opened = `it's worth about ${plat(c.worth)} opened`;
+  if (c.sells == null) return `${figures}. With ${which(c.guess)} at what sellers ask, ${opened}`;
+  return `${figures}. Which is better ${dependsWords(c.guess)}. If for little, the relic is better listed than opened. If at what sellers ask, ${opened}`;
 }
 
 /** What to do about it: `listed` for a listing already up, which can come down. */

@@ -134,3 +134,9 @@ test("nothing known of what it sells for: Will set says there is no market price
   assert.equal(drawn(200, "radiant", 4, 20, { unknown: true }), "no market price");
   assert.equal(drawn(20, "radiant", 4, 20, { unknown: true }), "no market price Worth about 150p opened in a radshare, what it sells for isn't known: open it, or take it down. Take it down", "listed for less than a crack is worth");
 });
+
+test("nothing known of what it sells for, and a reward's price a guess: both values, and nothing on which is better", () => {
+  const says = drawn(20, "radiant", 4, 20, { unknown: true, asked: true });
+  assert.doesNotMatch(says, /better/);
+  assert.equal(says, "no market price Worth about 0p opened in a radshare, what it sells for isn't known. With Example Prime Systems Blueprint at what sellers ask, it's worth about 150p opened: open it, or take it down. One reward's price is a guess: sellers ask 436.2p for Example Prime Systems Blueprint, but none or too few sold that day, so it counts for nothing. Take it down");
+});
