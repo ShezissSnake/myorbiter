@@ -2,7 +2,7 @@
 // should be sold for platinum or traded in for ducats.
 
 import { splitRelicName, type Model } from "./model";
-import { partNeeded, rewardPlat, setRows } from "./views";
+import { crackPlat, partNeeded, rewardGuesses, setRows, type RewardGuess } from "./views";
 import type { RelicEntry } from "./types";
 import type { RelicKind } from "./relicKinds";
 
@@ -64,6 +64,8 @@ export interface RadiantRow {
   /** Each refinement you hold short of Radiant, lowest first: copies, traces to take one to Radiant, and what that adds. */
   upgrades: { refinement: string; count: number; traces: number; gain: number | null }[];
   neededNames: string[];
+  /** Platinum: the rewards counted at their ducats, as their price is only what sellers ask (views.ts › crackPlat). */
+  guesses: RewardGuess[];
 }
 
 const ERA_ORDER = ["Lith", "Meso", "Neo", "Axi", "Requiem", "Vanguard"];
@@ -79,8 +81,9 @@ function outcomes(m: Model, entry: RelicEntry | undefined, metric: RadiantMetric
   return entry.rewards.map((rw) => {
     const part = m.partByName.get(rw.name)?.[0];
     let value = 0;
-    // Platinum: what it sells for, or its ducats at your rate when you'd rather sell it for ducats.
-    if (metric === "plat") value = rewardPlat(m, rw.name, platPerDucat);
+    // Platinum: what it sells for, or its ducats at your rate when you'd rather sell it for ducats
+    // (or when its price is only what sellers ask).
+    if (metric === "plat") value = crackPlat(m, rw.name, platPerDucat);
     else if (metric === "ducats") value = part?.ducats ?? 0;
     // Parts I need: the rule Prime parts keeps copies by (partNeeded), Ak weapons included.
     else if (part) value = partNeeded(m, part) ? 1 : 0;
@@ -148,6 +151,7 @@ export function radiantRows(m: Model, opts: { squad: number; metric: RadiantMetr
       radiant,
       gain: upgrades[0]?.gain ?? null,
       neededNames: needed,
+      guesses: opts.metric === "plat" && intact != null ? rewardGuesses(m, intactEntry.rewards, opts.platPerDucat) : [],
       upgrades,
     });
   }

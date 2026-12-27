@@ -27,7 +27,7 @@
   import { emptyText, fullModeOff } from "../core/fullModeOff";
   import P from "../ui/P.svelte";
   import Named from "../ui/Named.svelte";
-  import { until } from "../core/traders";
+  import { baroVisit } from "../core/traders";
   import Avail from "../ui/Avail.svelte";
   import Chip from "../ui/Chip.svelte";
   import Seg from "../ui/Seg.svelte";
@@ -40,7 +40,7 @@
   import { takeIntent } from "../intent.svelte";
   import Showcase, { type Exhibit } from "../ui/Showcase.svelte";
   import { pickShowcase } from "../core/showcase";
-  import { whileShown } from "../pane.svelte";
+  import { whileShown, whileShownEvery } from "../pane.svelte";
   import { typed } from "../typed.svelte";
 
   // The ducat rate and smallest sale worth a trade are yours to set here; the bulk sale uses them too.
@@ -110,8 +110,10 @@
   /** Loose spares in neither total: their price isn't known. */
   const unpriced = $derived(unpricedSpares(all));
   const heldDucats = $derived((model.inventoryByBase.get("/Lotus/Types/Items/MiscItems/PrimeBucks") ?? []).reduce((n, r) => n + r.quantity, 0));
-  const baro = $derived(model.live.baro ?? null);
-  const baroHere = $derived(!!baro && Date.now() >= Date.parse(baro.activation) && Date.now() < Date.parse(baro.expiry));
+  // Baro's countdown, against a clock that ticks (as Home's and Relics').
+  let now = $state(Date.now());
+  $effect(() => whileShownEvery("parts", 30_000, () => (now = Date.now()), () => now));
+  const baro = $derived(baroVisit(model.live.baro, now));
   const RATES = [0.05, 0.08, 0.1, 0.12, 0.15, 0.2];
   const buys = $derived.by(whileShown("parts", () => ducatBuys(model, { limit: 12 })));
 
@@ -252,7 +254,7 @@
     {#snippet band()}
       <Stat label="Worth selling" note={nothingRead ? "No inventory read yet" : `${plural(selling.reduce((n, x) => n + x.copies, 0), "part")} · daily price, no more of each than sells in a month`} title="Worth selling: your spare parts best sold for platinum (Best as Sell, and the loose copies of a part marked Set), at the daily price (what things sold for, or what sellers ask when few sold), no more of each than the market sells in a month. Copies that go out inside a whole set are left out (sell the set, on Sets), as are the ones better sold for ducats or not worth a trade. Counted the same way on Mods and Arcanes; Home leaves out what Sell spares keeps back">{#if nothingRead}–{:else}<PTick v={model.hasPrices ? asPlat : null} />{/if}</Stat>
       <Stat label="Spares for ducats" tone="gold" note={nothingRead ? "No inventory read yet" : !model.hasPrices ? "No prices yet to tell which" : `${plural(toBaro.reduce((n, x) => n + x.copies, 0), "part")}, better traded in${unpriced ? ` · ${unpriced} more with no known price` : ""}`}>{#if nothingRead}–{:else}<PTick v={model.hasPrices ? asDucats : null} d />{/if}</Stat>
-      <Stat keep label="Ducats held" tone="gold" note={baro ? (baroHere ? `Baro is here · leaves in ${until(baro.expiry)}` : `Baro arrives in ${until(baro.activation)}`) : "Baro's schedule unavailable"}>{#if nothingRead}–{:else}<PTick v={heldDucats} d />{/if}</Stat>
+      <Stat keep label="Ducats held" tone="gold" note={baro ? (baro.here ? `Baro is here · leaves in ${baro.left}` : `Baro arrives in ${baro.left}`) : "Baro's schedule unavailable"}>{#if nothingRead}–{:else}<PTick v={heldDucats} d />{/if}</Stat>
     {/snippet}
   </PageHead>
 
@@ -300,7 +302,7 @@
   <section class="dbuy" id="ducat-buys">
     <header>
       <div class="hmark"><h2 class="register lead">Ducats for less</h2><HelpMark part="parts.ducats-for-less" /></div>
-      <span class="dim small" title="Gold is judged against your exact rate, not the rounded figures shown">{baro ? (baroHere ? `Baro is here: leaves in ${until(baro.expiry)}` : `Baro arrives in ${until(baro.activation)}`) : ""}{baro ? " · " : ""}parts that sell daily, most ducats per platinum at the daily price. Gold: at or above your rate, about {Math.round(10 / advice.platPerDucat) / 10} ducats a platinum.</span>
+      <span class="dim small" title="Gold is judged against your exact rate, not the rounded figures shown">{baro ? (baro.here ? `Baro is here: leaves in ${baro.left}` : `Baro arrives in ${baro.left}`) : ""}{baro ? " · " : ""}parts that sell daily, most ducats per platinum at the daily price. Gold: at or above your rate, about {Math.round(10 / advice.platPerDucat) / 10} ducats a platinum.</span>
     </header>
     <table class="dt">
       <thead><tr><th>Part</th><th class="r">Ducats</th><th class="r">Price</th><th class="r" title="Ducats per platinum at the daily price">Per plat</th><th class="r" title="How many sell a day on warframe.market">Sold/day</th><th></th></tr></thead>

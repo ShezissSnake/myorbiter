@@ -1,7 +1,9 @@
 // Baro Ki'Teer's stock and Varzia's Prime Resurgence, read against your collection: what in them
-// you still need for mastery, what's new to you, and what you already have.
+// you still need for mastery, what's new to you, and what you already have. And what Home and Prime
+// parts say of the two, so that neither says more than was read.
 import { masteryPoints } from "./acquire";
 import { normaliseStoreUnique, type Model } from "./model";
+import type { Baro } from "./types";
 import type { MasteryRow } from "./views";
 
 export interface StockItem {
@@ -10,8 +12,8 @@ export interface StockItem {
   image: string | null;
   ducats: number | null;
   credits: number | null;
-  /** "mastery": something you haven't mastered; "new": a mod or arcane you don't have; "unlisted": a mod or arcane the catalog doesn't list yet (and you don't have); "have": you have it. */
-  mark: "mastery" | "new" | "unlisted" | "have" | null;
+  /** "mastery": something you haven't mastered; "new": a mod or arcane you don't have; "unlisted": a mod or arcane the catalog doesn't list yet (and you don't have); "have": you have it, or it's in your Foundry; "mastered": mastered, and none held now (sold, say); null: anything else you don't hold (a cosmetic, mostly). */
+  mark: "mastery" | "new" | "unlisted" | "have" | "mastered" | null;
   points: number | null;
   owned: number;
 }
@@ -30,7 +32,7 @@ export function baroStock(m: Model): StockItem[] {
     // Held plus any being built (m.owned counts both, so the inventory isn't added twice).
     const owned = m.owned(unique);
     let mark: StockItem["mark"] = null;
-    if (c?.masterable) mark = m.isMastered(unique) || owned > 0 ? "have" : "mastery";
+    if (c?.masterable) mark = owned > 0 ? "have" : m.isMastered(unique) ? "mastered" : "mastery";
     else if (c && /Mods|Arcanes/.test(c.category)) mark = owned > 0 ? "have" : "new";
     else if (!c && owned <= 0 && MOD_OR_ARCANE.test(unique)) mark = "unlisted";
     else if (owned > 0) mark = "have";
@@ -45,8 +47,29 @@ export function baroStock(m: Model): StockItem[] {
       owned,
     });
   }
-  const order = { mastery: 0, new: 1, unlisted: 1, null: 2, have: 3 } as const;
+  const order = { mastery: 0, new: 1, unlisted: 1, null: 2, mastered: 3, have: 3 } as const;
   return out.sort((a, b) => order[`${a.mark}`] - order[`${b.mark}`] || (b.ducats ?? 0) - (a.ducats ?? 0));
+}
+
+/**
+ * What Baro has beyond the items shown for being new to the player, counted by what is known of
+ * each: held, mastered with none held, or neither (a cosmetic, mostly, which may be owned unseen).
+ * Null when there's nothing more.
+ */
+export function baroRest(stock: StockItem[]): string | null {
+  const count = (mark: StockItem["mark"]) => stock.filter((s) => s.mark === mark).length;
+  const [have, mastered, other] = [count("have"), count("mastered"), count(null)];
+  const n = have + mastered + other;
+  if (!n) return null;
+  const parts = [have && `${have} already yours`, mastered && `${mastered} you've mastered`, other && `${other} other${other === 1 ? "" : "s"} (cosmetics and the like)`].filter(Boolean);
+  return `${n === stock.length ? "In his stock" : `+${n} more`}: ${parts.join(", ")}.`;
+}
+
+/** Where Baro is in his visit at `now`, for a line that counts down; null with no visit known, or one that has ended. */
+export function baroVisit(b: Baro | null | undefined, now: number): { here: boolean; left: string } | null {
+  if (!b || now >= Date.parse(b.expiry)) return null;
+  const here = now >= Date.parse(b.activation);
+  return { here, left: until(here ? b.expiry : b.activation, now) };
 }
 
 /** What a ducat turned out to be worth on Baro's last visit: his stock that sells, at market prices. */
@@ -114,6 +137,34 @@ export function shortCredits(n: number): string {
   if (n >= 1_000_000) return `${Math.round(n / 10_000) / 100}M`;
   if (n >= 1_000) return `${Math.round(n / 100) / 10}k`;
   return String(n);
+}
+
+/**
+ * What Varzia sells whatever the rotation, which her stock in the world state doesn't list: the
+ * wiki's Varzia (Evergreen Prime Items) and Prime Legends pages, as of December 2026.
+ */
+export const VARZIA_ALWAYS = "She always sells Lex, Braton, Burston and Fang Prime, and the Prime Legends packs, for Regal Aya.";
+
+/** A relic's path in her stock. Not told by its price: she sells skins and sigils for Aya too. */
+const RELIC_PATH = /\/Types\/Game\/Projections\//;
+
+/**
+ * Varzia's rotation as it is, for a console (no collection to hold it against): what she sells for
+ * Regal Aya, dearest first, and how many relics. The game's own file names things by their paths
+ * ("Trapper Prime", "T1 Void Projection…"), so relics are told by path, and a prime takes its name
+ * from the catalog or from warframe.market's item list (`items`: its set) where either has it.
+ */
+export function varziaStock(m: Model, items: readonly { gameRef: string | null; name: string; tags: string[] | null }[]): { whole: { unique: string; name: string; regalAya: number }[]; relics: number } {
+  const stock = m.live.resurgence ?? [];
+  const sets = new Map(items.filter((i) => i.gameRef && i.tags?.includes("set")).map((i) => [i.gameRef!, i.name.replace(/ Set$/, "")]));
+  const whole: { unique: string; name: string; regalAya: number }[] = [];
+  let relics = 0;
+  for (const v of stock) {
+    const unique = normaliseStoreUnique(v.uniqueName);
+    if (RELIC_PATH.test(unique)) relics++;
+    else if (v.ducats != null) whole.push({ unique: v.uniqueName, name: m.catalogByUnique.get(unique)?.name ?? sets.get(unique) ?? String(v.item ?? "").replace(/^M ?P ?V /, ""), regalAya: v.ducats });
+  }
+  return { whole: whole.sort((a, b) => b.regalAya - a.regalAya), relics };
 }
 
 export interface VarziaNeed {

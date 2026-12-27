@@ -10,8 +10,8 @@
   import { referencePrice } from "../core/market";
   import { settingsNotRead, type MarketSettings } from "../backend";
   import type { DucatOptions } from "../core/advice";
-  import { relicCrackFor } from "../core/spares";
-  import { crackAdvice, crackFigures, leansWords } from "../core/crackWords";
+  import { crackLeansOn, relicCrackToSell } from "../core/spares";
+  import { bothWorths, crackAdvice, crackDepends, crackFigures, dependsWords, leansWords } from "../core/crackWords";
   import { catOfItem, minimumForItem, neverHeld, neverNames, neverWhy, sellAgainTakes, unreadListingWords } from "../core/bulk";
   import { KEEP_UNCHECKED_WARNING, cantTellLine, formRoom, keepUnchecked, spareLine, tooManyLine } from "../core/listGuard";
   import { mkt, type Draft } from "../marketStore.svelte";
@@ -60,12 +60,15 @@
     const p = mkt.formPlan(model, market, d);
     return p?.crack?.sells != null ? { c: p.crack, leans: mkt.crackLeans(model, d, p) } : null;
   });
-  /** A relic: what one crack at this refinement is worth, when the price is no more than that. */
+  /** A relic: what one crack at this refinement is worth, when the price typed is no more than that. `depends`: only with a guessed reward at what sellers ask. */
   const crackBeats = $derived.by(() => {
     if (!item || d?.platinum == null) return null;
-    const crack = relicCrackFor(model, item.name, d.subtype ?? d.subtypes?.[0] ?? null, advice?.platPerDucat ?? 0, advice?.squad ?? 1);
-    return crack != null && d.platinum <= crack ? crack : null;
+    const { crack, guess } = relicCrackToSell(model, item.name, d.subtype ?? d.subtypes?.[0] ?? null, advice?.platPerDucat ?? 0, advice?.squad ?? 1);
+    if (crack == null || d.platinum > crack) return null;
+    return { crack, guess, depends: crackDepends(guess, d.platinum) ? guess : null };
   });
+  /** The rewards that value counts at their ducats, their price being only what sellers ask. */
+  const crackGuess = $derived(crackBeats?.guess && item ? crackLeansOn(model, item.name, advice?.platPerDucat ?? 0) : null);
   /** "An intact", "A radiant": the refinement, for the sentence that starts with it. */
   const anRefinement = $derived.by(() => {
     const ref = d?.subtype ?? "intact";
@@ -279,7 +282,7 @@
           {:else if underFloor && market}<p class="warn small">Under the {floor}p floor Orders keeps it at (Floor on Orders, minimums on Sell spares, its ducats or crack value, or a share of the market value): it goes up at {d.platinum}p, and {market.auto && !held ? "Apply automatically" : "Reprice on Orders"} raises it toward {floor}p when it next reprices, not now.</p>
           {:else if low}<p class="warn small">Under half the daily price. Check the price before listing.</p>{/if}
           {#if opened}<p class="warn small opened">{crackFigures(opened.c, advice?.squad ?? 1)}: {crackAdvice(merging)}.{#if opened.leans}{" "}{leansWords(opened.leans)}.{/if}</p>
-          {:else if crackBeats != null}<p class="warn small">{anRefinement} crack of it is worth about {crackBeats}p{(advice?.squad ?? 1) > 1 ? " in a radshare" : ""}: cracking beats selling at {d.platinum}p.</p>{/if}
+          {:else if crackBeats != null}<p class="warn small">{anRefinement} crack of it is worth {crackBeats.depends ? bothWorths(crackBeats.depends, crackBeats.crack) : `about ${crackBeats.guess?.worth ?? crackBeats.crack}p`}{(advice?.squad ?? 1) > 1 ? " in a radshare" : ""}: {crackBeats.depends ? `whether cracking beats selling at ${d.platinum}p ${dependsWords(crackBeats.depends)}` : `cracking beats selling at ${d.platinum}p`}.{#if crackGuess}{" "}{leansWords(crackGuess)}.{/if}</p>{/if}
           {#if ducats}<p class="warn small">Worth more as ducats: {ducats.n} ducats are about {ducats.worth}p to you (your rate, on Prime parts). Sell spares keeps it off the market.</p>{/if}
           {#if unchecked && !repriceOnly}<p class="warn small unchecked">{KEEP_UNCHECKED_WARNING}</p>{/if}
           {#if cantTell && !neverSold}<p class="warn small cant-tell">{cantTell}</p>{/if}

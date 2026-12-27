@@ -22,6 +22,7 @@
   });
   import { imageUrl } from "./backend";
   import { expectedBest } from "./core/advice";
+  import { leansWords } from "./core/crackWords";
   import { readyTag } from "./core/buildPlan";
   import { waitsForFoundry } from "./core/collection";
   import { foundryTag } from "./core/foundry";
@@ -95,6 +96,7 @@
           </tbody>
         </table>
         <footer><span class="register" title={squad > 1 ? "The best of four rewards in a radshare, on average (set on Relics)" : "What one crack gives you on average, cracking alone (set on Relics)"}>{squad > 1 ? "Per crack, radshare" : "Per crack"}</span><span>intact <P v={perCrack(r.outIntact, r.evIntact)} /></span><span>radiant <P v={perCrack(r.outRadiant, r.evRadiant)} /></span>{#if r.relicPrice != null}<span class="dim">· sells for</span><P v={r.relicPrice} />{/if}</footer>
+        {#if r.guesses.length}<p class="dim guessed">{leansWords(r.guesses)}.</p>{/if}
       {/if}
     {:else if d.kind === "part"}
       <header>
@@ -216,6 +218,7 @@
   .rar-u { background: var(--rarity-uncommon); }
   .rar-r { background: var(--rarity-rare); }
   footer { display: flex; align-items: center; gap: .5rem; flex-wrap: wrap; padding-top: .45rem; border-top: 1px solid var(--rule); }
+  .guessed { margin: .35rem 0 0; font-size: 12px; }
   footer > span { display: inline-flex; align-items: center; gap: .3rem; }
   .figs { display: flex; gap: 1rem; flex-wrap: wrap; }
   .figs > span { display: grid; gap: .1rem; }

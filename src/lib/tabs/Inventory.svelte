@@ -43,6 +43,7 @@
   import { reveal } from "../motion";
   import { whileShown } from "../pane.svelte";
   import { typed } from "../typed.svelte";
+  import { guessShort } from "../core/crackWords";
   import { takeIntent } from "../intent.svelte";
   import Kind from "../ui/Kind.svelte";
 
@@ -310,7 +311,7 @@
     {r.quantity} held{r.usedUp ? (r.maxRank && r.maxRank > 0 ? ", used up" : `, a charge spent (rank ${r.rank}), maybe every one`) : r.partlyUsed ? `, partly used (rank ${r.rank})` : r.rank != null ? ` at rank ${r.rank}` : ""}{price != null ? ` · ${price}p each on warframe.market` : " · no market price"}{#if s}{" · "}you keep {s.keep}, can spare {s.spare}{/if}{#if s?.heldAs}{" · "}listed as {s.name} (the game calls it {s.heldAs}){/if}
   </p>
   {#if s && (s.tradesPerDay ?? 1) > 0}<div class="hist"><PriceHistory name={s.name} unique={r.kind === "relic" || s.type === "Veiled riven" ? null : r.unique} rank={r.rank} subtype={r.subtype} height={130} known={price != null || perDay(r) != null} /></div>{/if}
-  {#if s}<p class="small why">{s.keep ? `Kept: ${why(r)}.` : `${why(r)}.`}{#if s.crack != null && r.kind === "relic"}{" "}A crack is worth about {Math.round(s.crack * 10) / 10}p on average.{/if}</p>{/if}
+  {#if s}<p class="small why">{s.keep ? `Kept: ${why(r)}.` : `${why(r)}.`}{#if s.crack != null && r.kind === "relic"}{" "}A crack is worth about {Math.round((s.crackGuess?.worth ?? s.crack) * 10) / 10}p on average{s.crackGuess ? `: ${guessShort(s.crackGuess.names)}` : ""}.{/if}</p>{/if}
   {#if s && s.needs.length > 1 && r.kind !== "relic"}
     <div class="odds">
       <span class="register">What it's kept for</span>
