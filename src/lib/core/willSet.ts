@@ -2,7 +2,9 @@
 // text per reason `plan` (core/market.ts) can return; "already" splits in two, since a raise that
 // stops at the cheapest seller (`plan`'s cap) ends there too.
 
+import { crackDepends, dependsWords } from "./crackWords";
 import { BAND_WORDS, DRIFT } from "./drift";
+import type { GuessedPlan } from "./crackGuess";
 import type { Plan } from "./market";
 
 export interface Unchanged {
@@ -17,7 +19,8 @@ export interface Unchanged {
  * itself then; the competitor still says where the market is. `asks`: what sellers on the site ask,
  * when the price goes by that alone (farTooLow.ts › followedAsks): what it goes for isn't known.
  */
-export function unchangedWhy(p: Pick<Plan, "reason" | "competitor" | "floor">, price: number, asks: number | null = null): Unchanged {
+export function unchangedWhy(p: Pick<GuessedPlan, "reason" | "competitor" | "floor" | "crack" | "heldByGuess">, price: number, asks: number | null = null): Unchanged {
+  if (p.heldByGuess) return { word: "depends on a guess", title: `Only a reward's guessed price would lift it: what sellers ask for one that none or too few bought that day. Reprice leaves it at ${price}p`, known: false };
   const market = p.competitor.price;
   const lowest = p.competitor.lowest?.platinum ?? null;
   const why: Record<Plan["reason"], () => Omit<Unchanged, "known">> = {
@@ -31,7 +34,7 @@ export function unchangedWhy(p: Pick<Plan, "reason" | "competitor" | "floor">, p
         : { word: "matched", title: `Already at the market price (${market ?? price}p)` },
     steady: () => ({ word: `within ${DRIFT.bandPlat}p/${Math.round(DRIFT.bandShare * 100)}%`, title: `Where Reprice would set it is within ${BAND_WORDS} of ${price}p: too small a change to send` }),
     // The row's line under it gives both figures (core/crackWords.ts).
-    crack: () => ({ word: "better opened", title: `A relic worth no less opened than it sells for: Reprice neither raises it to what a crack is worth, which nobody pays, nor lowers it from ${price}p` }),
+    crack: () => crackDepends(p.crack?.guess, p.crack?.sells ?? null) ? { word: "depends on a guess", title: `Whether it is better opened ${dependsWords(p.crack!.guess!)}: Reprice leaves it at ${price}p` } : ({ word: "better opened", title: `A relic worth no less opened than it sells for: Reprice neither raises it to what a crack is worth, which nobody pays, nor lowers it from ${price}p` }),
     floor: () => ({ word: "on its floor", title: `At its floor (${p.floor}p): Reprice never sets it lower` }),
     "no-sellers": () => ({ word: "no market price", title: "Fewer than two sellers online or in game: no market price to follow, so the price stays" }),
     // A change of these is never "no change" (`plan` turns a target equal to the price into

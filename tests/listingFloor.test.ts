@@ -170,6 +170,7 @@ function relicSetup(crack: number): { m: Model; d: Draft } {
   mkt.items = [relic];
   mkt.books = { [relic.slug]: { at: Date.now(), orders: [seller(25, "intact"), seller(25, "intact"), seller(26, "intact")] } };
   mkt.crackWorth = () => crack;
+  mkt.crackGuess = () => null;
   const m = { ...noPrices, relicPrice: () => 20 } as unknown as Model;
   const d: Draft = { itemId: "r", name: relic.name, slug: relic.slug, platinum: 20, quantity: 1, rank: null, subtype: "intact", maxRank: null, subtypes: relic.subtypes, available: 1, priced: true, inGame: 3, ladder: [], addToExisting: true, held: [], asked: { rank: null, subtype: "intact", available: 1 } };
   return { m, d };
