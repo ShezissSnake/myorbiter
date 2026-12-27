@@ -56,7 +56,7 @@
   import type { MyAuction, RivenAuction } from "../core/rivens";
   import { estimateWords, priceTag } from "../core/auctionWords";
   import { estimateListed } from "../core/rivenModel";
-  import { copiesLeftToSend, markTradeSale, readAnswers, SOLD_MAYBE, soldAfterUnmarked, soldAnswers, soldChecked, soldDoubtWords, soldElsewhere, soldQuestion, tradeSaleAsk, tradesLogged, tradesMarked, withSold, type SoldListing } from "../core/soldMarks";
+  import { copiesLeftToSend, markTradeSale, readAnswers, SOLD_MAYBE, soldAfterUnmarked, soldAnswers, soldChecked, soldDoubtWords, soldElsewhere, soldQuestion, soldUnclear, tradeSaleAsk, tradesLogged, tradesMarked, withSold, type SoldListing } from "../core/soldMarks";
   import { soldAnswered, soldFailure, soldSettled, soldStayed, soldWaitOver, withSoldOut, withSoldWaiting } from "../core/soldOut";
   import { SOLD_WAIT, SoldWaits, sendRecorded } from "../soldWait.svelte";
   import { RowWork, soldOnRow, type RowWords } from "../rowWork.svelte";
@@ -907,7 +907,7 @@
   const soldListing = (o: MyOrder): SoldListing => ({ id: o.id, name: mkt.item(o.itemId)?.name ?? "", rank: o.rank, subtype: o.subtype });
   /** When each listing's Sold was clicked (its latest click: clicked again, the wait restarts), for the copies trades marked since. */
   const clickedAt = new Map<string, number>();
-  /** The trades the sales log had at that click: a sale one read since logged may be the click's own (soldElsewhere, withSold). */
+  /** The trades the sales log had at that click: a sale one read since logged may be the click's own (soldElsewhere, soldUnclear, withSold). */
   const clickedHad = new Map<string, ReadonlySet<string>>();
   /** Whose listing it was at that click (the store's `ordersWhose`): the Sold goes out on that platform, whatever changes in its wait. */
   const clickedOn = new Map<string, string | null>();
@@ -948,8 +948,10 @@
     const left = () => copiesLeftToSend(mkt.listingsOf(whose), id, n, click.at, tradesMarked(settings.sales, id, click.since));
     const send = left();
     if (send < 1) return;
-    // A trade read in the wait marked the listing of this one's set or its part: this may be that sale.
-    const q = soldElsewhere(soldListing(o), settings.sales, click.had) ? soldQuestion(soldListing(o), settings.sales, settings.trades, Date.now(), thatOut) : null;
+    // A trade read in the wait marked the listing of this one's set or its part, or its marking of this
+    // listing got no clear answer: this may be that sale.
+    const its = soldListing(o);
+    const q = soldElsewhere(its, settings.sales, click.had) || soldUnclear(its, settings.sales, click.had) ? soldQuestion(its, settings.sales, settings.trades, Date.now(), thatOut) : null;
     if (q) return askWhich(id, send, q);
     await sendSale(o, send, left, true, click);
   }

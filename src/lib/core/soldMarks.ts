@@ -627,6 +627,14 @@ export const soldElsewhere = (listing: SoldListing, sales: readonly Sale[], had:
   sales.some((s) => s.trade != null && !had.has(s.trade) && setAndPart(s.item, listing.name) && (!!s.lowered || !!s.unmarked?.listing));
 
 /**
+ * Whether the marking of a trade read since a Sold click on `listing` (none of `had`) ended with no
+ * clear answer on that very listing (a server error): it may have lowered it or not, and the click
+ * may be that sale, so Orders asks instead of sending it.
+ */
+export const soldUnclear = (listing: SoldListing, sales: readonly Sale[], had: ReadonlySet<string>): boolean =>
+  sales.some((s) => s.trade != null && !had.has(s.trade) && !s.unmarked?.pending && maybeOn(s) === listing.id);
+
+/**
  * The log once a Sold click's `sale` on `listing` went through, sent at `sentAt`. For a set of gear
  * traded whole, or a part of one, the copies a trade logged since the click (none of `had`,
  * tradesLogged then) are this sale's: the log may name only a part, and with the listing already

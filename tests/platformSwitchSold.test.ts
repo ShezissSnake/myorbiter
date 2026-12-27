@@ -859,6 +859,62 @@ test("the trade read in the wait closed the Prisma Shade's own listing: the set'
   assert.deepEqual(JSON.parse(JSON.stringify([orders.settings.soldOut, orders.settings.soldWaiting])), [[], []], "nothing left to tell at the next start");
 });
 
+for (const lowered of [true, false])
+  for (const listed of [1, 2])
+    test(`the trade's own marking gets a 502 in the Undo wait of a Sold on the set (${listed} listed), which ${lowered ? "lowered the listing" : "changed nothing"}: Sold asks, and Yes ends with one sale and one copy off`, async () => {
+      await listSet(listed);
+      const close = market.close;
+      if (!lowered)
+        market.close = (async (id: string, n: number, on: Platform) => {
+          site.sent.push(`${on} close ${id} ${n}`);
+          throw new Error(SERVER_ERROR);
+        }) as never;
+      else site.fail = [SERVER_ERROR];
+      orders.recordSale(mkt.orders[0], 1);
+      await readTrade([SHADE, LASER]);
+      market.close = close;
+      waitUp();
+      await later(50);
+      assert.deepEqual(site.sent, ["pc close p1 1"], "the trade's own marking only");
+      assert.deepEqual(logged(), [[SET, 1, 45]]);
+      assert.match(question(), /Your trade logged 1, not marked sold.*gave no clear answer.*Yes, that sale: mark 1/);
+      assert.deepEqual(JSON.parse(JSON.stringify([orders.settings.soldOut, orders.settings.soldWaiting])), [[], []], "nothing left to tell at the next start");
+      // Yes reads the listing first, and sends only what it still shows.
+      orders.sendTradeSale(mkt.orders[0], 1);
+      await later(5);
+      await mkt.refresh();
+      await eventually(() => state("p1") !== "working" && !orders.settings.sales[0].unmarked, "that sale settled");
+      assert.equal(site.sent.length, lowered ? 1 : 2);
+      assert.deepEqual(logged(), [[SET, 1, 45]]);
+      assert.equal((site.listings.pc ?? []).reduce((k, o) => k + o.quantity, 0), listed - 1, "one copy off the listing");
+    });
+
+test("any item asks the same after a 502 on its trade's marking in the wait", async () => {
+  site.fail = [SERVER_ERROR];
+  orders.recordSale(mkt.orders[0], 1);
+  await readTrade(["Example Item"], 14);
+  waitUp();
+  await later(50);
+  assert.deepEqual([site.sent, logged()], [["pc close p1 1"], [["Example Item", 1, 14]]]);
+  assert.match(question(), /gave no clear answer.*Yes, that sale: mark 1/);
+});
+
+test("after a 502 on the trade's marking, No, another: mark 1 sends the Sold and logs it, and doesn't ask again", async () => {
+  await listSet(2);
+  site.fail = [SERVER_ERROR];
+  orders.recordSale(mkt.orders[0], 1);
+  await readTrade([SHADE, LASER], 40);
+  waitUp();
+  await later(50);
+  await mkt.refresh();
+  orders.recordSale(mkt.orders[0], 1, true);
+  waitUp();
+  await eventually(() => state("p1") === "done" || !mkt.orders.length, "the Sold through");
+  await later(20);
+  assert.deepEqual(site.sent, ["pc close p1 1", "pc close p1 1"]);
+  assert.deepEqual(logged().sort(), [[SET, 1, 40], [SET, 1, 45]]);
+});
+
 test("a Sold on the set that ended unclear, its trade read since: logging what went adds no second sale", async () => {
   await listSet();
   site.fail = [SERVER_ERROR];
