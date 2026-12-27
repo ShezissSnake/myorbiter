@@ -76,9 +76,9 @@ const model = (asked = false, intact = 5, unknown = false) => {
 const textOf = (n: Element): string => (n as unknown as { textContent: string }).textContent.replace(/\s+/g, " ").trim();
 const buttons = (n: Element): Element[] => [...(n.localName === "button" ? [n] : []), ...n.children.flatMap((c) => buttons(c as Element))];
 /** The row and its line, listed at `price`, with sellers at `asks`; `press` clicks the line's button. */
-function drawn(price: number, subtype: "intact" | "radiant", squad: number, asks: number, o: { held?: number | null; asked?: boolean; paused?: boolean; press?: boolean; intact?: number; unknown?: boolean } = {}): string {
+function drawn(price: number, subtype: "intact" | "radiant", squad: number, asks: number, o: { held?: number | null; asked?: boolean; paused?: boolean; press?: boolean; intact?: number; unknown?: boolean; rate?: number } = {}): string {
   const mine = order(price, "a", { itemId: "z9", subtype });
-  Object.assign(mkt, { items: [relic], orders: [mine], advice: { platPerDucat: 0, minPlat: 0, slowBelow: 1, squad }, books: { neo_z9_relic: { at: h.now, orders: o.unknown ? [] : [seller(asks, subtype), seller(asks, subtype), seller(asks + 1, subtype)] } } });
+  Object.assign(mkt, { items: [relic], orders: [mine], advice: { platPerDucat: o.rate ?? 0, minPlat: 0, slowBelow: 1, squad }, books: { neo_z9_relic: { at: h.now, orders: o.unknown ? [] : [seller(asks, subtype), seller(asks, subtype), seller(asks + 1, subtype)] } } });
   const s = settings({}, o.paused ? { paused: { [`z9||${subtype}`]: true } } : {});
   mkt.rules = s;
   const target = document.createElement("div") as unknown as Element;
@@ -113,8 +113,14 @@ test("Take it down asks as the row's Remove does", () => {
   assert.match(drawn(151, "radiant", 4, 20, { press: true }), /\(asks to remove a\)$/);
 });
 
-test("a crack value resting on a price nobody paid says so", () => {
-  assert.match(drawn(20, "radiant", 4, 20, { asked: true }), /take it down\. That counts Example Prime Systems Blueprint at 436\.2p, which is only what sellers ask: none or too few sold that day\. Take it down$/);
+test("a relic better opened only at a price nobody paid says what that depends on, and which price is a guess", () => {
+  const guess = (counts: string) => `One reward's price is a guess: sellers ask 436.2p for Example Prime Systems Blueprint, but none or too few sold that day, so it counts ${counts}. Take it down`;
+  assert.equal(
+    drawn(20, "radiant", 4, 20, { asked: true }),
+    `depends on a guess Worth about 0p opened in a radshare, sells for about 20p. Which is better depends on what Example Prime Systems Blueprint really sells for. If for little, the relic is better listed than opened. If at what sellers ask, it's worth about 150p opened: open it, or take it down. ${guess("for nothing")}`,
+  );
+  // Its 45 ducats at 2p each: 90p, 31p opened in a radshare, over the 20p it sells for either way.
+  assert.equal(drawn(20, "radiant", 4, 20, { asked: true, rate: 2 }), `better opened Worth about 31p opened in a radshare, sells for about 20p: open it, or take it down. ${guess("at its ducats, 90p at your rate")}`);
 });
 
 test("nothing is said under a relic none is held of, one whose Reprice is off, or one that sells for more than a crack", () => {
@@ -127,4 +133,10 @@ test("nothing is said under a relic none is held of, one whose Reprice is off, o
 test("nothing known of what it sells for: Will set says there is no market price, never that it is better opened", () => {
   assert.equal(drawn(200, "radiant", 4, 20, { unknown: true }), "no market price");
   assert.equal(drawn(20, "radiant", 4, 20, { unknown: true }), "no market price Worth about 150p opened in a radshare, what it sells for isn't known: open it, or take it down. Take it down", "listed for less than a crack is worth");
+});
+
+test("nothing known of what it sells for, and a reward's price a guess: both values, and nothing on which is better", () => {
+  const says = drawn(20, "radiant", 4, 20, { unknown: true, asked: true });
+  assert.doesNotMatch(says, /better/);
+  assert.equal(says, "no market price Worth about 0p opened in a radshare, what it sells for isn't known. With Example Prime Systems Blueprint at what sellers ask, it's worth about 150p opened: open it, or take it down. One reward's price is a guess: sellers ask 436.2p for Example Prime Systems Blueprint, but none or too few sold that day, so it counts for nothing. Take it down");
 });

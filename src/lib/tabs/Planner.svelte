@@ -9,6 +9,8 @@
   import Fold from "../ui/Fold.svelte";
   import Tabs from "../ui/Tabs.svelte";
   import { fissureEra, type Model } from "../core/model";
+  import { leansWords } from "../core/crackWords";
+  import type { RewardGuess } from "../core/views";
   import { crackRows, filterGaps, radiantRows, spendTraces, unknownWorthText, type CrackRow, type RadiantMetric, type RadiantRow, type SetGap } from "../core/advice";
   import type { AdviceSettings } from "../backend";
   import Table from "../ui/Table.svelte";
@@ -153,7 +155,7 @@
   ]));
 </script>
 
-{#snippet relicCell(r: { base: string })}<Named file={model.imageOf(r.base)} name={r.base} tint={eraTint(r.base)}>{#if forWish.has(r.base)}<span class="tag ok" title={wishTitle(r.base)}>wishlist</span>{/if}{#if fissures && !isOpen(r.base)}<span class="closed" title={noFissureTitle(r.base.split(" ")[0])}>no fissure now</span>{/if}</Named>{/snippet}
+{#snippet relicCell(r: { base: string; guesses?: RewardGuess[] })}<Named file={model.imageOf(r.base)} name={r.base} tint={eraTint(r.base)}>{#if forWish.has(r.base)}<span class="tag ok" title={wishTitle(r.base)}>wishlist</span>{/if}{#if r.guesses?.length}<span class="tag" title={leansWords(r.guesses)}>guess</span>{/if}{#if fissures && !isOpen(r.base)}<span class="closed" title={noFissureTitle(r.base.split(" ")[0])}>no fissure now</span>{/if}</Named>{/snippet}
 {#snippet ownedCell(r: CrackRow)}<Owned owned={r.owned} base={r.base} />{/snippet}
 {#snippet vaultCell(r: { kind: string; seller: string | null })}<Avail relic v={r.kind} seller={r.seller} />{/snippet}
 {#snippet chanceCell(r: CrackRow)}<span class="pct" title={refinementLine(r)}>{(r.chance * 100).toFixed(1)}%</span>{/snippet}

@@ -22,6 +22,7 @@
   import { minimumsText, SPARE_CATEGORIES } from "../core/sparesRules";
   import { partsForDucats, worthSelling, type WorthKind } from "../core/worthSelling";
   import { crackValue } from "../core/crack";
+  import { leansWords } from "../core/crackWords";
   import { baroFlips, baroStock, shortCredits, varziaNeeds, until } from "../core/traders";
   import { invasionNeeds, invasionRares } from "../core/invasions";
   import { alertNeeds, describeHelp } from "../core/worldNeeds";
@@ -187,7 +188,7 @@
   const bests = $derived.by(whileShown("home", () => new Map<string, ReturnType<typeof bestFor>>(ERAS.map((era) => [era, bestFor(era)]))));
   const eraBest = (era: string) => {
     const top = console ? [] : (bests.get(era) ?? []);
-    const one = (b: (typeof top)[number]) => ({ name: b.r.base, refinement: b.refinement, held: `${b.r.owned[b.refinement] ?? 0} of ${b.r.total} held`, plat: b.v, radiant: b.r.owned.Radiant ?? 0 });
+    const one = (b: (typeof top)[number]) => ({ name: b.r.base, refinement: b.refinement, held: `${b.r.owned[b.refinement] ?? 0} of ${b.r.total} held`, plat: b.v, radiant: b.r.owned.Radiant ?? 0, guess: b.r.guesses.length ? leansWords(b.r.guesses) : null });
     return top.length ? { ...one(top[0]), more: top.slice(1).map(one) } : null;
   };
 
