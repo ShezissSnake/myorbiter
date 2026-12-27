@@ -512,6 +512,12 @@ export function copyTier(c: { f: number; p?: number | null; shards?: readonly un
   return "low";
 }
 
+/** What the item's top line can't say of your copy, in words: "Catalyst, Forma and Exilus not known". Null: all of it is known. */
+export function notKnownOn(on: { catalyst: boolean | null; exilus: boolean | null; forma: number | null }, doubler: string, exilus: boolean): string | null {
+  const xs = [on.catalyst == null ? doubler : "", on.forma == null ? "Forma" : "", exilus && on.exilus == null ? "Exilus" : ""].filter(Boolean);
+  return xs.length ? `${xs.length > 1 ? `${xs.slice(0, -1).join(", ")} and ${xs.at(-1)}` : xs[0]} not known` : null;
+}
+
 /**
  * The saved build an item's page opens on, and the kind it is built as (a kitgun chamber has two): a
  * favourite first, else the newest, whatever its age, of those the page shows (no Overframe link).

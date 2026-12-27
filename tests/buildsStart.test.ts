@@ -8,10 +8,16 @@ import { formaOn } from "../src/lib/core/builds/forma";
 const src = readFileSync(new URL("../src/lib/tabs/Builds.svelte", import.meta.url), "utf8");
 
 test("no copy read is no Forma figure; a read copy with none is 0", () => {
-  assert.equal(formaOn(null), null);
-  assert.equal(formaOn({ type: "/Test/Rhino", p: 0, f: 0 } as never), 0);
-  assert.equal(formaOn({ type: "/Test/Rhino", f: 0 } as never), 0);
-  assert.equal(formaOn({ type: "/Test/Rhino", p: 3, f: 1 } as never), 3);
+  const of = (copy: object | null, gearOld = false) => formaOn({ gear: copy ? [{ type: "/Test/Rhino", ...copy }] : null, gearOld } as never, "/Test/Rhino");
+  assert.equal(of(null), null);
+  assert.equal(formaOn({ gear: [], gearOld: false } as never, "/Test/Rhino"), null);
+  assert.equal(of({ p: 0, f: 0 }), 0);
+  assert.equal(of({ f: 0 }), 0);
+  assert.equal(of({ p: 3, f: 1 }), 3);
+  // From a list older than the inventory, or a copy not read whole: what it shows, and never none.
+  assert.equal(of({ p: 3, f: 1 }, true), 3);
+  assert.equal(of({ p: 0, f: 0 }, true), null);
+  assert.equal(of({ p: 0, f: 0, odd: true }), null);
 });
 
 test("the landing draws Your builds before the most built, and no figure it doesn't have", () => {

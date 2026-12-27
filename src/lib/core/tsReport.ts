@@ -22,6 +22,7 @@
 // (`noteLeftOut`).
 
 import { logLine, type AcquisitionStage, type GameState, type Health, type HealthState, type NoReportKind, type TennoscopeReport, type TennoscopeStatus } from "../backend";
+import { gearIsOld } from "./model";
 import type { GearCopy } from "./notNeeded";
 import { recordRivens } from "./rivens";
 import { FEATURE, neverUsed } from "./usedCopy";
@@ -98,29 +99,57 @@ function gearList(v: unknown, note: (key: string) => void): GearCopy[] | undefin
   return v.map((g) => (gearCopy(g) ? (g as GearCopy) : oddOf(g as Obj)));
 }
 
-/** A copy that shows it was used, or has an Incarnon Genesis in: neither goes away again. */
-const changed = (c: GearCopy) => neverUsed(c) === false || (c.f & FEATURE.INCARNON) !== 0;
+const used = (c: GearCopy) => neverUsed(c) === false;
+const withIncarnon = (c: GearCopy) => (c.f & FEATURE.INCARNON) !== 0;
+/** Two reads of a copy with the same on it. */
+const alike = (a: GearCopy, b: GearCopy) => a.f === b.f && a.p === b.p && (a.x ?? 0) === (b.x ?? 0);
 
 /**
- * A gear list with what was last known of the copies that didn't read whole: a copy saved as used,
- * and not among the ones read now, may be the one, so it isn't taken for less than it was.
+ * A gear list with what was last known of the copies that didn't read whole. Neither a use nor an
+ * Incarnon Genesis goes away again, so of each path as many copies are used as were, and as many
+ * have an Incarnon: the ones the readable copies don't account for are among the others. The two are
+ * counted apart: a used copy says nothing of where an Incarnon went.
  */
 function withLastKnown(gear: GearCopy[], saved: readonly GearCopy[] | null): GearCopy[] {
   if (!saved || !gear.some((c) => c.odd)) return gear;
-  const left = new Map<string, GearCopy[]>();
+  const out = [...gear];
   for (const type of new Set(gear.filter((c) => c.odd).map((c) => c.type))) {
-    const now = gear.filter((c) => c.type === type && !c.odd && changed(c)).length;
-    // The ones with an Incarnon last, so they are the ones kept.
-    const before = saved.filter((c) => c.type === type && changed(c)).sort((a, b) => (a.f & FEATURE.INCARNON) - (b.f & FEATURE.INCARNON));
-    left.set(type, before.slice(now));
+    const was = saved.filter((c) => c.type === type);
+    const read = gear.filter((c) => c.type === type && !c.odd);
+    const odd = gear.flatMap((c, i) => (c.odd && c.type === type ? [i] : []));
+    // The first `n` of the odd ones, those that show it themselves before the others; in the list's
+    // order, so the same report gives the same list again.
+    const first = (n: number, shows: (c: GearCopy) => boolean) => [...odd.filter((i) => shows(gear[i])), ...odd.filter((i) => !shows(gear[i]))].slice(0, n).sort((a, b) => a - b);
+
+    const left = was.filter(used);
+    // Each readable used copy is one of those: the one it was saved as, else any.
+    const changed = read.filter(used).filter((c) => {
+      const at = left.findIndex((w) => alike(w, c));
+      if (at >= 0) left.splice(at, 1);
+      return at < 0;
+    });
+    left.splice(0, changed.length);
+    first(left.length, used).forEach((i, n) => {
+      const c = out[i];
+      const w = left[n];
+      const x = Math.max(c.x ?? 0, w.x ?? 0);
+      out[i] = { ...c, f: c.f | (w.f & ~FEATURE.INCARNON), p: Math.max(c.p, w.p), ...(x > 0 ? { x } : {}) };
+    });
+
+    const incarnons = Math.max(0, was.filter(withIncarnon).length - read.filter(withIncarnon).length);
+    for (const i of first(incarnons, withIncarnon)) out[i] = { ...out[i], f: out[i].f | FEATURE.INCARNON };
   }
-  return gear.map((c) => {
-    const was = c.odd ? left.get(c.type)?.pop() : undefined;
-    if (!was) return c;
-    const x = Math.max(c.x ?? 0, was.x ?? 0);
-    return { ...c, f: c.f | was.f, p: Math.max(c.p, was.p), ...(x > 0 ? { x } : {}) };
-  });
+  return out;
 }
+
+/** The report is written every 3 s: by this long after an inventory read, one with that read's gear is there. */
+const REPORT_WRITTEN_MS = 4_000;
+/**
+ * How long until the report is worth asking for (ms), when an inventory read lands and the gear list
+ * is from before it; null when the list goes with it. The report's own check comes only every 15 s.
+ */
+export const askReportIn = (g: Pick<GameState, "gear" | "gearAt">, inventoryAt: number | null, now: number): number | null =>
+  inventoryAt != null && gearIsOld(g.gear, g.gearAt, inventoryAt) ? Math.min(REPORT_WRITTEN_MS, Math.max(0, inventoryAt * 1000 + REPORT_WRITTEN_MS - now)) : null;
 
 const presence = (p: unknown) => p === null || PRESENCE.includes(p as string);
 const market = (m: unknown) => isObj(m) && ["unlinked", "linked", "needs_relink"].includes(m.link as string) && (m.backing === null || m.backing === "keyring" || m.backing === "database") && isObj(m.presence) && presence(m.presence.status) && presence(m.presence.wanted) && typeof m.presence.auto === "boolean";

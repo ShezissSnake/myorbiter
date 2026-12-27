@@ -68,7 +68,7 @@ export { parsePaste, type PasteResult, type PasteOptions, type ReadName, type Sl
 export { tierOf, capacityOf, tierAllows, tierOfAvailability, drainIn, bonusIn, matches, TIERS, TIER_LABEL, CAPACITY_LABEL, TIER_AVAILABILITY, type Tier, type TierResult, type TierLimit, type CapacityResult, type CountOptions, type FormaStep, type SlotDrain, type SlotRef } from "./capacity";
 export { availability, availabilityOf, availableAt, availabilityRank, laterOf, sourceLevel, dropsLevel, hardDonorOf, AVAILABILITIES, AVAILABILITY_LABEL, AVAILABILITY_SOURCES, type Availability, type AvailabilityInfo, type AvailabilityRule } from "./availability";
 export { TAGS, NOX_TAGS, TAG_FAMILY, TAG_FAMILIES, familyOfTag, byFamily, canonicalTag, tagsInText, onlyTags, type TagFamily } from "./tags";
-export { missing, bestCopy, endoCost, creditCost, against, whereFrom, ENDO_BASE, CREDIT_BASE, PATHS, SHARD_PATH, shardPath, type Against, type MissingReport, type MissingLine, type MissingKind, type Have } from "./missing";
+export { missing, bestCopy, onYourCopy, endoCost, creditCost, against, whereFrom, ENDO_BASE, CREDIT_BASE, PATHS, SHARD_PATH, shardPath, type Against, type MissingReport, type MissingLine, type MissingKind, type Have } from "./missing";
 export { savedBuilds, buildUses, buildsNamed, modsInBuild, rankFor, type SavedBuild, type BuildUse, type BuildName } from "./uses";
 export { readEffects, effectEntries, fullValue, STAT_NAMES, EFFECT_EXCEPTIONS, type EffectLine, type EffectValue, type EffectKind, type StatKey } from "./stats";
 export { bonusElement, takesBonusElement, elementOfMod, otherElementOfMod, damageName, combineElements, ELEMENT_LABEL, type BonusElement, type BonusChoice, type BaseElement, type CombinedElement, type Element } from "./element";

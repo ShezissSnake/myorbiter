@@ -24,6 +24,7 @@
   import type { CatalogItem, InventoryRow } from "../core/types";
   import {
     bestCopy,
+    onYourCopy,
     buildSources,
     buildsFor,
     filterByAge,
@@ -45,7 +46,7 @@
   import { canSuggest, heldFrom, modIndex, ownedFrom, suggest, toBuild, variantsFor, type RivenContext, type Suggestion } from "../core/builds/suggest";
   import { parseRiven, rivenTables, unpackListed, weaponSlug, type Riven } from "../core/rivens";
   import { rivens } from "../rivenStore.svelte";
-  import { ageLine, ageFromInput, arrange, buildCount, buildStatus, buildTabs, fewTabs, openTab, SITES_TAB, sitesWord, tabStatus, buildableItems, buildKindFor, isOverframe, buildKindOf, kindChoices, kindLabelOf, KIND_LABEL, noxUrl, onLanding, overframeUrl, PerBuild, recentItems, savedFrom, startingItems, tagsIn, TIER_NAME, TIER_TIP, TIERS, unknownItemBuilds, withTags, yourBuilds, type Shown, type Wallet } from "../core/buildsPage";
+  import { ageLine, ageFromInput, arrange, buildCount, buildStatus, buildTabs, fewTabs, openTab, SITES_TAB, sitesWord, tabStatus, buildableItems, buildKindFor, isOverframe, buildKindOf, kindChoices, kindLabelOf, KIND_LABEL, notKnownOn, noxUrl, onLanding, overframeUrl, PerBuild, recentItems, savedFrom, startingItems, tagsIn, TIER_NAME, TIER_TIP, TIERS, unknownItemBuilds, withTags, yourBuilds, type Shown, type Wallet } from "../core/buildsPage";
   import { byFamily } from "../ui/builds/tags";
   import { formaOn } from "../core/builds/forma";
   import { copyTier as copyTierOf, hiddenByAge, opensOn, replaceBuild } from "../core/buildsPage";
@@ -120,7 +121,7 @@
     }).sort((a, b) => b.fig - a.fig || b.last - a.last);
     if (rows.length) return rows.slice(0, 9);
     return startingItems(items, (u) => { const c = bestCopy(model.gear, u); return c ? (c.p ?? 0) + (c.f & 1) : 0; }, 9)
-      .map((x) => ({ unique: x.unique, name: x.name, label: x.label, fig: formaOn(bestCopy(model.gear, x.unique)), unit: "Forma", last: 0 }));
+      .map((x) => ({ unique: x.unique, name: x.name, label: x.label, fig: formaOn(model, x.unique), unit: "Forma", last: 0 }));
   }));
   /** No saved build and no gear read for any of them: they are things you own by name, not a "most". */
   const unranked = $derived(mostBuilt.every((r) => r.fig == null));
@@ -187,7 +188,8 @@
   const label = $derived(item && kind ? kindLabelOf(item, kind) : "");
 
   /** Your copy that's furthest along, and the tier it stands at now. */
-  const copy = $derived(pick ? bestCopy(model.gear, pick) : null);
+  const on = $derived(pick ? onYourCopy(model, pick) : null);
+  const copy = $derived(on?.copy ?? null);
   const copyTier = $derived<Tier | null>(copyTierOf(copy));
   const owned = $derived(pick ? inHand(model, pick) > 0 : false);
   /** Not in hand, but on its way: in the Foundry, or only the part a modular one goes by. */
@@ -504,11 +506,15 @@
         <p class="yours">
           {#if owned}
             <span class="tag good" title="You have it">Yours</span>
-            {#if copy}
-              <span title="Your copy's Orokin {doubler}" class:on={!!(copy.f & 1)}>{copy.f & 1 ? "✓" : "✕"} {doubler}</span>
-              <span title="Forma on your copy">{copy.p ?? 0} Forma</span>
-              {#if kind === "warframe" || kind === "primary" || kind === "secondary" || kind === "melee"}<span title="Your copy's Exilus slot" class:on={!!(copy.f & 2)}>{copy.f & 2 ? "✓" : "✕"} Exilus</span>{/if}
-              {#if copyTier}<span title="Your copy has what this tier takes. {TIER_TIP[copyTier]}">Set up for {TIER_NAME[copyTier]}</span>{/if}
+            {#if on && copy}
+              <!-- What the copy shows is said; what it doesn't is only said to be missing when that is known (onYourCopy). -->
+              {@const exilus = kind === "warframe" || kind === "primary" || kind === "secondary" || kind === "melee"}
+              {@const notKnown = notKnownOn(on, doubler, exilus)}
+              {#if on.catalyst != null}<span title="Your copy's Orokin {doubler}" class:on={on.catalyst}>{on.catalyst ? "✓" : "✕"} {doubler}</span>{/if}
+              {#if on.forma != null}<span title="Forma on your copy">{on.forma} Forma</span>{/if}
+              {#if exilus && on.exilus != null}<span title="Your copy's Exilus slot" class:on={on.exilus}>{on.exilus ? "✓" : "✕"} Exilus</span>{/if}
+              {#if notKnown}<span title="MyOrbiter can't see whether your copy has {notKnown.includes(' and ') ? 'these' : 'this'}: {model.gearOld ? "what it knows of your gear is from before your last inventory read" : "part of what TennoScope passed on about it couldn't be read"}.">{notKnown}</span>{/if}
+              {#if copyTier && !(copyTier === "low" && notKnown)}<span title="Your copy has what this tier takes. {TIER_TIP[copyTier]}">Set up for {TIER_NAME[copyTier]}</span>{/if}
             {:else if !model.gear}<span title="Your copy's Catalyst and Forma show once TennoScope reads your gear.">{doubler} and Forma not read yet</span>{/if}
           {:else if coming}<span class="tag {coming.tone}" title={coming.title}>{coming.label}</span>
           {:else}<span>You don't have it yet.</span>{/if}

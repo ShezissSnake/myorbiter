@@ -203,7 +203,7 @@
   import { readerFault, REPORT_GRACE_MS, signedInAt, syncFault, type FaultSigns } from "./lib/core/readerFault";
   import { heldPricesWords } from "./lib/core/bulk";
   import { carryOnEmpty, dataMissing, leaveSetup, leftSetupNotice, missingWords, movedAsideWords, notReadYet, saveTroubleWords, stillWithout, systemOf, type SaveTrouble } from "./lib/core/gettingIn";
-  import { takeAccountFacts } from "./lib/core/tsReport";
+  import { askReportIn, takeAccountFacts } from "./lib/core/tsReport";
   import { bugReport, setReportChannel } from "./lib/bugReport.svelte";
   import { alertSellers, homeNames, type RedactOptions } from "./lib/core/redact";
   import { calm as reducedMotion, fold, reveal as unfold, QUICK } from "./lib/motion";
@@ -3032,6 +3032,8 @@
   function reload(take?: () => Promise<Live | null>) {
     return timing.tick("sync", () => reloadNow(take));
   }
+  /** When the report poll asks once ahead of its turn, for the gear that goes with an inventory just read (askReportIn). */
+  let askReportAt = Infinity;
   async function reloadNow(take?: () => Promise<Live | null>) {
     loading = true;
     try {
@@ -3052,6 +3054,8 @@
       if (!sameRead(bundle, bundleKey, read, key)) {
         bundle = read;
         bundleKey = key;
+        const ask = askReportIn(settings.game, read.observed_at, Date.now());
+        askReportAt = ask == null ? Infinity : Date.now() + ask;
       }
       noInventory = empty;
       // "Continue without inventory" counts until an inventory is read.
@@ -3261,7 +3265,14 @@
       setTimeout(() => (tsStartWindow = false), LIMITS.start + REPORT_GRACE_MS);
       // Every 15 s: if it stopped (crashed, or you quit it), start it again in the background.
       // Every 3 s while the setup page is up, so its waits see TennoScope's answers as they come.
-      tsPoll = setInterval(() => (setupShown || Date.now() - lastTsCheck >= 15_000) && ((lastTsCheck = Date.now()), ts.check(true)), 3_000);
+      // Once ahead of its turn when an inventory landed with an older gear list (askReportAt).
+      tsPoll = setInterval(() => {
+        const now = Date.now();
+        if (!setupShown && now - lastTsCheck < 15_000 && now < askReportAt) return;
+        if (now >= askReportAt) askReportAt = Infinity;
+        lastTsCheck = now;
+        void ts.check(true);
+      }, 3_000);
       defaultDir = await defaultDataDir();
       await reload();
       if (stopped) return;

@@ -184,6 +184,27 @@ export function bestCopy(gear: GearCopy[] | null, path: string): GearCopy | null
   return copies.sort((a, b) => (b.f & 1) - (a.f & 1) || (b.p || 0) - (a.p || 0))[0] ?? null;
 }
 
+export interface OnYourCopy {
+  /** The copy furthest along (bestCopy); null: none, or not read. */
+  copy: GearCopy | null;
+  /** The Catalyst or Reactor, and the Exilus Adapter: there, not there, or not known (null). */
+  catalyst: boolean | null;
+  exilus: boolean | null;
+  /** Its Forma; null when it shows none and that isn't known. */
+  forma: number | null;
+}
+
+/**
+ * What is on your copy of an item. What the copy shows stays on it; what it doesn't show is only
+ * known from a gear list as new as the inventory, with every copy of the item read whole.
+ */
+export function onYourCopy(m: Pick<Model, "gear" | "gearOld">, path: string): OnYourCopy {
+  const copy = bestCopy(m.gear, path);
+  const known = m.gear != null && !m.gearOld && !oddCopy(m.gear, path);
+  const installed = (bit: number): boolean | null => (copy && (copy.f & bit) !== 0 ? true : known ? false : null);
+  return { copy, catalyst: installed(FEATURE.DOUBLED), exilus: installed(FEATURE.EXILUS), forma: copy?.p || (known ? 0 : null) };
+}
+
 /** The mod families whose words in availability() name where they are got (Primed: "from Baro Ki'Teer"). */
 const FAMILY_WITH_SOURCE: ReadonlySet<AvailabilityRule> = new Set(["dailyTribute", "primed", "umbral", "galvanized", "corrupted", "augment", "drift", "nightwave", "conclave"]);
 
@@ -251,10 +272,8 @@ export function missing(build: Build, m: Model, opts: { tier?: TierResult } = {}
   const item = m.catalogByUnique.get(build.item);
   const tier = opts.tier ?? (item ? tierOf(build, item, m.catalogByUnique) : null);
   const lines: MissingLine[] = [];
-  const copy = bestCopy(m.gear, build.item);
-  // What the copy has stays on it; what it doesn't show is only known from a gear list as new as the inventory, read whole.
-  const gearKnown = m.gear != null && !m.gearOld && !oddCopy(m.gear, build.item);
-  const installed = (bit: number): boolean | null => (copy && (copy.f & bit) !== 0 ? true : gearKnown ? false : null);
+  const on = onYourCopy(m, build.item);
+  const copy = on.copy;
 
   // The item.
   if (!item) lines.push({ kind: "item", name: m.nameOf(build.item), path: build.item, have: "unknown", text: "MyOrbiter doesn't know this item." });
@@ -353,12 +372,12 @@ export function missing(build: Build, m: Model, opts: { tier?: TierResult } = {}
     if (tier.catalyst) {
       const reactor = usesReactor(kind);
       const name = kind === "exalted" ? "Orokin Reactor (on the frame)" : reactor ? "Orokin Reactor" : "Orokin Catalyst";
-      const onCopy = installed(FEATURE.DOUBLED);
+      const onCopy = on.catalyst;
       lines.push(consumable(m, "catalyst", name, reactor ? PATHS.reactor : PATHS.catalyst, reactor ? PATHS.reactorBlueprint : PATHS.catalystBlueprint, kind === "exalted" ? null : onCopy, "Nightwave, invasions and alerts, or 20 platinum in the in-game Market."));
     }
     if (tier.exilusAdapter) {
       const frame = kind === "warframe";
-      const onCopy = installed(FEATURE.EXILUS);
+      const onCopy = on.exilus;
       lines.push(consumable(m, "exilus", frame ? "Exilus Warframe Adapter" : "Exilus Weapon Adapter", frame ? PATHS.exilusWarframe : PATHS.exilusWeapon, frame ? PATHS.exilusWarframeBlueprint : PATHS.exilusWeaponBlueprint, onCopy, "Nightwave and other rewards, or the in-game Market."));
     }
     if (tier.arcaneAdapter) {
@@ -369,7 +388,7 @@ export function missing(build: Build, m: Model, opts: { tier?: TierResult } = {}
     // Forma: what this tier takes, less what your copy has (assumed to be where this build wants it).
     const plain = tier.forma - tier.umbraForma;
     const formaLine = (kind2: "forma" | "umbraForma", need: number, path: string, blueprint: string) => {
-      const onCopy = kind2 === "forma" ? (copy?.p || (gearKnown ? 0 : null)) : null;
+      const onCopy = kind2 === "forma" ? on.forma : null;
       const still = Math.max(0, need - (typeof onCopy === "number" ? onCopy : 0));
       const held = heldCount(m, path);
       const blueprints = heldCount(m, blueprint);
