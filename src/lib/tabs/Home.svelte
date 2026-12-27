@@ -26,6 +26,7 @@
   import { baroFlips, baroStock, shortCredits, varziaNeeds, until } from "../core/traders";
   import { invasionNeeds, invasionRares } from "../core/invasions";
   import { alertNeeds, describeHelp } from "../core/worldNeeds";
+  import { baroRest, varziaStock, VARZIA_ALWAYS } from "../core/traders";
   import { needsOrder, outOfSight, turnTo } from "../core/needsRow";
   import { couldntRead, fromGameNote, notInWorld, quietNeedsNote, unreadParts } from "../core/worldAge";
   import { anyMark, NO_MARKS, rewardMarks, type RewardMarks } from "../core/rewardNeed";
@@ -295,8 +296,7 @@
   const spareDucats = $derived.by(whileShown("home", () => partsForDucats(partRows(model, saveForSets(settings.market.sellable, settings.advice.platPerDucat, drops.recent)), settings.advice).reduce((n, x) => n + x.ducats, 0)));
   const varzia = $derived.by(whileShown("home", () => console ? [] : varziaNeeds(model, rows)));
   // On a console, her stock as it is: the primes she sells whole, and how many relics.
-  const varziaWhole = $derived((live.resurgence ?? []).filter((v) => v.ducats != null && !/ Relic$/.test(v.item)).sort((a, b) => (b.ducats ?? 0) - (a.ducats ?? 0)));
-  const varziaRelics = $derived((live.resurgence ?? []).filter((v) => / Relic$/.test(v.item)).length);
+  const varziaHas = $derived.by(whileShown("home", () => (console ? varziaStock(model, mkt.items) : { whole: [], relics: 0 })));
 
   // ------------------------------------------------------------ mastery
   const toLevel = $derived(rankingUp(model, rows).sort((a, b) => b.points - a.points));
@@ -1002,6 +1002,8 @@
         </div>
         {#if !console}<div class="ducats"><P v={heldDucats} d /><span class="dim small">ducats held</span>{#if spareDucats}<span class="dim">·</span><P v={spareDucats} d dim /><span class="dim small">more from spare parts</span>{/if}</div>{/if}
         {#if baroHere}
+          <!-- The game lists his stock only once he's here: until a read brings it, nothing is known of it. -->
+          {#if !stock.length}<p class="dim small">His stock hasn't been read yet.</p>{/if}
           <ul class="stock">
             {#each console ? stock : baroNeed as s (s.unique)}
               <li>
@@ -1013,8 +1015,8 @@
               </li>
             {/each}
           </ul>
-          {#if !console && !baroNeed.length}<p class="dim small">Nothing in his stock you don't already have.</p>{/if}
-          {#if !console && stock.length > baroNeed.length}<p class="dim small">+{stock.length - baroNeed.length} more you have or that give no mastery (cosmetics and the like).</p>{/if}
+          {#if !console && stock.length && !baroNeed.length}<p class="dim small">MyOrbiter finds nothing here to get for mastery, and no mod or arcane you're missing.</p>{/if}
+          {#if !console && baroRest(stock)}<p class="dim small">{baroRest(stock)}</p>{/if}
           {#if flips.length}
             <div class="register sub" title="What he sells that trades on warframe.market, by the platinum each ducat turns into when you sell it (its daily price over his ducat cost). Buy from him, list it, and the ducats become platinum">Best ducats to plat</div>
             <ul class="stock flips">
@@ -1035,22 +1037,23 @@
     <!-- Varzia -->
     <section class="panel varzia" class:off={off("varzia")} class:half={orphan("varzia")} class:lone={lone("varzia")} style:--n={share("varzia")} data-card="varzia" class:slim={!!live.resurgence && !varzia.length && !console}>
       {@render head("varzia", null, "Varzia: Prime Resurgence", console ? null : "relics?vault=resurgence", "Her relics", "home.varzia")}
-      {#if !live.resurgence}
+      {#if !live.resurgence?.length}
         <p class="dim">{liveWaiting || liveError ? liveNote : "Varzia's rotation isn't in the worldstate right now."}</p>
       {:else if console}
-        <div class="when"><b class="mark">{varziaWhole.length} for Regal Aya</b><span class="dim">{varziaRelics ? `and ${varziaRelics} relics for Aya · ` : ""}rotation ends in {until(live.resurgenceExpiry, now)}</span></div>
+        <div class="when"><b class="mark">{varziaHas.whole.length} for Regal Aya</b><span class="dim">{varziaHas.relics ? `and ${varziaHas.relics} relic${varziaHas.relics === 1 ? "" : "s"} for Aya · ` : ""}rotation ends in {until(live.resurgenceExpiry, now)}</span></div>
         <ul class="vz">
-          {#each varziaWhole.slice(0, 8) as v (v.uniqueName)}
+          {#each varziaHas.whole.slice(0, 8) as v (v.unique)}
             <li>
-              <Thumb file={model.imageOf(v.item)} size={26} name={v.item} />
-              <span class="sn"><b class="mark" use:info={v.item}>{v.item.replace(/^M P V /, "")}</b><span class="dim small">{v.ducats} Regal Aya</span></span>
+              <Thumb file={model.imageOf(v.name)} size={26} name={v.name} />
+              <span class="sn"><b class="mark" use:info={v.name}>{v.name}</b><span class="dim small">{v.regalAya} Regal Aya</span></span>
               <GameIcon name="regal-aya" size={16} title="Regal Aya" />
             </li>
           {/each}
         </ul>
-        {#if varziaWhole.length > 8}<p class="dim small">and {varziaWhole.length - 8} more</p>{/if}
+        {#if varziaHas.whole.length > 8}<p class="dim small">and {varziaHas.whole.length - 8} more</p>{/if}
+        <p class="dim small">{VARZIA_ALWAYS}</p>
       {:else}
-        <div class="when"><b class="mark">{varzia.length ? `${varzia.length} you need` : "Nothing you need"}</b><span class="dim">{varzia.length ? "" : "every prime she has, you've mastered or can build · "}rotation ends in {until(live.resurgenceExpiry, now)}</span></div>
+        <div class="when"><b class="mark">{varzia.length ? `${varzia.length} you need` : "Nothing you need this rotation"}</b><span class="dim">{varzia.length ? "" : "each prime in it is mastered, yours, or has every part in hand · "}rotation ends in {until(live.resurgenceExpiry, now)}</span></div>
         <ul class="vz">
           {#each varzia.slice(0, 8) as v (v.name)}
             <li>
@@ -1061,6 +1064,7 @@
             </li>
           {/each}
         </ul>
+        <p class="dim small">{VARZIA_ALWAYS}</p>
       {/if}
     </section>
   </div>
