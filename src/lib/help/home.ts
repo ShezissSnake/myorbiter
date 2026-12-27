@@ -266,7 +266,7 @@ const COLLECTION: Walkthrough = {
       lines: [
         "When he comes and where; while he's here, when he leaves.",
         "Ducats you hold, and more from spare parts better traded in than sold.",
-        "While he's here: what he brings that's new to you, with its ducats and credits.",
+        "Once his stock is read: what's new to you, with its ducats and credits.",
         "Best ducats to plat: his stock that sells on warframe.market, by daily price per ducat.",
       ],
       shot: {
@@ -282,7 +282,7 @@ const COLLECTION: Walkthrough = {
     {
       title: "Varzia: Prime Resurgence",
       lines: [
-        "How many of her primes you need, and when her rotation ends.",
+        "How many of this rotation's primes you need, and when it ends.",
         "Her relics opens them on Relics.",
         "Each prime: whole for Regal Aya, or her relics for the parts you're missing.",
         "Only here: a missing part that drops only from her relics right now.",

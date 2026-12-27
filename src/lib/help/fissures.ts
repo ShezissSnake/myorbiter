@@ -139,7 +139,7 @@ const RELICS: Walkthrough = {
       title: "What one crack is worth",
       lines: [
         "Intact and Radiant: the average plat one crack brings.",
-        "Each reward counts at its price, or its ducats at your rate when that's more.",
+        "Each counts at its price, or its ducats if more or the price is a guess.",
         "A relic with an unpriced Prime part shows none.",
       ],
       shot: {

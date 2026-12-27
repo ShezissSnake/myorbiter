@@ -11,8 +11,8 @@ import { bulkPlan, type BulkContext, type SellTarget } from "../src/lib/core/bul
 import { indexItems, type BookOrder, type MarketItem } from "../src/lib/core/market";
 import { buildModel, type Model } from "../src/lib/core/model";
 import { unchangedWhy } from "../src/lib/core/willSet";
-import { crackAdvice, crackFigures, leansWords } from "../src/lib/core/crackWords";
-import { crackLeansOn, defaultSellChoices, relicCrackFor } from "../src/lib/core/spares";
+import { crackAdvice, crackFigures } from "../src/lib/core/crackWords";
+import { defaultSellChoices, relicCrackFor } from "../src/lib/core/spares";
 import { defaultSparesRules } from "../src/lib/core/sparesRules";
 import type { Bundle } from "../src/lib/core/types";
 
@@ -277,16 +277,6 @@ test("the plan says what it sells for: the market price, or less when it sold fo
   assert.deepEqual(crack(world({ sold: { intact: 5, radiant: 90 } })), { worth: 150, sells: 30, asked: false });
   assert.deepEqual(crack(world({ sold: null })), { worth: 150, sells: 30, asked: true });
   assert.equal(crack(world({ sold: { intact: 5, radiant: 90 }, part: 30 })), undefined, "sells for more than it is worth opened");
-});
-
-test("a crack value over the price only through a reward nobody bought that day names it; one that sold, or that isn't needed for it, doesn't", () => {
-  const rests = { name: PART, price: 436.2 };
-  assert.deepEqual(crackLeansOn(world({ asked: true }), relic.name, "radiant", 20, 0, 4), rests);
-  assert.deepEqual(crackLeansOn(world({ asked: true }), relic.name, null, 5), rests, "an intact one, solo");
-  assert.equal(crackLeansOn(world(), relic.name, "radiant", 20, 0, 4), null, "it sold");
-  // Its 45 ducats, at 20p each, are worth more than the relic's price without the ask.
-  assert.equal(crackLeansOn(world({ asked: true, part: 950 }), relic.name, "radiant", 20, 20, 4), null);
-  assert.equal(leansWords(rests), `That counts ${PART} at 436.2p, which is only what sellers ask: none or too few sold that day`);
 });
 
 test("a check that leaves such a listing alone doesn't say that everything matches the market", async () => {

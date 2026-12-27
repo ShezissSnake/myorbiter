@@ -31,6 +31,7 @@
   import { eraTint, matches, matchesNames, namesHolding, nameSet, type Column } from "../ui/table";
   import Owned from "../ui/Owned.svelte";
   import { expectedBest } from "../core/advice";
+  import { guessShort, leansWords } from "../core/crackWords";
   import { fissureState } from "../core/worldAge";
   import ListButton from "../ui/ListButton.svelte";
   import GameIcon, { eraIcon, type GameIconName } from "../ui/GameIcon.svelte";
@@ -195,7 +196,7 @@
   ]);
 </script>
 
-{#snippet baseCell(r: RelicRow)}<Named file={model.imageOf(r.base)} name={r.base} tint={eraTint(r.base)}>{#if forWish.has(r.base)}<span class="tag ok" title={wishTitle(r.base)}>wishlist</span>{/if}</Named>{/snippet}
+{#snippet baseCell(r: RelicRow)}<Named file={model.imageOf(r.base)} name={r.base} tint={eraTint(r.base)}>{#if forWish.has(r.base)}<span class="tag ok" title={wishTitle(r.base)}>wishlist</span>{/if}{#if r.guesses.length}<span class="tag" title={leansWords(r.guesses)}>guess</span>{/if}</Named>{/snippet}
 {#snippet ownedCell(r: RelicRow)}<span class="ownedcell"><Owned owned={r.owned} base={r.base} /></span>{/snippet}
 {#snippet vaultCell(r: RelicRow)}<Avail relic v={r.kind} seller={r.seller} />{/snippet}
 {#snippet evICell(r: RelicRow)}<P v={evI(r)} />{/snippet}
@@ -244,6 +245,7 @@
       <span><span class="register">{squad === 1 ? "Intact" : "Intact ×4"}</span><P v={evI(r)} /></span>
       <span><span class="register">{squad === 1 ? "Radiant" : "Radiant ×4"}</span><P v={evR(r)} /></span>
     </div>
+    {#if r.guesses.length}<p class="small dim guessed" title={leansWords(r.guesses)}>{guessShort(r.guesses).replace(/^o/, "O")}</p>{/if}
     {#snippet foot()}
       <Avail relic v={r.kind} seller={r.seller} />
       <Owned owned={r.owned} base={r.base} compact />
@@ -306,14 +308,14 @@
     <p class="small dim">
       Average per crack, solo: intact <P v={r.evIntact} />, radiant <P v={r.evRadiant} />. Best of a four-relic radshare:
       intact <P v={r.evIntact == null ? null : r1(expectedBest(r.outIntact, 4))} />, radiant <P v={r.evRadiant == null ? null : r1(expectedBest(r.outRadiant, 4))} />.
-      Kuva, Riven Slivers and Forma count as nothing.
+      Kuva, Riven Slivers and Forma count as nothing.{#if r.guesses.length}{" "}{leansWords(r.guesses)}.{/if}
     </p>
     <button class="link" aria-busy={links.isOpening(marketUrl(`${r.base} Relic`))} onclick={() => openUrl(marketUrl(`${r.base} Relic`))}><Opening url={marketUrl(`${r.base} Relic`)}>warframe.market ↗</Opening></button>
   </div>
 {/snippet}
 
 <div class="page"><div class="page-inner">
-  <PageHead title="Relics" brief="Your relics and what one crack is worth." blurb="Your relics, and what one crack of each is worth: each reward at its price, or its ducats at your rate (Prime parts) when that's more." help={{ band: "relics.band", hero: "relics.plate" }}>
+  <PageHead title="Relics" brief="Your relics and what one crack is worth." blurb="Your relics, and what one crack of each is worth: each reward at its price, or its ducats at your rate (Prime parts) when that's more or its price is only what sellers ask." help={{ band: "relics.band", hero: "relics.plate" }}>
     {#snippet band()}
       {@const filtered = rows.length !== all.length}
       <Stat label="Relics" note={filtered ? "Matching the filters" : unknown.length ? `All refinements, with ${unknown.reduce((n, u) => n + u.total, 0)} not in the relic list` : "Across all refinements"}>
@@ -558,6 +560,7 @@
   .ev { display: flex; gap: 1.1rem; }
   .ev > span { display: grid; gap: .15rem; }
   .ev .register { font-size: 11px; }
+  .guessed { margin: 0; }
   .grow { flex: 1; }
   /* Details off: each era a compact tile, its name and what's open (counts and missions on hover). */
   :global(html:not([data-details])) .era { padding: .45rem .75rem .5rem; }
