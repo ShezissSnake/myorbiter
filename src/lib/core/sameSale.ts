@@ -3,6 +3,7 @@
 // (salesCoveredByTrades, market.ts) both ask, each within its own window of time.
 import type { Sale } from "../backend";
 import { tradedName } from "./tradedName";
+import { setAndPart } from "./usedCopy";
 
 /** The log and warframe.market sometimes name a thing differently ("… Blueprint", "… Relic", a veiled riven: tradedName). */
 export const saleName = (n: string) => tradedName(n).toLowerCase().replace(/ (blueprint|relic)$/, "");
@@ -34,16 +35,23 @@ export interface TradedLine {
 }
 
 /**
- * Whether a sale logged by hand may be this line's: the same item at the same rank (sameSaleItem),
- * and not two different refinements. A line that names an imprint by its pet, whose breed nothing
- * tells, may be any imprint's sale.
+ * Whether a sale logged by hand is of what this line names: the same item at the same rank
+ * (sameSaleItem), and not two different refinements. A line that names an imprint by its pet, whose
+ * breed nothing tells, may be any imprint's sale.
  */
-export const mayBeSale = (sale: Pick<Sale, "item" | "rank" | "subtype">, line: TradedLine) =>
+export const mayBeNamed = (sale: Pick<Sale, "item" | "rank" | "subtype">, line: TradedLine) =>
   (sameSaleItem(sale, line) || (isPetImprint(line.name) && / Imprint$/i.test(sale.item))) && !otherVariant(sale.subtype, line.subtype);
 
 /**
+ * Whether a sale logged by hand may be this line's: of what it names (mayBeNamed), or of the set of
+ * gear traded whole that it is a part of, or the other way round (setAndPart): the log may name only
+ * the Prisma Shade when its set is sold.
+ */
+export const mayBeSale = (sale: Pick<Sale, "item" | "rank" | "subtype">, line: TradedLine) => mayBeNamed(sale, line) || setAndPart(sale.item, line.name);
+
+/**
  * A sale and a line that may be one (mayBeSale), matched on a guess: the line names an imprint only
- * by its pet, or just one of the two names a refinement (or variant).
+ * by its pet, or a part of the set sold (or the set), or just one of the two names a refinement (or variant).
  */
 export const guessedSale = (sale: Pick<Sale, "item" | "rank" | "subtype">, line: TradedLine) => !sameSaleItem(sale, line) || !sale.subtype !== !line.subtype;
 

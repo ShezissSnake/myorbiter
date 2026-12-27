@@ -1,7 +1,7 @@
 // Bookkeeping for a session that stays open for hours: how long to wait after failures, how the
 // remembered lists stay bounded, and which hand-logged sale a trade from the game log stands for.
 import type { Sale, ValuePoint } from "../backend";
-import { copiesInCommon, mayBeSale, sameVariant, type TradedLine } from "./sameSale";
+import { copiesInCommon, mayBeNamed, mayBeSale, sameVariant, type TradedLine } from "./sameSale";
 
 /** `base`, doubled for each failure in a row (up to 2^6 times), never more than `cap`. */
 export const backoff = (base: number, failures: number, cap: number) => Math.min(cap, base * 2 ** Math.min(Math.max(0, failures), 6));
@@ -47,7 +47,7 @@ export const SAME_SALE_MS = 10 * 60_000;
  * The sale you logged yourself (not from a trade) that this trade's line already counts, or null:
  * the nearest one of the same item at the same rank within ten minutes (mayBeSale), and how
  * many of the line's copies it stands for (copiesInCommon). A relic's sale of another refinement
- * than the line names is another sale; one of the very refinement goes before one that has none. A hand-logged sale stands for one
+ * than the line names is another sale; one of the item the line names goes before one of its set or its part; one of the very refinement goes before one that has none. A hand-logged sale stands for one
  * trade only: once a trade claims it (its `trade` is set), a second sale of the same item minutes
  * later is a sale of its own.
  */
@@ -56,7 +56,7 @@ export function handLoggedSale(sales: Sale[], line: TradedLine & { count: number
   for (let i = 0; i < sales.length; i++) {
     const x = sales[i];
     if (x.trade != null || !mayBeSale(x, line) || Math.abs(x.at - at) >= SAME_SALE_MS) continue;
-    const surer = best < 0 ? 1 : Number(sameVariant(x, line)) - Number(sameVariant(sales[best], line));
+    const surer = best < 0 ? 1 : Number(mayBeNamed(x, line)) - Number(mayBeNamed(sales[best], line)) || Number(sameVariant(x, line)) - Number(sameVariant(sales[best], line));
     if (surer > 0 || (surer === 0 && Math.abs(x.at - at) < Math.abs(sales[best].at - at))) best = i;
   }
   return best < 0 ? null : { index: best, copies: copiesInCommon(sales[best], line) };

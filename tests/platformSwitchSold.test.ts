@@ -16,6 +16,7 @@ import { readFileSync } from "node:fs";
 import { beforeUpdating, leaving, market, defaultMarketSettings, stayed, type MarketSettings, type Platform, type Sale } from "../src/lib/backend";
 import type { MyOrder } from "../src/lib/core/market";
 import { soldToTell } from "../src/lib/core/soldOut";
+import { markTrades, salesFromTrade } from "../src/lib/core/trades";
 import type { RowWork } from "../src/lib/rowWork.svelte";
 import type { SoldWaits } from "../src/lib/soldWait.svelte";
 import { clientComponentHooks } from "./support/client-component-hooks";
@@ -28,10 +29,13 @@ const page = readFileSync(new URL("../src/lib/tabs/Orders.svelte", import.meta.u
 const from = page.indexOf("  const soldWaits: SoldWaits = ");
 const end = page.indexOf("  /**\n   * Rows gone from your listings");
 assert.ok(from > 0 && end > from, "Orders.svelte has the part that sends a Sold");
-// The question about a trade's sale, as its row draws it.
+// What the page takes from soldMarks.ts, so the part mounted has it too.
+const marksUsed = page.match(/import (\{[^}]*\}) from "\.\.\/core\/soldMarks";/)?.[1];
+assert.ok(marksUsed, "Orders.svelte imports from soldMarks.ts");
+// The questions about a trade's sale, as the row draws them.
 const asked = page.indexOf("                {#if ask.unmarked}");
-const askedEnd = page.indexOf("                {:else if ask.marked}", asked);
-assert.ok(asked > 0 && askedEnd > asked, "Orders.svelte has the question about a trade's sale");
+const askedEnd = page.indexOf("{/if}", page.indexOf("                {:else if ask.marked}", asked));
+assert.ok(asked > 0 && askedEnd > asked, "Orders.svelte has the questions about a trade's sale");
 const src = (p: string) => new URL(`../src/lib/${p}`, import.meta.url).href;
 const HARNESS = new URL("./ordersSold.virtual.svelte", import.meta.url).href;
 const harness = `<script module lang="ts">
@@ -43,7 +47,7 @@ const harness = `<script module lang="ts">
   import { whenStaying, windowGoing, type Sale, type MarketSettings } from "${src("backend")}";
   import type { MyOrder } from "${src("core/market")}";
   import { mkt } from "${src("marketStore.svelte")}";
-  import { copiesLeftToSend, markTradeSale, readAnswers, soldAfterUnmarked, soldAnswers, soldChecked, soldQuestion, tradeSaleAsk, tradesMarked, type SoldListing } from "${src("core/soldMarks")}";
+  import ${marksUsed} from "${src("core/soldMarks")}";
   import { soldAnswered, soldFailure, soldSettled, soldStayed, soldWaitOver, withSoldOut, withSoldWaiting } from "${src("core/soldOut")}";
   import { SoldWaits, sendRecorded } from "${src("soldWait.svelte")}";
   import { RowWork, soldOnRow, type RowWords } from "${src("rowWork.svelte")}";
@@ -751,4 +755,184 @@ test("a refused Sold is told in the same words whatever is logged or deleted on 
     orders.settings.sales = sales;
     assert.deepEqual(told(), before);
   }
+});
+
+// --- a set of gear traded whole: its trade read while a Sold on its listing waits, or is on its way ---
+
+const [SHADE, LASER, SET] = ["Prisma Shade", "Prisma Burst Laser", "Prisma Shade Set"];
+const [SHADE_REF, LASER_REF] = ["/Lotus/Types/Sentinels/SentinelPowersuits/PrismaShadePowerSuit", "/Lotus/Types/Sentinels/SentinelWeapons/PrismaBurstLaserPistol"];
+/** The set listed as p1 (`quantity` copies at 45p) and, `shade`, the Prisma Shade by itself as p2. */
+async function listSet(quantity = 1, shade = false) {
+  const it = (id: string, name: string, gameRef: string, tags: string[]) => ({ id, slug: `slug_${id}`, gameRef, name, maxRank: null, subtypes: null, tags });
+  mkt.items = [it("shade", SHADE, SHADE_REF, ["sentinel"]), it("laser", LASER, LASER_REF, ["weapon"]), it("set", SET, SHADE_REF, ["sentinel", "set"])];
+  site.listings.pc = [listing("p1", "set", 45, quantity), ...(shade ? [listing("p2", "shade", 45)] : [])];
+  await mkt.refresh();
+  flush();
+}
+/** A trade made now that names these, read and marked as the game's trades are (App.svelte's trade effect). */
+const readTrade = (names: string[], platinum = 45) =>
+  markTrades([{ uptime: 100, at: Date.now() / 1000, partner: "ExampleBuyer", offered: names.map((name) => ({ name, rank: null, count: 1 })), received: [], platinum_offered: 0, platinum_received: platinum }], 1, {
+    sales: () => orders.settings.sales,
+    setSales: (sales) => (orders.settings.sales = sales),
+    seen: () => {},
+    salesOf: (t, byHand) => salesFromTrade(t, mkt.orders, mkt.index, null, null, null, byHand),
+    orders: () => mkt.orders,
+    sold: (o, n, failed) => mkt.sold(o, n, { quiet: true, failed }),
+    outcome: () => {},
+    failed: (_key, e) => assert.fail(String(e)),
+    now: () => Date.now(),
+  });
+const logged = () => orders.settings.sales.map((s) => [s.item, s.quantity, s.platinum]);
+const question = () => {
+  flush();
+  return document.body.findAll((e) => e.hasAttribute("data-ask")).map((e) => e.textContent.replace(/\s+/g, " ").trim()).join();
+};
+const NAMED = [["the Shade alone", [SHADE]], ["the Burst Laser alone", [LASER]], ["both", [SHADE, LASER]]] as const;
+
+for (const [what, names] of NAMED) {
+  test(`the set's trade is read in the Undo wait of a Sold on it: one sale, one copy off: the log names ${what}`, async () => {
+    await listSet(2);
+    orders.recordSale(mkt.orders[0], 1);
+    await readTrade([...names]);
+    waitUp();
+    await eventually(() => site.sent.length === 1 && state("p1") !== "working", "one Sold sent");
+    await later(20);
+    assert.deepEqual(site.sent, ["pc close p1 1"]);
+    assert.deepEqual(logged(), [[SET, 1, 45]]);
+    assert.equal(orders.settings.sales[0].unmarked, undefined, "nothing waits any more");
+    assert.deepEqual(mkt.orders.map((o) => [o.id, o.quantity]), [["p1", 1]]);
+  });
+
+  test(`the set's trade is read while its Sold is on its way: one sale: the log names ${what}`, async () => {
+    await listSet();
+    const out = held();
+    const close = market.close;
+    market.close = (async (id: string, n: number, on: Platform) => {
+      await out.p;
+      return close(id, n, on);
+    }) as never;
+    orders.recordSale(mkt.orders[0], 1);
+    waitUp();
+    await eventually(() => state("p1") === "working", "the Sold on its way");
+    await later(20);
+    const read = readTrade([...names]);
+    await later(20);
+    out.go();
+    await read;
+    await eventually(() => state("p1") !== "working" && !mkt.orders.length, "the Sold through");
+    await later(20);
+    assert.deepEqual(logged(), [[SET, 1, 45]]);
+  });
+}
+
+test("two sets clicked sold and a trade of one read in the wait: two sales, one of them the trade's", async () => {
+  await listSet(2);
+  orders.recordSale(mkt.orders[0], 2);
+  await readTrade([SHADE], 40);
+  waitUp();
+  await eventually(() => state("p1") === "done", "the Sold through");
+  assert.deepEqual(site.sent, ["pc close p1 2"]);
+  assert.deepEqual(logged().sort(), [[SET, 1, 40], [SET, 1, 45]]);
+});
+
+test("a trade the log had before the click is another sale: No, another logs its own", async () => {
+  await listSet(2);
+  await readTrade([SHADE], 40);
+  orders.recordSale(mkt.orders[0], 1);
+  assert.match(question(), /logged 1 Prisma Shade, not marked sold/);
+  orders.recordSale(mkt.orders[0], 1, true);
+  waitUp();
+  await eventually(() => state("p1") === "done", "the Sold through");
+  assert.deepEqual(logged(), [[SET, 1, 45], [SHADE, 1, 40]]);
+});
+
+test("the trade read in the wait closed the Prisma Shade's own listing: the set's row asks, and nothing is sent for it", async () => {
+  await listSet(1, true);
+  orders.recordSale(mkt.orders.find((o) => o.id === "p1")!, 1);
+  await readTrade([SHADE]);
+  waitUp();
+  await later(50);
+  assert.deepEqual(site.sent, ["pc close p2 1"], "the trade's own marking only");
+  assert.deepEqual(logged(), [[SHADE, 1, 45]]);
+  assert.match(question(), /Your sales log has 1 Prisma Shade from your trade.*Is this another sale\?/);
+  assert.equal(orders.soldWaits.pending.p1, undefined, "its wait is over");
+  assert.deepEqual(JSON.parse(JSON.stringify([orders.settings.soldOut, orders.settings.soldWaiting])), [[], []], "nothing left to tell at the next start");
+});
+
+for (const lowered of [true, false])
+  for (const listed of [1, 2])
+    test(`the trade's own marking gets a 502 in the Undo wait of a Sold on the set (${listed} listed), which ${lowered ? "lowered the listing" : "changed nothing"}: Sold asks, and Yes ends with one sale and one copy off`, async () => {
+      await listSet(listed);
+      const close = market.close;
+      if (!lowered)
+        market.close = (async (id: string, n: number, on: Platform) => {
+          site.sent.push(`${on} close ${id} ${n}`);
+          throw new Error(SERVER_ERROR);
+        }) as never;
+      else site.fail = [SERVER_ERROR];
+      orders.recordSale(mkt.orders[0], 1);
+      await readTrade([SHADE, LASER]);
+      market.close = close;
+      waitUp();
+      await later(50);
+      assert.deepEqual(site.sent, ["pc close p1 1"], "the trade's own marking only");
+      assert.deepEqual(logged(), [[SET, 1, 45]]);
+      assert.match(question(), /Your trade logged 1, not marked sold.*gave no clear answer.*Yes, that sale: mark 1/);
+      assert.deepEqual(JSON.parse(JSON.stringify([orders.settings.soldOut, orders.settings.soldWaiting])), [[], []], "nothing left to tell at the next start");
+      // Yes reads the listing first, and sends only what it still shows.
+      orders.sendTradeSale(mkt.orders[0], 1);
+      await later(5);
+      await mkt.refresh();
+      await eventually(() => state("p1") !== "working" && !orders.settings.sales[0].unmarked, "that sale settled");
+      assert.equal(site.sent.length, lowered ? 1 : 2);
+      assert.deepEqual(logged(), [[SET, 1, 45]]);
+      assert.equal((site.listings.pc ?? []).reduce((k, o) => k + o.quantity, 0), listed - 1, "one copy off the listing");
+    });
+
+test("any item asks the same after a 502 on its trade's marking in the wait", async () => {
+  site.fail = [SERVER_ERROR];
+  orders.recordSale(mkt.orders[0], 1);
+  await readTrade(["Example Item"], 14);
+  waitUp();
+  await later(50);
+  assert.deepEqual([site.sent, logged()], [["pc close p1 1"], [["Example Item", 1, 14]]]);
+  assert.match(question(), /gave no clear answer.*Yes, that sale: mark 1/);
+});
+
+test("after a 502 on the trade's marking, No, another: mark 1 sends the Sold and logs it, and doesn't ask again", async () => {
+  await listSet(2);
+  site.fail = [SERVER_ERROR];
+  orders.recordSale(mkt.orders[0], 1);
+  await readTrade([SHADE, LASER], 40);
+  waitUp();
+  await later(50);
+  await mkt.refresh();
+  orders.recordSale(mkt.orders[0], 1, true);
+  waitUp();
+  await eventually(() => state("p1") === "done" || !mkt.orders.length, "the Sold through");
+  await later(20);
+  assert.deepEqual(site.sent, ["pc close p1 1", "pc close p1 1"]);
+  assert.deepEqual(logged().sort(), [[SET, 1, 40], [SET, 1, 45]]);
+});
+
+test("a Sold on the set that ended unclear, its trade read since: logging what went adds no second sale", async () => {
+  await listSet();
+  site.fail = [SERVER_ERROR];
+  orders.recordSale(mkt.orders[0], 1);
+  waitUp();
+  await eventually(() => state("p1") === "failed", "the Sold unclear");
+  await readTrade([SHADE]);
+  await mkt.refresh();
+  await eventually(() => orders.rowWork.doubt.p1?.stage === "gone", "its copy shown gone");
+  orders.rowWork.doubt.p1.log();
+  flush();
+  assert.deepEqual(logged(), [[SET, 1, 45]]);
+});
+
+test("no trade read: the set's Sold is logged as it was sent", async () => {
+  await listSet();
+  orders.recordSale(mkt.orders[0], 1);
+  waitUp();
+  await eventually(() => !mkt.orders.length && orders.settings.sales.length === 1, "the Sold through");
+  assert.deepEqual(logged(), [[SET, 1, 45]]);
 });

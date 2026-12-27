@@ -11,10 +11,11 @@ import type { Sale, TradeLogEntry } from "../backend";
 import { RETRY_PAST } from "./repRetry";
 import { recentTrade, type SaleOutcome, type SoldLine } from "./saleNotice";
 import { handLoggedSale, SAME_SALE_MS } from "./upkeep";
-import { guessedSale, isPetImprint, mayBeSale, saleName, sameSaleItem, type TradedLine } from "./sameSale";
+import { guessedSale, isPetImprint, mayBeNamed, saleName, sameSaleItem, type TradedLine } from "./sameSale";
 import { isRivenKind, isVeiledRiven, tradedName } from "./tradedName";
 import { tradeLineSale } from "./soldMarks";
 import { soldFailure } from "./soldOut";
+import { ofWholeSet, setAndPart, WHOLE_SET_PARTS } from "./usedCopy";
 
 /** What makes a trade unique: the game session's start and the trade's time in it. */
 export const tradeKey = (sessionStart: number | null | undefined, t: Trade) => `${sessionStart ?? "?"}|${t.uptime}`;
@@ -55,9 +56,11 @@ export interface TradeSale {
    * the listing wouldn't ask whether it is this sale (soldAfterUnmarked) and would log it again.
    * "set": it may be part of a set listed whose parts aren't known (unknownSets); Sold on the set
    * wouldn't ask. "beside": something else in the trade kept every listing up (salesFromTrade).
+   * "in set": not listed by itself, but in a set of gear traded whole, which the log may name by this
+   * part alone (setAndPart); Sold on the set asks whether it is this sale.
    * Absent, with no order and no `unsure`: it wasn't listed.
    */
-  held?: "price" | "price unasked" | "which" | "which unasked" | "other copy" | "set" | "beside" | "beside unasked";
+  held?: "price" | "price unasked" | "which" | "which unasked" | "other copy" | "set" | "in set" | "beside" | "beside unasked";
   /** Every listing in the trade was left up because of a set in it: the names of those this line may have sold from. */
   up?: string[];
   /**
@@ -236,7 +239,7 @@ export function salesFromTrade(t: Trade, orders: MyOrder[], index: MarketIndex, 
       s.unsure = "sculpture";
     } else if (isRivenKind(s.name) && s.rank && listed(tradedName(s.name))) s.unsure = "ranked";
     if (s.unsure) continue;
-    const held = heldBack(s, orders, index, m, unknown, leaveAll ? "beside" : priceHeld ? "price" : "which") ?? (s.sets ? "which unasked" : null);
+    const held = heldBack(s, orders, index, m, unknown, leaveAll ? "beside" : priceHeld ? "price" : "which") ?? (s.sets ? "which unasked" : null) ?? (orders.some((o) => o.type === "sell" && setAndPart(s.name, index.byId.get(o.itemId)?.name ?? "") && index.byId.get(o.itemId)?.tags?.includes("set")) ? "in set" : null);
     if (held) s.held = held;
   }
   return sales;
@@ -466,23 +469,26 @@ export const loggedForTrade = (sales: Sale[], key: string): Sale[] => sales.filt
  * and the rest, placeTradeLine; an older record may hold a hand-logged sale claimed whole, more
  * copies than its line): each line takes up to its own count from what is left, so when the
  * copies the trade logged cover all its lines, nothing is left to log or mark for any, in
- * whatever order they come. The refinement isn't asked: a line of another one than a sale it
+ * whatever order they come. A set of gear traded whole and a part of it count for each other once
+ * nothing of the line's own name is left (setAndPart): a sale of the one may have been taken for the
+ * other's trade. The refinement isn't asked: a line of another one than a sale it
  * logged would be marked a second time. Only the copies are taken: `logged` holds copies of the sales, never
  * the saved ones changed.
  */
 export function takeLogged(logged: Sale[], line: { name: string; rank: number | null; count: number }): number {
   let copies = 0;
-  for (let i = 0; i < logged.length && copies < line.count; ) {
-    const s = logged[i];
-    if (!sameSaleItem(s, line)) {
-      i++;
-      continue;
+  for (const is of [(s: Sale) => sameSaleItem(s, line), (s: Sale) => setAndPart(s.item, line.name)])
+    for (let i = 0; i < logged.length && copies < line.count; ) {
+      const s = logged[i];
+      if (!is(s)) {
+        i++;
+        continue;
+      }
+      const n = Math.min(s.quantity, line.count - copies);
+      copies += n;
+      if (n === s.quantity) logged.splice(i, 1);
+      else logged[i++] = { ...s, quantity: s.quantity - n };
     }
-    const n = Math.min(s.quantity, line.count - copies);
-    copies += n;
-    if (n === s.quantity) logged.splice(i, 1);
-    else logged[i++] = { ...s, quantity: s.quantity - n };
-  }
   return copies;
 }
 
@@ -520,10 +526,10 @@ export function placeTradeLine(sales: Sale[], logged: Sale[], line: TradedLine &
 /**
  * How many copies of `name` (a set, or a part of one) sold in the log may be this trade's: logged by
  * the trade itself (it's handled again), or by hand around then and no trade's yet (as
- * handLoggedSale takes them).
+ * handLoggedSale takes them, but under this very name: foldSets asks for the set and its parts apart).
  */
 export const soldByHandCopies = (sales: Sale[], name: string, at: number, key: string): number =>
-  sales.reduce((n, s) => n + ((s.trade == null ? mayBeSale(s, { name, rank: null }) && Math.abs(s.at - at) < SAME_SALE_MS : s.trade === key && sameSaleItem(s, { name, rank: null })) ? s.quantity : 0), 0);
+  sales.reduce((n, s) => n + ((s.trade == null ? mayBeNamed(s, { name, rank: null }) && Math.abs(s.at - at) < SAME_SALE_MS : s.trade === key && sameSaleItem(s, { name, rank: null })) ? s.quantity : 0), 0);
 
 /** The listing a trade's line is to lower, if it is still listed (one an earlier line or a Sold click closed is not). */
 export const stillListed = (order: MyOrder | null, orders: MyOrder[]): MyOrder | null => (order && orders.some((o) => o.id === order.id) ? order : null);
@@ -599,8 +605,11 @@ export async function markTrades(trades: Trade[], session: number | null, io: Tr
           const told: SoldLine[] = [];
           lines = told;
           // Lines that name their refinement take the sales logged by hand first: one that names
-          // none could take another line's.
-          const named = (i: number) => Number(!!sales[i].subtype);
+          // none could take another line's. So do, of a set of gear traded whole and its parts, those
+          // whose very item was logged by hand: the set could take its part's.
+          const byName = (s: TradeSale) => ofWholeSet(s.name) && io.sales().some((x) => x.trade == null && Math.abs(x.at - at) < SAME_SALE_MS && mayBeNamed(x, s));
+          const first = sales.map((s) => 2 * Number(!!s.subtype) + Number(byName(s)));
+          const named = (i: number) => first[i];
           for (const i of sales.map((_, i) => i).sort((a, b) => named(b) - named(a) || a - b)) {
             const s = sales[i];
             const placed = placeTradeLine(io.sales(), logged, s, at, key);
@@ -703,14 +712,19 @@ export function withMarking(sales: Sale[], logged: Sale, marking: Sale): Sale[] 
  * as many sets are made as the parts beyond them fill, and at least those sold by hand as sets.
  *
  * `byRecipe`: sets sold by hand whose parts only the Foundry recipes tell (recipeSetParts).
+ *
+ * A set of gear traded whole (WHOLE_SET_PARTS: the Prisma Shade's) needs no inventory read. With only
+ * some of its parts sold by hand it is still one set, for that sale to count: its other part isn't a
+ * second sale.
  */
 export function foldSets(offered: TradeItem[], m: Model | null, listed: (name: string) => boolean, index: MarketIndex | null = null, soldByHand: (name: string) => number = () => 0, byRecipe: { name: string; parts: { name: string; required: number }[] }[] = []): TradeItem[] {
-  if (!m && !byRecipe.length) return offered;
+  const whole = WHOLE_SET_PARTS.filter((s) => offered.some((x) => x.rank == null && s.parts.some((p) => p.name === x.name)));
+  if (!m && !byRecipe.length && !whole.length) return offered;
   const left = new Map<string, number>();
   for (const x of offered) if (x.rank == null) left.set(x.name, (left.get(x.name) ?? 0) + x.count);
   const sets: TradeItem[] = [];
   // Every set a part here could finish: its name and its parts, by the names the trade shows.
-  const candidates: { name: string; parts: { name: string; required: number }[] }[] = [...byRecipe];
+  const candidates: { name: string; parts: { name: string; required: number }[] }[] = [...byRecipe, ...whole];
   const parents = new Set(offered.flatMap((x) => (x.rank == null ? (m?.partByName.get(x.name) ?? []).map((p) => p.parentUnique) : [])));
   for (const parent of parents) {
     const parts = m?.partsByParent.get(parent);
@@ -725,7 +739,8 @@ export function foldSets(offered: TradeItem[], m: Model | null, listed: (name: s
     if (all < 1) continue;
     const asSet = soldByHand(c.name);
     if (!listed(c.name) && c.parts.some((p) => listed(p.name)) && !asSet) continue;
-    const n = Math.max(Math.min(all, asSet), filled(soldByHand));
+    const inPart = whole.includes(c) && !c.parts.every((p) => soldByHand(p.name) > 0);
+    const n = Math.max(Math.min(all, asSet), inPart ? all : filled(soldByHand));
     if (n < 1) continue;
     for (const p of c.parts) left.set(p.name, (left.get(p.name) ?? 0) - n * p.required);
     sets.push({ name: c.name, rank: null, count: n });
@@ -800,12 +815,12 @@ export function foldSetSales(sales: Sale[], trades: TradeLogEntry[], m: Model): 
   return out;
 }
 
-/** A prime set's parts by name and how many of each it takes ("Nekros Prime Set"), or null: for importClosed. */
+/** The parts of a prime set ("Nekros Prime Set") or of a set of gear traded whole ("Prisma Shade Set") by name, and how many of each it takes, or null: for importClosed. */
 export function setPartsOf(m: Model): (set: string) => { name: string; required: number }[] | null {
   return (set) => {
     const parent = m.primeParents.find((p) => `${p.name} Set` === set);
     const parts = parent ? m.partsByParent.get(parent.uniqueName) : null;
-    return parts?.length ? parts.map((p) => ({ name: p.fullName, required: p.required })) : null;
+    return parts?.length ? parts.map((p) => ({ name: p.fullName, required: p.required })) : (WHOLE_SET_PARTS.find((s) => s.name === set)?.parts ?? null);
   };
 }
 

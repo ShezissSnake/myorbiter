@@ -7,6 +7,7 @@ import type { Sale } from "../backend";
 import type { RivenSold } from "./rivenSold";
 import { tradedName } from "./tradedName";
 import { splitRefinement, tradeKey } from "./trades";
+import { setAndPart } from "./usedCopy";
 
 export interface LoggedItem {
   name: string;
@@ -65,7 +66,7 @@ export function matchOf(it: LoggedItem, key: string, sales: Sale[], rivens: Rive
   if (!sold.length && /^\s*imprint of\s/i.test(it.name)) sold = mine.filter((s) => / imprint$/i.test(s.item));
   // A part of a whole set given in the trade: logged as the set ("Example Prime Set").
   if (!sold.length) {
-    sold = mine.filter((s) => / set$/i.test(s.item) && name.startsWith(`${s.item.toLowerCase().replace(/ set$/, "")} `));
+    sold = mine.filter((s) => / set$/i.test(s.item) && (setAndPart(s.item, it.name) || name.startsWith(`${s.item.toLowerCase().replace(/ set$/, "")} `)));
     part = sold.length > 0;
   }
   const said = sold.map((s) => {
