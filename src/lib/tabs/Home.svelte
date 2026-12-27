@@ -22,9 +22,10 @@
   import { minimumsText, SPARE_CATEGORIES } from "../core/sparesRules";
   import { partsForDucats, worthSelling, type WorthKind } from "../core/worthSelling";
   import { crackValue } from "../core/crack";
-  import { baroFlips, baroRest, baroStock, shortCredits, varziaNeeds, varziaStock, VARZIA_ALWAYS, until } from "../core/traders";
+  import { baroFlips, baroStock, shortCredits, varziaNeeds, until } from "../core/traders";
   import { invasionNeeds, invasionRares } from "../core/invasions";
   import { alertNeeds, describeHelp } from "../core/worldNeeds";
+  import { baroRest, varziaStock, VARZIA_ALWAYS } from "../core/traders";
   import { needsOrder, outOfSight, turnTo } from "../core/needsRow";
   import { couldntRead, fromGameNote, notInWorld, quietNeedsNote, unreadParts } from "../core/worldAge";
   import { anyMark, NO_MARKS, rewardMarks, type RewardMarks } from "../core/rewardNeed";
