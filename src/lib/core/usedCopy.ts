@@ -210,17 +210,28 @@ const fewest = <T extends UsedHeld>(parts: readonly T[], free: (u: T) => number)
 const unused = (u: UsedHeld) => u.held - u.used;
 
 /**
- * How many sets of gear traded whole the copies held make, and why no more: the part that runs out
- * first, once `taken` copies of a part (by its name) are up in listings of their own. Null for any
- * other item, and with no inventory read.
+ * A part of a set of gear traded whole with copies the read can't tell used or not: `sure` sets go
+ * before one of those copies is needed, and `line` says what to check past that.
  */
-export function wholeSetsFree(m: Model, item: AnItem, taken: (part: string) => number = () => 0): { free: number; why: string } | null {
+export interface UntoldPart {
+  sure: number;
+  line: string;
+}
+
+/**
+ * How many sets of gear traded whole the copies held make, and why no more: the part that runs out
+ * first, once `taken` copies of a part (by its name) are up in listings of their own. `untold`: the
+ * parts with copies that can't be told used or not, which count as free, as they do by themselves.
+ * Null for any other item, and with no inventory read.
+ */
+export function wholeSetsFree(m: Model, item: AnItem, taken: (part: string) => number = () => 0): { free: number; why: string; untold: UntoldPart[] } | null {
   if (!m.observedAt && m.inventoryByBase.size === 0) return null;
   const parts = wholeSetHeld(m, item);
   if (!parts) return null;
   const free = (u: UsedHeld & { of: string }) => unused(u) - taken(u.of);
   const least = fewest(parts, free);
-  return { free: free(least), why: least.used ? usedWhy(least) : `you hold ${partHeld(least)}` };
+  const untold = parts.filter((u) => u.untold).map((u) => ({ sure: free(u) - u.untold, line: untoldWords(u) }));
+  return { free: free(least), why: least.used ? usedWhy(least) : `you hold ${partHeld(least)}`, untold };
 }
 
 /**
@@ -257,10 +268,13 @@ const partHeld = (u: { held: number; of: string }) => (u.held === 0 ? `no ${u.of
 export const usedWhy = (u: UsedHeld) =>
   u.least ? `you hold ${partHeld(u.least)}` : `${u.used < u.held ? `${u.used} of the ${u.held}${ofSet(u)} you hold ${u.used === 1 ? "was" : "were"}` : u.held === 1 ? `the ${u.of ?? "one"} you hold was` : `the ${u.held}${ofSet(u)} you hold were`} used, and ${onlyUnused(u)}`;
 
+/** "MyOrbiter can't tell whether it was used: … check in game before listing."; of a part of a set, "whether the Prisma Shade you hold was used". */
+const untoldWords = (u: UsedHeld) =>
+  `MyOrbiter can't tell whether ${u.held === 1 ? (u.of ? `the ${u.of} you hold was` : "it was") : `${u.untold} of the ${u.held}${ofSet(u)} you hold ${u.untold === 1 ? "was" : "were"}`} used: ${onlyUnused(u)}, so check in game before listing.`;
+
 /** What to check before `free` copies, those not surely used, go up: `quantity` of them asked for. Null when nothing needs it. */
 export function untoldLine(u: UsedHeld, quantity: number, free: number): string | null {
-  if (u.untold && quantity > free - u.untold)
-    return `MyOrbiter can't tell whether ${u.held === 1 ? "it was" : `${u.untold} of the ${u.held} you hold ${u.untold === 1 ? "was" : "were"}`} used: ${onlyUnused(u)}, so check in game before listing.`;
+  if (u.untold && quantity > free - u.untold) return untoldWords(u);
   return u.alone ? null : "Whether players can trade this by itself, without the companion it comes with, isn't settled: check in game before listing it.";
 }
 
