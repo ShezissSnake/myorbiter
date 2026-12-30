@@ -37,10 +37,14 @@ export function crackFigures(c: GuessedCrack, squad: number): string {
 /**
  * The listing form, of a price under a floor that only a guessed reward price would set
  * (crackGuess.ts › GuessedPlan.guessFloor): the floor is named as resting on a guess, and no raise
- * is promised. `reprice`: what reprices the listing ("Apply automatically", "Reprice on Orders").
+ * to it is promised. `reprice`: what reprices the listing ("Apply automatically", "Reprice on Orders").
+ * `to`: the price a raise takes it to, at or over that floor, as the sellers alone ask for it
+ * (GuessedPlan.sureFloor): said as following the market, not the floor.
  */
-export function guessFloorWords(guess: CrackGuess, floor: number, price: number, reprice: string): string {
-  return `Under ${floor}p, the floor Orders would keep it at if ${which(guess)} sold for what sellers ask, which is a guess: it goes up at ${price}p, and ${reprice} doesn't raise it to ${floor}p on a guess`;
+export function guessFloorWords(guess: CrackGuess, floor: number, price: number, reprice: string, to: number | null = null): string {
+  const under = `Under ${floor}p, the floor Orders would keep it at if ${which(guess)} sold for what sellers ask, which is a guess: it goes up at ${price}p, and ${reprice}`;
+  if (to == null) return `${under} doesn't raise it to ${floor}p on a guess`;
+  return `${under} raises it toward ${to}p when it next reprices, not now, following the market: on a guess it raises nothing to ${floor}p`;
 }
 
 /** What to do about it: `listed` for a listing already up, which can come down. */
