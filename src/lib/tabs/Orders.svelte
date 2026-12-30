@@ -932,6 +932,12 @@
     askSold = { id, n, marked: q.marked, unmarked: u && { count: u.count, partner: u.partner, trades: u.trades, as: u.as } };
     askNow = Date.now();
   }
+  /**
+   * What a Sold on `its` asks before it is sent, if anything: a trade read since its click (none of
+   * `had`) marked the listing of its set or its part, or its marking of this listing got no clear
+   * answer, so this may be that sale. Looked at when the wait is up, and again on each Try again.
+   */
+  const askSince = (its: SoldListing, had: ReadonlySet<string>) => (soldElsewhere(its, settings.sales, had) || soldUnclear(its, settings.sales, had) ? soldQuestion(its, settings.sales, settings.trades, Date.now(), thatOut) : null);
   /** `n` sold of listing `id`, which had `from` copies at the click: its wait is up, or MyOrbiter is leaving. */
   async function commitSale(id: string, n: number, from: number | undefined) {
     const whose = clickedOn.get(id) ?? null;
@@ -950,8 +956,7 @@
     if (send < 1) return;
     // A trade read in the wait marked the listing of this one's set or its part, or its marking of this
     // listing got no clear answer: this may be that sale.
-    const its = soldListing(o);
-    const q = soldElsewhere(its, settings.sales, click.had) || soldUnclear(its, settings.sales, click.had) ? soldQuestion(its, settings.sales, settings.trades, Date.now(), thatOut) : null;
+    const q = askSince(soldListing(o), click.had);
     if (q) return askWhich(id, send, q);
     await sendSale(o, send, left, true, click);
   }
@@ -1082,6 +1087,17 @@
       },
     };
     return soldOnRow(rowWork, o.id, n, left, fromWait, async (count, recount) => {
+      // Try again (no `recount`): a trade read since the click is looked at as when the wait was up
+      // (commitSale). Sent without asking, the Sold's own sale would be taken for that trade's and
+      // never reach the log (withSold). Nothing is sent, and the row goes back: "another" is a new
+      // click, which logs its own sale. Only while the listing is among those shown, where the
+      // question is drawn: after a change of platform the Sold goes without it.
+      const q = recount || !mkt.orders.some((x) => x.id === o.id) ? null : askSince(soldListing(o), click.had);
+      if (q) {
+        askWhich(o.id, count, q);
+        none();
+        return null;
+      }
       // Set once the row has taken the Sold, never before: a row that refused it keeps no faded copy.
       sending[o.id] = o;
       keptPlans.set(o.id, plans.get(o.id));
