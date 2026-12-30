@@ -205,8 +205,11 @@ export function twiceListed(m: Model, item: AnItem, listed: readonly { item: AnI
   return null;
 }
 
-/** The part that lets the fewest sets go, one with used copies first where two let as many. */
-const fewest = <T extends UsedHeld>(parts: readonly T[], free: (u: T) => number): T => [...parts].sort((a, b) => free(a) - free(b) || Number(b.used > 0) - Number(a.used > 0))[0];
+/**
+ * The part that lets the fewest sets go. Where two let as many: one with used copies first, then the
+ * one with the fewest copies not surely used, the one listings of its own hold back least.
+ */
+const fewest = <T extends UsedHeld>(parts: readonly T[], free: (u: T) => number): T => [...parts].sort((a, b) => free(a) - free(b) || Number(b.used > 0) - Number(a.used > 0) || unused(a) - unused(b))[0];
 const unused = (u: UsedHeld) => u.held - u.used;
 
 /**
@@ -220,18 +223,20 @@ export interface UntoldPart {
 
 /**
  * How many sets of gear traded whole the copies held make, and why no more: the part that runs out
- * first, once `taken` copies of a part (by its name) are up in listings of their own. `untold`: the
- * parts with copies that can't be told used or not, which count as free, as they do by themselves.
- * Null for any other item, and with no inventory read.
+ * first, once `taken` copies of a part (by its name) are up in listings of their own. `listed`: the
+ * parts, by name, that let no more sets go than that one and have such copies: those listings hold
+ * the sets back as well. `untold`: the parts with copies that can't be told used or not, which count
+ * as free, as they do by themselves. Null for any other item, and with no inventory read.
  */
-export function wholeSetsFree(m: Model, item: AnItem, taken: (part: string) => number = () => 0): { free: number; why: string; untold: UntoldPart[] } | null {
+export function wholeSetsFree(m: Model, item: AnItem, taken: (part: string) => number = () => 0): { free: number; why: string; listed: string[]; untold: UntoldPart[] } | null {
   if (!m.observedAt && m.inventoryByBase.size === 0) return null;
   const parts = wholeSetHeld(m, item);
   if (!parts) return null;
   const free = (u: UsedHeld & { of: string }) => unused(u) - taken(u.of);
   const least = fewest(parts, free);
   const untold = parts.filter((u) => u.untold).map((u) => ({ sure: free(u) - u.untold, line: untoldWords(u) }));
-  return { free: free(least), why: least.used ? usedWhy(least) : `you hold ${partHeld(least)}`, untold };
+  const listed = parts.filter((u) => free(u) === free(least) && taken(u.of) > 0).map((u) => u.of);
+  return { free: free(least), why: least.used ? usedWhy(least) : `you hold ${partHeld(least)}`, listed, untold };
 }
 
 /**

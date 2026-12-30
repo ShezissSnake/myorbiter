@@ -134,7 +134,7 @@ export interface SpareNow {
   spare: number;
   /** What your other listings took of the same copies, in words ("2 inside your Bronco Prime Set listing"); null when nothing. */
   across: string | null;
-  /** Why no more go of a weapon traded whole, or of a set of such gear: copies that were used, which the game doesn't trade (usedWhy), or the part of the set that runs out. */
+  /** Why no more go of a weapon traded whole, or of a set of such gear: copies that were used, which the game doesn't trade (usedWhy), or the part of the set that runs out, with any part a listing of its own holds back as far. */
   used?: string;
   /**
    * Of a set of gear traded whole: its parts with copies the read can't tell used or not, and how
@@ -214,6 +214,9 @@ function recipesWith(m: Model, path: string): string[] {
  * counted: a set of gear traded whole (the Prisma Shade's) and what goes in it are the same copies.
  * `across`: what those listings took, in words; `why`: why no more go, null when only the count says;
  * `untold`: the parts of such a set with copies that can't be told used or not (wholeSetsFree).
+ * Of such a set, listings that leave as many sets as the copies held make take none away, so
+ * `across` is null; one that holds a part back as far as the part named in `why` is said there,
+ * after it: "you hold 1 Prisma Burst Laser, 1 Prisma Shade listed on its own".
  */
 function heldFree(c: SpareContext, item: MarketItem, held: number, listed: readonly Listed[]): { free: number; across: string | null; why: string | null; untold: UntoldPart[] } {
   const m = c.model;
@@ -225,9 +228,14 @@ function heldFree(c: SpareContext, item: MarketItem, held: number, listed: reado
     const name = !it ? null : isSet ? wholeSetPart(item, it) : wholeSetPart(it, item) && it.name;
     if (name) took.set(name, (took.get(name) ?? 0) + o.quantity);
   }
-  const words = (say: (q: number, name: string) => string) => [...took].map(([name, q]) => say(q, name)).join(" and ");
+  const words = (say: (q: number, name: string) => string, only?: readonly string[]) => [...took].filter(([name]) => !only || only.includes(name)).map(([name, q]) => say(q, name)).join(" and ");
   const sets = wholeSetsFree(m, item, (part) => took.get(part) ?? 0);
-  if (sets) return { free: sets.free, across: sets.free < held ? words((q, name) => `${q} ${name} listed on ${q === 1 ? "its" : "their"} own`) : null, why: sets.why, untold: sets.untold };
+  if (sets) {
+    const own = (q: number, name: string) => `${q} ${name} listed on ${q === 1 ? "its" : "their"} own`;
+    if (sets.free < held) return { free: sets.free, across: words(own), why: sets.why, untold: sets.untold };
+    const too = words(own, sets.listed);
+    return { free: sets.free, across: null, why: too ? `${sets.why}, ${too}` : sets.why, untold: sets.untold };
+  }
   const u = usedOf(m, item);
   const inSets = [...took.values()].reduce((a, b) => a + b, 0);
   return { free: held - inSets, across: words((q, name) => `${q} inside your ${name} listing`) || null, why: u?.used ? usedWhy(u) : null, untold: [] };
