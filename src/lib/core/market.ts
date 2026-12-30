@@ -337,6 +337,18 @@ export function plan(order: MyOrder, book: BookOrder[], me: Me, rule: FloorRule)
 }
 
 /**
+ * Whether a relic is worth no less opened than it sells for, as repricing, Orders' row and the
+ * listing form judge a listing of it: plan's own `crack`, by the sellers online or in game (`drift`)
+ * and what sellers on the site ask (`capByAsks`), in whole platinum. For what would list a relic
+ * that has no listing to plan yet (Sell spares, core/bulk.ts), so that nothing goes up which the
+ * next check calls better opened. Undefined while it sells for more, and with no crack value.
+ */
+export function betterOpened(listing: Pick<MyOrder, "rank" | "subtype">, book: BookOrder[], me: Me, rule: Pick<FloorRule, "crack" | "reference" | "referenceOld" | "defaultSubtype">): CrackBeats | undefined {
+  const probe: MyOrder = { id: "", itemId: "", type: "sell", platinum: 0, quantity: 1, rank: listing.rank, subtype: listing.subtype, visible: true, updatedAt: null };
+  return plan(probe, book, me, { ...rule, floor: null, minShare: 0, capByAsks: true, drift: true }).crack;
+}
+
+/**
  * When everyone in game asks more than twice what something has sold for lately (a thin market:
  * a few sellers at 30p for a relic that goes for 4p), matching them means it never sells. Then
  * the price is what it sells for, rounded; null when matching the cheapest is fine.

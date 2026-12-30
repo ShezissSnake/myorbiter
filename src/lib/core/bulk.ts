@@ -3,7 +3,7 @@
 // decided it. Pure: the store fetches order books and sends the changes (marketStore.planBulk /
 // applyBulk); the page shows each row's numbers (sparesPreview) and the plan.
 import { decide, type DucatOptions } from "./advice";
-import { competitor, countHeld, findItem, heldFor, marketValue, overAsked, overAskedReference, type BookOrder, type FloorRule, type Me, type MarketIndex, type MarketItem, type MyOrder, hasStars, isPaused, ownFloor, referencePrice, dailyReferenceOld } from "./market";
+import { betterOpened, competitor, countHeld, findItem, heldFor, marketValue, overAsked, overAskedReference, type BookOrder, type FloorRule, type Me, type MarketIndex, type MarketItem, type MyOrder, hasStars, isPaused, ownFloor, referencePrice, dailyReferenceOld } from "./market";
 import { allSetRows, gearSetRows, partPlaced, placedByPath, RELIC_CHOICE_LABEL, RELIC_GROUPS, relicChoicesIn, relicChoicesOf, saysPart, saysPrime, spareRows, type RelicGroupTick, type RelicHold, type SellChoices, type SpareRow } from "./spares";
 import type { Model } from "./model";
 import { buildCopies, buildsWhat, itemState } from "./keptWords";
@@ -1110,7 +1110,14 @@ export function bulkPlan(c: BulkContext, rules: PlanRules, targets: SellTarget[]
     // sells for is what sellers you could trade with ask, not a few lucky sales. Its price is never
     // held up at the crack value: nobody pays that while others ask less. A floor (the share of the
     // market value, or a typed one) is no price anyone pays either, so it is judged before them.
-    const worth = value == null ? goes : goes == null ? value : Math.min(goes, value);
+    const seen = value == null ? goes : goes == null ? value : Math.min(goes, value);
+    // Orders and the listing form judge a listing of it by the sellers online or in game, in whole
+    // platinum (market.ts › betterOpened). Where they would call it better opened it is kept here
+    // too, at their figure: with nobody in game it would else go up at what it sold for lately, for
+    // the next check to say so of, at a price Reprice then leaves alone. What the sellers in game
+    // alone keep, as before, stays kept.
+    const opened = t.crack != null && book ? betterOpened({ rank: t.rank, subtype }, book, c.me, { crack: t.crack, reference: referencePrice(c.model, it, t.rank, subtype), referenceOld: dailyReferenceOld(c.model, it, c.now, subtype), defaultSubtype: it.subtypes?.[0] ?? null }) : undefined;
+    const worth = opened?.sells != null && (seen == null || opened.sells < seen) ? opened.sells : seen;
     if (worth != null && t.crack != null && worth <= t.crack) {
       const ref = subtype ?? "intact";
       const aRef = `${/^[aeiou]/.test(ref) ? "an" : "a"} ${ref}`;

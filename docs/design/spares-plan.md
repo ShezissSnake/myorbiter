@@ -84,6 +84,11 @@ take from the Foundry recipes.
   was. A relic in more than one group goes only when every group it's in is ticked, and the plan
   shows each relic a relic rule keeps whole with why, in the option's own words (`spareRows`'
   `relicHold`, `relicHeld` in `bulk.ts`); one kept whole only by the copies to keep gets no line.
+  What a relic sells for is asked twice before the plan lists it: by the cheapest seller in game,
+  as the plan prices everything, and as Orders and the listing form judge a listing of it, by the
+  sellers online or in game, in whole platinum (`betterOpened` in `market.ts`, which is `plan`'s
+  own answer). Either one at or under the crack value keeps the relic, so the plan lists none that
+  the next check calls better opened, and keeps every relic it kept before.
 - **The newest Prime release comes from what's on the machine**: the latest release date the item
   table gives a Prime warframe, and every Prime item released that day; its relics are the
   farmable ones (in the drop tables) that drop their parts (`newestPrimeRelease` in `spares.ts`).
