@@ -312,7 +312,7 @@
     settings.paused = { ...settings.paused, [listingKey(o)]: !isPaused(settings.paused, o) };
   }
   // Quantity and price change a live listing, so an edit is held (gold) until you press Enter or
-  // Save; Esc or Undo puts the listing's value back.
+  // Save; Esc or Undo puts the listing's value back. While the row works the boxes take no typing.
   // A quantity typed before the listing's own changed under it (a sale marked meanwhile) is dropped
   // (core/amounts › typedQuantity): the box shows the listing's again, and Save doesn't send it.
   let edits = $state<Record<string, RowEdit>>({});
@@ -334,6 +334,10 @@
     return rowChange(edits[o.id], o);
   }
   function edit(o: MyOrder, field: "quantity" | "platinum", v: string) {
+    // Not while the row works: a Save or Try again sends the boxes as they stood at its press, and
+    // the listings may be read first, which takes a while. The boxes are read-only meanwhile, so a
+    // number half typed is never sent, nor recorded as the price set.
+    if (rowWork.busy(o.id)) return;
     edits[o.id] = field === "quantity" ? { ...edits[o.id], quantity: v, quantityOf: o.quantity } : { ...edits[o.id], platinum: v };
     if (field === "quantity") mkt.quantityTyped(o.id);
     // Typed on under the unread settings' question: that asked about another change, so Save asks again.
@@ -1541,11 +1545,11 @@
               {@render rowStatus(o.id)}
             </td>
             <td class="right c-qty" data-label="Qty">
-              <input type="number" min="1" inputmode="numeric" class:edited={change?.quantity != null} value={typedQuantity(edits[o.id], o.quantity) ?? o.quantity}
+              <input type="number" min="1" inputmode="numeric" class:edited={change?.quantity != null} value={typedQuantity(edits[o.id], o.quantity) ?? o.quantity} readonly={rowBusy.get(o.id).working}
                 oninput={(e) => edit(o, "quantity", e.currentTarget.value)} onkeydown={(e) => editKey(o, e)} onwheel={(e) => e.currentTarget.blur()} aria-label="Quantity: {nm}" />
             </td>
             <td class="right c-price" data-label="Your price">
-              <input type="number" min="1" inputmode="numeric" class:edited={change?.platinum != null} value={edits[o.id]?.platinum ?? o.platinum}
+              <input type="number" min="1" inputmode="numeric" class:edited={change?.platinum != null} value={edits[o.id]?.platinum ?? o.platinum} readonly={rowBusy.get(o.id).working}
                 oninput={(e) => edit(o, "platinum", e.currentTarget.value)} onkeydown={(e) => editKey(o, e)} onwheel={(e) => e.currentTarget.blur()} aria-label="Your price: {nm}" />
               <!-- Narrow windows hide Will set: what Reprice would do shows under the price instead. -->
               {#if p?.change && !paused && shown && !change}<div class="willnote" class:up={p.target > o.platinum} title={p.reason === "floor" ? "Reprice sets this, held up by the floor" : "Reprice sets this"}>→ {p.target}p{p.reason === "floor" ? (p.competitor.price != null && p.target > p.competitor.price ? " · over market" : " · floor") : ""}</div>{/if}
