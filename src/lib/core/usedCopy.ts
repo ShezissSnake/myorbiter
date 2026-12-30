@@ -239,7 +239,8 @@ export function wholeSetsFree(m: Model, item: AnItem, taken: (part: string) => n
  * part of it that was used, the one that lets the fewest sets go first. `least` is the part that lets
  * fewer go still, none of it used: it is what the sets are counted by (wholeSetsFree). Null while no
  * copy is surely used, and for any other set, which is the parts its gear is built from (a Prime's
- * too while the item data has no parts of it).
+ * too while the item data has no parts of it). A set that is itself such gear, under the gear's own
+ * path, is that gear's copies (ownSetHeld).
  */
 function usedInSet(m: Model, item: AnItem): UsedHeld | null {
   const whole = wholeSetHeld(m, item);
@@ -250,12 +251,33 @@ function usedInSet(m: Model, item: AnItem): UsedHeld | null {
     const least = fewest(whole, unused);
     return unused(least) < unused(named) ? { ...named, least: { held: least.held, of: least.of } } : named;
   }
+  const u = ownSetHeld(m, item);
+  return u?.used ? u : null;
+}
+
+/**
+ * The copies held of a set that is itself gear traded built, under the gear's own path and with no
+ * parts in the item data, by the gear's name. Null for any other set (a Prime's, one built from
+ * parts) and with none held.
+ */
+function ownSetHeld(m: Model, item: AnItem): (UsedHeld & { of: string }) | null {
   const path = item.gameRef ?? "";
   const cat = m.catalogByUnique.get(path);
   if (item.tags?.includes("prime") || !cat?.masterable || !tradedBuilt(cat)) return null;
   const held = heldCount(m, path);
-  const u = held > 0 ? usedAt(m, path, held, cat) : null;
-  return u?.used ? { ...u, of: cat.name } : null;
+  return held > 0 ? { ...usedAt(m, path, held, cat), of: cat.name } : null;
+}
+
+/**
+ * What to check before such a set goes up while the read can't tell whether a copy held of it was
+ * used: untoldLine's sentence, with the gear named. It is said of any quantity, as nothing counts
+ * which copies its sets take (wholeSetsFree does for a set in WHOLE_SETS, in its `untold`). Null
+ * with every copy told, for a set in WHOLE_SETS and for any other item.
+ */
+export function ownSetUntold(m: Model, item: AnItem): string | null {
+  if (!item.tags?.includes("set") || wholeSet(item)) return null;
+  const u = ownSetHeld(m, item);
+  return u?.untold ? untoldWords(u) : null;
 }
 
 const onlyUnused = (u: Pick<UsedHeld, "doubler" | "alone">) => `only a never-used copy (no affinity, Forma or ${u.doubler}) ${u.alone ? "can be traded" : "may be tradable"}`;
