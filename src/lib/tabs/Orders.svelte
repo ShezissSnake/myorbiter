@@ -56,7 +56,7 @@
   import type { MyAuction, RivenAuction } from "../core/rivens";
   import { estimateWords, priceTag } from "../core/auctionWords";
   import { estimateListed } from "../core/rivenModel";
-  import { copiesLeftToSend, markTradeSale, readAnswers, SOLD_MAYBE, soldAfterUnmarked, soldAnswers, soldChecked, soldDoubtWords, soldElsewhere, soldQuestion, soldUnclear, tradeSaleAsk, tradesLogged, tradesMarked, withSold, type SoldListing } from "../core/soldMarks";
+  import { copiesLeftToSend, markTradeSale, readAnswers, SOLD_MAYBE, soldAfterUnmarked, soldAnswers, soldChecked, soldDoubtWords, soldElsewhere, soldQuestion, soldUnclear, soldWaited, tradeSaleAsk, tradesLogged, tradesMarked, withSold, type SoldListing } from "../core/soldMarks";
   import { soldAnswered, soldFailure, soldSettled, soldStayed, soldWaitOver, withSoldOut, withSoldWaiting } from "../core/soldOut";
   import { SOLD_WAIT, SoldWaits, sendRecorded } from "../soldWait.svelte";
   import { RowWork, soldOnRow, type RowWords } from "../rowWork.svelte";
@@ -936,8 +936,13 @@
    * What a Sold on `its` asks before it is sent, if anything: a trade read since its click (none of
    * `had`) marked the listing of its set or its part, or its marking of this listing got no clear
    * answer, so this may be that sale. Looked at when the wait is up, and again on each Try again.
+   * `again`: Try again, which also asks when such a trade's sale waits for this listing, not marked
+   * (soldWaited). When the wait is up that sale is taken as this Sold's, with no question.
    */
-  const askSince = (its: SoldListing, had: ReadonlySet<string>) => (soldElsewhere(its, settings.sales, had) || soldUnclear(its, settings.sales, had) ? soldQuestion(its, settings.sales, settings.trades, Date.now(), thatOut) : null);
+  const askSince = (its: SoldListing, had: ReadonlySet<string>, again = false) => {
+    const now = Date.now();
+    return soldElsewhere(its, settings.sales, had) || soldUnclear(its, settings.sales, had) || (again && soldWaited(its, settings.sales, had, now)) ? soldQuestion(its, settings.sales, settings.trades, now, thatOut) : null;
+  };
   /** `n` sold of listing `id`, which had `from` copies at the click: its wait is up, or MyOrbiter is leaving. */
   async function commitSale(id: string, n: number, from: number | undefined) {
     const whose = clickedOn.get(id) ?? null;
@@ -1088,11 +1093,13 @@
     };
     return soldOnRow(rowWork, o.id, n, left, fromWait, async (count, recount) => {
       // Try again (no `recount`): a trade read since the click is looked at as when the wait was up
-      // (commitSale). Sent without asking, the Sold's own sale would be taken for that trade's and
-      // never reach the log (withSold). Nothing is sent, and the row goes back: "another" is a new
-      // click, which logs its own sale. Only while the listing is among those shown, where the
-      // question is drawn: after a change of platform the Sold goes without it.
-      const q = recount || !mkt.orders.some((x) => x.id === o.id) ? null : askSince(soldListing(o), click.had);
+      // (commitSale), and a sale of it that waits for this listing is asked about too: the listing
+      // still holds its copies, so the trade may be another sale. Sent without asking, the Sold's
+      // own sale would be taken for that trade's and never reach the log (withSold). Nothing is
+      // sent, and the row goes back: "another" is a new click, which logs its own sale, and "that
+      // sale" marks the copies and logs nothing. Only while the listing is among those shown, where
+      // the question is drawn: after a change of platform the Sold goes without it.
+      const q = recount || !mkt.orders.some((x) => x.id === o.id) ? null : askSince(soldListing(o), click.had, true);
       if (q) {
         askWhich(o.id, count, q);
         none();

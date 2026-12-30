@@ -254,6 +254,28 @@ test("what isn't the set's stays as it was", async () => {
   assert.equal(asks(up("set"), [hand(SHADE_N, { trade: KEY, unmarked: { listing: null, count: 1, at: AT } })], 8 * DAY), null);
 });
 
+test("Try again on a Sold that failed asks about a trade's sale, read since the click, that waits for the listing, not marked", () => {
+  const waits = (o: MyOrder, sale: Sale, had: string[] = [], after = MIN) => S.soldWaited(ref(o), [sale], new Set(had), AT + after);
+  const waiting = { listing: null, count: 1, at: AT };
+  const part = hand(SHADE_N, { platinum: 40, trade: KEY, unmarked: waiting });
+  // The set listed, the Shade not: the set's own sale, or that of a Shade that wasn't listed. A first click's question says so.
+  assert.equal(waits(up("set"), part), true);
+  assert.deepEqual([asks(up("set"), [part], MIN)?.unmarked?.as, asks(up("set"), [part], MIN)?.marked], ["1 Prisma Shade", null]);
+  // The same for the Shade's listing, the sale logged as the set.
+  assert.equal(waits(up("shade"), hand(SET_N, { trade: KEY, unmarked: waiting })), true);
+  // A trade the log had at the click: the click asked about it.
+  assert.equal(waits(up("set"), part, [KEY]), false);
+  // Marked on the Shade's own listing, or tried there: nothing waits for the set (soldElsewhere asks).
+  assert.equal(waits(up("set"), hand(SHADE_N, { trade: KEY, lowered: { listing: "o-shade", count: 1, at: AT } })), false);
+  assert.equal(waits(up("set"), hand(SHADE_N, { trade: KEY, unmarked: { ...waiting, listing: "o-shade" } })), false);
+  // Logged by hand, no trade's.
+  assert.equal(waits(up("set"), hand(SHADE_N)), false);
+  // Long ago: no question any more, on a first click either.
+  assert.equal(waits(up("set"), part, [], 8 * DAY), false);
+  // Any other item: its Sold is logged as it is, joined to no trade's sale.
+  assert.equal(waits(up("gem"), hand("Example Gem", { trade: KEY, unmarked: waiting })), false);
+});
+
 test("a sale of the set typed on Sales just after its trade is pointed out", () => {
   assert.equal(S.tradeSaleNear([hand(SHADE_N, { trade: KEY })], [], { name: SET_N, rank: null }, AT)?.count, 1);
 });

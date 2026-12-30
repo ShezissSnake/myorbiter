@@ -634,6 +634,19 @@ export const soldElsewhere = (listing: SoldListing, sales: readonly Sale[], had:
 export const soldUnclear = (listing: SoldListing, sales: readonly Sale[], had: ReadonlySet<string>): boolean =>
   sales.some((s) => s.trade != null && !had.has(s.trade) && !s.unmarked?.pending && maybeOn(s) === listing.id);
 
+/** Of the sales of trades read since a Sold click (`came`): those that wait for `listing`, not marked, with no marking of theirs in doubt. */
+const waitFor = (listing: SoldListing, came: readonly Sale[], now: number) => unmarkedFor(listing, came, now).filter((s) => !s.unmarked!.unclear);
+
+/**
+ * Whether a trade read since a Sold click on `listing` (none of `had`), a set of gear traded whole
+ * or a part of one, logged a sale that waits for it, not marked: the copies withSold takes as the
+ * click's own. That is right for a trade read while the Sold waits or is on its way. After a Sold
+ * that failed the listing still holds its copies, and the trade may be another sale, of a part
+ * that wasn't listed: Try again asks instead of sending it.
+ */
+export const soldWaited = (listing: SoldListing, sales: readonly Sale[], had: ReadonlySet<string>, now: number): boolean =>
+  ofWholeSet(listing.name) && waitFor(listing, sales.filter((s) => s.trade != null && !had.has(s.trade)), now).length > 0;
+
 /**
  * The log once a Sold click's `sale` on `listing` went through, sent at `sentAt`. For a set of gear
  * traded whole, or a part of one, the copies a trade logged since the click (none of `had`,
@@ -645,7 +658,7 @@ export const soldUnclear = (listing: SoldListing, sales: readonly Sale[], had: R
 export function withSold(sales: readonly Sale[], listing: SoldListing, sale: Sale, o: { had: ReadonlySet<string>; sentAt: number; now: number }): Sale[] {
   if (!ofWholeSet(listing.name)) return [sale, ...sales];
   const came = sales.filter((s) => s.trade != null && !o.had.has(s.trade));
-  const wait = unmarkedFor(listing, came, o.now).filter((s) => !s.unmarked!.unclear);
+  const wait = waitFor(listing, came, o.now);
   const take = Math.min(sale.quantity, copiesFor(listing, wait, waiting));
   const out = markCopies(sales, wait, listing, take, o.now);
   // Marked, or on its way to be: on this listing since the send, or on one of its set or its part.
