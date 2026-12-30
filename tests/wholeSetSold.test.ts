@@ -276,6 +276,26 @@ test("Try again on a Sold that failed asks about a trade's sale, read since the 
   assert.equal(waits(up("gem"), hand("Example Gem", { trade: KEY, unmarked: waiting })), false);
 });
 
+test('Try again asks too when "that sale" for the trade\'s sale went to another listing with no clear answer yet: the Sold going through would count that sale as its own', () => {
+  const part = hand(SHADE_N, { platinum: 40, trade: KEY, unmarked: { listing: null, count: 1, at: AT } });
+  const set = ref(up("set"));
+  const sold: Sale = { at: AT + 2 * MIN, item: SET_N, rank: null, quantity: 1, platinum: 45 };
+  // "That sale" pressed on a second listing of the set, or on one of the Prisma Shade: the mark names it.
+  for (const other of [{ ...set, id: "o-set-2" }, ref(up("shade"))]) {
+    const sent = S.sendingFor([part], other, [KEY], 1, AT + MIN);
+    assert.equal(sent[0].unmarked?.unclear?.listing, other.id);
+    // Neither of the other two checks sees it: it went to no listing of its own, and the mark is not on this one.
+    assert.deepEqual([S.soldElsewhere(set, sent, new Set()), S.soldUnclear(set, sent, new Set())], [false, false]);
+    // Sent without a question, the set's own sale would not be logged.
+    assert.deepEqual(S.withSold(sent, set, sold, { had: new Set(), sentAt: AT + 2 * MIN, now: AT + 2 * MIN }), sent);
+    assert.equal(S.soldWaited(set, sent, new Set(), AT + 2 * MIN), true);
+    // The question a first click asks: nothing is sent from here for that sale, and "another" is a new Sold.
+    assert.deepEqual(asks(up("set"), sent, 2 * MIN)?.unmarked?.elsewhere, [other.id]);
+    // A trade the log had at the click is no reason to ask.
+    assert.equal(S.soldWaited(set, sent, new Set([KEY]), AT + 2 * MIN), false);
+  }
+});
+
 test("a sale of the set typed on Sales just after its trade is pointed out", () => {
   assert.equal(S.tradeSaleNear([hand(SHADE_N, { trade: KEY })], [], { name: SET_N, rank: null }, AT)?.count, 1);
 });

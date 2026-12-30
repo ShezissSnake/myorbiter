@@ -936,8 +936,9 @@
    * What a Sold on `its` asks before it is sent, if anything: a trade read since its click (none of
    * `had`) marked the listing of its set or its part, or its marking of this listing got no clear
    * answer, so this may be that sale. Looked at when the wait is up, and again on each Try again.
-   * `again`: Try again, which also asks when such a trade's sale waits for this listing, not marked
-   * (soldWaited). When the wait is up that sale is taken as this Sold's, with no question.
+   * `again`: Try again, which also asks when such a trade's sale waits for this listing: not marked,
+   * or with a "that sale" for it sent from another listing and not clearly answered (soldWaited).
+   * When the wait is up that sale is taken as this Sold's, with no question.
    */
   const askSince = (its: SoldListing, had: ReadonlySet<string>, again = false) => {
     const now = Date.now();
@@ -1064,8 +1065,9 @@
   let removed = $state<Record<string, MyOrder>>({});
   function sendSale(o: MyOrder, n: number, left: () => number, fromWait: boolean, click: { n: number; at: number; since: number; had: ReadonlySet<string>; whose: string | null }) {
     // Only the first try comes from the wait (its record saved first, its copies counted again).
-    // Try again sends at once the copies left as it is pressed (`left`, counted from the click), so
-    // copies a trade from the game marked since the failure aren't marked a second time.
+    // Try again counts the copies left as it is pressed (`left`, counted from the click), so copies
+    // a trade from the game marked since the failure aren't marked a second time, and sends them at
+    // once, unless a trade read since the click may be this sale: then it asks first (below).
     // A failure of this Sold kept while an update downloads goes once its row moves on: not told again.
     const settled = () => (settings.soldOut = soldSettled(settings.soldOut ?? [], o.id, click.since));
     const none = () => {
@@ -1078,7 +1080,8 @@
     /** The sale into the log, joined to one a trade read since the click logged of it (withSold). */
     const log = (sale: Sale) => (settings.sales = withSold(settings.sales, soldListing(o), sale, { had: click.had, sentAt: last?.at ?? click.since, now: Date.now() }).slice(0, 2000));
     // An unclear end (it may have gone through): the row waits for the routine read of the
-    // listings, then sends what is still owed, or offers to log what most likely went (soldOnRow).
+    // listings; then Try again sends what is still owed (or asks first, below), or the row offers to
+    // log what most likely went (soldOnRow).
     const check = {
       unclear: (why: string) => soldFailure(why) === "unclear",
       // The account and platform the Sold went out on: the store may have none, or another, by the time it failed.
@@ -1307,7 +1310,8 @@
 
   <!-- A row's own work: what it's doing, then done, or why it failed with Try again. A Sold that
        may have gone through says so until the player acts on it: checking (Try again waits for the
-       next read of the listings), then still listed (Try again) or gone (Log n sold). -->
+       next read of the listings), then still listed (Try again) or gone (Log n sold). Try again on a
+       Sold may ask a question instead of sending (sendSale), so its tooltips promise no send. -->
   {#snippet showQuestion(how: "unreadable" | "damaged", n: number, disabled: boolean, onsend: () => void, from: string)}
     <SendAnyway words={unreadListingWords(how, n > 1)} question={n === 1 ? "Show this listing anyway?" : `Show these ${n} listings anyway?`} send={n === 1 ? "Show it anyway" : "Show them anyway"}
       title="Make {n === 1 ? 'it' : 'them'} visible to buyers, though your saved never-sell list and lowest prices couldn't be read" keep="Nothing is sent: what is hidden stays hidden" {disabled} {onsend} onkeep={() => (askShow = null)} back={(box) => box?.querySelector<HTMLElement>(from)} />
@@ -1320,14 +1324,14 @@
       <div class="rowst failed" role="status">
         <b class="bang" aria-hidden="true">!</b><span>{SOLD_MAYBE}: {d.why.replace(/[.\s]+$/, "")}. {soldDoubtWords(d.stage, d.count)}</span>
         {#if d.stage === "gone"}<button type="button" class="link" title="Log {d.count} sold in Sales, at the price it was sent with: nothing is sent to warframe.market" disabled={!rowFree(id)} onclick={d.log}>Log {d.count} sold</button>
-        {:else if rowWork.retryOf[id]}<button type="button" class="link" title={d.stage === "checking" ? "Waits for the next read of your listings: the Sold may have gone through" : `Send the Sold again: ${d.count}`} disabled={!rowFree(id)} onclick={rowWork.retryOf[id]}>Try again</button>{/if}
+        {:else if rowWork.retryOf[id]}<button type="button" class="link" title={d.stage === "checking" ? "Waits for the next read of your listings: the Sold may have gone through" : `Send the Sold again: ${d.count}; it may ask first when a trade since then could be this sale`} disabled={!rowFree(id)} onclick={rowWork.retryOf[id]}>Try again</button>{/if}
         {#if d.stage !== "checking"}<button type="button" class="link quiet" title="Leave it as it is: nothing is sent or logged" onclick={() => rowWork.dismiss(id)}>Dismiss</button>{/if}
       </div>
     {:else if j.state !== "idle"}
       <div class="rowst {j.state}" role="status">
         {#if j.state === "working"}<span class="busyword">{j.phase}<i aria-hidden="true"></i></span>
         {:else if j.state === "done"}<span class="tickoff"><Check on drawn size={.95} /></span>{j.note}
-        {:else}<b class="bang" aria-hidden="true">!</b><span>{rowWork.words[id]?.fail ?? "Failed"}: {j.error}</span>{#if rowWork.retryOf[id]}<button type="button" class="link" title="Send the same change again" disabled={!rowFree(id)} onclick={rowWork.retryOf[id]}>Try again</button>{/if}{/if}
+        {:else}<b class="bang" aria-hidden="true">!</b><span>{rowWork.words[id]?.fail ?? "Failed"}: {j.error}</span>{#if rowWork.retryOf[id]}<button type="button" class="link" title="Try the same change again" disabled={!rowFree(id)} onclick={rowWork.retryOf[id]}>Try again</button>{/if}{/if}
       </div>
     {/if}
   {/snippet}

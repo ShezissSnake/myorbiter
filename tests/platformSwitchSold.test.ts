@@ -15,6 +15,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { beforeUpdating, leaving, market, defaultMarketSettings, stayed, type MarketSettings, type Platform, type Sale } from "../src/lib/backend";
 import type { MyOrder } from "../src/lib/core/market";
+import { soldDoubtWords } from "../src/lib/core/soldMarks";
 import { soldToTell } from "../src/lib/core/soldOut";
 import { markTrades, salesFromTrade } from "../src/lib/core/trades";
 import type { RowWork } from "../src/lib/rowWork.svelte";
@@ -1109,6 +1110,125 @@ test("the set's trade read while its Sold was on its way, and the Sold refused: 
   answer(/^Yes, that sale: mark 1$/);
   await through();
   assert.deepEqual(logged(), [[SET, 1, 40]], "one sale, the trade's");
+});
+
+/**
+ * The set listed alone as p1, a Sold on it refused, then a lone Prisma Shade traded for 40p: its sale
+ * waits, not marked, and knows no listing. Then "that sale" is pressed on another listing, p3:
+ * `other` "set", a second listing of the set (50p, there from the start); "shade", a listing of the
+ * Prisma Shade added after the trade. `close`: warframe.market's answer to that press.
+ */
+async function refusedThenThatSaleOnP3(other: "set" | "shade", close: typeof market.close) {
+  await listSet();
+  if (other === "set") {
+    site.listings.pc!.push(listing("p3", "set", 50));
+    await mkt.refresh();
+  }
+  site.fail = [REFUSED];
+  orders.recordSale(mkt.orders.find((o) => o.id === "p1")!, 1);
+  waitUp();
+  await eventually(() => state("p1") === "failed", "the set's Sold refused");
+  await readTrade([SHADE], 40);
+  if (other === "shade") {
+    site.listings.pc!.push(listing("p3", "shade", 45));
+    await mkt.refresh();
+  }
+  flush();
+  assert.deepEqual([site.sent.splice(0), logged(), orders.settings.sales[0].unmarked?.listing], [["pc close p1 1"], [[SHADE, 1, 40]], null], "the trade's sale waits, not marked, for no listing it knows");
+  const before = market.close;
+  market.close = close;
+  orders.sendTradeSale(mkt.orders.find((o) => o.id === "p3")!, 1);
+  await eventually(() => orders.settings.sales[0].unmarked?.unclear?.listing === "p3", '"that sale" sent for p3');
+  return () => void (market.close = before);
+}
+/** Try again on the set's row p1 asked instead of sending: `sent` is all that went, and only the trade's sale is logged. A first click asks the same. */
+async function p1Asked(words: RegExp, sent: string[]) {
+  orders.rowWork.retryOf.p1();
+  await eventually(() => state("p1") === "done" || (!!question() && state("p1") !== "working"), "the set's row asks, or its Sold is through");
+  await later(20);
+  assert.deepEqual([site.sent, logged()], [sent, [[SHADE, 1, 40]]], "nothing sent for the set, and nothing logged for it");
+  const asked = question();
+  assert.match(asked, words);
+  orders.recordSale(mkt.orders.find((o) => o.id === "p1")!, 1);
+  assert.equal(question(), asked, "a first click asks the same");
+  assert.deepEqual(site.sent, sent);
+}
+
+for (const other of ["set", "shade"] as const) {
+  const p3 = other === "set" ? "a second listing of the set" : "a listing of the Prisma Shade added since";
+  // "That sale" pressed on p3 left a mark on the trade's sale that names p3. A Sold on p1 going
+  // through would count that sale as its own and log nothing (withSold), so Try again asks first.
+  test(`a Sold on the set refused, a lone Prisma Shade traded, "that sale" pressed on ${p3} with no clear answer: Try again on the set asks, and "another" logs its sale`, async () => {
+    const back = await refusedThenThatSaleOnP3(other, (async (id: string, n: number, on: Platform) => {
+      // Not made: this server error changes nothing on the listing.
+      site.sent.push(`${on} close ${id} ${n}`);
+      throw new Error(SERVER_ERROR);
+    }) as never);
+    await eventually(() => state("p3") === "failed", '"that sale" ended unclear');
+    back();
+    assert.deepEqual(site.sent.splice(0), ["pc close p3 1"]);
+    await p1Asked(/^Your trade logged 1 Prisma Shade\. · It may be marked sold already on another of your listings of this item, so nothing is sent from here\. .* Yes, that sale No, another: mark 1$/, []);
+    answer(/^No, another: mark 1$/);
+    waitUp();
+    await through();
+    assert.deepEqual(logged().sort(), [[SET, 1, 45], [SHADE, 1, 40]], "two sales, 85p in all");
+  });
+
+  test(`a Sold on the set refused, a lone Prisma Shade traded, "that sale" pressed on ${p3} and still on its way: Try again on the set asks, and both sales end in the log`, async () => {
+    const out = held();
+    const close = market.close;
+    const back = await refusedThenThatSaleOnP3(other, (async (id: string, n: number, on: Platform) => {
+      if (id === "p3") await out.p;
+      return close(id, n, on);
+    }) as never);
+    await p1Asked(/^Your trade logged 1 Prisma Shade\. · If it's this sale, MyOrbiter is marking it sold right now\. Yes, that sale No, another: mark 1$/, []);
+    out.go();
+    await eventually(() => !mkt.orders.some((o) => o.id === "p3") && state("p3") !== "working", '"that sale" through on p3');
+    back();
+    assert.deepEqual([site.sent.splice(0), logged()], [["pc close p3 1"], [[other === "set" ? SET : SHADE, 1, 40]]], "the trade's sale, marked on p3");
+    answer(/^No, another: mark 1$/);
+    waitUp();
+    await through();
+    assert.deepEqual(logged().sort(), other === "set" ? [[SET, 1, 40], [SET, 1, 45]] : [[SET, 1, 45], [SHADE, 1, 40]], "two listings closed, two sales, 85p in all");
+  });
+}
+
+test("any item: a Sold refused, then a trade whose marking of that listing gets no clear answer: Try again asks as the end of the Undo wait does, and Yes ends with one sale and one copy off", async () => {
+  site.fail = [REFUSED];
+  orders.recordSale(mkt.orders[0], 1);
+  waitUp();
+  await eventually(() => state("p1") === "failed", "the Sold refused");
+  const close = market.close;
+  // Not made: this server error changes nothing on the listing.
+  market.close = (async (id: string, n: number, on: Platform) => {
+    site.sent.push(`${on} close ${id} ${n}`);
+    throw new Error(SERVER_ERROR);
+  }) as never;
+  await readTrade(["Example Item"], 14);
+  market.close = close;
+  assert.deepEqual([site.sent.splice(0), logged(), mkt.orders.map((o) => [o.id, o.quantity])], [["pc close p1 1", "pc close p1 1"], [["Example Item", 1, 14]], [["p1", 2]]], "the Sold refused, then the trade's marking with no clear answer: both copies still listed");
+  orders.rowWork.retryOf.p1();
+  await eventually(() => state("p1") === "done" || (!!question() && state("p1") !== "working"), "the row asks, or its Sold is through");
+  await later(20);
+  assert.deepEqual([site.sent, logged()], [[], [["Example Item", 1, 14]]], "nothing sent or logged before the answer");
+  assert.match(question(), /^Your trade logged 1, not marked sold\. · This sale\? warframe\.market gave no clear answer to MyOrbiter's marking: Yes reads this listing again first, and sends only what it still shows\. Yes, that sale: mark 1 No, another: mark 1$/);
+  // Yes reads the listing first: it still shows both copies, so the trade's copy is marked now.
+  answer(/^Yes, that sale: mark 1$/);
+  await later(5);
+  await mkt.refresh();
+  await eventually(() => state("p1") === "done" && !orders.settings.sales[0].unmarked, "that sale settled");
+  assert.deepEqual([site.sent, logged(), mkt.orders.map((o) => [o.id, o.quantity])], [["pc close p1 1"], [["Example Item", 1, 14]], [["p1", 1]]], "one sale, one copy off");
+});
+
+test("the row of a Sold that ended unclear and is read as still listed says Try again may ask first, and so do the button's words", async () => {
+  await failedThenShadeSold(SERVER_ERROR, true, false);
+  const d = orders.rowWork.doubt.p1;
+  assert.equal(soldDoubtWords(d.stage, d.count), "warframe.market still lists the copies, so it most likely didn't go through. Try again sends 1, but may ask first when a trade since then could be this sale.");
+  // The button's own words, on that row and on a refused one, as the page has them.
+  assert.ok(page.includes("`Send the Sold again: ${d.count}; it may ask first when a trade since then could be this sale`"), "the tooltip of Try again on a Sold read as still listed");
+  assert.ok(page.includes('title="Try the same change again"') && !page.includes("Send the same change again"), "the tooltip of Try again on a failed row promises no send");
+  orders.rowWork.retryOf.p1();
+  await rowAsked(THAT);
 });
 
 test("a Sold on the set that was refused, then a lone Prisma Shade traded: a new Sold click asks, and another sale is logged beside the Shade's", async () => {
