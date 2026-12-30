@@ -1099,15 +1099,22 @@ class MarketStore {
 
   /**
    * The floor the listing form names ("Under your 12p floor"): the one repricing would hold the
-   * listing at, worked out by planFor itself for your listing it adds to, or for the new one.
-   * Null until the item's order book is read.
+   * listing at, worked out by planFor itself for your listing it adds to, or for the new one, at
+   * the price typed. Null until the item's order book is read.
    */
   formFloor(m: Model, s: MarketSettings, d: Draft): number | null {
     return this.formPlan(m, s, d)?.floor ?? null;
   }
-  /** What repricing would do with the form's listing: formFloor's, and whether the relic is worth more opened (Plan.crack). */
+  /**
+   * What repricing would do with the form's listing once it is up at the price typed: formFloor's,
+   * whether the relic is worth more opened (Plan.crack), and the floor only a reward's guessed price
+   * would set over it (GuessedPlan.guessFloor). Your listing it adds to is planned at the price typed
+   * too, not at its own: the form sets that price, and a floor resting on a guess holds at one
+   * price and not at another (planOnGuess). With no price in the box, at its own.
+   */
   formPlan(m: Model, s: MarketSettings, d: Draft): GuessedPlan | null {
-    const o: MyOrder = this.existingFor(d) ?? { id: "", itemId: d.itemId, type: "sell", platinum: d.platinum ?? 0, quantity: d.quantity, rank: d.rank, subtype: d.subtype, visible: true, updatedAt: null };
+    const existing = this.existingFor(d);
+    const o: MyOrder = existing ? { ...existing, platinum: d.platinum ?? existing.platinum } : { id: "", itemId: d.itemId, type: "sell", platinum: d.platinum ?? 0, quantity: d.quantity, rank: d.rank, subtype: d.subtype, visible: true, updatedAt: null };
     return this.planFor(m, s, o);
   }
 

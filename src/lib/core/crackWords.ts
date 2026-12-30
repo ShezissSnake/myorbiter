@@ -34,6 +34,15 @@ export function crackFigures(c: GuessedCrack, squad: number): string {
   return `${figures}. Which is better ${dependsWords(c.guess)}. If for little, the relic is better listed than opened. If at what sellers ask, ${opened}`;
 }
 
+/**
+ * The listing form, of a price under a floor that only a guessed reward price would set
+ * (crackGuess.ts › GuessedPlan.guessFloor): the floor is named as resting on a guess, and no raise
+ * is promised. `reprice`: what reprices the listing ("Apply automatically", "Reprice on Orders").
+ */
+export function guessFloorWords(guess: CrackGuess, floor: number, price: number, reprice: string): string {
+  return `Under ${floor}p, the floor Orders would keep it at if ${which(guess)} sold for what sellers ask, which is a guess: it goes up at ${price}p, and ${reprice} doesn't raise it to ${floor}p on a guess`;
+}
+
 /** What to do about it: `listed` for a listing already up, which can come down. */
 export const crackAdvice = (listed: boolean) => (listed ? "open it, or take it down" : "better opened than listed");
 

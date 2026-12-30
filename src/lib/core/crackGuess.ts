@@ -18,9 +18,11 @@ export interface GuessedPlan extends Plan {
   crack?: GuessedCrack;
   /** Only the guess would lift the price: it stays as it is. */
   heldByGuess?: true;
+  /** The floor the guess alone would set, over the price: nothing raises the price to it. `floor` is the one that holds without the guess. */
+  guessFloor?: number;
 }
 
-/** `plan`, for a rule whose `crack` rests on `guess` (null when it doesn't): a raise goes only as far as it would without it. */
+/** `plan`, for a rule whose `crack` rests on `guess` (null when it doesn't): a raise goes only as far as it would without it, and the floor it stops short of is named (`guessFloor`). */
 export function planOnGuess(order: Parameters<typeof plan>[0], book: Parameters<typeof plan>[1], me: Parameters<typeof plan>[2], rule: FloorRule, guess: CrackGuess | null): GuessedPlan {
   const p = plan(order, book, me, rule);
   if (!guess) return p;
@@ -28,5 +30,7 @@ export function planOnGuess(order: Parameters<typeof plan>[0], book: Parameters<
   if (!p.change || p.target <= order.platinum) return p;
   const sure = plan(order, book, me, { ...rule, crack: guess.worth });
   if (sure.target >= p.target) return p;
-  return sure.target > order.platinum ? sure : { ...sure, target: order.platinum, change: false, reason: "already", heldByGuess: true };
+  // The floor the raise was for, when the guess set it: the listing form names it, and promises no raise to it.
+  const named = p.floor > sure.floor ? { guessFloor: p.floor } : {};
+  return sure.target > order.platinum ? { ...sure, ...named } : { ...sure, target: order.platinum, change: false, reason: "already", heldByGuess: true, ...named };
 }

@@ -11,7 +11,7 @@
   import { settingsNotRead, type MarketSettings } from "../backend";
   import type { DucatOptions } from "../core/advice";
   import { crackLeansOn, relicCrackToSell } from "../core/spares";
-  import { bothWorths, crackAdvice, crackDepends, crackFigures, dependsWords, leansWords } from "../core/crackWords";
+  import { bothWorths, crackAdvice, crackDepends, crackFigures, dependsWords, guessFloorWords, leansWords } from "../core/crackWords";
   import { catOfItem, minimumForItem, neverHeld, neverNames, neverWhy, sellAgainTakes, unreadListingWords } from "../core/bulk";
   import { KEEP_UNCHECKED_WARNING, cantTellLine, formRoom, keepUnchecked, spareLine, tooManyLine } from "../core/listGuard";
   import { mkt, type Draft } from "../marketStore.svelte";
@@ -46,14 +46,27 @@
   });
   const underMinimum = $derived(d?.platinum != null && minimum != null && d.platinum < minimum);
   /**
-   * The lowest price Orders' repricer keeps this listing at, asked of the store (marketStore ›
-   * formFloor, which is planFor's floor): your floors, a relic's crack value while it sells for more,
-   * a prime's ducats, the minimum and the share of the market value. Null until the order book is read.
+   * The lowest price Orders' repricer keeps this listing at once it is up at the price typed, asked
+   * of the store (marketStore › formFloor, which is planFor's floor): your floors, a relic's crack
+   * value while it sells for more, a prime's ducats, the minimum and the share of the market value.
+   * Null until the order book is read.
    */
   const floor = $derived(market && d ? mkt.formFloor(model, market, d) : null);
   /** Apply automatically sends nothing at this start: the saved settings weren't read (marketStore › reprice). */
   const held = $derived.by(() => (void market, settingsNotRead()));
   const underFloor = $derived(d?.platinum != null && floor != null && d.platinum < floor);
+  /**
+   * The price typed is under a floor that rests on a reward's guessed price (crackGuess.ts ›
+   * GuessedPlan.guessFloor): Reprice raises nothing to it, so the form names that floor and the
+   * reward, and promises no raise.
+   */
+  const onGuess = $derived.by(() => {
+    if (!market || !d || !item || d.platinum == null) return null;
+    const p = mkt.formPlan(model, market, d);
+    if (p?.guessFloor == null || d.platinum >= p.guessFloor) return null;
+    const guess = mkt.crackGuess(model, item.name, d.subtype ?? d.subtypes?.[0] ?? null);
+    return guess ? { guess, floor: p.guessFloor, price: d.platinum } : null;
+  });
   /** A relic worth no less opened than it sells for (Plan.crack), whatever price is typed: said as Orders' row says it. */
   const opened = $derived.by(() => {
     if (!market || !d) return null;
@@ -281,6 +294,7 @@
           {#if underMinimum}<p class="err small">Under your {minimum}p {minimumWords} (Sell spares): MyOrbiter never lists under it. <button type="button" class="link" title="Ask {minimum}p, the minimum" onclick={() => { if (d && minimum != null) d.platinum = minimum; }}>Ask {minimum}p</button></p>
           {:else if underFloor && market}<p class="warn small">Under the {floor}p floor Orders keeps it at (Floor on Orders, minimums on Sell spares, its ducats or crack value, or a share of the market value): it goes up at {d.platinum}p, and {market.auto && !held ? "Apply automatically" : "Reprice on Orders"} raises it toward {floor}p when it next reprices, not now.</p>
           {:else if low}<p class="warn small">Under half the daily price. Check the price before listing.</p>{/if}
+          {#if onGuess && market && !underMinimum && !underFloor}<p class="warn small">{guessFloorWords(onGuess.guess, onGuess.floor, onGuess.price, market.auto && !held ? "Apply automatically" : "Reprice on Orders")}.</p>{/if}
           {#if opened}<p class="warn small opened">{crackFigures(opened.c, advice?.squad ?? 1)}: {crackAdvice(merging)}.{#if opened.leans}{" "}{leansWords(opened.leans)}.{/if}</p>
           {:else if crackBeats != null}<p class="warn small">{anRefinement} crack of it is worth {crackBeats.depends ? bothWorths(crackBeats.depends, crackBeats.crack) : `about ${crackBeats.guess?.worth ?? crackBeats.crack}p`}{(advice?.squad ?? 1) > 1 ? " in a radshare" : ""}: {crackBeats.depends ? `whether cracking beats selling at ${d.platinum}p ${dependsWords(crackBeats.depends)}` : `cracking beats selling at ${d.platinum}p`}.{#if crackGuess}{" "}{leansWords(crackGuess)}.{/if}</p>{/if}
           {#if ducats}<p class="warn small">Worth more as ducats: {ducats.n} ducats are about {ducats.worth}p to you (your rate, on Prime parts). Sell spares keeps it off the market.</p>{/if}
