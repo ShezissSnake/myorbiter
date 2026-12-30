@@ -312,10 +312,24 @@
     settings.paused = { ...settings.paused, [listingKey(o)]: !isPaused(settings.paused, o) };
   }
   // Quantity and price change a live listing, so an edit is held (gold) until you press Enter or
-  // Save; Esc or Undo puts the listing's value back. While the row works the boxes take no typing.
+  // Save; Esc or Undo puts the listing's value back. While a row's Save runs its boxes take no typing.
   // A quantity typed before the listing's own changed under it (a sale marked meanwhile) is dropped
   // (core/amounts › typedQuantity): the box shows the listing's again, and Save doesn't send it.
   let edits = $state<Record<string, RowEdit>>({});
+  /**
+   * The rows whose Save (or its Try again) runs. Only a Save sends what the boxes hold, so only a
+   * Save closes them: the row's other work (a Sold sent as its wait ends, Shown, Remove) leaves
+   * them open, and a number being typed as that starts goes in whole.
+   */
+  let saving = $state<Record<string, boolean>>({});
+  async function whileSaving<T>(id: string, f: () => Promise<T>): Promise<T> {
+    saving[id] = true;
+    try {
+      return await f();
+    } finally {
+      delete saving[id];
+    }
+  }
   /** A whole number from 1 to `max` (core/amounts), as the dialogs take; anything else isn't a change. */
   const whole = (v: string | undefined, max: number) => {
     const n = v == null || v.trim() === "" ? NaN : Number(v);
@@ -334,10 +348,10 @@
     return rowChange(edits[o.id], o);
   }
   function edit(o: MyOrder, field: "quantity" | "platinum", v: string) {
-    // Not while the row works: a Save or Try again sends the boxes as they stood at its press, and
-    // the listings may be read first, which takes a while. The boxes are read-only meanwhile, so a
-    // number half typed is never sent, nor recorded as the price set.
-    if (rowWork.busy(o.id)) return;
+    // Not while the row's Save runs: a Save or Try again sends the boxes as they stood at its press,
+    // and the listings may be read first, which takes a while. The boxes are read-only meanwhile, so
+    // a number half typed is never sent, nor recorded as the price set.
+    if (saving[o.id]) return;
     edits[o.id] = field === "quantity" ? { ...edits[o.id], quantity: v, quantityOf: o.quantity } : { ...edits[o.id], platinum: v };
     if (field === "quantity") mkt.quantityTyped(o.id);
     // Typed on under the unread settings' question: that asked about another change, so Save asks again.
@@ -414,7 +428,7 @@
     // A number let go before this press isn't part of it: the box shows the listing's own.
     if (edits[o.id] && typedQuantity(edits[o.id], o.quantity) == null) edits[o.id] = { platinum: edits[o.id].platinum };
     const words = { working: "Saving…", done: "Saved", fail: "Couldn't save" };
-    await rowAct(o.id, words, async () => {
+    await rowAct(o.id, words, () => whileSaving(o.id, async () => {
       // The answer counts for this run alone, whatever becomes of it, and only for what it was given for.
       const yes = answer;
       answer = null;
@@ -443,7 +457,7 @@
       if (!goAhead && askAgain(now, change, false)) return null;
       if (!(await mkt.update(now, change, goAhead))) return false;
       revert(o);
-    });
+    }));
   }
 
   /** Don't send, under a row whose saved settings couldn't be read: what was typed stays, and the focus goes back to it. */
@@ -760,6 +774,10 @@
       e.stopPropagation();
       revert(o);
     }
+    // Any other key in a box while its Save runs takes the focus off it (as the wheel does): the
+    // box is read-only and takes no key then, and the rest of a number typed across the end of the
+    // Save would land as a shorter one, 150 as 50. Tab, Shift and a chord (copy) keep the focus.
+    else if (saving[o.id] && !(e.ctrlKey || e.metaKey || e.altKey || e.key === "Tab" || e.key === "Shift")) (e.currentTarget as HTMLElement).blur();
   }
   // A row whose only change was a quantity dropped as stale (the listing's quantity changed under
   // it) no longer holds the repricer back; and the number is let go for good, so it doesn't come
@@ -1545,11 +1563,11 @@
               {@render rowStatus(o.id)}
             </td>
             <td class="right c-qty" data-label="Qty">
-              <input type="number" min="1" inputmode="numeric" class:edited={change?.quantity != null} value={typedQuantity(edits[o.id], o.quantity) ?? o.quantity} readonly={rowBusy.get(o.id).working}
+              <input type="number" min="1" inputmode="numeric" class:edited={change?.quantity != null} value={typedQuantity(edits[o.id], o.quantity) ?? o.quantity} readonly={!!saving[o.id]}
                 oninput={(e) => edit(o, "quantity", e.currentTarget.value)} onkeydown={(e) => editKey(o, e)} onwheel={(e) => e.currentTarget.blur()} aria-label="Quantity: {nm}" />
             </td>
             <td class="right c-price" data-label="Your price">
-              <input type="number" min="1" inputmode="numeric" class:edited={change?.platinum != null} value={edits[o.id]?.platinum ?? o.platinum} readonly={rowBusy.get(o.id).working}
+              <input type="number" min="1" inputmode="numeric" class:edited={change?.platinum != null} value={edits[o.id]?.platinum ?? o.platinum} readonly={!!saving[o.id]}
                 oninput={(e) => edit(o, "platinum", e.currentTarget.value)} onkeydown={(e) => editKey(o, e)} onwheel={(e) => e.currentTarget.blur()} aria-label="Your price: {nm}" />
               <!-- Narrow windows hide Will set: what Reprice would do shows under the price instead. -->
               {#if p?.change && !paused && shown && !change}<div class="willnote" class:up={p.target > o.platinum} title={p.reason === "floor" ? "Reprice sets this, held up by the floor" : "Reprice sets this"}>→ {p.target}p{p.reason === "floor" ? (p.competitor.price != null && p.target > p.competitor.price ? " · over market" : " · floor") : ""}</div>{/if}

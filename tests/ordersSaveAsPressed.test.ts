@@ -1,13 +1,20 @@
-// A listing's row on Orders while its own work runs (Save, Try again): what goes to
-// warframe.market is the price and the quantity as the boxes held them at the press. Before
-// anything is sent the listings may be read again, which can take seconds; the boxes take no typing
-// until the row is done, so a number half typed meanwhile is never sent, and never becomes the
-// price recorded as the one the player set. Once the row is done the boxes take typing again, for
-// the next Save.
+// A listing's row on Orders while its Save runs (Save, Try again): what goes to warframe.market is
+// the price and the quantity as the boxes held them at the press. Before anything is sent the
+// listings may be read again, which can take seconds; the boxes take no typing until the Save is
+// over, so a number half typed meanwhile is never sent, and never becomes the price recorded as the
+// one the player set. A key that would type in a box meanwhile takes the focus off it, so the rest
+// of a number typed across the end of the Save lands nowhere instead of as a shorter number. Once
+// the Save is over the boxes take typing again, for the next Save.
+//
+// The row's other work sends nothing of the boxes and leaves them open: a number typed across the
+// end of a Sold's wait, when the Sold starts by itself, goes in whole.
 //
 // The parts of Orders.svelte behind Save are taken from the page's own source, the two boxes'
-// markup included, and mounted in a small component on the stand-in DOM of support/dom.ts. The
-// store is the real one; every warframe.market call is replaced, and the listings are made up.
+// markup and their key handler included, and mounted in a small component on the stand-in DOM of
+// support/dom.ts. The store is the real one; every warframe.market call is replaced, and the
+// listings are made up. A Sold goes into the real wait (a short one here) and is sent on its row by
+// the row's own helper as that wait ends; what the page does around it (its questions, the sales
+// log, the records kept for a stop) is left out.
 import "./support/dom";
 import { flush } from "./support/runes";
 import { registerHooks } from "node:module";
@@ -35,6 +42,8 @@ function piece(start: string, end: string): string {
   assert.ok(from > 0 && to > from, `Orders.svelte has ${start.trim()}`);
   return page.slice(from, to);
 }
+/** A Sold's wait here, in place of the page's seconds. */
+const SOLD_WAIT = 40;
 const BOX = '<input type="number" min="1" inputmode="numeric" class:edited={change?.';
 const src = (p: string) => new URL(`../src/lib/${p}`, import.meta.url).href;
 const HARNESS = new URL("./ordersSaveAsPressed.virtual.svelte", import.meta.url).href;
@@ -50,10 +59,22 @@ const harness = `<script module lang="ts">
   import { heldFor } from "${src("core/market")}";
   import { usedOf, usedWhy } from "${src("core/usedCopy")}";
   import { mkt } from "${src("marketStore.svelte")}";
-  import { RowWork } from "${src("rowWork.svelte")}";
+  import { RowWork, soldOnRow } from "${src("rowWork.svelte")}";
+  import { SoldWaits } from "${src("soldWait.svelte")}";
   let { model }: { model: any } = $props();
   const refocus = (..._: unknown[]) => {};
-  const soldWaits = { pending: {} as Record<string, number> };
+  // A Sold as the page holds it and sends it, without its questions and records: the click goes
+  // into the wait, and the wait's end sends it on the row (after the row's other work, if any).
+  const soldWaits: SoldWaits = new SoldWaits(
+    (id, n) => {
+      const o = mkt.orders.find((x) => x.id === id);
+      if (o) return soldOnRow(rowWork, id, n, () => n, true, async (count) => !!(await mkt.sold(o, count)));
+    },
+    ${SOLD_WAIT},
+    undefined,
+    (id): Promise<void> | null => (rowWork.busy(id) ? rowWork.whenFree(id) : null),
+    mkt.selling,
+  );
 ${piece("  function stock(o: MyOrder)", "  // Counted like Home")}
 ${piece("  let edits = $state<", "  // Your shown listings as trade chat lines")}
 ${piece("  function revert(o: MyOrder) {", "  // ------------------------------------------------------------ each row's own work")}
@@ -68,6 +89,8 @@ ${piece("  function overHeld(o: MyOrder)", "  // Edits that never got saved")}
   ${piece(`${BOX}quantity`, "</td>")}
   ${piece(`${BOX}platinum`, "<!-- Narrow windows hide Will set")}
   <button type="button" onclick={() => save(o)}>Save</button>
+  <button type="button" onclick={() => soldWaits.hold(o.id, 1, o.quantity)}>Sold 1</button>
+  {#if soldWaits.pending[o.id]}(Sold waits){/if}
   {#if rowBusy.get(o.id).state === "working"}(working){/if}
   {#if rowBusy.get(o.id).state === "done"}(done: {rowBusy.get(o.id).note}){/if}
   {#if rowBusy.get(o.id).state === "failed"}<span>(failed: {rowBusy.get(o.id).error})</span><button type="button" onclick={rowWork.retryOf[o.id]}>Try again</button>{/if}
@@ -122,6 +145,8 @@ async function row() {
     /** Called as each read of the listings starts, and as each change is sent. */
     onRead: null as (() => void) | null,
     onSend: null as (() => void) | null,
+    /** Called as a Sold's request goes. */
+    onClose: null as (() => void) | null,
     change(c: Partial<MyOrder>) {
       site.mine = site.mine.map((o) => ({ ...o, ...c, updatedAt: `t${++stamp}` }));
     },
@@ -138,6 +163,10 @@ async function row() {
     if (site.update !== "never came") site.change(c);
     if (site.update !== "taken") throw new Error(TIMEOUT);
   }) as never;
+  market.close = (async (_: string, n: number) => {
+    site.onClose?.();
+    site.change({ quantity: site.mine[0].quantity - n });
+  }) as never;
   mkt.account = { linked: true, backing: "keyring", profile: { id: "me", ingameName: "ExamplePlayer", platform: "pc", crossplay: true }, error: null } as never;
   Object.assign(mkt, { items: [item], orders: site.mine.map((o) => ({ ...o })), rules: settings, model, fullMode: false, error: null });
   const target = document.createElement("div") as unknown as Element;
@@ -149,11 +178,70 @@ async function row() {
     assert.ok(found, `the ${label} box is on the page`);
     return found;
   };
+  /** The box the keys go to, and whether its number is selected (the next character takes its place). */
+  let focused: Box | null = null;
+  let selected = false;
+  /** Waits for the row's work under way to end. */
+  const settled = async () => {
+    for (let i = 0; i < 400; i++) {
+      await new Promise((r) => setTimeout(r, 2));
+      flush();
+      if (i > 2 && !textOf(target).includes("(working)")) return;
+    }
+    assert.fail("the change never ended");
+  };
   return {
     site,
     settings,
     text: () => textOf(target),
     box,
+    settled,
+    /** A click in a box: it has the focus, read-only or not, and its number is selected. */
+    into(label: "Quantity" | "Your price") {
+      const b = box(label);
+      // The stand-in page keeps no focus of its own: what the page takes off this box is seen here.
+      (b as unknown as { blur: () => void }).blur = () => {
+        if (focused === b) focused = null;
+      };
+      focused = b;
+      selected = true;
+    },
+    /** The label of the box that has the focus, or null. */
+    focus: () => focused?.getAttribute("aria-label")?.split(":")[0] ?? null,
+    /**
+     * One key pressed, as a browser takes it: the page's own key handler hears it in the box that
+     * has the focus, and then a character goes into that box, unless it is read-only or the page
+     * took the focus off it. With no box in focus the key goes nowhere. True when a character went in.
+     */
+    key(k: string, held: { ctrlKey?: boolean } = {}): boolean {
+      const b = focused;
+      if (!b) return false;
+      flush();
+      b.dispatchEvent({ type: "keydown", key: k, ...held } as never);
+      flush();
+      if (k.length !== 1 || held.ctrlKey || focused !== b || closed(b)) return false;
+      b.value = (selected ? "" : String(b.value)) + k;
+      selected = false;
+      b.dispatchEvent({ type: "input" } as never);
+      flush();
+      return true;
+    },
+    /** A click on a button, and no waiting. */
+    click(label: string) {
+      const b = target.findAll((e) => e.localName === "button" && textOf(e).trim() === label)[0];
+      assert.ok(b, `${label} is on the page: ${textOf(target)}`);
+      b.dispatchEvent({ type: "click" } as never);
+      flush();
+    },
+    /** Waits until the row says `words`. */
+    async says(words: RegExp) {
+      for (let i = 0; i < 400; i++) {
+        if (words.test(textOf(target))) return;
+        await new Promise((r) => setTimeout(r, 2));
+        flush();
+      }
+      assert.fail(`the row never said ${words}: ${textOf(target)}`);
+    },
     /** The listing as the app has it. */
     here: () => mkt.orders.find((o) => o.id === id)!,
     /** Keys pressed in a box, as a browser takes them: none in a box that is read-only or disabled. True when the text went in. */
@@ -176,12 +264,7 @@ async function row() {
       const b = target.findAll((e) => e.localName === "button" && textOf(e).trim() === label)[0];
       assert.ok(b, `${label} is on the page: ${textOf(target)}`);
       b.dispatchEvent({ type: "click" } as never);
-      for (let i = 0; i < 400; i++) {
-        await new Promise((r) => setTimeout(r, 2));
-        flush();
-        if (i > 2 && !textOf(target).includes("(working)")) return;
-      }
-      assert.fail("the change never ended");
+      await settled();
     },
     close() {
       unmount(app);
@@ -292,4 +375,76 @@ rowTest("a box's change that arrives anyway while the row works is not taken: th
   assert.deepEqual(r.site.sent, [{ platinum: 120 }, { platinum: 120 }]);
   assert.equal(r.site.mine[0].quantity, 5);
   assert.equal(mkt.approvedPrice(r.here(), r.settings), 120);
+});
+
+rowTest("100p listed, Sold clicked, and 150 typed key by key across the end of its wait: every key goes in, and the next Save sends 150p", async (r) => {
+  const seen: string[] = [];
+  // The wait is over and the Sold is on its way, started by itself: the last key falls now.
+  r.site.onClose = () => {
+    flush();
+    seen.push(`row ${/\(working\)/.test(r.text()) ? "working" : "idle"}, box ${closed(r.box("Your price")) ? "closed" : "open"}`);
+    seen.push(r.key("0") ? "0 in" : "0 dropped");
+  };
+  r.click("Sold 1");
+  r.into("Your price");
+  assert.ok(r.key("1") && r.key("5"), "the box is open while the Sold waits");
+  assert.match(r.text(), /\(Sold waits\)/, "15 is in before the wait ends");
+  await r.says(/done: Sold 1/);
+  await r.press("Save");
+  assert.deepEqual(r.site.sent, [{ platinum: 150 }], "the whole number, not the 15 the Sold's start would cut it to");
+  assert.equal(mkt.approvedPrice(r.here(), r.settings), 150);
+  assert.deepEqual(seen, ["row working, box open", "0 in"]);
+  assert.match(r.text(), /\[4 at 150p\]/);
+});
+
+rowTest("5 at 100p, 4 saved with Enter, and 150 typed in the price box across the end of that Save: its first key takes the focus off the box, and no shorter number lands or is sent", async (r) => {
+  r.into("Quantity");
+  assert.ok(r.key("4"));
+  const keys: string[] = [];
+  const press = (k: string) => keys.push(`${k} ${r.key(k) ? "in" : "dropped"}`);
+  // The 1 falls while the row still saves.
+  r.site.onSend = () => {
+    r.site.onSend = null;
+    r.into("Your price");
+    press("1");
+  };
+  r.key("Enter");
+  await r.settled();
+  assert.match(r.text(), /done: Saved/);
+  // The 5 and the 0 after it is done, and Enter as after a whole number.
+  press("5");
+  press("0");
+  r.key("Enter");
+  await r.settled();
+  assert.deepEqual(r.site.sent, [{ quantity: 4 }], "no 50p, the end of the 150 typed");
+  assert.equal(String(r.box("Your price").value), "100");
+  assert.deepEqual(keys, ["1 dropped", "5 dropped", "0 dropped"]);
+  assert.equal(r.focus(), null, "the focus left the box at the key it refused");
+  // Clicked again once the row is done, the box takes the whole number.
+  r.into("Your price");
+  assert.ok(r.key("1") && r.key("5") && r.key("0"));
+  r.key("Enter");
+  await r.settled();
+  assert.deepEqual(r.site.sent, [{ quantity: 4 }, { platinum: 150 }]);
+  assert.equal(mkt.approvedPrice(r.here(), r.settings), 150);
+});
+
+rowTest("while a Save runs, a key that types nothing (Tab, Shift, a chord with Ctrl) leaves the focus on the box; outside a Save no key takes it", async (r) => {
+  r.into("Your price");
+  assert.ok(r.key("1") && r.key("2") && r.key("0"));
+  assert.equal(r.focus(), "Your price", "typing keeps the focus while the row is idle");
+  const seen: string[] = [];
+  r.site.onSend = () => {
+    r.site.onSend = null;
+    // Each in a box clicked anew.
+    for (const [k, held] of [["Shift"], ["Tab"], ["c", { ctrlKey: true }], ["ArrowUp"], ["Backspace"], ["7"]] as [string, { ctrlKey?: boolean }?][]) {
+      r.into("Your price");
+      r.key(k, held);
+      seen.push(`${held ? "Ctrl+" : ""}${k}: ${r.focus() ? "kept" : "taken off"}`);
+    }
+  };
+  r.key("Enter");
+  await r.settled();
+  assert.deepEqual(seen, ["Shift: kept", "Tab: kept", "Ctrl+c: kept", "ArrowUp: taken off", "Backspace: taken off", "7: taken off"]);
+  assert.deepEqual(r.site.sent, [{ platinum: 120 }]);
 });
