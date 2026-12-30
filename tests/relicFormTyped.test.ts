@@ -3,8 +3,10 @@
 // 30p typed, Reprice would hold it at 30p (a guess never lifts a price), so the form names the 46p as
 // what a guess would set and promises no raise to it. With the reward sold that day the 46p is a floor,
 // and the form says, as before, that Reprice raises it. The form is drawn as the page draws it
-// (ListDialog.svelte mounted on the stand-in DOM). Made-up items and prices; every warframe.market
-// call is replaced.
+// (ListDialog.svelte mounted on the stand-in DOM). The same holds with a share of the market value as
+// a floor: a price typed inside the dead band of it (core/drift.ts) is left where it is, so the form
+// promises no raise there either, and names the guess where one would set a higher floor. Made-up
+// items and prices; every warframe.market call is replaced.
 import "./support/dom";
 import { flush, settle } from "./support/runes";
 import { registerHooks } from "node:module";
@@ -54,19 +56,24 @@ const { buildModel } = await import("../src/lib/core/model");
 const relic: MarketItem = { id: "z9", slug: "neo_z9_relic", gameRef: null, name: "Neo Z9 Relic", maxRank: null, subtypes: ["intact", "exceptional", "flawless", "radiant"], tags: ["relic"] };
 const RARE = "Example Prime Systems Blueprint";
 const COMMON = "Example Prime Chassis Blueprint";
+/** Something that is no relic, sold for 60p lately: the share of the market value is its only floor here. */
+const MOD = "Example Mod";
+const mod: MarketItem = { id: "m1", slug: "example_mod", gameRef: null, name: MOD, maxRank: 5, subtypes: null, tags: ["mod"] };
 const RATE = 0.1;
 const DAY = "2026-11-08";
 /**
  * Neo Z9 Radiant sold for 60p lately. A crack of it is worth 45p with its rare part (100 ducats, 10%)
  * at the 380p sellers ask, and 8p with that part at its ducats. `sold`: the part sold that day, so
- * its price is no guess; otherwise its last sale was days before.
+ * its price is no guess; otherwise its last sale was days before. `asked`: what sellers ask for the
+ * rare part (at 210p a crack is worth 28p).
  */
-function world(sold: boolean): Model {
+function world(sold: boolean, asked = 380): Model {
   const rewards = (rare: number) => [{ name: RARE, rarity: "Rare", chance: rare }, { name: COMMON, rarity: "Common", chance: 100 - rare }];
   return buildModel({
     observed_at: h.now / 1000 - 60,
     inventory: [
       { item_id: "/Example/ExamplePrime", name: "Example Prime", category: "warframe", quantity: 1, mastered: true, image_name: null, rank: null, max_rank: null },
+      { item_id: "/Example/Mod", name: MOD, category: "mod", quantity: 5, mastered: false, image_name: null, rank: 0, max_rank: 5 },
       ...["Intact", "Radiant"].map((r) => ({ item_id: `/Relic/Z9${r}`, name: `Neo Z9 ${r}`, category: "relic", quantity: 5, mastered: false, image_name: null, rank: null, max_rank: null })),
     ],
     catalog: [{ uniqueName: "/Example/ExamplePrime", name: "Example Prime", category: "Warframes", masterable: true, isPrime: true, components: [{ uniqueName: "/Example/Systems", name: "Systems", ducats: 100, itemCount: 1 }, { uniqueName: "/Example/Chassis", name: "Chassis", ducats: 15, itemCount: 1 }] }],
@@ -75,7 +82,7 @@ function world(sold: boolean): Model {
       { uniqueName: "/Relic/Z9Radiant", name: "Neo Z9 Radiant", vaulted: false, rewards: rewards(10) },
     ],
     prices: {
-      prices: { [RARE]: 380, [COMMON]: 7.8, "Neo Z9 Relic": 60, "Neo Z9 Relic (Radiant)": 60 },
+      prices: { [RARE]: asked, [COMMON]: 7.8, "Neo Z9 Relic": 60, "Neo Z9 Relic (Radiant)": 60, [MOD]: 60 },
       max_rank_prices: {},
       dump_date: DAY,
       trade_rate: { "Example Other Part": [4, 9, DAY], [RARE]: sold ? [4, 9, DAY] : [0.1, 9, "2026-11-02"], [COMMON]: [6, 9, DAY] },
@@ -83,15 +90,15 @@ function world(sold: boolean): Model {
   } as unknown as Bundle);
 }
 const advice = { platPerDucat: RATE, minPlat: 0, slowBelow: 1, squad: 1 };
-/** The form opened on the Radiant listing, up at 48p, with sellers in game at 30p, 48p and 48p; then `price` typed. */
-async function typed(m: Model, s: MarketSettings, price: number) {
+/** The form opened on the Radiant listing, up at 48p (`listed`), with sellers in game at 30p, 48p and 48p (`asks`); then `price` typed. */
+async function typed(m: Model, s: MarketSettings, price: number, asks = [30, 48, 48], listed = 48) {
   h.it = relic;
-  h.mine = [order(48, "a", { itemId: "z9", subtype: "radiant" })];
-  h.book = [seller(30, "radiant"), seller(48, "radiant"), seller(48, "radiant")];
+  h.mine = [order(listed, "a", { itemId: "z9", subtype: "radiant" })];
+  h.book = asks.map((p) => seller(p, "radiant"));
   Object.assign(mkt, { model: m, rules: s, advice, books: {}, items: [relic] });
   await mkt.refresh(s);
   await mkt.startListing(m, relic.name, { subtype: "radiant", quantity: 1 });
-  assert.equal(mkt.draft?.platinum, 48, "the box starts at the listing's own price");
+  assert.equal(mkt.draft?.platinum, listed, "the box starts at the listing's own price");
   mkt.draft!.platinum = price;
   return mkt.draft!;
 }
@@ -228,4 +235,125 @@ test("a listing of its own, 30p typed under the 46p the form proposed: the same 
   assert.doesNotMatch(text, /raises it toward/);
   assert.match(text, /Under 46p, the floor Orders would keep it at if .* sold for what sellers ask, which is a guess: it goes up at 30p, and Apply automatically doesn't raise it to 46p on a guess\./);
   mkt.closeDraft();
+});
+
+// With a share of the market value as a floor (Orders' Floor, 50% as new settings have it). Under it
+// and inside the dead band, Reprice sends nothing: the change is too small (core/drift.ts).
+const FLOORS = "Floor on Orders, minimums on Sell spares, its ducats or crack value, or a share of the market value";
+const paren = (t: string) => t.replace(/[()]/g, "\\$&");
+const stays = (floor: number, price: number, reprice = "Apply automatically") =>
+  new RegExp(paren(`Under the ${floor}p floor Orders keeps it at (${FLOORS}): it goes up at ${price}p, and ${reprice} leaves it there: ${floor}p is within 2p or 5% (whichever is more) of ${price}p, too small a change to send.`));
+
+test("half the market value as a floor, 22p typed just under its 24p and under the 46p resting on a guess: no raise promised, the guess named, and none comes", async () => {
+  const m = world(false);
+  const s = settings({}, { minShare: 0.5 });
+  const d = await typed(m, s, 22, [20, 48, 48]);
+  const p = mkt.formPlan(m, s, d)!;
+  assert.deepEqual([p.floor, p.target, p.change, p.heldByGuess, p.guessFloor], [24, 22, false, true, 46]);
+  const text = await drawn(m, s);
+  assert.doesNotMatch(text, /raises it toward/, "no raise promised");
+  assert.match(text, new RegExp(`Under 46p, the floor Orders would keep it at if ${RARE} sold for what sellers ask, which is a guess: it goes up at 22p, and Apply automatically doesn't raise it to 46p on a guess\\.`));
+  assert.doesNotMatch(text, /Under the \d+p floor/, "one line: the guess is why nothing raises it");
+  assert.deepEqual(await sentThenRepriced(m, s), [["a", 22]], logText());
+});
+
+test("the same with the sellers at 30p, 48p and 48p and 70% as the share: 33p typed, just under its 34p", async () => {
+  const m = world(false);
+  const s = settings({}, { minShare: 0.7 });
+  const d = await typed(m, s, 33);
+  const p = mkt.formPlan(m, s, d)!;
+  assert.deepEqual([p.floor, p.target, p.change, p.heldByGuess, p.guessFloor], [34, 33, false, true, 46]);
+  const text = await drawn(m, s);
+  assert.doesNotMatch(text, /raises it toward/, "no raise promised");
+  assert.match(text, /it goes up at 33p, and Apply automatically doesn't raise it to 46p on a guess\./);
+  assert.deepEqual(await sentThenRepriced(m, s), [["a", 33]], logText());
+});
+
+test("a crack worth 28p on a guess, half the market value (30p) the floor over it: 28p typed stays at 28p, and the form says so", async () => {
+  const m = world(false, 210);
+  const s = settings({}, { minShare: 0.5 });
+  const d = await typed(m, s, 28, [28, 60, 60], 60);
+  // Only the guess would lift it (28p is under what beats a 28p crack, 29p); without it, 30p is too near.
+  const p = mkt.formPlan(m, s, d)!;
+  assert.deepEqual([p.floor, p.target, p.change, p.heldByGuess, p.guessFloor], [30, 28, false, true, undefined]);
+  const text = await drawn(m, s);
+  assert.doesNotMatch(text, /raises it toward/, "no raise promised");
+  assert.match(text, stays(30, 28));
+  assert.deepEqual(await sentThenRepriced(m, s), [["a", 28]], logText());
+});
+
+test("29p typed there, and with Apply automatically off: left at 29p, and the form says so", async () => {
+  const m = world(false, 210);
+  for (const [auto, reprice] of [[true, "Apply automatically"], [false, "Reprice on Orders"]] as const) {
+    const s = settings({}, { minShare: 0.5, auto });
+    const d = await typed(m, s, 29, [28, 60, 60], 60);
+    const p = mkt.formPlan(m, s, d)!;
+    assert.deepEqual([p.floor, p.target, p.change, p.reason, p.heldByGuess], [30, 29, false, "steady", undefined], reprice);
+    const text = await drawn(m, s);
+    assert.doesNotMatch(text, /raises it toward/, reprice);
+    assert.match(text, stays(30, 29, reprice));
+    assert.deepEqual(await sentThenRepriced(m, s), [["a", 29]], logText());
+    h.sent = [];
+  }
+});
+
+test("the reward sold that day, so the 28p crack is no guess: 28p typed, under what beats it, is raised to the 30p floor whatever the gap, as the form says; 29p typed stays", async () => {
+  const m = world(true, 210);
+  const s = settings({}, { minShare: 0.5 });
+  await typed(m, s, 28, [28, 60, 60], 60);
+  let text = await drawn(m, s);
+  assert.match(text, /Under the 30p floor Orders keeps it at .*: it goes up at 28p, and Apply automatically raises it toward 30p when it next reprices, not now\./);
+  assert.doesNotMatch(text, /leaves it there/);
+  assert.deepEqual(await sentThenRepriced(m, s), [["a", 28], ["a", 30]], logText());
+  h.sent = [];
+  await typed(m, s, 29, [28, 60, 60], 60);
+  text = await drawn(m, s);
+  assert.doesNotMatch(text, /raises it toward/);
+  assert.match(text, stays(30, 29));
+  assert.deepEqual(await sentThenRepriced(m, s), [["a", 29]], logText());
+});
+
+test("a listing of its own with half the market value as a floor, 22p typed: the same words, and no raise promised", async () => {
+  const m = world(false);
+  const s = settings({}, { minShare: 0.5 });
+  h.it = relic;
+  h.mine = [];
+  h.book = [20, 48, 48].map((p) => seller(p, "radiant"));
+  Object.assign(mkt, { model: m, rules: s, advice, books: {}, items: [relic] });
+  await mkt.refresh(s);
+  await mkt.startListing(m, relic.name, { subtype: "radiant", quantity: 1 });
+  mkt.draft!.platinum = 22;
+  const p = mkt.formPlan(m, s, mkt.draft!)!;
+  assert.deepEqual([p.floor, p.target, p.change, p.heldByGuess, p.guessFloor], [24, 22, false, true, 46]);
+  const text = await drawn(m, s);
+  assert.doesNotMatch(text, /raises it toward/, "no raise promised");
+  assert.match(text, /Under 46p, the floor Orders would keep it at if .* sold for what sellers ask, which is a guess: it goes up at 22p, and Apply automatically doesn't raise it to 46p on a guess\./);
+  assert.doesNotMatch(text, /Under the \d+p floor/);
+  mkt.closeDraft();
+});
+
+test("not only relics: a mod listed at 60p, half its 60p market value the floor, 29p typed stays at 29p and the form says so; 27p typed is raised to 30p, as the form says", async () => {
+  const m = world(true);
+  const s = settings({}, { minShare: 0.5 });
+  for (const [price, sent] of [[29, [["a", 29]]], [27, [["a", 27], ["a", 30]]]] as const) {
+    h.it = mod;
+    h.mine = [order(60, "a", { itemId: "m1", rank: 0 })];
+    h.book = [28, 60, 60].map((p) => ({ ...seller(p), rank: 0 }));
+    h.sent = [];
+    Object.assign(mkt, { model: m, rules: s, advice, books: {}, items: [mod] });
+    await mkt.refresh(s);
+    await mkt.startListing(m, MOD, { rank: 0, quantity: 1 });
+    assert.equal(mkt.draft?.platinum, 60, "the box starts at the listing's own price");
+    mkt.draft!.platinum = price;
+    assert.equal(mkt.formFloor(m, s, mkt.draft!), 30);
+    const text = await drawn(m, s);
+    if (price === 29) {
+      assert.doesNotMatch(text, /raises it toward/);
+      assert.match(text, stays(30, 29));
+    } else {
+      assert.match(text, /Under the 30p floor Orders keeps it at .*: it goes up at 27p, and Apply automatically raises it toward 30p when it next reprices, not now\./);
+      assert.doesNotMatch(text, /leaves it there/);
+    }
+    assert.deepEqual(await sentThenRepriced(m, s), sent, logText());
+  }
 });

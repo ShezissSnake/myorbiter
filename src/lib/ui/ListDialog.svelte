@@ -9,6 +9,7 @@
   import type { Model } from "../core/model";
   import { referencePrice } from "../core/market";
   import { settingsNotRead, type MarketSettings } from "../backend";
+  import { BAND_WORDS } from "../core/drift";
   import type { DucatOptions } from "../core/advice";
   import { crackLeansOn, relicCrackToSell } from "../core/spares";
   import { bothWorths, crackAdvice, crackDepends, crackFigures, dependsWords, guessFloorWords, leansWords } from "../core/crackWords";
@@ -56,9 +57,21 @@
   const held = $derived.by(() => (void market, settingsNotRead()));
   const underFloor = $derived(d?.platinum != null && floor != null && d.platinum < floor);
   /**
+   * Reprice would raise the price typed (marketStore › formPlan). Under a floor it isn't always so: a
+   * share of the market value within the dead band of the price is too small a change to send
+   * (core/drift.ts), and only a reward's guessed price may ask for more (GuessedPlan.heldByGuess).
+   * The form promises a raise only then.
+   */
+  const raised = $derived.by(() => {
+    if (!market || !d || d.platinum == null) return false;
+    const p = mkt.formPlan(model, market, d);
+    return !!p && p.change && p.target > d.platinum;
+  });
+  /**
    * The price typed is under a floor that rests on a reward's guessed price (crackGuess.ts ›
    * GuessedPlan.guessFloor): Reprice raises nothing to it, so the form names that floor and the
-   * reward, and promises no raise.
+   * reward, and promises no raise. Said in place of the floor's own sentence where no raise comes,
+   * and left out where one does (to the floor that holds without the guess).
    */
   const onGuess = $derived.by(() => {
     if (!market || !d || !item || d.platinum == null) return null;
@@ -292,9 +305,9 @@
           {#if repriceOnly && existing}<p class="small dim">{now?.used && !now.spare ? "None you hold can be traded: if you haven't sold it, take the listing down on Orders." : room === 0 ? `All you can spare is listed already (${existing.quantity} at ${existing.platinum}p).` : room != null ? `No copies added (you could add ${room} more).` : "No copies added."} This only changes the price{hiddenListing ? ": the listing stays hidden" : ""}.</p>
           {:else if hiddenListing}<p class="small dim">Your listing is hidden, and stays hidden with these added: show it on Orders when buyers should see it.</p>{/if}
           {#if underMinimum}<p class="err small">Under your {minimum}p {minimumWords} (Sell spares): MyOrbiter never lists under it. <button type="button" class="link" title="Ask {minimum}p, the minimum" onclick={() => { if (d && minimum != null) d.platinum = minimum; }}>Ask {minimum}p</button></p>
-          {:else if underFloor && market}<p class="warn small">Under the {floor}p floor Orders keeps it at (Floor on Orders, minimums on Sell spares, its ducats or crack value, or a share of the market value): it goes up at {d.platinum}p, and {market.auto && !held ? "Apply automatically" : "Reprice on Orders"} raises it toward {floor}p when it next reprices, not now.</p>
+          {:else if underFloor && market}{#if raised || !onGuess}<p class="warn small">Under the {floor}p floor Orders keeps it at (Floor on Orders, minimums on Sell spares, its ducats or crack value, or a share of the market value): it goes up at {d.platinum}p, and {market.auto && !held ? "Apply automatically" : "Reprice on Orders"} {#if raised}raises it toward {floor}p when it next reprices, not now{:else}leaves it there: {floor}p is within {BAND_WORDS} of {d.platinum}p, too small a change to send{/if}.</p>{/if}
           {:else if low}<p class="warn small">Under half the daily price. Check the price before listing.</p>{/if}
-          {#if onGuess && market && !underMinimum && !underFloor}<p class="warn small">{guessFloorWords(onGuess.guess, onGuess.floor, onGuess.price, market.auto && !held ? "Apply automatically" : "Reprice on Orders")}.</p>{/if}
+          {#if onGuess && market && !underMinimum && !(underFloor && raised)}<p class="warn small">{guessFloorWords(onGuess.guess, onGuess.floor, onGuess.price, market.auto && !held ? "Apply automatically" : "Reprice on Orders")}.</p>{/if}
           {#if opened}<p class="warn small opened">{crackFigures(opened.c, advice?.squad ?? 1)}: {crackAdvice(merging)}.{#if opened.leans}{" "}{leansWords(opened.leans)}.{/if}</p>
           {:else if crackBeats != null}<p class="warn small">{anRefinement} crack of it is worth {crackBeats.depends ? bothWorths(crackBeats.depends, crackBeats.crack) : `about ${crackBeats.guess?.worth ?? crackBeats.crack}p`}{(advice?.squad ?? 1) > 1 ? " in a radshare" : ""}: {crackBeats.depends ? `whether cracking beats selling at ${d.platinum}p ${dependsWords(crackBeats.depends)}` : `cracking beats selling at ${d.platinum}p`}.{#if crackGuess}{" "}{leansWords(crackGuess)}.{/if}</p>{/if}
           {#if ducats}<p class="warn small">Worth more as ducats: {ducats.n} ducats are about {ducats.worth}p to you (your rate, on Prime parts). Sell spares keeps it off the market.</p>{/if}
