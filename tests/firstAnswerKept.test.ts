@@ -2,12 +2,13 @@
 // TennoScope wasn't there to take it (its file missing from the install folder) is saved with the
 // settings, so the start after a reinstall passes it on: the player isn't asked again, and the yes
 // isn't dropped. It is kept until TennoScope reports that mode, and gone once the player chooses
-// again or TennoScope wouldn't switch. Never a default: only a real answer, saved beside a real
+// again (which takes a TennoScope that runs) or TennoScope wouldn't switch. Never a default: only a real answer, saved beside a real
 // "asked", loads as one. The browser path: localStorage stands in for the settings file.
 import { test, beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import "./support/runes";
+import { firstStart } from "../src/lib/core/firstStart";
 import { defaultSettings, flushSettings, loadSettings, saveSettings, tennoscope, type Settings, type TennoscopeAccess } from "../src/lib/backend";
 
 const { ts } = await import("../src/lib/tennoscopeStore.svelte");
@@ -166,18 +167,76 @@ test("a TennoScope with no mode chosen yet gets the kept yes too", async (t) => 
   }
 });
 
-test("the player chose again before TennoScope came back: the kept yes is gone, and no later start turns Full mode on", async (t) => {
+test("a kept yes can't be taken back until TennoScope runs; then the setup page's Not now takes it back before Full mode is reported", async (t) => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
+  /** What the setup page offers for the store as it stands, besides Finish later, which leaves the answer alone. */
+  const offered = () =>
+    firstStart({
+      now: Date.now(),
+      status: ts.status && { supported: true, running: ts.status.running, binary: ts.status.binary, bundledMissing: ts.status.binary ? null : "/home/user/myorbiter/tennoscope/tennoscope", report: ts.report },
+      tsError: ts.error,
+      since: Date.now(),
+      runningSince: ts.runningSince,
+      asked: ts.askedAccess,
+      gameSince: null,
+      signedInSince: null,
+      log: null,
+      pickup: { error: "TennoScope hasn't written it yet", entries: 0, observedAt: null },
+      ptraceScope: null,
+    }).actions;
   let tsx = standIn({ here: false, mode: null });
   try {
     let settings = await start();
     await question(settings, "--access=full");
     await look();
+    assert.deepEqual(offered(), ["retry", "settings"], "TennoScope's file missing: no other mode to choose");
+    // Nor in Settings or on the TennoScope panel: their switch does nothing without a report.
+    const full = readFileSync(new URL("../src/lib/FullMode.svelte", import.meta.url), "utf8");
+    assert.ok(full.includes("const ready = $derived(ts.running && !!ts.report);") && full.includes("if (!ready || busy || full === on) return;"));
     assert.equal(settings.fullModeAnswer, "--access=full");
-    // The setup page's "Not now: overlay only", with no TennoScope running to hear it.
+    await quit(settings);
+    tsx.restore();
+
+    // TennoScope is back, and is asked for Full mode at its first report. "Not now" is offered from then.
+    tsx = standIn({ here: true, mode: "overlay" });
+    settings = await start();
+    await look();
+    assert.deepEqual(asks(tsx.calls), ["ask --access=full"]);
+    assert.equal(ts.report?.setup.access_mode, "overlay", "Full mode not reported yet");
+    assert.deepEqual(offered(), ["retry", "overlay"]);
     await ts.ask("--access=overlay");
-    assert.equal(ts.wanted, null);
     assert.equal(settings.fullModeAnswer, null, "the newer choice clears the kept answer");
+    for (let i = 0; i < 4; i++) await look();
+    assert.deepEqual(asks(tsx.calls), ["ask --access=full", "ask --access=overlay"], "Full mode isn't asked for again");
+    await quit(settings);
+    assert.equal(file()?.fullModeAnswer, null);
+    tsx.restore();
+
+    tsx = standIn({ here: true, mode: "overlay" });
+    settings = await start();
+    for (let i = 0; i < 4; i++) await look();
+    assert.deepEqual(asks(tsx.calls), [], "nor at a later start");
+  } finally {
+    tsx.restore();
+  }
+  // The privacy page says so where it says the answer is kept.
+  const doc = readFileSync(new URL("../docs/privacy.md", import.meta.url), "utf8").replace(/\s+/g, " ");
+  assert.ok(doc.includes("a kept yes can't be taken back in MyOrbiter until then"), "docs/privacy.md");
+});
+
+test("a request for Overlay clears the kept yes even when the request fails", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  stored.set("orbiter-settings", JSON.stringify({ fullModeAsked: true, fullModeAnswer: "--access=full" }));
+  // The store alone: no page offers this request while TennoScope isn't running. It covers a
+  // TennoScope that stopped just before the press.
+  let tsx = standIn({ here: false, mode: null });
+  try {
+    let settings = await start();
+    await look();
+    await ts.ask("--access=overlay");
+    assert.match(ts.error ?? "", /isn't running/, "the request failed");
+    assert.equal(ts.wanted, null);
+    assert.equal(settings.fullModeAnswer, null);
     await quit(settings);
     assert.equal(file()?.fullModeAnswer, null);
     tsx.restore();
