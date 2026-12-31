@@ -4,7 +4,7 @@
 
 import { AUTO_FLOOR_SHARE } from "./approved";
 import { dailyPriceTitle } from "./dailyPrice";
-import { dailyReferenceOld, hasStars, overAsked, referencePrice, type MarketItem, type MyOrder, type Plan } from "./market";
+import { dailyReferenceOld, hasStars, overAsked, pricedVariant, referencePrice, type MarketItem, type MyOrder, type Plan } from "./market";
 import type { Model } from "./model";
 
 /** The rule's numbers: well under is less than this share of a price… */
@@ -29,22 +29,27 @@ export function farTooLow(price: number, usual: number | null | undefined, cheap
  * What an item usually goes for, and what that figure is. "daily": the daily price (dailyPrice.ts);
  * "sold": what a relic sold for lately; "asks": what sellers on the site ask for a relic, when that
  * is less than it sold for (core/market.ts › marketValue). `price` null: not known, since there is
- * none ("none") or the one there is is too old to go by ("old").
+ * none ("none") or the one there is is too old to go by ("old"). `shownOnly`: a daily price that
+ * repricing doesn't read for this listing (a revealed veiled riven's: its floor rule has no
+ * reference). No floor and no price goes by it, only the row's words and the far-too-low mark.
  */
-export type Usual = { price: number; from: "daily" | "sold" | "asks" } | { price: null; from: "none" | "old" };
+export type Usual = { price: number; from: "daily" | "sold" | "asks"; shownOnly?: true } | { price: null; from: "none" | "old" };
 
 /**
  * The listing's usual price: the figure repricing holds it to (marketStore › floorRule), but not
  * known where only sellers' asks stand in for one, since those say nothing of what it goes for.
+ * A veiled riven's is its one daily price whichever variant is listed, as Sales shows it beside a
+ * sale (market.ts › pricedVariant); the floor rule still has none for a revealed one (`shownOnly`).
  * `askLevel`: what sellers on the site ask, from the last check (Competitor.askLevel); null before one.
  */
 export function usualPrice(m: Model, it: MarketItem, o: Pick<MyOrder, "rank" | "subtype" | "amberStars" | "cyanStars">, askLevel: number | null, now = Date.now()): Usual {
   const subtype = o.subtype ?? it.subtypes?.[0] ?? null;
   // The daily price is for an empty sculpture: one with stars in has none.
-  const price = hasStars(o) ? null : referencePrice(m, it, o.rank, subtype);
+  const price = hasStars(o) ? null : referencePrice(m, it, o.rank, pricedVariant(it, subtype));
   if (!known(price)) return { price: null, from: "none" };
   if (dailyReferenceOld(m, it, now, subtype)) return { price: null, from: "old" };
-  if (!it.tags?.includes("relic")) return { price, from: "daily" };
+  // What the floor rule reads for this listing (its own variant): where that is none, the price is only shown.
+  if (!it.tags?.includes("relic")) return known(referencePrice(m, it, o.rank, subtype)) ? { price, from: "daily" } : { price, from: "daily", shownOnly: true };
   return known(askLevel) && askLevel < price ? { price: askLevel, from: "asks" } : { price, from: "sold" };
 }
 
@@ -84,8 +89,11 @@ export function usualWords(u: Usual, m: Model, it: Pick<MarketItem, "name" | "ta
   const relic = !!it.tags?.includes("relic");
   const unmarked = "so a price of yours that is far too low isn't marked";
   switch (u.from) {
-    case "daily":
-      return { word: `daily price ${plat(u.price)}`, title: dailyPriceTitle(m, it.name) };
+    case "daily": {
+      const title = dailyPriceTitle(m, it.name);
+      const shownOnly = "A veiled riven has one daily price, whether its challenge is revealed or not. This listing is of a revealed one: Reprice and the floor that is a share of the daily price don't go by it, only the mark on a price far too low does";
+      return { word: `daily price ${plat(u.price)}`, title: u.shownOnly ? `${title}. ${shownOnly}` : title };
+    }
     case "sold":
       return { word: `sold for ${plat(u.price)}`, title: "What it sold for lately on warframe.market" };
     case "asks":
