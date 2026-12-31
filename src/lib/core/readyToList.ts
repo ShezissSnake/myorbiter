@@ -9,7 +9,7 @@ import { referencePrice, type MarketIndex } from "./market";
 import type { Model } from "./model";
 import { sellableCopies, UNKNOWN_TRADES_PER_DAY } from "./spares";
 import { minimumFor, type MinByCategory, type SpareCategory, type SparesRules } from "./sparesRules";
-import { modRankPrice, modRows } from "./views";
+import { modRankPrice, modRows, modSpares } from "./views";
 import type { WorthItem, WorthKind } from "./worthSelling";
 
 /** One line of Ready to list: copies of an item and their platinum (no more than a month sells). */
@@ -68,7 +68,7 @@ const WORTH_CAT: Record<WorthKind, SpareCategory> = { part: "prime", mod: "mods"
  * own choices (`targets`): none of what is never sold or a rule keeps, and no more than what is left
  * beyond a number to keep. Never more than the line had, in copies or platinum, whatever Sell spares
  * would list beyond it. Mods left at other ranks than the line's are priced at those ranks. A line
- * with too few copies left to be worth a trade goes.
+ * with too few copies left to be worth a trade goes. The minimum price comes after (`readyToList`).
  */
 function asSellSparesLists(worth: readonly WorthItem[], targets: readonly SellTarget[], model: Model, minPlat: number): WorthItem[] {
   // Prime parts and mods are one line whatever the rank; maxed and unranked arcanes are two.
@@ -176,7 +176,8 @@ export interface ReadyToList {
  * Home's Ready to list: what Sell spares would list under the player's own choices. Prime parts, mods
  * and arcanes: Worth selling's lines in the kinds ticked there, less what those choices keep back
  * (`asSellSparesLists`). Sets and the rest: its targets, worth a trade at their price, no more than a
- * month of sales counted. Each line is held to its category's minimum, and copies on listings are taken out.
+ * month of sales counted. Each line is held to its category's minimum, a mod's copies rank by rank
+ * (`byRank`), and copies on listings are taken out.
  */
 export function readyToList({ model, worth, targets, spares, minimums, advice, index, listings }: ReadyToListInput): ReadyToList {
   const valueOf = (kind: BulkKind, name: string) => (kind === "arcane" ? (model.priceMax(name) ?? model.price(name)) : model.price(name));
@@ -194,10 +195,43 @@ export function readyToList({ model, worth, targets, spares, minimums, advice, i
   const going = targets.filter((t) => !t.hold && !t.noNew && !never.has(t.name));
   const ticked = worth.filter((x) => listsWorthKind(spares, x.kind));
   const own = asSellSparesLists(ticked, going, model, advice.minPlat);
+  const mods = new Map((going.some((t) => t.kind === "mod" && t.unique) ? modRows(model) : []).map((m) => [m.unique, m]));
+  /**
+   * A mod's line, held to the minimum rank by rank, as Sell spares holds each copy to it at its own
+   * rank's daily price. The copies at a rank priced under the minimum become a line of their own, at
+   * that price, which the minimum leaves out. The rest are priced at their ranks, for no more copies
+   * than a month sells and never more platinum than the whole line had; what is left of the line's
+   * platinum goes with the copies left out, so the lines still add up to Worth selling. Only a line
+   * whose average reaches the minimum is split: one under it stays whole and is left out, so the
+   * card never counts what the average left out. A line whose copies can't be told by rank (no row
+   * for it, a rank with no price, copies that don't add up) stays whole.
+   */
+  const byRank = (x: WorthItem, line: ReadyLine): ReadyLine[] => {
+    if (x.kind !== "mod" || x.each < line.min) return [line];
+    const ts = going.filter((t) => t.kind === "mod" && t.name === x.name);
+    const row = ts[0]?.unique ? mods.get(ts[0].unique) : undefined;
+    // Without a maxed rank every copy is priced alike.
+    if (!row || row.maxRank == null) return [line];
+    // The line's copies: Worth selling's spares that Sell spares lists, each at its rank's price.
+    const listed = (rank: number) => ts.reduce((n, t) => n + ((t.rank ?? 0) === rank ? t.quantity : 0), 0);
+    const ranks = modSpares(row).map((r) => ({ price: modRankPrice(row, r.rank), count: Math.min(r.count, listed(r.rank)) }));
+    const copies = (rs: typeof ranks) => rs.reduce((n, r) => n + r.count, 0);
+    const value = (rs: typeof ranks) => rs.reduce((n, r) => n + r.price! * r.count, 0);
+    if (ranks.some((r) => r.price == null) || copies(ranks) !== x.copies) return [line];
+    const low = ranks.filter((r) => r.price! < line.min);
+    if (!copies(low)) return [line];
+    const under = { ...line, quantity: copies(low), each: value(low) / copies(low) };
+    const quantity = x.copies - under.quantity;
+    if (!quantity) return [{ ...under, plat: x.plat }];
+    // Never more in all than the whole line's copies came to, where the line was priced under its ranks.
+    const each = Math.min(value(ranks.filter((r) => r.price! >= line.min)), x.each * x.copies) / quantity;
+    const plat = Math.min(x.plat, each * Math.min(x.counted, quantity));
+    return [{ ...line, quantity, each, plat }, { ...under, plat: x.plat - plat }];
+  };
   // Worth a trade: "Not worth a trade under Np" (Prime parts), judged on one trade of up to six copies.
   const candidates: ReadyLine[] = [
     ...own
-      .map((x) => ({ kind: x.kind as BulkKind, min: minimumFor(minimums, WORTH_CAT[x.kind]), own: minimums.minByCategory?.[WORTH_CAT[x.kind]] != null, name: x.name, quantity: x.copies, each: x.each as number | null, plat: x.plat })),
+      .flatMap((x) => byRank(x, { kind: x.kind as BulkKind, min: minimumFor(minimums, WORTH_CAT[x.kind]), own: minimums.minByCategory?.[WORTH_CAT[x.kind]] != null, name: x.name, quantity: x.copies, each: x.each as number | null, plat: x.plat })),
     ...going
       .filter((t) => !(t.kind in WORTH_CAT))
       .map((t) => ({ ...t, each: t.each !== undefined ? t.each : valueOf(t.kind, t.name) }))
@@ -216,7 +250,6 @@ export function readyToList({ model, worth, targets, spares, minimums, advice, i
   // What Sell spares may still list: its targets, less those its plan rules out by the daily price
   // alone, known and under half the minimum (`cheapByMedian`). Any other goes by what sellers in game
   // ask, which can reach a minimum the daily price is under. A mod ranked part way has no daily price.
-  const mods = new Map((going.some((t) => t.kind === "mod" && t.unique) ? modRows(model) : []).map((m) => [m.unique, m]));
   const ruledOut = (t: SellTarget): boolean => {
     const { min } = minOfTarget(t);
     const it = index ? resolve(index, t) : null;
