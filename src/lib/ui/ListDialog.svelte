@@ -161,8 +161,23 @@
   }
   /** Full mode before the first inventory read: the listing goes as typed, nothing can be checked. */
   const unchecked = $derived(keepUnchecked(model, mkt.fullMode));
+  /** When a press last worked `oldRank` out again. */
+  let rankAt = $state(0);
   /** A saved Mastery Rank under what its trade needs, which may be an old one: the listing goes, said first. */
-  const oldRank = $derived(item ? mkt.rankWarning(model, item) : null);
+  const oldRank = $derived.by(() => (void rankAt, item && !repriceOnly && !neverSold ? mkt.rankWarning(model, item) : null));
+  /**
+   * The inventory read can pass 3 hours while the form is open, and its rank then stops refusing. So
+   * a press works the warning out again, and one that wasn't on screen holds that press: it's read
+   * first, and the next press sends.
+   */
+  function rankFirst(): boolean {
+    const said = oldRank;
+    rankAt = Date.now();
+    if (said || !oldRank) return false;
+    // An earlier press's refusal by that rank no longer holds. (An unread order book is told by draftError too: kept.)
+    if (d?.priced) mkt.draftError = null;
+    return true;
+  }
   const ready = $derived(
     !!d && wholeIn(d.platinum, 1, MAX_PLAT) && wholeIn(d.quantity, merging ? 0 : 1, MAX_QTY) && !oversell && !overCap && !underMinimum && !(repriceOnly && existing?.platinum === d.platinum) && !mkt.busy,
   );
@@ -173,10 +188,12 @@
   const asking = $derived(!!d && askedFor === d);
   const focusIt = (node: HTMLButtonElement) => node.focus();
   function press() {
+    if (rankFirst()) return;
     if (settingsNotRead()) askedFor = d;
     else void mkt.submitDraft();
   }
   function goAhead() {
+    if (rankFirst()) return;
     askedFor = null;
     void mkt.submitDraft(true);
   }
@@ -287,7 +304,7 @@
           {:else if crackBeats != null}<p class="warn small">{anRefinement} crack of it is worth {crackBeats.depends ? bothWorths(crackBeats.depends, crackBeats.crack) : `about ${crackBeats.guess?.worth ?? crackBeats.crack}p`}{(advice?.squad ?? 1) > 1 ? " in a radshare" : ""}: {crackBeats.depends ? `whether cracking beats selling at ${d.platinum}p ${dependsWords(crackBeats.depends)}` : `cracking beats selling at ${d.platinum}p`}.{#if crackGuess}{" "}{leansWords(crackGuess)}.{/if}</p>{/if}
           {#if ducats}<p class="warn small">Worth more as ducats: {ducats.n} ducats are about {ducats.worth}p to you (your rate, on Prime parts). Sell spares keeps it off the market.</p>{/if}
           {#if unchecked && !repriceOnly}<p class="warn small unchecked">{KEEP_UNCHECKED_WARNING}</p>{/if}
-          {#if oldRank && !repriceOnly && !neverSold}<p class="warn small old-rank">{oldRank}</p>{/if}
+          {#if oldRank}<p class="warn small old-rank" role="status">{oldRank}</p>{/if}
           {#if cantTell && !neverSold}<p class="warn small cant-tell">{cantTell}</p>{/if}
           {#if neverSold && never && !repriceOnly}
             <!-- Across a set, the line and the button name the entry Sell again takes off: the part (or set) on the list, not this one. -->

@@ -399,6 +399,15 @@
       return;
     }
     const starting = f.bids ? Math.round(f.starting!) : buyout;
+    // The inventory read passed 3 hours since the clock's last tick, and the rank no longer refuses:
+    // the line that says so is read first, and the next press sends. A question answered stays.
+    const said = oldRank;
+    rankAt = Date.now();
+    if (!said && oldRank) {
+      f.error = null;
+      f.ask = goAhead;
+      return;
+    }
     if (settingsNotRead() && !goAhead) {
       f.error = null;
       f.ask = true;
@@ -407,7 +416,7 @@
     f.busy = true;
     f.error = null;
     try {
-      await rivens.sell(made.item, buyout, starting, "", 0, othersLike(meta, r, mine), { masteryRank: mkt.handRank(model, settings.game.masteryRank).sure, patron: mkt.me?.subscription === true }, goAhead);
+      await rivens.sell(made.item, buyout, starting, "", 0, othersLike(meta, r, mine), { masteryRank: mkt.handRank(model, settings.game.masteryRank, rankAt).sure, patron: mkt.me?.subscription === true }, goAhead);
       delete sell[r.id];
     } catch (e) {
       f.error = errorText(e);

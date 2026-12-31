@@ -110,7 +110,7 @@ test("a Mastery Rank of 7 read long ago doesn't stop Sell: only one that came wi
   }
   // The page hands Sell that rank, and shows that warning in its form.
   const page = readFileSync(new URL("../src/lib/tabs/Rivens.svelte", import.meta.url), "utf8");
-  assert.match(page, /rivens\.sell\([^\n]*\{ masteryRank: mkt\.handRank\(model, settings\.game\.masteryRank\)\.sure, /);
+  assert.match(page, /rivens\.sell\([^\n]*\{ masteryRank: mkt\.handRank\(model, settings\.game\.masteryRank, rankAt\)\.sure, /);
   assert.match(page, /const oldRank = \$derived\(rivenDoubt\(mkt\.handRank\(model, settings\.game\.masteryRank, rankAt\)\.unsure\)\);/);
   assert.match(page, /\{#if oldRank\}<span class="warn-text small hint" role="status">\{oldRank\}<\/span>\{\/if\}/);
 });

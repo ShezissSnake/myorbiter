@@ -81,16 +81,17 @@ registerHooks(clientComponentHooks({ [HARNESS]: harness }));
 const { market, loadSettings } = await import("../src/lib/backend");
 const { mkt } = await import("../src/lib/marketStore.svelte");
 const { buildModel } = await import("../src/lib/core/model");
+const { KEEP_UNCHECKED_WARNING } = await import("../src/lib/core/listGuard");
 const { default: Rows, mount, unmount } = (await import(HARNESS)) as { default: unknown; mount: (c: unknown, o: unknown) => object; unmount: (c: object) => void };
 const { document } = await import("./support/dom");
 
 const REFUSED = "warframe.market rejected the request: 400 Bad Request";
 const TIMEOUT = "warframe.market didn't answer in time";
 const item: MarketItem = { id: "alpha", slug: "example_alpha", gameRef: "/Example/Mods/Alpha", name: "Example Alpha", maxRank: 5, subtypes: null, tags: ["mod"] };
-/** An inventory read with `held` copies; none read at all with null. */
-const modelOf = (held: number | null) =>
+/** An inventory read `minutes` ago with `held` copies; none read at all with null. */
+const modelOf = (held: number | null, minutes = 1) =>
   buildModel({
-    observed_at: held == null ? null : Math.floor(Date.now() / 1000) - 60,
+    observed_at: held == null ? null : Math.floor(Date.now() / 1000) - minutes * 60,
     inventory: held == null ? [] : [
       { item_id: item.gameRef, name: item.name, category: "mod", quantity: held, mastered: false, image_name: null, rank: null, max_rank: null },
       { item_id: "/Example/Weapon", name: "Example Rifle", category: "weapon", quantity: 1, mastered: true, image_name: null, rank: null, max_rank: null },
@@ -112,7 +113,7 @@ function buttons(n: Element, out: Element[] = []): Element[] {
 
 let ids = 0;
 /** One listing on warframe.market and its row drawn over it. */
-async function row(quantity: number, { held = 20 as number | null, visible = true, fullMode = false, dated = true, whole = true } = {}) {
+async function row(quantity: number, { held = 20 as number | null, visible = true, fullMode = false, dated = true, whole = true, minutes = 1 } = {}) {
   // The store is one for the file: a listing of its own id in each test.
   const id = `row${++ids}`;
   let stamp = 0;
@@ -133,7 +134,7 @@ async function row(quantity: number, { held = 20 as number | null, visible = tru
   };
   readWhole = whole;
   const settings = (await loadSettings()).market;
-  const model = modelOf(held);
+  const model = modelOf(held, minutes);
   market.items = async () => [item];
   market.myOrders = async () => {
     site.reads++;
@@ -158,6 +159,12 @@ async function row(quantity: number, { held = 20 as number | null, visible = tru
   return {
     site,
     text: () => textOf(target),
+    /** What the row's question is called to a screen reader, and its buttons' tooltips, by label. */
+    asked() {
+      const all = (n: Element): Element[] => [n, ...n.children.flatMap((c) => all(c as Element))];
+      const group = all(target).find((n) => n.getAttribute("role") === "group");
+      return { group: group?.getAttribute("aria-label") ?? null, tips: Object.fromEntries((group ? buttons(group) : []).map((b) => [textOf(b).trim(), b.getAttribute("title")])) };
+    },
     button,
     /** A press on its own, not waiting for what it starts. */
     click: (label: string) => button(label)!.dispatchEvent({ type: "click" } as never),
@@ -698,3 +705,34 @@ rowTest("on a console the row says nothing of the rank and sends at once", [2, {
     assert.doesNotMatch(r.text(), /Mastery Rank/);
   }),
 );
+
+// The copies were counted, in a read too old to vouch for the rank: the question is about the rank alone.
+rowTest("asked for the rank alone, the row doesn't say that what you keep couldn't be checked: shown again", [2, { minutes: 5 * 60, visible: false }], (r) =>
+  underRank(r, "pc", async () => {
+    await r.press("Show");
+    assert.match(r.text(), OLD_RANK);
+    const { group, tips } = r.asked();
+    assert.match(group ?? "", OLD_RANK, "the question is read out by its reason");
+    assert.deepEqual(tips, { "Show it anyway": "Make it visible to buyers as it is (2 at 25p)", "Keep it hidden": "Nothing is sent: it stays hidden" });
+    await r.press("Show it anyway");
+    assert.deepEqual(r.site.sent, [{ visible: true }]);
+  }),
+);
+
+rowTest("asked for the rank alone, the row doesn't say that what you keep couldn't be checked: raised", [2, { minutes: 5 * 60 }], (r) =>
+  underRank(r, "pc", async () => {
+    await r.press("Type 3");
+    await r.press("Save");
+    assert.deepEqual(r.site.sent, [], "asked first");
+    const { group, tips } = r.asked();
+    assert.match(group ?? "", OLD_RANK);
+    assert.deepEqual(tips, { "List 3 anyway": "Raise it to 3 on warframe.market", "Keep 2": "Nothing is sent: it stays at 2" });
+    await r.press("List 3 anyway");
+    assert.deepEqual(r.site.sent, [{ quantity: 3 }]);
+  }),
+);
+
+rowTest("asked before the first inventory read, the row is still read out by that reason", [2, { held: null, visible: false, fullMode: true }], async (r) => {
+  await r.press("Show");
+  assert.equal(r.asked().group, KEEP_UNCHECKED_WARNING);
+});

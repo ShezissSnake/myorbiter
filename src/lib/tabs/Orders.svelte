@@ -1676,20 +1676,21 @@
           {#if askUnchecked?.id === o.id}
             {@const ask = askUnchecked}
             {@const q = changeOf(o)?.quantity}
-            <!-- Full mode before the first inventory read, or copies the keep rules can't judge, or saved settings that couldn't be read: shown again
-                 or raised, it goes as asked, so the listing form's warning comes first. The focus starts on the answer that sends nothing. -->
+            <!-- Full mode before the first inventory read, or copies the keep rules can't judge, or a Mastery Rank that may be an old one, or saved
+                 settings that couldn't be read: shown again or raised, it goes as asked, so the listing form's warning comes first, and names the
+                 question to a screen reader. The focus starts on the answer that sends nothing. -->
             <tr class="fixrow unchecked"><td colspan="10">
-                <div class="fix" role="group" aria-label={settingsNotRead() ? "Send it without your saved settings?" : "MyOrbiter can't check what you keep"}>
+                <div class="fix" role="group" aria-label={settingsNotRead() ? "Send it without your saved settings?" : ask.line}>
                   <span class="small q"><b class="held">! {ask.line}</b></span>
                   {#if ask.show}
-                    <button class="stamp" disabled={!rowFree(o.id)} onclick={() => setVisible(o, true, true)} title="Make it visible to buyers as it is ({o.quantity} at {o.platinum}p): MyOrbiter can't check it against what you keep">Show it anyway</button>
+                    <button class="stamp" disabled={!rowFree(o.id)} onclick={() => setVisible(o, true, true)} title="Make it visible to buyers as it is ({o.quantity} at {o.platinum}p)">Show it anyway</button>
                     <button class="stamp" use:focusIt onclick={() => (askUnchecked = null)} onkeydown={onEsc(() => (askUnchecked = null))} title="Nothing is sent: it stays hidden">Keep it hidden</button>
                   {:else if settingsNotRead()}
                     {@const c = changeOf(o)}
                     <button class="stamp" disabled={!rowFree(o.id) || !c || !!overHeld(o)} onclick={() => save(o, true)} title="Send it to warframe.market, though your saved never-sell list and lowest prices couldn't be read">{c?.quantity != null ? `Save ${c.quantity} at ${c.platinum ?? o.platinum}p` : `Save ${c?.platinum ?? o.platinum}p`} anyway</button>
                     <button class="stamp" use:focusIt onclick={dontSave} onkeydown={(e) => { if (e.key === "Escape") { e.stopPropagation(); dontSave(e); } }} title="Nothing is sent: what you typed stays in the row, to save or undo">Don't send</button>
                   {:else}
-                    <button class="stamp" disabled={!rowFree(o.id) || q == null} onclick={() => save(o, true)} title="Raise it to {q} on warframe.market: MyOrbiter can't check it against what you keep">List {q} anyway</button>
+                    <button class="stamp" disabled={!rowFree(o.id) || q == null} onclick={() => save(o, true)} title="Raise it to {q} on warframe.market">List {q} anyway</button>
                     <button class="stamp" use:focusIt onclick={() => revert(o)} onkeydown={onEsc(() => revert(o))} title="Nothing is sent: it stays at {o.quantity}">Keep {o.quantity}</button>
                   {/if}
                 </div>

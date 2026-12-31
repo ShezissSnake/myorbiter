@@ -384,7 +384,7 @@ test("Orders asks before Reprice sends, Try again included", () => {
 
 test("the listing form asks before it sends, by the button and by Enter", () => {
   const form = readFileSync("src/lib/ui/ListDialog.svelte", "utf8");
-  assert.match(form, /function press\(\) \{\s*if \(settingsNotRead\(\)\) askedFor = d;\s*else void mkt\.submitDraft\(\);\s*\}/);
+  assert.match(form, /function press\(\) \{\s*if \(rankFirst\(\)\) return;\s*if \(settingsNotRead\(\)\) askedFor = d;\s*else void mkt\.submitDraft\(\);\s*\}/);
   assert.match(form, /if \(ready\) press\(\);/);
   assert.match(form, /disabled=\{!ready\} onclick=\{press\}/);
   assert.equal(form.match(/submitDraft\(true\)/g)?.length, 1, "only the answer goes ahead");
