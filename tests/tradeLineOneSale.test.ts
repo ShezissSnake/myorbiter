@@ -1,15 +1,15 @@
 // A trade's line whose copies don't share a whole price is saved as two records, some copies one
 // platinum dearer (linePriced), and is still one sale: Sales' Best sale adds a trade's records of
-// one item, rank and refinement up before it compares, and Copy recent trades says the two records under the
-// one marking. The saved log, Sales' totals and the CSV stay as they are. The items, prices and
-// trades are made up.
+// one item, rank and refinement up before it compares, its comparison with the daily price counts
+// them as one sale, and Copy recent trades says the two records under the one marking. The saved
+// log, Sales' totals and the CSV stay as they are. The items, prices and trades are made up.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import * as T from "../src/lib/core/trades";
 import { matchOf } from "../src/lib/core/recentTrades";
 import { salesCsv } from "../src/lib/core/exportCsv";
-import { indexItems, type MarketItem, type MyOrder } from "../src/lib/core/market";
+import { indexItems, monthVsMedian, type MarketItem, type MyOrder } from "../src/lib/core/market";
 import type { Trade } from "../src/lib/core/types";
 import type { Sale } from "../src/lib/backend";
 
@@ -94,6 +94,46 @@ test("Sales' tape takes its best sale from bestSale, and names a price each only
   assert.ok(page.includes('const best = $derived.by(whileShown("sales", () => bestSale(sales)));'), "Best sale is bestSale's");
   assert.ok(page.includes("value: best.platinum,"), "its platinum is the whole sale's");
   assert.ok(page.includes("best.each != null ? `${best.quantity} × ${best.each}p for ` : `${best.quantity} × `"), "a price each only when the copies share one");
+});
+
+test("3 copies sold in one trade under 80% of the daily price are one sale under it", async () => {
+  const sales = await logged();
+  assert.deepEqual(saved(sales).slice(0, 2), [["Example Part", 2, 33], ["Example Part", 1, 34]]);
+  const daily = (s: Sale) => (s.item === "Example Part" ? 50 : 80);
+  assert.deepEqual(monthVsMedian(sales, daily), { share: 180 / 230, under: 1, without: 0 });
+  // With no daily price, the trade is one sale left out.
+  assert.deepEqual(monthVsMedian(sales, (s) => (s.item === "Example Part" ? null : 80)), { share: 1, under: 0, without: 1 });
+});
+
+test("the comparison with the daily price judges a trade's sale whole, and every other sale by itself", () => {
+  const sale = (item: string, quantity: number, platinum: number, over: Partial<Sale> = {}): Sale => ({ at: 5, item, rank: null, quantity, platinum, ...over });
+  const counts = (sales: Sale[], daily: (s: Sale) => number | null) => {
+    const { under, without } = monthVsMedian(sales, daily);
+    return { under, without };
+  };
+  // 119p for 3 copies at a daily 50p is 79%, though one record alone is at 80%; at a daily 49p it is 81%.
+  const near = [sale("Example Part", 1, 39, { trade: "s|1" }), sale("Example Part", 2, 40, { trade: "s|1" })];
+  assert.deepEqual(counts(near, () => 50), { under: 1, without: 0 });
+  assert.deepEqual(counts(near, () => 49), { under: 0, without: 0 });
+  // 799p for 20 copies at a daily 49.9p is just over 80%, though the record of one copy is under it.
+  assert.deepEqual(counts([sale("Example Part", 1, 39, { trade: "s|1" }), sale("Example Part", 19, 40, { trade: "s|1" })], () => 49.9), { under: 0, without: 0 });
+  // Another item, rank, refinement or trade is a sale of its own, as is each one logged by hand.
+  const apart = [
+    sale("Example Part", 1, 10, { trade: "s|1" }),
+    sale("Other Part", 1, 10, { trade: "s|1" }),
+    sale("Example Part", 1, 10, { trade: "s|2" }),
+    sale("Example Mod", 1, 10, { trade: "s|3", rank: 5 }),
+    sale("Example Mod", 1, 10, { trade: "s|3", rank: 0 }),
+    sale("Axi A1 Relic", 1, 10, { trade: "s|4", subtype: "radiant" }),
+    sale("Axi A1 Relic", 1, 10, { trade: "s|4", subtype: "intact" }),
+    sale("Example Part", 1, 10),
+    sale("Example Part", 1, 10),
+  ];
+  assert.deepEqual(counts(apart, () => 50), { under: 9, without: 0 });
+  assert.deepEqual(counts(apart, () => null), { under: 0, without: 9 });
+  // A daily price for some of the copies only: the sale is judged on those, and isn't said to be left out.
+  const some = [sale("Example Part", 2, 33, { trade: "s|1", median: 50 }), sale("Example Part", 1, 34, { trade: "s|1" })];
+  for (const s of [some, [...some].reverse()]) assert.deepEqual(monthVsMedian(s, (x) => x.median ?? null), { share: 66 / 100, under: 1, without: 0 });
 });
 
 test("Copy recent trades says both records of one line under its marking", async () => {

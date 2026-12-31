@@ -11,7 +11,7 @@ import type { Sale, TradeLogEntry } from "../backend";
 import { RETRY_PAST } from "./repRetry";
 import { recentTrade, type SaleOutcome, type SoldLine } from "./saleNotice";
 import { handLoggedSale, SAME_SALE_MS } from "./upkeep";
-import { guessedSale, isPetImprint, mayBeNamed, saleName, sameSaleItem, type TradedLine } from "./sameSale";
+import { guessedSale, isPetImprint, mayBeNamed, oneSaleKey, saleName, sameSaleItem, type TradedLine } from "./sameSale";
 import { isRivenKind, isVeiledRiven, tradedName } from "./tradedName";
 import { tradeLineSale } from "./soldMarks";
 import { soldFailure } from "./soldOut";
@@ -348,7 +348,7 @@ export function bestSale(sales: readonly Sale[]): WholeSale | null {
   const whole: WholeSale[] = [];
   const byLine = new Map<string, WholeSale>();
   for (const s of sales) {
-    const key = s.trade == null ? null : `${s.trade}\n${s.item}\n${s.rank ?? 0}\n${s.subtype ?? ""}`;
+    const key = oneSaleKey(s);
     const had = key == null ? undefined : byLine.get(key);
     if (had) {
       had.quantity += s.quantity;
