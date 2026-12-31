@@ -28,7 +28,11 @@ path beside each.
 Full mode is off until you choose it: in Settings (TennoScope), on the TennoScope panel, in the
 first-run steps, or in TennoScope's own window. One exception: a TennoScope folder kept from an
 older TennoScope where Full mode (or its old "risk accepted" setting) was chosen starts in Full
-mode, without asking again. With Full mode on:
+mode, without asking again. The answer given in the first-run steps is kept in MyOrbiter's settings
+while TennoScope hasn't taken it (its file was missing, say, until MyOrbiter was installed again),
+and passed on once TennoScope runs, at that start or a later one. It is dropped once TennoScope
+reports that mode, once you choose a mode again, or after three requests TennoScope didn't follow.
+With Full mode on:
 
 - **What is read.** TennoScope opens Warframe's process (`Warframe.x64.exe`) for reading and
   searches its memory for your login session: your account id and the session's nonce, in the
