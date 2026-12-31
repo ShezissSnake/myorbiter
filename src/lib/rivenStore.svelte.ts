@@ -318,7 +318,7 @@ class Rivens {
    */
   mineSentAt: number | null = null;
   mineError = $state<string | null>(null);
-  /** Why the last `readNow` gave nothing: its read failed, or its answer wasn't a list. */
+  /** Why the last `readNow` gave nothing: its read failed, its answer wasn't a list, or the account or platform changed. */
   nowError: string | null = null;
   /** When the pages last asked for your auctions (`refreshMine`), and for whose. */
   private mineAsked: { at: number; who: string } | null = null;
@@ -587,10 +587,18 @@ class Rivens {
   /**
    * Reads your auctions now, for a decision that can't go by an older list (a riven sold in game):
    * that read's own answer, or null if it failed or wasn't a list of auctions (then `nowError` says
-   * which). Kept as `mine` as any read is (`readMine`).
+   * which). Null too when a sign-in, sign-out or platform switch began or ended before it answered,
+   * or is under way: a read names the platform in use when it goes, so its list may be the new
+   * one's, and an auction there for the same riven would be taken for the one sold. A change that
+   * ended before the call isn't seen here. Kept as `mine` as any read is (`readMine`).
    */
   async readNow(): Promise<MyAuction[] | null> {
+    const whose = this.whose;
     const r = await this.readMineAnswer(false);
+    if (!this.unmoved(whose)) {
+      this.nowError = "the warframe.market account or platform changed while they were being read";
+      return null;
+    }
     this.nowError = !r ? (this.mineError ?? "no answer") : r.sure ? null : NOT_A_LIST;
     return r?.sure ? r.list : null;
   }

@@ -1,13 +1,15 @@
 // A change of platform (Settings → Platform) while a riven auction is being closed, repriced or put
 // up (rivenStore.svelte.ts): each stays with the account and platform it began on. The stand-in
 // warframe.market below keeps each platform's auctions apart and notes the platform each change
-// reached it on; a read answers with the list of the platform in use as it was sent. Made-up rivens;
-// nothing reaches the network.
+// reached it on; a read answers with the list of the platform in use as it was sent, after any wait
+// in the queue. Made-up rivens; nothing reaches the network.
 import "./support/runes";
 import { test, beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import { market, type Platform } from "../src/lib/backend";
-import { parseMyAuctions, type AuctionItem, type MyAuction } from "../src/lib/core/rivens";
+import { parseMyAuctions, type AuctionItem, type MyAuction, type RivenMeta } from "../src/lib/core/rivens";
+import { rivenVerdict, stillToClose } from "../src/lib/core/rivenSold";
+import type { Trade, TradeItem } from "../src/lib/core/types";
 
 globalThis.fetch = (() => {
   throw new Error("no network in tests");
@@ -34,6 +36,8 @@ const site = {
   sent: [] as string[],
   /** Called as a request leaves; what it returns is waited for before the answer. */
   hold: null as ((what: string) => Promise<void> | void) | null,
+  /** While set, a read of the auctions waits for it before it leaves. */
+  queue: null as Promise<void> | null,
   /** Changes that get no answer in time ("close", "create"), and whether the site made them all the same. */
   lost: new Set<string>(),
   madeAnyway: false,
@@ -54,6 +58,7 @@ const outcome = (p: Promise<unknown>) => p.then((v) => `answered: ${v ?? "done"}
 beforeEach(async () => {
   Object.assign(market, real);
   site.hold = null;
+  site.queue = null;
   site.lost.clear();
   site.madeAnyway = false;
   market.setPlatform = (async (p: Platform) => {
@@ -61,6 +66,8 @@ beforeEach(async () => {
     site.on = p;
   }) as never;
   market.myAuctions = async () => {
+    // A read waiting for its turn names its platform only when it goes.
+    if (site.queue) await site.queue;
     const on = site.on;
     await site.hold?.("auctions");
     return (site.auctions[on] ?? []).map((a) => ({ ...a }));
@@ -166,6 +173,56 @@ test("a close that got no answer isn't counted as closed because the new platfor
   site.madeAnyway = true;
   site.hold = null;
   assert.equal(await outcome(rivens.closeIfStill("a1", still("a1"))), "answered: closed");
+});
+
+/** The same riven, sold in game on PC just now, and what the decision about its auction reads besides the auctions. */
+const meta: RivenMeta = { weapons: [{ slug: "braton", gameRef: "/W/Braton", name: "Braton", group: "primary", rivenType: "rifle" }], attributes: [] };
+const given: TradeItem = { name: "Braton Visi-critatis", rank: 0, count: 1, riven: true };
+/** The steps for a riven sold in game: read the auctions, decide, close. What became of it. */
+async function sold(read: Promise<MyAuction[] | null>): Promise<string> {
+  const auctions = await read;
+  if (!auctions) return "not read";
+  const trade: Trade = { uptime: 1, at: Math.floor(Date.now() / 1000), partner: "ExamplePlayer", offered: [given], received: [], platinum_offered: 0, platinum_received: 100 };
+  const v = rivenVerdict({ trade, item: given, autoTrades: true, linked: true, recent: true, auctions, meta, held: { rivens: [], at: Date.now() } });
+  if (v.do !== "close") return v.do;
+  return outcome(rivens.closeIfStill(v.auction.id, (list) => stillToClose(meta, list, v.auction.id, given.name, given.rank)));
+}
+
+test("a riven sold on PC, whose auctions were read across a platform switch, never closes the same riven's auction on the new platform", async () => {
+  site.auctions = { pc: [raw("a1")], xbox: [raw("x1")] };
+  const turn = held();
+  site.queue = turn.p;
+  const read = rivens.readNow();
+  await settle();
+  // The player switches while the read waits for its turn: it goes on Xbox, and answers with x1.
+  await mkt.usePlatform("xbox");
+  site.queue = null;
+  turn.go();
+  const came = await sold(read);
+  assert.deepEqual(site.sent, [], "no close goes out");
+  assert.equal(came, "not read");
+  assert.match(rivens.nowError ?? "", /account or platform changed/);
+  assert.deepEqual([site.auctions.pc?.[0].closed, site.auctions.xbox?.[0].closed], [false, false]);
+  // Back on PC, the next read decides it: its own auction is closed there.
+  await mkt.usePlatform("pc");
+  assert.equal(await sold(rivens.readNow()), "answered: closed");
+  assert.equal(rivens.nowError, null);
+  assert.deepEqual(site.sent, ["close a1 on pc"]);
+});
+
+test("a read of the auctions for a riven sold in game, asked for while a platform switch is under way, tells nothing", async () => {
+  site.auctions = { pc: [raw("a1")], xbox: [raw("x1")] };
+  const move = held();
+  site.hold = (what) => (what === "platform" ? move.p : undefined);
+  const change = mkt.usePlatform("xbox");
+  await settle();
+  try {
+    assert.equal(await rivens.readNow(), null);
+    assert.match(rivens.nowError ?? "", /account or platform changed/);
+  } finally {
+    move.go();
+    await change;
+  }
 });
 
 test("a new buyout and a Take down send nothing while a platform switch is under way", async () => {
