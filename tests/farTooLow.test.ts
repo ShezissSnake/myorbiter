@@ -113,12 +113,13 @@ test("one seller asking over twice the daily price sets nothing: the listing isn
   assert.equal(goesFor(plan(mine(50), [seller(100), seller(110)], me, rule), daily), null, "sellers near it are followed");
 });
 
-// Two online ask 30p and 31p while five who are offline ask 4p, and it's listed at 4p: repricing goes
-// by the 4p, but that is only what is asked.
+// Three online ask 30p to 32p while five who are offline ask 4p, and it's listed at 4p: repricing goes
+// by the 4p, but that is only what is asked. (With two online and no sold price, it is never lowered:
+// tests/fewSellersNoLowering.test.ts.)
 for (const [from, m, subtype, reference] of [["none", fresh, "radiant", null], ["old", old, "intact", 20]] as const) {
   test(`a relic whose sold price is ${from === "none" ? "missing" : "out of date"}: sellers' asks are named as asks, never as what it goes for, nor in green`, () => {
     const of = (platinum: number, status: string): BookOrder => { const s = seller(platinum); return { ...s, subtype, user: { ...s.user, status } }; };
-    const book = [of(30, "ingame"), of(31, "ingame"), ...[4, 4, 4, 4, 4].map((x) => of(x, "offline"))];
+    const book = [of(30, "ingame"), of(31, "ingame"), of(32, "online"), ...[4, 4, 4, 4, 4].map((x) => of(x, "offline"))];
     const planned = (price: number, floor: number | null = null) =>
       plan({ ...mine(price), itemId: "r", subtype }, book, me, { floor, minShare: 0.5, reference, referenceOld: from === "old", capByAsks: true, drift: true });
     const p = planned(4);

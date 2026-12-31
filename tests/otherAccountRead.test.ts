@@ -32,13 +32,13 @@ async function read(s: MarketSettings, mine: ReturnType<typeof order>[], account
   await mkt.refresh(s);
   asAccount("me");
 }
-/** A timed pass a day later, signed in as `account`, with the market at 40p and 41p. */
+/** A timed pass a day later, signed in as `account`, with the market at 40p, 41p and 42p. */
 async function pass(s: MarketSettings, mine: ReturnType<typeof order>[], account = "me") {
   asAccount(account);
   h.now += 25 * 3600e3;
   mkt.items = [h.it, x];
   h.mine = mine;
-  h.book = [seller(40), seller(41)];
+  h.book = [seller(40), seller(41), seller(42)];
   h.sent = [];
   await timedPass(s);
   asAccount("me");

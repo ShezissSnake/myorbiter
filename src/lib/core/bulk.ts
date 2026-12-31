@@ -3,7 +3,7 @@
 // decided it. Pure: the store fetches order books and sends the changes (marketStore.planBulk /
 // applyBulk); the page shows each row's numbers (sparesPreview) and the plan.
 import { decide, type DucatOptions } from "./advice";
-import { competitor, countHeld, findItem, heldFor, marketValue, overAsked, overAskedReference, type BookOrder, type FloorRule, type Me, type MarketIndex, type MarketItem, type MyOrder, hasStars, isPaused, ownFloor, referencePrice, dailyReferenceOld } from "./market";
+import { competitor, countHeld, findItem, heldFor, marketValue, overAsked, overAskedReference, type BookOrder, type FloorRule, type Me, type MarketIndex, type MarketItem, type MyOrder, hasStars, isPaused, ownFloor, priceAtLeast, referencePrice, dailyReferenceOld, shareFloor } from "./market";
 import { allSetRows, gearSetRows, partPlaced, placedByPath, RELIC_CHOICE_LABEL, RELIC_GROUPS, relicChoicesIn, relicChoicesOf, saysPart, saysPrime, spareRows, type RelicGroupTick, type RelicHold, type SellChoices, type SpareRow } from "./spares";
 import type { Model } from "./model";
 import { buildCopies, buildsWhat, itemState } from "./keptWords";
@@ -871,11 +871,11 @@ export function priceFor(c: BulkContext, it: MarketItem, rank: number | null, su
   const def = it.subtypes?.[0] ?? null;
   const floor0 = (existing ? ownFloor(c.floors, existing, def) : null) ?? ownFloor(c.floors, probe, def);
   const relic = !!it.tags?.includes("relic");
-  const rule: FloorRule = { floor: floor0, minShare: c.minShare, reference: referencePrice(c.model, it, rank, subtype), defaultSubtype: it.subtypes?.[0] ?? null };
+  const rule: FloorRule = { floor: floor0, minShare: c.minShare, reference: referencePrice(c.model, it, rank, subtype), atLeast: priceAtLeast(c.model, it, subtype), defaultSubtype: it.subtypes?.[0] ?? null };
   const comp = competitor(probe, book, c.me, rule.defaultSubtype ?? null);
   // Relics: what one sells for now, not what a few lucky ones sold for.
   const value = relic ? marketValue(rule.reference, comp) : rule.reference;
-  const floor = Math.max(1, rule.floor ?? 0, value != null ? Math.ceil(value * rule.minShare) : 0);
+  const floor = Math.max(1, rule.floor ?? 0, shareFloor(value, rule.minShare), shareFloor(rule.atLeast ?? null, rule.minShare));
   const held = "held at your floor";
   const old = dailyReferenceOld(c.model, it, c.now, subtype);
   if (comp.price != null) {

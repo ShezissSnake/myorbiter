@@ -38,7 +38,8 @@ const cutWords = AUTO_LEAST_KEPT === 0.5 ? "never more than halves a price" : `n
  * What automatic repricing never does, in words: Settings, Orders and the Guide show this one
  * sentence (tests/autoLimits.test.ts holds it to the code). The 70% and the raise are
  * `unattendedMove`; the halving is `cutTooFar`; the floors and the raise to them, at once, are
- * `planFor` and the pass in marketStore. "A listing's own floor" is Orders' Floor column (with a
+ * `planFor` and the pass in marketStore; too few sellers with no daily price is `plan`'s
+ * "few-sellers" (core/market.ts). "A listing's own floor" is Orders' Floor column (with a
  * relic's crack value and a prime's ducats), never Orders' Floor share of the market price, which
  * the dead band may leave a listing a little under.
  */
@@ -56,6 +57,7 @@ export const crackFloorWords = (console: boolean) => `a relic's crack value (if 
 const limits = (how: string, console: boolean) =>
   `On its own it never lowers a price under ${percent(AUTO_FLOOR_SHARE)} of the one you last set or approved for that listing in MyOrbiter (${how}; a price changed on warframe.market's website doesn't move it): it stops there and says so, and that mark never holds back a raise. ` +
   "The approval belongs to the listing: once it is sold out, removed or made again, it ends, and a new listing starts from its own price, whoever made it, unless an earlier version saved one for that item, which holds every listing of it until you price one again (a price you type or reprice on one listing leaves the others already up at the earlier one, and if that listing ends first, the earlier one holds the next listing too). " +
+  "With no daily price for a listing (for a relic, no sold price) and fewer than three sellers online or in game, neither it nor Reprice lowers the price: type one to go lower. " +
   `It ${cutWords} (that waits for you to press Reprice), never goes under a listing's own floor (the one in its row, a relic's crack value if it sells for more, a prime part's ducats) or your minimum price, and raises a listing that sits under one of them to at least that at once. ` +
   `A relic that sells for no more than it is worth opened keeps its price${console ? "" : ` (neither holds while Sell spares sells relics worth more cracked too)`}`;
 export const AUTO_LIMITS = limits("listing it, typing it, pressing Reprice, or a Sell spares line that changes it", false);

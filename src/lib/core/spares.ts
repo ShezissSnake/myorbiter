@@ -4,7 +4,7 @@
 // you don't own keeps the parts, blueprints and resources its recipe takes.
 import { baseId, gearSetParts, heldCount, UNOBTAINABLE, type Model, type Refinement } from "./model";
 import type { CrackGuess } from "./crackGuess";
-import { craftVariantOf, findItem, type MarketIndex, type MarketItem } from "./market";
+import { craftVariantOf, findItem, referencePrice, type MarketIndex, type MarketItem } from "./market";
 import { copyValue } from "./vosfor";
 import { buildsNamed } from "./builds/uses";
 import { idOf, perModel } from "./memo";
@@ -571,8 +571,8 @@ function spareRowsFresh(m: Model, index: MarketIndex | null = null, sell: SellCh
       if (v) {
         name = v.item.name;
         variant = v.subtype;
-        // The daily price is for the first variant only.
-        price = v.item.subtypes?.[0] === v.subtype ? m.price(name) : null;
+        // The daily price is for the first variant only, and never the built one's.
+        price = referencePrice(m, v.item, null, v.subtype);
       }
     }
     if (!name && (r.kind === "resource" || r.kind === "blueprint")) {

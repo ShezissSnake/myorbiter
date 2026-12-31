@@ -71,10 +71,11 @@ export function goesFor(p: Figures, u: Usual | null | undefined): number | null 
 
 /**
  * That figure, when the usual price `u` isn't known: a relic with no sold price, or one too old,
- * follows what sellers on the site ask. That says nothing of what it goes for.
+ * follows what sellers on the site ask. That says nothing of what it goes for. Null when repricing
+ * doesn't follow them either, with too few sellers (plan's "few-sellers").
  */
-export function followedAsks(p: Figures, u: Usual | null | undefined): number | null {
-  return u?.price != null ? null : overAskedFigure(p);
+export function followedAsks(p: Figures & Partial<Pick<Plan, "reason">>, u: Usual | null | undefined): number | null {
+  return u?.price != null || p.reason === "few-sellers" ? null : overAskedFigure(p);
 }
 
 const plat = (v: number) => `${Math.round(v * 10) / 10}p`;

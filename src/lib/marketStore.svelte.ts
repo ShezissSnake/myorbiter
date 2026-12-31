@@ -11,6 +11,7 @@ import {
   listedVariant,
   listingKey,
   plan,
+  priceAtLeast,
   referencePrice,
   dailyReferenceOld,
   hasStars,
@@ -1081,6 +1082,7 @@ class MarketStore {
       minShare: s.minShare,
       // The daily price is for an empty sculpture: one with stars in has none.
       reference: hasStars(o) ? null : referencePrice(m, it, o.rank, o.subtype ?? def),
+      atLeast: priceAtLeast(m, it, o.subtype),
       referenceOld: dailyReferenceOld(m, it, Date.now(), o.subtype ?? def),
       defaultSubtype: def,
       min: minimumForItem(s, m, it),
@@ -1369,17 +1371,22 @@ class MarketStore {
         if (rejected) this.note(`${rejected} change${rejected === 1 ? "" : "s"} refused by warframe.market (above); not tried again by itself within the hour`, "warn");
       }
       // Left as they are, but not at the market price: said, or "matches" would be untrue of them.
-      const leftAlone = this.orders.flatMap((o) => (o.visible && !isPaused(s.paused, o) ? (this.planFor(m, s, o) ?? []) : [])).filter((p) => (p.crack || p.heldByGuess) && !p.change);
+      const unmoved = this.orders.flatMap((o) => (o.visible && !isPaused(s.paused, o) ? (this.planFor(m, s, o) ?? []) : [])).filter((p) => !p.change);
+      const leftAlone = unmoved.filter((p) => p.crack || p.heldByGuess);
+      const few = unmoved.filter((p) => p.reason === "few-sellers").length;
+      const fewWords = few ? `${few} listing${few === 1 ? " is" : "s are"} kept at ${few === 1 ? "its price" : "their prices"}: no daily price for ${few === 1 ? "it" : "them"}, and fewer than three sellers online or in game` : null;
       const unpriced = leftAlone.filter((p) => p.crack && p.crack.sells == null).length;
       const guessed = leftAlone.filter((p) => p.crack?.sells != null && crackDepends(p.crack.guess, p.crack.sells)).length;
       // Sells for more than either crack value: nothing to open, only a raise left out.
       const unraised = leftAlone.filter((p) => p.heldByGuess).length;
       const opened = leftAlone.length - unpriced - guessed - unraised;
       const relics = (n: number, what: string) => `${n} relic listing${n === 1 ? " is" : "s are"} ${what} at ${n === 1 ? "its price" : "their prices"}`;
-      const leftWords = [opened ? relics(opened, "worth no less opened, and kept") : null, guessed ? `${relics(guessed, "kept")}: whether ${guessed === 1 ? "it is" : "they are"} better opened rests on a guess` : null, unraised ? `${relics(unraised, "kept")}: only a reward's guessed price would raise ${unraised === 1 ? "it" : "them"}` : null, unpriced ? `${relics(unpriced, "kept")}: what ${unpriced === 1 ? "it sells" : "they sell"} for isn't known` : null].filter((x) => x != null).join("; ");
+      const leftWords = [opened ? relics(opened, "worth no less opened, and kept") : null, guessed ? `${relics(guessed, "kept")}: whether ${guessed === 1 ? "it is" : "they are"} better opened rests on a guess` : null, unraised ? `${relics(unraised, "kept")}: only a reward's guessed price would raise ${unraised === 1 ? "it" : "them"}` : null, unpriced ? `${relics(unpriced, "kept")}: what ${unpriced === 1 ? "it sells" : "they sell"} for isn't known` : null, fewWords].filter((x) => x != null).join("; ");
       if (opened + guessed + unraised) summary.opened = opened + guessed + unraised;
-      if (unpriced) summary.unpriced = unpriced;
+      if (unpriced + few) summary.unpriced = unpriced + few;
       if (apply && !changed && !failed && !skipped && !deferred && !held && !moved && !unseen && !cooling) this.note(leftWords ? `Prices checked: nothing to change; ${leftWords}` : "Prices checked: everything already matches", "info");
+      // Pressed by hand and something else changed (or failed): these were still left out, and why.
+      else if (apply && !timed && fewWords) this.note(fewWords, "info");
       summary.changed = changed;
       summary.failed = failed;
       summary.stopped = stopped;
@@ -1599,6 +1606,7 @@ class MarketStore {
             floor: floors.length ? Math.max(...floors) : null,
             minShare: sells != null ? 0 : (s?.minShare ?? 0),
             reference: s && it && this.draftModel ? referencePrice(this.draftModel, it, d.rank, d.subtype ?? d.subtypes?.[0] ?? null) : null,
+            atLeast: s && it && this.draftModel ? priceAtLeast(this.draftModel, it, d.subtype) : null,
             referenceOld: !!it && !!this.draftModel && dailyReferenceOld(this.draftModel, it, Date.now(), d.subtype ?? d.subtypes?.[0] ?? null),
             defaultSubtype: d.subtypes?.[0] ?? null,
             min: s && it ? minimumForItem(s, this.draftModel, it) : s?.minPrice,
@@ -3257,7 +3265,7 @@ export interface PassSummary {
   off: number;
   /** Relics left at their price: worth more opened than they sell for (Plan.crack), or maybe, by a reward's guessed price, or only that price would raise them (GuessedPlan.heldByGuess). */
   opened?: number;
-  /** Relics left at their price because nothing is known of what they sell for (Plan.crack with no `sells`). */
+  /** Listings left at their price because too little is known of what they sell for: relics (Plan.crack with no `sells`), and any with no daily price and too few sellers (Plan's "few-sellers"). */
   unpriced?: number;
   /** warframe.market stopped answering part way. */
   stopped: boolean;
