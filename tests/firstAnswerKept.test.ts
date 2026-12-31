@@ -284,7 +284,7 @@ test("no yes was given: no start asks for Full mode, whatever TennoScope reports
   }
 });
 
-test("a TennoScope that won't switch is asked three times, then the kept yes is let go and said", async (t) => {
+test("a TennoScope that won't switch is asked three times, then the kept yes is let go", async (t) => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
   stored.set("orbiter-settings", JSON.stringify({ fullModeAsked: true, fullModeAnswer: "--access=full" }));
   let tsx = standIn({ here: true, mode: "overlay", switches: false });
@@ -292,6 +292,8 @@ test("a TennoScope that won't switch is asked three times, then the kept yes is 
     let settings = await start();
     for (let i = 0; i < 6; i++) await look();
     assert.equal(asks(tsx.calls).length, 3);
+    // Only because no time passes between these looks: once TennoScope has been seen running for
+    // more than 30 s, the look that sets this line clears it again, and the player sees nothing.
     assert.match(ts.error ?? "", /didn't switch to Full mode: choose it in Settings, TennoScope/);
     assert.equal(settings.fullModeAnswer, null, "not tried again at every start");
     await quit(settings);
