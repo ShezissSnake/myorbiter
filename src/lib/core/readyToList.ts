@@ -196,6 +196,8 @@ export function readyToList({ model, worth, targets, spares, minimums, advice, i
   const ticked = worth.filter((x) => listsWorthKind(spares, x.kind));
   const own = asSellSparesLists(ticked, going, model, advice.minPlat);
   const mods = new Map((going.some((t) => t.kind === "mod" && t.unique) ? modRows(model) : []).map((m) => [m.unique, m]));
+  /** By name, the mod copies `byRank` has counted as reaching the minimum. */
+  const reached = new Map<string, number>();
   /**
    * A mod's line, held to the minimum rank by rank, as Sell spares holds each copy to it at its own
    * rank's daily price. The copies at a rank priced under the minimum become a line of their own, at
@@ -203,28 +205,28 @@ export function readyToList({ model, worth, targets, spares, minimums, advice, i
    * than a month sells and never more platinum than the whole line had; what is left of the line's
    * platinum goes with the copies left out, so the lines still add up to Worth selling. Only a line
    * whose average reaches the minimum is split: one under it stays whole and is left out, so the
-   * card never counts what the average left out. A line whose copies can't be told by rank (no row
-   * for it, a rank with no price, copies that don't add up) stays whole.
+   * card never counts what the average left out. A mod held under two game paths with one name has a
+   * line for each: each counts its own path's copies, or the other's where Sell spares lists only
+   * those, and together no more than it lists of the name at the ranks that reach the minimum. A line
+   * stays whole where a rank has no price.
    */
   const byRank = (x: WorthItem, line: ReadyLine): ReadyLine[] => {
-    if (x.kind !== "mod" || x.each < line.min) return [line];
+    const row = x.kind === "mod" && x.unique ? mods.get(x.unique) : undefined;
+    if (!row || x.each < line.min) return [line];
     const ts = going.filter((t) => t.kind === "mod" && t.name === x.name);
-    const row = ts[0]?.unique ? mods.get(ts[0].unique) : undefined;
-    // Without a maxed rank every copy is priced alike.
-    if (!row || row.maxRank == null) return [line];
-    // The line's copies: Worth selling's spares that Sell spares lists, each at its rank's price.
-    const listed = (rank: number) => ts.reduce((n, t) => n + ((t.rank ?? 0) === rank ? t.quantity : 0), 0);
-    const ranks = modSpares(row).map((r) => ({ price: modRankPrice(row, r.rank), count: Math.min(r.count, listed(r.rank)) }));
-    const copies = (rs: typeof ranks) => rs.reduce((n, r) => n + r.count, 0);
-    const value = (rs: typeof ranks) => rs.reduce((n, r) => n + r.price! * r.count, 0);
-    if (ranks.some((r) => r.price == null) || copies(ranks) !== x.copies) return [line];
-    const low = ranks.filter((r) => r.price! < line.min);
-    if (!copies(low)) return [line];
-    const under = { ...line, quantity: copies(low), each: value(low) / copies(low) };
-    const quantity = x.copies - under.quantity;
+    const listed = ts.map((t) => ({ price: modRankPrice(mods.get(t.unique ?? "") ?? row, t.rank ?? 0), count: t.quantity }));
+    const spare = ts.some((t) => t.unique === row.unique) ? modSpares(row).map((r) => ({ price: modRankPrice(row, r.rank), count: r.count })) : listed;
+    const prices = [...spare, ...listed].map((r) => r.price);
+    if (!prices.every((p) => p != null)) return [line];
+    const reach = (rs: typeof spare) => rs.reduce((n, r) => n + (r.price! >= line.min ? r.count : 0), 0);
+    const quantity = Math.min(x.copies, reach(spare), Math.max(0, reach(listed) - (reached.get(x.name) ?? 0)));
+    reached.set(x.name, (reached.get(x.name) ?? 0) + quantity);
+    if (quantity === x.copies) return [line];
+    // A name has two prices at most, maxed and not: here one reaches the minimum and the other doesn't.
+    const under = { ...line, quantity: x.copies - quantity, each: Math.min(...prices) };
     if (!quantity) return [{ ...under, plat: x.plat }];
     // Never more in all than the whole line's copies came to, where the line was priced under its ranks.
-    const each = Math.min(value(ranks.filter((r) => r.price! >= line.min)), x.each * x.copies) / quantity;
+    const each = Math.min(Math.max(...prices) * quantity, x.each * x.copies) / quantity;
     const plat = Math.min(x.plat, each * Math.min(x.counted, quantity));
     return [{ ...line, quantity, each, plat }, { ...under, plat: x.plat - plat }];
   };

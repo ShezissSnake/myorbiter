@@ -430,6 +430,42 @@ test("a mod judged rank by rank: never more than on its average, and no copy und
   }
 });
 
+test("a mod held under two game paths with one name: rank by rank too, whichever path comes first", () => {
+  const [A, B] = ["/M/DearOld", "/M/Dear"];
+  const listing = (path: string) => indexItems([item("dear", "Dear Mod", path, 10, ["mod"])]);
+  const of = (path: string, maxed: number, unranked: number) => [...(maxed ? [inv(path, "Dear Mod", "mod", maxed, { rank: 10 })] : []), inv(path, "Dear Mod", "mod", unranked)];
+  /** What is ready, in all: copies and platinum. `ix`: the market's list, naming one path, or not read. */
+  const ready = (rows: InventoryRow[], minPrice: number, ix: MarketIndex | null) => {
+    const m = buildModel({ ...bundle, catalog: [...bundle.catalog, { uniqueName: A, name: "Dear Mod", category: "Mods", maxRank: 10, tradable: true }], inventory: rows } as unknown as Bundle);
+    const c = card(undefined, { model: m, minPrice, index: ix });
+    const said = `${rows.map((r) => `${r.item_id} R${r.rank ?? 0} x${r.quantity}`).join(", ")} at ${minPrice}p`;
+    // The lines still add up to Worth selling, and none has more copies than Sell spares at those ranks.
+    assert.ok(Math.abs(c.candidates.reduce((n, t) => n + t.plat, 0) + c.kept - c.worth.reduce((n, x) => n + x.plat, 0)) <= 0.5, `adds up: ${said}`);
+    const reach = c.targets.filter((t) => (t.rank === 10 ? 40 : 12) >= minPrice).reduce((n, t) => n + t.quantity, 0);
+    assert.ok(c.ready.reduce((n, t) => n + t.quantity, 0) <= reach, `copies: ${said}`);
+    return [c.ready.reduce((n, t) => n + t.quantity, 0), c.ready.reduce((n, t) => n + t.plat, 0)];
+  };
+  // Spare: three unranked under one path, two maxed and nine unranked under the other (17p on average).
+  const [few, dear] = [of(A, 0, 5), of(B, 3, 10)];
+  for (const rows of [[...few, ...dear], [...dear, ...few]]) {
+    const said = rows[0].item_id;
+    for (const ix of [listing(B), indexItems([]), null]) assert.deepEqual(ready(rows, 15, ix), [2, 80], `${said} first`);
+    // The market lists the path with no maxed copy: nothing of it reaches the minimum.
+    assert.deepEqual(ready(rows, 15, listing(A)), [0, 0], `${said} first`);
+  }
+  // Ten spares under each: four maxed and six unranked, and one maxed and nine unranked. Each path's
+  // own maxed copies are counted, once.
+  const [four, one] = [of(A, 5, 7), of(B, 2, 10)];
+  for (const rows of [[...four, ...one], [...one, ...four]]) {
+    const said = rows[0].item_id;
+    for (const ix of [indexItems([]), null]) assert.deepEqual(ready(rows, 14, ix), [5, 200], `${said} first`);
+    assert.deepEqual(ready(rows, 14, listing(B)), [1, 40], `${said} first`);
+    // Where the path not listed comes first, its line stands for the listed copies: all four, and no
+    // more platinum than its own ten came to.
+    assert.deepEqual(ready(rows, 14, listing(A)), [4, rows[0].item_id === A ? 160 : 148], `${said} first`);
+  }
+});
+
 test("a mod with more spares than a month sells: the ranks that reach the minimum, and the line's platinum in all", () => {
   // Four maxed spares at 40p and 59 unranked at 12p, 868p; one trade a day, so 30 of the 63 count.
   const many = buildModel({ ...bundle, inventory: [inv("/M/Dear", "Dear Mod", "mod", 5, { rank: 10 }), inv("/M/Dear", "Dear Mod", "mod", 60)], prices: { ...bundle.prices, trade_rate: { "Dear Mod": [1, 0, ""] } } } as unknown as Bundle);
