@@ -605,7 +605,9 @@ class Rivens {
    * call began on. A read answered after a sign-in, sign-out or platform switch began or ended, or
    * while one is under way, is "unread": its list may be the other one's, and the close would go
    * out under the new one's name. A look answered so says nothing of the auction, so the failed
-   * close throws its reason.
+   * close throws its reason. A change that ended before the call isn't seen here: for an auction
+   * chosen from the list of the account or platform before it, "gone" says only that the one in use
+   * now doesn't have it open.
    */
   async closeIfStill(id: string, still: (auctions: MyAuction[]) => MyAuction | null): Promise<"closed" | "gone" | "changed" | "unread"> {
     const whose = this.whose;
