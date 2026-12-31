@@ -17,6 +17,8 @@ const TTL = 10 * 60_000;
 const NOT_A_LIST = "warframe.market's answer wasn't a list of auctions";
 /** A search answered after a platform switch: the old platform's listings, not given back. */
 const SWITCHED = "The platform changed while warframe.market was being searched: search again";
+/** Why Sell, a new buyout or a Take down sends nothing while a sign-in, sign-out or platform switch is under way. */
+const CHANGING = "The warframe.market account or platform is being changed, so nothing was sent. Try again in a moment.";
 /** How often the pages read your riven auctions at most (`refreshMine`). */
 export const MINE_EVERY_MS = 5 * 60_000;
 /** After a failed read, how long until the pages try again. */
@@ -392,19 +394,31 @@ class Rivens {
   }
   /**
    * Moved each time the list of your auctions stops being anyone's (`forgetMine`: a platform switch,
-   * a sign-out, the pages reading for another account). A Sell that began before it sends nothing.
+   * a sign-out, the pages reading for another account). A Sell that began before it sends nothing,
+   * and neither does a close for a riven sold in game (`closeIfStill`).
    */
   private whose = 0;
-  /** Sign-ins, sign-outs and platform switches under way (`accountChanging`): Sell sends nothing meanwhile. */
+  /**
+   * Sign-ins, sign-outs and platform switches under way (`accountChanging`): Sell, a new buyout
+   * and a close send nothing meanwhile.
+   */
   private changing = 0;
   /**
    * A sign-in, sign-out or platform switch begins (`true`) or ends (`false`). warframe.market may
    * answer for the new account or platform at any point in between, so the list of your auctions is
-   * forgotten at both ends, and Sell refuses while one is under way.
+   * forgotten at both ends, and Sell, a new buyout and a close refuse while one is under way.
    */
   accountChanging(begins: boolean) {
     this.changing = Math.max(0, this.changing + (begins ? 1 : -1));
     this.forgetMine();
+  }
+  /**
+   * Whether the account and platform are still the ones in use when `whose` was noted, with no
+   * change of them under way: only then is a read's answer theirs, and only then does a change go
+   * out under their name.
+   */
+  private unmoved(whose: number): boolean {
+    return whose === this.whose && this.changing === 0;
   }
   /** Why Sell's own last read failed, for its message (`mineError` is the page's, and may be dropped). */
   private ownError: string | null = null;
@@ -499,7 +513,7 @@ class Rivens {
     // The account and platform this Sell goes by: if they change before the create, nothing is sent.
     const whose = this.whose;
     const moved = () => new Error("The warframe.market account or platform changed while this riven was being checked, so nothing was sent. Try again.");
-    if (this.changing > 0) throw new Error("The warframe.market account or platform is being changed, so nothing was sent. Try again in a moment.");
+    if (this.changing > 0) throw new Error(CHANGING);
     let list = this.mine;
     if (retry || this.unchecked || this.mineAt == null || this.mineSentAt == null || Date.now() - this.mineAt > SELL_FRESH_MS) {
       this.ownError = null;
@@ -536,8 +550,11 @@ class Rivens {
       // A look whose answer wasn't a list counts as a failed one.
       const look = await this.readMineAnswer(true);
       this.unchecked = !look?.sure;
+      // The look tells only for the account and platform the create went out on. After a change of
+      // either, or during one, it may have read the other one's auctions: one of this riven there
+      // isn't this create's, so the create's own reason is given.
       // Only this riven counts: another one for the same weapon, put up meanwhile, doesn't.
-      if (look?.sure && look.list.some((a) => !before.has(a.id) && !a.closed && isAuctionOf(a, item))) return;
+      if (this.unmoved(whose) && look?.sure && look.list.some((a) => !before.has(a.id) && !a.closed && isAuctionOf(a, item))) return;
       // Not found: it may still be made after this look, so this riven's next Sell reads first.
       if (!this.notFound.some((s) => sameRiven(s, item))) this.notFound.push(item);
       throw e;
@@ -550,15 +567,20 @@ class Rivens {
    * A new buyout for one of your auctions. It stays what it was: one with no bidding (starting at
    * the buyout) keeps starting at the new buyout; one taking bids keeps its starting bid unless the
    * buyout goes under it. Everything else goes back as it was read: the minimum reputation, the
-   * note and `private`. `goAhead`: see `unreadHolds`.
+   * note and `private`. `goAhead`: see `unreadHolds`. Nothing is sent while a sign-in, sign-out or
+   * platform switch is under way: the auction may be one of the account or platform before it, and
+   * the change would go out under the new one's name.
    */
   async reprice(a: MyAuction, buyout: number, goAhead = false) {
     this.unreadHolds(goAhead);
+    if (this.changing > 0) throw new Error(CHANGING);
     const starting = startingFor(a, buyout);
     await market.updateAuction(a.id, { starting_price: starting, buyout_price: buyout, minimal_reputation: a.minRep, private: a.private, note: a.note });
     await this.loadMine();
   }
+  /** Takes one of your auctions down. As with a new buyout, nothing is sent while the account or platform is being changed. */
   async close(a: MyAuction) {
+    if (this.changing > 0) throw new Error(CHANGING);
     await market.closeAuction(a.id);
     await this.loadMine();
   }
@@ -579,9 +601,16 @@ class Rivens {
    * nothing was sent; "changed": open but no longer the riven sold, nothing sent; "unread": the
    * read failed, or its answer wasn't a list of auctions, nothing sent. A close that fails and is
    * still open after it throws its reason. "gone" and "closed" come only from answers that were lists.
+   * The read, the close and the look after a failed close stay with the account and platform the
+   * call began on. A read answered after a sign-in, sign-out or platform switch began or ended, or
+   * while one is under way, is "unread": its list may be the other one's, and the close would go
+   * out under the new one's name. A look answered so says nothing of the auction, so the failed
+   * close throws its reason.
    */
   async closeIfStill(id: string, still: (auctions: MyAuction[]) => MyAuction | null): Promise<"closed" | "gone" | "changed" | "unread"> {
+    const whose = this.whose;
     const read = await this.readMineAnswer(false);
+    if (!this.unmoved(whose)) return "unread";
     if (!read?.sure) return "unread";
     const list = read.list;
     if (!list.some((a) => a.id === id && !a.closed)) return "gone";
@@ -592,7 +621,8 @@ class Rivens {
     } catch (e) {
       // No answer in time doesn't mean it wasn't closed: a read that no longer has it open says so.
       const look = await this.readMineAnswer(false);
-      if (look?.sure && !look.list.some((x) => x.id === id && !x.closed)) return "closed";
+      // Another account's or platform's list never has this auction: that doesn't make it closed.
+      if (this.unmoved(whose) && look?.sure && !look.list.some((x) => x.id === id && !x.closed)) return "closed";
       throw e;
     }
     await this.loadMine();
