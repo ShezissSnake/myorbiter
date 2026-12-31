@@ -151,8 +151,8 @@ test("a veiled riven's listing has the daily price its sale has on Sales, its ch
   // Another item's second variant has none on either page, as before.
   assert.equal(saleMarket(fresh, indexItems([fish]), { item: fish.name, rank: null, subtype: "large" }), null);
   assert.equal(usualPrice(fresh, fish, at(null, "large"), null, NOW).price, null);
-  // Out of date, it is as any other daily price.
-  assert.deepEqual(usualPrice(old, riven, at(null, "revealed"), null, NOW), { price: null, from: "old" });
+  // Out of date, neither has one, as with any other daily price.
+  for (const subtype of [null, "unrevealed", "revealed"]) assert.deepEqual([usualPrice(old, riven, at(null, subtype), null, NOW).price, usualPrice(old, riven, at(null, subtype), null, NOW).from], [null, "old"], `${subtype}`);
 });
 
 test("a revealed riven's daily price is shown only: its floor and what Reprice sets stay as they were, and the row says so", () => {
@@ -193,6 +193,26 @@ test("a revealed riven's daily price is shown only: its floor and what Reprice s
   // The mark goes by it, and changes no price.
   assert.equal(farTooLow(5, shown.price, 20), true);
   assert.match(tooLowTitle(5, shown, 20), /its daily price is 30p.*changes no price/);
+});
+
+test("with the daily prices out of date, a revealed riven's row still says no floor comes from its own", () => {
+  // Floors keep using an old daily price: an unrevealed one is held at half of its 30p, a revealed one follows the sellers down.
+  const planned = (subtype: string) =>
+    plan({ ...mine(20), itemId: "v", subtype }, [8, 9].map((x) => ({ ...seller(x), subtype })), me, { floor: 3, minShare: 0.5, reference: referencePrice(old, riven, null, subtype), referenceOld: true, defaultSubtype: riven.subtypes![0], drift: true });
+  assert.deepEqual([planned("unrevealed").floor, planned("unrevealed").target], [15, 15]);
+  assert.deepEqual([planned("revealed").floor, planned("revealed").target], [3, 9]);
+  const shown = usualPrice(old, riven, at(null, "revealed"), null, NOW);
+  assert.deepEqual(shown, { price: null, from: "old", shownOnly: true });
+  const said = usualWords(shown, old, riven);
+  assert.equal(said.word, "daily price out of date, no floor from it");
+  assert.match(said.title, /more than two days old, so a price of yours that is far too low isn't marked\. A veiled riven has one daily price, whether its challenge is revealed or not\. This listing is of a revealed one: Reprice and the floor that is a share of the daily price don't go by it$/);
+  // An unrevealed one, any other item and a relic do have a floor from an old price: their words are as they were.
+  for (const [it, subtype, word] of [[riven, null, "daily price out of date"], [riven, "unrevealed", "daily price out of date"], [rhino, null, "daily price out of date"], [relic, "intact", "sold price out of date"]] as const) {
+    const u = usualPrice(old, it, at(null, subtype), null, NOW);
+    assert.deepEqual(u, { price: null, from: "old" }, `${it.name}, ${subtype}`);
+    assert.equal(usualWords(u, old, it).word, word);
+    assert.doesNotMatch(usualWords(u, old, it).title, /revealed|floor/);
+  }
 });
 
 test("the row says what the price is, or that it isn't known", () => {
