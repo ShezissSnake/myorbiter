@@ -90,6 +90,8 @@
     const is = priceIs(model, r.name);
     return is === "sold" ? `sold for ${p} lately` : is === "asked" ? `sellers ask about ${p}` : `daily price ${p}`;
   };
+  /** No sales counts were loaded: how often anything sells isn't known (paceWords says so on each item), which is not 0. */
+  const salesUnknown = $derived(model.priceDays === 0);
   const sellsDaily = $derived(rows.filter((r) => (r.tradesPerDay ?? 0) >= 1).length);
   const filtered = $derived(category !== "all" || min != null || max != null || minTrades != null || owned || !weekly || !!q.trim());
   // The ticker tape under the title: what's listed, what sells daily and what you hold of it, for
@@ -101,7 +103,7 @@
           // What the filters show, of all warframe.market trades (Sold weekly, on to start, hides some).
           { key: "items", label: "Shown", value: rows.length, of: rows.length < all.length ? `/${all.length.toLocaleString("en")}` : undefined, title: `Shown: ${rows.length.toLocaleString("en")} of the ${all.length.toLocaleString("en")} items warframe.market trades${rows.length < all.length ? `, as the filters leave them${slowHidden.length ? `. Hidden by Sold weekly: ${slowWords.join(" ")}` : ""}` : ""}` },
           // Said as the cards say how often a thing sells ("2.3 sold/day").
-          { key: "daily", label: "1+ sold/day", value: sellsDaily, title: `1+ sold/day: of the ${rows.length.toLocaleString("en")} shown, the ones that sell at least once a day` },
+          { key: "daily", label: "1+ sold/day", value: salesUnknown ? null : sellsDaily, title: salesUnknown ? "1+ sold/day: not known, as no sales counts are loaded" : `1+ sold/day: of the ${rows.length.toLocaleString("en")} shown, the ones that sell at least once a day` },
           { key: "held", label: "You hold", value: heldCount, title: `You hold: of the ${rows.length.toLocaleString("en")} shown, the ones you have at least one of (You have shows only those)` },
         ]
       : [{ key: "items", label: "Items", value: null, text: loadError ? "couldn't load" : "loading…", tone: "dim", title: loadError ? `warframe.market's item list didn't load: ${loadError}` : "Loading warframe.market's item list" }],
@@ -118,15 +120,15 @@
   const art = (r: MarketRow) => model.imageOf(r.name) ?? (r.category === "relic" ? model.imageOf(r.name.replace(/ Relic$/, "")) : null) ?? r.thumb;
   const buy = (r: MarketRow) => mkt.startBuy(r.name, { unique: r.gameRef, known: r.price });
 
-  const columns: Column<MarketRow>[] = [
+  const columns = $derived<Column<MarketRow>[]>([
     { key: "name", label: "Item", value: (r) => r.name, cell: nameCell, defaultDesc: false, width: "24rem" },
     { key: "kind", label: "Category", value: (r) => label(r.category), muted: true, defaultDesc: false, minor: true, cell: kindCell },
     { key: "price", label: "Price", value: (r) => r.price, sortValue: (r) => topPrice(r), align: "right", cell: priceCell, title: `${DAILY_PRICE}. Relics: what they sold for lately. Mods and arcanes: unranked, then maxed` },
-    { key: "trades", label: "Sold/day", value: (r) => soldPerDay(r.tradesPerDay), sortValue: (r) => daily(r.tradesPerDay), align: "right", muted: true, title: "How many sold a day on warframe.market lately (mods and arcanes: every rank together): below 1 sells slowly, <0.1 less than once in ten days, blank hasn't sold lately. A relic: only days with three or more sold count, so it can sell more often than this" },
+    { key: "trades", label: "Sold/day", value: (r) => soldPerDay(r.tradesPerDay), sortValue: (r) => daily(r.tradesPerDay), align: "right", muted: true, title: salesUnknown ? "How many sold a day on warframe.market lately: not known, as no sales counts are loaded" : "How many sold a day on warframe.market lately (mods and arcanes: every rank together): below 1 sells slowly, <0.1 less than once in ten days, blank hasn't sold lately. A relic: only days with three or more sold count, so it can sell more often than this" },
     { key: "ducats", label: "Ducats", value: (r) => r.ducats, align: "right", cell: ducatCell, minor: true, title: "Its ducat value at a Ducat Kiosk" },
     { key: "have", label: "You have", value: (r) => r.have || null, align: "right", muted: true, minor: true, title: "How many you hold (sets: complete sets)" },
     { key: "buy", label: "", value: () => null, cell: buyCell, sortable: false, align: "right" },
-  ];
+  ]);
 </script>
 
 {#snippet kindCell(r: MarketRow)}<Kind kind={r.category} label={label(r.category)} />{/snippet}

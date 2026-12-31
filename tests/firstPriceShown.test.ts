@@ -1,7 +1,7 @@
 // Browse market with no price list loaded (a PC where TennoScope brought no prices): an item opened
 // there shows its live best buyer and cheapest seller itself, the two figures the buy order form
 // shows, and says the daily prices aren't loaded rather than that it has no recent price or sales.
-// With a price list loaded, or on a console, the page is as it was and reads no order book.
+// With a price list loaded the page is as it was; with one, or on a console, it reads no order book.
 // The page is mounted as the app mounts it (tabs/Market.svelte on the stand-in DOM) and its cards
 // are clicked. Every market call is replaced: nothing reaches warframe.market. Items, prices and
 // players are made up.
@@ -140,8 +140,8 @@ const later = async (text: () => Promise<string>) => {
   return text();
 };
 
-/** Browse market mounted on `prices`: `open` clicks the card (in the table: the row) of an item and gives the page's words after it; `setModel` hands the page a model built anew. */
-async function page(prices: PriceFile | null, run: (p: { text: () => Promise<string>; open: (name: string) => Promise<string>; setModel: (m: unknown) => void }) => Promise<void>) {
+/** Browse market mounted on `prices`: `open` clicks the card (in the table: the row) of an item and gives the page's words after it; `setModel` hands the page a model built anew; `hover` gives what the first `tag` holding `words` says on hover. */
+async function page(prices: PriceFile | null, run: (p: { text: () => Promise<string>; hover: (tag: string, words: string) => string; open: (name: string) => Promise<string>; setModel: (m: unknown) => void }) => Promise<void>) {
   const target = document.body.appendChild(document.createElement("div")) as unknown as Element;
   const handle = mount(Wrapper, { target, props: { initial: modelOf(prices) } });
   const text = async () => {
@@ -156,6 +156,7 @@ async function page(prices: PriceFile | null, run: (p: { text: () => Promise<str
     await run({
       text,
       setModel: handle.setModel,
+      hover: (tag, words) => target.findAll((e) => e.localName === tag && e.textContent.includes(words))[0]?.getAttribute("title") ?? "",
       open: async (name) => {
         const find = () => target.findAll((e) => e.localName === (layout === "list" ? "tr" : "article") && e.textContent.includes(name))[0];
         // The table draws its rows a moment after the page.
@@ -219,6 +220,38 @@ test("no price list: Browse market never says there were no recent sales, or tha
       assert.doesNotMatch(seen, /no recent sales|none sold so far|sold rarely|too rarely|too few sales|less than once a week|may not be real|still being gathered/i, what);
     });
   }
+});
+
+/** The tape's figure and the Sold/day column's heading in the table, with what each says on hover. */
+const salesFigures = async (prices: PriceFile | null) => {
+  layout = "list";
+  let out = { tape: "", tapeTitle: "", heading: "" };
+  await page(prices, async ({ text, hover }) => {
+    let words = await text();
+    for (let i = 0; i < 80 && !hover("th", "Sold/day"); i++) words = await later(text);
+    out = { tape: words.match(/1\+ sold\/day (\S+) /)?.[1] ?? "", tapeTitle: hover("span", "1+ sold/day"), heading: hover("th", "Sold/day") };
+  });
+  return out;
+};
+
+test("no price list: the tape has a dash for what sells daily, not 0, and the Sold/day column says sales aren't known", async () => {
+  for (const platform of ["pc", "xbox"] as const) {
+    mkt.platform = platform;
+    for (const [what, prices] of NO_LIST) {
+      const { tape, tapeTitle, heading } = await salesFigures(prices);
+      assert.equal(tape, "–", `${what}, ${platform}`);
+      assert.match(tapeTitle, /not known/, `${what}, ${platform}`);
+      assert.match(heading, /not known/, `${what}, ${platform}`);
+      assert.doesNotMatch(heading, /hasn't sold lately/, `${what}, ${platform}`);
+    }
+  }
+});
+
+test("with a price list loaded, the tape counts what sells daily and the Sold/day column reads as it did", async () => {
+  const { tape, tapeTitle, heading } = await salesFigures(LOADED);
+  assert.equal(tape, "1");
+  assert.match(tapeTitle, /^1\+ sold\/day: of the \d+ shown, the ones that sell at least once a day/);
+  assert.match(heading, /^How many sold a day on warframe\.market lately .*, blank hasn't sold lately\. A relic: only days with three or more sold count/);
 });
 
 test("a mod's are the unranked copies', a relic's the intact ones', and the item says which", async () => {
@@ -311,7 +344,7 @@ test("with a price list loaded nothing changes: no order book is read for an ope
   });
 });
 
-test("on a console nothing changes: no order book is read for an opened item", async () => {
+test("on a console an opened item is as it was: no order book is read for it", async () => {
   mkt.platform = "xbox";
   await page(null, async ({ open }) => {
     const text = await open("Example Prime Blade");
