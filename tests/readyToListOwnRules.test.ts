@@ -464,6 +464,10 @@ test("a mod held under two game paths with one name: rank by rank too, whichever
     // more platinum than its own ten came to.
     assert.deepEqual(ready(rows, 14, listing(A)), [4, rows[0].item_id === A ? 160 : 148], `${said} first`);
   }
+  // Two maxed spares under one path, three maxed and five unranked under the other, which the market
+  // lists. Whichever line comes first, the two together count the listed three and no more.
+  const [two, three] = [of(A, 3, 1), of(B, 4, 6)];
+  for (const rows of [[...two, ...three], [...three, ...two]]) assert.deepEqual(ready(rows, 15, listing(B)), [3, 120], `${rows[0].item_id} first`);
 });
 
 test("a mod with more spares than a month sells: the ranks that reach the minimum, and the line's platinum in all", () => {
@@ -478,6 +482,11 @@ test("a mod with more spares than a month sells: the ranks that reach the minimu
   assert.deepEqual(left(c, "Dear Mod").map((x) => x.slice(0, 2)), [[59, 12]]);
   assert.ok(Math.abs(c.candidates.reduce((n, t) => n + t.plat, 0) - month) < 1e-9);
   assert.equal(Math.round(c.candidates.reduce((n, t) => n + t.plat, 0)) + c.kept, worthTotal(c.worth));
+  // Twenty maxed and forty unranked, 1,280p: the month's 30 come to 640p at the average. The twenty at
+  // 40p would be 800p, so the line's 640p is all that counts, and nothing is left for the others.
+  const maxed = buildModel({ ...bundle, inventory: [inv("/M/Dear", "Dear Mod", "mod", 21, { rank: 10 }), inv("/M/Dear", "Dear Mod", "mod", 41)], prices: { ...bundle.prices, trade_rate: { "Dear Mod": [1, 0, ""] } } } as unknown as Bundle);
+  const most = card(undefined, { model: maxed, minPrice: 15 });
+  assert.deepEqual([lines(most, "Dear Mod"), left(most, "Dear Mod")], [[[20, 40, 640]], [[40, 12, 0]]]);
 });
 
 test("Arcanes: a Legendary one better sold is kept under Mastery Rank 11, and its row says why", () => {
