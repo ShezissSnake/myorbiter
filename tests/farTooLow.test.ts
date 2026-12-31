@@ -177,15 +177,19 @@ test("a revealed riven's daily price is shown only: its floor and what Reprice s
   assert.deepEqual(shown, { price: 30, from: "daily", shownOnly: true });
   for (const p of [low, high]) assert.deepEqual([goesFor(p, shown), followedAsks(p, shown)], [null, null]);
   const said = usualWords(shown, fresh, riven);
-  assert.equal(said.word, "daily price 30p");
+  // Said in the row itself, not on hover only: the page's Floor line holds listings to a share of the daily price.
+  assert.equal(said.word, "daily price 30p, no floor from it");
   assert.match(said.title, /\. A veiled riven has one daily price, whether its challenge is revealed or not\. This listing is of a revealed one: Reprice and the floor that is a share of the daily price don't go by it, only the mark on a price far too low does$/);
   // An unrevealed one's is the price repricing goes by: its words are as they were, like any other item's.
   for (const subtype of [null, "unrevealed"]) {
     const u = usualPrice(fresh, riven, at(null, subtype), null, NOW);
     assert.deepEqual(u, { price: 30, from: "daily" }, `${subtype}`);
+    assert.equal(usualWords(u, fresh, riven).word, "daily price 30p");
     assert.doesNotMatch(usualWords(u, fresh, riven).title, /revealed/);
   }
   assert.doesNotMatch(usualWords(usualPrice(fresh, rhino, at(), null, NOW), fresh, rhino).title, /veiled|revealed/);
+  // The Guide's line on following the daily price leaves it out too.
+  assert.match(readFileSync("src/lib/tabs/Guide.svelte", "utf8"), /when everyone in game asks more than twice the daily price, it's priced at that [^.]*\. A revealed veiled riven's daily price is only shown: its listing follows the sellers, with no floor from it\./);
   // The mark goes by it, and changes no price.
   assert.equal(farTooLow(5, shown.price, 20), true);
   assert.match(tooLowTitle(5, shown, 20), /its daily price is 30p.*changes no price/);

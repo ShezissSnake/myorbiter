@@ -92,7 +92,8 @@ export function usualWords(u: Usual, m: Model, it: Pick<MarketItem, "name" | "ta
     case "daily": {
       const title = dailyPriceTitle(m, it.name);
       const shownOnly = "A veiled riven has one daily price, whether its challenge is revealed or not. This listing is of a revealed one: Reprice and the floor that is a share of the daily price don't go by it, only the mark on a price far too low does";
-      return { word: `daily price ${plat(u.price)}`, title: u.shownOnly ? `${title}. ${shownOnly}` : title };
+      // In the row's own words too: Orders' Floor line holds listings to a share of the daily price.
+      return u.shownOnly ? { word: `daily price ${plat(u.price)}, no floor from it`, title: `${title}. ${shownOnly}` } : { word: `daily price ${plat(u.price)}`, title };
     }
     case "sold":
       return { word: `sold for ${plat(u.price)}`, title: "What it sold for lately on warframe.market" };
