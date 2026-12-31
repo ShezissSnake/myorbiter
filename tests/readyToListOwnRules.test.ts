@@ -435,9 +435,9 @@ test("a mod held under two game paths with one name: rank by rank too, whichever
   const listing = (path: string) => indexItems([item("dear", "Dear Mod", path, 10, ["mod"])]);
   const of = (path: string, maxed: number, unranked: number) => [...(maxed ? [inv(path, "Dear Mod", "mod", maxed, { rank: 10 })] : []), inv(path, "Dear Mod", "mod", unranked)];
   /** What is ready, in all: copies and platinum. `ix`: the market's list, naming one path, or not read. */
-  const ready = (rows: InventoryRow[], minPrice: number, ix: MarketIndex | null) => {
+  const ready = (rows: InventoryRow[], minPrice: number, ix: MarketIndex | null, listings: ListedCopies[] = []) => {
     const m = buildModel({ ...bundle, catalog: [...bundle.catalog, { uniqueName: A, name: "Dear Mod", category: "Mods", maxRank: 10, tradable: true }], inventory: rows } as unknown as Bundle);
-    const c = card(undefined, { model: m, minPrice, index: ix });
+    const c = card(undefined, { model: m, minPrice, index: ix, listings });
     const said = `${rows.map((r) => `${r.item_id} R${r.rank ?? 0} x${r.quantity}`).join(", ")} at ${minPrice}p`;
     // The lines still add up to Worth selling, and none has more copies than Sell spares at those ranks.
     assert.ok(Math.abs(c.candidates.reduce((n, t) => n + t.plat, 0) + c.kept - c.worth.reduce((n, x) => n + x.plat, 0)) <= 0.5, `adds up: ${said}`);
@@ -468,6 +468,12 @@ test("a mod held under two game paths with one name: rank by rank too, whichever
   // lists. Whichever line comes first, the two together count the listed three and no more.
   const [two, three] = [of(A, 3, 1), of(B, 4, 6)];
   for (const rows of [[...two, ...three], [...three, ...two]]) assert.deepEqual(ready(rows, 15, listing(B)), [3, 120], `${rows[0].item_id} first`);
+  // One maxed and four unranked spares, 88p, stand for the listed path's four maxed ones: four copies
+  // at 22p, not 40p. With one of them on a listing, the three left come to 66p; at 40p, up to the
+  // line's 88p, they would be more than the 70.4p the average counted.
+  const stands = [...of(A, 2, 5), ...of(B, 5, 2)];
+  assert.deepEqual(ready(stands, 15, listing(B)), [4, 88]);
+  assert.deepEqual(ready(stands, 15, listing(B), [{ name: "Dear Mod", rank: 10, quantity: 1 }]), [3, 66]);
 });
 
 test("a mod with more spares than a month sells: the ranks that reach the minimum, and the line's platinum in all", () => {
