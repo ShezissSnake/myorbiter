@@ -290,7 +290,8 @@ web requests; its status connection sends no User-Agent.
   you choose its mode, unless it already has today's or yesterday's (today's file, then up to 5
   days back: at most 6 requests). The files usually run two days behind, so most starts download
   again (about 4 MB).
-- **World state**: `api.warframestat.us` at start, every 5 minutes, and when you press Sync or Try
+- **World state**: `api.warframestat.us` at start, every 5 minutes (a read missed while the
+  computer slept goes out when it wakes), and when you press Sync or Try
   again (fissures, events, alerts, cycles, invasions, Baro, Varzia, Darvo, Nightwave, the Sortie,
   Archon Hunt, Archimedeas, Steel Path, the Duviri Circuit, the 1999 calendar, Descendia,
   bounties): one request for all of it. Only when that answer can't be used are its 21 parts asked

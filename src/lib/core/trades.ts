@@ -379,7 +379,10 @@ export function listingFor(it: MarketItem, rank: number | null, subtype: string 
 }
 
 /** Whether a trade was made, or may have been, before MyOrbiter last signed in to warframe.market (or it isn't signed in). */
-export const madeSignedOut = (t: Trade, session: number | null, out: Pick<SignedOutReads, "at" | "had">) => out.had.has(tradeKey(session, t)) || (!!t.at && out.at != null && t.at * 1000 < out.at);
+export const madeSignedOut = (t: Trade, session: number | null, out: SignedOut) => out.had.has(tradeKey(session, t)) || (!!t.at && out.at != null && !(session != null && out.setBack?.has(session)) && t.at * 1000 < out.at);
+
+/** What of the reads not signed in decides a trade (SignedOutReads). */
+type SignedOut = Pick<SignedOutReads, "at" | "had"> & Partial<Pick<SignedOutReads, "setBack">>;
 
 /** This run's first read of a game session's log, with trades in it or not: when (unix ms; null when not known), and the keys of the trades it had. */
 export interface FirstRead {
@@ -401,6 +404,16 @@ export class SignedOutReads {
   /** The last read not signed in, or the first one signed in again: a trade from before it is left (unix ms). */
   at: number | null = null;
   readonly had = new Set<string>();
+  /**
+   * Sessions begun once the computer's clock was set back past `at`, signed in since: first read
+   * while signed in, at a time before `at`, and not starting in the future (as one the old clock
+   * began would). Their trades' times are the new clock's, so none is from before the sign-in for
+   * being earlier than `at`. This run's first read of the session (tradesToMark's `first`) still
+   * leaves what was in the log by then.
+   */
+  readonly setBack = new Set<number>();
+  /** Every session read so far. */
+  private sessions = new Set<number>();
   private out = true;
   /** Trades with no time already read since the sign-in: when a trade was first read is what counts. */
   private since = new Set<string>();
@@ -411,6 +424,11 @@ export class SignedOutReads {
       this.out = !linked;
       this.at = now;
       this.since.clear();
+      this.setBack.clear();
+    }
+    if (session != null && !this.sessions.has(session)) {
+      this.sessions.add(session);
+      if (late && now < this.at! && session * 1000 <= now) this.setBack.add(session);
     }
     for (const t of trades) {
       const key = tradeKey(session, t);
@@ -437,7 +455,7 @@ export class SignedOutReads {
  * log in bursts, so it can turn up a little after. So is one made or read while MyOrbiter wasn't
  * signed in (`signedOut`), with a time or without.
  */
-export function tradesToMark(trades: Trade[], session: number | null, seen: Iterable<string>, now: number, firstRead: boolean, readEmpty = false, first: FirstRead = { at: 0, had: new Set() }, signedOut: Pick<SignedOutReads, "at" | "had"> = { at: null, had: new Set() }): { fresh: string[]; recent: Trade[]; before: Trade[]; untimed: Trade[] } {
+export function tradesToMark(trades: Trade[], session: number | null, seen: Iterable<string>, now: number, firstRead: boolean, readEmpty = false, first: FirstRead = { at: 0, had: new Set() }, signedOut: SignedOut = { at: null, had: new Set() }): { fresh: string[]; recent: Trade[]; before: Trade[]; untimed: Trade[] } {
   const had = new Set(seen);
   const fresh = trades.filter((t) => !had.has(tradeKey(session, t)));
   const whileOut = (t: Trade) => madeSignedOut(t, session, signedOut);
