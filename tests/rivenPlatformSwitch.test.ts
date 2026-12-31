@@ -6,9 +6,14 @@
 import "./support/runes";
 import { test, beforeEach } from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import ts from "typescript";
 import { market, type Platform } from "../src/lib/backend";
 import { parseMyAuctions, type AuctionItem, type MyAuction, type RivenMeta } from "../src/lib/core/rivens";
-import { rivenVerdict, stillToClose } from "../src/lib/core/rivenSold";
+import { errorText } from "../src/lib/core/errorText";
+import * as sale from "../src/lib/core/rivenSold";
+import { rivenVerdict, stillToClose, type RivenSold } from "../src/lib/core/rivenSold";
+import { tradeKey } from "../src/lib/core/trades";
 import type { Trade, TradeItem } from "../src/lib/core/types";
 
 globalThis.fetch = (() => {
@@ -223,6 +228,136 @@ test("a read of the auctions for a riven sold in game, asked for while a platfor
     move.go();
     await change;
   }
+});
+
+test("a riven sold on PC, decided once a platform switch is through, never closes the same riven's auction on the new platform", async () => {
+  site.auctions = { pc: [raw("a1")], xbox: [raw("x1")] };
+  await mkt.usePlatform("xbox");
+  const came = await sold(rivens.readNow());
+  assert.deepEqual(site.sent, [], "no close goes out");
+  assert.equal(came, "not read");
+  assert.match(rivens.nowError ?? "", /the platform in use is Xbox/);
+  assert.deepEqual([site.auctions.pc?.[0].closed, site.auctions.xbox?.[0].closed], [false, false]);
+  // Back on PC it is decided as ever.
+  await mkt.usePlatform("pc");
+  assert.equal(await sold(rivens.readNow()), "answered: closed");
+  assert.deepEqual(site.sent, ["close a1 on pc"]);
+});
+
+test("a close asked for once a platform switch is through sends nothing, and doesn't take the auction for closed", async () => {
+  site.auctions = { pc: [raw("a1")], xbox: [raw("x1")] };
+  await mkt.usePlatform("xbox");
+  for (const id of ["a1", "x1"]) assert.equal(await outcome(rivens.closeIfStill(id, still(id))), "answered: unread");
+  assert.deepEqual(site.sent, []);
+  await mkt.usePlatform("pc");
+  assert.equal(await outcome(rivens.closeIfStill("a1", still("a1"))), "answered: closed");
+  assert.deepEqual(site.sent, ["close a1 on pc"]);
+});
+
+/**
+ * App.svelte's own decision about rivens sold in game (`decideRivens`), run from its source with
+ * the stores above and stand-ins for the rest of the app: what it records and tells. `readsMade`:
+ * the reads of the auctions already made for the trade.
+ */
+function appDecides(readsMade = 0) {
+  const app = readFileSync("src/App.svelte", "utf8");
+  const from = app.indexOf("  function recordRiven(");
+  const to = app.indexOf("  // Development only: window.__trade(");
+  assert.ok(from > 0 && to > from, "the decision is where this test looks for it");
+  const js = ts.transpileModule(app.slice(from, to), { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext } }).outputText;
+  const settings = { market: { platform: "pc" as Platform, autoTrades: true, rivenSold: [] as RivenSold[] } };
+  const trade: Trade = { uptime: 1, at: Math.floor(Date.now() / 1000), partner: "ExamplePlayer", offered: [given], received: [], platinum_offered: 0, platinum_received: 100 };
+  const key = tradeKey(1, trade);
+  const run = {
+    settings,
+    told: [] as string[],
+    /** Called when the settings are saved, just before a close. */
+    saving: null as (() => Promise<void>) | null,
+    states: () => settings.market.rivenSold.map((r) => `${r.riven}: ${r.state}`),
+    /** Settings → Platform, as the app does it: the setting first, then the market follows. */
+    to: async (p: Platform) => {
+      settings.market.platform = p;
+      await mkt.usePlatform(p);
+    },
+    decide: async () => {},
+  };
+  const env: Record<string, unknown> = {
+    ...sale, tradeKey, madeSignedOut: () => false, tradeSignedOut: null, settings, rivens, errorText,
+    mkt: { get platform() { return mkt.platform; }, linked: true },
+    rivenSeenAt: new Map([[key, Date.now()]]), rivenFirstSeen: new Map([[key, false]]), rivenSessionsRead: new Map([[1, Date.now() - 60_000]]),
+    rivenReads: new Map([[key, readsMade]]), rivenHandling: new Set([key]), rivenWaitLogged: new Set(),
+    heldRivens: () => ({ rivens: [], at: Date.now() }),
+    logLine: () => {}, tell: (_kind: string, title: string) => run.told.push(title),
+    settled: async () => {}, flushSettings: async () => run.saving?.(),
+    // The retry a minute later isn't waited for here.
+    setTimeout: () => 0,
+  };
+  const decide = new Function(...Object.keys(env), `let rivenReadAgainAt = 0, rivenRetry = 0;\n${js}\nreturn decideRivens;`)(...Object.values(env));
+  run.decide = () => decide([trade], 1, meta, 1);
+  return run;
+}
+const BRATON = given.name;
+
+test("the app leaves a riven sold on PC undecided when the platform is another by the time its auctions are read", async () => {
+  // The last of its reads too: the list then held may be the new platform's.
+  for (const reads of [0, sale.RIVEN_READS - 1]) {
+    site.auctions = { pc: [raw("a1")], xbox: [raw("x1")] };
+    site.sent = [];
+    const app = appDecides(reads);
+    const turn = held();
+    site.queue = turn.p;
+    const out = app.decide();
+    await settle();
+    await app.to("xbox");
+    site.queue = null;
+    // A page reads Xbox's auctions meanwhile.
+    await rivens.loadMine();
+    assert.deepEqual(rivens.mine.map((a) => a.id), ["x1"]);
+    turn.go();
+    await out;
+    assert.deepEqual([app.states(), app.told, site.sent], [[], [], []], `after ${reads} reads`);
+    await app.to("pc");
+  }
+});
+
+test("the app never records a riven sold on PC as having no auction because the new platform has none", async () => {
+  site.auctions = { pc: [raw("a1")], xbox: [] };
+  const app = appDecides();
+  await app.to("xbox");
+  await app.decide();
+  assert.deepEqual([app.states(), app.told, site.sent], [[], [], []]);
+  // PC again: the same riven is decided, and its auction closed there.
+  await app.to("pc");
+  await app.decide();
+  assert.deepEqual([app.states(), site.sent], [[`${BRATON}: closed`], ["close a1 on pc"]]);
+});
+
+test("the app never records a riven's auction as closed when the platform changed just before the close", async () => {
+  site.auctions = { pc: [raw("a1")], xbox: [raw("x1")] };
+  const app = appDecides();
+  app.saving = () => app.to("xbox");
+  await app.decide();
+  assert.deepEqual(site.sent, [], "no close goes out");
+  assert.deepEqual(app.states(), [`${BRATON}: told`], "told, so a1 is still offered for closing on PC");
+  assert.deepEqual(app.told, [`${BRATON}: sold in game, still up on warframe.market`]);
+  assert.equal(site.auctions.pc?.[0].closed, false);
+});
+
+test("without a switch the app closes the riven's auction and records it", async () => {
+  site.auctions = { pc: [raw("a1")], xbox: [raw("x1")] };
+  const app = appDecides();
+  await app.decide();
+  assert.deepEqual([app.states(), site.sent], [[`${BRATON}: closed`], ["close a1 on pc"]]);
+});
+
+test("the app starts no decision about a riven sold in game while the platform isn't PC, and looks again once it is", () => {
+  const app = readFileSync("src/App.svelte", "utf8");
+  const effect = app.slice(app.indexOf("const trades = mission?.trades ?? [];\n    const session = mission?.session_start ?? null;\n    const meta = rivens.meta;"), app.indexOf("void decideRivens(step.due"));
+  // Read before untrack, so that a change of platform runs the effect again.
+  assert.match(effect.slice(0, effect.indexOf("untrack(")), /const away = rivensAway\(\);/);
+  // After the trades are marked as seen, before the lists or the auctions are asked for.
+  const stop = effect.indexOf("if (away) return;");
+  assert.ok(stop > effect.indexOf("rivenSeenAt.set(") && stop < effect.indexOf("rivenTradeStep("), "checked between the two");
 });
 
 test("a new buyout and a Take down send nothing while a platform switch is under way", async () => {

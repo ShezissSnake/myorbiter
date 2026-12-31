@@ -1,7 +1,7 @@
 // warframe.market's riven data: weapon and stat names (cached for a day on the Rust side; also
 // read for a riven trade that needs them, core/rivenLists.ts) and riven auctions, cached a few
 // minutes per search so opening a card twice doesn't refetch.
-import { market, onSearchWait, saved as disk, settingsNotRead } from "./backend";
+import { market, onSearchWait, PLATFORM_LABEL, saved as disk, settingsNotRead, type Platform } from "./backend";
 import { unreadAuctionWords } from "./core/bulk";
 import type { RivenModel } from "./core/rivenModel";
 import { waitWords } from "./core/marketWait";
@@ -170,6 +170,11 @@ class Rivens {
    * platform's, so its answer is neither kept nor given back.
    */
   private searchGen = 0;
+  /**
+   * The platform in use (`platformChanged`). Rivens sold in game are read from the game's log on
+   * this PC, so their auctions are PC's: on any other platform none is read or closed for them.
+   */
+  private platform: Platform = "pc";
   async search(weapon: string, positive: string[], negative: string | null, maxAge = TTL): Promise<RivenAuction[]> {
     const key = Rivens.key(weapon, positive, negative);
     const hit = this.results[key];
@@ -202,7 +207,8 @@ class Rivens {
    * platform's, and so was the list of your auctions. Searches still out are dropped when they
    * answer (`searchGen`), and so are reads of your auctions (`forgetMine`).
    */
-  platformChanged() {
+  platformChanged(to: Platform = this.platform) {
+    this.platform = to;
     this.searchGen++;
     this.results = {};
     this.forgetMine();
@@ -318,7 +324,7 @@ class Rivens {
    */
   mineSentAt: number | null = null;
   mineError = $state<string | null>(null);
-  /** Why the last `readNow` gave nothing: its read failed, its answer wasn't a list, or the account or platform changed. */
+  /** Why the last `readNow` gave nothing: its read failed, its answer wasn't a list, the account or platform changed, or the platform isn't PC. */
   nowError: string | null = null;
   /** When the pages last asked for your auctions (`refreshMine`), and for whose. */
   private mineAsked: { at: number; who: string } | null = null;
@@ -589,10 +595,15 @@ class Rivens {
    * that read's own answer, or null if it failed or wasn't a list of auctions (then `nowError` says
    * which). Null too when a sign-in, sign-out or platform switch began or ended before it answered,
    * or is under way: a read names the platform in use when it goes, so its list may be the new
-   * one's, and an auction there for the same riven would be taken for the one sold. A change that
-   * ended before the call isn't seen here. Kept as `mine` as any read is (`readMine`).
+   * one's, and an auction there for the same riven would be taken for the one sold. Null for the
+   * same reason, with nothing read, while the platform in use isn't PC (`platform`). Kept as `mine`
+   * as any read is (`readMine`).
    */
   async readNow(): Promise<MyAuction[] | null> {
+    if (this.platform !== "pc") {
+      this.nowError = `the platform in use is ${PLATFORM_LABEL[this.platform]}, and a riven sold in game is PC's`;
+      return null;
+    }
     const whose = this.whose;
     const r = await this.readMineAnswer(false);
     if (!this.unmoved(whose)) {
@@ -613,11 +624,13 @@ class Rivens {
    * call began on. A read answered after a sign-in, sign-out or platform switch began or ended, or
    * while one is under way, is "unread": its list may be the other one's, and the close would go
    * out under the new one's name. A look answered so says nothing of the auction, so the failed
-   * close throws its reason. A change that ended before the call isn't seen here: for an auction
-   * chosen from the list of the account or platform before it, "gone" says only that the one in use
-   * now doesn't have it open.
+   * close throws its reason. While the platform in use isn't PC (`platform`) it is "unread" too, with
+   * nothing read: the auction is PC's, and another platform's list can't tell whether it is open. A
+   * change of account that ended before the call isn't seen here: for an auction chosen from the
+   * list of the account before it, "gone" says only that the one in use now doesn't have it open.
    */
   async closeIfStill(id: string, still: (auctions: MyAuction[]) => MyAuction | null): Promise<"closed" | "gone" | "changed" | "unread"> {
+    if (this.platform !== "pc") return "unread";
     const whose = this.whose;
     const read = await this.readMineAnswer(false);
     if (!this.unmoved(whose)) return "unread";

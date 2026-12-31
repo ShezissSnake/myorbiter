@@ -355,7 +355,7 @@ class MarketStore {
         // old one's prices.
         this.platform = p;
         // Riven searches and your auctions read so far were the other platform's too.
-        rivens.platformChanged();
+        rivens.platformChanged(p);
         this.books = {};
         this.histories.clear();
         this.deals = [];
