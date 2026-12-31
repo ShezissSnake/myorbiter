@@ -25,7 +25,9 @@ registerHooks(
 </script>
 <script lang="ts">
   import Market from "${PAGE}";
-  let { model }: { model: any } = $props();
+  let { initial }: { initial: any } = $props();
+  let model = $state.raw(initial);
+  export const setModel = (m: any) => (model = m);
 </script>
 <Market {model} />
 `,
@@ -63,13 +65,19 @@ Object.assign(globalThis, { MutationObserver: Watcher, ResizeObserver: Watcher, 
 globalThis.fetch = (() => {
   throw new Error("no network in tests");
 }) as never;
-const { default: Wrapper, mount, unmount } = (await import(HARNESS)) as { default: unknown; mount: (c: unknown, o: unknown) => object; unmount: (c: object) => void };
+const { default: Wrapper, mount, unmount } = (await import(HARNESS)) as { default: unknown; mount: (c: unknown, o: unknown) => { setModel: (m: unknown) => void }; unmount: (c: object) => void };
 const { mkt } = await import("../src/lib/marketStore.svelte");
 const { buildModel } = await import("../src/lib/core/model");
+const { setShownPage } = await import("../src/lib/pane.svelte");
+setShownPage(() => "browse");
+/** The layout Browse market was left in on this computer: cards, or "list" for the table. */
+let layout: "cards" | "list" = "cards";
+Object.assign(globalThis, { innerHeight: 800, localStorage: { getItem: (k: string) => (k === "orbiter-layout-market-browse" ? layout : null), setItem() {} } });
 
 const BLADE: MarketItem = { id: "blade", slug: "example_prime_blade", gameRef: "/Example/Blade", name: "Example Prime Blade", maxRank: null, subtypes: null, tags: ["prime", "component"] };
 const MOD: MarketItem = { id: "mod", slug: "example_mod", gameRef: "/Example/Mod", name: "Example Mod", maxRank: 10, subtypes: null, tags: ["mod", "rare"] };
 const RELIC: MarketItem = { id: "relic", slug: "lith_x1_relic", gameRef: "/Example/Relic", name: "Lith X1 Relic", maxRank: null, subtypes: ["intact", "exceptional", "flawless", "radiant"], tags: ["relic", "lith"] };
+const SCULPTURE: MarketItem = { id: "sculpture", slug: "ayatan_example_sculpture", gameRef: "/Example/Sculpture", name: "Ayatan Example Sculpture", maxRank: null, subtypes: null, tags: ["ayatan_sculpture"] };
 
 let n = 0;
 const who = (extra: Partial<BookOrder["user"]> = {}): BookOrder["user"] => ({ id: `u${++n}`, ingameName: `ExamplePlayer${n}`, status: "ingame", platform: "pc", crossplay: true, ...extra });
@@ -92,7 +100,15 @@ const BLADE_BOOK = [
 /** No price list loaded, as three files can say it: none, an empty one, one with an empty table. */
 const NO_LIST: [string, PriceFile | null][] = [["no price file", null], ["an empty price file", {}], ["a price file with no prices", { prices: {} }]];
 const LOADED: PriceFile = { prices: { "Example Prime Blade": 40 }, trade_rate: { "Example Prime Blade": [2, 20, "2026-12-21"], "Example Mod": [0.5, 20, "2026-12-21"] }, dump_date: "2026-12-21" };
-const modelOf = (prices: PriceFile | null) => buildModel({ observed_at: null, inventory: [], catalog: [], relics: [], prices } as unknown as Bundle);
+/** `blades`: how many Example Prime Blades the inventory read found (none read: null). */
+const modelOf = (prices: PriceFile | null, blades: number | null = null) =>
+  buildModel({
+    observed_at: blades == null ? null : "2026-12-21T12:00:00Z",
+    inventory: blades == null ? [] : [{ item_id: BLADE.gameRef, name: BLADE.name, category: "resource", quantity: blades, mastered: false, image_name: null, rank: null, max_rank: null }],
+    catalog: [],
+    relics: [],
+    prices,
+  } as unknown as Bundle);
 
 /** Order books by slug, as warframe.market would answer; a function answers when it likes, or throws. */
 let books: Record<string, BookOrder[] | (() => Promise<BookOrder[]>)> = {};
@@ -115,12 +131,19 @@ beforeEach(() => {
   mkt.account = null;
   mkt.platform = "pc";
   mkt.closeBuy();
+  layout = "cards";
 });
 
-/** Browse market mounted on `prices`: `open` clicks the card of an item and gives the page's words after it. */
-async function page(prices: PriceFile | null, run: (p: { text: () => Promise<string>; open: (name: string) => Promise<string> }) => Promise<void>) {
+/** The page's words 25 ms on. */
+const later = async (text: () => Promise<string>) => {
+  await new Promise((r) => setTimeout(r, 25));
+  return text();
+};
+
+/** Browse market mounted on `prices`: `open` clicks the card (in the table: the row) of an item and gives the page's words after it; `setModel` hands the page a model built anew. */
+async function page(prices: PriceFile | null, run: (p: { text: () => Promise<string>; open: (name: string) => Promise<string>; setModel: (m: unknown) => void }) => Promise<void>) {
   const target = document.body.appendChild(document.createElement("div")) as unknown as Element;
-  const handle = mount(Wrapper, { target, props: { model: modelOf(prices) } });
+  const handle = mount(Wrapper, { target, props: { initial: modelOf(prices) } });
   const text = async () => {
     await settle();
     flush();
@@ -132,9 +155,13 @@ async function page(prices: PriceFile | null, run: (p: { text: () => Promise<str
     await text();
     await run({
       text,
+      setModel: handle.setModel,
       open: async (name) => {
-        const card = target.findAll((e) => e.localName === "article" && e.textContent.includes(name))[0];
-        assert.ok(card, `${name} has a card`);
+        const find = () => target.findAll((e) => e.localName === (layout === "list" ? "tr" : "article") && e.textContent.includes(name))[0];
+        // The table draws its rows a moment after the page.
+        for (let i = 0; i < 80 && !find(); i++) await later(text);
+        const card = find();
+        assert.ok(card, `${name} has a card, or a row`);
         card.click();
         return text();
       },
@@ -207,6 +234,19 @@ test("a mod's are the unranked copies', a relic's the intact ones', and the item
   });
 });
 
+test("a sculpture's are of filled and empty ones alike, as the buy order form's are, and the item says so", async () => {
+  const full = { amberStars: 2, cyanStars: 2 };
+  const none = { amberStars: 0, cyanStars: 0 };
+  mkt.items = [SCULPTURE, BLADE];
+  books[SCULPTURE.slug] = [offer("buy", 14, full), offer("buy", 4, none), offer("sell", 6, none), offer("sell", 16, full)];
+  await page(null, async ({ open }) => {
+    assert.match(await open(SCULPTURE.name), /Live on warframe\.market, filled or empty: Best buyer 14 Cheapest seller 6\b/);
+    await mkt.startBuy(SCULPTURE.name, { unique: SCULPTURE.gameRef });
+    assert.deepEqual([mkt.buyDraft?.topBuy, mkt.buyDraft?.cheapestSell], [14, 6]);
+    assert.doesNotMatch(await open(BLADE.name), /filled or empty/);
+  });
+});
+
 test("an order book that can't be read, or with nobody to trade with, is said as that, with no figure", async () => {
   books[BLADE.slug] = async () => {
     throw new Error("warframe.market is unreachable");
@@ -234,6 +274,29 @@ test("another item opened while the first one's order book is still being read s
     assert.match(after, /Best buyer 5 Cheapest seller 9\b/);
     assert.doesNotMatch(after, /108|169/);
   });
+});
+
+test("in the table, an opened row keeps its figures when the model is built again, and reads no second order book", async () => {
+  layout = "list";
+  const now = Date.now;
+  try {
+    await page(null, async ({ text, open, setModel }) => {
+      assert.match(await open(BLADE.name), /Best buyer 108 Cheapest seller 169\b/);
+      // Past the minute an order book is kept for, a second read would go out, and stay unanswered here.
+      books[BLADE.slug] = () => new Promise<BookOrder[]>(() => {});
+      Date.now = () => now() + 61_000;
+      setModel(modelOf(null, 3));
+      // The list takes new rows a moment later (ui/Browse.svelte).
+      let after = await text();
+      for (let i = 0; i < 80 && !/you have 3\b/.test(after); i++) after = await later(text);
+      assert.match(after, /you have 3\b/, "the opened row is the new model's");
+      assert.match(after, /Best buyer 108 Cheapest seller 169\b/);
+      assert.doesNotMatch(after, /Reading its order book/);
+      assert.deepEqual(asked, [BLADE.slug]);
+    });
+  } finally {
+    Date.now = now;
+  }
 });
 
 test("with a price list loaded nothing changes: no order book is read for an opened item, and its line is the one it was", async () => {

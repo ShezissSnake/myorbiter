@@ -2497,9 +2497,10 @@ class MarketStore {
 
   /**
    * An item's best buyer and cheapest seller right now, the two the buy order form shows when it
-   * opens: for unranked copies of a thing with ranks, and its first variant (a relic: intact).
-   * Reads the order book unless one was read in the last minute (the form's own read counts), and
-   * posts nothing. Null when warframe.market doesn't list the item.
+   * opens: for unranked copies of a thing with ranks, and its first variant (a relic: intact);
+   * a sculpture's filled and empty copies aren't told apart. Reads the order book unless one was
+   * read in the last minute (the form's own read counts), and posts nothing. Null when
+   * warframe.market doesn't list the item.
    */
   async liveEnds(name: string, unique: string | null = null): Promise<LiveEnds | null> {
     await this.ensureItems();
@@ -2508,7 +2509,7 @@ class MarketStore {
     const rank = it.maxRank != null ? 0 : null;
     const subtype = it.subtypes?.[0] ?? null;
     const book = await this.book(it.slug, 60_000);
-    return { ...bookEnds(book, this.buyer, { rank, subtype }, subtype), rank, subtype };
+    return { ...bookEnds(book, this.buyer, { rank, subtype }, subtype), rank, subtype, anyStars: isSculpture(it) };
   }
 
   /**
@@ -3331,6 +3332,8 @@ export interface LiveEnds {
   rank: number | null;
   /** The item's first variant (a relic: intact), null for one without any. */
   subtype: string | null;
+  /** An Ayatan sculpture: the two ends are over its filled and empty copies together. */
+  anyStars: boolean;
 }
 
 export interface BuyDraft {
