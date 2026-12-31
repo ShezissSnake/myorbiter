@@ -372,7 +372,10 @@
   /** The warning to answer before a change is sent, or null when it can go at once. */
   function askLine(o: MyOrder, change: { quantity?: number; platinum?: number; visible?: boolean }): string | null {
     const notRead = settingsNotRead();
-    const keep = keepLine(o, change);
+    const it = mkt.item(o.itemId);
+    // A saved Mastery Rank under what its trade needs, which may be an old one: said too, as the form does.
+    const oldRank = it && offersMore(o, change) ? mkt.rankWarning(model, it) : null;
+    const keep = [keepLine(o, change), oldRank].filter(Boolean).join(" ") || null;
     if (!notRead || (change.platinum == null && !offersMore(o, change))) return keep;
     return keep ? `${unreadListingWords(notRead)} ${keep}` : unreadListingWords(notRead);
   }

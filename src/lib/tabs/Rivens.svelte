@@ -1,6 +1,6 @@
 <script lang="ts">
   import HelpMark from "../ui/HelpMark.svelte";
-  import { shownPage, whileShown } from "../pane.svelte";
+  import { shownPage, whileShown, whileShownEvery } from "../pane.svelte";
   import { links, openUrl } from "../links.svelte";
   import { proxy } from "../proxy.svelte";
   import { untrack } from "svelte";
@@ -45,6 +45,7 @@
   import Opening from "../ui/Opening.svelte";
   import RivenSoldBand from "../ui/RivenSoldBand.svelte";
   import { errorText } from "../core/errorText";
+  import { rivenDoubt } from "../core/tradeRules";
 
   // console: you play on a console or phone, where MyOrbiter can't read your rivens: the finder and
   // alerts only.
@@ -361,6 +362,15 @@
   let sell = $state<Record<string, { buyout: number | null; bids: boolean; starting: number | null; busy: boolean; error: string | null; ask?: boolean; roll: string }>>({});
   /** Why the usual settings stand in at this start: selling and repricing a riven then ask first, each time. */
   const notRead = $derived.by(() => (void settings, settingsNotRead()));
+  /** A clock for the last inventory read's age: past 3 hours it no longer counts, though nothing new was read. */
+  let rankAt = $state(Date.now());
+  $effect(() => whileShownEvery("rivens", 60_000, () => (rankAt = Date.now()), () => rankAt));
+  /**
+   * Sell is held to the saved Mastery Rank only when it was read on PC with a recent, whole
+   * inventory (marketStore, handRank). The rank is saved with no date: one that may be old doesn't
+   * stop the auction, and the form says so before it's sent.
+   */
+  const oldRank = $derived(rivenDoubt(mkt.handRank(model, settings.game.masteryRank, rankAt).unsure));
   function openSell(r: Riven, suggest: number | null) {
     sell[r.id] = { buyout: suggest, bids: false, starting: null, busy: false, error: null, roll: rollKey(r) };
   }
@@ -397,7 +407,7 @@
     f.busy = true;
     f.error = null;
     try {
-      await rivens.sell(made.item, buyout, starting, "", 0, othersLike(meta, r, mine), { masteryRank: settings.game.masteryRank, patron: mkt.me?.subscription === true }, goAhead);
+      await rivens.sell(made.item, buyout, starting, "", 0, othersLike(meta, r, mine), { masteryRank: mkt.handRank(model, settings.game.masteryRank).sure, patron: mkt.me?.subscription === true }, goAhead);
       delete sell[r.id];
     } catch (e) {
       f.error = errorText(e);
@@ -731,6 +741,7 @@
           {#if ask && pc}{@const note = sellNote(f.buyout, ask, pc, shared)}{#if note}<span class="apart small hint" role="status">{note}</span>{/if}{/if}
           <!-- searchWait is any queued riven request (it doesn't say which): the note says "may". -->
           {#if f.busy && rivens.searchWait}<span class="dim small" role="status" title="warframe.market takes 10 riven requests a minute, searches and auctions alike: one is queued until {waitTime(rivens.searchWait)}, and this one may be waiting behind it">May wait for warframe.market's request limit…</span>{/if}
+          {#if oldRank}<span class="warn-text small hint" role="status">{oldRank}</span>{/if}
           {#if f.error}<span class="err small">{f.error}</span>{/if}
           {#if f.ask && notRead}<SendAnyway words={unreadAuctionWords(notRead)} question="Sell it anyway?" send={f.buyout ? `Sell it at ${Math.round(f.buyout)}p anyway` : "Sell it anyway"} title="Put it up as an auction on warframe.market, though your saved settings couldn't be read"
             keep="Nothing is sent: the form stays open" disabled={!f.buyout || f.busy} onsend={() => list(r, true)} onkeep={() => (f.ask = false)} back={(box) => box?.querySelector("input")} />{/if}

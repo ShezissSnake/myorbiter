@@ -664,3 +664,37 @@ rowTest('settings not read: "Show it anyway" at 25p, and the read before it find
   assert.equal(r.site.sent.length, 1);
   assert.ok(r.button("Show it anyway"), r.text());
 });
+
+// ------------------------------------------------------------------ a Mastery Rank read long ago
+
+const OLD_RANK = /Trading Legendary arcanes needs Mastery Rank 11, and yours was 10 when it was last read from the game\./;
+/** The listed item is a Legendary arcane, and the saved Mastery Rank is 10, on `platform`. */
+async function underRank(r: Row, platform: "pc" | "xbox", f: () => Promise<void>) {
+  const { tags } = item;
+  item.tags = ["arcane_enhancement", "legendary"];
+  Object.assign(mkt, { masteryRank: 10, rules: { ...mkt.rules!, platform } });
+  try {
+    await f();
+  } finally {
+    item.tags = tags;
+    mkt.masteryRank = null;
+  }
+}
+
+rowTest("a Legendary arcane's listing shown again under a rank that may be old: the row warns first, and the answer sends it", [2, { held: null, visible: false }], (r) =>
+  underRank(r, "pc", async () => {
+    await r.press("Show");
+    assert.deepEqual(r.site.sent, [], "asked first");
+    assert.match(r.text(), OLD_RANK);
+    await r.press("Show it anyway");
+    assert.deepEqual(r.site.sent, [{ visible: true }]);
+  }),
+);
+
+rowTest("on a console the row says nothing of the rank and sends at once", [2, { held: null, visible: false }], (r) =>
+  underRank(r, "xbox", async () => {
+    await r.press("Show");
+    assert.deepEqual(r.site.sent, [{ visible: true }], r.text());
+    assert.doesNotMatch(r.text(), /Mastery Rank/);
+  }),
+);

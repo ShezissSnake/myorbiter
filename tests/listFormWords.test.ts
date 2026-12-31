@@ -105,3 +105,39 @@ test("a set the item data doesn't know: the form says it can't tell, and still l
     mkt.closeDraft();
   }
 });
+
+test("a Mastery Rank read long ago: the form warns that it can't tell, and still lets it go; a console is told nothing", async () => {
+  h.mine = [];
+  h.book = [seller(55), seller(55)];
+  const veiled = { ...h.it, id: "veiled", slug: "rifle_riven_mod_(veiled)", name: "Rifle Riven Mod (Veiled)", gameRef: "/Lotus/Upgrades/Mods/Randomized/LotusRifleRandomModRare", maxRank: null, subtypes: null, tags: ["mod", "riven_mod"] };
+  mkt.items = [veiled];
+  mkt.books = {};
+  mkt.orders = [];
+  mkt.masteryRank = 7;
+  // No inventory read: the rank saved is from an older one.
+  const model = buildModel({ observed_at: null, inventory: [], catalog: [], relics: [], prices: { prices: {} } } as never);
+  const drawnOn = async (platform: "pc" | "xbox") => {
+    mkt.rules = settings({}, { platform });
+    await mkt.refresh(mkt.rules);
+    await mkt.startListing(model, "Rifle Riven Mod (Veiled)");
+    const target = document.body.appendChild(document.createElement("div")) as unknown as Element;
+    const handle = mount(Wrapper, { target, props: { model } });
+    try {
+      await settle();
+      flush();
+      return target.textContent.replace(/\s+/g, " ");
+    } finally {
+      unmount(handle);
+      target.remove();
+      mkt.closeDraft();
+    }
+  };
+  try {
+    const text = await drawnOn("pc");
+    assert.match(text, /Trading rivens needs Mastery Rank 8, and yours was 7 when it was last read from the game\. Without a recent, whole inventory read MyOrbiter can.t tell whether you have ranked up since: go ahead only if you have reached Mastery Rank 8\./);
+    assert.match(text, /Sell 1 at 55p/);
+    assert.doesNotMatch(await drawnOn("xbox"), /Mastery Rank/);
+  } finally {
+    mkt.masteryRank = null;
+  }
+});
