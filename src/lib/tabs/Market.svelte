@@ -4,7 +4,8 @@
   import Fold from "../ui/Fold.svelte";
   // Everything warframe.market trades, owned or not: browse by category, price and how often it
   // sells (the dearest Captura scenes, mods over 50p that sell daily…). Prices are the daily ones
-  // (core/dailyPrice.ts); the buy order form shows the live order book.
+  // (core/dailyPrice.ts); the buy order form shows the live order book, and so does an opened item
+  // while no daily prices are loaded on a PC (LivePrice).
   import type { Model } from "../core/model";
   import { CATEGORIES, categoryCounts, filterRows, gathering, hiddenWords, marketRows, paceWords, topPrice, WEEK_DAYS, type MarketCategory, type MarketRow } from "../core/browse";
   import { DAILY_PRICE, dailyPriceTitle, priceIs } from "../core/dailyPrice";
@@ -20,6 +21,7 @@
   import Chip from "../ui/Chip.svelte";
   import GameIcon, { kindIcon } from "../ui/GameIcon.svelte";
   import PriceHistory from "../ui/PriceHistory.svelte";
+  import LivePrice from "../ui/LivePrice.svelte";
   import { matches, soldPerDay, type Column } from "../ui/table";
   import { takeIntent } from "../intent.svelte";
   import { whileShown } from "../pane.svelte";
@@ -75,9 +77,15 @@
   const daily = (t: number | null) => (t == null ? null : Math.round(t * 10) / 10);
   /** Too few days of prices yet to tell what sells once a week: how many there are, else null. */
   const early = $derived(gathering(model));
+  /**
+   * No daily prices were loaded, on a PC (TennoScope brought none): every price here is blank for
+   * that, not for want of sales. An opened item then says so, and shows its live best buyer and
+   * cheapest seller itself. A console's lookup is not this page's yet.
+   */
+  const live = $derived(!model.hasPrices && mkt.platform === "pc");
   /** An item's price in words: what sellers ask, where the price file shows it is that. */
   const priceWords = (r: MarketRow) => {
-    if (r.price == null) return "no recent price";
+    if (r.price == null) return live ? "daily prices not loaded" : "no recent price";
     const p = `${r.price.toLocaleString("en")}p`;
     const is = priceIs(model, r.name);
     return is === "sold" ? `sold for ${p} lately` : is === "asked" ? `sellers ask about ${p}` : `daily price ${p}`;
@@ -152,6 +160,7 @@
   <p class="small dim">
     {label(r.category)} · {priceWords(r)}{#if r.priceMax != null}{" · "}{r.priceMax.toLocaleString("en")}p maxed{/if} · {paceWords(model, r).toLowerCase()}{#if r.have}{" · "}you have {r.have}{/if}
   </p>
+  {#if live}<LivePrice name={r.name} unique={r.gameRef} />{/if}
   {#if r.tradesPerDay}
     <!-- Mods and arcanes: unranked and maxed copies sell apart, at different prices. -->
     <div class="hist"><PriceHistory name={r.name} unique={r.category === "relic" ? null : r.gameRef} rank={r.maxRank ? 0 : null} height={130} known={r.price != null} /></div>

@@ -345,7 +345,11 @@ const BROWSE: Walkthrough = {
     },
     {
       title: "An item's details",
-      lines: ["Click an item for how often it sells, and its price history if it sold lately.", "Buy order opens the buy form: the best buyer and cheapest seller, read live."],
+      lines: [
+        "Click an item for how often it sells, and its price history if it sold lately.",
+        "Buy order opens the buy form: the best buyer and cheapest seller, read live.",
+        "On PC with no daily prices loaded, the item shows those two itself.",
+      ],
       shot: {
         open: "browse",
         steps: [{ fill: ".pane.shown .bar input", text: "Arcane Grace" }, { click: ".pane.shown article.card[role='button']" }, { wait: 2500 }],
