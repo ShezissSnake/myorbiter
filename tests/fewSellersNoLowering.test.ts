@@ -7,15 +7,18 @@
 // Every market call is replaced; the items, prices and names are made up.
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { h, me, mkt, noPrices, order, seller, settings, timedPass, logText } from "./support/pass";
 import { AUTO_LIMITS, AUTO_LIMITS_CONSOLE } from "../src/lib/core/approved";
 import { DRIFT } from "../src/lib/core/drift";
 import { plan, priceAtLeast, referencePrice, saleMedian, indexItems, type BookOrder, type FloorRule, type MarketItem, type MyOrder } from "../src/lib/core/market";
 import { unchangedWhy } from "../src/lib/core/willSet";
-import { followedAsks, usualPrice } from "../src/lib/core/farTooLow";
-import { priceFor, type BulkContext } from "../src/lib/core/bulk";
+import { farTooLow, followedAsks, goesFor, tooLowTitle, underHalfDaily, usualPrice, usualWords } from "../src/lib/core/farTooLow";
+import { bulkPlan, defaultBulkRules, priceFor, sellTargets, type BulkContext } from "../src/lib/core/bulk";
 import { buildModel, type Model } from "../src/lib/core/model";
-import { spareRows } from "../src/lib/core/spares";
+import { eachPrice, inventoryValue, spareRows } from "../src/lib/core/spares";
+import { inventoryRows } from "../src/lib/core/views";
+import { defaultAdvice } from "../src/lib/backend";
 import type { Bundle, InventoryRow } from "../src/lib/core/types";
 
 const listing = (platinum: number): MyOrder => ({ id: "a", itemId: "it", type: "sell", platinum, quantity: 1, rank: null, subtype: null, visible: true, updatedAt: null });
@@ -178,10 +181,62 @@ test("a built part's sale has no blueprint's daily price beside it", () => {
   assert.equal(saleMedian(m, indexItems([it]), { item: it.name, rank: null, subtype: "crafted" }), null);
 });
 
-test("Orders' usual price for a built part is none, not its blueprint's", () => {
-  const u = usualPrice(price5, part(["crafted", "blueprint"]), { rank: null, subtype: "crafted" }, null, Date.parse("2026-11-08T12:00:00Z"));
-  assert.deepEqual(u, { price: null, from: "none" });
+const NOON = Date.parse("2026-11-08T12:00:00Z");
+const builtCopy = { rank: null, subtype: "crafted" };
+
+test("Orders' usual price for a built part is what it goes for at least, never called its daily price", () => {
+  const it = part(["crafted", "blueprint"]);
+  const u = usualPrice(price5, it, builtCopy, null, NOON);
+  assert.deepEqual(u, { price: 5, from: "least" });
+  const w = usualWords(u, price5, it);
+  assert.equal(w.word, "at least 5p");
+  assert.match(w.title, /one daily price for it built and as a blueprint, the cheaper of the two/);
+  // Repricing doesn't go by it, so no row says it is at its value.
+  const p = plan(listing(30), [seller(30), seller(31), seller(32)], me, { ...unpriced, atLeast: 5 });
+  assert.deepEqual([goesFor(p, u), followedAsks(p, u)], [null, null]);
+  // Too old, it says nothing; with the blueprint listed first, the built one has none, as before.
+  assert.deepEqual(usualPrice(price5, it, builtCopy, null, NOON + 5 * 86_400_000), { price: null, from: "old" });
+  assert.deepEqual(usualPrice(price5, part(["blueprint", "crafted"]), builtCopy, null, NOON), { price: null, from: "none" });
 });
+
+test("a built part far under even the item's one figure is still marked too low, and the listing form still warns", () => {
+  const it = part(["crafted", "blueprint"]);
+  const price40 = priced(40);
+  const u = usualPrice(price40, it, builtCopy, null, NOON);
+  // Listed at 10p, the figure is 40p, and built ones sell from 45p.
+  assert.equal(farTooLow(10, u.price, 45), true);
+  assert.match(tooLowTitle(10, u, 45), /you ask 10p, while it goes for at least 40p \(built or as a blueprint\) and the cheapest other seller online or in game asks 45p/);
+  // The form: under half of it, whatever the floor share is.
+  assert.equal(underHalfDaily(price40, it, null, "crafted", 19), true);
+  assert.equal(underHalfDaily(price40, it, null, "crafted", 20), false);
+  // Anything else goes by its own daily price, or has none.
+  assert.equal(underHalfDaily(price40, part(["blueprint", "crafted"]), null, "blueprint", 19), true);
+  assert.equal(underHalfDaily(price40, part(["blueprint", "crafted"]), null, "crafted", 19), false);
+  assert.match(readFileSync("src/lib/ui/ListDialog.svelte", "utf8"), /const low = \$derived\(.*underHalfDaily\(/);
+});
+
+for (const subtypes of [["crafted", "blueprint"], ["blueprint", "crafted"]])
+  test(`Inventory and the market value never show the blueprint's figure for a built part named like the item (${subtypes[0]} first)`, () => {
+    const BARREL = "/Lotus/Types/Recipes/Weapons/WeaponParts/ExampleSniperBarrel";
+    const inv = (item_id: string, name: string, category: string): InventoryRow => ({ item_id, name, category, quantity: 3, mastered: false, image_name: null, rank: null, max_rank: null });
+    const m = buildModel({
+      observed_at: 1_700_000_000,
+      inventory: [inv(BARREL, "Example Barrel", "resource"), inv("/Lotus/Types/Items/ExampleGem", "Example Gem", "resource")],
+      catalog: [],
+      relics: [],
+      prices: { prices: { "Example Barrel": 5, "Example Gem": 2 }, max_rank_prices: {} },
+    } as unknown as Bundle);
+    const it: MarketItem = { ...part(subtypes), gameRef: BARREL, name: "Example Barrel" };
+    const rows = inventoryRows(m);
+    const ledger = new Map(spareRows(m, indexItems([it])).map((r) => [r.key, r]));
+    const each = Object.fromEntries(rows.map((r) => [r.name, eachPrice(r, ledger.get(r.key))]));
+    assert.deepEqual(each, { "Example Barrel": null, "Example Gem": 2 });
+    assert.equal(inventoryValue(rows, ledger).market, 6, "the gems alone");
+    // The page asks that one rule, in the list and in a row's details.
+    const page = readFileSync("src/lib/tabs/Inventory.svelte", "utf8");
+    assert.doesNotMatch(page, /\?\? r\.price/);
+    assert.match(page, /const priceOf = .*eachPrice\(r, spareOf\(r\)\)/);
+  });
 
 test("Sell spares' row for a built part has no blueprint's daily price either", () => {
   const BUILT = "/Lotus/Types/Recipes/Weapons/WeaponParts/ExampleBowLowerLimb";
@@ -286,4 +341,70 @@ test("the listing form and Sell spares hold a built part at that floor too", asy
   mkt.rules = settings({}, { minShare: 0.5 });
   await mkt.startListing(m, it.name, { subtype: "crafted" });
   assert.equal(mkt.draft?.market, 20, mkt.draftError ?? "");
+});
+
+// ------------------------------------------------------------------ what was left alone stays so
+
+/** Sell spares' line for three spare built parts, listed at `listed` (null: not listed), the item's one figure at `figure`. */
+function sparesLine(figure: number, listed: number | null, asks: number[], quantity = 3, held = 3) {
+  const BUILT = "/Lotus/Types/Recipes/Weapons/WeaponParts/ExampleBowLowerLimb";
+  const BOW = "/Lotus/Weapons/ExampleBow";
+  const it: MarketItem = { ...part(["crafted", "blueprint"]), gameRef: `${BUILT}Blueprint` };
+  const inv = (item_id: string, name: string, category: string, n: number, mastered = false) => ({ item_id, name, category, quantity: n, mastered, image_name: null, rank: null, max_rank: null });
+  const m = buildModel({
+    observed_at: 1_700_000_000,
+    inventory: [inv(BUILT, "Example Lower Limb", "resource", held), inv(BOW, "Example Bow", "primary", 1, true)],
+    catalog: [{ uniqueName: BOW, name: "Example Bow", category: "Primary", masterable: true, components: [{ uniqueName: BUILT, name: "Lower Limb", itemCount: 1 }] }],
+    relics: [],
+    prices: { prices: { [it.name]: figure }, max_rank_prices: {}, trade_rate: { [it.name]: [5, 0, ""] } },
+  } as never);
+  const orders: MyOrder[] = listed == null ? [] : [{ ...listing(listed), quantity, subtype: "crafted" }];
+  const c: BulkContext = { model: m, index: indexItems([it]), orders, me, books: { it: asks.map((p) => seller(p, "crafted")) }, minPrice: 10, minShare: 0.5, floors: {}, paused: {}, now: 1_700_000_000_000 };
+  const rules = { ...defaultBulkRules(), other: true };
+  const plan = bulkPlan(c, rules, sellTargets(m, rules, defaultAdvice(), c.index));
+  assert.equal(plan.length, 1, JSON.stringify(plan));
+  const a = plan[0];
+  return { type: a.type, quantity: a.type === "remove" ? 0 : a.quantity, price: a.type === "create" || a.type === "update" ? a.platinum : a.type === "skip" ? a.each : null, why: a.why };
+}
+
+test("Sell spares never lowers a built part's listing whose one figure is under the minimum", () => {
+  for (const [figure, listed, asks] of [[4, 60, [30, 31, 32]], [8, 60, [30, 31, 32]], [4, 60, [12]], [4, 40, [15]], [8, 40, [15]]] as const) {
+    const a = sparesLine(figure, listed, [...asks]);
+    assert.deepEqual([a.type, a.price], ["skip", listed], `${figure}p, listed at ${listed}p, sellers at ${asks}`);
+    assert.match(a.why, new RegExp(`Its daily price, built or as a blueprint, is about ${figure}p, under your 10p minimum: left as you listed it`));
+  }
+});
+
+test("Sell spares still lowers how many of it are listed, raises it, and lists a new one by the built ones' sellers", () => {
+  // Three listed, two held: the copies come down, the price stays.
+  const fewer = sparesLine(4, 60, [12], 3, 2);
+  assert.deepEqual([fewer.type, fewer.quantity, fewer.price], ["update", 2, 60]);
+  const raised = sparesLine(4, 40, [60, 61]);
+  assert.deepEqual([raised.type, raised.price], ["update", 60]);
+  const fresh = sparesLine(4, null, [30, 31]);
+  assert.deepEqual([fresh.type, fresh.price], ["create", 30]);
+  // A figure that isn't under the minimum holds nothing back.
+  const known = sparesLine(20, 60, [30, 31, 32]);
+  assert.deepEqual([known.type, known.price], ["update", 30]);
+});
+
+test("on the timer: a built part's price that was left for Reprice, for the item's one figure, still is", async () => {
+  const run = async (listed: number, approved: number, timed = true) => {
+    h.sent = [];
+    mkt.log = [];
+    h.it = part(["crafted", "blueprint"]);
+    h.mine = [order(listed, "a", { subtype: "crafted" })];
+    h.book = [seller(35, "crafted"), seller(35, "crafted"), seller(36, "crafted")];
+    const s = settings({ "it||crafted": approved });
+    if (timed) await timedPass(s, price5);
+    else await byHand(s, price5);
+    return h.sent;
+  };
+  // Listed at 60p, 20p last approved: going by the 5p would more than halve it, which waits for Reprice.
+  assert.deepEqual(await run(60, 20), [], logText());
+  assert.match(logText(), /would go from 60p to 35p; left for you to check \(Reprice\), as its only daily price, built or as a blueprint, is far lower/);
+  // Pressed by hand it goes to the built ones' price.
+  assert.deepEqual(await run(60, 20, false), [["a", 35]], logText());
+  // Where the pass went before, it goes as far as it did: 70% of the 60p approved.
+  assert.deepEqual(await run(60, 60), [["a", 42]], logText());
 });

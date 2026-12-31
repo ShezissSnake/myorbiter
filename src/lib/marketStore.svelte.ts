@@ -1100,6 +1100,21 @@ class MarketStore {
   }
 
   /**
+   * Where a pass on the timer would take a built part's price (from `approved`, the price last set)
+   * by the one daily price it is worth at least (priceAtLeast), were that its own: null for
+   * anything else, or when it stays. Only holds a price back, never sets one.
+   */
+  private leastMove(m: Model, s: MarketSettings, o: MyOrder, approved: number): number | null {
+    const it = this.item(o.itemId);
+    const book = it ? this.books[it.slug]?.orders : undefined;
+    if (!it || !book || !this.me) return null;
+    const rule = this.floorRule(m, s, o, it);
+    if (rule.atLeast == null) return null;
+    const move = unattendedMove(plan(o, book, this.me, { ...rule, reference: rule.atLeast }).target, o.platinum, approved);
+    return move.go ? move.target : null;
+  }
+
+  /**
    * The floor the listing form names ("Under your 12p floor"): the one repricing would hold the
    * listing at, worked out by planFor itself for your listing it adds to, or for the new one.
    * Null until the item's order book is read.
@@ -1283,6 +1298,14 @@ class MarketStore {
               // More than halving a price is never done unattended: it waits for you to press Reprice.
               held++;
               this.note(`${tag}: would go from ${o.platinum}p to ${target}p; left for you to check (Reprice)`, "warn");
+              continue;
+            }
+            // A built part whose one daily price (its blueprint's, as a rule) would more than halve it
+            // waits too: that price and its sellers disagree too far to lower it unattended.
+            const least = target < o.platinum ? this.leastMove(m, s, o, approved) : null;
+            if (least != null && cutTooFar(least, o.platinum)) {
+              held++;
+              this.note(`${tag}: would go from ${o.platinum}p to ${target}p; left for you to check (Reprice), as its only daily price, built or as a blueprint, is far lower`, "warn");
               continue;
             }
             // The 70% floor can bring the move within the dead band: then it's no change either

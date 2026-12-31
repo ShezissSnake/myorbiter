@@ -1131,6 +1131,16 @@ export function bulkPlan(c: BulkContext, rules: PlanRules, targets: SellTarget[]
       else actions.push(skip(priceWhy === OLD_PRICE_WHY && price == null ? `${why}: list it yourself at a price you choose` : why, tag, price));
       continue;
     }
+    // A built part has no daily price of its own, only one it is worth at least (priceAtLeast). While
+    // that is under your minimum a listing's price is never lowered: the sellers alone would set it.
+    // Its copies still come down to the spare ones.
+    const least = priceAtLeast(c.model, it, subtype);
+    if (existing && least != null && least < min && price < existing.platinum) {
+      const held = heldFor(c.model, it, existing);
+      if (existing.quantity > t.quantity && (held == null || held > t.quantity)) actions.push({ type: "update", kind: t.kind, item: it, order: existing, quantity: t.quantity, platinum: existing.platinum, why: t.why, priceWhy: "price kept", ...own });
+      else leaveListed(t.kind, it, existing, `Its daily price, built or as a blueprint, is about ${Math.round(least)}p, under your ${minWords}`, { ...where, ...minRule(min) });
+      continue;
+    }
     if (!existing) {
       actions.push({ type: "create", kind: t.kind, item: it, rank: it.maxRank != null ? t.rank : null, subtype, quantity: t.quantity, platinum: price, why: t.why, priceWhy, ...own });
     } else if (existing.quantity !== t.quantity || existing.platinum !== price) {

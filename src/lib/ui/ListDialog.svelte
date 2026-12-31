@@ -8,6 +8,7 @@
   // up, at that listing's own price, unless another is typed: that one sets every copy's.
   import type { Model } from "../core/model";
   import { referencePrice } from "../core/market";
+  import { underHalfDaily } from "../core/farTooLow";
   import { settingsNotRead, type MarketSettings } from "../backend";
   import type { DucatOptions } from "../core/advice";
   import { crackLeansOn, relicCrackToSell } from "../core/spares";
@@ -36,7 +37,7 @@
   const existing = $derived(d ? mkt.existingFor(d) : null);
   const item = $derived(d ? mkt.item(d.itemId) : undefined);
   const median = $derived(d && item ? referencePrice(model, item, d.rank, d.subtype) : null);
-  const low = $derived(d?.platinum != null && median != null && d.platinum < median * 0.5);
+  const low = $derived(d?.platinum != null && !!item && underHalfDaily(model, item, d.rank, d.subtype, d.platinum));
   /** The item's minimum price (its Sell spares category's, or the global one): nothing is listed under it. */
   const minimum = $derived(market && item ? minimumForItem(market, model, item) : (market?.minPrice ?? null));
   /** "relic minimum" when its category has its own, "minimum" for the global one. */
