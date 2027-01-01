@@ -292,7 +292,7 @@ function decided(t: Trade, reads: { at: number; linked: boolean; has: boolean }[
   }
   const now = reads.at(-1)!.at;
   const recent = R.rivenRecent(t, now, { ...seen!, signedOut: X.madeSignedOut?.(t, SESSION, out) } as Parameters<typeof R.rivenRecent>[2], reads[0].at);
-  return R.rivenVerdict({ trade: t, item: t.offered[0], autoTrades: true, linked: true, recent, auctions: [auction], meta, held: { rivens: [], at: AT * 1000 - 600_000 } });
+  return R.rivenVerdict({ trade: t, item: t.offered[0], autoTrades: true, linked: true, recent, auctions: [auction], meta, held: { rivens: [], at: AT * 1000 - 600_000 }, seen: seen!.at });
 }
 
 test("a riven given while MyOrbiter ran but wasn't signed in: after signing in its auction is left and the player told why", () => {

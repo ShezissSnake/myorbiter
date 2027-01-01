@@ -78,6 +78,8 @@ export interface RivenSaleFacts {
   meta: RivenMeta;
   /** The last inventory read; null when there is none. */
   held: HeldRivens | null;
+  /** When this run first saw the trade, or now when that is earlier (unix ms): a trade with a later time was timed by the computer's clock before it was set back. */
+  seen: number;
 }
 
 export type RivenVerdict =
@@ -96,7 +98,8 @@ export type RivenVerdict =
  * auction's (one that came without its rank is never closed); and the last inventory read holds at
  * most one riven that may be the auction's, and that one only if the read is from before the trade
  * (a read after it that still holds one is a riven the player kept), by the time of that same read;
- * a read whose time isn't known closes nothing. Any doubt is a tell. A riven received is never
+ * a read whose time isn't known closes nothing. A trade timed by the clock before it was set back
+ * (`seen`) can't be compared with the read, so a riven still held is then a doubt too. Any doubt is a tell. A riven received is never
  * looked at.
  *
  * The inventory never closes anything on its own: it can only turn a close into a tell, so a read
@@ -119,10 +122,12 @@ export function rivenVerdict(f: RivenSaleFacts): RivenVerdict {
   if (f.item.rank == null || f.item.rank !== a.rank) return tell(`its rank in the game (${f.item.rank ?? "not logged"}) isn't the auction's (${a.rank})`);
   if (!f.held) return tell("your inventory hasn't been read, so another riven of that name can't be ruled out");
   // The held rivens go only with the time of the read that gave them: without it, nothing is closed.
-  if (f.held.at == null) return tell("when your inventory was last read isn't known, so another riven of that name can't be ruled out");
+  const unknownRead = "when your inventory was last read isn't known, so another riven of that name can't be ruled out";
+  if (f.held.at == null) return tell(unknownRead);
   const like = heldLike(f.held.rivens, a);
   if (like > 1) return tell("your inventory holds more than one riven that may be it");
   if (like === 1) {
+    if (f.trade.at != null && f.trade.at * 1000 > f.seen) return tell(unknownRead);
     const before = f.held.at != null && f.trade.at != null && f.held.at < f.trade.at * 1000;
     if (!before) return tell("your inventory still holds a riven that may be it");
   }

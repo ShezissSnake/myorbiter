@@ -1999,6 +1999,12 @@
     const json = JSON.stringify([r.rivens, r.platinum ?? null, r.credits ?? null, r.endo ?? null]);
     if (rivensSeen?.json !== json) rivensSeen = { list: r.rivens, json, at: Date.now() };
   });
+  // That time in the future: the computer's clock was set back since, and a riven sold now would
+  // look sold before the read. Now is still no earlier than the read.
+  $effect(() => {
+    void tick;
+    if (rivensSeen && rivensSeen.at > Date.now()) rivensSeen = { ...rivensSeen, at: Date.now() };
+  });
   /** The held rivens, by warframe.market's weapon and the riven's name, with their list's time (rivensSeen); null with none. */
   function heldRivens(meta: RivenMeta): HeldRivens | null {
     const seen = rivensSeen;
@@ -2056,7 +2062,7 @@
         for (const item of t.offered) {
           if (!item.riven || rivenDecided(settings.market.rivenSold, key, item)) continue;
           // A close only on a read made for it just now; by an older list it is told instead.
-          const v = unreadVerdict(rivenVerdict({ trade: t, item, autoTrades: settings.market.autoTrades, linked: mkt.linked, recent, auctions, meta, held }), fresh != null);
+          const v = unreadVerdict(rivenVerdict({ trade: t, item, autoTrades: settings.market.autoTrades, linked: mkt.linked, recent, auctions, meta, held, seen: Math.min(now, rivenSeenAt.get(key) ?? now) }), fresh != null);
           const base = { trade: key, riven: item.name, rank: item.rank, at: t.at ? t.at * 1000 : Date.now(), partner: t.partner };
           if (v.do === "nothing") {
             // No auction fits in a list older than the trade: one may have been put up since, so

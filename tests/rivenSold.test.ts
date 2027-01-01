@@ -46,7 +46,7 @@ const readBefore: HeldRivens = { rivens: [{ weapon: "braton", name: "Crita-hexac
 /** Every condition for a close holding: the case the others change one thing of. */
 const facts = (over: Partial<RivenSaleFacts> = {}): RivenSaleFacts => {
   const t = over.trade ?? trade();
-  return { trade: t, item: t.offered.find((x) => x.riven) ?? t.offered[0], autoTrades: true, linked: true, recent: true, auctions: [auction("a1")], meta, held: readBefore, ...over };
+  return { trade: t, item: t.offered.find((x) => x.riven) ?? t.offered[0], autoTrades: true, linked: true, recent: true, auctions: [auction("a1")], meta, held: readBefore, seen: (t.at ?? AT) * 1000 + 2_000, ...over };
 };
 const why = (f: RivenSaleFacts) => {
   const v = rivenVerdict(f);

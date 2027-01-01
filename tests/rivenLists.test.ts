@@ -72,7 +72,7 @@ test("a riven trade due while the lists are missing asks for them once, and is t
   assert.equal(calls.n, 1);
   // Decided as always: closed when sure, told otherwise.
   const t = trade();
-  const facts = { trade: t, item: t.offered[0], autoTrades: true, linked: true, recent: true, auctions: [auction("a1")], meta: rivens.meta!, held: { rivens: [], at: AT * 1000 + 5000 } };
+  const facts = { trade: t, item: t.offered[0], autoTrades: true, linked: true, recent: true, auctions: [auction("a1")], meta: rivens.meta!, held: { rivens: [], at: AT * 1000 + 5000 }, seen: AT * 1000 + 2000 };
   assert.equal(rivenVerdict(facts).do, "close");
   assert.equal(rivenVerdict({ ...facts, auctions: [auction("a1"), auction("a2")] }).do, "tell");
   // A read the pages already have out is shared, not made twice.
@@ -297,7 +297,7 @@ test("with Mark sales sold from the game off, the lists are asked for all the sa
   const asked = rivens.loadMetaForTrades(s.do === "lists" ? s.due.map(key) : []);
   assert.deepEqual((await asked!.done).meta, meta);
   const t = trade();
-  const v = rivenVerdict({ trade: t, item: t.offered[0], autoTrades: false, linked: true, recent: true, auctions: [auction("a1")], meta, held: null });
+  const v = rivenVerdict({ trade: t, item: t.offered[0], autoTrades: false, linked: true, recent: true, auctions: [auction("a1")], meta, held: null, seen: AT * 1000 + 2000 });
   assert.equal(v.do, "tell");
   assert.equal(v.do === "tell" && v.why, "Mark sales sold from the game is off");
 });

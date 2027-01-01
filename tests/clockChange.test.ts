@@ -12,11 +12,12 @@ import { market } from "../src/lib/backend";
 import { cardsPollDue } from "../src/lib/core/cardsPoll";
 import { dealsScanDue } from "../src/lib/core/deals";
 import { RIVEN_LISTS_GAP_MS, RivenListsTries, RivenListsWait } from "../src/lib/core/rivenLists";
-import { rivenRecent } from "../src/lib/core/rivenSold";
+import { rivenRecent, rivenVerdict, type RivenSaleFacts } from "../src/lib/core/rivenSold";
 import { madeSignedOut, SignedOutReads, tradeKey, tradesToMark } from "../src/lib/core/trades";
 import type { Trade } from "../src/lib/core/types";
 import { fresh } from "../src/lib/core/fresh";
 import * as upkeep from "../src/lib/core/upkeep";
+import { LastCopyHiding } from "../src/lib/lastCopyHiding";
 
 globalThis.fetch = (() => {
   throw new Error("no network in tests");
@@ -209,6 +210,105 @@ test("the clock set back, a trade that may be from before the sign-in or the fir
   again.read(true, [], s2, back + 25 * MIN);
   assert.equal(madeSignedOut(sale(s2, 22), s2, again), true, "made while signed out");
   assert.equal(madeSignedOut(sale(s2, 30), s2, again), false, "made after signing in again");
+});
+
+/**
+ * What the page decides of a riven given in a trade at `t.at`, by its own steps on a made-up clock:
+ * `reads` are the inventory reads as TennoScope's reports brought them (when, and how many rivens
+ * like the auction's they hold), `clock` what the computer's clock says at each moment.
+ */
+function rivenDecision(o: { clock: (t: number) => number; reads: [number, number][]; from: number; trade: number; tradeAt: number; decided: number }) {
+  const body = part(/\n {2}let rivensSeen: [^\n]+\n([\s\S]+?)\n {2}\/\*\* The held rivens/);
+  const js = ts.transpileModule(body, { compilerOptions: { target: ts.ScriptTarget.ESNext } }).outputText;
+  let t = o.from;
+  const DateNow = { now: () => o.clock(t) };
+  const tsc: { report: unknown } = { report: null };
+  const page = new Function("ts", "Date", `let tick = Date.now(); let rivensSeen = null; const effects = []; const $effect = (f) => effects.push(f); ${js}; return { run: () => ((tick = Date.now()), effects.forEach((f) => f())), at: () => rivensSeen.at };`)(tsc, DateNow) as { run: () => void; at: () => number };
+  const key = "s|1";
+  const rivenSeenAt = new Map<string, number>();
+  let held = 0;
+  for (; t <= o.decided; t += SEC) {
+    const read = o.reads.find(([at]) => at === t);
+    if (read) {
+      held = read[1];
+      tsc.report = { rivens: Array.from({ length: held }, (_, i) => ({ i })), platinum: t };
+    }
+    // The effects run as a report comes, and every half minute with the page's `tick`.
+    if (tsc.report && (read || (t - o.from) % (30 * SEC) === 0)) page.run();
+    if (t === o.trade + 2 * SEC) rivenSeenAt.set(key, o.clock(t));
+  }
+  const trade: Trade = { uptime: 600, at: o.tradeAt / 1000, partner: "ExamplePlayer", offered: [{ name: "Example Rifle Visi-critatis", rank: 8, count: 1, riven: true }], received: [], platinum_offered: 0, platinum_received: 100 };
+  const facts = part(/rivenVerdict\((\{ trade: t, item, .+? \})\)/);
+  const names = {
+    t: trade, item: trade.offered[0], settings: { market: { autoTrades: true } }, mkt: { linked: true }, recent: true, key, rivenSeenAt, now: o.clock(o.decided),
+    auctions: [{ id: "A", weapon: "example_rifle", name: "visi-critatis", rank: 8, closed: false }],
+    meta: { weapons: [{ slug: "example_rifle", name: "Example Rifle" }], attributes: [] },
+    held: { rivens: Array.from({ length: held }, () => ({ weapon: "example_rifle", name: "visi-critatis" })), at: page.at() },
+  };
+  const v = rivenVerdict(new Function(...Object.keys(names), `return ${facts};`)(...Object.values(names)) as RivenSaleFacts);
+  return v.do === "tell" ? `tell: ${v.why}` : v.do;
+}
+
+test("the clock set back during a game session, an auction that may be for the riven kept isn't closed", () => {
+  // Two rivens of one name, one sold 10 minutes after the change, and a read 20 s after the sale
+  // that still holds the other. The session's own times go on by the old clock.
+  const trade = START + 10 * MIN;
+  const run = (back: number, decided: number, left = 1) => rivenDecision({ clock: (t) => t - (t > START ? back : 0), reads: [[START - MIN, left + 1], [trade + 20 * SEC, left]], from: START - 2 * MIN, trade, tradeAt: trade, decided });
+  assert.match(run(0, trade + MIN), /^tell: your inventory still holds a riven that may be it/);
+  assert.match(run(2 * HOUR, trade + MIN), /^tell: when your inventory was last read isn't known/);
+  // Decided only once the clock has caught up with the trade's time.
+  assert.match(run(5 * MIN, trade + 7 * MIN), /^tell: when your inventory was last read isn't known/);
+  // No such riven left: whenever the read was, the auction is the sold one's.
+  assert.equal(run(2 * HOUR, trade + MIN, 0), "close");
+});
+
+test("the clock set back before a game session, a riven sold in it isn't said to be still held", () => {
+  // Read before the change, nothing in the report different since; the only such riven is sold.
+  const trade = START + 12 * MIN;
+  for (const back of [0, 2 * HOUR]) {
+    const clock = (t: number) => t - (t > START ? back : 0);
+    assert.equal(rivenDecision({ clock, reads: [[START - MIN, 1]], from: START - 2 * MIN, trade, tradeAt: clock(trade), decided: trade + 3 * SEC }), "close", `set back ${back / HOUR} h`);
+  }
+});
+
+/** The last-copy rule's timer over `run` ms from a whisper at START, the clock set back by `back` a minute after; `reads`: when an inventory read is made (ms from the whisper). When it was shown again (ms from the whisper), or null. */
+async function shownAfter(o: { back: number; reads: number[]; run: number; whisper?: number }) {
+  const clock = (t: number) => START + t - (t >= MIN ? o.back : 0);
+  const order = { id: "a", itemId: "it", type: "sell", visible: true, quantity: 1 };
+  // Read by the clock of that moment, to the second.
+  const made = (t: number) => ({ observedAt: new Date(Math.floor(clock(t) / SEC) * SEC) });
+  const first = Math.min(...o.reads);
+  const market = { linked: true, orders: [order], model: made(first), item: () => ({ name: "Example Mod" }), note: () => {}, setShown: async (os: (typeof order)[], visible: boolean, _r?: boolean, each?: (x: typeof order) => void) => (os.forEach((x) => ((x.visible = visible), each?.(x))), os) };
+  let t = o.whisper ?? 0;
+  const saved = { optIn: true, minutes: 10, hidden: [] as { id: string; at: number }[] };
+  // Started afresh at each look, as after a restart: only what is saved counts.
+  const rule = () => new LastCopyHiding(market as never, () => saved, () => clock(t));
+  await rule().hide(["ExamplePlayer"]);
+  assert.equal(order.visible, false);
+  for (t += 30 * SEC; t <= o.run; t += 30 * SEC) {
+    const done = o.reads.filter((r) => r <= t);
+    market.model = made(Math.max(...done));
+    await rule().showDue();
+    if (order.visible) return t;
+  }
+  return null;
+}
+
+test("a listing hidden by a whisper before the clock was set back comes back after its wait, from the change", async () => {
+  const reads = [-5 * MIN, 5 * MIN, 9 * MIN];
+  assert.equal(await shownAfter({ back: 0, reads, run: HOUR }), 10 * MIN);
+  const at = await shownAfter({ back: 2 * HOUR, reads, run: 4 * HOUR });
+  assert.ok(at != null && at >= 11 * MIN && at <= 11 * MIN + 30 * SEC, `shown ${at == null ? "never" : `after ${at / MIN} min`}`);
+});
+
+test("the clock set back, a listing hidden by a whisper still comes back only against a read made since", async () => {
+  // The only read is from before the whisper, by the old clock: a later time than the new clock's,
+  // which the clock catches up with 2 hours on.
+  assert.equal(await shownAfter({ back: 2 * HOUR, reads: [-5 * MIN], run: 5 * HOUR }), null);
+  // The same with the whisper itself after the change.
+  assert.equal(await shownAfter({ back: 2 * HOUR, reads: [-5 * MIN], run: 5 * HOUR, whisper: 3 * MIN }), null);
+  // And a read made later brings it back at once.
+  assert.equal(await shownAfter({ back: 2 * HOUR, reads: [-5 * MIN, 3 * HOUR], run: 5 * HOUR }), 3 * HOUR);
 });
 
 test("a riven sale waiting for another try isn't held by the clock set back", () => {

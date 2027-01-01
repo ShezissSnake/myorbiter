@@ -13,6 +13,8 @@ import type { MyOrder } from "./market";
 export interface HiddenForWhisper {
   id: string;
   at: number;
+  /** The time of an inventory read made by the clock before it was set back (clockSetBack): it may be from before the hiding, so it never counts as taken after. */
+  oldRead?: number;
 }
 
 export const DEFAULT_HIDE_MINUTES = 10;
@@ -43,11 +45,23 @@ export function hideNow(hidden: HiddenForWhisper[], orders: MyOrder[], now: numb
 }
 
 /**
+ * The hidden list with the computer's clock set back since (the same list when it wasn't). A hide
+ * time in the future becomes now, so the wait starts again rather than lasting until the clock
+ * catches up. An inventory read with a time in the future was made before the change, and whether
+ * before or after the hiding isn't known: each listing notes it (`oldRead`), to wait for another.
+ */
+export function clockSetBack(hidden: HiddenForWhisper[], now: number, readAt: number | null): HiddenForWhisper[] {
+  const old = readAt != null && readAt > now ? readAt : null;
+  if (!hidden.some((h) => h.at > now || (old != null && h.oldRead !== old))) return hidden;
+  return hidden.map((h) => ({ ...h, at: Math.min(h.at, now), ...(old != null ? { oldRead: old } : {}) }));
+}
+
+/**
  * What to do with the listings MyOrbiter hid: the ones whose wait is over and are still listed and
  * hidden, to show again; and the list to keep. A listing that's gone (sold, or taken down) or that
  * was shown since is dropped from the list, and never touched. `readAt` is when the newest
  * inventory read was taken (unix ms; null: none): a listing is shown again only against a read
- * taken after it was hidden. One whose wait is over without such a read stays on the list with its
+ * taken after it was hidden, and never against its `oldRead`. One whose wait is over without such a read stays on the list with its
  * time, and is in `waiting` too.
  */
 export function dueToShow(
@@ -65,7 +79,7 @@ export function dueToShow(
     const o = byId.get(h.id);
     if (!o || o.visible) continue;
     if (now - h.at < minutes * 60_000) keep.push(h);
-    else if (readAt != null && readAt > h.at) show.push(o);
+    else if (readAt != null && readAt > h.at && readAt !== h.oldRead) show.push(o);
     else {
       keep.push(h);
       waiting.push(h);
