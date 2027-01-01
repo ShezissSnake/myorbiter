@@ -468,6 +468,9 @@ test("a mod held under two game paths with one name: rank by rank too, whichever
   // lists. Whichever line comes first, the two together count the listed three and no more.
   const [two, three] = [of(A, 3, 1), of(B, 4, 6)];
   for (const rows of [[...two, ...three], [...three, ...two]]) assert.deepEqual(ready(rows, 15, listing(B)), [3, 120], `${rows[0].item_id} first`);
+  // One maxed spare under each path, and four unranked under the one the market lists. The line that
+  // comes first counts the listed maxed copy, so the other has none left to count and is left out whole.
+  assert.deepEqual(ready([...of(A, 2, 1), ...of(B, 2, 5)], 15, listing(B)), [1, 40]);
   // One maxed and four unranked spares, 88p, stand for the listed path's four maxed ones: four copies
   // at 22p, not 40p. With one of them on a listing, the three left come to 66p; at 40p, up to the
   // line's 88p, they would be more than the 70.4p the average counted.
