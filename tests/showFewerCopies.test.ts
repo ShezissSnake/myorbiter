@@ -169,6 +169,18 @@ for (const [name, press] of presses) {
     assert.deepEqual(on("a"), [true, 29, 5]);
   });
 
+  test(`${name}: an answer lost for a listing whose copies can all go is told by the read after it too`, async () => {
+    hidden(listing("a", 5), listing("b", 6, { platinum: 6 }));
+    const send = market.update;
+    market.update = (async (...a: Parameters<typeof send>) => {
+      if (a[0] === "a") await send(...a);
+      throw new Error("warframe.market couldn't be reached: operation timed out");
+    }) as never;
+    const r = await press();
+    assert.deepEqual([r.shown.map((o) => o.id), counts(r), r.stayed.map((x) => x.o.id), r.unsure], [["a"], [], ["b"], undefined]);
+    assert.deepEqual(s.hideUnder.hidden.map((h) => h.id), ["b"]);
+  });
+
   test(`${name}: with the listings unread just before, no count is sent, and the next press tries again`, async () => {
     hidden(listing("a", 40));
     site.unread = true;
@@ -229,7 +241,7 @@ for (const [name, press] of presses) {
     go();
     assert.equal(await saved, true);
     assert.deepEqual(before, []);
-    assert.match(r.stayed[0]?.why ?? "", /^Only 29 can go .*A change from its row isn't settled yet, so no lower number was sent: try again in a minute$/);
+    assert.match(r.stayed[0]?.why ?? "", /^Only 29 can go .*An earlier change of it isn't settled yet, so no lower number was sent: try again in a minute$/);
     assert.deepEqual(on("a"), [false, 5, 5]);
   });
 

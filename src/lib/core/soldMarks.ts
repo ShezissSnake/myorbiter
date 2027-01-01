@@ -297,6 +297,18 @@ export function unclearWent(listing: SoldListing, sales: readonly Sale[], orders
 }
 
 /**
+ * Whether a trade's sale still needs `listing`'s copies as they are, so a press that shows hidden
+ * listings doesn't lower it to `room` now: a marking on it is on its way or got no clear answer
+ * (unclearWent would take the copies the press takes off for that sale's), or more copies wait to
+ * be marked on it than would be left.
+ */
+export function tradeHolds(listing: SoldListing, sales: readonly Sale[], room: number, now: number): boolean {
+  if (sales.some((s) => s.unmarked?.pending && s.unmarked.listing === listing.id)) return true;
+  const mine = unmarkedFor(listing, sales, now);
+  return mine.some((s) => maybeOn(s) === listing.id) || copiesFor(listing, mine.filter((s) => s.unmarked!.listing === listing.id), waiting) > room;
+}
+
+/**
  * How long "that sale" on an unclear marking waits for the next read of the listings (a routine
  * read comes about every 30 s): four of them. Signed out, another account, or reads failing, none
  * comes; then it ends with nothing sent, and Try again waits afresh.

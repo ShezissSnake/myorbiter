@@ -17,7 +17,7 @@
   import { aboveCrack, heldFor, holdings, isPaused, listingKey, overListed, floorTyped, typedFloor, withOwnFloor, wtsLines, type MarketItem, type MyOrder, type Plan } from "../core/market";
   import { heldPricesWords, LISTING_LIMIT, minimumForItem, orderLimit, unreadAuctionWords, unreadListingWords, unreadRepriceWords } from "../core/bulk";
   import { KEEP_UNCHECKED_WARNING, keepUnchecked, offersMore, raiseLine } from "../core/listGuard";
-  import { noInventoryRead } from "../core/listGuard";
+  import { listingTag, noInventoryRead } from "../core/listGuard";
   import { holdWords, missingPart, twiceListed, usedOf, usedTag, usedWhy } from "../core/usedCopy";
   import { minimumOf, minimumsText } from "../core/sparesRules";
   import { BAND_WORDS, GREY_AREA } from "../core/drift";
@@ -57,7 +57,7 @@
   import type { MyAuction, RivenAuction } from "../core/rivens";
   import { estimateWords, priceTag } from "../core/auctionWords";
   import { estimateListed } from "../core/rivenModel";
-  import { copiesLeftToSend, markTradeSale, readAnswers, SOLD_MAYBE, soldAfterUnmarked, soldAnswers, soldChecked, soldDoubtWords, soldElsewhere, soldQuestion, soldUnclear, soldWaited, tradeSaleAsk, tradesLogged, tradesMarked, withSold, type SoldListing } from "../core/soldMarks";
+  import { copiesLeftToSend, markTradeSale, readAnswers, SOLD_COULDNT, SOLD_MAYBE, soldAfterUnmarked, soldAnswers, soldChecked, soldDoubtWords, soldElsewhere, soldQuestion, soldUnclear, soldWaited, tradeSaleAsk, tradesLogged, tradesMarked, withSold, type SoldListing } from "../core/soldMarks";
   import { soldAnswered, soldFailure, soldSettled, soldStayed, soldWaitOver, withSoldOut, withSoldWaiting } from "../core/soldOut";
   import { SOLD_WAIT, SoldWaits, sendRecorded } from "../soldWait.svelte";
   import { RowWork, soldOnRow, type RowWords } from "../rowWork.svelte";
@@ -522,8 +522,8 @@
     }
     return read;
   }
-  /** A Sold button can't be pressed: the row works, or an earlier Sold there may have gone through and the listing is still to be read again. */
-  const soldOff = (id: string) => rowBusy.busy(id) || rowWork.checking(id);
+  /** A Sold button can't be pressed: the row works, or an earlier Sold there may have gone through and the listing is still to be read again, or a press's lower number for it isn't settled. */
+  const soldOff = (id: string) => rowBusy.busy(id) || rowWork.checking(id) || mkt.lowering(id);
   function removeRow(o: MyOrder, buy = false) {
     if (!rowWork.free(o.id)) return;
     // A listing taken down leaves the table as warframe.market confirms it: a faded copy of its row
@@ -683,8 +683,10 @@
       j.step(0, list.length);
       const r: ShownAgain = { shown: [], lowered: [], stayed: [] };
       const n = await mkt.showHidden(list, (d, t) => j.step(d, t), goAhead, r);
-      if (r.stayed.length || r.lowered.length || r.gone?.length) allTold = shownLines(r, tagOf);
-      const still = list.length - n - (r.gone?.length ?? 0);
+      if (r.stayed.length || r.lowered.length || r.gone?.length || r.unsure?.length) allTold = shownLines(r, tagOf);
+      const unsure = r.unsure?.length ?? 0;
+      const still = list.length - n - (r.gone?.length ?? 0) - unsure;
+      if (still <= 0 && unsure) throw new JobError(`${unsure} not known`, allTold ?? "");
       if (still > 0) throw new JobError(`${still} still hidden`, allTold ?? `${plural(still, "listing")} couldn't be shown; the Activity log below says why`);
       return n ? `${n} shown` : "None to show";
     });
@@ -709,7 +711,11 @@
   let underTold = $state<string | null>(null);
   /** What the two buttons wait for: a repricing pass or another change of yours, not their own. */
   const underWaits = $derived(mkt.busy && !hideJob.working && !showUnderJob.working ? mkt.busy : null);
-  const tagOf = (o: MyOrder) => `${mkt.item(o.itemId)?.name ?? o.itemId}${o.rank != null ? ` R${o.rank}` : ""}`;
+  /** A listing in the lines under the buttons: its name, rank and refinement. */
+  const tagOf = (o: MyOrder) => {
+    const it = mkt.item(o.itemId);
+    return it ? listingTag(it, o.rank, o.subtype) : o.itemId;
+  };
   function setHidePrice(box: HTMLInputElement) {
     settings.hideUnder.price = hidePriceTyped(box.value);
   }
@@ -739,8 +745,8 @@
       if (!r) return null;
       // Changed, sold out or removed since the hide press: left as they are, and said so.
       const left = r.left.length ? `\nLeft as they are, no longer as this button hid them: ${leftWords(r.left)}.` : "";
-      if (r.stayed.length || r.lowered.length || left) underTold = shownLines(r, tagOf) + left;
-      if (r.stayed.length) throw new JobError(`${r.stayed.length} still hidden`, underTold ?? "");
+      if (r.stayed.length || r.lowered.length || r.gone?.length || r.unsure?.length || left) underTold = shownLines(r, tagOf) + left;
+      if (r.stayed.length || r.unsure?.length) throw new JobError(r.stayed.length ? `${r.stayed.length} still hidden` : `${r.unsure!.length} not known`, underTold ?? "");
       return r.shown.length ? `${r.shown.length} shown` : "None to show";
     });
   }
@@ -963,8 +969,9 @@
   function recordSale(o: MyOrder, n: number, sure = false) {
     // Not while the row works: the count at the click would be the one before that change. Nor
     // while an earlier Sold there may have gone through and the listing is still to be read again:
-    // the copies on screen may be sold already.
-    if (n < 1 || n > o.quantity || rowWork.busy(o.id) || rowWork.checking(o.id)) return;
+    // the copies on screen may be sold already. Nor while a press's lower number for it isn't
+    // settled: the copies it takes off would count as sold since the click.
+    if (n < 1 || n > o.quantity || rowWork.busy(o.id) || rowWork.checking(o.id) || mkt.lowering(o.id)) return;
     selling = null;
     askSold = null;
     // A trade marked this listing sold minutes ago, or logged a sale of it but couldn't mark it
@@ -974,9 +981,7 @@
     clickedAt.set(o.id, Date.now());
     clickedHad.set(o.id, tradesLogged(settings.sales));
     clickedOn.set(o.id, mkt.ordersWhose);
-    // With the copies a press that shows hidden listings took off so far (mkt.loweredBy): one that
-    // takes more off later isn't a fall since the click.
-    soldWaits.hold(o.id, n, o.quantity + mkt.loweredBy(o.id));
+    soldWaits.hold(o.id, n, o.quantity);
   }
   function askWhich(id: string, n: number, q: NonNullable<ReturnType<typeof soldQuestion>>) {
     const u = q.unmarked;
@@ -995,7 +1000,7 @@
     const now = Date.now();
     return soldElsewhere(its, settings.sales, had) || soldUnclear(its, settings.sales, had) || (again && soldWaited(its, settings.sales, had, now)) ? soldQuestion(its, settings.sales, settings.trades, now, thatOut) : null;
   };
-  /** `n` sold of listing `id`, which had `from` copies at the click (those a show press took off added: recordSale): its wait is up, or MyOrbiter is leaving. */
+  /** `n` sold of listing `id`, which had `from` copies at the click: its wait is up, or MyOrbiter is leaving. */
   async function commitSale(id: string, n: number, from: number | undefined) {
     const whose = clickedOn.get(id) ?? null;
     const o = mkt.listingsOf(whose).find((x) => x.id === id);
@@ -1007,8 +1012,8 @@
     // then (copiesToSend): copies added to the listing meanwhile don't hide a trade's marking.
     // Nothing left by then sends nothing and says nothing: a listing gone (a trade closed it, or it
     // was removed), or trades that marked as many copies as were clicked, the listing staying.
-    const click = { n, at: from ?? o.quantity + mkt.loweredBy(id), since: clickedAt.get(id) ?? Date.now(), had: clickedHad.get(id) ?? tradesLogged(settings.sales), whose };
-    const left = () => copiesLeftToSend(mkt.listingsOf(whose), id, n, click.at - mkt.loweredBy(id), tradesMarked(settings.sales, id, click.since));
+    const click = { n, at: from ?? o.quantity, since: clickedAt.get(id) ?? Date.now(), had: clickedHad.get(id) ?? tradesLogged(settings.sales), whose };
+    const left = () => copiesLeftToSend(mkt.listingsOf(whose), id, n, click.at, tradesMarked(settings.sales, id, click.since));
     const send = left();
     if (send < 1) return;
     // A trade read in the wait marked the listing of this one's set or its part, or its marking of this
@@ -1137,7 +1142,7 @@
       unclear: (why: string) => soldFailure(why) === "unclear",
       // The account and platform the Sold went out on: the store may have none, or another, by the time it failed.
       read: () => nextRead(last?.whose ?? mkt.whose),
-      verdict: () => (last ? soldChecked({ orders: mkt.orders, sales: settings.sales, id: o.id, n: click.n, quantityAtClick: click.at - mkt.loweredBy(o.id), clickAt: click.since, sent: last.count, quantityAtSend: last.quantity - mkt.loweredBy(o.id), sentAt: last.at }) : { kind: "none" as const }),
+      verdict: () => (last ? soldChecked({ orders: mkt.orders, sales: settings.sales, id: o.id, n: click.n, quantityAtClick: click.at, clickAt: click.since, sent: last.count, quantityAtSend: last.quantity, sentAt: last.at }) : { kind: "none" as const }),
       // "Log n sold": the sale as a Sold logs it, at the price it was sent with; nothing is sent.
       log: (k: number) => {
         const l = last?.listing ?? o;
@@ -1164,7 +1169,7 @@
       keptPlans.set(o.id, plans.get(o.id));
       let why = "";
       settled();
-      const sale = await soldOut(o, count, click.whose, (r) => (why = r), false, recount, (m, l) => (last = l ? { count: Math.max(1, Math.min(m, l.quantity)), quantity: l.quantity + mkt.loweredBy(l.id), listing: l, at: Date.now(), whose: click.whose } : null));
+      const sale = await soldOut(o, count, click.whose, (r) => (why = r), false, recount, (m, l) => (last = l ? { count: Math.max(1, Math.min(m, l.quantity)), quantity: l.quantity, listing: l, at: Date.now(), whose: click.whose } : null));
       // Nothing left to send once the record was saved (a trade from the game marked every copy, or
       // as many as were clicked, and logged its sale; or the listing is gone): the row goes back,
       // and nothing is told.
@@ -1183,7 +1188,7 @@
    * another listing while this one is out sends nothing.
    */
   function sendTradeSale(o: MyOrder, count: number) {
-    if (!rowWork.free(o.id)) return;
+    if (!rowWork.free(o.id) || mkt.lowering(o.id)) return;
     const l = soldListing(o);
     // Nothing to send any more since the question was last drawn: it stays open and says why.
     askNow = Date.now();
@@ -1215,6 +1220,15 @@
       }).then(() => void settled()),
     );
   }
+  // A Sold (or "That sale") that runs on a row, or that its Try again would send: until it is settled, a
+  // press that shows hidden listings doesn't lower that listing under it (marketStore › notLoweredNow).
+  mkt.soldOwed = (id) => {
+    const stage = rowWork.doubt[id]?.stage;
+    if (stage) return stage !== "gone";
+    const state = rowBusy.get(id).state;
+    return (state === "working" || state === "failed") && [SOLD_COULDNT, SOLD_MAYBE].includes(rowWork.words[id]?.fail);
+  };
+  onDestroy(() => (mkt.soldOwed = () => false));
   /**
    * Rows gone from your listings (sold out, or removed), still showing how it went: "Sending…" or
    * "Removing…", then ticked off ("✓ Sold 2", "✓ Removed"). Once the tick has been seen the row
@@ -1733,7 +1747,7 @@
                 <div class="fix" role="group" aria-label={ask.marked ? "Which sale?" : "The trade's sale?"}>
                   <span class="small q"><b class="held">{ask.marked ? `MyOrbiter already marked ${ask.marked.count} sold from your trade${ask.marked.partner ? ` with ${ask.marked.partner}` : ""}; your ${theirs}` : `Your ${theirs}`}{yes.waits ? ", not marked sold" : ""}.</b> <span class="dim">· {yes.words}</span></span>
                   <!-- The focus starts on the answer that sends least; Esc closes it wherever the focus is, and sends nothing. -->
-                  <button class="stamp" use:focusIf={a.focus === "that" && yes.sends} disabled={!rowFree(o.id) || !yes.sends} onclick={() => void sendTradeSale(o, a.that)} onkeydown={onEsc(() => (askSold = null))} title={yes.sends ? `The trade's sale: mark ${a.that} sold on warframe.market; no second sale is logged` : `Off: ${yes.words}`}>Yes, that sale{yes.sends ? `: mark ${a.that}` : ""}</button>
+                  <button class="stamp" use:focusIf={a.focus === "that" && yes.sends} disabled={!rowFree(o.id) || mkt.lowering(o.id) || !yes.sends} onclick={() => void sendTradeSale(o, a.that)} onkeydown={onEsc(() => (askSold = null))} title={yes.sends ? `The trade's sale: mark ${a.that} sold on warframe.market; no second sale is logged` : `Off: ${yes.words}`}>Yes, that sale{yes.sends ? `: mark ${a.that}` : ""}</button>
                   {#if a.same}
                     <button class="stamp" use:focusIf={a.focus === "same"} onclick={() => (askSold = null)} onkeydown={onEsc(() => (askSold = null))} title="The sale MyOrbiter already marked: nothing is sent">No, the one marked already</button>
                   {/if}

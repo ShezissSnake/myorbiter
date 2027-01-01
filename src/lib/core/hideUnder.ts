@@ -141,23 +141,26 @@ export function leftWords(left: readonly LeftUnder[]): string {
 
 /**
  * What a press that shows hidden listings did: those shown, which of them with fewer copies
- * (`from`: before), those still hidden, with why, and those sold out or removed by their turn
- * (`gone`; Hide under a price tells them with the others that left its memory).
+ * (`from`: before), those still hidden, with why, those sold out or removed by their turn
+ * (`gone`; Hide under a price tells them with the others that left its memory), and those not known
+ * to be shown or hidden, as neither warframe.market's answer nor a read since tells (`unsure`).
  */
 export interface ShownAgain {
   shown: MyOrder[];
   lowered: { o: MyOrder; from: number }[];
   stayed: { o: MyOrder; why: string }[];
   gone?: MyOrder[];
+  unsure?: { o: MyOrder; why: string }[];
 }
 
-/** The words for it, a line for each listing shown with fewer copies, still hidden or gone. */
+/** The words for it, a line for each listing shown with fewer copies, still hidden, not known or gone. */
 export function shownLines(r: ShownAgain, name: (o: MyOrder) => string): string {
   const n = r.shown.length;
   return [
     `${n} listing${n === 1 ? "" : "s"} shown again.`,
     ...r.lowered.map(({ o, from }) => `${name(o)}: shown with ${o.quantity} ${o.quantity === 1 ? "copy" : "copies"}, it was ${from}.`),
     ...r.stayed.map(({ o, why }) => `${name(o)} stays hidden: ${why}.`),
+    ...(r.unsure ?? []).map(({ o, why }) => `${name(o)} may or may not be shown now: ${why}.`),
     ...(r.gone ?? []).map((o) => `${name(o)}: ${NO_LONGER_LISTED}.`),
   ].join("\n");
 }

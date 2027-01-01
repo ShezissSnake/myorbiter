@@ -568,6 +568,16 @@ export function placeTradeLine(sales: Sale[], logged: Sale[], line: TradedLine &
 export const soldByHandCopies = (sales: Sale[], name: string, at: number, key: string): number =>
   sales.reduce((n, s) => n + ((s.trade == null ? mayBeNamed(s, { name, rank: null }) && Math.abs(s.at - at) < SAME_SALE_MS : s.trade === key && sameSaleItem(s, { name, rank: null })) ? s.quantity : 0), 0);
 
+/**
+ * A listing's copies as its marking goes, for an unclear end to be measured by; 0, no measure, when it
+ * is gone or a press's lower number for it isn't settled (MyOrder.lowering): the copies that press
+ * takes off would read as the trade's.
+ */
+const measured = (orders: MyOrder[], id: string): number => {
+  const o = orders.find((x) => x.id === id);
+  return !o || o.lowering ? 0 : o.quantity;
+};
+
 /** The listing a trade's line is to lower, if it is still listed (one an earlier line or a Sold click closed is not). */
 export const stillListed = (order: MyOrder | null, orders: MyOrder[]): MyOrder | null => (order && orders.some((o) => o.id === order.id) ? order : null);
 
@@ -658,7 +668,7 @@ export async function markTrades(trades: Trade[], session: number | null, io: Tr
             // A line with a listing to mark is logged with that marking pending: a Sold click
             // meanwhile asks nothing (unmarkedFor leaves it out), and settings saved before the
             // answer (a quit) hold it, told at the next start as unclear (pendingAtStart).
-            const from = s.order ? (io.orders().find((o) => o.id === s.order!.id)?.quantity ?? 0) : 0;
+            const from = s.order ? measured(io.orders(), s.order.id) : 0;
             const sale = tradeLineSale({ at, name: s.name, rank: s.rank, subtype: s.subtype, variant: s.variant, left: placed.left, platinumEach: s.platinumEach, key, order: s.order, marked: 0, now: io.now(), ...(s.order && !leave.has(key) ? { pending: true, unclear: { from, at: io.now() } } : {}) });
             // Whole platinum each, adding up to the line's share (linePriced): the first carries the marking.
             const priced = linePriced(sale, s.extra);
@@ -692,7 +702,7 @@ export async function markTrades(trades: Trade[], session: number | null, io: Tr
         // Why it wasn't marked, as the store said it; none, or a throw: not known.
         let why: string | null = null;
         let threw = false;
-        const from = order ? (io.orders().find((o) => o.id === order.id)?.quantity ?? 0) : 0;
+        const from = order ? measured(io.orders(), order.id) : 0;
         const sentAt = io.now();
         try {
           marked = order ? await io.sold(order, left, (r) => (why = r)) : null;

@@ -42,6 +42,8 @@ export interface MyOrder {
   /** An Ayatan sculpture's stars put in (absent on anything else). */
   amberStars?: number | null;
   cyanStars?: number | null;
+  /** A press's lower number for it is on its way to warframe.market, or got no clear answer and no read came since: `quantity` may not be what it has (marketStore › setShown). */
+  lowering?: true;
 }
 
 export interface BookUser {

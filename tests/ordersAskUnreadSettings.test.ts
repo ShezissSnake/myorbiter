@@ -41,7 +41,7 @@ const harness = `<script module lang="ts">
   import { settingsNotRead } from "${src("backend")}";
   import { unreadListingWords } from "${src("core/bulk")}";
   import { shownLines, type ShownAgain } from "${src("core/hideUnder")}";
-  import { KEEP_UNCHECKED_WARNING, keepUnchecked, offersMore, raiseLine } from "${src("core/listGuard")}";
+  import { KEEP_UNCHECKED_WARNING, keepUnchecked, listingTag, offersMore, raiseLine } from "${src("core/listGuard")}";
   import { rowChange, typedQuantity, wholeIn, MAX_PLAT, MAX_QTY } from "${src("core/amounts")}";
   import { mkt } from "${src("marketStore.svelte")}";
   import { Job, JobError } from "${src("job.svelte")}";
@@ -55,7 +55,7 @@ const harness = `<script module lang="ts">
   const soldWaits = { pending: {} as Record<string, number> };
   const plural = (n: number, one: string) => n + " " + one;
   const showJob = new Job();
-  const tagOf = (o: { id: string }) => o.id;
+${piece("  const tagOf = ", "  function setHidePrice(")}
   const underBack = { back: [] };
   const orders = $derived(mkt.orders);
   const hiddenOrders = $derived(orders.filter((o) => !o.visible));
@@ -195,8 +195,17 @@ test("a typed price, the row's switch and Make hidden listings visible ask at ea
     await press("Show all");
     await press("Show it anyway");
     assert.deepEqual(writes, ["show a"]);
-    assert.match(textOf(target), /None to show 0 listings shown again\.\ng: it's no longer listed \(already sold or removed\)\./);
+    assert.match(textOf(target), /None to show 0 listings shown again\.\nExample Alpha R0: it's no longer listed \(already sold or removed\)\./);
     assert.doesNotMatch(textOf(target), /still hidden|stays hidden/);
+
+    // Two refinements of one relic, both held back: each line says which.
+    mkt.items = [...mkt.items, { id: "l1", slug: "lith_l1_relic", gameRef: null, name: "Lith L1 Relic", maxRank: null, subtypes: ["intact", "radiant"], tags: ["relic"] } as MarketItem];
+    mine = ["intact", "radiant"].map((subtype) => ({ id: subtype, itemId: "l1", type: "sell", platinum: 25, quantity: 6, rank: null, subtype, visible: false, updatedAt: null }));
+    mkt.orders = mine.map((o) => ({ ...o }));
+    flush();
+    await press("Show all");
+    await press("Show them anyway");
+    assert.match(textOf(target), /2 still hidden 0 listings shown again\.\nLith L1 Relic \(intact\) stays hidden: .*\nLith L1 Relic \(radiant\) stays hidden: /);
   } finally {
     unmount(app);
     target.remove();
