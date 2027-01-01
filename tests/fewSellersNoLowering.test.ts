@@ -26,10 +26,11 @@ const away = (platinum: number, status: string): BookOrder => ({ ...seller(plati
 /** Repricing's rule for a listing with no daily price: only the 1p minimum under it. */
 const unpriced: FloorRule = { floor: null, minShare: 0, reference: null, min: 1, drift: true };
 
-/** Prices checked, then Reprice pressed, as on Orders. */
+/** Prices checked, then Reprice pressed, as on Orders. The log is left with what Reprice says: the check says much the same. */
 async function byHand(s = settings({}), m: Model = noPrices) {
   mkt.books = {};
   await mkt.reprice(m, s, false);
+  mkt.log = [];
   return mkt.reprice(m, s, true);
 }
 
