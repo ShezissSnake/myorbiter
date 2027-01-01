@@ -150,7 +150,7 @@ test("Mark sales sold from the game: its words say to check first when the ranks
 function lines(list: R.RivenSold[], mine: MyAuction[]) {
   rivens.mine = mine;
   const { body } = render(RivenSoldBand, { props: { list } });
-  return [...body.matchAll(/<li[^>]*>([\s\S]*?)<\/li>/g)].map((m) => m[1].replace(/<!--.*?-->/g, "").replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").replace(/ ([.,:)])/g, "$1"));
+  return [...body.matchAll(/<li[^>]*>([\s\S]*?)<\/li>/g)].map((m) => m[1].split(/<[^>]*>/).join(" ").replace(/\s+/g, " ").replace(/ ([.,:)])/g, "$1"));
 }
 const MORE = "the trade held more than one riven";
 const SETTLED = /counts this sale as settled/;
