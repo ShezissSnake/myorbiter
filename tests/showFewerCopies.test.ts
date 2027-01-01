@@ -82,6 +82,7 @@ beforeEach(() => {
   mkt.log = [];
   mkt.op = null;
   mkt.pass = null;
+  mkt.selling.clear();
   (mkt as unknown as { underLeft: unknown[] }).underLeft = [];
 });
 
@@ -179,6 +180,87 @@ for (const [name, press] of presses) {
     assert.deepEqual(on("a"), [true, 29, 5]);
   });
 
+  test(`${name}: with the listings unread just before, one its lower number wouldn't show is told the reason that holds it back`, async () => {
+    // Six barrels can go, but at 5p their ducats are worth more: reading the listings wouldn't help.
+    hidden(listing("p", 9, { itemId: "barrel", rank: null }));
+    site.unread = true;
+    const r = await press();
+    assert.deepEqual(site.sent, []);
+    assert.match(r.stayed[0]?.why ?? "", /^At 5p it's worth less than its ducats/);
+    assert.doesNotMatch(r.stayed[0].why, /can be shown/);
+  });
+
+  /** The press, with 5 saved on the row while the press's first read of the listings is on its way. `arrives`, `answers`: waited for before warframe.market has the save, and before it answers it. */
+  async function savedMeanwhile({ arrives, answers }: { arrives?: Promise<void>; answers?: Promise<void> }) {
+    hidden(listing("a", 40));
+    const [read, send] = [market.myOrders, market.update];
+    let reads = 0;
+    let saved: Promise<boolean> | undefined;
+    market.update = (async (...a: Parameters<typeof send>) => {
+      const save = !("visible" in a[1]);
+      if (save) await arrives;
+      await send(...a);
+      if (save) await answers;
+    }) as never;
+    market.myOrders = async () => {
+      const before = await read();
+      if (++reads === 1) {
+        saved = mkt.update(mkt.orders[0], { quantity: 5 });
+        await new Promise((r) => setTimeout(r, 5));
+      }
+      return before;
+    };
+    return { r: await press(), saved: saved! };
+  }
+
+  test(`${name}: a lower number saved on its row while the listings are read is never raised`, async () => {
+    const { saved } = await savedMeanwhile({ answers: new Promise((r) => setTimeout(r, 40)) });
+    assert.equal(await saved, true);
+    assert.deepEqual(site.sent[0], ["a", { quantity: 5 }]);
+    assert.ok(!site.sent.slice(1).some(([, c]) => "quantity" in (c as object)), JSON.stringify(site.sent));
+    assert.equal(on("a")[1], 5);
+  });
+
+  test(`${name}: nor while that save is still on its way: nothing is sent over it, and the line says so`, async () => {
+    let go = () => {};
+    const out = new Promise<void>((r) => (go = r));
+    const { r, saved } = await savedMeanwhile({ arrives: out });
+    const before = [...site.sent];
+    go();
+    assert.equal(await saved, true);
+    assert.deepEqual(before, []);
+    assert.match(r.stayed[0]?.why ?? "", /^Only 29 can go .*A change from its row isn't settled yet, so no lower number was sent: try again in a minute$/);
+    assert.deepEqual(on("a"), [false, 5, 5]);
+  });
+
+  test(`${name}: a listing with a Sold not through yet isn't lowered under it, and the line says so`, async () => {
+    hidden(listing("a", 40));
+    mkt.selling.add("a");
+    const r = await press();
+    assert.deepEqual(site.sent, []);
+    assert.match(r.stayed[0]?.why ?? "", /^Only 29 can go .*It can be shown with those once the Sold on it is through or undone$/);
+    mkt.selling.delete("a");
+    await press();
+    assert.deepEqual(on("a"), [true, 29, 5]);
+  });
+
+  test(`${name}: a Sold not through yet on a listing whose copies can all go doesn't hold it back`, async () => {
+    hidden(listing("a", 12));
+    mkt.selling.add("a");
+    await press();
+    assert.deepEqual(site.sent, [["a", { visible: true }]]);
+  });
+
+  test(`${name}: a listing gone by the read just before is told as gone, not as still hidden`, async () => {
+    hidden(listing("a", 40));
+    site.orders = [];
+    const r = await press();
+    assert.deepEqual(site.sent, []);
+    assert.deepEqual(r.stayed, []);
+    const said = shownLines(r, () => "Example Arcane R0") + ((r as { left?: { why: string }[] }).left ?? []).map((l) => `\n${l.why}`).join("");
+    assert.match(said, /^0 listings shown again\.\n(Example Arcane R0: it's no longer listed \(already sold or removed\)\.|sold out or removed)$/);
+  });
+
   test(`${name}: every other refusal stays, with fewer copies too`, async () => {
     const refused = async (why: RegExp, o = listing("a", 40)) => {
       hidden(o);
@@ -232,4 +314,5 @@ test("the lines under the button: one for each listing shown with fewer copies o
   const r = { shown: [listing("x", 1), listing("y", 29)], lowered: [{ o: listing("y", 29), from: 40 }, { o: listing("z", 1), from: 2 }], stayed: [{ o: listing("w", 3), why: "Every copy is kept" }] };
   assert.equal(shownLines(r, name), ["2 listings shown again.", "Example y: shown with 29 copies, it was 40.", "Example z: shown with 1 copy, it was 2.", "Example w stays hidden: Every copy is kept."].join("\n"));
   assert.equal(shownLines({ shown: [listing("x", 1)], lowered: [], stayed: [] }, name), "1 listing shown again.");
+  assert.equal(shownLines({ shown: [], lowered: [], stayed: [], gone: [listing("g", 2)] }, name), "0 listings shown again.\nExample g: it's no longer listed (already sold or removed).");
 });

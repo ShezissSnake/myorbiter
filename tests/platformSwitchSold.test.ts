@@ -7,14 +7,17 @@
 // of a listing the platform named doesn't have. Nothing reaches the network.
 // The same part, while an update downloads: a Sold that fails then is kept for the next start until
 // its row moves on from it.
+// The same part, with a press that shows hidden listings taking copies off the listing (the store's
+// own showHidden and showHiddenUnder): those copies are never counted as sold.
 import "./support/dom";
 import { flush } from "./support/runes";
 import { registerHooks } from "node:module";
 import { test, beforeEach, afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { beforeUpdating, leaving, market, defaultMarketSettings, stayed, type MarketSettings, type Platform, type Sale } from "../src/lib/backend";
+import { beforeUpdating, leaving, market, defaultAdvice, defaultMarketSettings, stayed, type MarketSettings, type Platform, type Sale } from "../src/lib/backend";
 import type { MyOrder } from "../src/lib/core/market";
+import { buildModel } from "../src/lib/core/model";
 import { soldDoubtWords } from "../src/lib/core/soldMarks";
 import { soldToTell } from "../src/lib/core/soldOut";
 import { markTrades, salesFromTrade } from "../src/lib/core/trades";
@@ -1246,3 +1249,140 @@ test("no trade read: the set's Sold is logged as it was sent", async () => {
   await eventually(() => !mkt.orders.length && orders.settings.sales.length === 1, "the Sold through");
   assert.deepEqual(logged(), [[SET, 1, 45]]);
 });
+
+// ---- copies a press that shows hidden listings takes off (marketStore.svelte.ts › setShown)
+
+const ARC = "/Example/Arcane";
+/** Listing p1: 40 unranked Example Arcanes at 5p, hidden under 50p, with 29 that can go. `change`: waited for before warframe.market answers the press. */
+function tooMany(change: () => Promise<void> = async () => {}) {
+  const arcane: MyOrder = { ...listing("p1", "arc", 5, 40), rank: 0, visible: false };
+  site.listings.pc = [arcane];
+  mkt.orders = [{ ...arcane }];
+  mkt.items = [{ id: "arc", slug: "example_arcane", gameRef: ARC, name: "Example Arcane", maxRank: 5, subtypes: null, tags: ["arcane_enhancement", "rare"] }];
+  const inv = (item_id: string, category: string, quantity: number, rank: number | null = null) => ({ item_id, name: "Example Arcane", category, quantity, mastered: category === "weapon", image_name: null, rank, max_rank: rank });
+  mkt.model = buildModel({
+    observed_at: Math.floor(Date.now() / 1000) - 60,
+    inventory: [inv(ARC, "arcane", 29), inv(`${ARC}#5`, "arcane", 1, 5), inv("/Example/Rifle", "weapon", 1)],
+    catalog: [
+      { uniqueName: ARC, name: "Example Arcane", category: "Arcanes", maxRank: 5, tradable: true, rarity: "Rare" },
+      { uniqueName: "/Example/Rifle", name: "Example Rifle", category: "Primary", masterable: true },
+    ],
+    relics: [],
+    prices: { prices: { "Example Arcane": 5 }, max_rank_prices: { "Example Arcane": 200 }, trade_rate: {} },
+  } as never);
+  mkt.advice = defaultAdvice();
+  orders.settings.minPrice = 1;
+  orders.settings.minByCategory = {};
+  mkt.rules = orders.settings;
+  orders.settings.hideUnder.hidden = [{ id: "p1", whose: mkt.whose!, platinum: 5, quantity: 40, under: 50, at: Date.now() }];
+  market.update = (async (id: string, c: Partial<MyOrder>) => {
+    await change();
+    site.sent.push(`show ${id} ${c.quantity}`);
+    site.listings.pc = site.listings.pc!.map((o) => (o.id === id ? { ...o, ...c } : o));
+  }) as never;
+}
+const upNow = () => site.listings.pc!.map((o) => [o.visible, o.quantity]);
+
+for (const [name, press] of [
+  ["Show the listings hidden under a price", () => mkt.showHiddenUnder()],
+  ["Make hidden listings visible", () => mkt.showHidden(mkt.orders.filter((o) => !o.visible))],
+] as [string, () => Promise<unknown>][]) {
+  test(`${name}, pressed in a Sold's Undo wait: the listing isn't lowered under it, and the Sold goes and is logged`, async () => {
+    tooMany();
+    orders.recordSale(mkt.orders[0], 3);
+    await press();
+    assert.deepEqual(site.sent, []);
+    waitUp();
+    await eventually(() => state("p1") === "done", "the Sold through");
+    assert.deepEqual(site.sent, ["pc close p1 3"]);
+    assert.deepEqual(orders.settings.sales.map((s) => s.quantity), [3]);
+  });
+
+  for (const fail of ["", SERVER_ERROR]) test(`${name}, a Sold clicked while its change is on its way: the copies it took off aren't counted as sold${fail ? ", nor after an unclear answer" : ""}`, async () => {
+    const answer = held();
+    const asked = held();
+    tooMany(() => (asked.go(), answer.p));
+    const pressed = press();
+    await asked.p;
+    orders.recordSale(mkt.orders[0], 3);
+    answer.go();
+    await pressed;
+    assert.deepEqual(upNow(), [[true, 29]]);
+    if (fail) {
+      // Not marked, though the answer doesn't say so.
+      market.close = (async (id: string, n: number) => {
+        site.sent.push(`pc close ${id} ${n}`);
+        throw new Error(SERVER_ERROR);
+      }) as never;
+    }
+    waitUp();
+    await eventually(() => site.sent.length === 2, "the Sold sent");
+    assert.deepEqual(site.sent, ["show p1 29", "pc close p1 3"]);
+    if (fail) {
+      await eventually(() => state("p1") === "failed", "the Sold's answer unclear");
+      await mkt.refresh();
+      await eventually(() => orders.rowWork.doubt.p1?.stage === "listed", "still listed, as the read shows");
+      assert.equal(orders.rowWork.doubt.p1.count, 3);
+      return;
+    }
+    await eventually(() => state("p1") === "done", "the Sold through");
+    assert.deepEqual(orders.settings.sales.map((s) => s.quantity), [3]);
+    assert.deepEqual(upNow(), [[true, 26]]);
+  });
+
+  test(`${name}, a Sold sent before the press's change is answered, its own answer unclear: the copies taken off don't read as that Sold gone`, async () => {
+    const answer = held();
+    const asked = held();
+    tooMany(() => (asked.go(), answer.p));
+    market.close = (async (id: string, n: number) => {
+      site.sent.push(`pc close ${id} ${n}`);
+      throw new Error(SERVER_ERROR);
+    }) as never;
+    const pressed = press();
+    await asked.p;
+    orders.recordSale(mkt.orders[0], 3);
+    waitUp();
+    await eventually(() => state("p1") === "failed", "the Sold's answer unclear");
+    answer.go();
+    await pressed;
+    await eventually(() => orders.rowWork.doubt.p1?.stage !== "checking", "the read after it in");
+    assert.deepEqual([orders.rowWork.doubt.p1.stage, orders.rowWork.doubt.p1.count], ["listed", 3]);
+  });
+
+  test(`${name}, pressed while a Try again is on its way: the listing isn't lowered under it`, async () => {
+    tooMany();
+    site.fail = [REFUSED];
+    orders.recordSale(mkt.orders[0], 3);
+    waitUp();
+    await eventually(() => state("p1") === "failed", "the Sold refused");
+    const answer = held();
+    market.close = (async (id: string, n: number) => {
+      site.sent.push(`pc close ${id} ${n}`);
+      await answer.p;
+      throw new Error(REFUSED);
+    }) as never;
+    orders.rowWork.retryOf.p1();
+    await eventually(() => site.sent.length === 2, "Try again sent");
+    await press();
+    const sent = [...site.sent];
+    answer.go();
+    await eventually(() => state("p1") === "failed", "Try again refused");
+    assert.deepEqual(sent, ["pc close p1 3", "pc close p1 3"]);
+    assert.deepEqual(upNow(), [[false, 40]]);
+  });
+
+  test(`${name}, pressed after a Sold was refused: Try again still sends the copies clicked`, async () => {
+    tooMany();
+    site.fail = [REFUSED];
+    orders.recordSale(mkt.orders[0], 3);
+    waitUp();
+    await eventually(() => state("p1") === "failed", "the Sold refused");
+    await press();
+    assert.deepEqual(upNow(), [[true, 29]]);
+    orders.rowWork.retryOf.p1();
+    await eventually(() => state("p1") === "done", "Try again through");
+    assert.deepEqual(site.sent, ["pc close p1 3", "show p1 29", "pc close p1 3"]);
+    assert.deepEqual(orders.settings.sales.map((s) => s.quantity), [3]);
+    assert.deepEqual(upNow(), [[true, 26]]);
+  });
+}

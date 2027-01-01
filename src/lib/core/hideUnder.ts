@@ -10,6 +10,7 @@
 
 import { MAX_PLAT, wholeIn } from "./amounts";
 import type { MyOrder } from "./market";
+import { NO_LONGER_LISTED } from "./soldOut";
 
 /** A listing the press hid: which account and platform it is of, as it was when hidden, and the figure it was under. */
 export interface HiddenUnder {
@@ -138,20 +139,26 @@ export function leftWords(left: readonly LeftUnder[]): string {
   return [...named, ...counted].join("; ");
 }
 
-/** What a press that shows hidden listings did: those shown, which of them with fewer copies (`from`: before), and those still hidden, with why. */
+/**
+ * What a press that shows hidden listings did: those shown, which of them with fewer copies
+ * (`from`: before), those still hidden, with why, and those sold out or removed by their turn
+ * (`gone`; Hide under a price tells them with the others that left its memory).
+ */
 export interface ShownAgain {
   shown: MyOrder[];
   lowered: { o: MyOrder; from: number }[];
   stayed: { o: MyOrder; why: string }[];
+  gone?: MyOrder[];
 }
 
-/** The words for it, a line for each listing shown with fewer copies or still hidden. */
+/** The words for it, a line for each listing shown with fewer copies, still hidden or gone. */
 export function shownLines(r: ShownAgain, name: (o: MyOrder) => string): string {
   const n = r.shown.length;
   return [
     `${n} listing${n === 1 ? "" : "s"} shown again.`,
     ...r.lowered.map(({ o, from }) => `${name(o)}: shown with ${o.quantity} ${o.quantity === 1 ? "copy" : "copies"}, it was ${from}.`),
     ...r.stayed.map(({ o, why }) => `${name(o)} stays hidden: ${why}.`),
+    ...(r.gone ?? []).map((o) => `${name(o)}: ${NO_LONGER_LISTED}.`),
   ].join("\n");
 }
 

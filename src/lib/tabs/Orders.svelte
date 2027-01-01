@@ -683,9 +683,10 @@
       j.step(0, list.length);
       const r: ShownAgain = { shown: [], lowered: [], stayed: [] };
       const n = await mkt.showHidden(list, (d, t) => j.step(d, t), goAhead, r);
-      if (r.stayed.length || r.lowered.length) allTold = shownLines(r, tagOf);
-      if (n < list.length) throw new JobError(`${list.length - n} still hidden`, allTold ?? `${plural(list.length - n, "listing")} couldn't be shown; the Activity log below says why`);
-      return `${n} shown`;
+      if (r.stayed.length || r.lowered.length || r.gone?.length) allTold = shownLines(r, tagOf);
+      const still = list.length - n - (r.gone?.length ?? 0);
+      if (still > 0) throw new JobError(`${still} still hidden`, allTold ?? `${plural(still, "listing")} couldn't be shown; the Activity log below says why`);
+      return n ? `${n} shown` : "None to show";
     });
   }
   // Hide under a price (core/hideUnder.ts): one press hides the sell listings buyers can see under
@@ -973,7 +974,9 @@
     clickedAt.set(o.id, Date.now());
     clickedHad.set(o.id, tradesLogged(settings.sales));
     clickedOn.set(o.id, mkt.ordersWhose);
-    soldWaits.hold(o.id, n, o.quantity);
+    // With the copies a press that shows hidden listings took off so far (mkt.loweredBy): one that
+    // takes more off later isn't a fall since the click.
+    soldWaits.hold(o.id, n, o.quantity + mkt.loweredBy(o.id));
   }
   function askWhich(id: string, n: number, q: NonNullable<ReturnType<typeof soldQuestion>>) {
     const u = q.unmarked;
@@ -992,7 +995,7 @@
     const now = Date.now();
     return soldElsewhere(its, settings.sales, had) || soldUnclear(its, settings.sales, had) || (again && soldWaited(its, settings.sales, had, now)) ? soldQuestion(its, settings.sales, settings.trades, now, thatOut) : null;
   };
-  /** `n` sold of listing `id`, which had `from` copies at the click: its wait is up, or MyOrbiter is leaving. */
+  /** `n` sold of listing `id`, which had `from` copies at the click (those a show press took off added: recordSale): its wait is up, or MyOrbiter is leaving. */
   async function commitSale(id: string, n: number, from: number | undefined) {
     const whose = clickedOn.get(id) ?? null;
     const o = mkt.listingsOf(whose).find((x) => x.id === id);
@@ -1004,8 +1007,8 @@
     // then (copiesToSend): copies added to the listing meanwhile don't hide a trade's marking.
     // Nothing left by then sends nothing and says nothing: a listing gone (a trade closed it, or it
     // was removed), or trades that marked as many copies as were clicked, the listing staying.
-    const click = { n, at: from ?? o.quantity, since: clickedAt.get(id) ?? Date.now(), had: clickedHad.get(id) ?? tradesLogged(settings.sales), whose };
-    const left = () => copiesLeftToSend(mkt.listingsOf(whose), id, n, click.at, tradesMarked(settings.sales, id, click.since));
+    const click = { n, at: from ?? o.quantity + mkt.loweredBy(id), since: clickedAt.get(id) ?? Date.now(), had: clickedHad.get(id) ?? tradesLogged(settings.sales), whose };
+    const left = () => copiesLeftToSend(mkt.listingsOf(whose), id, n, click.at - mkt.loweredBy(id), tradesMarked(settings.sales, id, click.since));
     const send = left();
     if (send < 1) return;
     // A trade read in the wait marked the listing of this one's set or its part, or its marking of this
@@ -1134,7 +1137,7 @@
       unclear: (why: string) => soldFailure(why) === "unclear",
       // The account and platform the Sold went out on: the store may have none, or another, by the time it failed.
       read: () => nextRead(last?.whose ?? mkt.whose),
-      verdict: () => (last ? soldChecked({ orders: mkt.orders, sales: settings.sales, id: o.id, n: click.n, quantityAtClick: click.at, clickAt: click.since, sent: last.count, quantityAtSend: last.quantity, sentAt: last.at }) : { kind: "none" as const }),
+      verdict: () => (last ? soldChecked({ orders: mkt.orders, sales: settings.sales, id: o.id, n: click.n, quantityAtClick: click.at - mkt.loweredBy(o.id), clickAt: click.since, sent: last.count, quantityAtSend: last.quantity - mkt.loweredBy(o.id), sentAt: last.at }) : { kind: "none" as const }),
       // "Log n sold": the sale as a Sold logs it, at the price it was sent with; nothing is sent.
       log: (k: number) => {
         const l = last?.listing ?? o;
@@ -1161,7 +1164,7 @@
       keptPlans.set(o.id, plans.get(o.id));
       let why = "";
       settled();
-      const sale = await soldOut(o, count, click.whose, (r) => (why = r), false, recount, (m, l) => (last = l ? { count: Math.max(1, Math.min(m, l.quantity)), quantity: l.quantity, listing: l, at: Date.now(), whose: click.whose } : null));
+      const sale = await soldOut(o, count, click.whose, (r) => (why = r), false, recount, (m, l) => (last = l ? { count: Math.max(1, Math.min(m, l.quantity)), quantity: l.quantity + mkt.loweredBy(l.id), listing: l, at: Date.now(), whose: click.whose } : null));
       // Nothing left to send once the record was saved (a trade from the game marked every copy, or
       // as many as were clicked, and logged its sale; or the listing is gone): the row goes back,
       // and nothing is told.

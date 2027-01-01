@@ -1,6 +1,7 @@
 // A listing's own Save and Shown on Orders, their Try again, and Make hidden listings visible, at a
 // start whose saved settings couldn't be read (a damaged file moved aside): each press asks first,
-// a Try again after a failed send included, and only the answer sends.
+// a Try again after a failed send included, and only the answer sends. And what Make hidden
+// listings visible says of a listing gone by its turn.
 //
 // The parts of Orders.svelte behind them are taken from the page's own source and mounted in a small
 // component, on the stand-in DOM of support/dom.ts. The store is the real one; every warframe.market
@@ -68,6 +69,7 @@ ${piece("  let askShow = $state<", "  // Hide under a price (core/hideUnder.ts)"
 </script>
 ${piece("  {#snippet showQuestion(", "  {#snippet rowStatus(")}
 <button type="button" onclick={() => showAll()}>Show all</button>
+<p>{showJob.short ?? showJob.note} {allTold}</p>
 {#if askShow === "all" && held}{@render showQuestion(held, hiddenOrders.length, !!mkt.op, () => showAll(true), "button.showall")}{/if}
 {#each orders as o (o.id)}
   <button type="button" onclick={() => { edit(o, "platinum", "20"); void save(o); }}>Type 20</button>
@@ -184,6 +186,17 @@ test("a typed price, the row's switch and Make hidden listings visible ask at ea
     assert.deepEqual(writes, ["show a"]);
     assert.equal(mkt.orders[0].visible, true);
     assert.equal(button("Show it anyway"), undefined, "the question goes with the last hidden listing");
+
+    // One with more copies than can go, sold out or removed on the website by the read before it is
+    // shown with fewer: gone, so not counted as still hidden.
+    mine = [];
+    mkt.orders = [{ id: "g", itemId: "alpha", type: "sell", platinum: 25, quantity: 9, rank: 0, subtype: null, visible: false, updatedAt: null }];
+    flush();
+    await press("Show all");
+    await press("Show it anyway");
+    assert.deepEqual(writes, ["show a"]);
+    assert.match(textOf(target), /None to show 0 listings shown again\.\ng: it's no longer listed \(already sold or removed\)\./);
+    assert.doesNotMatch(textOf(target), /still hidden|stays hidden/);
   } finally {
     unmount(app);
     target.remove();
