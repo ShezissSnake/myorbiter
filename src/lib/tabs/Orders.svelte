@@ -369,13 +369,15 @@
    */
   const unchecked = $derived(keepUnchecked(model, mkt.fullMode));
   let askUnchecked = $state<{ id: string; show: boolean; line: string } | null>(null);
+  /** A saved Mastery Rank under what the listing's trade needs, which may be an old one: said too, as the form does. */
+  function oldRankLine(o: MyOrder, change: { quantity?: number; visible?: boolean }): string | null {
+    const it = mkt.item(o.itemId);
+    return it && offersMore(o, change) ? mkt.rankWarning(model, it) : null;
+  }
   /** The warning to answer before a change is sent, or null when it can go at once. */
   function askLine(o: MyOrder, change: { quantity?: number; platinum?: number; visible?: boolean }): string | null {
     const notRead = settingsNotRead();
-    const it = mkt.item(o.itemId);
-    // A saved Mastery Rank under what its trade needs, which may be an old one: said too, as the form does.
-    const oldRank = it && offersMore(o, change) ? mkt.rankWarning(model, it) : null;
-    const keep = [keepLine(o, change), oldRank].filter(Boolean).join(" ") || null;
+    const keep = [keepLine(o, change), oldRankLine(o, change)].filter(Boolean).join(" ") || null;
     if (!notRead || (change.platinum == null && !offersMore(o, change))) return keep;
     return keep ? `${unreadListingWords(notRead)} ${keep}` : unreadListingWords(notRead);
   }
@@ -391,6 +393,18 @@
   }
   /** What an "anyway" is given for: the copies and the price the listing would have. */
   const offerOf = (o: MyOrder, change: { quantity?: number; platinum?: number } = {}) => `${change.quantity ?? o.quantity} at ${change.platinum ?? o.platinum}p`;
+  /** An "anyway": what it was given for, and the question it answered. */
+  const answerTo = (o: MyOrder, change?: { quantity?: number; platinum?: number }) => ({ offer: offerOf(o, change), line: askUnchecked?.id === o.id ? askUnchecked.line : "" });
+  /**
+   * Whether an "anyway" still answers for a change about to go: the same copies and price, and no
+   * warning about the Mastery Rank that its question didn't have. The inventory read can pass 3 hours
+   * while the question stands, and its rank then stops refusing: that is said first.
+   */
+  function covers(yes: ReturnType<typeof answerTo> | null, o: MyOrder, change: { quantity?: number; platinum?: number; visible?: boolean }): boolean {
+    if (yes?.offer !== offerOf(o, change)) return false;
+    const oldRank = oldRankLine(o, change);
+    return !oldRank || yes.line.includes(oldRank);
+  }
   function keepLine(o: MyOrder, change: { quantity?: number; visible?: boolean }): string | null {
     if (!offersMore(o, change)) return null;
     if (unchecked) return KEEP_UNCHECKED_WARNING;
@@ -407,9 +421,9 @@
       askUnchecked = { id: o.id, show: false, line };
       return;
     }
-    if (askUnchecked?.id === o.id) askUnchecked = null;
     // Refused (or warframe.market turned MyOrbiter away): what you typed stays, to save again.
-    let answer = sure ? offerOf(o, change) : null;
+    let answer = sure ? answerTo(o, change) : null;
+    if (askUnchecked?.id === o.id) askUnchecked = null;
     // A number let go before this press isn't part of it: the box shows the listing's own.
     if (edits[o.id] && typedQuantity(edits[o.id], o.quantity) == null) edits[o.id] = { platinum: edits[o.id].platinum };
     const words = { working: "Saving…", done: "Saved", fail: "Couldn't save" };
@@ -438,7 +452,7 @@
       words.done = missed ? "Price saved" : "Saved";
       const over = overHeld(now);
       if (over) throw new Error(over);
-      const goAhead = yes === offerOf(now, change);
+      const goAhead = covers(yes, now, change);
       if (!goAhead && askAgain(now, change, false)) return null;
       if (!(await mkt.update(now, change, goAhead))) return false;
       revert(o);
@@ -510,10 +524,10 @@
       askUnchecked = { id: o.id, show: true, line };
       return;
     }
+    let answer = sure ? answerTo(o) : null;
     if (askUnchecked?.id === o.id) askUnchecked = null;
-    let answer = sure ? offerOf(o) : null;
     void rowAct(o.id, { working: v ? "Showing…" : "Hiding…", done: v ? "Shown" : "Hidden", fail: v ? "Couldn't show it" : "Couldn't hide it" }, async () => {
-      // The answer counts once, and only for the copies and the price it was given for (as Save).
+      // The answer counts once, and only for what it was given for (as Save).
       const yes = answer;
       answer = null;
       // As it is now, read again first when the last change may have gone through (as Save).
@@ -521,7 +535,7 @@
       if (!read) return false;
       const { now, lost } = read;
       if (!now || now.visible === v) return now && lost ? undefined : null;
-      const goAhead = yes === offerOf(now);
+      const goAhead = covers(yes, now, { visible: v });
       if (!goAhead && askAgain(now, { visible: v }, true)) return null;
       shownNow[o.id] = v;
       let ok = false;

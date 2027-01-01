@@ -736,3 +736,69 @@ rowTest("asked before the first inventory read, the row is still read out by tha
   await r.press("Show");
   assert.equal(r.asked().group, KEEP_UNCHECKED_WARNING);
 });
+
+// The inventory read passes 3 hours while the row's question about the unread settings stands: the
+// rank refused until then, so the question said nothing of it.
+/** Runs `f` with a clock it can move on by some minutes. */
+async function onClock(f: (later: (minutes: number) => void) => Promise<void>) {
+  const real = Date.now;
+  try {
+    await f((minutes) => (Date.now = () => real() + minutes * 60_000));
+  } finally {
+    Date.now = real;
+  }
+}
+const ALMOST_OLD = { whole: false, minutes: 2 * 60 + 58 };
+
+for (const [what, visible, ask, answer, sent] of [
+  ["shown again", false, ["Show"], "Show it anyway", { visible: true }],
+  ["raised", true, ["Type 3", "Save"], "Save 3 at 25p anyway", { quantity: 3 }],
+] as const)
+  rowTest(`the read passes 3 hours with the question open, ${what}: the answer sends nothing and the rank is said, the next one sends`, [2, { ...ALMOST_OLD, visible }], (r) =>
+    underRank(r, "pc", () =>
+      onClock(async (later) => {
+        for (const b of ask) await r.press(b);
+        assert.match(r.text(), /couldn't read your saved settings/);
+        assert.doesNotMatch(r.text(), /Mastery Rank/, "the read still counts");
+        later(5);
+        await r.press(answer);
+        assert.deepEqual(r.site.sent, [], "nothing goes before the rank was on screen");
+        assert.match(r.text(), OLD_RANK);
+        assert.match(r.text(), /couldn't read your saved settings/);
+        await r.press(answer);
+        assert.deepEqual(r.site.sent, [sent]);
+        assert.match(r.text(), visible ? /done: Saved/ : /done: Shown/);
+      }),
+    ),
+  );
+
+rowTest("the read passes 3 hours while the listing is read again after the answer: asked again too", [2, { ...ALMOST_OLD, visible: false }], (r) =>
+  underRank(r, "pc", () =>
+    onClock(async (later) => {
+      r.site.update = "never came";
+      await r.press("Type 30p");
+      await r.press("Save");
+      await r.press("Save 30p anyway");
+      r.site.update = "taken";
+      await r.press("Show");
+      r.site.onRead = () => later(5);
+      await r.press("Show it anyway");
+      assert.deepEqual(r.site.sent, [{ platinum: 30 }]);
+      assert.match(r.text(), OLD_RANK);
+      await r.press("Show it anyway");
+      assert.deepEqual(r.site.sent, [{ platinum: 30 }, { visible: true }]);
+    }),
+  ),
+);
+
+rowTest("the read passes 3 hours with a new price's question open: no rank is asked about, and the answer sends", [2, ALMOST_OLD], (r) =>
+  underRank(r, "pc", () =>
+    onClock(async (later) => {
+      await r.press("Type 30p");
+      await r.press("Save");
+      later(5);
+      await r.press("Save 30p anyway");
+      assert.deepEqual(r.site.sent, [{ platinum: 30 }]);
+    }),
+  ),
+);
