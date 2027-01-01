@@ -110,11 +110,11 @@ export interface Riven {
 /**
  * Impact, Puncture and Slash on a riven since Update 45 (9 December 2026: "Riven Mods with IPS
  * bonuses will also receive a x1.5 increase"): one base on all seven kinds in the game's own export
- * of 10 December. Before it was 0.0133 (0.01333 and 0.013333 on some kinds), 0.01 on Arch-guns.
+ * of 10 December. Before it was 0.01333 or 0.013333, 0.0133 on melee and Zaw rivens, 0.01 on Arch-guns.
  */
 const PHYSICAL = new Set(["WeaponImpactDamageMod", "WeaponArmorPiercingDamageMod", "WeaponSlashDamageMod"]);
 const PHYSICAL_BASE = 0.02;
-const physicalBefore = (type: string) => (RIVEN_KIND[type] === "Archgun" ? 0.01 : 0.0133);
+const physicalBefore = (type: string) => ({ Archgun: 0.01, Melee: 0.0133, Zaw: 0.0133 })[RIVEN_KIND[type]] ?? 0.01333;
 /** The three as warframe.market names them. */
 export const PHYSICAL_SLUGS = new Set(["impact_damage", "puncture_damage", "slash_damage"]);
 /** How big a number of the three was before Update 45, against the same roll's now: each older base, as the item data wrote it. */
@@ -611,7 +611,9 @@ export function tagFor(meta: RivenMeta, slug: string, type: string): string | nu
 /**
  * How well a listed riven rolled, from the numbers its seller typed: a grade per stat and overall.
  * Stats that fall outside anything the riven could roll (old listings from before dispositions
- * changed, typos) get "?" and don't count.
+ * changed, typos) get "?" and don't count. Impact, Puncture and Slash typed before Update 45 are
+ * graded in the range they had then: its top is well under the lowest roll since, on every kind, so
+ * a number is in one of the two at most.
  */
 export function gradeAuction(meta: RivenMeta, tables: Map<string, RivenStatDef[]>, weapon: string, a: RivenAuction): { grades: string[]; grade: string; quality: number | null } {
   const type = rivenTypeOf(meta, weapon);
@@ -626,7 +628,8 @@ export function gradeAuction(meta: RivenMeta, tables: Map<string, RivenStatDef[]
     if (!def || !tag || a.rank == null) return "?";
     const unit = meta.attributes.find((m) => m.slug === x.url_name)?.unit;
     const raw = marketDirection(tag, unit === "percent" ? x.value / 100 : unit === "multiply" ? x.value - 1 : x.value);
-    const roll = rollOf(def, raw, x.positive, nb, nc, a.rank);
+    let roll = rollOf(def, raw, x.positive, nb, nc, a.rank);
+    if (type && PHYSICAL.has(tag) && roll < -0.075) roll = rollOf({ ...def, value: physicalBefore(type) }, raw, x.positive, nb, nc, a.rank);
     if (!(roll >= -0.075 && roll <= 1.075)) return "?";
     const q = Math.min(1, Math.max(0, x.positive ? roll : 1 - roll));
     if (x.positive) qs.push(q);

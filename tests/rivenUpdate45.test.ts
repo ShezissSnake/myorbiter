@@ -316,6 +316,50 @@ test("Find a riven grades a listing typed with the game's numbers", () => {
   assert.deepEqual(gradeAuction(meta, old, "soma", l).grades.slice(2), ["B", "B"]);
 });
 
+test("Find a riven grades a listing typed before Update 45 by the older numbers, not with a better roll than it has", () => {
+  const soma = (crit: number, slash: number) => gradeAuction(meta, old, "soma", listing([{ url_name: "critical_chance", value: crit, positive: true }, { url_name: "slash_damage", value: slash, positive: true }]));
+  // The same two rolls, typed before and since: a top Critical Chance and a poor Slash.
+  for (const slash of [129.5, 194.3]) {
+    const g = soma(194.2, slash);
+    assert.deepEqual([...g.grades, g.grade], ["A+", "C−", "B"], `${slash} typed`);
+  }
+  // No such roll, before or since: under the older range, between the two, and over the newer one.
+  for (const slash of [110, 170, 245]) assert.deepEqual(soma(194.2, slash).grades, ["A+", "?"], `${slash} typed`);
+  // The three only: another stat's number two thirds as big is still no roll.
+  assert.equal(soma(129.5, 194.3).grades[0], "?");
+});
+
+test("an older listing is graded as its roll on every kind, as a buff and as a curse, at every rank, also once the item data has caught up", () => {
+  // The demo's list has no kitgun and no zaw: a made-up one of each.
+  const some = meta.weapons.find((w) => w.slug === "lex")!;
+  const all = { ...meta, weapons: [...meta.weapons, { ...some, slug: "example_kitgun", group: "kitgun" }, { ...some, slug: "example_zaw", group: "zaw" }] };
+  const slugs: Record<string, string> = { [RIFLE]: "soma", [MELEE]: "nikana", [ZAW]: "example_zaw", [ARCHGUN]: "cyngas", LotusPistolRandomModRare: "lex", LotusShotgunRandomModRare: "hek", LotusModularPistolRandomModRare: "example_kitgun" };
+  assert.deepEqual(Object.keys(slugs).sort(), Object.keys(RIVEN_KIND).sort());
+  let seen = 0;
+  for (const [type, slug] of Object.entries(slugs))
+    for (const tag of PHYSICAL)
+      for (const curse of [false, true])
+        for (let lvl = 0; lvl <= 8; lvl++)
+          for (const q of [0, 0.08, 0.3, 0.5, 0.7, 0.92, 1]) {
+            const r = raw(type, SOMA, [["WeaponCritChanceMod", 0.93], ["WeaponCritDamageMod", 0.61], ...(curse ? [] : [[tag, q] as Roll])], curse ? [[tag, q]] : [], { lvl });
+            const at = `${RIVEN_KIND[type]} ${tag} ${curse ? "curse" : "buff"}, rank ${lvl}, roll ${q}`;
+            const typedBefore = listing(form(riven(r, asSent)).attributes, lvl);
+            // What the older item data made of it, while that was the game's.
+            const was = gradeAuction(all, asSent, slug, typedBefore);
+            assert.ok(!was.grades.includes("?"), at);
+            for (const tables of [old, caughtUp]) {
+              const g = gradeAuction(all, tables, slug, typedBefore);
+              assert.deepEqual([g.grades, g.grade], [was.grades, was.grade], at);
+              assert.ok(Math.abs(g.quality! - was.quality!) < 0.001, at);
+              // The same riven typed since: the same roll, but for the rounding to a tenth.
+              const since = gradeAuction(all, tables, slug, listing(form(riven(r)).attributes, lvl));
+              assert.ok(!since.grades.includes("?") && Math.abs(since.quality! - g.quality!) < 0.02, at);
+            }
+            seen++;
+          }
+  assert.equal(seen, 7 * 3 * 2 * 9 * 7);
+});
+
 test("the Estimate takes a physical roll for what it is: the price model learned the numbers from before Update 45", () => {
   const any = Array.from({ length: 30 }, (_, i) => ({ price: 40 + i })) as unknown as RivenAuction[];
   const own = (r: Riven, m = prices) => estimateRiven(m, meta, [], r, any)!;
