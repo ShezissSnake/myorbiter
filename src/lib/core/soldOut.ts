@@ -12,7 +12,8 @@
 // A third kind is kept apart (`soldWaiting`): a Sold still inside its Undo wait
 // (soldWait.svelte.ts), written at the click and saved about 50 ms later, gone when it is undone or
 // handed to the send (whose record is saved before the request goes, unless that save fails or
-// runs past its 500 ms cap). A stop with no leaving (a crash, a kill, the machine going down)
+// runs past its 500 ms cap). One whose wait ends in a question (it may be a trade's sale) stays
+// there too, as `asked`, until it is answered. A stop with no leaving (a crash, a kill, the machine going down)
 // leaves it. So does a Sold sent while every later save failed, and the file can't tell the two
 // apart: it is told as maybe sent.
 // The player is told once at the next start, with when the Sold was sent, and nothing is sent
@@ -42,6 +43,8 @@ export interface SoldOut {
   at: number;
   /** "That sale" for a trade from the game: the trade logged the sale already. */
   trade?: true;
+  /** In `soldWaiting`: its wait is over and it wasn't sent, as it asks first whether it is a trade's sale (Orders.svelte › askSold). */
+  asked?: true;
   /** What became of it while MyOrbiter was leaving or updating (soldFailure); none: no answer yet. */
   answer?: SoldFailure;
   /** The reason that came with it, as said. */
@@ -96,7 +99,7 @@ export function soldOutOf(raw: unknown): SoldOut[] {
     const why = typeof x.why === "string" && x.why.trim() ? x.why.slice(0, 300) : undefined;
     // A reason without a known kind says no more than "unclear".
     const answer = FAILURES.includes(x.answer as SoldFailure) ? x.answer : why ? "unclear" : undefined;
-    out.push({ key: x.key.slice(0, 100), id: x.id.slice(0, 100), item: x.item.slice(0, 200), rank, quantity: x.quantity, platinum: x.platinum, at: x.at, ...(x.trade === true ? { trade: true as const } : {}), ...(answer ? { answer } : {}), ...(why ? { why } : {}) });
+    out.push({ key: x.key.slice(0, 100), id: x.id.slice(0, 100), item: x.item.slice(0, 200), rank, quantity: x.quantity, platinum: x.platinum, at: x.at, ...(x.trade === true ? { trade: true as const } : {}), ...(x.asked === true ? { asked: true as const } : {}), ...(answer ? { answer } : {}), ...(why ? { why } : {}) });
     if (out.length >= SOLD_OUT_MAX) break;
   }
   return out;
@@ -167,12 +170,12 @@ interface SoldSaid {
  * A Sold whose last saved record says it was waiting out its Undo. MyOrbiter stopped then without
  * leaving (a crash, a kill, the machine going down), and it wasn't sent; or it was sent and every
  * save since failed, and it may have gone through. The file is the same either way, so both are
- * said, and nothing is sent now.
+ * said, and nothing is sent now. `asked`: the same, its wait over and its question not answered.
  */
 const waitingSaid = (r: SoldOut, now: number): SoldSaid => ({
   failed: false,
   brief: "may not have been sent",
-  how: `The Sold of ${r.quantity} on warframe.market (${r.platinum}p each), clicked ${sentWhen(r.at, now)}, was still inside its Undo when MyOrbiter last saved it. If MyOrbiter closed then, it wasn't sent. If saving your settings failed after that, it may have been sent.`,
+  how: `The Sold of ${r.quantity} on warframe.market (${r.platinum}p each), clicked ${sentWhen(r.at, now)}, ${r.asked ? "wasn't sent when MyOrbiter last saved it: a trade read after the click may be that same sale, and the question about it had no answer yet." : "was still inside its Undo when MyOrbiter last saved it. If MyOrbiter closed then, it wasn't sent."} If saving your settings failed after that, it may have been sent.`,
 });
 
 /**

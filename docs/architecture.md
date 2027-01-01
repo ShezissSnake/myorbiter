@@ -214,7 +214,11 @@ since then: nothing left by then, a listing gone or as many copies marked by a t
 clicked, sends nothing and says nothing, its record taken away and saved at once; Try again counts
 the copies again as it is pressed and sends at once, unless a trade read since the click may be that
 sale, when it sends nothing and asks what a first click asks, `askSince` in `Orders.svelte`; and
-"That sale" sends at once):
+"That sale" sends at once). A Sold whose wait ends in that question is not sent either: it stays in
+`soldWaiting`, as `asked`, until it is answered, put away or its listing is gone (`closeAsk`), so the
+next start tells it. Each listing has its own question (`askSold`), which a Sold on another row leaves
+open. When there is no row to ask under (the platform changed), the Sold is sent, as Try again is.
+As for a Sold still inside its wait,
 a stop that runs no leaving (a crash, a kill, the machine going down) leaves it, and the next start
 tells it, sending nothing: not sent if MyOrbiter closed then, maybe sent if every later save failed,
 which the file can't tell apart (`soldWaitingNotice`). Update and restart makes what waits at the click before the

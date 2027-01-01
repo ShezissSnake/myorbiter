@@ -13,10 +13,10 @@ import { registerHooks } from "node:module";
 import { test, beforeEach, afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { beforeUpdating, leaving, market, defaultMarketSettings, stayed, type MarketSettings, type Platform, type Sale } from "../src/lib/backend";
+import { beforeLeaving, beforeUpdating, leaving, market, defaultMarketSettings, stayed, type MarketSettings, type Platform, type Sale } from "../src/lib/backend";
 import type { MyOrder } from "../src/lib/core/market";
 import { soldDoubtWords } from "../src/lib/core/soldMarks";
-import { soldToTell } from "../src/lib/core/soldOut";
+import { soldOutOf, soldToTell } from "../src/lib/core/soldOut";
 import { markTrades, salesFromTrade } from "../src/lib/core/trades";
 import type { RowWork } from "../src/lib/rowWork.svelte";
 import type { SoldWaits } from "../src/lib/soldWait.svelte";
@@ -27,7 +27,7 @@ globalThis.fetch = (() => {
 }) as never;
 
 const page = readFileSync(new URL("../src/lib/tabs/Orders.svelte", import.meta.url), "utf8");
-const from = page.indexOf("  const soldWaits: SoldWaits = ");
+const from = page.indexOf("  /** `asked`: its wait is over");
 const end = page.indexOf("  /**\n   * Rows gone from your listings");
 assert.ok(from > 0 && end > from, "Orders.svelte has the part that sends a Sold");
 // What the page takes from soldMarks.ts, so the part mounted has it too.
@@ -37,6 +37,9 @@ assert.ok(marksUsed, "Orders.svelte imports from soldMarks.ts");
 const asked = page.indexOf("                {#if ask.unmarked}");
 const askedEnd = page.indexOf("{/if}", page.indexOf("                {:else if ask.marked}", asked));
 assert.ok(asked > 0 && askedEnd > asked, "Orders.svelte has the questions about a trade's sale");
+// Under which row, and which question, as the page has it.
+const askedIf = page.match(/\{#if (askSold[^}]*)\}\n\s*\{@const ask = ([^}]*)\}/);
+assert.ok(askedIf, "Orders.svelte draws the question under its listing's row");
 const src = (p: string) => new URL(`../src/lib/${p}`, import.meta.url).href;
 const HARNESS = new URL("./ordersSold.virtual.svelte", import.meta.url).href;
 const harness = `<script module lang="ts">
@@ -60,7 +63,10 @@ const harness = `<script module lang="ts">
   const plans = new Map<string, any>();
   const keptPlans = new Map<string, any>();
   let selling = $state<{ id: string; n: number } | null>(null);
-  const focusIt = (_: unknown) => {};
+  // As a browser does: a control that is off can't take the focus.
+  const focusIt = (node: any) => {
+    if (!node.disabled) given.focused = node.textContent.trim();
+  };
   const rowWork: RowWork = new RowWork(() => mkt.error ?? "", undefined, (id): boolean => !!soldWaits.pending[id]);
   const rowBusy = rowWork.jobs;
   const rowAct = (id: string, words: RowWords, f: () => Promise<boolean | null | void>) => rowWork.act(id, words, f);
@@ -70,7 +76,7 @@ const harness = `<script module lang="ts">
 ${page.slice(from, end)}
   Object.assign(given, { recordSale, sendTradeSale, soldWaits, rowWork });
 </script>
-{#each mkt.orders as o (o.id)}{#if askSold?.id === o.id}{@const ask = askSold}<div data-ask={o.id}>
+{#each mkt.orders as o (o.id)}{#if ${askedIf[1]}}{@const ask = ${askedIf[2]}}<div data-ask={o.id}>
 ${page.slice(asked, askedEnd)}{/if}
 </div>{/if}{/each}
 `;
@@ -116,6 +122,8 @@ interface Page {
   sendTradeSale(o: MyOrder, count: number): void;
   soldWaits: SoldWaits;
   rowWork: RowWork;
+  /** The button the focus was last put on. */
+  focused?: string;
 }
 let orders: Page;
 let shown: object | null = null;
@@ -169,6 +177,8 @@ async function setUp() {
 }
 function tearDown() {
   stayed();
+  // No wait is left running: its timer would hold the test run.
+  for (const id of Object.keys(orders.soldWaits.pending)) orders.soldWaits.undo(id);
   if (shown) unmount(shown);
   shown = null;
   Object.assign(market, real);
@@ -857,7 +867,10 @@ test("the trade read in the wait closed the Prisma Shade's own listing: the set'
   assert.deepEqual(logged(), [[SHADE, 1, 45]]);
   assert.match(question(), /Your sales log has 1 Prisma Shade from your trade.*Is this another sale\?/);
   assert.equal(orders.soldWaits.pending.p1, undefined, "its wait is over");
-  assert.deepEqual(JSON.parse(JSON.stringify([orders.settings.soldOut, orders.settings.soldWaiting])), [[], []], "nothing left to tell at the next start");
+  assert.equal(told().length, 1, "unanswered, it is told at the next start");
+  answer(/^No, that was the same sale$/);
+  assert.equal(question(), "");
+  assert.deepEqual(told(), [], "answered, nothing is left to tell");
 });
 
 for (const lowered of [true, false])
@@ -879,13 +892,14 @@ for (const lowered of [true, false])
       assert.deepEqual(site.sent, ["pc close p1 1"], "the trade's own marking only");
       assert.deepEqual(logged(), [[SET, 1, 45]]);
       assert.match(question(), /Your trade logged 1, not marked sold.*gave no clear answer.*Yes, that sale: mark 1/);
-      assert.deepEqual(JSON.parse(JSON.stringify([orders.settings.soldOut, orders.settings.soldWaiting])), [[], []], "nothing left to tell at the next start");
+      assert.equal(told().length, 1, "unanswered, it is told at the next start");
       // Yes reads the listing first, and sends only what it still shows.
       orders.sendTradeSale(mkt.orders[0], 1);
       await later(5);
       await mkt.refresh();
       await eventually(() => state("p1") !== "working" && !orders.settings.sales[0].unmarked, "that sale settled");
       assert.equal(site.sent.length, lowered ? 1 : 2);
+      assert.deepEqual(told(), [], "answered, nothing is left to tell");
       assert.deepEqual(logged(), [[SET, 1, 45]]);
       assert.equal((site.listings.pc ?? []).reduce((k, o) => k + o.quantity, 0), listed - 1, "one copy off the listing");
     });
@@ -1246,3 +1260,92 @@ test("no trade read: the set's Sold is logged as it was sent", async () => {
   await eventually(() => !mkt.orders.length && orders.settings.sales.length === 1, "the Sold through");
   assert.deepEqual(logged(), [[SET, 1, 45]]);
 });
+
+// --- a Sold whose wait is over and that asks about a trade's sale instead of going: never lost unseen ---
+
+/** A Sold on the set p1 in its wait, and the Prisma Shade's own listing p2 closed by a trade read meanwhile. */
+async function shadeSoldInTheWait(more: MyOrder[] = []) {
+  await listSet(1, true);
+  site.listings.pc!.push(...more);
+  await mkt.refresh();
+  flush();
+  orders.recordSale(mkt.orders.find((o) => o.id === "p1")!, 1);
+  await readTrade([SHADE]);
+  assert.deepEqual(site.sent.splice(0), ["pc close p2 1"], "the trade's own marking");
+}
+const asks = () => document.body.findAll((e) => e.hasAttribute("data-ask")).map((e) => e.getAttribute("data-ask"));
+
+test("MyOrbiter quits inside the wait of a Sold that then asks: nothing is sent, and the next start says so", async () => {
+  await shadeSoldInTheWait();
+  await beforeLeaving(50, async () => {});
+  assert.deepEqual(site.sent, []);
+  const [body, ...more] = told();
+  assert.deepEqual(more, []);
+  assert.match(body, /^Look at Sales and at the listing before you mark it again\. Sold of 1: may not have been sent\. The Sold of 1 on warframe\.market \(45p each\), clicked at .*, wasn't sent when MyOrbiter last saved it: a trade read after the click may be that same sale, and the question about it had no answer yet\. If saving your settings failed after that, it may have been sent\. This Sold logged no sale itself\. MyOrbiter won't send it again by itself\.$/);
+  // As the settings file has it after the restart.
+  assert.deepEqual(soldToTell([], soldOutOf(JSON.parse(JSON.stringify(orders.settings.soldWaiting)))).map((w) => w.body), [body]);
+});
+
+test("a switch of platform inside the wait of a Sold that would ask: with no row to ask under, it goes, as Try again does", async () => {
+  await shadeSoldInTheWait();
+  await toAndRead("xbox", "x1");
+  waitUp();
+  await eventually(() => state("p1") === "done", "the Sold through");
+  assert.deepEqual(site.sent, ["pc close p1 1"]);
+  assert.deepEqual(told(), []);
+});
+
+test("a Sold clicked on another row leaves the question of a finished wait open, and each listing has its own", async () => {
+  await shadeSoldInTheWait([listing("p3", "set", 50), listing("p4", "laser", 20)]);
+  orders.recordSale(mkt.orders.find((o) => o.id === "p3")!, 1, true);
+  waitUp();
+  flush();
+  assert.deepEqual(asks(), ["p1"]);
+  orders.recordSale(mkt.orders.find((o) => o.id === "p4")!, 1);
+  flush();
+  assert.deepEqual(asks(), ["p1"], "a click on another row");
+  // A second trade in p3's wait, so that its Sold asks too.
+  orders.settings.sales = [{ at: Date.now(), item: SHADE, rank: null, quantity: 1, platinum: 45, trade: "1|200", lowered: { listing: "gone", count: 1, at: Date.now() } }, ...orders.settings.sales];
+  orders.soldWaits.commit("p3");
+  flush();
+  assert.deepEqual(asks(), ["p1", "p3"], "a second wait that ends in a question");
+  assert.equal(told().length, 3, "both, and the Sold still waiting");
+  orders.soldWaits.undo("p4");
+  answer(/^No, that was the same sale$/);
+  assert.deepEqual([asks(), told().length], [["p3"], 1], "the answer on one leaves the other");
+  assert.deepEqual(site.sent, []);
+});
+
+test("the question of a finished wait goes with its listing: once a read has it gone, nothing is left to tell", async () => {
+  await shadeSoldInTheWait();
+  waitUp();
+  await mkt.refresh();
+  flush();
+  assert.deepEqual([asks(), told().length], [["p1"], 1], "still listed: still asked");
+  site.listings.pc = [];
+  await later(2);
+  await mkt.refresh();
+  flush();
+  assert.deepEqual([asks(), told()], [[], []]);
+});
+
+test("Try again that asks about a trade's sale puts the focus on the answer, as a first click does", async () => {
+  await failedThenShadeSold(REFUSED, true, false);
+  orders.recordSale(mkt.orders.find((o) => o.id === "p1")!, 1);
+  flush();
+  assert.equal(orders.focused, "Yes, that sale: mark 1", "a first click");
+  await p1Closed();
+  await later(1);
+  orders.rowWork.retryOf.p1();
+  await rowAsked(THAT);
+  assert.equal(orders.focused, "Yes, that sale: mark 1", "Try again");
+});
+/** The question under p1 closed with Esc on its first answer, and the focus noted gone. */
+async function p1Closed() {
+  const row = document.body.findAll((e) => e.getAttribute("data-ask") === "p1")[0];
+  const [button] = row.findAll((e) => e.tagName.toLowerCase() === "button");
+  button.dispatchEvent({ type: "keydown", key: "Escape", stopPropagation() {} } as never);
+  flush();
+  assert.equal(question(), "");
+  orders.focused = undefined;
+}

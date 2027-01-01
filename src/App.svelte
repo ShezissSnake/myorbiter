@@ -15,7 +15,7 @@
   import { rankRepairable, ranksFilled } from "./lib/core/rankRepair";
   import { runSessions } from "./lib/core/runSession";
   import { WAIT_ASKED } from "./lib/core/marketErrors";
-  import { changedWhy, keepRivenSold, RIVEN_READS, rivenDecided, rivenLeftUp, rivenRecent, rivenVerdict, setRivenSold, unreadVerdict, verdictKept, stillToClose, type HeldRivens, type RivenSold } from "./lib/core/rivenSold";
+  import { changedWhy, givenAlike, keepRivenSold, RIVEN_READS, rivenDecided, rivenLeftUp, rivenRecent, rivenVerdict, setRivenSold, unreadVerdict, verdictKept, stillToClose, type HeldRivens, type RivenSold } from "./lib/core/rivenSold";
   import { RIVEN_LISTS_GAP_MS, RIVEN_LISTS_TRIES, rivenTradeStep } from "./lib/core/rivenLists";
   import { cutChars, discordMessage } from "./lib/core/untrusted";
   import { foundryBuilds } from "./lib/core/foundry";
@@ -44,7 +44,7 @@
   import { drops } from "./lib/drops.svelte";
   import { doubtedKinds, takeRead, type ReadKind } from "./lib/core/readKinds";
   import { heldFor, keepMedian, overListed } from "./lib/core/market";
-  import { holdWords, usedOf } from "./lib/core/usedCopy";
+  import { shortWords } from "./lib/core/usedCopy";
   import type { Bundle, Live, MissionState } from "./lib/core/types";
   import { keepModelLive } from "./lib/core/modelLive";
   import {
@@ -1505,7 +1505,7 @@
       if (!settings.notify.market) return;
       const lines = fresh.map((o) => {
         const it = mkt.item(o.itemId)!;
-        return `${it.name}: listed ${o.quantity}, ${holdWords(usedOf(m, it), heldFor(m, it, o))}`;
+        return `${it.name}: listed ${o.quantity}, ${shortWords(m, it, heldFor(m, it, o)).holds}`;
       });
       tell("market", "Listed more than you can deliver", lines.join("\n"));
     });
@@ -2056,7 +2056,7 @@
           if (!item.riven || rivenDecided(settings.market.rivenSold, key, item)) continue;
           // A close only on a read made for it just now; by an older list it is told instead.
           const v = unreadVerdict(rivenVerdict({ trade: t, item, autoTrades: settings.market.autoTrades, linked: mkt.linked, recent, auctions, meta, held }), fresh != null);
-          const base = { trade: key, riven: item.name, rank: item.rank, at: t.at ? t.at * 1000 : Date.now(), partner: t.partner };
+          const base = { trade: key, riven: item.name, rank: item.rank, at: t.at ? t.at * 1000 : Date.now(), partner: t.partner, ...givenAlike(t, item) };
           if (v.do === "nothing") {
             // No auction fits in a list older than the trade: one may have been put up since, so
             // it stays due and is decided at a later read (this effect runs again after each).

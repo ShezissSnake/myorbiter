@@ -377,7 +377,7 @@
 
 <style>
   .scrim { position: fixed; inset: 0; z-index: 50; background: rgb(6 7 9 / 72%); display: grid; place-items: center; padding: 1rem; }
-  .dialog { clip-path: var(--cut); width: min(34rem, 100%); background: var(--plate); border: 1px solid var(--rule-bright); padding: 1.3rem 1.5rem 1.1rem; display: grid; gap: .9rem; box-shadow: 0 1.5rem 4rem rgb(0 0 0 / 50%); }
+  .dialog { clip-path: var(--cut); width: min(34rem, 100%); max-height: calc(100vh - 2rem); overflow: auto; background: var(--plate); border: 1px solid var(--rule-bright); padding: 1.3rem 1.5rem 1.1rem; display: grid; gap: .9rem; box-shadow: 0 1.5rem 4rem rgb(0 0 0 / 50%); }
   .head { display: flex; align-items: center; justify-content: space-between; gap: 1rem; color: var(--gold); }
   .fields { display: flex; flex-wrap: wrap; gap: .8rem; }
   .fields label { display: grid; gap: .3rem; }
