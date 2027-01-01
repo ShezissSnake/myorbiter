@@ -705,7 +705,8 @@ by you, and offers it to the desktop again the next time *Allow screen capture* 
 
 - `~/.config/dev.myorbiter.app/` (under `$XDG_CONFIG_HOME` when that is set; `%APPDATA%\dev.myorbiter.app` on Windows):
   - `settings.json`: your settings (the Discord address you entered among them, and with each
-    listing's approved price your warframe.market account's id and the platform); your records:
+    listing's approved price, and each listing MyOrbiter hid to show again, your warframe.market
+    account's id and the platform); your records:
     the sales log, the trade log (other players' names, items, platinum), value history, riven
     history, relic runs and drops, notifications, who you gave +rep, the whispers and chats already
     seen; how many of each kind of item the last inventory read held (counts alone, to tell a read
