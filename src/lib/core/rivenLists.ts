@@ -6,6 +6,7 @@
 // a page or a riven cycle, as before. Nothing here decides a riven: that stays rivenSold.ts's.
 import type { RivenMeta } from "./rivens";
 import type { Trade } from "./types";
+import { fresh } from "./fresh";
 import { rivenTradesDue, type RivenSold } from "./rivenSold";
 import { backoff } from "./upkeep";
 
@@ -39,27 +40,30 @@ export const RIVEN_LISTS_WAIT_MAX_MS = 10 * 60_000;
  */
 export class RivenListsWait {
   private failures = 0;
-  private until = 0;
+  /** When the last read failed, and how long the next waits from then (ms; 0: no wait). */
+  private failedAt = 0;
+  private wait = 0;
   /** Why the last failed read failed; null after one that worked. */
   reason: string | null = null;
 
   /** A read failed at `now`, for `why`: the next waits a minute, or longer after more in a row. */
   failed(why: string, now: number) {
     this.failures++;
-    this.until = now + backoff(RIVEN_LISTS_WAIT_MS, this.failures - 1, RIVEN_LISTS_WAIT_MAX_MS);
+    this.failedAt = now;
+    this.wait = backoff(RIVEN_LISTS_WAIT_MS, this.failures - 1, RIVEN_LISTS_WAIT_MAX_MS);
     this.reason = why;
   }
 
   /** A read worked: no wait. */
   worked() {
     this.failures = 0;
-    this.until = 0;
+    this.wait = 0;
     this.reason = null;
   }
 
   /** Whether a read asked for at `now` must wait. */
   holds(now: number): boolean {
-    return now < this.until;
+    return fresh(this.failedAt, this.wait, now);
   }
 }
 
@@ -101,7 +105,8 @@ export function rivenTradeStep(f: { trades: Trade[]; linked: boolean; sold: Rive
 export class RivenListsTries {
   private tries = new Map<string, number>();
   private out = false;
-  private againAt = 0;
+  /** When the last try failed; null after one that worked, or before any. */
+  private failedAt: number | null = null;
 
   /**
    * Whether a try may go now for trades `keys`: the try's number (the most any of them has had,
@@ -109,7 +114,7 @@ export class RivenListsTries {
    * gap after a failed one is over, or when none of them has tries left.
    */
   take(keys: string[], now: number): number | null {
-    if (this.out || now < this.againAt) return null;
+    if (this.out || (this.failedAt != null && fresh(this.failedAt, RIVEN_LISTS_GAP_MS, now))) return null;
     const left = keys.filter((k) => (this.tries.get(k) ?? 0) < RIVEN_LISTS_TRIES);
     if (!left.length) return null;
     let n = 0;
@@ -125,7 +130,7 @@ export class RivenListsTries {
   /** The try has ended (`ok`: usable lists came back) at `now`; after a failure, the next waits the gap. */
   done(ok: boolean, now: number) {
     this.out = false;
-    this.againAt = ok ? 0 : now + RIVEN_LISTS_GAP_MS;
+    this.failedAt = ok ? null : now;
   }
 
   /** Whether any of trades `keys` has a try left. */

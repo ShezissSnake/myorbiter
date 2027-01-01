@@ -564,7 +564,7 @@ test("any aura held fills the aura slot when the frame's own picks aren't held, 
   assert.match(s.reasons.aura ?? "", /^Mecha Empowered: an aura you hold, for the capacity it adds \(\d+ in this slot\); Corrosive Projection would suit the frame better\.$/);
   assert.ok(s.upgrades.some((u) => u.name === "Corrosive Projection" && u.replaces === "Mecha Empowered"));
   assert.deepEqual(s.uncounted, []);
-  // Dreamer's Bond held counts like any aura: here it adds the most in Rhino's Madurai slot (7, on no polarity of its own).
+  // Dreamer's Bond held counts like any aura: here it adds the most in Rhino's Madurai slot (14, as it matches every polarity).
   const db = suggest(rhino, "medium", without("Corrosive Projection", "Growing Power", "Energy Siphon", "Steel Charge", "Brief Respite"), index);
   assert.equal(db.names.aura, "Dreamer's Bond");
   assert.deepEqual(db.uncounted, []);

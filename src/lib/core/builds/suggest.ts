@@ -58,7 +58,7 @@
 // `import type { Build, BuildMod, GearKind, Polarity } from "./types"` and deleting it.
 
 import type { CatalogItem, InventoryRow } from "../types";
-import { newBuildId, type ShardColour } from "./types";
+import { modPolarityOf, newBuildId, type ShardColour } from "./types";
 import type { Riven } from "../rivens";
 import frameRoles from "../../data/frame-roles.json";
 import synergies from "../../data/loadout-synergies.json";
@@ -938,9 +938,13 @@ export function drainIn(m: CatalogItem, rank: number, slot: Polarity | null): nu
   return matches(slot, mp) ? Math.ceil(base / 2) : Math.ceil(base * 1.25);
 }
 
-/** What an aura or stance adds: doubled in a matching slot, a fifth less in a mismatched one. */
+/**
+ * What an aura or stance adds: doubled in a matching slot, a fifth less in a mismatched one. One that
+ * matches every polarity (Dreamer's Bond) is doubled in any polarized slot.
+ */
 export function bonusIn(m: CatalogItem, rank: number, slot: Polarity | null): number {
   const base = -(m.baseDrain ?? 0) + rank;
+  if (slot && modPolarityOf(m.polarity) === "any") return base * 2;
   const mp = modPolarity(m);
   if (!slot || !mp) return base;
   return matches(slot, mp) ? base * 2 : Math.floor(base * 0.8);
