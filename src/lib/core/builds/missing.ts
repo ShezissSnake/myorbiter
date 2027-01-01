@@ -18,6 +18,7 @@
 import { copiesForRank, masteryRow, onlyInFoundry } from "../views";
 import { blueprintOf } from "../partPaths";
 import { heldCount, type Model } from "../model";
+import { familyOf } from "../modular";
 import type { GearCopy } from "../notNeeded";
 import type { CatalogItem } from "../types";
 import { availability, cantTrade, isFlawed, type AvailabilityRule } from "./availability";
@@ -177,9 +178,21 @@ export interface MissingReport {
 
 const plural = (n: number, one: string, many = `${one}s`) => `${n.toLocaleString("en")} ${n === 1 ? one : many}`;
 
-/** The copy that's furthest along: Catalyst/Reactor first, then the most Forma. */
-export function bestCopy(gear: GearCopy[] | null, path: string): GearCopy | null {
-  const copies = (gear ?? []).filter((g) => g && g.type === path);
+/** The inventory section a kitgun sits in; one read without it goes by its path. */
+const kitgunSection = (g: GearCopy) => g.s ?? (/\/LotusModularPrimary\w*$/.test(g.type) ? "LongGuns" : "Pistols");
+
+/**
+ * The copy that's furthest along: Catalyst/Reactor first, then the most Forma. A built kitgun, zaw,
+ * MOA or hound is held under its own path, with the part its builds go by (a chamber, a strike, a
+ * model) among its parts; a kitgun counts only for the kind asked for, when one is (a chamber is
+ * built as a Primary or a Secondary). Amps take neither Catalyst nor Forma: no copy of one is given.
+ */
+export function bestCopy(gear: GearCopy[] | null, path: string, kind: GearKind | null = null): GearCopy | null {
+  const family = familyOf(path)?.id;
+  const inParts = family != null && family !== "amp";
+  const section = family === "kitgun" && kind ? (kind === "primary" ? "LongGuns" : "Pistols") : null;
+  const builtFrom = (g: GearCopy) => inParts && Array.isArray(g.m) && g.m.includes(path) && (!section || kitgunSection(g) === section);
+  const copies = (gear ?? []).filter((g) => g && (g.type === path || builtFrom(g)));
   return copies.sort((a, b) => (b.f & 1) - (a.f & 1) || (b.p || 0) - (a.p || 0))[0] ?? null;
 }
 
@@ -246,13 +259,14 @@ function consumable(m: Model, kind: MissingKind, name: string, path: string, blu
 /**
  * Each thing a build takes against what you hold: the item, its parts, mods (rank and Endo),
  * arcanes (copies), shards, the Catalyst/Reactor, adapters, Forma and the Helminth. The tier is
- * worked out here unless given (tierOf).
+ * worked out here unless given (tierOf). `kind`: the kind the build is shown as, when that isn't its
+ * own (a kitgun chamber's, Primary or Secondary): the copy looked at is one built as that.
  */
-export function missing(build: Build, m: Model, opts: { tier?: TierResult } = {}): MissingReport {
+export function missing(build: Build, m: Model, opts: { tier?: TierResult; kind?: GearKind } = {}): MissingReport {
   const item = m.catalogByUnique.get(build.item);
   const tier = opts.tier ?? (item ? tierOf(build, item, m.catalogByUnique) : null);
   const lines: MissingLine[] = [];
-  const copy = bestCopy(m.gear, build.item);
+  const copy = bestCopy(m.gear, build.item, opts.kind ?? build.kind);
   const gearKnown = m.gear != null;
 
   // The item.

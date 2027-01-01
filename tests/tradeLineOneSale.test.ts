@@ -9,7 +9,7 @@ import { readFileSync } from "node:fs";
 import * as T from "../src/lib/core/trades";
 import { matchOf } from "../src/lib/core/recentTrades";
 import { salesCsv } from "../src/lib/core/exportCsv";
-import { indexItems, monthVsMedian, type MarketItem, type MyOrder } from "../src/lib/core/market";
+import { indexItems, monthVsMedian, underDaily, type MarketItem, type MyOrder } from "../src/lib/core/market";
 import type { Trade } from "../src/lib/core/types";
 import type { Sale } from "../src/lib/backend";
 
@@ -177,4 +177,23 @@ test("Copy recent trades keeps every other record of the trade by itself, and dr
   // A set's sale taken from its parts in two records (soldMarks.ts › takeAs) reads as one, too.
   const set = [rec("Example Prime Set", 33, { lowered: { listing: "set-1", count: 2, at: 0 } }), rec("Example Prime Set", 34)];
   assert.equal(matchOf(given("Example Prime Chassis Blueprint"), key, set, []), "logged as part of 1 × Example Prime Set at 33p and 1 × Example Prime Set at 34p, listing set-1 marked sold (2)");
+});
+
+test("a row of the log is marked under only when its whole sale is, so the log and the band agree", () => {
+  const sale = (quantity: number, platinum: number, over: Partial<Sale> = {}): Sale => ({ at: 5, item: "Example Part", rank: null, quantity, platinum, ...over });
+  const marked = (sales: Sale[], daily: (s: Sale) => number | null) => sales.map(underDaily(sales, daily));
+  // 6 copies for 53p at a daily 11p: 80.3% as a whole, 8p alone 73%.
+  const six = [sale(1, 8, { trade: "s|1" }), sale(5, 9, { trade: "s|1" })];
+  assert.equal(monthVsMedian(six, () => 11).under, 0);
+  assert.deepEqual(marked(six, () => 11), [false, false]);
+  // 119p for 3 at a daily 50p is 79%: the 39p copy is under, and the two at 80% aren't.
+  const near = [sale(1, 39, { trade: "s|1" }), sale(2, 40, { trade: "s|1" })];
+  assert.equal(monthVsMedian(near, () => 50).under, 1);
+  assert.deepEqual(marked(near, () => 50), [true, false]);
+  // Any other sale by itself: two by hand alike, another trade's, one with no daily price.
+  const apart = [sale(1, 8), sale(5, 9), sale(1, 8, { trade: "s|2" }), sale(5, 9, { trade: "s|3" })];
+  assert.deepEqual(marked(apart, () => 11), [true, false, true, false]);
+  assert.deepEqual(marked(apart, () => null), [false, false, false, false]);
+  const page = readFileSync(new URL("../src/lib/tabs/Sales.svelte", import.meta.url), "utf8");
+  assert.ok(page.includes("class:under={under(s)}"), "the log's mark is underDaily's");
 });

@@ -61,7 +61,7 @@ test("copies added while sales keep being marked: with no read of the listings k
 
 test("a price typed in the form lands after an automatic one already on its way, never before", async () => {
   const l: MyOrder = order(40, "typed1");
-  h.book = [seller(35), seller(35)];
+  h.book = [seller(35), seller(35), seller(35)];
   const s = settings({ "it||": 40 });
   mkt.rules = s;
   mkt.model = unread;

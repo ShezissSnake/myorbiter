@@ -99,9 +99,9 @@ jobs:
   # ------------------------------------------------------------------ release
 
   # The tests the developer runs before merging, the MSRV, and a known vulnerability in either
-  # Cargo.lock (RustSec, cargo-audit; one advisory is passed over, see its steps): any failure stops
-  # the run before anything is built. Also works out the build number, which every later job takes
-  # from here.
+  # Cargo.lock (RustSec, cargo-audit; four advisories are passed over, for old copies of a library
+  # that no build uses, see its steps): any failure stops the run before anything is built. Also works
+  # out the build number, which every later job takes from here.
   test:
     name: Test
     if: inputs.task == 'release'
@@ -171,19 +171,22 @@ jobs:
       # Run as cargo-audit, not `cargo audit`, so rustup doesn't install TennoScope's toolchain only
       # to read a lockfile.
       #
-      # Both steps pass over one advisory, RUSTSEC-2026-0724 (zbus before 6.9.0): on Linux, a message
-      # with an unknown header field, sent from the same computer, can cut a program off from D-Bus.
-      # Loss of service only. No update clears it yet: tauri-plugin-opener and
-      # tauri-plugin-single-instance still ask for zbus 5. Take both --ignore out when those two have
-      # moved to zbus 6 and neither lockfile holds a zbus before 6.9.0 (docs/testing/proposals.md
-      # lists what else asks for one).
+      # The Cargo.lock step passes over four advisories on Linux's D-Bus library (zbus, zvariant), all
+      # loss of service only, caused from the same computer. zbus 5.19.3 and zvariant 5.15.2, which
+      # the app is built with, have the fixes; zbus 4.4.0 and zvariant 4.2.0 get none. keyring 3
+      # lists those two in Cargo.lock for a feature MyOrbiter doesn't turn on, so they are in no build.
+      # An --ignore goes by advisory, not by version: never take the 5 copies back under those two
+      # versions. Take all four out once Cargo.lock has no zbus 4 (docs/testing/proposals.md).
       - name: cargo audit (Cargo.lock)
         if: ${{ !cancelled() }}
-        run: cargo-audit audit --file Cargo.lock --ignore RUSTSEC-2026-0724
+        run: >-
+          cargo-audit audit --file Cargo.lock
+          --ignore RUSTSEC-2026-0724 --ignore RUSTSEC-2026-0740
+          --ignore RUSTSEC-2026-0741 --ignore RUSTSEC-2026-0752
 
       - name: cargo audit (tennoscope/Cargo.lock)
         if: ${{ !cancelled() }}
-        run: cargo-audit audit --file tennoscope/Cargo.lock --ignore RUSTSEC-2026-0724
+        run: cargo-audit audit --file tennoscope/Cargo.lock
 
   # Linux and the Steam Deck: ci/build.sh, as GitLab's build job ran it, without the Windows half.
   # Ubuntu 22.04, as the builder image: what's built here needs nothing newer than its glibc (2.35),

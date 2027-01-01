@@ -2,6 +2,8 @@
 // every 0.8 s, since the reward screen gives the player 15 s to choose. That pace is only worth it
 // while a TennoScope can be writing the file.
 
+import { fresh } from "./fresh";
+
 /** The page's tick for the cards poll. */
 export const CARDS_TICK_MS = 800;
 /** The slow pace: once in this long. */
@@ -30,7 +32,7 @@ export interface CardsPollState {
 export function cardsPollDue(s: CardsPollState): boolean {
   if (s.polling || s.console) return false;
   const slow = !s.screenOpen && (!s.report || s.report.game_running === false);
-  return !(slow && s.now - s.last < CARDS_SLOW_MS);
+  return !(slow && fresh(s.last, CARDS_SLOW_MS, s.now));
 }
 
 /**

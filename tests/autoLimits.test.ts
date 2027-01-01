@@ -17,7 +17,7 @@ test("the share it names is the one a pass lowers a listing to", async () => {
   assert.equal(pct, Math.round(AUTO_FLOOR_SHARE * 100));
   // Approved 100p, listed at 100p, the market at 10p: a timed pass goes no lower than that share.
   h.mine = [order(100)];
-  h.book = [seller(10), seller(10)];
+  h.book = [seller(10), seller(10), seller(10)];
   await timedPass(settings({ "it||": 100 }));
   assert.deepEqual(h.sent, [["a", autoFloor(100)]], logText());
   assert.equal(autoFloor(100), pct);
@@ -31,10 +31,10 @@ test("the cut it names is the one a pass holds back for Reprice", async () => {
   // Approved 40p, so the 70% mark (28p) doesn't stop it: from 100p, a 45p market is more than half
   // off and waits; a 50p one goes.
   h.mine = [order(100)];
-  h.book = [seller(45), seller(45)];
+  h.book = [seller(45), seller(45), seller(45)];
   await timedPass(settings({ "it||": 40 }));
   assert.deepEqual(h.sent, [], `under half waits: ${logText()}`);
-  h.book = [seller(50), seller(50)];
+  h.book = [seller(50), seller(50), seller(50)];
   await timedPass(settings({ "it||": 40 }));
   assert.deepEqual(h.sent, [["a", 50]], logText());
 });
@@ -76,7 +76,7 @@ test("what it says of a price typed on one listing is what a pass does: the othe
   mkt.rules = s;
   await mkt.refresh(s);
   await mkt.update(mkt.orders.find((o) => o.id === "b")!, { platinum: 100 });
-  h.book = [seller(60), seller(60)];
+  h.book = [seller(60), seller(60), seller(60)];
   h.sent = [];
   h.now += 25 * 3600e3;
   await timedPass(s);
@@ -96,7 +96,7 @@ test("what it says of a price typed on one listing is what a pass does: the othe
   const after = (s as typeof s & { approvedFor?: Record<string, { key: string; platinum: number; by?: string; legacy?: true }> }).approvedFor ?? {};
   assert.deepEqual(after.n, { key: "it||", platinum: 20, by: ME, legacy: true });
   assert.deepEqual([unattendedMove(45, 80, 20), unattendedMove(45, 80, 80)], [{ go: true, target: 45, atFloor: false }, { go: true, target: 56, atFloor: true }]);
-  h.book = [seller(45), seller(45)];
+  h.book = [seller(45), seller(45), seller(45)];
   h.sent = [];
   h.now += 25 * 3600e3;
   await timedPass(s);
@@ -121,7 +121,7 @@ test("what it says of approvals is the rule: they belong to the listing, and a n
   // 60p holds it at 42p.
   const pass = async (saved: Record<string, number>) => {
     h.mine = [order(60, "w")];
-    h.book = [seller(40), seller(41)];
+    h.book = [seller(40), seller(41), seller(42)];
     h.sent = [];
     await timedPass(settings(saved));
     return h.sent;

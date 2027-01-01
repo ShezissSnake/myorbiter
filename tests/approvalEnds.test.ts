@@ -18,7 +18,7 @@ const owned = (s: MarketSettings) => Object.fromEntries(Object.entries((s as Mar
 test("an old 20p approval of a listing since made again on the website at 100p: a timed pass toward a 60p market stops at 70p", async () => {
   // The 20p was approved for listing "old"; the listing up now is "a", made again at 100p.
   h.mine = [order(100, "a")];
-  h.book = [seller(60), seller(60)];
+  h.book = [seller(60), seller(60), seller(60)];
   const s = settings({ "it||": 20 }, { approvedFor: { old: { key: "it||", platinum: 20 } } });
   await timedPass(s);
   assert.deepEqual(h.sent, [["a", 70]], logText());
@@ -28,7 +28,7 @@ test("an old 20p approval of a listing since made again on the website at 100p: 
 
 test("first start after the update: an approval saved without its listing goes to the listing now up for it, and is kept", async () => {
   h.mine = [order(100, "a")];
-  h.book = [seller(60), seller(60)];
+  h.book = [seller(60), seller(60), seller(60)];
   const s = settings({ "it||": 20 });
   await timedPass(s);
   assert.deepEqual(s.approved, { "it||": 20 }, "nothing is dropped");
@@ -177,7 +177,7 @@ test("listed with the form at 100p over a per-item 40p saved before: a timed pas
   const s = settings({ "it||": 40 });
   await listWithForm(s, 100);
   assert.deepEqual({ approved: s.approved, owned: owned(s) }, { approved: { "it||": 100 }, owned: { made: { key: "it||", platinum: 100 } } }, logText());
-  h.book = [seller(55), seller(55)];
+  h.book = [seller(55), seller(55), seller(55)];
   h.sent = [];
   h.now += 2 * 3600e3;
   await timedPass(s);

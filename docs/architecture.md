@@ -117,13 +117,13 @@ Where each thing enters, where it is kept, what reads it, and how often. Timers 
 
 | Enters from | Read by | Kept in | Pace | Reaches the page as |
 | --- | --- | --- | --- | --- |
-| TennoScope's data folder | `load_collection`, `load_catalogs`, `data_stamp` (`lib.rs`) | TennoScope's folder (read-only) | `data_stamp` every 20 s; a new stamp reloads | `bundle` in `App.svelte` |
+| TennoScope's data folder | `load_collection`, `load_catalogs`, `data_stamp` (`lib.rs`) | TennoScope's folder (read-only) | `data_stamp` every 20 s; a new stamp reloads, and so does each look while the stamp is ahead of the computer's clock | `bundle` in `App.svelte` |
 | Game log (`EE.log`) | `mission_state` (`LogFollower`, `ee_log.rs`) | Nowhere: read incrementally | Every 2 s (`pollMission`) | `mission`, `mission.trades` |
 | This machine, for Copy diagnostics: the system, its kernel release (Linux: the kernel's osrelease file), the game log's path with the home folder as `~` and the account name as `<user>` elsewhere (`applog::path_for_diagnostics`) | `diagnostics_env` (`lib.rs`, `timing.rs`, `applog.rs`) | Nowhere | When Settings › Developer options is opened | Settings › Developer options (`ui/DeveloperOptions.svelte`), worded by `core/diagnostics.ts` with TennoScope's report (its health and `sign_in_scan`) |
 | Game log, the newest 10 trades' own lines | `recent_trades` (the same `LogFollower`'s state; the lines are never in `mission`; the other player's name becomes `PLAYER`) | Nowhere | While Settings › Developer options is open, every 10 s | Settings › Developer options (`ui/DeveloperOptions.svelte`), worded by `core/recentTrades.ts` |
 | TennoScope's log folder | `reward_screens` (`reward_log.rs`) | TennoScope's folder | Every 10 min (`importScreens`) | Relic runs in `settings.game.relicRuns` |
 | TennoScope's runtime files | `tennoscope_status`, `reward_cards` (`companion.rs`, `bridge.rs`) | The runtime folder | Status every 15 s (3 s on the setup page); cards every 0.8 s, 5 s while no game runs unless the game's log says the reward screen is open (`core/cardsPoll.ts`) | `tennoscopeStore`, `screenCards` (and `cardsTrouble`: no private folder, or a card file that stays unreadable) |
-| World state | `worldstate` (`lib.rs`, `fissures.rs`) | Cache folder `worldstate.json` (`saved_write`) | Every 5 min (`refreshLive`) | `live` |
+| World state | `worldstate` (`lib.rs`, `fissures.rs`) | Cache folder `worldstate.json` (`saved_write`) | Every 5 min (`refreshLive`), looked at every 30 s, so a read missed asleep comes within 30 s of waking | `live` |
 | Drop tables, recipes | `relic_data`, `recipe_data` (`relicdata.rs`, `recipes.rs`) | Config folder; fresh for 12 h and 7 days | Page asks every 3 h; Rust decides whether to fetch | `relicTables`, `recipes` |
 | warframe.market | `market_*` commands (`market.rs`), sockets (`presence.rs`, `feed.rs`) | Token in the keyring or `market-token`; items in the cache folder (1 day) | Listings every 30 s (120 s hidden, backoff to 10 min), repricing per the player's timer | `mkt` in `marketStore.svelte.ts` |
 | Bundled data | `import` or `fetch("/data/...")` (`core/wikiData.ts`) | In the build | Once | The files' own types |
@@ -214,7 +214,14 @@ since then: nothing left by then, a listing gone or as many copies marked by a t
 clicked, sends nothing and says nothing, its record taken away and saved at once; Try again counts
 the copies again as it is pressed and sends at once, unless a trade read since the click may be that
 sale, when it sends nothing and asks what a first click asks, `askSince` in `Orders.svelte`; and
-"That sale" sends at once):
+"That sale" sends at once). A Sold whose wait ends in that question is not sent either: it stays in
+`soldWaiting`, as `asked`, until it is answered, put away or its listing is gone (`closeAsk`), so the
+next start tells it. Each listing has its own question (`askSold`), which a Sold on another row leaves
+open; asked again on the same row, the new one keeps the tie to that record. With the focus
+on none of its answers, Esc closes the last one opened, only when that one asks about a trade's sale
+not marked sold, and only while Orders is on screen with no dialog open (`escAsk`). When the platform
+changed in the wait, the question is drawn once the listing is shown again; Try again, pressed after
+such a change, is sent without asking. As for a Sold still inside its wait,
 a stop that runs no leaving (a crash, a kill, the machine going down) leaves it, and the next start
 tells it, sending nothing: not sent if MyOrbiter closed then, maybe sent if every later save failed,
 which the file can't tell apart (`soldWaitingNotice`). Update and restart makes what waits at the click before the

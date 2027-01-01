@@ -25,7 +25,7 @@ test("a 50p floor typed on the listing when it had no variant holds after it rea
   // Orders' floor field keys the floor by the listing as warframe.market gave it then.
   const floorKey = listingKey(order(60, "a", { itemId: "r", subtype: null }));
   h.mine = [order(60, "a", { itemId: "r", subtype: "intact" })];
-  h.book = [seller(20, "intact"), seller(20, "intact")];
+  h.book = [seller(20, "intact"), seller(20, "intact"), seller(20, "intact")];
   await timedPass(settings({ "r||intact": 60 }, { floors: { [floorKey]: 50 } }), empty);
   assert.deepEqual({ floorKey, sent: h.sent }, { floorKey: "r||", sent: [["a", 50]] }, logText());
 });
@@ -84,7 +84,7 @@ test("typing or clearing the intact listing's Floor leaves the floor saved with 
   // And a pass holds the radiant listing there.
   h.it = relic;
   h.mine = [radiant];
-  h.book = [seller(20, "radiant"), seller(20, "radiant")];
+  h.book = [seller(20, "radiant"), seller(20, "radiant"), seller(20, "radiant")];
   await timedPass(settings({ "r||radiant": 60 }, { floors }), empty);
   assert.deepEqual(h.sent, [["b", 50]], logText());
 });
@@ -131,11 +131,11 @@ test("a floor typed on a relic row with no refinement is also where older builds
   h.it = relic;
   const floors = withOwnFloor({ "r||": 30 }, unnamed, "intact", 45);
   h.mine = [unnamed];
-  h.book = [seller(20, null), seller(20, null)];
+  h.book = [seller(20, null), seller(20, null), seller(20, null)];
   await timedPass(settings({ "r||intact": 60 }, { floors }), empty);
   assert.deepEqual(h.sent, [["u", 45]], logText());
   h.mine = [radiant];
-  h.book = [seller(20, "radiant"), seller(20, "radiant")];
+  h.book = [seller(20, "radiant"), seller(20, "radiant"), seller(20, "radiant")];
   h.sent = [];
   // Approved at 40p, so the 70% mark (28p) is under it.
   await timedPass(settings({ "r||radiant": 40 }, { floors }), empty);
@@ -159,7 +159,7 @@ test("45p typed here on a relic row with no refinement, then 60p typed for it on
   assert.equal(olderRead, 60, "the older build's read of the row");
   h.it = relic;
   h.mine = [row];
-  h.book = [seller(20, null), seller(20, null)];
+  h.book = [seller(20, null), seller(20, null), seller(20, null)];
   await timedPass(settings({ "r||": 60 }, { floors: there }), empty);
   assert.deepEqual(h.sent, [["u", 45]], logText());
 });

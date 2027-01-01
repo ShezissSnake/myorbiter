@@ -11,7 +11,7 @@
   import { defaultAdvice } from "../backend";
   import { proxy } from "../proxy.svelte";
   import { heldFor, overListed, type MyOrder } from "../core/market";
-  import { holdWords, usedOf } from "../core/usedCopy";
+  import { shortWords } from "../core/usedCopy";
   import { mkt } from "../marketStore.svelte";
   import { noInventoryRead } from "../core/listGuard";
   import { nextStep } from "../nextStep.svelte";
@@ -29,7 +29,7 @@
   import { baroRest, varziaStock, varziaUnlisted, VARZIA_ALWAYS } from "../core/traders";
   import { needsOrder, outOfSight, turnTo } from "../core/needsRow";
   import { couldntRead, fromGameNote, notInWorld, quietNeedsNote, unreadParts } from "../core/worldAge";
-  import { anyMark, NO_MARKS, rewardMarks, type RewardMarks } from "../core/rewardNeed";
+  import { anyMark, NO_MARKS, rewardMarks, rewardNeeded, type RewardMarks } from "../core/rewardNeed";
   import NeedTags from "../ui/NeedTags.svelte";
   import GameIcon, { eraIcon, factionIcon, shardIcon, type GameIconName } from "../ui/GameIcon.svelte";
   import Foe from "../ui/Foe.svelte";
@@ -63,7 +63,6 @@
   import { details } from "../details.svelte";
   import { DEAL_MIN_REF, DEAL_SHARE } from "../core/deals";
   import { bountyBoards, boardRotated, missionTypes, type BountyTable } from "../core/board";
-  import { scoreCards } from "../core/pick";
   import { homeCardsChosen } from "../core/homeCards";
   import FissureBoard from "../ui/FissureBoard.svelte";
   import BountyBoard from "../ui/BountyBoard.svelte";
@@ -194,7 +193,7 @@
 
   // ------------------------------------------------------------ bounties
   /** A reward you'd want: a part for something you haven't mastered or built. */
-  const need = (name: string) => !console && (scoreCards(model, [name])[0]?.needed ?? false);
+  const need = (name: string) => !console && rewardNeeded(model, name);
   const boards = $derived.by(whileShown("home", () => bountyBoards(live.syndicates ?? null, bountyTables, need)));
   /** A bounty reward that's a part or a whole item opens that item's details. */
   const masterables = $derived(new Map([...model.catalogByUnique.values()].filter((i) => i.masterable).map((i) => [i.name, i.uniqueName])));
@@ -650,7 +649,10 @@
           <ul class="mini">
             {#each shortListings.slice(0, 3) as o (o.id)}
               {@const it = mkt.item(o.itemId)}
-              <li><Thumb file={model.imageOf(it?.name ?? "")} name={it?.name ?? ""} size={22} /><span>{it?.name ?? "?"}</span><span class="amber small" title="Listed more than you can deliver: sold in game, or used">! listed {o.quantity}, {it ? holdWords(usedOf(model, it), heldFor(model, it, o)) : "you hold ?"}</span></li>
+              {#if it}
+                {@const short = shortWords(model, it, heldFor(model, it, o))}
+                <li><Thumb file={model.imageOf(it.name)} name={it.name} size={22} /><span>{it.name}</span><span class="amber small" title="Listed more than you can deliver: {short.why}">! listed {o.quantity}, {short.holds}</span></li>
+              {/if}
             {/each}
             {#if hiddenShort}<li class="dim small" title="Hidden listings for more than you can deliver: nobody can buy them, so they're not in the count above. Fix them on Orders">+{hiddenShort} hidden listing{hiddenShort === 1 ? "" : "s"} for more than you can deliver</li>{/if}
           </ul>
@@ -1008,9 +1010,11 @@
           {#if !stock.length}<p class="dim small">His stock hasn't been read yet.</p>{/if}
           <ul class="stock">
             {#each console ? stock : baroNeed as s (s.unique)}
-              <li>
+              <!-- Not in the catalog: the hover card may know nothing of it, so the name has a title. -->
+              {@const unlisted = !console && s.mark === "unlisted"}
+              <li class:unlisted>
                 <Thumb file={s.image} size={24} name={s.name} />
-                <span class="sn" use:info={s.name}>{s.name}</span>
+                <span class="sn" title={unlisted ? s.name : undefined} use:info={s.name}>{s.name}</span>
                 <span class="mk">{#if console}{:else if s.mark === "mastery"}<span class="tag gold" title="You haven't mastered it">+{s.points?.toLocaleString("en")} mastery</span>{:else if s.mark === "new"}<span class="tag gold">new to you</span>{:else if s.mark === "unlisted"}<span class="tag gold" title="The catalog doesn't list it yet, so MyOrbiter can't say whether you have it">not in the catalog yet</span>{:else if s.mark === "have"}<span class="tag">you have it</span>{/if}</span>
                 <P v={s.ducats} d dim={s.mark === "have"} />
                 <span class="cr dim small" title={s.credits ? `${s.credits.toLocaleString("en")} credits, on top of the ducats` : undefined}>{#if s.credits}<GameIcon name="credits" size={11} />{shortCredits(s.credits)}{/if}</span>
@@ -1066,9 +1070,9 @@
             </li>
           {/each}
           {#each varziaNew as v (v.unique)}
-            <li>
+            <li class="unlisted">
               <Thumb file={model.imageOf(v.name)} size={26} name={v.name} />
-              <span class="sn"><b class="mark" use:info={v.name}>{v.name}</b><span class="dim small">{v.regalAya != null ? `whole for ${v.regalAya} Regal Aya` : ""}</span></span>
+              <span class="sn"><b class="mark" title={v.name} use:info={v.name}>{v.name}</b><span class="dim small">{v.regalAya != null ? `whole for ${v.regalAya} Regal Aya` : ""}</span></span>
               <span class="tag gold" title="The catalog doesn't list it yet, so MyOrbiter can't say whether you need it">not in the catalog yet</span>
               {#if v.regalAya != null}<GameIcon name="regal-aya" size={16} title="Whole for Regal Aya" />{/if}
             </li>
@@ -1359,6 +1363,18 @@
   /* Which relics, and for how many parts: worth a second line rather than an ellipsis. */
   .vz .sn .small { white-space: normal; }
   .vz li { display: grid; grid-template-columns: 26px minmax(0, 1fr) auto 16px; gap: .6rem; align-items: center; }
+  /* Not in the catalog yet: in a narrow row that long tag goes under the name, which takes a second
+     line rather than an ellipsis. */
+  li.unlisted { container-type: inline-size; row-gap: .2rem; }
+  @container (max-width: 30rem) {
+    .stock .unlisted > .sn { grid-column: 2 / 4; white-space: normal; overflow-wrap: anywhere; }
+    .stock .unlisted > .mk { grid-column: 2 / 4; grid-row: 2; justify-content: flex-start; }
+  }
+  @container (max-width: 25.9rem) {
+    .vz .unlisted > .sn { grid-column: 2 / 4; }
+    .vz .unlisted > .sn > .mark { white-space: normal; overflow-wrap: anywhere; }
+    .vz .unlisted > .tag { grid-column: 2 / 4; grid-row: 2; justify-self: start; margin-left: 0; }
+  }
   .tag.gold { color: var(--gold); border-color: var(--gold-dim); }
   /* One tile a place, as many across as the panel has room for (three, then two, then one). */
   .bsum { list-style: none; margin: .6rem 0 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(15rem, 1fr)); gap: .5rem; }

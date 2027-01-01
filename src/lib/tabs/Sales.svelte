@@ -19,7 +19,7 @@
   import IconButton from "../ui/IconButton.svelte";
   import Chip from "../ui/Chip.svelte";
   import { missingPart, usedOf } from "../core/usedCopy";
-  import { heldFor, keepMedian, knownName, monthVsMedian, noMedianWhy, overListed, saleMarket, UNDER_MEDIAN as UNDER } from "../core/market";
+  import { heldFor, keepMedian, knownName, monthVsMedian, noMedianWhy, overListed, saleMarket, underDaily, UNDER_MEDIAN as UNDER } from "../core/market";
   import { isVeiledRiven, tradedName } from "../core/tradedName";
   import { exportFile, market as wfm } from "../backend";
   import { salesCsv } from "../core/exportCsv";
@@ -224,6 +224,8 @@
     return m && m > 0 ? s.platinum / m : null;
   };
   const vs = $derived(monthVsMedian(month, market));
+  /** The log's "under": by the whole sale, as the band counts it. */
+  const under = $derived.by(whileShown("sales", () => underDaily(sales, market)));
   const vsTitle = $derived(`What your sales of the last 30 × 24 hours made against the daily price when each sold (what things sold for, or what sellers ask when few sold; today's where none was kept): a relic's at its refinement, a mod's or arcane's unranked or at its maximum rank, a sculpture's with no stars in.${vs.without ? ` ${vs.without} sale${vs.without === 1 ? " has no such price and is" : "s have no such price and are"} left out.` : ""}`);
   // What sold three or more copies in the last 30 × 24 hours: worth keeping listed, and listing more of.
   /** Listings for more than you hold now: Orders asks "Sold?" under each, and a Yes logs the sale here. */
@@ -329,7 +331,7 @@
             <td><Named file={image(itemOf(s))} name={itemOf(s)}>{#if s.rank != null && !isVeiledRiven(itemOf(s))}<span class="tag">R{s.rank}</span>{/if}{#if s.subtype}<span class="tag">{s.subtype}</span>{/if}{#if s.stars}<span class="tag">with stars</span>{/if}</Named></td>
             <td class="right">{s.quantity}</td>
             <td class="right"><P v={s.platinum} dim /></td>
-            <td class="right">{#if ratio(s) != null}{@const r = ratio(s) ?? 0}<span class="vs" class:under={r < UNDER} class:over={r >= 1.1} title="Daily price {Math.round(market(s) ?? 0)}p">{Math.round(r * 100)}%</span>{:else}<span class="dim" title={unnamedImprint(s) ? `${s.item}: an imprint, logged by its pet's name. Its breed isn't in the last inventory read or the name, so there's no market price to compare with.` : noMedianWhy(model, mkt.index, { ...s, item: itemOf(s) })}>–</span>{/if}</td>
+            <td class="right">{#if ratio(s) != null}{@const r = ratio(s) ?? 0}<span class="vs" class:under={under(s)} class:over={r >= 1.1} title="Daily price {Math.round(market(s) ?? 0)}p">{Math.round(r * 100)}%</span>{:else}<span class="dim" title={unnamedImprint(s) ? `${s.item}: an imprint, logged by its pet's name. Its breed isn't in the last inventory read or the name, so there's no market price to compare with.` : noMedianWhy(model, mkt.index, { ...s, item: itemOf(s) })}>–</span>{/if}</td>
             <td class="right"><P v={s.quantity * s.platinum} /></td>
             <td class="right">
               {#if removing === keyOf(s)}<span class="acts"><span class="ask register" title={SALE_DELETE_KEEPS}>Delete from the log only?</span><IconButton icon="trash" tone="danger" label="Delete it" onclick={() => drop(keyOf(s))} /><IconButton icon="close" tone="quiet" label="Keep" onclick={() => (removing = null)} /></span>

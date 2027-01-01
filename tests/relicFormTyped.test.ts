@@ -551,3 +551,31 @@ test("the same blueprint under its own floor, a hard one: the timer raises it at
   assert.match(await drawn(m, s), raises(40, 20));
   assert.deepEqual(await sentThenTimed(m, s, 1), [["a", 20], ["a", 60]], logText());
 });
+
+// The form scrolls when it is taller than the window (listFormFits.test.ts). A browser's wheel over a
+// number box that has the focus changes its number instead, so the box lets go of the focus first. The scroll itself needs a browser.
+test("the wheel over the form's quantity and price boxes takes the focus off them", async () => {
+  const m = world(false);
+  const s = settings({});
+  await typedOn(mod, m, s, 45, [60]);
+  // With no listing of it yet, the form has both boxes.
+  h.mine = [];
+  await mkt.refresh(s);
+  await mkt.startListing(m, mod.name, { rank: 0, quantity: 1 });
+  mkt.draft!.platinum = 45;
+  const target = document.body.appendChild(document.createElement("div")) as unknown as Element;
+  const handle = mount(Wrapper, { target, props: { model: m, market: s, advice } });
+  try {
+    await settle();
+    flush();
+    const boxes = target.findAll((e) => e.localName === "input" && e.getAttribute("type") === "number");
+    assert.deepEqual(boxes.map((b) => b.getAttribute("title")?.split(/[ :]/)[0]), ["How", "Platinum"], "how many, and the price");
+    const left: string[] = [];
+    for (const [i, b] of boxes.entries()) Object.assign(b, { blur: () => left.push(["quantity", "price"][i]) });
+    for (const b of boxes) b.dispatchEvent({ type: "wheel" });
+    assert.deepEqual(left, ["quantity", "price"]);
+  } finally {
+    unmount(handle);
+    target.remove();
+  }
+});

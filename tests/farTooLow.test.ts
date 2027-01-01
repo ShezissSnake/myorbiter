@@ -114,12 +114,13 @@ test("one seller asking over twice the daily price sets nothing: the listing isn
   assert.equal(goesFor(plan(mine(50), [seller(100), seller(110)], me, rule), daily), null, "sellers near it are followed");
 });
 
-// Two online ask 30p and 31p while five who are offline ask 4p, and it's listed at 4p: repricing goes
-// by the 4p, but that is only what is asked.
+// Three online ask 30p to 32p while five who are offline ask 4p, and it's listed at 4p: repricing goes
+// by the 4p, but that is only what is asked. (With two online and no sold price, it is never lowered:
+// tests/fewSellersNoLowering.test.ts.)
 for (const [from, m, subtype, reference] of [["none", fresh, "radiant", null], ["old", old, "intact", 20]] as const) {
   test(`a relic whose sold price is ${from === "none" ? "missing" : "out of date"}: sellers' asks are named as asks, never as what it goes for, nor in green`, () => {
     const of = (platinum: number, status: string): BookOrder => { const s = seller(platinum); return { ...s, subtype, user: { ...s.user, status } }; };
-    const book = [of(30, "ingame"), of(31, "ingame"), ...[4, 4, 4, 4, 4].map((x) => of(x, "offline"))];
+    const book = [of(30, "ingame"), of(31, "ingame"), of(32, "online"), ...[4, 4, 4, 4, 4].map((x) => of(x, "offline"))];
     const planned = (price: number, floor: number | null = null) =>
       plan({ ...mine(price), itemId: "r", subtype }, book, me, { floor, minShare: 0.5, reference, referenceOld: from === "old", capByAsks: true, drift: true });
     const p = planned(4);
@@ -163,11 +164,16 @@ test("a revealed riven's daily price is shown only: its floor and what Reprice s
   const def = riven.subtypes![0];
   const planned = (subtype: string, price: number, asks: number[]) =>
     plan({ ...mine(price), itemId: "v", subtype }, asks.map((x) => ({ ...seller(x), subtype })), me, { floor: null, minShare: 0.5, reference: referencePrice(fresh, riven, null, subtype), defaultSubtype: def, drift: true });
-  // Sellers at 8p and 9p: a revealed one follows them down, with no floor from the 30p; an unrevealed one is held at half of it.
-  const low = planned("revealed", 20, [8, 9]);
+  // Sellers at 8p, 9p and 10p: a revealed one follows them down, with no floor from the 30p; an unrevealed one is held at half of it.
+  const low = planned("revealed", 20, [8, 9, 10]);
   assert.deepEqual([low.value, low.floor, low.target, low.reason], [null, 1, 9, "match"]);
-  const held = planned("unrevealed", 20, [8, 9]);
+  const held = planned("unrevealed", 20, [8, 9, 10]);
   assert.deepEqual([held.value, held.floor, held.target, held.reason], [30, 15, 15, "floor"]);
+  // With two sellers, and no daily price repricing goes by, it isn't lowered; the words hold beside the 30p the row shows.
+  const two = planned("revealed", 20, [8, 9]);
+  assert.deepEqual([two.change, two.target, two.reason], [false, 20, "few-sellers"]);
+  assert.match(unchangedWhy(two, 20, followedAsks(two, usualPrice(fresh, riven, at(null, "revealed"), null, NOW))).title, /^No daily price to go by for it .*fewer than three sellers online or in game/);
+  assert.equal(planned("unrevealed", 20, [8, 9]).target, 15, "an unrevealed one goes by the 30p: lowered to half of it");
   // Sellers at 100p and 110p, over twice the 30p: an unrevealed one is priced at it, a revealed one never.
   const high = planned("revealed", 20, [100, 110]);
   assert.deepEqual([high.value, high.target, high.reason], [null, 100, "match"]);
@@ -189,7 +195,7 @@ test("a revealed riven's daily price is shown only: its floor and what Reprice s
   }
   assert.doesNotMatch(usualWords(usualPrice(fresh, rhino, at(), null, NOW), fresh, rhino).title, /veiled|revealed/);
   // The Guide's line on following the daily price leaves it out too.
-  assert.match(readFileSync("src/lib/tabs/Guide.svelte", "utf8"), /when everyone in game asks more than twice the daily price, it's priced at that [^.]*\. A revealed veiled riven's daily price is only shown: its listing follows the sellers, with no floor from it\./);
+  assert.match(readFileSync("src/lib/tabs/Guide.svelte", "utf8"), /when everyone in game asks more than twice the daily price, it's priced at that [^.]*\. A revealed veiled riven's daily price is only shown: its listing follows the sellers \(down only when three or more are online or in game\), with no floor from it\./);
   // The mark goes by it, and changes no price.
   assert.equal(farTooLow(5, shown.price, 20), true);
   assert.match(tooLowTitle(5, shown, 20), /its daily price is 30p.*changes no price/);
@@ -198,7 +204,7 @@ test("a revealed riven's daily price is shown only: its floor and what Reprice s
 test("with the daily prices out of date, a revealed riven's row still says no floor comes from its own", () => {
   // Floors keep using an old daily price: an unrevealed one is held at half of its 30p, a revealed one follows the sellers down.
   const planned = (subtype: string) =>
-    plan({ ...mine(20), itemId: "v", subtype }, [8, 9].map((x) => ({ ...seller(x), subtype })), me, { floor: 3, minShare: 0.5, reference: referencePrice(old, riven, null, subtype), referenceOld: true, defaultSubtype: riven.subtypes![0], drift: true });
+    plan({ ...mine(20), itemId: "v", subtype }, [8, 9, 10].map((x) => ({ ...seller(x), subtype })), me, { floor: 3, minShare: 0.5, reference: referencePrice(old, riven, null, subtype), referenceOld: true, defaultSubtype: riven.subtypes![0], drift: true });
   assert.deepEqual([planned("unrevealed").floor, planned("unrevealed").target], [15, 15]);
   assert.deepEqual([planned("revealed").floor, planned("revealed").target], [3, 9]);
   const shown = usualPrice(old, riven, at(null, "revealed"), null, NOW);

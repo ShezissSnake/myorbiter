@@ -267,8 +267,11 @@ function heldMarket() {
 function lastCopyRule() {
   s.lastCopy = { optIn: true, minutes: 10, hidden: [] };
   let clock = Date.now() - 30 * 60_000;
+  // The read as of the whisper is from before it; `later` brings the one made since.
+  const since = mkt.model!;
+  mkt.model = { ...since, observedAt: new Date(clock - 60_000) };
   const rule = new LastCopyHiding(mkt as never, () => s.lastCopy, () => clock);
-  return { rule, later: () => (clock = Date.now()) };
+  return { rule, later: () => ((clock = Date.now()), (mkt.model = since)) };
 }
 
 const ids = (l: { id: string }[]) => l.map((x) => x.id).sort();

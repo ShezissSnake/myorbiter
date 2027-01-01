@@ -145,3 +145,58 @@ test("Mark sales sold from the game: its words say to check first when the ranks
   assert.match(AUTO_TRADES_LINE, /When just one auction fits, one click closes it; if its rank and the riven's don't agree, or one isn't known, check first which riven it is for\.$/);
   assert.doesNotMatch(AUTO_TRADES_LINE, /you are told, with one click to close it/, "not with several, nor without a word of doubt");
 });
+
+/** The band's words for a list of riven sales, each riven's line by itself. */
+function lines(list: R.RivenSold[], mine: MyAuction[]) {
+  rivens.mine = mine;
+  const { body } = render(RivenSoldBand, { props: { list } });
+  return [...body.matchAll(/<li[^>]*>([\s\S]*?)<\/li>/g)].map((m) => m[1].split(/<[^>]*>/).join(" ").replace(/\s+/g, " ").replace(/ ([.,:)])/g, "$1"));
+}
+const MORE = "the trade held more than one riven";
+const SETTLED = /counts this sale as settled/;
+
+test("the band: two rivens of one name sold in one trade, one auction gone: the other is the second one's, still up", () => {
+  const two = sold({ auctions: ["a1", "a2"], why: MORE, given: 2 });
+  const [left] = lines([two], [auction({ id: "a2" })]);
+  assert.doesNotMatch(left, SETTLED);
+  assert.match(left, /its auction is still up \(100p\)\. Not closed by MyOrbiter: the trade held more than one riven\./);
+  assert.match(left, /Close auction/);
+  // As the settings bring it back after a restart.
+  assert.deepEqual(lines(R.rivenSoldOf(JSON.parse(JSON.stringify([two]))), [auction({ id: "a2" })]), [left]);
+  // A third auction of that name: with one gone, one of the two still up is for the second riven, and which isn't known.
+  const three = sold({ auctions: ["a1", "a2", "a3"], why: MORE, given: 2 });
+  const [either] = lines([three], [auction({ id: "a2" }), auction({ id: "a3" })]);
+  assert.match(either, /2 of your auctions fit it.*Take down the right one below/);
+  assert.doesNotMatch(either, /Close auction|settled/);
+  // With two gone both are accounted for, and the third may be a riven still held.
+  const [kept] = lines([three], [auction({ id: "a3" })]);
+  assert.match(kept, /2 of the 3 auctions that fit it are gone, so MyOrbiter counts this sale as settled/);
+  assert.doesNotMatch(kept, /Close auction/);
+});
+
+test("the band: two trades, a riven of that name sold in each while both auctions were up: one auction gone settles neither", () => {
+  const first = sold({ auctions: ["a1", "a2"], why: "more than one of your auctions fits it" });
+  const second = { ...first, trade: "1|20" };
+  for (const l of lines([second, first], [auction({ id: "a2" })])) {
+    assert.doesNotMatch(l, SETTLED);
+    assert.match(l, /its auction is still up.*Close auction/);
+  }
+  assert.equal(lines([second, first], [auction({ id: "a2" })]).length, 2);
+  // The second sold once the first's auction was down, and closed by MyOrbiter itself: the one left is the first's.
+  const closed = sold({ trade: "1|20", auctions: ["a2"], state: "closed", why: undefined });
+  assert.match(lines([closed, first], [auction()])[0], /its auction is still up.*Close auction/);
+  // Put away by the player, of another name, or fitting an auction this one doesn't: it says nothing of this sale's.
+  for (const other of [{ ...second, state: "kept" as const }, { ...second, riven: "Braton Visi-critatis" }, { ...second, auctions: ["a2", "a3"] }, { ...second, state: "none" as const, auctions: [] }])
+    assert.ok(lines([other, first], [auction({ id: "a2" })]).some((l) => SETTLED.test(l)), JSON.stringify(other));
+});
+
+test("how many rivens of that name a trade gave, kept with the sale when more than one", () => {
+  const item = (name: string, count = 1, riven = true) => ({ name, rank: 0, count, riven });
+  const trade = (...offered: ReturnType<typeof item>[]) => ({ offered }) as never;
+  assert.deepEqual(R.givenAlike(trade(item(NAME), item(NAME)), item(NAME)), { given: 2 });
+  assert.deepEqual(R.givenAlike(trade(item(NAME, 2)), item(NAME)), { given: 2 });
+  assert.deepEqual(R.givenAlike(trade(item(NAME), item("Braton Visi-critatis"), item("Example Part", 3, false)), item(NAME)), {});
+  assert.match(readFileSync("src/App.svelte", "utf8"), /partner: t\.partner, \.\.\.givenAlike\(t, item\) \};/);
+  // A damaged count is left out.
+  for (const given of [1, 0, -2, 1.5, "2", null]) assert.ok(!("given" in R.rivenSoldOf([{ ...sold(), given }])[0]), String(given));
+});

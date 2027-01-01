@@ -10,7 +10,7 @@ import { heldFor, holdings, indexItems, overListed, type MarketItem, type MyOrde
 import type { GearCopy } from "../src/lib/core/notNeeded";
 import { defaultSparesRules } from "../src/lib/core/sparesRules";
 import type { Bundle, CatalogItem } from "../src/lib/core/types";
-import { holdWords, usedOf } from "../src/lib/core/usedCopy";
+import { holdWords, shortWords, usedOf } from "../src/lib/core/usedCopy";
 import research from "../src/lib/data/acquisition.json";
 
 const W = "/Lotus/Weapons/";
@@ -245,6 +245,19 @@ test("the row under a listing of the set names what was used", () => {
   assert.equal(says(pair(2, 2, [shade(), shade(), laser({ x: 9 }), laser()])), "you hold 2 copies of Prisma Burst Laser but 1 was used");
 });
 
+test("Home and the notification name the part a listed set is missing, as Orders' row does, and don't call it sold", () => {
+  const says = (m: ReturnType<typeof pair>) => shortWords(m, SHADE_SET, heldFor(m, SHADE_SET, one));
+  const lacks = (part: string) => ({ holds: `you hold no ${part}`, why: "the set can't be handed over without it" });
+  assert.deepEqual(says(pair(1, 0, [shade()])), lacks("Prisma Burst Laser"));
+  assert.deepEqual(says(pair(0, 1, [laser()])), lacks("Prisma Shade"));
+  // Neither part left: it may have been sold. A used copy, and any other item: as before.
+  const sold = "sold in game, or used";
+  assert.deepEqual(says(pair(0, 0, [])), { holds: "you hold 0", why: sold });
+  assert.deepEqual(says(pair(1, 1, [shade({ x: 9 }), laser()])), { holds: "you hold 1 Prisma Shade but it was used", why: sold });
+  assert.deepEqual(says(pair(0, 1, [laser({ x: 9 })])), { holds: "you hold 1 Prisma Burst Laser but it was used", why: sold });
+  assert.deepEqual(shortWords(model(GORGON, 1, [copy()]), market(GORGON), 1), { holds: "you hold 1", why: sold });
+});
+
 test("a set with nothing surely used goes as before, and so does one built from parts", () => {
   for (const m of [pair(1, 1, [shade(), laser()]), pair(1, 1, null), pair(1, 1, [shade({ f: 2 }), laser()])]) {
     assert.equal(usedOf(m, SHADE_SET), null);
@@ -434,6 +447,7 @@ test("the pages say it: the search, Orders' row under a listing, Home and the no
   assert.doesNotMatch(row, /recordSale|Sold\?/);
   // The form on a used one already listed: not "all you can spare is listed".
   assert.match(read("src/lib/ui/ListDialog.svelte"), /now\?\.used && !now\.spare \? "None you hold can be traded: /);
-  assert.match(read("src/lib/tabs/Home.svelte"), /holdWords\(/);
-  assert.match(read("src/App.svelte"), /holdWords\(/);
+  assert.match(read("src/lib/tabs/Home.svelte"), /\{@const short = shortWords\(model, it, heldFor\(model, it, o\)\)\}/);
+  assert.match(read("src/lib/tabs/Home.svelte"), /title="Listed more than you can deliver: \{short\.why\}">! listed \{o\.quantity\}, \{short\.holds\}</);
+  assert.match(read("src/App.svelte"), /listed \$\{o\.quantity\}, \$\{shortWords\(m, it, heldFor\(m, it, o\)\)\.holds\}/);
 });

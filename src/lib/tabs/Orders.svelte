@@ -934,16 +934,17 @@
   // A Sold whose wait ends while its row works on another action (one started before the click)
   // is sent once that is over (the row's hook), its waiting record kept until then; the row says
   // "Sold n" meanwhile.
-  const soldWaits: SoldWaits = new SoldWaits((id, n, from) => commitSale(id, n, from), SOLD_WAIT, {
-    waiting: (id, n, quantity) => {
-      const o = mkt.orders.find((x) => x.id === id);
-      if (!o) return;
-      settings.soldWaiting = withSoldWaiting(settings.soldWaiting ?? [], { key: id, id, item: mkt.item(o.itemId)?.name ?? "A listing", rank: o.rank, quantity: Math.max(1, Math.min(n, quantity)), platinum: o.platinum, at: Date.now() });
-    },
-    over: (id) => {
-      if (settings.soldWaiting?.some((x) => x.id === id)) settings.soldWaiting = soldWaitOver(settings.soldWaiting, id);
-    },
-  }, (id): Promise<void> | null => (rowWork.busy(id) ? rowWork.whenFree(id) : null), mkt.selling);
+  /** `asked`: its wait is over, and its question (askSold) has no answer yet. */
+  const keepWaiting = (id: string, n: number, quantity: number, at = Date.now(), asked = false) => {
+    // The listing as it was clicked, on its own platform: another may be shown by the end of the wait.
+    const o = mkt.listingsOf(clickedOn.get(id) ?? null).find((x) => x.id === id);
+    if (!o) return;
+    settings.soldWaiting = withSoldWaiting(settings.soldWaiting ?? [], { key: id, id, item: mkt.item(o.itemId)?.name ?? "A listing", rank: o.rank, quantity: Math.max(1, Math.min(n, quantity)), platinum: o.platinum, at, ...(asked ? { asked: true as const } : {}) });
+  };
+  const waitOver = (id: string) => {
+    if (settings.soldWaiting?.some((x) => x.id === id)) settings.soldWaiting = soldWaitOver(settings.soldWaiting, id);
+  };
+  const soldWaits: SoldWaits = new SoldWaits((id, n, from) => commitSale(id, n, from), SOLD_WAIT, { waiting: keepWaiting, over: waitOver }, (id): Promise<void> | null => (rowWork.busy(id) ? rowWork.whenFree(id) : null), mkt.selling);
   /** focusIt, on the one button of a question that is to take the focus. */
   const focusIf = (node: HTMLButtonElement, on: boolean) => {
     if (on) focusIt(node);
@@ -951,10 +952,43 @@
   /**
    * A Sold click on a listing a trade from the game lowered in the last ten minutes (`marked`), or
    * that a trade's copies not marked sold wait for (`unmarked`), or both: it may be that sale, so
-   * it asks before lowering the listing again (soldQuestion).
+   * it asks before lowering the listing again (soldQuestion). One for each listing, by its id: a
+   * Sold on another row leaves it open. `waited`: a Sold whose wait is over asks it (commitSale),
+   * on a listing of the account and platform `whose`. It was accepted and isn't sent, so until the answer
+   * it stays among the waiting Solds in the settings, and MyOrbiter gone first tells it at the next start.
+   * Asked again on the same listing (Sold, Try again), the new question keeps that tie. `no`: counts
+   * up as questions open, the highest being the last one opened (escAsk).
    */
-  let askSold = $state<{ id: string; n: number; marked: { count: number; partner: string | null; trades?: number; as?: string } | null; unmarked: { count: number; partner: string | null; trades: number; as?: string } | null } | null>(null);
-  /** The time the open question goes by: its ten minutes can end while it is open. */
+  let askSold = $state<Record<string, { id: string; no: number; n: number; waited: { whose: string | null } | null; marked: { count: number; partner: string | null; trades?: number; as?: string } | null; unmarked: { count: number; partner: string | null; trades: number; as?: string } | null }>>({});
+  let asksOpened = 0;
+  /** The question on listing `id` closes: answered, put away, or with nothing left to ask about. */
+  function closeAsk(id: string) {
+    const ask = askSold[id];
+    if (!ask) return;
+    delete askSold[id];
+    if (ask.waited) waitOver(id);
+  }
+  /**
+   * Esc with the focus elsewhere: it closes the question opened last of those shown, when that is one
+   * a trade's sale waits in. When the last is the other kind ("Sold again?"), which its own buttons
+   * close, every question stays: an older one on another row isn't what the Esc is for. Only while
+   * Orders is on screen with no dialog open: the page stays mounted when it is left, and hears an
+   * Esc before a dialog does, and one meant for those must not put away a question (and the record
+   * of a Sold that wasn't sent) unseen.
+   */
+  function escAsk() {
+    if (!shownPage("market") || document.querySelector('[aria-modal="true"]')) return;
+    const shown = Object.values(askSold).filter((a) => mkt.orders.some((o) => o.id === a.id)).sort((a, b) => b.no - a.no);
+    if (shown[0]?.unmarked) closeAsk(shown[0].id);
+  }
+  // A read of the listings that no longer has the one asked about: nothing is left to answer, or to tell.
+  $effect(() => {
+    if (mkt.ordersAt == null) return;
+    untrack(() => {
+      for (const a of Object.values(askSold)) if (a.waited && a.waited.whose === mkt.ordersWhose && !mkt.orders.some((o) => o.id === a.id)) closeAsk(a.id);
+    });
+  });
+  /** The time the open questions go by: their ten minutes can end while they are open. */
   let askNow = $state(0);
   /** Trades with a "that sale" out (claimTradeSale): none is sent twice for their copies. */
   const thatOut = new SvelteSet<string>();
@@ -973,19 +1007,19 @@
     // settled: the copies it takes off would count as sold since the click.
     if (n < 1 || n > o.quantity || rowWork.busy(o.id) || rowWork.checking(o.id) || mkt.lowering(o.id)) return;
     selling = null;
-    askSold = null;
     // A trade marked this listing sold minutes ago, or logged a sale of it but couldn't mark it
     // sold (its notification said "see Orders"), or both: the click may be that sale.
     const q = sure ? null : soldQuestion(soldListing(o), settings.sales, settings.trades, Date.now(), thatOut);
     if (q) return askWhich(o.id, n, q);
+    closeAsk(o.id);
     clickedAt.set(o.id, Date.now());
     clickedHad.set(o.id, tradesLogged(settings.sales));
     clickedOn.set(o.id, mkt.ordersWhose);
     soldWaits.hold(o.id, n, o.quantity);
   }
-  function askWhich(id: string, n: number, q: NonNullable<ReturnType<typeof soldQuestion>>) {
+  function askWhich(id: string, n: number, q: NonNullable<ReturnType<typeof soldQuestion>>, waited: { whose: string | null } | null = askSold[id]?.waited ?? null) {
     const u = q.unmarked;
-    askSold = { id, n, marked: q.marked, unmarked: u && { count: u.count, partner: u.partner, trades: u.trades, as: u.as } };
+    askSold[id] = { id, no: ++asksOpened, n, waited, marked: q.marked, unmarked: u && { count: u.count, partner: u.partner, trades: u.trades, as: u.as } };
     askNow = Date.now();
   }
   /**
@@ -1017,9 +1051,15 @@
     const send = left();
     if (send < 1) return;
     // A trade read in the wait marked the listing of this one's set or its part, or its marking of this
-    // listing got no clear answer: this may be that sale.
+    // listing got no clear answer: this may be that sale. MyOrbiter may be leaving, and the question
+    // with it: what is kept in the settings is saved before it goes. After a change of platform the
+    // question is drawn once the listing is shown again. It isn't sent unasked: a sale of its own
+    // would be taken for that trade's and never reach the log (withSold).
     const q = askSince(soldListing(o), click.had);
-    if (q) return askWhich(id, send, q);
+    if (q) {
+      askWhich(id, send, q, { whose });
+      return keepWaiting(id, send, o.quantity, click.since, true);
+    }
     await sendSale(o, send, left, true, click);
   }
   /**
@@ -1157,10 +1197,12 @@
       // own sale would be taken for that trade's and never reach the log (withSold). Nothing is
       // sent, and the row goes back: "another" is a new click, which logs its own sale, and "that
       // sale" marks the copies and logs nothing. Only while the listing is among those shown, where
-      // the question is drawn: after a change of platform the Sold goes without it.
+      // the question is drawn: after a change of platform the Sold goes without it, and a
+      // set's own sale isn't logged apart from that trade's.
       const q = recount || !mkt.orders.some((x) => x.id === o.id) ? null : askSince(soldListing(o), click.had, true);
       if (q) {
-        askWhich(o.id, count, q);
+        // Asked once the row is free: until then its answers are off, and one that is off can't take the focus.
+        void rowWork.whenFree(o.id).then(() => askWhich(o.id, count, q));
         none();
         return null;
       }
@@ -1193,7 +1235,7 @@
     // Nothing to send any more since the question was last drawn: it stays open and says why.
     askNow = Date.now();
     if (!tradeSaleAsk(l, o.platinum, [], settings.sales, askNow, thatOut).sends) return;
-    askSold = null;
+    closeAsk(o.id);
     const whose = mkt.ordersWhose;
     // A failure of it kept while an update downloads goes once it is tried again or settled.
     const since = Date.now();
@@ -1262,7 +1304,8 @@
   // through the hook soldWaits sets while one waits or is out (backend.ts › beforeLeaving).
   $effect(() => () => soldWaits.flush());
   // While a trade's sale is asked about, the question follows the clock too (tradeSaleAsk).
-  $effect(() => (askSold?.unmarked ? whileShownEvery("market", 1000, () => (askNow = Date.now()), () => askNow) : undefined));
+  const askedUnmarked = $derived(Object.values(askSold).some((a) => a.unmarked));
+  $effect(() => (askedUnmarked ? whileShownEvery("market", 1000, () => (askNow = Date.now()), () => askNow) : undefined));
   const fmt = (t: number) => new Date(t).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
   /** The listing whose price history is open under its row. */
   let charted = $state<string | null>(null);
@@ -1277,8 +1320,8 @@
   }
 </script>
 
-<!-- Esc closes the trade's-sale question wherever the focus is (an answer may be off, the focus left on Sold). -->
-<svelte:window onpointerdown={outside} onkeydown={(e) => { if (e.key === "Escape" && askSold?.unmarked && !e.defaultPrevented) askSold = null; }} />
+<!-- Esc closes the trade's-sale question opened last wherever the focus is (an answer may be off, the focus left on Sold): escAsk. -->
+<svelte:window onpointerdown={outside} onkeydown={(e) => { if (e.key === "Escape" && !e.defaultPrevented) escAsk(); }} />
 
 <div class="page"><div class="page-inner">
   <PageHead title="Orders" brief="Your listings, repriced to the market price." blurb="Your warframe.market listings, repriced to the market price: Reprice follows the second-cheapest seller online or in game down, and a raise goes no higher than the cheapest." />
@@ -1732,8 +1775,8 @@
                 </div>
             </td></tr>
           {/if}
-          {#if askSold?.id === o.id}
-            {@const ask = askSold}
+          {#if askSold[o.id]}
+            {@const ask = askSold[o.id]}
             <!-- A trade from the game lowered this listing minutes ago, or logged a sale of it it couldn't mark: the click may be that same sale. -->
             <tr class="fixrow asksold"><td colspan="10">
                 {#if ask.unmarked}
@@ -1746,19 +1789,19 @@
                 <!-- A trade logged this sale but couldn't mark it sold: "That sale" marks those copies and logs nothing more. With a trade's copies also marked on this listing, a third answer: that one, and nothing is sent. -->
                 <div class="fix" role="group" aria-label={ask.marked ? "Which sale?" : "The trade's sale?"}>
                   <span class="small q"><b class="held">{ask.marked ? `MyOrbiter already marked ${ask.marked.count} sold from your trade${ask.marked.partner ? ` with ${ask.marked.partner}` : ""}; your ${theirs}` : `Your ${theirs}`}{yes.waits ? ", not marked sold" : ""}.</b> <span class="dim">· {yes.words}</span></span>
-                  <!-- The focus starts on the answer that sends least; Esc closes it wherever the focus is, and sends nothing. -->
-                  <button class="stamp" use:focusIf={a.focus === "that" && yes.sends} disabled={!rowFree(o.id) || mkt.lowering(o.id) || !yes.sends} onclick={() => void sendTradeSale(o, a.that)} onkeydown={onEsc(() => (askSold = null))} title={yes.sends ? `The trade's sale: mark ${a.that} sold on warframe.market; no second sale is logged` : `Off: ${yes.words}`}>Yes, that sale{yes.sends ? `: mark ${a.that}` : ""}</button>
+                  <!-- The focus starts on the answer that sends least; Esc closes it, with the focus elsewhere too while it is the last one opened (escAsk), and sends nothing. -->
+                  <button class="stamp" use:focusIf={a.focus === "that" && yes.sends} disabled={!rowFree(o.id) || mkt.lowering(o.id) || !yes.sends} onclick={() => void sendTradeSale(o, a.that)} onkeydown={onEsc(() => closeAsk(o.id))} title={yes.sends ? `The trade's sale: mark ${a.that} sold on warframe.market; no second sale is logged` : `Off: ${yes.words}`}>Yes, that sale{yes.sends ? `: mark ${a.that}` : ""}</button>
                   {#if a.same}
-                    <button class="stamp" use:focusIf={a.focus === "same"} onclick={() => (askSold = null)} onkeydown={onEsc(() => (askSold = null))} title="The sale MyOrbiter already marked: nothing is sent">No, the one marked already</button>
+                    <button class="stamp" use:focusIf={a.focus === "same"} onclick={() => closeAsk(o.id)} onkeydown={onEsc(() => closeAsk(o.id))} title="The sale MyOrbiter already marked: nothing is sent">No, the one marked already</button>
                   {/if}
-                  <button class="stamp" use:focusIf={a.focus === "another" && yes.sends} disabled={soldOff(o.id)} onclick={() => recordSale(o, a.another, true)} onkeydown={onEsc(() => (askSold = null))} title="Another sale: mark {a.another} sold on warframe.market and log it">No, another: mark {a.another}</button>
+                  <button class="stamp" use:focusIf={a.focus === "another" && yes.sends} disabled={soldOff(o.id)} onclick={() => recordSale(o, a.another, true)} onkeydown={onEsc(() => closeAsk(o.id))} title="Another sale: mark {a.another} sold on warframe.market and log it">No, another: mark {a.another}</button>
                 </div>
                 {:else if ask.marked}
                 <div class="fix" role="group" aria-label="Sold again?">
                   <!-- `as`: the trade's sale is of this listing's set, or of a part of it, and may be this very sale. -->
                   <span class="small q"><b class="held">{ask.marked.as ? `Your sales log has ${ask.marked.as} from your ${(ask.marked.trades ?? 1) > 1 ? `${ask.marked.trades} trades, the last` : "trade"}` : `MyOrbiter already marked ${ask.marked.count} sold from your trade`}{ask.marked.partner ? ` with ${ask.marked.partner}` : ""}.</b> <span class="dim">· {ask.marked.as ? `Is this another sale? If it's the same one, answer No and remove or lower this listing.` : `Sold ${ask.n} more since?`}</span></span>
                   <button class="stamp" disabled={soldOff(o.id)} onclick={() => recordSale(o, ask.n, true)} title="Another sale: mark {ask.n} sold on warframe.market and log it">Yes: mark {ask.n} more sold</button>
-                  <button class="stamp" use:focusIt onclick={() => (askSold = null)} onkeydown={onEsc(() => (askSold = null))} title="The same sale: nothing is sent">No, that was the same sale</button>
+                  <button class="stamp" use:focusIt onclick={() => closeAsk(o.id)} onkeydown={onEsc(() => closeAsk(o.id))} title="The same sale: nothing is sent">No, that was the same sale</button>
                 </div>
                 {/if}
             </td></tr>
