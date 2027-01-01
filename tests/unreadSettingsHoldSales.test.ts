@@ -384,7 +384,7 @@ test("Orders asks before Reprice sends, Try again included", () => {
 
 test("the listing form asks before it sends, by the button and by Enter", () => {
   const form = readFileSync("src/lib/ui/ListDialog.svelte", "utf8");
-  assert.match(form, /function press\(\) \{\s*if \(settingsNotRead\(\)\) askedFor = d;\s*else void mkt\.submitDraft\(\);\s*\}/);
+  assert.match(form, /function press\(\) \{\s*if \(rankFirst\(\)\) return;\s*if \(settingsNotRead\(\)\) askedFor = d;\s*else void mkt\.submitDraft\(\);\s*\}/);
   assert.match(form, /if \(ready\) press\(\);/);
   assert.match(form, /disabled=\{!ready\} onclick=\{press\}/);
   assert.equal(form.match(/submitDraft\(true\)/g)?.length, 1, "only the answer goes ahead");
@@ -406,7 +406,9 @@ test("while prices are held, the sidebar, Orders and the listing form don't say 
   assert.match(orders, /\$\{held \? "; MyOrbiter changes no price by itself at this start: your saved settings couldn't be read" : settings\.auto \? ", and MyOrbiter changes it by itself too/);
   const form = read("src/lib/ui/ListDialog.svelte");
   assert.match(form, /const held = \$derived\.by\(\(\) => \(void market, settingsNotRead\(\)\)\);/);
-  assert.match(form, /\{market\.auto && !held \? "Apply automatically" : "Reprice on Orders"\}/);
+  // What reprices is named in one place, and it is never Apply automatically while prices are held.
+  assert.match(form, /const reprice = \$derived\(market\?\.auto && !held && timedHold !== "unplaced" \? "Apply automatically" : "Reprice on Orders"\);/);
+  assert.doesNotMatch(form.slice(form.lastIndexOf("</script>")), /Apply automatically/, "the form's own text names it nowhere else");
   // Its line on how a sale goes speaks of no price changing by itself.
   const foot = form.match(/<p class="dim small foot">[^<]*<\/p>/)?.[0] ?? "";
   assert.match(foot, /buyers message you in the game/);

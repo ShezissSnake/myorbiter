@@ -4,7 +4,7 @@
 
 import { AUTO_FLOOR_SHARE } from "./approved";
 import { dailyPriceTitle } from "./dailyPrice";
-import { dailyReferenceOld, hasStars, overAsked, referencePrice, type MarketItem, type MyOrder, type Plan } from "./market";
+import { dailyReferenceOld, hasStars, overAsked, pricedVariant, referencePrice, type MarketItem, type MyOrder, type Plan } from "./market";
 import type { Model } from "./model";
 
 /** The rule's numbers: well under is less than this share of a price… */
@@ -29,22 +29,29 @@ export function farTooLow(price: number, usual: number | null | undefined, cheap
  * What an item usually goes for, and what that figure is. "daily": the daily price (dailyPrice.ts);
  * "sold": what a relic sold for lately; "asks": what sellers on the site ask for a relic, when that
  * is less than it sold for (core/market.ts › marketValue). `price` null: not known, since there is
- * none ("none") or the one there is is too old to go by ("old").
+ * none ("none") or the one there is is too old to go by ("old"). `shownOnly`: a daily price that
+ * repricing doesn't read for this listing (a revealed veiled riven's: its floor rule has no
+ * reference). No floor and no price goes by it, only the row's words and, unless it is old, the
+ * far-too-low mark. Kept on an old one too: floors do go by any other item's old daily price.
  */
-export type Usual = { price: number; from: "daily" | "sold" | "asks" } | { price: null; from: "none" | "old" };
+export type Usual = { price: number; from: "daily" | "sold" | "asks"; shownOnly?: true } | { price: null; from: "none" } | { price: null; from: "old"; shownOnly?: true };
 
 /**
  * The listing's usual price: the figure repricing holds it to (marketStore › floorRule), but not
  * known where only sellers' asks stand in for one, since those say nothing of what it goes for.
+ * A veiled riven's is its one daily price whichever variant is listed, as Sales shows it beside a
+ * sale (market.ts › pricedVariant); the floor rule still has none for a revealed one (`shownOnly`).
  * `askLevel`: what sellers on the site ask, from the last check (Competitor.askLevel); null before one.
  */
 export function usualPrice(m: Model, it: MarketItem, o: Pick<MyOrder, "rank" | "subtype" | "amberStars" | "cyanStars">, askLevel: number | null, now = Date.now()): Usual {
   const subtype = o.subtype ?? it.subtypes?.[0] ?? null;
   // The daily price is for an empty sculpture: one with stars in has none.
-  const price = hasStars(o) ? null : referencePrice(m, it, o.rank, subtype);
+  const price = hasStars(o) ? null : referencePrice(m, it, o.rank, pricedVariant(it, subtype));
   if (!known(price)) return { price: null, from: "none" };
-  if (dailyReferenceOld(m, it, now, subtype)) return { price: null, from: "old" };
-  if (!it.tags?.includes("relic")) return { price, from: "daily" };
+  // What the floor rule reads for this listing (its own variant): where that is none, the price is only shown.
+  const mark: { shownOnly?: true } = known(referencePrice(m, it, o.rank, subtype)) ? {} : { shownOnly: true };
+  if (dailyReferenceOld(m, it, now, subtype)) return { price: null, from: "old", ...mark };
+  if (!it.tags?.includes("relic")) return { price, from: "daily", ...mark };
   return known(askLevel) && askLevel < price ? { price: askLevel, from: "asks" } : { price, from: "sold" };
 }
 
@@ -83,15 +90,23 @@ const plat = (v: number) => `${Math.round(v * 10) / 10}p`;
 export function usualWords(u: Usual, m: Model, it: Pick<MarketItem, "name" | "tags">): { word: string; title: string } {
   const relic = !!it.tags?.includes("relic");
   const unmarked = "so a price of yours that is far too low isn't marked";
+  // In the row's own words too: Orders' Floor line holds listings to a share of the daily price.
+  const noFloor = ", no floor from it";
+  const shownOnly = "A veiled riven has one daily price, whether its challenge is revealed or not. This listing is of a revealed one: Reprice and the floor that is a share of the daily price don't go by it";
   switch (u.from) {
-    case "daily":
-      return { word: `daily price ${plat(u.price)}`, title: dailyPriceTitle(m, it.name) };
+    case "daily": {
+      const title = dailyPriceTitle(m, it.name);
+      return u.shownOnly ? { word: `daily price ${plat(u.price)}${noFloor}`, title: `${title}. ${shownOnly}, only the mark on a price far too low does` } : { word: `daily price ${plat(u.price)}`, title };
+    }
     case "sold":
       return { word: `sold for ${plat(u.price)}`, title: "What it sold for lately on warframe.market" };
     case "asks":
       return { word: `sellers ask ${plat(u.price)}`, title: "What sellers on warframe.market ask for it, in game or not: less than it sold for lately" };
-    case "old":
-      return { word: relic ? "sold price out of date" : "daily price out of date", title: `The last price MyOrbiter has is more than two days old, ${unmarked}` };
+    case "old": {
+      const title = `The last price MyOrbiter has is more than two days old, ${unmarked}`;
+      const word = relic ? "sold price out of date" : "daily price out of date";
+      return u.shownOnly ? { word: `${word}${noFloor}`, title: `${title}. ${shownOnly}` } : { word, title };
+    }
     case "none":
       return { word: relic ? "no sold price" : "no daily price", title: `No ${relic ? "sold" : "daily"} price for it${relic ? "" : " at this rank or of this kind"}, ${unmarked}` };
   }

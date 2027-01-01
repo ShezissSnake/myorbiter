@@ -11,7 +11,7 @@ import type { Sale, TradeLogEntry } from "../backend";
 import { RETRY_PAST } from "./repRetry";
 import { recentTrade, type SaleOutcome, type SoldLine } from "./saleNotice";
 import { handLoggedSale, SAME_SALE_MS } from "./upkeep";
-import { guessedSale, isPetImprint, mayBeNamed, saleName, sameSaleItem, type TradedLine } from "./sameSale";
+import { guessedSale, isPetImprint, mayBeNamed, oneSaleKey, saleName, sameSaleItem, type TradedLine } from "./sameSale";
 import { isRivenKind, isVeiledRiven, tradedName } from "./tradedName";
 import { tradeLineSale } from "./soldMarks";
 import { soldFailure } from "./soldOut";
@@ -324,6 +324,43 @@ export function linePriced(sale: Sale, extra = 0): Sale[] {
   if (hi === sale.quantity) return [{ ...sale, platinum: sale.platinum + 1 }];
   const more: Sale = { at: sale.at, item: sale.item, rank: sale.rank, quantity: hi, platinum: sale.platinum + 1, ...(sale.subtype ? { subtype: sale.subtype } : {}), ...(sale.trade ? { trade: sale.trade } : {}) };
   return [{ ...sale, quantity: sale.quantity - hi }, more];
+}
+
+/** One sale as Sales' Best sale names it: `platinum` for all its copies; `each` for one, null when they didn't all go for the same. */
+export interface WholeSale {
+  at: number;
+  item: string;
+  quantity: number;
+  platinum: number;
+  each: number | null;
+}
+
+/**
+ * The sale that brought the most platinum (the first of equal ones, in the log's order), or null
+ * with nothing logged. One trade's records of the same item, rank and refinement are one sale, added
+ * up first: a line is saved in two when its copies don't share a whole price (linePriced), as is a
+ * set's sale taken from its parts (soldMarks.ts › takeAs), and copies logged by hand around the
+ * trade keep a record of their own (placeTradeLine). No rank and rank 0 are the same copy there
+ * (sameSaleItem); two refinements are two sales (loggedForTrade). A sale no trade logged is one by
+ * itself. Reading only: the log stays as it is saved.
+ */
+export function bestSale(sales: readonly Sale[]): WholeSale | null {
+  const whole: WholeSale[] = [];
+  const byLine = new Map<string, WholeSale>();
+  for (const s of sales) {
+    const key = oneSaleKey(s);
+    const had = key == null ? undefined : byLine.get(key);
+    if (had) {
+      had.quantity += s.quantity;
+      had.platinum += s.quantity * s.platinum;
+      if (had.each !== s.platinum) had.each = null;
+      continue;
+    }
+    const one: WholeSale = { at: s.at, item: s.item, quantity: s.quantity, platinum: s.quantity * s.platinum, each: s.platinum };
+    whole.push(one);
+    if (key != null) byLine.set(key, one);
+  }
+  return whole.reduce<WholeSale | null>((b, x) => (!b || x.platinum > b.platinum ? x : b), null);
 }
 
 const REFINEMENT = /\s*[[(]?\b(Intact|Exceptional|Flawless|Radiant)\b[\])]?/i;

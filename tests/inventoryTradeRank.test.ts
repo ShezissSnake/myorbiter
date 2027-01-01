@@ -15,17 +15,18 @@ import type { MarketItem, MyOrder } from "../src/lib/core/market";
 import type { Bundle, InventoryRow } from "../src/lib/core/types";
 
 registerHooks(componentHooks);
-// Arcanes opened on All arcanes, which on the page takes a click. Its copies bars are left blank: their
+// Arcanes opened on All arcanes, or on Sell or dissolve, which on the page takes a click. Its copies bars are left blank: their
 // motion asks for the page's own context, which a page drawn on the server alone doesn't have.
 registerHooks({
   load(url, context, next) {
     if (url.endsWith("/ui/Segments.svelte")) return { format: "module", source: compile("<i></i>", { generate: "server" }).js.code, shortCircuit: true };
-    if (!url.endsWith("/Arcanes.svelte?all")) return next(url, context);
+    const view = /\/Arcanes\.svelte\?(all|spares)$/.exec(url)?.[1];
+    if (!view) return next(url, context);
     const file = fileURLToPath(url);
     const first = '"all">("unfinished")';
     const source = readFileSync(file, "utf8");
     assert.ok(source.includes(first), "Arcanes still opens on Still collecting");
-    return { format: "module", source: compile(source.replace(first, '"all">("all")'), { generate: "server", filename: file }).js.code, shortCircuit: true };
+    return { format: "module", source: compile(source.replace(first, `"all">("${view}")`), { generate: "server", filename: file }).js.code, shortCircuit: true };
   },
 });
 globalThis.fetch = (() => {
@@ -40,11 +41,14 @@ const RIVEN = "/Lotus/Upgrades/Mods/Randomized/RawRifleRandomMod";
 const legend = [inv("/A/Legend#5", "Example Legend", 3, 5), inv("/A/Legend", "Example Legend", 4, null)];
 const rare = inv("/A/Rare#5", "Example Rare", 3, 5);
 const rivens = inv(RIVEN, "Rifle Riven Mod", 2, null, "mod");
-const modelOf = (inventory: InventoryRow[]) =>
+/** Something mastered, held no more: a read with no mastery in it is a partial one (core/listGuard.ts, inventoryTrust). */
+const mastered: InventoryRow = { ...inv("/W/Mastered", "Example Mastered", 0, null, "weapon"), mastered: true };
+/** A whole read of the game, a minute old unless `ago` (seconds) says older. */
+const modelOf = (inventory: InventoryRow[], ago = 60) =>
   buildModel({
-    observed_at: Date.now() / 1000 - 60,
-    catalog: [arcane("/A/Legend", "Example Legend", "Legendary"), arcane("/A/Rare", "Example Rare", "Rare"), { uniqueName: "/M/Unsold", name: "Example Unsold", category: "Mods", maxRank: 5, tradable: true }],
-    inventory,
+    observed_at: Date.now() / 1000 - ago,
+    catalog: [arcane("/A/Legend", "Example Legend", "Legendary"), arcane("/A/Rare", "Example Rare", "Rare"), { uniqueName: "/M/Unsold", name: "Example Unsold", category: "Mods", maxRank: 5, tradable: true }, { uniqueName: "/W/Mastered", name: "Example Mastered", category: "Primary", masterable: true }],
+    inventory: [...inventory, mastered],
     relics: [],
     prices: {
       prices: { "Example Legend": 8, "Example Rare": 5, "Example Unsold": 30, "Rifle Riven Mod (Veiled)": 20 },
@@ -59,6 +63,8 @@ const { defaultAdvice, loadSettings } = await import("../src/lib/backend");
 const { mkt } = await import("../src/lib/marketStore.svelte");
 (globalThis as { localStorage?: unknown }).localStorage = { getItem: () => null };
 const settings = await loadSettings();
+// The player is on PC: only there does a saved Mastery Rank turn a Sell button off.
+mkt.rules = settings.market;
 const sell = { ...settings.market.sellable, veiledRivens: true };
 const draw = async (page: string, props: Record<string, unknown>, how = ""): Promise<string> => {
   const { default: Page } = (await import(new URL(`../src/lib/tabs/${page}.svelte${how}`, import.meta.url).href)) as { default: never };
@@ -157,5 +163,57 @@ test("a greyed Listed button gives the listing's quantity and price, then the re
   } finally {
     mkt.items = [];
     mkt.orders = [];
+  }
+});
+
+test("a Mastery Rank read long ago turns no Sell button off: with a read 60 days old, Sell stays on, on Inventory and Arcanes", async () => {
+  const old = modelOf([...legend, rare, rivens], 60 * 86_400);
+  const sellOn = (html: string, name: string) => buttons(html, name).map((b) => [b.off, /^Sell\b/.test(b.title)]);
+  assert.deepEqual(sellOn(await inventory(7, old), VEILED), [[false, true]]);
+  const arcanes = (m: typeof model) => draw("Arcanes", { model: m, masteryRank: 10, advice: defaultAdvice() }, "?all");
+  const onArcanes = buttons(await arcanes(old), "Example Legend");
+  assert.ok(onArcanes.length > 0, "Arcanes offers Sell for the Legendary arcane");
+  assert.deepEqual(onArcanes.filter((b) => b.off), []);
+  assert.ok((await inventory(7, old)).includes("Not counted in Spare value yet: trading rivens needs Mastery Rank 8, and yours is 7"), "the figures still go by the saved rank");
+  // The same collection read a minute ago: the rank came with it, and Sell is off.
+  assert.ok(buttons(await arcanes(model), "Example Legend").every((b) => b.off && b.title.endsWith(LEGEND_WHY)));
+  // On a console no rank is used.
+  mkt.rules = { ...settings.market, platform: "xbox" };
+  try {
+    assert.deepEqual(sellOn(await inventory(7), VEILED), [[false, true]]);
+    assert.deepEqual(buttons(await arcanes(model), "Example Legend").filter((b) => b.off), []);
+  } finally {
+    mkt.rules = settings.market;
+  }
+});
+
+test("Sell or dissolve on Arcanes: a rank read long ago marks the arcane Keep, and Sell is there all the same; one read a minute ago leaves it out", async () => {
+  const spares = (m: typeof model, masteryRank: number) => draw("Arcanes", { model: m, masteryRank, advice: defaultAdvice() }, "?spares");
+  const old = modelOf([...legend, rare, rivens], 60 * 86_400);
+  const then = await spares(old, 10);
+  assert.ok(then.includes(LEGEND_WHY), "still marked Keep, with why");
+  assert.deepEqual(buttons(then, "Example Legend").map((b) => b.off), [false]);
+  assert.deepEqual(buttons(await spares(model, 10), "Example Legend"), []);
+  assert.deepEqual(buttons(await spares(model, 11), "Example Legend").map((b) => b.off), [false]);
+});
+
+test("a page goes by its own read, not the one the store took before it, and by its age now", () => {
+  const old = modelOf([rivens], 60 * 86_400);
+  const before = mkt.model;
+  try {
+    // The app hands the store a new read just after the pages have drawn it.
+    mkt.model = old;
+    assert.deepEqual(mkt.handRank(model, 7), { sure: 7, unsure: null });
+    mkt.model = model;
+    assert.deepEqual(mkt.handRank(old, 7), { sure: null, unsure: 7 });
+    // The same read four hours on, with nothing read since: the pages ask again each minute.
+    assert.deepEqual(mkt.handRank(model, 7, Date.now() + 4 * 3_600_000), { sure: null, unsure: 7 });
+  } finally {
+    mkt.model = before;
+  }
+  for (const [page, id] of [["Arcanes", "arcanes"], ["Inventory", "inventory"], ["Rivens", "rivens"]]) {
+    const text = readFileSync(new URL(`../src/lib/tabs/${page}.svelte`, import.meta.url), "utf8");
+    assert.ok(text.includes(`whileShownEvery("${id}", 60_000, () => (rankAt = Date.now()), () => rankAt)`), `${page} has the clock`);
+    assert.match(text, /mkt\.handRank\(model, [\w.]+, rankAt\)/, page);
   }
 });

@@ -144,6 +144,43 @@ test("the form says where the other copies are", () => {
   assert.equal(spareLine(0, `, less ${now.across}`, false, now), "You can spare 0, less 1 inside your Prisma Shade Set listing");
 });
 
+test("a refusal names the part that runs out first, and a copy of the other listed on its own", async () => {
+  // Two Shades with one up by itself, and a single Burst Laser: each leaves one set, and both are why.
+  const m = held(2, 1);
+  const alone = [up(shade)];
+  const WHY = "you hold 1 Prisma Burst Laser, 1 Prisma Shade listed on its own";
+  assert.equal(list(m, set, 1, alone).ok, true, "the count stays");
+  assert.equal(why(list(m, set, 2, alone)), `Didn't list Prisma Shade Set: Y${WHY.slice(1)}`);
+  // The form's two lines, from the draft the store opens.
+  const real = { ...market };
+  try {
+    market.items = async () => [...all];
+    market.book = (async () => []) as never;
+    Object.assign(mkt, { items: [...all], orders: alone, account: { linked: true, backing: "keyring", profile: { id: "me", ingameName: "ExamplePlayer", platform: "pc", crossplay: true }, error: null } });
+    await mkt.startListing(m, set.name, { unique: set.gameRef });
+    const d = mkt.draft!;
+    const now = mkt.spareNow(m, set, null, null)!;
+    assert.deepEqual([d.available, now.free, now.spare], [1, 1, 1]);
+    assert.equal(spareLine(d.available!, d.spareWhy ?? null, false, now), `You can spare 1 (${WHY})`);
+    assert.equal(tooManyLine({ available: 1, room: 1, quantity: 2, merging: false, existingQty: null, now }), `That's more than the 1 you can spare; ${WHY}.`);
+    mkt.closeDraft();
+  } finally {
+    Object.assign(market, real);
+    Object.assign(mkt, { orders: [] });
+  }
+  // The other way round, and with nothing listed only the part held is named.
+  assert.equal(why(list(held(1, 2), set, 2, [up(laser)])), "Didn't list Prisma Shade Set: You hold 1 Prisma Shade, 1 Prisma Burst Laser listed on its own");
+  assert.equal(why(list(m, set, 2)), "Didn't list Prisma Shade Set: You hold 1 Prisma Burst Laser");
+  assert.equal(why(list(held(3, 1), set, 2, alone)), "Didn't list Prisma Shade Set: You hold 1 Prisma Burst Laser", "two Shades are left: the one listed holds nothing back");
+  // The part named has the copy listed on its own: a used Shade is said first, as before.
+  assert.equal(
+    why(list(held(3, 1, 1), set, 2, alone)),
+    "Didn't list Prisma Shade Set: 1 of the 3 copies of Prisma Shade you hold was used, and only a never-used copy (no affinity, Forma or Orokin Reactor) can be traded, 1 Prisma Shade listed on its own",
+  );
+  // Listings that leave fewer sets than the copies held make keep their words.
+  assert.equal(why(list(held(2, 2), set, 2, alone)), "Didn't list Prisma Shade Set: You hold 2 copies of Prisma Shade, 1 Prisma Shade listed on its own");
+});
+
 // ------------------------------------------------------------------ none held
 
 test("with none of a part held, its set isn't listed, and which one is said", () => {

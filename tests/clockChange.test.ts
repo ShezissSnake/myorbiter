@@ -17,6 +17,7 @@ import { rivenRecent, rivenVerdict, type RivenSaleFacts } from "../src/lib/core/
 import { madeSignedOut, SignedOutReads, tradeKey, tradesToMark } from "../src/lib/core/trades";
 import type { Trade } from "../src/lib/core/types";
 import { fresh } from "../src/lib/core/fresh";
+import { clockSetBack, dueToShow, hiddenForWhisperOf, type HiddenForWhisper } from "../src/lib/core/lastCopy";
 import * as upkeep from "../src/lib/core/upkeep";
 import { LastCopyHiding } from "../src/lib/lastCopyHiding";
 
@@ -412,9 +413,12 @@ async function shownAfter(o: { back: number; reads: number[]; run: number; whisp
   const first = Math.min(...o.reads);
   const market = { linked: true, orders: [order], model: made(first), item: () => ({ name: "Example Mod" }), note: () => {}, setShown: async (os: (typeof order)[], visible: boolean, _r?: boolean, each?: (x: typeof order) => void) => (os.forEach((x) => ((x.visible = visible), each?.(x))), os) };
   let t = o.whisper ?? 0;
-  const saved = { optIn: true, minutes: 10, hidden: [] as { id: string; at: number }[] };
-  // Started afresh at each look, as after a restart: only what is saved counts.
-  const rule = () => new LastCopyHiding(market as never, () => saved, () => clock(t));
+  const saved = { optIn: true, minutes: 10, hidden: [] as HiddenForWhisper[] };
+  // Started afresh at each look, as after a restart: only what is saved, and loads again, counts.
+  const rule = () => {
+    saved.hidden = hiddenForWhisperOf(JSON.parse(JSON.stringify(saved.hidden)));
+    return new LastCopyHiding(market as never, () => saved, () => clock(t));
+  };
   await rule().hide(["ExamplePlayer"]);
   assert.equal(order.visible, false);
   for (t += 30 * SEC; t <= o.run; t += 30 * SEC) {
@@ -443,6 +447,21 @@ test("the clock set back, a listing hidden by a whisper still comes back only ag
   assert.equal(await shownAfter({ back: 3 * MIN, reads: [40 * SEC], run: 5 * HOUR, whisper: MIN + 155 * SEC }), null);
   // And a read made later brings it back at once.
   assert.equal(await shownAfter({ back: 2 * HOUR, reads: [-5 * MIN, 3 * HOUR], run: 5 * HOUR }), 3 * HOUR);
+});
+
+test("the clock set back, a listing hidden on another platform keeps its own, and waits for a read made since as well", () => {
+  const read = START - MIN;
+  const back = START - 2 * HOUR;
+  const hidden = clockSetBack([{ id: "pc1", at: START, whose: "a|pc" }, { id: "x1", at: START, whose: "a|xbox" }], back, read);
+  assert.deepEqual(hidden, [{ id: "pc1", at: back, oldRead: read, whose: "a|pc" }, { id: "x1", at: back, oldRead: read, whose: "a|xbox" }]);
+  assert.deepEqual(hiddenForWhisperOf(JSON.parse(JSON.stringify(hidden))), hidden, "saved and loaded whole");
+  assert.deepEqual(hiddenForWhisperOf([{ id: "a", at: 1, oldRead: "2" }]), [{ id: "a", at: 1 }], "a damaged one loads as none");
+  const orders = [{ id: "pc1", itemId: "it", type: "sell", platinum: 20, quantity: 1, rank: null, subtype: null, visible: false, updatedAt: null }] as never;
+  // On PC, the clock past the old read's time: neither is shown against it, and Xbox's stays as it is.
+  const old = dueToShow(hidden, orders, START + HOUR, 10, read, "a|pc");
+  assert.deepEqual([old.show, old.keep, old.waiting], [[], hidden, [hidden[0]]]);
+  const since = dueToShow(hidden, orders, START + HOUR, 10, back + 5 * MIN, "a|pc");
+  assert.deepEqual([since.show, since.keep], [orders, [hidden[1]]]);
 });
 
 test("a riven sale waiting for another try isn't held by the clock set back", () => {

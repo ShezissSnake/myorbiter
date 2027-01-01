@@ -69,8 +69,25 @@ export function matchOf(it: LoggedItem, key: string, sales: Sale[], rivens: Rive
     sold = mine.filter((s) => / set$/i.test(s.item) && (setAndPart(s.item, it.name) || name.startsWith(`${s.item.toLowerCase().replace(/ set$/, "")} `)));
     part = sold.length > 0;
   }
-  const said = sold.map((s) => {
-    const was = `logged as ${part ? "part of " : ""}${s.quantity} × ${s.item} at ${s.platinum}p`;
+  // A line whose copies don't share a whole price is saved in two records: one keeps what the
+  // marking did, the other holds the copies one platinum dearer and has no marking of its own
+  // (trades.ts › linePriced; a set's sale taken from its parts likewise, soldMarks.ts › takeAs).
+  // The two are said as one, under the one marking. Every other record is said by itself: one
+  // with a marking of its own, of another rank or refinement, or of another time (a copy logged by
+  // hand that the trade took).
+  const marked = (s: Sale) => !!s.lowered || !!s.unmarked;
+  const dearer = new Map<Sale, Sale>();
+  const rest = new Set<Sale>();
+  for (const s of sold) {
+    if (rest.has(s)) continue;
+    const more = sold.find((x) => !marked(x) && !rest.has(x) && !dearer.has(x) && x.item === s.item && (x.rank ?? 0) === (s.rank ?? 0) && (x.subtype ?? "") === (s.subtype ?? "") && x.at === s.at && x.platinum === s.platinum + 1);
+    if (!more) continue;
+    dearer.set(s, more);
+    rest.add(more);
+  }
+  const said = sold.filter((s) => !rest.has(s)).map((s) => {
+    const more = dearer.get(s);
+    const was = `logged as ${part ? "part of " : ""}${s.quantity} × ${s.item} at ${s.platinum}p${more ? ` and ${more.quantity} × ${more.item} at ${more.platinum}p` : ""}`;
     if (s.lowered) return `${was}, listing ${s.lowered.listing} marked sold (${s.lowered.count})`;
     if (s.unmarked) return `${was}, ${s.unmarked.listing ? `listing ${s.unmarked.listing}` : "no sure listing"} not marked (${s.unmarked.count})`;
     return `${was}, no listing marked`;
