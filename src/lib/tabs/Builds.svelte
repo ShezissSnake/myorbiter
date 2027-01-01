@@ -139,7 +139,7 @@
       label: kindLabelOf(g.item, g.builds[0].kind),
       rows: g.builds.map(({ build: b, kind: k }) => yourRows.get(b, model, () => {
         const t = tierOf(b, g.item, model.catalogByUnique, k);
-        const r = missing(b, model, { tier: t });
+        const r = missing(b, model, { tier: t, kind: k });
         return { b, tier: t, ...buildCount(r) };
       }, k)),
     }));
@@ -187,7 +187,7 @@
   const label = $derived(item && kind ? kindLabelOf(item, kind) : "");
 
   /** Your copy that's furthest along, and the tier it stands at now. */
-  const copy = $derived(pick ? bestCopy(model.gear, pick) : null);
+  const copy = $derived(pick ? bestCopy(model.gear, pick, kind) : null);
   const copyTier = $derived<Tier | null>(copyTierOf(copy));
   const owned = $derived(pick ? inHand(model, pick) > 0 : false);
   /** Not in hand, but on its way: in the Foundry, or only the part a modular one goes by. */
@@ -221,7 +221,7 @@
     const it = model.catalogByUnique.get(u)!;
     const own = opensOn(settings.builds.filter((b) => !undo.has(b.id)), it);
     chamberKind = own?.kind === "primary" ? "primary" : "secondary";
-    sel = own ? own.build.id : `live:${copyTierOf(bestCopy(model.gear, u)) ?? "low"}`;
+    sel = own ? own.build.id : `live:${copyTierOf(bestCopy(model.gear, u, chamberKind)) ?? "low"}`;
     browse = null;
     // New build was pressed before anything was picked: its editor opens for what was just picked.
     if (wantNew) {
@@ -369,7 +369,7 @@
   const tiers = new PerBuild<TierResult>();
   const tierFor = (b: Build): TierResult => tiers.get(b, model.catalogByUnique, () => tierOf(b, item!, model.catalogByUnique, kind!, { uncounted: uncountedOf.get(b) }), kind!);
   const reports = new PerBuild<MissingReport>();
-  const reportFor = (b: Build): MissingReport => reports.get(b, model, () => missing(b, model, { tier: tierFor(b) }), kind!);
+  const reportFor = (b: Build): MissingReport => reports.get(b, model, () => missing(b, model, { tier: tierFor(b), kind: kind! }), kind!);
   const arranged = $derived.by(whileShown("builds", () => (item && kind ? arrange(savedAll, site, suggested, tierFor) : { low: [], medium: [], high: [] })));
   // Tags: the ones on all of this item's builds; picking some keeps the builds carrying them all.
   let picked = $state<string[]>([]);
