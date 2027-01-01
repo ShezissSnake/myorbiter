@@ -205,22 +205,38 @@ export function twiceListed(m: Model, item: AnItem, listed: readonly { item: AnI
   return null;
 }
 
-/** The part that lets the fewest sets go, one with used copies first where two let as many. */
-const fewest = <T extends UsedHeld>(parts: readonly T[], free: (u: T) => number): T => [...parts].sort((a, b) => free(a) - free(b) || Number(b.used > 0) - Number(a.used > 0))[0];
+/**
+ * The part that lets the fewest sets go. Where two let as many: one with used copies first, then the
+ * one with the fewest copies not surely used, the one listings of its own hold back least.
+ */
+const fewest = <T extends UsedHeld>(parts: readonly T[], free: (u: T) => number): T => [...parts].sort((a, b) => free(a) - free(b) || Number(b.used > 0) - Number(a.used > 0) || unused(a) - unused(b))[0];
 const unused = (u: UsedHeld) => u.held - u.used;
 
 /**
- * How many sets of gear traded whole the copies held make, and why no more: the part that runs out
- * first, once `taken` copies of a part (by its name) are up in listings of their own. Null for any
- * other item, and with no inventory read.
+ * A part of a set of gear traded whole with copies the read can't tell used or not: `sure` sets go
+ * before one of those copies is needed, and `line` says what to check past that.
  */
-export function wholeSetsFree(m: Model, item: AnItem, taken: (part: string) => number = () => 0): { free: number; why: string } | null {
+export interface UntoldPart {
+  sure: number;
+  line: string;
+}
+
+/**
+ * How many sets of gear traded whole the copies held make, and why no more: the part that runs out
+ * first, once `taken` copies of a part (by its name) are up in listings of their own. `listed`: the
+ * parts, by name, that let no more sets go than that one and have such copies: those listings hold
+ * the sets back as well. `untold`: the parts with copies that can't be told used or not, which count
+ * as free, as they do by themselves. Null for any other item, and with no inventory read.
+ */
+export function wholeSetsFree(m: Model, item: AnItem, taken: (part: string) => number = () => 0): { free: number; why: string; listed: string[]; untold: UntoldPart[] } | null {
   if (!m.observedAt && m.inventoryByBase.size === 0) return null;
   const parts = wholeSetHeld(m, item);
   if (!parts) return null;
   const free = (u: UsedHeld & { of: string }) => unused(u) - taken(u.of);
   const least = fewest(parts, free);
-  return { free: free(least), why: least.used ? usedWhy(least) : `you hold ${partHeld(least)}` };
+  const untold = parts.filter((u) => u.untold).map((u) => ({ sure: free(u) - u.untold, line: untoldWords(u) }));
+  const listed = parts.filter((u) => free(u) === free(least) && taken(u.of) > 0).map((u) => u.of);
+  return { free: free(least), why: least.used ? usedWhy(least) : `you hold ${partHeld(least)}`, listed, untold };
 }
 
 /**
@@ -228,7 +244,8 @@ export function wholeSetsFree(m: Model, item: AnItem, taken: (part: string) => n
  * part of it that was used, the one that lets the fewest sets go first. `least` is the part that lets
  * fewer go still, none of it used: it is what the sets are counted by (wholeSetsFree). Null while no
  * copy is surely used, and for any other set, which is the parts its gear is built from (a Prime's
- * too while the item data has no parts of it).
+ * too while the item data has no parts of it). A set that is itself such gear, under the gear's own
+ * path, is that gear's copies (ownSetHeld).
  */
 function usedInSet(m: Model, item: AnItem): UsedHeld | null {
   const whole = wholeSetHeld(m, item);
@@ -239,12 +256,33 @@ function usedInSet(m: Model, item: AnItem): UsedHeld | null {
     const least = fewest(whole, unused);
     return unused(least) < unused(named) ? { ...named, least: { held: least.held, of: least.of } } : named;
   }
+  const u = ownSetHeld(m, item);
+  return u?.used ? u : null;
+}
+
+/**
+ * The copies held of a set that is itself gear traded built, under the gear's own path and with no
+ * parts in the item data, by the gear's name. Null for any other set (a Prime's, one built from
+ * parts) and with none held.
+ */
+function ownSetHeld(m: Model, item: AnItem): (UsedHeld & { of: string }) | null {
   const path = item.gameRef ?? "";
   const cat = m.catalogByUnique.get(path);
   if (item.tags?.includes("prime") || !cat?.masterable || !tradedBuilt(cat)) return null;
   const held = heldCount(m, path);
-  const u = held > 0 ? usedAt(m, path, held, cat) : null;
-  return u?.used ? { ...u, of: cat.name } : null;
+  return held > 0 ? { ...usedAt(m, path, held, cat), of: cat.name } : null;
+}
+
+/**
+ * What to check before such a set goes up while the read can't tell whether a copy held of it was
+ * used: untoldLine's sentence, with the gear named. It is said of any quantity, as nothing counts
+ * which copies its sets take (wholeSetsFree does for a set in WHOLE_SETS, in its `untold`). Null
+ * with every copy told, for a set in WHOLE_SETS and for any other item.
+ */
+export function ownSetUntold(m: Model, item: AnItem): string | null {
+  if (!item.tags?.includes("set") || wholeSet(item)) return null;
+  const u = ownSetHeld(m, item);
+  return u?.untold ? untoldWords(u) : null;
 }
 
 const onlyUnused = (u: Pick<UsedHeld, "doubler" | "alone">) => `only a never-used copy (no affinity, Forma or ${u.doubler}) ${u.alone ? "can be traded" : "may be tradable"}`;
@@ -257,10 +295,13 @@ const partHeld = (u: { held: number; of: string }) => (u.held === 0 ? `no ${u.of
 export const usedWhy = (u: UsedHeld) =>
   u.least ? `you hold ${partHeld(u.least)}` : `${u.used < u.held ? `${u.used} of the ${u.held}${ofSet(u)} you hold ${u.used === 1 ? "was" : "were"}` : u.held === 1 ? `the ${u.of ?? "one"} you hold was` : `the ${u.held}${ofSet(u)} you hold were`} used, and ${onlyUnused(u)}`;
 
+/** "MyOrbiter can't tell whether it was used: … check in game before listing."; of a part of a set, "whether the Prisma Shade you hold was used". */
+const untoldWords = (u: UsedHeld) =>
+  `MyOrbiter can't tell whether ${u.held === 1 ? (u.of ? `the ${u.of} you hold was` : "it was") : `${u.untold} of the ${u.held}${ofSet(u)} you hold ${u.untold === 1 ? "was" : "were"}`} used: ${onlyUnused(u)}, so check in game before listing.`;
+
 /** What to check before `free` copies, those not surely used, go up: `quantity` of them asked for. Null when nothing needs it. */
 export function untoldLine(u: UsedHeld, quantity: number, free: number): string | null {
-  if (u.untold && quantity > free - u.untold)
-    return `MyOrbiter can't tell whether ${u.held === 1 ? "it was" : `${u.untold} of the ${u.held} you hold ${u.untold === 1 ? "was" : "were"}`} used: ${onlyUnused(u)}, so check in game before listing.`;
+  if (u.untold && quantity > free - u.untold) return untoldWords(u);
   return u.alone ? null : "Whether players can trade this by itself, without the companion it comes with, isn't settled: check in game before listing it.";
 }
 

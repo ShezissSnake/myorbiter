@@ -3,7 +3,7 @@
 // decided it. Pure: the store fetches order books and sends the changes (marketStore.planBulk /
 // applyBulk); the page shows each row's numbers (sparesPreview) and the plan.
 import { decide, type DucatOptions } from "./advice";
-import { competitor, countHeld, findItem, heldFor, marketValue, overAsked, overAskedReference, type BookOrder, type FloorRule, type Me, type MarketIndex, type MarketItem, type MyOrder, hasStars, isPaused, ownFloor, referencePrice, dailyReferenceOld } from "./market";
+import { betterOpened, competitor, countHeld, findItem, heldFor, marketValue, overAsked, overAskedReference, type BookOrder, type FloorRule, type Me, type MarketIndex, type MarketItem, type MyOrder, hasStars, isPaused, ownFloor, referencePrice, dailyReferenceOld } from "./market";
 import { allSetRows, gearSetRows, partPlaced, placedByPath, RELIC_CHOICE_LABEL, RELIC_GROUPS, relicChoicesIn, relicChoicesOf, saysPart, saysPrime, spareRows, type RelicGroupTick, type RelicHold, type SellChoices, type SpareRow } from "./spares";
 import type { Model } from "./model";
 import { buildCopies, buildsWhat, itemState } from "./keptWords";
@@ -1110,15 +1110,41 @@ export function bulkPlan(c: BulkContext, rules: PlanRules, targets: SellTarget[]
     // sells for is what sellers you could trade with ask, not a few lucky sales. Its price is never
     // held up at the crack value: nobody pays that while others ask less. A floor (the share of the
     // market value, or a typed one) is no price anyone pays either, so it is judged before them.
-    const worth = value == null ? goes : goes == null ? value : Math.min(goes, value);
+    const seen = value == null ? goes : goes == null ? value : Math.min(goes, value);
+    // Orders and the listing form judge a listing of it by the sellers online or in game, in whole
+    // platinum (market.ts › betterOpened). Where they would call it better opened it is kept here
+    // too, at their figure: with nobody in game it would else go up at what it sold for lately, for
+    // the next check to say so of, at a price Reprice then leaves alone. What the sellers in game
+    // alone keep, as before, stays kept.
+    const opened = t.crack != null && book ? betterOpened({ rank: t.rank, subtype }, book, c.me, { crack: t.crack, reference: referencePrice(c.model, it, t.rank, subtype), referenceOld: dailyReferenceOld(c.model, it, c.now, subtype), defaultSubtype: it.subtypes?.[0] ?? null }) : undefined;
+    const worth = opened?.sells != null && (seen == null || opened.sells < seen) ? opened.sells : seen;
     if (worth != null && t.crack != null && worth <= t.crack) {
       const ref = subtype ?? "intact";
       const aRef = `${/^[aeiou]/.test(ref) ? "an" : "a"} ${ref}`;
       const at = `Goes for about ${Math.round(worth * 10) / 10}p`;
       const about = `about ${t.crackGuess?.worth ?? t.crack}p${t.crackGuess ? `; ${guessShort(t.crackGuess.names)}` : ""}`;
       const why = `${crackDepends(t.crackGuess, worth) ? `${at}: ${dependsWords(t.crackGuess)} (${aRef} crack is worth ${bothWorths(t.crackGuess, t.crack)}): kept` : `${at}, no more than ${aRef} crack is worth (${about}): kept to crack`}${relicHoldChoice(["crack"])}`;
-      if (existing) leaveListed(t.kind, it, existing, why, { ...where, ...PLAN_RULE.crack });
-      else actions.push(skip(why, PLAN_RULE.crack, worth));
+      if (!existing) {
+        actions.push(skip(why, PLAN_RULE.crack, worth));
+        continue;
+      }
+      // A listing only the sellers online keep to crack, with a price to go by: but for them it
+      // would be repriced below, to the spare count and a price no lower than the floor and
+      // minimum. Its price doesn't follow what it sold for lately, and the rest of that holds: no
+      // more copies stay up than are spare (none is added either), and one under the floor typed
+      // for it or the minimum is raised to them, as repricing raises it (market.ts › plan, `yours`:
+      // the share of the market value is no floor for a relic better opened). Its own floor is read
+      // as priceFor reads it. Any other listing kept to crack stays as listed.
+      const def = it.subtypes?.[0] ?? null;
+      const floorOwn = ownFloor(c.floors, existing, def) ?? ownFloor(c.floors, { itemId: it.id, rank: t.rank, subtype }, def);
+      const quantity = Math.min(existing.quantity, t.quantity);
+      const platinum = Math.max(existing.platinum, floorOwn ?? 0, min);
+      const held = heldFor(c.model, it, existing);
+      const moved = !(seen != null && seen <= t.crack) && price != null && price >= min && (held == null || held >= quantity);
+      if (moved && (quantity !== existing.quantity || platinum !== existing.platinum)) {
+        const raised = platinum === existing.platinum ? "price kept" : floorOwn != null && floorOwn >= min ? "raised to your floor" : `raised to your ${minWords}`;
+        actions.push({ type: "update", kind: t.kind, item: it, order: existing, quantity, platinum, why: quantity < existing.quantity ? `${why}: lowered to the ${quantity} spare` : why, priceWhy: raised, ...where, ...PLAN_RULE.crack });
+      } else leaveListed(t.kind, it, existing, why, { ...where, ...PLAN_RULE.crack });
       continue;
     }
     if (price == null || price < min) {

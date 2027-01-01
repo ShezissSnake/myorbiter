@@ -37,9 +37,21 @@ class TennoscopeStore {
    * The first start's answer, until TennoScope reports that mode: once it runs and reports another
    * mode, it's asked to switch (`--access=…`, as the Full mode switch asks). So a start that failed,
    * or a TennoScope found only later, still gets it. Not on TennoScope's command line: there it would
-   * race TennoScope's own start in the mode its folder holds.
+   * race TennoScope's own start in the mode its folder holds. Later can be another run of MyOrbiter
+   * (TennoScope's file was missing, and came back with a reinstall): the answer is saved with the
+   * settings through `keep`, and a start puts the saved one back here (App.svelte).
    */
   wanted: TennoscopeAccess | null = null;
+  /**
+   * Told the answer each time it changes here: given, applied, replaced by a newer choice or given
+   * up (null for the last three). App.svelte saves it with the settings, so what is saved is never
+   * an answer this store has let go of.
+   */
+  keep: (answer: TennoscopeAccess | null) => void = () => {};
+  private want(answer: TennoscopeAccess | null) {
+    this.wanted = answer;
+    this.keep(answer);
+  }
   private follows = 0;
   /** TennoScope's data folder (Settings), where its log says why it wouldn't start; empty finds it. */
   dataDir = "";
@@ -132,7 +144,7 @@ class TennoscopeStore {
 
   /** The first start's answer: kept until TennoScope reports that mode (see `wanted`). */
   answer(access: TennoscopeAccess) {
-    this.wanted = access;
+    this.want(access);
     this.asking = false;
   }
   /**
@@ -144,11 +156,11 @@ class TennoscopeStore {
     const mode = this.report?.setup.access_mode;
     if (!want || !this.report) return;
     if (mode === want.slice("--access=".length)) {
-      this.wanted = null;
+      this.want(null);
       this.follows = 0;
     } else if (this.pending !== want) {
       if (++this.follows > 3) {
-        this.wanted = null;
+        this.want(null);
         this.follows = 0;
         this.error = `TennoScope didn't switch to ${want === "--access=full" ? "Full" : "Overlay"} mode: choose it in Settings, TennoScope`;
         return;
@@ -161,9 +173,9 @@ class TennoscopeStore {
     // Nothing goes to TennoScope while the first start's question is open (a sync from the riven key).
     if (this.asking) return;
     // A mode chosen since (the setup step's "Not now", the Full mode switch) replaces the first
-    // start's answer: it's never asked for again over the newer choice.
+    // start's answer: it's never asked for again over the newer choice, in this run or a later one.
     if (this.wanted && ask.startsWith("--access=") && ask !== this.wanted) {
-      this.wanted = null;
+      this.want(null);
       this.follows = 0;
     }
     if (ask === "--access=full" || ask === "--access=overlay") this.askedAccess = { mode: ask === "--access=full" ? "full" : "overlay", at: Date.now() };
