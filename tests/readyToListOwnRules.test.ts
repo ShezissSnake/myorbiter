@@ -228,6 +228,34 @@ const planned = (c: Card, m: typeof model, minPrice: number, asks: number) => {
     .flatMap((a) => (a.type === "create" ? [[a.item.name, a.rank, a.quantity, a.platinum]] : []));
 };
 
+test("a listing of an arcane's copies comes off the line of its own rank: unranked ones leave the maxed line alone", () => {
+  // Two maxed copies to spare at 105p, and seven unranked ones at 5p each (a 21st of a maxed one).
+  const any = (r: SparesRules) => (r.arcanes.which = "any");
+  const MAXED = [2, 105, 210], LOOSE_7 = [7, 5, 35];
+  const at = (rank: number | null, quantity: number): ListedCopies[] => [{ name: "Arcane Rare", rank, quantity }];
+  const arcanes = (c: Card) => c.byKind.find((k) => k.kind === "arcane");
+  const only = (r: SparesRules) => ((r.arcanes.legendary = false), any(r));
+  assert.deepEqual(lines(card(any), "Arcane Rare"), [MAXED, LOOSE_7]);
+  // Some of the unranked copies, all of them, and more than the line has.
+  assert.deepEqual(lines(card(any, { listings: at(0, 3) }), "Arcane Rare"), [MAXED, [4, 5, 20]]);
+  assert.deepEqual(lines(card(any, { listings: at(0, 7) }), "Arcane Rare"), [MAXED]);
+  assert.deepEqual(lines(card(any, { listings: at(0, 20) }), "Arcane Rare"), [MAXED]);
+  assert.deepEqual(arcanes(card(only, { listings: at(0, 7) })), { kind: "arcane", count: 2, plat: 210 });
+  // Maxed copies only: no unranked line, and the maxed one is still whole.
+  assert.deepEqual(lines(card(undefined, { listings: at(0, 7) }), "Arcane Rare"), [MAXED]);
+  // A listing with no rank given is of unranked copies, as the plan reads it.
+  assert.deepEqual(lines(card(any, { listings: at(null, 3) }), "Arcane Rare"), [MAXED, [4, 5, 20]]);
+  // A copy ranked part way is on neither line.
+  assert.deepEqual(lines(card(any, { listings: at(3, 1) }), "Arcane Rare"), [MAXED, LOOSE_7]);
+  // Maxed copies listed come off the maxed line, and never off the unranked one.
+  assert.deepEqual(lines(card(any, { listings: at(5, 1) }), "Arcane Rare"), [[1, 105, 105], LOOSE_7]);
+  assert.deepEqual(lines(card(any, { listings: at(5, 3) }), "Arcane Rare"), [LOOSE_7]);
+  // Both listed, whichever is read first.
+  for (const listings of [[...at(0, 3), ...at(5, 1)], [...at(5, 1), ...at(0, 3)]]) assert.deepEqual(lines(card(any, { listings }), "Arcane Rare"), [[1, 105, 105], [4, 5, 20]]);
+  // A mod is one line whatever the rank: a listing at any rank comes off it, as before.
+  for (const rank of [0, 10, null]) assert.equal(lines(card(undefined, { listings: [{ name: "Dear Mod", rank, quantity: 1 }] }), "Dear Mod")[0][0], 10);
+});
+
 test("a daily price from half the minimum up to it: the plan goes by the sellers, so the card doesn't say nothing is left", () => {
   // Plain Mod's daily price is 20p. Dear Mod is never sold: what the card says is kept back.
   const m = holding(PLAIN, inv("/M/Dear", "Dear Mod", "mod", 10));

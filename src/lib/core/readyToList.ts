@@ -197,7 +197,7 @@ export function readyToList({ model, worth, targets, spares, minimums, advice, i
   // Worth a trade: "Not worth a trade under Np" (Prime parts), judged on one trade of up to six copies.
   const candidates: ReadyLine[] = [
     ...own
-      .map((x) => ({ kind: x.kind as BulkKind, min: minimumFor(minimums, WORTH_CAT[x.kind]), own: minimums.minByCategory?.[WORTH_CAT[x.kind]] != null, name: x.name, quantity: x.copies, each: x.each as number | null, plat: x.plat })),
+      .map((x) => ({ kind: x.kind as BulkKind, min: minimumFor(minimums, WORTH_CAT[x.kind]), own: minimums.minByCategory?.[WORTH_CAT[x.kind]] != null, name: x.name, rank: x.kind === "arcane" ? x.rank : null, quantity: x.copies, each: x.each as number | null, plat: x.plat })),
     ...going
       .filter((t) => !(t.kind in WORTH_CAT))
       .map((t) => ({ ...t, each: t.each !== undefined ? t.each : valueOf(t.kind, t.name) }))
@@ -228,8 +228,9 @@ export function readyToList({ model, worth, targets, spares, minimums, advice, i
   };
   const mayList = going.filter((t) => !ruledOut(t));
   // A listing of a ranked item with no rank given is of an unranked copy, as the plan reads it.
-  const ranked = new Set(mayList.filter((t) => t.rank != null).map((t) => t.name));
-  const more = notListedYet(mayList.map((t) => ({ name: t.name, rank: t.rank, quantity: t.quantity, each: null, plat: 0 })), listings.map((l) => (l.rank == null && l.name != null && ranked.has(l.name) ? { ...l, rank: 0 } : l))).length > 0;
+  const ranked = new Set(going.filter((t) => t.rank != null).map((t) => t.name));
+  const offered = listings.map((l) => (l.rank == null && l.name != null && ranked.has(l.name) ? { ...l, rank: 0 } : l));
+  const more = notListedYet(mayList.map((t) => ({ name: t.name, rank: t.rank, quantity: t.quantity, each: null, plat: 0 })), offered).length > 0;
   const copiesOf = (xs: readonly { kind: BulkKind; name: string; quantity: number }[]) => {
     const n = new Map<string, number>();
     for (const x of xs) n.set(`${x.kind}|${x.name}`, (n.get(`${x.kind}|${x.name}`) ?? 0) + x.quantity);
@@ -238,7 +239,8 @@ export function readyToList({ model, worth, targets, spares, minimums, advice, i
   const [lists, counts] = [copiesOf(mayList), copiesOf(own.map((x) => ({ kind: x.kind, name: x.name, quantity: x.copies })))];
   const whole = new Set(own);
   const keptListed = ticked.some((x) => !whole.has(x) && (lists.get(`${x.kind}|${x.name}`) ?? 0) > (counts.get(`${x.kind}|${x.name}`) ?? 0));
-  const ready = notListedYet(worthy, listings);
+  // An arcane's lines carry their rank: a listing of unranked copies never comes off the maxed line.
+  const ready = notListedYet(worthy, offered);
   const byKind = BULK_KINDS
     .map((k) => {
       const xs = ready.filter((t) => t.kind === k);
