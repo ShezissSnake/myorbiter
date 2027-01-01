@@ -17,6 +17,7 @@
   import { aboveCrack, heldFor, holdings, isPaused, listingKey, overListed, floorTyped, typedFloor, withOwnFloor, wtsLines, type MarketItem, type MyOrder, type Plan } from "../core/market";
   import { heldPricesWords, LISTING_LIMIT, minimumForItem, orderLimit, unreadAuctionWords, unreadListingWords, unreadRepriceWords } from "../core/bulk";
   import { KEEP_UNCHECKED_WARNING, keepUnchecked, offersMore, raiseLine } from "../core/listGuard";
+  import { noInventoryRead } from "../core/listGuard";
   import { holdWords, missingPart, twiceListed, usedOf, usedTag, usedWhy } from "../core/usedCopy";
   import { minimumOf, minimumsText } from "../core/sparesRules";
   import { BAND_WORDS, GREY_AREA } from "../core/drift";
@@ -188,10 +189,14 @@
   /** The shown listings priced far under both that and the cheapest seller at the last check: marked in the row, counted beside Undercut. */
   const tooLow = $derived(new Set(orders.filter((o) => isShown(o) && farTooLow(o.platinum, usuals.get(o.id)?.price, plans.get(o.id)?.competitor.lowest?.platinum)).map((o) => o.id)));
 
-  // New listing: anything tradable you hold, searchable. On a console: anything tradable.
+  // New listing: anything tradable you hold, searchable. On a console, or with no inventory read
+  // (overlay only, no TennoScope, macOS, before the first read): anything tradable, since what you
+  // hold isn't known, which isn't none.
+  const unread = $derived(!console && noInventoryRead(model));
+  const anything = $derived(console || unread);
   const sellable = $derived.by(whileShown("market", () => {
     if (!mkt.items.length) return [];
-    if (console) return mkt.items.map((it) => ({ it, held: 0 }));
+    if (anything) return mkt.items.map((it) => ({ it, held: 0 }));
     return mkt.items
       .map((it) => ({ it, held: (holdings(model, it) ?? []).reduce((n, h) => n + h.count, 0) }))
       .filter((x) => x.held > 0)
@@ -203,7 +208,7 @@
   const matches = $derived.by(() => {
     const q = search.trim().toLowerCase();
     if (q.length < 2) return [];
-    if (console) {
+    if (anything) {
       return sellable
         .filter((x) => x.it.name.toLowerCase().includes(q))
         .sort((a, b) => Number(b.it.name.toLowerCase().startsWith(q)) - Number(a.it.name.toLowerCase().startsWith(q)) || a.it.name.length - b.it.name.length || a.it.name.localeCompare(b.it.name))
@@ -1395,17 +1400,17 @@
       </div>
       <section class="newlisting" aria-label="New listing">
         <span class="register">New listing</span>
-        <span class="searchbox" bind:this={searchBox}><input type="search" title="Shows only what matches what you type" placeholder={console ? "Find anything to sell…" : "Find something you own…"} bind:value={search} aria-label={console ? "Find anything to sell" : "Find something you own"}
+        <span class="searchbox" bind:this={searchBox}><input type="search" title="Shows only what matches what you type" placeholder={anything ? "Find anything to sell…" : "Find something you own…"} bind:value={search} aria-label={anything ? "Find anything to sell" : "Find something you own"}
           oninput={() => { searchOpen = true; active = 0; }} onfocus={() => (searchOpen = true)} onkeydown={searchKey} />
         {#if matches.length && searchOpen}<div class="results">
             {#each matches as x, i (x.it.id)}
               <button class="pick" class:active={i === active} tabindex="-1" onpointerenter={() => (active = i)} onclick={() => pick(x)}>
                 <Named file={model.imageOf(x.it.name.replace(/ Set$/, ""))} name={x.it.name} size={26} />
-                {#if !console}<span class="dim small">{x.spareShown ? `${x.spareShown.quantity} spare of ${x.held}` : `you hold ${x.held}`}{usedTag(usedOf(model, x.it))}</span>{/if}
+                {#if unread}<span class="dim small">how many you hold isn't known</span>{:else if !console}<span class="dim small">{x.spareShown ? `${x.spareShown.quantity} spare of ${x.held}` : `you hold ${x.held}`}{usedTag(usedOf(model, x.it))}</span>{/if}
               </button>
             {/each}
           </div>{/if}</span>
-        {#if console && (!matches.length || !searchOpen)}<span class="dim small hint">Type a name, pick it, then set how many you have to sell and the price.</span>
+        {#if anything && (!matches.length || !searchOpen)}<span class="dim small hint">Type a name, pick it, then set how many you have to sell and the price.{#if unread}{" "}No inventory has been read, so MyOrbiter can't check how many you hold: list only what you have and can spare.{/if}</span>
         {:else if !matches.length || !searchOpen}<span class="dim small hint">or the <Icon name="list" size={13} /> on any card or row in Inventory, Sets, Prime parts, Arcanes, Mods or Relics.</span>{/if}
         <HelpMark part="orders.new-listing" />
       </section>
