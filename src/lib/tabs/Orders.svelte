@@ -392,10 +392,15 @@
    */
   const unchecked = $derived(keepUnchecked(model, mkt.fullMode));
   let askUnchecked = $state<{ id: string; show: boolean; line: string } | null>(null);
+  /** A saved Mastery Rank under what the listing's trade needs, which may be an old one: said too, as the form does. */
+  function oldRankLine(o: MyOrder, change: { quantity?: number; visible?: boolean }): string | null {
+    const it = mkt.item(o.itemId);
+    return it && offersMore(o, change) ? mkt.rankWarning(model, it) : null;
+  }
   /** The warning to answer before a change is sent, or null when it can go at once. */
   function askLine(o: MyOrder, change: { quantity?: number; platinum?: number; visible?: boolean }): string | null {
     const notRead = settingsNotRead();
-    const keep = keepLine(o, change);
+    const keep = [keepLine(o, change), oldRankLine(o, change)].filter(Boolean).join(" ") || null;
     if (!notRead || (change.platinum == null && !offersMore(o, change))) return keep;
     return keep ? `${unreadListingWords(notRead)} ${keep}` : unreadListingWords(notRead);
   }
@@ -411,6 +416,18 @@
   }
   /** What an "anyway" is given for: the copies and the price the listing would have. */
   const offerOf = (o: MyOrder, change: { quantity?: number; platinum?: number } = {}) => `${change.quantity ?? o.quantity} at ${change.platinum ?? o.platinum}p`;
+  /** An "anyway": what it was given for, and the question it answered. */
+  const answerTo = (o: MyOrder, change?: { quantity?: number; platinum?: number }) => ({ offer: offerOf(o, change), line: askUnchecked?.id === o.id ? askUnchecked.line : "" });
+  /**
+   * Whether an "anyway" still answers for a change about to go: the same copies and price, and no
+   * warning about the Mastery Rank that its question didn't have. The inventory read can pass 3 hours
+   * while the question stands, and its rank then stops refusing: that is said first.
+   */
+  function covers(yes: ReturnType<typeof answerTo> | null, o: MyOrder, change: { quantity?: number; platinum?: number; visible?: boolean }): boolean {
+    if (yes?.offer !== offerOf(o, change)) return false;
+    const oldRank = oldRankLine(o, change);
+    return !oldRank || yes.line.includes(oldRank);
+  }
   function keepLine(o: MyOrder, change: { quantity?: number; visible?: boolean }): string | null {
     if (!offersMore(o, change)) return null;
     if (unchecked) return KEEP_UNCHECKED_WARNING;
@@ -427,9 +444,9 @@
       askUnchecked = { id: o.id, show: false, line };
       return;
     }
-    if (askUnchecked?.id === o.id) askUnchecked = null;
     // Refused (or warframe.market turned MyOrbiter away): what you typed stays, to save again.
-    let answer = sure ? offerOf(o, change) : null;
+    let answer = sure ? answerTo(o, change) : null;
+    if (askUnchecked?.id === o.id) askUnchecked = null;
     // A number let go before this press isn't part of it: the box shows the listing's own.
     if (edits[o.id] && typedQuantity(edits[o.id], o.quantity) == null) edits[o.id] = { platinum: edits[o.id].platinum };
     const words = { working: "Saving…", done: "Saved", fail: "Couldn't save" };
@@ -458,7 +475,7 @@
       words.done = missed ? "Price saved" : "Saved";
       const over = overHeld(now);
       if (over) throw new Error(over);
-      const goAhead = yes === offerOf(now, change);
+      const goAhead = covers(yes, now, change);
       if (!goAhead && askAgain(now, change, false)) return null;
       if (!(await mkt.update(now, change, goAhead))) return false;
       revert(o);
@@ -530,10 +547,10 @@
       askUnchecked = { id: o.id, show: true, line };
       return;
     }
+    let answer = sure ? answerTo(o) : null;
     if (askUnchecked?.id === o.id) askUnchecked = null;
-    let answer = sure ? offerOf(o) : null;
     void rowAct(o.id, { working: v ? "Showing…" : "Hiding…", done: v ? "Shown" : "Hidden", fail: v ? "Couldn't show it" : "Couldn't hide it" }, async () => {
-      // The answer counts once, and only for the copies and the price it was given for (as Save).
+      // The answer counts once, and only for what it was given for (as Save).
       const yes = answer;
       answer = null;
       // As it is now, read again first when the last change may have gone through (as Save).
@@ -541,7 +558,7 @@
       if (!read) return false;
       const { now, lost } = read;
       if (!now || now.visible === v) return now && lost ? undefined : null;
-      const goAhead = yes === offerOf(now);
+      const goAhead = covers(yes, now, { visible: v });
       if (!goAhead && askAgain(now, { visible: v }, true)) return null;
       shownNow[o.id] = v;
       let ok = false;
@@ -1729,20 +1746,21 @@
           {#if askUnchecked?.id === o.id}
             {@const ask = askUnchecked}
             {@const q = changeOf(o)?.quantity}
-            <!-- Full mode before the first inventory read, or copies the keep rules can't judge, or saved settings that couldn't be read: shown again
-                 or raised, it goes as asked, so the listing form's warning comes first. The focus starts on the answer that sends nothing. -->
+            <!-- Full mode before the first inventory read, or copies the keep rules can't judge, or a Mastery Rank that may be an old one, or saved
+                 settings that couldn't be read: shown again or raised, it goes as asked, so the listing form's warning comes first, and names the
+                 question to a screen reader. The focus starts on the answer that sends nothing. -->
             <tr class="fixrow unchecked"><td colspan="10">
-                <div class="fix" role="group" aria-label={settingsNotRead() ? "Send it without your saved settings?" : "MyOrbiter can't check what you keep"}>
+                <div class="fix" role="group" aria-label={settingsNotRead() ? "Send it without your saved settings?" : ask.line}>
                   <span class="small q"><b class="held">! {ask.line}</b></span>
                   {#if ask.show}
-                    <button class="stamp" disabled={!rowFree(o.id)} onclick={() => setVisible(o, true, true)} title="Make it visible to buyers as it is ({o.quantity} at {o.platinum}p): MyOrbiter can't check it against what you keep">Show it anyway</button>
+                    <button class="stamp" disabled={!rowFree(o.id)} onclick={() => setVisible(o, true, true)} title="Make it visible to buyers as it is ({o.quantity} at {o.platinum}p)">Show it anyway</button>
                     <button class="stamp" use:focusIt onclick={() => (askUnchecked = null)} onkeydown={onEsc(() => (askUnchecked = null))} title="Nothing is sent: it stays hidden">Keep it hidden</button>
                   {:else if settingsNotRead()}
                     {@const c = changeOf(o)}
                     <button class="stamp" disabled={!rowFree(o.id) || !c || !!overHeld(o)} onclick={() => save(o, true)} title="Send it to warframe.market, though your saved never-sell list and lowest prices couldn't be read">{c?.quantity != null ? `Save ${c.quantity} at ${c.platinum ?? o.platinum}p` : `Save ${c?.platinum ?? o.platinum}p`} anyway</button>
                     <button class="stamp" use:focusIt onclick={dontSave} onkeydown={(e) => { if (e.key === "Escape") { e.stopPropagation(); dontSave(e); } }} title="Nothing is sent: what you typed stays in the row, to save or undo">Don't send</button>
                   {:else}
-                    <button class="stamp" disabled={!rowFree(o.id) || q == null} onclick={() => save(o, true)} title="Raise it to {q} on warframe.market: MyOrbiter can't check it against what you keep">List {q} anyway</button>
+                    <button class="stamp" disabled={!rowFree(o.id) || q == null} onclick={() => save(o, true)} title="Raise it to {q} on warframe.market">List {q} anyway</button>
                     <button class="stamp" use:focusIt onclick={() => revert(o)} onkeydown={onEsc(() => revert(o))} title="Nothing is sent: it stays at {o.quantity}">Keep {o.quantity}</button>
                   {/if}
                 </div>

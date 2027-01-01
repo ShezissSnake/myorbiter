@@ -10,7 +10,7 @@ import { readDoubt } from "./readKinds";
 import { PLEXUS, baseId, heldCount, type Model } from "./model";
 import type { CatalogItem } from "./types";
 import { ownSetUntold, unreadLine, untoldLine, usedOf, usedWhy, wholeSetPart, wholeSetsFree, type UntoldPart } from "./usedCopy";
-import { legendaryArcaneShort, rivenShort } from "./tradeRules";
+import { LEGENDARY_ARCANE_MR, rankDoubt, rankShort, RIVEN_MR } from "./tradeRules";
 
 /** The refusal for something on the never-sell list, after "Didn't list Khra R0: ". */
 export const NEVER_SOLD_REFUSAL = "it's on your never-sell list (Sell spares). Sell again takes it off the list, then it can be listed";
@@ -113,8 +113,9 @@ export interface GuardRequest {
   /**
    * You asked for this one listing yourself (the listing form, a switch on Orders): the keep rules
    * still hold when there's an inventory to check against, but an old read doesn't stop it, and
-   * with no inventory at all (a console) what you typed goes. Everything else is automatic: no
-   * trusted inventory, no listing.
+   * with no inventory at all (a console) what you typed goes. Nor does a Mastery Rank saved from an
+   * old read stop it, or any rank on a console (handRank). Everything else is automatic: no trusted
+   * inventory, no listing.
    */
   manual?: boolean;
 }
@@ -391,14 +392,50 @@ function legendaryArcane(m: Model, it: MarketItem): boolean {
   return rarity ? rarity.toLowerCase() === "legendary" : !!it.tags.includes("legendary");
 }
 
+/** The Mastery Rank trading `it` takes: 8 for a veiled riven, 11 for a Legendary arcane (the wiki's Trading page). Null for anything else. */
+function rankNeed(m: Model, it: MarketItem): { need: number; what: string } | null {
+  if (/ Riven Mod \(Veiled\)$/.test(it.name)) return { need: RIVEN_MR, what: "rivens" };
+  return legendaryArcane(m, it) ? { need: LEGENDARY_ARCANE_MR, what: "Legendary arcanes" } : null;
+}
+
 /**
  * Something your known Mastery Rank can't trade yet: a Legendary arcane under 11, a veiled riven
  * under 8 (the wiki's Trading page). Why, after "Didn't list …: ", or null.
  */
 export function rankRefusal(c: Pick<SpareContext, "model" | "masteryRank">, it: MarketItem): string | null {
   if (c.masteryRank == null) return null;
-  if (/ Riven Mod \(Veiled\)$/.test(it.name)) return rivenShort(c.masteryRank);
-  return legendaryArcane(c.model, it) ? legendaryArcaneShort(c.masteryRank) : null;
+  const n = rankNeed(c.model, it);
+  return n && rankShort(c.masteryRank, n.need, n.what);
+}
+
+/** The saved Mastery Rank, as a listing made by hand goes by it (handRank). */
+export interface HandRank {
+  /** The rank that refuses: the saved one, on PC with an inventory read that still counts. Null otherwise. */
+  sure: number | null;
+  /** The saved rank where it only warns: on PC without such a read, so it may be an old one. Null on a console, and when `sure`. */
+  unsure: number | null;
+}
+
+/**
+ * How far the saved Mastery Rank counts for a listing made by hand. The rank comes with an
+ * inventory read and is saved with no date of its own, and nothing clears it when the platform
+ * changes or Full mode is turned off. So it is the player's rank now only as far as that read
+ * goes: on PC, with a read that still counts (inventoryTrust). With an older read, a partial one or
+ * none, it may be a rank the player has left behind: the form warns (rankWarning) and the listing
+ * goes. On a console, or while the platform isn't known to be a PC, no rank is used at all.
+ */
+export function handRank(c: Pick<GuardContext, "model" | "masteryRank" | "platform" | "fullMode" | "now">): HandRank {
+  if (c.masteryRank == null || c.platform !== "pc") return { sure: null, unsure: null };
+  return inventoryTrust(c.model, c.now ?? Date.now(), c.fullMode ?? null).ok ? { sure: c.masteryRank, unsure: null } : { sure: null, unsure: c.masteryRank };
+}
+
+/**
+ * What the listing form says before `it` goes up by hand under a saved rank that may be an old one
+ * (handRank): the last check lets it go. Null when there is nothing to say.
+ */
+export function rankWarning(c: Pick<GuardContext, "model" | "masteryRank" | "platform" | "fullMode" | "now">, it: MarketItem): string | null {
+  const n = rankNeed(c.model, it);
+  return n && rankDoubt(handRank(c).unsure, n.need, n.what);
 }
 
 /** A price under the minimum: why, after "Didn't list Khra R0: ", or null. */
@@ -430,9 +467,15 @@ export function guardListing(c: GuardContext, r: GuardRequest): GuardResult {
   // A part on the list holds back the sets it goes into, and a set its parts.
   const never = neverHeld(c.rules, c.model, c.index, r.item);
   if (never) return refuse(never.self ? NEVER_SOLD_REFUSAL : neverAcrossRefusal(neverWhy(never), neverNames(never)));
-  // Not tradable at your Mastery Rank, asked for by hand or not, inventory or none.
-  const rank = rankRefusal(c, r.item);
+  // Not tradable at your Mastery Rank, inventory or none: whatever rank is saved, for a listing
+  // MyOrbiter makes by itself. By hand only a rank known to be yours now refuses (handRank): one
+  // that may be old is left to the form's warning, and the log line says it wasn't held to it.
+  const by = r.manual ? handRank(c) : null;
+  const rank = rankRefusal(by ? { model: c.model, masteryRank: by.sure } : c, r.item);
   if (rank) return refuse(rank);
+  const unsure = by?.unsure;
+  const need = unsure != null ? rankNeed(c.model, r.item) : null;
+  const oldRank = unsure != null && need && unsure < need.need ? `; the saved Mastery Rank (${unsure}) is under the ${need.need} trading ${need.what} needs, but may be an old one: not held to it` : "";
   // Never under the minimum, typed in by hand or not, inventory or none.
   const cheap = minimumRefusal(r.platinum, r.minimum);
   if (cheap) return refuse(cheap);
@@ -441,7 +484,7 @@ export function guardListing(c: GuardContext, r: GuardRequest): GuardResult {
   // warns first): what you typed goes. Nothing automatic: inventoryTrust refuses below.
   if (r.manual && noInventoryRead(m)) {
     const why = c.fullMode === true ? "Full mode, before the first inventory read: what you keep wasn't checked" : "no inventory read to check against";
-    return { ok: true, audit: `${tag}: ${r.quantity} at ${r.platinum ?? "?"}p, as asked (${why})` };
+    return { ok: true, audit: `${tag}: ${r.quantity} at ${r.platinum ?? "?"}p, as asked (${why})${oldRank}` };
   }
   let trust = inventoryTrust(m, c.now ?? Date.now(), c.fullMode ?? null);
   // A read that looks to have missed this kind of item proves nothing of it. By hand the counts of
@@ -465,7 +508,7 @@ export function guardListing(c: GuardContext, r: GuardRequest): GuardResult {
     const unplaced = held != null ? unplacedWhy(m, r.item) : null;
     if (unplaced) return refuse(unplaced);
     if (held != null && r.quantity + elsewhere >= held && keepsLast(m, r.item)) return refuse(`${UNKNOWN_KEPT} (${held} held${elsewhere ? `, ${elsewhere} already listed` : ""})`);
-    return { ok: true, audit: `${tag}: ${r.quantity} at ${r.platinum ?? "?"}p, as asked; ${held ?? "?"} held, no keep rule applies${stale}` };
+    return { ok: true, audit: `${tag}: ${r.quantity} at ${r.platinum ?? "?"}p, as asked; ${held ?? "?"} held, no keep rule applies${stale}${oldRank}` };
   }
   // Copies counted once: what your other listings offer of the same copies is taken off.
   const { free, across } = freeToList(c, kind, r.item, r.rank, proven, elsewhere, listed.filter((o) => !sameKey(o)));
@@ -480,6 +523,6 @@ export function guardListing(c: GuardContext, r: GuardRequest): GuardResult {
   }
   return {
     ok: true,
-    audit: `${tag}: ${r.quantity} at ${r.platinum ?? "?"}p; ${held ?? "?"} held, ${proven.spare} spare${elsewhere ? `, ${elsewhere} already listed` : ""}${across ? `, ${across}` : ""}; kept: ${proven.kept} (${KIND_LABEL[kind].toLowerCase()} rule)${stale}`,
+    audit: `${tag}: ${r.quantity} at ${r.platinum ?? "?"}p; ${held ?? "?"} held, ${proven.spare} spare${elsewhere ? `, ${elsewhere} already listed` : ""}${across ? `, ${across}` : ""}; kept: ${proven.kept} (${KIND_LABEL[kind].toLowerCase()} rule)${stale}${oldRank}`,
   };
 }

@@ -38,7 +38,7 @@ import { backoff } from "./core/upkeep";
 import { NOT_SIGNED_IN_WORDS, SIGNED_OUT, repFailureWords } from "./core/marketErrors";
 import { drops } from "./drops.svelte";
 import { MAX_PLAT, MAX_QTY, overQtyCap, wholeIn } from "./core/amounts";
-import { ducatRefusal, guardListing, inventoryTrust, listingTag, minimumRefusal, noInventoryRead, offersMore, spareNow, type GuardContext, type GuardRequest, type SpareNow } from "./core/listGuard";
+import { ducatRefusal, guardListing, handRank, inventoryTrust, listingTag, minimumRefusal, noInventoryRead, offersMore, rankWarning, spareNow, type GuardContext, type GuardRequest, type HandRank, type SpareNow } from "./core/listGuard";
 import { AUTO_FLOOR_SHARE, approvedForOf, approvedGoneOf, cutTooFar, goneAfter, goneOf, sameEntries, settleApprovals, unattendedMove, whoseRead, type Approval, type ApprovedFor, type UpListing, type WithApprovedFor } from "./core/approved";
 import { DRIFT, cooldown, drifted, every, noteChange } from "./core/drift";
 import { forget } from "./core/lastCopy";
@@ -894,7 +894,10 @@ class MarketStore {
 
   /** Your ducat rate and how you crack relics, set by the app: what a relic listing's price is held against. */
   advice: DucatOptions | null = null;
-  /** Your Mastery Rank as last read, set by the app: Legendary arcanes and rivens need a rank to trade (core/tradeRules.ts). */
+  /**
+   * Your Mastery Rank as last read, set by the app: Legendary arcanes and rivens need a rank to trade
+   * (core/tradeRules.ts). Saved with no date: by hand it counts only as far as `handRank` says.
+   */
   masteryRank: number | null = null;
   /**
    * What a crack of a relic listing is worth, which its price is held against (core/market.ts ›
@@ -990,6 +993,25 @@ class MarketStore {
   spareNow(m: Model | null, it: MarketItem, rank: number | null, subtype: string | null, except: string | null = null): SpareNow | null {
     const at = this.model ?? m;
     return at ? spareNow(this.guardContext(at), it, rank, subtype, this.orders.filter((o) => o.id !== except)) : null;
+  }
+
+  /**
+   * How far the saved Mastery Rank counts for something put up by hand now (listGuard.ts, handRank):
+   * `sure` is the rank a Sell button or a riven's Sell is held to, null when the rank may be an old
+   * one or the platform is a console. By the page's own model and saved rank: the store is handed a
+   * new read only after the pages have drawn it. `now`: the page's clock, as the read ages.
+   */
+  handRank(m: Model | null, masteryRank: number | null = this.masteryRank, now = Date.now()): HandRank {
+    // Read for the page's sake: `rules`, which says the platform, isn't state, and this follows it.
+    void this.platform;
+    const at = m ?? this.model;
+    return at ? handRank({ ...this.guardContext(at), masteryRank, now }) : { sure: null, unsure: null };
+  }
+
+  /** What the listing form says of a saved Mastery Rank that may be an old one, before `it` goes up by hand (listGuard.ts, rankWarning). */
+  rankWarning(m: Model | null, it: MarketItem): string | null {
+    const at = m ?? this.model;
+    return at ? rankWarning(this.guardContext(at), it) : null;
   }
 
   /**
