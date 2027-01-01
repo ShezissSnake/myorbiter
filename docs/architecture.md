@@ -212,7 +212,9 @@ when it is undone or handed to the send; the send's record is then saved (or tri
 copies the trades' sales say they marked since the click, `tradesMarked`, and the listing's fall
 since then: nothing left by then, a listing gone or as many copies marked by a trade as were
 clicked, sends nothing and says nothing, its record taken away and saved at once; Try again counts
-the copies again as it is pressed and sends at once, and "That sale" sends at once):
+the copies again as it is pressed and sends at once, unless a trade read since the click may be that
+sale, when it sends nothing and asks what a first click asks, `askSince` in `Orders.svelte`; and
+"That sale" sends at once):
 a stop that runs no leaving (a crash, a kill, the machine going down) leaves it, and the next start
 tells it, sending nothing: not sent if MyOrbiter closed then, maybe sent if every later save failed,
 which the file can't tell apart (`soldWaitingNotice`). Update and restart makes what waits at the click before the
@@ -244,7 +246,7 @@ end, the row and its Try again are held (`doubt` in `rowWork.svelte.ts`) until a
 listings kept after the failure is in, of the account and platform the Sold went out on
 (`readAnswers`; `sold` in the store counts putting the copies back as a change on the spot, so a
 read that left before it is dropped), and Remove all my listings waits too (`anyChecking`); then
-Try again sends what is still owed, or, with the copies gone and no trade to explain it
+Try again sends what is still owed (or asks first, as above), or, with the copies gone and no trade to explain it
 (`soldChecked`), the row offers to log the sale without sending, and says copies taken off
 another way would look the same.
 

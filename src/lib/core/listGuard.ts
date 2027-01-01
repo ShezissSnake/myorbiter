@@ -9,7 +9,7 @@ import { countHeld, type MarketItem } from "./market";
 import { readDoubt } from "./readKinds";
 import { PLEXUS, baseId, heldCount, type Model } from "./model";
 import type { CatalogItem } from "./types";
-import { unreadLine, untoldLine, usedOf, usedWhy, wholeSetPart, wholeSetsFree } from "./usedCopy";
+import { ownSetUntold, unreadLine, untoldLine, usedOf, usedWhy, wholeSetPart, wholeSetsFree, type UntoldPart } from "./usedCopy";
 import { legendaryArcaneShort, rivenShort } from "./tradeRules";
 
 /** The refusal for something on the never-sell list, after "Didn't list Khra R0: ". */
@@ -134,8 +134,13 @@ export interface SpareNow {
   spare: number;
   /** What your other listings took of the same copies, in words ("2 inside your Bronco Prime Set listing"); null when nothing. */
   across: string | null;
-  /** Why no more go of a weapon traded whole, or of a set of such gear: copies that were used, which the game doesn't trade (usedWhy), or the part of the set that runs out. */
+  /** Why no more go of a weapon traded whole, or of a set of such gear: copies that were used, which the game doesn't trade (usedWhy), or the part of the set that runs out, with any part a listing of its own holds back as far. */
   used?: string;
+  /**
+   * Of a set of gear traded whole: its parts with copies the read can't tell used or not, and how
+   * many more sets go before one of those copies is needed (the sets listed already counted first).
+   */
+  untold?: UntoldPart[];
   /** When the keep rules leave none at all: what's kept, in a short sentence. Null otherwise. */
   kept: string | null;
   /** A saved build uses some of the free copies: how many go before those, and what to say past that. */
@@ -207,9 +212,13 @@ function recipesWith(m: Model, path: string): string[] {
 /**
  * What can go of the `held` copies of an item no keep rule counts, once your other listings are
  * counted: a set of gear traded whole (the Prisma Shade's) and what goes in it are the same copies.
- * `across`: what those listings took, in words; `why`: why no more go, null when only the count says.
+ * `across`: what those listings took, in words; `why`: why no more go, null when only the count says;
+ * `untold`: the parts of such a set with copies that can't be told used or not (wholeSetsFree).
+ * Of such a set, listings that leave as many sets as the copies held make take none away, so
+ * `across` is null; one that holds a part back as far as the part named in `why` is said there,
+ * after it: "you hold 1 Prisma Burst Laser, 1 Prisma Shade listed on its own".
  */
-function heldFree(c: SpareContext, item: MarketItem, held: number, listed: readonly Listed[]): { free: number; across: string | null; why: string | null } {
+function heldFree(c: SpareContext, item: MarketItem, held: number, listed: readonly Listed[]): { free: number; across: string | null; why: string | null; untold: UntoldPart[] } {
   const m = c.model;
   // Listed copies by the part they are (of this set), or by the set they are in (of this part).
   const isSet = !!item.tags?.includes("set");
@@ -219,12 +228,17 @@ function heldFree(c: SpareContext, item: MarketItem, held: number, listed: reado
     const name = !it ? null : isSet ? wholeSetPart(item, it) : wholeSetPart(it, item) && it.name;
     if (name) took.set(name, (took.get(name) ?? 0) + o.quantity);
   }
-  const words = (say: (q: number, name: string) => string) => [...took].map(([name, q]) => say(q, name)).join(" and ");
+  const words = (say: (q: number, name: string) => string, only?: readonly string[]) => [...took].filter(([name]) => !only || only.includes(name)).map(([name, q]) => say(q, name)).join(" and ");
   const sets = wholeSetsFree(m, item, (part) => took.get(part) ?? 0);
-  if (sets) return { free: sets.free, across: sets.free < held ? words((q, name) => `${q} ${name} listed on ${q === 1 ? "its" : "their"} own`) : null, why: sets.why };
+  if (sets) {
+    const own = (q: number, name: string) => `${q} ${name} listed on ${q === 1 ? "its" : "their"} own`;
+    if (sets.free < held) return { free: sets.free, across: words(own), why: sets.why, untold: sets.untold };
+    const too = words(own, sets.listed);
+    return { free: sets.free, across: null, why: too ? `${sets.why}, ${too}` : sets.why, untold: sets.untold };
+  }
   const u = usedOf(m, item);
   const inSets = [...took.values()].reduce((a, b) => a + b, 0);
-  return { free: held - inSets, across: words((q, name) => `${q} inside your ${name} listing`) || null, why: u?.used ? usedWhy(u) : null };
+  return { free: held - inSets, across: words((q, name) => `${q} inside your ${name} listing`) || null, why: u?.used ? usedWhy(u) : null, untold: [] };
 }
 
 /**
@@ -253,9 +267,11 @@ export function spareNow(c: SpareContext, item: MarketItem, rank: number | null,
     // Taken by other listings: they are the reason, not the copies themselves.
     const across = held > 0 ? own.across : null;
     const spare = Math.max(0, own.free - (keepsLast(m, item) ? 1 : 0));
-    if (across) return { free: Math.max(0, spare - same), same, spare, across, kept: null };
-    if (own.why) return { free: Math.max(0, spare - same), same, spare, across: null, used: own.why, kept: spare ? null : own.why };
-    return { free: Math.max(0, spare - same), same, spare, across: null, kept: held > 0 && !spare ? UNKNOWN_KEPT : null };
+    // The sets listed already have the copies known to be never used.
+    const untold = own.untold.length ? { untold: own.untold.map((p) => ({ ...p, sure: p.sure - same })) } : null;
+    if (across) return { free: Math.max(0, spare - same), same, spare, across, kept: null, ...untold };
+    if (own.why) return { free: Math.max(0, spare - same), same, spare, across: null, used: own.why, kept: spare ? null : own.why, ...untold };
+    return { free: Math.max(0, spare - same), same, spare, across: null, kept: held > 0 && !spare ? UNKNOWN_KEPT : null, ...untold };
   }
   const { free, across } = freeToList(c, kind, item, rank, proven, same, listed.filter((o) => !sameKey(o)));
   const now: SpareNow = { free: Math.max(0, free), same, spare: Math.max(0, free + same), across, kept: proven.spare <= 0 ? proven.short : null };
@@ -279,11 +295,19 @@ export const SET_NO_RULE_COUNTED_WARNING = "The count of sets you can spare keep
  * What the listing form says before copies go by hand that the keep rules can't judge, though the
  * last check lets them go: a set no keep rule counts, one counted without its blueprint, or
  * every copy counted as spare of a Prime part it can't place; and for copies of a mod a saved build
- * uses, which build. `quantity`: the copies typed; `now`: spareNow's
+ * uses, which build. Of a set of gear traded whole (the Prisma Shade's), first the part with a copy
+ * the read can't tell used or not, to check in game, as untoldLine says of such gear by itself; of
+ * a set that is itself such gear, the same of its copies, whatever the quantity (ownSetUntold).
+ * `quantity`: the copies typed; `now`: spareNow's
  * count. Null when there is nothing to say; with no inventory read (keepUnchecked has its own line),
  * only what is true of any copy of gear traded whole (unreadLine).
  */
-export function cantTellLine(c: SpareContext, item: MarketItem, quantity: number, now: Pick<SpareNow, "free" | "build"> | null): string | null {
+export function cantTellLine(c: SpareContext, item: MarketItem, quantity: number, now: Pick<SpareNow, "free" | "build" | "untold"> | null): string | null {
+  return cantTell(c, item, quantity, now, true);
+}
+
+/** cantTellLine, or with `counted` false raiseLine's words: for a row that shows no count of sets. */
+function cantTell(c: SpareContext, item: MarketItem, quantity: number, now: Pick<SpareNow, "free" | "build" | "untold"> | null, counted: boolean): string | null {
   const m = c.model;
   if (!(quantity > 0)) return null;
   if (noInventoryRead(m)) return unreadLine(m, item);
@@ -291,8 +315,13 @@ export function cantTellLine(c: SpareContext, item: MarketItem, quantity: number
   if (item.tags?.includes("set") && !item.tags.includes("mod")) {
     // None left to list: the last check refuses it, and says why.
     if (now && now.free <= 0) return null;
-    if (kindOfItem(m, item) !== "set" || !provenSpare(c, "set", item, null, null, true)) return now ? SET_NO_RULE_COUNTED_WARNING : SET_NO_RULE_WARNING;
-    return item.gameRef && setWithoutBlueprint(m, item.gameRef) ? SET_NO_BLUEPRINT_WARNING : null;
+    if (kindOfItem(m, item) !== "set" || !provenSpare(c, "set", item, null, null, true)) {
+      // Copies known to be never used go first; with nothing counted, every part that can't be told is named.
+      const untold = now ? (now.untold ?? []).filter((p) => quantity > p.sure) : (wholeSetsFree(m, item)?.untold ?? []);
+      const own = ownSetUntold(m, item);
+      return [...untold.map((p) => p.line), ...(own ? [own] : []), now && counted ? SET_NO_RULE_COUNTED_WARNING : SET_NO_RULE_WARNING].join(" ");
+    }
+    return item.gameRef && setWithoutBlueprint(m, item.gameRef) ? (counted ? SET_NO_BLUEPRINT_WARNING : SET_NO_BLUEPRINT_RAISE_WARNING) : null;
   }
   const u = usedOf(m, item);
   if (u) return now && now.free <= 0 ? null : untoldLine(u, quantity, now?.free ?? 0);
@@ -306,11 +335,9 @@ export function cantTellLine(c: SpareContext, item: MarketItem, quantity: number
  * asked about here for another reason (never sold, or under its minimum). The row shows no count of
  * sets, so the words speak of none. Null as well with no inventory read: the change goes as asked.
  */
-export function raiseLine(c: SpareContext, item: MarketItem, quantity: number, now: Pick<SpareNow, "free" | "build"> | null): string | null {
+export function raiseLine(c: SpareContext, item: MarketItem, quantity: number, now: Pick<SpareNow, "free" | "build" | "untold"> | null): string | null {
   if (noInventoryRead(c.model) || (now && quantity > now.free)) return null;
-  const line = cantTellLine(c, item, quantity, now);
-  if (line === SET_NO_BLUEPRINT_WARNING) return SET_NO_BLUEPRINT_RAISE_WARNING;
-  return line === SET_NO_RULE_COUNTED_WARNING ? SET_NO_RULE_WARNING : line;
+  return cantTell(c, item, quantity, now, false);
 }
 
 /** What the listing form says of spareNow: the copies free to go up, those listed already, what other listings took. */
