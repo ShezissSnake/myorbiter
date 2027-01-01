@@ -9,7 +9,8 @@ import { cutChars } from "../untrusted";
 /**
  * Slot polarities, in the catalog's words. "universal" is Omni (Aura Forma, Stance Forma): it
  * matches every mod but Umbra ones. The catalog also writes "aura" for a few slots; that is read
- * as Omni (see polarityOf).
+ * as Omni (see polarityOf). On a mod "universal" is none that matters, and "aura" is another thing:
+ * see ModPolarity.
  */
 export type Polarity = "madurai" | "vazarin" | "naramon" | "zenurik" | "unairu" | "penjaga" | "umbra" | "universal";
 export const POLARITIES: Polarity[] = ["madurai", "vazarin", "naramon", "zenurik", "unairu", "penjaga", "umbra", "universal"];
@@ -24,6 +25,17 @@ export function polarityOf(v: unknown): Polarity | null {
   // "aura" in the catalog (Jade's and Sirius & Orion's aura slots, Vinquibus): the Omni icon. Unverified.
   if (s === "aura" || s === "any" || s === "omni") return "universal";
   return (POLARITIES as string[]).includes(s) ? (s as Polarity) : null;
+}
+
+/**
+ * An aura's or stance's own polarity. "any" (the catalog's "aura", the game's AP_ANY: Dreamer's Bond)
+ * matches whatever polarity its slot has; "universal" (AP_UNIVERSAL) is none that matters.
+ */
+export type ModPolarity = Polarity | "any";
+
+/** A mod's own polarity in MyOrbiter's words; null for none or one it doesn't know. */
+export function modPolarityOf(v: unknown): ModPolarity | null {
+  return typeof v === "string" && /^\s*(aura|any)\s*$/i.test(v) ? "any" : polarityOf(v);
 }
 
 /** What kind of gear a build is for: it decides the slots, the mods that fit and the words used. */

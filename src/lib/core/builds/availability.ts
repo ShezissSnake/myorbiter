@@ -72,12 +72,16 @@ export interface AvailabilityInfo {
   why: string;
   /** The page the rule was read on, when there is one. */
   source?: string;
+  /** Where it is got, when the data file says so (an override's). */
+  where?: string;
 }
 
 interface Override {
   level: Availability;
   why: string;
   source: string;
+  /** Where it is got, for one the item data lists no drop for: a drop listed there comes first (whereFrom). */
+  where?: string;
 }
 interface DataFile {
   sources: Record<string, string>;
@@ -169,7 +173,7 @@ export const cantTrade = (item: Classifiable): boolean => item.category === "Mod
 /** An item's level and why. Gear that isn't a mod or an arcane is "new" (rule "drops", nothing to say). */
 export function availability(item: Classifiable): AvailabilityInfo {
   const o = DATA.overrides[item.uniqueName] ?? DATA.overrides[item.name];
-  if (o) return info(o.level, "override", o.why, o.source);
+  if (o) return { ...info(o.level, "override", o.why, o.source), ...(o.where ? { where: o.where } : {}) };
   const p = item.uniqueName;
   const n = item.name;
 
