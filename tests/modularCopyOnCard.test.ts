@@ -1,14 +1,17 @@
 // Builds: a built kitgun, zaw, MOA or hound is held under the built gear's own path, with the part
 // its builds go by among its parts. What is on that copy (Catalyst or Reactor, Exilus, Forma) is
-// read as on any other weapon's; a kitgun's only for the kind shown, Secondary or Primary.
+// read as on any other weapon's; a kitgun's only for the kind shown, Secondary or Primary. MyOrbiter
+// suggests builds for a MOA or a hound, and none for a kitgun or a zaw.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import "./wikiFiles";
 import { buildModel } from "../src/lib/core/model";
 import type { GearCopy } from "../src/lib/core/notNeeded";
 import type { Bundle } from "../src/lib/core/types";
-import { bestCopy, missing, type Build, type GearKind, type MissingReport } from "../src/lib/core/builds";
-import { copyTier } from "../src/lib/core/buildsPage";
+import { bestCopy, missing, tierOf, type Build, type GearKind, type MissingReport } from "../src/lib/core/builds";
+import { canSuggest, modIndex, ownedFrom, suggest, toBuild } from "../src/lib/core/builds/suggest";
+import { arrange, buildableItems, buildTabs, copyTier, openTab, SITES_TAB, startingItems } from "../src/lib/core/buildsPage";
 
 const demo = JSON.parse(readFileSync(new URL("../demo/dev-bundle.json", import.meta.url), "utf8")) as Bundle;
 const named = (name: string) => demo.catalog.find((c) => c.name === name && !/PvPVariant/.test(c.uniqueName))!.uniqueName;
@@ -52,7 +55,7 @@ test("a built kitgun, zaw, MOA or hound: its Catalyst or Reactor and Forma are o
     assert.equal(line(r, "catalyst").text, "Already on your copy.", what);
     assert.equal(line(r, "forma").onCopy, 4, what);
     assert.match(line(r, "forma").text, / Your copy has 4 already /, what);
-    assert.equal(copyTier(bestCopy([copy], item, kind)), "medium", `${what}: the tier its page opens on`);
+    assert.equal(copyTier(bestCopy([copy], item, kind)), "medium", `${what}: the tier the copy stands at`);
   }
 });
 
@@ -87,10 +90,31 @@ test("a kitgun's copy counts only for the kind shown", () => {
   const { s: _, ...noSection } = primary;
   assert.equal(bestCopy([noSection], CATCHMOON, "primary"), noSection);
   assert.equal(bestCopy([noSection], CATCHMOON, "secondary"), null);
-  // A suggestion or a site's build is listed under both kinds: the kind shown decides, not its own.
+  // A site's build is listed under both kinds: the kind shown decides, not its own.
   const site = buildOf(CATCHMOON, "secondary");
   assert.equal(missing(site, modelOf(gear)).copy, secondary);
   assert.equal(missing(site, modelOf(gear), { kind: "primary" }).copy, primary);
+});
+
+test("a MOA's or a hound's page opens on the suggestion for its copy's tier; a kitgun or a zaw has no suggestion to open on", () => {
+  const index = modIndex(demo.catalog);
+  const catalog = new Map(demo.catalog.map((c) => [c.uniqueName, c]));
+  for (const [item, type] of [[PARA, MOA], [DORMA, HOUND]]) {
+    const it = catalog.get(item)!;
+    const of = (tier: "low" | "medium") => toBuild(suggest(it, tier, ownedFrom([]), index, 0)) as unknown as Build;
+    const tabs = buildTabs(arrange([], [], { low: of("low"), medium: of("medium") }, (b) => tierOf(b, it, catalog, "companion")), []);
+    const copy = built(type, "MoaPets", item);
+    assert.equal(openTab(tabs, `live:${copyTier(bestCopy([copy], item, "companion")) ?? "low"}`), "live:medium", it.name);
+  }
+  for (const item of [CATCHMOON, GAZE, BALLA]) assert.equal(canSuggest(catalog.get(item)!), false, catalog.get(item)!.name);
+  assert.equal(openTab([], "live:low"), SITES_TAB, "no saved build, no suggestion, no site's build");
+});
+
+test("the list of your most built gear leaves modular gear out, whatever Forma is on it", () => {
+  const modular = [CATCHMOON, BALLA, PARA, DORMA];
+  const items = buildableItems(demo.catalog, (u) => (u === LEX || modular.includes(u) ? 1 : 0));
+  assert.equal(items.filter((x) => x.owned).length, 5);
+  assert.deepEqual(startingItems(items, (u) => (modular.includes(u) ? 7 : 1)).map((x) => x.name), ["Lex Prime"]);
 });
 
 test("an amp takes no Catalyst or Forma: nothing is said of one on its copy", () => {
