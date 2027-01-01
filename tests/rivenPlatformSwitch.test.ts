@@ -191,7 +191,9 @@ async function sold(read: Promise<MyAuction[] | null>): Promise<string> {
   const auctions = await read;
   if (!auctions) return "not read";
   const trade: Trade = { uptime: 1, at: Math.floor(Date.now() / 1000), partner: "ExamplePlayer", offered: [given], received: [], platinum_offered: 0, platinum_received: 100 };
-  const v = rivenVerdict({ trade, item: given, autoTrades: true, linked: true, recent: true, auctions, meta, held: { rivens: [], at: Date.now() } });
+  // Seen as it was made, and no inventory read since (`seen`, `sameRead`): for a decision that asks.
+  const facts = { trade, item: given, autoTrades: true, linked: true, recent: true, auctions, meta, held: { rivens: [], at: Date.now() }, seen: Date.now(), sameRead: true };
+  const v = rivenVerdict(facts);
   if (v.do !== "close") return v.do;
   return outcome(rivens.closeIfStill(v.auction.id, (list) => stillToClose(meta, list, v.auction.id, given.name, given.rank)));
 }
@@ -257,6 +259,9 @@ test("a close asked for once a platform switch is through sends nothing, and doe
   assert.deepEqual(site.sent, ["close a1 on pc"]);
 });
 
+/** Whether something done at `at` is still under `age` ms ago, and not in the future: for the page's code below, should it ask. */
+const isFresh = (at: number, age: number, now = Date.now()) => now - at >= 0 && now - at < age;
+
 /**
  * App.svelte's own decision about rivens sold in game (`decideRivens`), run from its source with
  * the stores above and stand-ins for the rest of the app: what it records and tells. `readsMade`:
@@ -285,17 +290,19 @@ function appDecides(readsMade = 0) {
     decide: async () => {},
   };
   const env: Record<string, unknown> = {
-    ...sale, tradeKey, madeSignedOut: () => false, tradeSignedOut: null, settings, rivens, errorText,
+    ...sale, tradeKey, isFresh, madeSignedOut: () => false, tradeSignedOut: null, settings, rivens, errorText,
     mkt: { get platform() { return mkt.platform; }, linked: true },
     rivenSeenAt: new Map([[key, Date.now()]]), rivenFirstSeen: new Map([[key, false]]), rivenSessionsRead: new Map([[1, Date.now() - 60_000]]),
     rivenReads: new Map([[key, readsMade]]), rivenHandling: new Set([key]), rivenWaitLogged: new Set(),
     heldRivens: () => ({ rivens: [], at: Date.now() }),
+    // The inventory read held, and the one each trade was first seen with, should the page compare them: none.
+    rivensSeen: null, rivenSeenRead: new Map(),
     logLine: () => {}, tell: (_kind: string, title: string) => run.told.push(title),
     settled: async () => {}, flushSettings: async () => run.saving?.(),
     // The retry a minute later isn't waited for here.
     setTimeout: () => 0,
   };
-  const decide = new Function(...Object.keys(env), `let rivenReadAgainAt = 0, rivenRetry = 0;\n${js}\nreturn decideRivens;`)(...Object.values(env));
+  const decide = new Function(...Object.keys(env), `let rivenReadAgainAt = 0, rivenReadFailedAt = 0, rivenRetry = 0;\n${js}\nreturn decideRivens;`)(...Object.values(env));
   run.decide = () => decide([trade], 1, meta, 1);
   return run;
 }
@@ -370,7 +377,7 @@ function appRuns(signedOut: boolean) {
   const mission = internal.proxy({ session_start: 1, trades: [] as Trade[] });
   const run = { told: [] as string[], log: [] as string[], reads: () => [] as number[], stop: () => {}, sell: () => {}, to: async (_: Platform) => {} };
   const env: Record<string, unknown> = {
-    ...sale, ...lists, tradeKey, errorText, settings, mission, rivens, mkt,
+    ...sale, ...lists, tradeKey, isFresh, errorText, settings, mission, rivens, mkt,
     madeSignedOut: () => signedOut, tradeSignedOut: null, runSession: { of: () => 1 }, ts: { report: null }, model: null,
     logLine: (_tone: string, _area: string, text: string) => run.log.push(text), tell: (_kind: string, title: string) => run.told.push(title),
     settled: async () => {}, flushSettings: async () => {},
