@@ -10,13 +10,14 @@
   import { MAX_PLAT, MAX_QTY, rowChange, typedQuantity, wholeIn, type RowEdit } from "../core/amounts";
   import { tradeAllowance, tradesADay } from "../core/tradeLimit";
   import { until } from "../core/traders";
-  import { hideMinutesOf } from "../core/lastCopy";
+  import { hideMinutesOf, hidesOf } from "../core/lastCopy";
   import { onDestroy, untrack } from "svelte";
   import type { Model } from "../core/model";
   import { MAX_SAVED_PRICE, settingsNotRead, whenStaying, windowGoing, type AdviceSettings, type Sale, type MarketSettings, type OrderSortKey } from "../backend";
   import { aboveCrack, heldFor, holdings, isPaused, listingKey, overListed, floorTyped, typedFloor, withOwnFloor, wtsLines, type MarketItem, type MyOrder, type Plan } from "../core/market";
   import { heldPricesWords, LISTING_LIMIT, minimumForItem, orderLimit, unreadAuctionWords, unreadListingWords, unreadRepriceWords } from "../core/bulk";
   import { KEEP_UNCHECKED_WARNING, keepUnchecked, offersMore, raiseLine } from "../core/listGuard";
+  import { noInventoryRead } from "../core/listGuard";
   import { holdWords, missingPart, twiceListed, usedOf, usedTag, usedWhy } from "../core/usedCopy";
   import { minimumOf, minimumsText } from "../core/sparesRules";
   import { BAND_WORDS, GREY_AREA } from "../core/drift";
@@ -56,7 +57,7 @@
   import type { MyAuction, RivenAuction } from "../core/rivens";
   import { estimateWords, priceTag } from "../core/auctionWords";
   import { estimateListed } from "../core/rivenModel";
-  import { copiesLeftToSend, markTradeSale, readAnswers, SOLD_MAYBE, soldAfterUnmarked, soldAnswers, soldChecked, soldDoubtWords, soldElsewhere, soldQuestion, soldUnclear, tradeSaleAsk, tradesLogged, tradesMarked, withSold, type SoldListing } from "../core/soldMarks";
+  import { copiesLeftToSend, markTradeSale, readAnswers, SOLD_MAYBE, soldAfterUnmarked, soldAnswers, soldChecked, soldDoubtWords, soldElsewhere, soldQuestion, soldUnclear, soldWaited, tradeSaleAsk, tradesLogged, tradesMarked, withSold, type SoldListing } from "../core/soldMarks";
   import { soldAnswered, soldFailure, soldSettled, soldStayed, soldWaitOver, withSoldOut, withSoldWaiting } from "../core/soldOut";
   import { SOLD_WAIT, SoldWaits, sendRecorded } from "../soldWait.svelte";
   import { RowWork, soldOnRow, type RowWords } from "../rowWork.svelte";
@@ -188,10 +189,14 @@
   /** The shown listings priced far under both that and the cheapest seller at the last check: marked in the row, counted beside Undercut. */
   const tooLow = $derived(new Set(orders.filter((o) => isShown(o) && farTooLow(o.platinum, usuals.get(o.id)?.price, plans.get(o.id)?.competitor.lowest?.platinum)).map((o) => o.id)));
 
-  // New listing: anything tradable you hold, searchable. On a console: anything tradable.
+  // New listing: anything tradable you hold, searchable. On a console, or with no inventory read
+  // (overlay only, no TennoScope, macOS, before the first read): anything tradable, since what you
+  // hold isn't known, which isn't none.
+  const unread = $derived(!console && noInventoryRead(model));
+  const anything = $derived(console || unread);
   const sellable = $derived.by(whileShown("market", () => {
     if (!mkt.items.length) return [];
-    if (console) return mkt.items.map((it) => ({ it, held: 0 }));
+    if (anything) return mkt.items.map((it) => ({ it, held: 0 }));
     return mkt.items
       .map((it) => ({ it, held: (holdings(model, it) ?? []).reduce((n, h) => n + h.count, 0) }))
       .filter((x) => x.held > 0)
@@ -203,7 +208,7 @@
   const matches = $derived.by(() => {
     const q = search.trim().toLowerCase();
     if (q.length < 2) return [];
-    if (console) {
+    if (anything) {
       return sellable
         .filter((x) => x.it.name.toLowerCase().includes(q))
         .sort((a, b) => Number(b.it.name.toLowerCase().startsWith(q)) - Number(a.it.name.toLowerCase().startsWith(q)) || a.it.name.length - b.it.name.length || a.it.name.localeCompare(b.it.name))
@@ -312,10 +317,24 @@
     settings.paused = { ...settings.paused, [listingKey(o)]: !isPaused(settings.paused, o) };
   }
   // Quantity and price change a live listing, so an edit is held (gold) until you press Enter or
-  // Save; Esc or Undo puts the listing's value back.
+  // Save; Esc or Undo puts the listing's value back. While a row's Save runs its boxes take no typing.
   // A quantity typed before the listing's own changed under it (a sale marked meanwhile) is dropped
   // (core/amounts › typedQuantity): the box shows the listing's again, and Save doesn't send it.
   let edits = $state<Record<string, RowEdit>>({});
+  /**
+   * The rows whose Save (or its Try again) runs. Only a Save sends what the boxes hold, so only a
+   * Save closes them: the row's other work (a Sold sent as its wait ends, Shown, Remove) leaves
+   * them open, and a number being typed as that starts goes in whole.
+   */
+  let saving = $state<Record<string, boolean>>({});
+  async function whileSaving<T>(id: string, f: () => Promise<T>): Promise<T> {
+    saving[id] = true;
+    try {
+      return await f();
+    } finally {
+      delete saving[id];
+    }
+  }
   /** A whole number from 1 to `max` (core/amounts), as the dialogs take; anything else isn't a change. */
   const whole = (v: string | undefined, max: number) => {
     const n = v == null || v.trim() === "" ? NaN : Number(v);
@@ -334,6 +353,10 @@
     return rowChange(edits[o.id], o);
   }
   function edit(o: MyOrder, field: "quantity" | "platinum", v: string) {
+    // Not while the row's Save runs: a Save or Try again sends the boxes as they stood at its press,
+    // and the listings may be read first, which takes a while. The boxes are read-only meanwhile, so
+    // a number half typed is never sent, nor recorded as the price set.
+    if (saving[o.id]) return;
     edits[o.id] = field === "quantity" ? { ...edits[o.id], quantity: v, quantityOf: o.quantity } : { ...edits[o.id], platinum: v };
     if (field === "quantity") mkt.quantityTyped(o.id);
     // Typed on under the unread settings' question: that asked about another change, so Save asks again.
@@ -410,7 +433,7 @@
     // A number let go before this press isn't part of it: the box shows the listing's own.
     if (edits[o.id] && typedQuantity(edits[o.id], o.quantity) == null) edits[o.id] = { platinum: edits[o.id].platinum };
     const words = { working: "Saving…", done: "Saved", fail: "Couldn't save" };
-    await rowAct(o.id, words, async () => {
+    await rowAct(o.id, words, () => whileSaving(o.id, async () => {
       // The answer counts for this run alone, whatever becomes of it, and only for what it was given for.
       const yes = answer;
       answer = null;
@@ -439,7 +462,7 @@
       if (!goAhead && askAgain(now, change, false)) return null;
       if (!(await mkt.update(now, change, goAhead))) return false;
       revert(o);
-    });
+    }));
   }
 
   /** Don't send, under a row whose saved settings couldn't be read: what was typed stays, and the focus goes back to it. */
@@ -657,6 +680,8 @@
     const { keep, back } = hiddenUnderNow(settings.hideUnder.hidden, orders, whose);
     return { back, entries: keep.filter((h) => h.whose === whose) };
   });
+  /** How many last copies a whisper hid wait to come back, of the account and platform signed in. */
+  const whisperHid = $derived(hidesOf(settings.lastCopy.hidden, mkt.whose).length);
   /** What the last press of either left to tell (a listing not hidden, or still hidden, and why), until the next press or Dismiss. */
   let underTold = $state<string | null>(null);
   /** What the two buttons wait for: a repricing pass or another change of yours, not their own. */
@@ -756,6 +781,10 @@
       e.stopPropagation();
       revert(o);
     }
+    // Any other key in a box while its Save runs takes the focus off it (as the wheel does): the
+    // box is read-only and takes no key then, and the rest of a number typed across the end of the
+    // Save would land as a shorter one, 150 as 50. Tab, Shift and a chord (copy) keep the focus.
+    else if (saving[o.id] && !(e.ctrlKey || e.metaKey || e.altKey || e.key === "Tab" || e.key === "Shift")) (e.currentTarget as HTMLElement).blur();
   }
   // A row whose only change was a quantity dropped as stale (the listing's quantity changed under
   // it) no longer holds the repricer back; and the number is let go for good, so it doesn't come
@@ -932,6 +961,18 @@
     askSold = { id, n, marked: q.marked, unmarked: u && { count: u.count, partner: u.partner, trades: u.trades, as: u.as } };
     askNow = Date.now();
   }
+  /**
+   * What a Sold on `its` asks before it is sent, if anything: a trade read since its click (none of
+   * `had`) marked the listing of its set or its part, or its marking of this listing got no clear
+   * answer, so this may be that sale. Looked at when the wait is up, and again on each Try again.
+   * `again`: Try again, which also asks when such a trade's sale waits for this listing: not marked,
+   * or with a "that sale" for it sent from another listing and not clearly answered (soldWaited).
+   * When the wait is up that sale is taken as this Sold's, with no question.
+   */
+  const askSince = (its: SoldListing, had: ReadonlySet<string>, again = false) => {
+    const now = Date.now();
+    return soldElsewhere(its, settings.sales, had) || soldUnclear(its, settings.sales, had) || (again && soldWaited(its, settings.sales, had, now)) ? soldQuestion(its, settings.sales, settings.trades, now, thatOut) : null;
+  };
   /** `n` sold of listing `id`, which had `from` copies at the click: its wait is up, or MyOrbiter is leaving. */
   async function commitSale(id: string, n: number, from: number | undefined) {
     const whose = clickedOn.get(id) ?? null;
@@ -950,8 +991,7 @@
     if (send < 1) return;
     // A trade read in the wait marked the listing of this one's set or its part, or its marking of this
     // listing got no clear answer: this may be that sale.
-    const its = soldListing(o);
-    const q = soldElsewhere(its, settings.sales, click.had) || soldUnclear(its, settings.sales, click.had) ? soldQuestion(its, settings.sales, settings.trades, Date.now(), thatOut) : null;
+    const q = askSince(soldListing(o), click.had);
     if (q) return askWhich(id, send, q);
     await sendSale(o, send, left, true, click);
   }
@@ -1054,8 +1094,9 @@
   let removed = $state<Record<string, MyOrder>>({});
   function sendSale(o: MyOrder, n: number, left: () => number, fromWait: boolean, click: { n: number; at: number; since: number; had: ReadonlySet<string>; whose: string | null }) {
     // Only the first try comes from the wait (its record saved first, its copies counted again).
-    // Try again sends at once the copies left as it is pressed (`left`, counted from the click), so
-    // copies a trade from the game marked since the failure aren't marked a second time.
+    // Try again counts the copies left as it is pressed (`left`, counted from the click), so copies
+    // a trade from the game marked since the failure aren't marked a second time, and sends them at
+    // once, unless a trade read since the click may be this sale: then it asks first (below).
     // A failure of this Sold kept while an update downloads goes once its row moves on: not told again.
     const settled = () => (settings.soldOut = soldSettled(settings.soldOut ?? [], o.id, click.since));
     const none = () => {
@@ -1068,7 +1109,8 @@
     /** The sale into the log, joined to one a trade read since the click logged of it (withSold). */
     const log = (sale: Sale) => (settings.sales = withSold(settings.sales, soldListing(o), sale, { had: click.had, sentAt: last?.at ?? click.since, now: Date.now() }).slice(0, 2000));
     // An unclear end (it may have gone through): the row waits for the routine read of the
-    // listings, then sends what is still owed, or offers to log what most likely went (soldOnRow).
+    // listings; then Try again sends what is still owed (or asks first, below), or the row offers to
+    // log what most likely went (soldOnRow).
     const check = {
       unclear: (why: string) => soldFailure(why) === "unclear",
       // The account and platform the Sold went out on: the store may have none, or another, by the time it failed.
@@ -1082,6 +1124,19 @@
       },
     };
     return soldOnRow(rowWork, o.id, n, left, fromWait, async (count, recount) => {
+      // Try again (no `recount`): a trade read since the click is looked at as when the wait was up
+      // (commitSale), and a sale of it that waits for this listing is asked about too: the listing
+      // still holds its copies, so the trade may be another sale. Sent without asking, the Sold's
+      // own sale would be taken for that trade's and never reach the log (withSold). Nothing is
+      // sent, and the row goes back: "another" is a new click, which logs its own sale, and "that
+      // sale" marks the copies and logs nothing. Only while the listing is among those shown, where
+      // the question is drawn: after a change of platform the Sold goes without it.
+      const q = recount || !mkt.orders.some((x) => x.id === o.id) ? null : askSince(soldListing(o), click.had, true);
+      if (q) {
+        askWhich(o.id, count, q);
+        none();
+        return null;
+      }
       // Set once the row has taken the Sold, never before: a row that refused it keeps no faded copy.
       sending[o.id] = o;
       keptPlans.set(o.id, plans.get(o.id));
@@ -1284,7 +1339,8 @@
 
   <!-- A row's own work: what it's doing, then done, or why it failed with Try again. A Sold that
        may have gone through says so until the player acts on it: checking (Try again waits for the
-       next read of the listings), then still listed (Try again) or gone (Log n sold). -->
+       next read of the listings), then still listed (Try again) or gone (Log n sold). Try again on a
+       Sold may ask a question instead of sending (sendSale), so its tooltips promise no send. -->
   {#snippet showQuestion(how: "unreadable" | "damaged", n: number, disabled: boolean, onsend: () => void, from: string)}
     <SendAnyway words={unreadListingWords(how, n > 1)} question={n === 1 ? "Show this listing anyway?" : `Show these ${n} listings anyway?`} send={n === 1 ? "Show it anyway" : "Show them anyway"}
       title="Make {n === 1 ? 'it' : 'them'} visible to buyers, though your saved never-sell list and lowest prices couldn't be read" keep="Nothing is sent: what is hidden stays hidden" {disabled} {onsend} onkeep={() => (askShow = null)} back={(box) => box?.querySelector<HTMLElement>(from)} />
@@ -1297,14 +1353,14 @@
       <div class="rowst failed" role="status">
         <b class="bang" aria-hidden="true">!</b><span>{SOLD_MAYBE}: {d.why.replace(/[.\s]+$/, "")}. {soldDoubtWords(d.stage, d.count)}</span>
         {#if d.stage === "gone"}<button type="button" class="link" title="Log {d.count} sold in Sales, at the price it was sent with: nothing is sent to warframe.market" disabled={!rowFree(id)} onclick={d.log}>Log {d.count} sold</button>
-        {:else if rowWork.retryOf[id]}<button type="button" class="link" title={d.stage === "checking" ? "Waits for the next read of your listings: the Sold may have gone through" : `Send the Sold again: ${d.count}`} disabled={!rowFree(id)} onclick={rowWork.retryOf[id]}>Try again</button>{/if}
+        {:else if rowWork.retryOf[id]}<button type="button" class="link" title={d.stage === "checking" ? "Waits for the next read of your listings: the Sold may have gone through" : `Send the Sold again: ${d.count}; it may ask first when a trade since then could be this sale`} disabled={!rowFree(id)} onclick={rowWork.retryOf[id]}>Try again</button>{/if}
         {#if d.stage !== "checking"}<button type="button" class="link quiet" title="Leave it as it is: nothing is sent or logged" onclick={() => rowWork.dismiss(id)}>Dismiss</button>{/if}
       </div>
     {:else if j.state !== "idle"}
       <div class="rowst {j.state}" role="status">
         {#if j.state === "working"}<span class="busyword">{j.phase}<i aria-hidden="true"></i></span>
         {:else if j.state === "done"}<span class="tickoff"><Check on drawn size={.95} /></span>{j.note}
-        {:else}<b class="bang" aria-hidden="true">!</b><span>{rowWork.words[id]?.fail ?? "Failed"}: {j.error}</span>{#if rowWork.retryOf[id]}<button type="button" class="link" title="Send the same change again" disabled={!rowFree(id)} onclick={rowWork.retryOf[id]}>Try again</button>{/if}{/if}
+        {:else}<b class="bang" aria-hidden="true">!</b><span>{rowWork.words[id]?.fail ?? "Failed"}: {j.error}</span>{#if rowWork.retryOf[id]}<button type="button" class="link" title="Try the same change again" disabled={!rowFree(id)} onclick={rowWork.retryOf[id]}>Try again</button>{/if}{/if}
       </div>
     {/if}
   {/snippet}
@@ -1367,7 +1423,7 @@
           </span>
         {/each}
         <HelpMark part="orders.whispers" />
-        {#if settings.lastCopy.hidden.length}<span class="dim small" title={`The last-copy rule (Settings, Trades): your last copies are hidden when a private chat opens, so a second buyer doesn't come for the same one. Each comes back after the wait only if an inventory read newer than the chat's opening still has the copy. ${SYNC_READS_NOW}. To show one sooner, use its Shown switch: the rule then leaves it as you set it until the next chat opens`}>{settings.lastCopy.hidden.length} last cop{settings.lastCopy.hidden.length === 1 ? "y" : "ies"} hidden for now</span>{/if}
+        {#if whisperHid}<span class="dim small" title={`The last-copy rule (Settings, Trades): your last copies are hidden when a private chat opens, so a second buyer doesn't come for the same one. Each comes back after the wait only if an inventory read newer than the chat's opening still has the copy. ${SYNC_READS_NOW}. To show one sooner, use its Shown switch: the rule then leaves it as you set it until the next chat opens`}>{whisperHid} last cop{whisperHid === 1 ? "y" : "ies"} hidden for now</span>{/if}
       </section>
     {/if}
 
@@ -1395,17 +1451,17 @@
       </div>
       <section class="newlisting" aria-label="New listing">
         <span class="register">New listing</span>
-        <span class="searchbox" bind:this={searchBox}><input type="search" title="Shows only what matches what you type" placeholder={console ? "Find anything to sell…" : "Find something you own…"} bind:value={search} aria-label={console ? "Find anything to sell" : "Find something you own"}
+        <span class="searchbox" bind:this={searchBox}><input type="search" title="Shows only what matches what you type" placeholder={anything ? "Find anything to sell…" : "Find something you own…"} bind:value={search} aria-label={anything ? "Find anything to sell" : "Find something you own"}
           oninput={() => { searchOpen = true; active = 0; }} onfocus={() => (searchOpen = true)} onkeydown={searchKey} />
         {#if matches.length && searchOpen}<div class="results">
             {#each matches as x, i (x.it.id)}
               <button class="pick" class:active={i === active} tabindex="-1" onpointerenter={() => (active = i)} onclick={() => pick(x)}>
                 <Named file={model.imageOf(x.it.name.replace(/ Set$/, ""))} name={x.it.name} size={26} />
-                {#if !console}<span class="dim small">{x.spareShown ? `${x.spareShown.quantity} spare of ${x.held}` : `you hold ${x.held}`}{usedTag(usedOf(model, x.it))}</span>{/if}
+                {#if unread}<span class="dim small">how many you hold isn't known</span>{:else if !console}<span class="dim small">{x.spareShown ? `${x.spareShown.quantity} spare of ${x.held}` : `you hold ${x.held}`}{usedTag(usedOf(model, x.it))}</span>{/if}
               </button>
             {/each}
           </div>{/if}</span>
-        {#if console && (!matches.length || !searchOpen)}<span class="dim small hint">Type a name, pick it, then set how many you have to sell and the price.</span>
+        {#if anything && (!matches.length || !searchOpen)}<span class="dim small hint">Type a name, pick it, then set how many you have to sell and the price.{#if unread}{" "}No inventory has been read, so MyOrbiter can't check how many you hold: list only what you have and can spare.{/if}</span>
         {:else if !matches.length || !searchOpen}<span class="dim small hint">or the <Icon name="list" size={13} /> on any card or row in Inventory, Sets, Prime parts, Arcanes, Mods or Relics.</span>{/if}
         <HelpMark part="orders.new-listing" />
       </section>
@@ -1541,11 +1597,11 @@
               {@render rowStatus(o.id)}
             </td>
             <td class="right c-qty" data-label="Qty">
-              <input type="number" min="1" inputmode="numeric" class:edited={change?.quantity != null} value={typedQuantity(edits[o.id], o.quantity) ?? o.quantity}
+              <input type="number" min="1" inputmode="numeric" class:edited={change?.quantity != null} value={typedQuantity(edits[o.id], o.quantity) ?? o.quantity} readonly={!!saving[o.id]}
                 oninput={(e) => edit(o, "quantity", e.currentTarget.value)} onkeydown={(e) => editKey(o, e)} onwheel={(e) => e.currentTarget.blur()} aria-label="Quantity: {nm}" />
             </td>
             <td class="right c-price" data-label="Your price">
-              <input type="number" min="1" inputmode="numeric" class:edited={change?.platinum != null} value={edits[o.id]?.platinum ?? o.platinum}
+              <input type="number" min="1" inputmode="numeric" class:edited={change?.platinum != null} value={edits[o.id]?.platinum ?? o.platinum} readonly={!!saving[o.id]}
                 oninput={(e) => edit(o, "platinum", e.currentTarget.value)} onkeydown={(e) => editKey(o, e)} onwheel={(e) => e.currentTarget.blur()} aria-label="Your price: {nm}" />
               <!-- Narrow windows hide Will set: what Reprice would do shows under the price instead. -->
               {#if p?.change && !paused && shown && !change}<div class="willnote" class:up={p.target > o.platinum} title={p.reason === "floor" ? "Reprice sets this, held up by the floor" : "Reprice sets this"}>→ {p.target}p{p.reason === "floor" ? (p.competitor.price != null && p.target > p.competitor.price ? " · over market" : " · floor") : ""}</div>{/if}

@@ -21,7 +21,8 @@ export interface RowWords {
 /**
  * A Sold whose send ended unclearly, on its row (soldOnRow): "checking" until a read of the
  * listings newer than the failure is in, then what it showed (core/soldMarks.ts › soldChecked):
- * "listed", Try again sends `count`; "gone", the Sold most likely went through, and `log` logs
+ * "listed", Try again sends `count`, unless Orders asks first (Orders.svelte › sendSale: a trade
+ * read since the click may be that sale); "gone", the Sold most likely went through, and `log` logs
  * the `count` copies sent, sending nothing. `why`: the failure's words. `done`: the row lets go
  * of its marks (Orders' faded row), as when nothing was left to send.
  */
@@ -160,17 +161,18 @@ export interface SoldCheck {
  * The first try comes from the wait (`fromWait`: `send` is given the count to take after its
  * record's save). A Try again counts again as it is pressed, so copies a trade marked since the
  * failure aren't marked a second time; none left, it sends nothing, says nothing (`nothing()`),
- * and the row goes back. `send` returns as a row action does (null: nothing was left to send).
+ * and the row goes back. `send` returns as a row action does (null: nothing was left to send, or
+ * Orders asked a question instead of sending).
  * The row's words follow the count that goes.
  *
  * A failure is said as what it is known to be: a refusal, or a send that didn't go, "Couldn't
  * mark sold"; an unclear end (`check.unclear`), that it may or may not have gone through. Then the
  * row is held, Try again included, until a read of the listings newer than the failure is in
  * (`check.read`), however long that takes, and then says what that read showed
- * (`check.verdict`): copies still listed, Try again sends what is owed; the copies gone with no
- * trade to explain it, the Sold most likely went through, and "Log n sold" logs the sale without
- * sending; the trades' markings took them all, the row goes back. That stays until the next
- * action on the row, or "Dismiss".
+ * (`check.verdict`): copies still listed, Try again sends what is owed (`send` may ask first
+ * instead, as above); the copies gone with no trade to explain it, the Sold most likely went
+ * through, and "Log n sold" logs the sale without sending; the trades' markings took them all,
+ * the row goes back. That stays until the next action on the row, or "Dismiss".
  */
 export function soldOnRow(rows: RowWork, id: string, n: number, left: () => number, fromWait: boolean, send: (count: number, recount?: () => number) => Promise<boolean | null | void>, nothing: () => void = () => {}, check?: SoldCheck): Promise<boolean> {
   let count = n;

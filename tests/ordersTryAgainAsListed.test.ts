@@ -584,7 +584,8 @@ rowTest('"List 6 anyway" and the read failed, then 7 typed and Try again: it ask
   assert.ok(r.button("List 7 anyway"), r.text());
 });
 
-rowTest('7 typed while the read after "List 6 anyway" is running: it asks for the 7', UNCHECKED, async (r) => {
+// The row takes no typing while it works (ordersSaveAsPressed.test.ts): the answer stays with its number.
+rowTest('7 typed while the read after "List 6 anyway" is running is not taken: the 6 answered for goes, and nothing asks for a 7', UNCHECKED, async (r) => {
   await fourLost(r, false);
   await r.press("Type 6");
   await r.press("Save");
@@ -593,8 +594,10 @@ rowTest('7 typed while the read after "List 6 anyway" is running: it asks for th
     r.click("Type 7");
   };
   await r.press("List 6 anyway");
-  assert.deepEqual(sentCounts(r), [4]);
-  assert.ok(r.button("List 7 anyway"), r.text());
+  assert.deepEqual(sentCounts(r), [4, 6]);
+  assert.equal(r.here().quantity, 6);
+  assert.equal(r.button("List 7 anyway"), undefined, r.text());
+  assert.match(r.text(), /done: Saved/);
 });
 
 rowTest('"List 6 anyway" and the read finds the listing as it was: the answer still counts, once', UNCHECKED, async (r) => {
