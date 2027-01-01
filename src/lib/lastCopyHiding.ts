@@ -1,6 +1,7 @@
 // Last copies hidden when a private chat opens in game (core/lastCopy.ts holds the rule): hidden
 // as it opens, shown again once the wait is over and an inventory read taken since still holds
-// the copy, unless they sold or the player showed or hid them by hand meanwhile.
+// the copy, unless they sold or the player showed or hid them by hand meanwhile. After a change of
+// account or platform they wait for their own listings to be read again.
 //
 // The steps around the rule: what is asked of warframe.market, in which order, what is written
 // into the saved hidden list and when, and what the log says. They go through the market store
@@ -20,6 +21,8 @@ import { chatWith } from "./core/privateChats";
 export interface LastCopyMarket {
   readonly linked: boolean;
   readonly orders: MyOrder[];
+  /** The account and platform `orders` are of; null when not known. */
+  readonly ordersWhose: string | null;
   /** The model the last check counts from: its inventory read's time. */
   readonly model: { observedAt: Date | null } | null;
   item(id: string): { name: string } | undefined;
@@ -46,9 +49,11 @@ export class LastCopyHiding {
     const lc = this.lastCopy();
     if (!lc.optIn || !mkt.linked) return;
     const toHide = lastCopies(mkt.orders);
+    // Whose they are, as they're asked: the platform can change before the last answer.
+    const whose = mkt.ordersWhose;
     // Each one into the list as warframe.market takes it: a quit part way leaves none hidden that
     // MyOrbiter doesn't know of (and so wouldn't show again).
-    const hiddenNow = toHide.length ? await mkt.setShown(toHide, false, true, (o) => (this.lastCopy().hidden = hideNow(this.lastCopy().hidden, [o], this.now())), undefined, "last-copy") : [];
+    const hiddenNow = toHide.length ? await mkt.setShown(toHide, false, true, (o) => (this.lastCopy().hidden = hideNow(this.lastCopy().hidden, [o], this.now(), whose)), undefined, "last-copy") : [];
     if (hiddenNow.length) {
       const names = hiddenNow.map((o) => mkt.item(o.itemId)?.name ?? "a listing");
       mkt.note(`${chatWith(who)}: hid ${names.length === 1 ? names[0] : `${names.length} last-copy listings (${names.slice(0, 4).join(", ")}${names.length > 4 ? "…" : ""})`} for ${hideMinutesOf(lc.minutes)} min, back after that if a newer inventory read still has it`, "info");
@@ -66,7 +71,7 @@ export class LastCopyHiding {
     // The read the last check (setShown) counts from: a copy sold in game after the whisper is
     // still in an older one.
     const readAt = mkt.model?.observedAt ? +mkt.model.observedAt : null;
-    const { show, keep, waiting } = dueToShow(lc.hidden, mkt.orders, this.now(), minutes, readAt);
+    const { show, keep, waiting } = dueToShow(lc.hidden, mkt.orders, this.now(), minutes, readAt, mkt.ordersWhose);
     const untold = waiting.filter((h) => !this.toldWaiting.has(`${h.id}|${h.at}`));
     for (const h of untold) this.toldWaiting.add(`${h.id}|${h.at}`);
     if (untold.length) {
@@ -86,8 +91,8 @@ export class LastCopyHiding {
     // From the list as it is now: a whisper while this waited may have hidden more, and those stay;
     // one the player showed or hid by hand meanwhile has left the list, and isn't put back.
     const listNow = this.lastCopy().hidden;
-    const still = new Set(listNow.map((h) => h.id));
-    const failed = show.filter((o) => !shown.some((x) => x.id === o.id) && still.has(o.id)).map((o) => ({ id: o.id, at: this.now() }));
+    const still = new Map(listNow.map((h) => [h.id, h]));
+    const failed = show.filter((o) => !shown.some((x) => x.id === o.id) && still.has(o.id)).map((o) => ({ ...still.get(o.id)!, at: this.now() }));
     this.lastCopy().hidden = [...listNow.filter((h) => !before.has(h.id) || kept.has(h.id)), ...failed];
     if (shown.length) mkt.note(`Shown again${minutes ? `, not sold in ${minutes} min` : ""}: ${shown.map((o) => mkt.item(o.itemId)?.name ?? "a listing").join(", ")}`, "info");
   }

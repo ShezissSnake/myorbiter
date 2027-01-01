@@ -41,7 +41,7 @@
   import Showcase, { type Exhibit } from "../ui/Showcase.svelte";
   import { pickShowcase } from "../core/showcase";
   import { reveal } from "../motion";
-  import { whileShown } from "../pane.svelte";
+  import { whileShown, whileShownEvery } from "../pane.svelte";
   import { typed } from "../typed.svelte";
   import { guessShort } from "../core/crackWords";
   import { takeIntent } from "../intent.svelte";
@@ -111,8 +111,17 @@
   /** Why your Mastery Rank can't trade a Legendary arcane (by the rarity Arcanes shows for it) or a veiled riven yet, or null. */
   const rankShort = (r: InventoryItem) =>
     r.kind === "arcane" ? arcaneShort(arcaneRowByPath(model).get(r.unique)?.rarity, masteryRank) : spareOf(r)?.type === "Veiled riven" ? rivenShort(masteryRank) : null;
+  /** A clock for the last inventory read's age: past 3 hours it no longer counts, though nothing new was read. */
+  let rankAt = $state(Date.now());
+  $effect(() => whileShownEvery("inventory", 60_000, () => (rankAt = Date.now()), () => rankAt));
+  /**
+   * Why Sell is off for it, or null. Only a rank read on PC with a recent, whole inventory turns it
+   * off (marketStore, handRank): the saved one may be old, and then the listing form warns and lets
+   * it go. The figures go by the saved rank.
+   */
+  const handRank = $derived(mkt.handRank(model, masteryRank, rankAt).sure);
   const rankWhy = (r: InventoryItem) => {
-    const short = rankShort(r);
+    const short = handRank == null ? null : rankShort(r);
     return short && keptUntilRank(short);
   };
   /** Copies to spare that you can trade yet: what the figures count. */

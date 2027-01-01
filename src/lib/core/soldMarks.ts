@@ -71,7 +71,8 @@ export function tradesMarked(sales: readonly Sale[], id: string, since: number):
  *   marked: the Sold most likely went through (a close takes all its copies or none). Nothing is
  *   sent; the row offers to log the `log` copies.
  * - "listed": not so, and copies are still owed: Try again sends `send`, counted as any Try again
- *   (copiesToSend). A smaller fall is not the Sold's: it counts as copies sold elsewhere.
+ *   (copiesToSend), unless Orders asks first because a trade read since the click may be that
+ *   sale. A smaller fall is not the Sold's: it counts as copies sold elsewhere.
  * - "none": the trades' markings took every copy clicked, or the listing is gone with the
  *   trades explaining it: nothing to send or log (the trades logged their own sales).
  * A raise from outside the row between the send and the read hides the Sold's own fall: it reads
@@ -90,13 +91,14 @@ export function soldChecked(o: { orders: readonly { id: string; quantity: number
 /**
  * A failed Sold's row, in the next-start notice's terms (core/soldOut.ts): a refusal, or a send
  * that didn't go, "Couldn't mark sold"; an unclear end only that it may or may not have gone
- * through, then what the read after it showed.
+ * through, then what the read after it showed. Still listed: Try again sends the copies, but Orders
+ * may ask first (Orders.svelte › askSince), so the words promise no send.
  */
 export const SOLD_COULDNT = "Couldn't mark sold";
 export const SOLD_MAYBE = "Sold may or may not have gone through";
 export function soldDoubtWords(stage: "checking" | "listed" | "gone", count: number): string {
   if (stage === "checking") return "Checking your listing on warframe.market: Try again waits for its next read.";
-  if (stage === "listed") return `warframe.market still lists the copies, so it most likely didn't go through. Try again sends ${count}.`;
+  if (stage === "listed") return `warframe.market still lists the copies, so it most likely didn't go through. Try again sends ${count}, but may ask first when a trade since then could be this sale.`;
   return `warframe.market shows the ${count} gone, and no trade from the game marked them: the Sold most likely went through. No sale was logged. Copies taken off the listing another way since the Sold (Remove all my listings, Sell spares, the website) look the same.`;
 }
 
@@ -634,6 +636,24 @@ export const soldElsewhere = (listing: SoldListing, sales: readonly Sale[], had:
 export const soldUnclear = (listing: SoldListing, sales: readonly Sale[], had: ReadonlySet<string>): boolean =>
   sales.some((s) => s.trade != null && !had.has(s.trade) && !s.unmarked?.pending && maybeOn(s) === listing.id);
 
+/** Of the sales of trades read since a Sold click (`came`): those that wait for `listing`, not marked, with no marking of theirs in doubt. */
+const waitFor = (listing: SoldListing, came: readonly Sale[], now: number) => unmarkedFor(listing, came, now).filter((s) => !s.unmarked!.unclear);
+
+/**
+ * Whether a trade read since a Sold click on `listing` (none of `had`), a set of gear traded whole
+ * or a part of one, logged a sale that waits for it (unmarkedFor): not marked, or with a "that
+ * sale" for it sent from another listing and no clear answer to it yet (the trade knows no listing,
+ * so it still waits for this one too). A Sold going through joins its own sale to these (withSold):
+ * the copies not marked it records as marked here, and a sale of its set or its part in doubt on
+ * another listing it counts as done, so nothing is logged for those copies. That is meant for a
+ * trade read while the Sold waits or is on its way. After a Sold that failed the listing still
+ * holds its copies, and the trade may be another sale, of a part that wasn't listed or of the
+ * other listing: Try again asks instead of sending it, as a first click does (soldQuestion goes by
+ * the same sales).
+ */
+export const soldWaited = (listing: SoldListing, sales: readonly Sale[], had: ReadonlySet<string>, now: number): boolean =>
+  ofWholeSet(listing.name) && unmarkedFor(listing, sales.filter((s) => s.trade != null && !had.has(s.trade)), now).length > 0;
+
 /**
  * The log once a Sold click's `sale` on `listing` went through, sent at `sentAt`. For a set of gear
  * traded whole, or a part of one, the copies a trade logged since the click (none of `had`,
@@ -645,7 +665,7 @@ export const soldUnclear = (listing: SoldListing, sales: readonly Sale[], had: R
 export function withSold(sales: readonly Sale[], listing: SoldListing, sale: Sale, o: { had: ReadonlySet<string>; sentAt: number; now: number }): Sale[] {
   if (!ofWholeSet(listing.name)) return [sale, ...sales];
   const came = sales.filter((s) => s.trade != null && !o.had.has(s.trade));
-  const wait = unmarkedFor(listing, came, o.now).filter((s) => !s.unmarked!.unclear);
+  const wait = waitFor(listing, came, o.now);
   const take = Math.min(sale.quantity, copiesFor(listing, wait, waiting));
   const out = markCopies(sales, wait, listing, take, o.now);
   // Marked, or on its way to be: on this listing since the send, or on one of its set or its part.

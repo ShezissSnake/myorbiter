@@ -111,7 +111,7 @@ test("Reprice leaves it out, and the log says why", async () => {
   const r = await byHand();
   assert.deepEqual(h.sent, [], logText());
   assert.equal(r?.changed, 0);
-  assert.match(logText(), /Prices checked: nothing to change; 1 listing is kept at its price: no daily price for it, and fewer than three sellers online or in game/);
+  assert.match(logText(), /Prices checked: nothing to change; 1 listing is kept at its price: no daily price to go by for it, and fewer than three sellers online or in game/);
   assert.doesNotMatch(logText(), /already matches|every listing matches/);
   // With three sellers Reprice takes it to the second-cheapest, as before.
   h.book = [seller(5), seller(6), seller(7)];
@@ -126,7 +126,7 @@ test("Reprice that changes another listing still says why this one was left", as
   const r = await byHand(settings({}, { minPrice: 10 }));
   assert.deepEqual(h.sent, [["b", 10]], logText());
   assert.deepEqual([r?.changed, r?.unpriced], [1, 1], "and the button doesn't say all match");
-  assert.match(logText(), /1 listing is kept at its price: no daily price for it, and fewer than three sellers online or in game/);
+  assert.match(logText(), /1 listing is kept at its price: no daily price to go by for it, and fewer than three sellers online or in game/);
 });
 
 test("a check with another listing's order book unread still says why this one was left", async () => {
@@ -145,7 +145,7 @@ test("a check with another listing's order book unread still says why this one w
   h.book = [seller(5), seller(6)];
   const r = await check();
   assert.deepEqual([r?.failed, r?.off, r?.unpriced], [1, 0, 1]);
-  assert.match(logText(), /Prices checked for 1 listing: nothing to change; 1 listing is kept at its price: no daily price for it, and fewer than three sellers online or in game/);
+  assert.match(logText(), /Prices checked for 1 listing: nothing to change; 1 listing is kept at its price: no daily price to go by for it, and fewer than three sellers online or in game/);
   assert.doesNotMatch(logText(), /none off the market price/, "the sellers are at 6p, the listing at 30p");
   // The one read is at the market price: said as before.
   h.book = [seller(30), seller(30), seller(30)];
@@ -159,13 +159,13 @@ test("Orders' Will set says why, and that a price can still be typed", () => {
   const u = unchangedWhy(p, 30);
   assert.equal(u.word, "too few sellers");
   assert.equal(u.known, false, "not shown as a price that is fine");
-  assert.match(u.title, /No daily price for it \(for a relic, no sold price\), and fewer than three sellers online or in game/);
+  assert.match(u.title, /No daily price to go by for it \(for a relic, no sold price\), and fewer than three sellers online or in game/);
   assert.match(u.title, /Reprice doesn't lower it from 30p/);
   assert.match(u.title, /type a price/);
 });
 
 test("Settings, Orders and the Guide say so, on a console too", () => {
-  for (const s of [AUTO_LIMITS, AUTO_LIMITS_CONSOLE]) assert.match(s, /With no daily price for a listing \(for a relic, no sold price\) and fewer than three sellers online or in game, neither it nor Reprice lowers the price: type one to go lower\./);
+  for (const s of [AUTO_LIMITS, AUTO_LIMITS_CONSOLE]) assert.match(s, /With no daily price to go by for a listing \(for a relic, no sold price\) and fewer than three sellers online or in game, neither it nor Reprice lowers the price: type one to go lower\./);
 });
 
 test("a price typed on Orders still goes under the two sellers", async () => {
