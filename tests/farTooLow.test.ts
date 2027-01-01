@@ -195,7 +195,7 @@ test("a revealed riven's daily price is shown only: its floor and what Reprice s
   }
   assert.doesNotMatch(usualWords(usualPrice(fresh, rhino, at(), null, NOW), fresh, rhino).title, /veiled|revealed/);
   // The Guide's line on following the daily price leaves it out too.
-  assert.match(readFileSync("src/lib/tabs/Guide.svelte", "utf8"), /when everyone in game asks more than twice the daily price, it's priced at that [^.]*\. A revealed veiled riven's daily price is only shown: its listing follows the sellers, with no floor from it\./);
+  assert.match(readFileSync("src/lib/tabs/Guide.svelte", "utf8"), /when everyone in game asks more than twice the daily price, it's priced at that [^.]*\. A revealed veiled riven's daily price is only shown: its listing follows the sellers \(down only when three or more are online or in game\), with no floor from it\./);
   // The mark goes by it, and changes no price.
   assert.equal(farTooLow(5, shown.price, 20), true);
   assert.match(tooLowTitle(5, shown, 20), /its daily price is 30p.*changes no price/);
