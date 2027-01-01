@@ -39,6 +39,7 @@ const harness = `<script module lang="ts">
   import { untrack } from "svelte";
   import { settingsNotRead } from "${src("backend")}";
   import { unreadListingWords } from "${src("core/bulk")}";
+  import { shownLines, type ShownAgain } from "${src("core/hideUnder")}";
   import { KEEP_UNCHECKED_WARNING, keepUnchecked, offersMore, raiseLine } from "${src("core/listGuard")}";
   import { rowChange, typedQuantity, wholeIn, MAX_PLAT, MAX_QTY } from "${src("core/amounts")}";
   import { mkt } from "${src("marketStore.svelte")}";
@@ -53,6 +54,7 @@ const harness = `<script module lang="ts">
   const soldWaits = { pending: {} as Record<string, number> };
   const plural = (n: number, one: string) => n + " " + one;
   const showJob = new Job();
+  const tagOf = (o: { id: string }) => o.id;
   const underBack = { back: [] };
   const orders = $derived(mkt.orders);
   const hiddenOrders = $derived(orders.filter((o) => !o.visible));

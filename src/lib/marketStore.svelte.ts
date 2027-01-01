@@ -38,12 +38,12 @@ import { backoff } from "./core/upkeep";
 import { NOT_SIGNED_IN_WORDS, SIGNED_OUT, repFailureWords } from "./core/marketErrors";
 import { drops } from "./drops.svelte";
 import { MAX_PLAT, MAX_QTY, overQtyCap, wholeIn } from "./core/amounts";
-import { ducatRefusal, guardListing, handRank, inventoryTrust, listingTag, minimumRefusal, noInventoryRead, offersMore, rankWarning, spareNow, type GuardContext, type GuardRequest, type HandRank, type SpareNow } from "./core/listGuard";
+import { ducatRefusal, guardListing, handRank, inventoryTrust, listingTag, minimumRefusal, noInventoryRead, offersMore, rankWarning, refusalAlone, spareNow, type GuardContext, type GuardRequest, type HandRank, type SpareNow } from "./core/listGuard";
 import { AUTO_FLOOR_SHARE, approvedForOf, approvedGoneOf, cutTooFar, goneAfter, goneOf, sameEntries, settleApprovals, unattendedMove, whoseRead, type Approval, type ApprovedFor, type UpListing, type WithApprovedFor } from "./core/approved";
 import { DRIFT, cooldown, drifted, every, noteChange } from "./core/drift";
 import { forget } from "./core/lastCopy";
 import { changeWent, type ListingChange, type ListingSeen } from "./core/listingAdd";
-import { forgetUnder, hiddenUnderNow, hidUnder, leftWords, underPrice, whyLeft, type HiddenUnder, type LeftUnder } from "./core/hideUnder";
+import { forgetUnder, hiddenUnderNow, hidUnder, leftWords, underPrice, whyLeft, type HiddenUnder, type LeftUnder, type ShownAgain } from "./core/hideUnder";
 import { NO_LONGER_LISTED, soldFailure } from "./core/soldOut";
 import { errorText } from "./core/errorText";
 import { rivens } from "./rivenStore.svelte";
@@ -130,6 +130,15 @@ export type HideHolder = "hide-under" | "last-copy";
 /** Why a rule letting go of a listing didn't show it: the other rule still holds it hidden. */
 const HELD_UNDER = "Hide under a price hid it too: it stays hidden until that press shows it again";
 const HELD_FOR_WHISPER = "a whisper hid it too (Hide last copies): it comes back after that wait, once an inventory read newer than the whisper still has the copy";
+/**
+ * What a press of the player's adds to setShown: a listing offering more copies than can go by now
+ * is shown with the ones that can. Only `read` allows it: the listings were read just before
+ * (readToLower), so the count sent is never more than the listing has on warframe.market.
+ */
+interface ShowPress {
+  read: boolean;
+  lowered: (o: MyOrder, from: number) => void;
+}
 /** A bulk plan older than this has its prices read again before it's applied. */
 const PLAN_FRESH_MS = 10 * 60_000;
 /** Whether something read at `at` is still fresh: younger than `maxAge`, and not read "in the future" (the clock stepped back since). */
@@ -1929,9 +1938,11 @@ class MarketStore {
    * both want one listing hidden: hiding one the other rule holds, that rule joins it (in `done`
    * and `each`, no request); showing one the other rule still holds, it lets go of it instead
    * (out of its memory, told to `missed`), so the listing stays hidden until both have let go. A
-   * listing hidden any other way is never taken into a rule's memory.
+   * listing hidden any other way is never taken into a rule's memory. `press`: shown by a press of
+   * the player's, with fewer copies where only the count holds it back (ShowPress); without it, such
+   * a listing stays hidden.
    */
-  async setShown(orders: MyOrder[], visible: boolean, reread = true, each?: (o: MyOrder) => void, missed?: (o: MyOrder, why: string) => void, by?: HideHolder): Promise<MyOrder[]> {
+  async setShown(orders: MyOrder[], visible: boolean, reread = true, each?: (o: MyOrder) => void, missed?: (o: MyOrder, why: string) => void, by?: HideHolder, press?: ShowPress): Promise<MyOrder[]> {
     const done: MyOrder[] = [];
     const turn = this.platformTurn;
     let blockTold = false;
@@ -1980,29 +1991,40 @@ class MarketStore {
       // becoming visible is a new offer, held to every floor a new listing is.
       const it = this.item(o.itemId);
       let why = "";
+      // The copies it is shown with: its own, or on a press the fewer that can go. Never more.
+      let quantity = o.quantity;
       if (visible) {
-        const minimum = it ? this.minimumOf(it) : undefined;
         if (!it) {
           missed?.(o, "not in warframe.market's item list");
           continue;
         }
-        if (!this.allowed(this.model, { item: it, rank: o.rank, subtype: o.subtype, quantity: o.quantity, platinum: o.platinum, listedElsewhere: this.listedOf(it, o.rank, o.subtype, o.id), listed: this.orders.filter((x) => x.id !== o.id), minimum }, (l) => (why = l), (w) => missed?.(o, w))) continue;
+        const room = press ? this.roomToShow(o) : null;
+        if (room != null && press?.read) quantity = Math.min(room, o.quantity);
+        const unread = room != null && !press?.read ? ". It can be shown with those, but your listings couldn't be read just before: try again in a minute" : "";
+        if (!this.allowed(this.model, { ...this.askToShow(it, o), quantity }, (l) => (why = l), (w) => missed?.(o, refusalAlone(w, listingTag(it, o.rank, o.subtype)) + unread))) continue;
       }
+      const fewer = quantity < o.quantity;
       let release = () => {};
       const busy = new Promise<void>((r) => (release = r));
       this.shownBusy.set(o.id, busy);
       try {
-        await market.update(o.id, { visible }, this.ordersOn);
+        // Fewer copies go in the same change, so buyers never see the old count.
+        await market.update(o.id, fewer ? { visible, quantity } : { visible }, this.ordersOn);
         if (why) this.audit(`Shown again (${o.id})`, why);
-        done.push(o);
+        const now = fewer ? { ...o, visible, quantity } : o;
+        done.push(now);
         // Kept here at once: the read below can fail or be skipped, and what's hidden must still be known.
-        this.orders = this.orders.map((x) => (x.id === o.id ? { ...x, visible } : x));
+        this.orders = this.orders.map((x) => (x.id === o.id ? { ...x, visible, ...(fewer ? { quantity } : {}) } : x));
         // A read already on its way predates this: it mustn't bring the old visibility back. (One of
         // another platform's listings can't.)
         if (!this.moved(turn)) this.localEdits++;
         // Shown, by whatever asked: no longer one Hide under a price hid.
         if (visible) this.forgetHiddenUnder([o.id]);
-        each?.(o);
+        if (fewer) {
+          this.note(`${listingTag(it!, o.rank, o.subtype)}: shown with ${quantity} ${quantity === 1 ? "copy" : "copies"}, not the ${o.quantity} it had: no more can go now`, "info");
+          press?.lowered(now, o.quantity);
+        }
+        each?.(now);
       } catch (e) {
         this.note(`${this.item(o.itemId)?.name ?? "A listing"}: couldn't ${visible ? "show" : "hide"} it (${clean(e)})`, "warn");
         missed?.(o, `warframe.market didn't take it (${clean(e)})`);
@@ -2016,25 +2038,53 @@ class MarketStore {
     return done;
   }
 
+  /** What the last check is asked about a hidden listing shown again as it is: as an automatic listing, so an old inventory read holds it back. */
+  private askToShow(it: MarketItem, o: MyOrder): GuardRequest {
+    return { item: it, rank: o.rank, subtype: o.subtype, quantity: o.quantity, platinum: o.platinum, listedElsewhere: this.listedOf(it, o.rank, o.subtype, o.id), listed: this.orders.filter((x) => x.id !== o.id), minimum: this.minimumOf(it) };
+  }
+
+  /** How many copies of a hidden listing can go, when the last check refuses it only for offering more than that; null otherwise. */
+  private roomToShow(o: MyOrder): number | null {
+    const it = this.item(o.itemId);
+    if (!it || !this.model) return null;
+    const r = guardListing(this.guardContext(this.model), this.askToShow(it, o));
+    return r.ok ? null : (r.room ?? null);
+  }
+
+  /**
+   * Before a press shows a listing with fewer copies, your listings are read again: the count sent
+   * replaces the one on warframe.market, and one lowered there since the last read mustn't go up.
+   * True when they were; false when they couldn't be, or when no count needs lowering.
+   */
+  private async readToLower(id: string, turn: number): Promise<boolean> {
+    const o = this.orders.find((x) => x.id === id);
+    if (!o || o.visible || this.platformBlock(turn) || this.roomToShow(o) == null) return false;
+    return this.readKept().catch(() => false);
+  }
+
   /**
    * Show all hidden, pressed on Orders: as one change you asked for (so the timer waits for it),
-   * saying how far it got. Returns how many warframe.market took. At a start whose saved settings
-   * couldn't be read, it shows none unless `goAhead`: the player was told so and went ahead
-   * (unreadListingWords).
+   * saying how far it got. One offering more copies than can go by now is shown with the ones that
+   * can (setShown, ShowPress). Returns how many warframe.market took; `told` gets which. At a start
+   * whose saved settings couldn't be read, it shows none unless `goAhead`: the player was told so
+   * and went ahead (unreadListingWords).
    */
-  async showHidden(orders: MyOrder[], step?: (done: number, total: number) => void, goAhead = false): Promise<number> {
+  async showHidden(orders: MyOrder[], step?: (done: number, total: number) => void, goAhead = false, told?: ShownAgain): Promise<number> {
     if (this.unreadHolds(goAhead)) return 0;
     let shown = 0;
     const turn = this.platformTurn;
     await this.guard("Showing hidden listings", async () => {
       for (const [i, o] of orders.entries()) {
+        const read = await this.readToLower(o.id, turn);
         // The rest are the old platform's: none is sent (the note says so).
         if (this.platformBlock(turn)) {
           this.note(`${orders.length - i} hidden listing${orders.length - i === 1 ? "" : "s"} not shown: the platform changed`, "warn");
+          told?.stayed.push(...orders.slice(i).map((x) => ({ o: x, why: "the platform changed before its turn" })));
           break;
         }
-        const done = await this.setShown([o], true, false);
+        const done = await this.setShown([o], true, false, undefined, (x, why) => told?.stayed.push({ o: x, why }), undefined, { read, lowered: (x, from) => told?.lowered.push({ o: x, from }) });
         shown += done.length;
+        told?.shown.push(...done);
         // Shown by hand: the last-copy rule leaves it alone until a later whisper hides it again.
         this.forgetWhisperHides(done.map((x) => x.id));
         step?.(i + 1, orders.length);
@@ -2143,7 +2193,8 @@ class MarketStore {
   /**
    * The listings Hide under a price hid, still hidden and unchanged, shown again one after another
    * (core/hideUnder.ts › hiddenUnderNow): through setShown, so each is held to the check every
-   * listing shown again is. One the check or warframe.market refuses stays hidden and in the
+   * listing shown again is, and one offering more copies than can go by now is shown with the ones
+   * that can (ShowPress). One the check or warframe.market refuses stays hidden and in the
    * memory, and is told with why. Each is checked again as it comes up: one changed, sold out,
    * shown or removed meanwhile is dropped from the memory, not shown. One a whisper's last-copy
    * rule still holds is let go and stays hidden until that rule's wait is over (setShown). Null
@@ -2151,11 +2202,12 @@ class MarketStore {
    * account aren't known yet), or, at a start whose saved settings couldn't be read, without
    * `goAhead` (as showHidden).
    */
-  async showHiddenUnder(step?: (done: number, total: number) => void, goAhead = false): Promise<{ shown: MyOrder[]; stayed: { o: MyOrder; why: string }[]; left: LeftUnder[] } | null> {
+  async showHiddenUnder(step?: (done: number, total: number) => void, goAhead = false): Promise<(ShownAgain & { left: LeftUnder[] }) | null> {
     const s = this.rules;
     const whose = this.whose;
     if (this.busy || !s || !whose || this.unreadHolds(goAhead)) return null;
     const shown: MyOrder[] = [];
+    const lowered: ShownAgain["lowered"] = [];
     const stayed: { o: MyOrder; why: string }[] = [];
     let left: LeftUnder[] = [];
     const turn = this.platformTurn;
@@ -2172,6 +2224,7 @@ class MarketStore {
       }
       step?.(0, back.length);
       for (const [i, first] of back.entries()) {
+        const read = await this.readToLower(first.id, turn);
         // The rest stay hidden and in the memory, for the next press on their own platform.
         if (this.platformBlock(turn)) {
           stayed.push(...back.slice(i).map((x) => ({ o: x, why: "the platform changed before its turn" })));
@@ -2184,7 +2237,7 @@ class MarketStore {
           this.leftUnder(mine, this.orders);
           this.forgetHiddenUnder([first.id]);
         } else {
-          const done = await this.setShown([o], true, false, undefined, (x, why) => stayed.push({ o: x, why }), "hide-under");
+          const done = await this.setShown([o], true, false, undefined, (x, why) => stayed.push({ o: x, why }), "hide-under", { read, lowered: (x, from) => lowered.push({ o: x, from }) });
           shown.push(...done);
           // Shown by the player's press, as Show all hidden: the last-copy rule leaves it alone.
           this.forgetWhisperHides(done.map((x) => x.id));
@@ -2199,7 +2252,7 @@ class MarketStore {
     if (shown.length) this.note(`Shown again, hidden under a price before: ${shown.map((o) => this.item(o.itemId)?.name ?? "a listing").join(", ")}`, "info");
     if (stayed.length) this.note(`Still hidden: ${stayed.map((f) => `${this.item(f.o.itemId)?.name ?? "a listing"} (${f.why})`).join("; ")}`, "warn");
     if (left.length) this.note(`Left as they are, no longer as Hide under a price hid them: ${leftWords(left)}`, "info");
-    return { shown, stayed, left };
+    return { shown, lowered, stayed, left };
   }
 
   /**

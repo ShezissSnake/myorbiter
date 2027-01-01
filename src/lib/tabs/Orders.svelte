@@ -31,7 +31,7 @@
   import { drops } from "../drops.svelte";
   import { crackAdvice, crackFigures, leansWords } from "../core/crackWords";
   import { mkt } from "../marketStore.svelte";
-  import { hiddenUnderNow, hideLabel, hidePriceTyped, leftWords, showBackLabel, underPrice } from "../core/hideUnder";
+  import { hiddenUnderNow, hideLabel, hidePriceTyped, leftWords, showBackLabel, shownLines, underPrice, type ShownAgain } from "../core/hideUnder";
   import HelpMark from "../ui/HelpMark.svelte";
   import RivenSoldBand from "../ui/RivenSoldBand.svelte";
   import PageHead from "../ui/PageHead.svelte";
@@ -669,8 +669,11 @@
   $effect(() => {
     if (askShow && !(askShow === "all" ? hiddenOrders : underBack.back).length) askShow = null;
   });
+  /** What the last press left to tell (a listing shown with fewer copies, or still hidden, and why), until the next press or Dismiss. */
+  let allTold = $state<string | null>(null);
   function showAll(goAhead = false) {
     askShow = null;
+    allTold = null;
     if (settingsNotRead() && !goAhead) {
       askShow = "all";
       return;
@@ -678,8 +681,10 @@
     const list = hiddenOrders;
     void showJob.run(async (j) => {
       j.step(0, list.length);
-      const n = await mkt.showHidden(list, (d, t) => j.step(d, t), goAhead);
-      if (n < list.length) throw new JobError(`${list.length - n} failed`, `${plural(list.length - n, "listing")} couldn't be shown; the Activity log below says why`);
+      const r: ShownAgain = { shown: [], lowered: [], stayed: [] };
+      const n = await mkt.showHidden(list, (d, t) => j.step(d, t), goAhead, r);
+      if (r.stayed.length || r.lowered.length) allTold = shownLines(r, tagOf);
+      if (n < list.length) throw new JobError(`${list.length - n} still hidden`, allTold ?? `${plural(list.length - n, "listing")} couldn't be shown; the Activity log below says why`);
       return `${n} shown`;
     });
   }
@@ -732,12 +737,9 @@
       const r = await mkt.showHiddenUnder((d, t) => j.step(d, t), goAhead);
       if (!r) return null;
       // Changed, sold out or removed since the hide press: left as they are, and said so.
-      const left = r.left.length ? ` Left as they are, no longer as this button hid them: ${leftWords(r.left)}.` : "";
-      if (r.stayed.length) {
-        underTold = `Still hidden: ${r.stayed.map((f) => `${tagOf(f.o)} (${f.why})`).join("; ")}. ${plural(r.shown.length, "listing")} shown again.${left}`;
-        throw new JobError(`${r.stayed.length} still hidden`, underTold);
-      }
-      if (left) underTold = `${plural(r.shown.length, "listing")} shown again.${left}`;
+      const left = r.left.length ? `\nLeft as they are, no longer as this button hid them: ${leftWords(r.left)}.` : "";
+      if (r.stayed.length || r.lowered.length || left) underTold = shownLines(r, tagOf) + left;
+      if (r.stayed.length) throw new JobError(`${r.stayed.length} still hidden`, underTold ?? "");
       return r.shown.length ? `${r.shown.length} shown` : "None to show";
     });
   }
@@ -1551,8 +1553,9 @@
         </div>
       </Fold>
       {#if nextPass}<span class="register next" title={nextCheckWhy(settings.every, mkt.passFailures, passWait, +nextPass, minute)}>{mkt.pass && !mkt.passManual ? "Checking now" : `Next check ${whenWords(+nextPass, minute)}`}</span>{/if}
-      {#if hiddenOrders.length || showJob.state !== "idle"}<ProgressButton class="showall" variant="link" job={showJob} label={hiddenOrders.length === 1 ? "Make 1 hidden listing visible" : `Make ${hiddenOrders.length} hidden listings visible`} working="Showing {showJob.done}/{showJob.total ?? '…'}" sizer={[`Showing ${hiddenOrders.length}/${hiddenOrders.length}`]} title="Make every hidden listing visible to buyers again" disabled={!!mkt.op} onclick={() => showAll()} />{/if}
+      {#if hiddenOrders.length || showJob.state !== "idle"}<ProgressButton class="showall" variant="link" job={showJob} label={hiddenOrders.length === 1 ? "Make 1 hidden listing visible" : `Make ${hiddenOrders.length} hidden listings visible`} working="Showing {showJob.done}/{showJob.total ?? '…'}" sizer={[`Showing ${hiddenOrders.length}/${hiddenOrders.length}`]} title="Make every hidden listing visible to buyers again. One with more copies than can go by now is shown with the ones that can" disabled={!!mkt.op} onclick={() => showAll()} />{/if}
       {#if askShow === "all" && held}{@render showQuestion(held, hiddenOrders.length, !!mkt.op, () => showAll(true), "button.showall")}{/if}
+      {#if allTold}<p class="err small lastfail" role="status">{allTold} <button type="button" class="link quiet" onclick={() => (allTold = null)}>Dismiss</button></p>{/if}
       <HelpMark part="orders.reprice" />
     </div>
 
@@ -1566,7 +1569,7 @@
         title={underWaits ? `Waits until ${underWaits.toLowerCase()} is done: the two don't run at once` : hidePrice == null ? "Type a price first: the button hides your shown listings priced under it" : toHide.length ? `Hide from buyers, one after another, the ${plural(toHide.length, "shown listing")} priced under ${hidePrice}p. Listings at ${hidePrice}p or more, hidden ones and buy orders are left as they are` : `No shown listing is priced under ${hidePrice}p`}
         disabled={!!mkt.busy || !toHide.length} onclick={hideUnder} />
       {#if underBack.back.length || showUnderJob.state !== "idle"}<ProgressButton class="showunder" variant="link" job={showUnderJob} label={showBackLabel(underBack.entries)} working="Showing {showUnderJob.done}/{showUnderJob.total ?? '…'}" sizer={[`Showing ${underBack.back.length}/${underBack.back.length}`]}
-        title={underWaits ? `Waits until ${underWaits.toLowerCase()} is done: the two don't run at once` : "Make visible again the listings this button hid that are still hidden and unchanged, each checked again as it comes up. Each is checked as Make hidden listings visible checks it (never-sell, the minimum, the copies you can spare): one held back stays hidden and is named. Listings hidden another way stay hidden, and one a whisper hid too stays hidden until that wait is over"}
+        title={underWaits ? `Waits until ${underWaits.toLowerCase()} is done: the two don't run at once` : "Make visible again the listings this button hid that are still hidden and unchanged, each checked again as it comes up. Each is checked as Make hidden listings visible checks it (never-sell, the minimum, the copies you can spare): one with more copies than can go by now is shown with the ones that can, and one held back stays hidden; both are named. Listings hidden another way stay hidden, and one a whisper hid too stays hidden until that wait is over"}
         disabled={!!mkt.busy || !underBack.back.length} onclick={() => showUnder()} />{/if}
       {#if askShow === "under" && held}{@render showQuestion(held, underBack.back.length, !!mkt.busy, () => showUnder(true), "button.showunder")}{/if}
       {#if underWaits && (toHide.length || underBack.back.length)}<span class="dim small" role="status">Waits until {underWaits.toLowerCase()} is done</span>{/if}
@@ -2005,7 +2008,7 @@
   :global(html[data-room~="lt760"]) .orders tr.order:has(+ tr.fixrow) { border-bottom: 0; padding-bottom: .3rem; }
   :global(html[data-room~="lt760"]) .orders tr.fixrow { display: block; padding: 0 0 .7rem; border-bottom: 1px solid var(--rule); }
   :global(html[data-room~="lt760"]) .orders tr.fixrow > td { display: block; border: 0; padding: 0; }
-  .lastfail { flex-basis: 100%; margin: 0; }
+  .lastfail { flex-basis: 100%; margin: 0; white-space: pre-line; }
   .askreprice { flex-basis: 100%; display: flex; flex-wrap: wrap; align-items: center; gap: .5rem .7rem; }
   .askreprice .warn { flex-basis: 100%; margin: 0; color: var(--alert); }
   .fix .held { color: var(--alert); font-weight: 600; }

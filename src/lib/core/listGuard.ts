@@ -120,7 +120,8 @@ export interface GuardRequest {
   manual?: boolean;
 }
 
-export type GuardResult = { ok: true; audit: string } | { ok: false; why: string };
+/** `room`: how many copies could go, when it is only that the listing offers more than that (never 0). */
+export type GuardResult = { ok: true; audit: string } | { ok: false; why: string; room?: number };
 
 /** What the last check would let go by hand now, for the figure a page shows ("You can spare N"). */
 export interface SpareNow {
@@ -376,6 +377,9 @@ export function listingTag(it: MarketItem, rank: number | null, subtype: string 
 const upper = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 const round1 = (n: number) => Math.round(n * 10) / 10;
 
+/** A refusal without "Didn't list Khra R0: ", for a line that names the listing itself. */
+export const refusalAlone = (why: string, tag: string) => (why.startsWith(`Didn't list ${tag}: `) ? why.slice(`Didn't list ${tag}: `.length) : why);
+
 /** A prime part or set offered at a price its ducats beat (or come close to), at your rate: why, or null. */
 export function ducatRefusal(c: SpareContext, it: MarketItem, platinum: number | null): string | null {
   const kind = kindOfItem(c.model, it);
@@ -452,7 +456,7 @@ export function minimumRefusal(platinum: number | null, minimum: number | null |
  */
 export function guardListing(c: GuardContext, r: GuardRequest): GuardResult {
   const tag = listingTag(r.item, r.rank, r.subtype);
-  const refuse = (why: string): GuardResult => ({ ok: false, why: `Didn't list ${tag}: ${upper(why)}` });
+  const refuse = (why: string, room?: number): GuardResult => ({ ok: false, why: `Didn't list ${tag}: ${upper(why)}`, ...(room ? { room } : {}) });
   if (!(r.quantity > 0)) return refuse("nothing to list");
   // warframe.market takes whole copies and whole platinum; anything else is a fault upstream, and a
   // missing price would also skip the ducat check below.
@@ -491,7 +495,7 @@ export function guardListing(c: GuardContext, r: GuardRequest): GuardResult {
   // the read still hold, and a refusal by them says that it looks incomplete.
   const doubt = readDoubt(m, r.item);
   if (trust.ok && doubt) trust = { ok: false, why: doubt };
-  const short = (why: string) => refuse(doubt ? `${why}. ${upper(doubt)}: sync, then try again` : why);
+  const short = (why: string, room?: number) => refuse(doubt ? `${why}. ${upper(doubt)}: sync, then try again` : why, room);
   if (!trust.ok && !r.manual) return refuse(`MyOrbiter can't prove it's spare: ${trust.why}`);
   // Counted as spare to the last copy, by a rule that can't tell what needs it: by hand only.
   if (!r.manual && unplacedPart(c, r.item)) return refuse(UNPLACED_PRIME);
@@ -515,7 +519,8 @@ export function guardListing(c: GuardContext, r: GuardRequest): GuardResult {
   const allowed = Math.max(0, free);
   if (r.quantity > allowed) {
     const counts = `${held ?? "?"} held, ${proven.spare} spare${elsewhere ? `, ${elsewhere} already listed` : ""}${across ? `, ${across}` : ""}`;
-    return short(allowed > 0 ? `only ${allowed} can go (${counts}): ${proven.short}` : across && proven.spare > elsewhere ? `its spare copies are listed already (${counts})` : `${proven.short} (${counts})`);
+    if (allowed > 0) return short(`only ${allowed} can go (${counts}): ${proven.short}`, allowed);
+    return short(across && proven.spare > elsewhere ? `its spare copies are listed already (${counts})` : `${proven.short} (${counts})`);
   }
   if (!r.manual) {
     const ducats = ducatRefusal(c, r.item, r.platinum);

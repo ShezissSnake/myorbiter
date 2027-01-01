@@ -138,6 +138,23 @@ export function leftWords(left: readonly LeftUnder[]): string {
   return [...named, ...counted].join("; ");
 }
 
+/** What a press that shows hidden listings did: those shown, which of them with fewer copies (`from`: before), and those still hidden, with why. */
+export interface ShownAgain {
+  shown: MyOrder[];
+  lowered: { o: MyOrder; from: number }[];
+  stayed: { o: MyOrder; why: string }[];
+}
+
+/** The words for it, a line for each listing shown with fewer copies or still hidden. */
+export function shownLines(r: ShownAgain, name: (o: MyOrder) => string): string {
+  const n = r.shown.length;
+  return [
+    `${n} listing${n === 1 ? "" : "s"} shown again.`,
+    ...r.lowered.map(({ o, from }) => `${name(o)}: shown with ${o.quantity} ${o.quantity === 1 ? "copy" : "copies"}, it was ${from}.`),
+    ...r.stayed.map(({ o, why }) => `${name(o)} stays hidden: ${why}.`),
+  ].join("\n");
+}
+
 /** The hide button's words: how many it would hide, under what; none to hide or no figure, it says so. */
 export function hideLabel(n: number, price: number | null): string {
   if (price == null) return "Hide listings under a price";
