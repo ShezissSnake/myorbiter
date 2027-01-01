@@ -10,7 +10,7 @@
   import { MAX_PLAT, MAX_QTY, rowChange, typedQuantity, wholeIn, type RowEdit } from "../core/amounts";
   import { tradeAllowance, tradesADay } from "../core/tradeLimit";
   import { until } from "../core/traders";
-  import { hideMinutesOf } from "../core/lastCopy";
+  import { hideMinutesOf, hidesOf } from "../core/lastCopy";
   import { onDestroy, untrack } from "svelte";
   import type { Model } from "../core/model";
   import { MAX_SAVED_PRICE, settingsNotRead, whenStaying, windowGoing, type AdviceSettings, type Sale, type MarketSettings, type OrderSortKey } from "../backend";
@@ -680,6 +680,8 @@
     const { keep, back } = hiddenUnderNow(settings.hideUnder.hidden, orders, whose);
     return { back, entries: keep.filter((h) => h.whose === whose) };
   });
+  /** How many last copies a whisper hid wait to come back, of the account and platform signed in. */
+  const whisperHid = $derived(hidesOf(settings.lastCopy.hidden, mkt.whose).length);
   /** What the last press of either left to tell (a listing not hidden, or still hidden, and why), until the next press or Dismiss. */
   let underTold = $state<string | null>(null);
   /** What the two buttons wait for: a repricing pass or another change of yours, not their own. */
@@ -1421,7 +1423,7 @@
           </span>
         {/each}
         <HelpMark part="orders.whispers" />
-        {#if settings.lastCopy.hidden.length}<span class="dim small" title={`The last-copy rule (Settings, Trades): your last copies are hidden when a private chat opens, so a second buyer doesn't come for the same one. Each comes back after the wait only if an inventory read newer than the chat's opening still has the copy. ${SYNC_READS_NOW}. To show one sooner, use its Shown switch: the rule then leaves it as you set it until the next chat opens`}>{settings.lastCopy.hidden.length} last cop{settings.lastCopy.hidden.length === 1 ? "y" : "ies"} hidden for now</span>{/if}
+        {#if whisperHid}<span class="dim small" title={`The last-copy rule (Settings, Trades): your last copies are hidden when a private chat opens, so a second buyer doesn't come for the same one. Each comes back after the wait only if an inventory read newer than the chat's opening still has the copy. ${SYNC_READS_NOW}. To show one sooner, use its Shown switch: the rule then leaves it as you set it until the next chat opens`}>{whisperHid} last cop{whisperHid === 1 ? "y" : "ies"} hidden for now</span>{/if}
       </section>
     {/if}
 
