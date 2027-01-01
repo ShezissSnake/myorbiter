@@ -960,15 +960,17 @@
     if (ask.waited) waitOver(id);
   }
   /**
-   * Esc with the focus elsewhere: the question opened last of those shown that a trade's sale waits
-   * in. Only while Orders is on screen with no dialog open: the page stays mounted when it is left,
-   * and hears an Esc before a dialog does, and one meant for those must not put away a question
-   * (and the record of a Sold that wasn't sent) unseen.
+   * Esc with the focus elsewhere: it closes the question opened last of those shown, when that is one
+   * a trade's sale waits in. When the last is the other kind ("Sold again?"), which its own buttons
+   * close, every question stays: an older one on another row isn't what the Esc is for. Only while
+   * Orders is on screen with no dialog open: the page stays mounted when it is left, and hears an
+   * Esc before a dialog does, and one meant for those must not put away a question (and the record
+   * of a Sold that wasn't sent) unseen.
    */
   function escAsk() {
     if (!shownPage("market") || document.querySelector('[aria-modal="true"]')) return;
-    const shown = Object.values(askSold).filter((a) => a.unmarked && mkt.orders.some((o) => o.id === a.id));
-    if (shown.length) closeAsk(shown.reduce((a, b) => (b.no > a.no ? b : a)).id);
+    const shown = Object.values(askSold).filter((a) => mkt.orders.some((o) => o.id === a.id)).sort((a, b) => b.no - a.no);
+    if (shown[0]?.unmarked) closeAsk(shown[0].id);
   }
   // A read of the listings that no longer has the one asked about: nothing is left to answer, or to tell.
   $effect(() => {
@@ -1299,7 +1301,7 @@
   }
 </script>
 
-<!-- Esc closes the trade's-sale question wherever the focus is (an answer may be off, the focus left on Sold). -->
+<!-- Esc closes the trade's-sale question opened last wherever the focus is (an answer may be off, the focus left on Sold): escAsk. -->
 <svelte:window onpointerdown={outside} onkeydown={(e) => { if (e.key === "Escape" && !e.defaultPrevented) escAsk(); }} />
 
 <div class="page"><div class="page-inner">
@@ -1767,7 +1769,7 @@
                 <!-- A trade logged this sale but couldn't mark it sold: "That sale" marks those copies and logs nothing more. With a trade's copies also marked on this listing, a third answer: that one, and nothing is sent. -->
                 <div class="fix" role="group" aria-label={ask.marked ? "Which sale?" : "The trade's sale?"}>
                   <span class="small q"><b class="held">{ask.marked ? `MyOrbiter already marked ${ask.marked.count} sold from your trade${ask.marked.partner ? ` with ${ask.marked.partner}` : ""}; your ${theirs}` : `Your ${theirs}`}{yes.waits ? ", not marked sold" : ""}.</b> <span class="dim">· {yes.words}</span></span>
-                  <!-- The focus starts on the answer that sends least; Esc closes it wherever the focus is, and sends nothing. -->
+                  <!-- The focus starts on the answer that sends least; Esc closes it, with the focus elsewhere too while it is the last one opened (escAsk), and sends nothing. -->
                   <button class="stamp" use:focusIf={a.focus === "that" && yes.sends} disabled={!rowFree(o.id) || !yes.sends} onclick={() => void sendTradeSale(o, a.that)} onkeydown={onEsc(() => closeAsk(o.id))} title={yes.sends ? `The trade's sale: mark ${a.that} sold on warframe.market; no second sale is logged` : `Off: ${yes.words}`}>Yes, that sale{yes.sends ? `: mark ${a.that}` : ""}</button>
                   {#if a.same}
                     <button class="stamp" use:focusIf={a.focus === "same"} onclick={() => closeAsk(o.id)} onkeydown={onEsc(() => closeAsk(o.id))} title="The sale MyOrbiter already marked: nothing is sent">No, the one marked already</button>

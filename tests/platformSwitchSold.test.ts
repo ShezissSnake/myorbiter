@@ -1404,6 +1404,26 @@ test("Esc on another page, or for a dialog, leaves a finished wait's question an
   assert.deepEqual([asks(), told(), site.sent], [[], [], []]);
 });
 
+test("Esc with the focus elsewhere, \"Sold again?\" opened last on another row: an older question and its record stay", async () => {
+  await askedAfter502();
+  // A trade lowered the Prisma Burst Laser's listing a minute ago.
+  site.listings.pc!.push(listing("p3", "laser", 20, 2));
+  await mkt.refresh();
+  flush();
+  orders.settings.sales = [{ at: Date.now() - 60_000, item: LASER, rank: null, quantity: 1, platinum: 20, trade: "t3", lowered: { listing: "p3", count: 1, at: Date.now() - 60_000 } }, ...orders.settings.sales];
+  orders.recordSale(mkt.orders.find((o) => o.id === "p3")!, 1);
+  assert.match(question(), /Sold 1 more since\?/);
+  esc();
+  assert.deepEqual([asks(), told().length, site.sent], [["p1", "p3"], 1, []], "the last one is answered by its buttons only");
+  // That one answered, p1's is the last one again.
+  const last = document.body.findAll((e) => e.getAttribute("data-ask") === "p3")[0];
+  last.findAll((e) => e.textContent.trim() === "No, that was the same sale")[0].click();
+  flush();
+  assert.deepEqual([asks(), told().length], [["p1"], 1]);
+  esc();
+  assert.deepEqual([asks(), told(), site.sent], [[], [], []]);
+});
+
 test("Sold pressed again on a row with a finished wait's question: asked again, it is still told until the answer", async () => {
   await shadeSoldInTheWait();
   waitUp();
