@@ -12,6 +12,7 @@
   import { soldToTell } from "./lib/core/soldOut";
   import { pendingAtStart } from "./lib/core/soldMarks";
   import { repRetryIn } from "./lib/core/repRetry";
+  import { fresh as isFresh } from "./lib/core/fresh";
   import { rankRepairable, ranksFilled } from "./lib/core/rankRepair";
   import { runSessions } from "./lib/core/runSession";
   import { WAIT_ASKED } from "./lib/core/marketErrors";
@@ -106,7 +107,7 @@
   import PaneId from "./lib/ui/PaneId.svelte";
   import { inBackground } from "./lib/progress.svelte";
   import { afterPaint } from "./lib/ui/soon";
-  import { backoff, keepSeen, thinHistory } from "./lib/core/upkeep";
+  import { backoff, keepListed, keepSeen, thinHistory } from "./lib/core/upkeep";
   // Pages load when first opened (or by the warm-up below), so the app starts on less: only Home
   // is in the first bundle.
   // One import per page, kept; one that failed is tried again (Retry below, `lazyTry`).
@@ -459,6 +460,8 @@
   const news = whatsNewOnce(() => settings.newsSeen, () => (showNews = true), () => wizard != null);
   let defaultDir = $state("");
   let stamp = 0;
+  /** At the 20 s look before, the stamp was ahead of the computer's clock. */
+  let stampAhead = false;
   let mission = $state.raw<MissionState | null>(null);
   let missionError = $state<string | null>(null);
 
@@ -476,7 +479,7 @@
       missionError = null;
       return;
     }
-    if (missionPolling || (gameIdle() && Date.now() - lastMissionPoll < 10_000)) return;
+    if (missionPolling || (gameIdle() && isFresh(lastMissionPoll, 10_000))) return;
     lastMissionPoll = Date.now();
     missionPolling = true;
     try {
@@ -1935,6 +1938,7 @@
         if (rivenFirstSeen.has(tradeKey(session, t))) continue;
         rivenFirstSeen.set(tradeKey(session, t), firstRead);
         rivenSeenAt.set(tradeKey(session, t), Date.now());
+        rivenSeenRead.set(tradeKey(session, t), rivensSeen?.list);
       }
       // On another platform the auctions are that one's: a riven sold on PC waits until it is PC
       // again, and until a sign-in, sign-out or platform switch under way is over.
@@ -1948,7 +1952,7 @@
       // warm-up; Rivens; Builds with a weapon open) or a riven cycle is shown, and this effect runs
       // again then. Nothing is decided without them.
       if (step.do === "lists") return void askRivenLists(step.due.map((t) => tradeKey(session, t)));
-      if (Date.now() < rivenReadAgainAt) return;
+      if (isFresh(rivenReadFailedAt, 60_000)) return;
       for (const t of step.due) rivenHandling.add(tradeKey(session, t));
       void decideRivens(step.due, session, step.meta, read);
     });
@@ -1979,12 +1983,14 @@
   const rivenFirstSeen = new Map<string, boolean>();
   /** When each trade was first seen (unix ms): the time of a trade with none in the log. */
   const rivenSeenAt = new Map<string, number>();
+  /** The list of the inventory read held when each trade was first seen (rivensSeen): another one since came after the trade, whatever the clock says. */
+  const rivenSeenRead = new Map<string, RivenRaw[] | undefined>();
   /** Rivens left due because the auctions last read are older than their trade: logged once each. */
   const rivenWaitLogged = new Set<string>();
   /** Reads of the auctions made for each trade (at most RIVEN_READS). */
   const rivenReads = new Map<string, number>();
-  /** After a read of the auctions failed: not before this time again (unix ms). */
-  let rivenReadAgainAt = 0;
+  /** When a read of the auctions last failed (unix ms): the next waits a minute from then. */
+  let rivenReadFailedAt = 0;
   /** Counted up a minute after a failed read, to run the decision again. */
   let rivenRetry = $state(0);
   /**
@@ -2050,7 +2056,7 @@
           const again = readFor.some((t) => (rivenReads.get(keyOf(t)) ?? 0) < RIVEN_READS);
           logLine("warn", "rivens", again ? `A riven given in a trade: your auctions couldn't be read (${rivens.nowError ?? "no answer"}), so nothing was decided; tried again in a minute.` : `A riven given in a trade: your auctions couldn't be read (${rivens.nowError ?? "no answer"}), ${RIVEN_READS} times in a row: it goes by the auctions already known and isn't closed.`);
           if (again) {
-            rivenReadAgainAt = Date.now() + 60_000;
+            rivenReadFailedAt = Date.now();
             setTimeout(() => rivenRetry++, 60_500);
             return;
           }
@@ -2063,13 +2069,14 @@
       if (!auctions) return;
       const readAt = fresh ? freshAt : rivens.mineSentAt;
       const held = heldRivens(meta);
+      const heldRead = rivensSeen?.list;
       for (const t of trades) {
         const key = keyOf(t);
         const recent = recentOf(t);
         for (const item of t.offered) {
           if (!item.riven || rivenDecided(settings.market.rivenSold, key, item)) continue;
           // A close only on a read made for it just now; by an older list it is told instead.
-          const v = unreadVerdict(rivenVerdict({ trade: t, item, autoTrades: settings.market.autoTrades, linked: mkt.linked, recent, auctions, meta, held }), fresh != null);
+          const v = unreadVerdict(rivenVerdict({ trade: t, item, autoTrades: settings.market.autoTrades, linked: mkt.linked, recent, auctions, meta, held, seen: Math.min(now, rivenSeenAt.get(key) ?? now), sameRead: rivenSeenRead.get(key) === heldRead }), fresh != null);
           const base = { trade: key, riven: item.name, rank: item.rank, at: t.at ? t.at * 1000 : Date.now(), partner: t.partner };
           if (v.do === "nothing") {
             // No auction fits in a list older than the trade: one may have been put up since, so
@@ -2390,7 +2397,7 @@
   let lastRivens = 0;
   $effect(() => {
     const now = tick;
-    if (!settings.rivenWatch.length || now - lastRivens < 5 * 60_000) return;
+    if (!settings.rivenWatch.length || isFresh(lastRivens, 5 * 60_000, now)) return;
     lastRivens = now;
     untrack(() => void scanRivens());
   });
@@ -2449,12 +2456,16 @@
     const found: string[] = [];
     const ids: string[] = [];
     const seen = new Set(settings.game.rivensNotified);
+    const listed = new Set<string>();
+    let read = 0;
     let failing = 0;
     for (const w of settings.rivenWatch) {
       try {
         const list = await rivens.search(w.weapon, w.positive, w.negative, 4 * 60_000);
         failing = 0;
+        read++;
         for (const a of list) {
+          listed.add(a.id);
           if (a.price == null || a.price > w.maxPrice || seen.has(a.id)) continue;
           // Two of your searches can find the same riven: one line for it.
           seen.add(a.id);
@@ -2467,7 +2478,7 @@
       }
     }
     if (!ids.length) return;
-    settings.game.rivensNotified = [...ids, ...settings.game.rivensNotified].slice(0, 500);
+    settings.game.rivensNotified = keepListed(ids, settings.game.rivensNotified, listed, read === settings.rivenWatch.length);
     if (settings.notify.rivens) tell("rivens", found.length === 1 ? "A riven you want is listed" : `${found.length} rivens you want are listed`, found.slice(0, 6).join("\n"));
   });
 
@@ -2480,7 +2491,7 @@
     const items = mkt.items.length;
     if (!m || !items || !settingsReady) return;
     untrack(() => {
-      if (Date.now() - relicPricesChecked < 3_600_000) return;
+      if (isFresh(relicPricesChecked, 3_600_000)) return;
       relicPricesChecked = Date.now();
       const bases = relicRows(m).map((r) => r.base);
       void mkt.readRelicPrices(bases, $state.snapshot(settings.market.relicPrices)).then((next) => {
@@ -3165,6 +3176,7 @@
     let screensPoll: ReturnType<typeof setInterval>;
     let missionPoll: ReturnType<typeof setInterval>;
     let marketPoll: ReturnType<typeof setInterval>;
+    let lastLive = 0;
     let lastOrders = Date.now();
     let accountPoll: ReturnType<typeof setInterval>;
     let cardsPoll: ReturnType<typeof setInterval>;
@@ -3280,22 +3292,30 @@
       setTimeout(() => (tsStartWindow = false), LIMITS.start + REPORT_GRACE_MS);
       // Every 15 s: if it stopped (crashed, or you quit it), start it again in the background.
       // Every 3 s while the setup page is up, so its waits see TennoScope's answers as they come.
-      tsPoll = setInterval(() => (setupShown || Date.now() - lastTsCheck >= 15_000) && ((lastTsCheck = Date.now()), ts.check(true)), 3_000);
+      tsPoll = setInterval(() => (setupShown || !isFresh(lastTsCheck, 15_000)) && ((lastTsCheck = Date.now()), ts.check(true)), 3_000);
       defaultDir = await defaultDataDir();
       await reload();
       if (stopped) return;
+      lastLive = Date.now();
       refreshLive();
       importScreens();
       // TennoScope re-reads the inventory when the game starts and on its own schedule; follow it.
       poll = setInterval(async () => {
         try {
           const s = await dataStamp(settings.dataDir);
-          if (s && s !== stamp) reload();
+          // The stamp is the newest time among several files: with one dated ahead of the clock (set
+          // back since), a new read doesn't change it. So the data is read at each look until the
+          // clock has passed that time, and once more then.
+          const again = stampAhead;
+          stampAhead = s > Date.now();
+          if (s && (s !== stamp || stampAhead || again)) reload();
         } catch {
           /* folder briefly missing during a write */
         }
       }, 20_000);
-      livePoll = setInterval(refreshLive, 5 * 60_000);
+      // The world state, every 5 minutes by the computer's clock, looked at every 30 s: a timer of 5
+      // minutes stands still while the computer sleeps, and would wait out its rest after it wakes.
+      livePoll = setInterval(() => !isFresh(lastLive, 5 * 60_000 - 1000) && ((lastLive = Date.now()), refreshLive()), 30_000);
       // The drop tables' relics: now, then every few hours (the cache says when to read them again).
       // The same answer (nearly every time) keeps the object held, so the model isn't built again.
       const tables = () => relicData().then((d) => { if (d) relicTables = keepSame(relicTables, d); });
@@ -3328,7 +3348,7 @@
         // window is hidden): changes made on the website (or a sale marked there) show up here
         // without a reload. While warframe.market doesn't answer, each wait is twice the last.
         const every = backoff(document.hidden ? 120_000 : 30_000, orderFailures, 10 * 60_000);
-        if (mkt.linked && !mkt.busy && Date.now() - lastOrders > every - 1000) {
+        if (mkt.linked && !mkt.busy && !isFresh(lastOrders, every - 1000)) {
           lastOrders = Date.now();
           timing.tick("market poll", () => mkt.refresh()).then(
             () => (orderFailures = 0),

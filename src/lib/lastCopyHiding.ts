@@ -13,7 +13,7 @@
 // is joined without a request, and one it still holds when this wait ends is let go, not shown.
 
 import { SYNC_READS_NOW } from "./core/fullModeOff";
-import { dueToShow, hideMinutesOf, hideNow, lastCopies, type HiddenForWhisper } from "./core/lastCopy";
+import { clockSetBack, dueToShow, hideMinutesOf, hideNow, lastCopies, type HiddenForWhisper } from "./core/lastCopy";
 import type { MyOrder } from "./core/market";
 import { chatWith } from "./core/privateChats";
 
@@ -51,9 +51,16 @@ export class LastCopyHiding {
     const toHide = lastCopies(mkt.orders);
     // Whose they are, as they're asked: the platform can change before the last answer.
     const whose = mkt.ordersWhose;
+    // An inventory read dated ahead of the clock is noted as each is hidden: by the timer's next
+    // look the clock may have passed its time, and it would count as taken after the hiding.
+    const hideOne = (o: MyOrder) => {
+      const now = this.now();
+      const readAt = mkt.model?.observedAt ? +mkt.model.observedAt : null;
+      this.lastCopy().hidden = clockSetBack(hideNow(this.lastCopy().hidden, [o], now, whose), now, readAt);
+    };
     // Each one into the list as warframe.market takes it: a quit part way leaves none hidden that
     // MyOrbiter doesn't know of (and so wouldn't show again).
-    const hiddenNow = toHide.length ? await mkt.setShown(toHide, false, true, (o) => (this.lastCopy().hidden = hideNow(this.lastCopy().hidden, [o], this.now(), whose)), undefined, "last-copy") : [];
+    const hiddenNow = toHide.length ? await mkt.setShown(toHide, false, true, hideOne, undefined, "last-copy") : [];
     if (hiddenNow.length) {
       const names = hiddenNow.map((o) => mkt.item(o.itemId)?.name ?? "a listing");
       mkt.note(`${chatWith(who)}: hid ${names.length === 1 ? names[0] : `${names.length} last-copy listings (${names.slice(0, 4).join(", ")}${names.length > 4 ? "…" : ""})`} for ${hideMinutesOf(lc.minutes)} min, back after that if a newer inventory read still has it`, "info");
@@ -71,7 +78,10 @@ export class LastCopyHiding {
     // The read the last check (setShown) counts from: a copy sold in game after the whisper is
     // still in an older one.
     const readAt = mkt.model?.observedAt ? +mkt.model.observedAt : null;
-    const { show, keep, waiting } = dueToShow(lc.hidden, mkt.orders, this.now(), minutes, readAt, mkt.ordersWhose);
+    // Saved at once, so that the wait started again isn't started afresh at each look.
+    const hidden = clockSetBack(lc.hidden, this.now(), readAt);
+    if (hidden !== lc.hidden) this.lastCopy().hidden = hidden;
+    const { show, keep, waiting } = dueToShow(hidden, mkt.orders, this.now(), minutes, readAt, mkt.ordersWhose);
     const untold = waiting.filter((h) => !this.toldWaiting.has(`${h.id}|${h.at}`));
     for (const h of untold) this.toldWaiting.add(`${h.id}|${h.at}`);
     if (untold.length) {
@@ -81,10 +91,10 @@ export class LastCopyHiding {
       mkt.note(`Still hidden: ${list}. ${one ? "It comes back only if an inventory read newer than the whisper still has the copy" : "Each comes back only if an inventory read newer than the whisper still has its copy"}. ${SYNC_READS_NOW}. To show ${one ? "it" : "one"} sooner, use ${one ? "its" : "the listing's"} Shown switch on Orders (never-sell and the minimum still count, and the copies you can spare when your inventory has been read)`, "info");
     }
     if (!show.length) {
-      if (keep.length !== lc.hidden.length) this.lastCopy().hidden = keep;
+      if (keep.length !== hidden.length) this.lastCopy().hidden = keep;
       return;
     }
-    const before = new Set(lc.hidden.map((h) => h.id));
+    const before = new Set(hidden.map((h) => h.id));
     const kept = new Set(keep.map((h) => h.id));
     // One Hide under a price still holds is let go (off the list) and stays hidden.
     const shown = await mkt.setShown(show, true, true, undefined, undefined, "last-copy");

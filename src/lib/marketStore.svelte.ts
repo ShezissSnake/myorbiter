@@ -35,6 +35,7 @@ import { crackLeansOn, relicChoicesIn, relicCrackFor, relicCrackToSell, type Rel
 import { KIND_LABEL, LISTING_LIMIT, aboveDucats, bulkPlan, orderLimit, type BulkContext, cheapByMedian, ducatWorth, heldPricesWords, unreadListingWords, minimumForItem, noDailyPriceYet, noRoomWords, planSignature, resolve, sellTargets, neverTest, toApply, type BulkAction, type Listed, unplacedListing, UNPLACED_PRIME } from "./core/bulk";
 import type { DucatOptions } from "./core/advice";
 import { backoff } from "./core/upkeep";
+import { fresh } from "./core/fresh";
 import { NOT_SIGNED_IN_WORDS, SIGNED_OUT, repFailureWords } from "./core/marketErrors";
 import { drops } from "./drops.svelte";
 import { MAX_PLAT, MAX_QTY, overQtyCap, wholeIn } from "./core/amounts";
@@ -132,8 +133,6 @@ const HELD_UNDER = "Hide under a price hid it too: it stays hidden until that pr
 const HELD_FOR_WHISPER = "a whisper hid it too (Hide last copies): it comes back after that wait, once an inventory read newer than the whisper still has the copy";
 /** A bulk plan older than this has its prices read again before it's applied. */
 const PLAN_FRESH_MS = 10 * 60_000;
-/** Whether something read at `at` is still fresh: younger than `maxAge`, and not read "in the future" (the clock stepped back since). */
-const fresh = (at: number, maxAge: number, now = Date.now()) => now - at >= 0 && now - at < maxAge;
 /** How long the live feed stays connected after the watchlist empties (see `wantFeed`). */
 export const FEED_LINGER_MS = 10 * 60_000;
 
@@ -457,7 +456,7 @@ class MarketStore {
       this.retries = 0;
       return;
     }
-    if (this.busy || now - this.lastRetry < backoff(60_000, this.retries, 15 * 60_000) - 1000) return;
+    if (this.busy || fresh(this.lastRetry, backoff(60_000, this.retries, 15 * 60_000) - 1000, now)) return;
     this.lastRetry = now;
     this.retries++;
     await this.init();
@@ -2746,7 +2745,7 @@ class MarketStore {
   readRelicPrices(bases: string[], had: RelicMarket, now = Date.now()): Promise<RelicMarket | null> {
     if (this.relicRead) return Promise.resolve(null);
     // Read again when older than a day, or read before prices were the middle sale (an average let one odd sale lift a relic tenfold).
-    const stale = bases.filter((b) => !had[b] || now - had[b].at > 86_400_000 || had[b].how !== "median");
+    const stale = bases.filter((b) => !had[b] || !fresh(had[b].at, 86_400_000, now) || had[b].how !== "median");
     if (!stale.length) return Promise.resolve(null);
     const read = this.readRelics(stale, had, now);
     this.relicRead = read;

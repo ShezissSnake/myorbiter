@@ -10,6 +10,7 @@ import { RivenListsTries, RivenListsWait, rivenListsUsable } from "./core/rivenL
 import { untrack } from "svelte";
 import { packListed, packPrices, startingFor, isAuctionOf, mayBeAuctionOf, sameRiven, myAuctionsList, parseMyAuctions, parseWeeklyRivens, readSavedPrices, tradeUrl, withSaved, type AuctionItem, type MyAuction, type RivenAuction, type RivenMeta, type RivenTrade, type SavedRivenPrices } from "./core/rivens";
 import { errorText } from "./core/errorText";
+import { fresh } from "./core/fresh";
 import { contractLimitShort, rivenShort } from "./core/tradeRules";
 
 const TTL = 10 * 60_000;
@@ -179,7 +180,7 @@ class Rivens {
     const key = Rivens.key(weapon, positive, negative);
     const hit = this.results[key];
     // Results are reused for a while; a failure isn't, so "Try again" really tries again.
-    if (hit && !("error" in hit) && Date.now() - hit.at < maxAge) return hit.auctions;
+    if (hit && !("error" in hit) && fresh(hit.at, maxAge)) return hit.auctions;
     this.listenForWaits();
     const gen = this.searchGen;
     let auctions: RivenAuction[];
@@ -336,7 +337,7 @@ class Rivens {
    */
   async refreshMine(who: string, now = Date.now()) {
     const last = this.mineAsked;
-    if (last && last.who === who && now - last.at < MINE_EVERY_MS) return;
+    if (last && last.who === who && fresh(last.at, MINE_EVERY_MS, now)) return;
     // Another account or platform: the list read before is not its own.
     if (last && last.who !== who) this.forgetMine();
     const asked = (this.mineAsked = { at: now, who });
@@ -529,7 +530,7 @@ class Rivens {
     const moved = () => new Error("The warframe.market account or platform changed while this riven was being checked, so nothing was sent. Try again.");
     if (this.changing > 0) throw new Error(CHANGING);
     let list = this.mine;
-    if (retry || this.unchecked || this.mineAt == null || this.mineSentAt == null || Date.now() - this.mineAt > SELL_FRESH_MS) {
+    if (retry || this.unchecked || this.mineAt == null || this.mineSentAt == null || !fresh(this.mineAt, SELL_FRESH_MS)) {
       this.ownError = null;
       const read = await this.readMineAnswer(true);
       if (whose !== this.whose) throw moved();
