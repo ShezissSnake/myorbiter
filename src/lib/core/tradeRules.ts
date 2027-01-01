@@ -7,7 +7,11 @@
 //   than 3 orders for the same item." and "Only patrons can have more than 50 auctions." Only the
 //   messages are published, not the rules behind them.
 // The Mastery Rank checks need a known rank: with none read (a console, no inventory yet) nothing
-// is held back for it.
+// is held back for it. The rank is saved from the inventory read it came with, with no date of its
+// own, and nothing clears it: after a move to a console, or with Full mode turned off, it stays what
+// it was. So a listing made by hand is refused for it only on PC with a recent, whole inventory
+// read; with an older one the form warns (rankDoubt) and the listing goes, and on a console no
+// rank is used (listGuard.ts, handRank). What MyOrbiter lists by itself needs such a read anyway.
 
 /** Riven mods, veiled ones and riven contracts: both players need this Mastery Rank. */
 export const RIVEN_MR = 8;
@@ -26,12 +30,21 @@ export function rankShort(masteryRank: number | null | undefined, need: number, 
   if (masteryRank == null || !Number.isFinite(masteryRank) || masteryRank >= need) return null;
   return `trading ${what} needs Mastery Rank ${need}, and yours is ${masteryRank}`;
 }
+/**
+ * The same of a saved rank that may be an old one: what a form says before a listing made by hand
+ * goes up all the same. Null when the rank is enough, or isn't known.
+ */
+export function rankDoubt(masteryRank: number | null | undefined, need: number, what: string): string | null {
+  if (rankShort(masteryRank, need, what) == null) return null;
+  return `Trading ${what} needs Mastery Rank ${need}, and yours was ${masteryRank} when it was last read from the game. Without a recent, whole inventory read MyOrbiter can't tell whether you have ranked up since: go ahead only if you have reached Mastery Rank ${need}.`;
+}
 export const legendaryArcaneShort = (masteryRank: number | null | undefined) => rankShort(masteryRank, LEGENDARY_ARCANE_MR, "Legendary arcanes");
 /** The same for one arcane, by its rarity: null for any that isn't Legendary. */
 export const arcaneShort = (rarity: string | null | undefined, masteryRank: number | null | undefined) => (rarity === "Legendary" ? legendaryArcaneShort(masteryRank) : null);
 /** That reason as a sentence of its own, for something held back: "Trading Legendary arcanes needs …: kept until then". */
 export const keptUntilRank = (short: string) => `${short.charAt(0).toUpperCase()}${short.slice(1)}: kept until then`;
 export const rivenShort = (masteryRank: number | null | undefined) => rankShort(masteryRank, RIVEN_MR, "rivens");
+export const rivenDoubt = (masteryRank: number | null | undefined) => rankDoubt(masteryRank, RIVEN_MR, "rivens");
 
 /**
  * Why one more contract can't go up with `open` already up; null when it can. Only rivens are

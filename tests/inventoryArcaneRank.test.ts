@@ -1,6 +1,8 @@
 // Inventory's Sell button for Legendary arcanes, which trade only from Mastery Rank 11: off below it
-// with the reason, as on Arcanes, and as before at 11 or with no rank read. The page is drawn as the
-// app draws it (rendered on the server), on a made-up collection.
+// with the reason, as on Arcanes, and as before at 11 or with no rank read. The player is on PC and
+// the collection is a whole read a minute old: only a rank that came with such a read turns Sell off
+// (inventoryTradeRank.test.ts has the older read). The page is drawn as the app draws it (rendered
+// on the server), on a made-up collection.
 import { effectRoot } from "./support/runes";
 import { registerHooks } from "node:module";
 import { readFileSync } from "node:fs";
@@ -23,8 +25,9 @@ const model = buildModel(
   {
     observed_at: Date.now() / 1000 - 60,
     // Example Twin is listed under two paths, and only the first says its rarity.
-    catalog: [arcane("/A/Legend", "Example Legend", "Legendary"), arcane("/A/Rare", "Example Rare", "Rare"), arcane("/A/Twin", "Example Twin", "Legendary"), { ...arcane("/A/TwinToo", "Example Twin", ""), rarity: undefined }],
-    inventory: [inv("/A/Legend#5", "Example Legend", 3, 5), inv("/A/Legend", "Example Legend", 4, null), inv("/A/Rare#5", "Example Rare", 3, 5), inv("/A/TwinToo#5", "Example Twin", 3, 5), inv(`${NEW}#5`, "New", 3, 5)],
+    catalog: [arcane("/A/Legend", "Example Legend", "Legendary"), arcane("/A/Rare", "Example Rare", "Rare"), arcane("/A/Twin", "Example Twin", "Legendary"), { ...arcane("/A/TwinToo", "Example Twin", ""), rarity: undefined }, { uniqueName: "/W/Mastered", name: "Example Mastered", category: "Primary", masterable: true }],
+    // Something mastered, held no more: without any mastery the read would be a partial one.
+    inventory: [inv("/A/Legend#5", "Example Legend", 3, 5), inv("/A/Legend", "Example Legend", 4, null), inv("/A/Rare#5", "Example Rare", 3, 5), inv("/A/TwinToo#5", "Example Twin", 3, 5), inv(`${NEW}#5`, "New", 3, 5), { ...inv("/W/Mastered", "Example Mastered", 0, null, "weapon"), mastered: true }],
     relics: [],
     prices: { prices: { "Example Legend": 8, "Example Rare": 5, "Example Twin": 8, "Example New": 8 }, max_rank_prices: { "Example Legend": 160, "Example Rare": 90, "Example Twin": 160, "Example New": 160 } },
   } as unknown as Bundle,
@@ -35,6 +38,8 @@ const { render } = await import("svelte/server");
 const { loadSettings } = await import("../src/lib/backend");
 (globalThis as { localStorage?: unknown }).localStorage = { getItem: () => null };
 const settings = await loadSettings();
+const { mkt } = await import("../src/lib/marketStore.svelte");
+mkt.rules = settings.market;
 const { default: Page } = (await import(new URL("../src/lib/tabs/Inventory.svelte", import.meta.url).href)) as { default: never };
 const draw = (masteryRank: number | null | undefined, m = model): string => {
   let body = "";

@@ -466,6 +466,20 @@
   // ---------------------------------------------------------------- Nox's Frame's list
 
   const noxError = $derived(net.item === pick ? (net.errors.find((e) => e.source === NOX_HOST)?.error ?? null) : null);
+  /**
+   * Nox's Frame as the list reads it. The list's own Try again asks the site without the page's
+   * read: once the site answers it, the error the page kept from its own read is no longer true, so
+   * it is dropped and the tab stops saying the site didn't answer. (With the error gone the list
+   * asks once more, as after any read of the page; the source gives it the answer just read.)
+   */
+  const noxOfList: typeof nox = {
+    ...nox,
+    async listing(it, ctx, opts) {
+      const got = await nox.listing(it, ctx, opts);
+      if (net.item === it.uniqueName && net.errors.some((e) => e.source === NOX_HOST)) net = { ...net, errors: net.errors.filter((e) => e.source !== NOX_HOST) };
+      return got;
+    },
+  };
   /** Clears the tags and the age that would hide a build (a saved one is never hidden for its age). */
   function unhide(b: Build) {
     if (picked.length && !withTags([{ build: b }], picked).length) picked = [];
@@ -638,7 +652,7 @@
       {/if}
 
     {#if noxShows}
-      <NoxList {nox} {item} catalog={model.catalogByUnique} maxAgeDays={settings.buildsMaxAgeDays} bind:showOld ready={net.item === pick && net.state !== "reading"} readError={noxError} saved={settings.builds} onopen={noxOpen} onshow={noxShow} bind:hidden={noxHidden} bind:count={noxListed} />
+      <NoxList nox={noxOfList} {item} catalog={model.catalogByUnique} maxAgeDays={settings.buildsMaxAgeDays} bind:showOld ready={net.item === pick && net.state !== "reading"} readError={noxError} saved={settings.builds} onopen={noxOpen} onshow={noxShow} bind:hidden={noxHidden} bind:count={noxListed} />
     {/if}
 
     <!-- Overframe: its popular builds from MyOrbiter's bundled copy of its lists (links only, opened

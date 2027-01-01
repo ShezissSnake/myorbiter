@@ -6,6 +6,9 @@
 // hand since (the player's last word wins: it leaves the list). A copy can also sell in game without
 // warframe.market hearing of it (Mark sales sold off), so a listing comes back only once an
 // inventory read taken after it was hidden still holds the copy; until then it waits.
+//
+// Each is remembered with the account and platform it was hidden on: another's listings, read after
+// a sign-in or a change of platform, say nothing of it, and it waits for its own.
 
 import type { MyOrder } from "./market";
 
@@ -13,6 +16,24 @@ import type { MyOrder } from "./market";
 export interface HiddenForWhisper {
   id: string;
   at: number;
+  /** core/approved.ts › whoseRead: the account and platform it was hidden on. Missing on one an older build saved: taken for the listings held. */
+  whose?: string;
+}
+
+/** The hidden list as it loads: an entry without an id and a time is dropped, a damaged `whose` is none. */
+export function hiddenForWhisperOf(v: unknown): HiddenForWhisper[] {
+  if (!Array.isArray(v)) return [];
+  return v
+    .filter((h: unknown): h is HiddenForWhisper => !!h && typeof (h as HiddenForWhisper).id === "string" && typeof (h as HiddenForWhisper).at === "number")
+    .map((h) => ({ id: h.id, at: h.at, ...(typeof h.whose === "string" && h.whose ? { whose: h.whose } : {}) }));
+}
+
+/** Whether `whose` listings are the ones that tell of `h` (one with no account saved: any are). */
+const isOf = (h: HiddenForWhisper, whose: string | null) => h.whose == null || h.whose === whose;
+
+/** The ones of `hidden` that are `whose` listings. */
+export function hidesOf(hidden: readonly HiddenForWhisper[], whose: string | null): HiddenForWhisper[] {
+  return hidden.filter((h) => isOf(h, whose));
 }
 
 export const DEFAULT_HIDE_MINUTES = 10;
@@ -33,13 +54,13 @@ export function lastCopies(orders: MyOrder[]): MyOrder[] {
 }
 
 /**
- * The hidden list after hiding `orders` now. One already on the list keeps its time: whispers
+ * The hidden list after hiding `orders`, `whose` listings, now. One already on the list keeps its time: whispers
  * come one after another while you trade, and restarting the wait on each kept listings hidden
  * for hours.
  */
-export function hideNow(hidden: HiddenForWhisper[], orders: MyOrder[], now: number): HiddenForWhisper[] {
+export function hideNow(hidden: HiddenForWhisper[], orders: MyOrder[], now: number, whose: string | null = null): HiddenForWhisper[] {
   const ids = new Set(hidden.map((h) => h.id));
-  return [...hidden, ...orders.filter((o) => !ids.has(o.id)).map((o) => ({ id: o.id, at: now }))];
+  return [...hidden, ...orders.filter((o) => !ids.has(o.id)).map((o) => ({ id: o.id, at: now, ...(whose ? { whose } : {}) }))];
 }
 
 /**
@@ -48,7 +69,8 @@ export function hideNow(hidden: HiddenForWhisper[], orders: MyOrder[], now: numb
  * was shown since is dropped from the list, and never touched. `readAt` is when the newest
  * inventory read was taken (unix ms; null: none): a listing is shown again only against a read
  * taken after it was hidden. One whose wait is over without such a read stays on the list with its
- * time, and is in `waiting` too.
+ * time, and is in `waiting` too. `whose`: the account and platform `orders` are of (null: not
+ * known); one hidden on another stays on the list untouched.
  */
 export function dueToShow(
   hidden: HiddenForWhisper[],
@@ -56,12 +78,17 @@ export function dueToShow(
   now: number,
   minutes: number,
   readAt: number | null,
+  whose: string | null = null,
 ): { show: MyOrder[]; keep: HiddenForWhisper[]; waiting: HiddenForWhisper[] } {
   const byId = new Map(orders.map((o) => [o.id, o]));
   const show: MyOrder[] = [];
   const keep: HiddenForWhisper[] = [];
   const waiting: HiddenForWhisper[] = [];
   for (const h of hidden) {
+    if (!isOf(h, whose)) {
+      keep.push(h);
+      continue;
+    }
     const o = byId.get(h.id);
     if (!o || o.visible) continue;
     if (now - h.at < minutes * 60_000) keep.push(h);
