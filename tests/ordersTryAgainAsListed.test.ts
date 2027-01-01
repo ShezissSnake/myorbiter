@@ -60,13 +60,14 @@ ${piece("  function rowError(): string {", "  const REMOVE_ALL_WAITS")}
 ${piece("  const rowBusy = rowWork.jobs;", "  /** A Sold button can't be pressed")}
 ${piece("  let shownNow = $state<", "  /** A switch that went back")}
 ${piece("  function lowerTo(o: MyOrder", "  // The buttons above the table.")}
-${piece("  function overHeld(o: MyOrder)", "  function editKey(")}
+${piece("  function overHeld(o: MyOrder)", "  // A row whose only change was a quantity dropped")}
 ${piece("  // A row whose only change was a quantity dropped", "  // Edits that never got saved")}
 </script>
 {#each mkt.orders as o (o.id)}
   <p>[{o.quantity} at {o.platinum}p, typed {typedQuantity(edits[o.id], o.quantity) ?? "none"}]</p>
-  {#each [2, 3, 4, 6, 7] as n (n)}<button type="button" onclick={() => edit(o, "quantity", String(n))}>Type {n}</button>{/each}
+  {#each [2, 3, 4, 6, 7, 31] as n (n)}<button type="button" onclick={() => edit(o, "quantity", String(n))}>Type {n}</button>{/each}
   {#each [20, 30] as p (p)}<button type="button" onclick={() => edit(o, "platinum", String(p))}>Type {p}p</button>{/each}
+  <button type="button" onkeydown={(e) => editKey(o, e)}>Quantity box</button>
   <button type="button" onclick={() => save(o)}>Save</button>
   <button type="button" onclick={() => setVisible(o, true)}>Show</button>
   <button type="button" onclick={() => lowerTo(o, 3)}>List 3 instead</button>
@@ -274,6 +275,35 @@ rowTest("a listing hidden with 2, Show refused, 5 in it since: Try again judges 
   assert.equal(r.site.sent.length, 1, r.text());
   assert.equal(r.site.mine[0].visible, false);
 });
+
+// ------------------------------------------------------------------ while a press that shows hidden listings lowers it
+
+for (const [name, press] of [
+  ["Show the listings hidden under a price", () => mkt.showHiddenUnder()],
+  ["Make hidden listings visible", () => mkt.showHidden([...mkt.orders])],
+] as [string, () => Promise<unknown>][])
+  rowTest(`${name}: 31 typed and Enter while its lower number is on its way isn't sent over it, and the row says so`, [40, { held: 31, visible: false }], async (r) => {
+    mkt.rules!.hideUnder.hidden = [{ id: r.here().id, whose: mkt.whose!, platinum: 25, quantity: 40, under: 50, at: Date.now() }];
+    let answer = () => {};
+    const out = new Promise<void>((go) => (answer = go));
+    const send = market.update;
+    market.update = (async (...a: Parameters<typeof send>) => {
+      await send(...a);
+      if (a[1].visible) await out;
+    }) as never;
+    const pressed = press();
+    for (let i = 0; i < 400 && !r.site.sent.length; i++) await new Promise((go) => setTimeout(go, 2));
+    assert.deepEqual(r.site.sent, [{ visible: true, quantity: 29 }]);
+    await r.press("Type 31");
+    r.button("Quantity box")!.dispatchEvent({ type: "keydown", key: "Enter", preventDefault() {} } as never);
+    for (let i = 0; i < 10; i++) await new Promise((go) => setTimeout(go, 2));
+    answer();
+    await pressed;
+    flush();
+    assert.deepEqual(r.site.sent, [{ visible: true, quantity: 29 }], "no second change");
+    assert.deepEqual([r.site.mine[0].visible, r.site.mine[0].quantity], [true, 29]);
+    assert.match(r.text(), /failed: Nothing sent: a press that shows hidden listings is lowering this listing's copies.* set 31 again/);
+  });
 
 // ------------------------------------------------------------------ the answer lost
 

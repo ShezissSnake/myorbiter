@@ -1484,7 +1484,7 @@ for (const [name, press] of [
     await eventually(() => state("p1") === "failed", "the Sold failed");
     market.close = close;
     const r = await press();
-    assert.match(said(r), /Only 29 can go .*It can be shown with those once the Sold on its row is settled: Try again there, or press this again once the row no longer offers it\.$/);
+    assert.match(said(r), /Only 29 can go .*It can be shown with those once the Sold on its row is settled: answer it or try it again there, or change the listing's number yourself\.$/);
     assert.deepEqual(upNow(), [[false, 40]]);
     await mkt.refresh();
     flush();
@@ -1526,6 +1526,60 @@ for (const [name, press] of [
     await thatSaleOf(3);
     assert.deepEqual([site.sent, sales(), upNow()], [["pc close p1 3", "pc close p1 3"], [[3, 3, undefined]], [[false, 37]]]);
     // (Its copies changed, so Hide under a price no longer holds it.)
+    await mkt.showHidden(mkt.orders);
+    assert.deepEqual(upNow(), [[true, 29]]);
+  });
+
+  // The 11 copies the trade took are why only 29 can go: lowered for them, the listing would lose them twice.
+  for (const which of ["the listing it tried", "no listing"]) test(`${name}, a trade's sale of fewer copies than can go waits, knowing ${which}: not lowered under it, and after "that sale" all 29 are listed`, async () => {
+    tooMany();
+    site.fail = [REFUSED];
+    await arcanesTraded(11);
+    if (which === "no listing") orders.settings.sales[0].unmarked!.listing = null;
+    assert.match(said(await press()), /Only 29 can go .*a trade's sale that may still be marked on it is settled: Sold on its row asks about it\.$/);
+    assert.deepEqual(upNow(), [[false, 40]]);
+    await thatSaleOf(11);
+    assert.deepEqual([site.sent, sales(), upNow()], [["pc close p1 11", "pc close p1 11"], [[11, 11, undefined]], [[false, 29]]]);
+    await mkt.showHidden(mkt.orders);
+    assert.deepEqual(upNow(), [[true, 29]]);
+  });
+
+  test(`${name}, a trade's marking with no measure of the listing: not lowered, and the line sends to its count, not to Sold`, async () => {
+    tooMany();
+    orders.settings.sales = [{ at: Date.now(), item: "Example Arcane", rank: 0, quantity: 3, platinum: 5, trade: "t1", unmarked: { listing: "p1", count: 3, at: Date.now(), unclear: { from: 0, at: Date.now() } } }];
+    const r = said(await press());
+    assert.match(r, /Only 29 can go .*It isn't lowered: a trade's sale may be marked sold already, and MyOrbiter can't tell from this listing\. Check its count on warframe\.market, then change its number on its row\.$/);
+    assert.doesNotMatch(r, /asks about it/);
+    assert.deepEqual([site.sent, upNow()], [[], [[false, 40]]]);
+  });
+
+  test(`${name}, pressed once a refused Sold's row has let go of Try again: still not lowered, and the next Sold leaves all 29 listed`, async () => {
+    tooMany();
+    site.fail = [REFUSED];
+    orders.recordSale(mkt.orders[0], 11);
+    waitUp();
+    await eventually(() => state("p1") === "failed", "the Sold refused");
+    // As its timer does.
+    orders.rowWork.jobs.get("p1").reset();
+    assert.match(said(await press()), /Only 29 can go .*once the Sold on its row is settled: /);
+    assert.deepEqual(upNow(), [[false, 40]]);
+    orders.recordSale(mkt.orders[0], 11);
+    waitUp();
+    await eventually(() => state("p1") === "done", "the Sold through");
+    await mkt.showHidden(mkt.orders);
+    assert.deepEqual([upNow(), orders.settings.sales.map((s) => s.quantity)], [[[true, 29]], [11]]);
+  });
+
+  test(`${name}, pressed while a Sold's question is open on the row: not lowered under it`, async () => {
+    tooMany();
+    orders.settings.sales = [{ at: Date.now(), item: "Example Arcane", rank: 0, quantity: 1, platinum: 5, trade: "t1", lowered: { listing: "p1", count: 1, at: Date.now() } }];
+    orders.recordSale(mkt.orders[0], 11);
+    assert.match(question(), /already marked/);
+    await press();
+    assert.deepEqual([site.sent, upNow()], [[], [[false, 40]]]);
+    orders.recordSale(mkt.orders[0], 11, true);
+    waitUp();
+    await eventually(() => state("p1") === "done", "the Sold through");
     await mkt.showHidden(mkt.orders);
     assert.deepEqual(upNow(), [[true, 29]]);
   });

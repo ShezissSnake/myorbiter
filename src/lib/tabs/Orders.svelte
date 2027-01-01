@@ -1262,11 +1262,13 @@
       }).then(() => void settled()),
     );
   }
-  // A Sold (or "That sale") that runs on a row, or that its Try again would send: until it is settled, a
-  // press that shows hidden listings doesn't lower that listing under it (marketStore › notLoweredNow).
+  // A Sold (or "That sale") that runs on a row, failed there, or waits for its question's answer: until it
+  // is settled, a press that shows hidden listings doesn't lower that listing under it (marketStore › notLoweredNow).
   mkt.soldOwed = (id) => {
+    if (askSold[id]) return true;
     const stage = rowWork.doubt[id]?.stage;
     if (stage) return stage !== "gone";
+    if (rowWork.soldFailed.has(id)) return true;
     const state = rowBusy.get(id).state;
     return (state === "working" || state === "failed") && [SOLD_COULDNT, SOLD_MAYBE].includes(rowWork.words[id]?.fail);
   };

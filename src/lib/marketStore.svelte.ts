@@ -47,7 +47,7 @@ import { forget } from "./core/lastCopy";
 import { changeWent, type ListingChange, type ListingSeen } from "./core/listingAdd";
 import { forgetUnder, hiddenUnderNow, hidUnder, leftWords, underPrice, whyLeft, type HiddenUnder, type LeftUnder, type ShownAgain } from "./core/hideUnder";
 import { NO_LONGER_LISTED, soldFailure } from "./core/soldOut";
-import { tradeHolds } from "./core/soldMarks";
+import { soldAfterUnmarked, tradeHolds } from "./core/soldMarks";
 import { errorText } from "./core/errorText";
 import { rivens } from "./rivenStore.svelte";
 
@@ -175,8 +175,8 @@ class MarketStore {
    */
   readonly selling = new Set<string>();
   /**
-   * Whether a listing's row still has a Sold that runs or that Try again would send (Orders sets it):
-   * its copies are counted from the click, so a press doesn't lower the listing under it.
+   * Whether a listing's row still has a Sold that isn't settled: it runs, failed, or asks a question
+   * (Orders sets it). Its copies are still on the listing, so a press doesn't lower it under that Sold.
    */
   soldOwed: (id: string) => boolean = () => false;
   /** The pass's price change on its way, by listing: a typed price waits for its answer, so it lands last. */
@@ -2052,7 +2052,7 @@ class MarketStore {
           continue;
         }
         const can = press ? this.withFewer(o) : null;
-        if (press && can?.ok) wait = this.notLoweredNow(o, it, can.quantity, press.read);
+        if (press && can?.ok) wait = this.notLoweredNow(o, it, press.read);
         // (Refused with fewer copies too: asked about with those, so the reason told is the one that holds it back.)
         if (can && !wait) quantity = Math.min(can.quantity, o.quantity);
         if (!this.allowed(this.model, { ...this.askToShow(it, o), quantity }, (l) => (why = l), (w) => missed?.(o, refusalAlone(w, listingTag(it, o.rank, o.subtype)) + wait))) continue;
@@ -2126,17 +2126,23 @@ class MarketStore {
   }
 
   /**
-   * Why a press doesn't lower a listing to `room` copies now, in words that follow the refusal; ""
-   * when it can. A Sold on it counts its copies from the click, and goes first, a failed one while it
-   * can be tried again included; so does a trade's sale that may still be marked on it (tradeHolds).
+   * Why a press doesn't lower a listing now, in words that follow the refusal; "" when it can. A
+   * Sold on it counts its copies from the click, and goes first, a failed one until its row is
+   * settled included; so does a trade's sale that may still be marked on it (tradeHolds).
    * A change of it that isn't answered, or that no later read shows yet, may have set a lower number
    * still. `read`: the listings were read just before.
    */
-  private notLoweredNow(o: MyOrder, it: MarketItem, room: number, read: boolean): string {
+  private notLoweredNow(o: MyOrder, it: MarketItem, read: boolean): string {
     const id = o.id;
     if (this.selling.has(id) || [...this.closing].some((c) => c.id === id)) return ". It can be shown with those once the Sold on it is through or undone";
-    if (this.soldOwed(id)) return ". It can be shown with those once the Sold on its row is settled: Try again there, or press this again once the row no longer offers it";
-    if (tradeHolds({ id, name: it.name, rank: o.rank, subtype: o.subtype }, this.rules?.sales ?? [], room, Date.now())) return ". It can be shown with those once a trade's sale that may still be marked on it is settled: Sold on its row asks about it";
+    if (this.soldOwed(id)) return ". It can be shown with those once the Sold on its row is settled: answer it or try it again there, or change the listing's number yourself";
+    const [listing, sales, now] = [{ id, name: it.name, rank: o.rank, subtype: o.subtype }, this.rules?.sales ?? [], Date.now()];
+    if (tradeHolds(listing, sales, now)) {
+      // Sold on its row asks, but can't settle one it can't measure here (soldMarks.ts › tradeSaleAsk).
+      const asks = soldAfterUnmarked(listing, sales, [], now);
+      if (asks?.unmeasured || asks?.elsewhere) return ". It isn't lowered: a trade's sale may be marked sold already, and MyOrbiter can't tell from this listing. Check its count on warframe.market, then change its number on its row";
+      return ". It can be shown with those once a trade's sale that may still be marked on it is settled: Sold on its row asks about it";
+    }
     const last = this.unsettled.get(id);
     if (this.savingCount.has(id) || (last && this.heldRead <= last.after)) return ". An earlier change of it isn't settled yet, so no lower number was sent: try again in a minute";
     return read ? "" : ". It can be shown with those, but your listings couldn't be read just before: try again in a minute";
@@ -2499,6 +2505,8 @@ class MarketStore {
       // A read on its way may predate the new number: dropped, so a press that shows hidden listings
       // doesn't send a higher one over it (setShown).
       if (change.quantity != null) {
+        // Nor a press's lower number already on its way: this one, set over the count before it, could put copies back up.
+        if (this.lowering(o.id)) throw new Error(`Nothing sent: a press that shows hidden listings is lowering this listing's copies, and that isn't settled yet. Once it is, set ${change.quantity} again if the listing should still have that many`);
         this.localEdits++;
         this.savingCount.add(o.id);
       }

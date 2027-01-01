@@ -44,6 +44,11 @@ export class RowWork {
   retryOf = $state<Record<string, () => void>>({});
   /** A Sold that may have gone through, on its row, until the next action there starts (SoldDoubt). */
   doubt = $state<Record<string, SoldDoubt>>({});
+  /**
+   * Rows whose Sold failed, until the next action there starts, Dismiss, or a read that shows nothing
+   * is owed: longer than the row says so, as the copies may be sold and still on the listing.
+   */
+  readonly soldFailed = new Set<string>();
   private doubts = 0;
   /** Each row's run under way, while it works (whenFree). */
   private runs = new Map<string, Promise<boolean>>();
@@ -98,6 +103,7 @@ export class RowWork {
     const d = this.doubt[id];
     if (!d || d.stage === "checking") return;
     delete this.doubt[id];
+    this.soldFailed.delete(id);
     d.done();
   }
 
@@ -121,6 +127,7 @@ export class RowWork {
       // Set as the action starts, never before: one refused leaves the last one's words and Try again.
       // A Sold's doubt on the row goes too: the row speaks of this action now.
       delete this.doubt[id];
+      this.soldFailed.delete(id);
       this.words[id] = words;
       this.retryOf[id] = () => void go();
       // `null` from `f`: nothing was done after all, and the row goes back as it was.
@@ -188,6 +195,7 @@ export function soldOnRow(rows: RowWork, id: string, n: number, left: () => numb
       const v = c.verdict(sent);
       if (v.kind === "none") {
         delete rows.doubt[id];
+        rows.soldFailed.delete(id);
         const j = rows.jobs.get(id);
         if (j.state === "failed") j.reset();
         nothing();
@@ -226,6 +234,7 @@ export function soldOnRow(rows: RowWork, id: string, n: number, left: () => numb
       const unsure = !!check?.unclear(why);
       words.fail = unsure ? SOLD_MAYBE : SOLD_COULDNT;
       rows.words[id] = { ...words };
+      rows.soldFailed.add(id);
       if (check && unsure) doubt(check, why, count);
       throw e;
     }
