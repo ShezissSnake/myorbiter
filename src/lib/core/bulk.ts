@@ -1096,8 +1096,12 @@ export function bulkPlan(c: BulkContext, rules: PlanRules, targets: SellTarget[]
       actions.push(skip("No daily price yet: it goes up once warframe.market's daily prices have it", PLAN_RULE.noPrice));
       continue;
     }
+    // What a built part is worth at least: it has no daily price of its own (priceAtLeast).
+    const least = priceAtLeast(c.model, it, subtype);
     if (!asked) {
-      actions.push(skip("Couldn't load its prices", PLAN_RULE.unread));
+      // With no daily price to judge it by above, its listing still comes down to what you hold.
+      if (existing && least != null) leaveListed(t.kind, it, existing, "Couldn't load its prices", { ...where, ...PLAN_RULE.unread });
+      else actions.push(skip("Couldn't load its prices", PLAN_RULE.unread));
       continue;
     }
     if (ducatsWhy) {
@@ -1121,6 +1125,14 @@ export function bulkPlan(c: BulkContext, rules: PlanRules, targets: SellTarget[]
       else actions.push(skip(why, PLAN_RULE.crack, worth));
       continue;
     }
+    // Where a built part's listing keeps its price, its copies still come down to the spare ones.
+    const toSpare = (o: MyOrder): boolean => {
+      const held = heldFor(c.model, it, o);
+      if (o.quantity <= t.quantity || (held != null && held <= t.quantity)) return false;
+      actions.push({ type: "update", kind: t.kind, item: it, order: o, quantity: t.quantity, platinum: o.platinum, why: t.why, priceWhy: "price kept", ...own });
+      return true;
+    };
+    if (price == null && existing && least != null && toSpare(existing)) continue;
     if (price == null || price < min) {
       // No price (none known, or only a daily price too old to propose one): no price is sent. A
       // listing you have keeps its price (its quantity can still come down to what you hold); a
@@ -1131,14 +1143,10 @@ export function bulkPlan(c: BulkContext, rules: PlanRules, targets: SellTarget[]
       else actions.push(skip(priceWhy === OLD_PRICE_WHY && price == null ? `${why}: list it yourself at a price you choose` : why, tag, price));
       continue;
     }
-    // A built part has no daily price of its own, only one it is worth at least (priceAtLeast). While
-    // that is under your minimum a listing's price is never lowered: the sellers alone would set it.
-    // Its copies still come down to the spare ones.
-    const least = priceAtLeast(c.model, it, subtype);
+    // While what a built part is worth at least is under your minimum, its listing's price is never
+    // lowered: the sellers alone would set it.
     if (existing && least != null && least < min && price < existing.platinum) {
-      const held = heldFor(c.model, it, existing);
-      if (existing.quantity > t.quantity && (held == null || held > t.quantity)) actions.push({ type: "update", kind: t.kind, item: it, order: existing, quantity: t.quantity, platinum: existing.platinum, why: t.why, priceWhy: "price kept", ...own });
-      else leaveListed(t.kind, it, existing, `Its daily price, built or as a blueprint, is about ${Math.round(least)}p, under your ${minWords}`, { ...where, ...minRule(min) });
+      if (!toSpare(existing)) leaveListed(t.kind, it, existing, `Its daily price, built or as a blueprint, is about ${Math.round(least)}p, under your ${minWords}`, { ...where, ...minRule(min) });
       continue;
     }
     if (!existing) {

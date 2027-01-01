@@ -345,21 +345,21 @@ test("the listing form and Sell spares hold a built part at that floor too", asy
 
 // ------------------------------------------------------------------ what was left alone stays so
 
-/** Sell spares' line for three spare built parts, listed at `listed` (null: not listed), the item's one figure at `figure`. */
-function sparesLine(figure: number, listed: number | null, asks: number[], quantity = 3, held = 3) {
+/** Sell spares' line for three spare built parts, listed at `listed` (null: not listed), the item's one figure at `figure`. With `toBuild`, one of them is kept for a bow not built yet; with no `asks`, its prices couldn't be read. */
+function sparesLine(figure: number, listed: number | null, asks: (number | BookOrder)[] | null, quantity = 3, held = 3, toBuild = false) {
   const BUILT = "/Lotus/Types/Recipes/Weapons/WeaponParts/ExampleBowLowerLimb";
   const BOW = "/Lotus/Weapons/ExampleBow";
   const it: MarketItem = { ...part(["crafted", "blueprint"]), gameRef: `${BUILT}Blueprint` };
   const inv = (item_id: string, name: string, category: string, n: number, mastered = false) => ({ item_id, name, category, quantity: n, mastered, image_name: null, rank: null, max_rank: null });
   const m = buildModel({
     observed_at: 1_700_000_000,
-    inventory: [inv(BUILT, "Example Lower Limb", "resource", held), inv(BOW, "Example Bow", "primary", 1, true)],
+    inventory: [inv(BUILT, "Example Lower Limb", "resource", held), ...(toBuild ? [] : [inv(BOW, "Example Bow", "primary", 1, true)])],
     catalog: [{ uniqueName: BOW, name: "Example Bow", category: "Primary", masterable: true, components: [{ uniqueName: BUILT, name: "Lower Limb", itemCount: 1 }] }],
     relics: [],
     prices: { prices: { [it.name]: figure }, max_rank_prices: {}, trade_rate: { [it.name]: [5, 0, ""] } },
   } as never);
   const orders: MyOrder[] = listed == null ? [] : [{ ...listing(listed), quantity, subtype: "crafted" }];
-  const c: BulkContext = { model: m, index: indexItems([it]), orders, me, books: { it: asks.map((p) => seller(p, "crafted")) }, minPrice: 10, minShare: 0.5, floors: {}, paused: {}, now: 1_700_000_000_000 };
+  const c: BulkContext = { model: m, index: indexItems([it]), orders, me, books: asks ? { it: asks.map((p) => (typeof p === "number" ? seller(p, "crafted") : p)) } : {}, minPrice: 10, minShare: 0.5, floors: {}, paused: {}, now: 1_700_000_000_000 };
   const rules = { ...defaultBulkRules(), other: true };
   const plan = bulkPlan(c, rules, sellTargets(m, rules, defaultAdvice(), c.index));
   assert.equal(plan.length, 1, JSON.stringify(plan));
@@ -386,6 +386,38 @@ test("Sell spares still lowers how many of it are listed, raises it, and lists a
   // A figure that isn't under the minimum holds nothing back.
   const known = sparesLine(20, 60, [30, 31, 32]);
   assert.deepEqual([known.type, known.price], ["update", 30]);
+});
+
+test("with nobody in game, Sell spares still takes a built part's listing down to its spare copies, and keeps the price", () => {
+  const online = [55, 56, 57].map((p) => ({ ...away(p, "online"), subtype: "crafted" }));
+  // Three held, one kept for the bow, three listed at 60p: the kept one isn't left up for sale.
+  for (const [figure, asks] of [[50, []], [50, online], [8, []]] as const) {
+    const a = sparesLine(figure, 60, [...asks], 3, 3, true);
+    assert.deepEqual([a.type, a.quantity, a.price], ["update", 2, 60], `${figure}p, ${asks.length} online: ${a.why}`);
+    assert.match(a.why, /3 held, 1 kept/);
+  }
+  // With a seller in game, the same two copies.
+  assert.equal(sparesLine(50, 60, [55], 3, 3, true).quantity, 2);
+  // Only the spare ones listed, or fewer: nothing to take down, and none is added without a price.
+  for (const quantity of [2, 1]) {
+    const a = sparesLine(50, 60, [], quantity, 3, true);
+    assert.deepEqual([a.type, a.quantity, a.price], ["skip", quantity, 60], a.why);
+    assert.match(a.why, /No price to go by: left as you listed it/);
+  }
+  // Fewer held than are spare to list: down to what is held, as before.
+  const fewer = sparesLine(50, 60, [], 3, 2);
+  assert.deepEqual([fewer.type, fewer.quantity, fewer.price], ["update", 2, 60]);
+});
+
+test("with a built part's prices not read, Sell spares still takes its listing down to what is held", () => {
+  // Five listed at 33p, two held; the 4p figure is under half the 10p minimum.
+  const a = sparesLine(4, 33, null, 5, 2);
+  assert.deepEqual([a.type, a.quantity, a.price], ["update", 2, 33], a.why);
+  assert.match(a.why, /You hold 2 now/);
+  // Held, all of them: left, and the line says why.
+  const b = sparesLine(4, 33, null, 2, 2);
+  assert.deepEqual([b.type, b.quantity, b.price], ["skip", 2, 33]);
+  assert.match(b.why, /Couldn't load its prices/);
 });
 
 test("on the timer: a built part's price that was left for Reprice, for the item's one figure, still is", async () => {
