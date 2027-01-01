@@ -12,7 +12,7 @@ import { baseId, gearSetParts, heldCount } from "./model";
 import { readDoubt } from "./readKinds";
 import type { Sale, TradeLogEntry } from "../backend";
 import { baitProof, drifted } from "./drift";
-import { copiesInCommon, mayBeSale, sameVariant, type TradedLine } from "./sameSale";
+import { copiesInCommon, mayBeSale, oneSaleKey, sameVariant, type TradedLine } from "./sameSale";
 import { isVeiledRiven, tradedName } from "./tradedName";
 import { dailyPricesTooOld } from "./timers";
 import { usedOf, wholeSetsFree } from "./usedCopy";
@@ -115,6 +115,21 @@ export function canTrade(me: Me, user: BookUser): boolean {
   if (user.platform === me.platform) return true;
   if (user.platform === "switch" || me.platform === "switch") return false;
   return user.crossplay === true && me.crossplay === true;
+}
+
+/**
+ * The two ends of an order book for someone after the item: the highest buy order and the cheapest
+ * sell order, among shown orders of players `me` can trade with who aren't offline, of one rank and
+ * variant (null: any; an order without a rank counts as unranked, one without a variant as
+ * `defaultSubtype`, the item's first). A sculpture's filled and empty copies count alike. Null for
+ * an end nobody stands at. What the buy order form prices from, and what Browse market shows on an
+ * item while no daily prices are loaded.
+ */
+export function bookEnds(book: BookOrder[], me: Me, want: { rank: number | null; subtype: string | null }, defaultSubtype: string | null = null): { topBuy: number | null; cheapestSell: number | null } {
+  const same = (o: BookOrder) => o.visible && (want.rank == null || (o.rank ?? 0) === want.rank) && (want.subtype == null || (o.subtype ?? defaultSubtype) === want.subtype) && o.user.id !== me.id && canTrade(me, o.user) && o.user.status !== "offline";
+  const buys = book.filter((o) => o.type === "buy" && same(o)).map((o) => o.platinum);
+  const sells = book.filter((o) => o.type === "sell" && same(o)).map((o) => o.platinum);
+  return { topBuy: buys.length ? Math.max(...buys) : null, cheapestSell: sells.length ? Math.min(...sells) : null };
 }
 
 /** `defaultSubtype`: on items with variants (Serration: regular/atragraph, relics: intact…radiant)
@@ -334,6 +349,18 @@ export function plan(order: MyOrder, book: BookOrder[], me: Me, rule: FloorRule)
     return marked({ target: order.platinum, change: false, reason: "steady", competitor: comp, floor, hard, value });
   }
   return marked({ target, change: target !== order.platinum, reason, competitor: comp, floor, hard, value });
+}
+
+/**
+ * Whether a relic is worth no less opened than it sells for, as repricing, Orders' row and the
+ * listing form judge a listing of it: plan's own `crack`, by the sellers online or in game (`drift`)
+ * and what sellers on the site ask (`capByAsks`), in whole platinum. For what would list a relic
+ * that has no listing to plan yet (Sell spares, core/bulk.ts), so that nothing goes up which the
+ * next check calls better opened. Undefined while it sells for more, and with no crack value.
+ */
+export function betterOpened(listing: Pick<MyOrder, "rank" | "subtype">, book: BookOrder[], me: Me, rule: Pick<FloorRule, "crack" | "reference" | "referenceOld" | "defaultSubtype">): CrackBeats | undefined {
+  const probe: MyOrder = { id: "", itemId: "", type: "sell", platinum: 0, quantity: 1, rank: listing.rank, subtype: listing.subtype, visible: true, updatedAt: null };
+  return plan(probe, book, me, { ...rule, floor: null, minShare: 0, capByAsks: true, drift: true }).crack;
 }
 
 /**
@@ -727,11 +754,18 @@ export const isSculpture = (it: Pick<MarketItem, "name" | "tags">) => !!it.tags?
 const variantUnknown = (it: Pick<MarketItem, "name" | "subtypes">, s: Pick<Sale, "subtype">) => !s.subtype && (it.subtypes?.length ?? 0) > 1 && !isVeiledRiven(it.name);
 
 /**
- * The variant a sale's daily price is looked up by, null when none was logged. A veiled riven's
- * (its challenge unrevealed or revealed) never counts: a trade in the game log doesn't say which it
- * was, and the price file has one figure for the two, the cheaper one's.
+ * The variant a daily price is shown by, beside a sale (Sales) and beside a listing (Orders,
+ * farTooLow.ts › usualPrice). A veiled riven's (its challenge unrevealed or revealed) never counts:
+ * the price file has one figure for the two, the cheaper one's. Repricing and the floors don't read
+ * it: they go by referencePrice with the listing's own variant.
  */
-const soldVariant = (it: Pick<MarketItem, "name">, s: Pick<Sale, "subtype">): string | null => (isVeiledRiven(it.name) ? null : (s.subtype ?? null));
+export const pricedVariant = (it: Pick<MarketItem, "name">, subtype: string | null): string | null => (isVeiledRiven(it.name) ? null : subtype);
+
+/**
+ * The variant a sale's daily price is looked up by (pricedVariant), null when none was logged: a
+ * trade in the game log doesn't say which it was.
+ */
+const soldVariant = (it: Pick<MarketItem, "name">, s: Pick<Sale, "subtype">): string | null => pricedVariant(it, s.subtype ?? null);
 
 /** Each name's maximum rank in the catalog (several entries of one name: the highest, the one that trades). */
 const catalogRanks = new WeakMap<Model["catalogByUnique"], Map<string, number>>();
@@ -807,11 +841,16 @@ export function saleMarket(m: SalePrices, idx: MarketIndex, s: SoldCopy): number
   return doubtfulMedian(soldItem(m, idx, s), s) ? null : s.median;
 }
 
-/** Why a sale has no median beside it (saleMarket gave none). */
-export function noMedianWhy(m: SalePrices, idx: MarketIndex, s: SoldCopy): string {
+/**
+ * Why a sale has no median beside it (saleMarket gave none). A sale logged from a trade in the
+ * game's log, or matched to one (`trade`), has no variant from it, also when the trade closed a
+ * listing that names one: the log doesn't say which was traded, and the listing's isn't taken for
+ * it, while Sold on that listing logs the listing's (marketStore › saleOf).
+ */
+export function noMedianWhy(m: SalePrices, idx: MarketIndex, s: SoldCopy & Pick<Sale, "trade">): string {
   const it = soldItem(m, idx, s);
   if (it.tags?.includes("relic") && !s.subtype) return "Its refinement wasn't logged, so there's no price to compare with.";
-  if (variantUnknown(it, s)) return `It comes in variants (${it.subtypes!.join(", ")}), and which one sold wasn't logged, so there's no price to compare with.`;
+  if (variantUnknown(it, s)) return `It comes in variants (${it.subtypes!.join(", ")}), and ${s.trade != null ? "the game's log doesn't say which one was traded" : "which one sold wasn't logged"}, so there's no price to compare with.`;
   if ((s.rank ?? 0) > 0 && it.maxRank != null && s.rank! < it.maxRank) return `Rank ${s.rank} of ${it.maxRank}: only unranked and maxed copies have a daily price.`;
   if (isSculpture(it) && s.stars) return "The daily price is for an empty one, and this one had stars in.";
   if (isSculpture(it) && s.stars == null) return "The daily price is for an empty one, and whether this one had stars in it wasn't logged.";
@@ -827,24 +866,27 @@ export const UNDER_MEDIAN = 0.8;
 
 /**
  * What `sales` made as a share of their medians (`medianOf`; null when none has one), how many went
- * for under UNDER_MEDIAN of theirs, and how many have no median and are left out of both.
+ * for under UNDER_MEDIAN of theirs, and how many have no median and are left out of both. One
+ * trade's records of the same item, rank and refinement are one sale (oneSaleKey), judged whole, by
+ * its copies that have a median.
  */
 export function monthVsMedian(sales: readonly Sale[], medianOf: (s: Sale) => number | null): { share: number | null; under: number; without: number } {
   let got = 0;
   let ref = 0;
-  let under = 0;
-  let without = 0;
+  const whole = new Map<string | Sale, { got: number; ref: number }>();
   for (const s of sales) {
+    const key = oneSaleKey(s) ?? s;
+    const one = whole.get(key) ?? { got: 0, ref: 0 };
+    whole.set(key, one);
     const median = medianOf(s);
-    if (!median) {
-      without++;
-      continue;
-    }
+    if (!median) continue;
+    one.got += s.platinum * s.quantity;
+    one.ref += median * s.quantity;
     got += s.platinum * s.quantity;
     ref += median * s.quantity;
-    if (s.platinum / median < UNDER_MEDIAN) under++;
   }
-  return { share: ref ? got / ref : null, under, without };
+  const each = [...whole.values()];
+  return { share: ref ? got / ref : null, under: each.filter((x) => x.ref && x.got / x.ref < UNDER_MEDIAN).length, without: each.filter((x) => !x.ref).length };
 }
 
 /** The item name you typed, spelled the way MyOrbiter knows it (any case), or null when it doesn't know it. */

@@ -25,7 +25,7 @@
   import { salesCsv } from "../core/exportCsv";
   import { importedLog } from "../core/closedOrders";
   import { mkt } from "../marketStore.svelte";
-  import { imprintNaming, setPartsOf } from "../core/trades";
+  import { bestSale, imprintNaming, setPartsOf } from "../core/trades";
   import { secondPress, tradeSaleNear } from "../core/soldMarks";
   import { imprintSaleName } from "../core/imprints";
   import ProgressButton from "../ui/ProgressButton.svelte";
@@ -96,12 +96,13 @@
   const month = $derived.by(whileShown("sales", () => since(now - 30 * DAY)));
 
   // The ticker tape under the title: today, the week and your best sale (the band keeps the month and after).
-  const best = $derived.by(whileShown("sales", () => sales.reduce<Sale | null>((b, s) => (!b || s.quantity * s.platinum > b.quantity * b.platinum ? s : b), null)));
+  // One trade's copies of an item are one sale, though saved in two records when they don't share a price (bestSale).
+  const best = $derived.by(whileShown("sales", () => bestSale(sales)));
   const tape = $derived<Tick[]>([
     { key: "today", label: "Today", value: plat(today), plat: true, subN: trades(today), sub: "sold", title: `Today: ${trades(today)} sold since your local midnight (Trades left, on Home and Orders, counts from 00:00 UTC)` },
     { key: "week", label: "7 days", value: plat(week), plat: true, subN: trades(week), sub: "sold", title: `Last 7 days: ${trades(week)} sold in the last 7 × 24 hours (the chart's 7 days are calendar days, today's included)` },
     best
-      ? { key: "best", label: "Best sale", value: best.quantity * best.platinum, plat: true, sub: `${best.quantity > 1 ? `${best.quantity}× ` : ""}${best.item} · ${new Date(best.at).toLocaleDateString(undefined, { day: "numeric", month: "short" })}`, title: `Best sale: the most platinum one sale brought, of everything logged: ${best.quantity > 1 ? `${best.quantity} × ${best.platinum}p for ` : ""}${best.item}` }
+      ? { key: "best", label: "Best sale", value: best.platinum, plat: true, sub: `${best.quantity > 1 ? `${best.quantity}× ` : ""}${best.item} · ${new Date(best.at).toLocaleDateString(undefined, { day: "numeric", month: "short" })}`, title: `Best sale: the most platinum one sale brought, of everything logged: ${best.quantity > 1 ? (best.each != null ? `${best.quantity} × ${best.each}p for ` : `${best.quantity} × `) : ""}${best.item}` }
       : { key: "best", label: "Best sale", value: null, tone: "dim", title: "Best sale: the most platinum one sale brought, once you've logged some" },
   ]);
   let span = $state<"7" | "30" | "all">("30");

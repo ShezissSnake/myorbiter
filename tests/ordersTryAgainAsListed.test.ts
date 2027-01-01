@@ -81,16 +81,17 @@ registerHooks(clientComponentHooks({ [HARNESS]: harness }));
 const { market, loadSettings } = await import("../src/lib/backend");
 const { mkt } = await import("../src/lib/marketStore.svelte");
 const { buildModel } = await import("../src/lib/core/model");
+const { KEEP_UNCHECKED_WARNING } = await import("../src/lib/core/listGuard");
 const { default: Rows, mount, unmount } = (await import(HARNESS)) as { default: unknown; mount: (c: unknown, o: unknown) => object; unmount: (c: object) => void };
 const { document } = await import("./support/dom");
 
 const REFUSED = "warframe.market rejected the request: 400 Bad Request";
 const TIMEOUT = "warframe.market didn't answer in time";
 const item: MarketItem = { id: "alpha", slug: "example_alpha", gameRef: "/Example/Mods/Alpha", name: "Example Alpha", maxRank: 5, subtypes: null, tags: ["mod"] };
-/** An inventory read with `held` copies; none read at all with null. */
-const modelOf = (held: number | null) =>
+/** An inventory read `minutes` ago with `held` copies; none read at all with null. */
+const modelOf = (held: number | null, minutes = 1) =>
   buildModel({
-    observed_at: held == null ? null : Math.floor(Date.now() / 1000) - 60,
+    observed_at: held == null ? null : Math.floor(Date.now() / 1000) - minutes * 60,
     inventory: held == null ? [] : [
       { item_id: item.gameRef, name: item.name, category: "mod", quantity: held, mastered: false, image_name: null, rank: null, max_rank: null },
       { item_id: "/Example/Weapon", name: "Example Rifle", category: "weapon", quantity: 1, mastered: true, image_name: null, rank: null, max_rank: null },
@@ -112,7 +113,7 @@ function buttons(n: Element, out: Element[] = []): Element[] {
 
 let ids = 0;
 /** One listing on warframe.market and its row drawn over it. */
-async function row(quantity: number, { held = 20 as number | null, visible = true, fullMode = false, dated = true, whole = true } = {}) {
+async function row(quantity: number, { held = 20 as number | null, visible = true, fullMode = false, dated = true, whole = true, minutes = 1 } = {}) {
   // The store is one for the file: a listing of its own id in each test.
   const id = `row${++ids}`;
   let stamp = 0;
@@ -133,7 +134,7 @@ async function row(quantity: number, { held = 20 as number | null, visible = tru
   };
   readWhole = whole;
   const settings = (await loadSettings()).market;
-  const model = modelOf(held);
+  const model = modelOf(held, minutes);
   market.items = async () => [item];
   market.myOrders = async () => {
     site.reads++;
@@ -158,6 +159,12 @@ async function row(quantity: number, { held = 20 as number | null, visible = tru
   return {
     site,
     text: () => textOf(target),
+    /** What the row's question is called to a screen reader, and its buttons' tooltips, by label. */
+    asked() {
+      const all = (n: Element): Element[] => [n, ...n.children.flatMap((c) => all(c as Element))];
+      const group = all(target).find((n) => n.getAttribute("role") === "group");
+      return { group: group?.getAttribute("aria-label") ?? null, tips: Object.fromEntries((group ? buttons(group) : []).map((b) => [textOf(b).trim(), b.getAttribute("title")])) };
+    },
     button,
     /** A press on its own, not waiting for what it starts. */
     click: (label: string) => button(label)!.dispatchEvent({ type: "click" } as never),
@@ -584,7 +591,8 @@ rowTest('"List 6 anyway" and the read failed, then 7 typed and Try again: it ask
   assert.ok(r.button("List 7 anyway"), r.text());
 });
 
-rowTest('7 typed while the read after "List 6 anyway" is running: it asks for the 7', UNCHECKED, async (r) => {
+// The row takes no typing while it works (ordersSaveAsPressed.test.ts): the answer stays with its number.
+rowTest('7 typed while the read after "List 6 anyway" is running is not taken: the 6 answered for goes, and nothing asks for a 7', UNCHECKED, async (r) => {
   await fourLost(r, false);
   await r.press("Type 6");
   await r.press("Save");
@@ -593,8 +601,10 @@ rowTest('7 typed while the read after "List 6 anyway" is running: it asks for th
     r.click("Type 7");
   };
   await r.press("List 6 anyway");
-  assert.deepEqual(sentCounts(r), [4]);
-  assert.ok(r.button("List 7 anyway"), r.text());
+  assert.deepEqual(sentCounts(r), [4, 6]);
+  assert.equal(r.here().quantity, 6);
+  assert.equal(r.button("List 7 anyway"), undefined, r.text());
+  assert.match(r.text(), /done: Saved/);
 });
 
 rowTest('"List 6 anyway" and the read finds the listing as it was: the answer still counts, once', UNCHECKED, async (r) => {
@@ -664,3 +674,134 @@ rowTest('settings not read: "Show it anyway" at 25p, and the read before it find
   assert.equal(r.site.sent.length, 1);
   assert.ok(r.button("Show it anyway"), r.text());
 });
+
+// ------------------------------------------------------------------ a Mastery Rank read long ago
+
+const OLD_RANK = /Trading Legendary arcanes needs Mastery Rank 11, and yours was 10 when it was last read from the game\./;
+/** The listed item is a Legendary arcane, and the saved Mastery Rank is 10, on `platform`. */
+async function underRank(r: Row, platform: "pc" | "xbox", f: () => Promise<void>) {
+  const { tags } = item;
+  item.tags = ["arcane_enhancement", "legendary"];
+  Object.assign(mkt, { masteryRank: 10, rules: { ...mkt.rules!, platform } });
+  try {
+    await f();
+  } finally {
+    item.tags = tags;
+    mkt.masteryRank = null;
+  }
+}
+
+rowTest("a Legendary arcane's listing shown again under a rank that may be old: the row warns first, and the answer sends it", [2, { held: null, visible: false }], (r) =>
+  underRank(r, "pc", async () => {
+    await r.press("Show");
+    assert.deepEqual(r.site.sent, [], "asked first");
+    assert.match(r.text(), OLD_RANK);
+    await r.press("Show it anyway");
+    assert.deepEqual(r.site.sent, [{ visible: true }]);
+  }),
+);
+
+rowTest("on a console the row says nothing of the rank and sends at once", [2, { held: null, visible: false }], (r) =>
+  underRank(r, "xbox", async () => {
+    await r.press("Show");
+    assert.deepEqual(r.site.sent, [{ visible: true }], r.text());
+    assert.doesNotMatch(r.text(), /Mastery Rank/);
+  }),
+);
+
+// The copies were counted, in a read too old to vouch for the rank: the question is about the rank alone.
+rowTest("asked for the rank alone, the row doesn't say that what you keep couldn't be checked: shown again", [2, { minutes: 5 * 60, visible: false }], (r) =>
+  underRank(r, "pc", async () => {
+    await r.press("Show");
+    assert.match(r.text(), OLD_RANK);
+    const { group, tips } = r.asked();
+    assert.match(group ?? "", OLD_RANK, "the question is read out by its reason");
+    assert.deepEqual(tips, { "Show it anyway": "Make it visible to buyers as it is (2 at 25p)", "Keep it hidden": "Nothing is sent: it stays hidden" });
+    await r.press("Show it anyway");
+    assert.deepEqual(r.site.sent, [{ visible: true }]);
+  }),
+);
+
+rowTest("asked for the rank alone, the row doesn't say that what you keep couldn't be checked: raised", [2, { minutes: 5 * 60 }], (r) =>
+  underRank(r, "pc", async () => {
+    await r.press("Type 3");
+    await r.press("Save");
+    assert.deepEqual(r.site.sent, [], "asked first");
+    const { group, tips } = r.asked();
+    assert.match(group ?? "", OLD_RANK);
+    assert.deepEqual(tips, { "List 3 anyway": "Raise it to 3 on warframe.market", "Keep 2": "Nothing is sent: it stays at 2" });
+    await r.press("List 3 anyway");
+    assert.deepEqual(r.site.sent, [{ quantity: 3 }]);
+  }),
+);
+
+rowTest("asked before the first inventory read, the row is still read out by that reason", [2, { held: null, visible: false, fullMode: true }], async (r) => {
+  await r.press("Show");
+  assert.equal(r.asked().group, KEEP_UNCHECKED_WARNING);
+});
+
+// The inventory read passes 3 hours while the row's question about the unread settings stands: the
+// rank refused until then, so the question said nothing of it.
+/** Runs `f` with a clock it can move on by some minutes. */
+async function onClock(f: (later: (minutes: number) => void) => Promise<void>) {
+  const real = Date.now;
+  try {
+    await f((minutes) => (Date.now = () => real() + minutes * 60_000));
+  } finally {
+    Date.now = real;
+  }
+}
+const ALMOST_OLD = { whole: false, minutes: 2 * 60 + 58 };
+
+for (const [what, visible, ask, answer, sent] of [
+  ["shown again", false, ["Show"], "Show it anyway", { visible: true }],
+  ["raised", true, ["Type 3", "Save"], "Save 3 at 25p anyway", { quantity: 3 }],
+] as const)
+  rowTest(`the read passes 3 hours with the question open, ${what}: the answer sends nothing and the rank is said, the next one sends`, [2, { ...ALMOST_OLD, visible }], (r) =>
+    underRank(r, "pc", () =>
+      onClock(async (later) => {
+        for (const b of ask) await r.press(b);
+        assert.match(r.text(), /couldn't read your saved settings/);
+        assert.doesNotMatch(r.text(), /Mastery Rank/, "the read still counts");
+        later(5);
+        await r.press(answer);
+        assert.deepEqual(r.site.sent, [], "nothing goes before the rank was on screen");
+        assert.match(r.text(), OLD_RANK);
+        assert.match(r.text(), /couldn't read your saved settings/);
+        await r.press(answer);
+        assert.deepEqual(r.site.sent, [sent]);
+        assert.match(r.text(), visible ? /done: Saved/ : /done: Shown/);
+      }),
+    ),
+  );
+
+rowTest("the read passes 3 hours while the listing is read again after the answer: asked again too", [2, { ...ALMOST_OLD, visible: false }], (r) =>
+  underRank(r, "pc", () =>
+    onClock(async (later) => {
+      r.site.update = "never came";
+      await r.press("Type 30p");
+      await r.press("Save");
+      await r.press("Save 30p anyway");
+      r.site.update = "taken";
+      await r.press("Show");
+      r.site.onRead = () => later(5);
+      await r.press("Show it anyway");
+      assert.deepEqual(r.site.sent, [{ platinum: 30 }]);
+      assert.match(r.text(), OLD_RANK);
+      await r.press("Show it anyway");
+      assert.deepEqual(r.site.sent, [{ platinum: 30 }, { visible: true }]);
+    }),
+  ),
+);
+
+rowTest("the read passes 3 hours with a new price's question open: no rank is asked about, and the answer sends", [2, ALMOST_OLD], (r) =>
+  underRank(r, "pc", () =>
+    onClock(async (later) => {
+      await r.press("Type 30p");
+      await r.press("Save");
+      later(5);
+      await r.press("Save 30p anyway");
+      assert.deepEqual(r.site.sent, [{ platinum: 30 }]);
+    }),
+  ),
+);
