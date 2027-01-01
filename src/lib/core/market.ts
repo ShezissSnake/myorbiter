@@ -754,11 +754,18 @@ export const isSculpture = (it: Pick<MarketItem, "name" | "tags">) => !!it.tags?
 const variantUnknown = (it: Pick<MarketItem, "name" | "subtypes">, s: Pick<Sale, "subtype">) => !s.subtype && (it.subtypes?.length ?? 0) > 1 && !isVeiledRiven(it.name);
 
 /**
- * The variant a sale's daily price is looked up by, null when none was logged. A veiled riven's
- * (its challenge unrevealed or revealed) never counts: a trade in the game log doesn't say which it
- * was, and the price file has one figure for the two, the cheaper one's.
+ * The variant a daily price is shown by, beside a sale (Sales) and beside a listing (Orders,
+ * farTooLow.ts › usualPrice). A veiled riven's (its challenge unrevealed or revealed) never counts:
+ * the price file has one figure for the two, the cheaper one's. Repricing and the floors don't read
+ * it: they go by referencePrice with the listing's own variant.
  */
-const soldVariant = (it: Pick<MarketItem, "name">, s: Pick<Sale, "subtype">): string | null => (isVeiledRiven(it.name) ? null : (s.subtype ?? null));
+export const pricedVariant = (it: Pick<MarketItem, "name">, subtype: string | null): string | null => (isVeiledRiven(it.name) ? null : subtype);
+
+/**
+ * The variant a sale's daily price is looked up by (pricedVariant), null when none was logged: a
+ * trade in the game log doesn't say which it was.
+ */
+const soldVariant = (it: Pick<MarketItem, "name">, s: Pick<Sale, "subtype">): string | null => pricedVariant(it, s.subtype ?? null);
 
 /** Each name's maximum rank in the catalog (several entries of one name: the highest, the one that trades). */
 const catalogRanks = new WeakMap<Model["catalogByUnique"], Map<string, number>>();
@@ -834,11 +841,16 @@ export function saleMarket(m: SalePrices, idx: MarketIndex, s: SoldCopy): number
   return doubtfulMedian(soldItem(m, idx, s), s) ? null : s.median;
 }
 
-/** Why a sale has no median beside it (saleMarket gave none). */
-export function noMedianWhy(m: SalePrices, idx: MarketIndex, s: SoldCopy): string {
+/**
+ * Why a sale has no median beside it (saleMarket gave none). A sale logged from a trade in the
+ * game's log, or matched to one (`trade`), has no variant from it, also when the trade closed a
+ * listing that names one: the log doesn't say which was traded, and the listing's isn't taken for
+ * it, while Sold on that listing logs the listing's (marketStore › saleOf).
+ */
+export function noMedianWhy(m: SalePrices, idx: MarketIndex, s: SoldCopy & Pick<Sale, "trade">): string {
   const it = soldItem(m, idx, s);
   if (it.tags?.includes("relic") && !s.subtype) return "Its refinement wasn't logged, so there's no price to compare with.";
-  if (variantUnknown(it, s)) return `It comes in variants (${it.subtypes!.join(", ")}), and which one sold wasn't logged, so there's no price to compare with.`;
+  if (variantUnknown(it, s)) return `It comes in variants (${it.subtypes!.join(", ")}), and ${s.trade != null ? "the game's log doesn't say which one was traded" : "which one sold wasn't logged"}, so there's no price to compare with.`;
   if ((s.rank ?? 0) > 0 && it.maxRank != null && s.rank! < it.maxRank) return `Rank ${s.rank} of ${it.maxRank}: only unranked and maxed copies have a daily price.`;
   if (isSculpture(it) && s.stars) return "The daily price is for an empty one, and this one had stars in.";
   if (isSculpture(it) && s.stars == null) return "The daily price is for an empty one, and whether this one had stars in it wasn't logged.";
