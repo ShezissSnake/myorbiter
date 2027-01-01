@@ -59,8 +59,8 @@ function line(where: "home" | "watching", rows: InventoryRow[] = [], opts: { con
   let body = "";
   const props = { model: modelOf(rows, opts.foundry ?? null, undefined, live, opts.unread ? null : undefined), live, mission: null, settings, go: () => {}, shortListings: [], liveAt: NOW, console: opts.console ?? false };
   effectRoot(() => (body = render(where === "home" ? Home : SideWatch, { props } as never).body))();
-  const html = body.replace(/<!--[\s\S]*?-->/g, "");
-  const hit = [...html.matchAll(/<(?:span|b|button)([^>]*)>\s*(Example Accord|Exampla Neuroptics Blueprint)\s*</g)];
+  // The name alone in its element, with or without the renderer's comment marks (<!---->) beside it.
+  const hit = [...body.matchAll(/<(?:span|b|button)([^>]*)>(?:\s|<!--[^>]*-->)*(Example Accord|Exampla Neuroptics Blueprint)\s*</g)];
   assert.equal(hit.length, 1, `${where}: one reward named`);
   return { name: hit[0][2], gold: /class="[^"]*\b(gold|want)\b/.test(hit[0][1]) };
 }
