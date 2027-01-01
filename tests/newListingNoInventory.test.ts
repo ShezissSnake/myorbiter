@@ -70,7 +70,14 @@ Object.defineProperty(HTMLElement.prototype, "dataset", {
 });
 Object.assign(HTMLElement.prototype, { animate: () => ({ cancel() {}, currentTime: 0, onfinish: null }) });
 Object.assign(document, { documentElement: new HTMLElement("html") });
-Object.assign(globalThis, { HTMLMediaElement: class {} });
+Object.assign(globalThis, { HTMLMediaElement: class {}, MutationObserver: class { observe() {} disconnect() {} } });
+// And what its Rank and Variant lists use: a select's options, and the one picked.
+const picked = new WeakMap<object, unknown>();
+Object.defineProperties(HTMLElement.prototype, {
+  options: { get(this: Element) { return this.findAll((e) => e.localName === "option"); } },
+  selected: { set(this: Element, on: boolean) { if (on) picked.set(this.parentNode!, this); } },
+  querySelector: { value(this: Element, q: string) { return q === ":checked" ? (picked.get(this) ?? null) : null; } },
+});
 const { default: NewListing, mount, unmount } = (await import(HARNESS)) as { default: unknown; mount: (c: unknown, o: unknown) => object; unmount: (c: object) => void };
 const { defaultAdvice, defaultMarketSettings, emptyBundle, loadSettings, market } = await import("../src/lib/backend");
 const { mkt } = await import("../src/lib/marketStore.svelte");
@@ -80,10 +87,13 @@ const { guardListing } = await import("../src/lib/core/listGuard");
 // The saved settings read once, as at a start: without that the form asks first for its own reason.
 await loadSettings();
 
-// Without ranks: the form's rank list needs more of a browser than the stand-in DOM has.
 const item = (id: string, name: string): MarketItem => ({ id, slug: `example_${id}`, gameRef: `/Example/Misc/${id}`, name, maxRank: null, subtypes: null, tags: ["misc"] });
 const ALPHA = item("alpha", "Example Alpha");
 const BRAVO = item("bravo", "Example Bravo");
+/** One sold by variant and one by rank. */
+const RELIC: MarketItem = { ...item("relic", "Sample E1 Relic"), subtypes: ["intact", "exceptional", "flawless", "radiant"], tags: ["relic"] };
+const MOD: MarketItem = { ...item("mod", "Sample Mod"), maxRank: 5, tags: ["mod"] };
+const ITEMS = [ALPHA, BRAVO, RELIC, MOD];
 const catalog = [ALPHA, BRAVO].map((it) => ({ uniqueName: it.gameRef, name: it.name, category: "Misc" }));
 const weapon = { uniqueName: "/Example/Weapon", name: "Example Rifle", category: "Primary", masterable: true };
 const held = (item_id: string, name: string, category: string, quantity: number, mastered = false) => ({ item_id, name, category, quantity, mastered, image_name: null, rank: null, max_rank: null });
@@ -104,10 +114,10 @@ const READ: State = {
 };
 
 /** The search and the form over a stand-in warframe.market, in `state`. */
-async function open(state: State, { console = false } = {}) {
+async function open(state: State, { console = false, listed = [] as unknown[] } = {}) {
   const writes: string[] = [];
-  const mine: unknown[] = [];
-  market.items = async () => [ALPHA, BRAVO];
+  const mine: unknown[] = [...listed];
+  market.items = async () => ITEMS;
   market.myOrders = (async () => [...mine]) as never;
   market.book = (async () => []) as never;
   market.create = (async (c: { itemId: string; platinum: number; quantity: number; rank: number | null; subtype: string | null }) => {
@@ -120,7 +130,7 @@ async function open(state: State, { console = false } = {}) {
   const model = buildModel(state.bundle as never);
   nextStep.without = state.without;
   mkt.account = { linked: true, backing: "keyring", profile: { id: "me", ingameName: "ExamplePlayer", platform: "pc", crossplay: true }, error: null } as never;
-  Object.assign(mkt, { items: [ALPHA, BRAVO], orders: [], books: {}, rules: settings, model, fullMode: state.fullMode, error: null, draft: null, draftError: null, draftDone: null });
+  Object.assign(mkt, { items: ITEMS, orders: [], books: {}, rules: settings, model, fullMode: state.fullMode, error: null, draft: null, draftError: null, draftDone: null });
   await mkt.refresh(settings);
   const target = document.body.appendChild(document.createElement("div")) as unknown as Element;
   const app = mount(NewListing, { target, props: { model, settings, advice: defaultAdvice(), console } });
@@ -149,6 +159,14 @@ async function open(state: State, { console = false } = {}) {
       input.dispatchEvent({ type: "input" });
       await drawn();
       return picks().map((b) => b.textContent.replace(/\s+/g, " ").trim());
+    },
+    /** Picks `label` in the form's Rank or Variant list, as the player does. */
+    async choose(label: string) {
+      const option = target.findAll((e) => e.localName === "option" && e.textContent.trim() === label)[0];
+      assert.ok(option, `the form offers ${label}`);
+      (option as unknown as { selected: boolean }).selected = true;
+      option.parentNode!.dispatchEvent({ type: "change" });
+      return drawn();
     },
     send: () => target.findAll((e) => e.localName === "button" && /^Sell \d/.test(e.textContent.trim()))[0],
     close() {
@@ -202,6 +220,71 @@ test("Full mode before its first read: New listing finds it too, and the form wa
     p.picks()[0].click();
     assert.match(await p.until("the form", () => !!p.send()), /hasn't read your inventory yet, so it can't check what you keep/);
     assert.deepEqual(p.writes, []);
+  } finally {
+    p.close();
+  }
+});
+
+/** What the form says of a count, made up when none was read. */
+const COUNTED = /You can spare|the \d+ you can spare|You hold|keeps back/;
+
+for (const state of [...NEVER, BEFORE_FIRST, { ...NEVER[1], name: "a console", without: "console" } as State])
+  for (const [it, label, key] of [[RELIC, "radiant", { rank: null, subtype: "radiant" }], [MOD, "5 (max)", { rank: 5, subtype: null }]] as const)
+    test(`${state.name}: another ${it.maxRank == null ? "variant" : "rank"} picked in the form is no more counted than the first`, async () => {
+      const p = await open(state, { console: state.without === "console" });
+      try {
+        await p.type(it.name);
+        p.picks()[0].click();
+        await p.until("the form", () => !!p.send());
+        assert.equal(mkt.draft?.quantity, 1);
+        const form = await p.choose(label);
+        assert.deepEqual({ rank: mkt.draft?.rank, subtype: mkt.draft?.subtype }, key);
+        assert.equal(mkt.draft?.quantity, 1, "not the 0 of none held");
+        assert.equal(mkt.draft?.available, null, "still not known");
+        assert.doesNotMatch(form, COUNTED);
+
+        Object.assign(mkt.draft!, { quantity: 2, platinum: 20 });
+        assert.doesNotMatch(await p.drawn(), COUNTED, "nor for the quantity typed");
+        assert.deepEqual(p.writes, [], "nothing is sent before the press");
+        p.send().click();
+        await p.until("the listing", () => !!mkt.draftDone);
+        assert.deepEqual(p.writes, [`create ${it.id} 2x20`]);
+      } finally {
+        p.close();
+      }
+    });
+
+test("a variant picked that is listed already: the form still takes copies to add, and doesn't say all to spare is listed", async () => {
+  const p = await open(NEVER[0], { listed: [{ id: "up", type: "sell", visible: true, updatedAt: null, itemId: RELIC.id, platinum: 15, quantity: 3, rank: null, subtype: "radiant" }] });
+  try {
+    await p.type(RELIC.name);
+    p.picks()[0].click();
+    await p.until("the form", () => !!p.send());
+    const form = await p.choose("radiant");
+    assert.equal(mkt.draft?.quantity, 1);
+    assert.match(form, /\bAdd\b/);
+    assert.doesNotMatch(form, /is listed already/);
+    assert.doesNotMatch(form, COUNTED);
+  } finally {
+    p.close();
+  }
+});
+
+test("the first inventory read lands with the form open: another variant picked is counted from it", async () => {
+  const p = await open(BEFORE_FIRST);
+  try {
+    await p.type(RELIC.name);
+    p.picks()[0].click();
+    await p.until("the form", () => !!p.send());
+    const now = Math.floor(Date.now() / 1000);
+    const late = buildModel({ ...emptyBundle(), observed_at: now, inventory: [held(`${RELIC.gameRef}Platinum`, RELIC.name, "relic", 4)], catalog } as never);
+    mkt.model = late;
+    const spare = (subtype: string) => mkt.spareNow(late, RELIC, null, subtype)?.spare;
+    assert.ok(spare("radiant")! > 0, "some to spare by the read");
+    await p.choose("radiant");
+    assert.equal(mkt.draft?.available, spare("radiant"), "what the read holds, not the none of the form's opening");
+    await p.choose("flawless");
+    assert.equal(mkt.draft?.available, 0, "none held by the read");
   } finally {
     p.close();
   }
