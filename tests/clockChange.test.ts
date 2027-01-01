@@ -577,6 +577,34 @@ test("a new riven among more than 500 is told of alone, and one whose price went
   assert.deepEqual(told, [600, 1, 1]);
 });
 
+// A search gives its 60 cheapest: a cheaper riven listed pushes the last one out, still listed.
+test("a riven pushed out of its search's 60 cheapest and back isn't told again", async () => {
+  for (const watch of [8, 9, 12]) {
+    let cheaper: ReturnType<typeof page> = [];
+    const { scan, told } = rivenScans({ watch, search: async (w) => (w === "w0" ? [...cheaper, ...page(w)].slice(0, 60) : page(w)) });
+    await scan();
+    cheaper = [{ id: "cheaper", price: 40, name: "Test-name", seller: "ExamplePlayer" }];
+    await scan();
+    cheaper = []; // sold: the one pushed out is 60th again
+    await scan();
+    assert.deepEqual(told, [watch * 60, 1], `${watch} alerts`);
+  }
+});
+
+test("a riven listed for long and then pushed out isn't forgotten before those gone earlier", async () => {
+  let round = 0;
+  let cheaper: ReturnType<typeof page> = [];
+  const { scan, told } = rivenScans({ watch: 9, search: async (w) => (w === "w0" ? [...cheaper, ...page(w)].slice(0, 60) : w === "w1" ? page(`${w}-${round}`) : page(w)) });
+  await scan();
+  for (round = 1; round <= 10; round++) await scan(); // 600 others come and go meanwhile
+  round = 10;
+  cheaper = [{ id: "cheaper", price: 40, name: "Test-name", seller: "ExamplePlayer" }];
+  await scan();
+  cheaper = [];
+  await scan();
+  assert.deepEqual(told, [540, ...Array<number>(10).fill(60), 1]);
+});
+
 test("a search that fails for a while doesn't bring its rivens back as news", async () => {
   let down = false;
   let extra: ReturnType<typeof page> = [];
@@ -596,21 +624,21 @@ test("a search that fails for a while doesn't bring its rivens back as news", as
   assert.deepEqual(told, [600, 1]);
 });
 
-test("rivens no longer listed leave the memory past 500, newest kept, and it never grows without end", async () => {
+test("rivens no longer listed leave the memory past 500 besides those listed, newest kept, and it never grows without end", async () => {
   let round = 0;
   const gone = Array.from({ length: 480 }, (_, i) => `gone-${i}`);
   const { scan, settings } = rivenScans({ watch: 1, notified: gone, search: async (w) => page(`${w}-${round}`) });
   await scan();
   const kept = settings.game.rivensNotified;
-  assert.equal(kept.length, 500);
-  assert.deepEqual(kept.slice(60), gone.slice(0, 440));
+  assert.equal(kept.length, 540);
+  assert.deepEqual(kept.slice(60), gone);
   for (round = 1; round < 30; round++) await scan();
-  assert.equal(settings.game.rivensNotified.length, 500);
+  assert.equal(settings.game.rivensNotified.length, 560);
   // One alert that fails every time (its weapon gone from warframe.market, say).
   const failing = rivenScans({ watch: 2, search: async (w) => {
     if (w === "w1") throw new Error("404");
     return page(`${w}-${round}`);
   } });
   for (round = 0; round < 120; round++) await failing.scan();
-  assert.ok(failing.settings.game.rivensNotified.length <= 5_000, `${failing.settings.game.rivensNotified.length}`);
+  assert.ok(failing.settings.game.rivensNotified.length <= 5_060, `${failing.settings.game.rivensNotified.length}`);
 });
