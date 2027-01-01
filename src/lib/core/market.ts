@@ -896,14 +896,10 @@ export function noMedianWhy(m: SalePrices, idx: MarketIndex, s: SoldCopy & Pick<
 export const UNDER_MEDIAN = 0.8;
 
 /**
- * What `sales` made as a share of their medians (`medianOf`; null when none has one), how many went
- * for under UNDER_MEDIAN of theirs, and how many have no median and are left out of both. One
- * trade's records of the same item, rank and refinement are one sale (oneSaleKey), judged whole, by
- * its copies that have a median.
+ * What each sale in `sales` made and its median's worth (`medianOf`), by the copies that have one.
+ * One trade's records of the same item, rank and refinement are one sale (oneSaleKey).
  */
-export function monthVsMedian(sales: readonly Sale[], medianOf: (s: Sale) => number | null): { share: number | null; under: number; without: number } {
-  let got = 0;
-  let ref = 0;
+function wholeSales(sales: readonly Sale[], medianOf: (s: Sale) => number | null): Map<string | Sale, { got: number; ref: number }> {
   const whole = new Map<string | Sale, { got: number; ref: number }>();
   for (const s of sales) {
     const key = oneSaleKey(s) ?? s;
@@ -913,10 +909,34 @@ export function monthVsMedian(sales: readonly Sale[], medianOf: (s: Sale) => num
     if (!median) continue;
     one.got += s.platinum * s.quantity;
     one.ref += median * s.quantity;
-    got += s.platinum * s.quantity;
-    ref += median * s.quantity;
   }
-  const each = [...whole.values()];
+  return whole;
+}
+
+/**
+ * Which records of `sales` the log marks under: for under UNDER_MEDIAN of their median, their whole
+ * sale too (wholeSales), so no row is marked where monthVsMedian counts no sale.
+ */
+export function underDaily(sales: readonly Sale[], medianOf: (s: Sale) => number | null): (s: Sale) => boolean {
+  const whole = wholeSales(sales, medianOf);
+  return (s) => {
+    const median = medianOf(s);
+    if (!median || s.platinum / median >= UNDER_MEDIAN) return false;
+    const key = oneSaleKey(s);
+    const one = key == null ? null : whole.get(key);
+    return !one || one.got / one.ref < UNDER_MEDIAN;
+  };
+}
+
+/**
+ * What `sales` made as a share of their medians (`medianOf`; null when none has one), how many went
+ * for under UNDER_MEDIAN of theirs, and how many have no median and are left out of both. A sale
+ * is judged whole (wholeSales), by its copies that have a median.
+ */
+export function monthVsMedian(sales: readonly Sale[], medianOf: (s: Sale) => number | null): { share: number | null; under: number; without: number } {
+  const each = [...wholeSales(sales, medianOf).values()];
+  const got = each.reduce((n, x) => n + x.got, 0);
+  const ref = each.reduce((n, x) => n + x.ref, 0);
   return { share: ref ? got / ref : null, under: each.filter((x) => x.ref && x.got / x.ref < UNDER_MEDIAN).length, without: each.filter((x) => !x.ref).length };
 }
 

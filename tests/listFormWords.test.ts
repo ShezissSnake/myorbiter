@@ -35,6 +35,8 @@ Object.defineProperty(HTMLElement.prototype, "dataset", {
 });
 Object.assign(HTMLElement.prototype, { animate: () => ({ cancel() {}, currentTime: 0, onfinish: null }) });
 Object.assign(document, { documentElement: new HTMLElement("html") });
+// What Svelte asks of a box that listens for the wheel: whether it is a media element.
+Object.assign(globalThis, { HTMLMediaElement: class {} });
 const { default: Wrapper, mount, unmount } = (await import(HARNESS)) as { default: unknown; mount: (c: unknown, o: unknown) => object; unmount: (c: object) => void };
 const { h, mkt, order, seller, settings, T0 } = await import("./support/pass");
 const { loadSettings, market } = await import("../src/lib/backend");

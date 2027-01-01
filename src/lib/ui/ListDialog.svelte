@@ -305,11 +305,11 @@
               <div class="static"><span class="register">Listed</span><strong>{existing.quantity}</strong></div>
             {:else}
               <label><span class="register">{merging ? "Add" : "Quantity"}</span>
-                <input type="number" min={merging ? 0 : 1} max={MAX_QTY} step="1" bind:value={d.quantity} onkeydown={enter} title={merging ? "How many more copies to add to your listing (0 changes only its price)" : "How many copies to list: a whole number"} />
+                <input type="number" min={merging ? 0 : 1} max={MAX_QTY} step="1" bind:value={d.quantity} onkeydown={enter} onwheel={(e) => e.currentTarget.blur()} title={merging ? "How many more copies to add to your listing (0 changes only its price)" : "How many copies to list: a whole number"} />
               </label>
             {/if}
             <label><span class="register">Price each</span>
-              <span class="pricebox"><input class="price" type="number" min="1" max={MAX_PLAT} step="1" title="Platinum for each copy: a whole number" bind:value={d.platinum} bind:this={priceInput} onkeydown={enter} placeholder={d.priced || bookFailed ? "your price" : "…"} /><GameIcon name="platinum" size={14} /></span>
+              <span class="pricebox"><input class="price" type="number" min="1" max={MAX_PLAT} step="1" title="Platinum for each copy: a whole number" bind:value={d.platinum} bind:this={priceInput} onkeydown={enter} onwheel={(e) => e.currentTarget.blur()} placeholder={d.priced || bookFailed ? "your price" : "…"} /><GameIcon name="platinum" size={14} /></span>
             </label>
           </div>
 
@@ -378,7 +378,7 @@
 
 <style>
   .scrim { position: fixed; inset: 0; z-index: 50; background: rgb(6 7 9 / 72%); display: grid; place-items: center; padding: 1rem; }
-  .dialog { clip-path: var(--cut); width: min(34rem, 100%); background: var(--plate); border: 1px solid var(--rule-bright); padding: 1.3rem 1.5rem 1.1rem; display: grid; gap: .9rem; box-shadow: 0 1.5rem 4rem rgb(0 0 0 / 50%); }
+  .dialog { clip-path: var(--cut); width: min(34rem, 100%); max-height: calc(100vh - 2rem); overflow: auto; background: var(--plate); border: 1px solid var(--rule-bright); padding: 1.3rem 1.5rem 1.1rem; display: grid; gap: .9rem; box-shadow: 0 1.5rem 4rem rgb(0 0 0 / 50%); }
   .head { display: flex; align-items: center; justify-content: space-between; gap: 1rem; color: var(--gold); }
   .fields { display: flex; flex-wrap: wrap; gap: .8rem; }
   .fields label { display: grid; gap: .3rem; }

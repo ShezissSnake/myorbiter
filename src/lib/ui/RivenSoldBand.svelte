@@ -2,8 +2,9 @@
   // Rivens sold in a trade in game whose auction is still up on warframe.market and that MyOrbiter
   // didn't close (core/rivenSold.ts): named with their auction, one click to close it, or put
   // away. Shown on Orders and Rivens while the auction is open in the last read of your auctions;
-  // once it is closed, wherever, or put away, it isn't shown again. When several fitted and one is
-  // gone, the sale counts as settled: the others aren't offered for closing, and it says why.
+  // once it is closed, wherever, or put away, it isn't shown again. When several fitted and as
+  // many are gone as rivens of that name were sold, the sale counts as settled: the others aren't
+  // offered for closing, and it says why.
   import { logLine } from "../backend";
   import { rivens } from "../rivenStore.svelte";
   import { rankInDoubt, rivenSoldShown, setRivenSold, stillToClose, type RivenSold } from "../core/rivenSold";

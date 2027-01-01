@@ -11,7 +11,7 @@
   import { defaultAdvice } from "../backend";
   import { proxy } from "../proxy.svelte";
   import { heldFor, overListed, type MyOrder } from "../core/market";
-  import { holdWords, usedOf } from "../core/usedCopy";
+  import { shortWords } from "../core/usedCopy";
   import { mkt } from "../marketStore.svelte";
   import { noInventoryRead } from "../core/listGuard";
   import { nextStep } from "../nextStep.svelte";
@@ -649,7 +649,10 @@
           <ul class="mini">
             {#each shortListings.slice(0, 3) as o (o.id)}
               {@const it = mkt.item(o.itemId)}
-              <li><Thumb file={model.imageOf(it?.name ?? "")} name={it?.name ?? ""} size={22} /><span>{it?.name ?? "?"}</span><span class="amber small" title="Listed more than you can deliver: sold in game, or used">! listed {o.quantity}, {it ? holdWords(usedOf(model, it), heldFor(model, it, o)) : "you hold ?"}</span></li>
+              {#if it}
+                {@const short = shortWords(model, it, heldFor(model, it, o))}
+                <li><Thumb file={model.imageOf(it.name)} name={it.name} size={22} /><span>{it.name}</span><span class="amber small" title="Listed more than you can deliver: {short.why}">! listed {o.quantity}, {short.holds}</span></li>
+              {/if}
             {/each}
             {#if hiddenShort}<li class="dim small" title="Hidden listings for more than you can deliver: nobody can buy them, so they're not in the count above. Fix them on Orders">+{hiddenShort} hidden listing{hiddenShort === 1 ? "" : "s"} for more than you can deliver</li>{/if}
           </ul>

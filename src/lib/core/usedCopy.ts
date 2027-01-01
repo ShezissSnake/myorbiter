@@ -328,5 +328,17 @@ export function unreadLine(m: Model, item: Pick<MarketItem, "gameRef" | "name" |
 /** "you hold 2", for a listing that can offer `free` of them; of used copies, that they were. */
 export const holdWords = (u: UsedHeld | null, free: number | null) => (u?.used ? `you hold ${u.least ? `${partHeld(u.least)}, and ` : ""}${u.held}${ofSet(u)} but ${u.held === 1 ? "it was" : `${u.used} ${u.used === 1 ? "was" : "were"}`} used` : `you hold ${free ?? "?"}`);
 
+/**
+ * What Home's list and the notification say of a listing for more than can be delivered, `free` of
+ * them: what you hold, and what may have become of the rest. A set of gear traded whole with a part
+ * of it gone, and none of what is left used, doesn't look sold: that part is named, as on Orders'
+ * row (missingPart).
+ */
+export function shortWords(m: Model, item: AnItem, free: number | null): { holds: string; why: string } {
+  const used = usedOf(m, item);
+  const missing = used?.used ? null : missingPart(m, item);
+  return missing ? { holds: `you hold no ${missing}`, why: "the set can't be handed over without it" } : { holds: holdWords(used, free), why: "sold in game, or used" };
+}
+
 /** After a count in New listing's search: copies used, or not known to be never used. */
 export const usedTag = (u: UsedHeld | null): string => (!u ? "" : u.untold ? " · can't tell if used" : u.used ? ` · ${u.used === u.held ? "" : `${u.used} `}used` : "");

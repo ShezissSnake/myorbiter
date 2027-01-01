@@ -194,6 +194,8 @@ export interface RivenSold {
   /** The trade's time (unix ms). */
   at: number;
   partner: string;
+  /** How many rivens of that name the trade gave, when more than one: this entry stands for them all. */
+  given?: number;
   /** The open auctions that fitted it when the trade was decided: one to close by a click, or several (told only). */
   auctions: string[];
   state: RivenSoldState;
@@ -206,6 +208,12 @@ export const RIVEN_SOLD_MAX = 100;
 
 /** Whether this riven of this trade has been decided already (kept across restarts). */
 export const rivenDecided = (list: RivenSold[], trade: string, riven: TradeItem) => list.some((r) => r.trade === trade && r.riven === riven.name);
+
+/** RivenSold's `given` for a riven given in a trade: the rivens of its name there, left out for one. */
+export function givenAlike(trade: Pick<Trade, "offered">, riven: Pick<TradeItem, "name">): { given?: number } {
+  const given = trade.offered.filter((x) => x.riven && x.name === riven.name).reduce((n, x) => n + x.count, 0);
+  return given > 1 ? { given } : {};
+}
 
 /** The list with `r` first, the oldest going past RIVEN_SOLD_MAX except those of `session` (the game session's key prefix). */
 export function keepRivenSold(list: RivenSold[], r: RivenSold, session: string | null): RivenSold[] {
@@ -224,19 +232,32 @@ export function setRivenSold(list: RivenSold[], r: Pick<RivenSold, "trade" | "ri
  * The riven sales to show the player now: told or failed (a close found unfinished at load is
  * loaded as failed, rivenSoldOf), whose auction is still open in `open` (the last read of the player's auctions). Once the auction
  * is closed, wherever that was done, or the player has put it away, it isn't shown again.
- * `gone`: how many of the auctions that fitted it aren't open any more. With several, one gone is
- * taken for the riven sold's: which riven it was for isn't known, so the ones still up may be for
- * rivens the player kept, and none of them is offered for closing.
+ * `gone`: how many of the auctions that fitted it aren't open any more, once as many are gone as
+ * rivens of that name were sold (soldAlike), and 0 until then: an auction still up is for one of
+ * them. With several, those gone are taken for the rivens sold: which riven each was for isn't
+ * known, so the ones still up may be for rivens the player kept, and none of them is offered for
+ * closing.
  */
 export function rivenSoldShown(list: RivenSold[], open: MyAuction[]): { sold: RivenSold; auctions: MyAuction[]; gone: number }[] {
   const out: { sold: RivenSold; auctions: MyAuction[]; gone: number }[] = [];
   for (const sold of list) {
     if (sold.state !== "told" && sold.state !== "failed") continue;
     const auctions = open.filter((a) => !a.closed && sold.auctions.includes(a.id));
-    if (auctions.length) out.push({ sold, auctions, gone: sold.auctions.length - auctions.length });
+    const gone = sold.auctions.length - auctions.length;
+    if (auctions.length) out.push({ sold, auctions, gone: gone < soldAlike(list, sold) ? 0 : gone });
   }
   return out;
 }
+
+/**
+ * How many rivens sold the auctions that fit `sold` were up for: those its trade gave, and those of
+ * every other sale of that name whose auctions are all among these. One the player put away
+ * ("Keep it up") says its auction stays, so it doesn't count.
+ */
+const soldAlike = (list: RivenSold[], sold: RivenSold): number =>
+  list
+    .filter((r) => r === sold || (r.riven === sold.riven && r.state !== "kept" && r.auctions.length > 0 && r.auctions.every((a) => sold.auctions.includes(a))))
+    .reduce((n, r) => n + (r.given ?? 1), 0);
 
 /**
  * Whether a fresh read still has the auction to close as it was decided: open, the same id, and
@@ -281,7 +302,8 @@ export function rivenSoldOf(raw: unknown): RivenSold[] {
     const rank = typeof x.rank === "number" && Number.isFinite(x.rank) ? x.rank : null;
     const closing = x.state === "closing";
     const why = closing ? "MyOrbiter was closed while it was closing the auction" : typeof x.why === "string" ? x.why.slice(0, 300) : undefined;
-    out.push({ trade: x.trade, riven: x.riven, rank, at: x.at, partner: typeof x.partner === "string" ? x.partner : "", auctions, state: closing ? "failed" : (x.state as RivenSoldState), ...(why ? { why } : {}) });
+    const given = Number.isInteger(x.given) && x.given! > 1 ? { given: x.given } : {};
+    out.push({ trade: x.trade, riven: x.riven, rank, at: x.at, partner: typeof x.partner === "string" ? x.partner : "", ...given, auctions, state: closing ? "failed" : (x.state as RivenSoldState), ...(why ? { why } : {}) });
     if (out.length >= RIVEN_SOLD_MAX * 3) break;
   }
   return out;
