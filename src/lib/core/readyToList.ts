@@ -15,7 +15,7 @@ import type { WorthItem, WorthKind } from "./worthSelling";
 /** One line of Ready to list: copies of an item and their platinum (no more than a month sells). */
 export interface ReadyRow {
   name: string;
-  /** Arcanes: maxed and unranked copies are separate lines; null where the rank doesn't matter. */
+  /** Arcanes: maxed and unranked copies are separate lines; null where a listing at any rank comes off it. */
   rank?: number | null;
   quantity: number;
   /** Platinum each, when known. */
@@ -194,13 +194,13 @@ export function readyToList({ model, worth, targets, spares, minimums, advice, i
   const going = targets.filter((t) => !t.hold && !t.noNew && !never.has(t.name));
   const ticked = worth.filter((x) => listsWorthKind(spares, x.kind));
   const own = asSellSparesLists(ticked, going, model, advice.minPlat);
-  // An arcane's lines carry their rank where it has a maxed one, so a listing of its unranked copies
-  // never comes off that. With no maxed line, a listing at any rank comes off the unranked one.
-  const maxedLine = new Set(own.filter((x) => x.kind === "arcane" && x.rank).map((x) => x.name));
+  // An arcane's maxed line carries its rank, so a listing of other copies never comes off it. It comes
+  // before the unranked line, which takes what is left at any rank: maxed copies listed beyond the
+  // spare ones too, as the copies kept are then listed.
   // Worth a trade: "Not worth a trade under Np" (Prime parts), judged on one trade of up to six copies.
   const candidates: ReadyLine[] = [
     ...own
-      .map((x) => ({ kind: x.kind as BulkKind, min: minimumFor(minimums, WORTH_CAT[x.kind]), own: minimums.minByCategory?.[WORTH_CAT[x.kind]] != null, name: x.name, rank: x.kind === "arcane" && maxedLine.has(x.name) ? x.rank : null, quantity: x.copies, each: x.each as number | null, plat: x.plat })),
+      .map((x) => ({ kind: x.kind as BulkKind, min: minimumFor(minimums, WORTH_CAT[x.kind]), own: minimums.minByCategory?.[WORTH_CAT[x.kind]] != null, name: x.name, rank: x.kind === "arcane" && x.rank ? x.rank : null, quantity: x.copies, each: x.each as number | null, plat: x.plat })),
     ...going
       .filter((t) => !(t.kind in WORTH_CAT))
       .map((t) => ({ ...t, each: t.each !== undefined ? t.each : valueOf(t.kind, t.name) }))

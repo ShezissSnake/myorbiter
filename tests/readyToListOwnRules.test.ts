@@ -7,7 +7,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { buildModel } from "../src/lib/core/model";
 import { bulkPlan, sellTargets } from "../src/lib/core/bulk";
-import { indexItems, type BookOrder, type MarketIndex, type MarketItem, type Me } from "../src/lib/core/market";
+import { indexItems, type BookOrder, type MarketIndex, type MarketItem, type Me, type MyOrder } from "../src/lib/core/market";
 import { readyToList, type ListedCopies } from "../src/lib/core/readyToList";
 import { defaultSparesRules, SELL_AS, type SparesRules } from "../src/lib/core/sparesRules";
 import { arcanesWorthSelling, arcaneSpares, worthSelling, worthTotal } from "../src/lib/core/worthSelling";
@@ -221,10 +221,10 @@ const seller = (platinum: number, rank: number | null): BookOrder => ({
   id: `s${platinum}-${rank}`, type: "sell", platinum, quantity: 1, rank, subtype: null, visible: true,
   user: { id: "u1", ingameName: "ExamplePlayer", status: "ingame", platform: "pc", crossplay: true },
 });
-/** What the plan puts up new, with a seller in game asking `asks` for every item at every rank: name, rank, copies, price. */
-const planned = (c: Card, m: typeof model, minPrice: number, asks: number) => {
+/** What the plan puts up new beside `orders`, with a seller in game asking `asks` for every item at every rank: name, rank, copies, price. */
+const planned = (c: Card, m: typeof model, minPrice: number, asks: number, orders: MyOrder[] = []) => {
   const books = Object.fromEntries([...index.byId.values()].map((it) => [it.slug, (it.maxRank == null ? [null] : [0, it.maxRank]).map((rank) => seller(asks, rank))]));
-  return bulkPlan({ model: m, index, orders: [], me, books, minPrice, minShare: 0, floors: {}, paused: {}, advice }, c.spares, c.targets)
+  return bulkPlan({ model: m, index, orders, me, books, minPrice, minShare: 0, floors: {}, paused: {}, advice }, c.spares, c.targets)
     .flatMap((a) => (a.type === "create" ? [[a.item.name, a.rank, a.quantity, a.platinum]] : []));
 };
 
@@ -245,15 +245,36 @@ test("a listing of an arcane's copies comes off the line of its own rank: unrank
   assert.deepEqual(lines(card(undefined, { listings: at(0, 7) }), "Arcane Rare"), [MAXED]);
   // A listing with no rank given is of unranked copies, as the plan reads it.
   assert.deepEqual(lines(card(any, { listings: at(null, 3) }), "Arcane Rare"), [MAXED, [4, 5, 20]]);
-  // A copy ranked part way is on neither line, and comes off neither where there are both.
-  assert.deepEqual(lines(card(any, { listings: at(3, 1) }), "Arcane Rare"), [MAXED, LOOSE_7]);
-  // Maxed copies listed come off the maxed line, and never off the unranked one.
+  // A copy ranked part way is on neither line: it comes off the unranked one, never the maxed one.
+  assert.deepEqual(lines(card(any, { listings: at(3, 1) }), "Arcane Rare"), [MAXED, [6, 5, 30]]);
+  // Maxed copies listed come off the maxed line first, and off the unranked one only beyond it: the
+  // third is the one kept.
   assert.deepEqual(lines(card(any, { listings: at(5, 1) }), "Arcane Rare"), [[1, 105, 105], LOOSE_7]);
-  assert.deepEqual(lines(card(any, { listings: at(5, 3) }), "Arcane Rare"), [LOOSE_7]);
+  assert.deepEqual(lines(card(any, { listings: at(5, 2) }), "Arcane Rare"), [LOOSE_7]);
+  assert.deepEqual(lines(card(any, { listings: at(5, 3) }), "Arcane Rare"), [[6, 5, 30]]);
   // Both listed, whichever is read first.
   for (const listings of [[...at(0, 3), ...at(5, 1)], [...at(5, 1), ...at(0, 3)]]) assert.deepEqual(lines(card(any, { listings }), "Arcane Rare"), [[1, 105, 105], [4, 5, 20]]);
   // A mod is one line whatever the rank: a listing at any rank comes off it, as before.
   for (const rank of [0, 10, null]) assert.equal(lines(card(undefined, { listings: [{ name: "Dear Mod", rank, quantity: 1 }] }), "Dear Mod")[0][0], 10);
+});
+
+test("more maxed copies of an arcane listed than are spare: the kept one comes off the unranked line", () => {
+  const rare = (quantity: number, rank: number | null = null) => inv("/A/Rare", "Arcane Rare", "arcane", quantity, { rank });
+  const at = (maxed: number, unranked: number, listed: number) => {
+    const m = holding(rare(maxed, 5), rare(unranked));
+    return { m, c: card((r) => (r.arcanes.which = "any"), { model: m, listings: listed ? [{ name: "Arcane Rare", rank: 5, quantity: listed }] : [] }) };
+  };
+  const ready = (maxed: number, unranked: number, listed: number) => lines(at(maxed, unranked, listed).c, "Arcane Rare");
+  // Two maxed, one of them kept, and one unranked.
+  assert.deepEqual(ready(2, 1, 0), [[1, 105, 105], [1, 5, 5]]);
+  assert.deepEqual(ready(2, 1, 1), [[1, 5, 5]]);
+  assert.deepEqual(ready(2, 1, 2), []);
+  assert.deepEqual(ready(2, 7, 2), [[6, 5, 30]]);
+  // With that listing hidden, so left as it is, the plan puts up nothing of the arcane either.
+  const { m, c } = at(2, 1, 2);
+  const hidden: MyOrder = { id: "o1", itemId: "rare", type: "sell", platinum: 105, quantity: 2, rank: 5, subtype: null, visible: false, updatedAt: null };
+  assert.deepEqual(planned(c, m, 5, 105, [hidden]), []);
+  assert.deepEqual(planned(c, m, 5, 105, [{ ...hidden, quantity: 1 }]).map((x) => x.slice(0, 3)), [["Arcane Rare", 0, 1]]);
 });
 
 test("an arcane with no maxed line: a listing of its copies at any rank comes off the unranked line", () => {
