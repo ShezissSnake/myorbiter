@@ -1099,16 +1099,40 @@ class MarketStore {
 
   /**
    * The floor the listing form names ("Under your 12p floor"): the one repricing would hold the
-   * listing at, worked out by planFor itself for your listing it adds to, or for the new one.
-   * Null until the item's order book is read.
+   * listing at, worked out by planFor itself for your listing it adds to, or for the new one, at
+   * the price typed. Never one only a reward's guessed price sets, which no raise is for: where the
+   * plan's floor is that one, the floor that holds without the guess (GuessedPlan.sureFloor). Null
+   * until the item's order book is read.
    */
   formFloor(m: Model, s: MarketSettings, d: Draft): number | null {
-    return this.formPlan(m, s, d)?.floor ?? null;
+    const p = this.formPlan(m, s, d);
+    return p ? (p.sureFloor ?? p.floor) : null;
   }
-  /** What repricing would do with the form's listing: formFloor's, and whether the relic is worth more opened (Plan.crack). */
+  /**
+   * What repricing would do with the form's listing once it is up at the price typed: formFloor's,
+   * whether the relic is worth more opened (Plan.crack), and the floor only a reward's guessed price
+   * would set over it (GuessedPlan.guessFloor). Your listing it adds to is planned at the price typed
+   * too, not at its own: the form sets that price, and a floor resting on a guess holds at one
+   * price and not at another (planOnGuess). With no price in the box, at its own.
+   */
   formPlan(m: Model, s: MarketSettings, d: Draft): GuessedPlan | null {
-    const o: MyOrder = this.existingFor(d) ?? { id: "", itemId: d.itemId, type: "sell", platinum: d.platinum ?? 0, quantity: d.quantity, rank: d.rank, subtype: d.subtype, visible: true, updatedAt: null };
+    const existing = this.existingFor(d);
+    const o: MyOrder = existing ? { ...existing, platinum: d.platinum ?? existing.platinum } : { id: "", itemId: d.itemId, type: "sell", platinum: d.platinum ?? 0, quantity: d.quantity, rank: d.rank, subtype: d.subtype, visible: true, updatedAt: null };
     return this.planFor(m, s, o);
+  }
+  /**
+   * Why a pass on the timer wouldn't send the raise formPlan plans for the price typed, though
+   * Reprice pressed by hand would. The pass has two gates of its own for a listing at or over its
+   * hard floors (reprice): "unplaced", a Prime blueprint the catalog can't place, whose price it
+   * leaves to the player; "band", a change inside the dead band, which the plan itself asks for only
+   * with nobody to follow. Null when the pass sends the raise, or none is planned.
+   */
+  formTimedHold(m: Model, s: MarketSettings, d: Draft): "unplaced" | "band" | null {
+    const p = this.formPlan(m, s, d);
+    const it = this.item(d.itemId);
+    if (!p || !it || d.platinum == null || !p.change || p.target <= d.platinum || d.platinum < p.hard) return null;
+    if (unplacedListing(this.guardContext(m), it)) return "unplaced";
+    return drifted(d.platinum, p.target) ? null : "band";
   }
 
   /**
