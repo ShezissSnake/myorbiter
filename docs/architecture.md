@@ -217,8 +217,10 @@ sale, when it sends nothing and asks what a first click asks, `askSince` in `Ord
 "That sale" sends at once). A Sold whose wait ends in that question is not sent either: it stays in
 `soldWaiting`, as `asked`, until it is answered, put away or its listing is gone (`closeAsk`), so the
 next start tells it. Each listing has its own question (`askSold`), which a Sold on another row leaves
-open. When there is no row to ask under (the platform changed), the Sold is sent, as Try again is.
-As for a Sold still inside its wait,
+open; asked again on the same row, the new one keeps the tie to that record. Esc closes the last one
+opened, only while Orders is on screen with no dialog open (`escAsk`). When the platform changed in
+the wait, the question is drawn once the listing is shown again; Try again, pressed after such a
+change, is sent without asking. As for a Sold still inside its wait,
 a stop that runs no leaving (a crash, a kill, the machine going down) leaves it, and the next start
 tells it, sending nothing: not sent if MyOrbiter closed then, maybe sent if every later save failed,
 which the file can't tell apart (`soldWaitingNotice`). Update and restart makes what waits at the click before the

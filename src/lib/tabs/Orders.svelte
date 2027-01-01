@@ -927,7 +927,8 @@
   // "Sold n" meanwhile.
   /** `asked`: its wait is over, and its question (askSold) has no answer yet. */
   const keepWaiting = (id: string, n: number, quantity: number, at = Date.now(), asked = false) => {
-    const o = mkt.orders.find((x) => x.id === id);
+    // The listing as it was clicked, on its own platform: another may be shown by the end of the wait.
+    const o = mkt.listingsOf(clickedOn.get(id) ?? null).find((x) => x.id === id);
     if (!o) return;
     settings.soldWaiting = withSoldWaiting(settings.soldWaiting ?? [], { key: id, id, item: mkt.item(o.itemId)?.name ?? "A listing", rank: o.rank, quantity: Math.max(1, Math.min(n, quantity)), platinum: o.platinum, at, ...(asked ? { asked: true as const } : {}) });
   };
@@ -944,10 +945,13 @@
    * that a trade's copies not marked sold wait for (`unmarked`), or both: it may be that sale, so
    * it asks before lowering the listing again (soldQuestion). One for each listing, by its id: a
    * Sold on another row leaves it open. `waited`: a Sold whose wait is over asks it (commitSale),
-   * on a listing of this account and platform. It was accepted and isn't sent, so until the answer
+   * on a listing of the account and platform `whose`. It was accepted and isn't sent, so until the answer
    * it stays among the waiting Solds in the settings, and MyOrbiter gone first tells it at the next start.
+   * Asked again on the same listing (Sold, Try again), the new question keeps that tie. `no`: counts
+   * up as questions open, the highest being the last one opened (escAsk).
    */
-  let askSold = $state<Record<string, { id: string; n: number; waited: { whose: string | null } | null; marked: { count: number; partner: string | null; trades?: number; as?: string } | null; unmarked: { count: number; partner: string | null; trades: number; as?: string } | null }>>({});
+  let askSold = $state<Record<string, { id: string; no: number; n: number; waited: { whose: string | null } | null; marked: { count: number; partner: string | null; trades?: number; as?: string } | null; unmarked: { count: number; partner: string | null; trades: number; as?: string } | null }>>({});
+  let asksOpened = 0;
   /** The question on listing `id` closes: answered, put away, or with nothing left to ask about. */
   function closeAsk(id: string) {
     const ask = askSold[id];
@@ -955,10 +959,16 @@
     delete askSold[id];
     if (ask.waited) waitOver(id);
   }
-  /** Esc with the focus elsewhere: the question opened last of those shown that a trade's sale waits in. */
+  /**
+   * Esc with the focus elsewhere: the question opened last of those shown that a trade's sale waits
+   * in. Only while Orders is on screen with no dialog open: the page stays mounted when it is left,
+   * and hears an Esc before a dialog does, and one meant for those must not put away a question
+   * (and the record of a Sold that wasn't sent) unseen.
+   */
   function escAsk() {
-    const last = Object.values(askSold).filter((a) => a.unmarked && mkt.orders.some((o) => o.id === a.id)).at(-1);
-    if (last) closeAsk(last.id);
+    if (!shownPage("market") || document.querySelector('[aria-modal="true"]')) return;
+    const shown = Object.values(askSold).filter((a) => a.unmarked && mkt.orders.some((o) => o.id === a.id));
+    if (shown.length) closeAsk(shown.reduce((a, b) => (b.no > a.no ? b : a)).id);
   }
   // A read of the listings that no longer has the one asked about: nothing is left to answer, or to tell.
   $effect(() => {
@@ -985,21 +995,19 @@
     // the copies on screen may be sold already.
     if (n < 1 || n > o.quantity || rowWork.busy(o.id) || rowWork.checking(o.id)) return;
     selling = null;
-    closeAsk(o.id);
     // A trade marked this listing sold minutes ago, or logged a sale of it but couldn't mark it
     // sold (its notification said "see Orders"), or both: the click may be that sale.
     const q = sure ? null : soldQuestion(soldListing(o), settings.sales, settings.trades, Date.now(), thatOut);
     if (q) return askWhich(o.id, n, q);
+    closeAsk(o.id);
     clickedAt.set(o.id, Date.now());
     clickedHad.set(o.id, tradesLogged(settings.sales));
     clickedOn.set(o.id, mkt.ordersWhose);
     soldWaits.hold(o.id, n, o.quantity);
   }
-  function askWhich(id: string, n: number, q: NonNullable<ReturnType<typeof soldQuestion>>, waited: { whose: string | null } | null = null) {
+  function askWhich(id: string, n: number, q: NonNullable<ReturnType<typeof soldQuestion>>, waited: { whose: string | null } | null = askSold[id]?.waited ?? null) {
     const u = q.unmarked;
-    // Taken out first, so that it is the last of them (escAsk).
-    delete askSold[id];
-    askSold[id] = { id, n, waited, marked: q.marked, unmarked: u && { count: u.count, partner: u.partner, trades: u.trades, as: u.as } };
+    askSold[id] = { id, no: ++asksOpened, n, waited, marked: q.marked, unmarked: u && { count: u.count, partner: u.partner, trades: u.trades, as: u.as } };
     askNow = Date.now();
   }
   /**
@@ -1031,10 +1039,11 @@
     const send = left();
     if (send < 1) return;
     // A trade read in the wait marked the listing of this one's set or its part, or its marking of this
-    // listing got no clear answer: this may be that sale. Only while the listing is among those
-    // shown, where the question is drawn (as on Try again, sendSale). MyOrbiter may be leaving, and
-    // the question with it: what is kept in the settings is saved before it goes.
-    const q = mkt.orders.some((x) => x.id === id) ? askSince(soldListing(o), click.had) : null;
+    // listing got no clear answer: this may be that sale. MyOrbiter may be leaving, and the question
+    // with it: what is kept in the settings is saved before it goes. After a change of platform the
+    // question is drawn once the listing is shown again. It isn't sent unasked: a sale of its own
+    // would be taken for that trade's and never reach the log (withSold).
+    const q = askSince(soldListing(o), click.had);
     if (q) {
       askWhich(id, send, q, { whose });
       return keepWaiting(id, send, o.quantity, click.since, true);
@@ -1176,7 +1185,8 @@
       // own sale would be taken for that trade's and never reach the log (withSold). Nothing is
       // sent, and the row goes back: "another" is a new click, which logs its own sale, and "that
       // sale" marks the copies and logs nothing. Only while the listing is among those shown, where
-      // the question is drawn: after a change of platform the Sold goes without it.
+      // the question is drawn: after a change of platform the Sold goes without it, and a
+      // set's own sale isn't logged apart from that trade's.
       const q = recount || !mkt.orders.some((x) => x.id === o.id) ? null : askSince(soldListing(o), click.had, true);
       if (q) {
         // Asked once the row is free: until then its answers are off, and one that is off can't take the focus.

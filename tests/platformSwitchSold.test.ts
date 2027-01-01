@@ -40,6 +40,9 @@ assert.ok(asked > 0 && askedEnd > asked, "Orders.svelte has the questions about 
 // Under which row, and which question, as the page has it.
 const askedIf = page.match(/\{#if (askSold[^}]*)\}\n\s*\{@const ask = ([^}]*)\}/);
 assert.ok(askedIf, "Orders.svelte draws the question under its listing's row");
+// The page's keys, wherever the focus is: Esc.
+const windowKeys = page.match(/<svelte:window [^\n]*?(onkeydown=\{[^\n]*\}) \/>/)?.[1];
+assert.ok(windowKeys, "Orders.svelte listens for Esc on the window");
 const src = (p: string) => new URL(`../src/lib/${p}`, import.meta.url).href;
 const HARNESS = new URL("./ordersSold.virtual.svelte", import.meta.url).href;
 const harness = `<script module lang="ts">
@@ -56,6 +59,7 @@ const harness = `<script module lang="ts">
   import { SoldWaits, sendRecorded } from "${src("soldWait.svelte")}";
   import { RowWork, soldOnRow, type RowWords } from "${src("rowWork.svelte")}";
   import { errorText } from "${src("core/errorText")}";
+  import { shownPage } from "${src("pane.svelte")}";
   let { given }: { given: any } = $props();
   // Never up on its own: a test ends the wait itself (waitUp), as the timer does.
   const SOLD_WAIT = 600_000;
@@ -76,6 +80,7 @@ const harness = `<script module lang="ts">
 ${page.slice(from, end)}
   Object.assign(given, { recordSale, sendTradeSale, soldWaits, rowWork });
 </script>
+<svelte:window ${windowKeys} />
 {#each mkt.orders as o (o.id)}{#if ${askedIf[1]}}{@const ask = ${askedIf[2]}}<div data-ask={o.id}>
 ${page.slice(asked, askedEnd)}{/if}
 </div>{/if}{/each}
@@ -86,6 +91,28 @@ const { default: OrdersSold, mount, unmount } = (await import(HARNESS)) as { def
 // @ts-expect-error: Svelte's client internals have no type declarations
 const internal = (await import("svelte/internal/client")) as { proxy: <T>(v: T) => T };
 const { document } = await import("./support/dom");
+const { setShownPage } = await import("../src/lib/pane.svelte");
+/** The page on screen: the others stay mounted, hidden. */
+let onScreen = "market";
+setShownPage(() => onScreen);
+const windowListeners = new Set<(e: unknown) => void>();
+Object.assign(globalThis, {
+  addEventListener: (type: string, f: (e: unknown) => void) => void (type === "keydown" && windowListeners.add(f)),
+  removeEventListener: (_: string, f: (e: unknown) => void) => void windowListeners.delete(f),
+});
+// The one look-up the page makes: an open dialog.
+Object.assign(document, {
+  querySelector: (what: string) => {
+    assert.equal(what, '[aria-modal="true"]');
+    return document.body.findAll((e) => e.getAttribute("aria-modal") === "true")[0] ?? null;
+  },
+});
+/** Esc pressed with the focus on nothing that takes it, before any dialog has handled it. */
+function esc() {
+  assert.equal(windowListeners.size, 1, "the page listens on the window");
+  for (const f of windowListeners) f.call(globalThis, { type: "keydown", key: "Escape", defaultPrevented: false, target: globalThis, currentTarget: globalThis, composedPath: () => [globalThis], stopPropagation() {}, preventDefault() {} });
+  flush();
+}
 
 const real = { ...market };
 const listing = (id: string, itemId: string, platinum: number, quantity = 1): MyOrder => ({ id, itemId, type: "sell", platinum, quantity, rank: null, subtype: null, visible: true, updatedAt: null });
@@ -139,6 +166,7 @@ async function toAndRead(p: Platform, want: string) {
 }
 
 async function setUp() {
+  onScreen = "market";
   Object.assign(market, real);
   Object.assign(site, { on: "pc", sent: [], fail: [], read: null, listings: { pc: [listing("p1", "a", 14, 2)], xbox: [listing("x1", "a", 40)] } });
   market.setPlatform = (async (p: Platform) => void (site.on = p)) as never;
@@ -1286,12 +1314,23 @@ test("MyOrbiter quits inside the wait of a Sold that then asks: nothing is sent,
   assert.deepEqual(soldToTell([], soldOutOf(JSON.parse(JSON.stringify(orders.settings.soldWaiting)))).map((w) => w.body), [body]);
 });
 
-test("a switch of platform inside the wait of a Sold that would ask: with no row to ask under, it goes, as Try again does", async () => {
+test("a switch of platform inside the wait of a Sold that asks: nothing is sent, it is told if MyOrbiter closes, and the question is there once the platform is back", async () => {
   await shadeSoldInTheWait();
   await toAndRead("xbox", "x1");
   waitUp();
+  await later(50);
+  assert.deepEqual([site.sent, asks()], [[], []], "no row to ask under, and nothing sent unasked");
+  assert.match(told().join(), /clicked at .*, wasn't sent when MyOrbiter last saved it: a trade read after the click may be that same sale/);
+  await mkt.refresh();
+  assert.equal(told().length, 1, "a read of the other platform's listings says nothing of it");
+  await toAndRead("pc", "p1");
+  assert.match(question(), ANOTHER);
+  // Another sale: sent, and in the log beside the trade's.
+  answer(/^Yes: mark 1 more sold$/);
+  waitUp();
   await eventually(() => state("p1") === "done", "the Sold through");
   assert.deepEqual(site.sent, ["pc close p1 1"]);
+  assert.deepEqual(logged().sort(), [[SHADE, 1, 45], [SET, 1, 45]].sort());
   assert.deepEqual(told(), []);
 });
 
@@ -1314,6 +1353,86 @@ test("a Sold clicked on another row leaves the question of a finished wait open,
   answer(/^No, that was the same sale$/);
   assert.deepEqual([asks(), told().length], [["p3"], 1], "the answer on one leaves the other");
   assert.deepEqual(site.sent, []);
+});
+
+test("Esc with the focus elsewhere closes the question opened last, whichever row it is under", async () => {
+  site.listings.pc = [listing("p1", "a", 14, 2), listing("p3", "a", 20, 2)];
+  await mkt.refresh();
+  flush();
+  orders.settings.sales = [{ ...unmarked(), unmarked: { listing: null, count: 1, at: Date.now() - 60_000 } }];
+  const ask = (id: string) => {
+    orders.recordSale(mkt.orders.find((o) => o.id === id)!, 1);
+    flush();
+  };
+  ask("p3");
+  ask("p1");
+  assert.deepEqual(asks(), ["p1", "p3"]);
+  esc();
+  assert.deepEqual(asks(), ["p3"], "p1's was the last");
+  ask("p1");
+  ask("p3");
+  esc();
+  assert.deepEqual(asks(), ["p1"], "p3's, asked again, was the last");
+  esc();
+  assert.deepEqual(asks(), []);
+});
+
+/** A Sold on p1 whose question is there when its wait ends, as the trade's marking got a 502: one that Esc closes. */
+async function askedAfter502() {
+  await listSet(2);
+  site.fail = [SERVER_ERROR];
+  orders.recordSale(mkt.orders[0], 1);
+  await readTrade([SET]);
+  site.sent.splice(0);
+  waitUp();
+  flush();
+  assert.deepEqual([asks(), told().length], [["p1"], 1]);
+}
+
+test("Esc on another page, or for a dialog, leaves a finished wait's question and its record; on Orders it puts both away", async () => {
+  await askedAfter502();
+  onScreen = "home";
+  esc();
+  assert.deepEqual([asks(), told().length], [["p1"], 1], "another page is on screen");
+  onScreen = "market";
+  const dialog = document.body.appendChild(document.createElement("div"));
+  dialog.setAttribute("aria-modal", "true");
+  esc();
+  assert.deepEqual([asks(), told().length], [["p1"], 1], "a dialog is open");
+  dialog.remove();
+  esc();
+  assert.deepEqual([asks(), told(), site.sent], [[], [], []]);
+});
+
+test("Sold pressed again on a row with a finished wait's question: asked again, it is still told until the answer", async () => {
+  await shadeSoldInTheWait();
+  waitUp();
+  flush();
+  orders.recordSale(mkt.orders.find((o) => o.id === "p1")!, 1);
+  assert.deepEqual([asks(), told().length], [["p1"], 1], "MyOrbiter closed now would tell it");
+  answer(/^No, that was the same sale$/);
+  assert.deepEqual([asks(), told(), site.sent], [[], [], []]);
+});
+
+test("Try again that asks over a finished wait's question: told until the answer, and not after it", async () => {
+  await listSet(1, true);
+  site.fail = [REFUSED];
+  orders.recordSale(mkt.orders.find((o) => o.id === "p1")!, 1);
+  waitUp();
+  await eventually(() => state("p1") === "failed", "the first Sold refused");
+  orders.recordSale(mkt.orders.find((o) => o.id === "p1")!, 1);
+  await readTrade([SHADE]);
+  waitUp();
+  await later(20);
+  site.sent.splice(0);
+  assert.deepEqual([asks(), told().length], [["p1"], 1]);
+  orders.rowWork.retryOf.p1();
+  await eventually(() => state("p1") !== "failed" && orders.rowWork.free("p1"), "the row free again");
+  await later(50);
+  assert.match(question(), ANOTHER);
+  assert.equal(told().length, 1, "MyOrbiter closed now would tell it");
+  answer(/^No, that was the same sale$/);
+  assert.deepEqual([asks(), told(), site.sent], [[], [], []]);
 });
 
 test("the question of a finished wait goes with its listing: once a read has it gone, nothing is left to tell", async () => {
