@@ -1933,6 +1933,7 @@
         if (rivenFirstSeen.has(tradeKey(session, t))) continue;
         rivenFirstSeen.set(tradeKey(session, t), firstRead);
         rivenSeenAt.set(tradeKey(session, t), Date.now());
+        rivenSeenRead.set(tradeKey(session, t), rivensSeen?.list);
       }
       // Signed in, with a riven given that isn't decided yet (core/rivenLists.ts).
       const step = rivenTradeStep({ trades, linked, sold: settings.market.rivenSold, key: (t) => tradeKey(session, t), busy: (k) => rivenHandling.has(k), meta });
@@ -1974,6 +1975,8 @@
   const rivenFirstSeen = new Map<string, boolean>();
   /** When each trade was first seen (unix ms): the time of a trade with none in the log. */
   const rivenSeenAt = new Map<string, number>();
+  /** The list of the inventory read held when each trade was first seen (rivensSeen): another one since came after the trade, whatever the clock says. */
+  const rivenSeenRead = new Map<string, RivenRaw[] | undefined>();
   /** Rivens left due because the auctions last read are older than their trade: logged once each. */
   const rivenWaitLogged = new Set<string>();
   /** Reads of the auctions made for each trade (at most RIVEN_READS). */
@@ -2056,13 +2059,14 @@
       if (!auctions) return;
       const readAt = fresh ? freshAt : rivens.mineSentAt;
       const held = heldRivens(meta);
+      const heldRead = rivensSeen?.list;
       for (const t of trades) {
         const key = keyOf(t);
         const recent = recentOf(t);
         for (const item of t.offered) {
           if (!item.riven || rivenDecided(settings.market.rivenSold, key, item)) continue;
           // A close only on a read made for it just now; by an older list it is told instead.
-          const v = unreadVerdict(rivenVerdict({ trade: t, item, autoTrades: settings.market.autoTrades, linked: mkt.linked, recent, auctions, meta, held, seen: Math.min(now, rivenSeenAt.get(key) ?? now) }), fresh != null);
+          const v = unreadVerdict(rivenVerdict({ trade: t, item, autoTrades: settings.market.autoTrades, linked: mkt.linked, recent, auctions, meta, held, seen: Math.min(now, rivenSeenAt.get(key) ?? now), sameRead: rivenSeenRead.get(key) === heldRead }), fresh != null);
           const base = { trade: key, riven: item.name, rank: item.rank, at: t.at ? t.at * 1000 : Date.now(), partner: t.partner };
           if (v.do === "nothing") {
             // No auction fits in a list older than the trade: one may have been put up since, so
@@ -2213,23 +2217,41 @@
   // log in (nothing to read yet), and doesn't try again by itself. So once you've had time to log
   // in, MyOrbiter asks it to read again; and once more a few minutes later if that read didn't land.
   const syncAsked = new Map<number, number>();
+  // The computer's clock set back: a time more than 10 s ahead of it is the old clock's. A game
+  // session's times (its start, the sign-in, the last ask) then all move back by as much as the
+  // latest of them is ahead, kept here by session (ms), so that the waits go on from the change.
+  const syncAhead = new Map<number, number>();
+  /** The time of an inventory read seen ahead of the clock (unix s): later than a session begun since only by the old clock. */
+  let syncOldRead: number | null = null;
   $effect(() => {
+    void tick;
     const session = mission?.session_start ?? null;
     const at = model?.observedAt ? +model.observedAt / 1000 : null;
     const r = ts.report;
+    const now = Date.now();
+    if (at != null && at * 1000 > now + 10_000) syncOldRead = at;
     if (!session || onConsole || !r || r.setup.access_mode !== "full" || !r.game_running) return;
-    if (at != null && at >= session) return;
+    const logSigned = signedInAt(mission);
+    let last = syncAsked.get(-session) ?? 0;
+    let ahead = syncAhead.get(session) ?? 0;
+    const over = Math.max(session * 1000 - ahead, (logSigned ?? 0) - ahead, last) - now;
+    if (over > 10_000) {
+      syncAhead.set(session, (ahead += over));
+      if (last) syncAsked.set(-session, (last -= over));
+    }
+    const began = session * 1000 - ahead;
+    // Read in this session: by the clock as it is now, or both times by the old one.
+    if (at != null && (at === syncOldRead ? ahead > 0 && at >= session : at * 1000 >= began)) return;
     const asked = syncAsked.get(session) ?? 0;
     // Whenever the last ask came before the game's log says signed in, the next comes 20 s after
     // the sign-in (core/readerFault.ts goes by an ask after it); three asks a session at most, the
     // third only for a sign-in later than both others.
-    const signed = signedInAt(mission);
-    const last = syncAsked.get(-session) ?? 0;
+    const signed = logSigned == null ? null : logSigned - ahead;
     const afterSignIn = signed != null && last < signed;
     if (asked >= 3 || (asked === 2 && !afterSignIn)) return;
     // Otherwise 90 s after the game started for the first ask (the login screen takes about
     // that), five minutes after the first for the second.
-    const due = afterSignIn ? Math.max(signed + 20_000, asked === 0 ? session * 1000 + 90_000 : 0) : asked === 0 ? session * 1000 + 90_000 : last + 300_000;
+    const due = afterSignIn ? Math.max(signed + 20_000, asked === 0 ? began + 90_000 : 0) : asked === 0 ? began + 90_000 : last + 300_000;
     const t = setTimeout(() => {
       syncAsked.set(session, asked + 1);
       syncAsked.set(-session, Date.now());

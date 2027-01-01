@@ -46,7 +46,7 @@ const readBefore: HeldRivens = { rivens: [{ weapon: "braton", name: "Crita-hexac
 /** Every condition for a close holding: the case the others change one thing of. */
 const facts = (over: Partial<RivenSaleFacts> = {}): RivenSaleFacts => {
   const t = over.trade ?? trade();
-  return { trade: t, item: t.offered.find((x) => x.riven) ?? t.offered[0], autoTrades: true, linked: true, recent: true, auctions: [auction("a1")], meta, held: readBefore, seen: (t.at ?? AT) * 1000 + 2_000, ...over };
+  return { trade: t, item: t.offered.find((x) => x.riven) ?? t.offered[0], autoTrades: true, linked: true, recent: true, auctions: [auction("a1")], meta, held: readBefore, seen: (t.at ?? AT) * 1000 + 2_000, sameRead: true, ...over };
 };
 const why = (f: RivenSaleFacts) => {
   const v = rivenVerdict(f);
@@ -121,6 +121,10 @@ test("case 2: anything else short of case 1 while an auction fits is told: old, 
   assert.match(why(facts({ held: { rivens: [{ weapon: "braton", name: "Crita-hexacan" }], at: null } })), /last read isn't known/);
   assert.match(why(facts({ held: { rivens: [], at: null } })), /last read isn't known/);
   assert.match(why(facts({ trade: trade({ at: null }) })), /still holds/);
+  // A read that came once the trade was seen is from after it, whatever time it carries.
+  assert.match(why(facts({ sameRead: false })), /still holds/);
+  // A trade timed ahead of the clock that saw it: the read's time is known, its place isn't.
+  assert.equal(why(facts({ seen: AT * 1000 - 60_000 })), "whether your inventory was last read before or after this trade isn't known, so another riven of that name can't be ruled out");
 });
 
 test("case 8: a sale made while MyOrbiter was shut, with a log time or without, or older than half an hour, is told and never closed", () => {

@@ -11,6 +11,7 @@ import ts from "typescript";
 import { market } from "../src/lib/backend";
 import { cardsPollDue } from "../src/lib/core/cardsPoll";
 import { dealsScanDue } from "../src/lib/core/deals";
+import { signedInAt } from "../src/lib/core/readerFault";
 import { RIVEN_LISTS_GAP_MS, RivenListsTries, RivenListsWait } from "../src/lib/core/rivenLists";
 import { rivenRecent, rivenVerdict, type RivenSaleFacts } from "../src/lib/core/rivenSold";
 import { madeSignedOut, SignedOutReads, tradeKey, tradesToMark } from "../src/lib/core/trades";
@@ -148,6 +149,82 @@ test("the world state is read no more often than every 5 minutes, awake, after a
   }
 });
 
+// ---------------------------------------------------------------- asking for an inventory read
+
+/**
+ * When the page asks TennoScope to read the inventory (ms into the game), by its own effect on a
+ * made-up clock, set back by `back` at `change` (ms into the game). `reads`: when each inventory read
+ * was made. The player signs in a minute into the game, or at `signIn`. The effect runs every 5 s, as
+ * the log and the reports change, its timer on running time.
+ */
+function syncAsks(o: { back: number; change: number; reads: number[]; run: number; signIn?: number }): number[] {
+  const js = ts.transpileModule(part(/\n( {2}const syncAsked = [\s\S]+?\n {2}\$effect\(\(\) => \{\n[\s\S]+?\n {2}\}\);)\n/), { compilerOptions: { target: ts.ScriptTarget.ESNext } }).outputText;
+  const clock = (t: number) => START + t - (t >= o.change ? o.back : 0);
+  const from = Math.min(0, o.change, ...o.reads);
+  let t = from;
+  const asks: number[] = [];
+  let timer: { at: number; f: () => void } | null = null;
+  const tsc = { report: { setup: { access_mode: "full" }, game_running: false }, ask: async () => void asks.push(t) };
+  const page = new Function(
+    "ts", "onConsole", "signedInAt", "Date", "setTimeout", "clearTimeout",
+    `let tick = 0, mission = null, model = null, run; const $effect = (f) => (run = f); ${js}; return { run, set: (m, d) => ((mission = m), (model = d)) };`,
+  )(tsc, false, signedInAt, { now: () => clock(t) }, (f: () => void, ms: number) => ((timer = { at: t + ms, f }), 1), () => (timer = null)) as { run: () => void | (() => void); set: (m: unknown, d: unknown) => void };
+  const signIn = o.signIn ?? MIN;
+  let stop: void | (() => void) = undefined;
+  for (; t <= o.run; t += SEC) {
+    const due = timer as { at: number; f: () => void } | null;
+    if (due && t >= due.at) {
+      timer = null;
+      due.f();
+    }
+    if (t % (5 * SEC)) continue;
+    tsc.report.game_running = t >= 0;
+    const read = o.reads.filter((r) => r <= t).at(-1);
+    page.set(
+      t < 0 ? null : { session_start: Math.floor(clock(0) / SEC), signed_in: t >= signIn ? signIn / SEC : null },
+      read == null ? null : { observedAt: new Date(Math.floor(clock(read) / SEC) * SEC) },
+    );
+    if (stop) stop();
+    stop = page.run();
+  }
+  return asks;
+}
+
+test("a game started after the clock was set back: an inventory read from before it is asked for again", () => {
+  // Read half an hour before the change, the game started a minute after it.
+  const reads = [-31 * MIN];
+  assert.deepEqual(syncAsks({ back: 0, change: -MIN, reads, run: HOUR }), [90 * SEC, 390 * SEC]);
+  assert.deepEqual(syncAsks({ back: 2 * HOUR, change: -MIN, reads, run: 5 * HOUR }), [90 * SEC, 390 * SEC]);
+  // Set back so little that the clock has passed the read's time again before the first ask is due.
+  assert.deepEqual(syncAsks({ back: 2 * MIN, change: -10 * SEC, reads: [-40 * SEC], run: HOUR }), [90 * SEC, 390 * SEC]);
+  // The first ask brings a read: no other.
+  assert.deepEqual(syncAsks({ back: 2 * HOUR, change: -MIN, reads: [...reads, 95 * SEC], run: 5 * HOUR }), [90 * SEC]);
+});
+
+test("the clock set back during a game, the asks for an inventory read still come, and no more of them", () => {
+  const old = -24 * HOUR;
+  for (const [what, change, signIn] of [
+    ["before the sign-in", 30 * SEC, MIN],
+    ["before the first ask", 80 * SEC, MIN],
+    ["after the first ask", 2 * MIN, MIN],
+    ["before a late sign-in", 3 * MIN, 4 * MIN],
+  ] as const) {
+    const o = { reads: [old], signIn, run: 5 * HOUR, change };
+    const usual = syncAsks({ ...o, back: 0 });
+    const back = syncAsks({ ...o, back: 2 * HOUR });
+    assert.equal(back.length, usual.length, `${what}: asked at ${back.map((t) => t / SEC)} s, ${usual.map((t) => t / SEC)} s with the clock left alone`);
+    // Never sooner; later by the wait started again at the change, at most.
+    for (const [i, at] of back.entries()) assert.ok(at >= usual[i] && at <= usual[i] + 2 * MIN, `${what}: ask ${i + 1} at ${at / SEC} s, ${usual[i] / SEC} s with the clock left alone`);
+  }
+});
+
+test("the clock set back during a game whose inventory was read in it, no read is asked for", () => {
+  for (const back of [0, 30 * MIN, 2 * HOUR]) {
+    assert.deepEqual(syncAsks({ back, change: 3 * MIN, reads: [-24 * HOUR, 95 * SEC], run: 5 * HOUR }), [90 * SEC], `read before the change, set back ${back / MIN} min`);
+    assert.deepEqual(syncAsks({ back, change: 92 * SEC, reads: [-24 * HOUR, 100 * SEC], run: 5 * HOUR }), [90 * SEC], `read after the change, set back ${back / MIN} min`);
+  }
+});
+
 // ---------------------------------------------------------------- sales
 
 const sale = (session: number, minutes: number): Trade => ({ uptime: minutes * 60, at: session + minutes * 60, partner: "ExamplePlayer", offered: [{ name: "Example Prime Blueprint", rank: null, count: 1 }], received: [], platinum_offered: 0, platinum_received: 20 });
@@ -223,9 +300,12 @@ function rivenDecision(o: { clock: (t: number) => number; reads: [number, number
   let t = o.from;
   const DateNow = { now: () => o.clock(t) };
   const tsc: { report: unknown } = { report: null };
-  const page = new Function("ts", "Date", `let tick = Date.now(); let rivensSeen = null; const effects = []; const $effect = (f) => effects.push(f); ${js}; return { run: () => ((tick = Date.now()), effects.forEach((f) => f())), at: () => rivensSeen.at };`)(tsc, DateNow) as { run: () => void; at: () => number };
+  const page = new Function("ts", "Date", `let tick = Date.now(); let rivensSeen = null; const effects = []; const $effect = (f) => effects.push(f); ${js}; return { run: () => ((tick = Date.now()), effects.forEach((f) => f())), seen: () => rivensSeen };`)(tsc, DateNow) as { run: () => void; seen: () => { list: unknown[]; at: number } | null };
   const key = "s|1";
   const rivenSeenAt = new Map<string, number>();
+  const rivenSeenRead = new Map<string, unknown>();
+  // What the page notes as it first sees the trade.
+  const note = new Function("rivenFirstSeen", "rivenSeenAt", "rivenSeenRead", "rivensSeen", "tradeKey", "Date", "trades", "session", "firstRead", part(/\n( {6}for \(const t of trades\) \{\n {8}if \(rivenFirstSeen[\s\S]+?\n {6}\})\n/));
   let held = 0;
   for (; t <= o.decided; t += SEC) {
     const read = o.reads.find(([at]) => at === t);
@@ -235,15 +315,15 @@ function rivenDecision(o: { clock: (t: number) => number; reads: [number, number
     }
     // The effects run as a report comes, and every half minute with the page's `tick`.
     if (tsc.report && (read || (t - o.from) % (30 * SEC) === 0)) page.run();
-    if (t === o.trade + 2 * SEC) rivenSeenAt.set(key, o.clock(t));
+    if (t === o.trade + 2 * SEC) note(new Map(), rivenSeenAt, rivenSeenRead, page.seen(), () => key, DateNow, [{}], 1, false);
   }
   const trade: Trade = { uptime: 600, at: o.tradeAt / 1000, partner: "ExamplePlayer", offered: [{ name: "Example Rifle Visi-critatis", rank: 8, count: 1, riven: true }], received: [], platinum_offered: 0, platinum_received: 100 };
   const facts = part(/rivenVerdict\((\{ trade: t, item, .+? \})\)/);
   const names = {
-    t: trade, item: trade.offered[0], settings: { market: { autoTrades: true } }, mkt: { linked: true }, recent: true, key, rivenSeenAt, now: o.clock(o.decided),
+    t: trade, item: trade.offered[0], settings: { market: { autoTrades: true } }, mkt: { linked: true }, recent: true, key, rivenSeenAt, rivenSeenRead, heldRead: page.seen()?.list, now: o.clock(o.decided),
     auctions: [{ id: "A", weapon: "example_rifle", name: "visi-critatis", rank: 8, closed: false }],
     meta: { weapons: [{ slug: "example_rifle", name: "Example Rifle" }], attributes: [] },
-    held: { rivens: Array.from({ length: held }, () => ({ weapon: "example_rifle", name: "visi-critatis" })), at: page.at() },
+    held: { rivens: Array.from({ length: held }, () => ({ weapon: "example_rifle", name: "visi-critatis" })), at: page.seen()!.at },
   };
   const v = rivenVerdict(new Function(...Object.keys(names), `return ${facts};`)(...Object.values(names)) as RivenSaleFacts);
   return v.do === "tell" ? `tell: ${v.why}` : v.do;
@@ -255,11 +335,34 @@ test("the clock set back during a game session, an auction that may be for the r
   const trade = START + 10 * MIN;
   const run = (back: number, decided: number, left = 1) => rivenDecision({ clock: (t) => t - (t > START ? back : 0), reads: [[START - MIN, left + 1], [trade + 20 * SEC, left]], from: START - 2 * MIN, trade, tradeAt: trade, decided });
   assert.match(run(0, trade + MIN), /^tell: your inventory still holds a riven that may be it/);
-  assert.match(run(2 * HOUR, trade + MIN), /^tell: when your inventory was last read isn't known/);
+  const unknown = /^tell: whether your inventory was last read before or after this trade isn't known, so another riven of that name can't be ruled out$/;
+  assert.match(run(2 * HOUR, trade + MIN), unknown);
   // Decided only once the clock has caught up with the trade's time.
-  assert.match(run(5 * MIN, trade + 7 * MIN), /^tell: when your inventory was last read isn't known/);
+  assert.match(run(5 * MIN, trade + 7 * MIN), unknown);
   // No such riven left: whenever the read was, the auction is the sold one's.
   assert.equal(run(2 * HOUR, trade + MIN, 0), "close");
+});
+
+test("the clock set back between a riven's sale and its decision, an auction that may be for the riven kept isn't closed", () => {
+  // Two rivens of one name, one sold; the read after the sale still holds the other. The decision
+  // waits (the auctions' first read failed, or the riven lists were missing) until the clock has
+  // passed the trade's time again.
+  const trade = START + 10 * MIN;
+  const run = (back: number, change: number, read: number, decided: number, left = 1) =>
+    rivenDecision({ clock: (t) => t - (t >= trade + change ? back : 0), reads: [[START - MIN, left + 1], [trade + read, left]], from: START - 2 * MIN, trade, tradeAt: trade, decided: trade + decided });
+  for (const [back, change, read, decided] of [
+    [0, 20 * SEC, 10 * SEC, 65 * SEC],
+    [45 * SEC, 20 * SEC, 10 * SEC, 65 * SEC],
+    [2 * MIN, 20 * SEC, 10 * SEC, 130 * SEC],
+    [10 * MIN, 20 * SEC, 10 * SEC, 15 * MIN],
+    // Set back between the sale and the read.
+    [30 * SEC, 10 * SEC, 20 * SEC, 65 * SEC],
+  ]) {
+    assert.match(run(back, change, read, decided), /^tell: your inventory still holds a riven that may be it$/, `set back ${back / SEC} s, ${change / SEC} s after the sale`);
+    assert.equal(run(back, change, read, decided, 0), "close", "none left: the auction is the sold one's");
+  }
+  // The only such riven sold, and no read since the sale: it is the one the read held.
+  for (const back of [0, 45 * SEC]) assert.equal(rivenDecision({ clock: (t) => t - (t >= trade + 20 * SEC ? back : 0), reads: [[START - MIN, 1]], from: START - 2 * MIN, trade, tradeAt: trade, decided: trade + 65 * SEC }), "close");
 });
 
 test("the clock set back before a game session, a riven sold in it isn't said to be still held", () => {
@@ -307,6 +410,8 @@ test("the clock set back, a listing hidden by a whisper still comes back only ag
   assert.equal(await shownAfter({ back: 2 * HOUR, reads: [-5 * MIN], run: 5 * HOUR }), null);
   // The same with the whisper itself after the change.
   assert.equal(await shownAfter({ back: 2 * HOUR, reads: [-5 * MIN], run: 5 * HOUR, whisper: 3 * MIN }), null);
+  // The clock passes the read's time between the whisper and the timer's next look.
+  assert.equal(await shownAfter({ back: 3 * MIN, reads: [40 * SEC], run: 5 * HOUR, whisper: MIN + 155 * SEC }), null);
   // And a read made later brings it back at once.
   assert.equal(await shownAfter({ back: 2 * HOUR, reads: [-5 * MIN, 3 * HOUR], run: 5 * HOUR }), 3 * HOUR);
 });

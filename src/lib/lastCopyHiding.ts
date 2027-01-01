@@ -46,9 +46,16 @@ export class LastCopyHiding {
     const lc = this.lastCopy();
     if (!lc.optIn || !mkt.linked) return;
     const toHide = lastCopies(mkt.orders);
+    // An inventory read dated ahead of the clock is noted as each is hidden: by the timer's next
+    // look the clock may have passed its time, and it would count as taken after the hiding.
+    const hideOne = (o: MyOrder) => {
+      const now = this.now();
+      const readAt = mkt.model?.observedAt ? +mkt.model.observedAt : null;
+      this.lastCopy().hidden = clockSetBack(hideNow(this.lastCopy().hidden, [o], now), now, readAt);
+    };
     // Each one into the list as warframe.market takes it: a quit part way leaves none hidden that
     // MyOrbiter doesn't know of (and so wouldn't show again).
-    const hiddenNow = toHide.length ? await mkt.setShown(toHide, false, true, (o) => (this.lastCopy().hidden = hideNow(this.lastCopy().hidden, [o], this.now())), undefined, "last-copy") : [];
+    const hiddenNow = toHide.length ? await mkt.setShown(toHide, false, true, hideOne, undefined, "last-copy") : [];
     if (hiddenNow.length) {
       const names = hiddenNow.map((o) => mkt.item(o.itemId)?.name ?? "a listing");
       mkt.note(`${chatWith(who)}: hid ${names.length === 1 ? names[0] : `${names.length} last-copy listings (${names.slice(0, 4).join(", ")}${names.length > 4 ? "…" : ""})`} for ${hideMinutesOf(lc.minutes)} min, back after that if a newer inventory read still has it`, "info");
