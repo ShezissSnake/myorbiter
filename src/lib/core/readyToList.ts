@@ -194,10 +194,13 @@ export function readyToList({ model, worth, targets, spares, minimums, advice, i
   const going = targets.filter((t) => !t.hold && !t.noNew && !never.has(t.name));
   const ticked = worth.filter((x) => listsWorthKind(spares, x.kind));
   const own = asSellSparesLists(ticked, going, model, advice.minPlat);
+  // An arcane's lines carry their rank where it has a maxed one, so a listing of its unranked copies
+  // never comes off that. With no maxed line, a listing at any rank comes off the unranked one.
+  const maxedLine = new Set(own.filter((x) => x.kind === "arcane" && x.rank).map((x) => x.name));
   // Worth a trade: "Not worth a trade under Np" (Prime parts), judged on one trade of up to six copies.
   const candidates: ReadyLine[] = [
     ...own
-      .map((x) => ({ kind: x.kind as BulkKind, min: minimumFor(minimums, WORTH_CAT[x.kind]), own: minimums.minByCategory?.[WORTH_CAT[x.kind]] != null, name: x.name, rank: x.kind === "arcane" ? x.rank : null, quantity: x.copies, each: x.each as number | null, plat: x.plat })),
+      .map((x) => ({ kind: x.kind as BulkKind, min: minimumFor(minimums, WORTH_CAT[x.kind]), own: minimums.minByCategory?.[WORTH_CAT[x.kind]] != null, name: x.name, rank: x.kind === "arcane" && maxedLine.has(x.name) ? x.rank : null, quantity: x.copies, each: x.each as number | null, plat: x.plat })),
     ...going
       .filter((t) => !(t.kind in WORTH_CAT))
       .map((t) => ({ ...t, each: t.each !== undefined ? t.each : valueOf(t.kind, t.name) }))
@@ -239,7 +242,6 @@ export function readyToList({ model, worth, targets, spares, minimums, advice, i
   const [lists, counts] = [copiesOf(mayList), copiesOf(own.map((x) => ({ kind: x.kind, name: x.name, quantity: x.copies })))];
   const whole = new Set(own);
   const keptListed = ticked.some((x) => !whole.has(x) && (lists.get(`${x.kind}|${x.name}`) ?? 0) > (counts.get(`${x.kind}|${x.name}`) ?? 0));
-  // An arcane's lines carry their rank: a listing of unranked copies never comes off the maxed line.
   const ready = notListedYet(worthy, offered);
   const byKind = BULK_KINDS
     .map((k) => {

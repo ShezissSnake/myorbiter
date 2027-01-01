@@ -245,7 +245,7 @@ test("a listing of an arcane's copies comes off the line of its own rank: unrank
   assert.deepEqual(lines(card(undefined, { listings: at(0, 7) }), "Arcane Rare"), [MAXED]);
   // A listing with no rank given is of unranked copies, as the plan reads it.
   assert.deepEqual(lines(card(any, { listings: at(null, 3) }), "Arcane Rare"), [MAXED, [4, 5, 20]]);
-  // A copy ranked part way is on neither line.
+  // A copy ranked part way is on neither line, and comes off neither where there are both.
   assert.deepEqual(lines(card(any, { listings: at(3, 1) }), "Arcane Rare"), [MAXED, LOOSE_7]);
   // Maxed copies listed come off the maxed line, and never off the unranked one.
   assert.deepEqual(lines(card(any, { listings: at(5, 1) }), "Arcane Rare"), [[1, 105, 105], LOOSE_7]);
@@ -254,6 +254,26 @@ test("a listing of an arcane's copies comes off the line of its own rank: unrank
   for (const listings of [[...at(0, 3), ...at(5, 1)], [...at(5, 1), ...at(0, 3)]]) assert.deepEqual(lines(card(any, { listings }), "Arcane Rare"), [[1, 105, 105], [4, 5, 20]]);
   // A mod is one line whatever the rank: a listing at any rank comes off it, as before.
   for (const rank of [0, 10, null]) assert.equal(lines(card(undefined, { listings: [{ name: "Dear Mod", rank, quantity: 1 }] }), "Dear Mod")[0][0], 10);
+});
+
+test("an arcane with no maxed line: a listing of its copies at any rank comes off the unranked line", () => {
+  const ready = (held: InventoryRow[], rank: number | null, quantity = 1, f: (r: SparesRules) => void = () => {}) =>
+    lines(card((r) => ((r.arcanes.which = "any"), f(r)), { model: holding(...held), listings: quantity ? [{ name: "Arcane Rare", rank, quantity }] : [] }), "Arcane Rare");
+  const rare = (quantity: number, rank: number | null = null) => inv("/A/Rare", "Arcane Rare", "arcane", quantity, { rank });
+  // The one maxed copy is the one kept. With it listed all the same, the unranked copy isn't spare.
+  assert.deepEqual(ready([rare(1, 5), rare(1)], null, 0), [[1, 5, 5]]);
+  assert.deepEqual(ready([rare(1, 5), rare(1)], 5), []);
+  assert.deepEqual(ready([rare(1, 5), rare(7)], null, 0), [[7, 5, 35]]);
+  assert.deepEqual(ready([rare(1, 5), rare(7)], 5), [[6, 5, 30]]);
+  // A copy ranked part way, listed.
+  const part = [rare(1, 3), rare(12)];
+  assert.deepEqual(ready(part, null, 0), [[1, 5, 5]]);
+  assert.deepEqual(ready(part, 3), []);
+  // Three maxed copies, all kept by the number to keep: no maxed line either.
+  const keepAll = (r: SparesRules) => (r.arcanes.keepMaxed = 3);
+  assert.deepEqual(ready([rare(3, 5), rare(7)], 5, 1, keepAll), [[6, 5, 30]]);
+  // Unranked copies listed come off it as ever, the rank given or not.
+  for (const rank of [0, null]) assert.deepEqual(ready([rare(1, 5), rare(7)], rank, 3), [[4, 5, 20]]);
 });
 
 test("a daily price from half the minimum up to it: the plan goes by the sellers, so the card doesn't say nothing is left", () => {
