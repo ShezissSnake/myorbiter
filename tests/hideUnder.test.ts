@@ -191,7 +191,7 @@ test("one the check holds back stays hidden, is named with why, and stays in the
   assert.deepEqual(r?.stayed.map((f) => f.o.id), ["cheap"]);
   assert.match(r?.stayed[0].why ?? "", /2p is under your 5p minimum/);
   assert.deepEqual(s.hideUnder.hidden.map((h) => h.id), ["cheap"]);
-  assert.match(mkt.log.find((l) => l.text.startsWith("Still hidden"))?.text ?? "", /Serration \(Didn't list Serration R0: 2p is under your 5p minimum/);
+  assert.match(mkt.log.find((l) => l.text.startsWith("Still hidden"))?.text ?? "", /Serration R0 \(2p is under your 5p minimum/);
 });
 
 test("one warframe.market refuses to show is named with why, the rest go on, and it stays remembered", async () => {

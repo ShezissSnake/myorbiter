@@ -40,13 +40,14 @@ import { fresh } from "./core/fresh";
 import { NOT_SIGNED_IN_WORDS, SIGNED_OUT, repFailureWords } from "./core/marketErrors";
 import { drops } from "./drops.svelte";
 import { MAX_PLAT, MAX_QTY, overQtyCap, wholeIn } from "./core/amounts";
-import { ducatRefusal, guardListing, handRank, inventoryTrust, listingTag, minimumRefusal, noInventoryRead, offersMore, rankWarning, spareNow, type GuardContext, type GuardRequest, type HandRank, type SpareNow } from "./core/listGuard";
+import { ducatRefusal, guardListing, handRank, inventoryTrust, listingTag, minimumRefusal, noInventoryRead, offersMore, rankWarning, refusalAlone, spareNow, type GuardContext, type GuardRequest, type HandRank, type SpareNow } from "./core/listGuard";
 import { AUTO_FLOOR_SHARE, approvedForOf, approvedGoneOf, cutTooFar, goneAfter, goneOf, sameEntries, settleApprovals, unattendedMove, whoseRead, type Approval, type ApprovedFor, type UpListing, type WithApprovedFor } from "./core/approved";
 import { DRIFT, cooldown, drifted, every, noteChange } from "./core/drift";
 import { forget } from "./core/lastCopy";
 import { changeWent, type ListingChange, type ListingSeen } from "./core/listingAdd";
-import { forgetUnder, hiddenUnderNow, hidUnder, leftWords, underPrice, whyLeft, type HiddenUnder, type LeftUnder } from "./core/hideUnder";
+import { forgetUnder, hiddenUnderNow, hidUnder, leftWords, underPrice, whyLeft, type HiddenUnder, type LeftUnder, type ShownAgain } from "./core/hideUnder";
 import { NO_LONGER_LISTED, soldFailure } from "./core/soldOut";
+import { soldAfterUnmarked, tradeHolds } from "./core/soldMarks";
 import { errorText } from "./core/errorText";
 import { rivens } from "./rivenStore.svelte";
 
@@ -132,6 +133,23 @@ export type HideHolder = "hide-under" | "last-copy";
 /** Why a rule letting go of a listing didn't show it: the other rule still holds it hidden. */
 const HELD_UNDER = "Hide under a price hid it too: it stays hidden until that press shows it again";
 const HELD_FOR_WHISPER = "a whisper hid it too (Hide last copies): it comes back after that wait, once an inventory read newer than the whisper still has the copy";
+/**
+ * What a press of the player's adds to setShown: a listing offering more copies than can go by now
+ * is shown with the ones that can. Only `read` allows it: the listings were read just before
+ * (readToLower), so the count sent is never more than the listing has on warframe.market. `lost`:
+ * those whose change got no clear answer, told by the read after it (lostShown).
+ */
+interface ShowPress {
+  read: boolean;
+  lowered: (o: MyOrder, from: number) => void;
+  lost: LostShow[];
+}
+/** A listing a press showed with no clear answer: as it was before, the failure's words, and the reads started by then. */
+interface LostShow {
+  o: MyOrder;
+  why: string;
+  after: number;
+}
 /** A bulk plan older than this has its prices read again before it's applied. */
 const PLAN_FRESH_MS = 10 * 60_000;
 /** How long the live feed stays connected after the watchlist empties (see `wantFeed`). */
@@ -156,6 +174,11 @@ class MarketStore {
    * was clicked at.
    */
   readonly selling = new Set<string>();
+  /**
+   * Whether a listing's row still has a Sold that isn't settled: it runs, failed, or asks a question
+   * (Orders sets it). Its copies are still on the listing, so a press doesn't lower it under that Sold.
+   */
+  soldOwed: (id: string) => boolean = () => false;
   /** The pass's price change on its way, by listing: a typed price waits for its answer, so it lands last. */
   private passOut = new Map<string, Promise<unknown>>();
   /**
@@ -168,6 +191,12 @@ class MarketStore {
   private unanswered = new Map<string, { platinum: number; after: number; whose: string | null }>();
   /** Sales marked on each listing so far (sold), told apart by count: whether one came between two reads. */
   private salesMarked = new Map<string, number>();
+  /** Listings with a press's lower number on its way to warframe.market (setShown): marked `lowering` through any read meanwhile. */
+  private loweringOut = new Set<string>();
+  /** Listings with a new number from their row on its way to warframe.market (update). */
+  private savingCount = new Set<string>();
+  /** Solds on their way to warframe.market, whatever sent them (sold): Try again and a trade's included, which `selling` leaves out. */
+  private closing = new Set<{ id: string }>();
   /** The listing form's change to a listing that got no answer, by listing, until a read settles it (addToListing). */
   private lostAdds = new Map<string, { before: ListingSeen; sent: ListingChange; adding: number; typed: number | null; sales: number }>();
   /**
@@ -660,7 +689,7 @@ class MarketStore {
     if (this.moved(platformTurn)) return this.refresh(s);
     // Read every 30 s, and most often the same: the lists stay the objects they were unless a listing
     // changed, so nothing that reads them (the sidebar's badge, Home, Orders) redoes its work.
-    const sell = all.filter((o) => o.type === "sell");
+    const sell = all.filter((o) => o.type === "sell").map((o): MyOrder => (this.loweringOut.has(o.id) ? { ...o, lowering: true } : o));
     const buy = all.filter((o) => o.type === "buy");
     const old = this.readOn;
     this.readOn = null;
@@ -1959,9 +1988,12 @@ class MarketStore {
    * both want one listing hidden: hiding one the other rule holds, that rule joins it (in `done`
    * and `each`, no request); showing one the other rule still holds, it lets go of it instead
    * (out of its memory, told to `missed`), so the listing stays hidden until both have let go. A
-   * listing hidden any other way is never taken into a rule's memory.
+   * listing hidden any other way is never taken into a rule's memory. `press`: shown by a press of
+   * the player's, with fewer copies where only the count holds it back (ShowPress), unless a Sold, a
+   * trade's sale or an earlier change of it isn't settled yet (notLoweredNow); without it, such a
+   * listing stays hidden.
    */
-  async setShown(orders: MyOrder[], visible: boolean, reread = true, each?: (o: MyOrder) => void, missed?: (o: MyOrder, why: string) => void, by?: HideHolder): Promise<MyOrder[]> {
+  async setShown(orders: MyOrder[], visible: boolean, reread = true, each?: (o: MyOrder) => void, missed?: (o: MyOrder, why: string) => void, by?: HideHolder, press?: ShowPress): Promise<MyOrder[]> {
     const done: MyOrder[] = [];
     const turn = this.platformTurn;
     let blockTold = false;
@@ -2010,30 +2042,57 @@ class MarketStore {
       // becoming visible is a new offer, held to every floor a new listing is.
       const it = this.item(o.itemId);
       let why = "";
+      // The copies it is shown with: its own, or on a press the fewer that can go. Never more.
+      let quantity = o.quantity;
+      // Why a listing those could go up with isn't lowered now, after the refusal of its own number.
+      let wait = "";
       if (visible) {
-        const minimum = it ? this.minimumOf(it) : undefined;
         if (!it) {
           missed?.(o, "not in warframe.market's item list");
           continue;
         }
-        if (!this.allowed(this.model, { item: it, rank: o.rank, subtype: o.subtype, quantity: o.quantity, platinum: o.platinum, listedElsewhere: this.listedOf(it, o.rank, o.subtype, o.id), listed: this.orders.filter((x) => x.id !== o.id), minimum }, (l) => (why = l), (w) => missed?.(o, w))) continue;
+        const can = press ? this.withFewer(o) : null;
+        if (press && can?.ok) wait = this.notLoweredNow(o, it, press.read);
+        // (Refused with fewer copies too: asked about with those, so the reason told is the one that holds it back.)
+        if (can && !wait) quantity = Math.min(can.quantity, o.quantity);
+        if (!this.allowed(this.model, { ...this.askToShow(it, o), quantity }, (l) => (why = l), (w) => missed?.(o, refusalAlone(w, listingTag(it, o.rank, o.subtype)) + wait))) continue;
       }
+      const fewer = quantity < o.quantity;
       let release = () => {};
       const busy = new Promise<void>((r) => (release = r));
       this.shownBusy.set(o.id, busy);
+      const sales = this.salesMarked.get(o.id) ?? 0;
+      if (fewer) this.markLowering(o.id, true);
       try {
-        await market.update(o.id, { visible }, this.ordersOn);
+        // Fewer copies go in the same change, so buyers never see the old count.
+        await market.update(o.id, fewer ? { visible, quantity } : { visible }, this.ordersOn);
         if (why) this.audit(`Shown again (${o.id})`, why);
-        done.push(o);
+        const now = fewer ? { ...o, visible, quantity } : o;
+        done.push(now);
         // Kept here at once: the read below can fail or be skipped, and what's hidden must still be known.
-        this.orders = this.orders.map((x) => (x.id === o.id ? { ...x, visible } : x));
+        this.orders = this.orders.map((x) => (x.id === o.id ? { ...x, visible, ...(fewer ? { quantity } : {}) } : x));
+        if (fewer) this.markLowering(o.id, false);
         // A read already on its way predates this: it mustn't bring the old visibility back. (One of
         // another platform's listings can't.)
         if (!this.moved(turn)) this.localEdits++;
         // Shown, by whatever asked: no longer one Hide under a price hid.
         if (visible) this.forgetHiddenUnder([o.id]);
-        each?.(o);
+        if (fewer) {
+          this.noteLowered(now, o.quantity);
+          press?.lowered(now, o.quantity);
+        }
+        each?.(now);
       } catch (e) {
+        if (press && soldFailure(clean(e)) === "unclear") {
+          // It may be shown, and with the lower number: a read that left after this tells (lostShown).
+          if (!this.moved(turn)) this.localEdits++;
+          this.loweringOut.delete(o.id);
+          if (fewer) this.unsettled.set(o.id, { before: { quantity: o.quantity, platinum: o.platinum, updatedAt: o.updatedAt }, sent: { quantity }, sales, after: this.readsStarted, answered: false });
+          this.note(`${this.tagOf(o)}: warframe.market gave no clear answer to showing it (${clean(e)})`, "warn");
+          press.lost.push({ o, why: clean(e), after: this.readsStarted });
+          continue;
+        }
+        if (fewer) this.markLowering(o.id, false);
         this.note(`${this.item(o.itemId)?.name ?? "A listing"}: couldn't ${visible ? "show" : "hide"} it (${clean(e)})`, "warn");
         missed?.(o, `warframe.market didn't take it (${clean(e)})`);
       } finally {
@@ -2046,32 +2105,147 @@ class MarketStore {
     return done;
   }
 
+  /** What the last check is asked about a hidden listing shown again as it is: as an automatic listing, so an old inventory read holds it back. */
+  private askToShow(it: MarketItem, o: MyOrder): GuardRequest {
+    return { item: it, rank: o.rank, subtype: o.subtype, quantity: o.quantity, platinum: o.platinum, listedElsewhere: this.listedOf(it, o.rank, o.subtype, o.id), listed: this.orders.filter((x) => x.id !== o.id), minimum: this.minimumOf(it) };
+  }
+
+  /**
+   * The copies of a hidden listing that can go, when the last check refuses it for offering more than
+   * that, and whether the check takes it with those (`ok`: its ducats can still be worth more than
+   * its price); null otherwise.
+   */
+  private withFewer(o: MyOrder): { quantity: number; ok: boolean } | null {
+    const it = this.item(o.itemId);
+    if (!it || !this.model) return null;
+    const c = this.guardContext(this.model);
+    const ask = this.askToShow(it, o);
+    const r = guardListing(c, ask);
+    if (r.ok || r.room == null) return null;
+    return { quantity: r.room, ok: guardListing(c, { ...ask, quantity: r.room }).ok };
+  }
+
+  /**
+   * Why a press doesn't lower a listing now, in words that follow the refusal; "" when it can. A
+   * Sold on it counts its copies from the click, and goes first, a failed one until its row is
+   * settled included; so does a trade's sale that may still be marked on it (tradeHolds).
+   * A change of it that isn't answered, or that no later read shows yet, may have set a lower number
+   * still. `read`: the listings were read just before.
+   */
+  private notLoweredNow(o: MyOrder, it: MarketItem, read: boolean): string {
+    const id = o.id;
+    if (this.selling.has(id) || [...this.closing].some((c) => c.id === id)) return ". It can be shown with those once the Sold on it is through or undone";
+    if (this.soldOwed(id)) return ". It can be shown with those once the Sold on its row is settled: answer it or try it again there, or change the listing's number yourself";
+    const [listing, sales, now] = [{ id, name: it.name, rank: o.rank, subtype: o.subtype }, this.rules?.sales ?? [], Date.now()];
+    if (tradeHolds(listing, sales, now)) {
+      // Sold on its row asks, but can't settle one it can't measure here (soldMarks.ts › tradeSaleAsk).
+      const asks = soldAfterUnmarked(listing, sales, [], now);
+      if (asks?.unmeasured || asks?.elsewhere) return ". It isn't lowered: a trade's sale may be marked sold already, and MyOrbiter can't tell from this listing. Check its count on warframe.market, then change its number on its row";
+      return ". It can be shown with those once a trade's sale that may still be marked on it is settled: Sold on its row asks about it";
+    }
+    const last = this.unsettled.get(id);
+    if (this.savingCount.has(id) || (last && this.heldRead <= last.after)) return ". An earlier change of it isn't settled yet, so no lower number was sent: try again in a minute";
+    return read ? "" : ". It can be shown with those, but your listings couldn't be read just before: try again in a minute";
+  }
+
+  /**
+   * A press's lower number for listing `id` is on its way, or got no clear answer and no read came
+   * since. Orders takes no Sold on it meanwhile: the copies the press takes off would count as sold.
+   */
+  lowering(id: string): boolean {
+    return this.orders.some((o) => o.id === id && o.lowering);
+  }
+
+  /** Marks listing `id` as `lowering`, or takes the mark off once warframe.market answered. */
+  private markLowering(id: string, on: boolean) {
+    if (on) this.loweringOut.add(id);
+    else this.loweringOut.delete(id);
+    this.orders = this.orders.map((x) => {
+      if (x.id !== id) return x;
+      const { lowering: _, ...o } = x;
+      return on ? { ...o, lowering: true } : o;
+    });
+  }
+
+  /** A listing in a line that names it: "Khra R0", "Axi A1 Relic (radiant)". */
+  private tagOf(o: MyOrder): string {
+    const it = this.item(o.itemId);
+    return it ? listingTag(it, o.rank, o.subtype) : "a listing";
+  }
+
+  private noteLowered(o: MyOrder, from: number) {
+    this.note(`${this.tagOf(o)}: shown with ${o.quantity} ${o.quantity === 1 ? "copy" : "copies"}, not the ${from} it had: no more can go now`, "info");
+  }
+
+  /**
+   * The listings a press got no clear answer for (`lost`), told in `r` by what the read after them
+   * shows: shown, maybe with fewer copies, still hidden, or gone. With no such read they may be
+   * shown or not, and that is said.
+   */
+  private lostShown(lost: readonly LostShow[], r: ShownAgain, turn: number) {
+    for (const { o, why, after } of lost) {
+      const now = this.orders.find((x) => x.id === o.id);
+      if (this.moved(turn) || this.heldRead <= after) (r.unsure ??= []).push({ o, why: `warframe.market gave no clear answer (${why}), and your listings couldn't be read since` });
+      else if (!now) (r.gone ??= []).push(o);
+      else if (!now.visible) r.stayed.push({ o, why: `warframe.market didn't take it (${why})` });
+      else {
+        r.shown.push(now);
+        this.forgetHiddenUnder([o.id]);
+        this.forgetWhisperHides([o.id]);
+        if (now.quantity >= o.quantity) continue;
+        this.noteLowered(now, o.quantity);
+        r.lowered.push({ o: now, from: o.quantity });
+      }
+    }
+    // Told by this press: the next one of Hide under a price doesn't tell them as shown by something else.
+    this.underLeft = this.underLeft.filter((l) => !lost.some((x) => x.o.id === l.id));
+  }
+
+  /**
+   * Before a press shows a listing with fewer copies, your listings are read again: the count sent
+   * replaces the one on warframe.market, and one lowered there since the last read mustn't go up.
+   * True when they were; false when they couldn't be, or when no lower count would be sent.
+   */
+  private async readToLower(id: string, turn: number): Promise<boolean> {
+    const o = this.orders.find((x) => x.id === id);
+    if (!o || o.visible || this.platformBlock(turn) || !this.withFewer(o)?.ok) return false;
+    return this.readKept().catch(() => false);
+  }
+
   /**
    * Show all hidden, pressed on Orders: as one change you asked for (so the timer waits for it),
-   * saying how far it got. Returns how many warframe.market took. At a start whose saved settings
-   * couldn't be read, it shows none unless `goAhead`: the player was told so and went ahead
-   * (unreadListingWords).
+   * saying how far it got. One offering more copies than can go by now is shown with the ones that
+   * can (setShown, ShowPress). Returns how many warframe.market took; `told` gets which. At a start
+   * whose saved settings couldn't be read, it shows none unless `goAhead`: the player was told so
+   * and went ahead (unreadListingWords).
    */
-  async showHidden(orders: MyOrder[], step?: (done: number, total: number) => void, goAhead = false): Promise<number> {
+  async showHidden(orders: MyOrder[], step?: (done: number, total: number) => void, goAhead = false, told?: ShownAgain): Promise<number> {
     if (this.unreadHolds(goAhead)) return 0;
-    let shown = 0;
+    const r: ShownAgain = told ?? { shown: [], lowered: [], stayed: [] };
+    const lost: LostShow[] = [];
     const turn = this.platformTurn;
     await this.guard("Showing hidden listings", async () => {
       for (const [i, o] of orders.entries()) {
+        const read = await this.readToLower(o.id, turn);
         // The rest are the old platform's: none is sent (the note says so).
         if (this.platformBlock(turn)) {
           this.note(`${orders.length - i} hidden listing${orders.length - i === 1 ? "" : "s"} not shown: the platform changed`, "warn");
+          r.stayed.push(...orders.slice(i).map((x) => ({ o: x, why: "the platform changed before its turn" })));
           break;
         }
-        const done = await this.setShown([o], true, false);
-        shown += done.length;
+        const done = await this.setShown([o], true, false, undefined, (x, why) => {
+          if (why === NO_LONGER_LISTED) (r.gone ??= []).push(x);
+          else r.stayed.push({ o: x, why });
+        }, undefined, { read, lowered: (x, from) => r.lowered.push({ o: x, from }), lost });
+        r.shown.push(...done);
         // Shown by hand: the last-copy rule leaves it alone until a later whisper hides it again.
         this.forgetWhisperHides(done.map((x) => x.id));
         step?.(i + 1, orders.length);
       }
-      await this.refresh().catch(() => {});
+      await (lost.length ? this.readKept() : this.refresh()).catch(() => {});
+      this.lostShown(lost, r, turn);
     });
-    return shown;
+    return r.shown.length;
   }
 
   /**
@@ -2173,7 +2347,8 @@ class MarketStore {
   /**
    * The listings Hide under a price hid, still hidden and unchanged, shown again one after another
    * (core/hideUnder.ts › hiddenUnderNow): through setShown, so each is held to the check every
-   * listing shown again is. One the check or warframe.market refuses stays hidden and in the
+   * listing shown again is, and one offering more copies than can go by now is shown with the ones
+   * that can (ShowPress). One the check or warframe.market refuses stays hidden and in the
    * memory, and is told with why. Each is checked again as it comes up: one changed, sold out,
    * shown or removed meanwhile is dropped from the memory, not shown. One a whisper's last-copy
    * rule still holds is let go and stays hidden until that rule's wait is over (setShown). Null
@@ -2181,12 +2356,13 @@ class MarketStore {
    * account aren't known yet), or, at a start whose saved settings couldn't be read, without
    * `goAhead` (as showHidden).
    */
-  async showHiddenUnder(step?: (done: number, total: number) => void, goAhead = false): Promise<{ shown: MyOrder[]; stayed: { o: MyOrder; why: string }[]; left: LeftUnder[] } | null> {
+  async showHiddenUnder(step?: (done: number, total: number) => void, goAhead = false): Promise<(ShownAgain & { left: LeftUnder[] }) | null> {
     const s = this.rules;
     const whose = this.whose;
     if (this.busy || !s || !whose || this.unreadHolds(goAhead)) return null;
-    const shown: MyOrder[] = [];
-    const stayed: { o: MyOrder; why: string }[] = [];
+    const r: ShownAgain = { shown: [], lowered: [], stayed: [] };
+    const { shown, lowered, stayed } = r;
+    const lost: LostShow[] = [];
     let left: LeftUnder[] = [];
     const turn = this.platformTurn;
     await this.guard(SHOWING_UNDER, async () => {
@@ -2202,6 +2378,7 @@ class MarketStore {
       }
       step?.(0, back.length);
       for (const [i, first] of back.entries()) {
+        const read = await this.readToLower(first.id, turn);
         // The rest stay hidden and in the memory, for the next press on their own platform.
         if (this.platformBlock(turn)) {
           stayed.push(...back.slice(i).map((x) => ({ o: x, why: "the platform changed before its turn" })));
@@ -2214,7 +2391,11 @@ class MarketStore {
           this.leftUnder(mine, this.orders);
           this.forgetHiddenUnder([first.id]);
         } else {
-          const done = await this.setShown([o], true, false, undefined, (x, why) => stayed.push({ o: x, why }), "hide-under");
+          const done = await this.setShown([o], true, false, undefined, (x, why) => {
+            if (why !== NO_LONGER_LISTED) return void stayed.push({ o: x, why });
+            this.leftUnder(mine, this.orders);
+            this.forgetHiddenUnder([x.id]);
+          }, "hide-under", { read, lowered: (x, from) => lowered.push({ o: x, from }), lost });
           shown.push(...done);
           // Shown by the player's press, as Show all hidden: the last-copy rule leaves it alone.
           this.forgetWhisperHides(done.map((x) => x.id));
@@ -2224,12 +2405,15 @@ class MarketStore {
       // What left the memory since the hide press (on a read, or just now), told once, here.
       left = this.underLeft;
       this.underLeft = [];
-      await this.refresh().catch(() => {});
+      await (lost.length ? this.readKept() : this.refresh()).catch(() => {});
+      this.lostShown(lost, r, turn);
+      // Found shown or gone by a read, those left the memory there: told as what this press did.
+      left = left.filter((l) => !lost.some((x) => x.o.id === l.id));
     });
     if (shown.length) this.note(`Shown again, hidden under a price before: ${shown.map((o) => this.item(o.itemId)?.name ?? "a listing").join(", ")}`, "info");
-    if (stayed.length) this.note(`Still hidden: ${stayed.map((f) => `${this.item(f.o.itemId)?.name ?? "a listing"} (${f.why})`).join("; ")}`, "warn");
+    if (stayed.length) this.note(`Still hidden: ${stayed.map((f) => `${this.tagOf(f.o)} (${f.why})`).join("; ")}`, "warn");
     if (left.length) this.note(`Left as they are, no longer as Hide under a price hid them: ${leftWords(left)}`, "info");
-    return { shown, stayed, left };
+    return { ...r, left };
   }
 
   /**
@@ -2318,6 +2502,14 @@ class MarketStore {
         const { quantity, platinum } = change;
         this.unsettled.set(o.id, { before: { quantity: o.quantity, platinum: o.platinum, updatedAt: o.updatedAt }, sent: { quantity, platinum }, sales, after: this.readsStarted, answered });
       };
+      // A read on its way may predate the new number: dropped, so a press that shows hidden listings
+      // doesn't send a higher one over it (setShown).
+      if (change.quantity != null) {
+        // Nor a press's lower number already on its way: this one, set over the count before it, could put copies back up.
+        if (this.lowering(o.id)) throw new Error(`Nothing sent: a press that shows hidden listings is lowering this listing's copies, and that isn't settled yet. Once it is, set ${change.quantity} again if the listing should still have that many`);
+        this.localEdits++;
+        this.savingCount.add(o.id);
+      }
       try {
         await market.update(o.id, change, this.ordersOn);
         unsettled(true);
@@ -2326,6 +2518,8 @@ class MarketStore {
         // No answer in time: the price may be up. Approved if the next read shows it.
         if (change.platinum != null && change.platinum !== o.platinum && soldFailure(clean(e)) === "unclear") this.noAnswer(o.id, change.platinum, whose);
         throw e;
+      } finally {
+        this.savingCount.delete(o.id);
       }
       // Shown or hidden by hand: the player's last word, so the last-copy rule leaves it alone
       // until a later whisper hides it again.
@@ -2356,6 +2550,8 @@ class MarketStore {
    */
   async sold(o: MyOrder, n: number, { quiet = false, failed, whose }: { quiet?: boolean; failed?: (reason: string) => void; whose?: string | null } = {}): Promise<Sale | null> {
     const name = this.item(o.itemId)?.name ?? "order";
+    // A press's lower number on its way to it (setShown) is answered first: this takes its copies off that one.
+    if (this.loweringOut.has(o.id)) await this.shownSettled(o.id);
     // The listing as it is now, not the copy the caller had: a sale marked meanwhile (a trade with
     // several items, a Sold click on Orders) may have lowered or closed it already.
     const away = this.awayOf(whose);
@@ -2378,6 +2574,8 @@ class MarketStore {
     if (on === this.platform) this.localEdits++;
     this.salesMarked.set(cur.id, (this.salesMarked.get(cur.id) ?? 0) + 1);
     held.orders = all ? held.orders.filter((x) => x.id !== cur.id) : held.orders.map((x) => (x.id === cur.id ? { ...x, quantity: x.quantity - n } : x));
+    const out = { id: cur.id };
+    this.closing.add(out);
     try {
       await market.close(cur.id, n, on);
       this.note(`Sold ${n} × ${name}${cur.rank != null ? ` R${cur.rank}` : ""} for ${cur.platinum}p${there()}${all ? ": listing closed" : `: ${cur.quantity - n} left listed`}`, "ok");
@@ -2403,6 +2601,8 @@ class MarketStore {
         this.ordersAt = null;
       }
       return null;
+    } finally {
+      this.closing.delete(out);
     }
   }
 
