@@ -53,7 +53,7 @@ test("a bait listing at 1p moves nothing", () => {
 });
 
 test("sellers online count, offline ones don't, and a seller counts once", () => {
-  assert.equal(plan(order(30), [seller(10, "online"), seller(10, "ingame")], me, rule).target, 10);
+  assert.equal(plan(order(30), [seller(10, "online"), seller(10, "ingame"), seller(12, "online")], me, rule).target, 10);
   assert.equal(plan(order(30), [seller(10, "offline"), seller(10, "offline"), seller(10, "ingame")], me, rule).change, false, "one seller reachable: no target");
   // One seller listing twice can't make the target alone.
   const p = plan(order(30), [seller(10, "ingame", "twice"), seller(11, "ingame", "twice"), seller(29, "ingame")], me, rule);
@@ -86,7 +86,7 @@ test("a listing on its floor never moves; one under it is raised to it whatever 
   const under = plan(order(29), [seller(10), seller(10)], me, { ...rule, floor: 30 });
   assert.deepEqual([under.change, under.target], [true, 30], "1p, inside the band, but a floor is never left broken");
   // A target clamped up to the floor is measured from there: 32 → 30 is within the band.
-  assert.equal(plan(order(32), [seller(10), seller(10)], me, { ...rule, floor: 30 }).change, false);
+  assert.equal(plan(order(32), [seller(10), seller(10), seller(10)], me, { ...rule, floor: 30 }).change, false);
   // The share of the market value moves with the asks: a gap to it inside the band waits.
   const share = plan(order(29), [seller(10), seller(10)], me, { ...rule, minShare: 1, reference: 30 });
   assert.deepEqual([share.change, share.floor, share.hard], [false, 30, 1]);
@@ -168,9 +168,9 @@ async function timedPass(s: MarketSettings, m: Model = noPrices) {
 
 test("on a timer: at most one change an hour per listing", async () => {
   const s = settings();
-  book = [seller(90), seller(90)];
+  book = [seller(90), seller(90), seller(90)];
   await timedPass(s);
-  book = [seller(80), seller(80)];
+  book = [seller(80), seller(80), seller(80)];
   now += 30 * 60_000;
   await timedPass(s);
   assert.deepEqual(sent, [["a", 90]], "half an hour later: no change");
@@ -183,19 +183,19 @@ test("on a timer: at most six changes a day per listing", async () => {
   const s = settings();
   for (let h = 0; h < 12; h++) {
     now = T0 + h * HOUR;
-    book = [seller(h % 2 ? 100 : 90), seller(h % 2 ? 100 : 90)];
+    book = [seller(h % 2 ? 100 : 90), seller(h % 2 ? 100 : 90), seller(h % 2 ? 100 : 90)];
     await timedPass(s);
   }
   assert.equal(sent.length, DRIFT.perDay);
   now = T0 + DRIFT.dayMs;
-  book = [seller(70), seller(70)];
+  book = [seller(70), seller(70), seller(70)];
   await timedPass(s);
   assert.equal(sent.length, DRIFT.perDay + 1, "a day after the first, one more may go");
 });
 
 test("the cooldown survives a restart: the changes are in the saved settings", async () => {
   const s = settings();
-  book = [seller(90), seller(90)];
+  book = [seller(90), seller(90), seller(90)];
   await timedPass(s);
   assert.equal(sent.length, 1);
   assert.deepEqual(s.changes, { "it||": [T0] });
@@ -206,7 +206,7 @@ test("the cooldown survives a restart: the changes are in the saved settings", a
   const loaded = (await loadSettings()).market;
   assert.deepEqual(loaded.changes, { "it||": [T0] });
   mkt.lastPass = null;
-  book = [seller(70), seller(70)];
+  book = [seller(70), seller(70), seller(70)];
   await timedPass(loaded);
   assert.equal(sent.length, 1, "nothing within the hour, restart or not");
   now = T0 + HOUR;
@@ -217,7 +217,7 @@ test("the cooldown survives a restart: the changes are in the saved settings", a
 test("on a timer: a move the 70% floor brings within the band isn't sent", async () => {
   const s = { ...settings(), approved: { "it||": 100 } };
   mine = [order(72)];
-  book = [seller(40), seller(40)];
+  book = [seller(40), seller(40), seller(40)];
   await timedPass(s);
   assert.deepEqual(sent, [], "72p → 70p (70% of 100p) is within the 2p band");
   assert.ok(mkt.log.some((l) => /stays at 72p, too close to 70% of the 100p you last set \(70p\) for a change/.test(l.text)), "held at the 70% floor, and it says so");
@@ -225,9 +225,9 @@ test("on a timer: a move the 70% floor brings within the band isn't sent", async
 
 test("Reprice by hand isn't held by the cooldown, and counts for it", async () => {
   const s = settings();
-  book = [seller(90), seller(90)];
+  book = [seller(90), seller(90), seller(90)];
   await timedPass(s);
-  book = [seller(80), seller(80)];
+  book = [seller(80), seller(80), seller(80)];
   now += 60_000;
   mkt.books = {};
   await mkt.reprice(noPrices, s, false);
@@ -238,7 +238,7 @@ test("Reprice by hand isn't held by the cooldown, and counts for it", async () =
 
 test("a change warframe.market refuses still counts, so it isn't tried every pass", async () => {
   const s = settings();
-  book = [seller(80), seller(80)];
+  book = [seller(80), seller(80), seller(80)];
   market.update = (async () => {
     throw new Error("429 Too Many Requests");
   }) as never;
@@ -254,7 +254,7 @@ test("a price typed on Orders counts for the cooldown", async () => {
   try {
     await mkt.refresh();
     assert.ok(await mkt.update(mkt.orders[0], { platinum: 90 }));
-    book = [seller(70), seller(70)];
+    book = [seller(70), seller(70), seller(70)];
     now += 10 * 60_000;
     await timedPass(s);
     assert.deepEqual(sent, [["a", 90]], "the pass waits an hour after the typed price");
@@ -304,7 +304,7 @@ test("on a timer: at most six changes a day per listing, with a category minimum
   const s = { ...settings(), minByCategory: { mods: 95, relics: 3 } };
   for (let h = 0; h < 12; h++) {
     now = T0 + h * HOUR;
-    book = [seller(h % 2 ? 110 : 90), seller(h % 2 ? 110 : 90)];
+    book = [seller(h % 2 ? 110 : 90), seller(h % 2 ? 110 : 90), seller(h % 2 ? 110 : 90)];
     await timedPass(s);
   }
   assert.equal(sent.length, DRIFT.perDay);
@@ -316,7 +316,7 @@ test("a listing under its category minimum is raised to it, whatever the gap", a
   await asMod();
   const s = { ...settings(), minPrice: 10, minByCategory: { mods: 40 }, approved: { "it||": 30 } };
   mine = [order(30)];
-  book = [seller(20), seller(20)];
+  book = [seller(20), seller(20), seller(20)];
   await timedPass(s);
   assert.deepEqual(sent, [["a", 40]], "raised to the Mods minimum, whatever the gap");
   // Without the Mods minimum the global one applies: 20p stays over 10p, and 70% of 30p is 21p.
@@ -330,7 +330,7 @@ test("a listing under its category minimum is raised to it, whatever the gap", a
 test("the highest floor wins: your own floor over a lower category minimum, the category minimum over a lower own floor", async () => {
   await asMod();
   mine = [order(30)];
-  book = [seller(5), seller(5)];
+  book = [seller(5), seller(5), seller(5)];
   await timedPass({ ...settings(), minPrice: 10, minByCategory: { mods: 4 }, floors: { "it||": 25 }, approved: { "it||": 30 } });
   assert.deepEqual(sent, [["a", 25]], "a 4p Mods minimum under the old 10p one doesn't take it under your 25p floor");
   sent = [];

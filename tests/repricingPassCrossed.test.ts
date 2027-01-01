@@ -16,7 +16,7 @@ beforeEach(() => {
 /** One listing at 40p, approved at 40p, under sellers at 35p: a pass on the timer would send 35p. */
 const oneListing = () => {
   h.mine = [order(40, "a")];
-  h.book = [seller(35), seller(35)];
+  h.book = [seller(35), seller(35), seller(35)];
   return settings({ "it||": 40 });
 };
 /** `during` runs while the pass reads the order book, between its plan and its send. */
@@ -94,11 +94,11 @@ test("Reprice sends no price that no check showed", async () => {
 
 test("Reprice sends nothing for a price that went lower since the check", async () => {
   const s = oneListing();
-  h.book = [seller(30), seller(30)];
+  h.book = [seller(30), seller(30), seller(30)];
   await mkt.reprice(noPrices, s, false);
   // The check's read, gone old enough for Reprice to read the book again.
   mkt.books = { it: { at: h.now - 3 * 60_000, orders: structuredClone(h.book) } };
-  h.book = [seller(22), seller(22)];
+  h.book = [seller(22), seller(22), seller(22)];
   await mkt.reprice(noPrices, s, true);
   assert.deepEqual(h.sent, []);
 });
@@ -108,7 +108,7 @@ test("a pass stops after three refused changes", async () => {
   market.items = async () => ids.map((i) => ({ ...h.it, id: `i${i}`, slug: `i${i}`, name: `It ${i}` }));
   const s = settings({});
   h.mine = ids.map((i) => order(40, i, { itemId: `i${i}` }));
-  h.book = [seller(35), seller(35)];
+  h.book = [seller(35), seller(35), seller(35)];
   let tried = 0;
   market.update = (async () => {
     tried++;

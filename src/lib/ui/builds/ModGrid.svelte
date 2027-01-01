@@ -18,7 +18,7 @@
   // (as in game), the slot's polarity under the tier's Forma plan, and what you hold of it.
   import type { Model } from "../../core/model";
   import { modName } from "../../core/builds/availability";
-  import { polarityOf, POLARITY_LABEL, slotLayout, type Build, type BuildMod, type MissingReport, type Polarity, type SlotRef, type TierResult } from "../../core/builds";
+  import { matches, modPolarityOf, polarityOf, POLARITY_LABEL, slotLayout, type Build, type BuildMod, type MissingReport, type Polarity, type SlotRef, type TierResult } from "../../core/builds";
   import { imageUrl } from "../../backend";
   import { helminthShow, shardSlots, type LeftOut, type ShardShow } from "../../core/buildsPage";
 
@@ -60,6 +60,8 @@
     max: number;
     rank: number;
     modPol: Polarity | null;
+    /** An aura that matches every polarity (Dreamer's Bond): its slot's is its own. */
+    anyPol?: boolean;
     slotPol: Polarity | null;
     drain: number | null;
     /** An aura or stance MyOrbiter's suggestion shows though you don't own it: its capacity isn't counted. */
@@ -88,6 +90,7 @@
       max,
       rank: Math.max(0, Math.min(max, mod.rank ?? max)),
       modPol: polarityOf(c?.polarity),
+      anyPol: (ref === "aura" || ref === "aura2") && modPolarityOf(c?.polarity) === "any",
       slotPol: at?.polarity ?? null,
       drain: at?.drain ?? null,
       uncounted: !!at?.uncounted,
@@ -125,7 +128,7 @@
   const tone = (r: string) => (/legendary|primed/i.test(r) ? "legendary" : /rare/i.test(r) ? "rare" : /uncommon/i.test(r) ? "uncommon" : "common");
   const polImg = (p: Polarity) => `/game/pol/${p === "universal" ? "any" : p}.png`;
   /** The drain's colour, as the game shows it: green on its own polarity, red on another. */
-  const fit = (t: Tile) => (!t.slotPol || !t.modPol || t.modPol === "universal" ? "" : t.slotPol === t.modPol || (t.slotPol === "universal" && t.modPol !== "umbra") ? "match" : "clash");
+  const fit = (t: Tile) => (!t.slotPol || !t.modPol ? "" : t.anyPol ? "match" : t.modPol === "universal" ? "" : matches(t.modPol, t.slotPol) ? "match" : "clash");
   const leftTip = (at: string, name: string) => `${at}: “${name}” isn't matched to a name that fits, so it is left out of the build and its capacity`;
   function tipOf(t: Tile): string {
     if (t.left) return leftTip(t.label, t.left);

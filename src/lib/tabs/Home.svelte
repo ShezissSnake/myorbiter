@@ -1011,9 +1011,11 @@
           {#if !stock.length}<p class="dim small">His stock hasn't been read yet.</p>{/if}
           <ul class="stock">
             {#each console ? stock : baroNeed as s (s.unique)}
-              <li>
+              <!-- Not in the catalog: the hover card may know nothing of it, so the name has a title. -->
+              {@const unlisted = !console && s.mark === "unlisted"}
+              <li class:unlisted>
                 <Thumb file={s.image} size={24} name={s.name} />
-                <span class="sn" use:info={s.name}>{s.name}</span>
+                <span class="sn" title={unlisted ? s.name : undefined} use:info={s.name}>{s.name}</span>
                 <span class="mk">{#if console}{:else if s.mark === "mastery"}<span class="tag gold" title="You haven't mastered it">+{s.points?.toLocaleString("en")} mastery</span>{:else if s.mark === "new"}<span class="tag gold">new to you</span>{:else if s.mark === "unlisted"}<span class="tag gold" title="The catalog doesn't list it yet, so MyOrbiter can't say whether you have it">not in the catalog yet</span>{:else if s.mark === "have"}<span class="tag">you have it</span>{/if}</span>
                 <P v={s.ducats} d dim={s.mark === "have"} />
                 <span class="cr dim small" title={s.credits ? `${s.credits.toLocaleString("en")} credits, on top of the ducats` : undefined}>{#if s.credits}<GameIcon name="credits" size={11} />{shortCredits(s.credits)}{/if}</span>
@@ -1069,9 +1071,9 @@
             </li>
           {/each}
           {#each varziaNew as v (v.unique)}
-            <li>
+            <li class="unlisted">
               <Thumb file={model.imageOf(v.name)} size={26} name={v.name} />
-              <span class="sn"><b class="mark" use:info={v.name}>{v.name}</b><span class="dim small">{v.regalAya != null ? `whole for ${v.regalAya} Regal Aya` : ""}</span></span>
+              <span class="sn"><b class="mark" title={v.name} use:info={v.name}>{v.name}</b><span class="dim small">{v.regalAya != null ? `whole for ${v.regalAya} Regal Aya` : ""}</span></span>
               <span class="tag gold" title="The catalog doesn't list it yet, so MyOrbiter can't say whether you need it">not in the catalog yet</span>
               {#if v.regalAya != null}<GameIcon name="regal-aya" size={16} title="Whole for Regal Aya" />{/if}
             </li>
@@ -1362,6 +1364,18 @@
   /* Which relics, and for how many parts: worth a second line rather than an ellipsis. */
   .vz .sn .small { white-space: normal; }
   .vz li { display: grid; grid-template-columns: 26px minmax(0, 1fr) auto 16px; gap: .6rem; align-items: center; }
+  /* Not in the catalog yet: in a narrow row that long tag goes under the name, which takes a second
+     line rather than an ellipsis. */
+  li.unlisted { container-type: inline-size; row-gap: .2rem; }
+  @container (max-width: 30rem) {
+    .stock .unlisted > .sn { grid-column: 2 / 4; white-space: normal; overflow-wrap: anywhere; }
+    .stock .unlisted > .mk { grid-column: 2 / 4; grid-row: 2; justify-content: flex-start; }
+  }
+  @container (max-width: 25.9rem) {
+    .vz .unlisted > .sn { grid-column: 2 / 4; }
+    .vz .unlisted > .sn > .mark { white-space: normal; overflow-wrap: anywhere; }
+    .vz .unlisted > .tag { grid-column: 2 / 4; grid-row: 2; justify-self: start; margin-left: 0; }
+  }
   .tag.gold { color: var(--gold); border-color: var(--gold-dim); }
   /* One tile a place, as many across as the panel has room for (three, then two, then one). */
   .bsum { list-style: none; margin: .6rem 0 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(15rem, 1fr)); gap: .5rem; }

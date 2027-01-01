@@ -11,7 +11,7 @@ import type { Model } from "./model";
 import { baseId, gearSetParts, heldCount } from "./model";
 import { readDoubt } from "./readKinds";
 import type { Sale, TradeLogEntry } from "../backend";
-import { baitProof, drifted } from "./drift";
+import { DRIFT, baitProof, drifted } from "./drift";
 import { copiesInCommon, mayBeSale, oneSaleKey, sameVariant, type TradedLine } from "./sameSale";
 import { isVeiledRiven, tradedName } from "./tradedName";
 import { dailyPricesTooOld } from "./timers";
@@ -216,8 +216,11 @@ export interface Plan {
    * "crack": a relic worth more opened than it sells for (`crack`): its price stays as it is.
    * "no-sellers": no market price to follow, so the price stays; with `crack`, nothing at all is
    * known of what the relic sells for (`crack.sells` null).
+   * "few-sellers": repricing (`drift`) would lower it with no daily price to go by (`reference`; a
+   * revealed veiled riven's is only shown, farTooLow.ts) and fewer than three sellers online or in
+   * game (DRIFT.sellersForMarket): too few to set it, so it stays.
    */
-  reason: "match" | "floor" | "no-sellers" | "already" | "median" | "steady" | "crack";
+  reason: "match" | "floor" | "no-sellers" | "already" | "median" | "steady" | "crack" | "few-sellers";
   competitor: Competitor;
   floor: number;
   /** The part of `floor` that doesn't follow the market: yours (ducats included), the minimum, and a relic's crack value while it sells for more. */
@@ -263,6 +266,11 @@ export interface FloorRule {
   /** The daily market price TennoScope downloaded, if known. */
   reference: number | null;
   /**
+   * With no `reference`: a price the item is worth no less than (priceAtLeast). The share floor
+   * goes by it, and nothing else does: it never sets a price.
+   */
+  atLeast?: number | null;
+  /**
    * The reference is TennoScope's daily price and more than DAILY_PRICE_MAX_DAYS old
    * (dailyReferenceOld): it no longer sets the price when every seller asks more than twice it,
    * and the listing matches the sellers as if none were over-asked. The floors still go by it.
@@ -287,6 +295,9 @@ export interface FloorRule {
 
 /** The lowest whole price that beats a crack worth `crack`. */
 export const aboveCrack = (crack: number) => Math.floor(crack) + 1;
+
+/** The floor a share of what something is worth makes: none (0) when that isn't known. */
+export const shareFloor = (worth: number | null, share: number) => (worth != null ? Math.ceil(worth * share) : 0);
 
 export function plan(order: MyOrder, book: BookOrder[], me: Me, rule: FloorRule): Plan {
   const comp = competitor(order, book, me, rule.defaultSubtype ?? null, !!rule.drift);
@@ -316,7 +327,7 @@ export function plan(order: MyOrder, book: BookOrder[], me: Me, rule: FloorRule)
     }
   }
   const hard = Math.max(yours, worth != null ? aboveCrack(worth) : 0);
-  const floor = Math.max(hard, value != null ? Math.ceil(value * rule.minShare) : 0);
+  const floor = Math.max(hard, shareFloor(value, rule.minShare), shareFloor(known(rule.atLeast), rule.minShare));
   // Nobody in game: the price stays, unless it's under the floor (you raised it since).
   if (comp.price == null) {
     if (order.platinum < floor) return marked({ target: floor, change: true, reason: "floor", competitor: comp, floor, hard, value });
@@ -347,6 +358,11 @@ export function plan(order: MyOrder, book: BookOrder[], me: Me, rule: FloorRule)
   // past the dead band (a share floor that follows the asks would otherwise lift it 1p at a time).
   if (rule.drift && target !== order.platinum && order.platinum >= hard && !drifted(order.platinum, target)) {
     return marked({ target: order.platinum, change: false, reason: "steady", competitor: comp, floor, hard, value });
+  }
+  // With no daily price to check them by, one or two sellers are no market: repricing never lowers
+  // a price to theirs, nor to a floor or an ask level on the way there. A raise still goes.
+  if (rule.drift && target < order.platinum && !((known(rule.reference) ?? 0) > 0) && comp.sellers < DRIFT.sellersForMarket) {
+    return marked({ target: order.platinum, change: false, reason: "few-sellers", competitor: comp, floor, hard, value });
   }
   return marked({ target, change: target !== order.platinum, reason, competitor: comp, floor, hard, value });
 }
@@ -550,6 +566,19 @@ export function dailyReferenceOld(m: Pick<Model, "priceDate"> & Partial<Pick<Mod
   return dailyPricesTooOld(day, now);
 }
 
+/** Whether this is the built one of a part sold both built and as a blueprint; no variant named is the item's first. */
+const builtBesideBlueprint = (item: Pick<MarketItem, "subtypes">, subtype: string | null) => (subtype ?? item.subtypes?.[0]) === "crafted" && !!item.subtypes?.includes("blueprint");
+
+/**
+ * What a built part listed first, before its blueprint, is worth at least: the item's one daily
+ * price, which is the cheaper one's. Its share floor went by that figure when it was read as the
+ * built one's price, and still does (FloorRule.atLeast), so no price goes lower for not knowing
+ * the built one's. Null for anything else: its daily price is its own (referencePrice), or it had none.
+ */
+export function priceAtLeast(m: Pick<Model, "price">, item: Pick<MarketItem, "name" | "subtypes">, subtype: string | null = null): number | null {
+  return item.subtypes?.[0] === "crafted" && builtBesideBlueprint(item, subtype) ? m.price(item.name) : null;
+}
+
 /** TennoScope's daily price for a listing, by rank when the item has ranks, by refinement for relics. */
 export function referencePrice(m: Pick<Model, "price" | "priceMax" | "relicPrice">, item: Pick<MarketItem, "name" | "maxRank" | "subtypes" | "tags">, rank: number | null, subtype: string | null = null): number | null {
   if (item.tags?.includes("relic")) {
@@ -561,6 +590,8 @@ export function referencePrice(m: Pick<Model, "price" | "priceMax" | "relicPrice
   // a small fish, a blueprint. Another variant has none.
   const def = item.subtypes?.[0] ?? null;
   if (subtype && def && subtype !== def) return null;
+  // A part sold both built and as a blueprint has one figure, the cheaper one's: never the built one's price.
+  if (builtBesideBlueprint(item, subtype)) return null;
   // Ranked items: the daily prices are for unranked and maxed copies only. A copy in between (a
   // rank-9 Cutting Edge) has no reference, and a maxed one without a maxed price none either:
   // the unranked price would drag the listing down to a few platinum.

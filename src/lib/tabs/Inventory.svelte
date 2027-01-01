@@ -16,7 +16,7 @@
   import { info } from "../hover.svelte";
   import { arcaneRowByPath, inventoryRows, partRelics, salesCounted, type InventoryItem, type InventoryKind } from "../core/views";
   import { arcaneShort, keptUntilRank, LEGENDARY_ARCANE_MR, RIVEN_MR, rivenShort } from "../core/tradeRules";
-  import { inventoryValue, spareRows, valueTotals, type SellChoices, type SpareRow } from "../core/spares";
+  import { eachPrice, inventoryValue, spareRows, valueTotals, type SellChoices, type SpareRow } from "../core/spares";
   import { drops } from "../drops.svelte";
   import { mkt } from "../marketStore.svelte";
   import { marketUrl, wikiUrl } from "../backend";
@@ -99,7 +99,7 @@
   const kindLine = (r: InventoryItem) => (r.builtAs ? "Built" : (spareOf(r)?.type ?? r.type));
   /** Priced under the market's name where the game's own isn't one the market knows. */
   // Gear has no price here: built gear can't be traded, but for a never-used copy of some (core/usedCopy.ts).
-  const priceOf = (r: InventoryItem) => (r.kind === "gear" && !spareOf(r) ? null : (spareOf(r)?.price ?? r.price));
+  const priceOf = (r: InventoryItem) => eachPrice(r, spareOf(r));
   const worthOf = (r: InventoryItem) => {
     const p = priceOf(r);
     return p == null ? null : p * r.quantity;
@@ -315,7 +315,7 @@
 
 {#snippet detail(r: InventoryItem)}
   {@const s = spareOf(r)}
-  {@const price = s?.price ?? r.price}
+  {@const price = s ? eachPrice(r, s) : r.price}
   <p class="small dim">
     {r.quantity} held{r.usedUp ? (r.maxRank && r.maxRank > 0 ? ", used up" : `, a charge spent (rank ${r.rank}), maybe every one`) : r.partlyUsed ? `, partly used (rank ${r.rank})` : r.rank != null ? ` at rank ${r.rank}` : ""}{price != null ? ` · ${price}p each on warframe.market` : " · no market price"}{#if s}{" · "}you keep {s.keep}, can spare {s.spare}{/if}{#if s?.heldAs}{" · "}listed as {s.name} (the game calls it {s.heldAs}){/if}
   </p>
