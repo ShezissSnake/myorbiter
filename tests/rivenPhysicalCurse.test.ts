@@ -20,9 +20,11 @@ const SLASH = "WeaponSlashDamageMod", IMPACT = "WeaponImpactDamageMod", PUNCTURE
 const STATS = [[CC, 0.01, "Critical Chance"], [CD, 0.005, "Critical Damage"], [DMG, 0.0183, "Melee Damage"], [SLASH, 0.0133, "Slash"], [IMPACT, 0.0133, "Impact"], [PUNCTURE, 0.0133, "Puncture"], ["WeaponRecoilReductionMod", -0.01, "Weapon Recoil"]] as const;
 
 const MOSTLY_SLASH = { impact: 7.1, puncture: 14.2, slash: 120.7 };
-/** The catalog with one weapon dealing `damage` (none: the catalog doesn't say what it deals). */
+/** What the catalog gives a Zaw's strike or a Kitgun's chamber for its damage, with a total of 0: not what it deals. */
+const STAND_IN = { magnetic: 0.50006479 };
+/** The catalog with one weapon dealing `damage` (none, or the stand-in: the catalog doesn't say what it deals). */
 function world(damage: Record<string, number> | undefined) {
-  const blade = { uniqueName: BLADE, name: "Example Blade", category: "Melee", masterable: true, criticalChance: 0.25, criticalMultiplier: 2.2, procChance: 0.1, totalDamage: 142, ...(damage ? { damage } : {}) } as unknown as CatalogItem;
+  const blade = { uniqueName: BLADE, name: "Example Blade", category: "Melee", masterable: true, criticalChance: 0.25, criticalMultiplier: 2.2, procChance: 0.1, totalDamage: damage === STAND_IN ? 0 : 142, ...(damage ? { damage } : {}) } as unknown as CatalogItem;
   const mod = { uniqueName: TYPE, name: "Melee Riven Mod", category: "Mods", rivenStats: STATS.map(([tag, value, name]) => ({ tag, value, prefix: "exa", suffix: "ple", locTag: `|val|% ${name}` })) } as unknown as CatalogItem;
   const m = buildModel({ observed_at: 1, inventory: [], catalog: [mod, blade], relics: [], prices: { prices: {}, max_rank_prices: {} } } as Bundle);
   return { m, blade, tables: rivenTables(m.catalogByUnique.values()) };
@@ -91,6 +93,29 @@ test("the same riven goes by the catalog's damage of the day: once an update mov
   assert.equal(after.verdict, "take");
   assert.equal(after.why, "The new roll is better: Critical Chance leads it, and its Slash curse costs little.");
   assert.equal(cycling(MOSTLY_SLASH, "WeaponRecoilReductionMod").why, "The new roll is better: Critical Chance leads it, and its Weapon Recoil curse costs nothing.");
+});
+
+test("a Zaw's strike or a Kitgun's chamber: the catalog's stand-in damage is not known, not 0%, until it has real figures", () => {
+  for (const [tag, label] of [[SLASH, "Slash"], [IMPACT, "Impact"], [PUNCTURE, "Puncture"]] as const) {
+    const { blade, r, curse } = cursed(STAND_IN, tag);
+    assert.equal(curse.share, null, label);
+    assert.equal(curseWord(curse.tag, curse.share), "hurts");
+    assert.match(rivens.curseNote(curse, r.weapon), new RegExp(`^A curse on ${label}: how much of Example Blade's damage that is isn't known`));
+    assert.equal(rollScore(r), rollScore(cursed(undefined, tag).r), "as a weapon with no damage in the catalog");
+    const ideal = idealRiven(blade);
+    assert.equal(rivenFit(r, ideal).text, `3 of 3 wanted stats, a negative that hurts (−${label})`);
+    assert.ok(!ideal.negatives.some((n) => n.tags.includes(tag)), `Builds doesn't name ${label} harmless`);
+  }
+  assert.doesNotMatch(cycling(STAND_IN, SLASH).why, /costs (little|nothing)/);
+  // The same weapon once the catalog says what it deals: a half of it Slash, a twentieth Impact.
+  const real = { impact: 10, puncture: 90, slash: 100 };
+  const slash = cursed(real, SLASH), impact = cursed(real, IMPACT);
+  assert.equal(slash.curse.share, 0.5);
+  assert.equal(curseWord(slash.curse.tag, slash.curse.share), "hurts");
+  assert.equal(impact.curse.share, 0.05);
+  assert.equal(curseWord(impact.curse.tag, impact.curse.share), "harmless");
+  assert.equal(rivenFit(impact.r, idealRiven(impact.blade)).text, "3 of 3 wanted stats, harmless negative (−Impact)");
+  assert.equal(cycling(real, IMPACT).why, "The new roll is better: Critical Chance leads it, and its Impact curse costs little.");
 });
 
 test("Builds and the Rivens page say the same of a physical curse", () => {

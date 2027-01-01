@@ -263,9 +263,11 @@ export const LOW_SHARE = 0.25;
 /**
  * A physical damage type's share of a weapon's damage, 0..1, in whole percents as the page shows it
  * (the catalog's figures put an even quarter a hair under); null when the catalog doesn't say what it
- * deals.
+ * deals. That is also a total of 0: a Zaw's strike or a Kitgun's chamber, which a riven names, has
+ * half a point of Magnetic there in place of its real damage.
  */
 export function damageShare(w: CatalogItem | undefined, type: "impact" | "puncture" | "slash"): number | null {
+  if (w?.totalDamage === 0) return null;
   const total = Object.values(w?.damage ?? {}).reduce((s, v) => s + (v > 0 ? v : 0), 0);
   return total > 0 ? Math.round(((w?.damage?.[type] ?? 0) / total) * 100) / 100 : null;
 }
