@@ -5,7 +5,7 @@
 // the auction is closed by MyOrbiter itself only when it is sure which one it is (`rivenVerdict`);
 // in every other case where an open auction fits the riven given away, nothing is written and the
 // player is told, with one click to close.
-import { attributeSlug, nameBefore45, type MyAuction, type RivenMeta } from "./rivens";
+import { attributeSlug, goesBy, nameBefore45, type MyAuction, type RivenMeta } from "./rivens";
 import type { Trade, TradeItem } from "./types";
 import { isSale, TELL_WINDOW } from "./saleNotice";
 
@@ -73,9 +73,13 @@ export function rivenRecent(t: Trade, now: number, seen: { at: number; firstRead
   return now - seen.at < TELL_WINDOW;
 }
 
-/** How many rivens of the read may be the auction's riven: of its weapon and name, or of a weapon or name the read couldn't make out. */
+/**
+ * How many rivens of the read may be the auction's riven: of its weapon and name (its name now, or
+ * the one it had before Update 45, which an auction put up then keeps), or of a weapon or name the
+ * read couldn't make out.
+ */
 export function heldLike(held: HeldRiven[], a: Pick<MyAuction, "weapon" | "name">): number {
-  return held.filter((h) => (h.weapon == null || h.weapon === a.weapon) && (h.name == null || norm(h.name) === norm(a.name))).length;
+  return held.filter((h) => (h.weapon == null || h.weapon === a.weapon) && (h.name == null || goesBy(norm(a.name), norm(h.name)))).length;
 }
 
 /** Everything the decision reads, as it is at the moment of deciding. */
@@ -108,12 +112,13 @@ export type RivenVerdict =
  * What to do about one riven given in a trade. It closes only when all of these hold: the switch is
  * on and the player is signed in; the trade went through and is inside the window; the riven is on
  * the side the player gave and the other side is platinum only (a sale, `isSale`), and it is the
- * trade's only riven; exactly one open auction fits it (`auctionFits`), by the name the log gives
- * (not only by the one from before Update 45, `underOldName`); its rank in the log is the
+ * trade's only riven; exactly one open auction fits it (`auctionFits`); its rank in the log is the
  * auction's (one that came without its rank is never closed); and the last inventory read holds at
  * most one riven that may be the auction's, and that one only if the read is from before the trade
  * (a read after it that still holds one is a riven the player kept), by the time of that same read;
- * a read whose time isn't known closes nothing. Any doubt is a tell. A riven received is never
+ * a read whose time isn't known closes nothing; and the auction goes by the name the log gives, not
+ * only by the one from before Update 45 (`underOldName`: asked last, so that a doubt about which
+ * riven was sold is what the player reads). Any doubt is a tell. A riven received is never
  * looked at.
  *
  * The inventory never closes anything on its own: it can only turn a close into a tell, so a read
@@ -131,7 +136,6 @@ export function rivenVerdict(f: RivenSaleFacts): RivenVerdict {
   if (given > 1) return tell("the trade held more than one riven");
   if (fits.length > 1) return tell("more than one of your auctions fits it");
   const a = fits[0];
-  if (underOldName(f.meta, a, f.item.name)) return tell("it is up under the name the riven had before Update 45");
   // An auction that came without its rank is never taken for one at rank 0: it may be a ranked riven's.
   if (a.rank == null) return tell("warframe.market gave the auction without its rank, so it may be for another riven of that name");
   if (f.item.rank == null || f.item.rank !== a.rank) return tell(`its rank in the game (${f.item.rank ?? "not logged"}) isn't the auction's (${a.rank})`);
@@ -144,6 +148,7 @@ export function rivenVerdict(f: RivenSaleFacts): RivenVerdict {
     const before = f.held.at != null && f.trade.at != null && f.held.at < f.trade.at * 1000;
     if (!before) return tell("your inventory still holds a riven that may be it");
   }
+  if (underOldName(f.meta, a, f.item.name)) return tell("it is up under the name the riven had before Update 45");
   return { do: "close", auction: a };
 }
 

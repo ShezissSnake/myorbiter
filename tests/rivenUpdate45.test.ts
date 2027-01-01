@@ -9,14 +9,19 @@ import { readFileSync } from "node:fs";
 import { buildModel } from "../src/lib/core/model";
 import { estimateListed, estimateRiven, type RivenModel } from "../src/lib/core/rivenModel";
 import { auctionFits, rivenLeftUp, rivenVerdict, stillToClose, type RivenSaleFacts } from "../src/lib/core/rivenSold";
-import { auctionItemFor, auctionOf, gradeAuction, mayBeAuctionOf, nameBefore45, othersLike, parseMyAuctions, parseRiven, RIVEN_KIND, rivenTables, type AuctionItem, type MyAuction, type Riven, type RivenAuction, type RivenRaw, type RivenStatDef } from "../src/lib/core/rivens";
+import { auctionItemFor, auctionOf, gradeAuction, isAuctionOf, mayBeAuctionOf, nameBefore45, othersLike, parseMyAuctions, parseRiven, RIVEN_KIND, rivenTables, type AuctionItem, type MyAuction, type Riven, type RivenAuction, type RivenRaw, type RivenStatDef } from "../src/lib/core/rivens";
 import { rivenMetaOf } from "../src/lib/core/shapes";
 import type { Bundle, CatalogItem, Trade } from "../src/lib/core/types";
 
 const read = (f: string) => JSON.parse(readFileSync(new URL(`../demo/${f}`, import.meta.url), "utf8"));
 const model = buildModel(read("dev-bundle.json") as Bundle);
 const meta = rivenMetaOf(read("dev-rivens.json"));
-const prices = JSON.parse(readFileSync(new URL("../src/lib/data/riven-model.json", import.meta.url), "utf8")) as RivenModel;
+const shipped = JSON.parse(readFileSync(new URL("../src/lib/data/riven-model.json", import.meta.url), "utf8")) as RivenModel;
+/** A price model with its figures for the three stats `times` as big, trained on `trained`. */
+const trainedOn = (m: RivenModel, trained: string, times: number): RivenModel => ({ ...m, trained, ref: Object.fromEntries(Object.entries(m.ref).map(([k, v]) => [k, /\|(impact|puncture|slash)_damage$/.test(k) ? v * times : v])) });
+/** The model as one trained before Update 45, whichever the app ships: trained anew, the shipped one knows the newer numbers. */
+const modelBefore = (m: RivenModel) => (m.trained < "2026-12-09" ? m : trainedOn(m, "2026-11-02", 1 / 1.5));
+const prices = modelBefore(shipped);
 
 const RIFLE = "LotusRifleRandomModRare";
 const MELEE = "PlayerMeleeWeaponRandomModRare";
@@ -228,6 +233,80 @@ test("sold in game while its auction is up under the older name: told, never clo
   assert.equal(rivenVerdict(facts([up], "Nikana Crita-visinus")).do, "close", "a name that is the auction's own fits as before");
 });
 
+/** The held rivens as the app gives them to the decision. */
+const holding = (rivens: Riven[], at: number): RivenSaleFacts["held"] => ({ rivens: rivens.map((r) => ({ weapon: "nikana", name: r.name })), at });
+const BEFORE_TRADE = AT * 1000 - 60_000;
+const AFTER_TRADE = AT * 1000 + 60_000;
+const whyOf = (f: RivenSaleFacts) => {
+  const v = rivenVerdict(f);
+  return v.do === "tell" ? v.why : v.do;
+};
+
+test("a riven still held whose auction is up under the older name keeps that auction up when another riven of that name is sold", () => {
+  // Chance to Gain Extra Combo Count keeps "nus", so its riven has now the name the slam one had.
+  const slam = riven(raw(MELEE, NIKANA, [[CRIT, 0.8], [SLAM, 0.3]], [], {}, "x"));
+  const combo = riven(raw(MELEE, NIKANA, [[CRIT, 0.7], ["WeaponMeleeComboBonusOnHitMod", 0.2]], [], {}, "y"));
+  assert.deepEqual([slam.name, combo.name], ["Critalam", "Critanus"]);
+  const up = auction({ ...form(slam), name: "critanus" });
+  assert.equal(whyOf(facts([up], "Nikana Critanus", { held: holding([slam, combo], BEFORE_TRADE) })), "your inventory holds more than one riven that may be it");
+  assert.equal(whyOf(facts([up], "Nikana Critanus", { held: holding([slam], AFTER_TRADE) })), "your inventory still holds a riven that may be it");
+  // The older name counts for the riven that had it only: one of another name holds nothing back.
+  const other = riven(raw(MELEE, NIKANA, [[CRIT, 0.8], [PARRY, 0.3], ["WeaponMeleeDamageMod", 0.1]]));
+  const own = auction(form(combo));
+  assert.equal(whyOf(facts([own], "Nikana Critanus", { held: holding([combo, other], BEFORE_TRADE) })), "close");
+});
+
+test("two rivens of one new name, one up under the older name: the doubt about which was sold is what the player reads", () => {
+  const kept = riven(raw(MELEE, NIKANA, [[CRIT, 0.8], [SLAM, 0.3]], [], {}, "x"));
+  const sold = riven(raw(MELEE, NIKANA, [[CRIT, 0.6], [SLAM, 0.1]], [], {}, "y"));
+  assert.deepEqual([kept.name, sold.name], ["Critalam", "Critalam"]);
+  const up = auction({ ...form(kept), name: "critanus" });
+  const given = (held: RivenSaleFacts["held"], auctions = [up]) => whyOf(facts(auctions, "Nikana Critalam", { held }));
+  assert.equal(given(holding([kept], AFTER_TRADE)), "your inventory still holds a riven that may be it");
+  assert.equal(given(holding([kept, sold], BEFORE_TRADE)), "your inventory holds more than one riven that may be it");
+  assert.match(given(holding([], AFTER_TRADE), [{ ...up, rank: 0 }]), /^its rank in the game/);
+  // With no other riven it may be, the older name is the reason, and still no close.
+  for (const held of [holding([kept], BEFORE_TRADE), holding([], AFTER_TRADE)]) assert.equal(given(held), "it is up under the name the riven had before Update 45");
+});
+
+/** The stat tables as the item data gave them before Update 45: what an auction put up then was sent with. */
+const asSent = new Map(OLD.map((c) => [typeOf(c), c.rivenStats]));
+
+test("an auction up with the older numbers is its own riven's only, so a twin of that weapon and name can be put up", () => {
+  const twin = (id: string, slash: number, rerolls: number) => raw(RIFLE, SOMA, [[CRIT, 0.9], ["WeaponFireIterationsMod", 0.6], ["WeaponSlashDamageMod", slash]], [], { rerolls }, id);
+  const [a, b] = [twin("a", 0.5, 4), twin("b", 0.2, 9)];
+  const mine = [riven(a), riven(b)];
+  assert.equal(mine[0].name, mine[1].name);
+  const up = auction(form(riven(a, asSent)));
+  assert.deepEqual([up.attributes[2].value, form(mine[0]).attributes[2].value], [108, 162]);
+  assert.equal(auctionOf(meta, mine[0], [up], mine)?.id, "a1");
+  assert.equal(auctionOf(meta, mine[1], [up], mine), undefined, "the twin's card offers Sell");
+  assert.equal(mayBeAuctionOf(up, form(mine[1]), othersLike(meta, mine[1], mine)), false, "and Sell takes it");
+  assert.equal(mayBeAuctionOf(up, form(mine[0]), othersLike(meta, mine[0], mine)), true, "the one that is up is still refused");
+});
+
+test("the older number is known on every kind, as a buff and as a curse, at every rank, and never taken for another roll", () => {
+  const others = ["WeaponCritChanceMod", "WeaponCritDamageMod"];
+  const rolls = [0, 0.25, 0.5, 0.75, 1];
+  let seen = 0;
+  for (const type of Object.keys(RIVEN_KIND))
+    for (const tag of PHYSICAL)
+      for (const curse of [false, true])
+        for (let lvl = 0; lvl <= 8; lvl++) {
+          const at = (q: number) => raw(type, SOMA, [[others[0], 0.93], [others[1], 0.61], ...(curse ? [] : [[tag, q] as Roll])], curse ? [[tag, q]] : [], { lvl });
+          for (const q of rolls) {
+            const sent = auction(form(riven(at(q), asSent)));
+            for (const p of rolls) assert.equal(isAuctionOf(sent, form(riven(at(p)))), p === q, `${RIVEN_KIND[type]} ${tag} ${curse ? "curse" : "buff"}, rank ${lvl}: sent at roll ${q}, read at ${p}`);
+            seen++;
+          }
+        }
+  assert.equal(seen, 7 * 3 * 2 * 9 * 5);
+  // The three only: another stat's number two thirds as big is another riven's.
+  const r = riven(SLASH_SOMA);
+  const low = auction({ ...form(r), attributes: form(r).attributes.map((x, i) => (i === 0 ? { ...x, value: Math.round((x.value / 1.5) * 10) / 10 } : x)) });
+  assert.equal(isAuctionOf(low, form(r)), false);
+});
+
 // ---------------------------------------------------------------- grades and estimates
 
 const listing = (attributes: RivenAuction["attributes"], rank = 8): RivenAuction => ({ id: "l", price: 100, starting: 80, name: "x", rank, rerolls: 0, mr: 12, polarity: "madurai", attributes, seller: "ExamplePlayer", status: "ingame", updated: "" });
@@ -256,8 +335,10 @@ test("the Estimate takes a physical roll for what it is: the price model learned
   // Numbers typed at max rank on a listing marked unranked are still taken as typed.
   for (const slash of [135, 202.5]) assert.equal(listed(typed(roll(0.5), slash), 0).mid, mid.mid, `${slash} typed`);
   // A model trained since has learned the new numbers: they go in as they are.
-  const since = { ...prices, trained: "2027-02-01", ref: Object.fromEntries(Object.entries(prices.ref).map(([k, v]) => [k, /(impact|puncture|slash)_damage$/.test(k) ? v * 1.5 : v])) };
+  const since = trainedOn(prices, "2027-02-01", 1.5);
   for (const q of [0, 0.5, 1]) assert.deepEqual(own(roll(q), since), own(roll(q)), `roll ${q}`);
+  // These tests go by a model from before, also once the app ships one trained since.
+  for (const q of [0, 0.5, 1]) assert.deepEqual(own(roll(q), modelBefore(since)), own(roll(q)), `roll ${q}, the app's model trained anew`);
 });
 
 test("every kind's low, middle and top roll of the three is told from a number typed before Update 45", () => {

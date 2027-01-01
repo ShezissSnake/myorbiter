@@ -10,7 +10,7 @@
 // unranked riven, read as they stand, look like poor rolls. The stats and the rank are both taken
 // to rank 8 before the model reads them (`estimateRiven`, `estimateListed`); the riven's own are
 // left as they are everywhere else.
-import { auctionItemFor, type Riven, type RivenAuction, type RivenMeta, type RivenTrade } from "./rivens";
+import { auctionItemFor, PHYSICAL_SLUGS, type Riven, type RivenAuction, type RivenMeta, type RivenTrade } from "./rivens";
 
 export interface Trees {
   base: number;
@@ -156,7 +156,6 @@ const TOP_ROLL = 1.25;
  * top: to such a model a number since then goes in as the older one of the same roll.
  */
 const UPDATE_45 = "2026-12-09";
-const PHYSICAL_SLUGS = new Set(["impact_damage", "puncture_damage", "slash_damage"]);
 const PHYSICAL_GREW = 1.5;
 /**
  * Against the model's top roll (`ref`), older numbers reach 1.13 at most and newer ones start at
