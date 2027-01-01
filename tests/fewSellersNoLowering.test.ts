@@ -18,7 +18,7 @@ import { bulkPlan, defaultBulkRules, priceFor, sellTargets, type BulkContext } f
 import { buildModel, type Model } from "../src/lib/core/model";
 import { eachPrice, inventoryValue, spareRows } from "../src/lib/core/spares";
 import { inventoryRows } from "../src/lib/core/views";
-import { defaultAdvice } from "../src/lib/backend";
+import { defaultAdvice, market } from "../src/lib/backend";
 import type { Bundle, InventoryRow } from "../src/lib/core/types";
 
 const listing = (platinum: number): MyOrder => ({ id: "a", itemId: "it", type: "sell", platinum, quantity: 1, rank: null, subtype: null, visible: true, updatedAt: null });
@@ -127,6 +127,31 @@ test("Reprice that changes another listing still says why this one was left", as
   assert.deepEqual(h.sent, [["b", 10]], logText());
   assert.deepEqual([r?.changed, r?.unpriced], [1, 1], "and the button doesn't say all match");
   assert.match(logText(), /1 listing is kept at its price: no daily price for it, and fewer than three sellers online or in game/);
+});
+
+test("a check with another listing's order book unread still says why this one was left", async () => {
+  const other: MarketItem = { ...h.it, id: "other", slug: "other", gameRef: "/other", name: "Other" };
+  market.items = async () => [h.it, other];
+  market.book = (async (slug: string) => {
+    if (slug === "other") throw new Error("503 Service Unavailable");
+    return structuredClone(h.book);
+  }) as never;
+  h.mine = [order(30), order(30, "b", { itemId: "other" })];
+  const check = async () => {
+    mkt.books = {};
+    mkt.log = [];
+    return mkt.reprice(noPrices, settings({}), false);
+  };
+  h.book = [seller(5), seller(6)];
+  const r = await check();
+  assert.deepEqual([r?.failed, r?.off, r?.unpriced], [1, 0, 1]);
+  assert.match(logText(), /Prices checked for 1 listing: nothing to change; 1 listing is kept at its price: no daily price for it, and fewer than three sellers online or in game/);
+  assert.doesNotMatch(logText(), /none off the market price/, "the sellers are at 6p, the listing at 30p");
+  // The one read is at the market price: said as before.
+  h.book = [seller(30), seller(30), seller(30)];
+  await check();
+  assert.match(logText(), /Prices checked for 1 listing: none off the market price/);
+  assert.deepEqual(h.sent, []);
 });
 
 test("Orders' Will set says why, and that a price can still be typed", () => {

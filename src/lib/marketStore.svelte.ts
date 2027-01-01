@@ -1423,7 +1423,7 @@ class MarketStore {
             : leftWords && !failed
               ? `Prices checked: nothing to change; ${leftWords}`
             : failed
-              ? `Prices checked for ${checked} listing${checked === 1 ? "" : "s"}: none off the market price`
+              ? `Prices checked for ${checked} listing${checked === 1 ? "" : "s"}: ${leftWords ? `nothing to change; ${leftWords}` : "none off the market price"}`
               : "Prices checked: every listing matches",
           "info",
         );
