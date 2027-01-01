@@ -17,16 +17,25 @@ check is in `windows.md`).
 - **npm audit** (`package-lock.json`): 2 low, both the `deepmerge` advisory, reached only through
   `@sveltejs/vite-plugin-svelte`, a development dependency that runs in the build, not in the app.
   Accepted; it goes when the plugin's update drops it. TennoScope's app: 0.
-- **cargo audit**, MyOrbiter (`Cargo.lock`): no vulnerabilities. The warnings all come through Tauri
-  and its Linux stack (unmaintained `proc-macro-error`, `rustls-pemfile`, `zbus_names`, `zvariant`,
-  `zvariant_derive`; unsound `glib 0.18.5`, whose `VariantStrIter` MyOrbiter doesn't call; yanked
-  `async-executor 1.14.0`) and go when Tauri moves its own dependencies. The yanked one could be
-  bumped on its own with `cargo update -p async-executor` (a lockfile change, so it waits for
-  approval).
-- **cargo audit**, TennoScope (`tennoscope/Cargo.lock`): no vulnerabilities. The four `zip 4.6.1`
-  advisories (RUSTSEC-2026-0367, -0368, -0369, -0429) went with `tauri-plugin-updater` 2.14 and
-  `zip 9.3.0`, so the audit (now in the pipeline's `test` job) needs no ignores for them (GitHub
-  pull request #38 removed them from the old workflow).
+- **cargo audit**, both lockfiles: one vulnerability, passed over. RUSTSEC-2026-0724 (26 December
+  2026; `zbus` before 6.9.0, here 4.4.0 and 5.19.0): on Linux, a message with an unknown header
+  field, sent from the same computer, can cut a program off from D-Bus. Loss of service only. No
+  update clears it yet: `tauri-plugin-opener` and `tauri-plugin-single-instance` still ask for
+  `zbus` 5. So the two audit steps in the Release workflow's `test` job run with
+  `--ignore RUSTSEC-2026-0724`, and any other vulnerability still stops the release. The exception
+  goes when those two plugins have moved to `zbus` 6 and neither lockfile holds a `zbus` before
+  6.9.0. The others that ask for an older one today: `notify-rust` and `secret-service` in
+  `Cargo.lock`; `ashpd`, `xcap`, `secret-service`, `zbus-secret-service-keyring-store` and
+  TennoScope itself (`=5.19.0`) in `tennoscope/Cargo.lock`.
+- **cargo audit**, MyOrbiter (`Cargo.lock`): the rest are warnings, which don't stop a release (read
+  with the advisories of 7 December 2026): unmaintained `chrono`, `proc-macro-error`,
+  `rustls-pemfile`, `zbus_names`, `zvariant` and `zvariant_derive`; unsound `glib 0.18.5`, whose
+  `VariantStrIter` MyOrbiter doesn't call, and `rustix 1.1.5`; yanked `async-executor`,
+  `pin-project-lite`, `serde`, `serde_core` and `serde_derive`. A lockfile change to clear any of
+  them waits for approval.
+- **cargo audit**, TennoScope (`tennoscope/Cargo.lock`): the four `zip 4.6.1` advisories
+  (RUSTSEC-2026-0367, -0368, -0369, -0429) went with `tauri-plugin-updater` 2.14 and `zip 9.3.0`, so
+  the audit needs no ignores for them (GitHub pull request #38 removed them from the old workflow).
 - **Unused code:** no `TODO`, `FIXME`, `XXX` or `HACK` in MyOrbiter's own code. Exports used nowhere
   were removed. Helpers used only by tests are in `tests/support/`, except `loadoutItems`,
   `suggestionNames` and `recipeItems`, which stay in `src/` because they list module-private

@@ -16,6 +16,8 @@ export type WorthKind = "part" | "mod" | "arcane";
 export interface WorthItem {
   kind: WorthKind;
   name: string;
+  /** Mods: the row it is worked out from, by its game path. Two paths can share a name. */
+  unique?: string;
   /** Arcanes: maxed copies are one item, loose unranked ones another (each at its own price). */
   rank: number | null;
   /** The copies to sell. */
@@ -94,7 +96,7 @@ export function modsWorthSelling(rows: ModRow[], minPlat: number): WorthItem[] {
     if ((r.tradesPerDay ?? 0) < 1) continue;
     const each = r.extrasValue / r.extras;
     if (!worthATrade(each, r.extras, minPlat)) continue;
-    out.push(item("mod", r.name, null, r.extras, each, r.tradesPerDay));
+    out.push({ ...item("mod", r.name, null, r.extras, each, r.tradesPerDay), unique: r.unique });
   }
   return out;
 }

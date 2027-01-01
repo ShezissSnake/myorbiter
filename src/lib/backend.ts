@@ -231,6 +231,14 @@ export interface Settings {
    */
   fullModeAsked: boolean;
   /**
+   * The answer to that question, while it still waits for TennoScope to take it: kept between runs
+   * so that an answer given when TennoScope couldn't run (its file missing until a reinstall) is
+   * passed on at a later start, and the player isn't asked again. Null once TennoScope reports
+   * that mode, once the player chooses a mode again, or once TennoScope wouldn't switch
+   * (tennoscopeStore.svelte.ts, `wanted`). Only what the player answered is ever written here.
+   */
+  fullModeAnswer: TennoscopeAccess | null;
+  /**
    * The setup's four steps (SetupWizard.svelte) were gone through or closed. A new install's first
    * start opens them by itself; any other start only from Settings, Run setup again. Settings saved
    * before the setup existed, and a damaged or unreadable file, count as done: nothing new opens
@@ -658,6 +666,7 @@ export const defaultSettings = (): Settings => ({
   eeLog: "",
   withoutInventory: false,
   fullModeAsked: false,
+  fullModeAnswer: null,
   setupDone: false,
   homeHidden: [],
   homeFissures: "normal",
@@ -1151,6 +1160,11 @@ export async function loadSettings(): Promise<Settings> {
     // only" takes the start for a first one (automatic actions switched off); read as asked,
     // TennoScope starts in the mode it already has, as it does today.
     fullModeAsked: raw ? raw.fullModeAsked !== false : false,
+    // Full mode reads the game's memory, so here the careful side is plain: only one of the two
+    // answers, saved beside a real "asked", is an answer. Anything else (a file from before the
+    // answer was kept, a damaged value, an "asked" that is only taken as one) is none, and
+    // TennoScope keeps the mode it has.
+    fullModeAnswer: raw?.fullModeAsked === true && (raw.fullModeAnswer === "--access=full" || raw.fullModeAnswer === "--access=overlay") ? raw.fullModeAnswer : null,
     // Not done only on a new install's start (no settings file at all) or for a file that says so
     // (a first start left before the setup was finished): settings from before the setup, and a
     // damaged file moved aside or one that couldn't be read, open nothing new.
