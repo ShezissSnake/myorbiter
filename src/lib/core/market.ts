@@ -117,6 +117,21 @@ export function canTrade(me: Me, user: BookUser): boolean {
   return user.crossplay === true && me.crossplay === true;
 }
 
+/**
+ * The two ends of an order book for someone after the item: the highest buy order and the cheapest
+ * sell order, among shown orders of players `me` can trade with who aren't offline, of one rank and
+ * variant (null: any; an order without a rank counts as unranked, one without a variant as
+ * `defaultSubtype`, the item's first). A sculpture's filled and empty copies count alike. Null for
+ * an end nobody stands at. What the buy order form prices from, and what Browse market shows on an
+ * item while no daily prices are loaded.
+ */
+export function bookEnds(book: BookOrder[], me: Me, want: { rank: number | null; subtype: string | null }, defaultSubtype: string | null = null): { topBuy: number | null; cheapestSell: number | null } {
+  const same = (o: BookOrder) => o.visible && (want.rank == null || (o.rank ?? 0) === want.rank) && (want.subtype == null || (o.subtype ?? defaultSubtype) === want.subtype) && o.user.id !== me.id && canTrade(me, o.user) && o.user.status !== "offline";
+  const buys = book.filter((o) => o.type === "buy" && same(o)).map((o) => o.platinum);
+  const sells = book.filter((o) => o.type === "sell" && same(o)).map((o) => o.platinum);
+  return { topBuy: buys.length ? Math.max(...buys) : null, cheapestSell: sells.length ? Math.min(...sells) : null };
+}
+
 /** `defaultSubtype`: on items with variants (Serration: regular/atragraph, relics: intact…radiant)
  * an order without a subtype counts as the first variant. `baitProofTarget`: the price to follow
  * is the second-lowest among sellers online or in game, one order each (core/drift.ts), never the

@@ -3,7 +3,7 @@
 import { PLATFORM_LABEL, logLine, market, presence, settingsNotRead, type ChatSummary, type FeedState, type MarketAccount, type MarketSettings, type MarketUser, type Platform, type Sale, type Presence, type PresenceState } from "./backend";
 import {
   aboveCrack,
-  canTrade,
+  bookEnds,
   findItem,
   holdings,
   indexItems,
@@ -2490,6 +2490,28 @@ class MarketStore {
     }
   }
 
+  /** Who the order book is read for when buying: the account signed in, else a player of the platform set, with cross-play on. */
+  private get buyer(): Me {
+    return (this.me ?? { id: "", platform: this.platform, crossplay: true }) as Me;
+  }
+
+  /**
+   * An item's best buyer and cheapest seller right now, the two the buy order form shows when it
+   * opens: for unranked copies of a thing with ranks, and its first variant (a relic: intact);
+   * a sculpture's filled and empty copies aren't told apart. Reads the order book unless one was
+   * read in the last minute (the form's own read counts), and posts nothing. Null when
+   * warframe.market doesn't list the item.
+   */
+  async liveEnds(name: string, unique: string | null = null): Promise<LiveEnds | null> {
+    await this.ensureItems();
+    const it = findItem(this.index, name, unique);
+    if (!it) return null;
+    const rank = it.maxRank != null ? 0 : null;
+    const subtype = it.subtypes?.[0] ?? null;
+    const book = await this.book(it.slug, 60_000);
+    return { ...bookEnds(book, this.buyer, { rank, subtype }, subtype), rank, subtype, anyStars: isSculpture(it) };
+  }
+
   /**
    * Opens the buy order form for something you're after, priced from the order book: one more
    * than the best buyer in game, never up to the cheapest seller (you'd just buy that), or under
@@ -2532,12 +2554,7 @@ class MarketStore {
       const [book, points] = await Promise.all([this.book(it.slug, 60_000), this.history(it.slug).catch(() => null)]);
       // Closed while the book loaded (the form's Close empties buyDraft), or another one opened.
       if (turn !== this.buyTurn || !this.buyDraft) return;
-      const me =(this.me ?? { id: "", platform: this.platform, crossplay: true }) as Me;
-      const same = (o: BookOrder) => o.visible && (rank == null || (o.rank ?? 0) === rank) && (subtype == null || (o.subtype ?? it.subtypes?.[0] ?? null) === subtype) && o.user.id !== me.id && canTrade(me, o.user) && o.user.status !== "offline";
-      const buys = book.filter((o) => o.type === "buy" && same(o)).map((o) => o.platinum);
-      const sells = book.filter((o) => o.type === "sell" && same(o)).map((o) => o.platinum);
-      const topBuy = buys.length ? Math.max(...buys) : null;
-      const cheapestSell = sells.length ? Math.min(...sells) : null;
+      const { topBuy, cheapestSell } = bookEnds(book, this.buyer, { rank, subtype }, it.subtypes?.[0] ?? null);
       const median = points ? recentPrice(points, rank, subtype, 30, 2) : null;
       let price = topBuy != null ? topBuy + 1 : median != null ? Math.max(1, Math.round(median * 0.8)) : cheapestSell != null ? Math.max(1, cheapestSell - 1) : null;
       if (price != null && cheapestSell != null && price >= cheapestSell) price = Math.max(1, cheapestSell - 1);
@@ -3305,6 +3322,18 @@ export interface BuyNews {
   /** The price and copies of the order found (or posted, when it wasn't found). */
   platinum: number;
   quantity: number;
+}
+
+/** An item's order book at its two ends (core/market.ts › bookEnds), and the rank and variant they are of. */
+export interface LiveEnds {
+  topBuy: number | null;
+  cheapestSell: number | null;
+  /** 0 for a thing with ranks (unranked copies), else null. */
+  rank: number | null;
+  /** The item's first variant (a relic: intact), null for one without any. */
+  subtype: string | null;
+  /** An Ayatan sculpture: the two ends are over its filled and empty copies together. */
+  anyStars: boolean;
 }
 
 export interface BuyDraft {
