@@ -460,6 +460,8 @@
   const news = whatsNewOnce(() => settings.newsSeen, () => (showNews = true), () => wizard != null);
   let defaultDir = $state("");
   let stamp = 0;
+  /** At the 20 s look before, the stamp was ahead of the computer's clock. */
+  let stampAhead = false;
   let mission = $state.raw<MissionState | null>(null);
   let missionError = $state<string | null>(null);
 
@@ -2002,12 +2004,6 @@
     const json = JSON.stringify([r.rivens, r.platinum ?? null, r.credits ?? null, r.endo ?? null]);
     if (rivensSeen?.json !== json) rivensSeen = { list: r.rivens, json, at: Date.now() };
   });
-  // That time in the future: the computer's clock was set back since, and a riven sold now would
-  // look sold before the read. Now is still no earlier than the read.
-  $effect(() => {
-    void tick;
-    if (rivensSeen && rivensSeen.at > Date.now()) rivensSeen = { ...rivensSeen, at: Date.now() };
-  });
   /** The held rivens, by warframe.market's weapon and the riven's name, with their list's time (rivensSeen); null with none. */
   function heldRivens(meta: RivenMeta): HeldRivens | null {
     const seen = rivensSeen;
@@ -2217,41 +2213,23 @@
   // log in (nothing to read yet), and doesn't try again by itself. So once you've had time to log
   // in, MyOrbiter asks it to read again; and once more a few minutes later if that read didn't land.
   const syncAsked = new Map<number, number>();
-  // The computer's clock set back: a time more than 10 s ahead of it is the old clock's. A game
-  // session's times (its start, the sign-in, the last ask) then all move back by as much as the
-  // latest of them is ahead, kept here by session (ms), so that the waits go on from the change.
-  const syncAhead = new Map<number, number>();
-  /** The time of an inventory read seen ahead of the clock (unix s): later than a session begun since only by the old clock. */
-  let syncOldRead: number | null = null;
   $effect(() => {
-    void tick;
     const session = mission?.session_start ?? null;
     const at = model?.observedAt ? +model.observedAt / 1000 : null;
     const r = ts.report;
-    const now = Date.now();
-    if (at != null && at * 1000 > now + 10_000) syncOldRead = at;
     if (!session || onConsole || !r || r.setup.access_mode !== "full" || !r.game_running) return;
-    const logSigned = signedInAt(mission);
-    let last = syncAsked.get(-session) ?? 0;
-    let ahead = syncAhead.get(session) ?? 0;
-    const over = Math.max(session * 1000 - ahead, (logSigned ?? 0) - ahead, last) - now;
-    if (over > 10_000) {
-      syncAhead.set(session, (ahead += over));
-      if (last) syncAsked.set(-session, (last -= over));
-    }
-    const began = session * 1000 - ahead;
-    // Read in this session: by the clock as it is now, or both times by the old one.
-    if (at != null && (at === syncOldRead ? ahead > 0 && at >= session : at * 1000 >= began)) return;
+    if (at != null && at >= session) return;
     const asked = syncAsked.get(session) ?? 0;
     // Whenever the last ask came before the game's log says signed in, the next comes 20 s after
     // the sign-in (core/readerFault.ts goes by an ask after it); three asks a session at most, the
     // third only for a sign-in later than both others.
-    const signed = logSigned == null ? null : logSigned - ahead;
+    const signed = signedInAt(mission);
+    const last = syncAsked.get(-session) ?? 0;
     const afterSignIn = signed != null && last < signed;
     if (asked >= 3 || (asked === 2 && !afterSignIn)) return;
     // Otherwise 90 s after the game started for the first ask (the login screen takes about
     // that), five minutes after the first for the second.
-    const due = afterSignIn ? Math.max(signed + 20_000, asked === 0 ? began + 90_000 : 0) : asked === 0 ? began + 90_000 : last + 300_000;
+    const due = afterSignIn ? Math.max(signed + 20_000, asked === 0 ? session * 1000 + 90_000 : 0) : asked === 0 ? session * 1000 + 90_000 : last + 300_000;
     const t = setTimeout(() => {
       syncAsked.set(session, asked + 1);
       syncAsked.set(-session, Date.now());
@@ -3311,7 +3289,12 @@
       poll = setInterval(async () => {
         try {
           const s = await dataStamp(settings.dataDir);
-          if (s && s !== stamp) reload();
+          // The stamp is the newest time among several files: with one dated ahead of the clock (set
+          // back since), a new read doesn't change it. So the data is read at each look until the
+          // clock has passed that time, and once more then.
+          const again = stampAhead;
+          stampAhead = s > Date.now();
+          if (s && (s !== stamp || stampAhead || again)) reload();
         } catch {
           /* folder briefly missing during a write */
         }

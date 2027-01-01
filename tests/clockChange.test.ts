@@ -190,39 +190,56 @@ function syncAsks(o: { back: number; change: number; reads: number[]; run: numbe
   return asks;
 }
 
-test("a game started after the clock was set back: an inventory read from before it is asked for again", () => {
-  // Read half an hour before the change, the game started a minute after it.
-  const reads = [-31 * MIN];
-  assert.deepEqual(syncAsks({ back: 0, change: -MIN, reads, run: HOUR }), [90 * SEC, 390 * SEC]);
-  assert.deepEqual(syncAsks({ back: 2 * HOUR, change: -MIN, reads, run: 5 * HOUR }), [90 * SEC, 390 * SEC]);
-  // Set back so little that the clock has passed the read's time again before the first ask is due.
-  assert.deepEqual(syncAsks({ back: 2 * MIN, change: -10 * SEC, reads: [-40 * SEC], run: HOUR }), [90 * SEC, 390 * SEC]);
-  // The first ask brings a read: no other.
-  assert.deepEqual(syncAsks({ back: 2 * HOUR, change: -MIN, reads: [...reads, 95 * SEC], run: 5 * HOUR }), [90 * SEC]);
+test("the clock set back during a game, an inventory read made in it isn't asked for again", () => {
+  // Read a minute into the game and just before the change: the game is older than the change is long.
+  for (const [back, change] of [[0, 30 * MIN], [MIN, 30 * MIN], [5 * MIN, 30 * MIN], [2 * HOUR, 3 * HOUR], [2 * HOUR, 30 * MIN]])
+    assert.deepEqual(syncAsks({ back, change, reads: [-24 * HOUR, MIN, change - 30 * SEC], run: change + 5 * HOUR }), [], `set back ${back / MIN} min at ${change / MIN} min`);
 });
 
-test("the clock set back during a game, the asks for an inventory read still come, and no more of them", () => {
-  const old = -24 * HOUR;
-  for (const [what, change, signIn] of [
-    ["before the sign-in", 30 * SEC, MIN],
-    ["before the first ask", 80 * SEC, MIN],
-    ["after the first ask", 2 * MIN, MIN],
-    ["before a late sign-in", 3 * MIN, 4 * MIN],
-  ] as const) {
-    const o = { reads: [old], signIn, run: 5 * HOUR, change };
+test("the clock set back a little during a game, a read from before the game doesn't count as made in it", () => {
+  for (const [back, change, read, signIn] of [[MIN, 80 * SEC, -30 * SEC, MIN], [5 * MIN, 68 * SEC, -220 * SEC, 258 * SEC]]) {
+    const o = { change, reads: [read], signIn, run: HOUR };
     const usual = syncAsks({ ...o, back: 0 });
-    const back = syncAsks({ ...o, back: 2 * HOUR });
-    assert.equal(back.length, usual.length, `${what}: asked at ${back.map((t) => t / SEC)} s, ${usual.map((t) => t / SEC)} s with the clock left alone`);
-    // Never sooner; later by the wait started again at the change, at most.
-    for (const [i, at] of back.entries()) assert.ok(at >= usual[i] && at <= usual[i] + 2 * MIN, `${what}: ask ${i + 1} at ${at / SEC} s, ${usual[i] / SEC} s with the clock left alone`);
+    const asks = syncAsks({ ...o, back });
+    assert.equal(usual.length, 2);
+    // Each ask waits for the clock to catch up, no longer.
+    assert.deepEqual(asks.map((t, i) => t >= usual[i] && t <= usual[i] + back + 5 * MIN), [true, true], `set back ${back / MIN} min: asked at ${asks.map((t) => t / SEC)} s, ${usual.map((t) => t / SEC)} s with the clock left alone`);
   }
 });
 
-test("the clock set back during a game whose inventory was read in it, no read is asked for", () => {
-  for (const back of [0, 30 * MIN, 2 * HOUR]) {
-    assert.deepEqual(syncAsks({ back, change: 3 * MIN, reads: [-24 * HOUR, 95 * SEC], run: 5 * HOUR }), [90 * SEC], `read before the change, set back ${back / MIN} min`);
-    assert.deepEqual(syncAsks({ back, change: 92 * SEC, reads: [-24 * HOUR, 100 * SEC], run: 5 * HOUR }), [90 * SEC], `read after the change, set back ${back / MIN} min`);
+// ---------------------------------------------------------------- picking up new inventory reads
+
+/**
+ * The looks (ms of running time) at which the page reads TennoScope's data, by its own 20 s look on a
+ * made-up clock. `writes`: when its database is written, and how far ahead of the clock another of its
+ * files (the prices, say) was dated at the start. The stamp is the newest of their times, as data_stamp gives it.
+ */
+async function dataReads(o: { clock: (t: number) => number; ahead: number; writes: number[]; run: number }): Promise<number[]> {
+  const js = ts.transpileModule(`const look = async () => {${part(/poll = setInterval\(async \(\) => \{([\s\S]+?)\n {6}\}, 20_000\);/)}\n};`, { compilerOptions: { target: ts.ScriptTarget.ESNext } }).outputText;
+  let t = 0;
+  const now = () => START + o.clock(t);
+  const dataStamp = async () => Math.max(START + o.ahead, ...o.writes.filter((w) => w <= t).map((w) => START + o.clock(w)));
+  const reads: number[] = [];
+  const look = new Function("dataStamp", "settings", "Date", "noteRead", `let stamp = ${START + o.ahead}, stampAhead = false; const reload = async () => { stamp = await dataStamp(); noteRead(); }; ${js}; return look;`)(dataStamp, { dataDir: "" }, { now }, () => reads.push(t)) as () => Promise<void>;
+  for (t = 20 * SEC; t <= o.run; t += 20 * SEC) {
+    await look();
+    await new Promise((r) => setImmediate(r));
   }
+  return reads;
+}
+
+test("the clock set back, a new inventory read is picked up at the next look, though another file is dated ahead", async () => {
+  // Written as the clock was 2 hours fast, which is corrected at once; the last write comes just before the clock catches up.
+  const writes = [90 * SEC, 30 * MIN + 5 * SEC, 100 * MIN, 2 * HOUR - 5 * SEC, 3 * HOUR];
+  const reads = await dataReads({ clock: (t) => t, ahead: 2 * HOUR, writes, run: 4 * HOUR });
+  for (const w of writes) assert.ok(reads.some((t) => t >= w && t <= w + 20 * SEC), `written at ${w / SEC} s: next read ${reads.find((t) => t >= w) ?? "never"}`);
+  // Once the clock has caught up, only for a change.
+  assert.deepEqual(reads.filter((t) => t > 2 * HOUR + 20 * SEC), [3 * HOUR]);
+});
+
+test("the clock left alone, TennoScope's data is read only when it changed", async () => {
+  const writes = [90 * SEC, 30 * MIN + 5 * SEC, HOUR];
+  assert.deepEqual(await dataReads({ clock: (t) => t, ahead: -HOUR, writes, run: 2 * HOUR }), [100 * SEC, 30 * MIN + 20 * SEC, HOUR]);
 });
 
 // ---------------------------------------------------------------- sales
@@ -365,13 +382,25 @@ test("the clock set back between a riven's sale and its decision, an auction tha
   for (const back of [0, 45 * SEC]) assert.equal(rivenDecision({ clock: (t) => t - (t >= trade + 20 * SEC ? back : 0), reads: [[START - MIN, 1]], from: START - 2 * MIN, trade, tradeAt: trade, decided: trade + 65 * SEC }), "close");
 });
 
-test("the clock set back before a game session, a riven sold in it isn't said to be still held", () => {
-  // Read before the change, nothing in the report different since; the only such riven is sold.
+test("an inventory read between a riven's sale and its first sight, the clock set back after: the auction of the riven kept isn't closed", () => {
+  // Two rivens of one name, one sold; the read that still holds the other is the one held as the trade is first seen.
+  const trade = START + 10 * MIN;
+  for (const [back, decided] of [[0, 65 * SEC], [45 * SEC, 65 * SEC], [2 * MIN, 130 * SEC], [10 * MIN, 15 * MIN]])
+    assert.match(rivenDecision({ clock: (t) => t - (t >= trade + 20 * SEC ? back : 0), reads: [[START - MIN, 2], [trade + SEC, 1]], from: START - 2 * MIN, trade, tradeAt: trade, decided: trade + decided }), /^tell: your inventory still holds a riven that may be it$/, `set back ${back / SEC} s`);
+});
+
+test("the clock set back before a game session, the only such riven sold in it is told until an inventory read comes", () => {
   const trade = START + 12 * MIN;
-  for (const back of [0, 2 * HOUR]) {
+  const run = (back: number, reads: [number, number][]) => {
     const clock = (t: number) => t - (t > START ? back : 0);
-    assert.equal(rivenDecision({ clock, reads: [[START - MIN, 1]], from: START - 2 * MIN, trade, tradeAt: clock(trade), decided: trade + 3 * SEC }), "close", `set back ${back / HOUR} h`);
-  }
+    return rivenDecision({ clock, reads: [[START - MIN, 1], ...reads], from: START - 2 * MIN, trade, tradeAt: clock(trade), decided: trade + MIN });
+  };
+  assert.equal(run(0, []), "close");
+  // The read's time is the old clock's, later than the trade's: not closed, as it can't be told from a read made after it.
+  assert.match(run(2 * HOUR, []), /^tell: your inventory still holds a riven that may be it$/);
+  // A read since the change, before the sale or after it.
+  assert.equal(run(2 * HOUR, [[START + 5 * MIN, 1]]), "close");
+  assert.equal(run(2 * HOUR, [[trade + 20 * SEC, 0]]), "close");
 });
 
 /** The last-copy rule's timer over `run` ms from a whisper at START, the clock set back by `back` a minute after; `reads`: when an inventory read is made (ms from the whisper). When it was shown again (ms from the whisper), or null. */
