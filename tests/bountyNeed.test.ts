@@ -35,8 +35,8 @@ const gun = { uniqueName: GUN, name: "Example Gun", category: "Primary", mastera
 // A Necramech's parts come named whole, and lie outside the recipes.
 const mech = { uniqueName: MECH, name: "Examplemech", category: "Warframes", masterable: true, components: [{ uniqueName: `${MECH_PARTS}SystemsItem`, name: "Examplemech Capsule", itemCount: 1, tradable: false }] };
 const inv = (item_id: string, name: string, category: string, quantity: number, mastered = false): InventoryRow => ({ item_id, name, category, quantity, mastered, image_name: null, rank: null, max_rank: null });
-const modelOf = (rows: InventoryRow[] = [], foundry: Record<string, number> | null = null, catalog: unknown[] = [frame(), gun, mech], live?: Live): Model =>
-  buildModel({ observed_at: NOW / 1000 - 60, inventory: rows, catalog, relics: [], prices: { prices: {}, max_rank_prices: {} } } as unknown as Bundle, live, foundry);
+const modelOf = (rows: InventoryRow[] = [], foundry: Record<string, number> | null = null, catalog: unknown[] = [frame(), gun, mech], live?: Live, readAt: number | null = NOW / 1000 - 60): Model =>
+  buildModel({ observed_at: readAt, inventory: rows, catalog, relics: [], prices: { prices: {}, max_rank_prices: {} } } as unknown as Bundle, live, foundry);
 
 const NEUROPTICS = "Exampla Neuroptics Blueprint";
 /** A Cetus bounty paying a mod at 6%, the rarest it has, and the frame's part at 9%. */
@@ -55,9 +55,9 @@ const Home = await page("tabs/Home.svelte");
 const SideWatch = await page("ui/SideWatch.svelte");
 
 /** What a page's Cetus line names, and whether it is in gold (the class that colours it). */
-function line(where: "home" | "watching", rows: InventoryRow[] = [], opts: { console?: boolean; foundry?: Record<string, number> } = {}): { name: string; gold: boolean } {
+function line(where: "home" | "watching", rows: InventoryRow[] = [], opts: { console?: boolean; foundry?: Record<string, number>; unread?: boolean } = {}): { name: string; gold: boolean } {
   let body = "";
-  const props = { model: modelOf(rows, opts.foundry ?? null, undefined, live), live, mission: null, settings, go: () => {}, shortListings: [], liveAt: NOW, console: opts.console ?? false };
+  const props = { model: modelOf(rows, opts.foundry ?? null, undefined, live, opts.unread ? null : undefined), live, mission: null, settings, go: () => {}, shortListings: [], liveAt: NOW, console: opts.console ?? false };
   effectRoot(() => (body = render(where === "home" ? Home : SideWatch, { props } as never).body))();
   const html = body.replace(/<!--[\s\S]*?-->/g, "");
   const hit = [...html.matchAll(/<(?:span|b|button)([^>]*)>\s*(Example Accord|Exampla Neuroptics Blueprint)\s*</g)];
@@ -79,6 +79,13 @@ test("Home and Watching: with the part held, or the warframe built or mastered, 
     assert.deepEqual(line(where, [], { foundry: { [`${R}Blueprint`]: 1 } }), rarest, `${where}: the warframe in the Foundry`);
     assert.deepEqual(line(where, [inv(FRAME, "Exampla", "frame", 0, true)]), rarest, `${where}: mastered`);
     assert.deepEqual(line(where, [], { console: true }), rarest, `${where}: a console has no inventory to go by`);
+  }
+});
+
+test("Home and Watching: before the first inventory read nothing is called needed, and the read brings the gold", () => {
+  for (const where of ["home", "watching"] as const) {
+    assert.deepEqual(line(where, [], { unread: true }), { name: "Example Accord", gold: false }, `${where}: nothing read`);
+    assert.deepEqual(line(where), { name: NEUROPTICS, gold: true }, `${where}: read, and not held`);
   }
 });
 
