@@ -14,7 +14,7 @@
 // disposition did (MyOrbiter's rivens.ts, DISPOSITION). The catalog's 1–5 dots predate that.
 
 import type { CatalogItem } from "../types";
-import { DISPOSITION, statWant, type Riven, type RivenAuction } from "../rivens";
+import { curseWord, damageShare, DISPOSITION, LOW_SHARE, type Riven, type RivenAuction } from "../rivens";
 
 /** A riven stat by its warframe.market slug: the label the game shows and the game's tags for it. */
 interface StatDef {
@@ -126,14 +126,6 @@ export function rivenFocusOf(w: CatalogItem, cls: RivenClass): RivenFocus {
   return crit && status ? "hybrid" : crit ? "crit" : status ? "status" : "base";
 }
 
-/** Each physical damage type's share of the weapon's damage, 0..1. */
-function physicalShare(w: CatalogItem): Record<"impact" | "puncture" | "slash", number> {
-  const d = ((w as { damage?: Record<string, number> }).damage ?? {}) as Record<string, number>;
-  const total = Object.values(d).reduce((s, v) => s + (v > 0 ? v : 0), 0) || (w.totalDamage ?? 0);
-  const share = (k: string) => (total > 0 ? (d[k] ?? 0) / total : 0);
-  return { impact: share("impact"), puncture: share("puncture"), slash: share("slash") };
-}
-
 // ---------------------------------------------------------------- MyOrbiter's rule
 
 const ELEMENT_WHY = "an element on the riven frees a mod slot; MyOrbiter names Toxin, which its builds start Viral and Corrosive from (swap for the element your build lacks).";
@@ -209,13 +201,13 @@ function rulePositives(cls: RivenClass, focus: RivenFocus): [string, number, str
 /** Negatives the rule calls harmless for this weapon, most harmless first. */
 function ruleNegatives(w: CatalogItem, cls: RivenClass): [string, string][] {
   const out: [string, string][] = [];
-  const phys = physicalShare(w);
   if (cls !== "melee") {
     out.push(["zoom", "zoom only changes the scope's view."]);
     out.push(["ammo_maximum", "a smaller reserve rarely runs dry with ammo mutation in the exilus."]);
   }
   const low = (k: "impact" | "puncture" | "slash", slug: string, label: string) => {
-    if (phys[k] < 0.25) out.push([slug, `${label} is ${Math.round(phys[k] * 100)}% of its damage, so less of it costs little.`]);
+    const share = damageShare(w, k);
+    if (share != null && share < LOW_SHARE) out.push([slug, `${label} is ${Math.round(share * 100)}% of its damage, so less of it costs little.`]);
   };
   low("impact", "impact_damage", "Impact");
   low("puncture", "puncture_damage", "Puncture");
@@ -368,7 +360,8 @@ export function rivenFit(riven: Pick<Riven, "stats">, ideal: IdealRiven): RivenF
   const hits = ideal.positives.filter((p) => buffs.some((b) => p.tags.includes(b.tag))).map((p) => p.stat);
   const of = ideal.positives.length;
   let negative: RivenFit["negative"] = "none";
-  if (curse) negative = ideal.negatives.some((n) => n.tags.includes(curse.tag)) ? "harmless" : statWant(curse.tag) >= 1.5 ? "hurts" : "mild";
+  // A physical type that isn't among the ideal's is a quarter or more of the damage, or not known.
+  if (curse) negative = ideal.negatives.some((n) => n.tags.includes(curse.tag)) ? "harmless" : curseWord(curse.tag) === "hurts" ? "hurts" : "mild";
   const negScore = { none: 1, harmless: 1, mild: 0.5, hurts: 0 }[negative];
   const score = Math.round(((of ? hits.length / of : 0) * 0.8 + negScore * 0.2) * 100) / 100;
   const curseLabel = curse ? curse.label : null;
