@@ -47,7 +47,7 @@ const ORDERS: Walkthrough = {
     {
       title: "List something new",
       lines: [
-        "Type something you hold (on a console, anything) and pick it: the sell form opens.",
+        "Type something you hold (on a console or with no inventory, anything) and pick it.",
         "Or the list icon on a card or row in Inventory, Sets, Mods, Relics and more.",
       ],
       shot: {

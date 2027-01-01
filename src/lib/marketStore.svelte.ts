@@ -38,7 +38,7 @@ import { backoff } from "./core/upkeep";
 import { NOT_SIGNED_IN_WORDS, SIGNED_OUT, repFailureWords } from "./core/marketErrors";
 import { drops } from "./drops.svelte";
 import { MAX_PLAT, MAX_QTY, overQtyCap, wholeIn } from "./core/amounts";
-import { ducatRefusal, guardListing, inventoryTrust, listingTag, minimumRefusal, offersMore, spareNow, type GuardContext, type GuardRequest, type SpareNow } from "./core/listGuard";
+import { ducatRefusal, guardListing, inventoryTrust, listingTag, minimumRefusal, noInventoryRead, offersMore, spareNow, type GuardContext, type GuardRequest, type SpareNow } from "./core/listGuard";
 import { AUTO_FLOOR_SHARE, approvedForOf, approvedGoneOf, cutTooFar, goneAfter, goneOf, sameEntries, settleApprovals, unattendedMove, whoseRead, type Approval, type ApprovedFor, type UpListing, type WithApprovedFor } from "./core/approved";
 import { DRIFT, cooldown, drifted, every, noteChange } from "./core/drift";
 import { forget } from "./core/lastCopy";
@@ -1510,10 +1510,13 @@ class MarketStore {
     if (!d) return;
     const def = d.subtypes?.[0] ?? null;
     const same = d.rank === d.asked.rank && (d.subtype ?? def) === (d.asked.subtype ?? def);
-    // The page's own spare count only holds for what it asked about; elsewhere, what you hold.
+    // The page's own spare count only holds for what it asked about; elsewhere, what you hold. With
+    // no inventory read as the form opened, that isn't known, which isn't none.
     const page = same
       ? d.asked.available
-      : d.held.filter((h) => h.rank === d.rank && (h.subtype ?? def) === (d.subtype ?? def)).reduce((n, h) => n + h.count, 0);
+      : this.draftModel && noInventoryRead(this.draftModel)
+        ? null
+        : d.held.filter((h) => h.rank === d.rank && (h.subtype ?? def) === (d.subtype ?? def)).reduce((n, h) => n + h.count, 0);
     const it = this.item(d.itemId);
     const m = this.model ?? this.draftModel;
     const spare = it && m ? this.draftSpare(m, it, d.rank, d.subtype, page) : { available: page, why: null };
