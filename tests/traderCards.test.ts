@@ -1,9 +1,10 @@
 // Home's cards for Baro and Varzia say no more than was read: his stock before a read has brought
 // it, a weapon mastered and then sold, Varzia's rotation and what she sells outside it, her stock on
 // a console as api.warframestat.us and as the game's own file name it, and a weapon or warframe too
-// new for the catalog. Home is drawn as the app draws it (rendered on the server), on a made-up
+// new for the catalog, named whole however narrow the card. Home is drawn as the app draws it (rendered on the server), on a made-up
 // collection.
 import { effectRoot } from "./support/runes";
+import { readFileSync } from "node:fs";
 import { registerHooks } from "node:module";
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -53,8 +54,10 @@ mkt.items = [
 ] as never;
 const { default: Home } = (await import(new URL("../src/lib/tabs/Home.svelte", import.meta.url).href)) as { default: never };
 
-/** The words of one of Home's cards. */
-function card(key: "baro" | "varzia", live: Live, opts: { console?: boolean; rows?: InventoryRow[] } = {}): string {
+type Opts = { console?: boolean; rows?: InventoryRow[] };
+
+/** One of Home's cards, as drawn. */
+function markup(key: "baro" | "varzia", live: Live, opts: Opts = {}): string {
   let body = "";
   // A console has no item catalog: only warframe.market's list, which every platform reads.
   const props = { model: opts.console ? modelOf(live, [], []) : modelOf(live, opts.rows), live, mission: null, settings, go: () => {}, shortListings: [], liveAt: NOW, console: opts.console ?? false };
@@ -62,7 +65,17 @@ function card(key: "baro" | "varzia", live: Live, opts: { console?: boolean; row
   const html = body.replace(/<!--[\s\S]*?-->/g, "");
   const from = html.indexOf(`data-card="${key}"`);
   assert.ok(from > 0, "the card is drawn");
-  return html.slice(html.indexOf(">", from) + 1, html.indexOf("</section>", from)).replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
+  return html.slice(html.indexOf(">", from) + 1, html.indexOf("</section>", from));
+}
+
+/** The words of one of Home's cards. */
+const card = (key: "baro" | "varzia", live: Live, opts: Opts = {}): string => markup(key, live, opts).replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
+
+/** The row of a card that names `name`. */
+function row(html: string, name: string): string {
+  const found = html.match(/<li\b[\s\S]*?<\/li>/g)?.find((li) => li.includes(`>${name}<`));
+  assert.ok(found, `${name} has a row`);
+  return found;
 }
 
 // ---------------------------------------------------------------- Baro
@@ -188,4 +201,35 @@ test("a console: her relics and names are the same from the game's own file as f
   assert.match(api, /2 for Regal Aya and 2 relics for Aya/, "a sigil for Aya is no relic");
   assert.equal(game, api);
   assert.doesNotMatch(game, /M ?P ?V |Trapper/);
+});
+
+// ---------------------------------------------------------------- Names in a narrow card
+
+const newPrime = { uniqueName: "/Lotus/StoreItems/Weapons/Tenno/ExampleNewBladePrime", item: "Example New Blade Prime", ducats: 2, credits: null };
+
+test("a name the catalog doesn't list is whole on hover: no hover card knows it, so it has a title", () => {
+  const baro = markup("baro", baroWith([newGun, fresh]));
+  assert.match(row(baro, "Example New Gun"), /<span [^>]*title="Example New Gun"[^>]*>Example New Gun</);
+  const varzia = markup("varzia", varziaWith([vauban("Vauban Prime"), newPrime]));
+  assert.match(row(varzia, "Example New Blade Prime"), /<b [^>]*title="Example New Blade Prime"[^>]*>Example New Blade Prime</);
+  // A name the catalog lists has its hover card, and no second box over it.
+  assert.doesNotMatch(row(baro, "New Gun"), /title="New Gun"/);
+  assert.doesNotMatch(row(varzia, "Vauban Prime"), /title="Vauban Prime"/);
+});
+
+test("in a narrow card the long tag goes under such a name, which may take a second line; other rows stay as they are", () => {
+  assert.match(row(markup("baro", baroWith([newGun])), "Example New Gun"), /^<li class="[^"]*\bunlisted\b/);
+  assert.match(row(markup("varzia", varziaWith([newPrime])), "Example New Blade Prime"), /^<li class="[^"]*\bunlisted\b/);
+  assert.doesNotMatch(row(markup("baro", baroWith([fresh])), "New Gun"), /^<li class="[^"]*\bunlisted\b/);
+  assert.doesNotMatch(row(markup("varzia", varziaWith([vauban("Vauban Prime")])), "Vauban Prime"), /^<li class="[^"]*\bunlisted\b/);
+  const css = readFileSync(new URL("../src/lib/tabs/Home.svelte", import.meta.url), "utf8");
+  assert.match(css, /li\.unlisted \{ container-type: inline-size;/);
+  const narrow = [...css.matchAll(/@container \(max-width: [\d.]+rem\) \{\n([\s\S]*?)\n  \}/g)].map((m) => m[1]);
+  for (const [list, tag] of [["stock", "mk"], ["vz", "tag"]]) {
+    const rules = narrow.find((r) => r.includes(`.${list} .unlisted`));
+    assert.ok(rules, `.${list} has rules for a narrow row`);
+    assert.match(rules, new RegExp(`\\.${list} \\.unlisted > \\.${tag} \\{[^}]*grid-row: 2;`));
+    assert.match(rules, /white-space: normal;/);
+    for (const line of rules.split("\n")) assert.match(line, /\.unlisted/, "only such a row changes");
+  }
 });
