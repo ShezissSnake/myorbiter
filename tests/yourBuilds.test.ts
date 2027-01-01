@@ -83,12 +83,13 @@ test("where a mod or arcane is got: its drop, or its family's source, and nothin
   assert.match(whereFrom(named("Arcane Guardian")) ?? "", /^Drops from Eidolon/);
   // No drop and no family the app knows a source for: none.
   assert.equal(whereFrom(named("Vitality")), null);
-  assert.equal(whereFrom(named("Dreamer's Bond")), null);
+  // No drop and no family, but the data file names where it is got.
+  assert.equal(whereFrom(named("Dreamer's Bond")), "From the Earth to Venus Junction, or Nightwave for 20 creds");
   for (const c of demo.catalog) {
     if (c.category !== "Mods" && c.category !== "Arcanes") continue;
     const w = whereFrom(c);
     if (c.category === "Arcanes" && !(c.drops ?? []).length) assert.equal(w, null, `${c.name}: an arcane with no drop names no source`);
-    if (w && !(c.drops ?? []).length) assert.match(w, /^(Primed|A Daily Tribute|Umbral|Galvanized|Corrupted|An augment|A Drift|A Nightwave|Conclave)/i, `${c.name}: ${w}`);
+    if (w && !(c.drops ?? []).length) assert.match(w, /^(Primed|A Daily Tribute|Umbral|Galvanized|Corrupted|An augment|A Drift|A Nightwave|Conclave|From the Earth to Venus Junction)/i, `${c.name}: ${w}`);
     // Without a drop, a family whose source the app doesn't know names none.
     if (!(c.drops ?? []).length) assert.doesNotMatch(w ?? "", /riven|amalgam|archon|sacrificial/i, `${c.name}: ${w}`);
   }

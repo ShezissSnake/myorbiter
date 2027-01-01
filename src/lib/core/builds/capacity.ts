@@ -21,7 +21,8 @@
 //   up; in a slot of another polarity 25% more, rounded up. No polarity on either: as listed.
 // - An aura (or stance) adds its drain's size plus its rank: twice that on its own polarity, 20%
 //   less on another (rounded down here: MyOrbiter would rather say a build doesn't fit than that it
-//   does). Unverified: no source found gives the rounding for this one. The aura slot's polarity is
+//   does). Unverified: no source found gives the rounding for this one. Dreamer's Bond matches every
+//   polarity (ModPolarity's "any"): twice in any polarized slot. The aura slot's polarity is
 //   the catalog's `aura` (one each on a frame with two aura slots, Jade), the stance slot's its
 //   `stancePolarity` (none when the weapon has none). Two auras are counted in whichever of the two
 //   slots suit them, as mods are (swapping them is free), and a swap is said; the build keeps its order.
@@ -44,7 +45,7 @@
 
 import type { CatalogItem } from "../types";
 import { arcaneNeedsAdapter, doublerName, doublerShort, modRole, rankWith, ranksByForma, slotLayout } from "./gear";
-import { polarityOf, POLARITY_LABEL, POLARITY_SYMBOL, type Build, type BuildMod, type GearKind, type Polarity } from "./types";
+import { modPolarityOf, polarityOf, POLARITY_LABEL, POLARITY_SYMBOL, type Build, type BuildMod, type GearKind, type ModPolarity, type Polarity } from "./types";
 import { AVAILABILITY_LABEL, availability, availabilityRank, hardDonorOf, type Availability } from "./availability";
 
 export type Tier = "low" | "medium" | "high";
@@ -151,14 +152,14 @@ export function drainIn(cost: number, mod: Polarity | null, slot: Polarity | nul
 }
 
 /** The capacity an aura or stance adds in a slot of `slot` polarity. */
-export function bonusIn(size: number, mod: Polarity | null, slot: Polarity | null): number {
+export function bonusIn(size: number, mod: ModPolarity | null, slot: Polarity | null): number {
   if (!slot || !mod || mod === "universal") return size;
   return matches(mod, slot) ? size * 2 : Math.floor(size * 0.8);
 }
 
 /** Whether a slot's polarity counts as the mod's. */
-export function matches(mod: Polarity, slot: Polarity): boolean {
-  return mod === slot || (slot === "universal" && mod !== "umbra");
+export function matches(mod: ModPolarity, slot: Polarity): boolean {
+  return mod === "any" || mod === slot || (slot === "universal" && mod !== "umbra");
 }
 
 interface Piece {
@@ -167,6 +168,8 @@ interface Piece {
   path: string;
   name: string;
   pol: Polarity | null;
+  /** Its polarity for the capacity it adds as an aura or stance ("any" matches every slot's). */
+  adds: ModPolarity | null;
   /** Base drain plus rank (for an aura or stance: the capacity it adds). */
   cost: number;
 }
@@ -177,7 +180,7 @@ function pieceOf(m: BuildMod, at: Piece["at"], catalog: ReadonlyMap<string, Cata
   if (!c || c.baseDrain == null) return null;
   const max = c.maxRank ?? 0;
   const rank = Math.max(0, Math.min(max, m.rank ?? max));
-  return { at, path: m.path, name: c.name, pol: polarityOf(c.polarity), cost: Math.abs(c.baseDrain) + rank };
+  return { at, path: m.path, name: c.name, pol: polarityOf(c.polarity), adds: modPolarityOf(c.polarity), cost: Math.abs(c.baseDrain) + rank };
 }
 
 /**
@@ -230,7 +233,7 @@ function evaluate(plan: Plan, pieces: { mods: Piece[] } & Record<BonusSlot | "ex
   for (const k of BONUS_SLOTS) {
     const p = pieces[k];
     if (!p) continue;
-    const b = bonusIn(p.cost, p.pol, plan[k]);
+    const b = bonusIn(p.cost, p.adds, plan[k]);
     if (uncounted.includes(k)) {
       out.push({ slot: k, path: p.path, name: p.name, polarity: plan[k], drain: -b, uncounted: true });
       continue;
@@ -294,7 +297,7 @@ export function capacityOf(build: Build, item: CatalogItem, catalog: ReadonlyMap
   const innate = (item.polarities ?? []).map(polarityOf).slice(0, layout.mods);
   // The aura slots' polarities, for the build's first aura and its second: swapped where that adds more.
   const [first, last] = (Array.isArray(item.aura) ? item.aura : [item.aura]).map(polarityOf);
-  const aurasAdd = (one: Polarity | null, two: Polarity | null) => (pieces.aura ? bonusIn(pieces.aura.cost, pieces.aura.pol, one) : 0) + (pieces.aura2 ? bonusIn(pieces.aura2.cost, pieces.aura2.pol, two) : 0);
+  const aurasAdd = (one: Polarity | null, two: Polarity | null) => (pieces.aura ? bonusIn(pieces.aura.cost, pieces.aura.adds, one) : 0) + (pieces.aura2 ? bonusIn(pieces.aura2.cost, pieces.aura2.adds, two) : 0);
   const aurasSwapped = layout.aura2 && aurasAdd(last, first) > aurasAdd(first, last);
   const startPlan: Plan = {
     slotPols: Array.from({ length: Math.max(layout.mods, mods.length) }, (_, i) => innate[i] ?? null),
@@ -316,7 +319,7 @@ export function capacityOf(build: Build, item: CatalogItem, catalog: ReadonlyMap
     const bonusPart = (k: BonusSlot) => {
       const p = uncounted.includes(k) ? null : pieces[k];
       const pol = r.slots.find((x) => x.slot === k)?.polarity ?? null;
-      return p ? `the ${p.name} ${bonusRole(k)}${pol && p.pol && matches(p.pol, pol) ? ` on its ${POLARITY_LABEL[pol]} slot` : ""}` : "";
+      return p ? `the ${p.name} ${bonusRole(k)}${pol && p.adds && matches(p.adds, pol) ? ` on its ${POLARITY_LABEL[pol]} slot` : ""}` : "";
     };
     const bonuses = BONUS_SLOTS.map(bonusPart).filter(Boolean);
     const auraPart = bonuses.length ? ` with ${bonuses.join(" and ")}` : "";

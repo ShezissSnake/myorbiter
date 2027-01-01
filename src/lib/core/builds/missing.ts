@@ -188,7 +188,8 @@ const FAMILY_WITH_SOURCE: ReadonlySet<AvailabilityRule> = new Set(["dailyTribute
 
 /**
  * Where a mod or arcane is got, as MyOrbiter knows it: its best drop (the item data keeps up to
- * eight, best chance first); else, for a mod, its family's source (availability.ts); else nothing.
+ * eight, best chance first); else, for a mod, the source the data file names for it, or its family's
+ * (availability.ts); else nothing.
  * Nothing is guessed: a vendor or a level word is not a source.
  */
 export function whereFrom(c: CatalogItem): string | null {
@@ -196,6 +197,7 @@ export function whereFrom(c: CatalogItem): string | null {
   if (drop) return `Drops from ${drop.location.replace(/,\s*Rotation [ABC]$/, "")}`;
   if (c.category !== "Mods") return null;
   const a = availability(c);
+  if (a.where) return a.where;
   return FAMILY_WITH_SOURCE.has(a.rule) && a.why ? a.why[0].toUpperCase() + a.why.slice(1) : null;
 }
 
