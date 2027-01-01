@@ -12,7 +12,7 @@ import { baseId, gearSetParts, heldCount } from "./model";
 import { readDoubt } from "./readKinds";
 import type { Sale, TradeLogEntry } from "../backend";
 import { baitProof, drifted } from "./drift";
-import { copiesInCommon, mayBeSale, sameVariant, type TradedLine } from "./sameSale";
+import { copiesInCommon, mayBeSale, oneSaleKey, sameVariant, type TradedLine } from "./sameSale";
 import { isVeiledRiven, tradedName } from "./tradedName";
 import { dailyPricesTooOld } from "./timers";
 import { usedOf, wholeSetsFree } from "./usedCopy";
@@ -839,24 +839,27 @@ export const UNDER_MEDIAN = 0.8;
 
 /**
  * What `sales` made as a share of their medians (`medianOf`; null when none has one), how many went
- * for under UNDER_MEDIAN of theirs, and how many have no median and are left out of both.
+ * for under UNDER_MEDIAN of theirs, and how many have no median and are left out of both. One
+ * trade's records of the same item, rank and refinement are one sale (oneSaleKey), judged whole, by
+ * its copies that have a median.
  */
 export function monthVsMedian(sales: readonly Sale[], medianOf: (s: Sale) => number | null): { share: number | null; under: number; without: number } {
   let got = 0;
   let ref = 0;
-  let under = 0;
-  let without = 0;
+  const whole = new Map<string | Sale, { got: number; ref: number }>();
   for (const s of sales) {
+    const key = oneSaleKey(s) ?? s;
+    const one = whole.get(key) ?? { got: 0, ref: 0 };
+    whole.set(key, one);
     const median = medianOf(s);
-    if (!median) {
-      without++;
-      continue;
-    }
+    if (!median) continue;
+    one.got += s.platinum * s.quantity;
+    one.ref += median * s.quantity;
     got += s.platinum * s.quantity;
     ref += median * s.quantity;
-    if (s.platinum / median < UNDER_MEDIAN) under++;
   }
-  return { share: ref ? got / ref : null, under, without };
+  const each = [...whole.values()];
+  return { share: ref ? got / ref : null, under: each.filter((x) => x.ref && x.got / x.ref < UNDER_MEDIAN).length, without: each.filter((x) => !x.ref).length };
 }
 
 /** The item name you typed, spelled the way MyOrbiter knows it (any case), or null when it doesn't know it. */
