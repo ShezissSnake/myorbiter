@@ -3,7 +3,7 @@
 import { PLATFORM_LABEL, logLine, market, presence, settingsNotRead, type ChatSummary, type FeedState, type MarketAccount, type MarketSettings, type MarketUser, type Platform, type Sale, type Presence, type PresenceState } from "./backend";
 import {
   aboveCrack,
-  canTrade,
+  bookEnds,
   findItem,
   holdings,
   indexItems,
@@ -38,7 +38,7 @@ import { backoff } from "./core/upkeep";
 import { NOT_SIGNED_IN_WORDS, SIGNED_OUT, repFailureWords } from "./core/marketErrors";
 import { drops } from "./drops.svelte";
 import { MAX_PLAT, MAX_QTY, overQtyCap, wholeIn } from "./core/amounts";
-import { ducatRefusal, guardListing, handRank, inventoryTrust, listingTag, minimumRefusal, offersMore, rankWarning, spareNow, type GuardContext, type GuardRequest, type HandRank, type SpareNow } from "./core/listGuard";
+import { ducatRefusal, guardListing, handRank, inventoryTrust, listingTag, minimumRefusal, noInventoryRead, offersMore, rankWarning, spareNow, type GuardContext, type GuardRequest, type HandRank, type SpareNow } from "./core/listGuard";
 import { AUTO_FLOOR_SHARE, approvedForOf, approvedGoneOf, cutTooFar, goneAfter, goneOf, sameEntries, settleApprovals, unattendedMove, whoseRead, type Approval, type ApprovedFor, type UpListing, type WithApprovedFor } from "./core/approved";
 import { DRIFT, cooldown, drifted, every, noteChange } from "./core/drift";
 import { forget } from "./core/lastCopy";
@@ -1121,16 +1121,40 @@ class MarketStore {
 
   /**
    * The floor the listing form names ("Under your 12p floor"): the one repricing would hold the
-   * listing at, worked out by planFor itself for your listing it adds to, or for the new one.
-   * Null until the item's order book is read.
+   * listing at, worked out by planFor itself for your listing it adds to, or for the new one, at
+   * the price typed. Never one only a reward's guessed price sets, which no raise is for: where the
+   * plan's floor is that one, the floor that holds without the guess (GuessedPlan.sureFloor). Null
+   * until the item's order book is read.
    */
   formFloor(m: Model, s: MarketSettings, d: Draft): number | null {
-    return this.formPlan(m, s, d)?.floor ?? null;
+    const p = this.formPlan(m, s, d);
+    return p ? (p.sureFloor ?? p.floor) : null;
   }
-  /** What repricing would do with the form's listing: formFloor's, and whether the relic is worth more opened (Plan.crack). */
+  /**
+   * What repricing would do with the form's listing once it is up at the price typed: formFloor's,
+   * whether the relic is worth more opened (Plan.crack), and the floor only a reward's guessed price
+   * would set over it (GuessedPlan.guessFloor). Your listing it adds to is planned at the price typed
+   * too, not at its own: the form sets that price, and a floor resting on a guess holds at one
+   * price and not at another (planOnGuess). With no price in the box, at its own.
+   */
   formPlan(m: Model, s: MarketSettings, d: Draft): GuessedPlan | null {
-    const o: MyOrder = this.existingFor(d) ?? { id: "", itemId: d.itemId, type: "sell", platinum: d.platinum ?? 0, quantity: d.quantity, rank: d.rank, subtype: d.subtype, visible: true, updatedAt: null };
+    const existing = this.existingFor(d);
+    const o: MyOrder = existing ? { ...existing, platinum: d.platinum ?? existing.platinum } : { id: "", itemId: d.itemId, type: "sell", platinum: d.platinum ?? 0, quantity: d.quantity, rank: d.rank, subtype: d.subtype, visible: true, updatedAt: null };
     return this.planFor(m, s, o);
+  }
+  /**
+   * Why a pass on the timer wouldn't send the raise formPlan plans for the price typed, though
+   * Reprice pressed by hand would. The pass has two gates of its own for a listing at or over its
+   * hard floors (reprice): "unplaced", a Prime blueprint the catalog can't place, whose price it
+   * leaves to the player; "band", a change inside the dead band, which the plan itself asks for only
+   * with nobody to follow. Null when the pass sends the raise, or none is planned.
+   */
+  formTimedHold(m: Model, s: MarketSettings, d: Draft): "unplaced" | "band" | null {
+    const p = this.formPlan(m, s, d);
+    const it = this.item(d.itemId);
+    if (!p || !it || d.platinum == null || !p.change || p.target <= d.platinum || d.platinum < p.hard) return null;
+    if (unplacedListing(this.guardContext(m), it)) return "unplaced";
+    return drifted(d.platinum, p.target) ? null : "band";
   }
 
   /**
@@ -1532,10 +1556,13 @@ class MarketStore {
     if (!d) return;
     const def = d.subtypes?.[0] ?? null;
     const same = d.rank === d.asked.rank && (d.subtype ?? def) === (d.asked.subtype ?? def);
-    // The page's own spare count only holds for what it asked about; elsewhere, what you hold.
+    // The page's own spare count only holds for what it asked about; elsewhere, what you hold. With
+    // no inventory read as the form opened, that isn't known, which isn't none.
     const page = same
       ? d.asked.available
-      : d.held.filter((h) => h.rank === d.rank && (h.subtype ?? def) === (d.subtype ?? def)).reduce((n, h) => n + h.count, 0);
+      : this.draftModel && noInventoryRead(this.draftModel)
+        ? null
+        : d.held.filter((h) => h.rank === d.rank && (h.subtype ?? def) === (d.subtype ?? def)).reduce((n, h) => n + h.count, 0);
     const it = this.item(d.itemId);
     const m = this.model ?? this.draftModel;
     const spare = it && m ? this.draftSpare(m, it, d.rank, d.subtype, page) : { available: page, why: null };
@@ -2512,6 +2539,28 @@ class MarketStore {
     }
   }
 
+  /** Who the order book is read for when buying: the account signed in, else a player of the platform set, with cross-play on. */
+  private get buyer(): Me {
+    return (this.me ?? { id: "", platform: this.platform, crossplay: true }) as Me;
+  }
+
+  /**
+   * An item's best buyer and cheapest seller right now, the two the buy order form shows when it
+   * opens: for unranked copies of a thing with ranks, and its first variant (a relic: intact);
+   * a sculpture's filled and empty copies aren't told apart. Reads the order book unless one was
+   * read in the last minute (the form's own read counts), and posts nothing. Null when
+   * warframe.market doesn't list the item.
+   */
+  async liveEnds(name: string, unique: string | null = null): Promise<LiveEnds | null> {
+    await this.ensureItems();
+    const it = findItem(this.index, name, unique);
+    if (!it) return null;
+    const rank = it.maxRank != null ? 0 : null;
+    const subtype = it.subtypes?.[0] ?? null;
+    const book = await this.book(it.slug, 60_000);
+    return { ...bookEnds(book, this.buyer, { rank, subtype }, subtype), rank, subtype, anyStars: isSculpture(it) };
+  }
+
   /**
    * Opens the buy order form for something you're after, priced from the order book: one more
    * than the best buyer in game, never up to the cheapest seller (you'd just buy that), or under
@@ -2554,12 +2603,7 @@ class MarketStore {
       const [book, points] = await Promise.all([this.book(it.slug, 60_000), this.history(it.slug).catch(() => null)]);
       // Closed while the book loaded (the form's Close empties buyDraft), or another one opened.
       if (turn !== this.buyTurn || !this.buyDraft) return;
-      const me =(this.me ?? { id: "", platform: this.platform, crossplay: true }) as Me;
-      const same = (o: BookOrder) => o.visible && (rank == null || (o.rank ?? 0) === rank) && (subtype == null || (o.subtype ?? it.subtypes?.[0] ?? null) === subtype) && o.user.id !== me.id && canTrade(me, o.user) && o.user.status !== "offline";
-      const buys = book.filter((o) => o.type === "buy" && same(o)).map((o) => o.platinum);
-      const sells = book.filter((o) => o.type === "sell" && same(o)).map((o) => o.platinum);
-      const topBuy = buys.length ? Math.max(...buys) : null;
-      const cheapestSell = sells.length ? Math.min(...sells) : null;
+      const { topBuy, cheapestSell } = bookEnds(book, this.buyer, { rank, subtype }, it.subtypes?.[0] ?? null);
       const median = points ? recentPrice(points, rank, subtype, 30, 2) : null;
       let price = topBuy != null ? topBuy + 1 : median != null ? Math.max(1, Math.round(median * 0.8)) : cheapestSell != null ? Math.max(1, cheapestSell - 1) : null;
       if (price != null && cheapestSell != null && price >= cheapestSell) price = Math.max(1, cheapestSell - 1);
@@ -3327,6 +3371,18 @@ export interface BuyNews {
   /** The price and copies of the order found (or posted, when it wasn't found). */
   platinum: number;
   quantity: number;
+}
+
+/** An item's order book at its two ends (core/market.ts › bookEnds), and the rank and variant they are of. */
+export interface LiveEnds {
+  topBuy: number | null;
+  cheapestSell: number | null;
+  /** 0 for a thing with ranks (unranked copies), else null. */
+  rank: number | null;
+  /** The item's first variant (a relic: intact), null for one without any. */
+  subtype: string | null;
+  /** An Ayatan sculpture: the two ends are over its filled and empty copies together. */
+  anyStars: boolean;
 }
 
 export interface BuyDraft {
