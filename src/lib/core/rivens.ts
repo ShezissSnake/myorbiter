@@ -107,15 +107,66 @@ export interface Riven {
   companion: boolean;
 }
 
-/** Riven stat tables by riven type ("LotusRifleRandomModRare"), from the catalog. */
+/**
+ * Impact, Puncture and Slash on a riven since Update 45 (9 December 2026: "Riven Mods with IPS
+ * bonuses will also receive a x1.5 increase"): one base on all seven kinds in the game's own export
+ * of 10 December. Before it was 0.0133 (0.01333 and 0.013333 on some kinds), 0.01 on Arch-guns.
+ */
+const PHYSICAL = new Set(["WeaponImpactDamageMod", "WeaponArmorPiercingDamageMod", "WeaponSlashDamageMod"]);
+const PHYSICAL_BASE = 0.02;
+const physicalBefore = (type: string) => (RIVEN_KIND[type] === "Archgun" ? 0.01 : 0.0133);
+
+/**
+ * The name syllables of four spliced stats on the Melee kind since Update 45, from the same export.
+ * Before, all four had laci and nus, which a Zaw riven's still have.
+ */
+const MELEE_SYLLABLES: Record<string, { prefix: string; suffix: string }> = {
+  WeaponMeleeHeavyAttackDamageMod: { prefix: "tori", suffix: "bo" },
+  WeaponMeleeHeavyAttackChargeMod: { prefix: "uti", suffix: "tia" },
+  WeaponMeleeParryAngleMod: { prefix: "defi", suffix: "so" },
+  WeaponMeleeSlamDamageMod: { prefix: "proci", suffix: "lam" },
+};
+const SYLLABLES_BEFORE = { prefix: "laci", suffix: "nus" };
+
+/**
+ * A stat as the game has it since Update 45. Only what the item data still gives as it was before
+ * is replaced: once it has caught up, or the game has moved on again, its own stands.
+ */
+function sinceUpdate45(type: string, def: RivenStatDef): RivenStatDef {
+  if (PHYSICAL.has(def.tag) && type in RIVEN_KIND && Math.abs(def.value - physicalBefore(type)) < 0.0001) return { ...def, value: PHYSICAL_BASE };
+  const now = RIVEN_KIND[type] === "Melee" ? MELEE_SYLLABLES[def.tag] : undefined;
+  return now && def.prefix === SYLLABLES_BEFORE.prefix && def.suffix === SYLLABLES_BEFORE.suffix ? { ...def, ...now } : def;
+}
+
+/** Riven stat tables by riven type ("LotusRifleRandomModRare"), from the catalog (`sinceUpdate45`). */
 export function rivenTables(catalog: Iterable<CatalogItem>): Map<string, RivenStatDef[]> {
   const out = new Map<string, RivenStatDef[]>();
   for (const c of catalog) {
     const defs = (c as CatalogItem & { rivenStats?: RivenStatDef[] }).rivenStats;
-    if (defs?.length) out.set(c.uniqueName.split("/").pop()!, defs);
+    const type = c.uniqueName.split("/").pop()!;
+    if (defs?.length) out.set(type, defs.map((d) => sinceUpdate45(type, d)));
   }
   return out;
 }
+
+/**
+ * The name a riven had before Update 45, and the stats its syllables changed for; null when its
+ * name has none of those. An auction put up before, or with item data from before, keeps that name
+ * on warframe.market. A name is its prefixes joined by "-" with the suffix straight after the last
+ * (`rivenName`), and no other stat's syllables start or end as these do.
+ */
+export function nameBefore45(name: string): { name: string; tags: string[] } | null {
+  let was = name.toLowerCase();
+  const tags: string[] = [];
+  for (const [tag, s] of Object.entries(MELEE_SYLLABLES)) {
+    const next = was.replace(new RegExp(`(^|-)${s.prefix}`), `$1${SYLLABLES_BEFORE.prefix}`).replace(new RegExp(`${s.suffix}$`), SYLLABLES_BEFORE.suffix);
+    if (next !== was) tags.push(tag);
+    was = next;
+  }
+  return tags.length ? { name: was, tags } : null;
+}
+/** Whether an auction goes by this riven name, or by the one the riven had before Update 45. */
+const goesBy = (auction: string, name: string) => auction.toLowerCase() === name.toLowerCase() || auction.toLowerCase() === nameBefore45(name)?.name;
 
 /** A letter for a roll quality (0..1), like the game's community graders: S at the very top. */
 export function gradeOf(quality: number): string {
@@ -746,20 +797,20 @@ export function auctionOf(meta: RivenMeta, r: Riven, mine: MyAuction[], rivens: 
   const made = auctionItemFor(meta, r);
   if ("error" in made) {
     const weapon = weaponSlug(meta, r.weaponUnique, r.weapon);
-    const name = r.name.toLowerCase();
-    return mine.find((a) => !a.closed && a.weapon === weapon && a.name.toLowerCase() === name);
+    return mine.find((a) => !a.closed && a.weapon === weapon && goesBy(a.name, r.name));
   }
   const others = othersLike(meta, r, rivens);
   return mine.find((a) => !a.closed && mayBeAuctionOf(a, made.item, others));
 }
 
-/** Your other rivens of this one's weapon and name, in the auction form (the ones `mayBeAuctionOf` tells it from). */
+/** Your other rivens of this one's weapon and name (or its name before Update 45), in the auction form (the ones `mayBeAuctionOf` tells it from). */
 export function othersLike(meta: RivenMeta, r: Riven, rivens: Riven[]): AuctionItem[] {
   const weapon = weaponSlug(meta, r.weaponUnique, r.weapon);
-  const name = r.name.toLowerCase();
+  const was = (x: Riven) => nameBefore45(x.name)?.name ?? x.name.toLowerCase();
+  const name = was(r);
   const out: AuctionItem[] = [];
   for (const o of rivens) {
-    if (o.id === r.id || o.name.toLowerCase() !== name || weaponSlug(meta, o.weaponUnique, o.weapon) !== weapon) continue;
+    if (o.id === r.id || was(o) !== name || weaponSlug(meta, o.weaponUnique, o.weapon) !== weapon) continue;
     const made = auctionItemFor(meta, o);
     if ("item" in made) out.push(made.item);
   }
@@ -778,7 +829,7 @@ type RivenFacts = Pick<MyAuction, "weapon" | "name" | "rerolls" | "mr" | "rank" 
  * given back rounded another way, the riven ranked or cycled since): see `mayBeAuctionOf`.
  */
 export function isAuctionOf(a: RivenFacts, item: AuctionItem): boolean {
-  if (a.weapon !== item.weapon_url_name || a.name.toLowerCase() !== item.name.toLowerCase()) return false;
+  if (a.weapon !== item.weapon_url_name || !goesBy(a.name, item.name)) return false;
   if (a.rerolls !== (item.re_rolls ?? 0) || a.mr !== (item.mastery_level ?? 0) || (a.rank ?? 0) !== (item.mod_rank ?? 0) || a.polarity !== (item.polarity ?? "")) return false;
   const want = item.attributes ?? [];
   if (a.attributes.length !== want.length) return false;
@@ -801,7 +852,7 @@ export function sameRiven(x: AuctionItem, y: AuctionItem): boolean {
  * put up again. A known corner, kept: telling auctions apart by their id would close it.
  */
 export function mayBeAuctionOf(a: MyAuction, item: AuctionItem, others: AuctionItem[] = []): boolean {
-  if (a.weapon !== item.weapon_url_name || a.name.toLowerCase() !== item.name.toLowerCase()) return false;
+  if (a.weapon !== item.weapon_url_name || !goesBy(a.name, item.name)) return false;
   return isAuctionOf(a, item) || !others.some((o) => isAuctionOf(a, o));
 }
 

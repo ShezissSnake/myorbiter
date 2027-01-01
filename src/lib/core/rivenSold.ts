@@ -5,7 +5,7 @@
 // the auction is closed by MyOrbiter itself only when it is sure which one it is (`rivenVerdict`);
 // in every other case where an open auction fits the riven given away, nothing is written and the
 // player is told, with one click to close.
-import type { MyAuction, RivenMeta } from "./rivens";
+import { attributeSlug, nameBefore45, type MyAuction, type RivenMeta } from "./rivens";
 import type { Trade, TradeItem } from "./types";
 import { isSale, TELL_WINDOW } from "./saleNotice";
 
@@ -15,12 +15,28 @@ const norm = (s: string) => s.trim().replace(/\s+/g, " ").toLowerCase();
  * Whether one of the player's auctions fits a riven the log named ("Braton Crita-hexacan"): open,
  * and the logged name is exactly warframe.market's name for the auction's weapon, a space and the
  * riven's name (case and spacing aside). Nothing is guessed about where the weapon's name ends: a
- * weapon warframe.market names otherwise than the game does fits no auction.
+ * weapon warframe.market names otherwise than the game does fits no auction. One up under the name
+ * the riven had before Update 45 fits too (`underOldName`).
  */
 export function auctionFits(meta: RivenMeta, a: MyAuction, logged: string): boolean {
   if (a.closed || !a.name) return false;
   const want = norm(logged);
-  return meta.weapons.some((w) => w.slug === a.weapon && norm(`${w.name} ${a.name}`) === want);
+  return meta.weapons.some((w) => w.slug === a.weapon && norm(`${w.name} ${a.name}`) === want) || underOldName(meta, a, logged);
+}
+
+/**
+ * Whether an auction is up under the name the logged riven had before Update 45, when four spliced
+ * melee stats shared one pair of syllables: that name, and as buffs the very stats it changed for,
+ * so that one of the others isn't taken for it.
+ */
+function underOldName(meta: RivenMeta, a: MyAuction, logged: string): boolean {
+  const want = norm(logged);
+  return meta.weapons.some((w) => {
+    const weapon = `${norm(w.name)} `;
+    if (w.slug !== a.weapon || !want.startsWith(weapon)) return false;
+    const was = nameBefore45(want.slice(weapon.length));
+    return !!was && norm(a.name) === was.name && was.tags.every((t) => a.attributes.some((x) => x.positive && x.url_name === attributeSlug(meta, t)));
+  });
 }
 
 /** A riven of the last inventory read, as far as it tells one from another: warframe.market's weapon and the riven's name (null when it couldn't be worked out). */
@@ -92,7 +108,8 @@ export type RivenVerdict =
  * What to do about one riven given in a trade. It closes only when all of these hold: the switch is
  * on and the player is signed in; the trade went through and is inside the window; the riven is on
  * the side the player gave and the other side is platinum only (a sale, `isSale`), and it is the
- * trade's only riven; exactly one open auction fits it (`auctionFits`); its rank in the log is the
+ * trade's only riven; exactly one open auction fits it (`auctionFits`), by the name the log gives
+ * (not only by the one from before Update 45, `underOldName`); its rank in the log is the
  * auction's (one that came without its rank is never closed); and the last inventory read holds at
  * most one riven that may be the auction's, and that one only if the read is from before the trade
  * (a read after it that still holds one is a riven the player kept), by the time of that same read;
@@ -114,6 +131,7 @@ export function rivenVerdict(f: RivenSaleFacts): RivenVerdict {
   if (given > 1) return tell("the trade held more than one riven");
   if (fits.length > 1) return tell("more than one of your auctions fits it");
   const a = fits[0];
+  if (underOldName(f.meta, a, f.item.name)) return tell("it is up under the name the riven had before Update 45");
   // An auction that came without its rank is never taken for one at rank 0: it may be a ranked riven's.
   if (a.rank == null) return tell("warframe.market gave the auction without its rank, so it may be for another riven of that name");
   if (f.item.rank == null || f.item.rank !== a.rank) return tell(`its rank in the game (${f.item.rank ?? "not logged"}) isn't the auction's (${a.rank})`);

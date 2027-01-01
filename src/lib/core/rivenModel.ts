@@ -151,23 +151,42 @@ export interface ListedRiven {
 const TOP_ROLL = 1.25;
 
 /**
- * A listing's stats as they would read at max rank. A multiplier (x1.06 to a faction) grows from
- * x1, the rest from nothing. A number that would come out over any real roll was typed at max rank
- * already, whatever rank the listing says: it is left as typed, or a middling riven would be priced
- * as one nobody can roll. At ranks 5 to 7 the two readings overlap (a poor roll at max rank is a
- * good one's number at rank 6), so some such listings are still read a little high.
+ * Update 45 (9 December 2026) made Impact, Puncture and Slash on a riven half as big again. A model
+ * trained before it knows the older numbers only, and would read every roll since as one over the
+ * top: to such a model a number since then goes in as the older one of the same roll.
+ */
+const UPDATE_45 = "2026-12-09";
+const PHYSICAL_SLUGS = new Set(["impact_damage", "puncture_damage", "slash_damage"]);
+const PHYSICAL_GREW = 1.5;
+/**
+ * Against the model's top roll (`ref`), older numbers reach 1.13 at most and newer ones start at
+ * 1.17. (Its figure for Puncture on a shotgun riven of two buffs is far too low: any number is over it.)
+ */
+const SINCE_45 = 1.15;
+
+/**
+ * A listing's stats as they would read at max rank, in the numbers the model was trained on
+ * (`SINCE_45`). A multiplier (x1.06 to a faction) grows from x1, the rest from nothing. A number
+ * that would come out over any real roll was typed at max rank already, whatever rank the listing
+ * says: it is left as typed, or a middling riven would be priced as one nobody can roll. At ranks
+ * 5 to 7 the two readings overlap (a poor roll at max rank is a good one's number at rank 6), so
+ * some such listings are still read a little high.
  */
 function listedAtMax(model: RivenModel, meta: RivenMeta, rivenType: string, r: ListedRiven): ListedRiven["attributes"] {
   const k = toMax(r.rank ?? 0);
-  if (k === 1) return r.attributes;
+  const older = model.trained < UPDATE_45;
+  if (k === 1 && !older) return r.attributes;
   const npos = r.attributes.filter((a) => a.positive).length;
   const cfg = `${rivenType}|${npos}|${npos < r.attributes.length ? 1 : 0}`;
   return r.attributes.map((a) => {
     const from = meta.attributes.find((m) => m.slug === a.url_name)?.unit === "multiply" ? 1 : 0;
     const value = from + (a.value - from) * k;
     const ref = model.ref[`${cfg}|${a.url_name}`];
-    const past = a.positive && !!ref && Math.abs(value - from) > TOP_ROLL * Math.abs(ref - from);
-    return past ? a : { ...a, value };
+    const grew = older && a.positive && PHYSICAL_SLUGS.has(a.url_name) ? PHYSICAL_GREW : 1;
+    const past = a.positive && !!ref && Math.abs(value - from) > TOP_ROLL * grew * Math.abs(ref - from);
+    const atMax = past ? a.value : value;
+    if (grew > 1 && ref && Math.abs(atMax) > SINCE_45 * Math.abs(ref)) return { ...a, value: atMax / grew };
+    return past || k === 1 ? a : { ...a, value };
   });
 }
 
