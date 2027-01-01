@@ -123,3 +123,26 @@ test("a catalog that comes to list the blueprint itself, or an item of a part's 
   const named = { uniqueName: "/Lotus/Weapons/Tenno/Other", name: "Exampla Neuroptics", category: "Primary", masterable: true, components: [{ uniqueName: "/Lotus/Types/Recipes/Weapons/OtherBlueprint", name: "Blueprint", itemCount: 1 }] };
   assert.equal(need(modelOf([], null, [frame(), named])), "Exampla Neuroptics");
 });
+
+test("a part two items list: its blueprint goes by the reward's name, and by its path alone to neither", () => {
+  // Listed first, and taking Exampla's Neuroptics beside its own (the real catalog has such a pair).
+  const O = "/Lotus/Types/Recipes/WarframeRecipes/Otherling";
+  const other = {
+    uniqueName: "/Lotus/Powersuits/Otherling/Otherling", name: "Otherling", category: "Warframes", masterable: true,
+    components: [{ uniqueName: `${O}Blueprint`, name: "Blueprint", itemCount: 1 }, { uniqueName: `${O}HelmetComponent`, name: "Neuroptics", itemCount: 1 }, { uniqueName: `${R}HelmetComponent`, name: "Neuroptics", itemCount: 1 }],
+  };
+  const paid = (rows: InventoryRow[], name = NEUROPTICS, path = `${R}HelmetBlueprint`, catalog: unknown[] = [other, frame()]) => {
+    const alert: WorldAlert[] = [{ id: "a", expiry: at(1), mission: { node: "Example (Earth)", type: "Survival", reward: { countedItems: [{ uniqueName: `/Lotus/StoreItems${path.slice(6)}`, type: name }] } } }];
+    return alertNeeds(modelOf(rows, null, catalog), alert, NOW).mastery.map((x) => x.help?.item);
+  };
+  assert.deepEqual(paid([]), ["Exampla"]);
+  assert.deepEqual(paid([inv(FRAME, "Exampla", "frame", 1)]), [], "Exampla built: the reward is not for Otherling");
+  assert.deepEqual(paid([], "Otherling Neuroptics Blueprint", `${O}HelmetBlueprint`), ["Otherling"]);
+  // A name the catalog doesn't know: the path alone tells only where one item lists the part.
+  assert.deepEqual(paid([], "Example Helmet Blueprint"), []);
+  assert.deepEqual(paid([], "Example Helmet Blueprint", `${O}HelmetBlueprint`), ["Otherling"]);
+  // A name the catalog gives to something comes before a path worked out from a part.
+  assert.deepEqual(paid([], "Example Gun", undefined, [frame(), gun]), ["Example Gun"]);
+  // A catalog that no longer lists the part twice: the path alone is enough again.
+  assert.deepEqual(paid([], "Example Helmet Blueprint", undefined, [frame()]), ["Exampla"]);
+});

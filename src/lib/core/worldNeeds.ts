@@ -48,6 +48,8 @@ interface Entry {
 interface Index {
   byUnique: Map<string, Entry>;
   byName: Map<string, Entry>;
+  /** Blueprint paths worked out from a part's own: null where more than one item lists the part. */
+  byBlueprint: Map<string, Entry | null>;
 }
 const indexes = new WeakMap<Model, Index>();
 
@@ -55,13 +57,15 @@ const indexes = new WeakMap<Model, Index>();
  * Every masterable item and each of its blueprints and parts, by path and by name. The catalog
  * lists a part as it is built ("Chassis"), while a bounty or an alert pays the blueprint it is
  * built from ("… Chassis Blueprint"): each part goes by that name and path too, unless the catalog
- * gives them to something itself.
+ * gives them to something itself. Two items can list one part: the blueprint path worked out from it
+ * then stands for neither.
  */
 function indexOf(m: Model): Index {
   const had = indexes.get(m);
   if (had) return had;
   const byUnique: Index["byUnique"] = new Map();
   const byName: Index["byName"] = new Map();
+  const byBlueprint: Index["byBlueprint"] = new Map();
   const blueprints: { name: string; path: string; entry: Entry }[] = [];
   for (const item of m.catalogByUnique.values()) {
     if (!item.masterable) continue;
@@ -81,9 +85,9 @@ function indexOf(m: Model): Index {
   }
   for (const b of blueprints) {
     if (!byName.has(b.name)) byName.set(b.name, b.entry);
-    if (!byUnique.has(b.path)) byUnique.set(b.path, b.entry);
+    byBlueprint.set(b.path, byBlueprint.has(b.path) && byBlueprint.get(b.path)?.item !== b.entry.item ? null : b.entry);
   }
-  const index = { byUnique, byName };
+  const index = { byUnique, byName, byBlueprint };
   indexes.set(m, index);
   return index;
 }
@@ -96,7 +100,8 @@ function indexOf(m: Model): Index {
 export function masteryHelp(m: Model, reward: { uniqueName?: string | null; name: string }): MasteryHelp | null {
   const ix = indexOf(m);
   const path = reward.uniqueName ? normaliseStoreUnique(reward.uniqueName) : null;
-  const hit = (path ? (ix.byUnique.get(path) ?? ix.byUnique.get(reward.uniqueName!)) : undefined) ?? ix.byName.get(reward.name.replace(/\s+/g, " ").trim());
+  // A path worked out from a part's comes last: the reward's name says which item it is for.
+  const hit = (path ? (ix.byUnique.get(path) ?? ix.byUnique.get(reward.uniqueName!)) : undefined) ?? ix.byName.get(reward.name.replace(/\s+/g, " ").trim()) ?? (path ? ix.byBlueprint.get(path) : undefined);
   if (!hit) return null;
   const { item, part } = hit;
   const needed = part?.itemCount ?? 1;
