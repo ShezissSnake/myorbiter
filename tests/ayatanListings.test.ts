@@ -84,7 +84,7 @@ test("Sell spares never takes a filled listing for the empty sculptures it sells
 test("a floor saved under the old key keeps applying to the filled listing until the player sets one for it", async () => {
   h.it = ayatan;
   h.mine = [{ ...filled }];
-  h.book = [{ ...seller(20), amberStars: 2, cyanStars: 2 }, { ...seller(20), amberStars: 2, cyanStars: 2 }];
+  h.book = [{ ...seller(20), amberStars: 2, cyanStars: 2 }, { ...seller(20), amberStars: 2, cyanStars: 2 }, { ...seller(20), amberStars: 2, cyanStars: 2 }];
   const s = settings({}, { floors: { "ay||": 50 } });
   await timedPass(s);
   assert.deepEqual(h.sent, [["full", 50]], logText());
@@ -103,7 +103,7 @@ test("a floor saved under the old key keeps applying to the filled listing until
 test("a pause saved under the old key keeps applying to the filled listing", async () => {
   h.it = ayatan;
   h.mine = [{ ...filled }];
-  h.book = [{ ...seller(20), amberStars: 2, cyanStars: 2 }, { ...seller(20), amberStars: 2, cyanStars: 2 }];
+  h.book = [{ ...seller(20), amberStars: 2, cyanStars: 2 }, { ...seller(20), amberStars: 2, cyanStars: 2 }, { ...seller(20), amberStars: 2, cyanStars: 2 }];
   await timedPass(settings({}, { paused: { "ay||": true } }));
   assert.deepEqual(h.sent, []);
 });
@@ -111,7 +111,7 @@ test("a pause saved under the old key keeps applying to the filled listing", asy
 test("an approval saved under the old key goes to the filled listing too at the first start, and is kept", async () => {
   h.it = ayatan;
   h.mine = [{ ...filled }];
-  h.book = [{ ...seller(20), amberStars: 2, cyanStars: 2 }, { ...seller(20), amberStars: 2, cyanStars: 2 }];
+  h.book = [{ ...seller(20), amberStars: 2, cyanStars: 2 }, { ...seller(20), amberStars: 2, cyanStars: 2 }, { ...seller(20), amberStars: 2, cyanStars: 2 }];
   const s = settings({ "ay||": 80 });
   await timedPass(s);
   assert.deepEqual(h.sent, [["full", 56]], `held at 70% of 80p: ${logText()}`);
@@ -130,7 +130,7 @@ test("a filled sculpture that takes the old key's approval leaves that price whe
   const saved = JSON.parse(JSON.stringify(s));
   assert.equal(approvedOf(saved.approved)["ay||"], 80);
   // And after a pass lowered the filled listing.
-  h.book = [{ ...seller(20), amberStars: 2, cyanStars: 2 }, { ...seller(20), amberStars: 2, cyanStars: 2 }];
+  h.book = [{ ...seller(20), amberStars: 2, cyanStars: 2 }, { ...seller(20), amberStars: 2, cyanStars: 2 }, { ...seller(20), amberStars: 2, cyanStars: 2 }];
   await timedPass(s);
   assert.deepEqual(h.sent, [["full", 56]], logText());
   h.mine = [{ ...filled, platinum: 56 }];
@@ -141,7 +141,7 @@ test("a filled sculpture that takes the old key's approval leaves that price whe
 test("an empty sculpture's approval never moves the filled one's 70% line", async () => {
   h.it = ayatan;
   h.mine = [{ ...filled }, { ...empty }];
-  h.book = [{ ...seller(20), amberStars: 2, cyanStars: 2 }, { ...seller(20), amberStars: 2, cyanStars: 2 }, seller(12), seller(12)];
+  h.book = [{ ...seller(20), amberStars: 2, cyanStars: 2 }, { ...seller(20), amberStars: 2, cyanStars: 2 }, { ...seller(20), amberStars: 2, cyanStars: 2 }, seller(12), seller(12), seller(12)];
   const s = settings({});
   mkt.items = [ayatan];
   mkt.rules = s;

@@ -167,7 +167,7 @@ test("the form closed while the listings are read: nothing is sent", async () =>
 // ------------------------------------------------------------------ the listing's own price
 
 test("copies added keep the listing's own price, whatever the market says, and approve nothing", async () => {
-  h.book = [seller(55), seller(55)];
+  h.book = [seller(55), seller(55), seller(55)];
   const l = listing(40, 3);
   s = settings({ "it||": 60 }, { approvedFor: { [l.id]: { key: "it||", platinum: 60 } } });
   mkt.rules = s;
@@ -202,7 +202,7 @@ test("a price typed in the form sets every copy, and is approved", async () => {
 test("a price typed on Orders whose answer was lost: approved once a read shows it, and the next pass leaves it an hour", async () => {
   const l = listing(30, 1);
   h.mine = [l];
-  h.book = [seller(26), seller(26)];
+  h.book = [seller(26), seller(26), seller(26)];
   mkt.items = [h.it];
   s = settings({ "it||": 30 }, { approvedFor: { [l.id]: { key: "it||", platinum: 30 } } });
   mkt.rules = s;
@@ -253,7 +253,7 @@ test("a typed 20p that a read shows never went up, then 20p set on the website: 
   h.mine = [{ ...l, platinum: 20 }];
   await mkt.refresh(s);
   assert.equal(s.approved["it||"], 40);
-  h.book = [seller(10), seller(10)];
+  h.book = [seller(10), seller(10), seller(10)];
   h.now += 2 * 3600e3;
   await timedPass(s);
   assert.deepEqual(site.sent, [], "already under 70% of 40p: the timer goes no lower");
@@ -264,7 +264,7 @@ test("a typed 20p, lower than the approved 40p, that did go up: approved, and th
   await mkt.refresh(s);
   assert.equal(s.approved["it||"], 20);
   assert.equal(s.changes?.["it||"]?.length, 1);
-  h.book = [seller(12), seller(12)];
+  h.book = [seller(12), seller(12), seller(12)];
   h.now += 2 * 3600e3;
   await timedPass(s);
   assert.equal(upNow(l.id).platinum, 14);
@@ -288,7 +288,7 @@ test("a price typed in the form that its own read shows never went up isn't kept
 test("an automatic price already waiting to go lands before the one typed, never after", async () => {
   const l = listing(40, 1);
   h.mine = [l];
-  h.book = [seller(35), seller(35)];
+  h.book = [seller(35), seller(35), seller(35)];
   mkt.items = [h.it];
   s = settings({ "it||": 40 });
   mkt.rules = s;
@@ -315,7 +315,7 @@ test("an automatic price already waiting to go lands before the one typed, never
 test("a listing with a Sold waiting out its Undo, or on its way, is left alone by the pass; undone, it isn't", async () => {
   const l = listing(40, 2);
   h.mine = [l];
-  h.book = [seller(35), seller(35)];
+  h.book = [seller(35), seller(35), seller(35)];
   mkt.items = [h.it];
   s = settings({ "it||": 40 });
   let answered = () => {};

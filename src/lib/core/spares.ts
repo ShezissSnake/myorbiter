@@ -4,7 +4,7 @@
 // you don't own keeps the parts, blueprints and resources its recipe takes.
 import { baseId, gearSetParts, heldCount, UNOBTAINABLE, type Model, type Refinement } from "./model";
 import type { CrackGuess } from "./crackGuess";
-import { craftVariantOf, findItem, type MarketIndex, type MarketItem } from "./market";
+import { craftVariantOf, findItem, referencePrice, type MarketIndex, type MarketItem } from "./market";
 import { copyValue } from "./vosfor";
 import { buildsNamed } from "./builds/uses";
 import { idOf, perModel } from "./memo";
@@ -571,8 +571,8 @@ function spareRowsFresh(m: Model, index: MarketIndex | null = null, sell: SellCh
       if (v) {
         name = v.item.name;
         variant = v.subtype;
-        // The daily price is for the first variant only.
-        price = v.item.subtypes?.[0] === v.subtype ? m.price(name) : null;
+        // The daily price is for the first variant only, and never the built one's.
+        price = referencePrice(m, v.item, null, v.subtype);
       }
     }
     if (!name && (r.kind === "resource" || r.kind === "blueprint")) {
@@ -924,6 +924,16 @@ export function sellableCopies(count: number, tradesPerDay: number | null | unde
   return Math.min(count, Math.max(0, Math.ceil(tradesPerDay * days)));
 }
 
+/**
+ * What one copy of an Inventory row goes for: its spare row's price, or by the row's own name. Gear
+ * with no spare row has none: built gear can't be traded. Nor has the built one of a part also sold
+ * as a blueprint: the price by its name is the cheaper one's (market.ts, referencePrice).
+ */
+export function eachPrice(r: InventoryItem, s: SpareRow | undefined): number | null {
+  if (!s) return r.kind === "gear" ? null : r.price;
+  return s.price ?? (s.subtype === "crafted" ? null : r.price);
+}
+
 /** One row's share of Inventory's figures (inventoryValue). */
 export interface RowValue {
   market: number;
@@ -960,7 +970,7 @@ export function inventoryValue(rows: InventoryItem[], ledger: Map<string, SpareR
   const items = new Map<string, { pace: number | null; copies: number; plat: number; spareCopies: number; sparePlat: number; members: Member[] }>();
   for (const r of rows) {
     const s = ledger.get(r.key);
-    const price = r.kind === "gear" && !s ? null : (s?.price ?? r.price);
+    const price = eachPrice(r, s);
     if (price == null) continue;
     const pace = s?.tradesPerDay ?? r.tradesPerDay ?? (r.kind === "relic" ? UNKNOWN_TRADES_PER_DAY : null);
     const k = `${r.kind}|${s?.name ?? r.name}`;

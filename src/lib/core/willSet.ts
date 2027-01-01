@@ -37,12 +37,13 @@ export function unchangedWhy(p: Pick<GuessedPlan, "reason" | "competitor" | "flo
     crack: () => crackDepends(p.crack?.guess, p.crack?.sells ?? null) ? { word: "depends on a guess", title: `Whether it is better opened ${dependsWords(p.crack!.guess!)}: Reprice leaves it at ${price}p` } : ({ word: "better opened", title: `A relic worth no less opened than it sells for: Reprice neither raises it to what a crack is worth, which nobody pays, nor lowers it from ${price}p` }),
     floor: () => ({ word: "on its floor", title: `At its floor (${p.floor}p): Reprice never sets it lower` }),
     "no-sellers": () => ({ word: "no market price", title: "Fewer than two sellers online or in game: no market price to follow, so the price stays" }),
+    "few-sellers": () => ({ word: "too few sellers", title: `No daily price to go by for it (for a relic, no sold price), and fewer than three sellers online or in game: too few, so Reprice doesn't lower it from ${price}p. To lower it, type a price` }),
     // A change of these is never "no change" (`plan` turns a target equal to the price into
     // "already"); said all the same, so every reason has its words.
     match: () => ({ word: "matched", title: `Already at the market price (${market ?? price}p)` }),
     median: () => ({ word: "matched", title: `Already at its usual price (${price}p)` }),
   };
-  return { ...why[p.reason](), known: p.reason !== "no-sellers" && p.reason !== "crack" && asks == null };
+  return { ...why[p.reason](), known: p.reason !== "no-sellers" && p.reason !== "few-sellers" && p.reason !== "crack" && asks == null };
 }
 
 /** Why a price goes by what sellers on the site ask (`asks`), and not by those who can trade now. */
