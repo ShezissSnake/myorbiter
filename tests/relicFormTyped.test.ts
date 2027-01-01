@@ -284,7 +284,7 @@ test("a listing of its own, 30p typed under the 46p the form proposed: the same 
 // With a share of the market value as a floor (Orders' Floor, 50% as new settings have it). Under it
 // and inside the dead band, Reprice sends nothing: the change is too small (core/drift.ts).
 const FLOORS = "Floor on Orders, minimums on Sell spares, its ducats or crack value, or a share of the market value";
-const paren = (t: string) => t.replace(/[()]/g, "\\$&");
+const paren = (t: string) => t.replace(/[\\()]/g, "\\$&");
 const stays = (floor: number, price: number, reprice = "Apply automatically") =>
   new RegExp(paren(`Under the ${floor}p floor Orders keeps it at (${FLOORS}): it goes up at ${price}p, and ${reprice} leaves it there: ${floor}p is within 2p or 5% (whichever is more) of ${price}p, too small a change to send.`));
 
