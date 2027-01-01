@@ -9,9 +9,10 @@
   import type { Model } from "../core/model";
   import { referencePrice } from "../core/market";
   import { settingsNotRead, type MarketSettings } from "../backend";
+  import { BAND_WORDS } from "../core/drift";
   import type { DucatOptions } from "../core/advice";
   import { crackLeansOn, relicCrackToSell } from "../core/spares";
-  import { bothWorths, crackAdvice, crackDepends, crackFigures, dependsWords, leansWords } from "../core/crackWords";
+  import { bothWorths, crackAdvice, crackDepends, crackFigures, dependsWords, guessFloorWords, leansWords } from "../core/crackWords";
   import { catOfItem, minimumForItem, neverHeld, neverNames, neverWhy, sellAgainTakes, unreadListingWords } from "../core/bulk";
   import { KEEP_UNCHECKED_WARNING, cantTellLine, formRoom, keepUnchecked, spareLine, tooManyLine } from "../core/listGuard";
   import { mkt, type Draft } from "../marketStore.svelte";
@@ -46,14 +47,49 @@
   });
   const underMinimum = $derived(d?.platinum != null && minimum != null && d.platinum < minimum);
   /**
-   * The lowest price Orders' repricer keeps this listing at, asked of the store (marketStore ›
-   * formFloor, which is planFor's floor): your floors, a relic's crack value while it sells for more,
-   * a prime's ducats, the minimum and the share of the market value. Null until the order book is read.
+   * The lowest price Orders' repricer keeps this listing at once it is up at the price typed, asked
+   * of the store (marketStore › formFloor, which is planFor's floor): your floors, a relic's crack
+   * value while it sells for more (not one resting on a reward's guessed price: onGuess), a prime's
+   * ducats, the minimum and the share of the market value. Null until the order book is read.
    */
   const floor = $derived(market && d ? mkt.formFloor(model, market, d) : null);
   /** Apply automatically sends nothing at this start: the saved settings weren't read (marketStore › reprice). */
   const held = $derived.by(() => (void market, settingsNotRead()));
   const underFloor = $derived(d?.platinum != null && floor != null && d.platinum < floor);
+  /**
+   * Why Apply automatically, where it is what reprices, wouldn't send a raise that Reprice pressed
+   * by hand would (marketStore › formTimedHold): "band", too small a change for the pass on the
+   * timer; "unplaced", a Prime blueprint whose price that pass leaves to the player.
+   */
+  const timedHold = $derived(market && d && market.auto && !held ? mkt.formTimedHold(model, market, d) : null);
+  /** What the form names as repricing the listing: the button on Orders where Apply automatically is off, sends nothing at this start, or leaves this listing's price to the player. */
+  const reprice = $derived(market?.auto && !held && timedHold !== "unplaced" ? "Apply automatically" : "Reprice on Orders");
+  /**
+   * What the form names as repricing would raise the price typed (marketStore › formPlan). Under a
+   * floor it isn't always so: a share of the market value within the dead band of the price is too
+   * small a change to send (core/drift.ts; for Apply automatically also with nobody to follow, where
+   * Reprice by hand sends it), and only a reward's guessed price may ask for more
+   * (GuessedPlan.heldByGuess). The form promises a raise only then.
+   */
+  const raised = $derived.by(() => {
+    if (!market || !d || d.platinum == null) return false;
+    const p = mkt.formPlan(model, market, d);
+    return !!p && p.change && p.target > d.platinum && timedHold !== "band";
+  });
+  /**
+   * The price typed is under a floor that rests on a reward's guessed price (crackGuess.ts ›
+   * GuessedPlan.guessFloor): no raise is for it, so the form names that floor and the reward, and
+   * promises no raise to it. `to`: the sellers alone take the price to it or over, which is said as
+   * following the market. Said beside the sentence of a floor that holds and is left alone, and left
+   * out where a raise to such a floor comes.
+   */
+  const onGuess = $derived.by(() => {
+    if (!market || !d || !item || d.platinum == null) return null;
+    const p = mkt.formPlan(model, market, d);
+    if (p?.guessFloor == null || d.platinum >= p.guessFloor) return null;
+    const guess = mkt.crackGuess(model, item.name, d.subtype ?? d.subtypes?.[0] ?? null);
+    return guess ? { guess, floor: p.guessFloor, price: d.platinum, to: raised && p.target >= p.guessFloor ? p.target : null } : null;
+  });
   /** A relic worth no less opened than it sells for (Plan.crack), whatever price is typed: said as Orders' row says it. */
   const opened = $derived.by(() => {
     if (!market || !d) return null;
@@ -161,6 +197,23 @@
   }
   /** Full mode before the first inventory read: the listing goes as typed, nothing can be checked. */
   const unchecked = $derived(keepUnchecked(model, mkt.fullMode));
+  /** When a press last worked `oldRank` out again. */
+  let rankAt = $state(0);
+  /** A saved Mastery Rank under what its trade needs, which may be an old one: the listing goes, said first. */
+  const oldRank = $derived.by(() => (void rankAt, item && !repriceOnly && !neverSold ? mkt.rankWarning(model, item) : null));
+  /**
+   * The inventory read can pass 3 hours while the form is open, and its rank then stops refusing. So
+   * a press works the warning out again, and one that wasn't on screen holds that press: it's read
+   * first, and the next press sends.
+   */
+  function rankFirst(): boolean {
+    const said = oldRank;
+    rankAt = Date.now();
+    if (said || !oldRank) return false;
+    // An earlier press's refusal by that rank no longer holds. (An unread order book is told by draftError too: kept.)
+    if (d?.priced) mkt.draftError = null;
+    return true;
+  }
   const ready = $derived(
     !!d && wholeIn(d.platinum, 1, MAX_PLAT) && wholeIn(d.quantity, merging ? 0 : 1, MAX_QTY) && !oversell && !overCap && !underMinimum && !(repriceOnly && existing?.platinum === d.platinum) && !mkt.busy,
   );
@@ -171,10 +224,12 @@
   const asking = $derived(!!d && askedFor === d);
   const focusIt = (node: HTMLButtonElement) => node.focus();
   function press() {
+    if (rankFirst()) return;
     if (settingsNotRead()) askedFor = d;
     else void mkt.submitDraft();
   }
   function goAhead() {
+    if (rankFirst()) return;
     askedFor = null;
     void mkt.submitDraft(true);
   }
@@ -279,12 +334,14 @@
           {#if repriceOnly && existing}<p class="small dim">{now?.used && !now.spare ? "None you hold can be traded: if you haven't sold it, take the listing down on Orders." : room === 0 ? `All you can spare is listed already (${existing.quantity} at ${existing.platinum}p).` : room != null ? `No copies added (you could add ${room} more).` : "No copies added."} This only changes the price{hiddenListing ? ": the listing stays hidden" : ""}.</p>
           {:else if hiddenListing}<p class="small dim">Your listing is hidden, and stays hidden with these added: show it on Orders when buyers should see it.</p>{/if}
           {#if underMinimum}<p class="err small">Under your {minimum}p {minimumWords} (Sell spares): MyOrbiter never lists under it. <button type="button" class="link" title="Ask {minimum}p, the minimum" onclick={() => { if (d && minimum != null) d.platinum = minimum; }}>Ask {minimum}p</button></p>
-          {:else if underFloor && market}<p class="warn small">Under the {floor}p floor Orders keeps it at (Floor on Orders, minimums on Sell spares, its ducats or crack value, or a share of the market value): it goes up at {d.platinum}p, and {market.auto && !held ? "Apply automatically" : "Reprice on Orders"} raises it toward {floor}p when it next reprices, not now.</p>
+          {:else if underFloor && market}<p class="warn small">Under the {floor}p floor Orders keeps it at (Floor on Orders, minimums on Sell spares, its ducats or crack value, or a share of the market value): it goes up at {d.platinum}p, and {reprice} {#if raised}raises it toward {floor}p when it next reprices, not now{:else}leaves it there: {floor}p is within {BAND_WORDS} of {d.platinum}p, too small a change to send{/if}.</p>
           {:else if low}<p class="warn small">Under half the daily price. Check the price before listing.</p>{/if}
+          {#if onGuess && market && !underMinimum && !(underFloor && raised)}<p class="warn small">{guessFloorWords(onGuess.guess, onGuess.floor, onGuess.price, reprice, onGuess.to)}.</p>{/if}
           {#if opened}<p class="warn small opened">{crackFigures(opened.c, advice?.squad ?? 1)}: {crackAdvice(merging)}.{#if opened.leans}{" "}{leansWords(opened.leans)}.{/if}</p>
           {:else if crackBeats != null}<p class="warn small">{anRefinement} crack of it is worth {crackBeats.depends ? bothWorths(crackBeats.depends, crackBeats.crack) : `about ${crackBeats.guess?.worth ?? crackBeats.crack}p`}{(advice?.squad ?? 1) > 1 ? " in a radshare" : ""}: {crackBeats.depends ? `whether cracking beats selling at ${d.platinum}p ${dependsWords(crackBeats.depends)}` : `cracking beats selling at ${d.platinum}p`}.{#if crackGuess}{" "}{leansWords(crackGuess)}.{/if}</p>{/if}
           {#if ducats}<p class="warn small">Worth more as ducats: {ducats.n} ducats are about {ducats.worth}p to you (your rate, on Prime parts). Sell spares keeps it off the market.</p>{/if}
           {#if unchecked && !repriceOnly}<p class="warn small unchecked">{KEEP_UNCHECKED_WARNING}</p>{/if}
+          {#if oldRank}<p class="warn small old-rank" role="status">{oldRank}</p>{/if}
           {#if cantTell && !neverSold}<p class="warn small cant-tell">{cantTell}</p>{/if}
           {#if neverSold && never && !repriceOnly}
             <!-- Across a set, the line and the button name the entry Sell again takes off: the part (or set) on the list, not this one. -->

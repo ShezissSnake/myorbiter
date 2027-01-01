@@ -231,7 +231,7 @@ test("an unclear end whose copies the read still lists: Try again then sends the
   s.readIn();
   await eventually(() => rows.doubt?.a?.stage === "listed", "the read in");
   assert.equal(rows.doubt.a.count, 2);
-  assert.match(marks.soldDoubtWords("listed", 2), /still lists the copies, so it most likely didn't go through\. Try again sends 2/);
+  assert.match(marks.soldDoubtWords("listed", 2), /still lists the copies, so it most likely didn't go through\. Try again sends 2, but may ask first when a trade since then could be this sale\.$/);
   assert.equal(rows.free("a"), true, "Try again can be pressed");
   rows.retryOf.a();
   await eventually(() => rows.jobs.get("a").state === "done", "Try again through");

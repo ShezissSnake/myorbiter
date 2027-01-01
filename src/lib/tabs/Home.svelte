@@ -26,7 +26,7 @@
   import { baroFlips, baroStock, shortCredits, varziaNeeds, until } from "../core/traders";
   import { invasionNeeds, invasionRares } from "../core/invasions";
   import { alertNeeds, describeHelp } from "../core/worldNeeds";
-  import { baroRest, varziaStock, VARZIA_ALWAYS } from "../core/traders";
+  import { baroRest, varziaStock, varziaUnlisted, VARZIA_ALWAYS } from "../core/traders";
   import { needsOrder, outOfSight, turnTo } from "../core/needsRow";
   import { couldntRead, fromGameNote, notInWorld, quietNeedsNote, unreadParts } from "../core/worldAge";
   import { anyMark, NO_MARKS, rewardMarks, rewardNeeded, type RewardMarks } from "../core/rewardNeed";
@@ -294,6 +294,8 @@
   // As Prime parts counts them (core/worthSelling.ts): the loose copies, not the ones that go into a complete set you can sell.
   const spareDucats = $derived.by(whileShown("home", () => partsForDucats(partRows(model, saveForSets(settings.market.sellable, settings.advice.platPerDucat, drops.recent)), settings.advice).reduce((n, x) => n + x.ducats, 0)));
   const varzia = $derived.by(whileShown("home", () => console ? [] : varziaNeeds(model, rows)));
+  // Her weapons and warframes too new for the catalog: named apart, never counted as needed.
+  const varziaNew = $derived.by(whileShown("home", () => (console ? [] : varziaUnlisted(model, mkt.items))));
   // On a console, her stock as it is: the primes she sells whole, and how many relics.
   const varziaHas = $derived.by(whileShown("home", () => (console ? varziaStock(model, mkt.items) : { whole: [], relics: 0 })));
 
@@ -1034,7 +1036,7 @@
     </section>
 
     <!-- Varzia -->
-    <section class="panel varzia" class:off={off("varzia")} class:half={orphan("varzia")} class:lone={lone("varzia")} style:--n={share("varzia")} data-card="varzia" class:slim={!!live.resurgence && !varzia.length && !console}>
+    <section class="panel varzia" class:off={off("varzia")} class:half={orphan("varzia")} class:lone={lone("varzia")} style:--n={share("varzia")} data-card="varzia" class:slim={!!live.resurgence && !varzia.length && !varziaNew.length && !console}>
       {@render head("varzia", null, "Varzia: Prime Resurgence", console ? null : "relics?vault=resurgence", "Her relics", "home.varzia")}
       {#if !live.resurgence?.length}
         <p class="dim">{liveWaiting || liveError ? liveNote : "Varzia's rotation isn't in the worldstate right now."}</p>
@@ -1052,7 +1054,7 @@
         {#if varziaHas.whole.length > 8}<p class="dim small">and {varziaHas.whole.length - 8} more</p>{/if}
         <p class="dim small">{VARZIA_ALWAYS}</p>
       {:else}
-        <div class="when"><b class="mark">{varzia.length ? `${varzia.length} you need` : "Nothing you need this rotation"}</b><span class="dim">{varzia.length ? "" : "each prime in it is mastered, yours, or has every part in hand · "}rotation ends in {until(live.resurgenceExpiry, now)}</span></div>
+        <div class="when"><b class="mark">{varzia.length ? `${varzia.length} you need` : varziaNew.length ? `${varziaNew.length} not in the catalog yet` : "Nothing you need this rotation"}</b><span class="dim">{varzia.length ? "" : varziaNew.length ? `MyOrbiter can't say whether you need ${varziaNew.length === 1 ? "it" : "them"} · ` : "each prime in it is mastered, yours, or has every part in hand · "}rotation ends in {until(live.resurgenceExpiry, now)}</span></div>
         <ul class="vz">
           {#each varzia.slice(0, 8) as v (v.name)}
             <li>
@@ -1060,6 +1062,14 @@
               <span class="sn"><b class="mark" use:info={v.name}>{v.name}</b><span class="dim small">{v.regalAya != null ? `whole for ${v.regalAya} Regal Aya` : ""}{v.regalAya != null && v.relics.length ? " · " : ""}{v.relics.length ? `${v.relics.slice(0, 3).join(", ")}${v.relics.length > 3 ? "…" : ""} for ${v.missing === 1 ? "the last part" : `${v.missing} parts`}` : ""}</span></span>
               {#if v.onlyHere}<span class="tag gold" title="Missing parts that drop only from Varzia's relics right now">only here</span>{/if}
               <GameIcon name={v.regalAya != null ? "regal-aya" : "aya"} size={16} title={v.regalAya != null ? "Whole for Regal Aya" : "Her relics, for Aya"} />
+            </li>
+          {/each}
+          {#each varziaNew as v (v.unique)}
+            <li>
+              <Thumb file={model.imageOf(v.name)} size={26} name={v.name} />
+              <span class="sn"><b class="mark" use:info={v.name}>{v.name}</b><span class="dim small">{v.regalAya != null ? `whole for ${v.regalAya} Regal Aya` : ""}</span></span>
+              <span class="tag gold" title="The catalog doesn't list it yet, so MyOrbiter can't say whether you need it">not in the catalog yet</span>
+              {#if v.regalAya != null}<GameIcon name="regal-aya" size={16} title="Whole for Regal Aya" />{/if}
             </li>
           {/each}
         </ul>

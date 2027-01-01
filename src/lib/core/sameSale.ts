@@ -59,6 +59,13 @@ export const guessedSale = (sale: Pick<Sale, "item" | "rank" | "subtype">, line:
 export const sameVariant = (sale: Pick<Sale, "subtype">, line: Pick<TradedLine, "subtype">) => !!sale.subtype && sale.subtype.toLowerCase() === line.subtype?.toLowerCase();
 
 /**
+ * What the records of one sale share: its trade, item, rank (none is rank 0) and refinement or
+ * variant; null for a sale no trade logged, which is one by itself. A trade's line is saved in two
+ * records when its copies don't share a whole price (trades.ts › linePriced).
+ */
+export const oneSaleKey = (s: Pick<Sale, "trade" | "item" | "rank" | "subtype">): string | null => (s.trade == null ? null : `${s.trade}\n${s.item}\n${rankOf(s.rank)}\n${s.subtype ?? ""}`);
+
+/**
  * How many copies of a trade's line a hand-logged sale of the same item stands for: as many as
  * both have. A hand-logged sale of 1 and a trade of 3 are 1 copy of the trade (2 are not logged
  * yet); a hand-logged sale of 3 and a trade of 1 are that trade's copy and 2 sold some other way.
