@@ -3,7 +3,7 @@
 // warframe.market below keeps each platform's auctions apart and notes the platform each change
 // reached it on; a read answers with the list of the platform in use as it was sent, after any wait
 // in the queue. Made-up rivens; nothing reaches the network.
-import "./support/runes";
+import { effectRoot, flush } from "./support/runes";
 import { test, beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -11,6 +11,7 @@ import ts from "typescript";
 import { market, type Platform } from "../src/lib/backend";
 import { parseMyAuctions, type AuctionItem, type MyAuction, type RivenMeta } from "../src/lib/core/rivens";
 import { errorText } from "../src/lib/core/errorText";
+import * as lists from "../src/lib/core/rivenLists";
 import * as sale from "../src/lib/core/rivenSold";
 import { rivenVerdict, stillToClose, type RivenSold } from "../src/lib/core/rivenSold";
 import { tradeKey } from "../src/lib/core/trades";
@@ -21,6 +22,8 @@ globalThis.fetch = (() => {
 }) as never;
 const { rivens } = await import("../src/lib/rivenStore.svelte");
 const { mkt } = await import("../src/lib/marketStore.svelte");
+// @ts-expect-error: Svelte's client internals have no type declarations
+const internal = (await import("svelte/internal/client")) as { proxy: <T>(v: T) => T; user_effect: (f: () => void) => void; untrack: <T>(f: () => T) => T };
 const real = { ...market };
 
 const TIMED_OUT = "Couldn't reach warframe.market (timed out)";
@@ -350,11 +353,92 @@ test("without a switch the app closes the riven's auction and records it", async
   assert.deepEqual([app.states(), site.sent], [[`${BRATON}: closed`], ["close a1 on pc"]]);
 });
 
+/**
+ * App.svelte's own effect that starts the decision, and the decision, run from their source as
+ * Svelte runs them: the effect runs again by itself, in the microtask after something it read
+ * changed. The stores are the real ones, the rest of the app stand-ins. `signedOut`: the trade was
+ * read while not signed in.
+ */
+function appRuns(signedOut: boolean) {
+  const app = readFileSync("src/App.svelte", "utf8");
+  const from = app.indexOf("  $effect(() => {\n    const trades = mission?.trades ?? [];\n    const session = mission?.session_start ?? null;\n    const meta = rivens.meta;");
+  const to = app.indexOf("  // Development only: window.__trade(");
+  assert.ok(from > 0 && to > from, "the effect and the decision are where this test looks for them");
+  const js = ts.transpileModule(app.slice(from, to), { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext } }).outputText;
+  const settings = internal.proxy({ market: { platform: "pc" as Platform, autoTrades: true, rivenSold: [] as RivenSold[] } });
+  // The game's log as read: no trade in it yet.
+  const mission = internal.proxy({ session_start: 1, trades: [] as Trade[] });
+  const run = { told: [] as string[], log: [] as string[], reads: () => [] as number[], stop: () => {}, sell: () => {}, to: async (_: Platform) => {} };
+  const env: Record<string, unknown> = {
+    ...sale, ...lists, tradeKey, errorText, settings, mission, rivens, mkt,
+    madeSignedOut: () => signedOut, tradeSignedOut: null, runSession: { of: () => 1 }, ts: { report: null }, model: null,
+    logLine: (_tone: string, _area: string, text: string) => run.log.push(text), tell: (_kind: string, title: string) => run.told.push(title),
+    settled: async () => {}, flushSettings: async () => {},
+    // The retry a minute later isn't waited for here.
+    setTimeout: () => 0,
+    $effect: internal.user_effect, $state: (v: unknown) => v, untrack: internal.untrack,
+  };
+  const start = new Function(...Object.keys(env), `${js}\nreturn () => [...rivenReads.values()];`);
+  run.stop = effectRoot(() => (run.reads = start(...Object.values(env))));
+  flush();
+  run.sell = () => mission.trades.push({ uptime: 1, at: Math.ceil(Date.now() / 1000), partner: "ExamplePlayer", offered: [given], received: [], platinum_offered: 0, platinum_received: 100 });
+  run.to = async (p) => {
+    settings.market.platform = p;
+    await mkt.usePlatform(p);
+  };
+  return run;
+}
+const PLAYER = { linked: true, profile: { id: "u1", ingameName: "ExamplePlayer", platform: "pc", crossplay: true } } as never;
+const LEFT_UP = `${BRATON}: sold in game, still up on warframe.market`;
+
+test("signing in tells at once of a riven sold while signed out, on the first read", async () => {
+  site.auctions = { pc: [raw("a1")] };
+  rivens.meta = meta;
+  const app = appRuns(true);
+  try {
+    app.sell();
+    await settle();
+    assert.deepEqual([app.told, app.reads()], [[], []], "nothing while signed out");
+    // The store has the account before the change of account counts as over.
+    market.signIn = (async () => {}) as never;
+    market.account = (async () => PLAYER) as never;
+    await mkt.signIn("player@example.com", "example-password");
+    await settle();
+    assert.deepEqual(app.log.filter((l) => l.includes("couldn't be read")), [], "no read is thrown away");
+    assert.deepEqual([app.told, app.reads()], [[LEFT_UP], [1]]);
+  } finally {
+    app.stop();
+    mkt.account = null;
+    rivens.meta = null;
+  }
+});
+
+test("the platform back on PC decides at once a riven sold meanwhile, on the first read", async () => {
+  site.auctions = { pc: [raw("a1")], xbox: [raw("x1")] };
+  rivens.meta = meta;
+  mkt.account = PLAYER;
+  const app = appRuns(false);
+  try {
+    await app.to("xbox");
+    app.sell();
+    await settle();
+    assert.deepEqual([app.told, app.reads()], [[], []], "it waits while the platform is Xbox");
+    await app.to("pc");
+    await settle();
+    assert.deepEqual(app.log.filter((l) => l.includes("couldn't be read")), [], "no read is thrown away");
+    assert.deepEqual([app.told, app.reads()], [[LEFT_UP], [1]]);
+  } finally {
+    app.stop();
+    mkt.account = null;
+    rivens.meta = null;
+  }
+});
+
 test("the app starts no decision about a riven sold in game while the platform isn't PC, and looks again once it is", () => {
   const app = readFileSync("src/App.svelte", "utf8");
   const effect = app.slice(app.indexOf("const trades = mission?.trades ?? [];\n    const session = mission?.session_start ?? null;\n    const meta = rivens.meta;"), app.indexOf("void decideRivens(step.due"));
   // Read before untrack, so that a change of platform runs the effect again.
-  assert.match(effect.slice(0, effect.indexOf("untrack(")), /const away = rivensAway\(\);/);
+  assert.match(effect.slice(0, effect.indexOf("untrack(")), /const away = rivensAway\(\) \|\| rivens\.moving;/);
   // After the trades are marked as seen, before the lists or the auctions are asked for.
   const stop = effect.indexOf("if (away) return;");
   assert.ok(stop > effect.indexOf("rivenSeenAt.set(") && stop < effect.indexOf("rivenTradeStep("), "checked between the two");

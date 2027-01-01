@@ -1916,8 +1916,9 @@
     void rivens.mineAt;
     // Signing in runs this again, for a trade seen while signed out.
     const linked = mkt.linked;
-    // So does the platform being PC again.
-    const away = rivensAway();
+    // So does the platform being PC again. Each only once the change is over: a read asked for
+    // before that is dropped (rivenStore, moving).
+    const away = rivensAway() || rivens.moving;
     // `mission` is null until the log has been read: each value is a read of it.
     if (!mission) return;
     untrack(() => {
@@ -1935,7 +1936,8 @@
         rivenFirstSeen.set(tradeKey(session, t), firstRead);
         rivenSeenAt.set(tradeKey(session, t), Date.now());
       }
-      // On another platform the auctions are that one's: a riven sold on PC waits until it is PC again.
+      // On another platform the auctions are that one's: a riven sold on PC waits until it is PC
+      // again, and until a sign-in, sign-out or platform switch under way is over.
       if (away) return;
       // Signed in, with a riven given that isn't decided yet (core/rivenLists.ts).
       const step = rivenTradeStep({ trades, linked, sold: settings.market.rivenSold, key: (t) => tradeKey(session, t), busy: (k) => rivenHandling.has(k), meta });

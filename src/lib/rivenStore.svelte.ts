@@ -408,7 +408,15 @@ class Rivens {
    * Sign-ins, sign-outs and platform switches under way (`accountChanging`): Sell, a new buyout
    * and a close send nothing meanwhile.
    */
-  private changing = 0;
+  private changing = $state(0);
+  /**
+   * Whether one is under way. The new account or platform is known to the market store a moment
+   * before it is over, and a read of your auctions asked for in between is dropped: the decision
+   * about a riven sold in game (App.svelte) starts only once this is false.
+   */
+  get moving(): boolean {
+    return this.changing > 0;
+  }
   /**
    * A sign-in, sign-out or platform switch begins (`true`) or ends (`false`). warframe.market may
    * answer for the new account or platform at any point in between, so the list of your auctions is
