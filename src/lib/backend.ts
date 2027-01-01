@@ -24,7 +24,7 @@ import { salesOf, tradesOf } from "./core/saleLog";
 import { gameStateOf, gearOf, noticesOf, relicRunsOf, rivenWatchOf, rivensOf, valueHistoryOf } from "./core/savedGame";
 import type { GearCopy } from "./core/notNeeded";
 import { NEWEST } from "./whatsNew";
-import { DEFAULT_HIDE_MINUTES, hideMinutesOf, type HiddenForWhisper } from "./core/lastCopy";
+import { DEFAULT_HIDE_MINUTES, hiddenForWhisperOf, hideMinutesOf, type HiddenForWhisper } from "./core/lastCopy";
 import { defaultHideUnder, hideUnderOf, type HideUnderSettings } from "./core/hideUnder";
 import { isStandIn, STAND_IN_KEY, EMPTY_CHANNEL_KEY, DAMAGED_SETTINGS_KEY, DAMAGED_SETTINGS_NAME, standInKeepsData, standInLoadError, standInSignedIn, standInStatus, type StandIn } from "./core/standIn";
 import type { Invasion } from "./core/invasions";
@@ -153,7 +153,7 @@ export interface MarketSettings {
    * When a private chat opens in game, hide listings down to their last copy so a second buyer doesn't
    * find one already promised; each comes back after `minutes`, and only if an inventory read
    * newer than its hide still has the copy (core/lastCopy.ts). `hidden`: the ones MyOrbiter hid,
-   * and when; one shown or hidden by hand leaves it.
+   * when, and on which account and platform; one shown or hidden by hand leaves it.
    */
   /** optIn, not the first version's `on`: that one was on for everyone, and hid nearly every listing on any whisper. */
   lastCopy: { optIn: boolean; minutes: number; hidden: HiddenForWhisper[] };
@@ -230,6 +230,14 @@ export interface Settings {
    * asked: it chose on the setup steps.
    */
   fullModeAsked: boolean;
+  /**
+   * The answer to that question, while it still waits for TennoScope to take it: kept between runs
+   * so that an answer given when TennoScope couldn't run (its file missing until a reinstall) is
+   * passed on at a later start, and the player isn't asked again. Null once TennoScope reports
+   * that mode, once the player chooses a mode again, or once TennoScope wouldn't switch
+   * (tennoscopeStore.svelte.ts, `wanted`). Only what the player answered is ever written here.
+   */
+  fullModeAnswer: TennoscopeAccess | null;
   /**
    * The setup's four steps (SetupWizard.svelte) were gone through or closed. A new install's first
    * start opens them by itself; any other start only from Settings, Run setup again. Settings saved
@@ -658,6 +666,7 @@ export const defaultSettings = (): Settings => ({
   eeLog: "",
   withoutInventory: false,
   fullModeAsked: false,
+  fullModeAnswer: null,
   setupDone: false,
   homeHidden: [],
   homeFissures: "normal",
@@ -1151,6 +1160,11 @@ export async function loadSettings(): Promise<Settings> {
     // only" takes the start for a first one (automatic actions switched off); read as asked,
     // TennoScope starts in the mode it already has, as it does today.
     fullModeAsked: raw ? raw.fullModeAsked !== false : false,
+    // Full mode reads the game's memory, so here the careful side is plain: only one of the two
+    // answers, saved beside a real "asked", is an answer. Anything else (a file from before the
+    // answer was kept, a damaged value, an "asked" that is only taken as one) is none, and
+    // TennoScope keeps the mode it has.
+    fullModeAnswer: raw?.fullModeAsked === true && (raw.fullModeAnswer === "--access=full" || raw.fullModeAnswer === "--access=overlay") ? raw.fullModeAnswer : null,
     // Not done only on a new install's start (no settings file at all) or for a file that says so
     // (a first start left before the setup was finished): settings from before the setup, and a
     // damaged file moved aside or one that couldn't be read, open nothing new.
@@ -1176,7 +1190,7 @@ export async function loadSettings(): Promise<Settings> {
     // Sell spares' choices: version 2, or the old switches (and the old relic setting) migrated.
     // Save prime parts for sets keeps anything but a real false as on: on, it keeps parts out of
     // what Sell spares offers, so a damaged value never offers more for sale.
-    market: { ...base.market, ...(raw?.market ?? {}), spares: sparesSettingsOf(raw?.market), bulk: undefined, sellable: { veiledRivens: raw?.market?.sellable?.veiledRivens === true, relicsWorthSelling: true, saveForSets: raw?.market?.sellable?.saveForSets !== false }, sales: salesOf(raw?.market?.sales), tradesSeen: Array.isArray(raw?.market?.tradesSeen) ? raw.market.tradesSeen.filter((k: unknown): k is string => typeof k === "string") : [], tradesTold: Array.isArray(raw?.market?.tradesTold) ? raw.market.tradesTold.filter((k: unknown): k is string => typeof k === "string") : [], rivenSold: rivenSoldOf(raw?.market?.rivenSold), soldOut: soldOutOf(raw?.market?.soldOut), soldWaiting: soldOutOf(raw?.market?.soldWaiting), trades: tradesOf(raw?.market?.trades), buyAlerts: Array.isArray(raw?.market?.buyAlerts) ? raw.market.buyAlerts.filter((a: unknown): a is BuyAlert => !!a && typeof (a as BuyAlert).name === "string" && typeof (a as BuyAlert).maxPrice === "number") : [], rep: raw?.market?.rep && typeof raw.market.rep === "object" ? Object.fromEntries(Object.entries(raw.market.rep).filter(([, v]) => v === "given" || v === "skipped")) : {}, platform: platformOf(raw?.market?.platform), autoCheck: typeof raw?.market?.autoCheck === "boolean" ? raw.market.autoCheck : raw?.market?.auto === true, relicPrices: relicPricesOf(raw?.market?.relicPrices), repText: typeof raw?.market?.repText === "string" && raw.market.repText.trim() && raw.market.repText !== "Smooth trade, thanks!" ? raw.market.repText : ":)", lastCopy: { optIn: raw?.market?.lastCopy?.optIn === true, minutes: hideMinutesOf(raw?.market?.lastCopy?.minutes), hidden: Array.isArray(raw?.market?.lastCopy?.hidden) ? raw.market.lastCopy.hidden.filter((h: unknown): h is HiddenForWhisper => !!h && typeof (h as HiddenForWhisper).id === "string" && typeof (h as HiddenForWhisper).at === "number") : [] } , presenceBack: presenceBackOf(raw?.market?.presenceBack), ordersSort: ordersSortOf(raw?.market?.ordersSort), hideUnder: hideUnderOf(raw?.market?.hideUnder), approved: approvedOf(raw?.market?.approved), ...marketSafetyOf(raw?.market, base.market) },
+    market: { ...base.market, ...(raw?.market ?? {}), spares: sparesSettingsOf(raw?.market), bulk: undefined, sellable: { veiledRivens: raw?.market?.sellable?.veiledRivens === true, relicsWorthSelling: true, saveForSets: raw?.market?.sellable?.saveForSets !== false }, sales: salesOf(raw?.market?.sales), tradesSeen: Array.isArray(raw?.market?.tradesSeen) ? raw.market.tradesSeen.filter((k: unknown): k is string => typeof k === "string") : [], tradesTold: Array.isArray(raw?.market?.tradesTold) ? raw.market.tradesTold.filter((k: unknown): k is string => typeof k === "string") : [], rivenSold: rivenSoldOf(raw?.market?.rivenSold), soldOut: soldOutOf(raw?.market?.soldOut), soldWaiting: soldOutOf(raw?.market?.soldWaiting), trades: tradesOf(raw?.market?.trades), buyAlerts: Array.isArray(raw?.market?.buyAlerts) ? raw.market.buyAlerts.filter((a: unknown): a is BuyAlert => !!a && typeof (a as BuyAlert).name === "string" && typeof (a as BuyAlert).maxPrice === "number") : [], rep: raw?.market?.rep && typeof raw.market.rep === "object" ? Object.fromEntries(Object.entries(raw.market.rep).filter(([, v]) => v === "given" || v === "skipped")) : {}, platform: platformOf(raw?.market?.platform), autoCheck: typeof raw?.market?.autoCheck === "boolean" ? raw.market.autoCheck : raw?.market?.auto === true, relicPrices: relicPricesOf(raw?.market?.relicPrices), repText: typeof raw?.market?.repText === "string" && raw.market.repText.trim() && raw.market.repText !== "Smooth trade, thanks!" ? raw.market.repText : ":)", lastCopy: { optIn: raw?.market?.lastCopy?.optIn === true, minutes: hideMinutesOf(raw?.market?.lastCopy?.minutes), hidden: hiddenForWhisperOf(raw?.market?.lastCopy?.hidden) } , presenceBack: presenceBackOf(raw?.market?.presenceBack), ordersSort: ordersSortOf(raw?.market?.ordersSort), hideUnder: hideUnderOf(raw?.market?.hideUnder), approved: approvedOf(raw?.market?.approved), ...marketSafetyOf(raw?.market, base.market) },
     advice: adviceOf(raw?.advice, base.advice),
     // `forma` came later: settings saved before it get the default (3p).
     pick: pickOf(raw?.pick, base.pick),

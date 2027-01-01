@@ -47,7 +47,7 @@ const ORDERS: Walkthrough = {
     {
       title: "List something new",
       lines: [
-        "Type something you hold (on a console, anything) and pick it: the sell form opens.",
+        "Type something you hold (on a console or with no inventory, anything) and pick it.",
         "Or the list icon on a card or row in Inventory, Sets, Mods, Relics and more.",
       ],
       shot: {
@@ -345,7 +345,11 @@ const BROWSE: Walkthrough = {
     },
     {
       title: "An item's details",
-      lines: ["Click an item for how often it sells, and its price history if it sold lately.", "Buy order opens the buy form: the best buyer and cheapest seller, read live."],
+      lines: [
+        "Click an item for how often it sells, and its price history if it sold lately.",
+        "Buy order opens the buy form: the best buyer and cheapest seller, read live.",
+        "On PC with no daily prices loaded, the item shows those two itself.",
+      ],
       shot: {
         open: "browse",
         steps: [{ fill: ".pane.shown .bar input", text: "Arcane Grace" }, { click: ".pane.shown article.card[role='button']" }, { wait: 2500 }],

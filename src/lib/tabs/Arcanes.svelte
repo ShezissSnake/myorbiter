@@ -34,7 +34,7 @@
   import { arcanesWorthSelling, worthTotal } from "../core/worthSelling";
   import Showcase, { type Exhibit } from "../ui/Showcase.svelte";
   import { pickShowcase } from "../core/showcase";
-  import { whileShown } from "../pane.svelte";
+  import { whileShown, whileShownEvery } from "../pane.svelte";
   import { typed } from "../typed.svelte";
   import Segments from "../ui/Segments.svelte";
 
@@ -110,8 +110,16 @@
   const toSell = $derived(spares.filter((x) => x.verdict === "sell" && !x.held));
   /** What a spare is marked: Sell, Dissolve, or Keep while your Mastery Rank can't trade it yet. */
   const markOf = (x: SpareArcane): "sell" | "dissolve" | "keep" => (x.held ? "keep" : x.verdict);
-  /** Why your Mastery Rank can't trade an arcane yet, or null. */
-  const rankWhy = (r: ArcaneRow) => { const short = arcaneShort(r.rarity, masteryRank); return short && keptUntilRank(short); };
+  /** A clock for the last inventory read's age: past 3 hours it no longer counts, though nothing new was read. */
+  let rankAt = $state(Date.now());
+  $effect(() => whileShownEvery("arcanes", 60_000, () => (rankAt = Date.now()), () => rankAt));
+  /**
+   * Why Sell is off for an arcane your Mastery Rank can't trade yet, or null. Only a rank read on PC
+   * with a recent, whole inventory turns it off (marketStore, handRank): the saved one may be old,
+   * and then the listing form warns and lets it go. Keep and Worth selling go by the saved rank.
+   */
+  const handRank = $derived(mkt.handRank(model, masteryRank, rankAt).sure);
+  const rankWhy = (r: ArcaneRow) => { const short = arcaneShort(r.rarity, handRank); return short && keptUntilRank(short); };
   // Worth selling, counted as Prime parts and Mods count it, and Home before Sell spares' choices
   // (core/worthSelling.ts): the ones marked Sell, no more of each than the market sells in a month.
   const sellWorth = $derived(worthTotal(arcanesWorthSelling(spares)));
@@ -232,9 +240,11 @@
 {/snippet}
 {#snippet verdictCell(x: SpareArcane)}<span class="vc" title={x.held ?? x.why}><span class="verdict v-{markOf(x)}">{x.held ? "Keep" : x.verdict === "sell" ? "Sell" : "Dissolve"}</span>{#if x.held || !PLAIN.has(x.why)}<span class="why">{x.held ?? x.why}</span>{/if}</span>{/snippet}
 {#snippet spareList(x: SpareArcane)}
-  {#if markOf(x) === "sell" && x.row.tradable && x.maxed > 0}
+  <!-- One marked Keep for a saved Mastery Rank that may be old is still better sold: Sell is there, and the form warns. -->
+  {@const sells = x.verdict === "sell" && x.row.tradable && !rankWhy(x.row)}
+  {#if sells && x.maxed > 0}
     <ListButton {model} name={x.row.name} label="Sell {x.maxed}× R{x.row.maxRank}" req={{ unique: x.row.unique, rank: x.row.maxRank, quantity: x.maxed }} hint={fuseHint(x.row)} />
-  {:else if markOf(x) === "sell" && x.row.tradable && x.unranked > 0}
+  {:else if sells && x.unranked > 0}
     <ListButton {model} name={x.row.name} req={{ unique: x.row.unique, rank: 0, quantity: x.unranked }} />
   {/if}
 {/snippet}

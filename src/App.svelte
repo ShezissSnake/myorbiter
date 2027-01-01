@@ -3236,6 +3236,13 @@
       // Before reading its data: a fresh TennoScope re-reads the inventory once the game is up.
       ts.dataDir = settings.dataDir;
       ts.launch = settings.tennoscope.launch && settings.market.platform === "pc";
+      // The first start's answer is saved while it waits for TennoScope to take it, and a start
+      // puts the saved one back: an answer given when TennoScope couldn't run (its file missing
+      // until a reinstall) is passed on by this start, and the question isn't asked again. The
+      // store tells each change, so an answer applied, replaced by a newer choice or given up is
+      // saved as none. Only an answer the player gave is ever saved (backend.ts, `fullModeAnswer`).
+      ts.keep = (answer) => (settings.fullModeAnswer = answer);
+      ts.wanted = settings.fullModeAnswer;
       // Before it starts: how TennoScope draws its overlay is set when it launches.
       await tennoscopeOpaqueOverlay(settings.tennoscope.opaqueOverlay);
       // A first start asks whether TennoScope may read the game's memory before it starts at all

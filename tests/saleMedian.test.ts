@@ -4,7 +4,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { buildModel } from "../src/lib/core/model";
-import { indexItems, keepMedian, monthVsMedian, noMedianWhy, saleMarket, saleMedian, type MarketItem, type MyOrder } from "../src/lib/core/market";
+import { indexItems, keepMedian, listedVariant, monthVsMedian, noMedianWhy, saleMarket, saleMedian, type MarketItem, type MyOrder } from "../src/lib/core/market";
 import { linePriced, markTrades, salesFromTrade, type TradeMarking } from "../src/lib/core/trades";
 import { salesCsv } from "../src/lib/core/exportCsv";
 import { salesOf } from "../src/lib/core/saleLog";
@@ -250,6 +250,24 @@ test("a refinement the log doesn't name is the matched listing's, else not known
   assert.equal("subtype" in far, false);
   const [mod0] = await log([{ name: "Condition Overload", rank: 0, count: 1 }], 9, []);
   assert.equal("subtype" in mod0, false, "nothing else gets one");
+});
+
+test("an item sold in variants: Sold on a listing keeps the listing's variant, a trade never names one, and its dash says so", async () => {
+  const store = readFileSync("src/lib/marketStore.svelte.ts", "utf8");
+  assert.match(store, /const subtype = listedVariant\(it, o\);\n\s*return \{ at, item: it\?\.name \?\? "order", rank: o\.rank, \.\.\.\(subtype \? \{ subtype \} : \{\}\)/, "Sold logs the listing's variant");
+  for (const [id, name, rank, first, rest, median] of [["ser", "Serration", 0, "regular", "atragraph", 3], ["rec", "Example Receiver", null, "blueprint", "crafted", 5], ["fish", "Example Fish", null, "small", "medium, large", 4]] as const) {
+    const o: MyOrder = { ...listing("o", id, median, 1, first), rank };
+    // Sold on the listing: the player says it was this listing's copy.
+    const byHand = sale(name, rank, median, { subtype: listedVariant(index.byId.get(id), o) });
+    assert.equal(saleMarket(m, index, byHand), median, `${name}, Sold`);
+    // The same listing closed by a trade: the game's log names no variant, and none is guessed from the listing.
+    const [traded, ...more] = await log([{ name, rank, count: 1 }], median, [o]);
+    assert.deepEqual([more.length, traded.item, traded.unmarked, "subtype" in traded, typeof traded.trade], [0, name, undefined, false, "string"], `${name}, traded`);
+    assert.equal(saleMarket(m, index, traded), null);
+    assert.equal(noMedianWhy(m, index, traded), `It comes in variants (${first}, ${rest}), and the game's log doesn't say which one was traded, so there's no price to compare with.`);
+    // Logged by hand with no variant, the words stay: nothing was traded as far as the sale says.
+    assert.match(noMedianWhy(m, index, sale(name, rank, median)), /which one sold wasn't logged/);
+  }
 });
 
 test("the saved log keeps the refinement and drops a damaged one; a filled-in rank drops the unranked median", () => {

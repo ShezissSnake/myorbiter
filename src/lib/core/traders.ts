@@ -12,7 +12,7 @@ export interface StockItem {
   image: string | null;
   ducats: number | null;
   credits: number | null;
-  /** "mastery": something you haven't mastered; "new": a mod or arcane you don't have; "unlisted": a mod or arcane the catalog doesn't list yet (and you don't have); "have": you have it, or it's in your Foundry; "mastered": mastered, and none held now (sold, say); null: anything else you don't hold (a cosmetic, mostly). */
+  /** "mastery": something you haven't mastered; "new": a mod or arcane you don't have; "unlisted": a mod, arcane, weapon or warframe the catalog doesn't list yet (and the read has neither held nor mastered); "have": you have it, or it's in your Foundry; "mastered": mastered, and none held now (sold, say); null: anything else you don't hold (a cosmetic, mostly). */
   mark: "mastery" | "new" | "unlisted" | "have" | "mastered" | null;
   points: number | null;
   owned: number;
@@ -20,6 +20,8 @@ export interface StockItem {
 
 /** A mod's or arcane's path: what a stock item with no catalog entry is told from a cosmetic by. */
 const MOD_OR_ARCANE = /^\/Lotus\/Upgrades\/(Mods|CosmeticEnhancers)\//;
+/** A weapon's or warframe's path: with no catalog entry, something too new for the catalog, not a cosmetic. */
+const WEAPON_OR_WARFRAME = /^\/Lotus\/(Weapons|Powersuits)\//;
 
 /** Store names come through as "Evil Baro Armour A": the catalog name where there is one. */
 export function baroStock(m: Model): StockItem[] {
@@ -35,6 +37,8 @@ export function baroStock(m: Model): StockItem[] {
     if (c?.masterable) mark = owned > 0 ? "have" : m.isMastered(unique) ? "mastered" : "mastery";
     else if (c && /Mods|Arcanes/.test(c.category)) mark = owned > 0 ? "have" : "new";
     else if (!c && owned <= 0 && MOD_OR_ARCANE.test(unique)) mark = "unlisted";
+    // The read knows what is mastered by path, with or without a catalog entry.
+    else if (!c && owned <= 0 && WEAPON_OR_WARFRAME.test(unique)) mark = m.isMastered(unique) ? "mastered" : "unlisted";
     else if (owned > 0) mark = "have";
     out.push({
       name,
@@ -148,23 +152,54 @@ export const VARZIA_ALWAYS = "She always sells Lex, Braton, Burston and Fang Pri
 /** A relic's path in her stock. Not told by its price: she sells skins and sigils for Aya too. */
 const RELIC_PATH = /\/Types\/Game\/Projections\//;
 
+/** What of warframe.market's item list names a thing in her stock: a set, by the game's path for it. */
+type MarketName = { gameRef: string | null; name: string; tags: string[] | null };
+const setNames = (items: readonly MarketName[]) => new Map(items.filter((i) => i.gameRef && i.tags?.includes("set")).map((i) => [i.gameRef!, i.name.replace(/ Set$/, "")]));
+/** The stock's own name for a thing, without the pack prefix the game's file gives. */
+const stockName = (item: unknown) => String(item ?? "").replace(/^M ?P ?V /, "");
+
 /**
  * Varzia's rotation as it is, for a console (no collection to hold it against): what she sells for
  * Regal Aya, dearest first, and how many relics. The game's own file names things by their paths
  * ("Trapper Prime", "T1 Void Projection…"), so relics are told by path, and a prime takes its name
  * from the catalog or from warframe.market's item list (`items`: its set) where either has it.
  */
-export function varziaStock(m: Model, items: readonly { gameRef: string | null; name: string; tags: string[] | null }[]): { whole: { unique: string; name: string; regalAya: number }[]; relics: number } {
+export function varziaStock(m: Model, items: readonly MarketName[]): { whole: { unique: string; name: string; regalAya: number }[]; relics: number } {
   const stock = m.live.resurgence ?? [];
-  const sets = new Map(items.filter((i) => i.gameRef && i.tags?.includes("set")).map((i) => [i.gameRef!, i.name.replace(/ Set$/, "")]));
+  const sets = setNames(items);
   const whole: { unique: string; name: string; regalAya: number }[] = [];
   let relics = 0;
   for (const v of stock) {
     const unique = normaliseStoreUnique(v.uniqueName);
     if (RELIC_PATH.test(unique)) relics++;
-    else if (v.ducats != null) whole.push({ unique: v.uniqueName, name: m.catalogByUnique.get(unique)?.name ?? sets.get(unique) ?? String(v.item ?? "").replace(/^M ?P ?V /, ""), regalAya: v.ducats });
+    else if (v.ducats != null) whole.push({ unique: v.uniqueName, name: m.catalogByUnique.get(unique)?.name ?? sets.get(unique) ?? stockName(v.item), regalAya: v.ducats });
   }
   return { whole: whole.sort((a, b) => b.regalAya - a.regalAya), relics };
+}
+
+/** A weapon or warframe in Varzia's stock that the catalog doesn't list yet. */
+export interface VarziaUnlisted {
+  unique: string;
+  name: string;
+  /** Regal Aya, when her stock gives a price for it. */
+  regalAya: number | null;
+}
+
+/**
+ * Varzia's weapons and warframes the catalog doesn't list yet (a prime too new for it), which no
+ * mastery row stands for, so `varziaNeeds` can't have them: whether the player needs one isn't
+ * known. Named by warframe.market's item list (`items`: its set) where it has it, else as her stock
+ * names it. One the read has held or mastered is left out, as it would be with a catalog entry.
+ */
+export function varziaUnlisted(m: Model, items: readonly MarketName[]): VarziaUnlisted[] {
+  const sets = setNames(items);
+  const out = new Map<string, VarziaUnlisted>();
+  for (const v of m.live.resurgence ?? []) {
+    const unique = normaliseStoreUnique(v.uniqueName);
+    if (!WEAPON_OR_WARFRAME.test(unique) || m.catalogByUnique.has(unique) || m.owned(unique) > 0 || m.isMastered(unique)) continue;
+    out.set(unique, { unique, name: sets.get(unique) ?? stockName(v.item), regalAya: v.ducats ?? null });
+  }
+  return [...out.values()];
 }
 
 export interface VarziaNeed {
