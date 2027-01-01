@@ -29,7 +29,7 @@
   import { baroRest, varziaStock, VARZIA_ALWAYS } from "../core/traders";
   import { needsOrder, outOfSight, turnTo } from "../core/needsRow";
   import { couldntRead, fromGameNote, notInWorld, quietNeedsNote, unreadParts } from "../core/worldAge";
-  import { anyMark, NO_MARKS, rewardMarks, type RewardMarks } from "../core/rewardNeed";
+  import { anyMark, NO_MARKS, rewardMarks, rewardNeeded, type RewardMarks } from "../core/rewardNeed";
   import NeedTags from "../ui/NeedTags.svelte";
   import GameIcon, { eraIcon, factionIcon, shardIcon, type GameIconName } from "../ui/GameIcon.svelte";
   import Foe from "../ui/Foe.svelte";
@@ -63,7 +63,6 @@
   import { details } from "../details.svelte";
   import { DEAL_MIN_REF, DEAL_SHARE } from "../core/deals";
   import { bountyBoards, boardRotated, missionTypes, type BountyTable } from "../core/board";
-  import { scoreCards } from "../core/pick";
   import { homeCardsChosen } from "../core/homeCards";
   import FissureBoard from "../ui/FissureBoard.svelte";
   import BountyBoard from "../ui/BountyBoard.svelte";
@@ -194,7 +193,7 @@
 
   // ------------------------------------------------------------ bounties
   /** A reward you'd want: a part for something you haven't mastered or built. */
-  const need = (name: string) => !console && (scoreCards(model, [name])[0]?.needed ?? false);
+  const need = (name: string) => !console && rewardNeeded(model, name);
   const boards = $derived.by(whileShown("home", () => bountyBoards(live.syndicates ?? null, bountyTables, need)));
   /** A bounty reward that's a part or a whole item opens that item's details. */
   const masterables = $derived(new Map([...model.catalogByUnique.values()].filter((i) => i.masterable).map((i) => [i.name, i.uniqueName])));

@@ -1,9 +1,10 @@
 // Whether you need a reward, in the marks the reward screen uses (Current fissure): needed for
 // mastery, completes a set (or leaves it one part short), on the wishlist, already held. Home's
-// alerts and invasions show the same marks, decided by the same rules: a prime part as the
-// reward screen decides it (pick.ts, `partNeed` and `setGap`), anything else as an alert's reward
-// is (worldNeeds.ts, `masteryHelp`). Where the app has no record to go by (a resource such as
-// Orokin Cells or Endo, a reward its data doesn't know), there are no marks: nothing is guessed.
+// alerts and invasions show the same marks, and the bounties name one you need in gold, decided by
+// the same rules: a prime part as the reward screen decides it (pick.ts, `partNeed` and `setGap`),
+// anything else as an alert's reward is (worldNeeds.ts, `masteryHelp`). Where the app has no record
+// to go by (a resource such as Orokin Cells or Endo, a reward its data doesn't know), there are no
+// marks: nothing is guessed.
 import type { Model } from "./model";
 import { normaliseStoreUnique } from "./model";
 import { partNeed, resolveName, setGap } from "./pick";
@@ -58,6 +59,9 @@ export function rewardMarks(m: Model, reward: { uniqueName?: string | null; name
     held: help ? 0 : heldNow,
   };
 }
+
+/** Whether you need a reward known by its name alone, as a bounty's is: what puts it in gold on Home and in the Watching column. */
+export const rewardNeeded = (m: Model, name: string): boolean => rewardMarks(m, { name }, []).need != null;
 
 /** The marks in words, as the tags read and their tooltips say (one sentence each). */
 export function markWords(k: RewardMarks): { text: string; tone: "warn" | "good" | "plain"; why: string }[] {

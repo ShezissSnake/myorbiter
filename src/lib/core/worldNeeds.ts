@@ -3,8 +3,10 @@
 // notifications send for Baro, Varzia and the Duviri Circuit. Invasions have their own file
 // (invasions.ts): their rewards are nearly always weapon parts.
 import { masteryPoints } from "./acquire";
+import { isResource, partState } from "./collection";
 import { normaliseStoreUnique, type Model } from "./model";
-import type { CatalogItem } from "./types";
+import { blueprintOf } from "./partPaths";
+import type { CatalogItem, Component } from "./types";
 
 export interface AlertReward {
   uniqueName?: string;
@@ -38,30 +40,48 @@ export interface MasteryHelp {
   needed: number;
 }
 
+/** What a path or a name stands for: the item itself (`part` null), or one of its blueprints and parts. */
+interface Entry {
+  item: CatalogItem;
+  part: Component | null;
+}
 interface Index {
-  byUnique: Map<string, { item: CatalogItem; needed: number; whole: boolean }>;
-  byName: Map<string, { item: CatalogItem; needed: number; whole: boolean }>;
+  byUnique: Map<string, Entry>;
+  byName: Map<string, Entry>;
 }
 const indexes = new WeakMap<Model, Index>();
 
-/** Every masterable item and each of its blueprints and parts, by path and by name. */
+/**
+ * Every masterable item and each of its blueprints and parts, by path and by name. The catalog
+ * lists a part as it is built ("Chassis"), while a bounty or an alert pays the blueprint it is
+ * built from ("… Chassis Blueprint"): each part goes by that name and path too, unless the catalog
+ * gives them to something itself.
+ */
 function indexOf(m: Model): Index {
   const had = indexes.get(m);
   if (had) return had;
   const byUnique: Index["byUnique"] = new Map();
   const byName: Index["byName"] = new Map();
+  const blueprints: { name: string; path: string; entry: Entry }[] = [];
   for (const item of m.catalogByUnique.values()) {
     if (!item.masterable) continue;
-    byUnique.set(item.uniqueName, { item, needed: 1, whole: true });
-    if (!byName.has(item.name)) byName.set(item.name, { item, needed: 1, whole: true });
+    byUnique.set(item.uniqueName, { item, part: null });
+    if (!byName.has(item.name)) byName.set(item.name, { item, part: null });
     for (const c of item.components ?? []) {
       // Resources (Orokin Cell, Neurodes…) are components too, of many things: not a part of this one.
-      if (!/\/Recipes\/|Blueprint|Component/.test(c.uniqueName) && c.name !== "Blueprint") continue;
-      const entry = { item, needed: c.itemCount ?? 1, whole: false };
+      // A Necramech's parts lie among the resources, and are parts.
+      if (!/\/Recipes\/|\/Resources\/Mechs\/|Blueprint|Component/.test(c.uniqueName) && c.name !== "Blueprint") continue;
+      const entry: Entry = { item, part: c };
       if (!byUnique.has(c.uniqueName)) byUnique.set(c.uniqueName, entry);
-      const full = c.name === "Blueprint" ? `${item.name} Blueprint` : `${item.name} ${c.name}`;
+      // A Necramech's parts come named whole already ("Bonewidow Capsule").
+      const full = c.name.startsWith(`${item.name} `) ? c.name : `${item.name} ${c.name}`;
       if (!byName.has(full)) byName.set(full, entry);
+      if (!isResource(c) && !/Blueprint$/.test(c.name)) blueprints.push({ name: `${full} Blueprint`, path: blueprintOf(c.uniqueName), entry });
     }
+  }
+  for (const b of blueprints) {
+    if (!byName.has(b.name)) byName.set(b.name, b.entry);
+    if (!byUnique.has(b.path)) byUnique.set(b.path, b.entry);
   }
   const index = { byUnique, byName };
   indexes.set(m, index);
@@ -70,22 +90,27 @@ function indexOf(m: Model): Index {
 
 /**
  * What a reward does for your mastery, if anything: null when it isn't masterable or part of
- * something masterable, or you've mastered (or own) that already, or you hold enough of the part.
+ * something masterable, or you've mastered (or own) that already, or you hold enough of the part
+ * (built, as a blueprint and in the Foundry together, as the Foundry page counts it).
  */
 export function masteryHelp(m: Model, reward: { uniqueName?: string | null; name: string }): MasteryHelp | null {
   const ix = indexOf(m);
   const path = reward.uniqueName ? normaliseStoreUnique(reward.uniqueName) : null;
   const hit = (path ? (ix.byUnique.get(path) ?? ix.byUnique.get(reward.uniqueName!)) : undefined) ?? ix.byName.get(reward.name.replace(/\s+/g, " ").trim());
   if (!hit) return null;
-  const { item } = hit;
+  const { item, part } = hit;
+  const needed = part?.itemCount ?? 1;
   if (m.isMastered(item.uniqueName) || m.owned(item.uniqueName) > 0) return null;
   let have = 0;
-  if (!hit.whole) {
+  if (part) {
     const at = path ?? reward.uniqueName ?? "";
-    have = (m.inventoryByBase.get(at) ?? []).reduce((n, r) => n + r.quantity, 0) || (m.inventoryByName.get(reward.name) ?? []).reduce((n, r) => n + r.quantity, 0);
-    if (have >= hit.needed) return null;
+    const state = partState(m, item, part);
+    // A row kept under a path of its own still counts, by the reward's path or name.
+    const listed = (m.inventoryByBase.get(at) ?? []).reduce((n, r) => n + r.quantity, 0) || (m.inventoryByName.get(reward.name) ?? []).reduce((n, r) => n + r.quantity, 0);
+    have = Math.max(state.have + state.building, listed);
+    if (have >= needed) return null;
   }
-  return { item: item.name, unique: item.uniqueName, points: masteryPoints(item), whole: hit.whole, have, needed: hit.needed };
+  return { item: item.name, unique: item.uniqueName, points: masteryPoints(item), whole: !part, have, needed };
 }
 
 /** Rewards worth an alert of their own: what you'd otherwise buy with platinum or grind for. */
