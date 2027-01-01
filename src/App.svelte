@@ -1916,6 +1916,9 @@
     void rivens.mineAt;
     // Signing in runs this again, for a trade seen while signed out.
     const linked = mkt.linked;
+    // So does the platform being PC again. Each only once the change is over: a read asked for
+    // before that is dropped (rivenStore, moving).
+    const away = rivensAway() || rivens.moving;
     // `mission` is null until the log has been read: each value is a read of it.
     if (!mission) return;
     untrack(() => {
@@ -1933,6 +1936,9 @@
         rivenFirstSeen.set(tradeKey(session, t), firstRead);
         rivenSeenAt.set(tradeKey(session, t), Date.now());
       }
+      // On another platform the auctions are that one's: a riven sold on PC waits until it is PC
+      // again, and until a sign-in, sign-out or platform switch under way is over.
+      if (away) return;
       // Signed in, with a riven given that isn't decided yet (core/rivenLists.ts).
       const step = rivenTradeStep({ trades, linked, sold: settings.market.rivenSold, key: (t) => tradeKey(session, t), busy: (k) => rivenHandling.has(k), meta });
       if (step.do === "nothing") return;
@@ -2015,6 +2021,11 @@
   }
   /** Fixed words for a riven sale's log lines: the trade, then what became of its auction. */
   const rivenLog = (key: string, what: string) => `A riven given in trade ${key}: ${what}`;
+  /**
+   * Whether the platform isn't PC, or isn't yet. The game's log is followed on PC only, but for up
+   * to a poll after a switch its trades are still here, and the auctions read are the other platform's.
+   */
+  const rivensAway = () => settings.market.platform !== "pc" || mkt.platform !== "pc";
   async function decideRivens(trades: NonNullable<MissionState["trades"]>, session: number | null, meta: RivenMeta, read: number | string) {
     try {
       const now = Date.now();
@@ -2032,6 +2043,9 @@
         // The player's auctions as they are now: the decision never goes by an older list.
         freshAt = Date.now();
         fresh = await rivens.readNow();
+        // The platform changed meanwhile: neither this read nor the list held may be PC's. The
+        // rivens stay due, and the effect above runs again once the platform is PC.
+        if (rivensAway()) return logLine("info", "rivens", "A riven given in a trade: the platform changed while your auctions were read, so nothing was decided; it waits until the platform is PC again.");
         if (!fresh) {
           const again = readFor.some((t) => (rivenReads.get(keyOf(t)) ?? 0) < RIVEN_READS);
           logLine("warn", "rivens", again ? `A riven given in a trade: your auctions couldn't be read (${rivens.nowError ?? "no answer"}), so nothing was decided; tried again in a minute.` : `A riven given in a trade: your auctions couldn't be read (${rivens.nowError ?? "no answer"}), ${RIVEN_READS} times in a row: it goes by the auctions already known and isn't closed.`);
