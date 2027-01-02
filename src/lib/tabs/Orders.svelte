@@ -31,7 +31,7 @@
   import { drops } from "../drops.svelte";
   import { crackAdvice, crackFigures, leansWords } from "../core/crackWords";
   import { mkt } from "../marketStore.svelte";
-  import { hiddenUnderNow, hideLabel, hidePriceTyped, leftWords, showBackLabel, shownLines, underPrice, type ShownAgain } from "../core/hideUnder";
+  import { hiddenUnderNow, hideLabel, hidePriceTyped, leftWords, showBackLabel, shownLines, shownWord, underPrice, type ShownAgain, type ToldLine } from "../core/hideUnder";
   import HelpMark from "../ui/HelpMark.svelte";
   import RivenSoldBand from "../ui/RivenSoldBand.svelte";
   import PageHead from "../ui/PageHead.svelte";
@@ -670,7 +670,7 @@
     if (askShow && !(askShow === "all" ? hiddenOrders : underBack.back).length) askShow = null;
   });
   /** What the last press left to tell (a listing shown with fewer copies, or still hidden, and why), until the next press or Dismiss. */
-  let allTold = $state<string | null>(null);
+  let allTold = $state<ToldLine[] | null>(null);
   function showAll(goAhead = false) {
     askShow = null;
     allTold = null;
@@ -685,11 +685,16 @@
       const n = await mkt.showHidden(list, (d, t) => j.step(d, t), goAhead, r);
       if (r.stayed.length || r.lowered.length || r.gone?.length || r.unsure?.length) allTold = shownLines(r, tagOf);
       const unsure = r.unsure?.length ?? 0;
-      const still = list.length - n - (r.gone?.length ?? 0) - unsure;
-      if (still <= 0 && unsure) throw new JobError(`${unsure} not known`, allTold ?? "");
-      if (still > 0) throw new JobError(`${still} still hidden`, allTold ?? `${plural(still, "listing")} couldn't be shown; the Activity log below says why`);
-      return n ? `${n} shown` : "None to show";
+      const untold = list.length - n - (r.gone?.length ?? 0) - unsure - r.stayed.length;
+      if (untold > 0) throw new JobError(`${untold} still hidden`, `${plural(untold, "listing")} couldn't be shown; the Activity log below says why`);
+      return shownSaid(r, allTold);
     });
+  }
+  /** The button's word for what a press showed; thrown, as a failure, only when something went wrong. */
+  function shownSaid(r: ShownAgain, lines: ToldLine[] | null): string {
+    const { word, bad } = shownWord(r);
+    if (bad) throw new JobError(word, (lines ?? []).filter((l) => l.bad).map((l) => l.text).join("\n"));
+    return word;
   }
   // Hide under a price (core/hideUnder.ts): one press hides the sell listings buyers can see under
   // the figure, one press shows those again. Nothing here acts by itself.
@@ -708,7 +713,7 @@
   /** How many last copies a whisper hid wait to come back, of the account and platform signed in. */
   const whisperHid = $derived(hidesOf(settings.lastCopy.hidden, mkt.whose).length);
   /** What the last press of either left to tell (a listing not hidden, or still hidden, and why), until the next press or Dismiss. */
-  let underTold = $state<string | null>(null);
+  let underTold = $state<ToldLine[] | null>(null);
   /** What the two buttons wait for: a repricing pass or another change of yours, not their own. */
   const underWaits = $derived(mkt.busy && !hideJob.working && !showUnderJob.working ? mkt.busy : null);
   /** A listing in the lines under the buttons: its name, rank and refinement. */
@@ -727,8 +732,9 @@
       const r = await mkt.hideUnderPrice(under, (d, t) => j.step(d, t));
       if (!r) return null;
       if (r.failed.length) {
-        underTold = `Not hidden: ${r.failed.map((f) => `${tagOf(f.o)} (${f.why})`).join("; ")}. The rest went on: ${plural(r.hidden.length, "listing")} hidden.`;
-        throw new JobError(`${r.failed.length} failed`, underTold);
+        const text = `Not hidden: ${r.failed.map((f) => `${tagOf(f.o)} (${f.why})`).join("; ")}. The rest went on: ${plural(r.hidden.length, "listing")} hidden.`;
+        underTold = [{ text, bad: true }];
+        throw new JobError(`${r.failed.length} failed`, text);
       }
       return r.hidden.length ? `${r.hidden.length} hidden` : "None to hide";
     });
@@ -744,10 +750,9 @@
       const r = await mkt.showHiddenUnder((d, t) => j.step(d, t), goAhead);
       if (!r) return null;
       // Changed, sold out or removed since the hide press: left as they are, and said so.
-      const left = r.left.length ? `\nLeft as they are, no longer as this button hid them: ${leftWords(r.left)}.` : "";
-      if (r.stayed.length || r.lowered.length || r.gone?.length || r.unsure?.length || left) underTold = shownLines(r, tagOf) + left;
-      if (r.stayed.length || r.unsure?.length) throw new JobError(r.stayed.length ? `${r.stayed.length} still hidden` : `${r.unsure!.length} not known`, underTold ?? "");
-      return r.shown.length ? `${r.shown.length} shown` : "None to show";
+      const left = r.left.length ? [{ text: `Left as they are, no longer as this button hid them: ${leftWords(r.left)}.` }] : [];
+      if (r.stayed.length || r.lowered.length || r.gone?.length || r.unsure?.length || left.length) underTold = [...shownLines(r, tagOf), ...left];
+      return shownSaid(r, underTold);
     });
   }
   function retryAccount() {
@@ -1418,15 +1423,22 @@
     <th class="sortable {cls}" {title} tabindex="0" aria-sort={sortBy.key === key ? (sortBy.desc ? "descending" : "ascending") : undefined} onclick={() => sortOn(key)} onkeydown={(e) => (e.key === "Enter" || e.key === " ") && (e.preventDefault(), sortOn(key))}>{label}{#if sortBy.key === key}<span class="arrow" aria-hidden="true">{sortBy.desc ? "▾" : "▴"}</span>{/if}</th>
   {/snippet}
 
-  <!-- A row's own work: what it's doing, then done, or why it failed with Try again. A Sold that
-       may have gone through says so until the player acts on it: checking (Try again waits for the
-       next read of the listings), then still listed (Try again) or gone (Log n sold). Try again on a
-       Sold may ask a question instead of sending (sendSale), so its tooltips promise no send. -->
+  <!-- What a press that shows or hides several listings left to tell: red only where something went wrong. -->
+  {#snippet toldLines(lines: ToldLine[], dismiss: () => void)}
+    <div class="told small">
+      <div role="status">{#each lines as l, i (i)}<p class:bad={l.bad}>{l.text}</p>{/each}</div>
+      <button type="button" class="link quiet" onclick={dismiss}>Dismiss</button>
+    </div>
+  {/snippet}
   {#snippet showQuestion(how: "unreadable" | "damaged", n: number, disabled: boolean, onsend: () => void, from: string)}
     <SendAnyway words={unreadListingWords(how, n > 1)} question={n === 1 ? "Show this listing anyway?" : `Show these ${n} listings anyway?`} send={n === 1 ? "Show it anyway" : "Show them anyway"}
       title="Make {n === 1 ? 'it' : 'them'} visible to buyers, though your saved never-sell list and lowest prices couldn't be read" keep="Nothing is sent: what is hidden stays hidden" {disabled} {onsend} onkeep={() => (askShow = null)} back={(box) => box?.querySelector<HTMLElement>(from)} />
   {/snippet}
 
+  <!-- A row's own work: what it's doing, then done, or why it failed with Try again. A Sold that
+       may have gone through says so until the player acts on it: checking (Try again waits for the
+       next read of the listings), then still listed (Try again) or gone (Log n sold). Try again on a
+       Sold may ask a question instead of sending (sendSale), so its tooltips promise no send. -->
   {#snippet rowStatus(id: string)}
     {@const j = rowBusy.get(id)}
     {@const d = rowWork.doubt[id]}
@@ -1617,7 +1629,7 @@
       {#if nextPass}<span class="register next" title={nextCheckWhy(settings.every, mkt.passFailures, passWait, +nextPass, minute)}>{mkt.pass && !mkt.passManual ? "Checking now" : `Next check ${whenWords(+nextPass, minute)}`}</span>{/if}
       {#if hiddenOrders.length || showJob.state !== "idle"}<ProgressButton class="showall" variant="link" job={showJob} label={hiddenOrders.length === 1 ? "Make 1 hidden listing visible" : `Make ${hiddenOrders.length} hidden listings visible`} working="Showing {showJob.done}/{showJob.total ?? '…'}" sizer={[`Showing ${hiddenOrders.length}/${hiddenOrders.length}`]} title="Make every hidden listing visible to buyers again. One with more copies than can go by now is shown with the ones that can" disabled={!!mkt.op} onclick={() => showAll()} />{/if}
       {#if askShow === "all" && held}{@render showQuestion(held, hiddenOrders.length, !!mkt.op, () => showAll(true), "button.showall")}{/if}
-      {#if allTold}<p class="err small lastfail" role="status">{allTold} <button type="button" class="link quiet" onclick={() => (allTold = null)}>Dismiss</button></p>{/if}
+      {#if allTold}{@render toldLines(allTold, () => (allTold = null))}{/if}
       <HelpMark part="orders.reprice" />
     </div>
 
@@ -1637,7 +1649,7 @@
       {#if underWaits && (toHide.length || underBack.back.length)}<span class="dim small" role="status">Waits until {underWaits.toLowerCase()} is done</span>{/if}
       {#if !console && trades.left != null}<span class="dim small tradesleft" title="Trades left today, as the Trades left tile counts them. Shown here only: nothing is hidden or shown by itself">{plural(trades.left, "trade")} left today</span>{/if}
       <HelpMark part="orders.hide-under" />
-      {#if underTold}<p class="err small lastfail" role="status">{underTold} <button type="button" class="link quiet" onclick={() => (underTold = null)}>Dismiss</button></p>{/if}
+      {#if underTold}{@render toldLines(underTold, () => (underTold = null))}{/if}
     </section>
 
     <!-- Each row's controls stay Tab stops (each must be reachable), about eight a listing: a
@@ -2070,7 +2082,10 @@
   :global(html[data-room~="lt760"]) .orders tr.order:has(+ tr.fixrow) { border-bottom: 0; padding-bottom: .3rem; }
   :global(html[data-room~="lt760"]) .orders tr.fixrow { display: block; padding: 0 0 .7rem; border-bottom: 1px solid var(--rule); }
   :global(html[data-room~="lt760"]) .orders tr.fixrow > td { display: block; border: 0; padding: 0; }
-  .lastfail { flex-basis: 100%; margin: 0; white-space: pre-line; }
+  .lastfail { flex-basis: 100%; margin: 0; }
+  .told { flex-basis: 100%; color: var(--platinum-dim); white-space: normal; }
+  .told p { margin: 0 0 .15rem; }
+  .told p.bad { color: var(--oxblood); }
   .askreprice { flex-basis: 100%; display: flex; flex-wrap: wrap; align-items: center; gap: .5rem .7rem; }
   .askreprice .warn { flex-basis: 100%; margin: 0; color: var(--alert); }
   .fix .held { color: var(--alert); font-weight: 600; }

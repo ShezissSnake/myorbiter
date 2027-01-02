@@ -1328,7 +1328,7 @@ const upNow = () => site.listings.pc!.map((o) => [o.visible, o.quantity]);
 /** warframe.market's words for a change whose answer never came: it may have gone through. */
 const NO_ANSWER = "warframe.market couldn't be reached: operation timed out";
 /** What a press that shows hidden listings says under its button. */
-const said = (r: unknown) => shownLines(r as ShownAgain, () => "Example Arcane R0");
+const said = (r: unknown) => shownLines(r as ShownAgain, () => "Example Arcane R0").map((l) => l.text).join("\n");
 /** A close that changes nothing on the listing, whatever the words. */
 const notTaken = (why: string) =>
   (async (id: string, n: number) => {
@@ -1439,7 +1439,7 @@ for (const [name, press] of [
       await up(...a);
       throw new Error(NO_ANSWER);
     }) as never;
-    assert.equal(said(await press()), "1 listing shown again.\nExample Arcane R0: shown with 29 copies, it was 40.");
+    assert.equal(said(await press()), "1 listing shown again, with fewer copies: no more can go now.\nExample Arcane R0: shown with 29 copies, it was 40.");
     assert.deepEqual(orders.settings.hideUnder.hidden, []);
     const next = await mkt.showHiddenUnder();
     assert.deepEqual(next?.left, [], "not told again as shown by something else");

@@ -141,28 +141,51 @@ export function leftWords(left: readonly LeftUnder[]): string {
 
 /**
  * What a press that shows hidden listings did: those shown, which of them with fewer copies
- * (`from`: before), those still hidden, with why, those sold out or removed by their turn
+ * (`from`: before; `elsewhere`: not by this press, but sold or changed on the website), those still
+ * hidden, with why (`failed`: something went wrong, not a rule or a wait), those sold out or removed by their turn
  * (`gone`; Hide under a price tells them with the others that left its memory), and those not known
  * to be shown or hidden, as neither warframe.market's answer nor a read since tells (`unsure`).
  */
 export interface ShownAgain {
   shown: MyOrder[];
-  lowered: { o: MyOrder; from: number }[];
-  stayed: { o: MyOrder; why: string }[];
+  lowered: { o: MyOrder; from: number; elsewhere?: boolean }[];
+  stayed: { o: MyOrder; why: string; failed?: boolean }[];
   gone?: MyOrder[];
   unsure?: { o: MyOrder; why: string }[];
 }
 
-/** The words for it, a line for each listing shown with fewer copies, still hidden, not known or gone. */
-export function shownLines(r: ShownAgain, name: (o: MyOrder) => string): string {
+/** A line under a button that shows or hides listings; `bad`: something went wrong, so it is drawn as a failure. */
+export interface ToldLine {
+  text: string;
+  bad?: boolean;
+}
+
+/** The lines for it: one for each listing shown with fewer copies, still hidden, not known or gone. */
+export function shownLines(r: ShownAgain, name: (o: MyOrder) => string): ToldLine[] {
   const n = r.shown.length;
+  const fewer = r.lowered.filter((l) => !l.elsewhere).length;
+  const why = !fewer ? "." : `, ${n === 1 ? "" : `${fewer} `}with fewer copies: no more can go now.`;
   return [
-    `${n} listing${n === 1 ? "" : "s"} shown again.`,
-    ...r.lowered.map(({ o, from }) => `${name(o)}: shown with ${o.quantity} ${o.quantity === 1 ? "copy" : "copies"}, it was ${from}.`),
-    ...r.stayed.map(({ o, why }) => `${name(o)} stays hidden: ${why}.`),
-    ...(r.unsure ?? []).map(({ o, why }) => `${name(o)} may or may not be shown now: ${why}.`),
-    ...(r.gone ?? []).map((o) => `${name(o)}: ${NO_LONGER_LISTED}.`),
-  ].join("\n");
+    { text: `${n} listing${n === 1 ? "" : "s"} shown again${why}` },
+    ...r.lowered.map(({ o, from }) => ({ text: `${name(o)}: shown with ${o.quantity} ${o.quantity === 1 ? "copy" : "copies"}, it was ${from}.` })),
+    ...r.stayed.map(({ o, why, failed }) => ({ text: `${name(o)} stays hidden: ${why}.`, bad: !!failed })),
+    ...(r.unsure ?? []).map(({ o, why }) => ({ text: `${name(o)} may or may not be shown now: ${why}.`, bad: true })),
+    ...(r.gone ?? []).map((o) => ({ text: `${name(o)}: ${NO_LONGER_LISTED}.` })),
+  ];
+}
+
+/**
+ * The button's word for it: how many were shown, and how many stay hidden by a rule or a wait.
+ * `bad`, in place of it, when something went wrong: one failed, or it isn't known whether it went.
+ */
+export function shownWord(r: ShownAgain): { word: string; bad: boolean } {
+  const failed = r.stayed.filter((s) => s.failed).length;
+  const unsure = r.unsure?.length ?? 0;
+  if (failed) return { word: `${failed} not shown`, bad: true };
+  if (unsure) return { word: `${unsure} not known`, bad: true };
+  const kept = r.stayed.length ? `${r.stayed.length} kept hidden` : "";
+  const shown = r.shown.length ? `${r.shown.length} shown` : "";
+  return { word: [shown, kept].filter(Boolean).join(", ") || "None to show", bad: false };
 }
 
 /** The hide button's words: how many it would hide, under what; none to hide or no figure, it says so. */

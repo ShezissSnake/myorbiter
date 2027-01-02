@@ -40,7 +40,7 @@ const harness = `<script module lang="ts">
   import { untrack } from "svelte";
   import { settingsNotRead } from "${src("backend")}";
   import { unreadListingWords } from "${src("core/bulk")}";
-  import { shownLines, type ShownAgain } from "${src("core/hideUnder")}";
+  import { shownLines, shownWord, type ShownAgain, type ToldLine } from "${src("core/hideUnder")}";
   import { KEEP_UNCHECKED_WARNING, keepUnchecked, listingTag, offersMore, raiseLine } from "${src("core/listGuard")}";
   import { rowChange, typedQuantity, wholeIn, MAX_PLAT, MAX_QTY } from "${src("core/amounts")}";
   import { mkt } from "${src("marketStore.svelte")}";
@@ -69,7 +69,7 @@ ${piece("  let askShow = $state<", "  // Hide under a price (core/hideUnder.ts)"
 </script>
 ${piece("  {#snippet showQuestion(", "  {#snippet rowStatus(")}
 <button type="button" onclick={() => showAll()}>Show all</button>
-<p>{showJob.short ?? showJob.note} {allTold}</p>
+<p>{showJob.short ?? showJob.note} {allTold?.map((l) => l.text).join("\\n")}</p>
 {#if askShow === "all" && held}{@render showQuestion(held, hiddenOrders.length, !!mkt.op, () => showAll(true), "button.showall")}{/if}
 {#each orders as o (o.id)}
   <button type="button" onclick={() => { edit(o, "platinum", "20"); void save(o); }}>Type 20</button>
@@ -205,7 +205,7 @@ test("a typed price, the row's switch and Make hidden listings visible ask at ea
     flush();
     await press("Show all");
     await press("Show them anyway");
-    assert.match(textOf(target), /2 still hidden 0 listings shown again\.\nLith L1 Relic \(intact\) stays hidden: .*\nLith L1 Relic \(radiant\) stays hidden: /);
+    assert.match(textOf(target), /2 kept hidden 0 listings shown again\.\nLith L1 Relic \(intact\) stays hidden: .*\nLith L1 Relic \(radiant\) stays hidden: /);
   } finally {
     unmount(app);
     target.remove();
