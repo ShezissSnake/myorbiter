@@ -7,7 +7,7 @@ import "./support/runes";
 import { test, beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import { market, defaultAdvice, defaultMarketSettings, type MarketSettings } from "../src/lib/backend";
-import { shownLines, type ShownAgain } from "../src/lib/core/hideUnder";
+import { shownLines, shownWord, type ShownAgain } from "../src/lib/core/hideUnder";
 import type { MarketItem, MyOrder } from "../src/lib/core/market";
 import { buildModel, type Model } from "../src/lib/core/model";
 import { withNeverSell } from "../src/lib/core/sparesRules";
@@ -187,6 +187,7 @@ for (const [name, press] of presses) {
     const r = await press();
     assert.deepEqual(site.sent, []);
     assert.match(r.stayed[0]?.why ?? "", /^Only 29 can go \(29 held, 29 spare\).*your listings couldn't be read/);
+    assert.deepEqual(shownWord(r), { word: "1 not shown", bad: true }, "a read that failed isn't told as a rule's doing");
     site.unread = false;
     await press();
     assert.deepEqual(on("a"), [true, 29, 5]);
@@ -269,7 +270,7 @@ for (const [name, press] of presses) {
     const r = await press();
     assert.deepEqual(site.sent, []);
     assert.deepEqual(r.stayed, []);
-    const said = shownLines(r, () => "Example Arcane R0") + ((r as { left?: { why: string }[] }).left ?? []).map((l) => `\n${l.why}`).join("");
+    const said = shownLines(r, () => "Example Arcane R0").map((l) => l.text).join("\n") + ((r as { left?: { why: string }[] }).left ?? []).map((l) => `\n${l.why}`).join("");
     assert.match(said, /^0 listings shown again\.\n(Example Arcane R0: it's no longer listed \(already sold or removed\)\.|sold out or removed)$/);
   });
 
@@ -321,10 +322,64 @@ test("the last-copy rule, which shows by itself, still refuses such a listing an
   assert.match(missed[0], /^Only 29 can go/);
 });
 
-test("the lines under the button: one for each listing shown with fewer copies or still hidden", () => {
+for (const [name, press] of presses) {
+  test(`${name}: its answer lost and a copy sold on the website meanwhile, the fewer copies aren't told as all that can go`, async () => {
+    hidden(listing("a", 5));
+    market.update = (async (id: string, c: Partial<MyOrder>) => {
+      site.sent.push([id, c]);
+      site.orders = [{ ...site.orders[0], ...c, quantity: 4 }];
+      throw new Error("warframe.market couldn't be reached: operation timed out");
+    }) as never;
+    const r = await press();
+    assert.deepEqual(site.sent, [["a", { visible: true }]]);
+    assert.deepEqual(shownLines(r, () => "Example Arcane R0").map((l) => l.text), ["1 listing shown again.", "Example Arcane R0: shown with 4 copies, it was 5."]);
+    assert.ok(!mkt.log.some((l) => /no more can go now/.test(l.text)));
+  });
+
+  test(`${name}: the platform changed part way is told as a failure`, async () => {
+    hidden(listing("a", 2), listing("b", 3));
+    const send = market.update;
+    market.update = (async (...a: Parameters<typeof send>) => {
+      await send(...a);
+      (mkt as unknown as { platformTurn: number }).platformTurn++;
+    }) as never;
+    const r = await press();
+    assert.deepEqual(r.stayed.map((x) => x.why), ["the platform changed before its turn"]);
+    assert.deepEqual(shownWord(r), { word: "1 not shown", bad: true });
+  });
+}
+
+test("the lines under the button: one for each listing shown with fewer copies or still hidden, and why the numbers fell", () => {
   const name = (o: MyOrder) => `Example ${o.id}`;
-  const r = { shown: [listing("x", 1), listing("y", 29)], lowered: [{ o: listing("y", 29), from: 40 }, { o: listing("z", 1), from: 2 }], stayed: [{ o: listing("w", 3), why: "Every copy is kept" }] };
-  assert.equal(shownLines(r, name), ["2 listings shown again.", "Example y: shown with 29 copies, it was 40.", "Example z: shown with 1 copy, it was 2.", "Example w stays hidden: Every copy is kept."].join("\n"));
-  assert.equal(shownLines({ shown: [listing("x", 1)], lowered: [], stayed: [] }, name), "1 listing shown again.");
-  assert.equal(shownLines({ shown: [], lowered: [], stayed: [], gone: [listing("g", 2)] }, name), "0 listings shown again.\nExample g: it's no longer listed (already sold or removed).");
+  const text = (r: ShownAgain) => shownLines(r, name).map((l) => l.text);
+  const [x, y, z] = [listing("x", 1), listing("y", 29), listing("z", 1)];
+  const low = (o: MyOrder, from: number) => ({ o, from });
+  assert.deepEqual(text({ shown: [x, y, z], lowered: [low(y, 40), low(z, 2)], stayed: [{ o: listing("w", 3), why: "Every copy is kept" }] }), [
+    "3 listings shown again, 2 with fewer copies: no more can go now.",
+    "Example y: shown with 29 copies, it was 40.",
+    "Example z: shown with 1 copy, it was 2.",
+    "Example w stays hidden: Every copy is kept.",
+  ]);
+  assert.equal(text({ shown: [y, z], lowered: [low(y, 40), low(z, 2)], stayed: [] })[0], "2 listings shown again, 2 with fewer copies: no more can go now.");
+  assert.equal(text({ shown: [x, y], lowered: [low(y, 40)], stayed: [] })[0], "2 listings shown again, 1 with fewer copies: no more can go now.");
+  assert.equal(text({ shown: [y], lowered: [low(y, 40)], stayed: [] })[0], "1 listing shown again, with fewer copies: no more can go now.");
+  assert.deepEqual(text({ shown: [x], lowered: [], stayed: [] }), ["1 listing shown again."]);
+  assert.deepEqual(text({ shown: [], lowered: [], stayed: [], gone: [listing("g", 2)] }), ["0 listings shown again.", "Example g: it's no longer listed (already sold or removed)."]);
+});
+
+test("a listing shown with fewer copies, or kept hidden by a rule, isn't told as a failure; one warframe.market refused, or not known, is", () => {
+  const [a, b] = [listing("a", 29), listing("b", 5)];
+  const bad = (r: ShownAgain) => shownLines(r, (o) => o.id).filter((l) => l.bad).map((l) => l.text);
+  const kept: ShownAgain = { shown: [a], lowered: [{ o: a, from: 40 }], stayed: [{ o: b, why: "Every copy is kept (5 held, 0 spare)" }] };
+  assert.deepEqual(bad(kept), []);
+  assert.deepEqual(shownWord(kept), { word: "1 shown, 1 kept hidden", bad: false });
+  assert.deepEqual(shownWord({ ...kept, shown: [], lowered: [] }), { word: "1 kept hidden", bad: false });
+  assert.deepEqual(shownWord({ shown: [a], lowered: [], stayed: [] }), { word: "1 shown", bad: false });
+  assert.deepEqual(shownWord({ shown: [], lowered: [], stayed: [], gone: [a] }), { word: "None to show", bad: false });
+  const refused: ShownAgain = { ...kept, stayed: [...kept.stayed, { o: listing("c", 2), why: "warframe.market didn't take it (503)", failed: true }] };
+  assert.deepEqual(bad(refused), ["c stays hidden: warframe.market didn't take it (503)."]);
+  assert.deepEqual(shownWord(refused), { word: "1 not shown", bad: true });
+  const unsure: ShownAgain = { shown: [], lowered: [], stayed: [], unsure: [{ o: a, why: "no clear answer" }] };
+  assert.deepEqual(bad(unsure), ["a may or may not be shown now: no clear answer."]);
+  assert.deepEqual(shownWord(unsure), { word: "1 not known", bad: true });
 });
