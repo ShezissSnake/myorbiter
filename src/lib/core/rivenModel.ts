@@ -151,15 +151,20 @@ export interface ListedRiven {
 const TOP_ROLL = 1.25;
 
 /**
- * Update 45 (9 December 2026) made Impact, Puncture and Slash on a riven half as big again. A model
- * trained before it knows the older numbers only, and would read every roll since as one over the
- * top: to such a model a number since then goes in as the older one of the same roll.
+ * Update 45 (9 December 2026) made Impact, Puncture and Slash on a riven half as big again
+ * (twice as big on an Arch-gun's). A model trained before it knows the older numbers only, and would
+ * read every roll since as one over the top: to such a model a number since then goes in as the older
+ * one of the same roll.
  */
 const UPDATE_45 = "2026-12-09";
 const PHYSICAL_GREW = 1.5;
+/** On an Arch-gun riven they doubled: three quarters of a rifle's before, the same as a rifle's since. */
+const ARCHGUN_GREW = 2;
 /**
  * Against the model's top roll (`ref`), older numbers reach 1.13 at most and newer ones start at
- * 1.17. (Its figure for Puncture on a shotgun riven of two buffs is far too low: any number is over it.)
+ * 1.17, on every kind. warframe.market lists an Arch-gun as a rifle, so its rolls are read against a
+ * rifle's top: the older ones reach 0.83, the newer ones are where a rifle's are. (The model's figure
+ * for Puncture on a shotgun riven of two buffs is far too low: any number is over it.)
  */
 const SINCE_45 = 1.15;
 
@@ -169,22 +174,24 @@ const SINCE_45 = 1.15;
  * that would come out over any real roll was typed at max rank already, whatever rank the listing
  * says: it is left as typed, or a middling riven would be priced as one nobody can roll. At ranks
  * 5 to 7 the two readings overlap (a poor roll at max rank is a good one's number at rank 6), so
- * some such listings are still read a little high.
+ * some such listings are still read a little high. For an older number of the three, read by a
+ * model from before Update 45, they overlap from rank 3 on, and some are read a little low.
  */
-function listedAtMax(model: RivenModel, meta: RivenMeta, rivenType: string, r: ListedRiven): ListedRiven["attributes"] {
+function listedAtMax(model: RivenModel, meta: RivenMeta, w: RivenMeta["weapons"][number], r: ListedRiven): ListedRiven["attributes"] {
   const k = toMax(r.rank ?? 0);
   const older = model.trained < UPDATE_45;
   if (k === 1 && !older) return r.attributes;
   const npos = r.attributes.filter((a) => a.positive).length;
-  const cfg = `${rivenType}|${npos}|${npos < r.attributes.length ? 1 : 0}`;
+  const cfg = `${w.rivenType}|${npos}|${npos < r.attributes.length ? 1 : 0}`;
   return r.attributes.map((a) => {
     const from = meta.attributes.find((m) => m.slug === a.url_name)?.unit === "multiply" ? 1 : 0;
     const value = from + (a.value - from) * k;
     const ref = model.ref[`${cfg}|${a.url_name}`];
+    // The bound is the same on an Arch-gun: its numbers since are a rifle's, whose top roll it is read against.
     const grew = older && a.positive && PHYSICAL_SLUGS.has(a.url_name) ? PHYSICAL_GREW : 1;
     const past = a.positive && !!ref && Math.abs(value - from) > TOP_ROLL * grew * Math.abs(ref - from);
     const atMax = past ? a.value : value;
-    if (grew > 1 && ref && Math.abs(atMax) > SINCE_45 * Math.abs(ref)) return { ...a, value: atMax / grew };
+    if (grew > 1 && ref && Math.abs(atMax) > SINCE_45 * Math.abs(ref)) return { ...a, value: atMax / (w.group === "archgun" ? ARCHGUN_GREW : grew) };
     return past || k === 1 ? a : { ...a, value };
   });
 }
@@ -204,7 +211,7 @@ export function estimateListed(model: RivenModel | null, meta: RivenMeta | null,
   const name = plain(w.name);
   const mine = trades.filter((t) => t.weapon != null && plain(t.weapon) === name);
   const t = mine.find((x) => x.rerolled === r.rerolls > 0) ?? mine.find((x) => x.rerolled !== r.rerolls > 0);
-  return estimate(model, { rivenType: w.rivenType, attributes: listedAtMax(model, meta, w.rivenType, r), rerolls: r.rerolls, mr: r.mr, rank: MAX_RANK, polarity: r.polarity, weeklyMedian: t ? (t.median ?? t.avg) : null, weeklyPop: t?.pop ?? 0, cheap60: c60 });
+  return estimate(model, { rivenType: w.rivenType, attributes: listedAtMax(model, meta, w, r), rerolls: r.rerolls, mr: r.mr, rank: MAX_RANK, polarity: r.polarity, weeklyMedian: t ? (t.median ?? t.avg) : null, weeklyPop: t?.pop ?? 0, cheap60: c60 });
 }
 
 /**

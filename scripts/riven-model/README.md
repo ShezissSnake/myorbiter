@@ -42,6 +42,6 @@ the middle half of them as a range.
 The trees learned from listings at every rank, but the app always asks them about the riven at
 rank 8: it takes the stats and the rank to max first (`src/lib/core/rivenModel.ts`), so a riven's
 Estimate doesn't fall because it isn't ranked up yet. Update 45 (9 December 2026) made Impact,
-Puncture and Slash on a riven half as big again: while the model's `trained` date is before it, the
-app gives the trees the older number of the same roll. Train on listings collected well after that
-date, or the two are mixed.
+Puncture and Slash on a riven half as big again (twice as big on an Arch-gun's): while the model's
+`trained` date is before it, the app gives the trees the older number of the same roll. Train on
+listings collected well after that date, or the two are mixed.

@@ -385,16 +385,50 @@ test("the Estimate takes a physical roll for what it is: the price model learned
   for (const q of [0, 0.5, 1]) assert.deepEqual(own(roll(q), modelBefore(since)), own(roll(q)), `roll ${q}, the app's model trained anew`);
 });
 
-test("every kind's low, middle and top roll of the three is told from a number typed before Update 45", () => {
+test("one roll has one Estimate on every kind and at every rank, with the item data from before Update 45 and since", () => {
   const any = Array.from({ length: 30 }, (_, i) => ({ price: 40 + i })) as unknown as RivenAuction[];
-  const weapons: [string, string][] = [[RIFLE, "soma"], [MELEE, "nikana"], ["LotusPistolRandomModRare", "lex"], ["LotusShotgunRandomModRare", "hek"]];
-  for (const [type, slug] of weapons)
+  // warframe.market lists an Arch-gun as a rifle; the demo's list has no Kitgun or Zaw, so one of each is made up.
+  const made = (kind: string) => ({ slug: `example_${kind}`, gameRef: `/Lotus/Weapons/Example/${kind}`, name: `Example ${kind}`, group: kind, rivenType: kind });
+  const all = { ...meta, weapons: [...meta.weapons, made("kitgun"), made("zaw")] };
+  const arch = meta.weapons.find((w) => w.group === "archgun")!;
+  assert.equal(arch.rivenType, "rifle");
+  const weapons: Record<string, string> = { [RIFLE]: "soma", LotusShotgunRandomModRare: "hek", LotusPistolRandomModRare: "lex", [MELEE]: "nikana", [ARCHGUN]: arch.slug, LotusModularPistolRandomModRare: "example_kitgun", [ZAW]: "example_zaw" };
+  assert.deepEqual(Object.keys(weapons).sort(), Object.keys(RIVEN_KIND).sort());
+  const sent = (r: Riven) => {
+    const item = auctionItemFor(all, r);
+    if ("error" in item) throw new Error(item.error);
+    return item.item.attributes;
+  };
+  const listed = (weapon: string, attributes: RivenAuction["attributes"], rank: number) => estimateListed(prices, all, [], { weapon, attributes, rerolls: 4, mr: 12, rank, polarity: "madurai" }, any)!.mid;
+  let seen = 0;
+  const off: string[] = [];
+  for (const [type, slug] of Object.entries(weapons))
     for (const tag of PHYSICAL)
-      for (const curse of [false, true])
-        for (const q of [0, 0.5, 1]) {
-          const r = riven(raw(type, pathOf(slug), [[CRIT, 0.7], ["WeaponCritDamageMod", 0.5], [tag, q]], curse ? [["WeaponStunChanceMod", 0.5]] : []));
-          const typedBefore = form(r).attributes.map((a) => (a.url_name === SLUG[tag] ? { ...a, value: a.value / 1.5 } : a));
-          const b = estimateListed(prices, meta, [], { weapon: slug, attributes: typedBefore, rerolls: 4, mr: 12, rank: 8, polarity: "madurai" }, any)!;
-          assert.deepEqual(estimateRiven(prices, meta, [], r, any), b, `${slug} ${tag} ${curse ? "with" : "without"} a curse, roll ${q}`);
-        }
+      for (const others of [[CRIT], [CRIT, "WeaponCritDamageMod"]])
+        for (const curse of [false, true])
+          for (const q of [0, 0.25, 0.5, 0.75, 1]) {
+            const of = (lvl: number) => raw(type, all.weapons.find((w) => w.slug === slug)!.gameRef, [...others.map((t, i): Roll => [t, 0.7 - 0.2 * i]), [tag, q]], curse ? [["WeaponStunChanceMod", 0.5]] : [], { lvl });
+            // Both numbers were rounded to a tenth, and the older base to four places: a price step can
+            // lie between them. So the Estimate is one of those the older number has within a hundredth.
+            const about = (lvl: number) => [0.99, 0.995, 1, 1.005, 1.01].map((by) => listed(slug, sent(riven(of(lvl), asSent)).map((a) => (a.url_name === SLUG[tag] ? { ...a, value: a.value * by } : a)), lvl));
+            const atMax = about(8);
+            for (let lvl = 0; lvl <= 8; lvl++) {
+              const now = riven(of(lvl));
+              const check = (what: string, got: number, was: number[]) => {
+                if (got < Math.min(...was) || got > Math.max(...was)) off.push(`${RIVEN_KIND[type]} ${SLUG[tag]} ${what}, ${others.length + 1} buffs${curse ? " and a curse" : ""}, rank ${lvl}, roll ${q}: ${got}p for ${was[2]}p`);
+              };
+              check("your own", estimateRiven(prices, all, [], now, any)!.mid, atMax);
+              // The model's top roll for this one is far too low (SINCE_45): below max rank a listing's number, older or newer, is over it.
+              if (!(slug === "hek" && SLUG[tag] === "puncture_damage" && others.length === 1 && !curse && lvl < 8)) check("listed", listed(slug, sent(now), lvl), about(lvl));
+              seen++;
+            }
+          }
+  assert.equal(seen, 7 * 3 * 2 * 2 * 5 * 9);
+  assert.deepEqual(off, []);
+  // An Arch-gun riven's three were half of today's: two of them, high rolls, as the older numbers priced them.
+  const two = raw(ARCHGUN, arch.gameRef, [["WeaponImpactDamageMod", 0.8], ["WeaponCritDamageMod", 0.8], ["WeaponSlashDamageMod", 1]], [["WeaponZoomFovMod", 0.5]]);
+  assert.deepEqual(estimateRiven(prices, all, [], riven(two), any), estimateRiven(prices, all, [], riven(two, asSent), any));
+  // Typed at max rank on a listing marked lower, they are taken as typed: the top roll since is a rifle's there.
+  const three = sent(riven(raw(ARCHGUN, arch.gameRef, PHYSICAL.map((t): Roll => [t, 0.6]))));
+  for (const rank of [0, 4, 5]) assert.equal(listed(arch.slug, three, rank), listed(arch.slug, three, 8), `marked rank ${rank}`);
 });
