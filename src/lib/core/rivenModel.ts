@@ -175,7 +175,8 @@ const SINCE_45 = 1.15;
  * says: it is left as typed, or a middling riven would be priced as one nobody can roll. At ranks
  * 5 to 7 the two readings overlap (a poor roll at max rank is a good one's number at rank 6), so
  * some such listings are still read a little high. For an older number of the three, read by a
- * model from before Update 45, they overlap from rank 3 on, and some are read a little low.
+ * model from before Update 45, they overlap from rank 3 on (2 on an Arch-gun), and some are read too
+ * high, others too low.
  */
 function listedAtMax(model: RivenModel, meta: RivenMeta, w: RivenMeta["weapons"][number], r: ListedRiven): ListedRiven["attributes"] {
   const k = toMax(r.rank ?? 0);
