@@ -5,7 +5,7 @@
 // the auction is closed by MyOrbiter itself only when it is sure which one it is (`rivenVerdict`);
 // in every other case where an open auction fits the riven given away, nothing is written and the
 // player is told, with one click to close.
-import type { MyAuction, RivenMeta } from "./rivens";
+import { attributeSlug, goesBy, nameBefore45, type MyAuction, type RivenMeta } from "./rivens";
 import type { Trade, TradeItem } from "./types";
 import { isSale, TELL_WINDOW } from "./saleNotice";
 
@@ -15,12 +15,28 @@ const norm = (s: string) => s.trim().replace(/\s+/g, " ").toLowerCase();
  * Whether one of the player's auctions fits a riven the log named ("Braton Crita-hexacan"): open,
  * and the logged name is exactly warframe.market's name for the auction's weapon, a space and the
  * riven's name (case and spacing aside). Nothing is guessed about where the weapon's name ends: a
- * weapon warframe.market names otherwise than the game does fits no auction.
+ * weapon warframe.market names otherwise than the game does fits no auction. One up under the name
+ * the riven had before Update 45 fits too (`underOldName`).
  */
 export function auctionFits(meta: RivenMeta, a: MyAuction, logged: string): boolean {
   if (a.closed || !a.name) return false;
   const want = norm(logged);
-  return meta.weapons.some((w) => w.slug === a.weapon && norm(`${w.name} ${a.name}`) === want);
+  return meta.weapons.some((w) => w.slug === a.weapon && norm(`${w.name} ${a.name}`) === want) || underOldName(meta, a, logged);
+}
+
+/**
+ * Whether an auction is up under the name the logged riven had before Update 45, when four spliced
+ * melee stats shared one pair of syllables: that name, and as buffs the very stats it changed for,
+ * so that one of the others isn't taken for it.
+ */
+function underOldName(meta: RivenMeta, a: MyAuction, logged: string): boolean {
+  const want = norm(logged);
+  return meta.weapons.some((w) => {
+    const weapon = `${norm(w.name)} `;
+    if (w.slug !== a.weapon || !want.startsWith(weapon)) return false;
+    const was = nameBefore45(want.slice(weapon.length));
+    return !!was && norm(a.name) === was.name && was.tags.every((t) => a.attributes.some((x) => x.positive && x.url_name === attributeSlug(meta, t)));
+  });
 }
 
 /** A riven of the last inventory read, as far as it tells one from another: warframe.market's weapon and the riven's name (null when it couldn't be worked out). */
@@ -57,9 +73,13 @@ export function rivenRecent(t: Trade, now: number, seen: { at: number; firstRead
   return now - seen.at < TELL_WINDOW;
 }
 
-/** How many rivens of the read may be the auction's riven: of its weapon and name, or of a weapon or name the read couldn't make out. */
+/**
+ * How many rivens of the read may be the auction's riven: of its weapon and name (its name now, or
+ * the one it had before Update 45, which an auction put up then keeps), or of a weapon or name the
+ * read couldn't make out.
+ */
 export function heldLike(held: HeldRiven[], a: Pick<MyAuction, "weapon" | "name">): number {
-  return held.filter((h) => (h.weapon == null || h.weapon === a.weapon) && (h.name == null || norm(h.name) === norm(a.name))).length;
+  return held.filter((h) => (h.weapon == null || h.weapon === a.weapon) && (h.name == null || goesBy(norm(a.name), norm(h.name)))).length;
 }
 
 /** Everything the decision reads, as it is at the moment of deciding. */
@@ -102,7 +122,9 @@ export type RivenVerdict =
  * (a read after it that still holds one is a riven the player kept): the read MyOrbiter already had
  * when it first saw the trade (`sameRead`), with a time before the trade's; a read whose time isn't
  * known closes nothing. A trade timed by the clock before it was set back (`seen`) can't be compared
- * with the read, so a riven still held is then a doubt too. Any doubt is a tell. A riven received is
+ * with the read, so a riven still held is then a doubt too. And the auction goes by the name the log
+ * gives, not only by the one from before Update 45 (`underOldName`: asked last, so that a doubt
+ * about which riven was sold is what the player reads). Any doubt is a tell. A riven received is
  * never looked at.
  *
  * The inventory never closes anything on its own: it can only turn a close into a tell, so a read
@@ -133,6 +155,7 @@ export function rivenVerdict(f: RivenSaleFacts): RivenVerdict {
     const before = f.sameRead && f.trade.at != null && f.held.at < f.trade.at * 1000;
     if (!before) return tell("your inventory still holds a riven that may be it");
   }
+  if (underOldName(f.meta, a, f.item.name)) return tell("it is up under the name the riven had before Update 45");
   return { do: "close", auction: a };
 }
 

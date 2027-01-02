@@ -43,7 +43,7 @@ const cycling = (damage: Record<string, number> | undefined, curse: string) => {
 
 test("keep or take: a third buff doesn't pay for a curse that takes away most of the weapon's damage", () => {
   const c = cycling(MOSTLY_SLASH, SLASH);
-  assert.equal(c.next.stats.at(-1)!.display, "-107.7%");
+  assert.equal(c.next.stats.at(-1)!.display, "-162%");
   assert.equal(c.verdict, "keep", c.why);
   assert.equal(c.why, "The one it has is better: Critical Chance leads it, with no curse.");
 });
