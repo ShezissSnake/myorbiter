@@ -1,6 +1,7 @@
 // Everything warframe.market trades, priced: for browsing the market by category, price and how
 // often things sell, owned or not. Prices are TennoScope's daily prices (dailyPrice.ts); the live
-// order book (cheapest seller, best buyer) is a click away, in the buy order form.
+// order book (cheapest seller, best buyer) is a click away, in the buy order form, and on an opened
+// item itself while no daily prices are loaded on a PC.
 import { holdings, type MarketItem } from "./market";
 import type { Model } from "./model";
 

@@ -101,8 +101,9 @@
     },
     "Dreamer's Bond": {
       "level": "new",
-      "why": "an aura new players have access to; no drop table lists it",
-      "source": "MyOrbiter's rule: new players have access to Dreamer's Bond (the item data lists no drop for it and doesn't say where the game gives it)"
+      "why": "an aura the Earth to Venus Junction gives; no drop table lists it",
+      "where": "From the Earth to Venus Junction, or Nightwave for 20 creds",
+      "source": "MyOrbiter's rule: new players have access to Dreamer's Bond (the item data lists no drop for it; the official wiki's page on it, last edited 9 October 2026, names the Earth to Venus Junction and Nightwave, for 20 creds)"
     }
   },
   "hardFrames": {

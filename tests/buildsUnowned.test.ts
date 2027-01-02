@@ -25,7 +25,7 @@ const modelOf = (names: string[]) => {
   return buildModel(bundle, undefined, null, null, null, null, null);
 };
 
-test("Dreamer's Bond in the item data: an aura, Omni-read polarity, drain -2, rank 5; New player by MyOrbiter's override", () => {
+test("Dreamer's Bond in the item data: an aura, a polarity that matches every slot's, drain -2, rank 5; New player by MyOrbiter's override", () => {
   const db = CAT.get(DB)!;
   assert.equal(db.name, STARTER_AURA);
   assert.equal(db.compatName, "AURA");
@@ -46,7 +46,7 @@ test("a New player build for a frame with no aura owned shows Dreamer's Bond, ma
     assert.equal(s.names.aura, STARTER_AURA);
     assert.deepEqual(s.uncounted, ["aura"], frame);
     // The sentence doesn't claim the player owns it, and says what the capacity becomes.
-    assert.match(s.reasons.aura ?? "", /^Dreamer's Bond: an aura new players have access to, and any aura adds capacity\. It isn't in your inventory yet, so the capacity it adds isn't counted: 7 more once you have it\.$/, frame);
+    assert.match(s.reasons.aura ?? "", /^Dreamer's Bond: an aura new players have access to, and any aura adds capacity\. It isn't in your inventory yet, so the capacity it adds isn't counted: 14 more once you have it\.$/, frame);
     assert.doesNotMatch(s.reasons.aura ?? "", /you hold|you own/);
     assert.ok(!s.upgrades.some((u) => u.path === DB), "not also an upgrade");
     // The mods fit the 30 actually counted.
@@ -58,7 +58,7 @@ test("a New player build for a frame with no aura owned shows Dreamer's Bond, ma
     assert.equal(t.capacity, 30);
     assert.ok(t.drain <= 30);
     assert.equal(t.slots.find((x) => x.slot === "aura")?.uncounted, true);
-    assert.ok(t.reasons.includes("Dreamer's Bond (aura) not owned yet, so not counted: capacity 30, 37 once you have it."), t.reasons.join(" | "));
+    assert.ok(t.reasons.includes("Dreamer's Bond (aura) not owned yet, so not counted: capacity 30, 44 once you have it."), t.reasons.join(" | "));
   }
 });
 
@@ -67,7 +67,7 @@ test("Dreamer's Bond owned is used and counted like any aura; an owned aura come
   const s = suggest(rhino, "low", owns([...BASICS, STARTER_AURA]), index);
   assert.equal(s.aura?.path, DB);
   assert.deepEqual(s.uncounted, []);
-  assert.match(s.reasons.aura ?? "", /^Dreamer's Bond: an aura you hold, for the capacity it adds \(7 in this slot\)/);
+  assert.match(s.reasons.aura ?? "", /^Dreamer's Bond: an aura you hold, for the capacity it adds \(14 in this slot\)/);
   // An aura the frame's list prefers, owned and allowed: it wins (Intermediate: auras drop past the early star chart).
   const m = suggest(rhino, "medium", owns([...BASICS, STARTER_AURA, "Corrosive Projection"]), index);
   assert.equal(m.names.aura, "Corrosive Projection");
@@ -105,10 +105,10 @@ test("a pasted or saved build counts its aura as written: the inventory never ch
   const s = suggest(rhino, "low", owns(BASICS), index);
   const b = toBuild(s);
   const asWritten = capacityOf(b, rhino, CAT);
-  assert.equal(asWritten.capacity, 37, "a saved copy counts the aura it holds");
+  assert.equal(asWritten.capacity, 44, "a saved copy counts the aura it holds");
   assert.ok(!asWritten.slots.some((x) => x.uncounted));
-  assert.equal(capacityOf({ ...b, source: "pasted" }, rhino, CAT).capacity, 37);
-  assert.equal(tierOf(b, rhino, CAT).capacity, 37);
+  assert.equal(capacityOf({ ...b, source: "pasted" }, rhino, CAT).capacity, 44);
+  assert.equal(tierOf(b, rhino, CAT).capacity, 44);
 });
 
 test("the what's-missing list counts an unowned aura shown in its slot once, with its Endo and price", () => {

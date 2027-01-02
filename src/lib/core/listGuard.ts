@@ -9,8 +9,8 @@ import { countHeld, type MarketItem } from "./market";
 import { readDoubt } from "./readKinds";
 import { PLEXUS, baseId, heldCount, type Model } from "./model";
 import type { CatalogItem } from "./types";
-import { unreadLine, untoldLine, usedOf, usedWhy, wholeSetPart, wholeSetsFree } from "./usedCopy";
-import { legendaryArcaneShort, rivenShort } from "./tradeRules";
+import { ownSetUntold, unreadLine, untoldLine, usedOf, usedWhy, wholeSetPart, wholeSetsFree, type UntoldPart } from "./usedCopy";
+import { LEGENDARY_ARCANE_MR, rankDoubt, rankShort, RIVEN_MR } from "./tradeRules";
 
 /** The refusal for something on the never-sell list, after "Didn't list Khra R0: ". */
 export const NEVER_SOLD_REFUSAL = "it's on your never-sell list (Sell spares). Sell again takes it off the list, then it can be listed";
@@ -113,13 +113,15 @@ export interface GuardRequest {
   /**
    * You asked for this one listing yourself (the listing form, a switch on Orders): the keep rules
    * still hold when there's an inventory to check against, but an old read doesn't stop it, and
-   * with no inventory at all (a console) what you typed goes. Everything else is automatic: no
-   * trusted inventory, no listing.
+   * with no inventory at all (a console) what you typed goes. Nor does a Mastery Rank saved from an
+   * old read stop it, or any rank on a console (handRank). Everything else is automatic: no trusted
+   * inventory, no listing.
    */
   manual?: boolean;
 }
 
-export type GuardResult = { ok: true; audit: string } | { ok: false; why: string };
+/** `room`: how many copies could go, when it is only that the listing offers more than that (never 0). */
+export type GuardResult = { ok: true; audit: string } | { ok: false; why: string; room?: number };
 
 /** What the last check would let go by hand now, for the figure a page shows ("You can spare N"). */
 export interface SpareNow {
@@ -134,8 +136,13 @@ export interface SpareNow {
   spare: number;
   /** What your other listings took of the same copies, in words ("2 inside your Bronco Prime Set listing"); null when nothing. */
   across: string | null;
-  /** Why no more go of a weapon traded whole, or of a set of such gear: copies that were used, which the game doesn't trade (usedWhy), or the part of the set that runs out. */
+  /** Why no more go of a weapon traded whole, or of a set of such gear: copies that were used, which the game doesn't trade (usedWhy), or the part of the set that runs out, with any part a listing of its own holds back as far. */
   used?: string;
+  /**
+   * Of a set of gear traded whole: its parts with copies the read can't tell used or not, and how
+   * many more sets go before one of those copies is needed (the sets listed already counted first).
+   */
+  untold?: UntoldPart[];
   /** When the keep rules leave none at all: what's kept, in a short sentence. Null otherwise. */
   kept: string | null;
   /** A saved build uses some of the free copies: how many go before those, and what to say past that. */
@@ -207,9 +214,13 @@ function recipesWith(m: Model, path: string): string[] {
 /**
  * What can go of the `held` copies of an item no keep rule counts, once your other listings are
  * counted: a set of gear traded whole (the Prisma Shade's) and what goes in it are the same copies.
- * `across`: what those listings took, in words; `why`: why no more go, null when only the count says.
+ * `across`: what those listings took, in words; `why`: why no more go, null when only the count says;
+ * `untold`: the parts of such a set with copies that can't be told used or not (wholeSetsFree).
+ * Of such a set, listings that leave as many sets as the copies held make take none away, so
+ * `across` is null; one that holds a part back as far as the part named in `why` is said there,
+ * after it: "you hold 1 Prisma Burst Laser, 1 Prisma Shade listed on its own".
  */
-function heldFree(c: SpareContext, item: MarketItem, held: number, listed: readonly Listed[]): { free: number; across: string | null; why: string | null } {
+function heldFree(c: SpareContext, item: MarketItem, held: number, listed: readonly Listed[]): { free: number; across: string | null; why: string | null; untold: UntoldPart[] } {
   const m = c.model;
   // Listed copies by the part they are (of this set), or by the set they are in (of this part).
   const isSet = !!item.tags?.includes("set");
@@ -219,12 +230,17 @@ function heldFree(c: SpareContext, item: MarketItem, held: number, listed: reado
     const name = !it ? null : isSet ? wholeSetPart(item, it) : wholeSetPart(it, item) && it.name;
     if (name) took.set(name, (took.get(name) ?? 0) + o.quantity);
   }
-  const words = (say: (q: number, name: string) => string) => [...took].map(([name, q]) => say(q, name)).join(" and ");
+  const words = (say: (q: number, name: string) => string, only?: readonly string[]) => [...took].filter(([name]) => !only || only.includes(name)).map(([name, q]) => say(q, name)).join(" and ");
   const sets = wholeSetsFree(m, item, (part) => took.get(part) ?? 0);
-  if (sets) return { free: sets.free, across: sets.free < held ? words((q, name) => `${q} ${name} listed on ${q === 1 ? "its" : "their"} own`) : null, why: sets.why };
+  if (sets) {
+    const own = (q: number, name: string) => `${q} ${name} listed on ${q === 1 ? "its" : "their"} own`;
+    if (sets.free < held) return { free: sets.free, across: words(own), why: sets.why, untold: sets.untold };
+    const too = words(own, sets.listed);
+    return { free: sets.free, across: null, why: too ? `${sets.why}, ${too}` : sets.why, untold: sets.untold };
+  }
   const u = usedOf(m, item);
   const inSets = [...took.values()].reduce((a, b) => a + b, 0);
-  return { free: held - inSets, across: words((q, name) => `${q} inside your ${name} listing`) || null, why: u?.used ? usedWhy(u) : null };
+  return { free: held - inSets, across: words((q, name) => `${q} inside your ${name} listing`) || null, why: u?.used ? usedWhy(u) : null, untold: [] };
 }
 
 /**
@@ -253,9 +269,11 @@ export function spareNow(c: SpareContext, item: MarketItem, rank: number | null,
     // Taken by other listings: they are the reason, not the copies themselves.
     const across = held > 0 ? own.across : null;
     const spare = Math.max(0, own.free - (keepsLast(m, item) ? 1 : 0));
-    if (across) return { free: Math.max(0, spare - same), same, spare, across, kept: null };
-    if (own.why) return { free: Math.max(0, spare - same), same, spare, across: null, used: own.why, kept: spare ? null : own.why };
-    return { free: Math.max(0, spare - same), same, spare, across: null, kept: held > 0 && !spare ? UNKNOWN_KEPT : null };
+    // The sets listed already have the copies known to be never used.
+    const untold = own.untold.length ? { untold: own.untold.map((p) => ({ ...p, sure: p.sure - same })) } : null;
+    if (across) return { free: Math.max(0, spare - same), same, spare, across, kept: null, ...untold };
+    if (own.why) return { free: Math.max(0, spare - same), same, spare, across: null, used: own.why, kept: spare ? null : own.why, ...untold };
+    return { free: Math.max(0, spare - same), same, spare, across: null, kept: held > 0 && !spare ? UNKNOWN_KEPT : null, ...untold };
   }
   const { free, across } = freeToList(c, kind, item, rank, proven, same, listed.filter((o) => !sameKey(o)));
   const now: SpareNow = { free: Math.max(0, free), same, spare: Math.max(0, free + same), across, kept: proven.spare <= 0 ? proven.short : null };
@@ -279,11 +297,19 @@ export const SET_NO_RULE_COUNTED_WARNING = "The count of sets you can spare keep
  * What the listing form says before copies go by hand that the keep rules can't judge, though the
  * last check lets them go: a set no keep rule counts, one counted without its blueprint, or
  * every copy counted as spare of a Prime part it can't place; and for copies of a mod a saved build
- * uses, which build. `quantity`: the copies typed; `now`: spareNow's
+ * uses, which build. Of a set of gear traded whole (the Prisma Shade's), first the part with a copy
+ * the read can't tell used or not, to check in game, as untoldLine says of such gear by itself; of
+ * a set that is itself such gear, the same of its copies, whatever the quantity (ownSetUntold).
+ * `quantity`: the copies typed; `now`: spareNow's
  * count. Null when there is nothing to say; with no inventory read (keepUnchecked has its own line),
  * only what is true of any copy of gear traded whole (unreadLine).
  */
-export function cantTellLine(c: SpareContext, item: MarketItem, quantity: number, now: Pick<SpareNow, "free" | "build"> | null): string | null {
+export function cantTellLine(c: SpareContext, item: MarketItem, quantity: number, now: Pick<SpareNow, "free" | "build" | "untold"> | null): string | null {
+  return cantTell(c, item, quantity, now, true);
+}
+
+/** cantTellLine, or with `counted` false raiseLine's words: for a row that shows no count of sets. */
+function cantTell(c: SpareContext, item: MarketItem, quantity: number, now: Pick<SpareNow, "free" | "build" | "untold"> | null, counted: boolean): string | null {
   const m = c.model;
   if (!(quantity > 0)) return null;
   if (noInventoryRead(m)) return unreadLine(m, item);
@@ -291,8 +317,13 @@ export function cantTellLine(c: SpareContext, item: MarketItem, quantity: number
   if (item.tags?.includes("set") && !item.tags.includes("mod")) {
     // None left to list: the last check refuses it, and says why.
     if (now && now.free <= 0) return null;
-    if (kindOfItem(m, item) !== "set" || !provenSpare(c, "set", item, null, null, true)) return now ? SET_NO_RULE_COUNTED_WARNING : SET_NO_RULE_WARNING;
-    return item.gameRef && setWithoutBlueprint(m, item.gameRef) ? SET_NO_BLUEPRINT_WARNING : null;
+    if (kindOfItem(m, item) !== "set" || !provenSpare(c, "set", item, null, null, true)) {
+      // Copies known to be never used go first; with nothing counted, every part that can't be told is named.
+      const untold = now ? (now.untold ?? []).filter((p) => quantity > p.sure) : (wholeSetsFree(m, item)?.untold ?? []);
+      const own = ownSetUntold(m, item);
+      return [...untold.map((p) => p.line), ...(own ? [own] : []), now && counted ? SET_NO_RULE_COUNTED_WARNING : SET_NO_RULE_WARNING].join(" ");
+    }
+    return item.gameRef && setWithoutBlueprint(m, item.gameRef) ? (counted ? SET_NO_BLUEPRINT_WARNING : SET_NO_BLUEPRINT_RAISE_WARNING) : null;
   }
   const u = usedOf(m, item);
   if (u) return now && now.free <= 0 ? null : untoldLine(u, quantity, now?.free ?? 0);
@@ -306,11 +337,9 @@ export function cantTellLine(c: SpareContext, item: MarketItem, quantity: number
  * asked about here for another reason (never sold, or under its minimum). The row shows no count of
  * sets, so the words speak of none. Null as well with no inventory read: the change goes as asked.
  */
-export function raiseLine(c: SpareContext, item: MarketItem, quantity: number, now: Pick<SpareNow, "free" | "build"> | null): string | null {
+export function raiseLine(c: SpareContext, item: MarketItem, quantity: number, now: Pick<SpareNow, "free" | "build" | "untold"> | null): string | null {
   if (noInventoryRead(c.model) || (now && quantity > now.free)) return null;
-  const line = cantTellLine(c, item, quantity, now);
-  if (line === SET_NO_BLUEPRINT_WARNING) return SET_NO_BLUEPRINT_RAISE_WARNING;
-  return line === SET_NO_RULE_COUNTED_WARNING ? SET_NO_RULE_WARNING : line;
+  return cantTell(c, item, quantity, now, false);
 }
 
 /** What the listing form says of spareNow: the copies free to go up, those listed already, what other listings took. */
@@ -348,6 +377,9 @@ export function listingTag(it: MarketItem, rank: number | null, subtype: string 
 const upper = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 const round1 = (n: number) => Math.round(n * 10) / 10;
 
+/** A refusal without "Didn't list Khra R0: ", for a line that names the listing itself. */
+export const refusalAlone = (why: string, tag: string) => (why.startsWith(`Didn't list ${tag}: `) ? why.slice(`Didn't list ${tag}: `.length) : why);
+
 /** A prime part or set offered at a price its ducats beat (or come close to), at your rate: why, or null. */
 export function ducatRefusal(c: SpareContext, it: MarketItem, platinum: number | null): string | null {
   const kind = kindOfItem(c.model, it);
@@ -364,14 +396,50 @@ function legendaryArcane(m: Model, it: MarketItem): boolean {
   return rarity ? rarity.toLowerCase() === "legendary" : !!it.tags.includes("legendary");
 }
 
+/** The Mastery Rank trading `it` takes: 8 for a veiled riven, 11 for a Legendary arcane (the wiki's Trading page). Null for anything else. */
+function rankNeed(m: Model, it: MarketItem): { need: number; what: string } | null {
+  if (/ Riven Mod \(Veiled\)$/.test(it.name)) return { need: RIVEN_MR, what: "rivens" };
+  return legendaryArcane(m, it) ? { need: LEGENDARY_ARCANE_MR, what: "Legendary arcanes" } : null;
+}
+
 /**
  * Something your known Mastery Rank can't trade yet: a Legendary arcane under 11, a veiled riven
  * under 8 (the wiki's Trading page). Why, after "Didn't list …: ", or null.
  */
 export function rankRefusal(c: Pick<SpareContext, "model" | "masteryRank">, it: MarketItem): string | null {
   if (c.masteryRank == null) return null;
-  if (/ Riven Mod \(Veiled\)$/.test(it.name)) return rivenShort(c.masteryRank);
-  return legendaryArcane(c.model, it) ? legendaryArcaneShort(c.masteryRank) : null;
+  const n = rankNeed(c.model, it);
+  return n && rankShort(c.masteryRank, n.need, n.what);
+}
+
+/** The saved Mastery Rank, as a listing made by hand goes by it (handRank). */
+export interface HandRank {
+  /** The rank that refuses: the saved one, on PC with an inventory read that still counts. Null otherwise. */
+  sure: number | null;
+  /** The saved rank where it only warns: on PC without such a read, so it may be an old one. Null on a console, and when `sure`. */
+  unsure: number | null;
+}
+
+/**
+ * How far the saved Mastery Rank counts for a listing made by hand. The rank comes with an
+ * inventory read and is saved with no date of its own, and nothing clears it when the platform
+ * changes or Full mode is turned off. So it is the player's rank now only as far as that read
+ * goes: on PC, with a read that still counts (inventoryTrust). With an older read, a partial one or
+ * none, it may be a rank the player has left behind: the form warns (rankWarning) and the listing
+ * goes. On a console, or while the platform isn't known to be a PC, no rank is used at all.
+ */
+export function handRank(c: Pick<GuardContext, "model" | "masteryRank" | "platform" | "fullMode" | "now">): HandRank {
+  if (c.masteryRank == null || c.platform !== "pc") return { sure: null, unsure: null };
+  return inventoryTrust(c.model, c.now ?? Date.now(), c.fullMode ?? null).ok ? { sure: c.masteryRank, unsure: null } : { sure: null, unsure: c.masteryRank };
+}
+
+/**
+ * What the listing form says before `it` goes up by hand under a saved rank that may be an old one
+ * (handRank): the last check lets it go. Null when there is nothing to say.
+ */
+export function rankWarning(c: Pick<GuardContext, "model" | "masteryRank" | "platform" | "fullMode" | "now">, it: MarketItem): string | null {
+  const n = rankNeed(c.model, it);
+  return n && rankDoubt(handRank(c).unsure, n.need, n.what);
 }
 
 /** A price under the minimum: why, after "Didn't list Khra R0: ", or null. */
@@ -388,7 +456,7 @@ export function minimumRefusal(platinum: number | null, minimum: number | null |
  */
 export function guardListing(c: GuardContext, r: GuardRequest): GuardResult {
   const tag = listingTag(r.item, r.rank, r.subtype);
-  const refuse = (why: string): GuardResult => ({ ok: false, why: `Didn't list ${tag}: ${upper(why)}` });
+  const refuse = (why: string, room?: number): GuardResult => ({ ok: false, why: `Didn't list ${tag}: ${upper(why)}`, ...(room ? { room } : {}) });
   if (!(r.quantity > 0)) return refuse("nothing to list");
   // warframe.market takes whole copies and whole platinum; anything else is a fault upstream, and a
   // missing price would also skip the ducat check below.
@@ -403,9 +471,15 @@ export function guardListing(c: GuardContext, r: GuardRequest): GuardResult {
   // A part on the list holds back the sets it goes into, and a set its parts.
   const never = neverHeld(c.rules, c.model, c.index, r.item);
   if (never) return refuse(never.self ? NEVER_SOLD_REFUSAL : neverAcrossRefusal(neverWhy(never), neverNames(never)));
-  // Not tradable at your Mastery Rank, asked for by hand or not, inventory or none.
-  const rank = rankRefusal(c, r.item);
+  // Not tradable at your Mastery Rank, inventory or none: whatever rank is saved, for a listing
+  // MyOrbiter makes by itself. By hand only a rank known to be yours now refuses (handRank): one
+  // that may be old is left to the form's warning, and the log line says it wasn't held to it.
+  const by = r.manual ? handRank(c) : null;
+  const rank = rankRefusal(by ? { model: c.model, masteryRank: by.sure } : c, r.item);
   if (rank) return refuse(rank);
+  const unsure = by?.unsure;
+  const need = unsure != null ? rankNeed(c.model, r.item) : null;
+  const oldRank = unsure != null && need && unsure < need.need ? `; the saved Mastery Rank (${unsure}) is under the ${need.need} trading ${need.what} needs, but may be an old one: not held to it` : "";
   // Never under the minimum, typed in by hand or not, inventory or none.
   const cheap = minimumRefusal(r.platinum, r.minimum);
   if (cheap) return refuse(cheap);
@@ -414,14 +488,14 @@ export function guardListing(c: GuardContext, r: GuardRequest): GuardResult {
   // warns first): what you typed goes. Nothing automatic: inventoryTrust refuses below.
   if (r.manual && noInventoryRead(m)) {
     const why = c.fullMode === true ? "Full mode, before the first inventory read: what you keep wasn't checked" : "no inventory read to check against";
-    return { ok: true, audit: `${tag}: ${r.quantity} at ${r.platinum ?? "?"}p, as asked (${why})` };
+    return { ok: true, audit: `${tag}: ${r.quantity} at ${r.platinum ?? "?"}p, as asked (${why})${oldRank}` };
   }
   let trust = inventoryTrust(m, c.now ?? Date.now(), c.fullMode ?? null);
   // A read that looks to have missed this kind of item proves nothing of it. By hand the counts of
   // the read still hold, and a refusal by them says that it looks incomplete.
   const doubt = readDoubt(m, r.item);
   if (trust.ok && doubt) trust = { ok: false, why: doubt };
-  const short = (why: string) => refuse(doubt ? `${why}. ${upper(doubt)}: sync, then try again` : why);
+  const short = (why: string, room?: number) => refuse(doubt ? `${why}. ${upper(doubt)}: sync, then try again` : why, room);
   if (!trust.ok && !r.manual) return refuse(`MyOrbiter can't prove it's spare: ${trust.why}`);
   // Counted as spare to the last copy, by a rule that can't tell what needs it: by hand only.
   if (!r.manual && unplacedPart(c, r.item)) return refuse(UNPLACED_PRIME);
@@ -438,14 +512,15 @@ export function guardListing(c: GuardContext, r: GuardRequest): GuardResult {
     const unplaced = held != null ? unplacedWhy(m, r.item) : null;
     if (unplaced) return refuse(unplaced);
     if (held != null && r.quantity + elsewhere >= held && keepsLast(m, r.item)) return refuse(`${UNKNOWN_KEPT} (${held} held${elsewhere ? `, ${elsewhere} already listed` : ""})`);
-    return { ok: true, audit: `${tag}: ${r.quantity} at ${r.platinum ?? "?"}p, as asked; ${held ?? "?"} held, no keep rule applies${stale}` };
+    return { ok: true, audit: `${tag}: ${r.quantity} at ${r.platinum ?? "?"}p, as asked; ${held ?? "?"} held, no keep rule applies${stale}${oldRank}` };
   }
   // Copies counted once: what your other listings offer of the same copies is taken off.
   const { free, across } = freeToList(c, kind, r.item, r.rank, proven, elsewhere, listed.filter((o) => !sameKey(o)));
   const allowed = Math.max(0, free);
   if (r.quantity > allowed) {
     const counts = `${held ?? "?"} held, ${proven.spare} spare${elsewhere ? `, ${elsewhere} already listed` : ""}${across ? `, ${across}` : ""}`;
-    return short(allowed > 0 ? `only ${allowed} can go (${counts}): ${proven.short}` : across && proven.spare > elsewhere ? `its spare copies are listed already (${counts})` : `${proven.short} (${counts})`);
+    if (allowed > 0) return short(`only ${allowed} can go (${counts}): ${proven.short}`, allowed);
+    return short(across && proven.spare > elsewhere ? `its spare copies are listed already (${counts})` : `${proven.short} (${counts})`);
   }
   if (!r.manual) {
     const ducats = ducatRefusal(c, r.item, r.platinum);
@@ -453,6 +528,6 @@ export function guardListing(c: GuardContext, r: GuardRequest): GuardResult {
   }
   return {
     ok: true,
-    audit: `${tag}: ${r.quantity} at ${r.platinum ?? "?"}p; ${held ?? "?"} held, ${proven.spare} spare${elsewhere ? `, ${elsewhere} already listed` : ""}${across ? `, ${across}` : ""}; kept: ${proven.kept} (${KIND_LABEL[kind].toLowerCase()} rule)${stale}`,
+    audit: `${tag}: ${r.quantity} at ${r.platinum ?? "?"}p; ${held ?? "?"} held, ${proven.spare} spare${elsewhere ? `, ${elsewhere} already listed` : ""}${across ? `, ${across}` : ""}; kept: ${proven.kept} (${KIND_LABEL[kind].toLowerCase()} rule)${stale}${oldRank}`,
   };
 }

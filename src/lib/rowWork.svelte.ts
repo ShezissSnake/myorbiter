@@ -21,7 +21,8 @@ export interface RowWords {
 /**
  * A Sold whose send ended unclearly, on its row (soldOnRow): "checking" until a read of the
  * listings newer than the failure is in, then what it showed (core/soldMarks.ts › soldChecked):
- * "listed", Try again sends `count`; "gone", the Sold most likely went through, and `log` logs
+ * "listed", Try again sends `count`, unless Orders asks first (Orders.svelte › sendSale: a trade
+ * read since the click may be that sale); "gone", the Sold most likely went through, and `log` logs
  * the `count` copies sent, sending nothing. `why`: the failure's words. `done`: the row lets go
  * of its marks (Orders' faded row), as when nothing was left to send.
  */
@@ -43,6 +44,11 @@ export class RowWork {
   retryOf = $state<Record<string, () => void>>({});
   /** A Sold that may have gone through, on its row, until the next action there starts (SoldDoubt). */
   doubt = $state<Record<string, SoldDoubt>>({});
+  /**
+   * Rows whose Sold failed, until the next action there starts, Dismiss, or a read that shows nothing
+   * is owed: longer than the row says so, as the copies may be sold and still on the listing.
+   */
+  readonly soldFailed = new Set<string>();
   private doubts = 0;
   /** Each row's run under way, while it works (whenFree). */
   private runs = new Map<string, Promise<boolean>>();
@@ -97,6 +103,7 @@ export class RowWork {
     const d = this.doubt[id];
     if (!d || d.stage === "checking") return;
     delete this.doubt[id];
+    this.soldFailed.delete(id);
     d.done();
   }
 
@@ -120,6 +127,7 @@ export class RowWork {
       // Set as the action starts, never before: one refused leaves the last one's words and Try again.
       // A Sold's doubt on the row goes too: the row speaks of this action now.
       delete this.doubt[id];
+      this.soldFailed.delete(id);
       this.words[id] = words;
       this.retryOf[id] = () => void go();
       // `null` from `f`: nothing was done after all, and the row goes back as it was.
@@ -160,17 +168,18 @@ export interface SoldCheck {
  * The first try comes from the wait (`fromWait`: `send` is given the count to take after its
  * record's save). A Try again counts again as it is pressed, so copies a trade marked since the
  * failure aren't marked a second time; none left, it sends nothing, says nothing (`nothing()`),
- * and the row goes back. `send` returns as a row action does (null: nothing was left to send).
+ * and the row goes back. `send` returns as a row action does (null: nothing was left to send, or
+ * Orders asked a question instead of sending).
  * The row's words follow the count that goes.
  *
  * A failure is said as what it is known to be: a refusal, or a send that didn't go, "Couldn't
  * mark sold"; an unclear end (`check.unclear`), that it may or may not have gone through. Then the
  * row is held, Try again included, until a read of the listings newer than the failure is in
  * (`check.read`), however long that takes, and then says what that read showed
- * (`check.verdict`): copies still listed, Try again sends what is owed; the copies gone with no
- * trade to explain it, the Sold most likely went through, and "Log n sold" logs the sale without
- * sending; the trades' markings took them all, the row goes back. That stays until the next
- * action on the row, or "Dismiss".
+ * (`check.verdict`): copies still listed, Try again sends what is owed (`send` may ask first
+ * instead, as above); the copies gone with no trade to explain it, the Sold most likely went
+ * through, and "Log n sold" logs the sale without sending; the trades' markings took them all,
+ * the row goes back. That stays until the next action on the row, or "Dismiss".
  */
 export function soldOnRow(rows: RowWork, id: string, n: number, left: () => number, fromWait: boolean, send: (count: number, recount?: () => number) => Promise<boolean | null | void>, nothing: () => void = () => {}, check?: SoldCheck): Promise<boolean> {
   let count = n;
@@ -186,6 +195,7 @@ export function soldOnRow(rows: RowWork, id: string, n: number, left: () => numb
       const v = c.verdict(sent);
       if (v.kind === "none") {
         delete rows.doubt[id];
+        rows.soldFailed.delete(id);
         const j = rows.jobs.get(id);
         if (j.state === "failed") j.reset();
         nothing();
@@ -224,6 +234,7 @@ export function soldOnRow(rows: RowWork, id: string, n: number, left: () => numb
       const unsure = !!check?.unclear(why);
       words.fail = unsure ? SOLD_MAYBE : SOLD_COULDNT;
       rows.words[id] = { ...words };
+      rows.soldFailed.add(id);
       if (check && unsure) doubt(check, why, count);
       throw e;
     }

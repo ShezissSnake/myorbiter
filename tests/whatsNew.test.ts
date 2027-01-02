@@ -126,3 +126,9 @@ test("entries run newest first, by id and by date", () => {
 test("every titled change in the newest entry has somewhere to show it", () => {
   for (const x of NEWS[0].items) if (typeof x !== "string") assert.ok(x.open, `${x.title} has no Show me`);
 });
+
+test("the entry on relic choices says when a crack's value is a floor on a console, as Settings does", () => {
+  const text = NEWS.find((n) => n.id === 27)!.items.map((x) => (typeof x === "string" ? x : x.text)).join(" ");
+  assert.doesNotMatch(text, /the crack value stays a floor\./);
+  assert.match(text, /on a console the crack value stays a floor for a relic that sells for more than that\./);
+});

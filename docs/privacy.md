@@ -28,7 +28,14 @@ path beside each.
 Full mode is off until you choose it: in Settings (TennoScope), on the TennoScope panel, in the
 first-run steps, or in TennoScope's own window. One exception: a TennoScope folder kept from an
 older TennoScope where Full mode (or its old "risk accepted" setting) was chosen starts in Full
-mode, without asking again. With Full mode on:
+mode, without asking again. The answer given in the first-run steps is kept in MyOrbiter's settings
+while TennoScope hasn't taken it (its file was missing, say, until MyOrbiter was installed again),
+and passed on once TennoScope runs, at that start or a later one. It is dropped once TennoScope
+reports that mode, once you choose another mode in MyOrbiter, or after three requests TennoScope
+didn't follow. MyOrbiter can change the mode only once TennoScope runs and reports to it, so a kept
+yes can't be taken back in MyOrbiter until then, and TennoScope is asked for Full mode at that first
+report. From there, *Not now: overlay only* on the setup page (while that page is up) or, once Full
+mode is on, turning it off in Settings (TennoScope) takes it back. With Full mode on:
 
 - **What is read.** TennoScope opens Warframe's process (`Warframe.x64.exe`) for reading and
   searches its memory for your login session: your account id and the session's nonce, in the
@@ -283,7 +290,8 @@ web requests; its status connection sends no User-Agent.
   you choose its mode, unless it already has today's or yesterday's (today's file, then up to 5
   days back: at most 6 requests). The files usually run two days behind, so most starts download
   again (about 4 MB).
-- **World state**: `api.warframestat.us` at start, every 5 minutes, and when you press Sync or Try
+- **World state**: `api.warframestat.us` at start, every 5 minutes (a read missed while the
+  computer slept goes out when it wakes), and when you press Sync or Try
   again (fissures, events, alerts, cycles, invasions, Baro, Varzia, Darvo, Nightwave, the Sortie,
   Archon Hunt, Archimedeas, Steel Path, the Duviri Circuit, the 1999 calendar, Descendia,
   bounties): one request for all of it. Only when that answer can't be used are its 21 parts asked
@@ -705,7 +713,8 @@ by you, and offers it to the desktop again the next time *Allow screen capture* 
 
 - `~/.config/dev.myorbiter.app/` (under `$XDG_CONFIG_HOME` when that is set; `%APPDATA%\dev.myorbiter.app` on Windows):
   - `settings.json`: your settings (the Discord address you entered among them, and with each
-    listing's approved price your warframe.market account's id and the platform); your records:
+    listing's approved price, and each listing MyOrbiter hid to show again, your warframe.market
+    account's id and the platform); your records:
     the sales log, the trade log (other players' names, items, platinum), value history, riven
     history, relic runs and drops, notifications, who you gave +rep, the whispers and chats already
     seen; how many of each kind of item the last inventory read held (counts alone, to tell a read

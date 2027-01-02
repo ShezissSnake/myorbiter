@@ -84,6 +84,7 @@ function full(now = Date.now()): Settings {
     eeLog: "/home/user/example/EE.log",
     withoutInventory: true,
     fullModeAsked: true,
+    fullModeAnswer: "--access=full",
     homeHidden: ["baro"],
     homeFissures: "steel",
     homeFissuresOnly: true,

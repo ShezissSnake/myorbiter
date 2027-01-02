@@ -19,13 +19,13 @@
   import IconButton from "../ui/IconButton.svelte";
   import Chip from "../ui/Chip.svelte";
   import { missingPart, usedOf } from "../core/usedCopy";
-  import { heldFor, keepMedian, knownName, monthVsMedian, noMedianWhy, overListed, saleMarket, UNDER_MEDIAN as UNDER } from "../core/market";
+  import { heldFor, keepMedian, knownName, monthVsMedian, noMedianWhy, overListed, saleMarket, underDaily, UNDER_MEDIAN as UNDER } from "../core/market";
   import { isVeiledRiven, tradedName } from "../core/tradedName";
   import { exportFile, market as wfm } from "../backend";
   import { salesCsv } from "../core/exportCsv";
   import { importedLog } from "../core/closedOrders";
   import { mkt } from "../marketStore.svelte";
-  import { imprintNaming, setPartsOf } from "../core/trades";
+  import { bestSale, imprintNaming, setPartsOf } from "../core/trades";
   import { secondPress, tradeSaleNear } from "../core/soldMarks";
   import { imprintSaleName } from "../core/imprints";
   import ProgressButton from "../ui/ProgressButton.svelte";
@@ -96,12 +96,13 @@
   const month = $derived.by(whileShown("sales", () => since(now - 30 * DAY)));
 
   // The ticker tape under the title: today, the week and your best sale (the band keeps the month and after).
-  const best = $derived.by(whileShown("sales", () => sales.reduce<Sale | null>((b, s) => (!b || s.quantity * s.platinum > b.quantity * b.platinum ? s : b), null)));
+  // One trade's copies of an item are one sale, though saved in two records when they don't share a price (bestSale).
+  const best = $derived.by(whileShown("sales", () => bestSale(sales)));
   const tape = $derived<Tick[]>([
     { key: "today", label: "Today", value: plat(today), plat: true, subN: trades(today), sub: "sold", title: `Today: ${trades(today)} sold since your local midnight (Trades left, on Home and Orders, counts from 00:00 UTC)` },
     { key: "week", label: "7 days", value: plat(week), plat: true, subN: trades(week), sub: "sold", title: `Last 7 days: ${trades(week)} sold in the last 7 × 24 hours (the chart's 7 days are calendar days, today's included)` },
     best
-      ? { key: "best", label: "Best sale", value: best.quantity * best.platinum, plat: true, sub: `${best.quantity > 1 ? `${best.quantity}× ` : ""}${best.item} · ${new Date(best.at).toLocaleDateString(undefined, { day: "numeric", month: "short" })}`, title: `Best sale: the most platinum one sale brought, of everything logged: ${best.quantity > 1 ? `${best.quantity} × ${best.platinum}p for ` : ""}${best.item}` }
+      ? { key: "best", label: "Best sale", value: best.platinum, plat: true, sub: `${best.quantity > 1 ? `${best.quantity}× ` : ""}${best.item} · ${new Date(best.at).toLocaleDateString(undefined, { day: "numeric", month: "short" })}`, title: `Best sale: the most platinum one sale brought, of everything logged: ${best.quantity > 1 ? (best.each != null ? `${best.quantity} × ${best.each}p for ` : `${best.quantity} × `) : ""}${best.item}` }
       : { key: "best", label: "Best sale", value: null, tone: "dim", title: "Best sale: the most platinum one sale brought, once you've logged some" },
   ]);
   let span = $state<"7" | "30" | "all">("30");
@@ -223,6 +224,8 @@
     return m && m > 0 ? s.platinum / m : null;
   };
   const vs = $derived(monthVsMedian(month, market));
+  /** The log's "under": by the whole sale, as the band counts it. */
+  const under = $derived.by(whileShown("sales", () => underDaily(sales, market)));
   const vsTitle = $derived(`What your sales of the last 30 × 24 hours made against the daily price when each sold (what things sold for, or what sellers ask when few sold; today's where none was kept): a relic's at its refinement, a mod's or arcane's unranked or at its maximum rank, a sculpture's with no stars in.${vs.without ? ` ${vs.without} sale${vs.without === 1 ? " has no such price and is" : "s have no such price and are"} left out.` : ""}`);
   // What sold three or more copies in the last 30 × 24 hours: worth keeping listed, and listing more of.
   /** Listings for more than you hold now: Orders asks "Sold?" under each, and a Yes logs the sale here. */
@@ -328,7 +331,7 @@
             <td><Named file={image(itemOf(s))} name={itemOf(s)}>{#if s.rank != null && !isVeiledRiven(itemOf(s))}<span class="tag">R{s.rank}</span>{/if}{#if s.subtype}<span class="tag">{s.subtype}</span>{/if}{#if s.stars}<span class="tag">with stars</span>{/if}</Named></td>
             <td class="right">{s.quantity}</td>
             <td class="right"><P v={s.platinum} dim /></td>
-            <td class="right">{#if ratio(s) != null}{@const r = ratio(s) ?? 0}<span class="vs" class:under={r < UNDER} class:over={r >= 1.1} title="Daily price {Math.round(market(s) ?? 0)}p">{Math.round(r * 100)}%</span>{:else}<span class="dim" title={unnamedImprint(s) ? `${s.item}: an imprint, logged by its pet's name. Its breed isn't in the last inventory read or the name, so there's no market price to compare with.` : noMedianWhy(model, mkt.index, { ...s, item: itemOf(s) })}>–</span>{/if}</td>
+            <td class="right">{#if ratio(s) != null}{@const r = ratio(s) ?? 0}<span class="vs" class:under={under(s)} class:over={r >= 1.1} title="Daily price {Math.round(market(s) ?? 0)}p">{Math.round(r * 100)}%</span>{:else}<span class="dim" title={unnamedImprint(s) ? `${s.item}: an imprint, logged by its pet's name. Its breed isn't in the last inventory read or the name, so there's no market price to compare with.` : noMedianWhy(model, mkt.index, { ...s, item: itemOf(s) })}>–</span>{/if}</td>
             <td class="right"><P v={s.quantity * s.platinum} /></td>
             <td class="right">
               {#if removing === keyOf(s)}<span class="acts"><span class="ask register" title={SALE_DELETE_KEEPS}>Delete from the log only?</span><IconButton icon="trash" tone="danger" label="Delete it" onclick={() => drop(keyOf(s))} /><IconButton icon="close" tone="quiet" label="Keep" onclick={() => (removing = null)} /></span>

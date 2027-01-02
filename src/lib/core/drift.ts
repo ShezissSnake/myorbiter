@@ -5,7 +5,8 @@
 // - The target ignores bait: the second-lowest price among sellers who are online or in game
 //   (one order each), never the single lowest. A raise goes no higher than the cheapest seller
 //   (core/market.ts). With three or more sellers that is the median of
-//   the three lowest; with one seller there is no target and the price stays.
+//   the three lowest; with one seller there is no target and the price stays. With no daily price
+//   (for a relic, no sold price) to check them by, fewer than three sellers never lower a price.
 // - A dead band: no change unless the gap from the listing's price to the target is more than
 //   the larger of 2 platinum and 5% of the listing's price.
 // - A cooldown: at most one change per listing an hour, and at most six a day. The changes are
@@ -30,6 +31,8 @@ export const DRIFT = {
   perDay: 6,
   /** …in this long (a day). */
   dayMs: 24 * 60 * 60_000,
+  /** With no daily price, a price is lowered only with at least this many sellers online or in game: the second-cheapest of two is one seller's price. */
+  sellersForMarket: 3,
 } as const;
 
 /** "an hour", "every 2 hours", "every 30 minutes": how often a listing may change. */

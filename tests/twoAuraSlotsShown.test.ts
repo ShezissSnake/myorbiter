@@ -122,3 +122,16 @@ test("the grid shows both of Jade's aura slots, the second empty until it has on
   const two = { ...old, aura2: { path: REJUV } };
   await draw({ grid: { model, build: two, tier: tierOf(two, jade, model.catalogByUnique) } }, (t) => assert.match(caps(t)[1], /^Second aura.*\+14.*Rejuvenation/));
 });
+
+test("Dreamer's Bond in the grid: the doubled capacity in green in a polarized aura slot, plain in one with none", async () => {
+  const BOND = "/Lotus/Upgrades/Mods/Aura/PlayerEnergyHealthRegenAuraMod";
+  for (const [name, adds, tone] of [["Rhino Prime", "+14", true], ["Jade", "+14", true], ["Excalibur", "+7", false]] as const) {
+    const it = frameOf(name);
+    const b = before(it, { aura: { path: BOND } });
+    await draw({ grid: { build: b, model, tier: tierOf(b, it, model.catalogByUnique) } }, (t) => {
+      const drain = t.findAll((e) => e.className.split(" ").includes("drain"))[0];
+      assert.equal(drain.textContent.trim(), adds, name);
+      assert.equal(drain.className.split(" ").includes("match"), tone, name);
+    });
+  }
+});

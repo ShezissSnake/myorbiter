@@ -2,6 +2,7 @@
 // well under its usual price. The watchlist is short on purpose: every item is one order-book
 // request to warframe.market.
 import { setGaps } from "./advice";
+import { fresh } from "./fresh";
 import { canTrade, competitor, dailyReferenceOld, findItem, referencePrice, type BookOrder, type BookUser, type MarketIndex, type MarketItem, type Me } from "./market";
 import { tradeWhisper } from "./whisper";
 import type { Model } from "./model";
@@ -200,5 +201,5 @@ export interface DealsScanState {
  */
 export function dealsScanDue(s: DealsScanState): boolean {
   const reaches = s.notify || (s.cardOn && !s.hidden);
-  return reaches && s.model && !s.console && s.now - s.last >= DEALS_EVERY;
+  return reaches && s.model && !s.console && !fresh(s.last, DEALS_EVERY, s.now);
 }

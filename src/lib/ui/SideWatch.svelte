@@ -14,7 +14,7 @@
   import { alertNeeds, describeHelp } from "../core/worldNeeds";
   import { fissuresOutOfDate, keptFissuresNote, noFissureListNote, watchingAlertsNote } from "../core/worldAge";
   import { until } from "../core/traders";
-  import { scoreCards } from "../core/pick";
+  import { rewardNeeded } from "../core/rewardNeed";
   import { mkt } from "../marketStore.svelte";
   import GameIcon, { eraIcon, factionIcon, type GameIconName } from "./GameIcon.svelte";
   import Foe from "./Foe.svelte";
@@ -91,7 +91,7 @@
   const fissuresOld = $derived(fissuresOutOfDate(live.fissures, worldRead, now));
   const fissuresKept = $derived(keptFissuresNote(live.fissures, worldRead, now));
   const builds = $derived(model && !console ? foundryBuilds(model, settings.game.foundryReady, now).slice(0, 6) : []);
-  const need = (name: string) => !!model && !console && (scoreCards(model, [name])[0]?.needed ?? false);
+  const need = (name: string) => !!model && !console && rewardNeeded(model, name);
   const boards = $derived(bountyBoards(live.syndicates ?? null, bountyTables, need));
   const CYCLE_ICON: Record<string, GameIconName> = { earth: "cycles", cetus: "ostron", vallis: "solaris-united", cambion: "entrati", zariman: "holdfasts", duviri: "duviri" };
   const left = (iso: string) => until(iso, now).replace("under a minute", "<1 min");

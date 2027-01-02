@@ -50,7 +50,7 @@ ${piece("  /** The listing's minimum price (Sell spares)", "  function overHeld(
   {@const have = held}
   {@const usual = usualPrice(model, it, o, p?.competitor.askLevel ?? null)}
 ${piece('              {#if p?.change && !paused && shown}<span class="target"', "            </td>")}
-${piece("          {#if shown && !paused && betterOpened(", "          {#if askSold?.id === o.id}")}
+${piece("          {#if shown && !paused && betterOpened(", "          {#if askSold[o.id]}")}
 {/each}
 {#if removing}(asks to remove {removing}){/if}
 `;

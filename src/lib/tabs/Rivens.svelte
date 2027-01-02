@@ -1,6 +1,6 @@
 <script lang="ts">
   import HelpMark from "../ui/HelpMark.svelte";
-  import { shownPage, whileShown } from "../pane.svelte";
+  import { shownPage, whileShown, whileShownEvery } from "../pane.svelte";
   import { links, openUrl } from "../links.svelte";
   import { proxy } from "../proxy.svelte";
   import { untrack } from "svelte";
@@ -14,7 +14,7 @@
   import SendAnyway from "../ui/SendAnyway.svelte";
   import { WAIT_ASKED } from "../core/marketErrors";
   import { noTradesWords, tradesFor, type RivenTrade } from "../core/rivens";
-  import { attributeSlug, auctionItemFor, auctionOf, checkedWhen, checkFor, curseWord, gradeAuction, KUVA_NOTE, kuvaLine, lastCycle, othersLike, parseRiven, priceCheck, rivenTables, rollChoice, rollKey, rollScore, cycleKey, searchFor, searchKey, statMarket, unpackListed, unpackPrices, weaponChoices, type MyAuction, type Riven, type RivenAuction, type RivenChange, type RollChoice } from "../core/rivens";
+  import { attributeSlug, auctionItemFor, auctionOf, checkedWhen, checkFor, curseNote, curseWord, gradeAuction, KUVA_NOTE, kuvaLine, lastCycle, othersLike, parseRiven, priceCheck, rivenTables, rollChoice, rollKey, rollScore, cycleKey, searchFor, searchKey, statMarket, unpackListed, unpackPrices, weaponChoices, type MyAuction, type Riven, type RivenAuction, type RivenChange, type RivenStat, type RollChoice } from "../core/rivens";
   import { mkt } from "../marketStore.svelte";
   import { rivens } from "../rivenStore.svelte";
   import { byDeal, dealOf, estimateListed, estimateRiven, type Estimate } from "../core/rivenModel";
@@ -45,6 +45,7 @@
   import Opening from "../ui/Opening.svelte";
   import RivenSoldBand from "../ui/RivenSoldBand.svelte";
   import { errorText } from "../core/errorText";
+  import { rivenDoubt } from "../core/tradeRules";
 
   // console: you play on a console or phone, where MyOrbiter can't read your rivens: the finder and
   // alerts only.
@@ -361,6 +362,15 @@
   let sell = $state<Record<string, { buyout: number | null; bids: boolean; starting: number | null; busy: boolean; error: string | null; ask?: boolean; roll: string }>>({});
   /** Why the usual settings stand in at this start: selling and repricing a riven then ask first, each time. */
   const notRead = $derived.by(() => (void settings, settingsNotRead()));
+  /** A clock for the last inventory read's age: past 3 hours it no longer counts, though nothing new was read. */
+  let rankAt = $state(Date.now());
+  $effect(() => whileShownEvery("rivens", 60_000, () => (rankAt = Date.now()), () => rankAt));
+  /**
+   * Sell is held to the saved Mastery Rank only when it was read on PC with a recent, whole
+   * inventory (marketStore, handRank). The rank is saved with no date: one that may be old doesn't
+   * stop the auction, and the form says so before it's sent.
+   */
+  const oldRank = $derived(rivenDoubt(mkt.handRank(model, settings.game.masteryRank, rankAt).unsure));
   function openSell(r: Riven, suggest: number | null) {
     sell[r.id] = { buyout: suggest, bids: false, starting: null, busy: false, error: null, roll: rollKey(r) };
   }
@@ -389,6 +399,15 @@
       return;
     }
     const starting = f.bids ? Math.round(f.starting!) : buyout;
+    // The inventory read passed 3 hours since the clock's last tick, and the rank no longer refuses:
+    // the line that says so is read first, and the next press sends. A question answered stays.
+    const said = oldRank;
+    rankAt = Date.now();
+    if (!said && oldRank) {
+      f.error = null;
+      f.ask = goAhead;
+      return;
+    }
     if (settingsNotRead() && !goAhead) {
       f.error = null;
       f.ask = true;
@@ -397,7 +416,7 @@
     f.busy = true;
     f.error = null;
     try {
-      await rivens.sell(made.item, buyout, starting, "", 0, othersLike(meta, r, mine), { masteryRank: settings.game.masteryRank, patron: mkt.me?.subscription === true }, goAhead);
+      await rivens.sell(made.item, buyout, starting, "", 0, othersLike(meta, r, mine), { masteryRank: mkt.handRank(model, settings.game.masteryRank, rankAt).sure, patron: mkt.me?.subscription === true }, goAhead);
       delete sell[r.id];
     } catch (e) {
       f.error = errorText(e);
@@ -615,7 +634,7 @@
 
 {#snippet grade(g: string, big = false)}<span class="grade g-{g.replace('+', 'p').replace('−', 'm')}" class:big title="Grade {g}: how good the roll is within its range (S the top of it, B the middle, F the bottom)">{g}</span>{/snippet}
 <!-- A curse gets a word, not a letter: whether it costs anything (a red C− on a harmless Ammo Maximum curse misleads). -->
-{#snippet curse(s: { tag: string; label: string; quality: number | null })}{@const w = curseWord(s.tag)}<span class="cw cw-{w}" title={w === "hurts" ? `A curse on ${s.label}, which players want on a riven: it costs you something. Rolled ${s.quality == null ? "?" : Math.round(s.quality * 100)}% of the way to the mildest curse` : `A curse on ${s.label}, which hardly matters on most builds: it costs next to nothing`}>{w}</span>{/snippet}
+{#snippet curse(s: RivenStat, weapon: string)}{@const w = curseWord(s.tag, s.share)}<span class="cw cw-{w}" title={curseNote(s, weapon)}>{w}</span>{/snippet}
 
 {#snippet nameCell(r: Riven)}<Named file={r.image} name="{r.weapon} {r.name}" hover={false} kind="{r.kind} riven" />{/snippet}
 {#snippet gradeCell(r: Riven)}{#if r.grade}{@render grade(r.grade)}{/if}{/snippet}
@@ -655,7 +674,7 @@
         <li class:curse={!s.buff}>
           <b class="val">{s.display}</b><span class="lbl">{s.label}{#if s.spliced}<span class="tag ok" title="From Riven Splicing: it stays locked through cycles">spliced</span>{/if}</span>
           <span class="rbar" title="Roll {s.quality == null ? '?' : Math.round(s.quality * 100)}% of its range"><Segments key="riven:{r.id}:{i}" value={s.quality ?? 0} max={1} cells={10} fill tone="var(--platinum-dim)" label="Roll {s.quality == null ? 'unknown' : `${Math.round(s.quality * 100)}%`} of its range" /></span>
-          {#if s.buff}{@render grade(s.grade)}{:else}{@render curse(s)}{/if}
+          {#if s.buff}{@render grade(s.grade)}{:else}{@render curse(s, r.weapon)}{/if}
         </li>
       {/each}
     </ul>
@@ -731,6 +750,7 @@
           {#if ask && pc}{@const note = sellNote(f.buyout, ask, pc, shared)}{#if note}<span class="apart small hint" role="status">{note}</span>{/if}{/if}
           <!-- searchWait is any queued riven request (it doesn't say which): the note says "may". -->
           {#if f.busy && rivens.searchWait}<span class="dim small" role="status" title="warframe.market takes 10 riven requests a minute, searches and auctions alike: one is queued until {waitTime(rivens.searchWait)}, and this one may be waiting behind it">May wait for warframe.market's request limit…</span>{/if}
+          {#if oldRank}<span class="warn-text small hint" role="status">{oldRank}</span>{/if}
           {#if f.error}<span class="err small">{f.error}</span>{/if}
           {#if f.ask && notRead}<SendAnyway words={unreadAuctionWords(notRead)} question="Sell it anyway?" send={f.buyout ? `Sell it at ${Math.round(f.buyout)}p anyway` : "Sell it anyway"} title="Put it up as an auction on warframe.market, though your saved settings couldn't be read"
             keep="Nothing is sent: the form stays open" disabled={!f.buyout || f.busy} onsend={() => list(r, true)} onkeep={() => (f.ask = false)} back={(box) => box?.querySelector("input")} />{/if}
@@ -842,14 +862,14 @@
               <div class="roll" class:win={x.win}>
                 <span class="register">{x.label}</span>
                 <span class="rn"><b>{x.r.name}</b>{@render grade(x.r.grade)}</span>
-                <ul>{#each x.r.stats as s, i (i)}<li class:curse={!s.buff}><b>{s.display}</b> {s.label} {#if s.buff}{@render grade(s.grade)}{:else}{@render curse(s)}{/if}</li>{/each}</ul>
+                <ul>{#each x.r.stats as s, i (i)}<li class:curse={!s.buff}><b>{s.display}</b> {s.label} {#if s.buff}{@render grade(s.grade)}{:else}{@render curse(s, x.r.weapon)}{/if}</li>{/each}</ul>
                 {#if estimateFor(x.r, pc?.any)}{@const e = estimateFor(x.r, pc?.any)!}<span class="small" title="MyOrbiter's estimate of what a riven like this roll is listed for at max rank (see Estimate on your rivens' cards)"><span class="dim">Estimate</span> <b>{e.mid.toLocaleString("en")}p</b> <span class="dim">at max rank ({e.lo.toLocaleString("en")}–{e.hi.toLocaleString("en")}p)</span></span>{/if}
               </div>
             {/each}
           </div>
         </article>
       {/each}
-      <p class="dim small">Read while you're choosing in game (press Sync at the cycle screen if it doesn't show). The stats are weighed by what players look for on a riven: crit, multishot, damage and elements first; a curse on zoom or recoil costs nothing.</p>
+      <p class="dim small">Read while you're choosing in game (press Sync at the cycle screen if it doesn't show). The stats are weighed by what players look for on a riven: crit, multishot, damage and elements first; a curse on zoom or recoil costs nothing, and one on Impact, Puncture or Slash goes by how much of the weapon's damage that type is.</p>
       <HelpMark part="rivens.cycling" corner />
     </section>
   {/if}
@@ -883,7 +903,7 @@
         {#if companions}<option value="companion">Companion weapons ({companions})</option>{/if}
       </select>
       {#if splicedCount}<Chip bind:on={splicedOnly} label="Spliced ({splicedCount})" title="Only rivens with a stat from Riven Splicing (Gas, Corrosive, Weak Point Damage…), which can't roll by cycling" />{/if}
-      <span class="dim small explain">Grades compare each roll with its range: S is the top of it, B the middle, F the bottom. A curse says whether it hurts (on a stat players want) or is harmless (ammo, zoom, recoil and the like). Dispositions are 1.2 for every weapon since the 22 October 2026 hotfix.</span>
+      <span class="dim small explain">Grades compare each roll with its range: S is the top of it, B the middle, F the bottom. A curse says whether it hurts (on a stat players want, or on Impact, Puncture or Slash when that is a quarter or more of the weapon's damage) or is harmless (ammo, zoom, recoil and the like). Dispositions are 1.2 for every weapon since the 22 October 2026 hotfix.</span>
       <HelpMark part="rivens.filters" />
     {/snippet}
     <Browse {filters} id="rivens" heading="Rivens" bind:opened rows={shown} {columns} key={(r) => r.id} bind:sort {card} detail={rivenDetail} title={(r) => `${r.weapon} ${r.name}`} min="23rem" cardLimit={36} clear={filtered ? clear : null} empty="No unveiled rivens in your inventory.">

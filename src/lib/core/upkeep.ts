@@ -17,6 +17,25 @@ export function keepSeen(fresh: string[], seen: string[], max: number, session: 
   return all.filter((k, i) => i < max || (live != null && k.startsWith(live)));
 }
 
+/** How many rivens told of are remembered besides those the scan finds listed (`keepListed`). */
+export const RIVENS_TOLD_MAX = 500;
+/** The same after a scan that couldn't read every search: what those list isn't known. */
+export const RIVENS_TOLD_UNREAD_MAX = 5_000;
+
+/**
+ * The rivens a riven alert has told of, to remember after a scan: `fresh`, those of this scan, then
+ * `told`, those from before. Never forgets one still `listed` (its id among those the scan's
+ * searches gave), which the next scan would tell of as new. One not among them may be listed still:
+ * a search gives only its cheapest, and a cheaper riven pushes the last one out until it sells. So
+ * the others are kept too, up to a cap of their own, and those listed go first, so that the ones
+ * seen listed last are forgotten last. `all`: every search was read; if not, far more are kept.
+ */
+export function keepListed(fresh: string[], told: string[], listed: ReadonlySet<string>, all: boolean): string[] {
+  const now = [...fresh, ...told];
+  const others = now.filter((id) => !listed.has(id));
+  return [...now.filter((id) => listed.has(id)), ...others.slice(0, all ? RIVENS_TOLD_MAX : RIVENS_TOLD_UNREAD_MAX)];
+}
+
 /** The local calendar day of a time, as a key (a clock change doesn't move it). */
 const dayKey = (t: number) => {
   const d = new Date(t);

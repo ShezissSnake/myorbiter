@@ -16,7 +16,7 @@
   import { info } from "../hover.svelte";
   import { arcaneRowByPath, inventoryRows, partRelics, salesCounted, type InventoryItem, type InventoryKind } from "../core/views";
   import { arcaneShort, keptUntilRank, LEGENDARY_ARCANE_MR, RIVEN_MR, rivenShort } from "../core/tradeRules";
-  import { inventoryValue, spareRows, valueTotals, type SellChoices, type SpareRow } from "../core/spares";
+  import { eachPrice, inventoryValue, spareRows, valueTotals, type SellChoices, type SpareRow } from "../core/spares";
   import { drops } from "../drops.svelte";
   import { mkt } from "../marketStore.svelte";
   import { marketUrl, wikiUrl } from "../backend";
@@ -41,7 +41,7 @@
   import Showcase, { type Exhibit } from "../ui/Showcase.svelte";
   import { pickShowcase } from "../core/showcase";
   import { reveal } from "../motion";
-  import { whileShown } from "../pane.svelte";
+  import { whileShown, whileShownEvery } from "../pane.svelte";
   import { typed } from "../typed.svelte";
   import { guessShort } from "../core/crackWords";
   import { takeIntent } from "../intent.svelte";
@@ -99,7 +99,7 @@
   const kindLine = (r: InventoryItem) => (r.builtAs ? "Built" : (spareOf(r)?.type ?? r.type));
   /** Priced under the market's name where the game's own isn't one the market knows. */
   // Gear has no price here: built gear can't be traded, but for a never-used copy of some (core/usedCopy.ts).
-  const priceOf = (r: InventoryItem) => (r.kind === "gear" && !spareOf(r) ? null : (spareOf(r)?.price ?? r.price));
+  const priceOf = (r: InventoryItem) => eachPrice(r, spareOf(r));
   const worthOf = (r: InventoryItem) => {
     const p = priceOf(r);
     return p == null ? null : p * r.quantity;
@@ -111,8 +111,17 @@
   /** Why your Mastery Rank can't trade a Legendary arcane (by the rarity Arcanes shows for it) or a veiled riven yet, or null. */
   const rankShort = (r: InventoryItem) =>
     r.kind === "arcane" ? arcaneShort(arcaneRowByPath(model).get(r.unique)?.rarity, masteryRank) : spareOf(r)?.type === "Veiled riven" ? rivenShort(masteryRank) : null;
+  /** A clock for the last inventory read's age: past 3 hours it no longer counts, though nothing new was read. */
+  let rankAt = $state(Date.now());
+  $effect(() => whileShownEvery("inventory", 60_000, () => (rankAt = Date.now()), () => rankAt));
+  /**
+   * Why Sell is off for it, or null. Only a rank read on PC with a recent, whole inventory turns it
+   * off (marketStore, handRank): the saved one may be old, and then the listing form warns and lets
+   * it go. The figures go by the saved rank.
+   */
+  const handRank = $derived(mkt.handRank(model, masteryRank, rankAt).sure);
   const rankWhy = (r: InventoryItem) => {
-    const short = rankShort(r);
+    const short = handRank == null ? null : rankShort(r);
     return short && keptUntilRank(short);
   };
   /** Copies to spare that you can trade yet: what the figures count. */
@@ -306,7 +315,7 @@
 
 {#snippet detail(r: InventoryItem)}
   {@const s = spareOf(r)}
-  {@const price = s?.price ?? r.price}
+  {@const price = s ? eachPrice(r, s) : r.price}
   <p class="small dim">
     {r.quantity} held{r.usedUp ? (r.maxRank && r.maxRank > 0 ? ", used up" : `, a charge spent (rank ${r.rank}), maybe every one`) : r.partlyUsed ? `, partly used (rank ${r.rank})` : r.rank != null ? ` at rank ${r.rank}` : ""}{price != null ? ` · ${price}p each on warframe.market` : " · no market price"}{#if s}{" · "}you keep {s.keep}, can spare {s.spare}{/if}{#if s?.heldAs}{" · "}listed as {s.name} (the game calls it {s.heldAs}){/if}
   </p>

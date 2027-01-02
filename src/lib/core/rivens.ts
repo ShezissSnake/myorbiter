@@ -83,6 +83,8 @@ export interface RivenStat {
   grade: string;
   /** A stat only Riven Splicing makes. */
   spliced: boolean;
+  /** A curse on Impact, Puncture or Slash: how much of the weapon's damage that is (`damageShare`). */
+  share?: number | null;
 }
 
 export interface Riven {
@@ -112,7 +114,6 @@ export interface Riven {
  * bonuses will also receive a x1.5 increase"): one base on all seven kinds in the game's own export
  * of 10 December. Before it was 0.01333 or 0.013333, 0.0133 on melee and Zaw rivens, 0.01 on Arch-guns.
  */
-const PHYSICAL = new Set(["WeaponImpactDamageMod", "WeaponArmorPiercingDamageMod", "WeaponSlashDamageMod"]);
 const PHYSICAL_BASE = 0.02;
 const physicalBefore = (type: string) => ({ Archgun: 0.01, Melee: 0.0133, Zaw: 0.0133 })[RIVEN_KIND[type]] ?? 0.01333;
 /** The three as warframe.market names them. */
@@ -143,7 +144,7 @@ const SYLLABLES_BEFORE = { prefix: "laci", suffix: "nus" };
  * is replaced: once it has caught up, or the game has moved on again, its own stands.
  */
 function sinceUpdate45(type: string, def: RivenStatDef): RivenStatDef {
-  if (PHYSICAL.has(def.tag) && type in RIVEN_KIND && Math.abs(def.value - physicalBefore(type)) < 0.0001) return { ...def, value: PHYSICAL_BASE };
+  if (def.tag in PHYSICAL && type in RIVEN_KIND && Math.abs(def.value - physicalBefore(type)) < 0.0001) return { ...def, value: PHYSICAL_BASE };
   const now = RIVEN_KIND[type] === "Melee" ? MELEE_SYLLABLES[def.tag] : undefined;
   return now && def.prefix === SYLLABLES_BEFORE.prefix && def.suffix === SYLLABLES_BEFORE.suffix ? { ...def, ...now } : def;
 }
@@ -251,6 +252,7 @@ export function parseRiven(m: Model, tables: Map<string, RivenStatDef[]>, raw: R
   if (!buffs.length) return null;
   const table = tables.get(type) ?? [];
   const rank = fp.lvl ?? 0;
+  const weaponItem = fp.compat ? compatWeapon(m, fp.compat) : undefined;
   const stats: RivenStat[] = [];
   for (const [list, buff] of [[buffs, true], [curses, false]] as const) {
     for (const s of list) {
@@ -259,12 +261,11 @@ export function parseRiven(m: Model, tables: Map<string, RivenStatDef[]>, raw: R
       const ok = roll >= 0 && roll <= 1;
       const value = def ? statValue(def, ok ? roll : 0.5, buff, buffs.length, curses.length, rank) : 0;
       const quality = ok ? (buff ? roll : 1 - roll) : null;
-      stats.push({ tag: s.Tag, label: statLabel(def, s.Tag), display: def ? displayValue(s.Tag, value) : "?", value, buff, quality, grade: quality == null ? "?" : gradeOf(quality), spliced: SPLICED_TAGS.has(s.Tag) });
+      stats.push({ tag: s.Tag, label: statLabel(def, s.Tag), display: def ? displayValue(s.Tag, value) : "?", value, buff, quality, grade: quality == null ? "?" : gradeOf(quality), spliced: SPLICED_TAGS.has(s.Tag), ...(!buff && PHYSICAL[s.Tag] ? { share: damageShare(weaponItem, PHYSICAL[s.Tag]) } : {}) });
     }
   }
   const qs = stats.filter((s) => s.buff && s.quality != null).map((s) => s.quality as number);
   const quality = qs.length ? qs.reduce((a, b) => a + b, 0) / qs.length : null;
-  const weaponItem = fp.compat ? compatWeapon(m, fp.compat) : undefined;
   const weapon = weaponItem?.name ?? (fp.compat ? m.nameOf(fp.compat) : "Unknown weapon");
   return {
     id: raw.id,
@@ -301,8 +302,8 @@ export function rivenName(table: RivenStatDef[], buffs: RivenStatRaw[]): string 
 
 /**
  * How much players want each stat on a riven, 0 to 3: what makes a riven sell is crit, multishot,
- * damage and the elements; reload, zoom or punch through add little. A curse on a stat nobody
- * uses (zoom, a physical damage the weapon barely has) costs nothing.
+ * damage and the elements; reload, zoom or punch through add little. What a curse costs is
+ * `curseCost`.
  */
 const WANT: [RegExp, number][] = [
   [/SlideAttackCrit|MeleeHeavyAttack|MeleeComboInitialBonus|ComboDuration|MeleeRangeInc|MeleeSlam/, 1.5],
@@ -314,25 +315,68 @@ const WANT: [RegExp, number][] = [
 ];
 export const statWant = (tag: string) => WANT.find(([re]) => re.test(tag))?.[1] ?? 1;
 
+/** The stats on a physical damage type, by tag: the type as the catalog's damage names it. */
+const PHYSICAL: Record<string, "impact" | "puncture" | "slash"> = { WeaponImpactDamageMod: "impact", WeaponArmorPiercingDamageMod: "puncture", WeaponSlashDamageMod: "slash" };
+/** A physical damage type that is less of a weapon's damage than this is one it barely deals. */
+export const LOW_SHARE = 0.25;
+
+/**
+ * A physical damage type's share of a weapon's damage, 0..1, in whole percents as the page shows it
+ * (the catalog's figures put an even quarter a hair under); null when the catalog doesn't say what it
+ * deals. That is also a total of 0: a Zaw's strike or a Kitgun's chamber, which a riven names, has
+ * half a point of Magnetic there in place of its real damage.
+ */
+export function damageShare(w: CatalogItem | undefined, type: "impact" | "puncture" | "slash"): number | null {
+  if (w?.totalDamage === 0) return null;
+  const total = Object.values(w?.damage ?? {}).reduce((s, v) => s + (v > 0 ? v : 0), 0);
+  return total > 0 ? Math.round(((w?.damage?.[type] ?? 0) / total) * 100) / 100 : null;
+}
+
+/**
+ * How much a curse hurts, on `statWant`'s scale; 0 for one that costs next to nothing (ammo, zoom,
+ * recoil, reload). One on Impact, Puncture or Slash goes by the type's `share` of the weapon's
+ * damage, as at max rank it takes most or all of that part away: nothing under a quarter, at a
+ * quarter as the least of the curses that hurt (1.5), at half as one on crit or damage (3), and on
+ * from there. With the share not known it counts as a quarter: a riven seldom rolls a physical type
+ * that is less of its weapon's damage (the game's wiki, Riven Mods).
+ */
+function curseCost(tag: string, share?: number | null): number {
+  if (PHYSICAL[tag]) return (share ?? LOW_SHARE) < LOW_SHARE ? 0 : 6 * (share ?? LOW_SHARE);
+  const want = statWant(tag);
+  return want >= 1.5 ? want : 0;
+}
+
 /**
  * A curse in words rather than a letter: "hurts" when it's on a stat players want (crit, damage, an
- * element, status, fire rate, heavy attacks…), "harmless" when it isn't (ammo, zoom, recoil, reload).
+ * element, status, fire rate, heavy attacks…) or on a physical damage type that is a quarter or more
+ * of the weapon's damage (`share`), "harmless" when it isn't (ammo, zoom, recoil, reload).
  * A letter grade on a harmless curse (C− for −57.7% Ammo Maximum) reads as a flaw it isn't.
  */
-export const curseWord = (tag: string): "hurts" | "harmless" => (statWant(tag) >= 1.5 ? "hurts" : "harmless");
+export const curseWord = (tag: string, share?: number | null): "hurts" | "harmless" => (curseCost(tag, share) > 0 ? "hurts" : "harmless");
+
+/** The word's tooltip: why the curse hurts or doesn't, on this weapon. */
+export function curseNote(s: Pick<RivenStat, "tag" | "label" | "quality" | "share">, weapon: string): string {
+  const hurts = curseWord(s.tag, s.share) === "hurts";
+  const rolled = `Rolled ${s.quality == null ? "?" : Math.round(s.quality * 100)}% of the way to the mildest curse`;
+  if (PHYSICAL[s.tag]) {
+    if (s.share == null) return `A curse on ${s.label}: how much of ${weapon}'s damage that is isn't known, but it's usually a quarter or more when a riven rolls this curse, so it likely costs you something. ${rolled}`;
+    const part = `A curse on ${s.label}, which is ${Math.round(s.share * 100)}% of ${weapon}'s damage`;
+    return hurts ? `${part}: it costs you something. ${rolled}` : `${part}: it costs little`;
+  }
+  return hurts ? `A curse on ${s.label}, which players want on a riven: it costs you something. ${rolled}` : `A curse on ${s.label}, which hardly matters on most builds: it costs next to nothing`;
+}
 
 /**
  * A roll's worth for keep-or-take, on its own: each buff by how much it's wanted and how well it
- * rolled, more stats being better, and a curse counted against by how much it hurts (a curse on
- * zoom or recoil is free).
+ * rolled, more stats being better, and a curse counted against by how much it hurts (`curseCost`: a
+ * curse on zoom or recoil is free).
  */
 export function rollScore(r: Riven): number {
   let s = 0;
   for (const x of r.stats) {
-    const want = statWant(x.tag);
     const q = x.quality ?? 0.5;
-    if (x.buff) s += want * (0.75 + 0.5 * q);
-    else s -= want >= 1.5 ? want * (0.6 + 0.4 * (1 - q)) : 0;
+    if (x.buff) s += statWant(x.tag) * (0.75 + 0.5 * q);
+    else s -= curseCost(x.tag, x.share) * (0.6 + 0.4 * (1 - q));
   }
   return Math.round(s * 10) / 10;
 }
@@ -361,7 +405,12 @@ export function rollChoice(m: Model, tables: Map<string, RivenStatDef[]>, raw: R
   const b = rollScore(next);
   const best = (r: Riven) => r.stats.filter((x) => x.buff).sort((x, y) => statWant(y.tag) - statWant(x.tag))[0]?.label ?? "";
   const curse = (r: Riven) => r.stats.find((x) => !x.buff);
-  const curseLine = (r: Riven) => (curse(r) ? (curseWord(curse(r)!.tag) === "hurts" ? `, though its ${curse(r)!.label} curse hurts` : `, and its ${curse(r)!.label} curse costs nothing`) : ", with no curse");
+  const curseLine = (r: Riven) => {
+    const c = curse(r);
+    if (!c) return ", with no curse";
+    if (curseWord(c.tag, c.share) === "hurts") return `, though its ${c.label} curse hurts`;
+    return `, and its ${c.label} curse costs ${PHYSICAL[c.tag] ? "little" : "nothing"}`;
+  };
   if (Math.abs(a - b) < 0.6) return { current, next, verdict: "close", why: "About as good either way on the stats: what similar rivens are listed for decides." };
   return b > a
     ? { current, next, verdict: "take", why: `The new roll is better: ${best(next)} leads it${curseLine(next)}.` }
@@ -629,7 +678,7 @@ export function gradeAuction(meta: RivenMeta, tables: Map<string, RivenStatDef[]
     const unit = meta.attributes.find((m) => m.slug === x.url_name)?.unit;
     const raw = marketDirection(tag, unit === "percent" ? x.value / 100 : unit === "multiply" ? x.value - 1 : x.value);
     let roll = rollOf(def, raw, x.positive, nb, nc, a.rank);
-    if (type && PHYSICAL.has(tag) && roll < -0.075) roll = rollOf({ ...def, value: physicalBefore(type) }, raw, x.positive, nb, nc, a.rank);
+    if (type && tag in PHYSICAL && roll < -0.075) roll = rollOf({ ...def, value: physicalBefore(type) }, raw, x.positive, nb, nc, a.rank);
     if (!(roll >= -0.075 && roll <= 1.075)) return "?";
     const q = Math.min(1, Math.max(0, x.positive ? roll : 1 - roll));
     if (x.positive) qs.push(q);

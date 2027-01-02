@@ -5,12 +5,12 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { buildModel } from "../src/lib/core/model";
 import { bulkPlan, kindOfItem } from "../src/lib/core/bulk";
-import { cantTellLine, guardListing, raiseLine, spareNow, tooManyLine } from "../src/lib/core/listGuard";
+import { cantTellLine, guardListing, raiseLine, SET_NO_RULE_COUNTED_WARNING, SET_NO_RULE_WARNING, spareNow, tooManyLine } from "../src/lib/core/listGuard";
 import { heldFor, holdings, indexItems, overListed, type MarketItem, type MyOrder } from "../src/lib/core/market";
 import type { GearCopy } from "../src/lib/core/notNeeded";
 import { defaultSparesRules } from "../src/lib/core/sparesRules";
 import type { Bundle, CatalogItem } from "../src/lib/core/types";
-import { holdWords, usedOf } from "../src/lib/core/usedCopy";
+import { holdWords, shortWords, usedOf } from "../src/lib/core/usedCopy";
 import research from "../src/lib/data/acquisition.json";
 
 const W = "/Lotus/Weapons/";
@@ -245,6 +245,19 @@ test("the row under a listing of the set names what was used", () => {
   assert.equal(says(pair(2, 2, [shade(), shade(), laser({ x: 9 }), laser()])), "you hold 2 copies of Prisma Burst Laser but 1 was used");
 });
 
+test("Home and the notification name the part a listed set is missing, as Orders' row does, and don't call it sold", () => {
+  const says = (m: ReturnType<typeof pair>) => shortWords(m, SHADE_SET, heldFor(m, SHADE_SET, one));
+  const lacks = (part: string) => ({ holds: `you hold no ${part}`, why: "the set can't be handed over without it" });
+  assert.deepEqual(says(pair(1, 0, [shade()])), lacks("Prisma Burst Laser"));
+  assert.deepEqual(says(pair(0, 1, [laser()])), lacks("Prisma Shade"));
+  // Neither part left: it may have been sold. A used copy, and any other item: as before.
+  const sold = "sold in game, or used";
+  assert.deepEqual(says(pair(0, 0, [])), { holds: "you hold 0", why: sold });
+  assert.deepEqual(says(pair(1, 1, [shade({ x: 9 }), laser()])), { holds: "you hold 1 Prisma Shade but it was used", why: sold });
+  assert.deepEqual(says(pair(0, 1, [laser({ x: 9 })])), { holds: "you hold 1 Prisma Burst Laser but it was used", why: sold });
+  assert.deepEqual(shortWords(model(GORGON, 1, [copy()]), market(GORGON), 1), { holds: "you hold 1", why: sold });
+});
+
 test("a set with nothing surely used goes as before, and so does one built from parts", () => {
   for (const m of [pair(1, 1, [shade(), laser()]), pair(1, 1, null), pair(1, 1, [shade({ f: 2 }), laser()])]) {
     assert.equal(usedOf(m, SHADE_SET), null);
@@ -255,6 +268,172 @@ test("a set with nothing surely used goes as before, and so does one built from 
   assert.equal(usedOf(model(WRAITH, 1, used), market(WRAITH, ["weapon", "set"])), null, "a used Karak Wraith isn't in a set of its parts");
   // A new Prime the item data has no parts of yet: its set is its parts all the same.
   assert.equal(usedOf(model(GORGON, 1, [copy({ x: 9 })]), market(GORGON, ["weapon", "prime", "set"])), null);
+});
+
+// The same set with nothing surely used, but a copy the read can't tell of: the form, and Orders before
+// a raise, say to check in game, as they do of a weapon by itself, and name the part.
+const SET_LASER_ITEM = { id: "laser", slug: "prisma_burst_laser", gameRef: SET_LASER, name: "Prisma Burst Laser", maxRank: null, subtypes: null, tags: ["weapon"] } as unknown as MarketItem;
+const setCtx = (m: ReturnType<typeof pair>) => ({ model: m, index: indexItems([SHADE_SET, SET_LASER_ITEM]), fullMode: true });
+const up = (it: MarketItem, quantity: number) => ({ id: `o-${it.id}`, itemId: it.id, type: "sell", platinum: 45, quantity, rank: null, subtype: null, visible: true, updatedAt: null }) as unknown as MyOrder;
+const MAY_BE = "only a never-used copy (no affinity, Forma or Orokin Catalyst) may be tradable";
+const CANT_TELL = {
+  "Prisma Shade": `MyOrbiter can't tell whether the Prisma Shade you hold was used: ${REACTOR}, so check in game before listing.`,
+  "Prisma Burst Laser": `MyOrbiter can't tell whether the Prisma Burst Laser you hold was used: ${MAY_BE}, so check in game before listing.`,
+};
+/** A copy read without its section: nothing of its affinity came with it. */
+const bare = (type: string): GearCopy => ({ type, f: 0, p: 0 });
+
+// [the copies read of 1 Shade and 1 Burst Laser held, the parts whose use can't be told].
+const UNTOLD_SETS: [string, GearCopy[] | null, (keyof typeof CANT_TELL)[]][] = [
+  ["no gear list saved", null, ["Prisma Shade", "Prisma Burst Laser"]],
+  ["the sentinel read without its section", [bare(SET_SHADE), laser()], ["Prisma Shade"]],
+  ["its weapon read without its section", [shade(), bare(SET_LASER)], ["Prisma Burst Laser"]],
+  ["both read without their section", [bare(SET_SHADE), bare(SET_LASER)], ["Prisma Shade", "Prisma Burst Laser"]],
+  ["only an Exilus Adapter in the sentinel", [shade({ f: 2 }), laser()], ["Prisma Shade"]],
+  ["its weapon not among the copies read", [shade()], ["Prisma Burst Laser"]],
+  ["more sentinels read than held: which one went isn't known", [shade({ x: 9 }), shade(), laser()], ["Prisma Shade"]],
+];
+for (const [state, gear, parts] of UNTOLD_SETS)
+  test(`a set of gear traded whole, ${state}: the form and Orders say to check in game, by the part's name`, () => {
+    const m = pair(1, 1, gear);
+    const c = setCtx(m);
+    const now = spareNow(c, SHADE_SET, null, null, [])!;
+    assert.equal(now.free, 1);
+    const check = parts.map((p) => CANT_TELL[p]).join(" ");
+    // With what is said of any set no keep rule counts, which stays.
+    assert.equal(cantTellLine(c, SHADE_SET, 1, now), `${check} ${SET_NO_RULE_COUNTED_WARNING}`);
+    assert.equal(raiseLine(c, SHADE_SET, 1, now), `${check} ${SET_NO_RULE_WARNING}`);
+    assert.equal(cantTellLine(c, SHADE_SET, 1, null), `${check} ${SET_NO_RULE_WARNING}`, "with nothing counted");
+    // Said, never refused: by hand it goes as before, and never by itself.
+    assert.equal(list(m, SHADE_SET, 1).ok, true);
+    assert.equal(list(m, SHADE_SET, 2).ok, false);
+    assert.equal(list(m, SHADE_SET, 1, { manual: false }).ok, false);
+  });
+
+test("in a set, the copies known to be never used go first: the question comes only past them", () => {
+  const few = (n: string, of: string, words: string) => `MyOrbiter can't tell whether ${n} copies of ${of} you hold was used: ${words}, so check in game before listing. ${SET_NO_RULE_COUNTED_WARNING}`;
+  // Two of each, one Shade with only an Exilus Adapter in it.
+  const m = pair(2, 2, [shade(), shade({ f: 2 }), laser(), laser()]);
+  const c = setCtx(m);
+  const now = spareNow(c, SHADE_SET, null, null, [])!;
+  assert.equal(now.free, 2);
+  assert.equal(cantTellLine(c, SHADE_SET, 1, now), SET_NO_RULE_COUNTED_WARNING);
+  assert.equal(cantTellLine(c, SHADE_SET, 2, now), few("1 of the 2", "Prisma Shade", REACTOR));
+  // A set up already has the Shade known to be never used.
+  const second = spareNow(c, SHADE_SET, null, null, [up(SHADE_SET, 1)])!;
+  assert.deepEqual([second.free, second.same], [1, 1]);
+  assert.equal(cantTellLine(c, SHADE_SET, 1, second), few("1 of the 2", "Prisma Shade", REACTOR));
+  // One Burst Laser more than the Shades need, and it is the one that can't be told: not asked about,
+  const spare = pair(1, 2, [shade(), laser(), laser({ f: 2 })]);
+  const plain = spareNow(setCtx(spare), SHADE_SET, null, null, [])!;
+  assert.equal(plain.free, 1);
+  assert.equal(cantTellLine(setCtx(spare), SHADE_SET, 1, plain), SET_NO_RULE_COUNTED_WARNING);
+  // until the never-used one is up by itself.
+  const taken = spareNow(setCtx(spare), SHADE_SET, null, null, [up(SET_LASER_ITEM, 1)])!;
+  assert.equal(taken.free, 1);
+  assert.equal(cantTellLine(setCtx(spare), SHADE_SET, 1, taken), few("1 of the 2", "Prisma Burst Laser", MAY_BE));
+});
+
+test("a set whose copies are all known goes with the words it had, and a copy surely used stays out", () => {
+  const clean = pair(1, 1, [shade(), laser()]);
+  const now = spareNow(setCtx(clean), SHADE_SET, null, null, [])!;
+  assert.equal(cantTellLine(setCtx(clean), SHADE_SET, 1, now), SET_NO_RULE_COUNTED_WARNING);
+  assert.equal(raiseLine(setCtx(clean), SHADE_SET, 1, now), SET_NO_RULE_WARNING);
+  // One Shade used, the other with only an Exilus Adapter: one set at most, and it is asked about.
+  const m = pair(2, 2, [shade({ x: 9 }), shade({ f: 2 }), laser(), laser()]);
+  const left = spareNow(setCtx(m), SHADE_SET, null, null, [])!;
+  assert.equal(left.free, 1);
+  assert.deepEqual(list(m, SHADE_SET, 2), { ok: false, why: `Didn't list Prisma Shade Set: 1 of the 2 copies of Prisma Shade you hold was used, and ${REACTOR}` });
+  assert.equal(list(m, SHADE_SET, 1).ok, true);
+  assert.match(cantTellLine(setCtx(m), SHADE_SET, 1, left) ?? "", /^MyOrbiter can't tell whether 1 of the 2 copies of Prisma Shade you hold was used: /);
+  // The only Shade used, its weapon read without its section: none goes, and the refusal says why.
+  const none = pair(1, 1, [shade({ x: 9 }), bare(SET_LASER)]);
+  const zero = spareNow(setCtx(none), SHADE_SET, null, null, [])!;
+  assert.equal(zero.free, 0);
+  assert.equal(cantTellLine(setCtx(none), SHADE_SET, 1, zero), null);
+  assert.deepEqual(list(none, SHADE_SET, 1), { ok: false, why: `Didn't list Prisma Shade Set: The Prisma Shade you hold was used, and ${REACTOR}` });
+});
+
+// The other set usedInSet knows: one that is itself gear traded whole, under the gear's own path (a
+// made-up "Prisma Gorgon Set"). With no copy surely used nothing is counted of it; with one used, the rest are.
+const GORGON_SET = { id: "gorgon-set", slug: "prisma_gorgon_set", gameRef: GORGON, name: "Prisma Gorgon Set", maxRank: null, subtypes: null, tags: ["weapon", "set"] } as unknown as MarketItem;
+const CATALYST = "only a never-used copy (no affinity, Forma or Orokin Catalyst) can be traded";
+const gorgonCtx = (m: ReturnType<typeof model>) => ({ model: m, index: indexItems([GORGON_SET, market(GORGON)]), fullMode: true });
+
+// [the copies read, held, what is said of them].
+const UNTOLD_OWN: [string, GearCopy[] | null, number, string][] = [
+  ["no gear list saved", null, 1, "the Prisma Gorgon you hold was"],
+  ["its copy read without its section", [bare(GORGON)], 1, "the Prisma Gorgon you hold was"],
+  ["only an Exilus Adapter in it", [copy({ f: 2 })], 1, "the Prisma Gorgon you hold was"],
+  ["more copies read than held: which one went isn't known", [copy({ x: 9 }), copy()], 1, "the Prisma Gorgon you hold was"],
+  ["one never used beside one that can't be told", [copy(), copy({ f: 2 })], 2, "1 of the 2 copies of Prisma Gorgon you hold was"],
+  ["fewer copies read than held, none used", [copy()], 3, "2 of the 3 copies of Prisma Gorgon you hold were"],
+];
+for (const [state, gear, held, whose] of UNTOLD_OWN)
+  test(`a set that is itself gear traded whole, ${state}: the form and Orders say to check in game`, () => {
+    const m = model(GORGON, held, gear);
+    const c = gorgonCtx(m);
+    assert.equal(usedOf(m, GORGON_SET), null, "no copy surely used");
+    // Nothing is counted of such a set while no copy is surely used, as before.
+    const now = spareNow(c, GORGON_SET, null, null, []);
+    assert.equal(now, null);
+    const check = `MyOrbiter can't tell whether ${whose} used: ${CATALYST}, so check in game before listing.`;
+    assert.equal(cantTellLine(c, GORGON_SET, 1, now), `${check} ${SET_NO_RULE_WARNING}`);
+    assert.equal(raiseLine(c, GORGON_SET, 1, now), `${check} ${SET_NO_RULE_WARNING}`);
+    assert.equal(cantTellLine(c, GORGON_SET, 0, now), null, "only its price changed");
+    // Said, never refused: by hand it goes as before, and never by itself.
+    assert.equal(list(m, GORGON_SET, 1).ok, true);
+    assert.equal(list(m, GORGON_SET, 1, { manual: false }).ok, false);
+  });
+
+test("a set that is itself gear traded whole, a copy used beside one that can't be told: the rest is asked about, and the used one stays out", () => {
+  const few = (n: string) => `MyOrbiter can't tell whether ${n} copies of Prisma Gorgon you hold ${n.startsWith("1 ") ? "was" : "were"} used: ${CATALYST}, so check in game before listing.`;
+  // One with affinity, one with only an Exilus Adapter: one set at most, and it is asked about.
+  const m = model(GORGON, 2, [copy({ x: 9 }), copy({ f: 2 })]);
+  const now = spareNow(gorgonCtx(m), GORGON_SET, null, null, [])!;
+  assert.deepEqual([now.free, now.spare], [1, 1]);
+  assert.equal(cantTellLine(gorgonCtx(m), GORGON_SET, 1, now), `${few("1 of the 2")} ${SET_NO_RULE_COUNTED_WARNING}`);
+  assert.equal(raiseLine(gorgonCtx(m), GORGON_SET, 1, now), `${few("1 of the 2")} ${SET_NO_RULE_WARNING}`);
+  assert.equal(raiseLine(gorgonCtx(m), GORGON_SET, 2, now), null, "more than can go: refused, not asked");
+  assert.equal(list(m, GORGON_SET, 1).ok, true);
+  assert.deepEqual(list(m, GORGON_SET, 2), { ok: false, why: `Didn't list Prisma Gorgon Set: 1 of the 2 copies of Prisma Gorgon you hold was used, and ${CATALYST}` });
+  // A copy known to be never used beside them: said all the same, as nothing tells which copy a set of this kind takes.
+  const three = model(GORGON, 3, [copy({ x: 9 }), copy(), copy({ f: 2 })]);
+  const two = spareNow(gorgonCtx(three), GORGON_SET, null, null, [])!;
+  assert.equal(two.free, 2);
+  assert.equal(cantTellLine(gorgonCtx(three), GORGON_SET, 1, two), `${few("1 of the 3")} ${SET_NO_RULE_COUNTED_WARNING}`);
+  // The set up already: what is left is the copy that can't be told.
+  const second = spareNow(gorgonCtx(three), GORGON_SET, null, null, [up(GORGON_SET, 1)])!;
+  assert.deepEqual([second.free, second.same], [1, 1]);
+  assert.equal(cantTellLine(gorgonCtx(three), GORGON_SET, 1, second), `${few("1 of the 3")} ${SET_NO_RULE_COUNTED_WARNING}`);
+});
+
+test("a set that is itself gear traded whole keeps the words it had with every copy known, and so does any other set", () => {
+  // Never used, all of them: only what is said of any set no keep rule counts.
+  for (const [held, gear] of [[1, [copy()]], [2, [copy(), copy()]]] as [number, GearCopy[]][]) {
+    const m = model(GORGON, held, gear);
+    assert.equal(cantTellLine(gorgonCtx(m), GORGON_SET, 1, spareNow(gorgonCtx(m), GORGON_SET, null, null, [])), SET_NO_RULE_WARNING);
+    assert.equal(raiseLine(gorgonCtx(m), GORGON_SET, 1, null), SET_NO_RULE_WARNING);
+  }
+  // One used beside one never used: the reason for the count, and no question.
+  const mixed = model(GORGON, 2, [copy({ x: 9 }), copy()]);
+  const left = spareNow(gorgonCtx(mixed), GORGON_SET, null, null, [])!;
+  assert.equal(left.free, 1);
+  assert.equal(cantTellLine(gorgonCtx(mixed), GORGON_SET, 1, left), SET_NO_RULE_COUNTED_WARNING);
+  // The only copy used: none goes, and the refusal says why, with no question.
+  const used = model(GORGON, 1, [copy({ x: 9 })]);
+  const zero = spareNow(gorgonCtx(used), GORGON_SET, null, null, [])!;
+  assert.equal(zero.free, 0);
+  assert.equal(cantTellLine(gorgonCtx(used), GORGON_SET, 1, zero), null);
+  assert.deepEqual(list(used, GORGON_SET, 1), { ok: false, why: `Didn't list Prisma Gorgon Set: The Prisma Gorgon you hold was used, and ${CATALYST}` });
+  // A Prime's set under the same path, and a set of gear built from parts, are their parts: nothing is said of the built gear.
+  const untold = model(GORGON, 1, null);
+  const prime = { ...GORGON_SET, id: "prime-set", name: "Gorgon Prime Set", tags: ["weapon", "prime", "set"] } as MarketItem;
+  assert.doesNotMatch(cantTellLine(gorgonCtx(untold), prime, 1, null) ?? "", /can't tell whether/);
+  const wraith = { ...GORGON_SET, id: "wraith-set", gameRef: WRAITH, name: "Karak Wraith Set" } as MarketItem;
+  assert.doesNotMatch(cantTellLine(gorgonCtx(model(WRAITH, 1, null)), wraith, 1, null) ?? "", /can't tell whether/);
+  // None held: nothing to ask about.
+  assert.doesNotMatch(cantTellLine(gorgonCtx(model(ZYLOK, 1, null)), GORGON_SET, 1, null) ?? "", /can't tell whether/);
 });
 
 test("the pages say it: the search, Orders' row under a listing, Home and the notice", () => {
@@ -268,6 +447,7 @@ test("the pages say it: the search, Orders' row under a listing, Home and the no
   assert.doesNotMatch(row, /recordSale|Sold\?/);
   // The form on a used one already listed: not "all you can spare is listed".
   assert.match(read("src/lib/ui/ListDialog.svelte"), /now\?\.used && !now\.spare \? "None you hold can be traded: /);
-  assert.match(read("src/lib/tabs/Home.svelte"), /holdWords\(/);
-  assert.match(read("src/App.svelte"), /holdWords\(/);
+  assert.match(read("src/lib/tabs/Home.svelte"), /\{@const short = shortWords\(model, it, heldFor\(model, it, o\)\)\}/);
+  assert.match(read("src/lib/tabs/Home.svelte"), /title="Listed more than you can deliver: \{short\.why\}">! listed \{o\.quantity\}, \{short\.holds\}</);
+  assert.match(read("src/App.svelte"), /listed \$\{o\.quantity\}, \$\{shortWords\(m, it, heldFor\(m, it, o\)\)\.holds\}/);
 });

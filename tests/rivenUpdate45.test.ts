@@ -184,7 +184,7 @@ const AT = 1_798_000_000;
 const sale = (name: string): Trade => ({ uptime: 10, at: AT, partner: "Buyer1", offered: [{ name, rank: 8, count: 1, riven: true }], received: [], platinum_offered: 0, platinum_received: 120 });
 const facts = (auctions: MyAuction[], name = "Nikana Crita-visilam", over: Partial<RivenSaleFacts> = {}): RivenSaleFacts => {
   const trade = sale(name);
-  return { trade, item: trade.offered[0], autoTrades: true, linked: true, recent: true, auctions, meta, held: { rivens: [], at: AT * 1000 - 60_000 }, ...over };
+  return { trade, item: trade.offered[0], autoTrades: true, linked: true, recent: true, auctions, meta, held: { rivens: [], at: AT * 1000 - 60_000 }, seen: AT * 1000 + 2_000, sameRead: true, ...over };
 };
 /** The same auction as it went up with the item data from before Update 45. */
 const olderName = (r: RivenRaw, name: string) => auction({ ...form(riven(r)), name });

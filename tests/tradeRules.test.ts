@@ -108,8 +108,11 @@ test("veiled rivens: held at Mastery Rank 7, listed at 8 and 9", () => {
   assert.deepEqual(at(null), at(8));
 });
 
-test("the last check refuses what the rank can't trade, by hand too; other things and unknown ranks pass it", () => {
-  const m = buildModel(bundle([maxed(ENERGIZE, "Arcane Energize", 3), maxed(MOLT, "Molt Augmented", 3), inv(VEILED, "Melee Riven Mod", "mod", 4)]));
+test("the last check refuses what the rank can't trade, by hand too on PC with a recent whole read; other things and unknown ranks pass it", () => {
+  // Something mastered makes the read a whole one: by hand, only a rank that came with such a read refuses (oldRankByHand.test.ts).
+  const whole = bundle([maxed(ENERGIZE, "Arcane Energize", 3), maxed(MOLT, "Molt Augmented", 3), inv(VEILED, "Melee Riven Mod", "mod", 4), inv("/W/Example", "Example Weapon", "weapon", 1, { mastered: true })]);
+  whole.catalog.push({ uniqueName: "/W/Example", name: "Example Weapon", category: "Primary", masterable: true } as never);
+  const m = buildModel(whole);
   assert.equal(rankRefusal({ model: m, masteryRank: 10 }, byId("ene")), "trading Legendary arcanes needs Mastery Rank 11, and yours is 10");
   assert.equal(rankRefusal({ model: m, masteryRank: 11 }, byId("ene")), null);
   assert.equal(rankRefusal({ model: m, masteryRank: 2 }, byId("molt")), null, "a rare arcane trades from rank 2");
@@ -119,9 +122,10 @@ test("the last check refuses what the rank can't trade, by hand too; other thing
   // Without a catalog entry, warframe.market's tag tells a Legendary arcane.
   const tagged: MarketItem = { id: "x", slug: "arcane_x", gameRef: null, name: "Arcane X", maxRank: 5, subtypes: null, tags: ["arcane_enhancement", "legendary"] };
   assert.match(rankRefusal({ model: m, masteryRank: 10 }, tagged) ?? "", /Mastery Rank 11/);
-  const guard = (mr: number | null) => guardListing({ model: m, index, masteryRank: mr }, { item: byId("ene"), rank: 5, subtype: null, quantity: 1, platinum: 150, manual: true });
+  const guard = (mr: number | null, manual = true) => guardListing({ model: m, index, masteryRank: mr, platform: "pc" }, { item: byId("ene"), rank: 5, subtype: null, quantity: 1, platinum: 150, manual });
   assert.deepEqual(guard(10), { ok: false, why: "Didn't list Arcane Energize R5: Trading Legendary arcanes needs Mastery Rank 11, and yours is 10" });
   assert.equal(guard(11).ok, true);
+  assert.deepEqual(guard(10, false), guard(10), "and what MyOrbiter lists by itself");
 });
 
 // ------------------------------------------------------------------ 3 orders for one item

@@ -191,7 +191,7 @@ test("one the check holds back stays hidden, is named with why, and stays in the
   assert.deepEqual(r?.stayed.map((f) => f.o.id), ["cheap"]);
   assert.match(r?.stayed[0].why ?? "", /2p is under your 5p minimum/);
   assert.deepEqual(s.hideUnder.hidden.map((h) => h.id), ["cheap"]);
-  assert.match(mkt.log.find((l) => l.text.startsWith("Still hidden"))?.text ?? "", /Serration \(Didn't list Serration R0: 2p is under your 5p minimum/);
+  assert.match(mkt.log.find((l) => l.text.startsWith("Still hidden"))?.text ?? "", /Serration R0 \(2p is under your 5p minimum/);
 });
 
 test("one warframe.market refuses to show is named with why, the rest go on, and it stays remembered", async () => {
@@ -267,8 +267,11 @@ function heldMarket() {
 function lastCopyRule() {
   s.lastCopy = { optIn: true, minutes: 10, hidden: [] };
   let clock = Date.now() - 30 * 60_000;
+  // The read as of the whisper is from before it; `later` brings the one made since.
+  const since = mkt.model!;
+  mkt.model = { ...since, observedAt: new Date(clock - 60_000) };
   const rule = new LastCopyHiding(mkt as never, () => s.lastCopy, () => clock);
-  return { rule, later: () => (clock = Date.now()) };
+  return { rule, later: () => ((clock = Date.now()), (mkt.model = since)) };
 }
 
 const ids = (l: { id: string }[]) => l.map((x) => x.id).sort();

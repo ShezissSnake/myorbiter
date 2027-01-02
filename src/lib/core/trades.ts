@@ -11,7 +11,7 @@ import type { Sale, TradeLogEntry } from "../backend";
 import { RETRY_PAST } from "./repRetry";
 import { recentTrade, type SaleOutcome, type SoldLine } from "./saleNotice";
 import { handLoggedSale, SAME_SALE_MS } from "./upkeep";
-import { guessedSale, isPetImprint, mayBeNamed, saleName, sameSaleItem, type TradedLine } from "./sameSale";
+import { guessedSale, isPetImprint, mayBeNamed, oneSaleKey, saleName, sameSaleItem, type TradedLine } from "./sameSale";
 import { isRivenKind, isVeiledRiven, tradedName } from "./tradedName";
 import { tradeLineSale } from "./soldMarks";
 import { soldFailure } from "./soldOut";
@@ -326,6 +326,43 @@ export function linePriced(sale: Sale, extra = 0): Sale[] {
   return [{ ...sale, quantity: sale.quantity - hi }, more];
 }
 
+/** One sale as Sales' Best sale names it: `platinum` for all its copies; `each` for one, null when they didn't all go for the same. */
+export interface WholeSale {
+  at: number;
+  item: string;
+  quantity: number;
+  platinum: number;
+  each: number | null;
+}
+
+/**
+ * The sale that brought the most platinum (the first of equal ones, in the log's order), or null
+ * with nothing logged. One trade's records of the same item, rank and refinement are one sale, added
+ * up first: a line is saved in two when its copies don't share a whole price (linePriced), as is a
+ * set's sale taken from its parts (soldMarks.ts › takeAs), and copies logged by hand around the
+ * trade keep a record of their own (placeTradeLine). No rank and rank 0 are the same copy there
+ * (sameSaleItem); two refinements are two sales (loggedForTrade). A sale no trade logged is one by
+ * itself. Reading only: the log stays as it is saved.
+ */
+export function bestSale(sales: readonly Sale[]): WholeSale | null {
+  const whole: WholeSale[] = [];
+  const byLine = new Map<string, WholeSale>();
+  for (const s of sales) {
+    const key = oneSaleKey(s);
+    const had = key == null ? undefined : byLine.get(key);
+    if (had) {
+      had.quantity += s.quantity;
+      had.platinum += s.quantity * s.platinum;
+      if (had.each !== s.platinum) had.each = null;
+      continue;
+    }
+    const one: WholeSale = { at: s.at, item: s.item, quantity: s.quantity, platinum: s.quantity * s.platinum, each: s.platinum };
+    whole.push(one);
+    if (key != null) byLine.set(key, one);
+  }
+  return whole.reduce<WholeSale | null>((b, x) => (!b || x.platinum > b.platinum ? x : b), null);
+}
+
 const REFINEMENT = /\s*[[(]?\b(Intact|Exceptional|Flawless|Radiant)\b[\])]?/i;
 
 /** A relic's refinement, when the trade names it ("Axi A1 Relic [Radiant]"), and the name without it. */
@@ -379,7 +416,10 @@ export function listingFor(it: MarketItem, rank: number | null, subtype: string 
 }
 
 /** Whether a trade was made, or may have been, before MyOrbiter last signed in to warframe.market (or it isn't signed in). */
-export const madeSignedOut = (t: Trade, session: number | null, out: Pick<SignedOutReads, "at" | "had">) => out.had.has(tradeKey(session, t)) || (!!t.at && out.at != null && t.at * 1000 < out.at);
+export const madeSignedOut = (t: Trade, session: number | null, out: SignedOut) => out.had.has(tradeKey(session, t)) || (!!t.at && out.at != null && !(session != null && out.setBack?.has(session)) && t.at * 1000 < out.at);
+
+/** What of the reads not signed in decides a trade (SignedOutReads). */
+type SignedOut = Pick<SignedOutReads, "at" | "had"> & Partial<Pick<SignedOutReads, "setBack">>;
 
 /** This run's first read of a game session's log, with trades in it or not: when (unix ms; null when not known), and the keys of the trades it had. */
 export interface FirstRead {
@@ -401,6 +441,16 @@ export class SignedOutReads {
   /** The last read not signed in, or the first one signed in again: a trade from before it is left (unix ms). */
   at: number | null = null;
   readonly had = new Set<string>();
+  /**
+   * Sessions begun once the computer's clock was set back past `at`, signed in since: first read
+   * while signed in, at a time before `at`, and not starting in the future (as one the old clock
+   * began would). Their trades' times are the new clock's, so none is from before the sign-in for
+   * being earlier than `at`. This run's first read of the session (tradesToMark's `first`) still
+   * leaves what was in the log by then.
+   */
+  readonly setBack = new Set<number>();
+  /** Every session read so far. */
+  private sessions = new Set<number>();
   private out = true;
   /** Trades with no time already read since the sign-in: when a trade was first read is what counts. */
   private since = new Set<string>();
@@ -411,6 +461,11 @@ export class SignedOutReads {
       this.out = !linked;
       this.at = now;
       this.since.clear();
+      this.setBack.clear();
+    }
+    if (session != null && !this.sessions.has(session)) {
+      this.sessions.add(session);
+      if (late && now < this.at! && session * 1000 <= now) this.setBack.add(session);
     }
     for (const t of trades) {
       const key = tradeKey(session, t);
@@ -437,7 +492,7 @@ export class SignedOutReads {
  * log in bursts, so it can turn up a little after. So is one made or read while MyOrbiter wasn't
  * signed in (`signedOut`), with a time or without.
  */
-export function tradesToMark(trades: Trade[], session: number | null, seen: Iterable<string>, now: number, firstRead: boolean, readEmpty = false, first: FirstRead = { at: 0, had: new Set() }, signedOut: Pick<SignedOutReads, "at" | "had"> = { at: null, had: new Set() }): { fresh: string[]; recent: Trade[]; before: Trade[]; untimed: Trade[] } {
+export function tradesToMark(trades: Trade[], session: number | null, seen: Iterable<string>, now: number, firstRead: boolean, readEmpty = false, first: FirstRead = { at: 0, had: new Set() }, signedOut: SignedOut = { at: null, had: new Set() }): { fresh: string[]; recent: Trade[]; before: Trade[]; untimed: Trade[] } {
   const had = new Set(seen);
   const fresh = trades.filter((t) => !had.has(tradeKey(session, t)));
   const whileOut = (t: Trade) => madeSignedOut(t, session, signedOut);
@@ -531,6 +586,16 @@ export function placeTradeLine(sales: Sale[], logged: Sale[], line: TradedLine &
 export const soldByHandCopies = (sales: Sale[], name: string, at: number, key: string): number =>
   sales.reduce((n, s) => n + ((s.trade == null ? mayBeNamed(s, { name, rank: null }) && Math.abs(s.at - at) < SAME_SALE_MS : s.trade === key && sameSaleItem(s, { name, rank: null })) ? s.quantity : 0), 0);
 
+/**
+ * A listing's copies as its marking goes, for an unclear end to be measured by; 0, no measure, when it
+ * is gone or a press's lower number for it isn't settled (MyOrder.lowering): the copies that press
+ * takes off would read as the trade's.
+ */
+const measured = (orders: MyOrder[], id: string): number => {
+  const o = orders.find((x) => x.id === id);
+  return !o || o.lowering ? 0 : o.quantity;
+};
+
 /** The listing a trade's line is to lower, if it is still listed (one an earlier line or a Sold click closed is not). */
 export const stillListed = (order: MyOrder | null, orders: MyOrder[]): MyOrder | null => (order && orders.some((o) => o.id === order.id) ? order : null);
 
@@ -621,7 +686,7 @@ export async function markTrades(trades: Trade[], session: number | null, io: Tr
             // A line with a listing to mark is logged with that marking pending: a Sold click
             // meanwhile asks nothing (unmarkedFor leaves it out), and settings saved before the
             // answer (a quit) hold it, told at the next start as unclear (pendingAtStart).
-            const from = s.order ? (io.orders().find((o) => o.id === s.order!.id)?.quantity ?? 0) : 0;
+            const from = s.order ? measured(io.orders(), s.order.id) : 0;
             const sale = tradeLineSale({ at, name: s.name, rank: s.rank, subtype: s.subtype, variant: s.variant, left: placed.left, platinumEach: s.platinumEach, key, order: s.order, marked: 0, now: io.now(), ...(s.order && !leave.has(key) ? { pending: true, unclear: { from, at: io.now() } } : {}) });
             // Whole platinum each, adding up to the line's share (linePriced): the first carries the marking.
             const priced = linePriced(sale, s.extra);
@@ -655,7 +720,7 @@ export async function markTrades(trades: Trade[], session: number | null, io: Tr
         // Why it wasn't marked, as the store said it; none, or a throw: not known.
         let why: string | null = null;
         let threw = false;
-        const from = order ? (io.orders().find((o) => o.id === order.id)?.quantity ?? 0) : 0;
+        const from = order ? measured(io.orders(), order.id) : 0;
         const sentAt = io.now();
         try {
           marked = order ? await io.sold(order, left, (r) => (why = r)) : null;
